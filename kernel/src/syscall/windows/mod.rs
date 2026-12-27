@@ -15,20 +15,16 @@ use alloc::{
 pub(crate) mod atl;
 #[cfg(target_arch = "x86_64")]
 mod access32;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod faults;
 #[cfg(target_arch = "aarch64")]
-mod arm64;
+pub(crate) mod arm64;
 mod atoms;
 pub(crate) mod background;
 mod codepage;
 pub(crate) mod console;
 mod trace;
-#[cfg(target_arch = "x86_64")]
 mod durations;
-#[cfg(target_arch = "x86_64")]
 mod frees;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod samples;
 mod stalls;
 mod crt;
@@ -36,40 +32,30 @@ mod files;
 mod event;
 pub(crate) mod waits;
 mod handles;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use handles::inherit_handles;
 mod net;
 pub(crate) mod open_file;
 mod overlapped;
-#[cfg(target_arch = "x86_64")]
 mod sections;
-#[cfg(target_arch = "x86_64")]
 mod threads;
-#[cfg(target_arch = "x86_64")]
 mod unload32;
-#[cfg(target_arch = "x86_64")]
 mod remote;
 #[cfg(target_arch = "x86_64")]
 mod debugger;
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_arch = "aarch64")]
+#[path = "debugger_arm64.rs"]
+mod debugger;
 mod priority;
-#[cfg(target_arch = "x86_64")]
 mod power;
-#[cfg(target_arch = "x86_64")]
 mod library;
 mod restrict;
-#[cfg(target_arch = "x86_64")]
 mod protection;
-#[cfg(target_arch = "x86_64")]
 mod job_names;
-#[cfg(target_arch = "x86_64")]
 mod toolhelp;
-#[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod hives;
 pub(crate) mod registry;
 mod registry_watch;
-#[cfg(target_arch = "x86_64")]
 pub(crate) mod appv;
 mod resources;
 mod object_path;
@@ -81,7 +67,6 @@ mod pipe_files;
 mod pipe_handles;
 mod security;
 mod secrets;
-#[cfg(target_arch = "x86_64")]
 mod services;
 pub(crate) mod sharing;
 mod small_heap;
@@ -225,7 +210,6 @@ const MAX_ENVIRONMENT: usize = 0x5_0000;
 pub(crate) const MAX_WXE_MODULES_PER_PROCESS: usize = 192;
 // Win64 dynamic modules use one index in the existing one-page TLS vector.
 // Keep launch-time import graphs and PE32 at their existing smaller bound.
-#[cfg(target_arch = "x86_64")]
 pub(crate) const MAX_WXE_DYNAMIC_MODULES64: usize = 4096 / 8;
 // Name lookup uses binary search. Allow the full 16-bit ordinal index range.
 pub(crate) const MAX_WXE_SYMBOL_BYTES: usize = 4096;
@@ -331,17 +315,12 @@ struct WxeProcessState {
     classes: Vec<ui::Class>,
     helper_windows: Vec<Option<ui::HelperWindow>>,
     handles: handles::Handles,
-    #[cfg(target_arch = "x86_64")]
     views: Vec<sections::View>,
-    #[cfg(target_arch = "x86_64")]
     workers: threads::Workers,
-    #[cfg(target_arch = "x86_64")]
     main_guard: alloc::sync::Arc<faults::StackGuard>,
     /// Exception dispatcher of a PE32+ process, looked up at the first fault
-    #[cfg(target_arch = "x86_64")]
     exception_entry: u64,
     /// `WxeLibraryCall` of ntdll, looked up at the first call
-    #[cfg(target_arch = "x86_64")]
     library_entry: u64,
     find_slots: Vec<Option<files::CrtSearch>>,
     /// Listings of open directory handles, dropped with the handle
@@ -376,7 +355,6 @@ pub fn register_process(init: WxeProcessInit) {
         });
     }
 
-    #[cfg(target_arch = "x86_64")]
     let main_guard = faults::StackGuard::new(init.teb_base, init.main_stack, init.pe32_imports.is_some());
     let execution_temp = Default::default();
     let created_filetime = filetime_now();
@@ -426,15 +404,10 @@ pub fn register_process(init: WxeProcessInit) {
         classes: Vec::new(),
         helper_windows: Vec::new(),
         handles: handles::Handles::default(),
-        #[cfg(target_arch = "x86_64")]
         views: Vec::new(),
-        #[cfg(target_arch = "x86_64")]
         workers: threads::Workers::default(),
-        #[cfg(target_arch = "x86_64")]
         main_guard,
-        #[cfg(target_arch = "x86_64")]
         exception_entry: 0,
-        #[cfg(target_arch = "x86_64")]
         library_entry: 0,
         find_slots: Vec::new(),
         listings: Vec::new(),
@@ -447,7 +420,6 @@ pub fn register_process(init: WxeProcessInit) {
 }
 
 /// Handle of the calling PE32+ process to a child that has not started yet.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn open_child(pd: u64) -> u64 {
     handles::open_child(pd)
 }
@@ -466,7 +438,6 @@ pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
     activation::cleanup(pd);
     registry_watch::cleanup(pd);
-    #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
         console::cleanup(pd);
@@ -492,7 +463,6 @@ pub fn cleanup_process(pd: u64) {
 
 // Keep the first requests and periodic samples for each hot service.
 // Synchronous serial output for every file probe can dominate deployment.
-#[cfg(target_arch = "x86_64")]
 fn trace_service(nr: u32, op: u64, size: u64) -> bool {
     use core::sync::atomic::AtomicU32;
     if let Some(index) = trace::poll_index(nr, op, size) {
@@ -553,10 +523,8 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
     true
 }
 
-#[cfg(target_arch = "x86_64")]
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     if !crate::drivers::serial::is_verbose() {
-        #[cfg(target_arch = "x86_64")]
         if samples::active() {
             return durations::measured(regs.rax as u32, || serve(regs));
         }
@@ -565,10 +533,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let (nr, a1, a2) = (regs.rax as u32, regs.r10, regs.rdx);
     let error = || read_user_u32(last_error_address()).unwrap_or(0);
     let before = error();
-    #[cfg(target_arch = "x86_64")]
     let result = durations::measured(nr, || serve(regs));
-    #[cfg(not(target_arch = "x86_64"))]
-    let result = serve(regs);
     let after = error();
     if after != before && after != 0 {
         trace::refused(nr, a1, a2, after);
@@ -576,7 +541,6 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     result
 }
 
-#[cfg(target_arch = "x86_64")]
 fn serve(regs: &mut SyscallRegs) -> u64 {
     let nr = regs.rax as u32;
     let a1 = regs.r10;
@@ -658,14 +622,12 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
-        #[cfg(target_arch = "x86_64")]
         power::SERVICE => return power::dispatch(a1, a2, a3).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
         }),
         0x0301 => return scheduled_task_command(a1),
         0x0324 => return run_tool("wxe install-powershell"),
-        #[cfg(target_arch = "x86_64")]
         0x0304 | 0x0305 => {
             let process = nr == 0x0304;
             let expected = if process { u64::MAX } else { u64::MAX - 1 };
@@ -738,12 +700,9 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         secrets::KEY => return secrets::key(a1, a2 as u32).err().unwrap_or(0) as u64,
         #[cfg(target_arch = "x86_64")]
         0x0314 => return crate::arch::x86::smbios::copy_raw(a1, a2 as u32) as u64,
-        #[cfg(target_arch = "x86_64")]
-        #[cfg(target_arch = "x86_64")]
         0x0311 => return handles::object_info(a1, a2),
         ASSEMBLY_FILE => return assembly_file(a1, a2, a3 as u32) as u64,
         0x0312 => return activation::dispatch(a1 as u32, a2, a3 as u32) as u64,
-        #[cfg(target_arch = "x86_64")]
         0x0310 => {
             if !super::syscall_capability_allowed(super::SYS_STAT) {
                 return 5;
@@ -813,7 +772,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             return sharing::completion(a1, a2, a3).err().unwrap_or(0) as u64;
         }
         0x02a4 if matches!(a2, 1 | 2) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
-            #[cfg(target_arch = "x86_64")]
             if let Some(value) = handles::inheritance_flags(a1, a2, a3) {
                 return value;
             }
@@ -832,13 +790,11 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W => {
             return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a3, a4);
         }
-        #[cfg(target_arch = "x86_64")]
         WXE_PRIV_PLUGIN_STARTED if a2 != 0 => {
             threads::library_ready(a1);
             return 1;
         }
         WXE_PRIV_PLUGIN_STARTED => return plugin_failure(a1),
-        #[cfg(target_arch = "x86_64")]
         unload32::SERVICE => return unload32::call(a1, a2),
         0x02ef => {
             use crate::task::scheduler::affinity::{access, Target};
@@ -846,7 +802,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
                 0 => access(Target::Process, None),
                 1 => access(Target::Process, Some(a2)),
                 2 => access(Target::Thread, Some(a2)),
-                #[cfg(target_arch = "x86_64")]
                 3 => return threads::set_affinity(a3, a2),
                 _ => return 0,
             }.unwrap_or(0);
@@ -876,7 +831,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         0x02fe => return release_module(a1),
         WXE_PRIV_CREATE_FILE_A => return wxe_create_file(regs, a1, a2, false),
         WXE_PRIV_CREATE_FILE_W => return wxe_create_file(regs, a1, a2, true),
-        #[cfg(target_arch = "x86_64")]
         0x029e => {
             let Some((kernel, user)) = crate::task::scheduler::current_cpu_times() else {
                 return 0;
@@ -885,9 +839,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             return (write_user_u64(a1, kernel * WINDOWS_TICK_HZ / hz)
                 && write_user_u64(a2, user * WINDOWS_TICK_HZ / hz)) as u64;
         }
-        #[cfg(target_arch = "x86_64")]
         0x029f => return spawn_child(a1, a2, a3 as u32, a4, None),
-        #[cfg(target_arch = "x86_64")]
         0x030c => {
             if a1 > u32::MAX as u64 || !super::syscall_capability_allowed(super::SYS_KILL) {
                 return 0;
@@ -896,9 +848,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             if a1 == 0 { return 2; }
             return crate::task::scheduler::terminate_windows_child(a1 as u32, a2 as u32) as u64;
         }
-        #[cfg(target_arch = "x86_64")]
         priority::CLASS if a3 != 0 => return priority::throttling(a1, a2, a3 == 2),
-        #[cfg(target_arch = "x86_64")]
         priority::CLASS => {
             // 32-bit programs hand over the pseudo handle without its upper half.
             let narrow = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
@@ -907,7 +857,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         }
         // WxePollIdle(0, NULL) reports the caller's first empty message
         // wait. Windowless GUI threads never poll a native surface.
-        #[cfg(target_arch = "x86_64")]
         0x02db if a1 == 0 && a2 == 0 => {
             let Some(pd) = current_process_pd() else { return 0 };
             if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
@@ -917,9 +866,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             return 0;
         }
         // The same for a process handle, whose process need not be a child.
-        #[cfg(target_arch = "x86_64")]
         0x02db if a3 == 1 => return handles::input_idle(a1),
-        #[cfg(target_arch = "x86_64")]
         0x02a0 | 0x02db => {
             // Validate parentage before consulting UI state. Never hold the
             // process table lock across a scheduler call.
@@ -1126,7 +1073,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         }
         0x02c1 => return rpc::dispatch(a1 as u32, a2, a3, a4).err().unwrap_or(0) as u64,
         0x02c2 if a1 == 1 => return security::service_mask(a2, a3, a4).err().unwrap_or(0) as u64,
-        #[cfg(target_arch = "x86_64")]
         0x02c2 => return services::dispatch(a1 as u32, a2, a3, a4).err().unwrap_or(0) as u64,
         0x02b2 | 0x02b3 => {
             if a1 != 0 && crate::drivers::serial::is_verbose() {
@@ -1138,7 +1084,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
                     crate::drivers::serial::write_bytes(&bytes[..bytes.len() - 1]);
                 }
             }
-            #[cfg(target_arch = "x86_64")]
             if a1 != 0 && debugger::active() {
                 let units = if nr == 0x02b3 {
                     read_user_utf16_z(a1, MAX_WXE_STRING).map(|text| text.encode_utf16().count())
@@ -1196,20 +1141,15 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_FILE_ATTRIBUTES_A => return wxe_get_file_attributes(a1, false),
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => return wxe_get_file_attributes(a1, true),
         WXE_PRIV_GET_FILE_SIZE_EX => return files::file_size(a1, a2, true).unwrap_or(0),
-        #[cfg(target_arch = "x86_64")]
         sections::CREATE | sections::CREATE_A | sections::OPEN | sections::OPEN_A => {
             return sections::open(regs, nr).unwrap_or_else(|error| {
                 write_user_u32(last_error_address(), error);
                 0
             });
         }
-        #[cfg(target_arch = "x86_64")]
         sections::MAP => return sections::map(regs, 0).unwrap_or(0),
-        #[cfg(target_arch = "x86_64")]
         sections::MAP_AT => return sections::map(regs, stack_arg(regs, 6).unwrap_or(1)).unwrap_or(0),
-        #[cfg(target_arch = "x86_64")]
         0x02f5 => return sections::flush(a1, a2, false),
-        #[cfg(target_arch = "x86_64")]
         sections::UNMAP => return sections::flush(a1, 0, true),
         files::CRT_OPEN_HANDLE..=files::CRT_FSTAT64 => {
             return files::crt_descriptor(nr, a1, a2).unwrap_or(u64::MAX);
@@ -1278,9 +1218,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         handles::SET_EVENT | handles::RESET_EVENT => {
             return handles::set_event(a1, nr == handles::SET_EVENT)
         }
-        #[cfg(target_arch = "x86_64")]
         toolhelp::CREATE | toolhelp::NEXT => return toolhelp::dispatch(nr, a1, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         handles::OPEN_PROCESS if protection::forbids_process(a3 as u32, a1 as u32) => {
             write_user_u32(last_error_address(), 5);
             return 0;
@@ -1300,36 +1238,24 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),
         handles::FLS_ALLOC..=handles::FLS_EXIT => return handles::fls(nr, a1, a2),
         handles::TLS_ALLOC..=handles::TLS_SET => return handles::tls(nr, a1 as u32, a2),
-        #[cfg(target_arch = "x86_64")]
         threads::DISABLE_THREAD_CALLS => return threads::disable_thread_calls(a1),
         threads::NEXT_DETACH => return threads::next_detach(a1),
-        #[cfg(target_arch = "x86_64")]
         threads::CREATE => return threads::create(regs),
-        #[cfg(target_arch = "x86_64")]
         threads::OPEN => return threads::open(a1 as u32, a2 as u32 != 0, a3 as u32),
-        #[cfg(target_arch = "x86_64")]
         threads::RESUME => return threads::resume(a1),
-        #[cfg(target_arch = "x86_64")]
         threads::SUSPEND => return threads::suspend(a1, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         remote::MEMORY => return remote::memory(a1, a2 as u32, a3),
-        #[cfg(target_arch = "x86_64")]
         debugger::SERVICE => return debugger::service(a1, a2, a3, a4),
         restrict::RESTRICT => return restrict::dispatch(a1 as u32, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         faults::SERVICE => return faults::service(a1, a2, regs.rsp),
-        #[cfg(target_arch = "x86_64")]
         threads::EXIT_CODE => return threads::exit_code(a1, a2),
-        #[cfg(target_arch = "x86_64")]
         threads::GET_INFORMATION | threads::SET_INFORMATION => {
             return threads::power_information(nr, a1, a2 as u32, a3, a4 as u32)
         }
-        #[cfg(target_arch = "x86_64")]
         threads::GET_PRIORITY | threads::SET_PRIORITY => {
             return threads::priority(nr, a1, a2 as i32)
         }
         WXE_PRIV_VIRTUAL_QUERY => return current_process_pd().map_or(0, |pd| query_image_memory(pd, a1, a2, a3)),
-        #[cfg(target_arch = "x86_64")]
         0x02fc | 0x02fd => return bad_pointer(a1, a2, nr == 0x02fd) as u64,
         WXE_PRIV_GET_MODULE_FILENAME_W | WXE_PRIV_GET_MODULE_FILENAME_A => {
             return crt::module_filename(
@@ -1382,7 +1308,6 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_NT_READ_FILE => overlapped::native(regs, a1, a2, false),
         WXE_NT_WRITE_FILE => overlapped::native(regs, a1, a2, true),
         WXE_NT_DELAY_EXECUTION => nt_delay_execution(a1, a2),
-        #[cfg(target_arch = "x86_64")]
         WXE_NT_QUERY_SECTION => sections::query_basic(regs),
         WXE_NT_QUERY_SYSTEM_INFORMATION => nt_query_system_information(a1 as u32, a2, a3 as u32, a4),
         WXE_NT_QUERY_SYSTEM_TIME => nt_query_system_time(a1),
@@ -1397,17 +1322,13 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             }
             status
         }
-        #[cfg(target_arch = "x86_64")]
         WXE_NT_FREE_VIRTUAL_MEMORY => {
             frees::measured(regs.rsp, a2, a3, a4, || nt_free_virtual_memory(a1, a2, a3, a4))
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        WXE_NT_FREE_VIRTUAL_MEMORY => nt_free_virtual_memory(a1, a2, a3, a4),
         WXE_NT_PROTECT_VIRTUAL_MEMORY => nt_protect_virtual_memory(regs, a1, a2, a3, a4),
         WXE_NT_QUERY_INFORMATION_PROCESS => {
             const HANDLE_TABLE: u64 = 58;
             let (status, size) = match a2 {
-                #[cfg(target_arch = "x86_64")]
                 HANDLE_TABLE if a1 == NT_CURRENT_PROCESS => write_handle_table(a3, a4),
                 _ => (nt_query_information_process(a1, a2, a3, a4), 48),
             };
@@ -1460,7 +1381,6 @@ fn system_info(out: u64) -> u64 {
 
 fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
     let own = process_handle == 0 || process_handle == NT_CURRENT_PROCESS;
-    #[cfg(target_arch = "x86_64")]
     let own = own || handles::is_current_process(process_handle);
     if own {
         // ExitProcess can be issued by any worker. Keep the leader waitable
@@ -1470,16 +1390,12 @@ fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
         crate::syscall::handlers::sys_exit(exit_status as u32);
         STATUS_SUCCESS
     } else {
-        #[cfg(target_arch = "x86_64")]
         return handles::terminate_process(process_handle, exit_status as u32);
-        #[cfg(not(target_arch = "x86_64"))]
-        STATUS_INVALID_HANDLE
     }
 }
 
 fn nt_terminate_thread(thread_handle: u64, exit_status: u64) -> u32 {
     if thread_handle == 0 || thread_handle == NT_CURRENT_THREAD {
-        #[cfg(target_arch = "x86_64")]
         {
             ui::finish_thread();
             registry_watch::finish_thread();
@@ -1728,7 +1644,6 @@ fn image_region(pd: u64, address: u64) -> Option<(u64, u64)> {
 // IsBadReadPtr / IsBadWritePtr are advisory snapshots only. No user
 // pointer validated here may be trusted by a later operation. Never read or
 // modify the application bytes, including mapped device or shared memory.
-#[cfg(target_arch = "x86_64")]
 fn bad_pointer(address: u64, bytes: u64, write: bool) -> bool {
     use crate::memory::virtual_mem;
     if bytes == 0 {
@@ -1764,12 +1679,10 @@ fn image_access(protection: u32) -> Option<u64> {
 }
 
 /// Protection of pages that may still be in their file.
-#[cfg(target_arch = "x86_64")]
 fn file_protection(access: u8) -> u32 {
     if access & 5 == 5 { 0x20 } else { u32::from(access & 1) * 2 } // PAGE_EXECUTE_READ, PAGE_READONLY
 }
 
-#[cfg(target_arch = "x86_64")]
 fn in_file(page: u64) -> bool {
     crate::task::scheduler::current_thread_page_directory()
         .and_then(|pd| crate::memory::vma::lazy_files::next(pd, page))
@@ -1801,7 +1714,6 @@ fn entry_protection(pte: u64) -> u32 {
 
 // A page-table hole alone is insufficient: reserved pages and image
 // padding have owners even before any physical pages are populated.
-#[cfg(target_arch = "x86_64")]
 fn query_free_memory(proc_pd: u64, page: u64, out: u64, len: u64) -> u64 {
     use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
     let pd = crate::memory::address::PhysAddr::new(proc_pd);
@@ -1849,12 +1761,10 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         .map(|(start, end, initial, prot, mapped)| {
             (start, end, initial, prot, if mapped { 0x40000 } else { MEM_PRIVATE })
         });
-    #[cfg(target_arch = "x86_64")]
     let region = region.or_else(|| sections::query_fixed(pd, page));
     // The PE loader maps the user stack eagerly, outside the private
     // reservation allocator. Use kernel-owned limits, never the writable
     // TEB fields. Exclude the guard and each worker's TLS/TEB storage.
-    #[cfg(target_arch = "x86_64")]
     let region = region.or_else(|| {
         let processes = WXE_PROCESSES.lock();
         let process = processes.iter().find(|p| p.pd == pd)?;
@@ -1889,16 +1799,12 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
     }
     let Some((allocation, end)) = image_region(pd, address) else {
-        #[cfg(target_arch = "x86_64")]
         return query_free_memory(pd, page, out, len);
-        #[cfg(not(target_arch = "x86_64"))]
-        return 0;
     };
     if len < 48 {
         return 0;
     }
     let base = address & !(PAGE_SIZE - 1);
-    #[cfg(target_arch = "x86_64")]
     let image_protection = |page| {
         use crate::memory::{virtual_mem::foreign, vma};
         if foreign::is_foreign(space) {
@@ -1908,7 +1814,6 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         }
     };
     // Protection of a page, and the end of the range that surely has it.
-    #[cfg(target_arch = "x86_64")]
     let mut extent = {
         use crate::memory::vma::lazy_files;
         let mut late = lazy_files::next(space, base);
@@ -1920,8 +1825,6 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
             _ => (image_protection(page), page + PAGE_SIZE),
         }
     };
-    #[cfg(not(target_arch = "x86_64"))]
-    let mut extent = |page| (image_protection(page), page + PAGE_SIZE);
     let (prot, mut next) = extent(base);
     if prot == 0 {
         return 0;
@@ -1971,7 +1874,6 @@ fn nt_protect_virtual_memory(
         return STATUS_DYNAMIC_CODE_BLOCKED;
     }
     // PE images have private frames.
-    #[cfg(target_arch = "x86_64")]
     if let Some((_, limit)) = current_process_pd().and_then(|pd| image_region(pd, addr)) {
         let start = addr & !(PAGE_SIZE - 1);
         if size == 0 || size > limit - addr {
@@ -2005,10 +1907,7 @@ fn nt_protect_virtual_memory(
         let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
             return STATUS_INVALID_HANDLE;
         };
-        #[cfg(target_arch = "x86_64")]
         let view = sections::protect(pd.as_u64(), addr, size, new_protect as u32);
-        #[cfg(not(target_arch = "x86_64"))]
-        let view = None::<Result<u32, u32>>;
         if let Some(changed) = view {
             match changed {
                 Ok(old) if write_user_u32(old_protect_ptr, old) => {}
@@ -2044,7 +1943,6 @@ fn nt_protect_virtual_memory(
 
 /// The host of a bare API set name without a file of its own. PE32 processes
 /// already take every system import from their mapped runtime.
-#[cfg(target_arch = "x86_64")]
 fn unmapped_contract(name: &str) -> Option<&'static str> {
     if name.contains(['/', '\\', ':']) {
         return None;
@@ -2055,7 +1953,6 @@ fn unmapped_contract(name: &str) -> Option<&'static str> {
 }
 
 /// A name that a contract's own file lacks, from the library of its family.
-#[cfg(target_arch = "x86_64")]
 fn contract_export(base: u64, name: &str) -> Option<u64> {
     let library = {
         let pd = current_process_pd()?;
@@ -2096,7 +1993,6 @@ fn wxe_get_module_handle(name_ptr: u64, wide: bool) -> u64 {
     } else {
         None
     };
-    #[cfg(target_arch = "x86_64")]
     let wanted = unmapped_contract(&raw).map(String::from).unwrap_or(wanted);
     let table = WXE_PROCESSES.lock();
     let Some(proc) = table.iter().find(|proc| proc.pd == pd) else {
@@ -2182,7 +2078,6 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
     }
     #[allow(unused_mut)]
     let mut error = 126; // ERROR_MOD_NOT_FOUND
-    #[cfg(target_arch = "x86_64")]
     if let Some(name) = read_wxe_string(name_ptr, wide) {
         let contract = unmapped_contract(&name);
         let name = contract.map(String::from).unwrap_or(name);
@@ -2209,14 +2104,12 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
     0
 }
 
-#[cfg(target_arch = "x86_64")]
 fn assembly_native(pd: u64, dll: &str) -> Option<String> {
     let table = WXE_PROCESSES.lock();
     let process = table.iter().find(|p| p.pd == pd)?;
     process.assemblies.iter().find(|(name, _)| name == dll).map(|(_, path)| path.clone())
 }
 
-#[cfg(target_arch = "x86_64")]
 fn package_or_local(pd: u64, app: &str, name: &str) -> String {
     let path = alloc::format!("{app}/{name}");
     if matches!(crate::fs::vfs::lstat(&path), Err(crate::fs::vfs::FsError::NotFound)) {
@@ -2227,20 +2120,17 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
 
 /// The program's own copy of a library that some setup also put into System32.
 /// The libraries of WXE itself are always the ones to use.
-#[cfg(target_arch = "x86_64")]
 fn beside_program(app: &str, name: &str, system: &str) -> Option<String> {
     let local = alloc::format!("{app}/{name}");
     (!app.is_empty() && crate::fs::vfs::stat(&local).is_ok() && crate::task::loader::foreign_library(system))
         .then_some(local)
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn application_d3d11(pd: u64, name: &str) -> bool {
     matches!(name, "d3d11.dll" | "dxgi.dll") &&
         WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.local_d3d11)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bare: bool, default: u64,
     error: &mut u32) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
@@ -2405,7 +2295,6 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
                 name: dll.clone(),
             });
         }
-        #[cfg(target_arch = "x86_64")]
         debugger::library_loaded(base);
         pending.pop();
         if pending.is_empty() || entry != 0 {
@@ -2446,9 +2335,7 @@ fn assembly_file(name: u64, out: u64, capacity: u32) -> u32 {
 
 fn plugin_failure(base: u64) -> u64 {
     if let Some(pd) = current_process_pd() {
-        #[cfg(target_arch = "x86_64")]
         let loader = threads::loader(pd);
-        #[cfg(target_arch = "x86_64")]
         let _guard = loader.as_ref().map(|l| l.lock());
         let mut table = WXE_PROCESSES.lock();
         if let Some(proc) = table.iter_mut().find(|p| p.pd == pd) {
@@ -2457,7 +2344,6 @@ fn plugin_failure(base: u64) -> u64 {
             if let Some(module) = proc.modules.iter_mut().find(|m| m.base == base) {
                 module.name.clear();
             }
-            #[cfg(target_arch = "x86_64")]
             proc.workers.modules.retain(|m| m.base != base);
         }
     }
@@ -2476,14 +2362,12 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
         read_user_cstr_owned(proc_name_or_ordinal, MAX_WXE_SYMBOL_BYTES)
             .and_then(|name| {
                 let found = resolve_user_export_by_name(module_base, &name, 0);
-                #[cfg(target_arch = "x86_64")]
                 let found = found.or_else(|| contract_export(module_base, &name));
                 found
             })
     };
     address.unwrap_or_else(|| {
         // Delay loaders report this thread error if an optional import is absent.
-        #[cfg(target_arch = "x86_64")]
         if proc_name_or_ordinal <= 0xFFFF {
             crate::serial_println!("wxe: no export #{} in module {:#x}", proc_name_or_ordinal, module_base);
         } else if let Some(name) = read_user_cstr_owned(proc_name_or_ordinal, MAX_WXE_SYMBOL_BYTES) {
@@ -2922,7 +2806,6 @@ fn nt_query_information_process(
 
 /// ProcessHandleTable: the handle values of the caller as 32-bit numbers.
 /// Returns the status and the bytes that the whole list takes.
-#[cfg(target_arch = "x86_64")]
 fn write_handle_table(ptr: u64, len: u64) -> (u32, u32) {
     let bytes: Vec<u8> = handles::own_handles().into_iter().flat_map(u32::to_le_bytes).collect();
     let status = if len < bytes.len() as u64 {
@@ -3079,7 +2962,6 @@ fn last_error_address() -> u64 {
 }
 
 fn current_process_teb_base() -> u64 {
-    #[cfg(target_arch = "x86_64")]
     {
         let teb = if crate::task::scheduler::current_thread_abi()
             == crate::task::abi::AbiPersonality::WindowsI386
@@ -3275,7 +3157,6 @@ fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
 
 /// A null lpEnvironment copies the caller's current Windows variables,
 /// including SetEnvironmentVariable updates since the PEB was created.
-#[cfg(target_arch = "x86_64")]
 fn inherited_environment() -> Option<Vec<String>> {
     let entries: Vec<String> = core::str::from_utf8(&variables_of(current_process_pd()?)).ok()?
         .split_terminator('\0').map(String::from).collect();
@@ -3297,7 +3178,6 @@ fn variables_of(pd: u64) -> Vec<u8> {
 
 /// Create a new WXE address space. The regular Windows loader enforces
 /// file access, PE validation, identity and capabilities for the child.
-#[cfg(target_arch = "x86_64")]
 fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(u16, u16)>) -> u64 {
     use crate::task::{loader, scheduler};
     // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
@@ -3398,9 +3278,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         pty_id: scheduler::current_thread_pty_id(),
         ..loader::SpawnStdio::NONE
     } };
-    #[cfg(target_arch = "x86_64")]
     let mut handle = 0;
-    #[cfg(target_arch = "x86_64")]
     let result = {
         // Copy once. The descriptors and object slots must be selected by
         // the same list even when the parent has multiple active threads.
@@ -3446,15 +3324,10 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             (mode & 0x4000 != 0).then_some(
                 if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }), service)
     };
-    #[cfg(not(target_arch = "x86_64"))]
-    let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio, service);
-    #[cfg(not(target_arch = "x86_64"))]
-    let handle = 0u64;
     match result {
         Ok(tid) => tid as u64 | handle << 32,
         Err(e) => {
             crate::serial_verbose_println!("wxe: child image rejected ({}): {}", e, path);
-            #[cfg(target_arch = "x86_64")]
             if e == loader::JOB_FULL {
                 write_user_u32(last_error_address(), 1816); // ERROR_NOT_ENOUGH_QUOTA
             }
@@ -3485,7 +3358,6 @@ fn dos_path_to_native(path: &str) -> Option<String> {
             native = alloc::format!("{}/Windows/System32{}", WXE_DRIVE_C_ROOT, rest);
         }
     }
-    #[cfg(target_arch = "x86_64")]
     let native = appv::view(native);
     Some(native)
 }
@@ -3602,7 +3474,7 @@ fn read_user_export_directory(module_base: u64) -> Option<UserExportDirectory> {
     let opt = coff + 20;
     // The directory count and the directories move with the optional header.
     let dirs = match (read_user_u16(coff)?, read_user_u16(opt)?) {
-        (0x8664, 0x20B) => opt + 112,
+        (crate::task::loader::WINDOWS_MACHINE, 0x20B) => opt + 112,
         (0x014C, 0x10B) => opt + 96,
         _ => return None,
     };
@@ -3718,7 +3590,6 @@ fn resolve_user_forwarder(target: &str, depth: u32) -> Option<u64> {
 
 /// Register a dependency that needs neither TLS nor a DllMain call.
 /// Reserve one entry for the importing plugin.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn register_leaf_module(module: WxeProcessModuleInit) -> Option<()> {
     let pd = current_process_pd()?;
     let name = normalize_module_name(&module.name);
@@ -3794,6 +3665,7 @@ fn write_io_status(ptr: u64, status: u32, information: u64) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
     if one_based_arg <= 4 {
         return None;
@@ -3801,6 +3673,8 @@ fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
     let offset = 8 + 32 + (one_based_arg as u64 - 5) * 8;
     read_user_u64(regs.rsp.checked_add(offset)?)
 }
+#[cfg(target_arch = "aarch64")]
+use arm64::argument as stack_arg;
 
 fn read_user_u16(ptr: u64) -> Option<u16> {
     let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, 2, 2)?;

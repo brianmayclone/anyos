@@ -1183,14 +1183,12 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
 }
 
 /// Request cooperative process termination through a WXE job or child handle.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn terminate_windows_child(tid: u32, code: u32) -> bool {
     terminate_windows(code, |sched| super::wait::owned_windows_child(sched, tid))
 }
 
 /// The same for a process whose handle grants it, named by its first thread
 /// and address space.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn terminate_windows_process(pid: u32, pd: u64, code: u32) -> bool {
     terminate_windows(code, |sched| {
         let idx = sched.find_idx(pid)?;
@@ -1200,7 +1198,6 @@ pub(crate) fn terminate_windows_process(pid: u32, pd: u64, code: u32) -> bool {
 }
 
 /// End all processes of a job and of the jobs inside it.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn terminate_job(id: u32, code: u32) {
     let member = |sched: &super::Scheduler| {
         sched.threads.iter().position(|t| {
@@ -1214,14 +1211,12 @@ pub(crate) fn terminate_job(id: u32, code: u32) {
 
 /// Status that ended a process from outside. Unlike `exit_code` it stays when
 /// the parent has collected its status.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_exit_request(pid: u32) -> Option<u32> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
     sched.threads[sched.find_idx(pid)?].windows_exit_requested
 }
 
-#[cfg(target_arch = "x86_64")]
 fn terminate_windows(code: u32, find: impl FnOnce(&super::Scheduler) -> Option<usize>) -> bool {
     let kicks = {
         let mut guard = SCHEDULER.lock();

@@ -135,7 +135,7 @@ fn new_address(size: u64) -> Option<u64> {
     const GRANULARITY: u64 = 65536;
     let _ = NEXT.compare_exchange(
         0,
-        AREA + ((unsafe { core::arch::x86_64::_rdtsc() } >> 4) & 0xf_ffff) * GRANULARITY,
+        AREA + ((super::seed() >> 4) & 0xf_ffff) * GRANULARITY,
         Ordering::AcqRel,
         Ordering::Acquire,
     );

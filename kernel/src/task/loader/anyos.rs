@@ -174,6 +174,6 @@ pub fn exec_current_process(data: alloc::vec::Vec<u8>, args: &str) -> &'static s
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        jump_to_user_mode(result.entry, user_stack, 0);
+        jump_to_user_mode(result.entry, user_stack, 0, 0, 0);
     }
 }

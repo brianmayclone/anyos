@@ -83,7 +83,7 @@ fn page_access(pd: PhysAddr, address: u64, data: &mut [u8], write: bool) -> Resu
             Access::Done => {
                 if flush {
                     virtual_mem::finish_cow_writes();
-                    crate::arch::x86::smp::flush_every_address_space();
+                    crate::arch::hal::flush_every_address_space();
                 }
                 return Ok(());
             }

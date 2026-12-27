@@ -1140,7 +1140,7 @@ pub fn exec_current_linux_process(
 
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        jump_to_user_mode(result.entry, result.stack_top, 0)
+        jump_to_user_mode(result.entry, result.stack_top, 0, 0, 0)
     }
 
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]

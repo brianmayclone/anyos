@@ -20,7 +20,6 @@ pub(super) fn command(handle: u64, parts: u64, buffer: u64, room: u64) -> Result
         Object::Event { access, .. } => (Kind::Event, *access),
         Object::Mutex { access, .. } => (Kind::Mutex, *access),
         Object::Semaphore { access, .. } => (Kind::Semaphore, *access),
-        #[cfg(target_arch = "x86_64")]
         Object::Section(_, access) => (Kind::Section, *access),
         _ => return Err(50),
     };

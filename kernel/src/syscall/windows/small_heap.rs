@@ -68,7 +68,6 @@ impl Pool {
         Some(base + slot as u64 * stride)
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(super) fn bounds(&self, page: u64) -> Option<(u64, u64)> {
         if self.pages.contains_key(&page) {
             return Some((page, page + PAGE_SIZE));

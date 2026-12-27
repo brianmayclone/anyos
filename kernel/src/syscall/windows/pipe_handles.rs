@@ -24,7 +24,6 @@ pub(super) fn grants(fd: u32, desired: u32) -> Option<bool> {
 }
 
 /// Copy the end into the table of another Windows process. The source stays.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn send(
     fd: u32, inherit: bool, child_pd: u64, token: &Arc<Life>, files: &Spinlock<FdTable>,
 ) -> Result<u32, u32> {

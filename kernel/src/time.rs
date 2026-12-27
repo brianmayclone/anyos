@@ -60,7 +60,6 @@ pub fn wall_clock_unix_secs() -> u64 {
 
 /// Convert a scheduler timestamp (milliseconds since boot) using the same
 /// RTC epoch for every query, including repeated process-time requests.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn unix_ms_at_boot_ms(ms: u64) -> u64 {
     if !INITIALISED.load(Ordering::Acquire) {
         let _ = wall_clock_unix_ms();

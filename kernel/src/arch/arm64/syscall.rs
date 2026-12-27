@@ -20,6 +20,8 @@ pub extern "C" fn arm64_syscall(frame: &mut ExceptionFrame) {
     let abi = crate::task::scheduler::current_thread_abi();
     frame.x[0] = if abi.is_linux() {
         crate::syscall::linux::arm64::dispatch(abi, frame)
+    } else if abi == crate::task::abi::AbiPersonality::WindowsX86_64 {
+        with_interrupts(|| crate::syscall::windows::arm64::call(frame))
     } else if frame.x[8] as u32 == SYS_FORK {
         with_interrupts(|| fork(frame))
     } else {

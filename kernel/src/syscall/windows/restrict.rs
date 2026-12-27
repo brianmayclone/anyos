@@ -40,7 +40,6 @@ const ACTING_SHIFT: u32 = 20;
 /// 20 protects the process `handle` from others before it runs.
 /// 17 finds the job with the name at `bits`, or creates it if `handle` is not 0. Bit 32
 /// of the answer says that it was there.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
     match run(op, handle, bits) {
         Ok(value) => value,
@@ -80,7 +79,6 @@ pub(super) fn image_blocked(path: &str, approved: bool) -> bool {
         && rules(0).is_some_and(|rules| rules & RULE_SIGNED_IMAGES != 0)
 }
 
-#[cfg(target_arch = "x86_64")]
 fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
     let own = scheduler::current_tid();
     let limits = |tid| scheduler::thread_limits(tid).ok_or(6u32);
@@ -114,7 +112,6 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
             let limits = limits(handles::first_thread(handle, LIMITED_QUERY)?)?;
             Ok(limits.current.bits() | u64::from(limits.acting) << ACTING_SHIFT | VALID)
         }
-        #[cfg(target_arch = "x86_64")]
         20 => super::protection::protect(handle).map(|()| 1),
         9 => scheduler::create_job(space()?).map(u64::from).ok_or(8),
         10 => scheduler::join_job(space()?, bits as u32, handles::first_thread(handle, JOIN_JOB)?).map(|()| 1),

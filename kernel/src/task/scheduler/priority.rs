@@ -40,7 +40,6 @@ pub(crate) fn linux_schedule(tid: u32, op: LinuxSchedule) -> Result<(bool, u8), 
 
 /// Apply EcoQoS through the same low-preemption and efficient-core selection
 /// used for batch work. Leave the thread's numeric priority and affinity intact.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_power_policy(tid: u32, update: Option<Option<bool>>) -> Option<Option<bool>> {
     use crate::task::{abi::AbiPersonality, thread::ThreadState};
     let mut guard = SCHEDULER.lock();
@@ -62,7 +61,6 @@ pub(crate) fn windows_power_policy(tid: u32, update: Option<Option<bool>>) -> Op
 }
 
 /// The execution speed preference of a whole process
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_process_power(space: u64, policy: Option<bool>) {
     let mut guard = SCHEDULER.lock();
     let Some(sched) = guard.as_mut() else { return };
