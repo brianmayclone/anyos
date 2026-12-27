@@ -4,8 +4,9 @@
     compare-kernel.py OLD.elf NEW.elf [--list N]
 
 Both have to come from "build-kernel.sh x86-compare". Addresses are replaced
-by names, so code that only moved counts as equal. The contents of read-only
-data and of variables are not compared. Ends with 1 if there is a difference.
+by names, so code that only moved counts as equal. Constants without a name of
+their own count by their contents. Other read-only data and variables are not
+compared. Ends with 1 if there is a difference.
 """
 import bisect
 import collections
@@ -17,13 +18,27 @@ import sys
 HASH = re.compile(r"\s*\(?\.llvm\.\d+\)?")
 LINE = re.compile(r"\s*([0-9a-f]+):\s+(\S+)\s*(.*)")
 # The compiler names constants after the unit that holds them. Moving code
-# between files changes that name, but neither the number nor the constant.
+# between files changes that name, and sometimes the number, not the constant.
 UNIT = re.compile(r"\banon\.[0-9a-f]{32}\.")
 NUMBER = re.compile(r"-?0x[0-9a-f]+")
 
 
 def run(*command):
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def joined(lines):
+    """Puts a comment that has a line of its own behind its instruction."""
+    last = ""
+    for line in lines:
+        if line.lstrip().startswith("#"):
+            last = last.rstrip("\n") + " " + line.lstrip()
+            continue
+        if last:
+            yield last
+        last = line
+    if last:
+        yield last
 
 
 class Kernel:
@@ -34,6 +49,7 @@ class Kernel:
             self.symbols.append((int(address, 16), UNIT.sub("anon.", HASH.sub("", name))))
         self.starts = [address for address, _ in self.symbols]
         self.code = []
+        self.constants = {}
         low, high = 1 << 64, 0
         for line in run("llvm-readelf", "-SW", path).splitlines():
             m = re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\S+\s+(\S*)", line)
@@ -43,8 +59,42 @@ class Kernel:
                 if "X" in m[4]:
                     self.code.append((start, start + size))
         self.low, self.high = low, high
+        self.constants = self.read_constants(path)
         self.functions = collections.defaultdict(list)
         self.read(path)
+
+    def read_constants(self, path):
+        """The digest of every constant that has only a number."""
+        with open(path, "rb") as file:
+            image = file.read()
+        parts = []
+        for line in run("llvm-readelf", "-lW", path).splitlines():
+            m = re.match(r"\s*LOAD\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x[0-9a-f]+\s+0x([0-9a-f]+)", line)
+            if m:
+                parts.append(tuple(int(x, 16) for x in m.groups()))
+        found = {}
+        for line in run("llvm-nm", "-S", "--defined-only", path).splitlines():
+            fields = line.split()
+            if len(fields) != 4 or not UNIT.search(fields[3]):
+                continue
+            start, size = int(fields[0], 16), int(fields[1], 16)
+            for offset, address, length in parts:
+                if address <= start and start + size <= address + length:
+                    data = image[offset + start - address :][:size]
+                    found[start] = f"constant:{self.contents(data)}"
+        return found
+
+    def contents(self, data):
+        """Addresses inside a constant are replaced by names as well."""
+        digest = hashlib.sha1()
+        for i in range(0, len(data), 8):
+            word = data[i : i + 8]
+            value = int.from_bytes(word, "little")
+            if len(word) == 8 and self.low <= value < self.high:
+                name = self.name(value)
+                word = ("data" if name.startswith("anon.") else name).encode()
+            digest.update(word)
+        return digest.hexdigest()
 
     def name(self, address):
         i = bisect.bisect_right(self.starts, address) - 1
@@ -54,7 +104,7 @@ class Kernel:
         if any(a <= address < b for a, b in self.code):
             return f"{name}+{address - start:#x}"
         # Constants have no names of their own, so only exact hits count.
-        return name if start == address else "data"
+        return self.constants.get(start, name) if start == address else "data"
 
     def read(self, path):
         name, start, digest, size = None, 0, None, 0
@@ -68,7 +118,7 @@ class Kernel:
             return self.name(value)
 
         process = subprocess.Popen(["llvm-objdump", "-d", "-C", "--no-show-raw-insn", path], stdout=subprocess.PIPE, text=True)
-        for line in process.stdout:
+        for line in joined(process.stdout):
             if line.endswith(">:\n"):
                 if name:
                     self.functions[name].append((digest.hexdigest(), size))
@@ -79,7 +129,12 @@ class Kernel:
             m = LINE.match(line)
             if not m or not name:
                 continue
+            # Fills the gap to the next function, however long that is.
+            if m[2] == "int3":
+                continue
             operands, _, target = m[3].partition("#")
+            # "imm = ..." only repeats the number, the address comes after it.
+            target = target.rpartition("#")[2]
             if target and "(%rip)" in operands:
                 operands = re.sub(r"-?0x[0-9a-f]+\(%rip\)", target.split("<")[0].strip(), operands)
             else:
