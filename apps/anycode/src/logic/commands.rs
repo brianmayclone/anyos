@@ -707,6 +707,7 @@ pub fn build() {
         s.output.clear();
         s.diagnostics.clear();
         s.build_output_buffer.clear();
+        s.debug.ended = None;
         let active_file = s
             .file_mgr
             .active_file()
@@ -2987,12 +2988,7 @@ pub fn poll_live_check() {
     {
         let s = app();
         if let Some(ref mut proc) = s.live_check_process {
-            let mut buf = [0u8; 1024];
-            while let Some(n) = proc.poll_output(&mut buf) {
-                if let Ok(text) = core::str::from_utf8(&buf[..n]) {
-                    s.live_check.output_buffer.push_str(text);
-                }
-            }
+            s.live_check.output_buffer.push_str(&proc.read());
             if proc.check_finished().is_some() {
                 finished_output = Some(s.live_check.output_buffer.clone());
                 s.live_check_process = None;
@@ -3310,6 +3306,7 @@ fn execute(task: &tasks::Task, keep_output: bool) {
     }
     forget_problems();
     s.build_output_buffer.clear();
+    s.debug.ended = None;
 
     let msg = format!("$ {}", task.display_label);
     s.output.append_line(&msg);

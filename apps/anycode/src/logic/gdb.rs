@@ -254,10 +254,25 @@ pub struct Frame {
     pub address: String,
 }
 
+impl Frame {
+    fn position(&self) -> u64 {
+        u64::from_str_radix(self.address.trim_start_matches("0x"), 16).unwrap_or(0)
+    }
+
+    /// Whether the program came from `before` without leaving its line.
+    /// Going back in the code is another round of a loop, or another call.
+    fn continues(&self, before: &Frame) -> bool {
+        self.line == before.line
+            && self.function == before.function
+            && self.file_path == before.file_path
+            && self.position() > before.position()
+    }
+}
+
 /// The rest of a kernel stack belongs to the program that called the kernel.
 /// Its values are no callers.
 fn stack_depth(frames: &[Frame]) -> usize {
-    let address = |f: &Frame| u64::from_str_radix(f.address.trim_start_matches("0x"), 16).unwrap_or(0);
+    let address = Frame::position;
     const KERNEL: u64 = 0xffff_8000_0000_0000;
     let end = frames.windows(2).position(|f| address(&f[0]) >= KERNEL && address(&f[1]) < KERNEL && f[1].file_path.is_empty());
     end.map_or(frames.len(), |i| i + 1)
@@ -343,6 +358,8 @@ const MOST_WATCHED: u32 = 32;
 #[derive(Clone, Debug)]
 enum Ask {
     Ignore,
+    /// Stop where the program begins.
+    Entry,
     Program,
     Connect,
     Resume,
@@ -430,6 +447,8 @@ pub struct Gdb {
     unknown: bool,
     /// Stopped only to change breakpoints, goes on by itself.
     silent: bool,
+    /// The running step to the next line, and where it began.
+    step: Option<(&'static str, Frame)>,
     open: Vec<String>,
     before: Vec<(String, String)>,
     objects: u32,
@@ -437,7 +456,8 @@ pub struct Gdb {
     pub attached: bool,
     stop_at_main: bool,
     /// The first function, with options for its breakpoint.
-    entry: &'static str,
+    /// Function where the program begins. Without it, `main` is taken.
+    entry: String,
     /// Functions that end the program after a failure.
     ends: &'static [&'static str],
     /// Symbols of a kernel, which the machine provides before it waits.
@@ -497,7 +517,7 @@ impl Gdb {
         gdb.send(Ask::Ignore, "-gdb-set osabi none");
         gdb.send(Ask::Ignore, "-gdb-set architecture i386:x86-64");
         gdb.send(Ask::Program, &format!("-gdb-set solib-search-path {folder}"));
-        gdb.entry = "-f anyos_module_init";
+        gdb.entry = String::from("-f anyos_module_init");
         gdb.kernel = Some(format!("{folder}/kernel.sym"));
         gdb
     }
@@ -509,7 +529,7 @@ impl Gdb {
         gdb.view.can_watch = false;
         gdb.send(Ask::Ignore, "-gdb-set osabi none");
         gdb.send(Ask::Program, &format!("-file-exec-and-symbols {}", quote(program)));
-        gdb.entry = "kernel_main";
+        gdb.entry = String::from("kernel_main");
         gdb
     }
 
@@ -536,13 +556,14 @@ impl Gdb {
             given_up: Vec::new(),
             unknown: false,
             silent: false,
+            step: None,
             open: Vec::new(),
             before: Vec::new(),
             objects: 0,
             register_names: Vec::new(),
             attached: false,
             stop_at_main: false,
-            entry: "main",
+            entry: String::from("main"),
             ends: &[],
             kernel: None,
             socket: String::from(socket),
@@ -606,8 +627,15 @@ impl Gdb {
     /// Go ends a program by itself when nothing handles a panic. It has to stop
     /// before that.
     pub fn go_program(&mut self) {
-        self.entry = "main.main";
+        self.entry = String::from("main.main");
         self.ends = &[GO_PANIC, GO_FATAL];
+    }
+
+    /// `main` alone is the start of Rust itself, which has no source text. The
+    /// one of the program is in a module with the name of its file.
+    pub fn rust_program(&mut self, program: &str) {
+        let name = program.rsplit('/').next().unwrap_or(program);
+        self.entry = format!("{}::main", name.replace('-', "_"));
     }
 
     fn send(&mut self, ask: Ask, command: &str) {
@@ -634,7 +662,7 @@ impl Gdb {
         self.place_breakpoints();
         if self.stop_at_main {
             let command = format!("-break-insert -t {}", self.entry);
-            self.send(Ask::Ignore, &command);
+            self.send(Ask::Entry, &command);
         }
         for function in self.ends {
             self.send(Ask::Ignore, &format!("-break-insert {function}"));
@@ -650,8 +678,32 @@ impl Gdb {
             return false;
         }
         self.remember();
+        self.step = None;
         let command = format!("{command} --thread {}", self.thread);
         self.send(Ask::Resume, &command);
+        true
+    }
+
+    /// A step to the next line.
+    fn step_line(&mut self, command: &'static str) -> bool {
+        let from = self.frames.first().cloned();
+        let sent = self.run(command);
+        if sent {
+            self.step = from.map(|frame| (command, frame));
+        }
+        sent
+    }
+
+    /// The code of one line can lie in several pieces, as with the macros of
+    /// Rust. GDB stops at each of them.
+    fn same_line(&mut self, reason: &str, answer: &Item) -> bool {
+        let Some((command, from)) = self.step.take() else { return false };
+        let Some(frame) = answer.get("frame").map(|f| self.read_frame(f)) else { return false };
+        if reason != "end-stepping-range" || answer.number("thread-id") != self.thread || !frame.continues(&from) {
+            return false;
+        }
+        self.send(Ask::Resume, &format!("{command} --thread {}", self.thread));
+        self.step = Some((command, frame));
         true
     }
 
@@ -926,6 +978,12 @@ impl Gdb {
         let message = answer.string("msg");
         match ask {
             Ask::Ignore => return,
+            Ask::Entry => {
+                if failed && self.entry != "main" {
+                    self.send(Ask::Ignore, "-break-insert -t main");
+                }
+                return;
+            }
             Ask::Program if failed => return self.fail(message, events),
             Ask::Program => {
                 self.symbols = true;
@@ -1215,9 +1273,14 @@ impl Gdb {
             let code = match reason {
                 "exited-normally" => Some(0),
                 "exited" => u32::from_str_radix(answer.text("exit-code"), 8).ok(),
+                "exited-signalled" => super::program_end::signal_code(answer.text("signal-name")),
                 _ => None,
             };
             events.push(Event::Ended(code));
+            return;
+        }
+        if self.same_line(reason, answer) {
+            self.state = State::Running;
             return;
         }
         self.state = State::Stopped;
@@ -1327,11 +1390,11 @@ impl Engine for Gdb {
     }
 
     fn step_over(&mut self) -> bool {
-        self.run(if self.has_lines() { "-exec-next" } else { "-exec-next-instruction" })
+        if self.has_lines() { self.step_line("-exec-next") } else { self.run("-exec-next-instruction") }
     }
 
     fn step_into(&mut self) -> bool {
-        self.run(if self.has_lines() { "-exec-step" } else { "-exec-step-instruction" })
+        if self.has_lines() { self.step_line("-exec-step") } else { self.run("-exec-step-instruction") }
     }
 
     fn step_out(&mut self) -> bool {
@@ -1736,6 +1799,10 @@ mod tests {
                     gdb.ends = &[RUST_PANIC];
                 }
                 gdb.low_level = true;
+                if name.starts_with("entry") {
+                    gdb.rust_program(source.strip_suffix(".rs").unwrap());
+                    gdb.stop_at_main = true;
+                }
                 gdb.program_waits();
                 Some(Self { gdb, child, output, events: Vec::new() })
             }
@@ -1751,7 +1818,8 @@ mod tests {
                         let (first, rest) = text.split_at(at);
                         let token = first.lines().last().unwrap();
                         self.write(&first[..first.len() - token.len()]);
-                        self.write("-exec-run --start\n");
+                        // With a stop of its own there, even before that.
+                        self.write(if self.gdb.stop_at_main { "-interpreter-exec console starti\n" } else { "-exec-run --start\n" });
                         let mut seen = Vec::new();
                         while !String::from_utf8_lossy(&seen).contains("*stopped") {
                             seen.extend(self.output.recv_timeout(Duration::from_secs(20)).unwrap());
@@ -1806,6 +1874,32 @@ mod tests {
             s.stop("The condition cannot be checked here");
             assert!(s.gdb.step_over());
             s.stop("Step");
+        }
+
+        #[test]
+        fn a_start_with_a_stop_shows_the_first_line() {
+            let text = "fn main() {\n    let a = std::process::id();\n    println!(\"{a}\");\n}\n";
+            let Some(mut s) = Session::written("entry", "rustc", text, &[]) else { return };
+            s.stop("Breakpoint");
+            assert!(s.gdb.frames[0].file_path.ends_with(".rs"), "{:?}", s.gdb.frames[0]);
+            assert_eq!(s.gdb.frames[0].line, 1);
+            s.gdb.resume();
+            s.until("end", |s| s.events.iter().any(|e| matches!(e, Event::Ended(Some(0)))));
+        }
+
+        #[test]
+        fn a_step_leaves_the_line() {
+            let text = "fn main() {\n    let values = [3.0, 4.0];\n    for (i, value) in values.iter().enumerate() {\n        println!(\"{}: {value}\", i + 1);\n    }\n}\n";
+            let Some(mut s) = Session::written("line", "rustc", text, &[3]) else { return };
+            for _ in 0..2 {
+                s.stop("Breakpoint");
+                assert_eq!(s.gdb.frames[0].line, 3);
+                assert!(s.gdb.step_over());
+                s.stop("Step");
+                assert_eq!(s.gdb.frames[0].line, 2);
+                s.gdb.resume();
+            }
+            s.until("end", |s| s.events.iter().any(|e| matches!(e, Event::Ended(Some(0)))));
         }
 
         const CHANGING: &str = "\

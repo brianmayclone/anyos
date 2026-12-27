@@ -500,7 +500,7 @@ pub fn start_build_timer() {
         _ => {}
     }
     if s.build_timer_id == 0 {
-        s.build_timer_id = anyui::set_timer(100, poll_build_output);
+        s.build_timer_id = anyui::set_timer(50, poll_build_output);
     }
 }
 
@@ -512,20 +512,14 @@ pub fn stop_build_timer() {
     }
 }
 
+/// Of what a program wrote, for finding errors in it.
+const OUTPUT_KEPT: usize = 4 * 1024 * 1024;
+
 fn poll_build_output() {
     let s = app();
     if let Some(ref mut proc) = s.build_process {
-        let mut buf = [0u8; 16384];
-        let mut used = 0;
-        while used < buf.len() {
-            let Some(n) = proc.poll_output(&mut buf[used..]) else {
-                break;
-            };
-            used += n;
-        }
-        if used > 0 {
-            let visible = proc.output_filter.filter(&mut buf[..used]);
-            let mut text = String::from_utf8_lossy(&buf[..visible]).into_owned();
+        let mut text = proc.read();
+        if !text.is_empty() {
             if let Some(session) = &mut s.debug.session {
                 session.filter(&mut text);
             }
@@ -537,17 +531,12 @@ fn poll_build_output() {
                     .collect();
             }
             logic::commands::program_wrote(&text);
-            s.build_output_buffer.push_str(&text);
+            logic::ansi::add_limited(&mut s.build_output_buffer, &text, OUTPUT_KEPT);
             if proc.windows {
                 text = proc.launcher.filter(&text);
             }
             s.output.append(&text);
             logic::testing::output(&text);
-        }
-        // Checking completion closes the pipe. A full buffer can mean more
-        // output remains, so resume at the next tick before reaping the job.
-        if used == buf.len() {
-            return;
         }
         if let Some(exit_code) = proc.check_finished() {
             let exit_code = if proc.windows && exit_code == 0 {
@@ -559,7 +548,12 @@ fn poll_build_output() {
             } else {
                 exit_code
             };
-            let msg = anyos_std::i18n::tf("The program ended with code {}", &[&exit_code]);
+            let exit_code = logic::debugging::exit_code(exit_code);
+            let msg = if s.active_task_category == Some(tasks::TaskCategory::Build) {
+                String::from(anyos_std::i18n::t(if exit_code == 0 { "Build succeeded" } else { "Build failed" }))
+            } else {
+                logic::program_end::text(exit_code)
+            };
             s.output.append(&format!("\n[{}]\n", msg));
 
             // Parse diagnostics
@@ -586,10 +580,10 @@ fn poll_build_output() {
             }
 
             if s.active_task_category == Some(tasks::TaskCategory::Run) && !s.debug.active() {
-                s.status.set_analysis_status(&anyos_std::i18n::tf("The program ended with code {}", &[&exit_code]));
+                s.status.set_analysis_status(&msg);
             }
             if s.active_task_category == Some(tasks::TaskCategory::Build) {
-                s.status.set_analysis_status(anyos_std::i18n::t(if exit_code == 0 { "Build succeeded" } else { "Build failed" }));
+                s.status.set_analysis_status(&msg);
             }
             logic::debugging::exited(exit_code);
             logic::profiling::ended();

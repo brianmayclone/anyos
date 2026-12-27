@@ -5,24 +5,32 @@ use crate::logic::tasks::Task;
 use crate::util::path;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
-/// A running build/run process with pipe output capture.
 fn close_input(pipe: u32) {
     if pipe != 0 {
         anyos_std::ipc::pipe_close(pipe);
     }
 }
 
+/// More than this waits for the next round, so that the window keeps working.
+const READ_LIMIT: usize = 1024 * 1024;
+
+/// A running build/run process with pipe output capture.
 pub struct BuildProcess {
     pub tid: u32,
     pub pipe_id: u32,
+    /// How the process ended. Known before the last output is read.
+    status: Option<u32>,
+    /// The beginning of a character.
+    rest: Vec<u8>,
+    all_read: bool,
     /// Input of a driver test, else 0.
     input: u32,
     asked: bool,
     pub finished: bool,
     pub windows: bool,
-    pub output_filter: super::ansi::PlainOutput,
+    output_filter: super::ansi::PlainOutput,
     pub launcher: super::workspace::LauncherLines,
 }
 
@@ -54,6 +62,9 @@ impl BuildProcess {
         Some(Self {
             tid,
             pipe_id,
+            status: None,
+            rest: Vec::new(),
+            all_read: false,
             input,
             asked: false,
             finished: false,
@@ -71,32 +82,42 @@ impl BuildProcess {
         Self::spawn(&task.command, &task.args)
     }
 
-    /// Poll for new output from the pipe. Returns any available data.
-    pub fn poll_output(&mut self, buf: &mut [u8]) -> Option<usize> {
+    /// The new output as plain text.
+    pub fn read(&mut self) -> String {
         if self.finished {
-            return None;
+            return String::new();
         }
-        let n = anyos_std::ipc::pipe_read(self.pipe_id, buf);
-        if n == 0 || n == u32::MAX {
-            return None;
+        if self.status.is_none() {
+            let status = anyos_std::process::try_waitpid(self.tid);
+            self.status = (status != anyos_std::process::STILL_RUNNING && status != u32::MAX).then_some(status);
         }
-        Some(n as usize)
+        let mut data = Vec::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        self.all_read = false;
+        while data.len() < READ_LIMIT {
+            let n = anyos_std::ipc::pipe_read(self.pipe_id, &mut buf);
+            if n == 0 || n == u32::MAX {
+                self.all_read = true;
+                break;
+            }
+            data.extend_from_slice(&buf[..n as usize]);
+        }
+        let visible = self.output_filter.filter(&mut data);
+        self.rest.extend_from_slice(&data[..visible]);
+        super::ansi::take_text(&mut self.rest, self.status.is_some() && self.all_read)
     }
 
-    /// Check if the process has finished. Returns Some(exit_code) if done.
+    /// The exit code, once the process has ended and [`read`](Self::read) has
+    /// returned everything.
     pub fn check_finished(&mut self) -> Option<u32> {
         if self.finished {
             return Some(0);
         }
-        let status = anyos_std::process::try_waitpid(self.tid);
-        if status != anyos_std::process::STILL_RUNNING && status != u32::MAX {
-            self.finished = true;
-            anyos_std::ipc::pipe_close(self.pipe_id);
-            close_input(core::mem::take(&mut self.input));
-            Some(status)
-        } else {
-            None
-        }
+        let status = self.status.filter(|_| self.all_read)?;
+        self.finished = true;
+        anyos_std::ipc::pipe_close(self.pipe_id);
+        close_input(core::mem::take(&mut self.input));
+        Some(status)
     }
 
     /// Lets a driver test unload the driver. False if there is nothing to ask,

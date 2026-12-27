@@ -364,8 +364,8 @@ impl GitProcess {
         }
         let status = anyos_std::process::try_waitpid(self.tid);
         if status != anyos_std::process::STILL_RUNNING && status != u32::MAX {
-            self.finished = true;
             self.poll();
+            self.finished = true;
             anyos_std::ipc::pipe_close(self.pipe_id);
             if self.input != 0 {
                 anyos_std::ipc::pipe_close(self.input);

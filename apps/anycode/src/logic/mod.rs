@@ -22,6 +22,7 @@ pub mod app_install;
 pub mod app_project;
 pub mod dotnet;
 pub mod driver_project;
+pub mod program_end;
 pub mod kernel_project;
 pub mod diagnostic_pipeline;
 pub mod diagnostics;

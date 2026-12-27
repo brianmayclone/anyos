@@ -8743,5 +8743,7 @@
   "anyOS uses a copy from an earlier start.": "anyOS utilise une copie d’un démarrage précédent.",
   "anyOS uses the default settings.": "anyOS utilise les réglages par défaut.",
   "Could not save the file: the disk is full": "Impossible d’enregistrer le fichier : le disque est plein",
-  "Could not save the file: you may not change it": "Impossible d’enregistrer le fichier : vous ne pouvez pas le modifier"
+  "Could not save the file: you may not change it": "Impossible d’enregistrer le fichier : vous ne pouvez pas le modifier",
+  "The program crashed: {}": "Le programme a planté : {}",
+  "Stack overflow": "Dépassement de pile"
 }

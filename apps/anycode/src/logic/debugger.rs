@@ -332,6 +332,9 @@ impl Debugger {
         if crate::app().current_project.as_ref().is_some_and(|p| p.project_type == ProjectType::Go) {
             gdb.go_program();
         }
+        if crate::app().current_project.as_ref().is_some_and(|p| p.project_type == ProjectType::Cargo) && matches!(target, Target::Launch { .. }) {
+            gdb.rust_program(program);
+        }
         let attached = matches!(target, Target::Attach { .. });
         let printers = format!("{RUST}/lib/rustlib/etc");
         if path::exists(&format!("{}{printers}/gdb_lookup.py", workspace::LINUX)) {

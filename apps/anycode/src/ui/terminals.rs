@@ -364,7 +364,7 @@ impl Terminals {
                     if code == 0 && !item.stays {
                         done = Some(index);
                     } else {
-                        let note = tf("The program ended with code {}", &[&code]);
+                        let note = crate::logic::program_end::text(code);
                         item.buf.feed(format!("\r\n\x1b[0;90m{note}\x1b[0m\r\n").as_bytes());
                     }
                 }

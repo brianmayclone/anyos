@@ -6,7 +6,7 @@ use libanyui_client as ui;
 use super::debugger::{self, Debugger, Target};
 use super::debug_engine::Engine;
 use super::gdb::{Breakpoint, Event, Outcome, State};
-use super::{assist, build, commands, lsp, side_editor, tasks::TaskCategory, workloads};
+use super::{assist, build, commands, lsp, program_end, side_editor, tasks::TaskCategory, workloads};
 use crate::app;
 use crate::ui::{breakpoint_dialog, choice_dialog, debug_target_dialog, input_dialog, workloads_dialog};
 use crate::util::path;
@@ -38,6 +38,8 @@ pub struct Debugging {
     /// Start when the build is done. True stops at the first line.
     after_build: Option<Begin>,
     timer: u32,
+    /// How the program ended. Its server only says that something went wrong.
+    pub(super) ended: Option<u32>,
     /// The window does not show the newest data, since this many ticks.
     stale: Option<u32>,
     /// The place of the stop was not shown yet.
@@ -636,6 +638,7 @@ fn begin_session(target: Target) {
     s.output.clear_debug_console();
     s.web.forget();
     s.build_output_buffer.clear();
+    s.debug.ended = None;
     s.build_process = build::BuildProcess::spawn(server, &arguments);
     if s.build_process.is_none() {
         session.close();
@@ -684,11 +687,34 @@ pub fn end() {
     refresh();
 }
 
+/// The exit code of the program. `code` is what its server ended with.
+pub fn exit_code(code: u32) -> u32 {
+    let debug = &mut app().debug;
+    if let Some(session) = debug.session.as_mut().filter(|s| code != 0 && s.has_server()) {
+        // The server may be gone a moment before GDB has said why.
+        for _ in 0..20 {
+            let (events, gone) = session.poll();
+            let end = events.iter().find_map(|event| match event {
+                Event::Ended(code) => Some(*code),
+                _ => None,
+            });
+            if let Some(code) = end {
+                debug.ended = code;
+            }
+            if end.is_some() || gone {
+                break;
+            }
+            anyos_std::process::sleep(20);
+        }
+    }
+    debug.ended.take().filter(|_| code != 0).unwrap_or(code)
+}
+
 /// The program and its server are gone, maybe before GDB has said so.
 pub fn exited(code: u32) {
     if app().debug.session.as_ref().is_some_and(|s| s.has_server()) {
         end();
-        let text = tf("The program ended with code {}", &[&code]);
+        let text = program_end::text(code);
         note(&text);
         status(&text);
     }
@@ -831,8 +857,9 @@ fn poll() {
             }
             Event::Value(name, value) => assist::show_value(&name, value),
             Event::Ended(code) => {
+                s.debug.ended = code;
                 over = Some(match code {
-                    Some(code) => tf("The program ended with code {}", &[&code]),
+                    Some(code) => program_end::text(code),
                     None => String::from(t("The program was ended")),
                 })
             }

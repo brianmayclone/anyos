@@ -8647,5 +8647,7 @@
   "anyOS uses a copy from an earlier start.": "anyOS verwendet eine Kopie von einem früheren Start.",
   "anyOS uses the default settings.": "anyOS verwendet die Standardeinstellungen.",
   "Could not save the file: the disk is full": "Die Datei konnte nicht gespeichert werden: Die Platte ist voll",
-  "Could not save the file: you may not change it": "Die Datei konnte nicht gespeichert werden: Sie dürfen sie nicht ändern"
+  "Could not save the file: you may not change it": "Die Datei konnte nicht gespeichert werden: Sie dürfen sie nicht ändern",
+  "The program crashed: {}": "Das Programm ist abgestürzt: {}",
+  "Stack overflow": "Stapelüberlauf"
 }
