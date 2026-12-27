@@ -4,9 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.6640 (2026-12-27)
+
 - **The sign-in screen appears sooner**, because preparing the parts for Windows and Android programs no longer comes before it. The services of the system are ready earlier, too, and programs in other languages than English start with less reading. Settings no longer waits for a window that is not there.
-- **Windows programs, registry:** the registry now lies in one file for the computer and one for each user instead of many thousand small files. Frequently used entries stay in memory, up to a fixed limit, and changes are written together. An existing registry is taken over at the first start of a Windows program. If you go back to an older version of anyOS, it sees the entries from before this update.
-- **Microsoft Office:** the setup no longer ends with an error after it has installed everything. A Windows function was missing that it asks for at the very end.
+- **Windows programs, registry:** the registry now lies in one file for the computer and one for each user instead of many thousand small files. Frequently used entries stay in memory, up to a fixed limit, and changes are written together. In a virtual machine, installing Microsoft Office took 202 and 229 instead of 314 and 364 seconds. An existing registry is taken over at the first start of a Windows program. If you go back to an older version of anyOS, it sees the entries from before this update.
+- **Microsoft Office:** the setup no longer ends with an error after it has installed everything without an internet connection. A Windows function was missing that it asks for at the very end.
 - **anyOS Studio, large files and projects:** typing in a file with many thousand lines is as quick as in a short one, and undo keeps only what changed instead of whole copies of the text. A large folder opens without waiting for the search for names, which now goes on beside your work.
 - **anyOS Studio, Git:** a single change of a file can go into the next commit while the others wait (*Code > Stage or Unstage Change at Cursor*).
 - **anyOS Studio, Python:** hints and errors stay in the right place behind an emoji, and only the wrong name is marked instead of the rest of the line.
@@ -21,6 +23,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs, Visual C++:** a 32-bit program uses the runtime that its setup installed, as 64-bit programs already do.
 - **Windows programs on .NET 5 and later are faster** when they create many objects, because they now learn how large the caches of the processor are. A small test program needed about 80 instead of 810 ms.
 - **Windows programs start with less reading.** Before each start, anyOS read about 30 MB of its own system files to check them. It now does so when the system starts, and afterwards only looks for changes. Its settings now come with one request instead of about thirty, and two graphics libraries that wanted the same place in memory no longer have to be read twice.
+- **Visual Studio 2026** opens again faster after it was closed: its start window took about 4.6 instead of 5.6 seconds in a virtual machine, with less than half as much reading from the disk. The first start after switching on is not measurably faster.
 - **Frosted glass** behind menus, the menu bar and the Dock takes about a fifth of the processor time.
 - **Moving a large window** takes less processor time, because its shadow is drawn faster: about 1.1 instead of 2 ms for each picture in our test without a graphics card.
 - **3D programs of anyOS** such as Forger bring finished pictures into the window faster. Without a graphics card, this step took about 0.4 instead of 0.8 ms in a window of 1600x860.
