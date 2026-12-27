@@ -651,7 +651,7 @@ fn load_page_inner(
     LOADED_FRAMES.with_borrow_mut(|loaded| loaded.retain(|(owner, _, _)| *owner != page));
     eprintln!("[surf-host] loading: {}", url);
     eprintln!("[surf-host] image backend: {:?}", image_backend);
-    let (html, base_url) = fetch_page(url, cookies);
+    let (html, base_url) = fetch_page(url, cookies, None);
     eprintln!("[surf-host] got {} bytes HTML", html.len());
 
     // Clear old page state including stylesheets so no styles bleed across pages.
@@ -1085,6 +1085,7 @@ fn load_frames_within(
         if !LOADED_FRAMES.with_borrow_mut(|loaded| loaded.insert(key)) {
             continue;
         }
+        let referrer = page.referrer(Some(&src)).header(&url).unwrap_or_default();
         let image_key = libwebview::iframe_snapshot_key(node_id);
         eprintln!(
             "[surf-host] loading iframe snapshot: node={} {}x{} {}",
@@ -1098,6 +1099,7 @@ fn load_frames_within(
             image_backend,
             load_web_fonts,
             cookies,
+            Some(&referrer),
         ) {
             if !within.is_empty() {
                 changed |= wv.complete_embedded_frame(within, node_id, src.trim(), &url, pixels, (w, h), Some(frame));
@@ -1172,10 +1174,11 @@ fn render_iframe_snapshot(
     image_backend: ImageBackend,
     load_web_fonts: bool,
     cookies: &mut HostCookieJar,
+    referrer: Option<&str>,
 ) -> Option<(Vec<u32>, u32, u32, Box<libwebview::WebView>)> {
     let width = width.max(1);
     let height = height.max(1);
-    let (html, base_url) = fetch_page(url, cookies);
+    let (html, base_url) = fetch_page(url, cookies, referrer);
     let mut frame = libwebview::WebView::new_child_frame(width, height);
     frame.set_url(&base_url);
     if let Some(cookie_hdr) = cookies.cookie_header_for_url(&base_url) {
@@ -3235,7 +3238,8 @@ fn referrer_header(url: &str) -> Option<String> {
     own.get(url).unwrap_or(page).header(url)
 }
 
-fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
+/// `embedding` is the address that a frame tells about the page around it.
+fn fetch_page(url: &str, cookies: &mut HostCookieJar, embedding: Option<&str>) -> (String, String) {
     if url == "about:blank" {
         (
             String::from("<!doctype html><title>Surf Host</title><style>body{font:16px sans-serif;padding:32px;color:#202124} input{font:inherit;padding:8px;width:24em}</style><h1>Surf Host</h1><p>Enter a URL in the toolbar to start browsing.</p>"),
@@ -3265,10 +3269,13 @@ fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
             )
             .set("Accept-Language", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7")
             .set("Upgrade-Insecure-Requests", "1")
-            .set("Sec-Fetch-Dest", "document")
-            .set("Sec-Fetch-Mode", "navigate")
-            .set("Sec-Fetch-Site", "none")
-            .set("Sec-Fetch-User", "?1");
+            .set("Sec-Fetch-Dest", if embedding.is_some() { "iframe" } else { "document" })
+            .set("Sec-Fetch-Mode", "navigate");
+        request = match embedding {
+            None => request.set("Sec-Fetch-Site", "none").set("Sec-Fetch-User", "?1"),
+            Some("") => request,
+            Some(page) => request.set("Referer", page),
+        };
         if let Some(cookie_hdr) = cookies.cookie_header_for_url(&full_url) {
             eprintln!("[surf-host] sending cookies: {} bytes", cookie_hdr.len());
             request = request.set("Cookie", &cookie_hdr);
