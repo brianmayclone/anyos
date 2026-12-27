@@ -76,3 +76,9 @@ EXPORTS
     WSALookupServiceEnd
     WSAGetOverlappedResult
     WxeCancelSocket
+    getnameinfo
+    GetHostNameW
+    WSADuplicateSocketW
+    gethostbyaddr @51
+    getservbyname @55
+    getservbyport @56

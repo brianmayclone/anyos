@@ -921,6 +921,27 @@ LookupAccountSidW(const u16 *system, const u8 *id, u16 *name, u32 *name_len,
     return 1;
 }
 
+#ifdef _M_X64
+DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+__declspec(dllexport) int LookupAccountSidA(const char *system, const u8 *id, char *name, u32 *name_len, char *domain, u32 *domain_len, u32 *use) {
+    if (!name_len || !domain_len || !use) return error(87);
+    if (system && *system && !(system[0] == '.' && !system[1])) return error(50);
+    u16 account[257], authority[257];
+    u32 n = 257, m = 257;
+    if (!LookupAccountSidW(NULL, id, account, &n, authority, &m, use)) return 0;
+    const u32 names = (u32)WideCharToMultiByte(0, 0, account, -1, NULL, 0, NULL, NULL);
+    const u32 domains = (u32)WideCharToMultiByte(0, 0, authority, -1, NULL, 0, NULL, NULL);
+    if (!name || !domain || *name_len < names || *domain_len < domains) {
+        *name_len = names, *domain_len = domains;
+        return error(122);
+    }
+    WideCharToMultiByte(0, 0, account, -1, name, (int)names, NULL, NULL);
+    WideCharToMultiByte(0, 0, authority, -1, domain, (int)domains, NULL, NULL);
+    *name_len = names - 1, *domain_len = domains - 1;
+    return 1;
+}
+#endif
+
 // The name part of an account, without regard to ASCII case.
 static int same_name(const u16 *a, const u16 *b, u32 n) {
     for (u32 i = 0; i < n; ++i) {

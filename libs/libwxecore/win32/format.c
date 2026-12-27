@@ -988,9 +988,20 @@ static void scan_store(void *ptr, uint64_t value, int bytes) {
 }
 extern uint64_t wxe_scan_number(const void *, u32, int, int, u32 *);
 
+// How far the text was read, and whether more text could change the result.
+typedef struct { u32 used; int open; } Reach;
+// "1e", "1e+" and "0x" may still become a longer number.
+static int number_open(const void *src, int wide, u32 n, u32 available) {
+    if (available - n > 2) return 0;
+    for (; n < available; ++n) {
+        unsigned c = unit(src, wide, n);
+        if (c != 'e' && c != 'E' && c != 'x' && c != 'X' && c != '+' && c != '-' && c != '.') return 0;
+    }
+    return 1;
+}
 static int scan(uint64_t options, const void *src, size_t count, const void *fmt,
-                void *locale, const Arg *args, int wide) {
-    int assignments = 0, matched = 0;
+                void *locale, const Arg *args, int wide, Reach *reach) {
+    int assignments = 0, matched = 0, open = 0;
     u32 pos = 0, at = 0;
     if (!src || !fmt || locale || (options & ~UINT64_C(7)))
         goto invalid;
@@ -1004,6 +1015,7 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
         if (scan_space(c)) {
             while (pos < count && scan_space(INPUT))
                 ++pos;
+            open |= pos == count;
             continue;
         }
         if (c != '%' || FMT == '%') {
@@ -1088,6 +1100,7 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
         u32 available = count - pos;
         if (limited && width < available)
             available = width;
+        const int whole = available == count - pos && !(limited && width == available);
         void *dst = NULL;
         if (!skip) {
             if (!args || !*args)
@@ -1110,6 +1123,7 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
                     break;
                 ++n;
             }
+            open |= whole && n == available && c != 'c';
             if (c == 'c' && n != width)
                 goto eof;
             if (!n)
@@ -1138,6 +1152,7 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
         } else if (c == 'f' || c == 'F' || c == 'e' || c == 'E' ||
                    c == 'g' || c == 'G' || c == 'a' || c == 'A') {
             uint64_t bits = wxe_scan_number(start, available, wide, !long_float, &n);
+            open |= whole && number_open(start, wide, n, available);
             if (!n)
                 break;
             if (dst)
@@ -1154,6 +1169,7 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
             }
             uint64_t value = parse_integer(start, &n, base, wide, bytes == 8 ? 64 : 32,
                                            c == 'd' || c == 'i', available);
+            open |= whole && number_open(start, wide, n, available);
             if (!n)
                 break;
             if (dst)
@@ -1165,18 +1181,25 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
     }
 #undef FMT
 #undef INPUT
+    if (reach) *reach = (Reach){pos, open};
     return assignments;
 eof:
+    if (reach) *reach = (Reach){pos, 1};
     return matched ? assignments : -1;
 invalid:
+    if (reach) *reach = (Reach){pos, 0};
     *_errno() = 22;
     return matched ? assignments : -1;
 }
 CRT int __stdio_common_vsscanf(uint64_t options, const char *src, size_t count,
                                const char *fmt, void *locale, const Arg *args) {
-    return scan(options, src, count, fmt, locale, args, 0);
+    return scan(options, src, count, fmt, locale, args, 0, NULL);
+}
+// For streams, crt_stream64.c.
+int wxe_scan(uint64_t options, const char *src, size_t count, const char *fmt, void *locale, const Arg *args, Reach *reach) {
+    return scan(options, src, count, fmt, locale, args, 0, reach);
 }
 CRT int __stdio_common_vswscanf(uint64_t options, const u16 *src, size_t count,
                                 const u16 *fmt, void *locale, const Arg *args) {
-    return scan(options, src, count, fmt, locale, args, 1);
+    return scan(options, src, count, fmt, locale, args, 1, NULL);
 }

@@ -935,7 +935,6 @@ int API gethostname(char *out, int cap) {
     out[count] = 0;
     return 0;
 }
-#ifdef _M_IX86
 // Neither reverse lookups nor a services file exist. Both report the
 // documented "no such record" instead of inventing a name.
 struct HostEntry *API gethostbyaddr(const char *address, int length, int type) {
@@ -958,14 +957,6 @@ int API getnameinfo(const uint8_t *addr, int size, char *host, unsigned hosts, c
     }
     return 0;
 }
-// Overlapped calls are refused here, so there is nothing to wait for.
-int API WSAGetOverlappedResult(Socket h, unsigned *ov, unsigned *bytes, int wait, unsigned *flags) {
-    (void)h; (void)wait;
-    if (!ov || !bytes || !flags) return SetLastError(WSAEFAULT), 0;
-    if (ov[0]) return SetLastError(ov[0] == 0x103 ? 996 : 10022), 0;
-    *bytes = ov[1], *flags = 0;
-    return 1;
-}
 void *API getservbyname(const char *name, const char *protocol) {
     (void)name; (void)protocol;
     return SetLastError(11004), NULL; // WSANO_DATA
@@ -973,6 +964,29 @@ void *API getservbyname(const char *name, const char *protocol) {
 void *API getservbyport(int port, const char *protocol) {
     (void)port; (void)protocol;
     return SetLastError(11004), NULL;
+}
+int API GetHostNameW(Unit *out, int cap) {
+    char host[256];
+    if (gethostname(host, sizeof host)) return -1;
+    int n = 0;
+    while (host[n]) ++n;
+    if (!out || cap <= n) return SetLastError(WSAEFAULT), -1;
+    for (int i = 0; i <= n; ++i) out[i] = (unsigned char)host[i];
+    return 0;
+}
+// A socket belongs to the program that opened it.
+int API WSADuplicateSocketW(Socket h, unsigned pid, void *info) {
+    (void)h; (void)pid;
+    return SetLastError(info ? 10045 : WSAEFAULT), -1; // WSAEOPNOTSUPP
+}
+#ifdef _M_IX86
+// Overlapped calls are refused here, so there is nothing to wait for.
+int API WSAGetOverlappedResult(Socket h, unsigned *ov, unsigned *bytes, int wait, unsigned *flags) {
+    (void)h; (void)wait;
+    if (!ov || !bytes || !flags) return SetLastError(WSAEFAULT), 0;
+    if (ov[0]) return SetLastError(ov[0] == 0x103 ? 996 : 10022), 0;
+    *bytes = ov[1], *flags = 0;
+    return 1;
 }
 #endif
 #include "win32/winsock_messages.h"
