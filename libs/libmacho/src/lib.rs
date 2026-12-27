@@ -88,3 +88,29 @@ pub fn slices_in(data: &[u8], len: u64) -> Result<alloc::vec::Vec<Slice>> {
     }
     Ok(out)
 }
+
+/// Select a native ARM64 image from a complete thin or universal file.
+/// Prefer generic ARM64 over ARMv8 and arm64e. The loader still parses the
+/// selected image's load commands with [Image::parse].
+pub fn arm64_slice(data: &[u8]) -> Result<Slice> {
+    // The high byte contains capabilities, not the base CPU subtype.
+    const BASE: u32 = 0x00ff_ffff;
+    let selected = slices(data)?
+        .into_iter()
+        .filter(|s| s.cpu == CPU_ARM64)
+        .min_by_key(|s| s.subtype & BASE)
+        .ok_or(Error::Unsupported("no ARM64 slice"))?;
+
+    // Check the header inside the selected range. A universal directory
+    // alone does not establish that the image contains ARM64 instructions.
+    let offset = usize::try_from(selected.offset).map_err(|_| Error::Range)?;
+    let size = usize::try_from(selected.size).map_err(|_| Error::Range)?;
+    let header = read::bytes(read::bytes(data, offset, size)?, 0, 32)?;
+    if le32(header, 0)? != MH_MAGIC_64 {
+        return Err(Error::NotMachO);
+    }
+    if le32(header, 4)? != CPU_ARM64 || le32(header, 8)? & BASE != selected.subtype & BASE {
+        return Err(Error::Malformed("ARM64 slice header disagrees with directory"));
+    }
+    Ok(selected)
+}

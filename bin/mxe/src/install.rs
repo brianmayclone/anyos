@@ -251,15 +251,8 @@ pub fn signer(signature: &Signature) -> String {
     }
 }
 
-pub fn made_for(app: &App) -> &'static str {
-    match (app.intel, app.arm) {
-        (true, true) => "Intel and Apple Silicon",
-        (true, false) => "Intel",
-        (false, true) if translator() => "Apple Silicon",
-        (false, true) => "Apple Silicon only, cannot run on this system",
-        _ => "an unknown processor, cannot run",
-    }
-}
+mod processor;
+pub use processor::{made_for, unsuitable};
 
 fn describe((app, signature): &(App, Signature)) {
     println!("{} {}", app.name, app.version);
@@ -289,18 +282,6 @@ pub fn info(image: &str) -> Result<()> {
     let found = load(image, &Progress::new())?;
     found.describe();
     Ok(())
-}
-
-/// Whether this system has what programs for Apple processors need.
-fn translator() -> bool {
-    fs::stat("/System/mxe/root-arm64", &mut [0u32; 7]) == 0
-}
-
-/// The first program that has no code for this system, as a message.
-pub fn unsuitable(apps: &[(App, Signature)]) -> Option<String> {
-    let arm = translator();
-    let (app, _) = apps.iter().find(|(a, _)| !a.intel && !(a.arm && arm))?;
-    Some(format!("{} has no version for the processor of this computer", app.name))
 }
 
 pub fn install(image: &str) -> Result<()> {
