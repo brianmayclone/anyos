@@ -1239,8 +1239,6 @@ const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
     "value",
     "src",
     "srcdoc",
-    "contentDocument",
-    "contentWindow",
     "href",
     "content",
     "httpEquiv",
@@ -2023,6 +2021,7 @@ mod slots;
 pub(super) mod markup;
 #[cfg(all(test, feature = "host"))]
 mod live_tests;
+mod placement;
 mod position;
 mod frame_dom;
 mod inner_text;
@@ -3818,6 +3817,9 @@ fn connect_fragment(vm: &mut Vm, parent: &JsValue, children: &[JsValue]) {
 
 pub(super) fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let parent = vm.current_this.clone();
+    if placement::refused(vm, &parent, args.get(..1).unwrap_or(&[JsValue::Undefined])) {
+        return JsValue::Undefined;
+    }
     ensure_children(vm, &parent);
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -3886,6 +3888,9 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let parent = vm.current_this.clone();
+    if placement::refused(vm, &parent, args.get(..1).unwrap_or(&[JsValue::Undefined])) {
+        return JsValue::Undefined;
+    }
     ensure_children(vm, &parent);
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -3928,6 +3933,10 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let parent = vm.current_this.clone();
+    if placement::refused(vm, &parent, args.get(..1).unwrap_or(&[JsValue::Undefined])) {
+        return JsValue::Undefined;
+    }
     ensure_children(vm, &vm.current_this.clone());
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -4393,6 +4402,9 @@ fn el_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let args = &text_nodes(vm, args)[..];
+    if placement::refused(vm, &vm.current_this.clone(), args) {
+        return JsValue::Undefined;
+    }
     ensure_children(vm, &vm.current_this.clone());
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -4483,6 +4495,9 @@ fn text_nodes(vm: &mut Vm, args: &[JsValue]) -> Vec<JsValue> {
 
 fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let args = &text_nodes(vm, args)[..];
+    if placement::refused(vm, &vm.current_this.clone(), args) {
+        return JsValue::Undefined;
+    }
     ensure_children(vm, &vm.current_this.clone());
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -4527,6 +4542,9 @@ fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let args = &text_nodes(vm, args)[..];
+    if placement::refused(vm, &vm.current_this.clone(), args) {
+        return JsValue::Undefined;
+    }
     ensure_children(vm, &vm.current_this.clone());
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
@@ -4613,6 +4631,9 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
     // A loose fragment is no node of the document and has no number.
     let loose = parent_id == -9999;
     if loose && fragment_children(&parent).is_none() {
+        return JsValue::Undefined;
+    }
+    if placement::refused(vm, &parent, args) {
         return JsValue::Undefined;
     }
     if !loose {
