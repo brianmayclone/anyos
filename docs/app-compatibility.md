@@ -6,7 +6,7 @@
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
-Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release.
+Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
 | Mark | Installable | Usable |
 |:---:|---|---|
@@ -310,6 +310,11 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Xonotic 0.8.6](https://github.com/brianmayclone/anyos/issues/1453) | Windows · WXE | ? | ✓ | Joined an [offline match](../assets/screenshots/anyos-xonotic-wxe.png), moved and fired with stereo output. Tested the extracted game with VirGL and updated WXE libraries. |
 
 ## Android apps
+
+> **These results do not apply to the published versions of anyOS.** They come from test
+> images with the Android system files, which the published versions do not contain. There,
+> no Android app can be installed. Only the game Orbit is included.
+> [Details](axe/README.md#published-versions)
 
 **AXE · Alpha** · [APK installation and launch profiles](axe/README.md)
 

@@ -3,6 +3,9 @@
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
 Current releases from F-Droid and IzzyOnDroid, tested on 23 and 24 December 2026.
+These results come from test images. [The published versions of anyOS](README.md#published-versions)
+cannot install Android apps yet.
+
 151 packages were tried, 65 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 

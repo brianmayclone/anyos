@@ -46,6 +46,9 @@ network access to the Debian mirror before retrying.
 
 ## Android apps stay current
 
+The published versions of anyOS [cannot install Android apps yet](axe/README.md#published-versions).
+This section describes images with the Android system files.
+
 anyOS comes with a list of about 6,000 Android apps, so the **Android** page is
 never empty. In the background, `/System/storekeeper` loads the signed catalogs
 ten minutes after you sign in and then every six hours. If a source cannot be
