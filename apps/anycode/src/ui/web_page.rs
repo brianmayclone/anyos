@@ -536,8 +536,8 @@ impl WebPage {
         }
         let base = self.base();
         for name in libwebview::js::extract_module_specifiers_for_page(text, &base) {
-            let mapped = self.view.mapped_module(&base, &name);
-            let address = page_files::resolve(from, mapped.as_deref().unwrap_or(&name));
+            let Some(mapped) = self.view.mapped_module(&base, from, &name) else { continue };
+            let address = page_files::resolve(from, &mapped);
             let new = !known.contains(&address);
             if page_files::split(&address).is_none() {
                 continue;

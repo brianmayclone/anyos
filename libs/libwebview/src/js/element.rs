@@ -5629,6 +5629,14 @@ fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
     execute_classic_script(vm, script, Prepared::later(&text));
 }
 
+/// Where a script element got its text from, empty if it is its own.
+pub(super) fn script_address(vm: &mut Vm, script: &JsValue) -> String {
+    match vm.get_property_invoking_getter(script, "src") {
+        JsValue::String(address) => address.into(),
+        _ => String::new(),
+    }
+}
+
 fn execute_classic_script(vm: &mut Vm, script: &JsValue, source: Prepared) {
     let doc = vm.get_global("document");
     let previous = doc.get_property("currentScript");
@@ -5643,7 +5651,10 @@ fn execute_classic_script(vm: &mut Vm, script: &JsValue, source: Prepared) {
     }
     let shown = if root.get_property("__shadowHost").is_object() { JsValue::Null } else { script.clone() };
     doc.set_property("currentScript".into(), shown);
+    let address = script_address(vm, script);
+    let outer = libjs::vm::modules::enter_script(vm, &address, source.text());
     let result = libjs::vm::builtins::run_prepared_script(vm, source);
+    libjs::vm::modules::leave_script(vm, outer);
     doc.set_property("currentScript".into(), previous);
     if let Err(message) = result {
         anyos_std::println!("[js] inserted script: {}", message);

@@ -1,4 +1,5 @@
 //! Module bindings and the parts of a module that know its address.
+pub use super::{import_map::ImportMap, script_address::{enter_script, leave_script}};
 use super::{builtins, native_fn, native_promise, LocalSlot, Vm};
 use crate::compiler::modules::EXPORT_GETTER;
 use crate::value::*;
@@ -73,34 +74,27 @@ fn bound_to(args: &[JsValue], name: &str, native: fn(&mut Vm, &[JsValue]) -> JsV
     function
 }
 
-/// The address an import map gives `specifier`: an exact entry, or else the
-/// longest entry ending in `/` it starts with (HTML, 8.1.6.2).
-pub fn map_specifier(map: &[(String, String)], specifier: &str) -> Option<String> {
-    let exact = map.iter().find(|(key, _)| key == specifier);
-    if let Some((_, address)) = exact {
-        return Some(address.clone());
-    }
-    map.iter()
-        .filter(|(key, address)| key.ends_with('/') && address.ends_with('/') && specifier.starts_with(key.as_str()))
-        .max_by_key(|(key, _)| key.len())
-        .map(|(key, address)| alloc::format!("{address}{}", &specifier[key.len()..]))
+/// The absolute address of a specifier in the running module or script.
+pub fn address_of(vm: &mut Vm, specifier: &str) -> Option<String> {
+    let base = running_base(vm);
+    address_from(vm, &base, specifier)
 }
 
-/// The absolute address of a specifier in the running module or document.
-pub fn address_of(vm: &mut Vm, specifier: &str) -> Option<String> {
-    let base = match vm.module_base_stack.last() {
-        Some(base) if !base.is_empty() => base.clone(),
-        _ => {
-            let location = vm.get_global("location");
-            vm.get_property_invoking_getter(&location, "href").to_js_string()
-        }
-    };
-    address_from(vm, &base, specifier)
+/// The address relative specifiers of the running code start from.
+pub(super) fn running_base(vm: &mut Vm) -> String {
+    if let Some(base) = vm.module_base_stack.last().filter(|base| !base.is_empty()) {
+        return base.clone();
+    }
+    if let Some(address) = vm.running_address() {
+        return String::from(&*address);
+    }
+    let location = vm.get_global("location");
+    vm.get_property_invoking_getter(&location, "href").to_js_string()
 }
 
 /// The absolute address of a specifier in the module at `base`.
 pub fn address_from(vm: &Vm, base: &str, specifier: &str) -> Option<String> {
-    map_specifier(vm.import_map.as_deref().unwrap_or(&[]), specifier)
+    vm.import_map.as_ref().and_then(|map| map.find(base, specifier))
         .or_else(|| builtins::resolve_specifier_against_base(base, specifier))
 }
 
@@ -301,26 +295,6 @@ fn finished(vm: &mut Vm, id: usize, result: Result<(), JsValue>) {
     native_promise::settle_host_promise(vm, &job.done, result.map(|_| JsValue::Undefined));
 }
 
-/// Read the text of `<script type=importmap>`. Scopes are not supported.
-pub fn read_import_map(vm: &mut Vm, text: &str, base: &str) -> Vec<(String, String)> {
-    let json = super::native_json::json_parse(vm, &[JsValue::String(text.into())]);
-    if vm.pending_exception.take().is_some() {
-        return Vec::new();
-    }
-    let imports = json.get_property("imports");
-    let mut map = Vec::new();
-    if let JsValue::Object(entries) = &imports {
-        for key in entries.borrow().keys() {
-            if let JsValue::String(address) = entries.borrow().get(&key) {
-                if let Some(address) = builtins::resolve_specifier_against_base(base, &address) {
-                    map.push((key.clone().into(), address));
-                }
-            }
-        }
-    }
-    map
-}
-
 /// The `import.meta` object of the module at `args[0]` (HTML, 8.1.6.7.2).
 pub(super) fn import_meta(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut url = args.first().map(JsValue::to_js_string).unwrap_or_default();
@@ -413,20 +387,4 @@ fn top_level_await_holds_importers_back() {
     assert_eq!(engine.console_output(), [
         "slow 1", "plain", "script", "RangeError", "slow 2", "user 3", "done 6", "again 6",
     ]);
-}
-
-#[cfg(test)]
-#[test]
-fn import_maps_name_modules() {
-    let mut engine = crate::JsEngine::new();
-    let map = read_import_map(engine.vm(), r##"{"imports":{"#entry":"/js/main.js","lib/":"https://cdn.test/lib/","x":"bare"}}"##, "https://site.test/a/b");
-    assert_eq!(map_specifier(&map, "#entry").as_deref(), Some("https://site.test/js/main.js"));
-    assert_eq!(map_specifier(&map, "lib/a/b.js").as_deref(), Some("https://cdn.test/lib/a/b.js"));
-    assert_eq!(map_specifier(&map, "x"), None);
-    assert!(read_import_map(engine.vm(), "{", "https://site.test/").is_empty());
-    engine.vm().import_map = Some(map);
-    engine.register_module_source("https://site.test/js/main.js", "export const n = 4;");
-    engine.register_module_source("https://site.test/js/use.js", "import { n } from '#entry'; console.log(n)");
-    engine.eval("import 'https://site.test/js/use.js'");
-    assert_eq!(engine.console_output(), ["4"]);
 }

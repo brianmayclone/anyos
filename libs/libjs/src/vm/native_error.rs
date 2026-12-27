@@ -132,16 +132,9 @@ pub(super) fn capture_stack_trace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::String(text) => String::from(text),
         _ => String::from(missing),
     };
-    let mut stack = text(vm.get_property_with_proto(target, "name"), "Error");
+    let name = text(vm.get_property_with_proto(target, "name"), "Error");
     let message = text(vm.get_property_with_proto(target, "message"), "");
-    if !message.is_empty() {
-        stack.push_str(": ");
-        stack.push_str(&message);
-    }
-    for frame in vm.frames.iter().rev().take(8) {
-        stack.push_str("\n    at ");
-        stack.push_str(frame.chunk.name.as_ref().map_or("<anonymous>", |name| name.as_str()));
-    }
+    let stack = vm.make_stack_trace(&name, &message);
     target.set_hidden_property(String::from("stack"), JsValue::String(stack.into()));
     JsValue::Undefined
 }

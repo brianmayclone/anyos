@@ -2079,46 +2079,28 @@ fn module_base_url_for(
 }
 
 pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsValue> {
-    let mapped = modules::map_specifier(vm.import_map.as_deref().unwrap_or(&[]), specifier);
+    let mapped = match vm.import_map.is_some() {
+        true => {
+            let base = modules::running_base(vm);
+            vm.import_map.as_ref().and_then(|map| map.find(&base, specifier))
+        }
+        false => None,
+    };
     let specifier = mapped.as_deref().unwrap_or(specifier);
-    // 1. Check cached registry.
-    if let Some(ns) = vm.module_registry.get(specifier) {
+    // The address counts first. Hosts also store modules under the text of an
+    // import, and two modules may be `./core.js` for their neighbours.
+    let address = vm.module_base_stack.last().and_then(|base| resolve_specifier_against_base(base, specifier));
+    let lookup_key = match &address {
+        Some(address) if vm.module_registry.contains_key(address) || vm.module_sources.contains_key(address) => address,
+        _ => specifier,
+    };
+    if let Some(ns) = vm.module_registry.get(lookup_key) {
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
-            std::eprintln!("[libjs-module] cache hit {}", specifier);
+            std::eprintln!("[libjs-module] cache hit {} (for {})", lookup_key, specifier);
         }
         return Ok(ns.clone());
     }
-
-    // 1b. Relative specifiers resolve against the importing module's URL
-    // (HTML spec). The textual alias heuristics hosts register cannot cover
-    // every layout (e.g. chunks in the CDN root imported as `../chunk-X.js`).
-    let mut lookup_key = alloc::string::String::from(specifier);
-    if vm.module_sources.get(specifier).is_none() {
-        if let Some(base) = vm.module_base_stack.last() {
-            if let Some(abs) = resolve_specifier_against_base(base, specifier) {
-                if let Some(ns) = vm.module_registry.get(&abs) {
-                    #[cfg(feature = "host")]
-                    if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
-                        std::eprintln!(
-                            "[libjs-module] cache hit {} (resolved {})",
-                            abs,
-                            specifier
-                        );
-                    }
-                    return Ok(ns.clone());
-                }
-                if vm.module_sources.contains_key(&abs) {
-                    #[cfg(feature = "host")]
-                    if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
-                        std::eprintln!("[libjs-module] resolved {} -> {}", specifier, abs);
-                    }
-                    lookup_key = abs;
-                }
-            }
-        }
-    }
-    let lookup_key = lookup_key.as_str();
 
     // 2. Check source registry — compile, execute, cache.
     if let Some(source) = vm.module_sources.get(lookup_key).cloned() {
@@ -2128,8 +2110,10 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
         // alias. Reuse any namespace that was already created for identical
         // source text so custom elements and other top-level side effects do
         // not run twice.
+        // Two addresses are two modules, even with the same text.
+        let is_alias = |name: &String| name == lookup_key || !(name.contains("://") && lookup_key.contains("://"));
         for (alias, alias_source) in vm.module_sources.iter() {
-            if alloc::rc::Rc::ptr_eq(alias_source, &source) {
+            if alloc::rc::Rc::ptr_eq(alias_source, &source) && is_alias(alias) {
                 if let Some(ns) = vm.module_registry.get(alias) {
                     #[cfg(feature = "host")]
                     if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
@@ -2155,6 +2139,7 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
 
         // Compile the module source.
         let module_base = module_base_url_for(vm, lookup_key, &source);
+        vm.script_addresses.add(&source, &module_base);
         let chunk = match vm.shared_code(&source, crate::library::Kind::Module(module_base.clone())) {
             Ok(chunk) => chunk,
             Err(message) => {
@@ -2193,10 +2178,9 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
         let mut names: alloc::vec::Vec<String> = vm
             .module_sources
             .iter()
-            .filter(|(_, other)| alloc::rc::Rc::ptr_eq(other, &source))
+            .filter(|(alias, other)| alloc::rc::Rc::ptr_eq(other, &source) && is_alias(alias))
             .map(|(alias, _)| alias.clone())
             .collect();
-        names.push(String::from(specifier));
         names.push(String::from(lookup_key));
         for name in &names {
             vm.module_registry.insert(name.clone(), module_exports.clone());

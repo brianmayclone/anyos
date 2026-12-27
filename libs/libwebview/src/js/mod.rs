@@ -1369,7 +1369,7 @@ fn skip_regex(bytes: &[u8], start: usize) -> usize {
 }
 
 fn push_unique_spec(specs: &mut Vec<String>, spec: String) {
-    if is_prefetchable_module_specifier(&spec) && !specs.iter().any(|s| s == &spec) {
+    if !spec.is_empty() && !specs.iter().any(|s| s == &spec) {
         specs.push(spec);
     }
 }
@@ -1383,10 +1383,7 @@ fn is_prefetchable_module_specifier(spec: &str) -> bool {
     if s.is_empty() {
         return false;
     }
-    // Host-side module prefetch can only resolve URL-like module specifiers.
-    // Bare specifiers need import-map/package resolution, and one-character
-    // punctuation strings show up in heavily minified bundles near `import`
-    // tokens even though they are not fetchable chunks.
+    // All others are names that only an import map can resolve.
     s.starts_with("./")
         || s.starts_with("../")
         || s.starts_with('/')
@@ -1453,7 +1450,7 @@ pub fn extract_module_specifiers(source: &str) -> Vec<String> {
                 && (i == 0 || !is_ident_byte(bytes[i - 1]))
                 && (i + 6 >= bytes.len() || !is_ident_byte(bytes[i + 6])) =>
             {
-                let mut j = skip_js_ws(bytes, i + 6);
+                let j = skip_js_ws(bytes, i + 6);
                 if j < bytes.len() && matches!(bytes[j], b'(' | b'.') {
                     // Dynamic import: runtime-triggered. Do not eagerly
                     // prefetch here; the page-aware scanner below narrows it
@@ -1462,24 +1459,10 @@ pub fn extract_module_specifiers(source: &str) -> Vec<String> {
                     push_unique_spec(&mut specs, spec);
                     i = end;
                     continue;
-                } else {
-                    while j + 4 <= bytes.len() {
-                        if bytes_start_with(bytes, j, b"from")
-                            && (j == 0 || !is_ident_byte(bytes[j - 1]))
-                            && (j + 4 >= bytes.len() || !is_ident_byte(bytes[j + 4]))
-                        {
-                            let k = skip_js_ws(bytes, j + 4);
-                            if let Some((spec, end)) = parse_quoted_js_string(bytes, k) {
-                                push_unique_spec(&mut specs, spec);
-                                i = end;
-                                break;
-                            }
-                        }
-                        if matches!(bytes[j], b';' | b'\n' | b'\r') {
-                            break;
-                        }
-                        j += 1;
-                    }
+                } else if let Some((spec, end)) = import_source(bytes, j) {
+                    push_unique_spec(&mut specs, spec);
+                    i = end;
+                    continue;
                 }
                 i += 1;
             }
@@ -1487,23 +1470,11 @@ pub fn extract_module_specifiers(source: &str) -> Vec<String> {
                 && (i == 0 || !is_ident_byte(bytes[i - 1]))
                 && (i + 6 >= bytes.len() || !is_ident_byte(bytes[i + 6])) =>
             {
-                let mut j = i + 6;
-                while j + 4 <= bytes.len() {
-                    if bytes_start_with(bytes, j, b"from")
-                        && (j == 0 || !is_ident_byte(bytes[j - 1]))
-                        && (j + 4 >= bytes.len() || !is_ident_byte(bytes[j + 4]))
-                    {
-                        let k = skip_js_ws(bytes, j + 4);
-                        if let Some((spec, end)) = parse_quoted_js_string(bytes, k) {
-                            push_unique_spec(&mut specs, spec);
-                            i = end;
-                            break;
-                        }
-                    }
-                    if matches!(bytes[j], b';' | b'\n' | b'\r') {
-                        break;
-                    }
-                    j += 1;
+                let j = skip_js_ws(bytes, i + 6);
+                if let Some((spec, end)) = import_source(bytes, j).filter(|_| matches!(bytes[j], b'{' | b'*')) {
+                    push_unique_spec(&mut specs, spec);
+                    i = end;
+                    continue;
                 }
                 i += 1;
             }
@@ -1511,6 +1482,36 @@ pub fn extract_module_specifiers(source: &str) -> Vec<String> {
         }
     }
     specs
+}
+
+/// The module after `from`, where `at` is the start of the names in front of
+/// it. They may take several lines.
+fn import_source(bytes: &[u8], mut at: usize) -> Option<(String, usize)> {
+    loop {
+        at = skip_js_ws(bytes, at);
+        match *bytes.get(at)? {
+            b'{' | b'}' | b',' | b'*' => at += 1,
+            b'\'' | b'"' => at = skip_quoted(bytes, at),
+            b'/' if bytes.get(at + 1) == Some(&b'/') => {
+                at += bytes[at..].iter().position(|&byte| byte == b'\n')?;
+            }
+            b'/' if bytes.get(at + 1) == Some(&b'*') => {
+                at += 4 + bytes[at + 2..].windows(2).position(|end| end == b"*/")?;
+            }
+            byte if is_ident_byte(byte) || byte >= 0x80 || byte == b'\\' => {
+                let start = at;
+                while bytes.get(at).is_some_and(|&byte| is_ident_byte(byte) || byte >= 0x80 || byte == b'\\') {
+                    at += 1;
+                }
+                if bytes[start..at] == *b"from" {
+                    if let Some(found) = parse_quoted_js_string(bytes, skip_js_ws(bytes, at)) {
+                        return Some(found);
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// Extract module specifiers for a concrete page load.
@@ -2433,23 +2434,24 @@ impl JsRuntime {
         }
     }
 
-    /// The address the page's import map gives a module specifier. Hosts ask
-    /// before they resolve a specifier against the importing module.
-    pub fn mapped_module(&mut self, dom: &Dom, page_url: &str, specifier: &str) -> Option<String> {
-        use libjs::vm::modules;
+    /// What a host resolves against the module at `referrer` that imports
+    /// `specifier`: the address in the page's import map, or the specifier.
+    /// None for a name that stands for nothing.
+    pub fn mapped_module(&mut self, dom: &Dom, page_url: &str, referrer: &str, specifier: &str) -> Option<String> {
         let vm = self.engine.vm();
         if vm.import_map.is_none() {
-            let mut map = Vec::new();
+            let mut map = libjs::vm::modules::ImportMap::default();
             for id in 0..dom.nodes.len() {
                 if dom.tag(id) == Some(Tag::Script)
                     && dom.attr(id, "type").is_some_and(|kind| kind.trim().eq_ignore_ascii_case("importmap"))
                 {
-                    map.extend(modules::read_import_map(vm, &dom.text_content(id), page_url));
+                    map.read(vm, &dom.text_content(id), page_url);
                 }
             }
             vm.import_map = Some(map);
         }
-        modules::map_specifier(vm.import_map.as_deref()?, specifier)
+        vm.import_map.as_ref()?.find(referrer, specifier)
+            .or_else(|| is_prefetchable_module_specifier(specifier).then(|| String::from(specifier)))
     }
 
     /// The runtime that remains in the view while a worker has the real one.
@@ -2811,11 +2813,14 @@ impl JsRuntime {
             // Only a script the parser waits for can add to the source text.
             let blocking = matches!(slot.and_then(|slot| nodes.get(slot)), Some((_, ScriptMode::Blocking, _)));
             doc.set_hidden_property("__parserScript".into(), if blocking { current.clone() } else { JsValue::Null });
+            let address = element::script_address(self.engine.vm(), &current);
             doc.set_property(String::from("currentScript"), current);
+            let outer = libjs::vm::modules::enter_script(self.engine.vm(), &address, script);
             let result = match (hook.take(), slot) {
                 (Some(callback), Some(index)) => self.engine.eval_debug(script, index as u32, callback),
                 _ => self.engine.eval_shared(script),
             };
+            libjs::vm::modules::leave_script(self.engine.vm(), outer);
             doc.set_property(String::from("currentScript"), JsValue::Null);
             let finish = self.engine.vm().get_property_with_proto(&doc, "__endWrite");
             if blocking && finish.is_function() {
@@ -6353,6 +6358,30 @@ mod tests {
     fn imports_are_found_behind_regular_expressions_and_templates() {
         let source = "a=b/2;c=/['\"`]/g.test(x);d=`q${e(`r${{f:1}.f}`)}import\"./no.js\"`;return/[/']/;import*as g from\"/yes.js\";h=`import'./never.js'`;import'./last.js'";
         assert_eq!(super::extract_module_specifiers(source), ["/yes.js", "./last.js"]);
+    }
+
+    #[test]
+    fn scripts_know_their_address() {
+        let dom = html::parse("<!doctype html><body><script src='/static/app.js'></script><script>inline()</script></body>");
+        let mut runtime = JsRuntime::new();
+        for name in ["https://example.com/static/part.js", "https://example.com/part.js"] {
+            runtime.register_module_source(name, &alloc::format!("export default '{name}'"));
+        }
+        runtime.execute_script_sources(&dom, "https://example.com/", &[
+            "const load = () => import('./part.js').then(m => console.log(m.default)); load(); const own = Error().stack;".to_string(),
+            "load(); import('./part.js').then(m => console.log(m.default)); console.log(own.split('at ')[1]);".to_string(),
+        ]);
+        runtime.tick(&dom, 20);
+        let mut out = runtime.console.clone();
+        out.sort();
+        assert_eq!(out, ["https://example.com/part.js", "https://example.com/static/app.js:1:1",
+            "https://example.com/static/part.js", "https://example.com/static/part.js"]);
+    }
+
+    #[test]
+    fn imports_may_take_several_lines() {
+        let source = "import {\n  one, // from './no.js'\n  from as two, /* } */\n  'a b' as three,\n} from './a.js';\nimport d, * as e\n from\n './b.js'\nexport {\n f }\nfrom './c.js'\nexport * from './d.js'\nexport const x = 1\nconst from = './no.js'\nexport { x }\n'./no.js'";
+        assert_eq!(super::extract_module_specifiers(source), ["./a.js", "./b.js", "./c.js", "./d.js"]);
     }
 
     #[test]

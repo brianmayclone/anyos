@@ -100,6 +100,8 @@ mod allocations;
 mod async_generator;
 pub mod builtins;
 pub(crate) use allocations::RealmAllocations;
+mod import_map;
+mod script_address;
 pub mod modules;
 pub mod call;
 mod closures;
@@ -428,7 +430,8 @@ pub struct Vm {
     regexp_names: native_regexp::Names,
     /// The page's import map: specifiers (or prefixes ending in `/`) and
     /// the absolute addresses they stand for. `None` until it was read.
-    pub import_map: Option<Vec<(String, String)>>,
+    pub import_map: Option<import_map::ImportMap>,
+    pub(crate) script_addresses: script_address::ScriptAddresses,
     /// `import.meta` of every module that asked for it, by address.
     pub(crate) module_metas: BTreeMap<String, JsValue>,
     /// Nesting depth of active native constructor invocations entered via `new`.
@@ -573,6 +576,7 @@ impl Vm {
             named_property: None,
             module_base_stack: Vec::new(),
             import_map: None,
+            script_addresses: Default::default(),
             last_subject: None,
             regexp_names: native_regexp::Names::default(),
             module_loader: None,
@@ -1026,24 +1030,6 @@ impl Vm {
     /// Create a `ReferenceError` object.
     pub fn make_reference_error(&self, message: &str) -> JsValue {
         native_error::make(self, "ReferenceError", message)
-    }
-
-    /// Build a V8-style stack trace string from the current call frames.
-    fn make_stack_trace(&self, error_name: &str, message: &str) -> String {
-        let mut s = format!("{}: {}", error_name, message);
-        for frame in self.frames.iter().rev().take(10) {
-            let fname = frame.chunk.name.as_ref().map_or("<anonymous>", |n| n.as_str());
-            s.push_str("\n    at ");
-            s.push_str(fname);
-            // Append line number if available from the line_map.
-            let ip = if frame.ip > 0 { frame.ip - 1 } else { 0 };
-            if let Some(&line) = frame.chunk.line_map.get(ip) {
-                if line > 0 {
-                    s.push_str(&format!(" (line {})", line));
-                }
-            }
-        }
-        s
     }
 
     fn frame_stack_summary(&self, max_frames: usize) -> String {

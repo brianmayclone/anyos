@@ -3296,9 +3296,9 @@ fn static_imports(tab_index: usize, referrer: &http::Url, source: &str) -> Vec<S
     let st = state();
     let tab = &mut st.tabs[tab_index];
     let page = tab.current_url.as_ref().map(module_url_key).unwrap_or_default();
-    libwebview::js::extract_module_specifiers(source).iter().map(|specifier| {
-        let mapped = tab.webview.mapped_module(&page, specifier);
-        module_url_key(&http::resolve_url(referrer, mapped.as_deref().unwrap_or(specifier)))
+    libwebview::js::extract_module_specifiers(source).iter().filter_map(|specifier| {
+        let mapped = tab.webview.mapped_module(&page, &module_url_key(referrer), specifier)?;
+        Some(module_url_key(&http::resolve_url(referrer, &mapped)))
     }).collect()
 }
 
@@ -3331,8 +3331,10 @@ fn queue_module_dependencies(
 
     let mut queued = 0usize;
     for specifier in specs {
-        let mapped = st.tabs[tab_index].webview.mapped_module(&page_url, &specifier);
-        let url = http::resolve_url(referrer_url, mapped.as_deref().unwrap_or(&specifier));
+        let Some(mapped) = st.tabs[tab_index].webview.mapped_module(&page_url, &module_url_key(referrer_url), &specifier) else {
+            continue;
+        };
+        let url = http::resolve_url(referrer_url, &mapped);
         let key = module_url_key(&url);
         if !st.tabs[tab_index].modules.request(&key) {
             continue;

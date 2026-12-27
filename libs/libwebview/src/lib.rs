@@ -7440,9 +7440,9 @@ impl WebView {
         true
     }
 
-    /// The address the page's import map gives a module specifier.
-    pub fn mapped_module(&mut self, page_url: &str, specifier: &str) -> Option<String> {
-        self.js_runtime.mapped_module(self.dom_val.as_ref()?, page_url, specifier)
+    /// The import with the page's import map applied, see `JsRuntime::mapped_module`.
+    pub fn mapped_module(&mut self, page_url: &str, referrer: &str, specifier: &str) -> Option<String> {
+        self.js_runtime.mapped_module(self.dom_val.as_ref()?, page_url, referrer, specifier)
     }
 
     /// Access the JS runtime (e.g. for evaluating additional scripts or reading console).

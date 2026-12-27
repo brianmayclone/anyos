@@ -77,7 +77,7 @@ impl Prepared {
         Self { text: parser.source().unwrap_or_else(|| text.into()), done: Some(done) }
     }
 
-    pub(crate) fn text(&self) -> &Rc<str> {
+    pub fn text(&self) -> &Rc<str> {
         &self.text
     }
 
