@@ -81,6 +81,7 @@ impl WebView {
         if !self.patch_frame(dom, &mut updates) {
             return false;
         }
+        self.note_direct(updates.keys().copied());
         for (id, paint) in updates {
             if let Some(style) = alloc::sync::Arc::make_mut(&mut self.resolved_styles_cache).get_mut(id) {
                 if let Some(opacity) = paint.opacity {

@@ -796,6 +796,9 @@ pub struct WebView {
     mouse_over: Option<usize>,
     /// How long the mouse is over no control of the page.
     mouse_gone: Option<u64>,
+    /// The pass these styles come from, and the nodes with values that scripts
+    /// set since. None if the styles do not come from a complete pass.
+    set_directly: Option<(u64, Vec<usize>)>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
     /// Viewport height used when `resolved_styles_cache` was built.
@@ -965,6 +968,7 @@ impl WebView {
             animated_styles: Default::default(),
             layout_reuse: None,
             resolved_styles_cache: Arc::default(),
+            set_directly: None,
             image_usage_cache: BTreeMap::new(),
             image_usage_cache_valid: false,
             pending_image_updates: Vec::new(),
@@ -6244,9 +6248,13 @@ impl WebView {
         };
 
         // A local subtree replacement may have moved following siblings.
-        let plain = self.altered_nodes().is_empty() && self.style_reuse.holds(&self.resolved_styles_cache)
-            && core::ptr::eq(styles, self.resolved_styles_cache.as_slice());
-        let basis = js::StyleBasis::new(&self.style_reuse, plain, Vec::new());
+        let mut altered = self.altered_nodes();
+        // Only animations put other values on top of the cached ones.
+        let known = self.since_cascade().filter(|_| {
+            !altered.is_empty() || core::ptr::eq(styles, self.resolved_styles_cache.as_slice())
+        });
+        altered.extend_from_slice(known.unwrap_or_default());
+        let basis = js::StyleBasis::new(&self.style_reuse, known.is_some(), altered);
         self.js_runtime.page_width = self.page_width;
         self.js_runtime.update_geometry(root, dom, styles, basis, self.style_reuse.variables(), &self.resolved_pseudo_styles, self.prepared_stylesheets.clone());
 
@@ -6329,6 +6337,7 @@ impl WebView {
             self.invalidate_image_usage_cache();
         }
         self.resolved_styles_cache = Arc::clone(styles);
+        self.set_directly = None;
         self.resolved_pseudo_styles.clone_from(pseudo_styles);
         self.resolved_styles_viewport_width = self.viewport_width;
         self.resolved_styles_viewport_height = self.viewport_height;
@@ -6348,6 +6357,30 @@ impl WebView {
     fn altered_nodes(&self) -> Vec<usize> {
         let completed = self.js_runtime.completed_animations.iter().map(|(node, _, _)| *node);
         completed.chain(self.anim_overrides.iter().chain(&self.running_values).map(|(node, _)| *node)).collect()
+    }
+
+    /// The cached styles get other values for these nodes, call before.
+    fn note_direct(&mut self, nodes: impl Iterator<Item = usize>) {
+        if self.style_reuse.holds(&self.resolved_styles_cache) {
+            self.set_directly = Some((self.style_reuse.last_pass().0, Vec::new()));
+        }
+        if let Some((_, known)) = &mut self.set_directly {
+            for node in nodes {
+                if !known.contains(&node) {
+                    known.push(node);
+                }
+            }
+        }
+    }
+
+    /// Where the cached styles differ from those of the last cascade, None if
+    /// that is not known.
+    fn since_cascade(&self) -> Option<&[usize]> {
+        if self.style_reuse.holds(&self.resolved_styles_cache) {
+            return Some(&[]);
+        }
+        let (pass, nodes) = self.set_directly.as_ref()?;
+        (*pass == self.style_reuse.last_pass().0).then_some(nodes)
     }
 
     fn apply_animation_overrides_to_styles(
@@ -6492,6 +6525,7 @@ impl WebView {
                     }
                 }
             } else {
+                let direct = Self::directly_set(mutations);
                 let mut styles = self.resolved_styles_cache.clone();
                 let pseudo_styles = self.resolved_pseudo_styles.clone();
                 Self::apply_style_mutations_to_cached_styles(d, Arc::make_mut(&mut styles).as_mut_slice(), mutations);
@@ -6506,6 +6540,7 @@ impl WebView {
                             &pseudo_styles,
                             target_node,
                         ) {
+                            self.note_direct(direct.into_iter());
                             self.resolved_styles_cache = styles;
                             debug_surf!(
                                 "[webview] incremental relayout reused cached styles for subtree {} after local style update",
@@ -6519,6 +6554,7 @@ impl WebView {
                         &pseudo_styles,
                         &plan,
                     ) {
+                        self.note_direct(direct.into_iter());
                         self.resolved_styles_cache = styles;
                         debug_surf!(
                             "[webview] incremental relayout reused cached styles for parent {} after local style update ({} children, rebuild={})",
@@ -6541,8 +6577,9 @@ impl WebView {
             );
         }
         let mut pseudo_styles = self.resolved_pseudo_styles.clone();
-        if incremental_mutations.is_some() {
+        if let Some(mutations) = incremental_mutations {
             // Only values changed, no generated content.
+            self.note_direct(Self::directly_set(mutations).into_iter());
             self.resolved_styles_cache = Arc::clone(&styles);
         }
         self.apply_animation_overrides_to_styles(d, &mut styles);
@@ -6552,11 +6589,12 @@ impl WebView {
         let style_budget = self.style_budget_for_document(d);
         if style_budget.is_none() {
             let mut reuse = self.take_layout_reuse();
-            // Unless a mutation was applied to a copy, these are the styles
-            // of the last cascade.
+            // The styles of the last cascade, with values set by scripts.
             let (pass, _) = self.style_reuse.last_pass();
-            let known = if self.style_reuse.holds(&self.resolved_styles_cache) { pass } else { 0 };
-            reuse.begin(d, &self.images, known, known, core::iter::empty(), self.altered_nodes(),
+            let known = if self.since_cascade().is_some() { pass } else { 0 };
+            let mut altered = self.altered_nodes();
+            altered.extend_from_slice(self.since_cascade().unwrap_or_default());
+            reuse.begin(d, &self.images, known, known, core::iter::empty(), altered,
                 Self::generated_image_sources(&styles, &pseudo_styles));
             pseudo_styles.reuse.put(reuse);
         } else {
@@ -6585,6 +6623,14 @@ impl WebView {
             self.clear_deferred_layout_state();
         }
         self.refresh_render_surface_for_layout(d, &styles);
+    }
+
+    /// The nodes that `apply_style_mutations_to_cached_styles` looks at.
+    fn directly_set(mutations: &[js::DomMutation]) -> Vec<usize> {
+        mutations.iter().filter_map(|mutation| match mutation {
+            js::DomMutation::SetStyleProperty { node_id, .. } => usize::try_from(*node_id).ok(),
+            _ => None,
+        }).collect()
     }
 
     fn apply_style_mutations_to_cached_styles(
