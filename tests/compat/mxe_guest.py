@@ -109,6 +109,8 @@ def main():
     files += [(Path(source).resolve(strict=True), target) for source, target in (item.split("=", 1) for item in args.file)]
     libraries = []
     if args.root:
+        subprocess.run(["cc", "-static", "-O2", Path(__file__).resolve().parents[1] / "mxe/limit-linux.c", "-o", args.output / "limit-linux"], check=True)
+        files.append((args.output / "limit-linux", f"{GUEST}/limit-linux"))
         libraries = [(p.resolve(strict=True), str(p.relative_to(args.root))) for p in sorted(args.root.rglob("*")) if p.is_file()]
         check(libraries, "no libraries in --root")
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
@@ -161,6 +163,9 @@ def main():
                    ("mac ports | grep -i -e checks -e fail", "ports: 119 checks, 0 failures"),
                    ("mac zones | grep -i -e checks -e fail", "zones: 50 checks, 0 failures"),
                    ("mac quick | grep -i -e checks -e fail", "6625 checks, 0 failures"),
+                   ("mac limit | grep -i -e checks -e fail", "limit: 11 checks, 0 failures"),
+                   # What a Mac program becomes has the usual limit again.
+                   ("mac limit exec /opt/mxe/limit-linux 2>&1 | tail -n 1", "Linux limit 1024"),
                    ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
                    ("mac places | grep -i -e checks -e fail", "places: 72 checks, 0 failures"),
                    ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
