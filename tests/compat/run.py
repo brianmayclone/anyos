@@ -498,6 +498,7 @@ class Guest:
             # the machine stops that for up to a tenth of a second. The test
             # measures waits, so it runs without the log.
             locks = self.command(f"sh /System/etc/quiet-locks{bits}")
+            check(b"cannot start" not in locks, "the detailed log could not be turned off and on")
             check(re.search(rb"\nlate 0\r?\nwxe run: process \d+ exited with 0\r?\nlocks passed\r?\n", locks), f"PE{bits} locks and waits failed")
             pipes = self.command(f"wxe run /system/bin/pipes{bits}.exe")
             check(re.search(rb"wxe run: process \d+ exited with 0\b", pipes), f"PE{bits} pipes failed")
