@@ -7552,6 +7552,10 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
 
 /// Whether the caller can work in this folder.
 pub(crate) fn enter_folder(path: &str) -> Result<(), FsError> {
+    // Shortened to the room in the thread it would be another folder.
+    if path.len() >= crate::task::thread::CWD_ROOM {
+        return Err(FsError::InvalidPath);
+    }
     let (uid, gid, mode) = get_permissions(path)?;
     enter::enter(uid, gid, mode, path)?;
     let _internal = enter::Internal::begin();

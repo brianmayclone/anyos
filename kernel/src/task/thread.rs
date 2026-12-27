@@ -298,6 +298,9 @@ pub(crate) struct LinuxJob {
     pub execed: bool,
 }
 
+/// Room for the current folder of a thread and the null byte after it.
+pub const CWD_ROOM: usize = 512;
+
 /// A kernel or user thread with its own stack, saved context, and process metadata.
 pub struct Thread {
     pub tid: u32,
@@ -443,7 +446,7 @@ pub struct Thread {
     /// Current working directory (null-terminated, max 511 chars).
     /// Defaults to "/" for kernel threads and non-bundle processes.
     /// For .app bundles, set to the bundle directory (or per Info.conf working_dir).
-    pub cwd: [u8; 512],
+    pub cwd: [u8; CWD_ROOM],
     /// Capability bitmask — gates which syscalls this thread may invoke.
     /// Set from Info.conf for .app bundles, inherited (capped) for CLI programs.
     pub capabilities: CapSet,

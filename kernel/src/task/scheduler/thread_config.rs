@@ -876,7 +876,7 @@ pub fn set_thread_cwd(tid: u32, cwd: &str) {
     };
     let Some(changed) = sched.threads.iter().position(|t| t.tid == tid) else { return };
     let bytes = cwd.as_bytes();
-    let len = bytes.len().min(511);
+    let len = bytes.len().min(crate::task::thread::CWD_ROOM - 1);
     let shared = sched.threads[changed].linux_identity.fs_sharers();
     for (i, thread) in sched.threads.iter_mut().enumerate() {
         if i == changed || (shared.is_some() && thread.linux_identity.fs_sharers() == shared) {
