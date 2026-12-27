@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT
+// Which of two child windows in the same place is seen? With WS_CLIPSIBLINGS
+// the one created first, without it the one created last. HWND_BOTTOM puts a
+// window behind the others. In each of the four places the red window has to be
+// in front of a blue one. windows_sibling_order.py checks the picture. PE32 and PE32+.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+enum { SIDE = 100, PLACES = 4 };
+static HWND frame;
+static LRESULT CALLBACK pane(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m != WM_PAINT) return DefWindowProcW(h, m, w, l);
+    PAINTSTRUCT p;
+    RECT r;
+    HBRUSH brush = CreateSolidBrush(GetWindowLongW(h, GWL_ID) == 1 ? RGB(255, 0, 0) : RGB(0, 0, 255));
+    HDC dc = BeginPaint(h, &p);
+    GetClientRect(h, &r);
+    FillRect(dc, &r, brush);
+    EndPaint(h, &p);
+    DeleteObject(brush);
+    return 0;
+}
+static HWND child(int place, int id, DWORD clip) {
+    HWND h = CreateWindowExW(0, L"SiblingPane", NULL, WS_CHILD | WS_VISIBLE | clip, place * SIDE, 0, SIDE, SIDE,
+                             frame, (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL);
+    if (!h) ExitProcess(2);
+    return h;
+}
+void start(void) {
+    WNDCLASSW c;
+    unsigned char *byte = (unsigned char *)&c;
+    for (unsigned i = 0; i < sizeof c; ++i) ((volatile unsigned char *)byte)[i] = 0;
+    c.lpfnWndProc = pane;
+    c.hInstance = GetModuleHandleW(NULL);
+    c.lpszClassName = L"SiblingPane";
+    if (!RegisterClassW(&c)) ExitProcess(1);
+    c.lpfnWndProc = DefWindowProcW;
+    c.lpszClassName = L"SiblingFrame";
+    if (!RegisterClassW(&c)) ExitProcess(1);
+    frame = CreateWindowExW(0, L"SiblingFrame", L"Siblings", WS_POPUP, 100, 100, PLACES * SIDE, SIDE, NULL, NULL, c.hInstance, NULL);
+    if (!frame) ExitProcess(2);
+    child(0, 1, WS_CLIPSIBLINGS), child(0, 2, WS_CLIPSIBLINGS);
+    child(1, 2, 0), child(1, 1, 0);
+    HWND first = child(2, 2, WS_CLIPSIBLINGS);
+    child(2, 1, WS_CLIPSIBLINGS);
+    if (!SetWindowPos(first, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) ExitProcess(3);
+    // A list drawn by the desktop behind a window drawn by the program
+    child(3, 1, WS_CLIPSIBLINGS);
+    if (!CreateWindowExW(0, L"LISTBOX", NULL, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 3 * SIDE, 0, SIDE, SIDE, frame, NULL, c.hInstance, NULL))
+        ExitProcess(2);
+    ShowWindow(frame, SW_SHOWNORMAL);
+    SetTimer(frame, 1, 60000, NULL);
+    MSG m;
+    while (GetMessageW(&m, NULL, 0, 0) > 0 && m.message != WM_TIMER && m.message != WM_KEYDOWN) DispatchMessageW(&m);
+    ExitProcess(0);
+}
