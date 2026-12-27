@@ -169,8 +169,15 @@ fn create(vm: &mut Vm, dom: &Dom, mut comments: BTreeMap<usize, String>, kind: &
         }
         doc.set("nodeType".into(), JsValue::Number(9.));
         doc.set("nodeName".into(), JsValue::String("#document".into()));
-        for name in ["defaultView", "ownerDocument", "parentNode", "parentElement", "nodeValue", "textContent", "activeElement", "doctype", "currentScript"] {
+        for name in ["defaultView", "ownerDocument", "parentNode", "parentElement", "activeElement", "doctype", "currentScript"] {
             doc.set(name.into(), JsValue::Null);
+        }
+        // Values of their own would count as a text written by the page.
+        for name in ["textContent", "nodeValue"] {
+            doc.properties.insert(name.into(), Property::accessor(
+                Some(native_fn("get", |_, _| JsValue::Null)),
+                Some(native_fn("set", |_, _| JsValue::Undefined)),
+            ));
         }
         doc.set("isConnected".into(), JsValue::Bool(true));
         doc.set("readyState".into(), JsValue::String("complete".into()));
@@ -398,4 +405,21 @@ fn borrowed_document_getters_use_the_receiving_document() {
         console.log(doc.title, document.title, xml.documentElement, root.isConnected);
     "#)]);
     assert_eq!(page.js_console().join("|"), "true true true T true true 1 1|U  null true");
+}
+
+#[test]
+fn parsed_documents_keep_their_content_after_the_script() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_dom_only("<body></body>");
+    page.execute_js(&[String::from(r#"
+        var sheet=new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"><symbol id="a"><path/></symbol></svg>', 'image/svg+xml');
+        var text=new DOMParser().parseFromString('<b>x</b>', 'text/html');
+    "#)]);
+    page.relayout();
+    page.execute_js(&[String::from(r#"
+        text.textContent='gone';
+        globalThis.seen=[sheet.querySelectorAll('symbol').length, sheet.querySelector('#a').innerHTML.length>0,
+            sheet.documentElement.nodeName, sheet.textContent, text.querySelector('b').textContent, text.childNodes.length].join();
+    "#)]);
+    assert_eq!(page.js_runtime.engine.vm().get_global("seen").to_js_string(), "1,true,svg,,x,1");
 }
