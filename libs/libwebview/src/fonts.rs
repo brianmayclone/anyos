@@ -169,6 +169,13 @@ impl WebView {
                 wanted.push(rule.clone());
             }
         }
+        let several = rules.iter().any(|rule| part_of(&rule.family).is_some());
+        if !several && rules.iter().all(|rule| self.fonts.asked.contains(&key(rule))) {
+            if !wanted.is_empty() {
+                self.publish_fonts();
+            }
+            return wanted;
+        }
         for (families, weight, italic) in self.styles_of_text(&styles) {
             for family in families.split(',') {
                 let family = family_name(family);
@@ -187,7 +194,7 @@ impl WebView {
                 break;
             }
         }
-        if rules.iter().any(|rule| part_of(&rule.family).is_some()) {
+        if several {
             self.want_parts(&rules, &styles, &mut wanted);
         }
         if !wanted.is_empty() {
@@ -367,6 +374,16 @@ mod tests {
             page.relayout();
             assert!(files(&mut page).is_empty());
         }
+    }
+
+    #[test]
+    fn elements_of_a_script_want_their_faces_without_another_layout() {
+        let mut page = page("text<style>s::before{content:'\\e001';font-family:Icons}</style>");
+        assert_eq!(files(&mut page), ["a4.woff2"]);
+        page.execute_js(&[String::from("setTimeout(() => document.body.append(document.createElement('s')), 5)")]);
+        page.run_timers_with_budget(16, 8);
+        assert_eq!(files(&mut page), ["i.woff2"]);
+        assert!(files(&mut page).is_empty());
     }
 
     #[test]
