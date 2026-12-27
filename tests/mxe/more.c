@@ -20,6 +20,7 @@
 #include <net/if.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <libproc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -174,7 +175,11 @@ static void java(void) {
   uint64_t env[2]; int first = fegetround(), other = 0x400; if (fesetround(other)) other = 0x400000, fesetround(other); fesetround(first); CHECK(!fegetenv(env) && !fesetround(other) && fegetround() == other && first != other); CHECK(!fesetenv(env) && fegetround() == first);
   int v[38]; unsigned n = 38; CHECK(!host_statistics64(0x203, 4, v, &n) && n == 38 && v[0] > 0 && v[3] > 0); n = 4; CHECK(!host_statistics(0x203, 3, v, &n) && n == 4 && v[0] + v[1] + v[2] > 0); n = 2; CHECK(host_statistics(0x203, 3, v, &n));
   n = 6; uint64_t id = 0; CHECK(!thread_info(mach_thread_self(), 4, v, &n) && (memcpy(&id, v, 8), id)); n = 10; CHECK(!thread_info(mach_thread_self(), 3, v, &n) && v[6] == 1);
-  int me = 0; CHECK(proc_listpids(1, 0, &me, 4) == 4 && me == getpid()); uint64_t use[12]; CHECK(proc_pidinfo(me, 4, 0, use, sizeof use) == 96 && use[1] > 4096 && use[0] >= use[1]);
+  int me = 0; CHECK(proc_listpids(1, 0, &me, 4) == 4 && me == getpid());
+  int all[4] = {0}; CHECK(proc_listallpids(NULL, 0) >= 1 && proc_listallpids(all, sizeof all) == 1 && all[0] == getpid());
+  union { struct rusage_info_v2 r; uint8_t room[480]; } used; memset(&used, 0xee, sizeof used); CHECK(!proc_pid_rusage(getpid(), 0, (rusage_info_t *)&used) && used.r.ri_resident_size > 4096 && used.room[95] != 0xee && used.room[96] == 0xee);
+  CHECK(!proc_pid_rusage(getpid(), 6, (rusage_info_t *)&used) && !used.room[463] && used.room[464] == 0xee); CHECK(proc_pid_rusage(1, 2, (rusage_info_t *)&used) == -1 && errno == ESRCH);
+ uint64_t use[12]; CHECK(proc_pidinfo(me, 4, 0, use, sizeof use) == 96 && use[1] > 4096 && use[0] >= use[1]);
   int open_now = proc_pidinfo(me, 1, 0, NULL, 0) / 8, two[2]; CHECK(open_now >= 3 && !pipe(two) && proc_pidinfo(me, 1, 0, NULL, 0) / 8 == open_now + 2); close(two[0]); close(two[1]);
   size_t page = (size_t)getpagesize(); char *room, in[8]; memset(in, 77, sizeof in); CHECK(!posix_memalign((void **)&room, page, 2 * page)); room[0] = room[page] = 1; CHECK(!mincore(room, 2 * page, in) && in[0] & 1 && in[1] & 1 && in[2] == 77 && in[7] == 77); free(room);
   struct group *team = getgrgid(getgid()), copy, *same = NULL; char room2[200]; CHECK(team && *team->gr_name && !getgrgid_r(0, &copy, room2, sizeof room2, &same) && same == &copy && copy.gr_gid == 0 && getgrnam(copy.gr_name) && !getgrnam("nobody has this"));
