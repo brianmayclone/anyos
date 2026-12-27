@@ -12,6 +12,12 @@ const LABELS: [&str; 7] = ["serial", "serialnumber", "sn", "s/n", "uuid", "ssid"
 pub fn text(text: &str, names: &[&str]) -> String {
     let mut out = String::new();
     for line in text.split_inclusive('\n') {
+        // Names of files can contain blanks, so the whole line goes.
+        if ["/Users/", "/home/"].iter().any(|p| line.contains(p)) {
+            out.push_str(REMOVED);
+            out.push_str(if line.ends_with('\n') { "\n" } else { "" });
+            continue;
+        }
         let mut rest = line;
         // The next word is the number or name behind a label.
         let mut label = false;

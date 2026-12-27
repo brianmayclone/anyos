@@ -39,3 +39,9 @@ fn technical_things_stay() {
         assert_eq!(text(line, &[]), expected);
     }
 }
+
+#[test]
+fn lines_about_files_of_a_person_go() {
+    let text = "[1] commit path=/Users/anna/My letter to Bob.odt size=1\n[2] nvme: ready\n";
+    assert_eq!(libassist::clean::text(text, &[]), "[removed]\n[2] nvme: ready\n");
+}

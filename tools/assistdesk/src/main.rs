@@ -11,9 +11,9 @@ mod web;
 
 use std::{net::TcpListener, path::PathBuf};
 
-const USAGE: &str = "assistdesk --relay http://127.0.0.1:PORT --secret FILE --folder FOLDER [--port PORT] [--claude FILE]
+const USAGE: &str = "assistdesk --relay firebase --secret FILE --folder FOLDER [--port PORT] [--claude FILE]
 
-  --relay    where messages pass through, at present only one on this computer
+  --relay    where messages pass through: firebase, or http://127.0.0.1:PORT for tests
   --secret   file with the secret of the desk at the relay
   --folder   where tickets and the folders of the sessions are kept
   --claude   program for the sessions, without it none are started";

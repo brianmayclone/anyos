@@ -308,6 +308,9 @@
   "apps/configexplorer": [
     "system/utilities/configexplorer/Icon.ico"
   ],
+  "apps/driverassist": [
+    "apps/driverassist/Icon.ico"
+  ],
   "apps/eventviewer": [
     "system/utilities/eventviewer/Icon.ico"
   ],
@@ -398,6 +401,9 @@
   "scenes/welcome": [
     "system/compositor/settings/src/introduction/welcome.png",
     "sysroot/System/media/start.png"
+  ],
+  "scenes/header": [
+    "apps/driverassist/src/header.png"
   ],
   "scenes/wifi": [
     "system/compositor/settings/src/introduction/wifi.png"

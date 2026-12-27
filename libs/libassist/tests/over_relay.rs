@@ -143,8 +143,13 @@ fn opened(ms: i64) -> String {
 fn field(json: &str, name: &str) -> String {
     json.split(&format!("\"{name}\": \"")).nth(1).unwrap().split('"').next().unwrap().into()
 }
+/// The token of a function becomes a pass for the database.
+fn pass(port: u16, answer: &str) -> String {
+    let body = format!("{{\"token\":\"{}\",\"returnSecureToken\":true}}", field(answer, "token"));
+    field(&call(port, "POST", "v1/accounts:signInWithCustomToken", "", &body).1, "idToken")
+}
 fn desk(port: u16) -> String {
-    field(&call(port, "POST", "desk", "", "{\"secret\":\"desk\"}").1, "token")
+    pass(port, &call(port, "POST", "desk", "", "{\"secret\":\"desk\"}").1)
 }
 fn knock(port: u16, run: &str, n: u8, message: &[u8]) -> (u16, String) {
     let body = format!("{{\"place\":\"4827\",\"run\":\"{run}\",\"n\":{n},\"message\":\"{}\"}}", encode(message));
@@ -181,7 +186,7 @@ fn pair(port: u16, desk: &str, typed: &str, link: [u8; 16]) -> Option<(Paired, P
         return None;
     }
     let paired = tester.finish(&decode(&field(&answer, "message")).unwrap()).unwrap();
-    Some((paired, at_desk.unwrap(), field(&answer, "token")))
+    Some((paired, at_desk.unwrap(), pass(port, &answer)))
 }
 
 #[test]

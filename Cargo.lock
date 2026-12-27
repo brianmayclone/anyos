@@ -1315,6 +1315,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "driverassist"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libassist",
+ "libhttps",
+]
+
+[[package]]
 name = "driverctl"
 version = "0.1.0"
 dependencies = [
@@ -2006,6 +2016,15 @@ dependencies = [
  "dynlink",
  "libfont_client",
  "libimage_client",
+]
+
+[[package]]
+name = "libassist"
+version = "0.1.0"
+dependencies = [
+ "curve25519-dalek",
+ "libnoise",
+ "libtls",
 ]
 
 [[package]]

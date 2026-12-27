@@ -1,5 +1,4 @@
-//! The relay over HTTP. As long as the user has not agreed to a real one, only
-//! a relay on this computer is accepted.
+//! The relay over HTTPS, or a test relay on this computer.
 use std::{
     io::Read,
     sync::{
@@ -13,11 +12,12 @@ use std::{
 use libassist::{
     end::Call,
     relay::{Event, Events},
+    service::{token, Service},
 };
 
 #[derive(Clone)]
 pub struct Relay {
-    base: String,
+    service: Service,
     secret: String,
     token: Arc<Mutex<String>>,
     agent: ureq::Agent,
@@ -38,10 +38,7 @@ const HEADERS: u64 = 600;
 
 impl Relay {
     pub fn new(base: &str, secret: &str) -> Result<Self, String> {
-        let port = base.strip_prefix("http://127.0.0.1:").and_then(|p| p.parse::<u16>().ok());
-        if port.is_none() {
-            return Err("The relay has to be on this computer: http://127.0.0.1:PORT".into());
-        }
+        let service = Service::new(base).ok_or("The relay is firebase or http://127.0.0.1:PORT")?;
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             // Longer than the pause between two signs of life.
@@ -49,7 +46,7 @@ impl Relay {
             .timeout_write(Duration::from_secs(30))
             .redirects(0)
             .build();
-        Ok(Self { base: base.into(), secret: secret.into(), token: Arc::default(), agent, used: Arc::default() })
+        Ok(Self { service, secret: secret.into(), token: Arc::default(), agent, used: Arc::default() })
     }
 
     /// The same relay with a count of its own.
@@ -60,12 +57,18 @@ impl Relay {
     /// The function `desk` gives a token to who knows the secret.
     fn sign_in(&self) -> Result<String, String> {
         let body = serde_json::json!({ "secret": self.secret }).to_string();
-        let answer = self.agent.post(&format!("{}/desk", self.base)).send_string(&body).map_err(told)?;
+        let answer = self.post(&self.service.function("desk"), &body)?;
+        let (address, body) = self.service.sign_in(answer["token"].as_str().and_then(token).ok_or("The relay gave no token")?);
+        let answer = self.post(&address, &body)?;
+        let pass = answer["idToken"].as_str().and_then(token).ok_or("The relay gave no pass")?;
+        *self.token.lock().unwrap() = pass.into();
+        Ok(pass.into())
+    }
+    fn post(&self, address: &str, body: &str) -> Result<serde_json::Value, String> {
+        self.used.fetch_add(body.len() as u64 + 2 * HEADERS, Relaxed);
+        let answer = self.agent.post(address).set("Content-Type", "application/json").send_string(body).map_err(told)?;
         let answer = answer.into_string().map_err(|_| "The relay cannot be reached")?;
-        let answer: serde_json::Value = serde_json::from_str(&answer).map_err(|_| "The relay answered nonsense")?;
-        let token = answer["token"].as_str().ok_or("The relay gave no token")?;
-        *self.token.lock().unwrap() = token.into();
-        Ok(token.into())
+        serde_json::from_str(&answer).map_err(|_| "The relay answered nonsense".into())
     }
     fn token(&self) -> Result<String, String> {
         let token = self.token.lock().unwrap().clone();
@@ -74,7 +77,7 @@ impl Relay {
     /// Once more with a new token if the old one is not valid any more.
     fn send(&self, call: &Call) -> Result<(), String> {
         let send = |token: &str| {
-            let request = self.agent.request(call.method, &format!("{}/{}.json", self.base, call.path)).query("auth", token).query("print", "silent");
+            let request = self.agent.request(call.method, &self.service.place(&call.path, token, true));
             if call.body.is_empty() { request.call() } else { request.send_string(&call.body) }
         };
         match send(&self.token()?) {
@@ -100,7 +103,7 @@ impl Relay {
     }
     fn hear(&self, path: &str, stop: &AtomicBool, texts: &Sender<(String, String)>) -> Option<()> {
         self.used.fetch_add(HEADERS, Relaxed);
-        let answer = self.agent.get(&format!("{}/{path}.json", self.base)).query("auth", &self.token().ok()?).set("Accept", "text/event-stream").call();
+        let answer = self.agent.get(&self.service.place(path, &self.token().ok()?, false)).set("Accept", "text/event-stream").call();
         if let Err(ureq::Error::Status(401, _)) = answer {
             self.token.lock().unwrap().clear();
         }

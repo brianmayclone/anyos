@@ -1,9 +1,13 @@
 # Remote Driver Assistance
 
-**Status: being built.** The protocol library `libs/libassist` exists and passes
-its tests on the host (`tests/assist/protocol.sh`), also over HTTP with a relay
-for tests that behaves like Firebase (`tests/assist/relay.py`). The app, the desk, the signer and the changes to the kernel do not exist yet, and nothing
-has been set up at a cloud provider.
+**Status: being built.** These parts exist: the protocol (`libs/libassist`,
+tested by `tests/assist/protocol.sh`), the desk (`tools/assistdesk`), and the
+app (`apps/driverassist`), which so far only reads. `tests/assist/window.py`
+runs all of it with a virtual machine and a relay for tests
+(`tests/assist/relay.py`). The session of its own, the signer and the changes
+to the kernel do not exist yet. The app
+is only in an image with the build switch `ANYOS_DRIVER_ASSISTANCE`, which is
+off.
 
 Somebody runs a Testing version of anyOS on a computer whose hardware is not
 fully supported. They get a ticket number, type it into an app and watch. On
@@ -30,15 +34,75 @@ Both sides only make outgoing HTTPS connections. No VPN, no open port.
 2. The tester starts the app, reads what will happen, agrees, and types the
    number. An administrator of that computer confirms with the password.
 3. Both sides prove to each other that they know the number. The ticket is
-   used up.
+   used up. The computer signs the user out and goes on in a session that has
+   nothing but this visit, see below.
 4. The app sends the list of devices. Claude chooses what to look at.
 5. Claude writes a driver. The desk builds it for exactly the kernel that runs
    there. The signer signs it. The app hands it to the kernel, which checks
    it, loads it and reports the result.
-6. If the computer crashes, it starts without the driver. The app connects
-   again by itself after sign-in and says which driver was running.
-7. The visit ends when either side ends it, or when its time is over. **End**
-   is always visible in the app and works without the network.
+6. If the computer crashes or restarts, it starts without the driver and
+   returns to the visit by itself. It says which driver was running.
+7. When every driver is written and tested, the window says so and stays until
+   somebody confirms. The computer then restarts to the usual sign-in.
+8. Either side can end the visit before, and it ends when its time is over.
+   **End** is always visible in the app and works without the network.
+
+## A session of its own
+
+Decided by the user on 27 December 2026. As when Windows is being set up, the
+computer works on its own from the moment it is connected until it is finished,
+also over restarts, and nobody has to sign in again in between.
+
+- **Account:** `driver-visit` exists only in the kernel, like `windows-setup`
+  (`kernel/src/task/users/windows_setup.rs`). It has no password and no home
+  folder, nobody can sign in with it, and it is no administrator. Only the
+  kernel gives it to a process, and only to the app.
+- **Screen:** the background and the window of the app. No Dock, no menu bar,
+  no Finder, no terminal, no shortcuts that start programs. Somebody who comes
+  by can only read, choose a wireless network, and end the visit. Files of the
+  users stay closed.
+- **Begin:** after the pairing an administrator confirms with the password. The
+  kernel then stores the visit, and the desktop signs the user out. Other
+  programs are asked to close as at any sign-out, so the app says before that
+  open documents should be saved.
+- **What is stored:** end, restarts that are left, the keys of this pairing and
+  the progress. Only the kernel writes it, only the account reads it. No
+  driver and no ticket number.
+- **Every start:** if a visit is open, the desktop starts this session instead
+  of the sign-in. The kernel counts the restart before anything is loaded, so
+  a computer that crashes again and again ends at the sign-in after the fifth.
+- **Without a network, or if the desk is away,** the window waits, says so and
+  offers a wireless network and **End**.
+- **After the end** the stored visit is deleted first. Then the computer
+  restarts, so that no driver of the visit is left in memory.
+
+### When it is finished
+
+The desk keeps a list of the devices of the visit. Each one is open, works, or
+was given up with a reason. `finish` is refused while one is open. A device
+works only if its driver was built without warnings, was loaded again after a
+restart, and passed the test for its kind, such as a transfer over the wireless
+network. The window then lists the results in plain words and waits for
+**Restart**. It never restarts by itself at the end.
+
+### Trying a wireless network
+
+A driver for Wi-Fi is only tested once it is connected, and only the person at
+the computer can do that. The desk sends `wifi`. The window shows the networks
+that were found, the person picks one, types the password, and sees whether it
+worked. It waits as long as needed and offers *Not now*. Name and password stay
+on that computer, the desk only learns "connected", "failed" or "not now". The
+cable stays the connection of the visit meanwhile, if there is one.
+
+### Power
+
+A visit begins only when the computer is plugged in. On battery, the window
+asks to plug it in and goes on by itself as soon as that is done. The person
+can also choose *Continue Anyway* or *Cancel*. If anyOS cannot tell, because
+there is a battery but no driver for it, the window asks and offers the same.
+A computer without a battery is not asked. If the adapter is pulled during the
+visit, the window asks for it again, and no further driver is loaded until it
+is back, unless the person chose to go on. `libassist::power` decides.
 
 ## Ticket number and encryption
 
@@ -80,6 +144,8 @@ pieces.
 | `load` *manifest, signature, driver* | Running, or the reason for refusal or failure |
 | `status`, `unload` | State of the loaded driver, what it printed |
 | `restart` | The app shows a countdown that the tester can stop |
+| `wifi` | Connected, failed or not now. The person chooses the network |
+| `finished` *results* | The window lists them and waits for the person |
 | `say` *phase* | Nothing. Shows one of a fixed list of sentences |
 | `end` | Nothing |
 
@@ -152,8 +218,7 @@ Decided by the user on 27 December 2026. The tester confirms with the password
 once. The consent then survives restarts, for at most eight hours and five
 restarts. Only the kernel writes it, **End** deletes it, and every start gets a
 new random number, so an old signature counts for nothing. Drivers are still
-never written to the disk. The tester signs in to the desktop after a restart
-as always, there is no automatic sign-in.
+never written to the disk.
 
 ## The signer
 
@@ -221,7 +286,8 @@ The app cleans the data on the tester's computer, before encryption:
 - IP addresses outside the local ranges too,
 - product keys are never read.
 
-The app offers *Show what was sent*, so the tester can check it.
+The window only names the kinds of data that were sent, in one short line
+(decided by the user on 27 December 2026).
 
 ## Relay: comparison and cost
 
@@ -261,7 +327,11 @@ visit at 60 MB.
 
 The user has since decided (27 December 2026) that the session "anyOS Website"
 sets everything up at Firebase, with two conditions: the database cannot be
-read from outside, and functions work only with the right number.
+read from outside, and functions work only with the right number. That is done:
+database, functions and rules are in the private repository of the website and
+were reviewed for this design. Addresses are in `libs/libassist/src/service.rs`.
+The token of a function is exchanged at Google for a pass that is good for an
+hour and is renewed during a visit.
 
 **Rules at the relay.** `tests/assist/relay.py` has the same ones, and
 `libs/libassist/tests/over_relay.rs` tests them:
@@ -290,7 +360,8 @@ read from outside, and functions work only with the right number.
    refuse a wrong signature, device, kernel and visit.
 4. Crash and reconnection.
 5. The Claude instance, first against the VM.
-6. After the user agrees: Firebase. After another agreement: the first
+6. The session of its own, first with End and restarts, then Wi-Fi.
+7. The visit over Firebase with an own VM. After the user agrees: the first
    computer of somebody else.
 
 First devices: Dell Precision 7520 (card reader RTS525A, Wi-Fi Intel 8265,

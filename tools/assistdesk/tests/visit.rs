@@ -102,7 +102,9 @@ fn pair(relay: &str, number: &str, n: u8) -> Option<(Paired, String)> {
     let message = |v: &Value| decode(v["message"].as_str().unwrap()).unwrap();
     let proof = tester.answer(&message(&knock(relay, &ticket, &run, 1, &first)?)).ok()?;
     let last = knock(relay, &ticket, &run, 2, &proof)?;
-    Some((tester.finish(&message(&last)).unwrap(), last["token"].as_str().unwrap().into()))
+    let body = json!({ "token": last["token"], "returnSecureToken": true }).to_string();
+    let (_, pass) = read(agent().post(&format!("{relay}/v1/accounts:signInWithCustomToken")).send_string(&body));
+    Some((tester.finish(&message(&last)).unwrap(), pass["idToken"].as_str().unwrap().into()))
 }
 impl Computer {
     fn new(relay: &str, paired: &Paired, token: &str, n: u8, crashed: Option<&str>) -> Self {

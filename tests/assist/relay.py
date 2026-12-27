@@ -5,8 +5,8 @@ with server-sent events) that is closed for everybody without a token, and two
 functions. `knock` passes on the pairing and gives a token once the desk has
 granted it, `desk` gives one to who knows its secret.
 
-Listens on 127.0.0.1 only. Tokens are used as they are, without the exchange
-at Google.
+Their tokens become passes for the database, which run out and can be renewed,
+as at Google. Listens on 127.0.0.1 only.
 """
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -74,6 +74,11 @@ class Server(ThreadingHTTPServer):
         self.tokens[token] = claim
         return token
 
+    def give(self, claim):
+        pass_ = secrets.token_hex(16)
+        self.passes[pass_] = (claim, time.time() + self.life)
+        return pass_
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -96,7 +101,9 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         token = parse_qs(parts.query).get("auth", [""])[0]
         path = parts.path[:-5]
-        claim = self.server.tokens.get(token)
+        claim, end = self.server.passes.get(token, (None, 0))
+        if time.time() > end:
+            claim = None
         if not claim or not parts.path.endswith(".json"):
             return None
         if claim == "desk":
@@ -144,9 +151,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         good, value = self.body()
         value = value if good and isinstance(value, dict) else {}
-        call = {"/knock": self.knock, "/desk": self.desk}.get(self.path, lambda _: None)
+        calls = {"/knock": self.knock, "/desk": self.desk, "/v1/token": self.renew,
+                 "/v1/accounts:signInWithCustomToken": self.sign_in}
+        call = calls.get(urlsplit(self.path).path, lambda _: None)
         answer = call(value)
         self.reply(200 if answer else 403, answer or {"error": "no"})
+
+    def sign_in(self, value):
+        claim = self.server.tokens.pop(value.get("token"), None)
+        if claim:
+            refresh = secrets.token_hex(16)
+            self.server.refresh[refresh] = claim
+            return {"idToken": self.server.give(claim), "refreshToken": refresh}
+
+    def renew(self, value):
+        claim = self.server.refresh.get(value.get("refresh_token"))
+        if claim and value.get("grant_type") == "refresh_token":
+            return {"id_token": self.server.give(claim), "refresh_token": value["refresh_token"]}
 
     def desk(self, value):
         if secrets.compare_digest(str(value.get("secret")), self.server.secret):
@@ -214,9 +235,11 @@ def main():
     parser.add_argument("--secret", required=True, help="Of the desk")
     parser.add_argument("--alive", type=float, default=30, help="Seconds between signs of life")
     parser.add_argument("--wait", type=float, default=20, help="Longest time for an answer of the desk")
+    parser.add_argument("--life", type=float, default=3600, help="Seconds until a pass runs out")
     args = parser.parse_args()
     server = Server(("127.0.0.1", args.port), Handler)
-    server.tokens, server.wait = {}, args.wait
+    server.tokens, server.refresh, server.passes = {}, {}, {}
+    server.wait, server.life = args.wait, args.life
     server.store, server.secret, server.alive = Store(), args.secret, args.alive
     print(server.server_port, flush=True)
     server.serve_forever()

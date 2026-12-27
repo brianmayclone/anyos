@@ -10,10 +10,13 @@ extern crate alloc;
 pub mod clean;
 pub mod cpace;
 pub mod end;
+pub mod http;
 pub mod link;
 pub mod message;
 pub mod pairing;
 #[path = "../../../drivers/module/permit.rs"]
 pub mod permit;
+pub mod power;
 pub mod relay;
+pub mod service;
 pub mod ticket;
