@@ -458,6 +458,7 @@ pub(super) fn process_vm(pid: u32, local: [u64; 2], remote: [u64; 2], flags: u64
 
 /// Every running thread passes through a full barrier: the interrupt that
 /// flushes the TLB serializes each CPU and waits for its answer.
+#[cfg(target_arch = "x86_64")]
 pub(super) fn membarrier(command: i32, flags: u32) -> u64 {
     const QUERY: i32 = 0;
     const GLOBAL: i32 = 1;
@@ -472,11 +473,7 @@ pub(super) fn membarrier(command: i32, flags: u32) -> u64 {
         QUERY => 127,
         REGISTER_GLOBAL_EXPEDITED | REGISTER_PRIVATE_EXPEDITED | REGISTER_PRIVATE_EXPEDITED_SYNC_CORE => 0,
         GLOBAL | GLOBAL_EXPEDITED | PRIVATE_EXPEDITED | PRIVATE_EXPEDITED_SYNC_CORE => {
-            #[cfg(target_arch = "x86_64")]
             crate::arch::x86::smp::tlb_shootdown_full();
-            #[cfg(target_arch = "aarch64")]
-            return linux_err(ENOSYS);
-            #[cfg(target_arch = "x86_64")]
             0
         }
         _ => linux_err(EINVAL),
