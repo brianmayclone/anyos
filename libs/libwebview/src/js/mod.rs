@@ -253,14 +253,15 @@ pub struct ScriptExecutionLimits {
 }
 
 impl ScriptExecutionLimits {
-    /// Keep a finite budget for embedded scripts in both Surf and surf-host.
-    /// Editor and chart bundles perform substantial initialization before
-    /// registering their first event handlers.
+    /// Embedded scripts start on a network worker that nothing can cancel, so
+    /// an endless loop has to come to an end by itself. The budget is for that
+    /// alone: consent notices and sign-in forms bring programs of several
+    /// megabytes, and one that is cut off leaves an empty frame.
     pub fn for_child_document(max_scripts: usize) -> Self {
         Self {
             max_scripts,
             max_script_bytes: None,
-            step_limit: Some(32_000_000),
+            step_limit: Some(2_000_000_000),
         }
     }
 }
@@ -8265,6 +8266,19 @@ mod tests {
             super::ScriptExecutionLimits::default(), &[Some(0)],
         );
         assert!(runtime.engine.vm().get_global("window").get_property("active").to_boolean());
+    }
+
+    #[test]
+    fn a_large_program_in_a_frame_runs_to_its_end() {
+        let dom = html::parse("<body><script>1</script></body>");
+        let mut runtime = JsRuntime::new();
+        // More than the start of a consent notice of four megabytes takes.
+        runtime.execute_indexed_sources(
+            &dom, "https://example.test/",
+            &[String::from("var n = 0; for (var i = 0; i < 20000000; i++) n += 1; window.done = n;")],
+            super::ScriptExecutionLimits::for_child_document(1), &[Some(0)],
+        );
+        assert_eq!(runtime.engine.vm().get_global("window").get_property("done").to_number(), 20_000_000.0);
     }
 
     #[test]
