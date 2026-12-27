@@ -66,17 +66,28 @@ static int exercise(void) {
     if (pid == UINT32_MAX)
         return 5;
     if (pid == 0) {
+        // What the parent subscribed to stays its own. Tell it where to answer.
+        uint32_t own = call(SYS_EVT_CHAN_SUBSCRIBE, ch, 0, 0);
+        if (!own || !send(ch, a, 0) || call(SYS_EVT_CHAN_POLL, ch, a, (uintptr_t)msg))
+            return 6;
+        uint32_t hello[5] = {0x3001, own};
+        if (call(SYS_EVT_CHAN_EMIT_TO, ch, b, (uintptr_t)hello))
+            return 6;
         for (unsigned i = 0; i <= PING; ++i)
-            if (!receive(ch, a, i) || !send(ch, b, i))
+            if (!receive(ch, own, i) || !send(ch, b, i))
                 return 6;
         call(SYS_EXIT, 0, 0, 0);
         __builtin_unreachable();
     }
-    if (!send(ch, a, 0) || !receive(ch, b, 0))
+    if (!call(SYS_EVT_CHAN_WAIT, ch, b, 5000)
+        || call(SYS_EVT_CHAN_POLL, ch, b, (uintptr_t)msg) != 1 || !receive(ch, a, 0))
+        return 7;
+    uint32_t child = msg[1];
+    if (!send(ch, child, 0) || !receive(ch, b, 0))
         return 7;
     start = ticks();
     for (unsigned i = 1; i <= PING; ++i)
-        if (!send(ch, a, i) || !receive(ch, b, i))
+        if (!send(ch, child, i) || !receive(ch, b, i))
             return 8;
     uint64_t ping = (ticks() - start) / PING;
     if (call(SYS_WAITPID, pid, 0, 0) || call(SYS_EVT_CHAN_DESTROY, ch, 0, 0))

@@ -50,14 +50,19 @@ static int exercise(void) {
       call(SYS_SWAPON, (uintptr_t)"/swap", 0, 0))
     return 12;
   uint32_t before = mem[5];
-  uint64_t size = (mem[1] - 63 * 256) * 4096UL;
+  // The kernel first gives up files that it keeps in memory. How much that
+  // is depends on what ran before, so write until pages go to the disk.
+  uint32_t most = mem[1] + 128 * 256, pages = 0;
+  uint64_t size = most * 4096UL;
   uint64_t addr = call(SYS_MMAP_PAGEABLE, size, 0, 0);
   if (!addr || addr == UINT64_MAX)
     return 2;
   volatile uint32_t *p = (volatile uint32_t *)addr;
-  for (uint32_t i = 0; i < size / 4096; ++i)
-    p[i * 1024] = i ^ 0x1234abcd;
-  call(SYS_SYSINFO, 0, (uintptr_t)mem, sizeof(mem));
+  do {
+    for (uint32_t end = pages + 256; pages < end; ++pages)
+      p[pages * 1024] = pages ^ 0x1234abcd;
+    call(SYS_SYSINFO, 0, (uintptr_t)mem, sizeof(mem));
+  } while (mem[5] + 16 * 256 > before && pages + 256 <= most);
   if (mem[5] >= before)
     return 3;
   if (!call(SYS_SWAPOFF, (uintptr_t)"/swap", 0, 0))
@@ -65,7 +70,7 @@ static int exercise(void) {
   rc = check_backing();
   if (rc)
     return rc;
-  for (uint32_t i = 0; i < size / 4096; ++i)
+  for (uint32_t i = 0; i < pages; ++i)
     if (p[i * 1024] != (i ^ 0x1234abcd))
       return 4;
   if (call(SYS_MUNMAP64, addr, size, 0))
