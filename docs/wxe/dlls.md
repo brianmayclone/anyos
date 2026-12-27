@@ -893,6 +893,15 @@ installed for the width of the program. In a 32-bit program every COM method rem
 arguments from the stack. Methods without a function therefore come from `win32/com_stubs.h`,
 where the number of arguments is part of the name. Test: `build-pe-webbrowser.sh OUTPUT [32]`.
 
+## End of a thread
+
+When a thread ends, every library that is loaded at that moment is called once with
+`DLL_THREAD_DETACH`, the last one first. This also applies to libraries that were loaded after
+the thread began, and to every way to end: a return, `ExitThread` and
+`FreeLibraryAndExitThread`. For 64-bit programs the kernel names the libraries
+(`threads::next_detach`), `finish_worker` in `msvcrt.asm` calls them. Test:
+`build-pe-thread-end.sh DIRECTORY`.
+
 ## Security information of files
 
 `GetFileSecurity` and `GetNamedSecurityInfo` build the owner, the group and the access list

@@ -60,6 +60,35 @@ impl ThreadModule {
     }
 }
 
+pub(super) const NEXT_DETACH: u32 = 0x0339;
+
+/// The library that the calling thread tells next about its end: writes the
+/// base and the function. As on Windows, the libraries loaded now are asked,
+/// the last one first, also those that were loaded after the thread began.
+/// Each is asked once, even if a function ends the thread again.
+pub(super) fn next_detach(out: u64) -> u64 {
+    let (Some(worker), Some(pd)) = (current(), current_process_pd()) else { return 0 };
+    let call = {
+        let processes = WXE_PROCESSES.lock();
+        let Some(process) = processes.iter().find(|p| p.pd == pd) else { return 0 };
+        let modules = &process.workers.modules;
+        let mut detach = worker.detach.lock();
+        let left = detach.get_or_insert_with(|| {
+            let ready = modules.iter().filter(|m| !m.starting.load(Ordering::Acquire));
+            // The calls of one library stay in order. They are taken from the end.
+            ready.flat_map(|m| m.calls.iter().rev().map(|&call| (m.base, call))).collect()
+        });
+        loop {
+            match left.pop() {
+                Some((base, _)) if !modules.iter().any(|m| m.base == base) => {}
+                call => break call,
+            }
+        }
+    };
+    let Some((base, call)) = call else { return 0 };
+    u64::from(write_user_u64(out, base) && write_user_u64(out + 8, call))
+}
+
 /// DllMain of a loaded library returned TRUE.
 pub(super) fn library_ready(base: u64) {
     let Some(pd) = current_process_pd() else { return };
@@ -138,6 +167,8 @@ pub(super) struct Worker {
     stack_size: u64,
     guard: Arc<StackGuard>,
     late_tls: Spinlock<Vec<Storage>>,
+    /// Libraries that still have to learn about the end of this thread.
+    detach: Spinlock<Option<Vec<(u64, u64)>>>,
 }
 
 pub(super) fn current() -> Option<Arc<Worker>> {
@@ -160,8 +191,8 @@ struct Storage {
 
 /// LoadLibrary already installed the main thread's template. Every other
 /// live thread, including a worker calling LoadLibrary, needs an independent
-/// copy before DLL_PROCESS_ATTACH. The existing callback lists must not
-/// gain retroactive DLL_THREAD_ATTACH or DLL_THREAD_DETACH notifications.
+/// copy before DLL_PROCESS_ATTACH. Threads that already run do not call it
+/// with DLL_THREAD_ATTACH, but with DLL_THREAD_DETACH at their end.
 pub(crate) fn register_plugin(pd: u64, module: ThreadModule) -> Result<(), &'static str> {
     publish_plugin(pd, module, None)
 }
@@ -475,6 +506,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         stack_size: stack,
         guard: StackGuard::new(start, (start + size - stack, start + size), compat),
         late_tls: Spinlock::new(Vec::new()),
+        detach: Spinlock::new(None),
     });
     let handle = handles::open(handles::Object::Thread {
         tid,

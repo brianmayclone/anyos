@@ -132,29 +132,23 @@ endfunction
     add rsp,64
 %endmacro
 
-; WXE reserves the end of each two-page Win64 TEB for the completed
-; attach list. ExitThread and _endthreadex abandon the worker stack,
-; but must still run TLS destructors before the kernel frees the slots.
-%define WXE_ATTACH_END 0x1fe0
-%define WXE_ATTACH_COUNT 0x1fe8
-
-; r12d holds status. Enter with RSP aligned. Clear the list before
-; invoking callbacks so a nested ExitThread cannot detach twice.
+; r12d holds status. Enter with RSP aligned. ExitThread and _endthreadex
+; abandon the worker stack, but must still run TLS destructors before the
+; kernel frees the slots. The kernel names each library once, so a nested
+; ExitThread cannot detach twice.
 %macro finish_worker 0
-    xor ebx,ebx
-    xchg rbx,[gs:WXE_ATTACH_COUNT]
-    mov rsi,[gs:WXE_ATTACH_END]
     release_fiber
-    sub rsp,32
+    sub rsp,48
 %%detach:
-    test rbx,rbx
+    lea r10,[rsp+32]
+    mov eax,0x0339                  ; next library: base and function
+    syscall
+    test eax,eax
     jz %%exit
-    sub rsi,16
-    dec rbx
-    mov rcx,[rsi]
+    mov rcx,[rsp+32]
     mov edx,3                       ; DLL_THREAD_DETACH
     xor r8d,r8d
-    call [rsi+8]
+    call [rsp+40]
     jmp %%detach
 %%exit:
     mov edx,r12d
@@ -195,8 +189,6 @@ function CreateThread
     inc rbx
     jmp .attach
 .start:
-    mov [gs:WXE_ATTACH_END],rsi
-    mov [gs:WXE_ATTACH_COUNT],rbx
     mov rcx,r13
     call r12
     mov r12d,eax
@@ -205,16 +197,12 @@ endfunction
 
 ; Execute in kernelbase, outside the module being released.
 function FreeLibraryAndExitThread
-    push rdx
+    push rdx                        ; aligns RSP
+    mov r12d,edx
     mov r10,rcx
     mov eax,0x02fe
     syscall
-    release_fiber
-    pop rdx
-    xor r10d,r10d
-    mov eax,2
-    syscall
-    ud2
+    finish_worker
 endfunction
 
 function ExitThread

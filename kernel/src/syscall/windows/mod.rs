@@ -1275,6 +1275,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         handles::TLS_ALLOC..=handles::TLS_SET => return handles::tls(nr, a1 as u32, a2),
         #[cfg(target_arch = "x86_64")]
         threads::DISABLE_THREAD_CALLS => return threads::disable_thread_calls(a1),
+        threads::NEXT_DETACH => return threads::next_detach(a1),
         #[cfg(target_arch = "x86_64")]
         threads::CREATE => return threads::create(regs),
         #[cfg(target_arch = "x86_64")]
