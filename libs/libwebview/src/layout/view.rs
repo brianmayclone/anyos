@@ -111,7 +111,8 @@ impl LayoutBox {
     }
 
     fn stick(&self, around: Around) -> i32 {
-        let flow = around.y + self.y;
+        // A transform moves the box from where it sticks.
+        let flow = around.y + self.y - self.shift.map_or(0, |shift| shift[1]);
         let mut y = flow;
         if let Some(bottom) = self.stick_to[1] {
             let highest = around.block.0 + self.margin.top;

@@ -200,8 +200,7 @@ pub fn apply_declaration(
             CssValue::Color(c) => {
                 style.color = c;
             }
-            CssValue::CurrentColor => {}
-            CssValue::Inherit => {
+            CssValue::CurrentColor | CssValue::Inherit => {
                 if let Some(parent) = parent_style {
                     style.color = parent.color;
                 }

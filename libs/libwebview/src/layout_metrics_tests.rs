@@ -3852,3 +3852,15 @@ fn a_picture_as_high_as_its_box_gives_the_box_its_width() {
     );
     assert_eq!(["a", "b", "c", "d"].map(|id| rect(&view, id).2), [120, 80, 60, 400]);
 }
+
+#[test]
+fn a_sticky_box_can_be_moved_by_a_transform() {
+    let mut view = WebView::new_headless(1097, 900);
+    view.set_html_no_js(
+        "<style>body{margin:0;color:#111}header{position:sticky;top:64px;height:64px;transform:translateY(-64px)}:where(a){color:currentColor}</style>\
+        <header id=a></header><a id=b href=/x>x</a><p style='height:3000px'></p>",
+    );
+    assert_eq!(rect(&view, "a").1, 0);
+    view.execute_js(&[String::from("document.title = getComputedStyle(document.getElementById('b')).color")]);
+    assert_eq!(view.get_title().as_deref(), Some("rgb(17, 17, 17)"));
+}
