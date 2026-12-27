@@ -24,6 +24,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Icon Browser:** shows all symbols while scrolling, not only the first 60, and uses the whole width of the window. They appear at once.
 - **Service Manager:** the helper for virtual machines (`vdagent`) is no longer listed as failed on computers that do not need it.
 - **Event Viewer:** messages use the width of the window. **Disk Usage** no longer offers the device folder.
+- **Finder:** asks only once before it deletes something on a USB stick or a memory card.
 - **AMI Console:** the selected row is readable in the light design.
 - **Numbers:** About anyOS, anyBench and anySonar write decimals the way the chosen language does.
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.

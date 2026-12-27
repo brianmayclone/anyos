@@ -1347,6 +1347,12 @@ fn confirm_delete() {
         return;
     }
 
+    // The trash is on the system volume, so there is only one question here.
+    if s.volumes.iter().any(|v| v.mount_path != "/" && paths[0].strip_prefix(v.mount_path.as_str()).is_some_and(|rest| rest.starts_with('/'))) {
+        confirm_permanent_delete(paths, i18n::t("Moving to the Trash is not possible here."));
+        return;
+    }
+
     let msg = if names.len() == 1 {
         i18n::tf("Move \"{}\" to Trash?", &[&(names[0])])
     } else {
