@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Win64 single-file IFileOpenDialog and IFileSaveDialog. The native picker owns the modal
+// Win64 IFileOpenDialog for one file or folder, and IFileSaveDialog. The native picker owns the modal
 // input loop and validates the selected path against the guest filesystem.
 #pragma once
 typedef struct {
@@ -23,6 +23,7 @@ _Static_assert(sizeof(OpenName64) == 152 && offsetof(OpenName64, file) == 48 &&
 __declspec(dllimport) int GetOpenFileNameW(OpenName64 *);
 __declspec(dllimport) int GetSaveFileNameW(OpenName64 *);
 __declspec(dllimport) uint32_t CommDlgExtendedError(void);
+int wxe_choose_folder(uintptr_t owner, const uint16_t *title, uint16_t *path); // win32/folder_dialog.c
 
 // Win64 IFileDialogEvents prefix. Pin the sink during callbacks so an
 // event handler can unadvise itself without freeing its active frame.
@@ -43,7 +44,7 @@ typedef struct {
     int save, showing;
     DialogEvents *sink;
     uint32_t cookie;
-    uint16_t name[ITEM_LIMIT], extension[32], title[256];
+    uint16_t name[ITEM_LIMIT], extension[32], title[256], folder[ITEM_LIMIT];
     uint16_t *filters;
     ShellItem *result;
     const void *const *custom;
@@ -154,8 +155,8 @@ static uint32_t open_options(OpenDialog *d, uint32_t *out) {
 }
 static uint32_t open_set_options(OpenDialog *d, uint32_t flags) {
     // NOCHANGEDIR, FORCEFILESYSTEM, PATHMUSTEXIST, FILEMUSTEXIST,
-    // DONTADDTORECENT. No virtual items, folders or multiple selections.
-    if (flags & ~(d->save ? 0x0200084au : 0x02001848u)) return NOT_IMPL;
+    // DONTADDTORECENT, and PICKFOLDERS to open. No virtual items or multiple selections.
+    if (flags & ~(d->save ? 0x0200084au : 0x02001868u)) return NOT_IMPL;
     d->options = flags;
     return 0;
 }
@@ -183,10 +184,15 @@ static uint32_t dialog_pick(OpenDialog *d, uintptr_t owner) {
         d->result = NULL;
     }
     uint16_t path[ITEM_LIMIT] = {0};
+    if (d->options & 0x20) { // FOS_PICKFOLDERS
+        __builtin_memcpy(path, d->folder, sizeof path);
+        if (!wxe_choose_folder(owner, d->title, path)) return 0x800704c7u;
+        return SHCreateItemFromParsingName(path, NULL, &shell_item_id, (void **)&d->result);
+    }
     if (d->save) __builtin_memcpy(path, d->name, sizeof path);
     OpenName64 name = {.size = sizeof name, .owner = owner, .filters = d->filters,
                        .index = d->index, .file = path, .capacity = ITEM_LIMIT,
-                       .title = (uintptr_t)d->title, .flags = d->options & 2, .default_extension = (uintptr_t)d->extension};
+                       .title = (uintptr_t)d->title, .initial_dir = (uintptr_t)d->folder, .flags = d->options & 2, .default_extension = (uintptr_t)d->extension};
     if (!(d->save ? GetSaveFileNameW(&name) : GetOpenFileNameW(&name)))
         return CommDlgExtendedError() ? 0x80004005u : 0x800704c7u;
     d->index = name.index;
@@ -237,6 +243,18 @@ static uint32_t open_filename(OpenDialog *d, uint16_t **out) {
         return 0;
     }
     return d->result ? item_name(d->result, 0, out) : 0x8000ffffu;
+}
+// SetDefaultFolder and SetFolder. The later call counts.
+static uint32_t open_set_folder(OpenDialog *d, ShellItem *item) {
+    if (!item) return INVALID_ARG;
+    uint16_t *path;
+    uint32_t hr = item_name(item, 0x80058000u, &path); // SIGDN_FILESYSPATH
+    if (hr) return hr;
+    unsigned n = 0;
+    while (path[n] && n < ITEM_LIMIT) ++n;
+    if (n < ITEM_LIMIT) __builtin_memcpy(d->folder, path, (n + 1) * sizeof *path);
+    CoTaskMemFree(path);
+    return n < ITEM_LIMIT ? 0 : 0x800700ceu;
 }
 static uint32_t open_folder(OpenDialog *d, void **out) {
     if (!out) return BAD_PTR;
@@ -306,7 +324,7 @@ static const void *const open_dialog_vt[29] = {
     open_set_types, open_set_index, open_index,
     dialog_advise, dialog_unadvise,
     open_set_options, open_options,
-    open_unsupported, open_unsupported, open_folder, open_result,
+    open_set_folder, open_set_folder, open_folder, open_result,
     open_unsupported, open_filename,
     dialog_set_title, open_unsupported, open_unsupported, // custom labels
     open_result,
@@ -326,7 +344,7 @@ static const void *const save_dialog_vt[32] = {
     open_set_types, open_set_index, open_index,
     dialog_advise, dialog_unadvise,
     open_set_options, open_options,
-    open_unsupported, open_unsupported, open_folder, open_result,
+    open_set_folder, open_set_folder, open_folder, open_result,
     save_set_filename, open_filename,
     dialog_set_title, open_unsupported, open_unsupported,
     open_result,

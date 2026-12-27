@@ -1,4 +1,4 @@
-//! Single-selection OPENFILENAMEW results. Offsets count UTF-16 code units.
+//! OPENFILENAMEW filters and results. Offsets count UTF-16 code units.
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
@@ -59,4 +59,74 @@ pub fn wide_bytes(s: &str) -> Vec<u8> {
         .chain(core::iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect()
+}
+
+/// The extensions of all filters, separated by commas. The dialog has no list
+/// of filters, so it shows everything if one of them does or is not just an
+/// extension.
+pub fn extensions(filters: &[String]) -> String {
+    let mut all: Vec<&str> = Vec::new();
+    for pattern in filters.iter().flat_map(|f| f.split(';')).map(str::trim).filter(|p| !p.is_empty()) {
+        match pattern.strip_prefix("*.") {
+            Some(ext) if !ext.is_empty() && !ext.contains(['*', '?', ',']) && !ext.contains(char::is_control) => {
+                if !all.iter().any(|known| known.eq_ignore_ascii_case(ext)) {
+                    all.push(ext);
+                }
+            }
+            _ => return String::new(),
+        }
+    }
+    all.join(",")
+}
+
+/// Several files as OFN_EXPLORER programs read them: the folder, each name and
+/// an empty text. None if they are not in one folder.
+pub fn many(paths: &[String]) -> Option<(Vec<u8>, u16)> {
+    let cut = |path: &str| path.rfind(['/', '\\']);
+    let at = cut(paths.first()?)?;
+    let folder = &paths[0][..at];
+    // The root keeps its separator.
+    let shown = if folder.is_empty() || folder.ends_with(':') { &paths[0][..=at] } else { folder };
+    let mut bytes = wide_bytes(shown);
+    let first = u16::try_from(bytes.len() / 2).ok()?;
+    for path in paths {
+        if cut(path)? != at || &path[..at] != folder {
+            return None;
+        }
+        bytes.extend(wide_bytes(&path[at + 1..]));
+    }
+    bytes.extend([0; 2]);
+    Some((bytes, first))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| String::from(*s)).collect()
+    }
+
+    #[test]
+    fn filters() {
+        assert_eq!(extensions(&list(&["*.txt;*.LOG", "*.log; *.tar.gz"])), "txt,LOG,tar.gz");
+        assert_eq!(extensions(&list(&["*.txt", "*.*"])), "");
+        assert_eq!(extensions(&list(&["read*.txt"])), "");
+        assert_eq!(extensions(&list(&["*.htm?"])), "");
+        assert_eq!(extensions(&[]), "");
+    }
+
+    #[test]
+    fn several_files() {
+        let text = |b: Vec<u8>| -> String {
+            char::decode_utf16(b.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]]))).map(|c| c.unwrap()).collect()
+        };
+        let (bytes, first) = many(&list(&["C:\\Notes\\\u{e4}.txt", "C:\\Notes\\b"])).unwrap();
+        assert_eq!((&*text(bytes), first), ("C:\\Notes\0\u{e4}.txt\0b\0\0", 9));
+        let (bytes, first) = many(&list(&["C:\\a", "C:\\b"])).unwrap();
+        assert_eq!((&*text(bytes), first), ("C:\\\0a\0b\0\0", 4));
+        let (bytes, _) = many(&list(&["/Users/b/x", "/Users/b/y"])).unwrap();
+        assert_eq!(&*text(bytes), "/Users/b\0x\0y\0\0");
+        assert!(many(&list(&["C:\\a\\x", "C:\\b\\y"])).is_none());
+    }
 }

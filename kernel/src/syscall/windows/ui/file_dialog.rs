@@ -1,4 +1,4 @@
-//! Native open/save picker for the Win64 OPENFILENAMEW single-file ABI.
+//! The anyUI file dialog for OPENFILENAMEW of 64-bit programs.
 use super::*;
 use crate::fs::{file::FileType, vfs};
 
@@ -7,6 +7,34 @@ const INVALID_NAME: u32 = 0x3002;
 const TOO_SMALL: u32 = 0x3003;
 const ALLOW_MULTISELECT: u32 = 0x200;
 const OVERWRITE_PROMPT: u32 = 2;
+const EXPLORER: u32 = 0x8_0000;
+const FORCE_SHOW_HIDDEN: u32 = 0x1000_0000;
+/// Room for the paths of several files.
+const ANSWER: usize = 128 * 1024;
+
+fn is_folder(path: &str) -> bool {
+    vfs::stat(path).is_ok_and(|s| s.file_type == FileType::Directory)
+}
+
+/// Programs take a path apart at its backslashes. A file outside of drive C has
+/// no such name and keeps its own.
+fn shown_path(path: &str) -> String {
+    match path.strip_prefix(WXE_DRIVE_C_ROOT) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => crt::native_to_dos_path(path),
+        _ => path.into(),
+    }
+}
+
+/// The folder to begin in: that of the file name, otherwise the wish of the program.
+fn first_folder(initial: &str, wish: u64) -> String {
+    let of_name = initial.rfind(['/', '\\']).map(|at| String::from(&initial[..=at]));
+    let wish = || (wish != 0).then(|| read_user_utf16_z(wish, 512)).flatten().filter(|w| !w.is_empty());
+    [of_name, wish()].into_iter().flatten()
+        .filter_map(|folder| dos_path_to_native(&folder))
+        .map(|folder| if folder.len() > 1 { folder.trim_end_matches('/').into() } else { folder })
+        .find(|folder: &String| is_folder(folder))
+        .unwrap_or_default()
+}
 
 fn patterns(mut addr: u64) -> Option<Vec<String>> {
     let mut list = Vec::new();
@@ -36,7 +64,8 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     let bytes = helpers::copy_user_bytes(ptr, 112, 112).ok_or(INIT)?;
     let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     let addr = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-    if !matches!(word(0), 136 | 152) {
+    let folders = !save && word(0) == FOLDER_REQUEST;
+    if !folders && !matches!(word(0), 136 | 152) {
         return Err(1);
     }
     let file = addr(48);
@@ -45,7 +74,6 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     if (addr(8) != 0 && addr(8) != s.shm as u64)
         || file == 0
         || capacity == 0
-        || flags & ALLOW_MULTISELECT != 0
         || (save && surface.incomplete_edit.load(Ordering::Acquire) != 0)
     {
         return Err(INIT);
@@ -70,11 +98,23 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     } else {
         String::new()
     };
+    // Programs that do not know OFN_EXPLORER expect short names between spaces.
+    let several = !save && !folders && flags & (ALLOW_MULTISELECT | EXPLORER) == ALLOW_MULTISELECT | EXPLORER;
+    let kind = if folders { DIALOG_FOLDERS } else { DIALOG_FILES }
+        | if several { DIALOG_MANY } else { 0 }
+        | if flags & FORCE_SHOW_HIDDEN != 0 { DIALOG_HIDDEN } else { 0 };
+    // A folder to begin in may itself be the choice, and has no name here.
+    let folder = first_folder(&initial, addr(80));
+    let kinds = if save { String::new() } else { filename::extensions(&filters) };
+    let mut wishes = kind.to_string();
+    for field in [&*folder, if folders { "" } else { name }, &*title, "", &*kinds] {
+        wishes.push(DIALOG_FIELD);
+        wishes.extend(field.chars().map(|c| if c.is_control() { ' ' } else { c }));
+    }
     if surface.command.op.load(Ordering::Acquire) != 0 {
         return Err(INIT);
     }
-    let args = surface.command.set_dialog_title(&title, name.len());
-    if request(surface, s.shm, op, &args, name).unwrap_or(0) == 0 {
+    if request(surface, s.shm, op, &[], &wishes).unwrap_or(0) == 0 {
         return Err(INIT);
     }
     match wait_dialog(s, surface) {
@@ -82,10 +122,14 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         Some(1) => (),
         _ => return Err(INIT),
     }
-    let mut buf = [0; 256];
-    let path = surface.command.read_text(&mut buf).ok_or(INVALID_NAME)?;
+    let mut buf = alloc::vec![0; if several { ANSWER } else { 256 }];
+    let answer = surface.command.read_text(&mut buf).ok_or(INVALID_NAME)?;
+    if several && answer.contains(DIALOG_NEXT) {
+        return give_several(answer, ptr, file, capacity);
+    }
+    let chosen = answer;
     let path =
-        filename::selected_path(path, if save { &extension } else { "" }).ok_or(INVALID_NAME)?;
+        filename::selected_path(chosen, if save { &extension } else { "" }).ok_or(INVALID_NAME)?;
     if dos_path_to_native(&path).as_ref() != Some(&path) {
         return Err(INVALID_NAME);
     }
@@ -105,8 +149,12 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         return Ok(false);
     }
     match vfs::stat(&path) {
+        Ok(info) if folders && info.file_type == FileType::Directory => (),
+        Ok(_) if folders => return Err(INVALID_NAME),
         Ok(info) if info.file_type == FileType::Regular => {
+            // The dialog has asked already, but not with the extension added here.
             if save
+                && path != chosen
                 && flags & OVERWRITE_PROMPT != 0
                 && dialog(
                     s.shm as u64,
@@ -129,13 +177,11 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         _ => return Err(INVALID_NAME),
     }
     let title = filename::wide_bytes(path.rsplit('/').next().ok_or(INVALID_NAME)?);
-    // Programs take the path apart at its backslashes. A file outside of
-    // drive C has no such name and keeps its own.
-    let path = match path.strip_prefix(WXE_DRIVE_C_ROOT) {
-        Some(rest) if rest.starts_with('/') => crt::native_to_dos_path(&path),
-        _ => path,
-    };
-    let wide = filename::wide_bytes(&path);
+    let path = shown_path(&path);
+    let mut wide = filename::wide_bytes(&path);
+    if several {
+        wide.extend([0; 2]); // the list of names ends with an empty one
+    }
     let has_title = addr(64) != 0 && word(72) != 0;
     if wide.len() / 2 > capacity || (has_title && title.len() / 2 > word(72) as usize) {
         let required = (wide.len() / 2) as u16;
@@ -148,7 +194,7 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     if !helpers::is_user_range_accessible(file, wide.len() as u64)
         || (has_title && !helpers::is_user_range_accessible(addr(64), title.len() as u64))
         || !helpers::is_user_range_accessible(ptr, 112)
-        || !helpers::copy_to_user_bytes(file, &wide, 512)
+        || !helpers::copy_to_user_bytes(file, &wide, wide.len())
         || (has_title && !helpers::copy_to_user_bytes(addr(64), &title, 512))
         || !write_user_u32(ptr + 100, offset as u32 | ((ext as u32) << 16))
         || !write_user_u32(ptr + 44, matching.unwrap_or(word(44).max(1)))
@@ -156,4 +202,25 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         return Err(INIT);
     }
     Ok(true)
+}
+
+/// Writes the folder and the names of several files, see `filename::many`.
+fn give_several(answer: &str, ptr: u64, file: u64, capacity: usize) -> Result<bool, u32> {
+    let mut paths = Vec::new();
+    for path in answer.split(DIALOG_NEXT) {
+        let path = filename::selected_path(path, "").ok_or(INVALID_NAME)?;
+        if dos_path_to_native(&path).as_ref() != Some(&path)
+            || !vfs::stat(&path).is_ok_and(|s| s.file_type == FileType::Regular)
+        {
+            return Err(INVALID_NAME);
+        }
+        paths.push(shown_path(&path));
+    }
+    let (bytes, first) = filename::many(&paths).ok_or(INVALID_NAME)?;
+    if bytes.len() / 2 > capacity {
+        let required = (bytes.len() / 2).min(0xffff) as u16;
+        return Err(if helpers::copy_to_user_bytes(file, &required.to_le_bytes(), 2) { TOO_SMALL } else { INIT });
+    }
+    let written = helpers::copy_to_user_bytes(file, &bytes, bytes.len()) && write_user_u32(ptr + 100, first as u32);
+    if written { Ok(true) } else { Err(INIT) }
 }

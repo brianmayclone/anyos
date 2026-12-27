@@ -426,25 +426,43 @@ impl Controls {
             surface.begin_control_command(op);
         }
         if matches!(op, OPEN_FILE_W | SAVE_FILE_W) {
-            let default = cmd.read_text(&mut self.buf).map(String::from);
-            if cmd.target.load(Ordering::Relaxed) != self.parent || default.is_none() {
+            let wishes = cmd.read_text(&mut self.buf).map(String::from);
+            let (true, Some(wishes)) = (cmd.target.load(Ordering::Relaxed) == self.parent, wishes) else {
                 cmd.result.store(0, Ordering::Relaxed);
                 cmd.op.store(0, Ordering::Release);
                 news::tell_owner();
                 return;
-            }
-            let mut title_buf = [0; 1024];
-            let title = cmd.dialog_title(&mut title_buf).unwrap_or("");
+            };
             // Acknowledge before the nested event loop. The guest waits on
             // dialog_result without a command timeout while the user chooses.
             cmd.result.store(1, Ordering::Relaxed);
             cmd.op.store(0, Ordering::Release);
             news::tell_owner();
-            let path = ui::FileDialog::file_with_title(
-                title,
-                if op == SAVE_FILE_W { default.as_deref() } else { None },
-            );
-            let ok = path.is_some_and(|p| !p.is_empty() && cmd.set_text(&p));
+            let mut fields = wishes.split(DIALOG_FIELD);
+            let flags = fields.next().and_then(|f| f.parse().ok()).unwrap_or(DIALOG_FILES);
+            let mut next = || fields.next().unwrap_or("");
+            let paths = ui::FilePanel {
+                files: flags & DIALOG_FILES != 0,
+                folders: flags & DIALOG_FOLDERS != 0,
+                many: flags & DIALOG_MANY != 0,
+                hidden: flags & DIALOG_HIDDEN != 0,
+                save: op == SAVE_FILE_W,
+                folder: next(),
+                name: next(),
+                title: next(),
+                action: next(),
+                kinds: next(),
+                ..Default::default()
+            }
+            .run();
+            let mut answer = String::new();
+            for path in &paths {
+                if !answer.is_empty() {
+                    answer.push(DIALOG_NEXT);
+                }
+                answer.push_str(path);
+            }
+            let ok = !answer.is_empty() && cmd.set_text(&answer);
             cmd.set_args(&[self.children.iter().any(|ch| ch.kind == RICHEDIT) as u32]);
             surface.dialog_result.store(ok as u32, Ordering::Release);
             return;
