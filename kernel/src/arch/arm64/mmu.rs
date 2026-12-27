@@ -148,3 +148,30 @@ pub fn flush_tlb_va(vaddr: u64) {
         );
     }
 }
+
+/// New entries can be used from now on, by the table walks of all processors.
+/// Enough where the old entry was not valid, since a TLB never keeps those.
+#[inline]
+pub fn publish_tables() {
+    unsafe {
+        core::arch::asm!("dsb ishst", "isb", options(nostack));
+    }
+}
+
+/// Bytes that were written as data can be executed after this.
+pub fn sync_code(start: *mut u8, len: usize) {
+    let sizes: u64;
+    unsafe {
+        core::arch::asm!("mrs {}, ctr_el0", out(reg) sizes, options(nomem, nostack));
+    }
+    let line = 4usize << (sizes >> 16 & 15);
+    let first = start as usize & !(line - 1);
+    for at in (first..start as usize + len).step_by(line) {
+        unsafe {
+            core::arch::asm!("dc cvau, {}", in(reg) at, options(nostack));
+        }
+    }
+    unsafe {
+        core::arch::asm!("dsb ish", "ic ialluis", "dsb ish", "isb", options(nostack));
+    }
+}

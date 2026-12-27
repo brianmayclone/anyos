@@ -202,6 +202,16 @@ pub fn decode(d: u64) -> u64 {
     entry
 }
 
+/// The processor uses this descriptor and may keep it in its TLB.
+pub fn is_valid(d: u64) -> bool {
+    d & VALID != 0
+}
+
+/// Programs may execute this page.
+pub fn runs_code(d: u64) -> bool {
+    d & (VALID | EL0 | UXN) == VALID | EL0
+}
+
 /// The write is allowed, and only the note that the page is clean stops it.
 pub fn is_first_write(d: u64) -> bool {
     const REFUSED: u64 = VALID | MAY_WRITE | READ_ONLY;

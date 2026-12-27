@@ -55,6 +55,8 @@ pub enum FrameAllocPolicy {
 mod backend {
     #[cfg(target_arch = "x86_64")]
     mod sections;
+    #[cfg(target_arch = "aarch64")]
+    mod frame_refs;
     use super::*;
     use crate::boot_info::E820_TYPE_USABLE;
     use crate::memory::buddy::{BuddyZone, MAX_ORDER};
@@ -62,6 +64,8 @@ mod backend {
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     #[cfg(target_arch = "x86_64")]
     pub(in crate::memory) use sections::{configure_numa, cow_slot};
+    #[cfg(target_arch = "aarch64")]
+    pub(in crate::memory) use frame_refs::cow_slot;
     #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
     pub(crate) use sections::{test_numa_locality, test_sections};
 
@@ -943,6 +947,8 @@ pub(crate) use backend::try_cache_run;
 pub(crate) use backend::FrameRelease;
 #[cfg(target_arch = "x86_64")]
 pub(in crate::memory) use backend::{configure_numa, cow_slot};
+#[cfg(target_arch = "aarch64")]
+pub(in crate::memory) use backend::cow_slot;
 
 #[cfg(feature = "kunit")]
 pub(crate) use backend::{counters_match, test_bootmem_runs};

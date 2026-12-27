@@ -19,9 +19,8 @@ pub mod swap;
 #[cfg(target_arch = "x86_64")]
 pub mod virtual_mem;
 #[cfg(target_arch = "aarch64")]
-pub mod virtual_mem_stub;
-#[cfg(target_arch = "aarch64")]
-pub use virtual_mem_stub as virtual_mem;
+#[path = "virtual_mem_arm64/mod.rs"]
+pub mod virtual_mem;
 pub mod user_vmap;
 #[cfg(target_arch = "x86_64")]
 pub mod user_copy;
