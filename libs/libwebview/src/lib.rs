@@ -6530,7 +6530,11 @@ impl WebView {
                 let pseudo_styles = self.resolved_pseudo_styles.clone();
                 Self::apply_style_mutations_to_cached_styles(d, Arc::make_mut(&mut styles).as_mut_slice(), mutations);
                 if let Some(plan) = Self::build_incremental_relayout_plan(d, &styles, mutations) {
-                    let mut shown = styles.clone();
+                    // First, because the new layout already refreshes the
+                    // values that scripts ask for.
+                    self.note_direct(direct.into_iter());
+                    self.resolved_styles_cache = styles.clone();
+                    let mut shown = styles;
                     self.apply_animation_overrides_to_styles(d, &mut shown);
                     if plan.target_nodes.len() == 1 {
                         let target_node = plan.target_nodes[0];
@@ -6540,8 +6544,6 @@ impl WebView {
                             &pseudo_styles,
                             target_node,
                         ) {
-                            self.note_direct(direct.into_iter());
-                            self.resolved_styles_cache = styles;
                             debug_surf!(
                                 "[webview] incremental relayout reused cached styles for subtree {} after local style update",
                                 target_node
@@ -6554,8 +6556,6 @@ impl WebView {
                         &pseudo_styles,
                         &plan,
                     ) {
-                        self.note_direct(direct.into_iter());
-                        self.resolved_styles_cache = styles;
                         debug_surf!(
                             "[webview] incremental relayout reused cached styles for parent {} after local style update ({} children, rebuild={})",
                             plan.parent_node,

@@ -3732,3 +3732,19 @@ fn clipped_content_neither_widens_the_page_nor_scrolls() {
     assert!(find(root, &|b| b.clips_across && !b.overflow_hidden));
     assert!(find(root, &|b| b.overflow_hidden && b.height == 10));
 }
+
+#[test]
+fn sizes_set_during_an_animation_reach_scripts() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html(
+        "<style>@keyframes k{from{opacity:0}to{opacity:1}}#a{animation:k 9s infinite;height:9px}#b{position:absolute;width:50px;height:20px}</style>\
+        <div id=a></div><div style='position:relative;width:300px;height:90px'><div id=b></div></div>",
+    );
+    view.tick(40);
+    // The page compares the kept values with fresh ones after each layout.
+    for width in [70, 90, 110] {
+        view.execute_js(&[format!("document.getElementById('b').style.width='{width}px'")]);
+        view.tick(40);
+        assert_eq!(rect(&view, "b").2, width);
+    }
+}
