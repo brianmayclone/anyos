@@ -61,6 +61,19 @@ static void scrolling(void) {
 - (NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)w { return self.mine; }
 @end
 
+// Electron leaves its hidden mode in orderWindow:relativeTo:, which every way to show a window calls but one.
+@interface Ordered : NSWindow { @public int shown, gone; } @end
+@implementation Ordered
+- (void)orderWindow:(NSWindowOrderingMode)m relativeTo:(NSInteger)n { if (m == NSWindowOut) gone++; else shown++; [super orderWindow:m relativeTo:n]; }
+@end
+static void ordering(void) {
+  Ordered *w = [[Ordered alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
+  CHECK(w.occlusionState == 0x2000);
+  [w makeKeyAndOrderFront:nil]; CHECK(w->shown == 1 && w.visible && w.occlusionState == (0x2000 | NSWindowOcclusionStateVisible));
+  [w orderOut:nil]; CHECK(w->gone == 1 && !w.visible); [w orderFront:nil]; [w orderBack:nil]; CHECK(w->shown == 3 && w.visible);
+  [w orderOut:nil]; [w orderFrontRegardless]; CHECK(w->shown == 3 && w.visible); [w close];
+}
+
 static void support(void) {
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
     NSTextField *f = [NSTextField labelWithString:@"text"];
@@ -145,7 +158,7 @@ static void controllers(void) {
 }
 
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); groups(); offers(); controllers();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers();
     printf("arrange: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 } }

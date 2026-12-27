@@ -266,7 +266,7 @@ static void popup_used(int n) { if (!n && ![offered count]) return; NSMenu *m = 
 // As on macOS the program waits until the menu is gone. Clicks and keys belong to the menu.
 void popup_wait(NSMenu *m, NSWindow *w, NSPoint p) {
   popup_below(m, 0, w, p);
-  while ([offered count] && [w isVisible]) @autoreleasepool {
+  while (display.online && [offered count] && [w isVisible]) @autoreleasepool {
     NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSEventTrackingRunLoopMode dequeue:YES];
     if (!e) continue;
     const NSEventType t = [e type];

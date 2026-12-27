@@ -96,13 +96,16 @@ static NSView *wanting_keys(NSView *v) {
   NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; if (!on) { if (key_window != self) return; key_window = nil; [c postNotificationName:NSWindowDidResignKeyNotification object:self]; [c postNotificationName:NSWindowDidResignMainNotification object:self]; return; }
   if (key_window == self || ![self canBecomeKeyWindow]) return; [key_window _key:NO]; key_window = self; if (!_first || _first == self) { NSView *v = _initial ? _initial : _asked ? nil : wanting_keys(_content); if (v) [self makeFirstResponder:v]; } _asked = YES; [c postNotificationName:NSWindowDidBecomeKeyNotification object:self]; if ([self canBecomeMainWindow]) [c postNotificationName:NSWindowDidBecomeMainNotification object:self]; menu_changed();
 }
-- (void)orderFrontRegardless { [[self retain] autorelease]; NSMutableArray *a = open_windows(); [a removeObjectIdenticalTo:self]; [a insertObject:self atIndex:0]; const BOOL was = _visible; if (!was) controllers_will_show(_content, YES); if (!FADED) [self _open]; _visible = YES; [_content displayIfNeeded]; if (!was) controllers_did_show(_content, YES); }
-- (void)orderFront:(id)s { [self orderFrontRegardless]; } - (void)orderBack:(id)s { [self orderFrontRegardless]; }
-- (void)orderWindow:(NSInteger)p relativeTo:(NSInteger)n { p ? [self orderFrontRegardless] : [self orderOut:nil]; }
-- (void)orderOut:(id)s { if (!_visible) return; controllers_will_show(_content, NO); _visible = NO; [self _passKey]; [self _gone]; controllers_did_show(_content, NO); }
+- (void)_show { [[self retain] autorelease]; NSMutableArray *a = open_windows(); [a removeObjectIdenticalTo:self]; [a insertObject:self atIndex:0]; const BOOL was = _visible; if (!was) controllers_will_show(_content, YES); if (!FADED) [self _open]; _visible = YES; [_content displayIfNeeded]; if (!was) controllers_did_show(_content, YES); }
+// As on a Mac every way but the first goes through orderWindow:relativeTo:, which programs replace.
+- (void)orderFrontRegardless { [self _show]; }
+- (void)orderFront:(id)s { [self orderWindow:NSWindowAbove relativeTo:0]; } - (void)orderBack:(id)s { [self orderWindow:NSWindowBelow relativeTo:0]; }
+- (void)orderOut:(id)s { [self orderWindow:NSWindowOut relativeTo:0]; }
+- (void)orderWindow:(NSInteger)p relativeTo:(NSInteger)n { p ? [self _show] : [self _leave]; }
+- (void)_leave { if (!_visible) return; controllers_will_show(_content, NO); _visible = NO; [self _passKey]; [self _gone]; controllers_did_show(_content, NO); }
 // The next window in front gets the keyboard.
 - (void)_passKey { if (key_window != self) return; [self _key:NO]; for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w != self && w->_visible && [w canBecomeKeyWindow] && !key_window) [w _key:YES]; }
-- (void)makeKeyWindow { [self _key:YES]; } - (void)makeMainWindow { } - (void)makeKeyAndOrderFront:(id)s { [self orderFrontRegardless]; [self _key:YES]; }
+- (void)makeKeyWindow { [self _key:YES]; } - (void)makeMainWindow { } - (void)makeKeyAndOrderFront:(id)s { [self orderWindow:NSWindowAbove relativeTo:0]; [self _key:YES]; }
 - (void)becomeKeyWindow { } - (void)resignKeyWindow { }
 - (void)close {
   if (_closing) return; _closing = YES; [self retain]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self]; BOOL was = _visible; if (was) controllers_will_show(_content, NO); _visible = NO; [self _passKey]; [self _gone]; if (was) controllers_did_show(_content, NO); _closing = NO; if (_releases) [self autorelease]; [self release]; if (!was) return;
@@ -182,7 +185,9 @@ static NSView *wanting_keys(NSView *v) {
   [self setFrame:to display:YES];
 }
 - (void)performZoom:(id)s { [self zoom:s]; }
-- (void)toggleFullScreen:(id)s { [self zoom:s]; } - (void)update { } - (void)setViewsNeedDisplay:(BOOL)y { [_content setNeedsDisplay:y]; } - (NSAppearance *)effectiveAppearance { return [NSApp effectiveAppearance]; } - (NSInteger)occlusionState { return _visible ? 2 : 0; }
+- (void)toggleFullScreen:(id)s { [self zoom:s]; } - (void)update { } - (void)setViewsNeedDisplay:(BOOL)y { [_content setNeedsDisplay:y]; } - (NSAppearance *)effectiveAppearance { return [NSApp effectiveAppearance]; } 
+// A Mac sets a second bit besides the documented one. Electron relies on it.
+- (NSWindowOcclusionState)occlusionState { return 0x2000 | (_visible ? NSWindowOcclusionStateVisible : 0); }
 // The desktop knows one colour space.
 - (NSColorSpace *)colorSpace { return [NSColorSpace sRGBColorSpace]; } - (void)setColorSpace:(NSColorSpace *)c { }
 @end
