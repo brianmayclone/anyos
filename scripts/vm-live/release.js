@@ -38,7 +38,7 @@ function local(hours) {
 }
 function ordered(card, path) {
   card.inert = false;
-  card.querySelector('.why').textContent = path === 'release' ? 'Ordered. The Drivers agent plans it and tells the others.' : 'Withdrawn. The Drivers agent tells the others.';
+  card.querySelector('.why').textContent = path === 'release' ? 'Ordered. The Master agent plans it and tells the others.' : 'Withdrawn. The Master agent tells the others.';
   release.form.note.value = '';
   release.key = '';
   pollChat();
