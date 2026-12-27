@@ -353,7 +353,8 @@ final class Accounts extends IAccountManager.Stub {
                     if (Components.bind(new Intent(AccountManager.ACTION_AUTHENTICATOR_INTENT).setPackage(Packages.app.packageName), this, 0) != 0) return;
                 } finally { restoreCallingIdentity(id); }
             }
-            fail(AccountManager.ERROR_CODE_BAD_ARGUMENTS, "no accounts of this type");
+            // The code of Android for it. Apps do not expect to hear that they asked wrongly.
+            fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "no accounts of this type");
         }
         @Override public void connected(ComponentName name, IBinder service, boolean dead) {
             if (dead || service == null) { fail(AccountManager.ERROR_CODE_REMOTE_EXCEPTION, "ended"); return; }
