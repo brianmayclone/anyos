@@ -2823,7 +2823,6 @@ pub(crate) fn cpu_idle(cpu: usize) -> bool {
 
 /// A remote wakeup requests a scheduling decision, not a CPU time sample.
 /// Only an idle CPU waits for the scheduler lock, and only briefly.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn schedule_from_ipi() {
     let cpu = crate::arch::hal::cpu_id();
     if cpu < MAX_CPUS && !PER_CPU_IN_SCHEDULER[cpu].load(Ordering::Acquire) {
@@ -3274,7 +3273,6 @@ enum ScheduleSource {
     PeerYield,
     Voluntary,
     Timer,
-    #[cfg(target_arch = "x86_64")]
     Ipi,
 }
 

@@ -268,5 +268,5 @@ fn halt_ipi_handler() {
 }
 
 fn resched_ipi_handler() {
-    task::scheduler::schedule_tick();
+    task::scheduler::schedule_from_ipi();
 }

@@ -30,7 +30,13 @@ core::arch::global_asm!(
     "sti",
     "jmp rbx",
 );
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_arch = "aarch64")]
+core::arch::global_asm!(
+    ".global kernel_thread_start",
+    "kernel_thread_start:",
+    "msr daifclr, #0xf",
+    "br x19",
+);
 extern "C" {
     fn kernel_thread_start();
 }
@@ -81,6 +87,12 @@ fn spawn_kernel(
         {
             thread.context.rbx = entry as *const () as u64;
             thread.context.rip = kernel_thread_start as *const () as u64;
+            thread.context.checksum = thread.context.compute_checksum();
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            thread.context.x[19] = entry as *const () as u64;
+            thread.context.pc = kernel_thread_start as *const () as u64;
             thread.context.checksum = thread.context.compute_checksum();
         }
         crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SPAWN);
