@@ -1361,7 +1361,7 @@ EXPORT int SetDIBits(Handle dc, Handle bm, unsigned start, unsigned count,
 
 EXPORT Handle CreateDIBitmap(Handle dc, const Header *h, unsigned init,
                              const void *bits, const Header *info, unsigned usage) {
-  if (!context(dc) || !valid_dib(h) || usage || (init && init != 4))
+  if (!context(dc) || (!valid_dib(h) && !indexed(h)) || usage || (init && init != 4))
     return 0;
   int height = h->height < 0 ? -h->height : h->height;
   Handle bm = bitmap(h->width, height, 0);

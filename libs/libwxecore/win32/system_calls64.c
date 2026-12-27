@@ -34,18 +34,6 @@ EXPORT int FindNLSString(u32 lcid, u32 flags, const u16 *s, int n, const u16 *v,
     if (!LCIDToLocaleName(lcid, name, 85, 0)) return fail_with(87) - 1;
     return FindNLSStringEx(name, flags, s, n, v, m, found, NULL, NULL, 0);
 }
-EXPORT Handle BeginUpdateResourceW(const u16 *file, int clear) {
-    (void)clear;
-    return (Handle)fail_with(file ? 50 : 87);
-}
-EXPORT int UpdateResourceW(Handle h, const u16 *type, const u16 *name, u16 language, void *data, u32 n) {
-    (void)h, (void)type, (void)name, (void)language, (void)data, (void)n;
-    return fail_with(6);
-}
-EXPORT int EndUpdateResourceW(Handle h, int discard) {
-    (void)h, (void)discard;
-    return fail_with(6);
-}
 EXPORT int DeleteVolumeMountPointW(const u16 *path) { return fail_with(path ? 4390 : 87); } // not a reparse point
 EXPORT int EncryptFileW(const u16 *path) { return fail_with(path ? 50 : 87); }
 static void __stdcall forget_activity(void *id) { free(id); }

@@ -500,6 +500,7 @@ EXPORT int isblank(int ch) { return ch == ' ' || ch == 9; }
 #endif
 EXPORT int isspace(int ch) { return ch == ' ' || (unsigned)ch - 9 < 5; }
 EXPORT int isprint(int ch) { return (unsigned)ch - 32 < 95; }
+EXPORT int isgraph(int ch) { return (unsigned)ch - 33 < 94; }
 EXPORT int iscntrl(int ch) { return (unsigned)ch < 32 || ch == 127; }
 EXPORT int ispunct(int ch) { return isprint(ch) && !isalnum(ch) && ch != ' '; }
 EXPORT Unit towlower(Unit ch) { return (Unit)tolower(ch); }
