@@ -209,7 +209,6 @@ fn bind_path(ptr: u64) -> Result<String, i32> {
     let path = mount_path(ptr)?;
     // The shared memory mount is regular RAM storage. Device nodes and
     // the surrounding /dev directory stay protected.
-    #[cfg(target_arch = "x86_64")]
     if path == dev_shm::PATH
         && tmpfs::volume(&format!("{}{}", current_linux_rootfs(), path)).is_some()
     {

@@ -160,9 +160,6 @@ pub(super) fn linux_dup3(old_fd: u64, new_fd: u64, flags: u64) -> u64 {
 pub(super) const MFD_NOEXEC_SEAL: u32 = 8;
 
 pub(super) fn linux_memfd_create(name: u64, flags: u32) -> u64 {
-    #[cfg(not(target_arch = "x86_64"))]
-    return linux_err(ENOSYS);
-    #[cfg(target_arch = "x86_64")]
     {
         use crate::fs::{fd_table::{FdFlags, FdKind}, vfs};
         const MFD_CLOEXEC: u32 = 1;
@@ -214,7 +211,6 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
             if arg as u32 > i32::MAX as u32 { return linux_err(EINVAL); }
             anon_pipe::set_capacity(pipe_id, arg as u32 as usize).map_or_else(|| linux_err(16), u64::from) // EBUSY
         }
-        #[cfg(target_arch = "x86_64")]
         1033 | 1034 => {
             let id = match linux_file_global_id(fd) {
                 Ok(id) => id,
@@ -994,7 +990,6 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
         return Err(EINVAL);
     }
     let global_id = linux_file_global_id(fd)?;
-    #[cfg(target_arch = "x86_64")]
     let mapping = if crate::fs::vfs::shm::get(global_id).is_none() && crate::memory::vma::shared_files::any() {
         crate::fs::vfs::file_mapping_cookie(global_id)
             .zip(crate::task::scheduler::current_thread_page_directory())
@@ -1020,7 +1015,6 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
                 break;
             }
             Ok(n) => {
-                #[cfg(target_arch = "x86_64")]
                 if let Some((cookie, pd)) = mapping {
                     crate::memory::vma::shared_files::mirror_write(
                         pd, cookie, offset + total as u64, &buf[..n],

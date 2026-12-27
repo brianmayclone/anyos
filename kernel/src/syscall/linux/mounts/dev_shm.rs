@@ -7,7 +7,6 @@ use super::*;
 
 pub(super) const PATH: &str = "/dev/shm";
 
-#[cfg(target_arch = "x86_64")]
 fn volume(root: &str) -> Result<Arc<tmpfs::Volume>, i32> {
     use crate::sync::spinlock::Spinlock;
     // The global tmpfs page/node limits also apply to these filesystems.
@@ -31,7 +30,6 @@ fn volume(root: &str) -> Result<Arc<tmpfs::Volume>, i32> {
 }
 
 pub(super) fn route(root: &str, path: &str) -> Option<tmpfs::Route> {
-    #[cfg(target_arch = "x86_64")]
     if linux_path_under_rootfs(PATH, path) {
         return Some(match volume(root) {
             Ok(fs) => tmpfs::Route::Ram(fs, rebase(path, PATH, "/")),
@@ -43,8 +41,5 @@ pub(super) fn route(root: &str, path: &str) -> Option<tmpfs::Route> {
 }
 
 pub(super) fn initial(root: &str) -> Result<Option<Arc<tmpfs::Volume>>, i32> {
-    #[cfg(target_arch = "x86_64")]
-    return volume(root).map(Some);
-    #[cfg(not(target_arch = "x86_64"))]
-    Ok(None)
+    volume(root).map(Some)
 }

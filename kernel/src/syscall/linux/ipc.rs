@@ -1,13 +1,11 @@
 use super::*;
 use alloc::sync::Arc;
 use crate::task::linux_identity::PidNamespace;
-#[cfg(target_arch = "x86_64")]
 use crate::ipc::shared_memory::sysv;
 use crate::{
     memory::address::PhysAddr, sync::spinlock::Spinlock, task::scheduler,
 };
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_shmget(key: u64, size: u64, flags: u64) -> u64 {
     sysv::get(
         objects::current(objects::IPC),
@@ -19,7 +17,6 @@ pub(super) fn linux_shmget(key: u64, size: u64, flags: u64) -> u64 {
     .map_or_else(linux_err, u64::from)
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_shmat(shmid: u64, addr: u64, flags: u64) -> u64 {
     const SHM_RDONLY: u64 = 0o10000;
     if addr != 0 || flags & !SHM_RDONLY != 0 {
@@ -34,7 +31,6 @@ pub(super) fn linux_shmat(shmid: u64, addr: u64, flags: u64) -> u64 {
     .unwrap_or_else(linux_err)
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_shmctl(shmid: u64, cmd: u64, buf: u64) -> u64 {
     if cmd == 2 {
         return match sysv::status(objects::current(objects::IPC), current_linux_id(true), shmid as u32) {
@@ -48,8 +44,8 @@ pub(super) fn linux_shmctl(shmid: u64, cmd: u64, buf: u64) -> u64 {
     sysv::remove(objects::current(objects::IPC), current_linux_id(true), shmid as u32).map_or_else(linux_err, |_| 0)
 }
 
-/// struct shmid_ds of x86-64. Compat programs have another layout.
-#[cfg(target_arch = "x86_64")]
+/// Linux shmid64_ds on AArch64 and x86-64: 48 bytes of ipc64_perm,
+/// six 64-bit words (including two adjacent PIDs) and two reserved words.
 fn write_shmid_ds(status: &sysv::Status, buf: u64) -> u64 {
     let mut out = [0u8; 112];
     // A segment has one owner, no group and no other creator.
@@ -66,7 +62,6 @@ fn write_shmid_ds(status: &sysv::Status, buf: u64) -> u64 {
     if handlers::helpers::copy_to_user_bytes(buf, &out, out.len()) { 0 } else { linux_err(EFAULT) }
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_shmdt(addr: u64) -> u64 {
     if sysv::detach(addr) {
         0

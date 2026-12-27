@@ -536,7 +536,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
     }
 
     // A fork of another thread copies the memory layout before or after this.
-    #[cfg(target_arch = "x86_64")]
     let _layout = matches!(nr, LINUX_SYS_BRK | LINUX_SYS_MMAP | LINUX_SYS_MPROTECT | LINUX_SYS_MUNMAP
         | LINUX_SYS_MREMAP | LINUX_SYS_MADVISE | LINUX_SYS_SHMAT | LINUX_SYS_SHMDT)
         .then(crate::memory::virtual_mem::LayoutChange::begin);
@@ -632,11 +631,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_PROCESS_VM_READV | LINUX_SYS_PROCESS_VM_WRITEV if !compat32() =>
             memory::process_vm(a1 as u32, [a2, a3], [a4, a5], a6, nr == LINUX_SYS_PROCESS_VM_WRITEV),
         LINUX_SYS_MEMBARRIER => memory::membarrier(a1 as i32, a2 as u32),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMGET => linux_shmget(a1, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMAT => linux_shmat(a1, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMCTL => linux_shmctl(a1, a2, a3),
         LINUX_SYS_RT_SIGACTION => linux_rt_sigaction(a1, a2, a3, a4),
         LINUX_SYS_RT_SIGPROCMASK => linux_rt_sigprocmask(a1, a2, a3, a4),
@@ -661,11 +657,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_PSELECT6 => linux_pselect6(a1, a2, a3, a4, a5, a6, false),
         LINUX_SYS_MSYNC => linux_msync(a1, a2, a3),
         LINUX_SYS_MINCORE => linux_mincore(a1, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MLOCK => linux_mlock(a1, a2, 0),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MLOCK2 => linux_mlock(a1, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MUNLOCK => linux_munlock(a1, a2),
         LINUX_SYS_DUP => linux_dup(a1),
         LINUX_SYS_DUP2 => linux_dup2(a1, a2),
@@ -693,7 +686,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             Err(crate::memory::swap::SwapError::Busy) => linux_err(EAGAIN),
             Err(_) => linux_err(EINVAL),
         },
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MADVISE if matches!(a3, 10 | 11) => linux_madvise_fork(a1, a2, a3 == 10),
         LINUX_SYS_MADVISE => 0,
         LINUX_SYS_SCHED_YIELD => linux_sched_yield(),
@@ -750,7 +742,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SEMOP => linux_semop(a1, a2, a3, 0),
         LINUX_SYS_SEMTIMEDOP => linux_semop(a1, a2, a3, a4),
         LINUX_SYS_SEMCTL => linux_semctl(a1, a2, a3, a4),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMDT => linux_shmdt(a1),
         nr @ 240..=245 => mqueue::syscall(nr, a1, a2, a3, a4, a5, false),
         LINUX_SYS_MSGGET => linux_msgget(a1, a2),
