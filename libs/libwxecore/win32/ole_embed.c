@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// What an OLE container needs around the objects it embeds (PE32+): running
+// What an OLE container needs around the objects it embeds: running
 // state, drawing, class information from the registry, advise holders and the
 // class identifier of a storage.
 #include "dispatcher.h"
@@ -10,18 +10,27 @@ typedef struct { u32 medium; void *data, *release; } Medium;
 typedef struct { Format format; u32 flags; void *sink; u32 cookie; } Connection;
 typedef struct { int32_t verb; u16 *name; u32 flags, attributes; } Verb;
 typedef struct { u16 *name; u32 type; uint64_t size, times[3]; u32 mode, locks, class_id[4], state, reserved; } StorageInfo;
+#ifdef _M_IX86
+#define CDECL __cdecl // the unit is built for methods, which are __stdcall
+_Static_assert(sizeof(Format) == 20 && sizeof(Connection) == 32 && sizeof(Verb) == 16, "OLE layouts");
+_Static_assert(sizeof(StorageInfo) == 72 && offsetof(StorageInfo, class_id) == 48, "STATSTG layout");
+#else
+#define CDECL
 _Static_assert(sizeof(Format) == 32 && sizeof(Connection) == 56 && sizeof(Verb) == 24, "OLE layouts");
 _Static_assert(sizeof(StorageInfo) == 80 && offsetof(StorageInfo, class_id) == 56, "STATSTG layout");
-extern void *malloc(size_t);
-extern void *realloc(void *, size_t);
-extern void free(void *);
+#endif
+extern void *CDECL malloc(size_t);
+extern void *CDECL realloc(void *, size_t);
+extern void CDECL free(void *);
 int StringFromGUID2(const void *, u16 *, int);
 u32 CLSIDFromString(const u16 *, void *);
 long RegOpenKeyExW(uintptr_t, const u16 *, u32, u32, uintptr_t *);
 long RegQueryValueExW(uintptr_t, const u16 *, u32 *, u32 *, void *, u32 *);
 long RegEnumKeyExW(uintptr_t, u32, u16 *, u32 *, u32 *, u16 *, u32 *, void *);
 long RegCloseKey(uintptr_t);
-void ReleaseStgMedium(Medium *);
+void CoTaskMemFree(void *);
+void *GlobalFree(void *);
+int DeleteObject(uintptr_t);
 
 enum { FALSE_RESULT = 1, NO_INTERFACE = 0x80004002, POINTER = 0x80004003, FAILED = 0x80004005, NOMEM = 0x8007000e,
        BAD_ARG = 0x80070057, NO_CONNECTION = 0x80040004, NO_VERBS = 0x80040180, NOT_REGISTERED = 0x80040154 };
@@ -39,8 +48,25 @@ static void *query(void *o, const u32 *id) {
     return o && (int)METHOD(o, 0, const void *, void **)(o, id, &out) >= 0 ? out : NULL;
 }
 
+void WIN(ReleaseStgMedium, 4) ReleaseStgMedium(Medium *m) {
+    enum { MEMORY = 1, FILE = 2, STREAM = 4, STORAGE = 8, GDI = 16, METAFILE = 32 };
+    if (!m) return;
+    // With an owner, the owner frees everything but interfaces and names.
+    if (m->medium == STREAM || m->medium == STORAGE) {
+        drop(m->data);
+    } else if (m->medium == FILE) {
+        CoTaskMemFree(m->data);
+    } else if (!m->release && m->data) {
+        // GDI creates no metafiles here, only the picture's memory exists.
+        if (m->medium == MEMORY || m->medium == METAFILE) GlobalFree(m->data);
+        else if (m->medium == GDI) DeleteObject((uintptr_t)m->data);
+    }
+    drop(m->release);
+    *m = (Medium){0};
+}
+
 // Objects without IRunnableObject always run and have nothing to switch.
-WIN(OleSetContainedObject, 8) u32 OleSetContainedObject(void *object, int contained) {
+u32 WIN(OleSetContainedObject, 8) OleSetContainedObject(void *object, int contained) {
     if (!object) return BAD_ARG;
     void *run = query(object, id_runnable);
     if (!run) return 0;
@@ -48,7 +74,7 @@ WIN(OleSetContainedObject, 8) u32 OleSetContainedObject(void *object, int contai
     drop(run);
     return hr;
 }
-WIN(OleRun, 4) u32 OleRun(void *object) {
+u32 WIN(OleRun, 4) OleRun(void *object) {
     if (!object) return BAD_ARG;
     void *run = query(object, id_runnable);
     if (!run) return 0;
@@ -56,7 +82,7 @@ WIN(OleRun, 4) u32 OleRun(void *object) {
     drop(run);
     return hr;
 }
-WIN(OleIsRunning, 4) int OleIsRunning(void *object) {
+int WIN(OleIsRunning, 4) OleIsRunning(void *object) {
     if (!object) return 0;
     void *run = query(object, id_runnable);
     if (!run) return 1;
@@ -64,7 +90,7 @@ WIN(OleIsRunning, 4) int OleIsRunning(void *object) {
     drop(run);
     return running;
 }
-WIN(OleLockRunning, 12) u32 OleLockRunning(void *object, int lock, int close) {
+u32 WIN(OleLockRunning, 12) OleLockRunning(void *object, int lock, int close) {
     if (!object) return BAD_ARG;
     void *run = query(object, id_runnable);
     if (!run) return 0;
@@ -89,7 +115,7 @@ static void connection(void *object, int lock, int last) {
     else METHOD(counted, 4, u32, u32, int)(counted, 1, 0, last);
     drop(counted);
 }
-WIN(CoLockObjectExternal, 12) u32 CoLockObjectExternal(void *object, int lock, int last) {
+u32 WIN(CoLockObjectExternal, 12) CoLockObjectExternal(void *object, int lock, int last) {
     if (!object) return BAD_ARG;
     void *identity = query(object, id_unknown);
     if (!identity) return NO_INTERFACE;
@@ -121,11 +147,11 @@ WIN(CoLockObjectExternal, 12) u32 CoLockObjectExternal(void *object, int lock, i
     if (release > 0) drop(identity);
     return release < 0 ? NOMEM : 0;
 }
-WIN(OleNoteObjectVisible, 8) u32 OleNoteObjectVisible(void *object, int visible) {
+u32 WIN(OleNoteObjectVisible, 8) OleNoteObjectVisible(void *object, int visible) {
     return CoLockObjectExternal(object, visible, 1);
 }
 
-WIN(OleDraw, 16) u32 OleDraw(void *object, u32 aspect, uintptr_t dc, const Rect *bounds) {
+u32 WIN(OleDraw, 16) OleDraw(void *object, u32 aspect, uintptr_t dc, const Rect *bounds) {
     if (!object) return BAD_ARG;
     void *view = query(object, id_view);
     if (!view) return 0x80040057; // DV_E_NOIVIEWOBJECT
@@ -167,7 +193,7 @@ static int32_t number(const u16 **at) {
     *at = s;
     return (int32_t)(minus ? 0 - n : n);
 }
-WIN(OleRegGetMiscStatus, 12) u32 OleRegGetMiscStatus(const void *class_id, u32 aspect, u32 *status) {
+u32 WIN(OleRegGetMiscStatus, 12) OleRegGetMiscStatus(const void *class_id, u32 aspect, u32 *status) {
     if (!status) return POINTER;
     *status = 0;
     if (!class_id) return BAD_ARG;
@@ -191,7 +217,7 @@ WIN(OleRegGetMiscStatus, 12) u32 OleRegGetMiscStatus(const void *class_id, u32 a
     }
     return 0;
 }
-WIN(OleRegGetUserType, 12) u32 OleRegGetUserType(const void *class_id, u32 form, u16 **name) {
+u32 WIN(OleRegGetUserType, 12) OleRegGetUserType(const void *class_id, u32 form, u16 **name) {
     if (!name) return POINTER;
     *name = NULL;
     if (!class_id) return BAD_ARG;
@@ -208,7 +234,7 @@ WIN(OleRegGetUserType, 12) u32 OleRegGetUserType(const void *class_id, u32 form,
     RegCloseKey(key);
     return *name ? 0 : FAILED;
 }
-WIN(CoGetTreatAsClass, 8) u32 CoGetTreatAsClass(const void *class_id, void *result) {
+u32 WIN(CoGetTreatAsClass, 8) CoGetTreatAsClass(const void *class_id, void *result) {
     if (!class_id || !result) return BAD_ARG;
     __builtin_memmove(result, class_id, 16);
     uintptr_t key = open_class(class_id, u"\\TreatAs");
@@ -330,7 +356,7 @@ static u32 list_clone(void *self, void **out) {
 }
 
 // Verb keys: CLSID\{…}\Verb\<number> = "name, menu flags, attributes".
-WIN(OleRegEnumVerbs, 8) u32 OleRegEnumVerbs(const void *class_id, void **out) {
+u32 WIN(OleRegEnumVerbs, 8) OleRegEnumVerbs(const void *class_id, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!class_id) return BAD_ARG;
@@ -509,11 +535,11 @@ static u32 make_holder(const void *const *table, void **out) {
     *h = (Holder){table, 1, 0, NULL};
     return 0;
 }
-WIN(CreateOleAdviseHolder, 4) u32 CreateOleAdviseHolder(void **out) { return make_holder(ole_holder_table, out); }
-WIN(CreateDataAdviseHolder, 4) u32 CreateDataAdviseHolder(void **out) { return make_holder(data_holder_table, out); }
+u32 WIN(CreateOleAdviseHolder, 4) CreateOleAdviseHolder(void **out) { return make_holder(ole_holder_table, out); }
+u32 WIN(CreateDataAdviseHolder, 4) CreateDataAdviseHolder(void **out) { return make_holder(data_holder_table, out); }
 
 // ---- storages ----
-WIN(ReadClassStg, 8) u32 ReadClassStg(void *storage, void *class_id) {
+u32 WIN(ReadClassStg, 8) ReadClassStg(void *storage, void *class_id) {
     if (!class_id) return POINTER;
     __builtin_memset(class_id, 0, 16);
     if (!storage) return BAD_ARG;
@@ -522,7 +548,7 @@ WIN(ReadClassStg, 8) u32 ReadClassStg(void *storage, void *class_id) {
     if (!hr) __builtin_memcpy(class_id, info.class_id, 16);
     return hr;
 }
-WIN(WriteClassStg, 8) u32 WriteClassStg(void *storage, const void *class_id) {
+u32 WIN(WriteClassStg, 8) WriteClassStg(void *storage, const void *class_id) {
     if (!storage || !class_id) return BAD_ARG;
     return METHOD(storage, 15, const void *)(storage, class_id);
 }

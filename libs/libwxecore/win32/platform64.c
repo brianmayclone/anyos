@@ -10,10 +10,7 @@ typedef struct {
     u32 processors, type, granularity, level;
 } SystemInfo;
 DISPATCH_IMPORT void GetSystemInfo(SystemInfo *);
-DISPATCH_IMPORT int DeleteObject(uintptr_t);
 int IsWindow(uintptr_t);
-void CoTaskMemFree(void *);
-void *GlobalFree(void *);
 
 // All processors belong to group 0.
 EXPORT u32 GetActiveProcessorCount(u16 group) {
@@ -92,34 +89,6 @@ EXPORT int SHChangeNotification_Unlock(void *lock) {
 EXPORT int IsWindowArranged(uintptr_t window) {
     if (!IsWindow(window)) SetLastError(1400);
     return 0;
-}
-
-typedef struct {
-    u32 kind;
-    union {
-        uintptr_t handle;
-        void *pointer;
-    };
-    void *owner;
-} StorageMedium;
-static void release(void *object) {
-    if (object) (*(u32(***)(void *))object)[2](object);
-}
-EXPORT void ReleaseStgMedium(StorageMedium *m) {
-    enum { MEMORY = 1, FILE = 2, STREAM = 4, STORAGE = 8, GDI = 16, METAFILE = 32 };
-    if (!m) return;
-    // With an owner, the owner frees everything but interfaces and names.
-    if (m->kind == STREAM || m->kind == STORAGE) {
-        release(m->pointer);
-    } else if (m->kind == FILE) {
-        CoTaskMemFree(m->pointer);
-    } else if (!m->owner && m->handle) {
-        // PE32+ GDI creates no metafiles, only the picture's memory exists.
-        if (m->kind == MEMORY || m->kind == METAFILE) GlobalFree(m->pointer);
-        else if (m->kind == GDI) DeleteObject(m->handle);
-    }
-    release(m->owner);
-    *m = (StorageMedium){0};
 }
 
 // Performance counter providers. Nothing reads the counters, so that a

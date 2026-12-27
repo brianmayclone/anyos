@@ -339,6 +339,7 @@ pub fn build() {
         "xml_dom",
         "xmllite",
         "webbrowser",
+        "ole_embed",
         "strings",
         "aligned",
         "stdio",
@@ -369,7 +370,7 @@ pub fn build() {
                     "-c",
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
-                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode" | "web_services" | "xmllite" | "webbrowser").then_some("-mrtd"))
+                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode" | "web_services" | "xmllite" | "webbrowser" | "ole_embed").then_some("-mrtd"))
                 // Clang 18 does not take SSE2 for granted on this target.
                 .args((unit == "memory_blocks").then_some("-msse2"))
                 .arg("-I")
@@ -873,6 +874,7 @@ pub fn build() {
                 "xml_dom32.obj",
                 "xmllite32.obj",
                 "webbrowser32.obj",
+                "ole_embed32.obj",
                 "strings32.obj",
                 "aligned32.obj",
                 "stdio32.obj",

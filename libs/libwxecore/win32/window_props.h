@@ -101,3 +101,12 @@ static uintptr_t window_property(uintptr_t h, const void *key, int wide, int op,
 WINDOW_PROPERTIES(W, u16, 1)
 WINDOW_PROPERTIES(A, char, 0)
 #undef WINDOW_PROPERTIES
+
+// The number that WM_HELP carries for a window. Zero takes it away.
+static const u16 help_number[] = L"SysCH";
+int WIN(SetWindowContextHelpId, 8) SetWindowContextHelpId(uintptr_t h, u32 number) {
+    if (number) return SetPropW(h, help_number, number);
+    RemovePropW(h, help_number);
+    return IsWindow(h);
+}
+u32 WIN(GetWindowContextHelpId, 4) GetWindowContextHelpId(uintptr_t h) { return (u32)GetPropW(h, help_number); }
