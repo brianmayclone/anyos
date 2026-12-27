@@ -11,7 +11,10 @@
 fn anchors_of(selector: &Selector, found: &mut Vec<Selector>) -> bool {
     fn compound(part: &SimpleSelector, around: Option<&SimpleSelector>, found: &mut Vec<Selector>) -> bool {
         // `.a:where(:has(b))` only concerns elements with the class.
-        let named = if required_key(part).is_some() { part } else { around.unwrap_or(part) };
+        let named = if required_keys(part).is_some() { part } else { around.unwrap_or(part) };
+        let only_names = |class: &&PseudoClass| matches!(class, PseudoClass::Is(list) | PseudoClass::Where(list)
+            if list.iter().all(|inner| matches!(inner, Selector::Simple(part)
+                if part.pseudo_classes.is_empty() && part.pseudo_element.is_none())));
         part.pseudo_classes.iter().all(|class| match class {
             PseudoClass::Has(list) => {
                 found.push(Selector::Simple(SimpleSelector {
@@ -20,10 +23,11 @@ fn anchors_of(selector: &Selector, found: &mut Vec<Selector>) -> bool {
                     id: named.id.clone(),
                     classes: named.classes.clone(),
                     attrs: named.attrs.clone(),
-                    pseudo_classes: vec![PseudoClass::Has(list.clone())],
+                    pseudo_classes: named.pseudo_classes.iter().filter(only_names).cloned()
+                        .chain([PseudoClass::Has(list.clone())]).collect(),
                     pseudo_element: None,
                 }));
-                list.iter().flatten().all(|(_, step)| stands_alone(step))
+                list.iter().all(|chain| stays_around(chain))
             }
             PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
                 list.iter().all(|inner| match inner {
@@ -104,13 +108,14 @@ impl Anchors {
         dom: &Dom,
         scopes: &[RuleScope],
         context: &SelectorContext,
+        moved: impl Fn(NodeId) -> bool,
     ) -> bool {
         let known = answers.len();
         answers.resize(dom.nodes.len(), 0);
         if self.selectors.is_empty() {
             return core::mem::take(answers).iter().any(|&answer| answer != 0);
         }
-        let again = changed.map(|changed| around(dom, changed, self.beside));
+        let again = changed.map(|changed| around(dom, changed, self.beside, moved));
         let mut other = false;
         let mut candidates = Vec::new();
         for id in 0..answers.len() {

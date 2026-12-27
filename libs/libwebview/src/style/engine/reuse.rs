@@ -207,6 +207,12 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
     if dom.is_closed_details_content(id) {
         wide = mix(wide, 5);
     }
+    // Controls in the first legend stay enabled.
+    if dom.tag(id) == Some(Tag::Legend) && node.parent.is_some_and(|parent| {
+        dom.nodes[parent].children.iter().find(|&&child| dom.tag(child) == Some(Tag::Legend)) == Some(&id)
+    }) {
+        wide = mix(wide, 11);
+    }
     // The parent's child list decides :empty here and the position of each
     // child in `place_children`. A textarea also reads its own text.
     let textarea = matches!(node.node_type, NodeType::Element { tag: Tag::Textarea, .. });
@@ -618,13 +624,14 @@ impl StyleReuse {
         for &id in modified.iter().flatten() {
             still[id] = false;
         }
+        let moved = |id: NodeId| self.prints.get(id).is_none_or(|old| old.wide != self.basis[id].wide);
         let inner = &prepared.inner_index;
         // Those whose answers have to be looked up again.
         let mut again = Vec::new();
         if !inner.selectors.is_empty() {
             again = match &modified {
                 Some(modified) if self.state == *state && same(|sheets| &sheets.inner_index) => {
-                    around(dom, modified, prepared.inner_beside)
+                    around(dom, modified, prepared.inner_beside, moved)
                 }
                 _ => vec![true; count],
             };
@@ -645,7 +652,7 @@ impl StyleReuse {
             };
             let any_place = within.binary_search(&ANY_PLACE).is_ok();
             let settled = modified.as_deref().filter(|_| same_distant && self.state == *state);
-            asked = prepared.anchors.update(&mut anchored, settled, dom, scopes, context);
+            asked = prepared.anchors.update(&mut anchored, settled, dom, scopes, context, moved);
             asked |= !same_distant || self.state != *state || within.first() == Some(&0)
                 || (0..count).any(|id| {
                     let Some(old) = self.prints.get(id) else { return any_place || concerns(id) };
@@ -964,7 +971,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 21] = [
+    const SHEETS: [&str; 22] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -999,6 +1006,9 @@ mod reuse_tests {
     ":is(.a .b, li.c) { width: 61px } :where(.a, #r):not(.b) { height: 61px } :is(ul, :where(.b > .c)):first-child { width: 62px } \
      .a > :is(:is(.b .c), [data-on]) { left: 61px } :root { --x: 6px } :root > :is(body, .a) > ul { left: 62px } .c > :last-child { top: 61px } \
      :is(.a, *) > .b { top: 62px } .b :is(:first-child, .a) { right: 61px } :is(:root, .c) { z-index: 6 } .a + :not(.c) { z-index: 7 }",
+    ":is(:where(.a):has(:checked) *) { width: 71px } :where(.b, #r):has(:disabled) li { width: 72px } .c:has(:enabled) > ul { width: 73px } \
+     :is(:where(.a):not(:has(:is(:where(.b):not([data-on]) ~ *))) *) { left: 71px } .b:has(> :is(.a + .c:checked, input ~ li)) { left: 72px } \
+     ul:has(option:checked) + li { left: 73px } .c:has(+ :disabled) li { right: 71px } :where(.a.b, .c):has(:not(:checked, :disabled)) .a { right: 72px }",
     ".a:has(.c) li { width: 51px } ul:has(> .b) + ul .c { width: 52px } :is(.b :has(.a), .c:has(+ .b)) > li { height: 53px } \
      .c:not(:has(.a)) ~ .b { height: 54px } li:has(~ .a) * { top: 55px } .a:where(:has(.c):not(:has(.b))) li { left: 56px } \
      :not(.b:has(> li:nth-child(2)) *) > .a { right: 57px } ul:has(.a, + .c) > li:has(.b)::before { content: 'g' }",
@@ -1010,18 +1020,73 @@ mod reuse_tests {
     #[test]
     fn random_changes_match_a_full_cascade() {
         for seed in 1..=24 {
-            change_at_random(seed * 7919);
+            change_at_random(seed * 7919, None);
         }
     }
 
-    fn change_at_random(mut seed: u32) {
+    /// Lists and fieldsets decide about elements far from the change.
+    #[test]
+    fn form_states_match_a_full_cascade() {
+        let sheet = SHEETS.iter().position(|css| css.contains(":has(:checked) *"));
+        for seed in 1..=24 {
+            change_at_random(seed * 7919, sheet);
+        }
+    }
+
+    /// The same as single cases, as chance rarely builds them.
+    #[test]
+    fn states_from_elsewhere_reach_a_has() {
+        let sheets = [crate::css::parse_stylesheet(
+            ".a:has(:checked) { width: 5px } .a:has(:disabled) { height: 5px } .a:has(:checked) + b { width: 6px } .a:has(:disabled) + b { height: 6px } \
+             :is(:where(.a):has(:checked) *) { left: 5px } :is(:where(.a):has(:disabled) *) { top: 5px }")];
+        let prepared = Arc::new(PreparedStylesheets::prepare(&sheets.iter().collect::<Vec<_>>(), 800, 600));
+        let find = |dom: &Dom, id: &str| (0..dom.nodes.len()).find(|&node| dom.attr(node, "id") == Some(id)).unwrap();
+        let move_to = |dom: &mut Dom, node: &str, target: &str| {
+            let (node, target) = (find(dom, node), find(dom, target));
+            let old = dom.nodes[node].parent.replace(target).unwrap();
+            dom.nodes[old].children.retain(|&child| child != node);
+            dom.nodes[target].children.push(node);
+        };
+        let changes: [&dyn Fn(&mut Dom); 15] = [
+            &|dom| dom.set_attr(find(dom, "two"), "selected", ""),
+            &|dom| dom.remove_attr(find(dom, "two"), "selected"),
+            &|dom| dom.set_attr(find(dom, "f"), "disabled", ""),
+            &|dom| move_to(dom, "box", "free"),
+            &|dom| move_to(dom, "box", "f"),
+            &|dom| dom.remove_attr(find(dom, "f"), "disabled"),
+            &|dom| move_to(dom, "two", "free"),
+            // An answer that is out of date hides the next change.
+            &|dom| dom.set_attr(find(dom, "f"), "disabled", ""),
+            &|dom| move_to(dom, "in", "free"),
+            &|dom| move_to(dom, "in", "item"),
+            &|dom| move_to(dom, "box", "free"),
+            &|dom| dom.set_attr(find(dom, "in"), "disabled", ""),
+            &|dom| move_to(dom, "first", "free"),
+            &|dom| dom.set_attr(find(dom, "last"), "disabled", ""),
+            &|dom| move_to(dom, "second", "free"),
+        ];
+        let mut dom = crate::html::parse("<select><optgroup class=a id=o><option id=one></optgroup><b></b><optgroup><option id=two></optgroup></select>\
+            <fieldset id=f><div id=box><ul class=a><li id=item><input id=in><i></i></ul><b></b></div><legend id=first></legend><legend id=second><p class=a><input id=last><i></i></p><b></b></legend></fieldset><div id=free></div>");
+        let mut reuse = StyleReuse::default();
+        let mut inline = Vec::new();
+        for change in core::iter::once(None).chain(changes.iter().map(Some)) {
+            if let Some(change) = change {
+                change(&mut dom);
+            }
+            let (styles, _) = resolve_styles_reusing(&dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse);
+            reuse.keep(&Arc::new(styles));
+        }
+    }
+
+    /// With `only` that sheet stays alone, for mostly controls and their states.
+    fn change_at_random(mut seed: u32, only: Option<usize>) {
         let sheets: Vec<_> = SHEETS.iter().map(|css| crate::css::parse_stylesheet(css)).collect();
         let mut random = |limit: usize| {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             (seed >> 16) as usize % limit
         };
         let mut dom = crate::html::parse("<body><ul class=a><li class=b></ul><ul class=b><li><li class=c></ul>");
-        let mut active = vec![0usize];
+        let mut active = vec![only.unwrap_or(0)];
         let mut known = SheetCache::default();
         let mut prepare = |active: &[usize]| {
             let list: Vec<_> = active.iter().map(|&sheet| &sheets[sheet]).collect();
@@ -1034,7 +1099,8 @@ mod reuse_tests {
             let element = dom.tag(id).is_some();
             let class = ["a", "b", "c", "a b", "b c", ""][random(6)];
             let mut inline = Vec::new();
-            match random(12) {
+            let kind = random(12);
+            match if only.is_some() { [0, 1, 4, 5, 4, 6, 6, 10, 10, 10, 10, 3][kind] } else { kind } {
                 // The place of a removed node is used again.
                 8 if id > 3 && element && dom.nodes[id].children.is_empty() && random(4) == 0 => {
                     dom.nodes[id].node_type = NodeType::Text(String::from("t"));
@@ -1043,7 +1109,8 @@ mod reuse_tests {
                 9 if element => dom.set_attr(id, "id", ["r", ""][random(2)]),
                 2 if element => dom.set_attr(id, "style", ["", "--x: red", "width: 3em", "--x: 5px; width: var(--y)", "--w: var(--x)", "--y: 8px"][random(6)]),
                 10 if element => {
-                    let name = ["checked", "disabled", "required", "placeholder", "readonly", "selected", "type"][random(7)];
+                    let name = ["checked", "disabled", "selected", "required", "placeholder", "readonly", "type"]
+                        [random(if only.is_some() { 3 } else { 7 })];
                     if random(2) == 0 {
                         dom.set_attr(id, name, if name == "type" { ["checkbox", "text"][random(2)] } else { "" });
                     } else {
@@ -1060,7 +1127,8 @@ mod reuse_tests {
                 4 | 5 if element && dom.nodes.len() < 160 => {
                     let child = dom.nodes.len();
                     let tag = [Tag::Li, Tag::Ul, Tag::Li, Tag::Ul, Tag::Input, Tag::Fieldset, Tag::Button, Tag::Select,
-                        Tag::Option, Tag::A][random(10)];
+                        Tag::Option, Tag::A, Tag::Optgroup, Tag::Option, Tag::Select, Tag::Fieldset, Tag::Input]
+                        [if only.is_some() { random(15) } else { random(10) }];
                     let attrs = vec![crate::dom::Attr { name: "class".into(), value: class.into() }];
                     dom.nodes.push(crate::dom::DomNode {
                         node_type: NodeType::Element { tag, attrs },
