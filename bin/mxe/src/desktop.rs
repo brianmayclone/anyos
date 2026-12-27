@@ -1082,10 +1082,14 @@ fn open(kind: u32, target: &str) {
             process::launch_app_async("/Applications/Surf.app", &format!("Surf {}", target));
         }
         2 if target.starts_with('/') && !target.trim_end_matches('/').ends_with(".app") => {
-            process::spawn("/System/bin/open", &format!("open {}", target));
+            // The Finder asks before it starts a program, and says what does not work.
+            process::spawn("/System/bin/open", &format!("open --choose {}", target));
         }
-        // There is no window for folders yet, so say at least where it is.
-        3 if target.starts_with('/') => ui::show_notification("Location", shortened(target, 300), None, 5000),
+        // The folder that the file is in.
+        3 if target.starts_with('/') => {
+            let folder = target.trim_end_matches('/').rsplit_once('/').map_or("/", |(folder, _)| if folder.is_empty() { "/" } else { folder });
+            process::spawn("/System/bin/open", &format!("open --choose {}", folder));
+        }
         _ => {}
     }
 }

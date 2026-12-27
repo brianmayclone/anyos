@@ -356,6 +356,8 @@ class Builder:
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/AppKit", appkit, "-ObjC", "-reexport_library", text, opengl, layers, surface, imageio, graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
+        parts = self.objects("programs", [HERE / "programs/open.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", "-fconstant-cfstrings"])
+        self.program("/usr/bin/open", parts, appkit, kit, core, objc)
         # Small frameworks of one file each, then those that only pass on others.
         below = [appkit, layers, surface, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
         made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio,
@@ -419,11 +421,11 @@ class Builder:
         self.link("/usr/lib/system/libmxe_codec.dylib", parts, "-exported_symbol", "_mxe_aac_*", "-dead_strip", self.libsystem(parts))
         write(self.root / "usr/share/licenses/ffmpeg/COPYING.LGPLv2.1", (archive.parent / "COPYING.LGPLv2.1").read_text())
 
-    def program(self, place, objects):
+    def program(self, place, objects, *libraries):
         out = self.root / place.lstrip("/")
         out.parent.mkdir(parents=True, exist_ok=True)
         run("ld64.lld", "-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-syslibroot", self.root,
-            *objects, self.libsystem(objects, []), "-o", out)
+            *objects, *libraries, self.libsystem(objects, list(libraries)), "-o", out)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mac programs and documents that a user opens: a program that lies unpacked in
 a folder is installed, says which documents it opens, and gets them, when it
-starts and while it runs. All paths have spaces and umlauts, as downloads do."""
+starts and while it runs. The first document comes from `open`, as from a Mac
+program that shows a file. All paths have spaces and umlauts, as downloads do."""
 import os
 from pathlib import Path
 import plistlib
@@ -49,9 +50,10 @@ def main():
     documents = [f"{PLACE}/Bild für Oma {n}.drp" for n in range(3)]
     for n, path in enumerate(documents):
         put(f"document{n}", b"x", path)
-    script = "".join(f'mxe install "{PLACE}/{name}.app"\n' for name in ("Öffner", "Addresses"))
-    for name in ("Öffner", "Addresses"):
-        script += f'mxe launch "/Applications/{name}.app" "{documents[0]}" &\nsleep 12\n'
+    script = ""
+    # `open` before the second program is there: until then only one opens these documents.
+    for name, first in (("Öffner", f'mxe run {root}/usr/bin/open "{documents[0]}"'), ("Addresses", f'mxe launch "/Applications/Addresses.app" "{documents[0]}"')):
+        script += f'mxe install "{PLACE}/{name}.app"\n{first} &\nsleep 12\n'
         script += "".join(f'mxe launch "/Applications/{name}.app" "{d}"\n' for d in documents[1:]) + "sleep 2\n"
     put("documents.sh", script.encode(), "/Users/Shared/documents.sh")
     disk = args.output / "test.qcow2"
