@@ -191,6 +191,48 @@ static void code() {
   munmap(p, 4096);
 }
 
+// Handlers that block all signals run one after another, however many arrive.
+static std::atomic<int> inside, nested, answered;
+static void on_flood(int) {
+  if (inside.fetch_add(1)) nested++;
+  for (volatile int i = 0; i < 3000; i = i + 1) {}
+  inside--;
+  answered++;
+}
+
+static void flood() {
+  struct sigaction a{}, before[3];
+  const int kinds[] = {SIGUSR1, SIGUSR2, SIGURG};
+  a.sa_handler = on_flood;
+  a.sa_flags = SA_ONSTACK | SA_RESTART;
+  sigfillset(&a.sa_mask);
+  for (int i = 0; i < 3; i++) CHECK(!sigaction(kinds[i], &a, &before[i]));
+  std::atomic<bool> done{false};
+  std::atomic<int> calls{0};
+  std::thread busy([&] {
+    static char stack[32768];
+    const stack_t other{stack, 0, sizeof stack};
+    CHECK(!sigaltstack(&other, nullptr));
+    waiting = pthread_self();
+    sem_post(&ready);
+    while (!done) calls += getppid() != 0;
+    sigset_t left;
+    CHECK(!pthread_sigmask(SIG_SETMASK, nullptr, &left));
+    for (int s : kinds) CHECK(!sigismember(&left, s));
+    const stack_t none{nullptr, SS_DISABLE, 0};
+    sigaltstack(&none, nullptr);
+  });
+  sem_wait(&ready);
+  std::vector<std::thread> senders;
+  for (int s : kinds) senders.emplace_back([s] { for (int i = 0; i < 20000; i++) pthread_kill(waiting, s); });
+  for (auto& s : senders) s.join();
+  done = true;
+  busy.join();
+  CHECK(answered > 100 && calls > 0);
+  CHECK(!nested);
+  for (int i = 0; i < 3; i++) sigaction(kinds[i], &before[i], nullptr);
+}
+
 static void signals() {
   struct sigaction a{};
   a.sa_handler = on_signal;
@@ -221,6 +263,7 @@ static void signals() {
   pthread_kill(waiting, SIGUSR2);
   blocked.join();
   CHECK(blocked_handled == 1);
+  flood();
 }
 
 static void libraries() {

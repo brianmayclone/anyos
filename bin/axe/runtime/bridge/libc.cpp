@@ -257,6 +257,21 @@ struct sigaction handlers[65];
 
 bool is_fault(int s) { return s == SIGSEGV || s == SIGBUS || s == SIGILL || s == SIGFPE || s == SIGTRAP || s == SIGABRT; }
 
+// Faults must always arrive: the runtime and the translation answer some, and
+// the kernel ends a process at once when a fault is blocked.
+u64 without_faults(u64 mask) {
+  for (int s = 1; s < 64; s++) if (is_fault(s)) mask &= ~(u64{1} << (s - 1));
+  return mask;
+}
+
+// What a handler wants blocked while it runs.
+u64 blocked_by(int s, const struct sigaction& action) {
+  u64 mask = 0;
+  memcpy(&mask, &action.sa_mask, sizeof action.sa_mask < 8 ? sizeof action.sa_mask : 8);
+  if (!(action.sa_flags & SA_NODEFER)) mask |= u64{1} << (s - 1);
+  return without_faults(mask);
+}
+
 void on_signal(int s, siginfo_t* info, void*) {
   Thread& t = self();
   if (__atomic_load_n(&t.running, __ATOMIC_SEQ_CST)) {
@@ -280,6 +295,8 @@ int set_action(int s, const struct sigaction* wanted, struct sigaction* old) {
       if (own) {
         native.sa_sigaction = on_signal;
         native.sa_flags |= SA_SIGINFO;
+        const u64 mask = blocked_by(s, *wanted);
+        memcpy(&native.sa_mask, &mask, sizeof native.sa_mask < 8 ? sizeof native.sa_mask : 8);
       }
       if (sigaction(s, &native, nullptr)) return -1;
     }
@@ -327,16 +344,13 @@ int set_kernel_action(int s, u64 wanted, u64 old) {
   return 0;
 }
 
-// Go blocks all signals for a moment, past libc. Faults must still arrive: the
-// runtime and the translation answer some, and the kernel ends a process at once
-// when a fault is blocked.
+// Go blocks all signals for a moment, past libc.
 int block_signals(int how, u64 wanted, u64 old, size_t size) {
   u64 mask = 0;
   if (wanted) {
     if (size != sizeof mask) return errno = EINVAL, -1;
     mask = *p<u64>(wanted);
-    for (int s = 1; s < 64; s++)
-      if (is_fault(s) && how != SIG_UNBLOCK) mask &= ~(u64{1} << (s - 1));
+    if (how != SIG_UNBLOCK) mask = without_faults(mask);
   }
   return syscall(SYS_rt_sigprocmask, how, wanted ? &mask : nullptr, old, size);
 }
@@ -773,17 +787,32 @@ void take_context(Thread& t, const GuestContext* c) {
 bool has_handler(int s) { return handlers[s].sa_handler != SIG_DFL && handlers[s].sa_handler != SIG_IGN; }
 }  // namespace
 
-// Between two blocks, or while the thread is in a native function.
+// The kernel blocks signals only while the native handler runs. One that is
+// answered later has to do that itself, or handlers pile up on their stack.
+void block_for_handler(GuestContext* c, int s, const struct sigaction& action) {
+  const u64 mask = blocked_by(s, action);
+  syscall(SYS_rt_sigprocmask, SIG_BLOCK, &mask, &c->mask, sizeof mask);
+}
+
+void unblock_after_handler(const GuestContext* c) {
+  const u64 mask = without_faults(c->mask);
+  syscall(SYS_rt_sigprocmask, SIG_SETMASK, &mask, nullptr, sizeof mask);
+}
+
+// While the thread is in a native function, or later, between two blocks and
+// without info.
 void deliver_signal(Thread& t, int s, void* info) {
   const struct sigaction action = handlers[s];
   if (!has_handler(s)) return;
   if (action.sa_flags & SA_RESETHAND) handlers[s].sa_handler = SIG_DFL;
   siginfo_t made{};
   made.si_signo = s;
-  const GuestContext* c = put_context(t, action, info ? *static_cast<siginfo_t*>(info) : made);
+  GuestContext* c = put_context(t, action, info ? *static_cast<siginfo_t*>(info) : made);
+  if (!info) block_for_handler(c, s, action);
   const u64 args[] = {static_cast<u64>(s), t.x(A64_SP), n(c)};
   call_guest(n(p<void>(reinterpret_cast<u64>(action.sa_sigaction))), args, 3);
   take_context(t, c);
+  if (!info) unblock_after_handler(c);
 }
 
 bool handles_fault(int s) { return has_handler(s); }
@@ -795,6 +824,7 @@ void enter_fault_handler(Thread& t) {
   const auto& info = *reinterpret_cast<const siginfo_t*>(t.fault_info);
   GuestContext* c = put_context(t, action, info);
   c->fault_address = n(info.si_addr);
+  block_for_handler(c, s, action);
   t.in_fault = !(action.sa_flags & SA_NODEFER);
   t.x(0, s);
   t.x(1, t.x(A64_SP));
@@ -805,7 +835,9 @@ void enter_fault_handler(Thread& t) {
 
 void leave_fault_handler(Thread& t) {
   t.in_fault = false;
-  take_context(t, p<GuestContext>(t.x(A64_SP) + sizeof(siginfo_t)));
+  const auto* c = p<GuestContext>(t.x(A64_SP) + sizeof(siginfo_t));
+  take_context(t, c);
+  unblock_after_handler(c);
 }
 
 bool processor_register(Thread& t, u32 instruction) {
