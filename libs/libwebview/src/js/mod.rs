@@ -3602,6 +3602,13 @@ impl JsRuntime {
         });
     }
 
+    /// Whether the page brings the reader back to the old place itself
+    /// (`history.scrollRestoration`).
+    pub fn restores_scrolling(&mut self) -> bool {
+        let history = self.engine.vm().get_global("history");
+        matches!(history.get_property("scrollRestoration"), JsValue::String(mode) if &*mode == "manual")
+    }
+
     /// Opt the current top-level HTTP(S) document into the host's session.
     /// No cookie handle is inherited by a replacement transport.
     pub fn set_first_party_cookies(&mut self, jar: Arc<dyn FirstPartyCookies>) {

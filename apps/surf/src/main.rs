@@ -81,6 +81,7 @@ mod js_worker;
 mod event_source;
 mod net_worker;
 mod page_numbers;
+mod places;
 mod resources;
 mod svg_sprites;
 mod settings;
@@ -325,6 +326,7 @@ struct AppState {
     anim_timer: u32,
     /// Timer ID for the network poll loop (0 = not running).
     net_poll_timer: u32,
+    place_timer: u32,
     // UI-owned handles. Thread::try_join unmaps the stack after exit.
     workers: Vec<(anyos_std::process::Thread, usize)>,
     worker_cleanup_timer: u32,
@@ -574,6 +576,35 @@ pub(crate) fn mark_scroll_activity() {
     ensure_anim_timer();
 }
 
+/// Bring the views of reopened pages back to where they were left.
+pub(crate) fn ensure_place_timer() {
+    let st = state();
+    if st.place_timer != 0 {
+        return;
+    }
+    st.place_timer = ui_lib::set_timer(50, || {
+        let st = state();
+        let now = anyos_std::sys::uptime_ms();
+        for (index, tab) in st.tabs.iter_mut().enumerate() {
+            if !tab.places.waiting() {
+                continue;
+            }
+            let (_, top) = tab.webview.scroll_view().scroll_offsets();
+            let limit = (tab.webview.total_height() - tab.webview.viewport_height() as i32).max(0);
+            if let Some(top) = tab.places.step(top, limit, now) {
+                tab.webview.scroll_view().set_scroll_offsets(0, top);
+                if index == st.active_tab {
+                    st.scroll_render_pending = true;
+                    ensure_anim_timer();
+                }
+            }
+        }
+        if !st.tabs.iter().any(|tab| tab.places.waiting()) {
+            defer_kill_timer(core::mem::take(&mut st.place_timer));
+        }
+    });
+}
+
 fn scroll_interaction_hot() -> bool {
     let st = state();
     st.last_scroll_input_ms != 0
@@ -798,6 +829,10 @@ fn apply_history_changes(index: usize) {
     if changes.is_empty() || tab.load_state.phase == tab::PageLoadPhase::FetchingDocument {
         return;
     }
+    let left = changes.iter().any(|change| !change.replace);
+    if left {
+        tab.leave_place();
+    }
     for change in changes {
         let Ok(url) = http::parse_url(&change.url) else { continue };
         let Some(base) = &tab.current_url else { continue };
@@ -811,6 +846,9 @@ fn apply_history_changes(index: usize) {
         }
         tab.current_url = Some(url);
         tab.url_text = libwebview::url_privacy::display_url(&change.url);
+    }
+    if left {
+        tab.show_place(false);
     }
     if index == st.active_tab {
         let text = tab.url_text.clone();
@@ -1579,7 +1617,7 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
             runtime.queue_window_load();
             let tab = &mut st.tabs[tab_index];
             let address = tab.current_url.as_ref().map(ui::format_url).unwrap_or_default();
-            if let Some((_, fragment)) = address.split_once('#') {
+            if let Some((_, fragment)) = address.split_once('#').filter(|_| !tab.places.revisited()) {
                 tab.webview.follow_fragment(fragment);
                 ensure_anim_timer();
             }
@@ -2577,6 +2615,7 @@ fn handle_nav_done(
     );
 
     // Clear all state from the previous page (DOM, layout, images, JS, CSS).
+    st.tabs[tab_idx].start_at_top();
     st.tabs[tab_idx].webview.navigate_clear();
     st.tabs[tab_idx].clear_scripts();
     // The previous page logged on until its successor arrived.
@@ -2645,6 +2684,8 @@ fn handle_nav_done(
     if !libwebview::url_privacy::sign_in(&url_str) {
         st.tabs[tab_idx].record_history(&url_str);
     }
+    let revisit = st.tabs[tab_idx].load_state.revisit;
+    st.tabs[tab_idx].show_place(revisit);
 
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&url_str);
@@ -3728,6 +3769,7 @@ fn main() {
             socket_timer: 0,
             anim_timer: 0,
             net_poll_timer: 0,
+            place_timer: 0,
             workers: Vec::new(),
             worker_cleanup_timer: 0,
             script_pump_timer: 0,

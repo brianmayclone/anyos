@@ -362,6 +362,8 @@ pub(crate) struct PageLoadState {
     pub(crate) generation: u32,
     /// Replace the current history entry only after a successful navigation.
     pub(crate) replace_history: bool,
+    /// An entry of the history is opened again: back, forward or reload.
+    pub(crate) revisit: bool,
     /// Coarse-grained page lifecycle phase for the active document.
     pub(crate) phase: PageLoadPhase,
     /// Number of external script fetches still outstanding.
@@ -411,6 +413,7 @@ impl PageLoadState {
             generation: 0,
             cancelled: Arc::new(AtomicBool::new(false)),
             replace_history: false,
+            revisit: false,
             phase: PageLoadPhase::Idle,
             pending_script_count: 0,
             pending_stylesheet_count: 0,
@@ -423,6 +426,7 @@ impl PageLoadState {
         self.cancelled = Arc::new(AtomicBool::new(false));
         self.generation = generation;
         self.replace_history = replace_history;
+        self.revisit = false;
         self.phase = PageLoadPhase::FetchingDocument;
         self.pending_script_count = 0;
         self.pending_stylesheet_count = 0;
@@ -573,6 +577,8 @@ pub(crate) struct TabState {
     pub(crate) history: Vec<String>,
     /// Current position within `history` (0 = oldest entry).
     pub(crate) history_pos: usize,
+    /// Where the reader was on the pages of the history.
+    pub(crate) places: crate::places::Places,
     /// Defer toolbar traversal until the worker returns the originating DOM.
     pending_traversal: Option<bool>,
     /// Short status string shown in the status bar.
@@ -660,6 +666,7 @@ impl TabState {
             requested_favicon_url: String::new(),
             history: Vec::new(),
             history_pos: 0,
+            places: Default::default(),
             pending_traversal: None,
             status_text: status("Ready"),
             is_loading: false,
@@ -714,6 +721,31 @@ impl TabState {
         }
         self.history.push(String::from(url));
         self.history_pos = self.history.len() - 1;
+        self.places.added(self.history_pos);
+    }
+
+    /// Remember where the reader is, before the view shows something else.
+    pub(crate) fn leave_place(&mut self) {
+        let own = !self.js_worker_busy && self.webview.js_runtime().restores_scrolling();
+        let top = self.webview.scroll_view().scroll_offsets().1;
+        self.places.leave((!own).then_some(top));
+    }
+
+    /// The current entry of the history is on the screen from now on.
+    pub(crate) fn show_place(&mut self, revisited: bool) {
+        let recorded = !self.history.is_empty();
+        let top = self.webview.scroll_view().scroll_offsets().1;
+        let now = anyos_std::sys::uptime_ms();
+        self.places.show(recorded.then_some(self.history_pos), revisited, top, now);
+        if self.places.waiting() {
+            crate::ensure_place_timer();
+        }
+    }
+
+    /// A new document starts at its top.
+    pub(crate) fn start_at_top(&mut self) {
+        self.leave_place();
+        self.webview.scroll_view().set_scroll_offsets(0, 0);
     }
 
     /// Returns `true` when the history has an earlier entry to go back to.
@@ -837,6 +869,16 @@ fn follow_fragment(tab: &mut TabState, target: &str) -> bool {
 }
 
 pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
+    open(url_str, replace, false);
+}
+
+/// Load the current entry of the history again. A redirect updates it;
+/// appending its final URL would discard the remaining forward path.
+fn revisit(url_str: &str) {
+    open(url_str, true, true);
+}
+
+fn open(url_str: &str, replace: bool, revisit: bool) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
     st.tabs[st.active_tab].search_instead = None;
@@ -851,7 +893,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
 
     // Handle file:// URLs locally — no network needed.
     if url_str.starts_with("file://") {
-        navigate_file(&url_str[7..], replace);
+        navigate_file(&url_str[7..], replace, revisit);
         return;
     }
 
@@ -869,6 +911,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     st.tabs[st.active_tab]
         .load_state
         .begin_navigation(generation, replace);
+    st.tabs[st.active_tab].load_state.revisit = revisit;
     st.tabs[st.active_tab].favicon_pixels.clear();
     st.tabs[st.active_tab].favicon_w = 0;
     st.tabs[st.active_tab].favicon_h = 0;
@@ -962,7 +1005,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
 ///
 /// Reads the file at `path` (the part after `file://`) and renders it
 /// directly in the active tab.  No network worker is involved.
-fn navigate_file(path: &str, replace: bool) {
+fn navigate_file(path: &str, replace: bool, revisit: bool) {
     let st = crate::state();
     let tab_idx = st.active_tab;
 
@@ -1033,6 +1076,7 @@ fn navigate_file(path: &str, replace: bool) {
     };
 
     // Clear all state from the previous page (DOM, layout, images, JS, CSS).
+    st.tabs[tab_idx].start_at_top();
     st.tabs[tab_idx].webview.navigate_clear();
     st.tabs[tab_idx].clear_scripts();
     st.tabs[tab_idx].deferred_images.clear();
@@ -1075,6 +1119,7 @@ fn navigate_file(path: &str, replace: bool) {
         .unwrap_or_else(String::new);
 
     st.tabs[tab_idx].record_history(&url_str);
+    st.tabs[tab_idx].show_place(revisit);
 
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = url_str;
@@ -1235,10 +1280,8 @@ fn traverse(forward: bool) {
     if !move_within_document(st.active_tab, offset) {
         let st = crate::state();
         st.tabs[st.active_tab].history_pos = pos;
-        // A redirect during traversal updates the selected history entry.
-        // Appending its final URL would discard the remaining forward path.
         crate::ui::accept_address();
-        navigate_with_history(&url, true);
+        revisit(&url);
     }
 }
 
@@ -1252,12 +1295,17 @@ pub(crate) fn move_within_document(index: usize, offset: isize) -> bool {
         return false;
     }
     let Some(pos) = tab.history_pos.checked_add_signed(offset) else { return false };
-    let Some(url) = tab.history.get(pos) else { return false };
-    let Ok(parsed) = crate::http::parse_url(url) else { return false };
-    if !tab.webview.traverse_document_history_by(url, offset) { return false; }
+    let Some(url) = tab.history.get(pos).cloned() else { return false };
+    let Ok(parsed) = crate::http::parse_url(&url) else { return false };
+    // Its handlers may scroll or say that they restore the place themselves.
+    tab.leave_place();
+    if !tab.webview.traverse_document_history_by(&url, offset) {
+        return false;
+    }
     tab.history_pos = pos;
+    tab.show_place(true);
     tab.current_url = Some(parsed);
-    tab.url_text = libwebview::url_privacy::display_url(url);
+    tab.url_text = libwebview::url_privacy::display_url(&url);
     let text = tab.url_text.clone();
     crate::ui::show_address(&text);
     crate::ui::update_status();
@@ -1274,6 +1322,6 @@ pub(crate) fn reload() {
     let url = st.tabs[st.active_tab].url_text.clone();
     if !url.is_empty() {
         crate::ui::accept_address();
-        navigate_with_history(&url, true);
+        revisit(&url);
     }
 }

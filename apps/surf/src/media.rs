@@ -648,6 +648,7 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
     clear(index);
     let st = state();
     let tab = &mut st.tabs[index];
+    tab.start_at_top();
     tab.webview.navigate_clear();
     tab.is_loading = false;
     let text = ui::format_url(&url);
@@ -655,7 +656,9 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
         tab.history.truncate(tab.history_pos + 1);
         tab.history.push(text.clone());
         tab.history_pos = tab.history.len() - 1;
+        tab.places.added(tab.history_pos);
     }
+    tab.show_place(false);
     tab.url_text = libwebview::url_privacy::display_url(&text);
     tab.current_url = Some(url);
     tab.page_title = String::from("Video");
