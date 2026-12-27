@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Debug 64-bit and 32-bit Linux programs in anyOS with the GDB of the host."""
+import os
 import re
 import socket
 import subprocess
@@ -9,6 +10,8 @@ from linux_gui import HERE, boot, parser, stage
 from run import check
 
 PORT = 2345
+# The answers of GDB depend on the language.
+ENGLISH = {**os.environ, "LC_ALL": "C", "LANGUAGE": ""}
 
 
 def prepare(root, opt):
@@ -32,7 +35,7 @@ def gdb(program, port, commands):
     for number, command in enumerate(commands):
         line += ["-ex", f"echo \\n@{number}@", "-ex", command]
     done = subprocess.run([*line, program], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, timeout=90)
+                          text=True, timeout=90, env=ENGLISH)
     parts = re.split(r"\n@\d+@", done.stdout)
     check(len(parts) == len(commands) + 1, "GDB stopped early:\n" + done.stdout)
     return list(zip(commands, parts[1:]))
@@ -50,6 +53,35 @@ def serve(guest, options):
     guest.wait(rb"lxe run|dbgserver", 20)
     # The program is stopped before its first instruction once this is reached.
     time.sleep(3)
+
+
+def end_of_the_server(guest, program, port):
+    """The server is killed while the program stands at its fault."""
+    def runs(expected):
+        guest.enter("ps | grep debug32")
+        # 0 when grep found it, 1 when not
+        code = b"0" if expected else b"1"
+        guest.wait(rb"bin/grep' -> T(\d+)[\s\S]*?exit: tid=\1 parent=\d+ code=" + code + rb"\b", 20)
+
+    serve(guest, "--linux debug32 /System/bin/lxe run /opt/debug32 &")
+    with subprocess.Popen(["gdb", "-nx", "-batch", "-ex", "set debuginfod enabled off",
+                           "-ex", f"target remote 127.0.0.1:{port}", "-ex", "break 26",
+                           "-ex", "continue", "-ex", "set var code = 100", "-ex", "continue",
+                           "-ex", "shell sleep 60", program],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          env=ENGLISH) as client:
+        try:
+            seen = ""
+            while "SIGSEGV" not in seen:
+                line = client.stdout.readline()
+                check(line, "the program did not reach its fault:\n" + seen)
+                seen += line
+            runs(True)
+            guest.enter("killall dbgserver")
+            time.sleep(3)
+            runs(False)
+        finally:
+            client.kill()
 
 
 def main():
@@ -109,6 +141,9 @@ def main():
             ("continue", r"terminated with signal SIGSEGV"),
         ], args.output / "debug32", port)
         print("PASS i386 registers, auxiliary vector, breakpoints, SSE, stepping, fault and end by it", flush=True)
+        time.sleep(1)
+        end_of_the_server(guest, args.output / "debug32", port)
+        print("PASS a crashed program ends with the debugger it waits for", flush=True)
         time.sleep(1)
         serve(guest, "--linux debugwatch /System/bin/lxe run /opt/debugwatch")
         expect([
