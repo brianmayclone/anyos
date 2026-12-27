@@ -252,6 +252,8 @@ pub struct RegexFlags {
     /// The `v` flag. Sets `unicode` as well for matching by code point.
     pub unicode_sets: bool,
     pub sticky: bool,
+    /// The `d` flag: results say where their groups stand.
+    pub has_indices: bool,
 }
 
 impl RegexFlags {
@@ -269,6 +271,7 @@ impl RegexFlags {
                     f.unicode_sets = true;
                 }
                 'y' => f.sticky = true,
+                'd' => f.has_indices = true,
                 _ => {}
             }
         }
@@ -277,6 +280,9 @@ impl RegexFlags {
 
     pub fn to_string(&self) -> String {
         let mut s = String::new();
+        if self.has_indices {
+            s.push('d');
+        }
         if self.global {
             s.push('g');
         }
