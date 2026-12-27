@@ -112,5 +112,6 @@ uint64_t now_usec(void);
 bool mixer_active(void);
 void mixer_run(void);
 uint64_t output_delay(void);
-void microphone_wanted(void);
+// A stream begins to record from this source. The user may have to allow it.
+void recording_wanted(uint32_t source);
 #endif

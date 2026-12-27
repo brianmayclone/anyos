@@ -5,7 +5,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ## Next version
 
 - **Windows programs can record from the microphone.** anyOS asks first and names the program. Until you allow it, and after you refuse, the program only gets silence. OBS Studio for Windows recorded a test tone this way.
-- **Windows programs can record what the computer plays**, such as the desktop audio in OBS Studio. anyOS asks for this separately.
+- **Windows and Linux programs can record what the computer plays**, such as the desktop audio in OBS Studio. anyOS asks for this separately.
 - **Video Player plays the sound of videos.** The picture follows the sound, and the controls have a button and a slider for the volume. The up and down arrow keys change it, too.
 - **Questions about the microphone, the camera or the screen stay open** when the program that asks brings up its own window. Before, the question closed at once and only a small dot remained.
 - **Question for rights:** an app that you installed only for yourself is no longer called “not installed”. The question names its folder.

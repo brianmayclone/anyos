@@ -540,10 +540,13 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             use crate::{drivers::audio, task::{capabilities::CAP_AUDIO, scheduler}};
             if scheduler::current_thread_capabilities() & CAP_AUDIO == 0 {
                 linux_err(EACCES)
-            } else if matches!(a1, 3..=5) {
+            } else if matches!(a1, 3..=8) {
+                // 3 to 5: the microphone, 6 to 8: what all programs play
                 let bytes = a3.min(1024) as u32 * 4;
-                match handlers::capture::control(a1 as u32 + 8, a2, bytes) {
+                let cmd = a1 as u32 + if a1 < 6 { 8 } else { 23 };
+                match handlers::capture::control(cmd, a2, bytes) {
                     u32::MAX => linux_err(EACCES),
+                    1 if a1 == 7 => linux_err(ENODATA), // no program plays
                     n => (n / 4) as u64,
                 }
             } else if !audio::is_available() {

@@ -36,12 +36,22 @@ fn belongs(session: u32, uid: u16, noted: u32) -> bool {
     session != 0 && (session as u16 == uid || (session as u16 == 0 && uid == DESKTOP_USER && noted == session))
 }
 
+/// What the Linux programs of root can ask for: microphone, camera and the
+/// sound of the system. The screen is not one of these.
+pub(super) fn for_root(cmd: u32) -> bool {
+    matches!(cmd, 11..=13 | 18..=22 | super::SOUND_ASK..=super::SOUND_END)
+}
+
 /// The rules alone, no test can open a desktop or a microphone.
 #[cfg(feature = "kunit")]
 pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     use crate::task::linux_identity::LinuxIdentity;
     const FIRST: u32 = 7 << 16; // root has signed in
     const NEXT: u32 = 8 << 16; // and once more
+    for cmd in 0..64 {
+        let expected = matches!(cmd, 11..=13 | 18..=22 | 29..=31);
+        ctx.expect_true(for_root(cmd) == expected, "root may ask for microphone, camera and sound, not for the screen");
+    }
     let gui = "DISPLAY=127.0.0.1:1 /usr/local/bin/lxe-user /usr/bin/obs";
     let direct = "/System/var/lxe/rootfs/usr/local/bin/lxe-user";
     let env = "/System/var/lxe/rootfs/usr/bin/env";

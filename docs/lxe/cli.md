@@ -427,9 +427,13 @@ others that find the socket are refused. A process that detaches from
 its parent while it starts is refused as well. Linux programs of a signed-in
 administrator run as another user than the desktop. The kernel notes the
 sign-in that started them, so that anyOS can ask for them too, but not for
-other processes of that user. The monitor only has the sound of the same
-program, not that of the whole computer. Uploaded samples, modules, shared memory and moving a
-stream do not exist.
+other processes of that user. A recording from the monitor asks as well. Once
+the user has allowed it, the monitor has the sound of all programs of anyOS.
+Before, and after a refusal, it only has the sound of the same program. One
+program at a time can record the system: while it does, a second one also hears
+only itself, and there is no question or message about it. Level meters never
+ask. Uploaded samples, modules, shared memory and moving a stream
+do not exist.
 
 The [host test](../../tests/audio/lxe_sound.py) runs the server with
 replaced devices against the PulseAudio library of the build computer:
