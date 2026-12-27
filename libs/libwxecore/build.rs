@@ -180,6 +180,7 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_large_text.h");
     println!("cargo:rerun-if-changed=layer_pixels.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");
+    println!("cargo:rerun-if-changed=gdi_ellipsis.h");
     println!("cargo:rerun-if-changed=gdi_ext_text.h");
     println!("cargo:rerun-if-changed=gdi_record.h");
     println!("cargo:rerun-if-changed=gdi_dib_brush.h");

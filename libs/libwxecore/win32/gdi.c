@@ -1489,12 +1489,15 @@ int WIN(GetTextExtentPoint32A, 16) GetTextExtentPoint32A(u32 dc, const char *s, 
     return ok;
 }
 
+int __stdcall DrawTextW(u32, const u16 *, int, Rect *, u32);
+#include "../gdi_ellipsis.h"
 int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags) {
     Context *d = context(dc);
     TextMetrics m;
     if (!d || !metrics(dc, &m))
         return 0;
-    int width = 0, height = 0;
+    int width = 0, height = 0, shortened;
+    if (flags & DT_ELLIPSIS && ellipsis_draw(dc, s, n, r, flags, &shortened)) return shortened;
     u32 *pixels = (flags & 0x400) ? NULL : wxe_dc_pixels(dc, &width, &height);
     Rect mapped;
     if (r && !(flags & 0x400)) {

@@ -2934,10 +2934,16 @@ IMPORT void free(void *);
 #ifndef WXE_HOST_TEST
 #include "text_fallback.h"
 #endif
+#ifndef WXE_HOST_TEST
+EXPORT int DrawTextW(Handle, const uint16_t *, int, Rect *, unsigned);
+#include "gdi_ellipsis.h"
+#endif
 EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                      unsigned flags) {
     GFX_COUNT(GS_GDI_TEXT);
 #ifndef WXE_HOST_TEST
+  int shortened;
+  if (flags & DT_ELLIPSIS && ellipsis_draw(id, s, n, r, flags, &shortened)) return shortened;
   Handle surface = WxeGetSurface(0);
   Context *d = context(id);
   if (!(flags & 0x400)) RECORD(d, record_lines(d, s, n, r, flags));
@@ -3001,7 +3007,8 @@ EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {
   if (!r || n > 4096) return 0;
   uint16_t local[128], *text = ansi_run(s, &n, local);
   if (!text) return 0;
-  int result = DrawTextW(id, text, n, r, flags);
+  // The copy has no room for the dots of DT_MODIFYSTRING.
+  int result = DrawTextW(id, text, n, r, flags & ~0x10000u);
   if (text != local) free(text);
   return result;
 }
