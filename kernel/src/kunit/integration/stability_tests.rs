@@ -28,12 +28,10 @@ pub static SUITE: TestSuite = TestSuite {
     cases: &[
         // The next three use the sector cache, as the running system does. The
         // first one turns it on.
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "exfat_files_are_whole_after_a_loss_of_power",
             run: crate::fs::exfat::order_test::test,
         },
-        #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "exfat_hard_links_survive_interrupted_writes",
             run: crate::fs::exfat::links_test::test,

@@ -58,29 +58,16 @@ impl SwapExtent {
     pub(crate) fn read_page(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         let disk = self.disk;
         SwapRun::transfer(&self.runs, offset, buf.len(), |lba, count, range| {
-            #[cfg(target_arch = "x86_64")]
-            return crate::drivers::storage::read_swap_sectors(disk, lba, count, &mut buf[range]);
-            #[cfg(target_arch = "aarch64")]
-            return disk_read_sectors(disk as u32, lba, count, &mut buf[range]);
+            crate::drivers::storage::read_swap_sectors(disk, lba, count, &mut buf[range])
         })
     }
 
     pub(crate) fn write_page(&self, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
         let disk = self.disk;
         SwapRun::transfer(&self.runs, offset, buf.len(), |lba, count, range| {
-            #[cfg(target_arch = "x86_64")]
-            {
-                let ok = crate::drivers::storage::write_sectors_direct_on_disk(
-                    disk,
-                    lba,
-                    count,
-                    &buf[range],
-                );
-                crate::fs::blockcache::invalidate(disk, lba, count);
-                ok
-            }
-            #[cfg(target_arch = "aarch64")]
-            disk_write_sectors(disk as u32, lba, count, &buf[range])
+            let ok = crate::drivers::storage::write_sectors_direct_on_disk(disk, lba, count, &buf[range]);
+            crate::fs::blockcache::invalidate(disk, lba, count);
+            ok
         })
     }
 }
@@ -203,14 +190,11 @@ impl ExFatFs {
         if self.metadata_dirty {
             self.flush_metadata()?;
         }
-        #[cfg(target_arch = "x86_64")]
+        let disk = self.device_id as u8;
+        if !crate::fs::blockcache::writeback_flush_checked(disk).1
+            || !crate::drivers::storage::flush_disk_checked(disk)
         {
-            let disk = self.device_id as u8;
-            if !crate::fs::blockcache::writeback_flush_checked(disk).1
-                || !crate::drivers::storage::flush_disk_checked(disk)
-            {
-                return Err(FsError::IoError);
-            }
+            return Err(FsError::IoError);
         }
         Ok(())
     }

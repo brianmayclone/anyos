@@ -89,12 +89,9 @@ impl ExFatFs {
         let size = self.cluster_size() as usize;
         let data = data.get(..size).ok_or(FsError::IoError)?;
         let lba = self.cluster_to_lba(cluster)?;
-        #[cfg(target_arch = "x86_64")]
         let done = crate::drivers::storage::write_entries_on_disk(
             self.device_id as u8, lba, self.sectors_per_cluster(), data, when,
         );
-        #[cfg(target_arch = "aarch64")]
-        let done = { let _ = when; disk_write_sectors(self.device_id, lba, self.sectors_per_cluster(), data) };
         if !done {
             return Err(FsError::IoError);
         }

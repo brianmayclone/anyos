@@ -77,13 +77,5 @@ pub(crate) fn after_flush(disk: u8, written: u64) {
 
 /// Everything written so far is on the medium when this returns true.
 pub(crate) fn barrier(disk: u8) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return crate::drivers::storage::flush_disk_checked(disk);
-    #[cfg(target_arch = "aarch64")]
-    {
-        let written = before_flush(disk);
-        crate::drivers::storage::flush();
-        after_flush(disk, written);
-        true
-    }
+    crate::drivers::storage::flush_disk_checked(disk)
 }
