@@ -461,8 +461,7 @@ static u32 remote_publish(const Guid *);
 static void remote_withdraw(const Guid *);
 static void remote_leave(u32);
 
-uint32_t WIN(CoRegisterClassObject, 20)
-CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t mode, uint32_t *cookie) {
+static uint32_t register_class(const Guid *id, Object *object, uint32_t context, uint32_t mode, uint32_t *cookie) {
     if (!cookie)
         return BAD_PTR;
     *cookie = 0;
@@ -551,6 +550,14 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
         object->vt->release(object);
         if (publish) remote_withdraw(id);
     }
+    return hr;
+}
+
+uint32_t WIN(CoRegisterClassObject, 20)
+CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t mode, uint32_t *cookie) {
+    const uint32_t hr = register_class(id, object, context, mode, cookie);
+    if (hr >> 31 && id) com_failed("class", id, "could not be offered:", hr);
+    else if (id) com_failed("class", id, "is offered, context and mode:", context << 16 | (mode & 0xffff));
     return hr;
 }
 
@@ -822,7 +829,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
 #ifndef _M_IX86
     if (!match && !(context & INPROC_SERVER)) {
         if (hr == (uint32_t)CLASS_NOT_REG) hr = remote_class(id, iid, out);
-        if (hr == (uint32_t)CLASS_NOT_REG) com_log("class", id, "is not registered", 0);
+        if (hr == (uint32_t)CLASS_NOT_REG) com_log("class", id, "is not registered, context", context);
         return hr;
     }
 #endif
@@ -904,7 +911,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     }
 #endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG)
-        com_log("class", id, "is not registered", 0);
+        com_log("class", id, "is not registered, context", context);
     if (!match)
         return hr;
     Object *object = match->object;
