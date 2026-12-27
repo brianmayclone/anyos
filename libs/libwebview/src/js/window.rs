@@ -69,7 +69,7 @@ pub(super) fn name_class(vm: &Vm, name: &str, class: &JsValue) {
     }
     proto.prototype = Some(vm.object_proto.clone());
     if !proto.properties.contains_key(tag) {
-        proto.properties.insert(tag.into(), Property::readonly(JsValue::String(name.into())));
+        proto.properties.insert(tag.into(), Property::class_name(name));
     }
     if !proto.properties.contains_key("constructor") {
         proto.set_hidden("constructor".into(), class.clone());
@@ -88,7 +88,7 @@ pub(super) fn make_native_constructor(
         proto.prototype = Some(parent_proto.unwrap_or_else(|| vm.object_proto.clone()));
         proto.properties.insert(
             libjs::vm::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(),
-            Property::readonly(JsValue::String(name.into())),
+            Property::class_name(name),
         );
         let proto = Rc::new(RefCell::new(proto));
         proto

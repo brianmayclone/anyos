@@ -4,6 +4,7 @@ use super::{element, get_bridge, native_fn, JsValue, Property, Vm};
 use crate::js::lists;
 use crate::js::{DomMutation, JsRuntime};
 use alloc::string::String;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub(super) fn install(sheet: &mut libjs::value::JsObject) {
     sheet.set_hidden("insertRule".into(), native_fn("insertRule", insert));
@@ -132,6 +133,35 @@ fn fail(vm: &mut Vm, name: &str) -> JsValue {
     JsValue::Undefined
 }
 
+/// What stands before the rules of a group, as in `@media print`.
+const PRELUDE: &str = "\0prelude";
+/// The group was edited itself, which its sheet does not know.
+const EDITED_GROUP: &str = "\0editedGroup";
+/// Only then the groups of a sheet are worth a look.
+static GROUPS_EDITED: AtomicBool = AtomicBool::new(false);
+
+/// A step of `@keyframes`.
+fn keyframe(text: &str) -> JsValue {
+    let (key, body) = text.split_once('{').unwrap_or((text, ""));
+    let value = JsValue::new_object();
+    if let JsValue::Object(object) = &value {
+        let mut object = object.borrow_mut();
+        let mut put = |name: &str, value: JsValue| {
+            object.properties.insert(name.into(), Property::readonly(value));
+        };
+        put("cssText", JsValue::String(text.into()));
+        put("parentRule", JsValue::Null);
+        put("type", JsValue::Number(8.0));
+        put("keyText", JsValue::String(match key.trim() {
+            "from" => "0%",
+            "to" => "100%",
+            key => key,
+        }.into()));
+        put("style", declarations(body.trim_end().strip_suffix('}').unwrap_or(body)));
+    }
+    value
+}
+
 fn rule(text: &str) -> JsValue {
     let value = JsValue::new_object();
     let JsValue::Object(object) = &value else { return value };
@@ -170,12 +200,22 @@ fn rule(text: &str) -> JsValue {
         3 => put("href", string(rest.trim_start_matches("url(").trim_matches(['"', '\'', ')', ';', ' ']))),
         _ => {}
     }
-    if matches!(kind, 0 | 4 | 12) && keyword.is_some() {
-        put("conditionText", string(rest));
+    let groups = matches!(kind, 4 | 12) || matches!(keyword, Some("layer" | "container" | "scope" | "starting-style"));
+    if kind == 7 || groups && text.contains('{') {
         let rules = crate::css::cssom_rules(body, false).unwrap_or_default();
-        put("cssRules", rule_list(rules.into_iter().map(rule).collect()));
+        let make = if kind == 7 { keyframe } else { rule };
+        put("cssRules", rule_list(rules.iter().map(|text| make(text)).collect()));
+        if kind != 7 {
+            put("conditionText", string(rest));
+            object.set_hidden(PRELUDE.into(), string(prelude));
+            object.set_hidden("insertRule".into(), native_fn("insertRule", insert));
+            object.set_hidden("deleteRule".into(), native_fn("deleteRule", delete));
+            object.properties.insert("cssText".into(), Property::accessor(
+                Some(native_fn("get cssText", |vm, _| JsValue::String(text_of_rule(&vm.current_this).into()))), None,
+            ));
+        }
         if kind == 4 {
-            put("media", media_list(rest));
+            object.properties.insert("media".into(), Property::readonly(media_list(rest)));
         }
     }
     drop(object);
@@ -277,6 +317,9 @@ fn item(vm: &mut Vm, index: usize) -> JsValue {
 
 fn list(vm: &mut Vm) -> JsValue {
     let sheet = vm.current_this.clone();
+    if let JsValue::String(_) = sheet.get_property(PRELUDE) {
+        return sheet.get_property("cssRules");
+    }
     let source = if let JsValue::String(text) = sheet.get_property(TEXT) {
         String::from(&*text)
     } else {
@@ -406,16 +449,46 @@ fn text_of(items: &JsValue) -> String {
     let mut text = String::new();
     let JsValue::Array(items) = items else { return text };
     for (_, value) in items.borrow().iter_entries() {
-        if let JsValue::String(css) = value.get_property("cssText") {
-            text.push_str(&css);
-            text.push('\n');
-        }
+        text.push_str(&text_of_rule(&value));
+        text.push('\n');
     }
     text
 }
 
+fn text_of_rule(rule: &JsValue) -> String {
+    if let JsValue::String(prelude) = rule.get_property(PRELUDE) {
+        let inside = text_of(&rule.get_property("cssRules").get_property("\0items"));
+        return alloc::format!("{prelude} {{\n{inside}}}");
+    }
+    match rule.get_property("cssText") {
+        JsValue::String(text) => String::from(&*text),
+        _ => String::new(),
+    }
+}
+
+/// Whether a script changed the rules within a group of this list.
+fn group_edited(items: &JsValue) -> bool {
+    let JsValue::Array(items) = items else { return false };
+    items.borrow().iter_entries().any(|(_, rule)| {
+        matches!(rule.get_property(PRELUDE), JsValue::String(_))
+            && (rule.get_property(EDITED_GROUP).to_boolean()
+                || group_edited(&rule.get_property("cssRules").get_property("\0items")))
+    })
+}
+
+/// Whether the rules of the sheet differ from its text.
+fn edited(sheet: &JsValue) -> bool {
+    sheet.get_property("\0edited").to_boolean()
+        || GROUPS_EDITED.load(Relaxed) && group_edited(&sheet.get_property("\0rules").get_property("\0items"))
+}
+
 fn changed(vm: &mut Vm) {
     let sheet = vm.current_this.clone();
+    if let JsValue::String(_) = sheet.get_property(PRELUDE) {
+        sheet.set_hidden_property(EDITED_GROUP.into(), JsValue::Bool(true));
+        GROUPS_EDITED.store(true, Relaxed);
+        return announce(vm);
+    }
     sheet.set_hidden_property("\0edited".into(), JsValue::Bool(true));
     if let JsValue::String(_) = sheet.get_property(TEXT) {
         let text = JsValue::String(text_of(&sheet.get_property("\0rules").get_property("\0items")).into());
@@ -454,7 +527,7 @@ impl JsRuntime {
             sheet.set_hidden_property("\0source".into(), JsValue::Undefined);
             return;
         }
-        if !sheet.get_property("\0edited").to_boolean() {
+        if !edited(&sheet) {
             return;
         }
         *text = text_of(&sheet.get_property("\0rules").get_property("\0items"));
@@ -467,8 +540,7 @@ impl JsRuntime {
         if !matches!(sheet.get_property("\0source"), JsValue::String(source) if *source == *text) {
             return None;
         }
-        let edited = sheet.get_property("\0edited").to_boolean();
-        Some(edited.then(|| text_of(&sheet.get_property("\0rules").get_property("\0items"))))
+        Some(edited(&sheet).then(|| text_of(&sheet.get_property("\0rules").get_property("\0items"))))
     }
 
     /// Adopted sheets in cascade order: the shadow root, or None for the
@@ -479,7 +551,15 @@ impl JsRuntime {
             let JsValue::Array(sheets) = owner.get_property(ADOPTED) else { return };
             for sheet in sheets.borrow().values_vec() {
                 if let (JsValue::String(text), false) = (sheet.get_property(TEXT), sheet.get_property("disabled").to_boolean()) {
-                    found.push((tree, String::from(&*text)));
+                    let changed = GROUPS_EDITED.load(Relaxed)
+                        && matches!(sheet.get_property("\0source"), JsValue::String(source) if *source == *text)
+                        && edited(&sheet);
+                    let text = if changed {
+                        text_of(&sheet.get_property("\0rules").get_property("\0items"))
+                    } else {
+                        String::from(&*text)
+                    };
+                    found.push((tree, text));
                 }
             }
         };
@@ -717,4 +797,40 @@ fn linked_sheets_are_open_to_their_origin_and_with_cors() {
     page.execute_js(&[String::from("document.styleSheets[0].deleteRule(2); console.log(document.styleSheets[0].cssRules.length)")]);
     assert_eq!(page.node_bounds(x).unwrap().2, 30);
     assert!(page.js_console().join(" ").ends_with("SecurityError|3|42 2"));
+}
+
+#[test]
+fn rules_within_a_group_can_be_edited() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js("<head><style>@media all{#y{width:20px}}</style></head><body><div id=x>a</div><div id=y>b</div></body>");
+    page.execute_js(&[String::from(r##"
+        const copy = (from, to) => {
+            for (let i = 0; i < from.cssRules.length; i++) {
+                const rule = from.cssRules.item(i);
+                to.insertRule(rule.cssText, i);
+                if (rule instanceof CSSGroupingRule) {
+                    const made = to.cssRules[i];
+                    made.deleteRule(0);
+                    copy(rule, made);
+                }
+            }
+            return to;
+        };
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('@media all { #x { width: 33px } } @keyframes k { from { top: 0 } to { top: 1px } }');
+        const made = copy(sheet, new CSSStyleSheet());
+        document.adoptedStyleSheets = [made];
+        const steps = made.cssRules[1];
+        console.log([made.cssRules[0].cssRules.length, steps.cssRules[1].keyText, steps.cssRules[1].type,
+            steps instanceof CSSGroupingRule, made.cssRules[0] instanceof CSSMediaRule].join('|'));
+        document.styleSheets[0].cssRules[0].insertRule('#y { width: 44px }', 1);
+    "##)]);
+    let out = page.js_console().join(" ");
+    assert!(out.contains("1|100%|8|false|true"), "{out}");
+    let width = |name: &str| {
+        let dom = page.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
+        page.node_bounds(id).unwrap().2
+    };
+    assert_eq!((width("x"), width("y")), (33, 44));
 }

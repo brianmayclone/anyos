@@ -780,6 +780,11 @@ impl Property {
         }
     }
 
+    /// `Symbol.toStringTag` of a class: scripts may only define it anew.
+    pub fn class_name(name: &str) -> Self {
+        Property { writable: false, ..Property::hidden(JsValue::String(name.into())) }
+    }
+
     pub fn hidden(value: JsValue) -> Self {
         Property {
             order: 0,

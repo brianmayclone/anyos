@@ -46,12 +46,15 @@
   shape('CSSRuleList', function (v) { return typeof v.length === 'number' && typeof v.item === 'function'; });
   var Rule = shape('CSSRule', function (v) { return 'cssText' in v && typeof v.type === 'number'; }, null, 'cssText parentRule parentStyleSheet type');
   [['CSSStyleRule', 1], ['CSSImportRule', 3], ['CSSMediaRule', 4], ['CSSFontFaceRule', 5], ['CSSKeyframesRule', 7], ['CSSKeyframeRule', 8],
-    ['CSSSupportsRule', 12], ['CSSLayerBlockRule', 0], ['CSSContainerRule', 0], ['CSSPropertyRule', 0]].forEach(function (p) {
-    shape(p[0], function (v) { return 'cssText' in v && v.type === p[1] && p[1] > 0; }, Rule);
+    ['CSSSupportsRule', 12]].forEach(function (p) {
+    shape(p[0], function (v) { return 'cssText' in v && v.type === p[1]; }, Rule);
+  });
+  [['CSSLayerBlockRule', /^@layer[^;]*{/], ['CSSLayerStatementRule', /^@layer[^{]*$/], ['CSSContainerRule', /^@container/], ['CSSPropertyRule', /^@property/]].forEach(function (p) {
+    shape(p[0], function (v) { return v.type === 0 && p[1].test(v.cssText); }, Rule);
   });
   [['STYLE_RULE', 1], ['CHARSET_RULE', 2], ['IMPORT_RULE', 3], ['MEDIA_RULE', 4], ['FONT_FACE_RULE', 5], ['PAGE_RULE', 6], ['KEYFRAMES_RULE', 7],
     ['KEYFRAME_RULE', 8], ['MARGIN_RULE', 9], ['NAMESPACE_RULE', 10], ['COUNTER_STYLE_RULE', 11], ['SUPPORTS_RULE', 12]].forEach(function (p) { Rule[p[0]] = p[1]; Rule.prototype[p[0]] = p[1]; });
-  shape('CSSGroupingRule', function (v) { return 'cssRules' in v && 'cssText' in v; }, Rule);
+  shape('CSSGroupingRule', function (v) { return 'insertRule' in v && 'cssText' in v; }, Rule);
   shape('CSSConditionRule', function (v) { return 'conditionText' in v; }, Rule);
   define('HTMLDocument', w.Document); define('XMLDocument', w.Document);
   shape('HTMLOptionsCollection', function (v) { return v instanceof w.HTMLCollection; });
