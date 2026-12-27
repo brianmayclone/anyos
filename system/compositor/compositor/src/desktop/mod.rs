@@ -17,6 +17,7 @@ mod motion;
 mod power;
 mod program_names;
 mod quick_search;
+mod resizing;
 mod transitions;
 pub mod theme;
 pub mod volume_hud;

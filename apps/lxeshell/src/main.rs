@@ -88,6 +88,7 @@ fn main() {
 
     anyos_std::i18n::init();
     let win = anyui::Window::new("LXE Shell", -1, -1, WIN_W, WIN_H);
+    win.set_min_size(320, 200);
     if setup::offer(&win, &shell_availability(&LxeConfig::load())) {
         anyui::run();
         return;

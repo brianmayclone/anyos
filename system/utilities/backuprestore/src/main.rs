@@ -89,6 +89,7 @@ fn main() {
 
     let tc = ui::theme::colors();
     let win = ui::Window::new(anyos_std::i18n::t("Backup & Restore"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(WIN_W, 360);
     win.set_color(tc.window_bg);
 
     let status_bar = ui::bars::status_bar(&win);

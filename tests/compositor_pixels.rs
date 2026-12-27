@@ -271,6 +271,26 @@ fn sparse_changes_and_overlapping_blurs() {
 #[path = "../system/compositor/compositor/src/desktop/work_area.rs"]
 mod work_area;
 
+#[path = "../system/compositor/compositor/src/desktop/resizing.rs"]
+mod resizing;
+
+#[test]
+fn windows_keep_a_usable_size() {
+    use resizing::{along, least, End};
+    // Far beyond the opposite edge: the held edge stops, the other one stays.
+    assert_eq!(along(100, 500, -900, End::Far, 240), (100, 240));
+    assert_eq!(along(100, 500, 900, End::Near, 240), (360, 240));
+    assert_eq!(along(100, 500, -50, End::Near, 240), (50, 550));
+    assert_eq!(along(100, 500, 70, End::Neither, 240), (100, 500));
+    // Already smaller: it neither jumps nor shrinks, but can grow.
+    assert_eq!(along(100, 200, -20, End::Far, 240), (100, 200));
+    assert_eq!(along(100, 200, 30, End::Far, 240), (100, 230));
+    // A program can ask for more, but not for more than the screen has.
+    assert_eq!(least(900, 240, 1024), 900);
+    assert_eq!(least(900, 240, 640), 640);
+    assert_eq!(least(0, 240, 1024), 240);
+}
+
 #[test]
 fn dock_margins_and_automatic_placement() {
     let bottom = work_area::primary(1024, 768, 25, 0, 74);

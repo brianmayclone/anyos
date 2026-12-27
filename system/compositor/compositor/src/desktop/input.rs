@@ -464,15 +464,7 @@ impl Desktop {
         if let Some(ref resize) = self.resizing {
             let rdx = self.mouse_x - resize.start_mouse_x;
             let rdy = self.mouse_y - resize.start_mouse_y;
-            let (ox, oy, ow, oh) = compute_resize(
-                resize.edge,
-                resize.start_x,
-                resize.start_y,
-                resize.start_w,
-                resize.start_h,
-                rdx,
-                rdy,
-            );
+            let (ox, oy, ow, oh) = compute_resize(resize, rdx, rdy);
             let old_outline = self.compositor.resize_outline;
             self.compositor.resize_outline = Some(Rect::new(ox, oy, ow, oh));
             if let Some(old) = old_outline {
@@ -1044,7 +1036,9 @@ impl Desktop {
                     ht if is_resize_edge(ht) => {
                         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
                             if self.windows[idx].is_resizable() {
+                                let least = self.least_size(&self.windows[idx]);
                                 self.resizing = Some(ResizeState {
+                                    least,
                                     window_id: win_id,
                                     start_mouse_x: mx,
                                     start_mouse_y: my,
@@ -1154,15 +1148,7 @@ impl Desktop {
             if let Some(resize) = self.resizing.take() {
                 let rdx = self.mouse_x - resize.start_mouse_x;
                 let rdy = self.mouse_y - resize.start_mouse_y;
-                let (nx, ny, nw, nh) = compute_resize(
-                    resize.edge,
-                    resize.start_x,
-                    resize.start_y,
-                    resize.start_w,
-                    resize.start_h,
-                    rdx,
-                    rdy,
-                );
+                let (nx, ny, nw, nh) = compute_resize(&resize, rdx, rdy);
 
                 self.set_cursor_shape(CursorShape::Arrow);
                 if let Some(outline) = self.compositor.resize_outline.take() {

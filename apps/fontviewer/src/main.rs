@@ -209,6 +209,7 @@ fn main() {
     anyos_std::i18n::init();
 
     let win = ui::Window::new(anyos_std::i18n::t("Font Viewer"), -1, -1, 640, 500);
+    win.set_min_size(360, 260);
     win.set_color(ui::theme::colors().window_bg);
 
     // Menu

@@ -341,6 +341,7 @@ fn main() {
 
     // ── Window ───────────────────────────────────────────────────────────────
     let win = ui::Window::new(i18n::t("VNC Settings"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(440, 320);
 
     let footer = form::footer(&win);
     let btn_apply = form::action(&footer, i18n::t("Apply"), 110, ui::DOCK_RIGHT);

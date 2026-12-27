@@ -255,6 +255,8 @@ The command `CMD_SET_MODAL_OWNER` also takes the flag `OWNER_USABLE` (1): the wi
 
 The command `CMD_SET_MAXIMIZED` (`[0x1049, window_id, owner_tid, on, 0]`) maximizes a window or returns it to the size before, as the green button does. anyUI offers it as `Window::set_maximized(on)`; `on_maximized` and `on_resize` report when it has happened. The windows of Linux programs use it for `_NET_WM_STATE_MAXIMIZED_*`.
 
+The command `CMD_SET_LEAST_SIZE` (`[0x104A, window_id, owner_tid, width, height]`, logical pixels) says how small the user can make the content of a window with the mouse. anyUI sends it for `Window::set_min_size`. Every window with a frame keeps at least 240 × 100. In half of the screen a window can still be smaller, its content scrolls then. Windows of a fixed size do not take a half and keep their size when all windows are arranged.
+
 ### `set_fullscreen_capable(channel_id, window_id, auto_enter)`
 
 Mark a window as fullscreen-capable. If `auto_enter=1`, the window immediately enters fullscreen mode.

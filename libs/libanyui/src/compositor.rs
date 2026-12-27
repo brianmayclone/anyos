@@ -350,6 +350,13 @@ pub fn set_maximized(channel_id: u32, window_id: u32, on: bool) {
     libsyscall::evt_chan_emit(channel_id, &cmd);
 }
 
+/// The user can not make the content of the window smaller than this.
+pub fn set_least_size(channel_id: u32, window_id: u32, width: u32, height: u32) {
+    const CMD_SET_LEAST_SIZE: u32 = 0x104A;
+    let cmd = [CMD_SET_LEAST_SIZE, window_id, libsyscall::get_tid(), width, height];
+    libsyscall::evt_chan_emit(channel_id, &cmd);
+}
+
 /// Get a window's content area screen position.
 /// Returns (content_x, content_y) or (0, 0) on failure/timeout.
 pub fn get_window_position(channel_id: u32, sub_id: u32, window_id: u32) -> (i32, i32) {

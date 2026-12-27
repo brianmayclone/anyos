@@ -17,6 +17,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **Quick search:** a file that was found now opens. Before, nothing happened. If nothing matches, the search says so.
 - **Files without a program:** opening such a file from the quick search or a mail now shows it in the Finder and asks which program to use, instead of doing nothing. The list starts at the top and names programs in your language.
 - **Finder:** a single program file that does not belong to an installed program asks before it starts.
+- **Windows keep a usable size.** They can no longer be made so small that only their buttons are left, and each program says how much room it needs. Windows of a fixed size, such as the Calculator, are no longer stretched when they are dragged to the edge of the screen or when all windows are arranged.
 - **App Store:** at half the width of a small screen the apps stand in one column instead of being cut off.
 - **Android games:** closing a game while it still loads no longer makes it crash. anyOS now lets it finish the step it is working on, for at most three seconds.
 - **Test drivers for AMD and Intel graphics** (start menu, *AMD 3D driver test* and *Intel 3D driver test*): the resolution can be changed in the settings while the desktop runs. Before, only the one from the start was offered. Another monitor can be connected as well and gets its own resolution. Checked with modelled cards, not yet on real ones.

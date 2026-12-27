@@ -1573,6 +1573,7 @@ fn main() {
 
     // Create window
     let win = anyui::Window::new(i18n::t("Markdown Viewer"), -1, -1, 900, 600);
+    win.set_min_size(420, 280);
 
     // ── Toolbar ──
     let toolbar = anyui::bars::toolbar(&win);

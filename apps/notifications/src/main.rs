@@ -294,6 +294,7 @@ fn main() {
     // Create window
     let tc = anyui::theme::colors();
     let win = anyui::Window::new(i18n::t("Notifications"), -1, -1, 700, 450);
+    win.set_min_size(400, 240);
 
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()

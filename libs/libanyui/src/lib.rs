@@ -1171,6 +1171,9 @@ pub extern "C" fn anyui_set_min_size(id: ControlId, min_w: u32, min_h: u32) {
         b.min_w = min_w;
         b.min_h = min_h;
     }
+    if let Some(index) = st.windows.iter().position(|&w| w == id) {
+        compositor::set_least_size(st.channel_id, st.comp_windows[index].window_id, min_w, min_h);
+    }
 }
 
 #[no_mangle]

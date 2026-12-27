@@ -285,6 +285,7 @@ fn main() {
     let tc = ui::theme::colors();
 
     let win = ui::Window::new(anyos_std::i18n::t("Keyboard"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(WIN_W, 300);
 
     // ── Toolbar with layout selector ──
     let toolbar = ui::bars::toolbar(&win);

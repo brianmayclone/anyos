@@ -817,6 +817,7 @@ fn main() {
     // Create window
     let tc = anyui::theme::colors();
     let win = anyui::Window::new(i18n::t("Clipboard Manager"), -1, -1, 600, 400);
+    win.set_min_size(400, 240);
 
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()

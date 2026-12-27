@@ -294,6 +294,7 @@ fn show_picture() {
 
 fn build(delay: u32) -> AppState {
     let win = ui::Window::new(i18n::t("Screenshot"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(480, 320);
     let tc = ui::theme::colors();
 
     let footer = form::footer(&win);

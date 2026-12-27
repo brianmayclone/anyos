@@ -78,6 +78,7 @@ fn main() {
 
     // ── Window ──
     let win = anyui::Window::new("anyTrace", -1, -1, 1400, 900);
+    win.set_min_size(700, 420);
 
     // ── Toolbar (DOCK_TOP) ──
     let tb = toolbar::DebugToolbar::new(&win);

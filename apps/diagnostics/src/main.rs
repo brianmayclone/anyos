@@ -675,6 +675,7 @@ fn main() {
     i18n::init();
 
     let win = anyui::Window::new(i18n::t("Diagnostics"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(560, 360);
 
     // Toolbar (DOCK_TOP)
     let toolbar = anyui::bars::toolbar(&win);

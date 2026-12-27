@@ -10,6 +10,7 @@ use crate::compositor::{corners, Rect};
 use super::{actions::Button, title_layout::Strip};
 use super::drawing::*;
 use super::theme::*;
+use super::resizing::{self, End};
 use super::Desktop;
 
 // ── Window Flags ───────────────────────────────────────────────────────────
@@ -428,6 +429,8 @@ pub(crate) struct ResizeState {
     pub start_y: i32,
     pub start_w: u32,
     pub start_h: u32,
+    /// The smallest size, with the title bar
+    pub least: (u32, u32),
     pub edge: HitTest,
 }
 
@@ -491,6 +494,8 @@ pub struct WindowInfo {
     pub saved_bounds_fs: Option<(i32, i32, u32, u32)>,
     /// The window fills one half of the screen.
     pub snapped: bool,
+    /// The smallest content the program asked for, in logical pixels
+    pub least: (u32, u32),
     /// The place before the display scale changed.
     pub(super) home: Option<super::work_area::Home>,
     /// Original flags before fullscreen (to restore borderless state etc.).
@@ -706,66 +711,20 @@ impl WindowInfo {
 
 // ── Resize Computation ─────────────────────────────────────────────────────
 
-pub(crate) fn compute_resize(
-    edge: HitTest,
-    start_x: i32,
-    start_y: i32,
-    start_w: u32,
-    start_h: u32,
-    dx: i32,
-    dy: i32,
-) -> (i32, i32, u32, u32) {
-    let min_w: u32 = 100;
-    let min_h: u32 = 60;
-    let mut x = start_x;
-    let mut y = start_y;
-    let mut w = start_w;
-    let mut h = start_h;
-
-    match edge {
-        HitTest::ResizeRight => {
-            w = (start_w as i32 + dx).max(min_w as i32) as u32;
-        }
-        HitTest::ResizeBottom => {
-            h = (start_h as i32 + dy).max(min_h as i32) as u32;
-        }
-        HitTest::ResizeLeft => {
-            let new_w = (start_w as i32 - dx).max(min_w as i32) as u32;
-            x = start_x + start_w as i32 - new_w as i32;
-            w = new_w;
-        }
-        HitTest::ResizeTop => {
-            let new_h = (start_h as i32 - dy).max(min_h as i32) as u32;
-            y = start_y + start_h as i32 - new_h as i32;
-            h = new_h;
-        }
-        HitTest::ResizeBottomRight => {
-            w = (start_w as i32 + dx).max(min_w as i32) as u32;
-            h = (start_h as i32 + dy).max(min_h as i32) as u32;
-        }
-        HitTest::ResizeBottomLeft => {
-            let new_w = (start_w as i32 - dx).max(min_w as i32) as u32;
-            x = start_x + start_w as i32 - new_w as i32;
-            w = new_w;
-            h = (start_h as i32 + dy).max(min_h as i32) as u32;
-        }
-        HitTest::ResizeTopRight => {
-            w = (start_w as i32 + dx).max(min_w as i32) as u32;
-            let new_h = (start_h as i32 - dy).max(min_h as i32) as u32;
-            y = start_y + start_h as i32 - new_h as i32;
-            h = new_h;
-        }
-        HitTest::ResizeTopLeft => {
-            let new_w = (start_w as i32 - dx).max(min_w as i32) as u32;
-            x = start_x + start_w as i32 - new_w as i32;
-            w = new_w;
-            let new_h = (start_h as i32 - dy).max(min_h as i32) as u32;
-            y = start_y + start_h as i32 - new_h as i32;
-            h = new_h;
-        }
-        _ => {}
-    }
-
+pub(crate) fn compute_resize(resize: &ResizeState, dx: i32, dy: i32) -> (i32, i32, u32, u32) {
+    use HitTest::*;
+    let across = match resize.edge {
+        ResizeLeft | ResizeTopLeft | ResizeBottomLeft => End::Near,
+        ResizeRight | ResizeTopRight | ResizeBottomRight => End::Far,
+        _ => End::Neither,
+    };
+    let down = match resize.edge {
+        ResizeTop | ResizeTopLeft | ResizeTopRight => End::Near,
+        ResizeBottom | ResizeBottomLeft | ResizeBottomRight => End::Far,
+        _ => End::Neither,
+    };
+    let (x, w) = resizing::along(resize.start_x, resize.start_w, dx, across, resize.least.0);
+    let (y, h) = resizing::along(resize.start_y, resize.start_h, dy, down, resize.least.1);
     (x, y, w, h)
 }
 
@@ -824,6 +783,7 @@ impl Desktop {
             focused: false,
             minimized_at: None,
             saved_bounds: None,
+            least: (0, 0),
             maximized: false,
             shm_id: 0,
             shm_ptr: core::ptr::null_mut(),
@@ -2098,8 +2058,15 @@ impl Desktop {
             if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
                 let borderless = self.windows[idx].is_borderless();
                 let tb = if borderless { 0 } else { title_bar_height() };
-                let content_w = cell_w;
-                let content_h = cell_h.saturating_sub(tb);
+                let (mut wx, mut wy) = (wx, wy);
+                let (mut content_w, mut content_h) = (cell_w, cell_h.saturating_sub(tb));
+                if !self.windows[idx].is_resizable() {
+                    // A fixed size goes into the middle of its part.
+                    content_w = self.windows[idx].content_width;
+                    content_h = self.windows[idx].content_height;
+                    wx += (cell_w.saturating_sub(content_w) / 2) as i32;
+                    wy += (cell_h.saturating_sub(content_h + tb) / 2) as i32;
+                }
 
                 self.windows[idx].x = wx;
                 self.windows[idx].y = wy;
@@ -2164,8 +2131,9 @@ impl Desktop {
 
     /// Snap a window to the left or right half of the screen.
     /// `edge`: 0 = left, 1 = right, 2 = top (full width top half), 3 = bottom (full width bottom half).
+    /// Windows of a fixed size stay where they were dropped.
     pub(crate) fn snap_window_to_half(&mut self, win_id: u32, edge: u32) {
-        if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
+        if let Some(idx) = self.windows.iter().position(|w| w.id == win_id && w.is_resizable()) {
             let area = self.work_area();
             let (area_x, area_y, area_w, area_h) = (area.x, area.y, area.width, area.height);
 
@@ -2229,6 +2197,17 @@ impl Desktop {
             .find(|w| w.id != id && w.minimized_at.is_none() && w.flags & shell == 0
                 && (!w.is_borderless() || (w.listed_in_dock() && !w.is_always_on_top())))
             .map(|w| w.id)
+    }
+
+    /// The smallest size the mouse can give a window, with its title bar.
+    pub(crate) fn least_size(&self, win: &WindowInfo) -> (u32, u32) {
+        let area = self.work_area();
+        let bar = win.full_height() - win.content_height;
+        let least = |wanted, usual, room| resizing::least(scale(wanted), scale(usual), room);
+        (
+            least(win.least.0, resizing::LEAST.0, area.width),
+            least(win.least.1, resizing::LEAST.1, area.height.saturating_sub(bar)) + bar,
+        )
     }
 
     /// Minimize a window (move off-screen and save bounds for restore).
@@ -2406,6 +2385,7 @@ impl Desktop {
             focused: false,
             minimized_at: None,
             saved_bounds: None,
+            least: (0, 0),
             maximized: false,
             shm_id,
             shm_ptr,
@@ -2495,6 +2475,7 @@ impl Desktop {
             focused: false,
             minimized_at: None,
             saved_bounds: None,
+            least: (0, 0),
             maximized: false,
             shm_id: 0,
             shm_ptr: core::ptr::null_mut(),
@@ -2594,6 +2575,7 @@ impl Desktop {
             focused: false,
             minimized_at: None,
             saved_bounds: None,
+            least: (0, 0),
             maximized: false,
             shm_id,
             shm_ptr,

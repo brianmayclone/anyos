@@ -908,6 +908,7 @@ fn main() {
     init_trig();
 
     let win = anyui::Window::new(anyos_std::i18n::t("Disk Usage"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(500, 300);
     let tc = anyui::theme::colors();
 
     // Toolbar

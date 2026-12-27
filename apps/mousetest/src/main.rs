@@ -407,6 +407,7 @@ fn main() {
     anyos_std::i18n::init();
 
     let win = ui::Window::new(anyos_std::i18n::t("Mouse Test"), WIN_INITIAL_X, WIN_INITIAL_Y, WIN_W, WIN_H);
+    win.set_min_size(WIN_W, 420);
     win.set_color(ui::theme::colors().window_bg);
 
     // ── Top info card ─────────────────────────────────────────

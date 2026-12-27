@@ -22,6 +22,7 @@ fn main() {
     let height = screen_h.saturating_sub(148).clamp(280, 620);
     let content_h = height - 36;
     let win = ui::Window::new(i18n::t("anyui Component Showcase"), -1, -1, 520, height);
+    win.set_min_size(520, 400);
 
     let tabs = ui::TabBar::new(&i18n::t_items("Basics|Desktop|Advanced|DnD"));
     tabs.set_position(0, 0);

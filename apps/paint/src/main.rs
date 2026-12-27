@@ -117,6 +117,7 @@ fn main() {
         WIN_W,
         WIN_H,
     );
+    win.set_min_size(440, 480);
     let tc = ui::theme::colors();
 
     // ── Toolbar (top) ────────────────────────────────────────────────

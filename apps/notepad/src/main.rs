@@ -61,6 +61,7 @@ fn main() {
     let title = make_title(&initial_path, false);
 
     let win = anyui::Window::new(&title, -1, -1, 760, 540);
+    win.set_min_size(360, 240);
     let tc = anyui::theme::colors();
 
     // ── Toolbar ──

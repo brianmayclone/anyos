@@ -434,6 +434,7 @@ fn main() {
 
     // Build minimal UI shell (only ~10 widget creations)
     let win = anyui::Window::new(i18n::t("Icon Browser"), -1, -1, 900, 600);
+    win.set_min_size(500, 320);
 
     let toolbar = anyui::bars::toolbar(&win);
     let search = anyui::SearchField::new();

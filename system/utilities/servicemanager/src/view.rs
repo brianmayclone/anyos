@@ -138,6 +138,7 @@ pub fn build() -> View {
     let width = screen.0.saturating_sub(24).clamp(1, 900);
     let height = screen.1.saturating_sub(142).clamp(1, 620);
     let win = ui::Window::new(t("Service Manager"), -1, -1, width, height);
+    win.set_min_size(760, 420);
 
     // Left: title, search and list; only the list scrolls.
     let side = ui::View::new();

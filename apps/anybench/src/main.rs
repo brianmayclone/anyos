@@ -741,6 +741,7 @@ fn build_ui() {
     let colors = tc();
 
     let win = anyui::Window::new("anyBench", -1, -1, 640, 520);
+    win.set_min_size(640, 480);
     win.set_color(colors.window_bg);
 
     // ── Menu bar ──

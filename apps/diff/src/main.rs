@@ -3205,6 +3205,7 @@ fn main() {
         make_title(&left_path, &right_path)
     };
     let win = anyui::Window::new(&title, -1, -1, 800, 500);
+    win.set_min_size(500, 320);
 
     let tc = anyui::theme::colors();
 

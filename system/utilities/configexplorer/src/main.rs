@@ -60,6 +60,7 @@ fn main() {
 
     let tc = ui::theme::colors();
     let win = ui::Window::new(anyos_std::i18n::t("Config Explorer"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(500, 320);
 
     let toolbar = ui::bars::toolbar(&win);
     let btn_refresh = toolbar.add_tool("refresh", anyos_std::i18n::t("Refresh"));

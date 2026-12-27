@@ -1297,6 +1297,7 @@ fn main() {
     anyos_std::i18n::init();
     let window =
         libanyui_client::Window::new(anyos_std::i18n::t("GL Demo - Phong + RT"), -1, -1, 700, 540);
+    window.set_min_size(440, 320);
 
     // Switches live in their own bar, the picture fills the rest.
     let bar = libanyui_client::View::new();

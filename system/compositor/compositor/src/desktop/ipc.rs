@@ -486,6 +486,13 @@ impl Desktop {
                 }
                 None
             }
+            proto::CMD_SET_LEAST_SIZE => {
+                let [_, id, tid, width, height] = *cmd;
+                let win = self.windows.iter_mut().find(|w| w.id == id && w.owner_tid == tid)?;
+                // Larger than any screen makes no sense and must not overflow.
+                win.least = (width.min(16384), height.min(16384));
+                None
+            }
             proto::CMD_SET_EMBEDDED => {
                 self.set_embedded(cmd[1], cmd[2] != 0);
                 None

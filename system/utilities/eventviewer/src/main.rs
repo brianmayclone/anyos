@@ -273,6 +273,7 @@ fn main() {
 
     // ── Window ──
     let win = ui::Window::new(i18n::t("Event Viewer"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(640, 360);
 
     // ── Toolbar ──
     let toolbar = ui::bars::toolbar(&win);

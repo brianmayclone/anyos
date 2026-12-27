@@ -483,6 +483,7 @@ fn main() {
 
     // ── Main window ──
     let win = ui::Window::new(i18n::t("Web Manager"), -1, -1, WIN_W, WIN_H);
+    win.set_min_size(480, 320);
     let tc = ui::theme::colors();
 
     // ═══════════════════════════════════════════════════════════════
