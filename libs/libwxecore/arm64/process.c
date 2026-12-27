@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Native ARM64 adapters for Win32 calls that differ from the service ABI.
-#include "seh.h"
+#include "start.h"
 #define IMPORT __declspec(dllimport)
 #define EXPORT __declspec(dllexport)
 IMPORT U8 *RtlGetCurrentPeb(void);
-IMPORT void *WxeLoadLibraryA(const char *, void *, U64, void *);
-IMPORT void *WxeLoadLibraryW(const U16 *, void *, U64, void *);
+IMPORT void *WxeLoadLibraryA(const void *, void *, U64, void *);
+IMPORT void *WxeLoadLibraryW(const void *, void *, U64, void *);
+IMPORT U64 WxePluginStarted(U64 base, U32 ok);
 IMPORT U64 WxeEnvironmentBlock(U64, void *, U64);
 IMPORT void *WxeRawAlloc(U64);
 IMPORT int WxeRawFree(void *);
@@ -60,15 +61,36 @@ EXPORT int IsDebuggerPresent(void) { return RtlGetCurrentPeb()[2] != 0; }
 EXPORT U32 GetACP(void) { return 1252; }
 EXPORT U32 GetOEMCP(void) { return GetACP(); }
 
-// X3 is reserved for WXE's architecture-specific loader callback. Never
-// pass the caller's volatile X3 or the Intel loader trampoline through.
+typedef struct { void *debug; int count, recursion; void *owner; U64 gate, spin; } Critical;
+void EnterCriticalSection(Critical *);
+void LeaveCriticalSection(Critical *);
+static Critical loader = {.count = -1};
+
+// The kernel maps one library after the other and names its initializers in
+// *X3. The result 1 asks for another call after a dependency has started.
+static void *load(void *(*service)(const void *, void *, U64, void *), const void *name, U32 flags) {
+    EnterCriticalSection(&loader);
+    U64 base;
+    do {
+        const StartCall *list = 0;
+        base = (U64)service(name, 0, flags, &list);
+        if (!base || !list) continue;
+        U64 refused;
+        const StartCall *end = wxe_attach(list, &refused);
+        WxePluginStarted(end ? end->base : refused, end != 0);
+        if (!end) base = 0;
+    } while (base == 1);
+    LeaveCriticalSection(&loader);
+    return (void *)base;
+}
+
 EXPORT void *LoadLibraryExW(const U16 *name, void *file, U32 flags) {
     if (!name || file) { SetLastError(87); return 0; }
-    return WxeLoadLibraryW(name, 0, flags, 0);
+    return load(WxeLoadLibraryW, name, flags);
 }
 EXPORT void *LoadLibraryExA(const char *name, void *file, U32 flags) {
     if (!name || file) { SetLastError(87); return 0; }
-    return WxeLoadLibraryA(name, 0, flags, 0);
+    return load(WxeLoadLibraryA, name, flags);
 }
 EXPORT void *LoadLibraryW(const U16 *name) { return LoadLibraryExW(name, 0, 0); }
 EXPORT void *LoadLibraryA(const char *name) { return LoadLibraryExA(name, 0, 0); }

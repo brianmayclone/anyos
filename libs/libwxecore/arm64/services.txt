@@ -40,6 +40,7 @@
 276 TlsFree
 277 TlsGetValue
 278 TlsSetValue
+279 PluginStarted
 280 QueueCondition
 281 WaitCondition
 282 WakeCondition
@@ -84,3 +85,4 @@
 330 WaitAny
 331 WaitWord
 332 WakeWord
+339 NextDetach

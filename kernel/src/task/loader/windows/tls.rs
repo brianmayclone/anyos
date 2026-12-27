@@ -1,8 +1,14 @@
-//! Initial-thread PE32+ TLS and process attach calls. Keep the TLS vector
+//! Initial-thread PE32+ TLS and process attach calls. What runs them in user
+//! mode is in tls/start_*.rs. Keep the TLS vector
 //! separate from CRT argument storage, including when the EXE has no TLS.
 use super::*;
 use crate::syscall::windows::{register_module, ThreadModule};
 use core::sync::atomic::AtomicBool;
+
+#[cfg(target_arch = "x86_64")]
+include!("tls/start_x86.rs");
+#[cfg(target_arch = "aarch64")]
+include!("tls/start_arm64.rs");
 
 const SLOT_ARRAY: u64 = WXE_IMPORT_STUB_ADDR + PAGE_SIZE;
 const TEMPLATE: u64 = SLOT_ARRAY + PAGE_SIZE;
@@ -53,9 +59,9 @@ pub(super) fn install(
     imports: &WxeLoadContext,
     path: &str,
 ) -> Result<(u64, u32), &'static str> {
-    let mut startup = alloc::vec![0x48, 0x83, 0xec, 0x28]; // Win64 shadow space and alignment
-                                                           // Reserve the vector even for an EXE without TLS. LoadLibrary may
-                                                           // attach a plugin with static TLS later.
+    let mut startup = begin_start();
+    // Reserve the vector even for an EXE without TLS. LoadLibrary may
+    // attach a plugin with static TLS later.
     let mut pages = allocate(pd, SLOT_ARRAY, 1)?;
     copy_to_user_pd(pd, WXE_TEB_BASE + 0x58, &SLOT_ARRAY.to_le_bytes());
     // MSVC may address the executable's TLS through vector[0] directly.
@@ -94,12 +100,7 @@ pub(super) fn install(
                 image.image_base,
                 image.image_base + image.entry_rva as u64,
             );
-            // A false DllMain return aborts startup with STATUS_DLL_INIT_FAILED.
-            startup.extend_from_slice(&[
-                0x85, 0xc0, 0x75, 0x11, // test eax,eax; jnz next
-                0x45, 0x31, 0xd2, 0xba, 0x42, 0x01, 0x00, 0xc0, // handle=0, status
-                0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0x0f, 0x0b, // NtTerminateProcess; ud2
-            ]);
+            require_success(&mut startup);
         }
         register_module(pd.as_u64(), module);
     }
@@ -108,18 +109,14 @@ pub(super) fn install(
     let metadata = ldr::install(pd, next, info, path, imports)?;
     pages += metadata;
     next += metadata as u64 * PAGE_SIZE;
-    if startup.len() == 4 {
+    if start_unneeded(&startup) {
         return Ok((entry, pages));
     }
-    #[cfg(target_arch = "aarch64")]
-    return Err("wxe: libraries with start code are not supported on this processor yet");
-    startup.extend_from_slice(&[0x48, 0x83, 0xc4, 0x28, 0x48, 0xb8]);
-    startup.extend_from_slice(&entry.to_le_bytes());
-    startup.extend_from_slice(&[0xff, 0xe0]);
+    finish_start(&mut startup, entry);
     let count = (startup.len() as u64).div_ceil(PAGE_SIZE);
     pages += allocate(pd, next, count)?;
     copy_to_user_pd(pd, next, &startup);
-    protect_mapped_page_range(pd, next, count, PAGE_USER)?;
+    protect_mapped_page_range(pd, next, count, start_protection())?;
     crate::serial_verbose_println!(
         "wxe loader: static TLS slots={} startup bytes={}",
         slots,
@@ -136,15 +133,6 @@ fn allocate(pd: PhysAddr, base: u64, pages: u64) -> Result<u32, &'static str> {
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )
-}
-
-// Win64 (module, DLL_PROCESS_ATTACH, NULL). All calls run in user mode.
-fn attach(startup: &mut Vec<u8>, module: u64, target: u64) {
-    startup.extend_from_slice(&[0x48, 0xb9]);
-    startup.extend_from_slice(&module.to_le_bytes());
-    startup.extend_from_slice(&[0xba, 1, 0, 0, 0, 0x45, 0x31, 0xc0, 0x48, 0xb8]);
-    startup.extend_from_slice(&target.to_le_bytes());
-    startup.extend_from_slice(&[0xff, 0xd0]);
 }
 
 fn install_slot(
@@ -242,7 +230,7 @@ pub(super) fn plugin(
     }
     let mut module = ThreadModule::new(info.image_base);
     let result = (|| {
-        let mut code = alloc::vec![0x48, 0x83, 0xec, 0x28];
+        let mut code = begin_start();
         let mut pages = 0;
         if info.tls_rva != 0 || info.tls_size != 0 {
             pages += install_slot(
@@ -262,32 +250,20 @@ pub(super) fn plugin(
             }
             module.calls.push(base + info.entry_rva as u64);
             attach(&mut code, base, base + info.entry_rva as u64);
-            // On failure notify WXE and return NULL to the caller.
-            code.extend_from_slice(&[0x85, 0xc0, 0x75, 0x18, 0x49, 0xba]);
-            code.extend_from_slice(&base.to_le_bytes());
-            code.extend_from_slice(&[
-                0x31, 0xd2, // xor edx,edx
-                0xb8, 0x79, 0x02, 0, 0, 0x0f, 0x05, 0x48, 0x83, 0xc4, 0x28, 0xc3,
-            ]);
+            require_plugin_success(&mut code, base);
         }
-        if code.len() == 4 {
+        if start_is_empty(&code) {
             return Ok((0, pages));
         }
-        // From now on, new threads call the library too: mov r10,base; mov edx,1.
         module.starting = AtomicBool::new(true);
-        code.extend_from_slice(&[0x49, 0xba]);
-        code.extend_from_slice(&base.to_le_bytes());
-        code.extend_from_slice(&[0xba, 1, 0, 0, 0, 0xb8, 0x79, 0x02, 0, 0, 0x0f, 0x05]);
-        code.extend_from_slice(&[0x48, 0x83, 0xc4, 0x28, 0x48, 0xb8]);
-        code.extend_from_slice(&base.to_le_bytes());
-        code.push(0xc3);
+        finish_plugin(&mut code, base);
         if code.len() > PAGE_SIZE as usize {
             return Err("wxe: plugin initialization too large");
         }
         let entry = template + 0x10_0000;
         pages += allocate(pd, entry, 1)?;
         copy_to_user_pd(pd, entry, &code);
-        protect_mapped_page_range(pd, entry, 1, PAGE_USER)?;
+        protect_mapped_page_range(pd, entry, 1, start_protection())?;
         Ok((entry, pages))
     })().and_then(|mapped| {
         crate::syscall::windows::register_plugin(pd.as_u64(), module)?;

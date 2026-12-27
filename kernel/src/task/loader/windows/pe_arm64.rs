@@ -29,18 +29,22 @@ static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
     page
 };
 
-/// The stack pointer of the first thread. X0 and X30 are stored there.
-fn initial_stack(
+/// First instruction and stack pointer of the program. The runtime calls the
+/// libraries and then the program, as `list` tells it.
+fn first_thread(
     pd: PhysAddr,
     top: u64,
+    list: u64,
     imports: &mut WxeLoadContext,
-) -> Result<u64, &'static str> {
+) -> Result<(u64, u64), &'static str> {
     let stack = (top & !0xF) - 32;
     let module = ensure_wxe_module_loaded(imports, pd, "ntdll.dll")?;
     let exit = resolve_export_by_name(imports, pd, module, "WxeProcessExit", 0)?;
-    copy_to_user_pd(pd, stack, &WXE_PEB_BASE.to_le_bytes());
-    copy_to_user_pd(pd, stack + 8, &exit.to_le_bytes());
-    Ok(stack)
+    let start = resolve_export_by_name(imports, pd, module, "WxeProcessStart", 0)?;
+    for (slot, value) in (stack..).step_by(8).zip([WXE_PEB_BASE, exit, list]) {
+        copy_to_user_pd(pd, slot, &value.to_le_bytes());
+    }
+    Ok((start, stack))
 }
 
 fn copy_to_user_pd(pd_phys: PhysAddr, dst: u64, src: &[u8]) {

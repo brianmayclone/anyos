@@ -12,6 +12,8 @@ const CONTROL: u32 = 1;
 const INTEGER: u32 = 2;
 const VECTORS: u32 = 4;
 const DEBUG: u32 = 8;
+/// X18, a part of CONTEXT_ALL. It stays the thread environment block.
+const PLATFORM: u32 = 16;
 /// Condition flags, the only part of the state that a program may choose.
 const CPSR_FLAGS: u32 = 0xf000_0000;
 const X18: usize = 18;
@@ -76,7 +78,7 @@ impl Context {
     /// Continue the program with the parts that the record names. False, and
     /// nothing changed, if no program can run like that.
     pub fn apply(&self, frame: &mut ExceptionFrame) -> bool {
-        let known = ARM64 | CONTROL | INTEGER | VECTORS | DEBUG;
+        let known = ARM64 | CONTROL | INTEGER | VECTORS | DEBUG | PLATFORM;
         if self.flags & ARM64 == 0 || self.flags & !known != 0 {
             return false;
         }

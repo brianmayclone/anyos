@@ -124,7 +124,11 @@ def build(work, out):
     stubs(work)
     portable(work)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
-    for name in ('arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32',
+    for name, body, unit in [('WxeProcessStart', 'wxe_process_start', 'process-start'),
+                             ('WxeThreadStart', 'wxe_thread_start', 'thread-start')]:
+        run('clang', '-target', target, '-DNAME=' + name, '-DBODY=' + body, '-c', arm / 'start.S',
+            '-o', work / (unit + '.obj'))
+    for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32',
                  'arm64/process', 'arm64/sync'):
         run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
     images = {}
@@ -138,10 +142,10 @@ def build(work, out):
             *('/export:' + e for e in exports.split()))
         images[name] = pe
 
-    dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context',
-        nt + ' RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit ' + ' '.join(sorted(services)))
+    dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context start process-start',
+        nt + ' RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 compare process sync forward',
+    dll('kernel32', 'kernel32 compare process sync forward thread-start',
         'CompareStringOrdinal ' + ' '.join(forward), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
@@ -155,15 +159,24 @@ def build(work, out):
         dll(name, 'ucrt', exports, ['ntdll', 'kernel32'])
     dll('vcruntime140', 'vcrt', memory)
     dll('oleaut32', 'decimal64')
+    tests = repo / 'tests/compat/wxe-arm64'
+    for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
+        obj = work / ('wxe-' + name + '.obj')
+        run(*cc, '-fms-extensions', '-fexceptions', *defines, tests / 'library.c', '-o', obj)
+        pe = work / ('wxe-' + name + '.dll')
+        run(*link, '/dll', '/entry:DllMain', '/out:' + str(pe), '/implib:' + str(pe.with_suffix('.lib')),
+            obj, work / 'kernel32.lib', work / 'ntdll.lib')
+        images[pe.stem] = pe
     for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'),
                       ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
-                      ('stdio', 'ucrtbase')]:
+                      ('stdio', 'ucrtbase'), ('libraries', 'wxe-attach'), ('refused', 'wxe-refuse'),
+                      ('traps', 'ntdll')]:
         obj = work / (test + '-test.obj')
-        flags = ['-fms-extensions', '-fexceptions'] if test == 'seh' else []
+        flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'libraries', 'refused', 'traps') else []
         run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
         exe = work / ('wxe-' + test + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
-            *([work / 'kernel32.lib'] if test in ('seh', 'console', 'stdio') else []))
+            *([work / 'kernel32.lib'] if test in ('seh', 'console', 'stdio', 'libraries', 'refused', 'traps') else []))
         images[exe.stem] = exe
 
     out.mkdir(parents=True, exist_ok=True)
