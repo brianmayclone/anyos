@@ -128,8 +128,14 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         }
         _ => return Err(INVALID_NAME),
     }
-    let wide = filename::wide_bytes(&path);
     let title = filename::wide_bytes(path.rsplit('/').next().ok_or(INVALID_NAME)?);
+    // Programs take the path apart at its backslashes. A file outside of
+    // drive C has no such name and keeps its own.
+    let path = match path.strip_prefix(WXE_DRIVE_C_ROOT) {
+        Some(rest) if rest.starts_with('/') => crt::native_to_dos_path(&path),
+        _ => path,
+    };
+    let wide = filename::wide_bytes(&path);
     let has_title = addr(64) != 0 && word(72) != 0;
     if wide.len() / 2 > capacity || (has_title && title.len() / 2 > word(72) as usize) {
         let required = (wide.len() / 2) as u16;

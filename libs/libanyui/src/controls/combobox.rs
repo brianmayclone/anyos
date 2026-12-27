@@ -489,9 +489,11 @@ impl Control for ComboBox {
                 self.request_popup = false;
                 EventResponse::IGNORED
             }
+            // Without an open list both keys belong to the window, which may
+            // have a default button.
+            KEY_ENTER | KEY_ESCAPE if !self.open => EventResponse::IGNORED,
             KEY_ENTER => {
                 self.popup_accept = true;
-                self.open = true;
                 self.request_popup = true;
                 EventResponse::CONSUMED
             }

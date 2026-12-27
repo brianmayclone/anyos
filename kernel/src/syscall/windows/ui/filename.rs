@@ -25,7 +25,7 @@ pub fn selected_path(path: &str, extension: &str) -> Option<String> {
 }
 
 pub fn offsets(path: &str) -> (u16, u16) {
-    let name = path.rsplit('/').next().unwrap_or("");
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
     let start = path[..path.len() - name.len()].encode_utf16().count() as u16;
     let ext = name.rsplit_once('.').map_or(0, |(stem, _)| {
         start + stem.encode_utf16().count() as u16 + 1
