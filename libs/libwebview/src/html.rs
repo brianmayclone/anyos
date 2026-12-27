@@ -25,6 +25,22 @@ enum Token {
     Comment { start: usize, end: usize },
 }
 
+/// The text of markup that holds nothing but character references, as in
+/// `<title>` and `<textarea>`.
+pub(crate) fn decode_text(markup: &str) -> String {
+    let mut text = String::with_capacity(markup.len());
+    let mut rest = markup;
+    while let Some(at) = rest.find('&') {
+        text.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let (letter, length) = decode_entity(rest.as_bytes(), false);
+        text.push(if length == 0 { '&' } else { letter });
+        rest = &rest[length..];
+    }
+    text.push_str(rest);
+    text
+}
+
 /// Decode a single HTML entity starting after the `&`.
 /// Returns (decoded char(s), bytes consumed including the `;`).
 pub(crate) fn decode_entity(s: &[u8], attribute: bool) -> (char, usize) {
