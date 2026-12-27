@@ -94,6 +94,10 @@ static u32 chain_dated(const TlsChain *v, u32 status) {
 // What the base, Authenticode and Microsoft root policies say about a chain
 // with this error. The flags let only the failure pass that they name.
 static u32 chain_verdict(u32 status, u32 root_kind, u32 policy, u32 flags) {
+    // CERT_CHAIN_POLICY_MICROSOFT_ROOT asks only where the chain ends. The
+    // errors of the chain itself say that it is expired, or that lists are
+    // missing. Both are found after all signatures up to the root were right.
+    if (policy == 7 && (status == 0x800b0101u || status == (u32)AUTH_OFFLINE)) status = 0;
     if (status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) status = 0;
     if (status == 0x800b0101u && (flags & 1)) status = 0;
     if (status == 0x800b0109u && (flags & 0x10) && policy != 7) status = 0;

@@ -169,7 +169,7 @@ def check_chains(lib, pki):
                 status, verdict = run(signer, root_list, code_list)
                 same(label, status, want)
                 same(label + ", base policy", verdict, want)
-                same(label + ", Microsoft root", run(signer, root_list, code_list, 7)[1], want)
+                same(label + ", Microsoft root", run(signer, root_list, code_list, 7)[1], REVOKED if revoked else 0)
                 same(label + ", all excused", run(signer, root_list, code_list, 1, 1 | OFFLINE_OK)[1],
                      REVOKED if revoked else 0)
         # A caller that asks for no lists gets no answer about them, as in Windows.
