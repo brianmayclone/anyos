@@ -888,6 +888,22 @@ u32 WIN(QueryDosDeviceW, 12) QueryDosDeviceW(const u16 *name, u16 *out, u32 cap)
         out[i] = src[i];
     return count;
 }
+u32 WIN(QueryDosDeviceA, 12) QueryDosDeviceA(const char *name, char *out, u32 cap) {
+    u16 wide[16], result[64];
+    if (name && !MultiByteToWideChar(0, 0, name, -1, wide, 16)) {
+        SetLastError(2); // longer than any name of a drive
+        return 0;
+    }
+    u32 count = QueryDosDeviceW(name ? wide : NULL, result, 64);
+    if (!count) return 0;
+    if (!out || cap < count) {
+        SetLastError(cap < count ? 122 : 87);
+        return 0;
+    }
+    for (u32 i = 0; i < count; ++i)
+        out[i] = (char)result[i]; // ASCII
+    return count;
+}
 
 // The device path of the image mapped at an address. A cut name fills the
 // buffer and reports its size, so callers retry with a larger one.

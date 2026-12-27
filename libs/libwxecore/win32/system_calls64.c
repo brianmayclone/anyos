@@ -2,7 +2,6 @@
 // PE32+: devices, console input, resources of files, activity identifiers.
 #include "calls64.h"
 
-u32 QueryDosDeviceW(const u16 *, u16 *, u32);
 int FindNLSStringEx(const u16 *, u32, const u16 *, int, const u16 *, int, int *, const void *, const void *, intptr_t);
 DISPATCH_IMPORT int LCIDToLocaleName(u32, u16 *, int, u32);
 DISPATCH_IMPORT u32 GetCurrentProcessId(void);
@@ -14,15 +13,6 @@ DISPATCH_IMPORT int FlsSetValue(u32, void *);
 DISPATCH_IMPORT int FlsFree(u32);
 u32 __stdcall CoCreateGuid(void *);
 
-EXPORT u32 QueryDosDeviceA(const char *name, char *out, u32 size) {
-    u16 wide[16], result[256];
-    if (name && !MultiByteToWideChar(0, 0, name, -1, wide, 16)) return (u32)fail_with(2);
-    u32 n = QueryDosDeviceW(name ? wide : NULL, result, 256);
-    if (!n) return 0;
-    if (!out || n > size) return (u32)fail_with(122);
-    for (u32 i = 0; i < n; ++i) out[i] = (char)result[i]; // ASCII device names
-    return n;
-}
 EXPORT u32 ExpandEnvironmentStringsA(const char *text, char *out, u32 size) {
     if (!text) return (u32)fail_with(87);
     int units = MultiByteToWideChar(0, 0, text, -1, NULL, 0);

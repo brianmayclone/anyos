@@ -5,6 +5,7 @@ typedef uint32_t U;
 API U GetErrorMode(void);
 API U SetErrorMode(U);
 API U QueryDosDeviceW(const uint16_t *, uint16_t *, U);
+API U QueryDosDeviceA(const char *, char *, U);
 API U SetHandleCount(U);
 API uint16_t *CharUpperW(uint16_t *);
 API uint16_t *CharLowerW(uint16_t *);
@@ -155,6 +156,17 @@ void mainCRTStartup(void) {
     for (U i = 0; i < chars; ++i)
         if (wide[i] != L"\\Device\\HarddiskVolume1\0"[i])
             ExitProcess(25);
+    char narrow[64];
+    if (QueryDosDeviceA("C:", narrow, 1) || GetLastError() != 122 || QueryDosDeviceA("C:\\", narrow, 64) ||
+        GetLastError() != 2 || QueryDosDeviceA("a name longer than a drive", narrow, 64) || GetLastError() != 2)
+        ExitProcess(60);
+    if (QueryDosDeviceA("c:", narrow, 64) != chars)
+        ExitProcess(61);
+    for (U i = 0; i < chars; ++i)
+        if (narrow[i] != (char)wide[i])
+            ExitProcess(62);
+    if (QueryDosDeviceA(0, narrow, 64) != 4 || narrow[0] != 'C' || narrow[1] != ':' || narrow[2] || narrow[3])
+        ExitProcess(63);
     // Keep a small allocation alive after each temporary workspace.
     // Advancing the allocation hint monotonically strands large gaps
     // between these records and eventually blocks a larger workspace.
