@@ -45,6 +45,13 @@ u32 WIN(GetThemeColor, 20) GetThemeColor(uintptr_t theme, int part, int state, i
     (void)theme, (void)part, (void)state, (void)property;
     return color ? THEME_BAD_HANDLE : THEME_POINTER;
 }
+u32 WIN(GetThemeTransitionDuration, 24)
+GetThemeTransitionDuration(uintptr_t theme, int part, int from, int to, int property, u32 *duration) {
+    (void)theme, (void)part, (void)from, (void)to, (void)property;
+    if (!duration) return THEME_POINTER;
+    *duration = 0;
+    return THEME_BAD_HANDLE;
+}
 u32 WIN(GetThemePartSize, 28)
 GetThemePartSize(uintptr_t theme, uintptr_t dc, int part, int state, const void *rect, int kind, void *size) {
     (void)theme, (void)dc, (void)part, (void)state, (void)rect, (void)kind;
