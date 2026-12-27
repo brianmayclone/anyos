@@ -60,21 +60,31 @@ fn looks_beside(selector: &Selector) -> bool {
     leaf_simple(selector).is_some_and(compound)
 }
 
-/// The changed nodes and all around them, with `beside` also the siblings of
-/// both.
+/// The changed nodes and all around them. With `beside` also the siblings
+/// that a `+` or `~` leads from: all inside a changed node, whose list may be
+/// another, and those before the others.
 fn around(dom: &Dom, changed: &[NodeId], beside: bool) -> Vec<bool> {
     let mut found = vec![false; dom.nodes.len()];
+    let mut path = Vec::new();
     for &id in changed {
         let mut at = Some(id);
         while let Some(id) = at.filter(|&id| id < found.len() && !found[id]) {
             found[id] = true;
+            path.push(id);
             at = dom.nodes[id].parent;
         }
     }
     if beside {
-        let parents: Vec<NodeId> = (0..found.len()).filter(|&id| found[id]).collect();
-        for parent in parents {
-            for &child in &dom.nodes[parent].children {
+        for &id in changed.iter().filter(|&&id| id < dom.nodes.len()) {
+            for &child in &dom.nodes[id].children {
+                if let Some(found) = found.get_mut(child) {
+                    *found = true;
+                }
+            }
+        }
+        for id in path {
+            let Some(parent) = dom.nodes[id].parent else { continue };
+            for &child in dom.nodes[parent].children.iter().take_while(|&&child| child != id) {
                 if let Some(found) = found.get_mut(child) {
                     *found = true;
                 }
