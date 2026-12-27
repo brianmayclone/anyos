@@ -9,7 +9,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 Corrections for 0.5.6893. This version stands outside of the cycle of releases ([why](docs/releases.md)).
 
 **If this computer was updated before,** the update to this version is still installed by the
-old one and can stop near the end with "storage". Your system then stays as it was. Open the
+old one and can stop near the end with "Check free space and write permissions" ("storage" in the Terminal). Your system then stays as it was. Open the
 Terminal as administrator, enter `rm /boot/System/kernel.bak` and start the update again. Later
 updates no longer need this.
 
@@ -23,7 +23,7 @@ updates no longer need this.
 - **Scripts:** `cd` accepts variables, also with blanks in the name (`cd "$folder"`).
 - The first Linux program from the App Store asks for the administrator once. The answer covers setting up LXE and installing that program.
 - **The second update in a row no longer fails for lack of room.** anyOS keeps the kernel from before an update on the small boot volume. There was no room for a third one, so the next update could stop after the whole download. anyOS now removes the older copy first, and checks the room before the download.
-- **A possible hang under load is gone.** The compiler was allowed to move memory accesses past the point where the kernel lets interrupts in again or gives a command to a device. In rare moments a processor could wait for itself, and in VirtualBox the position of the mouse could get lost.
+- **VirtualBox:** the position of the mouse can no longer get lost because the compiler moved memory accesses behind the command to the virtual device. We found this in the finished kernel and did not measure it in VirtualBox.
 - **The screen after a crash is visible in every virtual machine.** With the graphics of QEMU and VirtualBox, it could be drawn into the hidden half of the memory of the card.
 
 ## 0.5.6893 (2026-12-27)
