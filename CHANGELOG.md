@@ -19,6 +19,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** nobody walks through trains any more, and animals, villagers and helpers go around them. A moving one pushes you aside, you can ride on its roof, and whoever gets off stands on the platform or beside the vehicle.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
 - **App Store:** 100 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100, Battle for Wesnoth and Shotcut. 130 Linux programs are marked now.
+- **Linux programs:** Battle for Wesnoth and other programs that start through a
+  shell now appear in the applications.
 - **Forger:** very steep rock faces no longer show dark jagged stripes. In rain and snow they get wet and white like the land around them.
 - **Forger:** the walkers of the night keep away from light and fall to dust in it. A torch in the hand drives them off as well. They no longer enter houses, not even through an open door, do not strike through walls, notice you from less far away and lose interest after a while. The first nights of a world bring only a few of them, and they strike less hard. Who was struck down is left alone for half a minute.
 - **Forger:** food on the spit and the wood that is left in a campfire are saved with the world. In narrow tunnels the outside view changes to the seat instead of ending up inside the car. During the campaign, the line with the keys also names J for the diary.
