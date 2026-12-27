@@ -3,6 +3,8 @@
 Needs python3-xlib. clipboard_probe.py MODE [TEXT]
   copy    answers properly            parts   sends 200 KB of HTML in parts
   silent  never answers               dies    ends after the first part
+  long    offers 100 KB of text, more than anyOS takes
+  empty   offers a text without a single letter
   secret  marks its text as a password
   spy     asks for the clipboard each 200 ms and prints what changes"""
 import sys, time
@@ -20,6 +22,10 @@ w.map()
 atom = d.intern_atom
 CLIPBOARD, TARGETS, UTF8, HTML, INCR, SECRET, MINE = map(
     atom, ("CLIPBOARD", "TARGETS", "UTF8_STRING", "text/html", "INCR", "x-kde-passwordManagerHint", "PROBE"))
+if mode == "long":
+    text = b"0123456789abcdef" * 6400
+elif mode == "empty":
+    text = b""
 html = b"<b>" + text + b"</b>" + b"<!--" + b"x" * 200000 + b"-->"
 parts = {}
 

@@ -330,6 +330,28 @@ and looks up the current command on every launch.
   configuration. A visible icon establishes that the package is installed.
   Consult the Store for the tested functionality of each app.
 
+### Clipboard
+
+Linux programs and anyOS share one clipboard. `lxegui` takes part in it for
+each program:
+
+- Text goes both ways, with its formatting if the program offers HTML.
+- What a program copied stays after the program has ended.
+- A program sees what was copied elsewhere when its window gets the focus, a
+  click or a key. In the background it keeps seeing the older text.
+- Text that a password manager marks with `x-kde-passwordManagerHint` can be
+  pasted, but the clipboard history leaves it out.
+
+Limits:
+
+- Text over 64 KB is not taken over. It is not cut off: anyOS keeps what was
+  in the clipboard before. There is no message about it yet.
+- Formatting over 1 MB is left out, the text arrives without it.
+- Pictures and other formats stay within the Linux program.
+
+`tests/compat/clipboard_probe.py` copies in difficult ways, for tests in a
+guest.
+
 ### Debian archive names
 
 For ordinary Debian archives LXE expands GNU tar long names and link
