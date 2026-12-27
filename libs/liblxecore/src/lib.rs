@@ -35,6 +35,7 @@ mod desktop;
 pub use desktop::application_name;
 pub mod config;
 pub mod installation;
+pub mod local_file;
 pub mod model;
 
 #[cfg(not(feature = "host"))]

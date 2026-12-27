@@ -57,6 +57,13 @@ pub fn usable(config: &LxeConfig, uid: u16) -> bool {
     folder(&path).is_some_and(|st| private(&st, uid))
 }
 
+/// Whether the folder of an account in `/home` is there. That of root belongs
+/// to the user as whom its programs run.
+pub(crate) fn ready(config: &LxeConfig, uid: u16) -> bool {
+    let owner = if uid == 0 { DESKTOP_USER } else { uid };
+    folder(&format!("{}/home/lxe-{uid}", config.rootfs)).is_some_and(|st| private(&st, owner))
+}
+
 /// Where the old content of `/root` stays. No program looks there by itself.
 const KEPT: &str = "older-files";
 

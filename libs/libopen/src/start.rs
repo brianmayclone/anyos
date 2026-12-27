@@ -81,9 +81,6 @@ pub fn open_with(app: &str, path: &str) -> Opened {
         if layer.parts().iter().any(|part| fs::stat(part, &mut [0; 7]) != 0) {
             return Opened::Failed(layer.missing());
         }
-        if !layer.opens_files() {
-            return Opened::Failed(layer::NO_LINUX_FILES);
-        }
     }
     // The path stands there as it is, spaces included.
     let args = format!("\"{app}\" {path}");

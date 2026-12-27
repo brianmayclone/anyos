@@ -898,9 +898,30 @@ The seed is configurable through:
 services/lxe/bootstrap/packages_csv
 ```
 
+## `lxe /PATH`
+
+A double click on a Linux package or program in the Finder runs `lxe` with the
+full path of the file. A window says what the file is and asks first:
+
+| File | What happens |
+|---|---|
+| `.deb` | It is installed with `lxe pkg install`, with progress. The window then offers to open the application. |
+| AppImage | It starts and unpacks itself for as long as it runs. |
+| Linux program | It starts in a window, or in the Terminal if it uses no library for windows. |
+| `.rpm`, programs for other processors, damaged files | The window says why that does not work and what to look for instead. |
+
+anyOS decides by the content of the file, not by its name. Linux programs do not
+see the folders in `/Users`. After the user agreed, an AppImage or a program is
+therefore copied to `~/.local/share/anyos-opened` in the Linux home folder of
+the account and starts from there. The next start of the same file replaces the
+copy. A program that needs other files beside it does not find them that way.
+Documents cannot be opened with Linux programs from the Finder yet, see
+[#2369](https://github.com/brianmayclone/anyos/issues/2369).
+
 ## `lxe pkg install`
 
-Installs a local `.deb` into the active Linux base:
+Installs a local `.deb` and the Debian packages it needs into the active
+Linux base. The path may contain spaces:
 
 ```sh
 lxe pkg install /path/to/package.deb
@@ -910,11 +931,16 @@ Behavior:
 
 - ensures the Linux base exists.
 - opens the Debian `ar` container through `libzip_client`.
+- reads name, version, processor and dependencies from the `control` file of
+  the package. The name of the file does not matter.
+- downloads and installs missing dependencies. If one is not available, nothing
+  of the package itself is installed.
 - finds `data.tar.gz` or `data.tar.xz`.
 - extracts files into the Linux base.
 - installs package symlinks as symlinks.
 - materializes package hardlinks by copying the already extracted target.
-- records installed package metadata when package info is available.
+- records the package as installed, so that `dpkg`, `lxe apt` and the removal
+  know its name and version.
 
 Maintainer scripts are not executed.
 
