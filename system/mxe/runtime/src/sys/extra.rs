@@ -123,12 +123,11 @@ fn line(i: usize, address: usize) -> String {
 }
 /// With MXE_DEBUG, the chain of calls up to here.
 pub unsafe fn tell_calls(why: &str) {
-    if !crate::debug() {
-        return;
+    if crate::debug() {
+        let mut chain = [0; 60];
+        let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
+        tell(why, &chain[..count as usize]);
     }
-    let mut chain = [0; 60];
-    let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
-    tell(why, &chain[..count as usize]);
 }
 /// The same for what a signal interrupted.
 pub unsafe fn tell_calls_from(why: &str, frame: *const [usize; 2]) {
@@ -144,6 +143,10 @@ fn tell(why: &str, chain: &[usize]) {
 /// Tells who gives up. A program may catch the signal and end without a word.
 pub unsafe extern "C" fn abort() -> ! {
     tell_calls("abort");
+    let mut chain = [0; 60];
+    let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
+    let lines: Vec<String> = chain[..count as usize].iter().enumerate().map(|(i, &a)| line(i, a) + "\n").collect();
+    crate::report::note(&format!("mxe: the program ended itself\n{}", lines.concat()));
     libc::abort()
 }
 pub unsafe extern "C" fn backtrace_symbols(chain: *const usize, count: c_int) -> *mut *mut c_char {

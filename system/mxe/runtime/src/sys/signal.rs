@@ -260,7 +260,7 @@ unsafe fn end_by(linux: c_int) {
 /// Ends the process like a fault that nobody takes care of.
 pub unsafe fn end_by_fault(f: Fault) -> ! {
     let linux = to_linux(f.signal).unwrap_or(libc::SIGABRT);
-    eprintln!("mxe: the program was stopped by signal {linux} at address {:#x}", f.address);
+    crate::report::tell(&format!("mxe: the program was stopped by signal {linux} at address {:#x}\n", f.address));
     crate::arm64::report();
     end_by(linux);
     let mut only = std::mem::zeroed();
@@ -512,11 +512,11 @@ unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *m
         FAULT.set(Some(Fault { signal: number(linux), code: (*info).si_code, address, write }));
         return;
     }
-    eprintln!("mxe: the program was stopped by signal {linux} at address {address:#x} in {}", crate::arm64::place(ip as usize));
+    crate::report::tell(&format!("mxe: the program was stopped by signal {linux} at address {address:#x} in {}\n", crate::arm64::place(ip as usize)));
     if crate::arm64::active() {
         crate::arm64::report();
     } else {
-        eprint!("{}", native_calls(registers));
+        crate::report::tell(&native_calls(registers));
     }
     // The instruction runs again and ends the process.
     libc::signal(linux, libc::SIG_DFL);

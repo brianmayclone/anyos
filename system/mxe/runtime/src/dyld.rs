@@ -540,7 +540,7 @@ extern "C" fn missing(name: *const c_char) -> usize {
         if !named.contains(&(name as usize)) {
             named.push(name as usize);
             let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
-            eprintln!("mxe: this program needs a function that is not available yet: {name}");
+            crate::report::tell(&format!("mxe: this program needs a function that is not available yet: {name}\n"));
         }
     }
     if !tolerant {

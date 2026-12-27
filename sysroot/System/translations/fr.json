@@ -6689,6 +6689,8 @@
   "Muted": "Muet",
   "anyOS captured a diagnostic report for this process.": "anyOS a créé un rapport de diagnostic pour ce processus.",
   "Problem Report for {}": "Rapport de problème pour {}",
+  "The app ended itself after an error": "L’application s’est arrêtée après une erreur",
+  "It needs a part of its system that anyOS does not have yet.": "Elle a besoin d’une partie de son système qu’anyOS n’a pas encore.",
   "{} quit unexpectedly.": "{} a quitté de manière inattendue.",
   "Version {}": "Version {}",
   "Invalid opcode": "Instruction non valide",

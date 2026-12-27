@@ -2539,6 +2539,8 @@
   "Problem Details and System Configuration": "Problemdetails und Systemkonfiguration",
   "Hide Details": "Details ausblenden",
   "Problem Report for {}": "Problembericht für {}",
+  "The app ended itself after an error": "Die App hat sich nach einem Fehler selbst beendet",
+  "It needs a part of its system that anyOS does not have yet.": "Sie braucht einen Teil ihres Systems, den anyOS noch nicht hat.",
   "{} quit unexpectedly.": "{} wurde unerwartet beendet.",
   "Version {}": "Version {}",
   "AMI Console": "AMI-Konsole",

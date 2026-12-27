@@ -943,6 +943,6 @@ pub fn report() {
             let list: Vec<String> = (from..(from + 8).min(31)).map(|n| format!("x{n}={:x}", (*t).x(n))).collect();
             text += &format!("mxe:   {}\n", list.join(" "));
         }
-        eprint!("{text}{}", list_calls());
+        crate::report::tell(&format!("{text}{}", list_calls()));
     }
 }

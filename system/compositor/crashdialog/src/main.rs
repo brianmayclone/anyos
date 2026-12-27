@@ -86,6 +86,7 @@ impl CrashReport {
 
 fn signal_name(sig: u32) -> &'static str {
     match sig {
+        134 => "SIGABRT",
         132 => "SIGILL",
         135 => "SIGBUS",
         136 => "SIGFPE",
@@ -96,6 +97,7 @@ fn signal_name(sig: u32) -> &'static str {
 
 fn signal_detail(sig: u32) -> &'static str {
     match sig {
+        134 => anyos_std::i18n::t("The app ended itself after an error"),
         132 => anyos_std::i18n::t("Invalid opcode"),
         135 => anyos_std::i18n::t("Device not available"),
         136 => anyos_std::i18n::t("Floating-point exception"),
@@ -232,6 +234,31 @@ fn format_missing_report(path: &str) -> String {
     )
 }
 
+/// What an environment for foreign programs, such as MXE, says about one of them.
+struct ForeignReport<'a> {
+    status: u32,
+    name: &'a str,
+    path: &'a str,
+}
+
+/// `--text STATUS NAME`, then `|` and the path of a text file. `|` is in no name.
+fn foreign_report(args: &str) -> Option<ForeignReport<'_>> {
+    let (status, rest) = args.trim().strip_prefix("--text ")?.split_once(' ')?;
+    let (name, path) = rest.split_once('|')?;
+    Some(ForeignReport { status: status.parse().ok()?, name, path })
+}
+
+/// The reason in words, without what only programmers understand.
+fn foreign_cause(status: u32, text: &str) -> String {
+    if text.contains("needs a function that is not available") || text.contains("needs a class that is not available") {
+        return anyos_std::i18n::t("It needs a part of its system that anyOS does not have yet.").into();
+    }
+    match status {
+        129..=159 => format!("{} ({})", signal_detail(status), signal_name(status)),
+        _ => anyos_std::i18n::t("The app ended itself after an error").into(),
+    }
+}
+
 fn first_token(s: &str) -> Option<&str> {
     let s = s.trim();
     if s.is_empty() {
@@ -265,6 +292,13 @@ fn main() {
     let mut arg_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut arg_buf);
 
+    if let Some(report) = foreign_report(args) {
+        let text = anyos_std::fs::read_to_vec(report.path).ok();
+        let text = text.as_deref().map(String::from_utf8_lossy);
+        let text = text.as_deref().unwrap_or("");
+        show(report.name, || foreign_cause(report.status, text), &format!("{}\n\n{}", report.path, text));
+        return;
+    }
     let crash_log_path = match crash_log_arg(raw_args, args) {
         Some(path) => path,
         _ => {
@@ -297,6 +331,16 @@ fn main() {
         "unknown"
     };
 
+    let details_text = if report.is_some() {
+        format_problem_details(report, tid, signal, rip, thread_name)
+    } else {
+        format_missing_report(crash_log_path)
+    };
+    show(thread_name, || format!("{} ({})", signal_detail(signal), signal_name(signal)), &details_text);
+}
+
+/// The dialog. The cause is asked for once the language is known.
+fn show(name: &str, cause: impl Fn() -> String, details_text: &str) {
     if !anyui::init() {
         println!("crashdialog: failed to init anyui");
         return;
@@ -304,14 +348,9 @@ fn main() {
     // The texts below need the language.
     anyos_std::i18n::init();
     let t = anyos_std::i18n::t;
-    let title = anyos_std::i18n::tf("Problem Report for {}", &[&thread_name]);
-    let headline = anyos_std::i18n::tf("{} quit unexpectedly.", &[&thread_name]);
-    let cause = format!("{} ({})", signal_detail(signal), signal_name(signal));
-    let details_text = if report.is_some() {
-        format_problem_details(report, tid, signal, rip, thread_name)
-    } else {
-        format_missing_report(crash_log_path)
-    };
+    let title = anyos_std::i18n::tf("Problem Report for {}", &[&name]);
+    let headline = anyos_std::i18n::tf("{} quit unexpectedly.", &[&name]);
+    let cause = cause();
 
     let tc = anyui::theme::colors();
     // The longest line needs about 460; a small screen gets a narrower dialog.
@@ -380,7 +419,7 @@ fn main() {
     details.set_font(4);
     details.set_font_size(12);
     details.set_read_only(true);
-    details.set_text(&details_text);
+    details.set_text(details_text);
     details.set_cursor(0);
     details.set_visible(false);
     win.add(&details);

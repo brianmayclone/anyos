@@ -22,6 +22,7 @@ TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", 
          "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
          "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
+BROKEN = "/Applications/Broken.app/Contents/MacOS/Broken"
 
 # Shell commands for programs that --program may supply, and their output.
 WORK = {
@@ -121,6 +122,7 @@ def main():
         if libraries:
             files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
             files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh")]
+            files += [((args.tests / "objc").resolve(strict=True), BROKEN), (Path(__file__).resolve().parents[1] / "mxe/reports.sh", f"{GUEST}/reports.sh")]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
         if args.anyui:
@@ -136,7 +138,7 @@ def main():
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 687 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 692 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "98 checks, 0 failures"),
@@ -148,13 +150,13 @@ def main():
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 49 checks, 0 failures"),
                    ("mac shapes | grep -i -e checks -e fail", "shapes: 18 checks, 0 failures"),
-                   ("mac pieces | grep -i -e checks -e fail", "pieces: 39 checks, 0 failures"),
-                   ("mac glyphs | grep -i -e checks -e fail", "glyphs: 29 checks, 0 failures"),
+                   ("mac pieces | grep -i -e checks -e fail", "pieces: 40 checks, 0 failures"),
+                   ("mac glyphs | grep -i -e checks -e fail", "glyphs: 32 checks, 0 failures"),
                    ("mac film | grep -i -e checks -e fail", "film: 164 checks, 0 failures"),
                    ("mac encode | grep -i -e checks -e fail", "encode: 423 checks, 0 failures"),
                    ("mac drag | grep -i -e checks -e fail", "drag: 23 checks, 0 failures"),
                    ("mac print | grep -i -e checks -e fail", "79 checks, 0 failures"),
-                   ("mac cells | grep -i -e checks -e fail", "cells: 25 checks, 0 failures"),
+                   ("mac cells | grep -i -e checks -e fail", "cells: 33 checks, 0 failures"),
                    ("mac watch | grep -i -e checks -e fail", "watch: 17 checks, 0 failures"),
                    ("mac events | grep -i -e checks -e fail", "events: 22 checks, 0 failures"),
                    ("mac ports | grep -i -e checks -e fail", "ports: 76 checks, 0 failures"),
@@ -173,7 +175,7 @@ def main():
                    ("mac service | grep -i -e checks -e fail", "service: 23 checks, 0 failures"),
                    ("mac keychain | grep -i -e checks -e fail", "keychain: 17 checks, 0 failures"),
                    ("mac undo | grep -i -e checks -e fail", "undo: 138 checks, 0 failures"),
-                   ("mac libs | grep -i -e checks -e fail", "libs: 42 checks, 0 failures"),
+                   ("mac libs | grep -i -e checks -e fail", "libs: 51 checks, 0 failures"),
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 214 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
@@ -216,7 +218,8 @@ def main():
                             "lxe run /bin/sh /opt/mxe/shared.sh has b",
                             f"mxe run {NATIVE}/abi-chained",
                             *([f"mxe run {NATIVE}/{name}" for name in TESTS if name not in ("more", "video")]
-                              + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")] if libraries else [])):
+                              + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")]
+                              + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", f"lxe run /bin/sh {GUEST}/reports.sh"] if libraries else [])):
                 path = f"{NATIVE}/out-{len(native)}"
                 native[command] = path, output(guest, command, path, 40)
         guest.command("sync", 60)
@@ -233,7 +236,7 @@ def main():
             failures.append(command)
     for command, (path, error) in native.items():
         good, found = result(texts, path, error)
-        good = good or command.startswith("chmod") and not error
+        good = good or command.startswith("chmod") and not error or command == f"mxe run {BROKEN} unknown"  # reports.sh looks at what it left
         print("PASS" if good else "FAIL", command, found, flush=True)
         if not good:
             failures.append(command)

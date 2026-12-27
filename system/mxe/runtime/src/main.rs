@@ -13,6 +13,7 @@ mod entry;
 mod gl;
 mod place;
 mod profile;
+mod report;
 mod sys;
 mod symbols;
 
@@ -32,7 +33,7 @@ macro_rules! debug {
 
 /// Ends the process with a message for the user.
 pub fn fail(message: std::fmt::Arguments) -> ! {
-    eprintln!("mxe: {message}");
+    report::tell(&format!("mxe: {message}\n"));
     unsafe { libc::_exit(126) }
 }
 
@@ -48,6 +49,7 @@ unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
 
 unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
     DEBUG.store(std::env::var_os("MXE_DEBUG").is_some(), Relaxed);
+    report::init();
     sys::signal::report_faults();
     if DEBUG.load(Relaxed) {
         sys::signal::answer_looks();
