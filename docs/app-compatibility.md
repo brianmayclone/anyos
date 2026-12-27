@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**520 app and platform combinations** · 216 Linux · 53 Windows · 227 Android · 24 macOS
+**521 app and platform combinations** · 216 Linux · 54 Windows · 227 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -286,7 +286,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Microsoft Outlook 16.0.18025.20030](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ? | No account signed in. The account setup stayed open for 3 minutes, and the folders of a profile without an account were shown earlier. The main window fills the screen behind the account setup (26 December 2026). Mail accounts and writing are untested. |
 | [Microsoft PowerPoint 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script created a presentation, kept it open for 3 minutes with Internet access and saved it. In the window a new presentation shows its slide, the placeholder text, the notes and the preview, in six of six starts on 26 December 2026. The window [stayed dark](https://github.com/brianmayclone/anyos/issues/2346) in one of four earlier runs. Editing by hand needs a license. |
 | [Microsoft Teams 26334.1703.5459.7547](https://github.com/brianmayclone/anyos/issues/1407) | Windows · WXE | ? | ? | No account signed in. Program and WebView2 runtime were copied to the disk. The Microsoft sign-in page stayed open for 3 minutes. Account access and calls are untested. |
-| [Microsoft Word 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script edited a document for 5 minutes with Internet access and saved it. A script also exported a seven-page document with a picture and a table as [PDF](https://github.com/brianmayclone/anyos/issues/2314); the pages were correct (25 December 2026). Typing needs a license, and automatic saving is unproven. |
+| [Microsoft Word 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script edited a document for 5 minutes with Internet access and saved it. A script also exported a seven-page document with a picture and a table as [PDF](https://github.com/brianmayclone/anyos/issues/2314); the pages were correct (25 December 2026). The dialog about its new look at the first start no longer [ends the program](https://github.com/brianmayclone/anyos/issues/2428): seven of seven clicks on "OK" led to the start page (27 December 2026). Typing needs a license, and automatic saving is unproven. |
 | [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | A C++ exception during startup stops the game. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Windows · WXE | ? | ✓ | Edited and saved the same scene as the Linux sample using software rendering. |
 | [Notepad++ 8.9.9.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved and reopened two lines with the complete portable distribution. All 15 bytes matched. Menu and toolbar were missing. |
