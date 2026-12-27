@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use super::ground::{mark, Ground};
+use super::ground::{leaning, mark, Ground};
 use super::{build, Kind, FLOATS_PER_VERTEX};
 use crate::block;
 use crate::math::normalize;
@@ -166,6 +166,7 @@ fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
     let own = points[0].tile;
     let other = points.iter().map(|p| p.tile).find(|t| *t != own).unwrap_or(own);
     let own_slot = slot(own);
+    let corners = points.each_ref().map(|p| p.at);
     for p in points {
         // The place on the tile follows from the land. The fraction tells
         // how far the point falls.
@@ -173,7 +174,7 @@ fn triangle(out: &mut Vec<f32>, points: [Point; 3]) {
         let v = ((own_slot / ATLAS_COLS) as f32 + 0.5 + p.fall / 64.0) / ATLAS_ROWS as f32;
         out.extend(p.at);
         out.extend([u, v, 1.0]);
-        out.extend(p.normal);
+        out.extend(leaning(corners, p.normal));
         out.push(mark(other, if other != own && p.tile == other { 1.0 } else { 0.0 }));
     }
 }

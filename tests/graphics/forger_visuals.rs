@@ -1149,3 +1149,40 @@ fn moving_things_get_the_light_of_their_place() {
     }
     assert!(dark > 1000, "{dark}");
 }
+
+/// Steep faces take their tile from the side. From above it would be drawn out
+/// to more than twice its length.
+#[test]
+fn no_tile_is_drawn_out_into_streaks() {
+    let (mut steep, mut level) = (0, 0);
+    for (land, seed) in [(3, 42), (4, 7)] {
+        let mut scene = world::World::with_land(seed, land);
+        let (x, _, z) = scene.spawn();
+        let (cx, cz) = ((x as i32).div_euclid(16), (z as i32).div_euclid(16));
+        scene.ensure_chunks_around(x as i32, z as i32, 5);
+        for (i, k) in (-4..=4).flat_map(|i| (-4..=4).map(move |k| (i, k))) {
+            let out = mesh::build_chunk_mesh(&scene, cx + i, cz + k);
+            for face in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
+                let p = [0, 1, 2].map(|i| &face[i * mesh::FLOATS_PER_VERTEX..][..mesh::FLOATS_PER_VERTEX]);
+                if p[0][3] >= 0.0 || !(0.0100001..0.085).contains(&p[0][9]) {
+                    continue;
+                }
+                let at = |i: usize| [p[i][0], p[i][1], p[i][2]];
+                let across = math::cross(math::sub(at(1), at(0)), math::sub(at(2), at(0)));
+                let big = math::length(across);
+                if big < 0.001 {
+                    continue;
+                }
+                let from_above = p.iter().all(|v| math::length([v[6], v[7], v[8]]) < 1.5);
+                let from_beside = p.iter().all(|v| math::length([v[6], v[7], v[8]]) > 3.5);
+                assert!(from_above != from_beside);
+                assert!(if from_above { across[1].abs() > 0.499 * big } else { across[1].abs() < 0.501 * big }, "{across:?}");
+                let from_x = p.iter().all(|v| math::length([v[6], v[7], v[8]]) < 5.0);
+                assert!(from_above || from_x == (across[0].abs() > across[2].abs()) || (across[0].abs() - across[2].abs()).abs() < 0.001 * big, "{across:?}");
+                *(if from_above { &mut level } else { &mut steep }) += 1;
+            }
+        }
+    }
+    println!("{steep} steep and {level} level faces");
+    assert!(steep > 100 && level > 5000);
+}

@@ -159,8 +159,10 @@ void main() {
         uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * vec2(0.0625, 0.2);
         right = vec3(n.z, 0.0, -n.x);
         if (vSurface.y > 0.01 && vSurface.y < 0.085) {
-            // Sloping land takes the tile from above, or from the side where it is steep.
-            side = n.y > 0.5 ? vec3(0.0, 1.0, 0.0) : side.x > side.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+            // Sloping land takes the tile from above, or from the side where it
+            // is steep, see leaning in mesh/ground.rs.
+            float lean = dot(vNormal, vNormal);
+            side = lean < 3.0 ? vec3(0.0, 1.0, 0.0) : lean < 30.0 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
             flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
             face = floor(vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0));
             // Two materials run into each other in patches with soft rims. Both
@@ -630,6 +632,12 @@ void main() {
     wave = texture2D(uVariation, fract(place * 0.0625 + vec2(uTime * 4.0, uTime * 3.0))).r;
     wave = abs(wave - texture2D(uVariation, fract(place.yx * 0.09375 - vec2(uTime * 3.0, uTime * 5.0))).r);
     wave = clamp(1.0 - wave * 11.0, 0.0, 1.0);
+    // It is drawn thin and faint where the light only grazes a wall.
+    vec3 right = (ray + uRight * uTexel.x * uLens.x) * uLens.z / (uLens.w - texture2D(uDepth, vUv + vec2(uTexel.x, 0.0)).r) - ray * z;
+    vec3 down = (ray - uUp * uTexel.y * uLens.y) * uLens.z / (uLens.w - texture2D(uDepth, vUv + vec2(0.0, uTexel.y)).r) - ray * z;
+    vec3 out_of = cross(right, down);
+    float faces = abs(dot(out_of, normalize(vec3(slope.x, 1.0, slope.y)))) / max(length(out_of), 0.0000001);
+    wave *= clamp(faces * 1.6 - 0.5, 0.0, 1.0);
     float net = wave * wave * clamp(deep * 0.7, 0.0, 1.0) * clamp(1.1 - z * 0.045, 0.0, 1.0);
     gl_FragColor = vec4(uGlow * (sum * stride * uMist.x * (0.55 + toward) + net * 0.38), 0.0);
 }
