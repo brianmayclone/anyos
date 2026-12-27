@@ -37,9 +37,16 @@ impl Reader {
     }
 }
 
-/// Whether a line is about a file in this folder.
-pub fn mentions(line: &[u8], folder: &[u8]) -> bool {
-    !folder.is_empty() && line.windows(folder.len() + 1).any(|w| w.starts_with(folder) && w.ends_with(b"/"))
+/// Whether the kernel says with this line that it saved a file in this folder.
+/// Other lines may name the folder as well, such as the message of a service.
+pub fn saves_in(line: &[u8], folder: &[u8]) -> bool {
+    const SAVED: &[u8] = b"[exfat-commit] ";
+    // The time in brackets comes first.
+    let Some(text) = line.iter().position(|&b| b == b']').and_then(|end| line[end + 1..].strip_prefix(b" ")) else {
+        return false;
+    };
+    line[0] == b'[' && text.starts_with(SAVED) && !folder.is_empty()
+        && text.windows(folder.len() + 1).any(|w| w.starts_with(folder) && w.ends_with(b"/"))
 }
 
 #[cfg(test)]
@@ -84,10 +91,16 @@ mod tests {
     }
 
     #[test]
-    fn a_line_about_the_log_itself_is_recognized() {
-        assert!(mentions(b"[1] [exfat-commit] path=/System/logs/system.log size=5", b"/System/logs"));
-        assert!(!mentions(b"[1] path=/System/logs2/a", b"/System/logs"));
-        assert!(!mentions(b"[1] a message", b"/System/logs") && !mentions(b"", b"/System/logs") && !mentions(b"a/", b""));
+    fn only_the_kernel_saving_the_log_is_left_out() {
+        let logs = b"/System/logs";
+        assert!(saves_in(b"[1] [exfat-commit] path=/System/logs/system.log size=5", logs));
+        assert!(!saves_in(b"[1] [exfat-commit] path=/System/logs2/a", logs));
+        for kept in ["[1] a message", "", "]", "[1]", "[exfat-commit] /System/logs/a",
+            "[1] wxe: a service has a message: \"/System/logs/a\"",
+            "[1] wxe: a service has a message: \"[2] [exfat-commit] path=/System/logs/a\""] {
+            assert!(!saves_in(kept.as_bytes(), logs), "{kept}");
+        }
+        assert!(!saves_in(b"[1] [exfat-commit] a/", b""));
     }
 
     #[test]

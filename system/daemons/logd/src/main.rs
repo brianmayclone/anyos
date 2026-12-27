@@ -10,6 +10,7 @@ use libconf_schema::{
 use libsvc::ServiceLifecycle;
 
 mod kernel_messages;
+mod log_files;
 
 anyos_std::entry!(main);
 
@@ -159,11 +160,12 @@ struct LogWriter {
 
 impl LogWriter {
     fn new(cfg: &Config) -> Self {
-        // Ensure log directory exists
-        anyos_std::fs::mkdir(&cfg.log_dir);
+        if !log_files::prepare(&cfg.log_dir, cfg.max_files) {
+            anyos_std::println!("logd: could not set the rights of everything in {}", cfg.log_dir);
+        }
 
         // Check current log file size
-        let log_path = format!("{}/system.log", cfg.log_dir);
+        let log_path = log_files::name(&cfg.log_dir, 0);
         let current_size = file_size(&log_path);
 
         LogWriter {
@@ -196,7 +198,8 @@ impl LogWriter {
             self.rotate();
         }
 
-        let log_path = format!("{}/system.log", self.log_dir);
+        log_files::ensure_current(&self.log_dir);
+        let log_path = log_files::name(&self.log_dir, 0);
         // Append to log file (flags: 1=write, 2=append, 4=create)
         let fd = anyos_std::fs::open(&log_path, 1 | 2 | 4); // write + append + create
         if fd != u32::MAX {
@@ -212,27 +215,27 @@ impl LogWriter {
     fn rotate(&mut self) {
         // Delete the oldest file
         if self.max_files > 1 {
-            let oldest = format!("{}/system.log.{}", self.log_dir, self.max_files - 1);
+            let oldest = log_files::name(&self.log_dir, self.max_files - 1);
             anyos_std::fs::unlink(&oldest);
         }
 
         // Shift existing rotated files
         let mut i = self.max_files.saturating_sub(1);
         while i >= 2 {
-            let from = format!("{}/system.log.{}", self.log_dir, i - 1);
-            let to = format!("{}/system.log.{}", self.log_dir, i);
+            let from = log_files::name(&self.log_dir, i - 1);
+            let to = log_files::name(&self.log_dir, i);
             anyos_std::fs::rename(&from, &to);
             i -= 1;
         }
 
         // Rename current to .1
         if self.max_files > 1 {
-            let current = format!("{}/system.log", self.log_dir);
-            let rotated = format!("{}/system.log.1", self.log_dir);
+            let current = log_files::name(&self.log_dir, 0);
+            let rotated = log_files::name(&self.log_dir, 1);
             anyos_std::fs::rename(&current, &rotated);
         } else {
             // Only 1 file allowed — truncate
-            let current = format!("{}/system.log", self.log_dir);
+            let current = log_files::name(&self.log_dir, 0);
             anyos_std::fs::truncate(&current);
         }
 
@@ -433,7 +436,7 @@ fn main() {
                 for i in 0..new_data.len() {
                     if new_data[i] == b'\n' {
                         // Saving the log must not be a reason to save it again.
-                        let own = kernel_messages::mentions(&new_data[line_start..i], writer.log_dir.as_bytes());
+                        let own = kernel_messages::saves_in(&new_data[line_start..i], writer.log_dir.as_bytes());
                         if i > line_start && !own {
                             let line = &new_data[line_start..i];
                             let mut formatted = Vec::new();
