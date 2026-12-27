@@ -37,6 +37,7 @@ mod handles;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use handles::inherit_handles;
 mod net;
+pub(crate) mod open_file;
 mod overlapped;
 #[cfg(target_arch = "x86_64")]
 mod sections;
@@ -640,7 +641,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         0x030b => return if crate::fs::vfs::stat(WXE_DRIVE_C_ROOT).is_ok() { 1 << 2 } else { 0 },
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
-        0x0320 => return if a2 == 1 { net::open_file(a1) } else { net::open_page(a1) },
+        0x0320 => return if a2 == 1 { open_file::open(a1) } else { net::open_page(a1) },
         small_heap::NEXT => return small_heap::next(a1),
         object_security::SERVICE => return object_security::command(a1, a2, a3, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);

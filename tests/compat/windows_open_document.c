@@ -2,7 +2,9 @@
 // ShellExecute on documents: the command that a program registered for the
 // extension runs, with the path in place of %1. Item lists name a file too.
 // Exit code 0, or the number of the line that failed. With the argument "show"
-// it opens a text file and a folder with the programs of anyOS.
+// it opens a text file and a folder with the programs of anyOS. With "limits" a
+// child with fewer rights tries to start programs in the session of the user.
+// Only the 64-bit one can: WXE has no CreateRestrictedToken for 32 bits yet.
 #include <stddef.h>
 #include <stdint.h>
 #define API(type) __declspec(dllimport) type __stdcall
@@ -34,6 +36,11 @@ API(int) RegCreateKeyExW(Handle, const wchar_t *, unsigned, void *, unsigned, un
 API(int) RegSetValueExW(Handle, const wchar_t *, unsigned, unsigned, const void *, unsigned);
 API(int) RegCloseKey(Handle);
 API(int) RegDeleteTreeW(Handle, const wchar_t *);
+API(int) OpenProcessToken(Handle, unsigned, Handle *);
+API(int) CreateRestrictedToken(Handle, unsigned, unsigned, void *, unsigned, void *, unsigned, void *, Handle *);
+API(int) CreateProcessAsUserW(Handle, const wchar_t *, wchar_t *, void *, void *, int, unsigned, void *, const wchar_t *, void *, void *);
+API(int) CreateDirectoryW(const wchar_t *, void *);
+API(int) RemoveDirectoryW(const wchar_t *);
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 #define USER ((Handle)(intptr_t)(int32_t)0x80000001u)
@@ -60,6 +67,14 @@ static void make(const wchar_t *name, const char *content) {
     Handle h = CreateFileW(name, 0x40000000, 0, 0, 2, 0, 0);
     CHECK(h != (Handle)-1 && WriteFile(h, content, n, &done, 0) && CloseHandle(h));
 }
+static int opens(const wchar_t *name) { return (intptr_t)ShellExecuteW(0, 0, name, 0, 0, 1) > 32; }
+static const wchar_t script[] = L"C:\\wxe open me.sh", bundle[] = L"C:\\wxe open me.app";
+// A program with fewer rights must not start anything with those of the user.
+static void limited(void) {
+    CHECK(!opens(script) && !opens(bundle) && !opens(L"C:\\wxe open me.app\\"));
+    CHECK(opens(L"C:\\Windows") && opens(text));
+    ExitProcess(42);
+}
 static unsigned result(Handle process) {
     unsigned code = 0;
     CHECK(process && !WaitForSingleObject(process, 20000) && GetExitCodeProcess(process, &code) && CloseHandle(process));
@@ -69,9 +84,10 @@ void mainCRTStartup(void) {
     static wchar_t self[300], command[400];
     if (find(GetCommandLineW(), L"--opened")) // "%1" and %% are filled in, %* is empty
         ExitProcess(find(GetCommandLineW(), L"--opened \"C:\\wxe open me.wxedoc\" 5% []") ? 42 : 3);
+    if (find(GetCommandLineW(), L"--limited")) limited();
     CHECK(CoInitializeEx(0, 2) >= 0);
+    make(text, "Opened by a Windows program.\r\n");
     if (find(GetCommandLineW(), L" show")) {
-        make(text, "Opened by a Windows program.\r\n");
         CHECK(ShellExecuteW(0, L"open", text, 0, 0, 1) > 32);
         CHECK(ShellExecuteW(0, 0, L"C:\\Windows", 0, 0, 1) > 32);
         ExitProcess(0);
@@ -106,6 +122,25 @@ void mainCRTStartup(void) {
     info = (Info){.size = sizeof info, .mask = 0x44, .show = 1};
     CHECK(!ShellExecuteExW(&info) && info.instance <= 32);
 
+    if (find(GetCommandLineW(), L" limits")) { // opens a window, so only on request
+        static wchar_t line[400];
+        struct { unsigned size; void *text[3]; unsigned number[8]; uint16_t show, more; void *data; Handle standard[3]; } startup = {0};
+        struct { Handle process, thread; unsigned pid, tid; } child;
+        Handle own, token;
+        startup.size = sizeof(void *) == 4 ? 68 : 104;
+        make(script, "echo no\n");
+        CreateDirectoryW(bundle, 0);
+        n = 0;
+        line[n++] = '"';
+        for (unsigned i = 0; i < length; ++i) line[n++] = self[i];
+        for (const wchar_t *p = L"\" --limited"; *p;) line[n++] = *p++;
+        CHECK(OpenProcessToken((Handle)-1, 0xf01ff, &own));
+        CHECK(CreateRestrictedToken(own, 4, 0, 0, 0, 0, 0, 0, &token)); // LUA_TOKEN
+        CHECK(CreateProcessAsUserW(token, self, line, 0, 0, 0, 0, 0, 0, &startup, &child));
+        const unsigned code = result(child.process);
+        if (code != 42) ExitProcess(1000 + code);
+        CHECK(DeleteFileW(script) && RemoveDirectoryW(bundle));
+    }
     CHECK(!RegDeleteTreeW(USER, L"Software\\Classes\\.wxedoc"));
     CHECK(!RegDeleteTreeW(USER, L"Software\\Classes\\wxe.test.document"));
     CHECK(DeleteFileW(document) && DeleteFileW(batch));
