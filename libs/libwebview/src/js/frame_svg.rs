@@ -115,8 +115,7 @@ impl WebView {
         let mut next = BTreeMap::new();
         let mut missing = Vec::new();
         // Lists repeat one icon many times.
-        let mut by_markup: BTreeMap<u64, usize> =
-            handler.hashes.iter().map(|(&id, known)| (known.markup, id)).collect();
+        let mut by_markup: Option<BTreeMap<u64, usize>> = None;
         let loads = handler.data_image.is_some() || self.loads_late();
         let generated = &self.resolved_pseudo_styles;
         // This runs for every picture of the frame. Only few nodes have an
@@ -131,15 +130,27 @@ impl WebView {
             _ => None,
         };
         handler.pass = if known { pass } else { 0 };
+        let all_styles = &self.resolved_styles_cache;
+        let styles_of = |id: usize| [
+            all_styles.get(id),
+            generated.before.get(id).and_then(|s| s.as_deref()),
+            generated.after.get(id).and_then(|s| s.as_deref()),
+        ];
+        // An SVG, or something that can show an image.
+        let has_image = |id: usize, tag: Tag| loads
+            && (matches!(tag, Tag::Img | Tag::Unknown)
+                || styles_of(id).iter().flatten().any(|style| style.image_urls(None).next().is_some()));
+        let shows = |id: &usize| dom.nodes.get(*id).and_then(|_| dom.tag(*id))
+            .is_some_and(|tag| tag == Tag::Svg || has_image(*id, tag));
         match (altered, restyled) {
             (Some(altered), Some(restyled)) => {
-                handler.found.extend(altered);
-                handler.found.extend(restyled.iter().map(|(id, _)| *id));
+                handler.found.extend(altered.into_iter().filter(shows));
+                handler.found.extend(restyled.iter().map(|(id, _)| *id).filter(shows));
                 for generated in [&generated.before, &generated.after] {
-                    handler.found.extend(generated.iter().enumerate().filter(|(_, style)| style.is_some()).map(|(id, _)| id));
+                    handler.found.extend(generated.iter().enumerate().filter(|(_, style)| style.is_some()).map(|(id, _)| id).filter(shows));
                 }
             }
-            _ => handler.found = (0..dom.nodes.len()).collect(),
+            _ => handler.found = (0..dom.nodes.len()).filter(shows).collect(),
         }
         let candidates: Vec<usize> = handler.found.iter().copied().collect();
         for id in candidates {
@@ -147,14 +158,8 @@ impl WebView {
                 handler.found.remove(&id);
                 continue;
             };
-            let styles = [
-                self.resolved_styles_cache.get(id),
-                generated.before.get(id).and_then(|s| s.as_deref()),
-                generated.after.get(id).and_then(|s| s.as_deref()),
-            ];
-            let has_image = loads
-                && (matches!(tag, Tag::Img | Tag::Unknown)
-                    || styles.iter().flatten().any(|style| style.image_urls(None).next().is_some()));
+            let styles = styles_of(id);
+            let has_image = has_image(id, tag);
             if tag != Tag::Svg && !has_image {
                 handler.found.remove(&id);
                 continue;
@@ -206,6 +211,8 @@ impl WebView {
                 next.insert(id, Known { state, markup: hash });
                 continue;
             }
+            let by_markup = by_markup.get_or_insert_with(||
+                handler.hashes.iter().map(|(&id, known)| (known.markup, id)).collect());
             let known = by_markup
                 .get(&hash)
                 .and_then(|&other| self.images.peek(&layout::svg_inline_key(other)))
