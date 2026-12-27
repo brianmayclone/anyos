@@ -5,6 +5,7 @@
 #include <cmath>
 #include <csetjmp>
 #include <csignal>
+#include <ucontext.h>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -232,6 +233,51 @@ static void libraries() {
   CHECK(length("four") == 4);
 }
 
+#ifdef RUNTIME
+// The mark of a Go library: it answers faults itself, as Go does with an empty pointer.
+extern "C" [[gnu::visibility("default")]] void crosscall2() {}
+
+static volatile int faults;
+static sigjmp_buf way_out;
+static void on_fault(int s, siginfo_t* info, void* context) {
+  auto& m = ((ucontext_t*)context)->uc_mcontext;
+  faults = faults + 1;
+  // Registers are those of the very instruction, whatever was combined around it.
+  if (s != SIGSEGV || info->si_addr != (void*)8 || m.fault_address != 8 || m.regs[9] != 0 || m.regs[10] != 1234) return _exit(3);
+  if (faults % 2) siglongjmp(way_out, 5);
+  m.regs[10] = 77;
+  m.pc += 4;
+}
+
+static long read_empty() {
+  register long result asm("x10");
+  asm volatile("mov x9, #0\n mov x10, #1230\n add x10, x10, #4\n ldr x11, [x9, #8]\n add x10, x10, #1" : "=r"(result) :: "x9", "x11", "memory");
+  return result;
+}
+
+static void faulty() {
+  // Go blocks everything around the start of a thread, with a call of its own.
+  unsigned long all = ~0ul;
+  register long x8 asm("x8") = 135, x0 asm("x0") = SIG_BLOCK, x1 asm("x1") = (long)&all, x2 asm("x2") = 0, x3 asm("x3") = 8;
+  asm volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+  CHECK(!x0);
+  struct sigaction a{};
+  a.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  a.sa_sigaction = on_fault;
+  CHECK(!sigaction(SIGSEGV, &a, nullptr));
+  for (volatile int i = 0; i < 100; i = i + 1) {
+    const int left = sigsetjmp(way_out, 1);
+    if (left) CHECK(left == 5);
+    else CHECK(read_empty() == 78);
+  }
+  CHECK(faults == 100);
+  std::thread([] { if (!sigsetjmp(way_out, 1)) read_empty(); }).join();
+  CHECK(faults == 101);
+}
+#else
+static void faulty() {}
+#endif
+
 extern "C" [[gnu::visibility("default")]] int test(int which) {
   if (which < 0) {
     // Cost of a call into native code.
@@ -243,9 +289,9 @@ extern "C" [[gnu::visibility("default")]] int test(int which) {
   }
   setvbuf(stdout, nullptr, _IOLBF, 0);
   CHECK(constructed == 7);
-  void (*all[])() = {variadic, files, callbacks, control, floating, code, signals, libraries};
-  const char* names[] = {"variadic", "files", "callbacks", "control", "floating", "code", "signals", "libraries"};
-  if (which >= 8) return -1;
+  void (*all[])() = {variadic, files, callbacks, control, floating, code, signals, libraries, faulty};
+  const char* names[] = {"variadic", "files", "callbacks", "control", "floating", "code", "signals", "libraries", "faults"};
+  if (which >= 9) return -1;
   const int before = failed;
   all[which]();
   printf("%s %s\n", names[which], failed == before ? "ok" : "failed");

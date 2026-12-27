@@ -123,6 +123,19 @@ ART, libc, graphics and every other system library stay native.
 - ARM64 code is never executable for the processor. When native code calls
   an unknown callback, the fault leads into the translator.
 - The app sees an ARM64 device in `Build` and `os.arch`.
+- Some apps bring only a small helper for x86-64 and forgot the program itself.
+  If the ARM64 code is more than four times as large, AXE runs that.
+
+### Faults an app answers itself
+
+Go, Mono and .NET turn a read at an empty address into an exception of their
+language. When such a library is loaded, `want_exact_faults` gives every thread
+exact faults from its next call on, which costs time (see the table above).
+Other apps stay without. The handler runs in place of the interrupted code with
+all its registers, can change them, and either returns or leaves with
+`longjmp`. A fault inside the handler ends the app, as in Linux. The guest can
+never block these signals: Go blocks all of them around the start of a thread,
+and ART needs them.
 
 `tests/axe/bridge` calls a library in both directions. A call out of
 translated code takes about 27 ns (before 37 ns), a callback about 290 ns on the machine above while it was busy.
@@ -182,7 +195,7 @@ They needed the following additions:
 
 1. Disc Tracker still needs six seconds in anyOS, on the Linux host one.
    Kid3 may report a destroyed mutex of a system library while it closes.
-2. Crash handlers of an app are not called for faults in translated code. The
-   library can do it now (`a64_fault`), and MXE uses it; the bridge does not yet.
+2. Handlers for faults are called only for libraries of Go, Mono and .NET, see
+   below. Crash reporters of other apps do not see faults in translated code.
 3. C++ exceptions cannot cross native functions, `dlclose` does nothing.
 4. Vulkan runs on the processor, see [graphics](graphics.md).

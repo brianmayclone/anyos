@@ -274,7 +274,7 @@ int set_action(int s, const struct sigaction* wanted, struct sigaction* old) {
   const struct sigaction before = handlers[s];
   if (wanted) {
     const bool own = wanted->sa_handler != SIG_DFL && wanted->sa_handler != SIG_IGN;
-    // A crash handler of the app would see registers of the wrong processor.
+    // guest_fault hands these over, with the registers of the guest.
     if (!is_fault(s)) {
       struct sigaction native = *wanted;
       if (own) {
@@ -327,6 +327,20 @@ int set_kernel_action(int s, u64 wanted, u64 old) {
   return 0;
 }
 
+// Go blocks all signals for a moment, past libc. Faults must still arrive: the
+// runtime and the translation answer some, and the kernel ends a process at once
+// when a fault is blocked.
+int block_signals(int how, u64 wanted, u64 old, size_t size) {
+  u64 mask = 0;
+  if (wanted) {
+    if (size != sizeof mask) return errno = EINVAL, -1;
+    mask = *p<u64>(wanted);
+    for (int s = 1; s < 64; s++)
+      if (is_fault(s) && how != SIG_UNBLOCK) mask &= ~(u64{1} << (s - 1));
+  }
+  return syscall(SYS_rt_sigprocmask, how, wanted ? &mask : nullptr, old, size);
+}
+
 struct GuestContext {
   u64 flags, link;
   stack_t stack;
@@ -355,6 +369,7 @@ void set_jump(Thread& t) {
 }
 
 void long_jump(Thread& t) {
+  t.in_fault = false;  // Perhaps this leaves its handler.
   const u64* b = p<u64>(t.x(0));
   const int value = t.x(1);
   for (int i = 0; i < kKept; i++) t.x(19 + i, b[i]);
@@ -434,7 +449,7 @@ constexpr Call calls[] = {
   {101, SYS_nanosleep}, {113, SYS_clock_gettime}, {114, SYS_clock_getres}, {115, SYS_clock_nanosleep}, {118, SYS_sched_setparam},
   {119, SYS_sched_setscheduler}, {120, SYS_sched_getscheduler}, {121, SYS_sched_getparam}, {122, SYS_sched_setaffinity}, {123, SYS_sched_getaffinity},
   {124, SYS_sched_yield}, {125, SYS_sched_get_priority_max}, {126, SYS_sched_get_priority_min}, {129, SYS_kill}, {130, SYS_tkill}, {131, SYS_tgkill},
-  {135, SYS_rt_sigprocmask}, {136, SYS_rt_sigpending}, {140, SYS_setpriority}, {141, SYS_getpriority}, {153, SYS_times}, {155, SYS_getpgid},
+  {136, SYS_rt_sigpending}, {140, SYS_setpriority}, {141, SYS_getpriority}, {153, SYS_times}, {155, SYS_getpgid},
   {163, SYS_getrlimit}, {165, SYS_getrusage}, {166, SYS_umask}, {167, SYS_prctl}, {168, SYS_getcpu}, {169, SYS_gettimeofday}, {172, SYS_getpid},
   {173, SYS_getppid}, {174, SYS_getuid}, {175, SYS_geteuid}, {176, SYS_getgid}, {177, SYS_getegid}, {178, SYS_gettid}, {179, SYS_sysinfo},
   {198, SYS_socket}, {199, SYS_socketpair}, {200, SYS_bind}, {201, SYS_listen}, {202, SYS_accept}, {203, SYS_connect}, {204, SYS_getsockname},
@@ -464,6 +479,7 @@ long system_call(long number, const u64* a) {
     }
     case 132: return signal_stack(a[0], a[1]);
     case 134: return set_kernel_action(a[0], a[1], a[2]);
+    case 135: return block_signals(a[0], a[1], a[2], a[3]);
     case 160: {
       const int r = uname(p<utsname>(a[0]));
       if (r == 0) strcpy(p<utsname>(a[0])->machine, "aarch64");
@@ -721,11 +737,10 @@ void add_jni(void* env, const char* (*shorty)(void*, void*)) {
   add_special(reinterpret_cast<void*>(f->RegisterNatives), register_natives);
 }
 
-// Between two blocks, or while the thread is in a native function.
-void deliver_signal(Thread& t, int s, void* info) {
-  const struct sigaction action = handlers[s];
-  if (action.sa_handler == SIG_DFL || action.sa_handler == SIG_IGN) return;
-  if (action.sa_flags & SA_RESETHAND) handlers[s].sa_handler = SIG_DFL;
+namespace {
+// What the handler sees, on its stack: siginfo_t, right behind it the context.
+static_assert(sizeof(siginfo_t) == 128);
+GuestContext* put_context(Thread& t, const struct sigaction& action, const siginfo_t& info) {
   const u64 sp = t.x(A64_SP);
   const bool other = action.sa_flags & SA_ONSTACK && t.signal_stack && sp - t.signal_stack >= t.signal_stack_size;
   auto* c = p<GuestContext>(((other ? t.signal_stack + t.signal_stack_size : sp) - sizeof(GuestContext) - 256) & ~u64{15});
@@ -739,15 +754,13 @@ void deliver_signal(Thread& t, int s, void* info) {
   c->fpsr = t.x(A64_FPSR);
   c->fpcr = t.x(A64_FPCR);
   for (int i = 0; i < 32; i++) a64_get_vector(t.cpu, i, c->v[i]);
-  siginfo_t made{};
-  made.si_signo = s;
-  const siginfo_t* shown = info ? static_cast<siginfo_t*>(info) : &made;
-  auto* copy = p<siginfo_t>((n(c) - sizeof(siginfo_t)) & ~u64{15});
-  *copy = *shown;
-  t.x(A64_SP, n(copy));
-  const u64 args[] = {static_cast<u64>(s), n(copy), n(c)};
-  call_guest(n(p<void>(reinterpret_cast<u64>(action.sa_sigaction))), args, 3);
-  // A handler may change what it interrupted.
+  *p<siginfo_t>(n(c) - sizeof(siginfo_t)) = info;
+  t.x(A64_SP, n(c) - sizeof(siginfo_t));
+  return c;
+}
+
+// A handler may change what it interrupted.
+void take_context(Thread& t, const GuestContext* c) {
   for (int i = 0; i < 31; i++) t.x(i, c->x[i]);
   t.x(A64_SP, c->sp);
   t.x(A64_PC, c->pc);
@@ -755,6 +768,44 @@ void deliver_signal(Thread& t, int s, void* info) {
   t.x(A64_FPSR, c->fpsr);
   t.x(A64_FPCR, c->fpcr);
   for (int i = 0; i < 32; i++) a64_set_vector(t.cpu, i, c->v[i]);
+}
+
+bool has_handler(int s) { return handlers[s].sa_handler != SIG_DFL && handlers[s].sa_handler != SIG_IGN; }
+}  // namespace
+
+// Between two blocks, or while the thread is in a native function.
+void deliver_signal(Thread& t, int s, void* info) {
+  const struct sigaction action = handlers[s];
+  if (!has_handler(s)) return;
+  if (action.sa_flags & SA_RESETHAND) handlers[s].sa_handler = SIG_DFL;
+  siginfo_t made{};
+  made.si_signo = s;
+  const GuestContext* c = put_context(t, action, info ? *static_cast<siginfo_t*>(info) : made);
+  const u64 args[] = {static_cast<u64>(s), t.x(A64_SP), n(c)};
+  call_guest(n(p<void>(reinterpret_cast<u64>(action.sa_sigaction))), args, 3);
+  take_context(t, c);
+}
+
+bool handles_fault(int s) { return has_handler(s); }
+
+void enter_fault_handler(Thread& t) {
+  const int s = t.fault;
+  const struct sigaction action = handlers[s];
+  if (action.sa_flags & SA_RESETHAND) handlers[s].sa_handler = SIG_DFL;
+  const auto& info = *reinterpret_cast<const siginfo_t*>(t.fault_info);
+  GuestContext* c = put_context(t, action, info);
+  c->fault_address = n(info.si_addr);
+  t.in_fault = !(action.sa_flags & SA_NODEFER);
+  t.x(0, s);
+  t.x(1, t.x(A64_SP));
+  t.x(2, n(c));
+  t.x(30, signal_return);
+  t.x(A64_PC, reinterpret_cast<u64>(action.sa_sigaction));
+}
+
+void leave_fault_handler(Thread& t) {
+  t.in_fault = false;
+  take_context(t, p<GuestContext>(t.x(A64_SP) + sizeof(siginfo_t)));
 }
 
 bool processor_register(Thread& t, u32 instruction) {

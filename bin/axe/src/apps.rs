@@ -37,6 +37,8 @@ struct Piece {
     manifest: ManifestInfo,
     signer: String,
     abis: Vec<&'static str>,
+    /// Size of the native code for x86-64 and for ARM64.
+    code: [u64; 2],
     bytes: Vec<u8>,
 }
 
@@ -58,11 +60,15 @@ impl Piece {
             return Err("The name of this package is invalid.".into());
         }
         let signer = signature::publisher(&zip, manifest.target)?;
-        let native = |abi: &str| zip.entries.iter().any(|e| {
-            e.name.strip_prefix("lib/").and_then(|n| n.strip_prefix(abi)).is_some_and(|n| n.starts_with('/') && n.ends_with(".so"))
+        let belongs = |name: &str, abi: &str| {
+            name.strip_prefix("lib/").and_then(|n| n.strip_prefix(abi)).is_some_and(|n| n.starts_with('/') && n.ends_with(".so"))
+        };
+        let native = |abi: &str| zip.entries.iter().any(|e| belongs(&e.name, abi));
+        let code = ["x86_64", "arm64-v8a"].map(|abi| {
+            zip.entries.iter().filter(|e| belongs(&e.name, abi)).map(|e| u64::from(e.uncompressed_size) + 1).sum()
         });
         let abis = ABIS.iter().map(|(folder, _)| *folder).filter(|abi| native(abi)).collect();
-        Ok(Self { manifest, signer, abis, bytes: zip.data })
+        Ok(Self { manifest, signer, abis, code, bytes: zip.data })
     }
 
     /// The processor a part was made for, by its name.
@@ -119,7 +125,11 @@ impl Checked {
         }
         // ARM64 code is translated while it runs.
         let has = |abi: &str| main.abis.contains(&abi) || pieces.iter().any(|p| p.abis.contains(&abi) || p.made_for() == Some(abi));
-        let chosen = ["x86_64", "arm64-v8a"].into_iter().find(|abi| has(abi));
+        // Some apps bring only a helper for x86-64 and forgot the program itself.
+        // The launcher decides the same way, see enter.c.
+        let [own, arm] = [0, 1].map(|i| main.code[i] + pieces.iter().map(|p| p.code[i]).sum::<u64>());
+        let order = if arm / 4 > own { ["arm64-v8a", "x86_64"] } else { ["x86_64", "arm64-v8a"] };
+        let chosen = order.into_iter().find(|abi| has(abi));
         if chosen.is_none() && ABIS.iter().any(|(abi, _)| has(abi)) {
             return Err("This app is only made for 32-bit processors.".into());
         }

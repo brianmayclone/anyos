@@ -541,6 +541,10 @@ Library* load_library(const char* name) {
       if (p.p_type == PT_GNU_RELRO && end > begin) mprotect(at(begin), end - begin, PROT_READ);
     }
   }
+  // Go and .NET turn a fault at an empty address into an exception of the language.
+  for (auto& [l, d] : fresh)
+    for (const char* runtime : {"crosscall2", "mono_jit_init_version", "coreclr_initialize"})
+      if (look_up({l}, runtime).address) want_exact_faults();
   start(root);
   return root;
 }
@@ -597,6 +601,18 @@ void discard_code(u64 start, size_t length) {
 void add_thread(Thread* t) {
   std::lock_guard guard(thread_lock);
   threads.insert(t);
+}
+
+void replace_cpu(Thread& t, a64_cpu* cpu) {
+  a64_cpu* old;
+  {
+    std::lock_guard guard(thread_lock);
+    old = t.cpu;
+    t.cpu = cpu;
+    t.registers = a64_registers(cpu);
+    t.vectors = a64_vectors(cpu);
+  }
+  a64_destroy(old);
 }
 
 void remove_thread(Thread* t) {

@@ -164,7 +164,7 @@ void deliver_pending(Thread& t) {
 // may run the guest again.
 int guest_calls(void* user, a64_cpu*, uint64_t pc) {
   Thread& t = *static_cast<Thread*>(user);
-  if (pc == guest_return) return 0;
+  if (pc == guest_return || pc == signal_return) return 0;
   set_running(t, false);
   deliver_pending(t);
   const u64 back = t.x(30);
@@ -187,7 +187,15 @@ void run(Thread& t, u64 pc) {
     set_running(t, true);
     const int why = a64_run(t.cpu);
     set_running(t, false);
+    if (why == A64_FAULT) {
+      enter_fault_handler(t);
+      continue;
+    }
     deliver_pending(t);
+    if (why == A64_NO_CODE && t.x(A64_PC) == signal_return) {
+      leave_fault_handler(t);
+      continue;
+    }
     if (why == A64_NO_CODE) return;  // guest_return
     if (why == A64_BREAKPOINT || why == A64_UNDEFINED) {
       const int error = errno;
@@ -204,8 +212,45 @@ void run(Thread& t, u64 pc) {
   }
 }
 
+bool exact_faults;
+
+a64_cpu* make_cpu(Thread* t) {
+  a64_config c{};
+  c.size = sizeof c;
+  c.user = t;
+  c.svc = system_call;
+  c.call = guest_calls;
+  c.fetch = [](void*, u64 address, u32* word) {
+    if (!is_guest(address)) return 0;
+    memcpy(word, reinterpret_cast<void*>(address), 4);
+    return 1;
+  };
+  c.code_changed = [](void*, a64_cpu*, u64 address, size_t length) { discard_code(address, length); };
+  c.cache_size = 256 << 20;  // only reserved, large engines fill 32 MiB many times
+  c.cache = code_cache();
+  c.verify = getenv("AXE_VERIFY_CODE") != nullptr;
+  c.stable = [](void*, u64 address) { return int{is_library_code(address)}; };
+  t->exact = c.exact_faults = __atomic_load_n(&exact_faults, __ATOMIC_ACQUIRE);
+  a64_cpu* cpu = a64_create(&c);
+  if (!cpu) die("no memory for translated code");
+  return cpu;
+}
+
+// The same thread with exact faults. Not while it runs the guest.
+void renew(Thread& t) {
+  sigset_t all, before;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &before);
+  a64_cpu* cpu = make_cpu(&t);
+  for (int i = 0; i <= A64_TPIDRRO; i++) a64_set(cpu, i, t.x(i));
+  for (int i = 0; i < 32; i++) a64_set_vector(cpu, i, t.vectors[i]);
+  replace_cpu(t, cpu);
+  pthread_sigmask(SIG_SETMASK, &before, nullptr);
+}
+
 extern "C" [[gnu::used, gnu::visibility("hidden")]] void axe_guest_entry(Registers* r, const u64* stack, u64 function, const Method* method) {
   Thread& t = self();
+  if (!t.depth && t.exact != __atomic_load_n(&exact_faults, __ATOMIC_ACQUIRE)) renew(t);
   const u64 sp = t.x(A64_SP), lr = t.x(30), pc = t.x(A64_PC);
   u64 args[kStackWords + 8];
   int spilled = 0;
@@ -236,7 +281,9 @@ extern "C" [[gnu::used, gnu::visibility("hidden")]] void axe_guest_entry(Registe
   memcpy(t.vectors, r->v, sizeof r->v);
   t.x(A64_SP, low);
   t.x(30, guest_return);
+  t.depth++;
   run(t, function);
+  t.depth--;
   r->x[0] = t.x(0);
   r->x[1] = t.x(1);
   memcpy(r->v, t.vectors, 32);
@@ -248,6 +295,9 @@ extern "C" [[gnu::used, gnu::visibility("hidden")]] void axe_guest_entry(Registe
 }  // namespace
 
 const u64 guest_return = reinterpret_cast<u64>(&axe_call_native) + 1;
+const u64 signal_return = guest_return + 1;
+
+void want_exact_faults() { __atomic_store_n(&exact_faults, true, __ATOMIC_RELEASE); }
 
 void run_thread_exit(Thread& t) {
   while (!t.at_exit.empty()) {
@@ -269,23 +319,7 @@ Thread& start_thread_state(char* stack, size_t size) {
   t->stack_size = stack ? size : kStack;
   t->stack = stack ? stack : static_cast<char*>(mmap(nullptr, kStack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
   if (t->stack == MAP_FAILED) die("no memory for a stack");
-  a64_config c{};
-  c.size = sizeof c;
-  c.user = t;
-  c.svc = system_call;
-  c.call = guest_calls;
-  c.fetch = [](void*, u64 address, u32* word) {
-    if (!is_guest(address)) return 0;
-    memcpy(word, reinterpret_cast<void*>(address), 4);
-    return 1;
-  };
-  c.code_changed = [](void*, a64_cpu*, u64 address, size_t length) { discard_code(address, length); };
-  c.cache_size = 256 << 20;  // only reserved, large engines fill 32 MiB many times
-  c.cache = code_cache();
-  c.verify = getenv("AXE_VERIFY_CODE") != nullptr;
-  c.stable = [](void*, u64 address) { return int{is_library_code(address)}; };
-  t->cpu = a64_create(&c);
-  if (!t->cpu) die("no memory for translated code");
+  t->cpu = make_cpu(t);
   t->registers = a64_registers(t->cpu);
   t->vectors = a64_vectors(t->cpu);
   // The stack protector reads its value from slot 5.
@@ -381,6 +415,19 @@ bool enter_guest_fault(int signal, void*, void* context) {
   regs[REG_R11] = pc;
   regs[REG_R10] = 0;
   regs[REG_RIP] = reinterpret_cast<u64>(&axe_enter_guest);
+  return true;
+}
+
+bool guest_fault(int signal, void* info, void* context) {
+  Thread* t = current;
+  // Linux too ends a program with a fault in the handler of a fault.
+  if (!t || !t->running || !t->exact || t->in_fault || !handles_fault(signal)) return false;
+  auto& regs = static_cast<ucontext_t*>(context)->uc_mcontext.gregs;
+  u64 at = regs[REG_RIP];
+  if (!a64_fault(t->cpu, &at)) return false;
+  regs[REG_RIP] = at;
+  t->fault = signal;
+  memcpy(t->fault_info, info, sizeof(siginfo_t));
   return true;
 }
 

@@ -29,6 +29,12 @@ final class External {
         if (Share.start(source, who, request, i, type)) return ActivityManager.START_SUCCESS;
         if (Documents.ask(source, who, request, i, type)) return ActivityManager.START_SUCCESS;
         Log.i("AXE", "AXE_NO_ACTIVITY " + action);
+        // The page of Android that asks whether the app may record the screen. An
+        // app in its window has nothing to record, so the answer is no.
+        if (i.getComponent() != null && i.getComponent().getClassName().endsWith(".MediaProjectionPermissionActivity")) {
+            Activities.deliver(source, who, request, android.app.Activity.RESULT_CANCELED, null);
+            return ActivityManager.START_SUCCESS;
+        }
         // Android always has these pages. Here the request ends as if the user
         // had gone back without a choice.
         if (action != null && (action.startsWith("android.settings.") || SYSTEM.contains(action))) {

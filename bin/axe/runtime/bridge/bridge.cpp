@@ -56,6 +56,7 @@ bool compatible(uint32_t version) { return version <= 6; }
 
 bool on_fault(int signal, siginfo_t* info, void* context) {
   if (enter_guest_fault(signal, info, context)) return true;
+  if (guest_fault(signal, info, context)) return true;
   report_fault(info->si_addr);
   return false;
 }

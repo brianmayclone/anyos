@@ -513,6 +513,9 @@ library. Run it inside an unpacked Android tree:
 threads, `setjmp`, rounding modes, changed code, signals and `dlopen`, and
 measures both directions of a call.
 
+Build `guest.cpp` a second time with `-DRUNTIME` and the same file name in another
+folder. It then counts as a library of Go and answers faults itself.
+
 `bridge/program.cpp` is an ARM64 program. `axe-arm64 PROGRAM PROGRAM PROGRAM`, with
 `libaxe.so` preloaded, starts it, and it starts itself through `execve`, `execv`, `execvp`,
 `posix_spawn` and `posix_spawnp`. Then it forks 400 times while three threads create

@@ -26,6 +26,11 @@ struct Thread {
   u64 called = 0;          // the native function a Special stands for
   bool running = false;    // inside translated code
   uint64_t pending = 0;    // signals to hand over between two blocks
+  int depth = 0;           // calls of the guest inside each other
+  bool exact = false;      // a fault leaves all registers as they were
+  int fault = 0;           // the signal of a fault that the app handles itself
+  bool in_fault = false;   // its handler runs
+  alignas(8) unsigned char fault_info[128] = {};  // siginfo_t
   u64 signal_stack = 0, signal_stack_size = 0;  // where handlers run that ask for it
 
   // The first are general registers, A64_SP and A64_PC.
@@ -63,6 +68,15 @@ void run_thread_exit(Thread& t);
 // Reads a register that describes the processor. Linux answers for programs.
 bool processor_register(Thread& t, u32 instruction);
 void deliver_signal(Thread& t, int signal, void* info);
+// A fault goes to the handler of the app the way Linux does it: the handler runs in
+// place of the code and returns to signal_return, or it leaves with longjmp.
+void enter_fault_handler(Thread& t);
+void leave_fault_handler(Thread& t);
+bool handles_fault(int signal);  // the app has a handler for it
+bool guest_fault(int signal, void* info, void* context);
+// Runtimes that answer faults themselves need exact ones, which cost time. Threads
+// take part from their next call on.
+void want_exact_faults();
 void report_fault(void* address);
 bool enter_guest_fault(int signal, void* info, void* context);
 
@@ -94,10 +108,12 @@ void set_guest_code(u64 start, size_t length, bool executable);
 void discard_code(u64 start, size_t length);
 void add_thread(Thread* t);
 void remove_thread(Thread* t);
+void replace_cpu(Thread& t, a64_cpu* cpu);
 void hold_for_fork();
 void release_after_fork(bool child, Thread* only);  // only: what is left in the child
 void* tls_block(Thread& t, size_t module);
 extern const u64 guest_return;  // where guest functions return to
+extern const u64 signal_return;  // where handlers of faults return to
 
 int each_library(int (*callback)(struct dl_phdr_info*, size_t, void*), void* data);
 bool find_address(u64 address, void* dl_info);

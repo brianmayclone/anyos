@@ -33,6 +33,7 @@ public final class Main {
             Activities.install();
             Windows.install();
             Misc.install();
+            Traffic.install();
             Media.install();
             Keystore.install();
             // Normally the zygote does this: all known file types.

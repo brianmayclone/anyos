@@ -12,6 +12,7 @@ char** arguments;
 
 void on_signal(int signal, siginfo_t* info, void* context) {
   if (enter_guest_fault(signal, info, context)) return;
+  if (guest_fault(signal, info, context)) return;
   report_fault(info->si_addr);
   ::signal(signal, SIG_DFL);  // happens again and ends the program
 }

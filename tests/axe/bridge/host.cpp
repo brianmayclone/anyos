@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
   auto* test = (int (*)(int))b->trampoline(l, "test", nullptr, 0);
   if (!test) return fprintf(stderr, "no test\n"), 1;
   int failed = 0;
-  for (int i = argc > 2 ? atoi(argv[2]) : 0; i < 8; i++) failed = test(i);
+  for (int i = argc > 2 ? atoi(argv[2]) : 0; i < 9; i++) failed = test(i);
   const auto now = [] { return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   double t = now();
   test(-1000000);

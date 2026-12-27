@@ -85,10 +85,10 @@ static void processors(const char* root) {
 
 static uint32_t word(const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
-// Bit 0: the APK has native code for ARM64. Bit 1: for this processor. The
+// Adds up how much native code the APK has for ARM64 and for this processor. The
 // runtime needs to know before it reads the package itself.
-static int code_for(const char* apk) {
-  int fd = open(apk, O_RDONLY | O_CLOEXEC), arm = 0, own = 0;
+static void code_for(const char* apk, uint64_t* arm, uint64_t* own) {
+  int fd = open(apk, O_RDONLY | O_CLOEXEC);
   struct stat s;
   if (fd < 0 || fstat(fd, &s) || s.st_size < 22) die(apk);
   static unsigned char tail[65557], entry[46 + 32];
@@ -101,12 +101,11 @@ static int code_for(const char* apk) {
     if (n < 46 || memcmp(entry, "PK\1\2", 4)) break;
     const char* name = (const char*)entry + 46;
     unsigned size = entry[28] | entry[29] << 8;
-    if (size > 14 && n >= 46 + 14 && !memcmp(name, "lib/arm64-v8a/", 14)) arm = 1;
-    if (size > 11 && n >= 46 + 11 && !memcmp(name, "lib/x86_64/", 11)) own = 1;
+    if (size > 14 && n >= 46 + 14 && !memcmp(name, "lib/arm64-v8a/", 14)) *arm += word(entry + 24) + 1ull;
+    if (size > 11 && n >= 46 + 11 && !memcmp(name, "lib/x86_64/", 11)) *own += word(entry + 24) + 1ull;
     at += 46 + size + (entry[30] | entry[31] << 8) + (entry[32] | entry[33] << 8);
   }
   close(fd);
-  return arm | own << 1;
 }
 
 // The data of all apps of one user lies in /home/axe-uid, closed to others.
@@ -348,18 +347,21 @@ int main(int argc, char** argv) {
     env[n] = NULL;
     ahead_run(compile, env);
   }
-  int abis = code_for("/app/base.apk"), a = 0;
+  uint64_t arm_code = 0, own_code = 0;
+  int a = 0;
+  code_for("/app/base.apk", &arm_code, &own_code);
   for (int i = 1; i <= parts; i++) {
     snprintf(path, sizeof path, "/app/part%d.apk", i);
-    abis |= code_for(path);
+    code_for(path, &arm_code, &own_code);
   }
   // An app made for both processors runs its ARM64 code if that was asked for.
-  int arm = abis == 1;
-  for (int i = 0; i < n; i++)
-    if (!strcmp(env[i], "AXE_ARM64=1")) {
-      if (abis & 1) arm = 1;
-      else env[i] = "AXE_ARM64=0";
-    }
+  // Some bring only a helper for this processor and forgot the program itself.
+  // Checked::from_bytes in apps.rs decides the same way.
+  int arm = arm_code / 4 > own_code, asked = -1;
+  for (int i = 0; i < n; i++) if (!strncmp(env[i], "AXE_ARM64=", 10)) asked = i;
+  if (asked >= 0 && env[asked][10] == '1' && arm_code) arm = 1;
+  if (asked < 0) asked = n++;
+  env[asked] = arm ? "AXE_ARM64=1" : "AXE_ARM64=0";
   char* args[16];
   args[a++] = "/apex/com.android.runtime/bin/linker64";
   args[a++] = "/system/bin/app_process64";
