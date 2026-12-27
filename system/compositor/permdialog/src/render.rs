@@ -37,6 +37,18 @@ pub fn foreign_folder(bundle: &str) -> Option<&str> {
     }
 }
 
+/// Where an app comes from, if not from the folder that only administrators change.
+/// `own` is the home folder of the user, whose apps lie in Applications there.
+pub fn origin(bundle: &str, own: Option<&str>) -> Option<String> {
+    let folder = foreign_folder(bundle)?;
+    let installed = own.is_some_and(|home| home.len() > 1 && folder.strip_prefix(home) == Some("/Applications"));
+    Some(if installed {
+        anyos_std::i18n::t("Installed only for your account").into()
+    } else {
+        anyos_std::i18n::tf("Not installed, started from {}", &[&folder])
+    })
+}
+
 /// Release the singleton lock pipe and exit with the given code.
 pub fn cleanup(lock_pipe: u32, code: u32) -> ! {
     if lock_pipe != 0 && lock_pipe != u32::MAX {

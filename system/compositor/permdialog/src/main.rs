@@ -90,7 +90,7 @@ fn main() {
     let title = anyos_std::i18n::tf("Allow access for {}?", &[&t(app_name)]);
     // A long name continues on a second line and moves the rest down.
     let extra = if ui::measure_text(&title, 1, 17).0 > CARD_W { 22 } else { 0 };
-    let origin = foreign_folder(bundle).map(|folder| anyos_std::i18n::tf("Not installed, started from {}", &[&folder]));
+    let origin = origin(bundle, anyos_std::user_dirs::home().as_deref());
     let origin_h = if origin.is_some() { 24 } else { 0 };
     let header_h = HEADER_H + extra + origin_h;
     let content_h = header_h + list_h;
