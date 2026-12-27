@@ -1,4 +1,6 @@
 diffuse	python3-distutils
+octave	fonts-freefont-otf
 openttd	openttd-opengfx
 ristretto	tumbler
+vim-gui-common	vim-gtk3
 xboard	fairymax

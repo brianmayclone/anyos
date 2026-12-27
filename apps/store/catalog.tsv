@@ -107,3 +107,25 @@ tested	openttd	OpenTTD	games	Build railways, roads and airports. Sound is untest
 tested	rawtherapee	RawTherapee	graphics	Edit photos without changing the original. Raw files of cameras are untested.	com.rawtherapee.RawTherapee
 tested	scribus	Scribus	office	Page layout for flyers and magazines.	net.scribus.Scribus
 tested	stellarium	Stellarium	education	Planetarium that shows the sky above any place.	org.stellarium.Stellarium
+tested	ark	Ark	utils	Open and extract archives.	org.kde.ark
+tested	audacious	Audacious	audio	Music player with playlists.	audacious
+tested	baobab	Disk Usage Analyzer	system	Shows which folders take up the most space.	org.gnome.baobab
+limited	dolphin	Dolphin	system	File manager of the KDE desktop. Most files have no icon.	org.kde.dolphin
+tested	emacs	GNU Emacs	dev	Text editor that can be extended with its own language.	emacs
+tested	fritzing	Fritzing	dev	Plan circuits on a breadboard.	org.fritzing.Fritzing
+limited	gnome-system-monitor	GNOME System Monitor	system	Shows the running Linux programs. Opening Resources crashes it.	org.gnome.SystemMonitor
+tested	idle	IDLE	dev	Write and run Python programs.	idle-python3.11
+tested	konsole	Konsole	system	Linux terminal of the KDE desktop.	org.kde.konsole
+tested	lmms	LMMS	audio	Make music with beats, melodies and instruments.	io.lmms.LMMS
+tested	marble	Marble	education	Globe and atlas with several maps.	org.kde.marble
+limited	musescore3	MuseScore	audio	Write sheet music. Whether playback sounds right is untested.	org.musescore.MuseScore3
+tested	mypaint	MyPaint	graphics	Paint and draw with many brushes.	org.mypaint.MyPaint
+tested	neverball	Neverball	games	Tilt the floor to roll a ball to the goal.	org.neverball.Neverball
+tested	octave	GNU Octave	education	Calculate with matrices and draw graphs.	org.octave.Octave
+limited	openshot-qt	OpenShot	media	Video editor. Dragging a film to the timeline crashes it.	org.openshot.OpenShot
+tested	pingus	Pingus	games	Guide penguins safely to the exit.	org.pingus.Pingus
+tested	shotcut	Shotcut	media	Video editor with export to MP4.	org.shotcut.Shotcut
+tested	tuxpaint	Tux Paint	graphics	Painting program for children.	org.tuxpaint.Tuxpaint
+tested	vim-gui-common	GVim	utils	Vim in a window of its own.	gvim,vim-gtk3
+tested	wesnoth	Battle for Wesnoth	games	Turn-based strategy game with campaigns.	org.wesnoth.Wesnoth
+limited	wxmaxima	wxMaxima	education	Computer algebra. It opens, but does not calculate yet.	io.github.wxmaxima_developers.wxMaxima
