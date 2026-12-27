@@ -20,6 +20,8 @@ const AT_EUID: u64 = 12;
 const AT_GID: u64 = 13;
 const AT_EGID: u64 = 14;
 const AT_PLATFORM: u64 = 15;
+#[cfg(target_arch = "aarch64")]
+const AT_HWCAP: u64 = 16;
 const AT_CLKTCK: u64 = 17;
 const AT_SECURE: u64 = 23;
 const AT_RANDOM: u64 = 25;
@@ -364,7 +366,10 @@ fn write_linux_initial_stack_vectors(
     argv_ptrs.reverse();
     let args = (sp, (args_end - sp) as usize);
 
+    #[cfg(target_arch = "x86_64")]
     let platform: &[u8] = if elf.i386 { b"i686\0" } else { b"x86_64\0" };
+    #[cfg(target_arch = "aarch64")]
+    let platform: &[u8] = b"aarch64\0";
     sp = sp
         .checked_sub(platform.len() as u64)
         .ok_or("lxe: initial stack underflow")?;
@@ -414,6 +419,8 @@ fn write_linux_initial_stack_vectors(
     // LXE does not grant file capabilities or set-id bits at exec.
     auxv.push((AT_SECURE, u64::from(uid != euid || gid != egid)));
     auxv.push((AT_PLATFORM, platform_ptr));
+    #[cfg(target_arch = "aarch64")]
+    auxv.push((AT_HWCAP, crate::arch::arm64::hwcap::linux()));
     // Bionic uses this for sysconf(_SC_CLK_TCK). Match /proc/self/stat USER_HZ.
     auxv.push((AT_CLKTCK, 100));
     auxv.push((AT_RANDOM, random_ptr));
@@ -709,13 +716,6 @@ pub fn load_and_run_with_args_stdio(
     args: &str,
     stdio: super::SpawnStdio,
 ) -> Result<u32, &'static str> {
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let _ = (path, name, args, stdio);
-        return Err("lxe: Linux x86_64 ABI requires an x86_64 kernel");
-    }
-
-    #[cfg(target_arch = "x86_64")]
     load_and_run_with_args_x86_64(path, name, args, stdio, false, None, None, None)
 }
 
@@ -740,6 +740,7 @@ pub(crate) fn spawn_android(
     }
     #[cfg(target_arch = "x86_64")]
     return load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files, None);
+    // The checks of the package still expect the libraries for x86-64.
     #[cfg(not(target_arch = "x86_64"))]
     Err("AXE: x86-64 required")
 }
@@ -789,7 +790,7 @@ pub(crate) fn spawn_mac(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+/// 64-bit programs are those of this processor. On ARM64 they have its ABI.
 fn load_and_run_with_args_x86_64(
     path: &str,
     name: &str,
@@ -949,6 +950,7 @@ fn load_and_run_with_args_x86_64(
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
+    #[cfg(target_arch = "x86_64")]
     if !android && !is_mac {
         crate::syscall::handlers::capture::linux::started(tid, &load_path, args);
     }
@@ -974,6 +976,7 @@ fn load_and_run_with_args_x86_64(
         files.install(tid);
     }
 
+    #[cfg(target_arch = "x86_64")]
     crate::drivers::module::program::created(path, pd_phys.as_u64());
     crate::task::scheduler::wake_thread(tid);
     Ok(tid)

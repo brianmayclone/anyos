@@ -2,6 +2,9 @@
 //! intact, including the original program headers seen by ld.so via AT_PHDR.
 use super::{elf_class, is_elf, Elf64Header, Elf64Phdr, ELFCLASS32, ELFCLASS64};
 
+#[cfg(target_arch = "aarch64")]
+const EM_AARCH64: u16 = 183;
+
 pub(super) struct Layout {
     pub i386: bool,
     pub kind: u16,
@@ -19,6 +22,10 @@ impl Layout {
         let layout = match elf_class(data) {
             ELFCLASS64 if data.len() >= core::mem::size_of::<Elf64Header>() => {
                 let hdr = unsafe { &*data.as_ptr().cast::<Elf64Header>() };
+                #[cfg(target_arch = "aarch64")]
+                if hdr.e_machine != EM_AARCH64 {
+                    return Err("Not a program for ARM64");
+                }
                 Self {
                     i386: false,
                     kind: hdr.e_type,

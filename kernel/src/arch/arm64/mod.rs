@@ -3,6 +3,7 @@
 pub mod boot;
 pub mod context;
 pub mod cpu_features;
+pub mod hwcap;
 pub mod exceptions;
 mod faults;
 pub mod generic_timer;

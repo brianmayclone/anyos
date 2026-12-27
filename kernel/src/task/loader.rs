@@ -1715,11 +1715,10 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64) -> ! {
         "mov x27, #0",
         "mov x28, #0",
         "mov x29, #0",
-        "mov x30, {lr}",
         "eret",
         entry = in(reg) entry,
         sp = in(reg) user_stack,
-        lr = in(reg) user_lr,
+        in("x30") user_lr,
         options(noreturn)
     );
 }
