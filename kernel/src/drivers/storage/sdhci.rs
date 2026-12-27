@@ -530,6 +530,22 @@ fn sdhci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
 
 // ── Initialization ──────────────────────────────────────────────────────────
 
+/// Put the controller into its first state, without power for a card.
+fn set_up(mmio: u64) {
+    unsafe {
+        wr8(mmio, SDHCI_SOFTWARE_RESET, RESET_ALL);
+        for _ in 0..100_000 {
+            if rd8(mmio, SDHCI_SOFTWARE_RESET) == 0 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        wr8(mmio, SDHCI_TIMEOUT_CONTROL, 0x0E); // the longest one
+        wr32(mmio, SDHCI_INT_ENABLE, 0x00FF_00FF); // all normal and error states
+        wr32(mmio, SDHCI_SIGNAL_ENABLE, 0); // asked for, no interrupts
+    }
+}
+
 pub fn init_and_register(pci: &PciDevice) -> bool {
     let bar0 = (pci.bars[0] & !0xF) as u64;
     if bar0 == 0 {
@@ -550,31 +566,9 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
 
     crate::serial_println!("  SDHCI: version={:#06x} caps={:#010x}", version, caps);
 
-    // Reset controller
-    unsafe {
-        wr8(mmio, SDHCI_SOFTWARE_RESET, RESET_ALL);
-    }
-    for _ in 0..100_000 {
-        if unsafe { rd8(mmio, SDHCI_SOFTWARE_RESET) } == 0 {
-            break;
-        }
-        core::hint::spin_loop();
-    }
-
-    // Set timeout
-    unsafe {
-        wr8(mmio, SDHCI_TIMEOUT_CONTROL, 0x0E);
-    } // Max timeout
-
+    set_up(mmio);
     let field = (caps >> 8) & if version & 0xFF >= 2 { 0xFF } else { 0x3F };
     let base_mhz = if field == 0 { 50 } else { field };
-
-    // Enable interrupts
-    unsafe {
-        wr32(mmio, SDHCI_INT_ENABLE, 0x00FF_00FF); // All normal + error interrupts
-        wr32(mmio, SDHCI_SIGNAL_ENABLE, 0); // Polling mode (no IRQ signal)
-    }
-
     let mut sd = SdhciController {
         mmio,
         irq,
@@ -688,6 +682,30 @@ pub(crate) fn read_only(disk: u8) -> bool {
     disk == DISK && present() && SDHCI_STATE.lock().as_ref().is_some_and(|sd| sd.card_inserted && sd.locked)
 }
 
+/// Does a file system on the card belong to the running system?
+pub(crate) fn mounted() -> bool {
+    let ids: alloc::vec::Vec<u32> =
+        super::blockdev::list_devices().iter().filter(|d| owns(d.disk_id)).map(|d| d.id as u32).collect();
+    crate::fs::vfs::mounted(&ids)
+}
+
+/// The reader has no power, or has not been set up again.
+static RESTING: AtomicBool = AtomicBool::new(false);
+pub(crate) fn rest() {
+    if let Some(sd) = SDHCI_STATE.lock().as_mut() {
+        RESTING.store(true, Ordering::Release);
+        sd.card_inserted = false;
+        set_up(sd.mmio);
+    }
+}
+/// The worker then finds the card as if it had just been inserted.
+pub(crate) fn wake() {
+    if let Some(sd) = SDHCI_STATE.lock().as_ref() {
+        set_up(sd.mmio);
+        RESTING.store(false, Ordering::Release);
+    }
+}
+
 /// Notices cards that are inserted and pulled out.
 pub(crate) extern "C" fn worker() {
     use super::blockdev;
@@ -697,8 +715,11 @@ pub(crate) extern "C" fn worker() {
     let mut leave = false;
     loop {
         crate::task::scheduler::sleep_until(hal::timer_current_ticks().wrapping_add((hal::timer_frequency_hz() as u32 / 4).max(1)));
-        let Some(mmio) = SDHCI_STATE.lock().as_ref().map(|sd| sd.mmio) else { return };
-        let gone = !inserted(mmio) || unsafe { rd32(mmio, SDHCI_INT_STATUS) } & INT_CARD_REMOVE != 0;
+        let Some((mmio, usable)) = SDHCI_STATE.lock().as_ref().map(|sd| (sd.mmio, sd.card_inserted)) else { return };
+        if RESTING.load(Ordering::Acquire) {
+            continue;
+        }
+        let gone = published && !usable || !inserted(mmio) || unsafe { rd32(mmio, SDHCI_INT_STATUS) } & INT_CARD_REMOVE != 0;
         let ejected = published && blockdev::find_device(DISK, None).is_none();
         if gone || ejected {
             if let Some(sd) = SDHCI_STATE.lock().as_mut() {

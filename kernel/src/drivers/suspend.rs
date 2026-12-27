@@ -101,6 +101,13 @@ static KNOWN: &[Ops] = &[
         late: rts522a::native::wake,
         ..PASSIVE
     },
+    Ops {
+        name: "SDHCI SD Card Reader",
+        busy: storage::sdhci::mounted,
+        early: storage::sdhci::rest,
+        late: storage::sdhci::wake,
+        ..PASSIVE
+    },
     Ops { name: "TPM 2.0 *", early: crate::arch::x86::acpi::tpm2::rest, ..PASSIVE },
     // Registers of these are read or set up again with every access.
     Ops { name: "PS/2 Mouse", ..PASSIVE },
