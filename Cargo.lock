@@ -3552,6 +3552,7 @@ dependencies = [
  "libdisplay_client",
  "libimage_client",
  "libkeyring",
+ "libopen",
  "libtls",
 ]
 

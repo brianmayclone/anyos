@@ -23,6 +23,7 @@ pub fn builtin_pages() -> Vec<PageEntry> {
         (Dock, "Dock", "layout-bottombar", "Desktop", "position zoom auto hide icons ausblenden symbole"),
         (Rdp, "Remote Desktop (RDP)", "screen-share", "Desktop", "rdp remote desktop remote access screen sharing fernzugriff fernsteuerung bildschirmfreigabe port 3389 tls"),
         (Apps, "Apps", "apps", "Desktop", "applications permissions programmes anwendungen berechtigungen"),
+        (FileTypes, "File Types", "file", "Desktop", "default programs open with extension double click dateitypen standardprogramme öffnen endung doppelklick"),
         (Devices, "Devices", "devices", "Hardware", "drivers hardware usb pci graphics treiber geräte"),
         (Bluetooth, "Bluetooth", "bluetooth", "Hardware", "bluetooth pairing headset headphones kopplung koppeln maus tastatur kopfhörer"),
         (Network, "Network", "world", "Hardware", "internet ethernet ip dhcp dns netzwerk"),

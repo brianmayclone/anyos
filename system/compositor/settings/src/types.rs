@@ -17,6 +17,7 @@ pub enum BuiltinId {
     Dock,
     Sound,
     Apps,
+    FileTypes,
     Devices,
     Keyboard,
     Mouse,

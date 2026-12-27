@@ -16,12 +16,15 @@ pub struct Program {
     pub fits: bool,
 }
 
-/// The program that opens an ending.
-pub struct Default {
+/// An ending with the programs that can open it.
+pub struct FileType {
     pub ending: String,
+    /// The program that opens it now. Empty if the user is asked.
     pub app: String,
-    /// The user chose it.
-    pub chosen: bool,
+    /// The program without a choice of the user, or empty
+    pub usual: String,
+    /// `app` and `usual` are among them.
+    pub programs: Vec<Program>,
 }
 
 /// Ending and MIME type of a file, in lower case. `mime` can be empty.
@@ -91,50 +94,89 @@ pub fn programs_for_folder(ending: &str) -> (Vec<Program>, bool) {
 }
 
 fn programs(client: &mut ConfClient, fit: impl Fn(&str) -> Fit) -> Vec<Program> {
+    fitting(&records(client), fit)
+}
+
+fn fitting(records: &[(Program, String)], fit: impl Fn(&str) -> Fit) -> Vec<Program> {
     let mut found: Vec<Program> = Vec::new();
-    for scope in SCOPES {
-        let items = client.list(scope, types::PROGRAMS).unwrap_or_default();
-        for item in &items {
-            let Some(record) = item.path.strip_suffix("/opens") else { continue };
-            let Some(ConfValue::String(opens)) = &item.value else { continue };
-            let fit = fit(opens);
-            let value = |name: &str| {
-                let path = format!("{record}/{name}");
-                items.iter().find(|item| item.path == path).cloned().and_then(text)
-            };
-            let (Some(app), Some(name)) = (value("app"), value("name")) else { continue };
-            if fit != Fit::No && exists(&app) {
-                found.push(Program { app, name, fits: fit == Fit::Type });
-            }
+    for (program, opens) in records {
+        let fit = fit(opens);
+        if fit != Fit::No {
+            found.push(Program { fits: fit == Fit::Type, ..program.clone() });
         }
     }
     found.sort_by(|a, b| b.fits.cmp(&a.fits).then_with(|| a.name.cmp(&b.name)));
     found
 }
 
-/// All endings with a program, sorted.
-pub fn defaults() -> Vec<Default> {
-    let mut all: Vec<Default> = Vec::new();
-    let mut add = |ending: &str, app: &str, chosen: bool| {
-        if !app.is_empty() && (!chosen || !types::is_fixed(ending)) && exists(app) && !all.iter().any(|d| d.ending == ending) {
-            all.push(Default { ending: ending.into(), app: app.into(), chosen });
-        }
-    };
-    if let Some(mut client) = client() {
-        for scope in SCOPES {
-            for item in client.list(scope, "files/defaults/ext").unwrap_or_default() {
-                let ending = item.path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-                if let Some(app) = text(item) {
-                    add(&ending, &app, scope == RegistryScope::User);
-                }
+/// All programs that are still there, with what they open.
+fn records(client: &mut ConfClient) -> Vec<(Program, String)> {
+    let mut found = Vec::new();
+    for scope in SCOPES {
+        let items = client.list(scope, types::PROGRAMS).unwrap_or_default();
+        for item in &items {
+            let Some(record) = item.path.strip_suffix("/opens") else { continue };
+            let Some(ConfValue::String(opens)) = &item.value else { continue };
+            let value = |name: &str| {
+                let path = format!("{record}/{name}");
+                items.iter().find(|item| item.path == path).cloned().and_then(text)
+            };
+            let (Some(app), Some(name)) = (value("app"), value("name")) else { continue };
+            if exists(&app) {
+                found.push((Program { app, name, fits: false }, opens.clone()));
             }
         }
     }
-    for entry in icons::MimeDb::load().entries() {
-        add(&entry.ext, &entry.app, false);
-    }
-    all.sort_by(|a, b| a.ending.cmp(&b.ending));
-    all
+    found
+}
+
+/// All endings that a program opens, sorted. Fixed ones are left out.
+pub fn file_types() -> Vec<FileType> {
+    let Some(mut client) = client() else { return Vec::new() };
+    let records = records(&mut client);
+    let [mine, system] = SCOPES.map(|scope| defaults(&mut client, scope));
+    let table = icons::MimeDb::load();
+    let mut endings: Vec<String> = mine.iter().chain(&system).map(|(ending, _)| ending.clone()).collect();
+    endings.extend(table.entries().iter().filter(|entry| !entry.app.is_empty()).map(|entry| entry.ext.clone()));
+    endings.extend(records.iter().flat_map(|(_, opens)| types::endings(opens)));
+    endings.retain(|ending| !types::is_fixed(ending));
+    endings.sort();
+    endings.dedup();
+    let of = |list: &[(String, String)], ending: &str| {
+        list.iter().find(|(e, app)| e == ending && exists(app)).map(|(_, app)| app.clone())
+    };
+    endings
+        .into_iter()
+        .filter_map(|ending| {
+            let mime = types::mime_of(&ending);
+            let mut programs = fitting(&records, |opens| types::fit(opens, &ending, mime));
+            let mut exact = programs.iter().filter(|program| program.fits);
+            let only = exact.next().filter(|_| exact.next().is_none()).map(|program| program.app.clone());
+            let usual = of(&system, &ending)
+                .or_else(|| table.app_for_ext(&ending).filter(|app| exists(app)).map(String::from))
+                .or(only)
+                .unwrap_or_default();
+            let app = of(&mine, &ending).unwrap_or_else(|| usual.clone());
+            for app in [&usual, &app] {
+                if !app.is_empty() && !programs.iter().any(|program| program.app == *app) {
+                    let name = icons::app_bundle_name(app);
+                    programs.insert(0, Program { app: app.clone(), name, fits: true });
+                }
+            }
+            (!programs.is_empty()).then_some(FileType { ending, app, usual, programs })
+        })
+        .collect()
+}
+
+fn defaults(client: &mut ConfClient, scope: RegistryScope) -> Vec<(String, String)> {
+    let items = client.list(scope, "files/defaults/ext").unwrap_or_default();
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let ending = item.path.rsplit('/').next()?.to_ascii_lowercase();
+            Some((ending, text(item)?))
+        })
+        .collect()
 }
 
 /// The choice of the user: always open this ending with `app`.
@@ -152,6 +194,12 @@ pub fn reset_default(ending: &str) -> bool {
     let ending = ending.to_ascii_lowercase();
     let (Some(path), Some(mut client)) = (ending_path(&ending), client()) else { return false };
     client.del(RegistryScope::User, &path).is_ok()
+}
+
+/// Whether the user chose a program for this ending.
+pub fn is_chosen(ending: &str) -> bool {
+    let path = ending_path(&ending.to_ascii_lowercase());
+    path.zip(client()).is_some_and(|(path, mut client)| client.get(RegistryScope::User, &path).is_ok())
 }
 
 /// Tells confd that a bundle was installed, changed or removed. It reads the

@@ -14,6 +14,7 @@ something is.
 | Dock | Place, size, automatic hiding |
 | Remote Desktop (RDP) | Access from another computer. Leave it off if you do not need it. |
 | Apps | Installed programs and what they may do |
+| File Types | Which program opens a file when you double-click it |
 | Devices | Hardware and printers |
 | Bluetooth | Pair headphones and other devices |
 | Network | Wi-Fi, cable, addresses |

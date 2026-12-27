@@ -106,6 +106,8 @@ libopen::open_as(path, "image/png")      // with a MIME type
 libopen::ui::open(path) -> Opened        // with questions and messages
 libopen::registry::programs_for(ending, mime)  // for "Open With"
 libopen::registry::set_default(ending, app)  // "Always open with"
+libopen::registry::reset_default(ending)     // back to the default of the system
+libopen::registry::file_types()              // for Settings, "File Types"
 libopen::registry::refresh(bundle)       // after installing or removing
 ```
 

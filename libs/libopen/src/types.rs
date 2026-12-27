@@ -88,6 +88,14 @@ pub fn fit(opens: &str, ending: &str, mime: &str) -> Fit {
     opens.split(' ').map(one).max().unwrap_or(Fit::No)
 }
 
+/// The endings of files that `opens` names, without folders.
+pub fn endings(opens: &str) -> impl Iterator<Item = String> + '_ {
+    opens.split(' ').filter_map(|entry| {
+        let name = entry.strip_prefix('.')?.split('=').next()?;
+        (!name.ends_with('/')).then(|| name.into())
+    })
+}
+
 /// Whether an ending can be stored.
 pub fn is_ending(ending: &str) -> bool {
     ending.len() <= 32 && is_name(ending)
@@ -192,6 +200,7 @@ mod tests {
         assert!(fits_folder(&folders, "rtfd") && fits_folder(&folders, "band"));
         assert!(!fits_folder(&folders, "drp") && !fits_folder(&folders, "") && !fits_folder("*", "band"));
         assert_eq!(fit(&folders, "band", ""), Fit::No);
+        assert_eq!(endings(".a=b/c .rtfd/ image/png * .d").collect::<Vec<_>>(), ["a", "d"]);
         assert!(is_fixed("DMG") && !is_fixed("png"));
     }
 

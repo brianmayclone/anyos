@@ -20,6 +20,7 @@ mod page_devices;
 mod page_display;
 mod page_display_multimon;
 mod page_dock;
+mod page_file_types;
 mod page_general;
 mod page_keyboard;
 mod page_mouse;
@@ -474,6 +475,7 @@ fn build_page(idx: usize) {
         BuiltinId::Dock => page_dock::build(scroll),
         BuiltinId::Sound => page_sound::build(scroll, &mut s.mixer_watch),
         BuiltinId::Apps => page_apps::build(scroll),
+        BuiltinId::FileTypes => page_file_types::build(scroll),
         BuiltinId::Devices => page_devices::build(scroll, &mut s.media_watch),
         BuiltinId::Keyboard => page_keyboard::build(scroll),
         BuiltinId::Mouse => page_mouse::build(scroll),
