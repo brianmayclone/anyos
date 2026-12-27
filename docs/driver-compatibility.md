@@ -288,7 +288,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-stoney"></a>
 ### AMD GCN 3 Stoney Ridge
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Stoney Ridge`
 - **Device IDs** `1002:98E4`
@@ -299,7 +299,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-polaris-10"></a>
 ### AMD Polaris 10 and 20
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Ellesmere`, `RX 470`, `RX 480`, `RX 570`, `RX 580`, `RX 590`, `Radeon Pro WX 7100`
 - **Device IDs** `1002:67C0`, `1002:67C1`, `1002:67C2`, `1002:67C4`, `1002:67C7`, `1002:67C8`, `1002:67C9`, `1002:67CA`, `1002:67CC`, `1002:67CF`, `1002:67D0`, `1002:67DF`, `1002:6FDF`
@@ -310,7 +310,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-polaris-11"></a>
 ### AMD Polaris 11
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Baffin`, `RX 460`, `RX 560`, `RX 560X`, `Radeon Pro WX 4100`
 - **Device IDs** `1002:67E0`, `1002:67E1`, `1002:67E3`, `1002:67E7`, `1002:67E8`, `1002:67E9`, `1002:67EB`, `1002:67EF`, `1002:67FF`
@@ -321,7 +321,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-polaris-12"></a>
 ### AMD Polaris 12
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Lexa`, `Radeon 540X`, `RX 550`, `RX 640`, `Radeon PRO WX 3200`
 - **Device IDs** `1002:6980`, `1002:6981`, `1002:6985`, `1002:6986`, `1002:6987`, `1002:6995`, `1002:6997`, `1002:699F`
@@ -332,7 +332,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-cyan-skillfish"></a>
 ### AMD RDNA 1 Cyan Skillfish
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Cyan Skillfish`, `BC-250`
 - **Device IDs** `1002:13FE`, `1002:143F`
@@ -343,7 +343,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-10"></a>
 ### AMD RDNA 1 Navi 10
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 10`, `RX 5600 XT`, `RX 5700 XT`
 - **Device IDs** `1002:7310`, `1002:7312`, `1002:7318`, `1002:7319`, `1002:731A`, `1002:731B`, `1002:731E`, `1002:731F`
@@ -354,7 +354,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-12"></a>
 ### AMD RDNA 1 Navi 12
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 12`, `Pro 5600M`
 - **Device IDs** `1002:7360`, `1002:7362`
@@ -365,7 +365,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-14"></a>
 ### AMD RDNA 1 Navi 14
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 14`, `RX 5500`, `RX 5500M`
 - **Device IDs** `1002:7340`, `1002:7341`, `1002:7347`, `1002:734F`
@@ -376,7 +376,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-mendocino"></a>
 ### AMD RDNA 2 Mendocino
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Mendocino`, `Radeon 610M`
 - **Device IDs** `1002:1506`
@@ -387,7 +387,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-21"></a>
 ### AMD RDNA 2 Navi 21
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 21`, `RX 6800`, `RX 6900 XT`, `RX 6950 XT`
 - **Device IDs** `1002:73A0`, `1002:73A1`, `1002:73A2`, `1002:73A3`, `1002:73A5`, `1002:73A8`, `1002:73A9`, `1002:73AB`, `1002:73AC`, `1002:73AD`, `1002:73AE`, `1002:73AF`, `1002:73BF`
@@ -398,7 +398,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-22"></a>
 ### AMD RDNA 2 Navi 22
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 22`, `RX 6700 XT`, `RX 6800M`
 - **Device IDs** `1002:73C0`, `1002:73C1`, `1002:73C3`, `1002:73DA`, `1002:73DB`, `1002:73DC`, `1002:73DD`, `1002:73DE`, `1002:73DF`
@@ -409,7 +409,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-23"></a>
 ### AMD RDNA 2 Navi 23
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 23`, `RX 6600`, `RX 6600M`, `RX 6800S`
 - **Device IDs** `1002:73E0`, `1002:73E1`, `1002:73E2`, `1002:73E3`, `1002:73E8`, `1002:73E9`, `1002:73EA`, `1002:73EB`, `1002:73EC`, `1002:73ED`, `1002:73EF`, `1002:73FF`
@@ -420,7 +420,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-24"></a>
 ### AMD RDNA 2 Navi 24
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 24`, `RX 6400`, `RX 6500 XT`, `RX 6500M`
 - **Device IDs** `1002:7420`, `1002:7421`, `1002:7422`, `1002:7423`, `1002:7424`, `1002:743F`
@@ -431,7 +431,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-raphael-granite-ridge"></a>
 ### AMD RDNA 2 Raphael / Granite Ridge
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Raphael`, `Granite Ridge`
 - **Device IDs** `1002:13C0`, `1002:164E`
@@ -442,7 +442,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-rembrandt"></a>
 ### AMD RDNA 2 Rembrandt
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Rembrandt`, `Radeon 680M`
 - **Device IDs** `1002:164D`, `1002:1681`
@@ -453,7 +453,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-van-gogh"></a>
 ### AMD RDNA 2 Van Gogh
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Van Gogh`
 - **Device IDs** `1002:163F`
@@ -464,7 +464,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-hawk-point"></a>
 ### AMD RDNA 3 Hawk Point
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Hawk Point`
 - **Device IDs** `1002:1900`, `1002:1901`
@@ -475,7 +475,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-31"></a>
 ### AMD RDNA 3 Navi 31
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 31`, `RX 7900 XT`, `RX 7900 XTX`, `RX 7900 GRE`, `RX 7900M`
 - **Device IDs** `1002:744C`
@@ -486,7 +486,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-32"></a>
 ### AMD RDNA 3 Navi 32
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 32`, `RX 7700 XT`, `RX 7800 XT`
 - **Device IDs** `1002:747E`
@@ -497,7 +497,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-33"></a>
 ### AMD RDNA 3 Navi 33
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 33`, `RX 7600`, `RX 7600M`, `RX 7700S`
 - **Device IDs** `1002:73F0`, `1002:7480`, `1002:7483`
@@ -508,7 +508,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-phoenix-and-phoenix-2"></a>
 ### AMD RDNA 3 Phoenix and Phoenix 2
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Phoenix`, `Phoenix 2`, `Radeon 780M`
 - **Device IDs** `1002:15BF`, `1002:15C8`
@@ -519,7 +519,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-krackan"></a>
 ### AMD RDNA 3.5 Krackan
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Krackan`, `Radeon 840M`, `Radeon 860M`
 - **Device IDs** `1002:1114`
@@ -530,7 +530,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-strix-halo"></a>
 ### AMD RDNA 3.5 Strix Halo
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Strix Halo`, `Radeon 8060S`, `Radeon 8050S`
 - **Device IDs** `1002:1586`
@@ -541,7 +541,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-strix-point"></a>
 ### AMD RDNA 3.5 Strix Point
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Strix Point`, `Radeon 890M`, `Radeon 880M`
 - **Device IDs** `1002:150E`
@@ -552,7 +552,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-44"></a>
 ### AMD RDNA 4 Navi 44
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 44`, `RX 9060 XT`
 - **Device IDs** `1002:7590`
@@ -563,7 +563,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-48"></a>
 ### AMD RDNA 4 Navi 48
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. The recorded tests cover compute programs and queues on the host, not a picture. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 48`, `RX 9070`, `RX 9070 XT`, `RX 9070 GRE`
 - **Device IDs** `1002:7550`
@@ -574,7 +574,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-vega-m"></a>
 ### AMD Radeon RX Vega M
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Polaris 22`, `RX Vega M GH`, `RX Vega M GL`
 - **Device IDs** `1002:694C`, `1002:694E`, `1002:694F`
@@ -585,7 +585,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-vega-10"></a>
 ### AMD Vega 10
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Vega 10`, `RX Vega 56`, `RX Vega 64`, `Radeon Vega Frontier Edition`
 - **Device IDs** `1002:6860`, `1002:6861`, `1002:6862`, `1002:6863`, `1002:6864`, `1002:6867`, `1002:6868`, `1002:6869`, `1002:686A`, `1002:686B`, `1002:686C`, `1002:686D`, `1002:686E`, `1002:686F`, `1002:687F`
@@ -596,7 +596,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-vega-12"></a>
 ### AMD Vega 12
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Vega 12`, `Radeon Pro Vega 20`
 - **Device IDs** `1002:69A0`, `1002:69A1`, `1002:69A2`, `1002:69A3`, `1002:69AF`
@@ -607,7 +607,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-vega-20"></a>
 ### AMD Vega 20
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Vega 20`, `Radeon VII`, `Radeon Pro VII`
 - **Device IDs** `1002:66A0`, `1002:66A1`, `1002:66A2`, `1002:66A3`, `1002:66A4`, `1002:66A7`, `1002:66AF`
@@ -618,7 +618,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-raven"></a>
 ### AMD Vega Raven Ridge, Picasso and Raven 2
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Raven Ridge`, `Picasso`, `Raven 2`, `Radeon Vega Series`
 - **Device IDs** `1002:15D8`, `1002:15DD`
@@ -629,7 +629,7 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-renoir"></a>
 ### AMD Vega Renoir, Lucienne, Cezanne and Barcelo
 
-The normal start keeps the picture of the firmware, without graphics acceleration. The start menu entry "AMD 3D driver test" loads AMD's open driver with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. It has not run on a card of this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Renoir`, `Lucienne`, `Cezanne`, `Barcelo`, `Radeon Vega Series`
 - **Device IDs** `1002:15E7`, `1002:1636`, `1002:1638`, `1002:164C`

@@ -23,6 +23,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests/compat"), str(ROOT / "tests/drivers")]
 import linux_gui
+from intel_boot import entry_keys
 
 CARDS = {"intel": ("i915.mod", ["intel_gpu.py", "--fault", "gone"]),
          "amd": ("amdgpu.mod", ["dead_card.py", "--card", "1002:73bf"]),
@@ -60,7 +61,7 @@ def later(args, disk, card, keys):
     linux_gui.Guest = Guest
     try:
         for start in range(3):
-            with card(), linux_gui.boot(args, overlay, fresh=not start, boot_keys=keys if start else ("v",)):
+            with card(), linux_gui.boot(args, overlay, fresh=not start, boot_keys=keys() if start else ("v",)):
                 pass
     finally:
         disk.unlink(missing_ok=True)
@@ -134,12 +135,13 @@ def main():
                 self.key(key)
             super().open_terminal()
 
-    keys = ("esc", *["down"] * 20, *["up"] * (1 if args.card == "amd" else 3), "ret")  # NVIDIA in place of Intel
+    keys = lambda: entry_keys(  # NVIDIA in place of Intel
+        args.output / "verify.log", f"anyOS ({'AMD' if args.card == 'amd' else 'Intel'} 3D driver test)")
     if args.later:
         return later(args, disk, card, keys)
     linux_gui.Guest = Guest
     try:
-        with card(), linux_gui.boot(args, disk, fresh=True, boot_keys=keys) as guest:
+        with card(), linux_gui.boot(args, disk, fresh=True, boot_keys=keys()) as guest:
             guest.screenshot("desktop")
     finally:
         disk.unlink(missing_ok=True)

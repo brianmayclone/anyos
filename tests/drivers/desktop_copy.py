@@ -158,7 +158,8 @@ def main():
         while not socket.exists():
             linux_gui.check(model.poll() is None, "the model did not start")
             time.sleep(.05)
-        keys = ("esc", *["down"] * 20, *["up"] * (1 if args.card == "amd" else 3), "ret")
+        keys = intel_boot.entry_keys(args.output / "verify.log",
+                                     f"anyOS ({'AMD' if args.card == 'amd' else 'Intel'} 3D driver test)")
         with linux_gui.boot(args, disk, fresh=True, boot_keys=keys, qmp=args.output / "qmp") as guest:
             good &= look("login")
             if args.load:

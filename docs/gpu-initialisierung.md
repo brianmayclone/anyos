@@ -464,6 +464,16 @@ python3 tests/drivers/intel_boot.py --build build --output build/intel \
     --desktop SYSROOT --module build/amdgpu/i915.mod
 ```
 
+Das Startmenü zeigt „Intel 3D driver test“ und „AMD 3D driver test“ nur, wenn das passende
+Modul in `ANYOS_DRIVER_MODULES` steht. Der Bootloader schreibt die angebotenen Zeilen in das
+serielle Protokoll (`[UEFI] Start menu: …`), danach richten sich die Tests.
+
+Dateien der Vorlagen ohne jede Lizenzangabe ersetzt der Bau durch eigene: `devices.c`,
+`drm_os_freebsd.h` und `ttm_sysctl_freebsd.h` in `drivers/gpu/linux` sowie `gmch.c` und
+`i915_trace.h` in `drivers/gpu/intel/linux`. Welche übrig sind, steht nach dem Bau in
+`without-licence.txt`. Karten vor Sandy Bridge lehnt `gmch.c` ab: Ihre Seitentabelle liegt im
+Chipsatz, und dafür gibt es in anyOS keinen Treiber.
+
 Der Test wählt den Menüpunkt und prüft an der Nachbildung den Anmeldebildschirm auf dem
 eingebauten Display und auf einem Monitor. Ein weiterer Start (`module-lit`) übergibt ein
 eingebautes Display, das schon leuchtet und dessen Bild im reservierten Speicher liegt,

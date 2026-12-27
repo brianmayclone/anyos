@@ -40,8 +40,12 @@ drivers/gpu/drm/amd/amdgpu/amdgpu_vkms.h drivers/gpu/drm/i915/intel_uncore_trace
 drivers/gpu/drm/amd/include/ivsrcid/vcn/irqsrcs_vcn_5_0.h
 include/drm/drm_format_helper.h include/drm/drm_gem_ttm_helper.h
 include/drm/drm_gem_framebuffer_helper.h""".split()
+# Files without any licence. Ours are in drivers/gpu/linux and drivers/gpu/intel/linux.
+NO_LICENCE = """drivers/gpu/drm/drm_os_freebsd.c drivers/gpu/drm/drm_os_freebsd.h
+drivers/gpu/drm/i915/i915_trace.h drivers/gpu/drm/i915/intel_freebsd.c
+include/drm/ttm/ttm_sysctl_freebsd.h""".split()
 # Beside those: screens for a Linux console, a panic screen and a console client.
-LEFT_OUT = {Path(p).name for p in GPL_ONLY} | {
+LEFT_OUT = {Path(p).name for p in GPL_ONLY + NO_LICENCE} | {
     "amdgpu_vkms.c", "drm_format_helper.c", "drm_panic.c", "drm_client_setup.c", "linux_fb.c", "vt_drmfb.c",
     "intel_fbdev.c", "intel_fbdev_fb.c"}
 PARTS = {"drm": "drm", "ttm": "ttm", "dmabuf": "dmabuf"}
@@ -67,7 +71,7 @@ def patches(folder):
 def fetch(folder, url, commit, paths=None):
     state = commit + "".join("\n" + p for p in paths or [])
     if folder.name == "drm-kmod":
-        state += "".join("\n" + p for p in GPL_ONLY)
+        state += "".join("\n" + p for p in GPL_ONLY + NO_LICENCE)
     state += "".join("\n" + p.read_text() for p in patches(folder))
     if (folder / ".complete").exists() and (folder / ".complete").read_text() == state:
         return
@@ -80,7 +84,7 @@ def fetch(folder, url, commit, paths=None):
     run(*git, "fetch", "-q", "--depth", "1", "--filter=blob:none", url, commit)
     run(*git, "checkout", "-q", "--force", "FETCH_HEAD")
     if folder.name == "drm-kmod":
-        for path in GPL_ONLY:
+        for path in GPL_ONLY + NO_LICENCE:
             (folder / path).unlink()
     for patch in patches(folder):
         run(*git, "apply", patch)
@@ -285,7 +289,8 @@ class Build:
             if not spdx and not re.search("Permission is hereby granted|Redistribution and use|Permission to use, copy|[Pp]ublic domain", text):
                 if re.search("GNU General Public|GPL", text):
                     sys.exit(f"{path} mentions the GPL and no other licence")
-                unnamed.append(os.path.relpath(path, self.out))
+                if re.sub(r"/\*.*?\*/|\s", "", text, flags=re.S):  # many are empty
+                    unnamed.append(os.path.relpath(path, self.out))
         (self.out / "without-licence.txt").write_text("\n".join(unnamed) + "\n")
         with (self.out / f"{name}.licences.txt").open("w") as out:
             out.write(f"{name}.mod contains code from the files below. {MIT}\n\n{REST}\n")

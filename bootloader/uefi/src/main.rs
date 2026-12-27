@@ -262,6 +262,22 @@ const BOOT_ENTRIES: [BootEntry; 20] = [
     },
 ];
 
+/// Driver modules of this image, from CMake: "i915.mod;amdgpu.mod"
+const DRIVER_MODULES: &str = match option_env!("ANYOS_DRIVER_MODULES") {
+    Some(names) => names,
+    None => "",
+};
+
+/// Tests of a driver that is not in the image would test nothing.
+fn offered(entry: &BootEntry) -> bool {
+    let module = match entry.params {
+        b"bootlog gpu=i915" => "i915.mod",
+        b"bootlog gpu=amdgpu" => "amdgpu.mod",
+        _ => return true,
+    };
+    DRIVER_MODULES.split(';').any(|name| name == module)
+}
+
 enum BootDecision {
     Default,
     Menu,
@@ -882,21 +898,33 @@ fn poll_splash_key() -> Option<BootDecision> {
 }
 
 fn show_interactive_menu(screen: &screen::Screen) -> usize {
-    let titles = BOOT_ENTRIES.each_ref().map(|entry| language::t(entry.title));
+    let mut titles = [""; BOOT_ENTRIES.len()];
+    let mut entries = [0; BOOT_ENTRIES.len()];
+    let mut count = 0;
+    serial_print("[UEFI] Start menu:");
+    for (index, entry) in BOOT_ENTRIES.iter().enumerate().filter(|(_, entry)| offered(entry)) {
+        serial_print(if count == 0 { " " } else { " | " });
+        serial_print(entry.title);
+        titles[count] = language::t(entry.title);
+        entries[count] = index;
+        count += 1;
+    }
+    serial_print("\n");
+    let titles = &titles[..count];
     let mut selected = 0usize;
-    screen.menu(&titles, selected);
+    screen.menu(titles, selected);
     loop {
         let previous = selected;
         match wait_for_menu_key() {
             MenuKey::Up => selected = selected.saturating_sub(1),
-            MenuKey::Down => selected = (selected + 1).min(BOOT_ENTRIES.len() - 1),
-            MenuKey::Select => return selected,
-            MenuKey::Entry(index) => return index,
+            MenuKey::Down => selected = (selected + 1).min(count - 1),
+            MenuKey::Select => return entries[selected],
+            MenuKey::Entry(index) => return entries[index],
             MenuKey::Cancel => return 0,
             MenuKey::Ignored => {}
         }
         if selected != previous {
-            screen.select(&titles, previous, selected);
+            screen.select(titles, previous, selected);
         }
     }
 }

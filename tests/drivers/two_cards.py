@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests/compat"), str(ROOT / "tests/drivers")]
 import linux_gui
 from desktop_copy import size_program
+from intel_boot import entry_keys
 
 CARDS = {"intel": ["dead_card.py", "--card", "8086:191b"],
          "nvidia": ["dead_card.py", "--card", "10de:1436"]}
@@ -100,7 +101,9 @@ def main():
             super().open_terminal()
 
     linux_gui.Guest = Guest
-    keys = ("esc", *["down"] * 20, *["up"] * 5, "ret") if args.rest else ("v",)
+    keys = ("v",)
+    if args.rest:
+        keys = entry_keys(args.output / "verify.log", "anyOS (Second graphics chip asleep)")
     args.adjust_qemu = adjust
     good = True
     try:

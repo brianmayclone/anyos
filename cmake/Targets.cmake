@@ -407,10 +407,15 @@ else()
   message(STATUS "OVMF firmware not found at configure time; run-uefi needs ANYOS_OVMF_CODE")
 endif()
 
-# Build UEFI bootloader
+# Build UEFI bootloader. Its start menu offers only drivers that are in the image.
+set(UEFI_DRIVER_MODULES "")
+foreach(_module IN LISTS ANYOS_DRIVER_MODULES)
+  get_filename_component(_module "${_module}" NAME)
+  string(APPEND UEFI_DRIVER_MODULES "${_module}\\;")
+endforeach()
 add_custom_command(
   OUTPUT ${UEFI_BOOTLOADER_EFI}
-  COMMAND ${CMAKE_COMMAND} -E env "RUSTFLAGS=-Awarnings"
+  COMMAND ${CMAKE_COMMAND} -E env "RUSTFLAGS=-Awarnings" "ANYOS_DRIVER_MODULES=${UEFI_DRIVER_MODULES}"
     ${UEFI_CARGO_COMMAND} build --release --quiet
     --manifest-path ${CMAKE_SOURCE_DIR}/bootloader/uefi/Cargo.toml
     --target-dir ${CMAKE_BINARY_DIR}/uefi-boot

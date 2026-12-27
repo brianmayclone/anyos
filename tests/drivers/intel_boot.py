@@ -29,15 +29,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/compat"), str(ROOT / "tests/drivers")]
 from module_boot import build_image, vm_preview, vm_process
 
+CRASH = "KERNEL PANIC|End Crash Report|unrecoverable kernel fault"
 GOOD = r"fill, copy and CSB verified"
 DRAWN = GOOD + r"[\s\S]*pattern: 60 fills, copied true, 4800 of 4800 pixels, 0 outside"
 
 
 @contextlib.contextmanager
 def monitor_of(path):
-    with socket.socket(socket.AF_UNIX) as sock:
+    with socket.socket(socket.AF_UNIX) as sock, sock.makefile("rw") as stream:  # QEMU serves one at a time
         sock.connect(str(path))
-        stream = sock.makefile("rw")
 
         def ask(command, **arguments):
             stream.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
@@ -58,14 +58,46 @@ def move_mouse(path):
     time.sleep(2)
 
 
-def choose(path, log, picture, up):
-    """Opens the start menu and takes the entry `up` lines above the last one,
-    "No graphics acceleration". """
-    while "Querying GOP" not in log.read_text(errors="replace"):
+def crashing(module):
+    """The driver with an instruction that does not exist where it takes the card"""
+    data = bytearray(module)
+    with tempfile.NamedTemporaryFile() as copy:
+        copy.write(data)
+        copy.flush()
+        tell = lambda *command: subprocess.run([*command, copy.name], check=True, capture_output=True, text=True).stdout
+        text = next(w for w in (l.replace("[ ", "[").split() for l in tell("readelf", "-SW").splitlines()) if w[1:2] == [".text"])
+        place = next(int(w[0], 16) for w in map(str.split, tell("nm").splitlines()) if w[1:] == ["T", "i915_driver_probe"])
+    at = place - int(text[3], 16) + int(text[4], 16)
+    data[at:at + 2] = b"\x0f\x0b"
+    return data
+
+
+def told(log, pattern):
+    """Waits for a line of the boot loader."""
+    end = time.monotonic() + 30
+    while not (found := re.search(pattern, log.read_text(errors="replace"))):
+        if time.monotonic() > end:
+            raise RuntimeError(f"no {pattern!r} from the boot loader")
         time.sleep(.05)
+    return found
+
+
+def entry_keys(log, entry):
+    """The keys that take the start menu entry with this title. The menu only
+    offers what the image contains, so the boot loader tells its lines."""
+    yield "esc"
+    titles = told(log, r"Start menu: (.*)\r?\n")[1].strip().split(" | ")
+    if entry not in titles:
+        raise RuntimeError(f"the start menu does not offer {entry!r}")
+    yield from ["down"] * titles.index(entry) + ["ret"]
+
+
+def choose(path, log, picture, entry):
+    """Opens the start menu and takes the entry with this title."""
+    told(log, "Querying GOP")
     time.sleep(1)
     with monitor_of(path) as ask:
-        for key in ["esc"] + ["down"] * 20 + ["up"] * up + ["ret"]:
+        for key in entry_keys(log, entry):
             if key == "ret":
                 time.sleep(1)  # until the menu is drawn
                 ask("screendump", filename=str(picture), format="png")
@@ -79,9 +111,10 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
     log.write_bytes(b"")
     with (args.output / f"{name}-model.log").open("w") as out:
         card = subprocess.Popen([sys.executable, ROOT / "tests/drivers" / card, "--socket", sock, "--picture",
-                                 args.output / f"{name}.png", "--id", args.id, *model], stdout=out, stderr=out)
+                                 args.output / f"{name}.png", "--id", args.id, *model] if model is not None else ["true"],
+                                stdout=out, stderr=out)
         try:
-            while not sock.exists():
+            while model is not None and not sock.exists():
                 time.sleep(.05)
             command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "2048",
                        "-machine", "q35,memory-backend=ram", "-global", "q35-pcihost.pci-hole64-size=0", "-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0", "-display", "none", "-vga", "std", "-nic", "none",
@@ -90,27 +123,34 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
                        "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                        "-drive", f"if=none,id=os,format=raw,cache=unsafe,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
                        "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
+            if model is None:  # a computer without the card
+                del command[-2:]
             monitor = work / "qmp"
-            up = {"menu": 0, "pointer": 2, "module": 3, "2d": 4}.get(name.split("-")[0])
-            if up is not None:
+            entry = {"menu": "anyOS (No graphics acceleration)", "pointer": "anyOS (Intel hardware pointer test)",
+                     "module": "anyOS (Intel 3D driver test)",
+                     "2d": "anyOS (Intel 2D acceleration test)"}.get(name.split("-")[0])
+            if entry or args.module:
                 command += ["-qmp", f"unix:{monitor},server=on,wait=off"]
             attach = vm_preview.standalone_monitor(command)
             start, result = time.monotonic(), "timeout"
             with vm_process(command) as vm:
                 attach(vm, log)
-                if up is not None:
-                    choose(monitor, log, (args.output / f"{name}-menu.png").resolve(), up)
+                if entry:
+                    choose(monitor, log, (args.output / f"{name}-menu.png").resolve(), entry)
                 while time.monotonic() - start < args.limit and vm.poll() is None:
                     text = log.read_text(errors="replace")
-                    if re.search("KERNEL PANIC|FATAL|No bootable option|End Crash Report", text):
+                    if stop != CRASH and re.search(CRASH + "|FATAL|No bootable option", text):
                         result = "panic"
                         break
                     if re.search(stop or expect, text):
                         result = "PASS"
                         break
                     time.sleep(.02)
-                if result == "PASS" and name.startswith("module"):
+                if result == "PASS" and args.module and not stop:
                     time.sleep(20)  # until the login screen stands
+                    if model is None:
+                        with monitor_of(monitor) as ask:
+                            ask("screendump", filename=str((args.output / f"{name}.png").resolve()), format="png")
                 if result == "PASS" and name.startswith(("pointer", "module")):
                     move_mouse(monitor)
                 if stop:
@@ -133,7 +173,15 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
         level = {"module": "80", "module-lit": "40", "module-hang": "40"}.get(name)
         # The test pattern has a few hundred colours.
         return bool(seen) and int(seen[1]) > 1000 and (level is None or bool(light) and light[1] == level)
-    if result == "PASS" and name in ("module-gone", "module-deaf", "module-slow"):  # the screen was left alone
+    if result == "PASS" and args.module and model is None:
+        from two_cards import colours
+        shown = colours(args.output / f"{name}.png")
+        print("         colours on the screen:", shown)
+        return shown > 200
+    if result == "PASS" and name.startswith("normal") and args.module and "Module i915" in log.read_text(errors="replace"):
+        print("         the usual start touched the driver")
+        return False
+    if result == "PASS" and name in ("module-gone", "module-deaf", "module-slow") or name.startswith("normal") and args.module:  # the screen was left alone
         told = (args.output / f"{name}-model.log").read_text()
         return ("of the firmware" in told and "switched off 0 times" in told and "built-in display: on" in told
                 and "backlight: 40%" in told)
@@ -153,6 +201,8 @@ def main():
     p.add_argument("--desktop", type=Path, metavar="SYSROOT", help="compare the desktop with and without the card")
     p.add_argument("--module", type=Path, help="i915.mod, tested as the start menu offers it, needs --desktop."
                    " With an empty file the desktop has to start without it")
+    p.add_argument("--crash", action="store_true", help="the driver crashes, the usual start afterwards must not mind."
+                   " Needs state.json of an earlier run in --output")
     p.add_argument("--limit", type=float, default=60, help="seconds for each start")
     p.add_argument("--id", default="9b41", help="device ID of the model")
     p.add_argument("--only", help="regular expression for the names of the checks")
@@ -161,8 +211,9 @@ def main():
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Intel 2D start")
     ran = r"[\s\S]*2D acceleration after 20 s: "
     off = "off after failed starts"
+    usual = "2D acceleration: only starts from its entry in the start menu"
     checks = [
-        ("normal", "2D acceleration: only starts from its entry in the start menu", ["--firmware"], None),
+        ("normal", usual, ["--firmware"], None),
         ("2d-firmware", DRAWN + ran + "running", ["--firmware"], None),
         ("2d-settings", DRAWN + ran + "running", ["--firmware", "c4902030"], None),
         ("2d-tiled", r"ctl=84000400" + ran + r"firmware picture is tiled or compressed\s[\s\S]*ctl=84000400[\s\S]*wanted: ", ["--firmware", "84000400"], None),
@@ -177,7 +228,9 @@ def main():
          ["--firmware", "--notebook", "--fault", "hang"], None),
         ("2d-lose", r"first copy on the screen: correct" + ran + "BCS submission or completion lost",
          ["--firmware", "--notebook", "--fault", "lose"], None),
+        ("normal-after-hang", usual, ["--firmware"], None),
         ("2d-freeze1", "", ["--firmware"], GOOD),
+        ("normal-after-freeze", usual, ["--firmware"], None),  # and does not forget the failed attempt
         ("2d-freeze2", "", ["--firmware"], GOOD),
         ("2d-after", off, ["--firmware"], None),
         ("2d-again", off, ["--firmware"], None),
@@ -202,6 +255,11 @@ def main():
                    ["--panel", "--lit", state, "--fault", "deaf"], None),
                   ("module-slow", without + r"[\s\S]*too late, the desktop uses the screen|too late, the desktop"
                    r" uses the screen[\s\S]*Userspace started", ["--panel", "--lit", state, "--fault", "slow"], None)]
+        checks[1:1] = [("normal", "Userspace started", ["--panel", "--lit", state], None)]
+        checks.append(("module-nocard", r"gpu=i915[\s\S]*Userspace started", None, None))
+        if args.crash:
+            checks = [("module-crash", "", ["--panel", "--lit", state], CRASH),
+                      ("normal-after-crash", *checks[1][1:])]
         if args.module.stat().st_size == 0:
             checks = [("module-broken", r"Module i915: [\s\S]*no picture for the desktop[\s\S]*Userspace started", [], None)]
     good = True
@@ -211,6 +269,8 @@ def main():
             place = args.desktop / "System/Drivers/modules"
             place.mkdir(parents=True, exist_ok=True)
             shutil.copy(args.module, place / "i915.mod")
+            if args.crash:
+                (place / "i915.mod").write_bytes(crashing(args.module.read_bytes()))
         if args.desktop:
             image = args.output / "disk.img"
             subprocess.run([args.build / "buildsystem/mkimage", "--uefi", "--bootloader", args.build / "bootx64.efi",
