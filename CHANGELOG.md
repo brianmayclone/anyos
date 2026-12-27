@@ -46,6 +46,21 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Word no longer closes by itself** after a click on "OK" in the dialog about its new look, which every new user sees at the first start.
 - **Files survive a power failure.** If the power goes while anyOS writes, a file has its old or its new content. Before, files could show parts of deleted ones or lose their end, and folders could be damaged. What a program wrote in the last seconds without saving it for good can still be missing. In rare cases a little space stays marked as used although no file needs it.
 - **Used USB sticks** no longer look full although there is room on them. When a program closes a file on a stick, anyOS begins within about a second to bring it there completely. Please still eject the stick before you pull it out.
+- **7-Zip works as a file manager.** It shows its menus, folders and files with icons, sizes and dates, sorts by a click on a column, and closes without an error. Other Windows programs with such lists gain from this as well.
+- **Windows programs with C++ errors inside of each other** no longer end at the first one.
+- **Windows of Windows programs:** a window that moves while it opens no longer looks one title bar higher than it is. Clicks went wrong until then. Programs that restore the place of their window have their menu in the menu bar.
+- **Windows installers from a download:** a `.msi` package asks before it installs and says when it is done, and that of PuTTY no longer counts as damaged. If a Windows program cannot start because the download is incomplete, the file is damaged or it is made for another processor, a message says so.
+- **Files open with installed Windows programs.** The file types that a program registers appear in *Open With* and in the Finder, and go away when the program is removed. Your own choice for a file type stays.
+- **Notepad++ and 7-Zip look complete.** Tool bars with their pictures, status bars and address fields of Windows programs are shown as on Windows, and the entries of tool bars explain themselves under the pointer.
+- **Windows programs in scripts:** `wxe run tool.exe < in > out` no longer writes the input into the output, and the output starts with what the program says.
+- **Windows programs ask for folders.** Buttons such as *Browse...* in installers and in 7-Zip open the dialog of anyOS for a folder. The dialogs for files begin where the program wants, show the file types it can read and take several files at once.
+- **Windows programs let you choose fonts and colors.** The buttons for a font or a color, as in PuTTY and Notepad++, open a dialog with a sample. Texts that are too long for their place end with dots.
+- **Double clicks reach Windows programs.** Many of them, such as 7-Zip, only selected an entry before instead of opening it.
+- **Windows programs open documents and folders.** A text file opens in the program that is set for it, a folder in the Finder. Programs that registered their own file types are started for them.
+- **Enter and Escape work in search fields with a list.** They press the default button or close the window when no list is open.
+- **Windows programs get Windows paths** from the dialogs for opening and saving, such as `C:\Notes\a.txt`.
+- **Windows programs notice changes in folders** that they show.
+- **PuTTY works as a terminal.** The window stayed black before. Windows programs now also draw fonts such as Courier New and Consolas with characters of the same width, so columns line up.
 
 ## 0.5.6915 (2026-12-27)
 
