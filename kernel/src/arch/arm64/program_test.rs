@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const CODE: u64 = 0x5000_0000;
 const DATA: u64 = CODE + 0x1000;
-/// Two only compute, two also call the kernel.
+/// One only counts, the others also fill all vector registers.
 const WORKERS: usize = 4;
 const ROUNDS: usize = 24;
 /// Caches of the kernel are filled by then.
@@ -20,26 +20,17 @@ const WARM: usize = 6;
 /// Less than one page for each program that is counted.
 pub(crate) const TOLERATED: usize = ROUNDS - WARM - 1;
 
-/// Counts in memory and in a register that must survive every interruption.
-/// The second program starts at 0x20 and asks for its number in between.
-const PROGRAM: [u32; 16] = [
-    0x9100_03F3, // mov x19, sp
-    0xF940_0261, // 1: ldr x1, [x19]
-    0x9100_0421, // add x1, x1, #1
-    0x9100_04A5, // add x5, x5, #1
-    0xA900_1661, // stp x1, x5, [x19]
-    0x17FF_FFFC, // b 1b
-    0xD503_201F, // nop
-    0xD503_201F, // nop
-    0x9100_03F3, // mov x19, sp
-    0xD280_0008 | SYS_GETPID << 5, // 2: mov x8, SYS_GETPID
-    0xD400_0001, // svc #0
-    0xF940_0261, // ldr x1, [x19]
-    0x9100_0421, // add x1, x1, #1
-    0x9100_04A5, // add x5, x5, #1
-    0xA900_1661, // stp x1, x5, [x19]
-    0x17FF_FFFA, // b 2b
-];
+core::arch::global_asm!(
+    ".equ PROGRAM_TEST_CALL, {call}",
+    include_str!("program_test_code.S"),
+    call = const SYS_GETPID,
+);
+
+extern "C" {
+    static program_test_code: u8;
+    static program_test_vectors: u8;
+    static program_test_end: u8;
+}
 
 static TIDS: [AtomicU32; WORKERS] = [const { AtomicU32::new(0) }; WORKERS];
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -49,7 +40,9 @@ static RESULT: Spinlock<Option<Result<usize, &'static str>>> = Spinlock::new(Non
 /// First thread of the program. It stays in the kernel.
 extern "C" fn leader() {
     for (i, tid) in TIDS.iter().enumerate() {
-        let entry = CODE + (i as u64 % 2) * 0x20;
+        // SAFETY: both labels are in the same piece of code.
+        let vectors = unsafe { (&raw const program_test_vectors).offset_from(&raw const program_test_code) };
+        let entry = if i == 0 { CODE } else { CODE + vectors as u64 };
         let stack = DATA + i as u64 * 64;
         let new = scheduler::create_thread_in_current_process(entry, stack, 0, "kunit/worker", 100);
         tid.store(new, Ordering::Release);
@@ -134,6 +127,12 @@ fn round(number: usize, code: PhysAddr, data: PhysAddr) -> Result<(), &'static s
     if (0..WORKERS).any(|i| { let (memory, register) = counters(words, i); memory != register }) {
         return Err("an interruption changed a register");
     }
+    // SAFETY: as in `counters`.
+    let vectors = [0, 1, 2, 3].map(|i| unsafe { words.add(i * 8 + 2).read_volatile() });
+    if vectors != [0; WORKERS] {
+        crate::serial_println!("[kunit] round {}: changed vector registers {:?}", number, vectors);
+        return Err("a vector register changed");
+    }
     Ok(())
 }
 
@@ -162,12 +161,15 @@ fn all_rounds() -> Result<usize, &'static str> {
     let code = physical::alloc_frame().ok_or("no memory")?;
     let data = physical::alloc_frame().ok_or("no memory")?;
     virtual_mem::zero_frame(code);
-    let words = physmap::phys_to_virt(code).ok_or("code")?.cast::<u32>();
-    for (i, word) in PROGRAM.iter().enumerate() {
-        // SAFETY: a fresh frame of RAM.
-        unsafe { words.add(i).write_volatile(*word) };
+    let page = physmap::phys_to_virt(code).ok_or("code")?;
+    // SAFETY: a fresh frame of RAM, and the code between the labels.
+    unsafe {
+        let from = &raw const program_test_code;
+        let len = (&raw const program_test_end).offset_from(from) as usize;
+        assert!(len <= 4096);
+        page.cast::<u8>().copy_from_nonoverlapping(from, len);
     }
-    super::mmu::sync_code(words.cast(), 4096);
+    super::mmu::sync_code(page.cast(), 4096);
     let mut before = 0;
     for number in 0..ROUNDS {
         if number == WARM {
