@@ -19,6 +19,8 @@ sys.path.insert(0, str(HERE.parents[1] / "tests" / "compat"))
 from vm_preview import runtime
 import answers
 import chat
+import releases
+import remote
 import usage
 
 ROOT = runtime()
@@ -88,11 +90,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
-            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/chat.css"):
+            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/release.js", "/remote.js", "/chat.css"):
                 payload = (HERE / path[1:]).read_bytes()
                 kind = ("text/javascript" if path.endswith("js") else "text/css") + "; charset=utf-8"
             elif path == "/api/chat":
                 payload, kind = json.dumps(self.chat_page()).encode(), "application/json"
+            elif path == "/api/remote":
+                payload, kind = json.dumps(self.remote_page()).encode(), "application/json"
             elif match := re.fullmatch(r"/chat/picture/(" + ID + r")(/small)?", path):
                 talk = getattr(self.server, "chat", None)
                 found = talk and talk.picture(match[1], bool(match[2]))
@@ -153,7 +157,14 @@ class Handler(BaseHTTPRequestHandler):
         number = lambda name: int(query[name]) if query.get(name, "").isdecimal() else None
         return dict(talk.page(number("after"), number("before"), query.get("agent")), available=True,
                     usage=self.server.usage.now() if hasattr(self.server, "usage") else None,
-                    questions=self.open_questions(), answers=self.may_answer())
+                    questions=self.open_questions(), answers=self.may_answer(),
+                    releases=self.server.releases.state() if hasattr(self.server, "releases") else None)
+
+    def remote_page(self):
+        desk, may = getattr(self.server, "desk", None), self.may_answer()
+        if not desk:
+            return dict(available=False, link=getattr(self.server, "chat_link", None))
+        return dict(desk.state(bool(may and may["signed"])), available=True, answers=may)
 
     # ---- answers ----
 
@@ -196,9 +207,19 @@ class Handler(BaseHTTPRequestHandler):
                 token = lock.sign_in(data.get("pin"), self.visitor())
                 cookie = f"__Host-answers={token}; Max-Age={answers.DAYS * 86400}; Path=/; Secure; HttpOnly; SameSite=Strict"
             elif self.path in ("/api/answer", "/api/dismiss"):
-                if not lock.signed_in(self.token(), self.visitor()):
-                    raise answers.Refused("Please enter the PIN again.")
+                self.need_pin()
                 self.answer(data, dismiss=self.path == "/api/dismiss")
+            elif self.path in ("/api/release", "/api/release/withdraw") and hasattr(self.server, "releases"):
+                self.need_pin()
+                send = lambda text: answers.deliver(self.server.release_terminal, text)
+                with self.server.answering:
+                    if self.path == "/api/release":
+                        self.server.releases.place(data, send)
+                    else:
+                        self.server.releases.withdraw(data.get("kind"), send)
+            elif self.path in ("/api/remote/ticket", "/api/remote/end") and hasattr(self.server, "desk"):
+                self.need_pin()
+                self.server.desk.change(self.path.rpartition("/")[2], data)
             else:
                 return self.send_error(404)
             status, result = 200, dict(ok=True)
@@ -215,6 +236,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(payload)
+
+    def need_pin(self):
+        if not self.server.lock.signed_in(self.token(), self.visitor()):
+            raise answers.Refused("Please enter the PIN again.")
 
     def answer(self, data, dismiss):
         with self.server.answering:
@@ -244,6 +269,8 @@ def main():
                         help="KEY=VALUE file whose values never appear in the chat")
     parser.add_argument("--answers", metavar="FILE", help="Let the owner answer questions. Keeps the hash of the PIN in FILE")
     parser.add_argument("--terminals", metavar="FILE", help="List of the tmux sessions, for --answers")
+    parser.add_argument("--releases", metavar="SESSION", help="tmux session that gets the orders for releases, for --answers")
+    parser.add_argument("--desk", type=int, metavar="PORT", help="Port of Remote Driver Assistance here, for --answers")
     args = parser.parse_args()
     network = ipaddress.IPv4Network(args.allow)
     host = ipaddress.IPv4Address(args.bind)
@@ -260,6 +287,8 @@ def main():
         parser.error("The chat needs a loopback listener, behind a proxy that knows its visitors")
     if args.answers and not (args.chat and args.proxy_authority and args.terminals):
         parser.error("Answers need --chat, --terminals and a proxy that knows its visitors")
+    if (args.releases or args.desk) and not args.answers:
+        parser.error("Orders and visits need the PIN of --answers")
     if args.chat_link and not args.chat_link.startswith("https://"):
         parser.error("The link to the chat has to use HTTPS")
 
@@ -278,6 +307,11 @@ def main():
             server.lock = answers.Lock(args.answers)
             server.terminals = args.terminals
             server.answering = threading.Lock()
+            if args.releases:
+                server.releases = releases.Releases(Path(args.answers).expanduser().with_name("releases.json"), HERE.parents[1])
+                server.release_terminal = args.releases
+            if args.desk:
+                server.desk = remote.Desk(args.desk)
         if args.chat:
             server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
             server.chat.start()

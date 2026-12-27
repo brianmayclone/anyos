@@ -125,6 +125,34 @@ from answering by calling the server. It is no wall against a program that runs
 as the same user and wants to cheat, because such a program can reach tmux too.
 Delete the file to choose a new PIN.
 
+## Ordering a release
+
+*New release* on the agents tab orders a Testing or a Stable release of anyOS
+with the time it should be ready. For a Stable one the page suggests the focus
+that follows in the cycle, from the table in `docs/releases.md` on `main`.
+
+    --releases claude-anyos
+
+The order is typed into that tmux session like an answer, and needs the PIN.
+That session plans the work and tells the others. The order stays visible until
+it is withdrawn or done. After the release is public, the session runs:
+
+```sh
+python3 scripts/vm-live/releases.py ~/.config/anyos-sessions/releases.json done testing
+```
+
+## Remote driver assistance
+
+The third tab shows the tickets and visits of the desk of
+Remote Driver Assistance, makes
+tickets, ends visits, and leads to the conversation of a visit.
+
+    --desk 8793
+
+The desk itself listens only on this computer and has no sign-in. The page asks
+it on behalf of the owner: numbers of tickets are only shown, and tickets only
+made or ended, after the PIN.
+
 ## Private HTTPS with Tailscale Serve
 
 Run a second listener under the same OS user as the preview producers.

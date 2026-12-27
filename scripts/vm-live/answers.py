@@ -112,18 +112,24 @@ def terminals(path):
     return found
 
 
+def one_line(text, most):
+    """Without anything that a terminal could take for a key."""
+    text = "".join(c if c.isprintable() else " " for c in text if c != "\r")
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > most:
+        raise Refused(f"The text is too long. {most} characters fit.")
+    return text
+
+
 def reply(kind, text, question):
     """What is typed. It repeats the question, because others may have come since."""
     question = re.sub(r"\s+", " ", re.sub(r"[*`]", "", question)).strip()
     if len(question) > 300:
         question = "… " + question[-298:].partition(" ")[2]
     if kind == "text":
-        text = "".join(c if c.isprintable() else " " for c in text if c != "\r")
-        text = re.sub(r"\s+", " ", text).strip()
+        text = one_line(text, 1000)
         if not text:
             raise Refused("Write an answer first.")
-        if len(text) > 1000:
-            raise Refused("The answer is too long. 1000 characters fit.")
     elif kind in WORDS:
         text = WORDS[kind]
     else:

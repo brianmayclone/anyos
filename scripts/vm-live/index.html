@@ -82,14 +82,17 @@ body:has(dialog[open]){overflow:hidden}
 <svg style="display:none" aria-hidden="true">
  <symbol id="display" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M12 17v4M8 21h8"/></symbol>
  <symbol id="talk" viewBox="0 0 24 24"><path d="M5 4h14a2.5 2.5 0 0 1 2.5 2.5v8A2.5 2.5 0 0 1 19 17h-7l-5 4v-4H5a2.5 2.5 0 0 1-2.5-2.5v-8A2.5 2.5 0 0 1 5 4Z"/><path d="M7.5 9h9M7.5 12.5h5.5"/></symbol>
+ <symbol id="assist" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.500" y="13" width="4.500" height="7" rx="1.800"/><rect x="17" y="13" width="4.500" height="7" rx="1.800"/><path d="M19.500 20c0 1.200-1.500 1.800-4 1.800H13"/></symbol>
+ <symbol id="ship" viewBox="0 0 24 24"><path d="M12 15.500V3.500M7.500 8 12 3.500 16.500 8"/><path d="M4 14.500V18a2.500 2.500 0 0 0 2.500 2.500h11A2.500 2.500 0 0 0 20 18v-3.500"/></symbol>
  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
 </svg>
 <header><div class="wrap row">
  <svg class="logo" viewBox="0 0 40 34" aria-hidden="true"><circle cx="5" cy="27" r="4"/><path fill-rule="evenodd" d="M12 11Q16 5 25 5Q37 5 37 16V31H30V28Q27 32 20 32Q11 32 11 24Q11 15 24 15H29Q29 11 24 11Q20 11 17 14ZM29 20H24Q19 20 19 23Q19 26 23 26Q29 26 29 20Z"/></svg>
  <span class="brand">anyOS</span>
  <div class="tabs" role="tablist">
-  <button type="button" role="tab" data-view="machines" aria-selected="true"><svg aria-hidden="true"><use href="#display"/></svg>Machines</button>
-  <button type="button" role="tab" data-view="chat" aria-selected="false"><svg aria-hidden="true"><use href="#talk"/></svg>Agents<span id="asked" hidden></span></button>
+  <button type="button" role="tab" data-view="machines" aria-selected="true" aria-label="Machines"><svg aria-hidden="true"><use href="#display"/></svg><span class="label">Machines</span></button>
+  <button type="button" role="tab" data-view="chat" aria-selected="false" aria-label="Agents"><svg aria-hidden="true"><use href="#talk"/></svg><span class="label">Agents</span><span id="asked" hidden></span></button>
+  <button type="button" role="tab" data-view="remote" aria-selected="false" aria-label="Remote assistance" title="Remote assistance"><svg aria-hidden="true"><use href="#assist"/></svg><span class="label">Remote</span></button>
  </div>
  <button id="awake" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300 7 7M17 17l1.700 1.700M18.700 5.300 17 7M7 17l-1.700 1.700"/></svg></button>
  <button id="usage" type="button" popovertarget="limits" hidden><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15.500"/><circle class="used" cx="18" cy="18" r="15.500" pathLength="100"/></svg><b></b></button>
@@ -103,7 +106,10 @@ body:has(dialog[open]){overflow:hidden}
  <footer><span>View only · Updates every second</span><span class="hint">Enter to enlarge · + / − to zoom · Esc to close</span></footer>
 </main>
 <section id="chat" aria-label="Agents">
- <div id="agents" role="group" aria-label="Show one agent"></div>
+ <div id="side">
+  <button id="order" type="button" hidden><svg aria-hidden="true"><use href="#ship"/></svg><span class="label"></span></button>
+  <div id="agents" role="group" aria-label="Show one agent"></div>
+ </div>
  <section id="asks" aria-label="Questions" hidden></section>
  <div id="log" tabindex="0">
   <button id="older" type="button" hidden>Show earlier messages</button>
@@ -112,6 +118,36 @@ body:has(dialog[open]){overflow:hidden}
  </div>
  <button id="newest" type="button" hidden>New messages ↓</button>
 </section>
+<section id="remote" class="wrap" aria-label="Remote assistance">
+ <div class="intro row"><h1>Remote assistance</h1><p id="visitcount"></p></div>
+ <p id="desknote" class="gap" hidden></p>
+ <div id="desk" hidden>
+  <div class="panel" id="newticket">
+   <form><label>Computer or note<input name="note" maxlength="200" placeholder="Dell Precision 7520"></label>
+    <label>Valid for<select name="hours"><option value="1">1 hour</option><option value="8" selected>8 hours</option><option value="24">24 hours</option><option value="48">48 hours</option></select></label>
+    <button class="go">Create ticket</button></form>
+   <p class="why" role="status"></p>
+  </div>
+  <div id="visits"></div>
+ </div>
+</section>
+<dialog id="release" aria-labelledby="releasename">
+ <div class="sheet">
+  <div class="row"><h2 id="releasename">New release</h2><button id="releaseshut" class="gone" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M7 17 17 7"/></svg></button></div>
+  <div id="ordered"></div>
+  <form>
+   <fieldset><legend>Kind</legend>
+    <label class="pick"><input type="radio" name="kind" value="testing" checked><span><b>Testing</b>For testers who want it early</span></label>
+    <label class="pick"><input type="radio" name="kind" value="stable"><span><b>Stable</b>For everyone, with all tests</span></label>
+   </fieldset>
+   <label>Ready by<input type="datetime-local" name="until" required></label>
+   <label id="focus">Focus<select name="focus"><option>Extend</option><option>Stabilize</option><option>Optimize</option></select><small></small></label>
+   <label>Note, if you like<textarea name="note" rows="2" maxlength="500"></textarea></label>
+   <button class="go">Order</button>
+  </form>
+  <p class="why" role="status"></p>
+ </div>
+</dialog>
 <div id="limits" popover><h2>Claude usage</h2><div></div></div>
 <template id="tile">
  <button class="card" type="button" aria-haspopup="dialog">
@@ -517,6 +553,8 @@ poll();
 </script>
 <script src="icons.js"></script>
 <script src="asks.js"></script>
+<script src="release.js"></script>
+<script src="remote.js"></script>
 <script src="chat.js"></script>
 <script src="awake.js"></script>
 </body>

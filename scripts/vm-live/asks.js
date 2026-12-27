@@ -16,21 +16,24 @@ const act = (name, text, run) => {
 };
 
 // `body` waits for the PIN if this browser is not signed in.
-async function answer(card, path, body) {
+async function answer(card, path, body, done = answered) {
   const say = card.querySelector('.why');
-  if (!asks.may?.signed) { asks.wish = {card:card.dataset.id,path,body}; pin(card); return; }
+  if (!asks.may?.signed) { asks.wish = {path,body,done}; pin(card); return; }
   card.inert = true;
-  say.textContent = path === 'answer' ? 'Sending' : '';
+  say.textContent = path === 'dismiss' ? '' : 'Sending';
   try {
     await send(path,body);
-    card.classList.add('done');
-    card.replaceChildren(make('p','sent',path === 'answer' ? 'Answer sent' : 'Removed from this list'));
-    setTimeout(() => { card.remove(); asks.key = ''; pollChat(); },1200);
+    done(card,path);
   } catch (error) {
-    if (/PIN/.test(error.message)) { asks.may.signed = false; asks.wish = {card:card.dataset.id,path,body}; pin(card); }
+    if (/PIN/.test(error.message)) { asks.may.signed = false; asks.wish = {path,body,done}; pin(card); }
     card.inert = false;
     say.textContent = error.message;
   }
+}
+function answered(card, path) {
+  card.classList.add('done');
+  card.replaceChildren(make('p','sent',path === 'answer' ? 'Answer sent' : 'Removed from this list'));
+  setTimeout(() => { card.remove(); asks.key = ''; pollChat(); },1200);
 }
 function pin(card) {
   const fresh = !asks.may?.chosen, field = make('input'), again = make('input');
@@ -48,14 +51,15 @@ function pin(card) {
     try {
       await send('sign-in',{pin:field.value});
       asks.may = {chosen:true,signed:true};
-      const {path,body} = asks.wish;
+      const {path,body,done} = asks.wish;
       form.remove();
-      answer(card,path,body);
+      if (path) answer(card,path,body,done);
+      else { why.textContent = ''; remote.key = ''; pollRemote(); }
     } catch (error) { why.textContent = error.message; field.value = again.value = ''; field.focus(); }
   };
   card.querySelector('.reply')?.remove();
   card.append(form);
-  asks.open = card.dataset.id;
+  asks.open = card.dataset.id || null;
   field.focus();
 }
 function write(card, id) {

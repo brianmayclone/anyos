@@ -233,6 +233,7 @@ async function pollChat() {
     chat.agents = new Map(data.agents.map(a => [a.id,a]));
     drawAgents();
     drawAsks(data.questions || [],data.answers);
+    drawReleases(data.releases,data.answers);
     if (!chat.run && data.ready) {
       chat.run = data.run;
       chat.first = data.messages[0]?.n ?? null;
@@ -313,19 +314,22 @@ photo.box.onkeydown = e => {
   if (e.key === 'ArrowRight') photo.step(1);
 };
 
-document.addEventListener('visibilitychange',() => { if (!document.hidden) pollChat(); });
+document.addEventListener('visibilitychange',() => { if (!document.hidden) { pollChat(); pollRemote(); } });
+const views = {machines:['','Virtual machines'], chat:['#agents','Agents'], remote:['#remote','Remote assistance']};
+const viewHere = () => Object.keys(views).find(name => views[name][0] === location.hash) || 'machines';
 function openView(name) {
   view = name;
   document.body.dataset.view = name;
   for (const tab of document.querySelectorAll('.tabs button')) tab.ariaSelected = String(tab.dataset.view === name);
-  document.title = (name === 'chat' ? 'Agents' : 'Virtual machines')+' · anyOS';
+  document.title = views[name][1]+' · anyOS';
   clearTimeout(chat.timer);
   if (name === 'chat') { if (chat.edge) { pollChat(); if (chat.stick) toEnd(); } else restartChat(); }
+  else if (name === 'remote') pollRemote();
   else poll();
 }
 for (const tab of document.querySelectorAll('.tabs button')) tab.onclick = () => {
-  history.replaceState(null,'',tab.dataset.view === 'chat' ? '#agents' : location.pathname);
+  history.replaceState(null,'',views[tab.dataset.view][0] || location.pathname);
   openView(tab.dataset.view);
 };
-window.onhashchange = () => openView(location.hash === '#agents' ? 'chat' : 'machines');
-openView(location.hash === '#agents' ? 'chat' : 'machines');
+window.onhashchange = () => openView(viewHere());
+openView(viewHere());
