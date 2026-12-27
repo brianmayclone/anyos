@@ -46,7 +46,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** questions about cookies made with TrustArc show their text and their buttons, as at Oracle and MySQL. They were empty.
 - **Surf:** pages that wait until a script of theirs has been loaded go on now. Surf reported this only for scripts that other scripts had added.
 - **Surf:** pages that use the icons of Font Awesome with React work, such as the one of the Heroic Games Launcher, and so do the pages of LMMS and Microsoft Learn.
-- **Surf:** icons and logos have their proper size and place on more pages, among them those of LMMS, Krita, OBS Studio and PeaZip.
+- **Surf:** icons and logos have their proper size and place on more pages, among them those of LMMS, OBS Studio and PeaZip.
 - **Surf:** the page of IrfanView has its wide layout. Surf skipped rules for wide windows when a comment stood inside their condition.
 - **Surf:** background pictures that fill their area are sharp. They were kept too small when they were wider or higher than the area.
 - **Surf:** pictures and texts that a page centres by half the height of a flexible column sit in their place, and pages that use the old name `-webkit-flex` show their menus. Seen on the download page of Opera.
