@@ -49,6 +49,8 @@ mod columns;
 pub(crate) mod controls;
 pub mod rare;
 mod runs;
+mod page_root;
+pub(crate) use page_root::html_height;
 mod reuse;
 mod view;
 use rare::{set_rare, BackgroundParts, EffectParts, FormParts, MaskParts, Rare};
@@ -1443,19 +1445,14 @@ pub fn layout_with_budget(
     root.x = html_x + root.margin.left;
     let content_width = (root.width - edges).max(0);
 
-    let body_definite_h = if let Some(h) = style.height {
-        h.max(0)
-    } else if let Some(pct) = style.height_pct {
-        if pct > 0 && viewport_height > 0 {
-            percent_of(viewport_height, pct)
-        } else {
-            0
-        }
-    } else if let Some((px100, pct100)) = style.mixed.height_calc {
-        px100 / 100 + percent_of(viewport_height.max(0), pct100)
-    } else {
-        0
-    };
+    let own_height = page_root::BodyHeight::new(
+        html_style.filter(|_| dom.find_html() != Some(body_id)),
+        style,
+        (viewport_width, viewport_height),
+        root.padding.top + root.padding.bottom + root.border_top_width + root.border_bottom_width,
+        dom.has_doctype,
+    );
+    let body_definite_h = own_height.definite();
 
     let child_ids = pseudo.children(dom, body_id);
     crate::debug_surf!(
@@ -1517,7 +1514,7 @@ pub fn layout_with_budget(
     } else {
         0
     };
-    root.height = (height + top + root.padding.bottom + root.border_bottom_width).max(body_definite_h);
+    root.height = own_height.outer(height + top + root.padding.bottom + root.border_bottom_width);
     // Flex and grid layout leave out what is positioned, such as notices.
     if matches!(style.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) {
         block::append_out_of_flow_children(
@@ -1527,15 +1524,22 @@ pub fn layout_with_budget(
     let beside = beside_body(dom, styles, pseudo, images, &root, body_id, (html_x, html_width), (viewport_width, viewport_height));
     root.margin.bottom += html_bottom;
 
-    resolve_absolute_alignment(
-        dom,
-        &mut root,
-        styles,
-        pseudo,
-        images,
-        viewport_width,
-        viewport_height,
-    );
+    // The initial containing block is the viewport. A positioned root element
+    // takes its place.
+    let around = html_style
+        .filter(|html| dom.find_html() != Some(body_id) && html.holds_absolute())
+        .map_or([0, 0, viewport_width, viewport_height], |html| {
+            let [x, y, width, below] = html_border_box(html, viewport_width);
+            let end = root.y + root.height + root.margin.bottom - below;
+            let height = page_root::html_height(html, (viewport_width, viewport_height), end - y);
+            [
+                x + html.border_left.width,
+                y + html.border_top.width,
+                width - html.border_left.width - html.border_right.width,
+                height - html.border_top.width - html.border_bottom.width,
+            ]
+        });
+    resolve_absolute_alignment(dom, &mut root, styles, pseudo, images, around, viewport_width, viewport_height);
     root.children.extend(beside);
 
     if !dom.modal_dialogs.is_empty() {
@@ -1585,7 +1589,8 @@ fn beside_body(
     group.height = layout_children(
         dom, styles, pseudo, &nodes, width, &mut group, html, images, viewport_width, viewport_height, 0, top, None,
     );
-    resolve_absolute_alignment(dom, &mut group, styles, pseudo, images, viewport_width, viewport_height);
+    let around = [0, 0, viewport_width, viewport_height];
+    resolve_absolute_alignment(dom, &mut group, styles, pseudo, images, around, viewport_width, viewport_height);
     group.x -= body.x;
     group.y -= body.y;
     Some(group)
@@ -1777,13 +1782,14 @@ fn resolve_absolute_alignment(
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
     images: &ImageCache,
+    [x, y, width, height]: [i32; 4],
     viewport_w: i32,
     viewport_h: i32,
 ) {
-    // The initial containing block is the viewport. The recursive pass
-    // replaces it with the padding box of each positioned ancestor.
+    // The recursive pass replaces the outermost containing block with the
+    // padding box of each positioned ancestor.
     resolve_absolute_alignment_rec(
-        dom, root, styles, pseudo, images, root.x, root.y, 0, 0, viewport_w, viewport_h, viewport_w,
+        dom, root, styles, pseudo, images, root.x, root.y, x, y, width, height, viewport_w,
         viewport_h,
     );
 }
