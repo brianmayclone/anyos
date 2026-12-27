@@ -31,7 +31,7 @@ fn capabilities(count: usize) -> u64 {
 /// unused part may cover the page and is given up, as the program has its own.
 pub unsafe fn map(stack: usize) {
     let fixed = if stack > PAGE + 2 * SIZE { libc::MAP_FIXED } else { libc::MAP_FIXED_NOREPLACE };
-    let page = libc::mmap(
+    let page = crate::sys::areas::mmap(
         PAGE as *mut c_void,
         SIZE,
         libc::PROT_READ | libc::PROT_WRITE,
@@ -47,7 +47,7 @@ pub unsafe fn map(stack: usize) {
         && libc::syscall(libc::SYS_clock_gettime, libc::CLOCK_MONOTONIC, PAGE) == 0;
     if page as usize != PAGE && !own {
         if page != libc::MAP_FAILED {
-            libc::munmap(page, SIZE);
+            crate::sys::areas::munmap(page, SIZE);
         }
         crate::debug!("no page for the description of the processor");
         return;
@@ -70,5 +70,5 @@ pub unsafe fn map(stack: usize) {
     put(p, 0x38, memory);
     put(p, 0x4d, 12u8); // pages of 4096 bytes
     put(p, 0x4e, 12u8);
-    libc::mprotect(page, SIZE, libc::PROT_READ);
+    crate::sys::areas::mprotect(page, SIZE, libc::PROT_READ);
 }

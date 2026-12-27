@@ -555,7 +555,14 @@ fn is_constant(name: &str) -> bool {
 
 /// Names the place of an address for messages about errors.
 pub fn describe(address: usize) -> Option<String> {
-    let dyld = DYLD.try_lock().ok()?;
+    // Several threads may ask at once. One that has the lock itself, stopped by
+    // a signal, must not wait for ever.
+    let dyld = (0..2000).find_map(|_| {
+        DYLD.try_lock().ok().or_else(|| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            None
+        })
+    })?;
     let dyld = dyld.as_ref()?;
     let loaded = &dyld.images[dyld.containing(address)?];
     let offset = address.wrapping_sub(loaded.slide) as u64;

@@ -87,7 +87,7 @@ static MAIN_BASE: AtomicUsize = AtomicUsize::new(0);
 /// their own guard page at its end, which a growing stack does not allow.
 pub unsafe fn map_main_stack() -> usize {
     const GUARD: usize = 64 << 10;
-    let base = libc::mmap(
+    let base = crate::sys::areas::mmap(
         std::ptr::null_mut(),
         GUARD + MAIN_STACK,
         libc::PROT_READ | libc::PROT_WRITE,
@@ -95,7 +95,7 @@ pub unsafe fn map_main_stack() -> usize {
         -1,
         0,
     );
-    if base == libc::MAP_FAILED || libc::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
+    if base == libc::MAP_FAILED || crate::sys::areas::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
         crate::fail(format_args!("no memory for the main stack"));
     }
     MAIN_BASE.store(base as usize + GUARD, Release);

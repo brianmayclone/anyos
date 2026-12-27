@@ -1,5 +1,6 @@
 // Checks libdispatch as a macOS program uses it. Built with ARC.
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,8 @@
 #include <notify.h>
 #include <pthread.h>
 #include <string>
+#include <sys/event.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
@@ -57,6 +60,8 @@ static void queues() {
   __block int nested = 0;
   dispatch_apply(8, DISPATCH_APPLY_AUTO, ^(size_t) { dispatch_apply(8, DISPATCH_APPLY_AUTO, ^(size_t) { __sync_fetch_and_add(&nested, 1); }); });
   CHECK(nested == 64);
+
+  extern void processes(); processes();
 
   // More waiting work than processors.
   dispatch_semaphore_t gate = dispatch_semaphore_create(0); dispatch_group_t all = dispatch_group_create();
@@ -186,6 +191,21 @@ static void swift() {
   uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); dispatch_time_t at = (now + 60000000) | 1ull << 63;
   dispatch_after(at, dispatch_get_global_queue(0, 0), ^{ dispatch_semaphore_signal(done); }); CHECK(!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5000000000)));
   clock_gettime(CLOCK_MONOTONIC_RAW, &to); long ms = (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000; CHECK(ms >= 59 && ms < 3000); dispatch_release(done);
+}
+
+// The end of a process is told once it is there, and not before.
+void processes() {
+  int ends[2]; CHECK(pipe(ends) == 0); const int in = ends[0], out = ends[1]; __block pid_t child = 0; dispatch_semaphore_t gone = dispatch_semaphore_create(0);
+  // As browsers do it: another thread starts the process.
+  dispatch_sync(dispatch_queue_create("start", nullptr), ^{ child = fork(); if (!child) { close(out); char c; read(in, &c, 1); _exit(7); } }); CHECK(child > 0); close(in);
+  dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)child, DISPATCH_PROC_EXIT, dispatch_get_global_queue(0, 0));
+  __block unsigned long data = 0; dispatch_source_set_event_handler(s, ^{ data = dispatch_source_get_data(s); dispatch_semaphore_signal(gone); }); dispatch_resume(s);
+  CHECK(dispatch_semaphore_wait(gone, dispatch_time(DISPATCH_TIME_NOW, 150000000)) != 0);
+  close(out); CHECK(dispatch_semaphore_wait(gone, dispatch_time(DISPATCH_TIME_NOW, 5000000000)) == 0 && data & DISPATCH_PROC_EXIT);
+  int status = 0; CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 7); dispatch_source_cancel(s);
+  // Not a child: the parent, which stays. And one that is gone.
+  int queue = kqueue(); struct kevent e, told; EV_SET(&e, getppid(), EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, nullptr); struct timespec soon = {0, 50000000}; CHECK(kevent(queue, &e, 1, &told, 1, &soon) == 0);
+  EV_SET(&e, child, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, nullptr); CHECK(kevent(queue, &e, 1, nullptr, 0, nullptr) == -1 && errno == ESRCH); close(queue);
 }
 
 int main(int argc, char **argv) {

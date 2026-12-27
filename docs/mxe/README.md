@@ -213,8 +213,11 @@ MXE_ROOT=ROOT mxe-host OUTPUT/foundation
 
 The host also runs on Linux: `mxe-host PROGRAM [ARGUMENT...]`. `MXE_DEBUG=1`
 reports loaded images and missing functions, and with it `SIGPWR` makes every
-thread tell what it is doing. A program that ends by a fault always reports the
-place, the registers and the calls on the error output. `MXE_PROFILE=FILE` writes to
+thread tell what it is doing; `MXE_DEBUG=1:60` asks for that after 60 seconds.
+`MXE_DEBUG=2` also names files that are asked for, the rules of a confined process and
+each message between ports. A program that ends by a fault always reports the
+place, the registers and the calls on the error output, with `MXE_DEBUG=1` also
+the calls that changed the memory there. `MXE_PROFILE=FILE` writes to
 `FILE.PID` where the program spends its processor time (the runtime, translated
 code, code of the program) and how much sound came late, and to `FILE.PID.steps` what the
 busiest threads did in every two seconds; `MXE_SOUND=FILE`

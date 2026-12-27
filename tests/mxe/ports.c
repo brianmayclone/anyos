@@ -100,10 +100,27 @@ static void wakeups(void) {
     CHECK(n == 40); close(q); mach_port_mod_refs(mach_task_self(), p, MACH_PORT_RIGHT_RECEIVE, -1);
 }
 
+// What becomes of the memory that a message points to.
+typedef struct { mach_msg_header_t head; uint32_t parts; Block block; } Far;
+static Far far(mach_port_t to, void *at, int gives) {
+    return (Far){.head = {.msgh_bits = MAKE_SEND | 0x80000000, .msgh_size = sizeof(Far), .msgh_remote_port = to, .msgh_id = 9}, .parts = 1, .block = {.at = at, .free = (uint8_t)gives, .copy = 1, .type = 1, .size = 40000}};
+}
+static int there(void *p) { char c; uint64_t n = 0; return mach_vm_read_overwrite(mach_task_self(), (uint64_t)(uintptr_t)p, 1, (uint64_t)(uintptr_t)&c, &n) == 0; }
+static void memory(void) {
+    char *p = mmap(NULL, 40000, 3, MAP_ANON | MAP_PRIVATE, -1, 0); memset(p, 5, 40000); char room[256]; Far *in = (Far *)room;
+    // Nobody receives: the memory stays with the sender, also when the message is cleaned up.
+    mach_port_t gone = receiver(), to = gone; mach_port_insert_right(mach_task_self(), gone, gone, MAKE_SEND); mach_port_mod_refs(mach_task_self(), gone, MACH_PORT_RIGHT_RECEIVE, -1);
+    Far m = far(to, p, 0); m.head.msgh_bits = COPY_SEND | 0x80000000; CHECK(mach_msg(&m.head, MACH_SEND_MSG, sizeof m, 0, 0, 0, 0) == 0x10000003); mach_msg_destroy(&m.head); CHECK(there(p) && there(p + 39999) && p[39999] == 5);
+    // It arrives as a copy that belongs to the receiver.
+    mach_port_t here = receiver(); m = far(here, p, 0); CHECK(mach_msg(&m.head, MACH_SEND_MSG, sizeof m, 0, 0, 0, 0) == 0 && there(p)); CHECK(next(here, room, sizeof room, 1000) == 9);
+    char *copy = in->block.at; CHECK(copy != p && in->block.free == 1 && in->block.size == 40000 && copy[39999] == 5); mach_msg_destroy(&in->head); CHECK(!there(copy) && there(p));
+    // Given away, it leaves the sender.
+    m = far(here, p, 1); CHECK(mach_msg(&m.head, MACH_SEND_MSG, sizeof m, 0, 0, 0, 0) == 0 && next(here, room, sizeof room, 1000) == 9 && in->block.free == 1 && ((char *)in->block.at)[0] == 5); mach_msg_destroy(&in->head); CHECK(!there(p) && !there(in->block.at));
+}
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1) return other(argv[1]);
-    wakeups();
+    wakeups(); memory();
     char name[64]; snprintf(name, sizeof name, "org.anyos.test.ports.%d", getpid()); mach_port_t service = 0, none = 0;
     CHECK(bootstrap_look_up(bootstrap_port, name, &none) == 1102); CHECK(bootstrap_check_in(bootstrap_port, name, &service) == 0);
     pid_t child = 0; char *args[] = {argv[0], name, NULL}; CHECK(posix_spawn(&child, argv[0], NULL, NULL, args, *_NSGetEnviron()) == 0);

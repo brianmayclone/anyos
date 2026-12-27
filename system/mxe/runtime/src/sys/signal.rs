@@ -257,10 +257,19 @@ unsafe fn end_by(linux: c_int) {
     }
     libc::signal(linux, libc::SIG_DFL);
 }
+/// The memory around an address: the area with it, and those next to it.
+fn around(address: usize) -> String {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    let end = |line: &str| line.split(['-', ' ']).nth(1).and_then(|n| usize::from_str_radix(n, 16).ok()).unwrap_or(0);
+    let lines: Vec<&str> = maps.lines().collect();
+    let at = lines.partition_point(|line| end(line) <= address);
+    lines[at.saturating_sub(2).min(lines.len())..(at + 2).min(lines.len())].iter().map(|line| format!("mxe:   memory {line}\n")).collect::<String>() + &super::areas::about(address)
+}
 /// Ends the process like a fault that nobody takes care of.
 pub unsafe fn end_by_fault(f: Fault) -> ! {
     let linux = to_linux(f.signal).unwrap_or(libc::SIGABRT);
     crate::report::tell(&format!("mxe: the program was stopped by signal {linux} at address {:#x}\n", f.address));
+    crate::report::tell(&around(f.address));
     crate::arm64::report();
     end_by(linux);
     let mut only = std::mem::zeroed();
@@ -383,7 +392,7 @@ pub unsafe fn deliver_waiting() {
     let blocked = set_to_mac(&old);
     let waiting = WAITING.with(|w| w.swap(0, Relaxed));
     if waiting & 1 != 0 {
-        crate::arm64::report();
+        eprint!("{}", crate::arm64::whereabouts());
     }
     for signal in (1..32).filter(|n| waiting >> n & 1 != 0) {
         let action = &ACTIONS[signal as usize];
@@ -435,7 +444,7 @@ unsafe extern "C" fn look(signal: c_int, info: *mut libc::siginfo_t) {
         }
     }
     if crate::arm64::waits_outside() {
-        crate::arm64::report();
+        eprint!("{}", crate::arm64::whereabouts());
     } else if crate::arm64::active() && crate::arm64::interrupt() {
         WAITING.with(|w| w.fetch_or(1, Relaxed));
     }
@@ -469,6 +478,13 @@ pub fn answer_looks() {
         action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
         libc::sigaction(libc::SIGPWR, &action, std::ptr::null_mut());
     }
+}
+/// Shows all threads once, for a program that stands still.
+pub fn look_after(seconds: u64) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
+        unsafe { libc::kill(libc::getpid(), libc::SIGPWR) };
+    });
 }
 /// Two words of the own memory, if they can be read.
 unsafe fn two_words(at: usize) -> Option<[usize; 2]> {

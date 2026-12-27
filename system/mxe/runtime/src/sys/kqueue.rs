@@ -272,7 +272,7 @@ unsafe fn change(kq: c_int, queue: &mut Queue, Event64 { event: e, extra }: &Eve
                         libc::timerfd_create(clock, libc::TFD_NONBLOCK | libc::TFD_CLOEXEC)
                     }
                     VNODE => watch_file(e.ident as c_int),
-                    _ => libc::syscall(libc::SYS_pidfd_open, e.ident as c_int, 0) as c_int,
+                    _ => super::ending::watch(e.ident as c_int),
                 };
                 if fd < 0 {
                     return Err(last_error());

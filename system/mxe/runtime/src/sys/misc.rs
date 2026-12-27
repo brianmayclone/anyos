@@ -84,7 +84,7 @@ pub unsafe extern "C" fn mprotect(at: *mut c_void, len: usize, prot: c_int) -> c
     if prot & 7 != 3 && at as usize != 0 && (at as usize).checked_add(len).is_some() {
         super::port::area_ends(at as usize, len);
     }
-    let r = libc::mprotect(at, len, protection(prot));
+    let r = crate::sys::areas::mprotect(at, len, protection(prot));
     if r != 0 {
         refused("mprotect", at as usize, len, format_args!("rights {prot}"));
     }
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> 
     if advice == libc::MADV_FREE && super::port::metal_holds(start, at as usize + len - start) {
         return 0;
     }
-    let r = libc::madvise(start as *mut c_void, at as usize + len - start, advice);
+    let r = crate::sys::areas::madvise(start as *mut c_void, at as usize + len - start, advice);
     if r != 0 {
         refused("madvise", at as usize, len, format_args!("advice {advice}"));
     }

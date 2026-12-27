@@ -1,10 +1,12 @@
 //! C level of `libSystem`. Functions with the same meaning and layout on
 //! both systems come from musl directly, see `symbols.rs`. These modules
 //! hold the ones where constants or structures differ.
+pub mod areas;
 pub mod commpage;
 pub mod confine;
 pub mod catalog;
 pub mod digest;
+pub mod ending;
 pub mod errno;
 pub mod exception;
 pub mod extra;

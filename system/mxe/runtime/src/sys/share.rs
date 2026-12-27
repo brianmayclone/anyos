@@ -136,7 +136,7 @@ pub unsafe extern "C" fn vm_remap(_task: u32, at: *mut usize, size: usize, _mask
     }
     std::ptr::copy_nonoverlapping(source as *const u8, p.cast(), size);
     const READ_EXECUTE: c_int = 5;
-    libc::mprotect(p, size, super::misc::protection(READ_EXECUTE));
+    crate::sys::areas::mprotect(p, size, super::misc::protection(READ_EXECUTE));
     super::misc::code_is_new(p as usize, size);
     *at = p as usize;
     *now = READ_EXECUTE;

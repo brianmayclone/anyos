@@ -23,13 +23,13 @@ fn base() -> usize {
     static BASE: OnceLock<usize> = OnceLock::new();
     *BASE.get_or_init(|| unsafe {
         let none = std::ptr::null_mut();
-        let map = |at, size, access, flags| libc::mmap(at, size, access, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | flags, -1, 0);
+        let map = |at, size, access, flags| crate::sys::areas::mmap(at, size, access, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | flags, -1, 0);
         let all = map(none, 4 * HALF, libc::PROT_NONE, 0);
         if all == libc::MAP_FAILED {
             return 0;
         }
         let base = (all as usize).next_multiple_of(2 * HALF);
-        libc::munmap(all, 4 * HALF);
+        crate::sys::areas::munmap(all, 4 * HALF);
         let part = |at: usize| map(at as *mut _, SIZE * COUNT, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_FIXED_NOREPLACE) == at as *mut _;
         if part(base) && part(base + HALF) { base } else { 0 }
     })

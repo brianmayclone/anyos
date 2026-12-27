@@ -42,7 +42,7 @@ unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     let old = std::slice::from_raw_parts(at as *const u8, size);
     std::os::unix::fs::FileExt::write_all_at(&std::fs::File::from(file.try_clone().ok()?), old, 0).ok()?;
-    let p = libc::mmap(at as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED, file.as_raw_fd(), 0);
+    let p = crate::sys::areas::mmap(at as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED, file.as_raw_fd(), 0);
     if p == libc::MAP_FAILED {
         return None;
     }
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn mach_vm_map(
         (all, libc::MAP_FIXED)
     };
     let _leaving = (place.1 & libc::MAP_FIXED != 0).then(|| Leaving::begin(place.0 as usize, size));
-    let p = libc::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
+    let p = crate::sys::areas::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
     if p == libc::MAP_FAILED {
         crate::sys::misc::refused("mach_vm_map", *address, size, format_args!("mask {mask:#x}, flags {flags:#x}, object {object}, rights {rights}"));
         // An entry that allows less than the program wants. Chromium looks for just this answer.

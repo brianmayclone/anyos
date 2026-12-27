@@ -2,7 +2,8 @@
 //!
 //! `mxe-host [--argv0 NAME] PROGRAM [ARGUMENT...]`
 //!
-//! `MXE_DEBUG=1` reports loaded images and missing functions, 2 also each file that is asked for.
+//! `MXE_DEBUG=1` reports loaded images and missing functions, 2 also each file that is asked for
+//! and each message between ports. `1:60` shows after 60 seconds what every thread does.
 #![no_main]
 #![allow(clashing_extern_declarations, clippy::missing_safety_doc)]
 
@@ -49,13 +50,17 @@ unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
 }
 
 unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
-    let level = std::env::var_os("MXE_DEBUG");
+    let level = std::env::var("MXE_DEBUG").ok();
     DEBUG.store(level.is_some(), Relaxed);
-    NAME_FILES.store(level.is_some_and(|l| l == "2"), Relaxed);
+    let (level, seconds) = level.as_deref().map_or(("", None), |l| l.split_once(':').map_or((l, None), |(l, s)| (l, s.parse().ok())));
+    NAME_FILES.store(level == "2", Relaxed);
     report::init();
     sys::signal::report_faults();
     if DEBUG.load(Relaxed) {
         sys::signal::answer_looks();
+        if let Some(seconds) = seconds {
+            sys::signal::look_after(seconds);
+        }
     }
     profile::start();
     let mut args: Vec<&CStr> = (1..argc as usize).map(|i| CStr::from_ptr(*argv.add(i))).collect();

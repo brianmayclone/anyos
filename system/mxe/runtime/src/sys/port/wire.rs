@@ -327,10 +327,12 @@ impl Space {
                         let piece = memory.get(..size)?;
                         memory = &memory[size..];
                         put(m, at, new_memory(piece)?);
+                        put(m, at + 8, OWN);
                     }
                     Part::Rights(at, count, kind) => {
                         let list: Vec<u8> = names.by_ref().take(count).flat_map(|n| n.to_ne_bytes()).collect();
                         put(m, at, new_memory(&list)?);
+                        put(m, at + 8, OWN);
                         put(m, at + 10, arrived(kind) as u8);
                     }
                 }
@@ -367,6 +369,8 @@ impl Space {
     }
 }
 
+/// The mark of memory that goes away with its message, as all does that arrives.
+pub const OWN: u8 = 1;
 /// New memory of the program with these bytes.
 pub unsafe fn new_memory(bytes: &[u8]) -> Option<usize> {
     if bytes.is_empty() {
