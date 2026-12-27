@@ -138,6 +138,7 @@ tried. **✗** means that it did not get that far.
 |---|---|---|---|---|
 | Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
+| AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✓** Added a card with a front and a back, the deck shows it as due. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
@@ -154,6 +155,7 @@ tried. **✗** means that it did not get that far.
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✓** Went through the introduction and opened two web pages. |
+| Easy Diary | 1.4.363.202612220 | x86-64 | ✓ | **✓** Wrote an entry, it was still there after the second start. |
 | Element Classic | 1.6.62 | x86-64 | ✓ | **?** Opened the start page and the sign-in page. No sign-in. |
 | Element X - Secure Chat & Call | 26.12.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | F-Droid | 2.1.0-alpha1 | x86-64 | ✓ | **?** Loaded the list of apps from the internet and went through the first start. No app was installed. |
@@ -161,7 +163,9 @@ tried. **✗** means that it did not get that far.
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **✓** Entered an event with a title, the month shows it. |
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
+| Fossify Documents | 1.3.0 | x86-64 | ✓ | **✓** Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
+| Ghost Commander | 1.64.2b6 | none | ✓ | **✓** Went through the folders of the app and created a new one, it was still there after the second start. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **✓** Created a project, opened it in the editor and added a 3D scene. |
 | Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **✓** Created a project and opened it in the 3D editor, with the Vulkan renderer. |
@@ -177,6 +181,7 @@ tried. **✗** means that it did not get that far.
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
 | KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
+| Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
 | KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
@@ -186,9 +191,11 @@ tried. **✗** means that it did not get that far.
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
+| Money Manager Ex | 5.6.3-release | x86-64 | ✓ | **✓** Created a database and an account and booked an expense, the balance was right after the second start. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
 | MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
+| Myne | 5.2.0 | x86-64 | ✓ | **✓** Downloaded a book from its catalog and opened it in the built-in reader. |
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
 | NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
@@ -202,6 +209,7 @@ tried. **✗** means that it did not get that far.
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
+| Photok | 3.12.0 | x86-64 | ✓ | **✓** Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
 | qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |

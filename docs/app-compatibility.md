@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**521 app and platform combinations** · 216 Linux · 54 Windows · 227 Android · 24 macOS
+**529 app and platform combinations** · 216 Linux · 54 Windows · 235 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -551,6 +551,14 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [HFUT-Schedule 4.22.1.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Started and showed its terms. Its main use needs an account of a university. |
 | [OpenBible 3.5.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | Downloaded its index and a translation, read two chapters and kept the place for the next start. Not installed through the App Store in this test. |
 | [phiola 2.17](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. Recorded sound, found the file in the folder of recordings and played it. |
+| [AndBible: Bible Study 6.0.1295](axe/apps.md) | Android · AXE | ? | ✓ | Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
+| [Easy Diary 1.4.363.202612220](axe/apps.md) | Android · AXE | ? | ✓ | Wrote an entry, it was still there after the second start. |
+| [Fossify Documents 1.3.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
+| [Ghost Commander 1.64.2b6](axe/apps.md) | Android · AXE | ? | ✓ | Went through the folders of the app and created a new one, it was still there after the second start. |
+| [Koler 1.7.0](axe/apps.md) | Android · AXE | ? | ? | Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
+| [Money Manager Ex 5.6.3-release](axe/apps.md) | Android · AXE | ? | ✓ | Created a database and an account and booked an expense, the balance was right after the second start. |
+| [Myne 5.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded a book from its catalog and opened it in the built-in reader. |
+| [Photok 3.12.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
 
 ## macOS apps
 
