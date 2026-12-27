@@ -69,11 +69,13 @@ CRT int iswctype(u16 c, u16 mask) {
 typedef void (*Handler)(void);
 CRT Handler _onexit(Handler f) { return _crt_atexit(f) ? NULL : f; }
 
+#ifndef _M_ARM64
 CRT void _fpreset(void) {
     const u32 vector = 0x1f80;
     __asm__ volatile("fninit\n ldmxcsr %0" : : "m"(vector));
 }
 
+#endif
 typedef struct { int64_t access, modified; } FileTimes;
 CRT int _wutime64(const u16 *path, const FileTimes *times) {
     uint64_t now, stamp[2];

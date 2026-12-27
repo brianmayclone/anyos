@@ -786,6 +786,7 @@ EXPORT int _controlfp_s(uint32_t *out, uint32_t value, uint32_t mask) {
 }
 #endif
 
+#ifndef _M_ARM64
 static uint32_t fp_status(int clear) {
     static const uint32_t em[6] = {0x10, 0x80000, 8, 4, 2, 1};
     uint16_t sw;
@@ -806,6 +807,7 @@ static uint32_t fp_status(int clear) {
 }
 EXPORT uint32_t _clearfp(void) { return fp_status(1); }
 EXPORT uint32_t _statusfp(void) { return fp_status(0); }
+#endif
 
 // C-locale error text. Lookup returns a stable, read-only message. The
 // secure variant copies at most capacity-1 bytes, including on truncation.

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Build standalone WXE ARM64 user fixtures with Clang/LLVM 21, without SDKs."""
+import argparse
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+repo = Path(__file__).resolve().parents[2]
+src = repo / 'libs/libwxecore'
+arm = src / 'arm64'
+target = 'aarch64-pc-windows-msvc'
+cc = ['clang', '-target', target, '-O2', '-ffreestanding', '-fno-builtin',
+      '-fno-stack-protector', '-funwind-tables', '-nostdlibinc', '-c']
+link = ['lld-link', '/machine:arm64', '/nodefaultlib', '/timestamp:0',
+        '/opt:ref,noicf', '/threads:2', '/subsystem:console']
+manifest = re.findall(r'^([\w.-]+)\.dll!([^=\s]+)=(\S+)', (src / 'src/rootfs.rs').read_text(), re.M)
+memory = 'memcpy memmove memset memchr memcmp'
+crt = memory + ''' strlen wcslen strcpy strcmp strncmp malloc calloc free realloc _msize _exit
+_errno _set_errno _recalloc strtod strtof strtold wcstod wcstof atof _copysign
+_wcslwr _wcsupr _stricmp _strnicmp _wcsnicmp _strlwr _strupr _wcsrev
+_swab __strncnt _abs64 _byteswap_uint64 _byteswap_ulong _itoa _ultoa
+bsearch qsort qsort_s isalnum isalpha isblank iscntrl isdigit isgraph islower isprint
+ispunct isspace isupper iswalnum iswalpha iswdigit iswspace iswxdigit isxdigit labs
+strcat strcoll strcspn strerror strnlen strpbrk strspn strxfrm tolower toupper
+towlower towupper wcscoll wcscspn wcsncmp wcsnlen wcspbrk wcsspn wcsstr wcsxfrm
+ wctype wmemcpy_s wmemmove_s strcpy_s strcat_s strncpy_s strncat_s
+wcsncpy_s wcsncat_s _wcslwr_s _wcsupr_s _strlwr_s strerror_s'''
+nt = memory + ''' RtlInitUnicodeString RtlCopyUnicodeString RtlIntegerToUnicodeString
+RtlCompareUnicodeString RtlEqualUnicodeString RtlPrefixUnicodeString RtlUpcaseUnicodeChar'''
+services = {name: int(route[3:], 16) for dll, name, route in manifest
+            if dll == 'ntdll' and route.startswith('nt:0x')}
+services.update(NtClose=3, NtQueryInformationProcess=12, NtCreateFile=14,
+                NtQuerySystemInformation=17, WxeRawAlloc=0x200, WxeRawFree=0x201,
+                WxeRawRealloc=0x202, WxeRawSize=0x203, WxeWaitForSingleObject=0x274,
+                WxeCreateThread=0x27a, WxeGetExitCodeThread=0x27c)
+
+
+def run(*cmd):
+    return subprocess.check_output(cmd, text=True)
+
+
+def stubs(work):
+    lines = ['.text']
+    for name, number in sorted(services.items()):
+        lines += ['.p2align 4', '.globl ' + name, name + ':',
+                  f'mov w8, #{number}', 'svc #0', 'ret']
+    for name, number in [('WxeProcessExit', 1), ('WxeThreadExit', 2)]:
+        lines += ['.p2align 4', '.globl ' + name, name + ':', 'mov w1, w0',
+                  f'mov x0, #-{number}', f'mov w8, #{number}', 'svc #0', 'brk #0']
+    lines += ['.globl RtlGetCurrentPeb', 'RtlGetCurrentPeb:', 'ldr x0, [x18, #0x60]', 'ret']
+    asm = work / 'ntdll.s'
+    asm.write_text('\n'.join(lines) + '\n')
+    run('clang', '-target', target, '-c', asm, '-o', work / 'ntdll.obj')
+
+
+def portable(work):
+    # Same single-code-unit casing rule as libwxecore/build.rs.
+    for case in ('upper', 'lower'):
+        data = []
+        for i in range(128, 65536):
+            mapped = getattr(chr(i), case)()
+            if len(mapped) == 1 and ord(mapped) != i and ord(mapped) < 65536:
+                data.append(f'{{{i},{ord(mapped)}}},\n')
+        (work / (case + 'case.inc')).write_text(''.join(data))
+    # Keep whole functions from the PE32+ sources. Limit reachability before
+    # COFF linking so unrelated GUI, filesystem and x86 helpers stay out.
+    version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
+    units = []
+    for name in ['strings', 'win32/nt_string', 'win32/crt64', 'win32/msvcrt64',
+                 'win32/crt_checked64', 'win32/strtod', 'arm64/crt']:
+        obj = work / (Path(name).name + '.bc')
+        options = [] if name == 'arm64/crt' else [
+            '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=', '-DWXE_dllimport=',
+            '-DWXE_noreturn=__attribute__((noreturn))', '-DWXE_noinline=__attribute__((noinline))']
+        run(*cc, '-emit-llvm', '-I', work, '-Wno-tautological-constant-out-of-range-compare',
+            *options, src / (name + '.c'), '-o', obj)
+        units.append(obj)
+    run('llvm-link-' + version, *units, '-o', work / 'all.bc')
+
+    def select(group, names):
+        code = work / (group + '.bc')
+        run('opt-' + version, '-passes=internalize,globaldce',
+            '-internalize-public-api-list=' + ','.join(names.split()), work / 'all.bc', '-o', code)
+        run(*cc, code, '-o', work / (group + '.obj'))
+
+    select('rtl', nt)
+    select('ucrt', crt)
+    select('vcrt', memory)
+    select('compare', 'CompareStringOrdinal')
+
+
+def build(work, out):
+    stubs(work)
+    portable(work)
+    for name in ('win32/nt_avl', 'win32/decimal64', 'arm64/kernel32'):
+        run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
+    images = {}
+
+    def dll(name, objects, exports='', imports=()):
+        pe = work / (name + '.dll')
+        run(*link, '/dll', '/noentry', f'/base:0x{0x180000000 + len(images)*0x1000000:x}',
+            '/out:' + str(pe), '/implib:' + str(pe.with_suffix('.lib')),
+            *(work / (obj + '.obj') for obj in objects.split()),
+            *(work / (lib + '.lib') for lib in imports),
+            *('/export:' + e for e in exports.split()))
+        images[name] = pe
+
+    dll('ntdll', 'ntdll rtl nt_avl', nt + ' RtlGetCurrentPeb WxeThreadExit WxeProcessExit ' + ' '.join(sorted(services)))
+    for name in ('kernel32', 'kernelbase'):
+        dll(name, 'kernel32 compare', 'CompareStringOrdinal', ['ntdll'])
+    for name in ('ucrtbase', 'msvcrt'):
+        dll(name, 'ucrt', crt, ['ntdll'])
+    dll('vcruntime140', 'vcrt', memory)
+    dll('oleaut32', 'decimal64')
+    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32')]:
+        obj = work / (test + '-test.obj')
+        run(*cc, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
+        exe = work / ('wxe-' + test + '.exe')
+        run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'))
+        images[exe.stem] = exe
+
+    out.mkdir(parents=True, exist_ok=True)
+    available = set()
+    for name, pe in images.items():
+        headers = run('llvm-readobj', '--file-headers', '--coff-exports', pe)
+        if 'IMAGE_FILE_MACHINE_ARM64' not in headers or 'Magic: 0x20B' not in headers:
+            raise SystemExit(f'Unexpected PE architecture: {pe}')
+        exports = set(re.findall(r'^  Name: (\S+)', headers, re.M))
+        if pe.suffix == '.dll':
+            available.update((name, e) for e in exports)
+        print(pe.name, len(exports), 'exports')
+        shutil.copyfile(pe, out / pe.name)
+    expected = {(dll.lower(), e) for dll, e, _ in manifest}
+    missing = [f'{dll}.dll!{e}' for dll, e in sorted(expected - available)]
+    (out / 'missing.txt').write_text('\n'.join(missing) + '\n')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=repo / '.work/wxe-user')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temp:
+        build(Path(temp), args.output.resolve())

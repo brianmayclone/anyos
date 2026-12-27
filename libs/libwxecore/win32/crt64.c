@@ -346,6 +346,7 @@ CRT u32 _control87(u32 value, u32 mask) {
 }
 // FE_INEXACT is 1 and FE_INVALID is 16. MXCSR counts the other way round and
 // has the denormal flag in between.
+#ifndef _M_ARM64
 static const u8 fe_bits[] = {32, 16, 8, 4, 1};
 CRT int fetestexcept(int wanted) {
     u32 state = __builtin_ia32_stmxcsr();
@@ -362,6 +363,7 @@ CRT int feclearexcept(int flags) {
     return 0;
 }
 
+#endif
 CRT void *_recalloc(void *old, size_t count, size_t width) {
     if (width && count > SIZE_MAX / 2 / width) {
         failed(12);
