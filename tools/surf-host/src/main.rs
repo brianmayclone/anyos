@@ -3491,6 +3491,13 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
     match request
         .set("User-Agent", SURF_HOST_USER_AGENT)
         .set("Accept", "*/*")
+        .set("Accept-Language", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7")
+        .set("Sec-Fetch-Mode", "no-cors")
+        .set("Sec-Fetch-Dest", match path_extension(url) {
+            "css" => "style",
+            "js" | "mjs" => "script",
+            _ => "image",
+        })
         .timeout(std::time::Duration::from_secs(8))
         .call()
     {
@@ -5834,4 +5841,10 @@ fn extract_pixels(
     scroll_y: i32,
 ) {
     wv.snapshot_viewport_pixels(fb, width, height, scroll_y);
+}
+
+/// What Surf names as the destination follows from the kind of file here.
+fn path_extension(url: &str) -> &str {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.rsplit('/').next().and_then(|name| name.rsplit_once('.')).map_or("", |(_, extension)| extension)
 }

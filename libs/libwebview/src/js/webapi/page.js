@@ -149,6 +149,7 @@
   if (!('getAnimations' in Element.prototype) || true) define(Element.prototype, 'getAnimations', function getAnimations() { return []; });
 
   define(document, 'getAnimations', function getAnimations() { return []; });
+  define(HTMLScriptElement, 'supports', function supports(type) { return /^(classic|module|importmap)$/.test(type); });
   define(document, 'hasFocus', function hasFocus() { return !document.hidden; });
   // What lies under a point, topmost first (CSSOM View, section 5; the order
   // of layers is CSS 2, appendix E, without floats).
