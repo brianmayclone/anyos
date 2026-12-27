@@ -131,6 +131,27 @@ package may bring drivers, services and scripts that run with the rights of the
 system. MXE never unpacks or runs those scripts, and the window says so
 before and after the installation. `mxe info` lists what is left out. A package without an application is refused.
 
+An application that lies unpacked in a folder, for example from a ZIP file, goes
+the same way: a double click on the bundle offers to install it.
+
+### Documents
+
+At the installation MXE reads from `Info.plist` which documents an application
+opens (`CFBundleDocumentTypes` and the types it declares itself) and writes them
+to the line `opens=` of `Info.conf`. From then on it is offered for such files in
+the whole system, see [file types](../file-types.md). It never becomes the
+default by itself. Applications that were installed before this existed get the
+line when they are installed again.
+
+A document goes to the application as on macOS: to its own handler for the event
+`odoc`, or to `application:openURLs:`, `application:openFiles:` or
+`application:openFile:`. If the application already runs, it gets the document
+there and comes to the front. For this the second start puts the path into a file
+under `Library/Caches/org.anyos.mxe` in the folder of the user, where no other user can
+write. A named pipe only says that there is something to look at. If the
+running application does not take it within three seconds, the second one starts
+normally.
+
 ### Signatures
 
 The window and `mxe info` name the developer from the certificate. MXE compares
@@ -246,6 +267,8 @@ other network, and no IPv6: Transmission would bind its web client to such an
 address and could not reach a server that only has IPv4.
 `tests/compat/mxe_drag.py` drags files between Finder and a program,
 `tests/compat/mxe_print.py` prints on a test printer of the host.
+`tests/compat/mxe_documents.py` installs programs from a folder and opens documents
+with them, before and while they run, with spaces and umlauts in all paths.
 `tests/compat/mxe_macvim.py` edits and saves a file with MacVim.
 
 `tests/compat/mxe_dmg.py` installs local images in a guest, compares the

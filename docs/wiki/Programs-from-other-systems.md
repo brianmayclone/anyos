@@ -34,7 +34,8 @@ Programs that need Google services may not work.
 ## macOS (alpha)
 
 - Easiest: the page **macOS** in the App Store.
-- Or double-click a **.dmg** file.
+- Or double-click a **.dmg** or **.pkg** file, or an unpacked Mac app.
+- Afterwards, documents of the app open with a double click too.
 
 Programs for Apple silicon and for Intel Macs can run. Many programs do not start yet.
 [List](../app-compatibility.md#macos-apps) · [Guide](../mxe/README.md)

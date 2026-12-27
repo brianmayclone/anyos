@@ -216,6 +216,8 @@ this version no longer maintains.
 - **Windows programs, buttons with their own look:** text that a 32-bit program writes on such a button stays visible. Before, anyOS painted over it.
 - **Windows programs, threads:** libraries now hear about the end of every thread, and a new thread calls a library only after that library has finished its start.
 - **More Mac apps start:** Thunderbird, Krita, Shotcut and Prism Launcher now start and can be used. VLC no longer fails at its first start.
+- **Mac apps and your files:** Mac apps are offered for the documents they can open, such as DaVinci projects. If the app already runs, the document opens there. An app that lies unpacked in a folder can be installed with a double click.
+- **Mac apps for Apple processors:** apps that ask which parts of their memory are loaded no longer damage their own data. Apps made of several processes no longer wait forever after they sent very many messages at once.
 - **Mac apps:** a request that the desktop cannot fulfil no longer closes the app, and a question beside an open file dialog can be answered.
 - **Mac apps for Apple processors:** text and buttons that belong in the middle or at the right edge are there. The two were swapped before.
 - **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.
