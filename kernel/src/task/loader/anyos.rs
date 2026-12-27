@@ -61,7 +61,7 @@ pub fn load_binary_into_pd(
         Err("ELF32 binaries are no longer supported (32-bit user space removed)")
     } else if is_elf(data) {
         Err("Unknown ELF class (only ELF64 is supported)")
-    } else if cfg!(target_arch = "x86_64") && !flat::is_program(data) {
+    } else if !flat::is_program(data) {
         Err(flat::REFUSED)
     } else {
         // Flat binary: no ELF headers so we cannot know which sections are

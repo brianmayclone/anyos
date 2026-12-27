@@ -11,11 +11,28 @@ pub static SUITE: TestSuite = TestSuite {
     ],
 };
 
+/// push rax; call main / push rax; mov edx, 1 / push rax; mov rdi, rsp
+const X86_64: [&[u8]; 3] = [
+    &[0x50, 0xe8, 0x1b, 0, 0, 0, 0x0f, 0x0b],
+    &[0x50, 0xba, 1, 0, 0, 0],
+    &[0x50, 0x48, 0x89, 0xe7, 0],
+];
+/// mov x9, sp; and sp, x9, #-16; then a branch: near, far, backwards
+const ARM64: [&[u8]; 3] = [
+    &[0xe9, 0x03, 0x00, 0x91, 0x3f, 0xed, 0x7c, 0x92, 0x1e, 0x00, 0x00, 0x14],
+    &[0xe9, 0x03, 0x00, 0x91, 0x3f, 0xed, 0x7c, 0x92, 0x00, 0x00, 0x10, 0x15],
+    &[0xe9, 0x03, 0x00, 0x91, 0x3f, 0xed, 0x7c, 0x92, 0xf0, 0xff, 0xff, 0x17],
+];
+
 fn test_only_programs(ctx: &mut TestContext) {
-    // push rax; call main / push rax; mov edx, 1 / push rax; mov rdi, rsp
-    for start in [&[0x50, 0xe8, 0x1b, 0, 0, 0, 0x0f, 0x0b][..], &[0x50, 0xba, 1, 0, 0, 0], &[0x50, 0x48, 0x89, 0xe7, 0]] {
+    let (own, other) = if cfg!(target_arch = "aarch64") { (ARM64, X86_64) } else { (X86_64, ARM64) };
+    for start in own {
         ctx.expect_true(is_flat_program(start), "a program starts");
     }
+    for start in other {
+        ctx.expect_false(is_flat_program(start), "a program of the other architecture");
+    }
+    ctx.expect_false(is_flat_program(&ARM64[0][..8]), "a program without its branch");
     for (file, what) in [
         (&b""[..], "an empty file"),
         (b"P", "one letter"),

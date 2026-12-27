@@ -15,9 +15,17 @@ pub(crate) const REFUSED: &str = "This file is not a program";
 /// code. Every flat program begins with the entry of `anyos_std`: `push rax`
 /// and a longer instruction. Text has no zero bytes. `anyelf` refuses to
 /// write a program that does not pass here.
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn is_program(data: &[u8]) -> bool {
     let head = &data[..data.len().min(HEAD)];
     matches!(head, [0x50, 0x48 | 0x80.., ..]) && head.contains(&0)
+}
+
+/// The same for ARM64, where the entry of `anyos_std` is `mov x9, sp`,
+/// `and sp, x9, #-16` and a branch.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn is_program(data: &[u8]) -> bool {
+    matches!(data, [0xe9, 0x03, 0x00, 0x91, 0x3f, 0xed, 0x7c, 0x92, _, _, _, 0x14..=0x17, ..])
 }
 
 /// Pages of a program: code up to `constants`, from there on constants, from
