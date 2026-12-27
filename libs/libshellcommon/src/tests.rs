@@ -75,3 +75,10 @@ fn case_fits_on_one_line() {
     assert_eq!(run("case x in\n(x) say x;;\nesac"), ["say x"]);
     assert_eq!(run("f() { case $1 in a) say a;; *) say other;; esac; }\nf a\nf b"), ["say a", "say other"]);
 }
+
+#[test]
+fn quotes_keep_the_result_a_variable() {
+    let words = |line| shell::expand_args(line, "/").join("|");
+    assert_eq!(words(r#""code $?" $? '$?' "\$?""#), "code 0|0|$?|$?");
+    assert_eq!(words(r#""why?" "a*" "$x?""#), "why?|a*|?");
+}

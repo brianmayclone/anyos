@@ -93,17 +93,17 @@ fn relay(
 fn foreground(
     path: &str,
     args: &str,
-    redirect: Option<shell::Redirect>,
+    mut redirect: Option<shell::Redirect>,
     input: Option<Vec<u8>>,
 ) -> u32 {
     if args.len() >= process::ARGS_MAX {
         eprintln!("sh: command line too long");
         return 126;
     }
-    if redirect.is_none() && input.is_none() && !terminal::active() {
+    if input.is_none() && !terminal::active() {
         // The program talks to our terminal or pipes itself, so it can also
         // ask for a password.
-        let tid = process::spawn_here(path, args);
+        let tid = shell::spawn_here(path, args, redirect.as_mut());
         if tid == 0 || tid >= process::STOPPED {
             eprintln!("sh: cannot start {}", path);
             return 127;
@@ -111,7 +111,13 @@ fn foreground(
         loop {
             let code = process::try_waitpid(tid);
             if code != process::STILL_RUNNING && code != process::STOPPED {
-                return code;
+                return match redirect.as_mut().map_or(Ok(()), shell::finish_redirect) {
+                    Ok(()) => code,
+                    Err(message) => {
+                        eprintln!("sh: {}", message);
+                        code.max(1)
+                    }
+                };
             }
             process::sleep(5);
         }
@@ -126,11 +132,6 @@ fn foreground(
         stdin = input.pipe;
     } else if terminal::active() {
         stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
-    } else if redirect.is_some() {
-        // Only with an input of its own can one output of a program go to a
-        // file and the other one to the terminal.
-        stdin = shell::create_job_pipe();
-        ipc::pipe_set_eof(stdin);
     }
     let keys = if input.is_some() || !terminal::active() { 0 } else { stdin };
     let (tid, output) = shell::spawn_job(path, args, pipe, stdin, input.is_some(), redirect);
@@ -166,7 +167,8 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
         let tokens = shell::tokenize(args);
         let Some(cmd) = tokens.first() else { return 2 };
         let path = shell::resolve_cmd_path(cmd, &state.cwd);
-        process::exit(foreground(&path, &shell::join(&tokens), None, None));
+        let (path, args) = shell::program(path, shell::join(&tokens));
+        process::exit(foreground(&path, &args, None, None));
     }
     if line == "cd" || line.starts_with("cd ") {
         let args = shell::expand_args(&line[2..], &state.cwd);

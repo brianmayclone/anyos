@@ -38,12 +38,12 @@ pub use expand::{assignment, expand_args, expand_command, expand_tilde, expand_v
 pub use glob::{glob_match, has_glob_chars};
 #[cfg(not(feature = "host"))]
 pub use pipeline::{
-    create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineError, PipelineResult,
+    create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineError, PipelineResult, spawn_here,
 };
 #[cfg(not(feature = "host"))]
 pub use redirect::{finish_redirect, open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput, PIPE_ROOM};
 #[cfg(not(feature = "host"))]
-pub use resolve::{is_app, resolve_cmd_path, resolve_from_applications, resolve_from_path};
+pub use resolve::{is_app, program, resolve_cmd_path, resolve_from_applications, resolve_from_path};
 #[cfg(not(feature = "host"))]
 pub use substitution::capture_command_output;
 

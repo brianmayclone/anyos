@@ -17,7 +17,7 @@ fn open(name: &str, flags: FileFlags) -> Result<(u32, u32), FsError> {
     Ok((fd, id))
 }
 
-fn run() -> Result<[bool; 6], FsError> {
+fn run() -> Result<[bool; 7], FsError> {
     let tty = [FdKind::Tty; 3];
     let (out, out_id) = open("out", CREATE)?;
     let (log, log_id) = open("log", APPEND)?;
@@ -41,6 +41,10 @@ fn run() -> Result<[bool; 6], FsError> {
     let same = is(given([Some(out), Some(out)]), [None, Some(out_id), Some(out_id)]);
     let reader = given([Some(source), None]).is_none() && given([Some(out), Some(source)]).is_none();
     let missing = given([Some(4000), None]).is_none();
+    // A shell whose own errors go to a file starts `program > out`.
+    let mut own = crate::task::loader::SpawnStdio { files: [None, Some(log_id)], ..crate::task::loader::SpawnStdio::NONE };
+    own.choose_files([Some(out_id), None]);
+    let kept = own.files == [Some(out_id), Some(log_id)];
 
     // Somebody closes the file after the check, before the program has it.
     let held = InheritedFiles::outputs([Some(out), None]);
@@ -54,7 +58,7 @@ fn run() -> Result<[bool; 6], FsError> {
     let open_still = vfs::opened_for_writing(out_id)
         && program.as_ref().is_some_and(|files| files.output_files() == [Some(out_id), None]);
     drop(program);
-    Ok([two, one, same, reader, missing, open_still && !vfs::opened_for_writing(out_id)])
+    Ok([two, one, same, reader, missing, kept, open_still && !vfs::opened_for_writing(out_id)])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -64,6 +68,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "one file takes both",
         "a file that is open for reading is refused",
         "a descriptor that is not open is refused",
+        "a file for the output leaves the errors where they went",
         "a file closed after the check still reaches the program, and closes with it",
     ];
     match on_test_volume(run) {

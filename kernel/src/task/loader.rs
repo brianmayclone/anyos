@@ -1010,6 +1010,13 @@ impl SpawnStdio {
         (stdio, held)
     }
 
+    /// Output or errors go to these files, the rest stays as it is.
+    pub(crate) fn choose_files(&mut self, chosen: [Option<u32>; 2]) {
+        for (file, chosen) in self.files.iter_mut().zip(chosen) {
+            *file = chosen.or(*file);
+        }
+    }
+
     /// Descriptors 0 to 2 of a program with these streams
     fn descriptors(&self) -> [crate::fs::fd_table::FdKind; 3] {
         match self.pty_id {
