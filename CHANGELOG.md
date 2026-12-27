@@ -15,6 +15,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** pasture gates can be opened. Until now they stayed shut, whatever you did. Your helper opens doors and gates on its way and shuts them again behind its back, so that no animal runs away. Doors sound from where they are, whoever moves them.
 - **Forger:** animals on a rope no longer hop on the spot beside a fence, and turn around where the rope ends. Helpers, villagers and other players put their feet down when they stop, instead of standing with one leg in the air.
 - **Forger:** sand, grass, rock and snow run into each other softly also where three of them meet. Before, there were hard zigzag edges on slopes.
+- **Forger:** where a cave comes to the surface in the desert, the sand runs down into a hollow. Before, there were sharp triangular holes.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
 - **App Store:** 78 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100 and Minetest. 108 Linux programs are marked now.
 - **Forger:** very steep rock faces no longer show dark jagged stripes. In rain and snow they get wet and white like the land around them.

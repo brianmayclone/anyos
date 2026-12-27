@@ -1301,3 +1301,29 @@ fn no_border_is_torn_where_three_materials_meet() {
         assert_eq!(torn, 0, "land {land}, {shared} edges");
     }
 }
+
+/// Caves lay sandstone bare below the sand. That is ground like any other,
+/// while the temples made of it keep their steps.
+#[test]
+fn bare_sandstone_is_ground_and_a_temple_is_not() {
+    let mut scene = world::World::with_land(42, 3);
+    scene.ensure_chunks_around(45, -226, 2);
+    let bare: Vec<[i32; 2]> = (30..60).flat_map(|x| (-240..-212).map(move |z| [x, z])).filter(|&[x, z]| scene.get_block(x, scene.height(x, z), z) == block::SANDSTONE || {
+        let top = (1..scene.top(x, z) + 1).rev().find(|&y| scene.is_solid(x, y, z)).unwrap();
+        scene.get_block(x, top, z) == block::SANDSTONE
+    }).collect();
+    assert!(bare.len() > 5, "{bare:?}");
+    for [x, z] in bare {
+        assert!(relief::Column::of(&scene, x, z).cell().is_some(), "{x}, {z}");
+    }
+    let (x0, z0) = scene.start;
+    let temple = (0..13 * 13).filter_map(|i| scene.site(x0 + (i % 13 - 6) * 192, z0 + (i / 13 - 6) * 192)).find(|s| s.kind == land::Kind::Temple).unwrap();
+    let [x, _, z] = temple.pos;
+    scene.ensure_chunks_around(x, z, 2);
+    for (dx, dz) in (-10..=10).flat_map(|i| (-10..=10).map(move |k| (i, k))) {
+        // Only the floors of the passage and below the shaft lie level with the land.
+        if !(dx * dx <= 1 && dz > 0 || (dx, dz) == (0, 0)) {
+            assert_eq!(relief::Column::of(&scene, x + dx, z + dz), relief::Column::Cut, "{dx}, {dz}");
+        }
+    }
+}
