@@ -12,6 +12,7 @@ typedef uint64_t u64;
 #define API __stdcall // of every method, too
 DISPATCH_IMPORT void *calloc(size_t, size_t);
 DISPATCH_IMPORT void free(void *);
+DISPATCH_IMPORT int API SetThreadPriority(uintptr_t, int);
 DISPATCH_IMPORT uintptr_t API CreateThread(void *, size_t, u32(API *)(void *), void *, u32, u32 *);
 DISPATCH_IMPORT int API SetEvent(uintptr_t);
 DISPATCH_IMPORT uintptr_t API LoadLibraryW(const u16 *);
@@ -510,6 +511,7 @@ static u32 API client_start(Object *o) {
             return OOM;
         }
         o->worker = 1;
+        SetThreadPriority(thread, 2); // THREAD_PRIORITY_HIGHEST
         dispatch_close(thread);
     }
     return leave(o, 0);

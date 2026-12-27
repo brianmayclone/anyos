@@ -53,6 +53,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Files open with installed Windows programs.** The file types that a program registers appear in *Open With* and in the Finder, and go away when the program is removed. Your own choice for a file type stays.
 - **Notepad++ and 7-Zip look complete.** Tool bars with their pictures, status bars and address fields of Windows programs are shown as on Windows, and the entries of tool bars explain themselves under the pointer.
 - **More 64-bit Windows programs start.** Programs built with MinGW find about 230 more functions of the old C library (`msvcrt.dll`), and they can write files through it.
+- **VLC for Windows plays videos.** The portable 64-bit player shows the picture in a window and in full screen, and plays the sound without gaps.
+- **Full screen and keys in Windows programs.** A picture or web page that a program keeps in a window of its own stays visible in full screen. Ctrl, Shift and Alt no longer hang after a file dialog.
 - **Windows programs in scripts:** `wxe run tool.exe < in > out` no longer writes the input into the output, and the output is exactly what the program writes. `wxe run` ends with the exit code of the program.
 - **Windows console programs read lines** as on Windows. 32-bit programs could not ask for input before.
 - **Windows programs ask for folders.** Buttons such as *Browse...* in installers and in 7-Zip open the dialog of anyOS for a folder. The dialogs for files begin where the program wants, show the file types it can read and take several files at once.

@@ -14,7 +14,7 @@ The results below distinguish the two paths.
 | 2 | 7-Zip 26.06 | EXE installed to `C:\7-Zip`. The MSI was rejected. | CLI, GUI worker and File Manager opened. | File Manager, CLI and GUI worker each packed and extracted a 15-byte file. All three outputs matched exactly. | File Manager needed a restart to show the new archive. A close-time exception and incomplete dialogs remain. |
 | 3 | Notepad++ 8.9.9.1 | Portable ZIP, all 221 files matched, including bundled plug-ins. | Yes | Typed two lines, saved with Ctrl+S, closed with Ctrl+W and reopened with Ctrl+O. A separate reader verified all 15 bytes including both CRLF line endings. | Tab and text visible. Menu and toolbar missing. Plug-in operations untested. |
 | 4 | PuTTY 0.85 | Portable EXE | Yes | Typed a local host label, switched from Session to Bell and back with the mouse. The label persisted. | Since then a Telnet session to a test server worked: colors, frame characters, typing, scrolling and the question before closing. Saved sessions are listed. SSH is untested. |
-| 5 | VLC 3.0.24 | Portable ZIP | No | Attempted playback of a 25-second 320 × 240 MP4 with a test tone. | [Startup failure](https://github.com/brianmayclone/anyos/issues/1956) before the player window. No audio, picture or seeking verified. |
+| 5 | VLC 3.0.24 | Portable ZIP | Yes | Played a local H.264 video with AAC sound. The picture moved, and the sound card recorded the tone without a gap. Pause, seeking, playlist, full screen, the file dialog and a second start work. | In full screen a thin white edge stays at the bottom, and the controls do not appear. The volume control is untested. |
 | 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
 | 25 | gVim 9.2.1563 | Portable ZIP | Yes | Declined OLE registration, typed two lines, saved with `:w`, edited, saved again, reloaded with `:e` and exited with `:q` (exit 0). An independent disk reader confirmed all 12 bytes including both CRLF pairs. | The text area and status line work. Menu and toolbar are incomplete. OLE type library registration remains unsupported. |
 | 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
@@ -56,14 +56,10 @@ The results below distinguish the two paths.
   Saving and reopening two lines still passed with all 15 bytes verified.
   [The missing menu and toolbar](https://github.com/brianmayclone/anyos/issues/1957)
   are still visible issues.
-- **VLC** first jumped to a null address while initializing its threading
-  library. After correcting the Win64 address-wait exports, it passed that
-  stage. Exporting the legacy MSVCRT error table as data fixed a second
-  crash while reporting a missing plug-in cache. The legacy wide-character
-  search now completes. With Win64 dynamic loading using the full TLS vector,
-  VLC's module count went from 226 to 484. Plug-in DLL load failures dropped
-  from 199 to 8. The Qt GUI and MP4 demuxer now load, but Qt exits when it
-  checks for layered window updates. Selecting WaveOut did not prove playback.
+- **VLC** needed a series of corrections: address waits, the old C library as
+  MinGW programs use it, a video window that belongs to another thread, the
+  coordinates of `WINDOWPLACEMENT`, and embedded windows in full screen. The
+  sound had gaps until the sound threads got a higher priority than the picture.
 - **jq** initially repeated an unresolved `fgets` call while reading JSON.
   The same input now produces the expected three array elements.
 
