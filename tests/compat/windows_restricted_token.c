@@ -138,6 +138,7 @@ static void locked(P event, u32 parent) {
     CHECK(refused(reading()));
     CHECK(refused(writing()));
     CHECK(!OpenProcess(0x1000, 0, parent) && GetLastError() == 5);
+    CHECK(!OpenProcess(0x2000000, 0, parent) && GetLastError() == 5); // MAXIMUM_ALLOWED
     CHECK(!OpenEventW(0x100000, 0, name) && GetLastError() == 5);
     CHECK(!start(0, 0, '-', 0, 0, &child));
     thread = CreateThread(0, 0, in_thread, 0, 0, 0);
