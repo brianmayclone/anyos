@@ -1136,6 +1136,18 @@ impl Parser {
         Pattern::Object(props)
     }
 
+    /// Any word is a property name, also those that are no names of variables.
+    fn property_name(&mut self) -> String {
+        let word = match self.peek() {
+            TokenKind::Bool(true) => "true",
+            TokenKind::Bool(false) => "false",
+            TokenKind::Null => "null",
+            _ => return self.ident_str(),
+        };
+        self.pos += 1;
+        word.into()
+    }
+
     fn pattern_prop_key(&mut self) -> (String, Option<Expr>) {
         match self.peek().clone() {
             TokenKind::LBracket => {
@@ -1158,7 +1170,7 @@ impl Parser {
                 };
                 (key.into(), None)
             }
-            _ => (self.ident_str(), None),
+            _ => (self.property_name(), None),
         }
     }
 
@@ -1920,7 +1932,7 @@ impl Parser {
             }
             _ => {
                 // Per ES spec §12.1.1, all keywords are valid as property names.
-                let s = self.ident_str();
+                let s = self.property_name();
                 PropKey::Ident(s)
             }
         }
@@ -2562,7 +2574,7 @@ impl Parser {
                         self.pos += 1;
                         n
                     } else {
-                        self.ident_str()
+                        self.property_name()
                     };
                     expr = Expr::Member {
                         object: Box::new(expr),
@@ -2594,7 +2606,7 @@ impl Parser {
                             self.pos += 1;
                             name
                         } else {
-                            self.ident_str()
+                            self.property_name()
                         };
                         expr = Expr::OptionalChain {
                             object: Box::new(expr),
@@ -2664,7 +2676,7 @@ impl Parser {
                         self.pos += 1;
                         n
                     } else {
-                        self.ident_str()
+                        self.property_name()
                     };
                     expr = Expr::Member {
                         object: Box::new(expr),

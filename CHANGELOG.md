@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Surf, web pages:** pages that choose their look with *true* and *false* now get both. The switches of MediaMarkt and Saturn were bare circles before.
+
 ## 0.5.6640 (2026-12-27)
 
 - **The sign-in screen appears sooner**, because preparing the parts for Windows and Android programs no longer comes before it. The services of the system are ready earlier, too, and programs in other languages than English start with less reading. Settings no longer waits for a window that is not there.

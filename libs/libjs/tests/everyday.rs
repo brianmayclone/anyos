@@ -43,3 +43,12 @@ fn weak_collections_check_their_keys() {
         [m.get(s), m.has(s), w.has(s), m.delete(s), m.has(s), bad(() => m.set(1, 2)), bad(() => w.add('x')), bad(() => new WeakSet([1]))].join()",
         "1,true,true,true,false,TypeError,TypeError,TypeError");
 }
+
+#[test]
+fn values_are_property_names_too() {
+    check("const n = { true: 1, false: 2, null: 3, if: 4 }, { true: t, null: z } = n, k = [true, false, null];
+        class C { static true() { return 5 } null() { return 6 } get false() { return 7 } }
+        [JSON.stringify(n), k.map(x => n[x]), n.true, n?.false, t, z, true in n, C.true(), new C().null(), new C().false, { false() { return 8 } }.false()].join('|')",
+        r#"{"true":1,"false":2,"null":3,"if":4}|1,2,3|1|2|1|3|true|5|6|7|8"#);
+    check("let r; try { eval('var true = 1'); r = 'no' } catch (e) { r = e.name } r", "SyntaxError");
+}
