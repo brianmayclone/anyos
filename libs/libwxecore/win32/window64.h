@@ -695,6 +695,68 @@ static void child_started(uintptr_t h, u32 serial, const uintptr_t *create) {
     call_bound(h, serial, 5, 0, (u16)r[2] | (u32)(u16)r[3] << 16);
     call_bound(h, serial, 3, 0, at);
 }
+// The native host removes all its widgets with the root. The classes of the
+// process hear of it here: first WM_DESTROY for the whole tree, from the parent
+// down, then WM_NCDESTROY on the way back up. A program frees the data of a
+// window with the latter, and siblings may use it until then. The queue lock is
+// not held during a callback, which can end any of the windows itself.
+uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l);
+static uintptr_t ending_child(unsigned slot, uintptr_t parent, u32 *serial, u32 *stage, int *moved) {
+    enter();
+    const Window64 *b = &bindings[slot];
+    const uintptr_t h = b->proc && b->tid == me() && b->child_of == parent && b->ending < ENDING_LAST ? b->h : 0;
+    *serial = b->serial, *stage = b->ending, *moved = b->reparented;
+    leave();
+    return h;
+}
+static void tell_children(uintptr_t parent) {
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        u32 serial, stage;
+        int moved;
+        const uintptr_t h = ending_child(i, parent, &serial, &stage, &moved);
+        if (!h || stage >= ENDING_TOLD) continue;
+        if (!WxeWindowOwner(h)) {
+            ending_step(h, ENDING_TOLD);
+            call_bound(h, serial, 2, 0, 0);
+            tell_children(h);
+        } else if (moved) {
+            // A reparented class can still own a separate native host.
+            DestroyWindow(h);
+        }
+    }
+}
+static void finish_window(uintptr_t h, u32 serial) {
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        u32 number, stage;
+        int moved;
+        const uintptr_t child = ending_child(i, h, &number, &stage, &moved);
+        if (!child || WxeWindowOwner(child)) continue;
+        if (stage < ENDING_TOLD) wxe_class_proc(child, 2, 0, 0); // it came while the others heard
+        else finish_window(child, number);
+        if (!number_reused(child, number)) wxe_gdi_destroy(child);
+    }
+    enter();
+    Window64 *b = binding(h);
+    const int ended = !b || b->serial != serial;
+    leave();
+    if (ended) return;
+    end_fronts_of(h);
+    ending_step(h, ENDING_LAST);
+    call_bound(h, serial, 0x82, 0, 0);
+    uintptr_t carrier = 0;
+    enter();
+    b = binding(h);
+    if (b && b->serial == serial) {
+        carrier = b->carrier;
+        raw_destroy(h);
+        discard(b->tid, h);
+        release_children(h);
+        release_binding(b);
+    }
+    leave();
+    wxe_departed(h);
+    if (carrier) WxeDestroyWindow(carrier);
+}
 uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -730,40 +792,8 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         int ended = !b || b->serial != serial;
         leave();
         if (ended) return result; // by a DestroyWindow in WM_DESTROY
-        // The native host removes all its widgets with the root. Deliver
-        // destruction to registered children before the parent's NCDESTROY.
-        // Do not hold the queue lock across application callbacks.
-        for (unsigned i = 0; i < WINDOWS; ++i) {
-            enter();
-            Window64 *child = &bindings[i];
-            uintptr_t hwnd = child->proc && child->tid == me() && child->child_of == h && child->ending < ENDING_TOLD
-                             ? child->h : 0;
-            int transferred = child->reparented;
-            leave();
-            if (hwnd && !WxeWindowOwner(hwnd)) {
-                wxe_class_proc(hwnd, 2, 0, 0);
-                wxe_gdi_destroy(hwnd);
-            } else if (hwnd && transferred) {
-                // A reparented class can still own a separate native host.
-                DestroyWindow(hwnd);
-            }
-        }
-        end_fronts_of(h);
-        ending_step(h, ENDING_LAST);
-        call_bound(h, serial, 0x82, 0, 0);
-        uintptr_t carrier = 0;
-        enter();
-        b = binding(h);
-        if (b && b->serial == serial) {
-            carrier = b->carrier;
-            raw_destroy(h);
-            discard(b->tid, h);
-            release_children(h);
-            release_binding(b);
-        }
-        leave();
-        wxe_departed(h);
-        if (carrier) WxeDestroyWindow(carrier);
+        tell_children(h);
+        finish_window(h, serial);
     }
     return result;
 }
