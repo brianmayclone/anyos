@@ -417,6 +417,12 @@ pub fn structured_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let error = vm.make_type_error("Value could not be cloned");
             error.set_property("name".into(), JsValue::String("DataCloneError".into()));
             error.set_property("code".into(), JsValue::Number(25.0));
+            // In a page it is one of the exceptions of the DOM.
+            let page = vm.get_global("DOMException");
+            let page = vm.get_property_with_proto(&page, "prototype");
+            if let (JsValue::Object(error), JsValue::Object(page)) = (&error, page) {
+                error.borrow_mut().prototype = Some(page);
+            }
             vm.throw_native(error);
             JsValue::Undefined
         }

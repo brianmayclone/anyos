@@ -336,7 +336,10 @@ pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         .iter()
         .find(|(_, value)| value.value.strict_eq(&ctor))
         .map(|(tag, _)| tag.to_ascii_uppercase());
-    let Some(tag) = tag else { return target };
+    let Some(tag) = tag else {
+        vm.throw_native(vm.make_type_error("Illegal constructor"));
+        return JsValue::Undefined;
+    };
     // Constructors written as plain functions call Reflect.construct, which
     // knows nothing of the element being upgraded. It is handed out once;
     // later constructions of the same definition create new elements.
@@ -703,6 +706,12 @@ pub(in crate::js) fn populate_shadow_prototype(proto: &JsValue) {
     }
 }
 
+/// Besides custom elements only these can hold a shadow tree (DOM §4.9).
+const HOSTS: [&str; 18] = [
+    "article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3",
+    "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span",
+];
+
 pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let host = vm.current_this.clone();
     let mode = args
@@ -720,8 +729,9 @@ pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.call_value(&replace, &[], declared.clone());
         return declared;
     }
-    if host.get_property("__hasShadow").to_boolean() {
-        return JsValue::Null;
+    let tag = super::read_tag_name(vm, extract_node_id(&host)).to_ascii_lowercase();
+    if host.get_property("__hasShadow").to_boolean() || !tag.contains('-') && !HOSTS.contains(&tag.as_str()) {
+        return crate::js::window::exception::throw(vm, "NotSupportedError", "The element cannot get a shadow tree");
     }
     let parent_id = this_node_id(vm);
     let Some(b) = get_bridge(vm) else {

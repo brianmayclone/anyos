@@ -90,10 +90,7 @@ pub(super) fn post_to_self(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let address = vm.get_global("location").get_property("href").to_js_string();
     if target != "*" && target != "/" {
         if super::super::http::serialized_origin(&target).is_none() {
-            let error = vm.make_error("Invalid target origin");
-            error.set_property("name".into(), JsValue::String("SyntaxError".into()));
-            vm.throw_native(error);
-            return JsValue::Undefined;
+            return super::exception::throw(vm, "SyntaxError", "Invalid target origin");
         }
         if !same_origin(&target, &address) {
             return JsValue::Undefined;

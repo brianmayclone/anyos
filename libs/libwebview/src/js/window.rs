@@ -1097,10 +1097,7 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
                 || !super::element::live_frame::same_origin(&history.url, &target)
                 || history.changes.len() >= 128
             {
-                let error = vm.make_type_error("Invalid history URL");
-                error.set_property("name".into(), JsValue::String("SecurityError".into()));
-                vm.throw_native(error);
-                return JsValue::Undefined;
+                return exception::throw(vm, "SecurityError", "Invalid history URL");
             }
         }
         // The script-visible deserialized value must be stable for repeated
@@ -1109,10 +1106,7 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
             super::history::snapshot(&saved).map(|live| (saved, live))
         });
         let Some((saved, live)) = copies else {
-            let error = vm.make_type_error("Unsupported history state");
-            error.set_property("name".into(), JsValue::String("DataCloneError".into()));
-            vm.throw_native(error);
-            return JsValue::Undefined;
+            return exception::throw(vm, "DataCloneError", "Unsupported history state");
         };
         history.record(&target, saved, replace);
         vm.current_this.set_property("length".into(), JsValue::Number(history.length() as f64));
@@ -1425,8 +1419,19 @@ fn win_custom_element_registry_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue 
 fn win_custom_elements_define(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = arg_string(vm, args, 0);
     let ctor = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    if !matches!(ctor, JsValue::Function(_)) {
+        vm.throw_native(vm.make_type_error("The constructor of a custom element is not a function"));
+        return JsValue::Undefined;
+    }
+    if !super::names::custom_element(&name) {
+        return exception::throw(vm, "SyntaxError", &alloc::format!("'{name}' is not a valid custom element name"));
+    }
     let entries = vm.current_this.get_property("__entries");
     if let JsValue::Object(obj) = entries {
+        let taken = obj.borrow().properties.iter().any(|(tag, used)| *tag == *name || used.value.strict_eq(&ctor));
+        if taken {
+            return exception::throw(vm, "NotSupportedError", &alloc::format!("'{name}' or its constructor is already in use"));
+        }
         // The definition owns these hooks. Component libraries temporarily
         // install wrappers during define() and restore their prototype later.
         let lifecycle = vm.current_this.get_property("__lifecycle");

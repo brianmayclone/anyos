@@ -121,16 +121,15 @@ pub(in crate::js) fn register_property(vm: &mut Vm, args: &[JsValue]) -> JsValue
 }
 
 fn fail_with(vm: &mut Vm, name: &str, message: &str) -> JsValue {
-    let error = crate::js::window::exception::make(vm, message, name);
-    vm.throw_native(error);
-    JsValue::Undefined
+    crate::js::window::exception::throw(vm, name, message)
 }
 
 fn fail(vm: &mut Vm, name: &str) -> JsValue {
-    let err = vm.make_type_error(name);
-    err.set_property("name".into(), JsValue::String(name.into()));
-    vm.throw_native(err);
-    JsValue::Undefined
+    if name == "TypeError" {
+        vm.throw_native(vm.make_type_error("The argument has the wrong type"));
+        return JsValue::Undefined;
+    }
+    fail_with(vm, name, name)
 }
 
 /// What stands before the rules of a group, as in `@media print`.

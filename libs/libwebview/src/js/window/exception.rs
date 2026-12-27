@@ -77,6 +77,12 @@ pub(in crate::js) fn make(vm: &mut Vm, message: &str, name: &str) -> JsValue {
     create(vm, Some(&prototype), name, message)
 }
 
+pub(in crate::js) fn throw(vm: &mut Vm, name: &str, message: &str) -> JsValue {
+    let error = make(vm, message, name);
+    vm.throw_native(error);
+    JsValue::Undefined
+}
+
 fn init(vm: &Vm, receiver: JsValue, name: String, message: String) -> JsValue {
     let code = LEGACY
         .iter()

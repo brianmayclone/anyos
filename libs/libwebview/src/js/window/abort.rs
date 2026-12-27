@@ -45,7 +45,10 @@ pub(super) fn install(vm: &Vm, window: &mut JsObject, parent: Option<Rc<RefCell<
     }
     ctor.set_property(
         "abort".into(),
-        native_fn("abort", |vm, args| signal(vm, Some(reason(vm, args)))),
+        native_fn("abort", |vm, args| {
+            let reason = reason(vm, args);
+            signal(vm, Some(reason))
+        }),
     );
     ctor.set_property("timeout".into(), native_fn("timeout", timeout));
     ctor.set_property("any".into(), native_fn("any", any));
@@ -58,7 +61,8 @@ pub(super) fn install(vm: &Vm, window: &mut JsObject, parent: Option<Rc<RefCell<
         })), None));
         proto.set("abort".into(), native_fn("abort", |vm, args| {
             if let Some(signal) = own_signal(vm) {
-                abort(vm, signal, reason(vm, args));
+                let reason = reason(vm, args);
+                abort(vm, signal, reason);
             }
             JsValue::Undefined
         }));
@@ -87,13 +91,11 @@ fn signal(vm: &mut Vm, reason: Option<JsValue>) -> JsValue {
     sig
 }
 
-fn exception(vm: &Vm, name: &str, message: &str) -> JsValue {
-    let err = vm.make_error(message);
-    err.set_property("name".into(), JsValue::String(name.into()));
-    err
+fn exception(vm: &mut Vm, name: &str, message: &str) -> JsValue {
+    super::exception::make(vm, message, name)
 }
 
-fn reason(vm: &Vm, args: &[JsValue]) -> JsValue {
+fn reason(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     args.first()
         .filter(|v| !v.is_undefined())
         .cloned()
@@ -285,11 +287,8 @@ fn timeout(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             js::PendingTimer {
                 id,
                 callback: native_fn("timeout", |vm, _| {
-                    abort(
-                        vm,
-                        vm.current_this.clone(),
-                        exception(vm, "TimeoutError", "The operation timed out"),
-                    );
+                    let reason = exception(vm, "TimeoutError", "The operation timed out");
+                    abort(vm, vm.current_this.clone(), reason);
                     JsValue::Undefined
                 }),
                 this_arg: sig.clone(),

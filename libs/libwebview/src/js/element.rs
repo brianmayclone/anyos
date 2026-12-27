@@ -1900,6 +1900,9 @@ pub(super) fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: Str
 pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(vm, args, 0);
+    if vm.pending_exception.is_some() || super::names::refused(vm, &name, super::names::attribute(&name)) {
+        return JsValue::Undefined;
+    }
     let old = super::live_attribute(vm,nid,&name);
     let value = arg_string(vm, args, 1);
     if vm.pending_exception.is_some() {
@@ -2021,7 +2024,7 @@ mod slots;
 pub(super) mod markup;
 #[cfg(all(test, feature = "host"))]
 mod live_tests;
-mod placement;
+pub(super) mod placement;
 mod position;
 mod frame_dom;
 mod inner_text;
@@ -3255,6 +3258,10 @@ fn el_blur(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if !args.first().is_some_and(|event| event.is_object() && !vm.get_property_with_proto(event, "type").is_undefined()) {
+        vm.throw_native(vm.make_type_error("dispatchEvent requires an Event"));
+        return JsValue::Undefined;
+    }
     let target = vm.current_this.clone();
     let table = target.get_property("__eventTargetListeners");
     if table.is_object() {
@@ -3860,6 +3867,9 @@ pub(super) fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if placement::missing(vm, &vm.current_this.clone(), args.first()) {
+        return JsValue::Undefined;
+    }
     ensure_children(vm, &vm.current_this.clone());
     let parent_id = this_node_id(vm);
     let child = args.first().cloned().unwrap_or(JsValue::Null);
@@ -3897,6 +3907,13 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let new_node = args.first().cloned().unwrap_or(JsValue::Null);
     let ref_node = args.get(1).cloned().unwrap_or(JsValue::Null);
     let ref_id = extract_node_id(&ref_node);
+    if args.len() < 2 {
+        vm.throw_native(vm.make_type_error("insertBefore requires 2 arguments"));
+        return JsValue::Undefined;
+    }
+    if !ref_node.is_nullish() && placement::missing(vm, &parent, Some(&ref_node)) {
+        return JsValue::Undefined;
+    }
     if ref_id != -9999 && extract_node_id(&new_node) == ref_id {
         return new_node;
     }
@@ -3935,6 +3952,9 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let parent = vm.current_this.clone();
     if placement::refused(vm, &parent, args.get(..1).unwrap_or(&[JsValue::Undefined])) {
+        return JsValue::Undefined;
+    }
+    if placement::missing(vm, &parent, args.get(1)) {
         return JsValue::Undefined;
     }
     ensure_children(vm, &vm.current_this.clone());
@@ -4691,8 +4711,20 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
 
 // ── insertAdjacentHTML / Element / Text (W3C DOM Parsing §4) ──
 
+/// Throws and returns true if insertAdjacent… does not know the place.
+fn unknown_position(vm: &mut Vm, position: &str) -> bool {
+    let unknown = !matches!(position, "beforebegin" | "afterbegin" | "beforeend" | "afterend");
+    if unknown {
+        super::window::exception::throw(vm, "SyntaxError", &alloc::format!("'{position}' is no place to insert at."));
+    }
+    unknown
+}
+
 fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let position = arg_string(vm, args, 0).to_ascii_lowercase();
+    if unknown_position(vm, &position) {
+        return JsValue::Undefined;
+    }
     let node = vm.current_this.clone();
     let parent = if matches!(position.as_str(), "beforebegin" | "afterend") {
         live_parent(vm, &node)
@@ -4713,6 +4745,9 @@ fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_insert_adjacent_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let position = arg_string(vm, args, 0).to_ascii_lowercase();
+    if unknown_position(vm, &position) {
+        return JsValue::Undefined;
+    }
     let element = args.get(1).cloned().unwrap_or(JsValue::Null);
     if extract_node_id(&element) == -9999 {
         return JsValue::Null;

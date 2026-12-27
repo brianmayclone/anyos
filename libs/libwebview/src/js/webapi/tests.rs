@@ -465,7 +465,7 @@ fn windows_have_their_older_names_and_documents_can_be_copied() {
         const copy = document.cloneNode(true);
         copy.querySelector('#p').textContent = 'changed';
         console.log('B', copy !== document, copy.querySelector('#p').textContent, p.textContent, document.cloneNode().childNodes.length);
-        p.setHTMLUnsafe('<b><template shadowrootmode=open><i>in</i></template></b>');
+        p.setHTMLUnsafe('<span><template shadowrootmode=open><i>in</i></template></span>');
         console.log('C', p.firstChild.shadowRoot.innerHTML, p.querySelector('template'));
         console.log('D', Notification.permission, new Notification('x').title);
         Notification.requestPermission().then(answer => console.log('E', answer));

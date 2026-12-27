@@ -1,12 +1,32 @@
 //! Which nodes may go where (DOM, "ensure pre-insert validity").
 
-use super::{extract_node_id, shadow_including_parent};
+use super::{extract_node_id, live_parent, shadow_including_parent};
 use crate::js::get_bridge;
+use crate::js::window::exception;
 use libjs::{JsValue, Vm};
+
+/// Throws and returns true unless `child` is a child of `parent`.
+pub(in crate::js) fn missing(vm: &mut Vm, parent: &JsValue, child: Option<&JsValue>) -> bool {
+    let Some(child) = child.filter(|child| child.is_object()) else {
+        vm.throw_native(vm.make_type_error("The child is not a Node."));
+        return true;
+    };
+    let actual = live_parent(vm, child);
+    let id = extract_node_id(parent);
+    if actual.strict_eq(parent) || id != -9999 && extract_node_id(&actual) == id {
+        return false;
+    }
+    exception::throw(vm, "NotFoundError", "The node is not a child of this node.");
+    true
+}
 
 /// Throws and returns true if one of `nodes` cannot become a child of
 /// `parent`: a document, or something that contains `parent`.
 pub(super) fn refused(vm: &mut Vm, parent: &JsValue, nodes: &[JsValue]) -> bool {
+    if matches!(parent.get_property("nodeType"), JsValue::Number(kind) if kind == 3. || kind == 8.) {
+        exception::throw(vm, "HierarchyRequestError", "Text and comments have no children.");
+        return true;
+    }
     for node in nodes {
         let message = if !node.is_object() {
             let error = vm.make_type_error("The new child is not a Node.");
@@ -19,8 +39,7 @@ pub(super) fn refused(vm: &mut Vm, parent: &JsValue, nodes: &[JsValue]) -> bool 
         } else {
             continue;
         };
-        let error = crate::js::window::exception::make(vm, message, "HierarchyRequestError");
-        vm.throw_native(error);
+        exception::throw(vm, "HierarchyRequestError", message);
         return true;
     }
     false
@@ -90,6 +109,38 @@ mod tests {
         assert!(out.contains("xy 1 null true"), "{out}");
         assert!(out.contains("move done") && out.contains("fragment done"), "{out}");
         assert!(out.contains("xz<b id=\"b\">y<a><i></i></a></b>"), "{out}");
+    }
+
+    #[test]
+    fn wrong_calls_are_reported_and_change_nothing() {
+        let out = log("
+            const p = document.getElementById('p'), b = document.getElementById('b'), n = document.createElement('i');
+            const wrong = [
+                ['NotFoundError', () => document.body.insertBefore(n, b)], ['NotFoundError', () => document.body.removeChild(b)],
+                ['NotFoundError', () => b.replaceChild(n, p)], ['NotFoundError', () => p.removeChild(n)],
+                ['NotFoundError', () => document.createDocumentFragment().removeChild(b)],
+                ['NotFoundError', () => document.createDocumentFragment().insertBefore(n, b)],
+                ['TypeError', () => p.insertBefore(n)], ['TypeError', () => p.removeChild(null)],
+                ['HierarchyRequestError', () => p.firstChild.appendChild(n)],
+                ['InvalidCharacterError', () => document.createElement('<b>')], ['InvalidCharacterError', () => p.setAttribute('', 1)],
+                ['SyntaxError', () => p.insertAdjacentHTML('middle', 'x')], ['TypeError', () => p.dispatchEvent({})],
+                ['TypeError', () => new HTMLElement()], ['SyntaxError', () => customElements.define('abc', class extends HTMLElement {})],
+                ['NotSupportedError', () => p.appendChild(document.createElement('img')).attachShadow({mode: 'open'})],
+                ['DataCloneError', () => structuredClone(() => 1)], ['AbortError', () => AbortSignal.abort().throwIfAborted()],
+            ];
+            const bad = [];
+            wrong.forEach(([name, act], at) => { try { act(); bad.push(at + ' silent'); } catch (e) {
+                if (e.name !== name || (name !== 'TypeError' && !(e instanceof DOMException))) bad.push(at + ' ' + e.name); } });
+            p.lastChild.remove();
+            console.log('bad:' + bad.join(), p.innerHTML, b.parentNode === p, n.parentNode);
+            const s = document.createElement('div').attachShadow({mode: 'open'}); s.innerHTML = '<u></u><s></s>';
+            s.insertBefore(n, s.lastChild); s.removeChild(s.firstChild); s.replaceChild(p, n);
+            const t = document.createElement('template'); t.innerHTML = '<a></a><b></b>';
+            t.content.insertBefore(document.createElement('q'), t.content.lastChild); t.content.removeChild(t.content.firstChild);
+            document.removeChild(document.documentElement);
+            console.log(s.innerHTML, t.innerHTML);");
+        assert!(out.contains("bad: x<b id=\"b\">y</b> true null"), "{out}");
+        assert!(out.contains("<p id=\"p\">x<b id=\"b\">y</b></p><s></s> <q></q><b></b>"), "{out}");
     }
 
     /// jQuery takes the content of a node with such a document for its own.

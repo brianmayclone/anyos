@@ -834,7 +834,11 @@ fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let tag = arg_string(vm, args, 0).to_ascii_uppercase();
+    let name = arg_string(vm, args, 0);
+    if vm.pending_exception.is_some() || super::names::refused(vm, &name, super::names::element(&name)) {
+        return JsValue::Undefined;
+    }
+    let tag = name.to_ascii_uppercase();
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
         bridge.mutations.push(DomMutation::CreateElement {
@@ -1200,6 +1204,9 @@ pub(super) fn change_fragment(
 }
 
 fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if element::placement::missing(vm, &vm.current_this.clone(), args.first()) {
+        return JsValue::Undefined;
+    }
     let child = args.first().cloned().unwrap_or(JsValue::Null);
     if child.get_property("parentNode").strict_eq(&vm.current_this) {
         element::js_remove_child(&vm.current_this, element::extract_node_id_pub(&child), Some(&child));
@@ -1210,6 +1217,9 @@ fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn frag_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let before = args.get(1).cloned().unwrap_or(JsValue::Null);
+    if !before.is_nullish() && element::placement::missing(vm, &vm.current_this.clone(), Some(&before)) {
+        return JsValue::Undefined;
+    }
     frag_insert(vm, &args[..args.len().min(1)], &before);
     args.first().cloned().unwrap_or(JsValue::Null)
 }

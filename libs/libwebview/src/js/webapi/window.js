@@ -47,7 +47,9 @@
     Array.from(target.querySelectorAll('template[shadowrootmode]')).forEach(function (template) {
       var mode = template.getAttribute('shadowrootmode').toLowerCase(), host = template.parentNode;
       if (mode !== 'open' && mode !== 'closed' || host.nodeType !== 1 || host.shadowRoot) return;
-      host.attachShadow({ mode: mode, delegatesFocus: template.hasAttribute('shadowrootdelegatesfocus') }).append(template.content);
+      // Where no shadow tree is allowed, the template stays as it is.
+      try { var root = host.attachShadow({ mode: mode, delegatesFocus: template.hasAttribute('shadowrootdelegatesfocus') }); } catch (refused) { return; }
+      root.append(template.content);
       template.remove();
     });
   }

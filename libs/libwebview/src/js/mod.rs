@@ -19,6 +19,7 @@ mod computed;
 pub(crate) mod forced;
 mod measured;
 mod measurement;
+mod names;
 mod realm;
 mod mutation_observer;
 mod event_target;
