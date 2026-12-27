@@ -37,3 +37,20 @@ fn messages_and_names_show_what_was_written() {
         [say(() => A.read({})), say(() => new A().name()), say(() => new A().call()), say(() => new A().set())].join('|')"),
         "Cannot read private member #v from an object whose class did not declare it|#m|object.#v() is not a function|Private method '#m' is not writable");
 }
+
+#[test]
+fn templates_know_the_private_members_around_them() {
+    // Lit writes its event handlers like this.
+    assert_eq!(eval("const tag = (parts, ...values) => values.map(v => typeof v == 'function' ? v.call(c) : v).join();
+        class C { #p() { return 'p' } #n = 4; static #s = 's'; get #g() { return 'g' }
+            render() { return tag`<input @change=\"${this.#p}\" x=${this.#n} ${C.#s} ${this.#g} ${`${this.#n + 1}`} ${() => this.#n + 2}>` }
+            has(o) { return `${#n in o}` } write() { return `${this.#n = 9}${this.#n}` } }
+        const c = new C; [c.render(), c.has(c), c.has({}), c.write()].join('|')"), "p,4,s,g,5,6|true|false|99");
+}
+
+#[test]
+fn templates_reach_the_parent() {
+    assert_eq!(eval("const base = { name: 'b' }; const o = { __proto__: base, name: 'o', m() { return `<${super.name}>` } };
+        class A { m() { return 'A' } } class B extends A { m() { return `${`${super.m()}`}B` } static s = `${super.name}`; } class D extends B { constructor() { `${super()}`; this.d = 1 } }
+        [o.m(), new B().m(), B.s, new D().d].join('|')"), "<b>|AB|A|1");
+}

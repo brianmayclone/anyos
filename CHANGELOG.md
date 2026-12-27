@@ -5,6 +5,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ## Next version
 
 - **Windows games with Direct3D 9:** black spots no longer flicker on figures. They were visible in Back to the Future: The Game.
+- **Surf:** pages built with Lit and similar libraries show their contents again. In 0.5.6893 parts of them stayed empty, because private members of a class were not found inside of template strings.
 - **Surf:** in the list of downloads the whole line opens the file, not only its name. Saved web pages find their pictures and links when file names contain spaces or signs such as `#`.
 - **Windows installer packages (`.msi`):** packages that look in several places for an earlier installation can be installed, such as the official one of 7-Zip. They go into the folder of that installation. If a package cannot be installed, only one message appears, and it says whether the file is damaged, a function is missing or another version is there.
 

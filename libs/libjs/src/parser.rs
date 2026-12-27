@@ -2669,6 +2669,7 @@ impl Parser {
             inner.module_url = self.module_url.clone();
             inner.allow_super = self.allow_super;
             inner.within = self.within;
+            inner.privates = self.privates.clone();
             inner.depth = self.depth;
             expressions.push(inner.parse_expression());
             if inner.errors.is_empty() && !matches!(inner.peek(), TokenKind::Eof) {
@@ -2676,6 +2677,7 @@ impl Parser {
             }
             self.errors.append(&mut inner.errors);
             self.references = inner.references;
+            self.saw_super |= inner.saw_super;
         }
         expressions
     }
