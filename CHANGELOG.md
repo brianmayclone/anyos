@@ -10,6 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows installer packages (`.msi`):** packages that look in several places for an earlier installation can be installed, such as the official one of 7-Zip. They go into the folder of that installation. If a package cannot be installed, only one message appears, and it says whether the file is damaged, a function is missing or another version is there.
 - **App Store without the Android system files:** Android apps are no longer offered there. Before, a few could be installed in a limited mode that lost their data, among them the authenticator Aegis. What is installed already still opens.
 - **Scripts:** `cd` accepts variables, also with blanks in the name (`cd "$folder"`).
+- The first Linux program from the App Store asks for the administrator once. The answer covers setting up LXE and installing that program.
 
 ## 0.5.6893 (2026-12-27)
 

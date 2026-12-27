@@ -58,6 +58,11 @@ def check_user(guest, mouse):
     check(token.encode() not in guest.log.read_bytes(), "test input found in serial output")
     mouse((653, 497), "left-down", "left-up")
     guest.wait(b"APPROVAL_SCOPED_OK", 10)
+    guest.wait(b"APPROVAL_SETUP_READY", 10)
+    time.sleep(1)
+    guest.screenshot("setup")
+    mouse((653, 497), "left-down", "left-up")
+    guest.wait(b"APPROVAL_SETUP_OK", 10)
     guest.wait(guest.done, 5)
     time.sleep(1)
     # The system start has set up WXE, so this asks nobody.

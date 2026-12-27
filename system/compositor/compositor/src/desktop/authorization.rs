@@ -226,6 +226,13 @@ impl Dialog {
                 ),
                 tr("Install", "Installieren"),
             ),
+            Action::LinuxSetup => (
+                tr(
+                    "Install LXE and a Linux program.",
+                    "LXE und ein Linux-Programm installieren.",
+                ),
+                tr("Install", "Installieren"),
+            ),
             Action::WindowsRuntime => (
                 tr(
                     "Install or update the WXE runtime.",

@@ -39,6 +39,8 @@ pub(crate) const INSTALL_DRIVER: u32 = 7;
 pub(crate) const REMOVE_DRIVER: u32 = 8;
 /// Drivers from outside are tried on this computer. Everybody is asked.
 pub(crate) const DRIVER_VISIT: u32 = 10;
+/// Set up LXE and install the program that needs it, with one answer.
+pub(crate) const LINUX_SETUP: u32 = 11;
 /// Only this program asks for them.
 const DRIVERCTL: u32 = 13;
 /// LXE Manager, App Store and LXE; and WXE. See `protected::system_image`.
@@ -130,7 +132,7 @@ fn unasked(action: u32) -> bool {
 
 fn scope(action: u32) -> u32 {
     match action {
-        1 | 3 | 4 | 5 => LINUX_RUNTIME,
+        1 | 3 | 4 | 5 | LINUX_SETUP => LINUX_RUNTIME,
         2 | 6 => WINDOWS_RUNTIME,
         INSTALL_DRIVER | REMOVE_DRIVER => OWN_DRIVERS,
         APPLICATIONS => APPLICATIONS,
@@ -233,7 +235,7 @@ pub(crate) fn cache_worker(executables: &[&str]) -> bool {
     QUEUE.lock().slots.iter().flatten().any(|r| {
         r.owner == owner
             && matches!(r.image, 2 | 4)
-            && matches!(r.action, 1 | 3 | 4)
+            && matches!(r.action, 1 | 3 | 4 | LINUX_SETUP)
             && r.state == ALLOWED
             && r.live(owner.session, now)
     })

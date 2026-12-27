@@ -86,7 +86,7 @@ pub enum Job {
 static SETUP: AtomicBool = AtomicBool::new(false);
 
 pub fn setting_up() -> bool {
-    SETUP.load(Ordering::Acquire)
+    SETUP.load(Ordering::Acquire) && progress::first_step()
 }
 
 static REQUEST: AtomicPtr<Job> = AtomicPtr::new(ptr::null_mut());
@@ -282,7 +282,7 @@ fn worker() {
     RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
 }
 
-const NOT_APPROVED: &str = "Administrator approval was not granted. Installation stopped.";
+const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
 
 pub fn finish() -> Result {
     take(&RESULT)
@@ -415,9 +415,25 @@ fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
     Ok(())
 }
 
+/// Sets up LXE in the same process, so one approval covers both.
+fn run_first(command: &str, setup: bool) -> Result {
+    if !setup {
+        return run(command);
+    }
+    run(&command.replacen("lxe ", "lxe --with-setup ", 1))
+}
+
 fn install(request: &Install) -> Result {
     let mut cfg = LxeConfig::load();
-    if !ready(&cfg) && request.setup {
+    // The Store copies these two itself and asks for that.
+    let own = matches!(request.app.id.as_str(), "geekbench" | "mosaic");
+    let setup = !ready(&cfg) && request.setup;
+    if setup && !own {
+        let local = request.local.as_deref().unwrap_or("");
+        install_package(&request.app, local, true)?;
+        return verify(&LxeConfig::load(), &request.app);
+    }
+    if setup {
         run("lxe setup")?;
         cfg = LxeConfig::load();
     }
@@ -434,15 +450,22 @@ fn install(request: &Install) -> Result {
     progress::busy(Phase::Install);
     let local = request.local.as_deref().unwrap_or("");
     match request.app.id.as_str() {
-        "google-chrome-stable" | "minecraft-launcher" => vendor_deb(&request.app.id, local)?,
         "geekbench" => geekbench(&mut cfg)?,
         "mosaic" => mosaic(&mut cfg, local)?,
-        _ => run(&request
-            .app
-            .command()
-            .ok_or("Invalid Debian package name.")?)?,
+        _ => install_package(&request.app, local, false)?,
     }
-    if !installed(&cfg, &request.app.id) {
+    verify(&cfg, &request.app)
+}
+
+fn install_package(app: &Entry, local: &str, setup: bool) -> Result {
+    match app.id.as_str() {
+        "google-chrome-stable" | "minecraft-launcher" => vendor_deb(&app.id, local, setup),
+        _ => run_first(&app.command().ok_or("Invalid Debian package name.")?, setup),
+    }
+}
+
+fn verify(cfg: &LxeConfig, app: &Entry) -> Result {
+    if !installed(cfg, &app.id) {
         log_line("Expected files are missing after installation.");
         return Err("LXE could not verify the installed files.");
     }
@@ -462,7 +485,7 @@ fn remove(app: &Entry) -> Result {
     Ok(())
 }
 
-fn vendor_deb(id: &str, path: &str) -> Result {
+fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
         || !path.ends_with(".deb")
         || path.len() > 230
@@ -472,12 +495,12 @@ fn vendor_deb(id: &str, path: &str) -> Result {
         return Err("Choose a local .deb file with no spaces in the path.");
     }
     if id == "minecraft-launcher" {
-        run("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0")?;
+        run_first("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0", setup)?;
         progress::advance();
         run("lxe apt install -y libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers")?;
     } else {
         // Same dependency groups as the Chrome compatibility test.
-        run("lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1")?;
+        run_first("lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1", setup)?;
         progress::advance();
         run("lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils")?;
     }

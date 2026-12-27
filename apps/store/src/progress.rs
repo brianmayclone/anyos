@@ -15,6 +15,8 @@ pub enum Phase {
     UpdateApps,
     Remove,
     Finish,
+    /// LXE is set up, the program follows.
+    Next,
 }
 
 // The Store serializes transactions. Only the worker writes the stage
@@ -26,6 +28,10 @@ pub fn begin(steps: u32) {
     STEP.store(0, Ordering::Relaxed);
     STEPS.store(steps.max(1), Ordering::Relaxed);
     CURRENT.store(0, Ordering::Release);
+}
+
+pub fn first_step() -> bool {
+    STEP.load(Ordering::Relaxed) == 0
 }
 
 pub fn advance() {
@@ -109,7 +115,9 @@ impl Decoder {
 
     pub fn feed(&mut self, data: &[u8]) {
         self.records(data, |(phase, done, total)| {
-            if phase != Phase::Download {
+            if phase == Phase::Next {
+                advance();
+            } else if phase != Phase::Download {
                 publish(phase, done, total);
             }
         });
@@ -153,6 +161,7 @@ fn parse(line: &[u8]) -> Option<(Phase, u32, u32)> {
         "download" => Phase::Download,
         "unpack" => Phase::Unpack,
         "finish" => Phase::Finish,
+        "next" => Phase::Next,
         _ => return None,
     };
     let done = fields.next()?.parse().ok()?;
@@ -210,7 +219,9 @@ mod tests {
         assert_eq!(read(), Some(25));
         decoder.feed(b"LXE-PROGRESS finish 0 0\n");
         assert_eq!(read(), Some(49));
-        advance();
+        assert!(first_step());
+        decoder.feed(b"LXE-PROGRESS next 0 0\n");
+        assert!(!first_step());
         assert_eq!(read(), Some(50));
         download(u32::MAX, u32::MAX, 0);
         assert_eq!(read(), Some(75));
