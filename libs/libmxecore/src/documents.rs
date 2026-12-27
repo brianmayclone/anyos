@@ -196,7 +196,7 @@ pub fn opens(info: &Value) -> String {
         let mut mimes = texts(document.get("CFBundleTypeMIMETypes"));
         any |= endings.iter().any(|e| e == "*");
         // Programs say so about plain files too, so both are named.
-        let mut folder = match document.get("LSTypeIsPackage") {
+        let folder = match document.get("LSTypeIsPackage") {
             Some(Value::Bool(yes)) => *yes,
             Some(Value::Integer(n)) => *n != 0,
             _ => false,
@@ -207,8 +207,17 @@ pub fn opens(info: &Value) -> String {
             if ANY.contains(&id.as_str()) {
                 continue;
             }
-            folder |= belongs(&types, &id, "com.apple.package", DEPTH);
             for t in types.iter().filter(|t| belongs(&types, &t.id, &id, DEPTH)) {
+                if belongs(&types, &t.id, "com.apple.package", DEPTH) {
+                    for e in t.endings.iter().filter_map(|e| ending(e)) {
+                        for entry in [format!(".{e}"), format!(".{e}/")] {
+                            if seen.insert(entry.clone()) {
+                                list.push(entry);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 match (&t.endings[..], &t.mimes[..]) {
                     // They belong together, so the entry can say it.
                     ([first, rest @ ..], [kind, ..]) if !folder => {
@@ -292,6 +301,8 @@ mod tests {
             <dict><key>UTTypeIdentifier</key><string>a</string><key>UTTypeConformsTo</key><string>b</string></dict>\
             <dict><key>UTTypeIdentifier</key><string>b</string><key>UTTypeConformsTo</key><string>a</string></dict></array>";
         assert_eq!(of(&format!("<dict>{}</dict>", list("LSItemContentTypes", &["org.example.song", "a", "unknown"])), own), ".song .song/");
+        // The kinds of one document stay apart.
+        assert_eq!(of(&format!("<dict>{}</dict>", list("LSItemContentTypes", &["com.microsoft.bmp", "org.example.song"])), own), ".bmp=image/bmp .song .song/");
         assert_eq!(of("<dict><key>CFBundleTypeExtensions</key><array><string>aup4</string></array><key>LSTypeIsPackage</key><true/></dict>", ""), ".aup4 .aup4/");
     }
     #[test]
