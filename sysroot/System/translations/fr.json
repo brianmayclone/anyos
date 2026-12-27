@@ -8895,5 +8895,7 @@
   "The program has no window. You can use it in the Linux Terminal.": "Le programme n’a pas de fenêtre. Vous pouvez l’utiliser dans le terminal Linux.",
   "This is no Linux package or program that anyOS knows, or the file is damaged.": "Ce n’est pas un paquet ou un programme Linux connu d’anyOS, ou le fichier est endommagé.",
   "This package is for Fedora, openSUSE and similar systems. Look for the program as a .deb package or as an AppImage.": "Ce paquet est destiné à Fedora, openSUSE et aux systèmes similaires. Cherchez le programme sous forme de paquet .deb ou d’AppImage.",
-  "This program is for computers with another kind of processor. Look for a version for x86-64, which is also called amd64.": "Ce programme est destiné aux ordinateurs dotés d’un autre type de processeur. Cherchez une version pour x86-64, aussi appelée amd64."
+  "This program is for computers with another kind of processor. Look for a version for x86-64, which is also called amd64.": "Ce programme est destiné aux ordinateurs dotés d’un autre type de processeur. Cherchez une version pour x86-64, aussi appelée amd64.",
+  "Take notes in an outline, link pages and keep a journal.": "Prendre des notes en plan, relier des pages et tenir un journal.",
+  "Write notes in Markdown and keep them as plain files.": "Écrire des notes en Markdown et les garder en simples fichiers."
 }
