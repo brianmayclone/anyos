@@ -9,6 +9,9 @@ fn try_parse_color(s: &str) -> Option<u32> {
             return relative_color(function, rest);
         }
     }
+    if let Some(plain) = without_math(&lower) {
+        return try_parse_color(&plain);
+    }
     if lower.starts_with("rgba(") && lower.ends_with(')') {
         return parse_rgba_func(&lower[5..lower.len() - 1]);
     }
