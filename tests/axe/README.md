@@ -552,6 +552,9 @@ org.anyos.test.partner`. **Messages for nobody** passes a request that no app
 made: `AXE_CREATOR null`, and microG refuses it. Both lines only come after the
 question was answered with **Allow**.
 
+**Choose in Android's list** opens the list that belongs to Android itself, with the same result. Without the services
+it gives `result 6 0`.
+
 The question comes once for each app. After **Don't Allow** the app gets an error,
 also the next time, without a question. If you close the window instead, anyOS asks
 again next time.

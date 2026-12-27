@@ -317,10 +317,13 @@ final class Partner {
     /** Show an activity of the services. False if it is none of theirs. */
     static boolean activity(Intent i, String type, Activities.Record source, String who, int request) {
         List<ResolveInfo> found = activities(i, type);
-        if (found.isEmpty()) return false;
+        // The list of accounts belongs to the system, and the services keep it.
+        boolean accounts = !inside() && Accounts.choice(i.getComponent());
+        if (found.isEmpty() && !accounts) return false;
         Reply r = Reply.to(source, who, request);
-        if (!ask(Gate.ACTIVITY, target(i, found), null, 0, name(source), r) || !Host.partnerWindow()) {
+        if (!ask(Gate.ACTIVITY, accounts ? i : target(i, found), null, 0, name(source), r) || !Host.partnerWindow()) {
             if (r != null) r.binderDied();  // The services may still answer, but only once.
+            else if (accounts) Activities.deliver(source, who, request, android.app.Activity.RESULT_CANCELED, null);
         }
         return true;
     }

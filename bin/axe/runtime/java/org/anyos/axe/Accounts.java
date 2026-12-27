@@ -307,9 +307,14 @@ final class Accounts extends IAccountManager.Stub {
         return out.toArray(new AuthenticatorDescription[0]);
     }
 
+    /** The window that any app may open to let the user choose an account. */
+    static boolean choice(ComponentName n) {
+        return n != null && "android".equals(n.getPackageName()) && "android.accounts.ChooseTypeAndAccountActivity".equals(n.getClassName());
+    }
+
     /**
      * The windows of Android where the user chooses an account. They belong to
-     * the system, and only the services may open them.
+     * the system and run in the services.
      */
     static ActivityInfo window(ComponentName n) {
         int theme;
@@ -326,7 +331,8 @@ final class Accounts extends IAccountManager.Stub {
         i.processName = Packages.app.processName + ":ui";
         i.theme = theme;
         i.labelRes = android.content.res.Resources.getSystem().getIdentifier("choose_account_label", "string", "android");
-        i.enabled = i.exported = true;
+        i.enabled = true;
+        i.exported = choice(n);
         i.screenOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
         return i;
     }

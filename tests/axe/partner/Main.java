@@ -25,6 +25,8 @@ public final class Main extends Activity {
         opened(getIntent());
         add(l, "Choose an account", 1, new Intent("com.google.android.gms.common.account.CHOOSE_ACCOUNT")
                 .setPackage("com.google.android.gms").putExtra("allowableAccountTypes", new String[] {"com.google"}));
+        add(l, "Choose in Android's list", 6, android.accounts.AccountManager.newChooseAccountIntent(
+                null, null, new String[] {"com.google"}, null, null, null, null));
         add(l, "Settings", 2, new Intent().setClassName("com.google.android.gms", "org.microg.gms.ui.SettingsActivity"));
         Button which = button(l, "Which accounts?");
         which.setOnClickListener(v -> new Thread(() -> {
