@@ -18,11 +18,11 @@ pub(crate) fn can_join(a: &JsValue, b: &JsValue) -> bool {
 pub(crate) fn join(a: JsValue, b: JsValue) -> JsValue {
     match (a, b) {
         (JsValue::String(mut text), JsValue::String(tail)) => {
-            units::append(text.make_mut(), &tail);
+            text.append(&tail);
             JsValue::String(text)
         }
         (JsValue::String(mut text), tail) => {
-            text.make_mut().push_str(&tail.to_js_string());
+            text.append(&tail.to_js_string());
             JsValue::String(text)
         }
         (head, tail) => {

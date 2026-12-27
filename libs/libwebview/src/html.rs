@@ -406,7 +406,7 @@ fn read_name(bytes: &[u8], pos: &mut usize) -> String {
     while *pos < bytes.len() && is_name_char(bytes[*pos]) {
         *pos += 1;
     }
-    let mut name = String::new();
+    let mut name = String::with_capacity(*pos - start);
     for &b in &bytes[start..*pos] {
         name.push((b as char).to_ascii_lowercase());
     }

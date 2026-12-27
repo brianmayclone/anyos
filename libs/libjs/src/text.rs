@@ -72,6 +72,16 @@ impl JsStr {
         &mut shared.text
     }
 
+    /// Add text at the end. A copy for other owners has room for it at once.
+    pub(crate) fn append(&mut self, tail: &str) {
+        if Rc::get_mut(&mut self.0).is_none() {
+            let mut text = String::with_capacity(self.0.text.len() + tail.len());
+            text.push_str(&self.0.text);
+            *self = Self::new(text);
+        }
+        units::append(self.make_mut(), tail);
+    }
+
     /// Length as scripts see it, in UTF-16 code units.
     #[inline]
     pub fn unit_len(&self) -> usize {
