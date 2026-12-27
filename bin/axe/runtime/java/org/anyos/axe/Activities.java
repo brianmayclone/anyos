@@ -298,9 +298,17 @@ final class Activities {
         return out;
     }
 
+    /** An activity was in front. */
+    private static volatile boolean shown;
+
     /** This process cannot go on. The window ends only if nothing else is left. */
     static void failed(String text) {
-        if (Processes.first()) { Host.send(Host.FAILED, text); return; }
+        if (Processes.first()) {
+            // The user is done with it. An error while it cleans up is no news.
+            if (shown && (Closing.begun() || top() == null)) quit(0);
+            Host.send(Host.FAILED, text);
+            return;
+        }
         Bundle b = new Bundle();
         b.putString("text", text);
         Processes.client("crash", null, b);
@@ -530,6 +538,7 @@ final class Activities {
         void activityLocalRelaunch(IBinder t) {}
         void activityRelaunched(IBinder t) {}
         void activityResumed(IBinder t, boolean split) {
+            shown = true;
             Host.send(Host.READY, find(t).info.name);
             Host.describe();
         }
