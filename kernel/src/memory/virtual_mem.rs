@@ -2694,12 +2694,12 @@ pub fn map_page_in_pd(pd_phys: PhysAddr, virt: VirtAddr, phys: PhysAddr, flags: 
     unsafe {
         let rflags: u64;
         asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-        asm!("cli", options(nomem, nostack));
+        asm!("cli", options(nostack));
         let old_cr3 = current_cr3();
         asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
         let ok = map_page(virt, phys, flags);
         asm!("mov cr3, {}", in(reg) old_cr3);
-        asm!("push {}; popfq", in(reg) rflags, options(nomem));
+        asm!("push {}; popfq", in(reg) rflags);
         ok
     }
 }
@@ -2710,12 +2710,12 @@ pub fn unmap_page_in_pd(pd_phys: PhysAddr, virt: VirtAddr) {
     unsafe {
         let rflags: u64;
         asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-        asm!("cli", options(nomem, nostack));
+        asm!("cli", options(nostack));
         let old_cr3 = current_cr3();
         asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
         unmap_page(virt);
         asm!("mov cr3, {}", in(reg) old_cr3);
-        asm!("push {}; popfq", in(reg) rflags, options(nomem));
+        asm!("push {}; popfq", in(reg) rflags);
     }
 }
 
@@ -2765,7 +2765,7 @@ fn map_range_in_pd(
         unsafe {
             let rflags: u64;
             asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-            asm!("cli", options(nomem, nostack));
+            asm!("cli", options(nostack));
             let old_cr3 = current_cr3();
             asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
 
@@ -2797,7 +2797,7 @@ fn map_range_in_pd(
             }
 
             asm!("mov cr3, {}", in(reg) old_cr3);
-            asm!("push {}; popfq", in(reg) rflags, options(nomem));
+            asm!("push {}; popfq", in(reg) rflags);
 
             if err {
                 return Err("Failed to allocate frame for page range");
@@ -2818,14 +2818,14 @@ pub fn is_mapped_in_pd(pd_phys: PhysAddr, virt: VirtAddr) -> bool {
     unsafe {
         let rflags: u64;
         asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-        asm!("cli", options(nomem, nostack));
+        asm!("cli", options(nostack));
         let old_cr3 = current_cr3();
         asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
 
         let mapped = is_page_mapped(virt);
 
         asm!("mov cr3, {}", in(reg) old_cr3);
-        asm!("push {}; popfq", in(reg) rflags, options(nomem));
+        asm!("push {}; popfq", in(reg) rflags);
         mapped
     }
 }
@@ -2876,7 +2876,7 @@ pub(crate) fn set_range_flags_in_pd(
         let ok = unsafe {
             let rflags: u64;
             asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-            asm!("cli", options(nomem, nostack));
+            asm!("cli", options(nostack));
             let old_cr3 = current_cr3();
             asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
             let ok = (first..end).all(|i| {
@@ -2894,7 +2894,7 @@ pub(crate) fn set_range_flags_in_pd(
                     && write_leaf_pte(virt, (pte & ADDR_MASK) | flags | PAGE_PRESENT)
             });
             asm!("mov cr3, {}", in(reg) old_cr3);
-            asm!("push {}; popfq", in(reg) rflags, options(nomem));
+            asm!("push {}; popfq", in(reg) rflags);
             ok
         };
         if !ok { return false; }

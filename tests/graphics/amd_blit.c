@@ -1,5 +1,6 @@
 // Disposable test compositor on a private BIOS disk. Compare the same live
 // RV100 surface with the CPU and SYS_GPU_COMMAND. No privileged test ABI.
+#include "../compat/native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -136,8 +137,7 @@ static int exercise(void) {
     return check_pixels() ? 0 : 7;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int result = exercise();
     if (result) { PRINT("AMD_BLIT_FAILED "); num(result); PRINT("\n"); }
     else PRINT("AMD_BLIT_PASS pixels=786432\n");

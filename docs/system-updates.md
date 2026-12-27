@@ -74,6 +74,15 @@ The kernel is published last. A recognized anyOS EFI partition keeps
 /boot/System/kernel.bak. The BIOS image uses /System/krnl64. The update
 is refused if no supported kernel path exists.
 
+The boot volume has 31 MiB, enough for two kernels. The backup from the update
+before is removed before the new kernel is written. Up to 0.5.6893, this
+happened afterwards, so a second update stops with "storage" once two kernels
+are there. Remove the backup as administrator and start the update again:
+
+```sh
+rm /boot/System/kernel.bak
+```
+
 ## Command line
 
 The check command prints one line describing the plan. Replace VERSION

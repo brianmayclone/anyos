@@ -540,11 +540,7 @@ fn poll_build_output() {
         }
         if let Some(exit_code) = proc.check_finished() {
             let exit_code = if proc.windows && exit_code == 0 {
-                logic::workspace::windows_status(&s.build_output_buffer).unwrap_or_else(|| {
-                    s.output
-                        .append_line("[WXE] Missing Windows process status.");
-                    1
-                })
+                logic::workspace::windows_status(&s.build_output_buffer).unwrap_or(exit_code)
             } else {
                 exit_code
             };

@@ -1090,7 +1090,7 @@ pub(crate) extern "C" fn idle_thread_entry() {
                         options(nostack),
                     );
                 } else {
-                    core::arch::asm!("sti; hlt", options(nomem, nostack));
+                    core::arch::asm!("sti; hlt", options(nostack));
                 }
             }
         }

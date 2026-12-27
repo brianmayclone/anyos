@@ -540,7 +540,7 @@ pub fn enter_c1() {
     // Safety: HLT is safe here; the kernel enables interrupts before calling
     // the scheduler idle path that uses this function.
     unsafe {
-        core::arch::asm!("hlt", options(nostack, preserves_flags, nomem));
+        core::arch::asm!("hlt", options(nostack, preserves_flags));
     }
 }
 

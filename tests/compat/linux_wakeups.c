@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Threads that wait in read, poll, select or epoll sleep until something
 // happens. Every change has to wake them, well before the safety net of 100 ms.
-// linux_wakeups: check. linux_wakeups speed: times of a round trip.
+// linux_wakeups: check. linux_wakeups few: the same with 60 instead of 300
+// threads, for a guest with little memory. linux_wakeups speed: times of a round trip.
 // linux_wakeups idle SECONDS [mixed|many]: threads that wait for nothing, with
 // pipes and eventfds, with a TCP connection among them, or for 200 eventfds.
 // linux_wakeups killed COUNT: end processes that wait.
@@ -394,6 +395,7 @@ static void killed(int count) {
 // Many threads wait for one eventfd. Those of killed processes come first, so
 // that the kernel has to find and remove what they left.
 enum { MANY = 300 };
+static int many = MANY; // fewer in a small guest, each has a kernel stack
 static int many_fd, many_ready, many_stay, many_free, many_awake;
 static double many_last, many_wrote;
 static pthread_mutex_t many_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -415,8 +417,8 @@ static void many_start(pthread_t *t) {
     pthread_attr_init(&small);
     pthread_attr_setstacksize(&small, 65536);
     many_ready = 0;
-    for (int i = 0; i < MANY; i++) CHECK(pthread_create(&t[i], &small, many_wait, NULL) == 0);
-    while (__atomic_load_n(&many_ready, __ATOMIC_ACQUIRE) != MANY) pause_ms(1);
+    for (int i = 0; i < many; i++) CHECK(pthread_create(&t[i], &small, many_wait, NULL) == 0);
+    while (__atomic_load_n(&many_ready, __ATOMIC_ACQUIRE) != many) pause_ms(1);
     pause_ms(50);
 }
 static double many_round(int kill_first) {
@@ -428,8 +430,9 @@ static double many_round(int kill_first) {
         pid_t child = fork();
         CHECK(child >= 0);
         if (!child) { many_start(t); put(&ready[1]); for (;;) pause(); }
+        close(ready[1]); // or this waits forever if the child has failed
         CHECK(read(ready[0], &c, 1) == 1 && kill(child, SIGKILL) == 0 && waitpid(child, NULL, 0) == child);
-        close(ready[0]); close(ready[1]);
+        close(ready[0]);
     }
     many_start(t);
     many_last = 0; many_free = 0; many_awake = 0;
@@ -438,11 +441,11 @@ static double many_round(int kill_first) {
     many_wrote = now() - start;
     for (int all = 0; !all; pause_ms(5)) {
         pthread_mutex_lock(&many_lock);
-        all = many_awake == MANY;
+        all = many_awake == many;
         pthread_mutex_unlock(&many_lock);
     }
     __atomic_store_n(&many_free, 1, __ATOMIC_RELEASE);
-    for (int i = 0; i < MANY; i++) CHECK(pthread_join(t[i], NULL) == 0);
+    for (int i = 0; i < many; i++) CHECK(pthread_join(t[i], NULL) == 0);
     drain(many_fd);
     return many_last - start;
 }
@@ -456,7 +459,7 @@ static void after_killed(void) {
     }
     close(many_fd);
     // The net of 100 ms would wake them as well, but not all within this time.
-    printf("%-34s %7.2f ms%s\n", "300 threads, after 300 were killed", best, best < 80 ? "" : "  TOO LATE");
+    printf("%3d threads, after as many were killed %4.2f ms%s\n", many, best, best < 80 ? "" : "  TOO LATE");
     failures += best >= 80;
 }
 
@@ -655,6 +658,7 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "few")) many = 60;
     check();
     if (failures) { printf("linux_wakeups: %d too late\n", failures); return 1; }
     puts("linux_wakeups OK");

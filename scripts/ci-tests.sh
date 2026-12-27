@@ -27,6 +27,11 @@ if [ ${#failed[@]} -ne 0 ]; then
     printf 'Failed: %s\n' "${failed[@]}" >&2
     exit 1
 fi
+# The compiler may move memory accesses across an instruction with `nomem`.
+if grep -rnE 'asm!\("([^"]*popfq?|sti|cli|hlt|out d|in [ae])[^;]*nomem' --include=*.rs kernel/src drivers | grep -v arm64; then
+    echo 'Interrupts and ports must not say nomem' >&2
+    exit 1
+fi
 iasl -p build/ci-tests/touchpad tests/drivers/touchpad.asl
 rustc --edition 2021 -Awarnings --test -O tests/drivers/i2c_hid.rs -o build/ci-tests/i2c_hid
 TOUCHPAD_AML=build/ci-tests/touchpad.aml build/ci-tests/i2c_hid

@@ -1,5 +1,6 @@
 // Exercise the same COM1 producer as kernel diagnostics with concurrent
 // writers. The host checks complete records, sequence and payload.
+#include "native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -32,8 +33,7 @@ static int writer(int id) {
     return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     uint32_t children[4];
     uint32_t start = call(SYS_UPTIME_MS, 0, 0, 0);
     for (int i = 0; i < 4; i++) {

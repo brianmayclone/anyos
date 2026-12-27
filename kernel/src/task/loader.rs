@@ -97,7 +97,7 @@ fn install_sigreturn_trampoline(
     unsafe {
         let saved_flags: u64;
         core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-        core::arch::asm!("cli", options(nomem, nostack));
+        core::arch::asm!("cli", options(nostack));
         let old_pt = virtual_mem::current_cr3();
         core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
 
@@ -115,7 +115,7 @@ fn install_sigreturn_trampoline(
         tramp.offset(7).write_volatile(0x90);
 
         core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-        core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
+        core::arch::asm!("push {}; popfq", in(reg) saved_flags);
     }
 
     if !virtual_mem::set_page_flags_in_pd(
@@ -920,7 +920,7 @@ unsafe fn copy_elf_chunk(
         #[cfg(target_arch = "x86_64")]
         {
             core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-            core::arch::asm!("cli", options(nomem, nostack));
+            core::arch::asm!("cli", options(nostack));
         }
         #[cfg(target_arch = "aarch64")]
         let saved_daif: u64;
@@ -946,7 +946,7 @@ unsafe fn copy_elf_chunk(
         #[cfg(target_arch = "x86_64")]
         {
             core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-            core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
+            core::arch::asm!("push {}; popfq", in(reg) saved_flags);
         }
         #[cfg(target_arch = "aarch64")]
         {

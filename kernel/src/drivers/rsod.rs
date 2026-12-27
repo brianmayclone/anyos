@@ -218,6 +218,7 @@ impl RsodWriter {
 
     fn begin_report(&mut self, title: &str) {
         self.clear();
+        crate::drivers::gpu::bochs_vga::show_first_page();
         let top = self.fb_height.saturating_sub(600) / 3 + 24;
         self.margin = MARGIN_X.max(self.fb_width.saturating_sub(960) / 2);
         self.cursor_x = self.margin;

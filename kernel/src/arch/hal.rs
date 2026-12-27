@@ -68,7 +68,7 @@ pub fn cpu_count() -> usize {
 #[inline]
 pub fn enable_interrupts() {
     unsafe {
-        core::arch::asm!("sti", options(nomem, nostack));
+        core::arch::asm!("sti", options(nostack));
     }
 }
 
@@ -85,7 +85,7 @@ pub fn enable_interrupts() {
 #[inline]
 pub fn disable_interrupts() {
     unsafe {
-        core::arch::asm!("cli", options(nomem, nostack));
+        core::arch::asm!("cli", options(nostack));
     }
 }
 
@@ -123,7 +123,7 @@ pub fn interrupts_enabled() -> bool {
 #[inline]
 pub fn halt() {
     unsafe {
-        core::arch::asm!("hlt", options(nomem, nostack));
+        core::arch::asm!("hlt", options(nostack));
     }
 }
 
@@ -147,7 +147,7 @@ pub fn save_and_disable_interrupts() -> u64 {
     let flags: u64;
     unsafe {
         core::arch::asm!("pushfq; pop {}", out(reg) flags, options(nomem, preserves_flags));
-        core::arch::asm!("cli", options(nomem, nostack, preserves_flags));
+        core::arch::asm!("cli", options(nostack, preserves_flags));
     }
     flags
 }
@@ -169,7 +169,7 @@ pub fn save_and_disable_interrupts() -> u64 {
 pub fn restore_interrupt_state(saved: u64) {
     if saved & 0x200 != 0 {
         unsafe {
-            core::arch::asm!("sti", options(nomem, nostack));
+            core::arch::asm!("sti", options(nostack));
         }
     }
 }

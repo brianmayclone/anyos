@@ -10,8 +10,12 @@ static uint32_t call(uint64_t nr, uint64_t a) {
     return (uint32_t)nr;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     call(SYS_EXIT, call(283 /* SYS_SET_SERIAL_VERBOSE */, DETAILED) != 0);
     __builtin_unreachable();
 }
+
+// The kernel recognizes a program by the entry of `anyos_std`: `push rax` and a
+// longer instruction. A C function does not begin like that.
+__asm__(".section .text._start,\"ax\"\n.globl _start\n_start:\n"
+        "push %rax\nand $-16, %rsp\ncall start\n.text");

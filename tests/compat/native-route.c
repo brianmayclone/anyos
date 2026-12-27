@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Only run this fixture in the isolated, disposable anyOS compatibility VM.
 // Change the actual guest network configuration and restore it before exit.
+#include "native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -48,8 +49,7 @@ static int exercise(void) {
     return failed ? 2 : result;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int rc = exercise();
     if (!rc) {
         const char line[] = "NATIVE_ROUTE_OK\n";

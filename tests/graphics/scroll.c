@@ -1,5 +1,6 @@
 // Freestanding anyOS x86-64 scroll workload. Run on a disposable desktop
 // with Terminal behind the test window. One outstanding frame at a time.
+#include "../compat/native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -111,8 +112,7 @@ static int exercise(void) {
     return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int result = exercise();
     if (result) {
         static const char fail[] = "SCROLL_FAILED\n";

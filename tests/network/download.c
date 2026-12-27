@@ -1,5 +1,6 @@
 /* Private guest probe. Verify every byte of deterministic HTTP responses
  * from the local test server through the native TCP syscalls. */
+#include "../compat/native-start.h"
 #include <stdint.h>
 #include <sys/syscall.h>
 
@@ -83,8 +84,7 @@ static int run(int peers) {
     return result;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     uint32_t hw[24];
     if (call(SYS_SYSINFO, 4, (uintptr_t)hw, sizeof hw) != sizeof hw || !hw[16]) {
         call(SYS_EXIT, 1, 0, 0);

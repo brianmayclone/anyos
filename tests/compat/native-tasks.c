@@ -54,8 +54,8 @@ static int exercise(void) {
     return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+#include "native-start.h"
+__attribute__((noreturn, used)) static void start(void) {
     int code = exercise();
     if (!code) {
         const char line[] = "NATIVE TASK LIMIT PASS\n";

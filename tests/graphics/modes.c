@@ -1,5 +1,6 @@
 // Freestanding anyOS x86-64 test. Run only on a disposable disk, because
 // the desktop persists the last requested resolution in its configuration.
+#include "../compat/native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -33,8 +34,7 @@ static int exercise(void) {
     return change(mode[0], mode[1]) && ok ? 0 : 2;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int result = exercise();
     static const char pass[] = "DISPLAY_MODES_OK\n";
     static const char fail[] = "DISPLAY_MODES_FAILED\n";

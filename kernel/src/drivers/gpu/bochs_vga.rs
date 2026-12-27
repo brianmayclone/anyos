@@ -41,6 +41,17 @@ fn dispi_read(index: u16) -> u16 {
     }
 }
 
+/// Set while the card shows another part of its memory than the first page.
+pub(super) static MOVED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Show the first page, where the crash screen is drawn. Takes no lock, since
+/// the crash can have happened while the driver held it.
+pub fn show_first_page() {
+    if MOVED.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        dispi_write(VBE_DISPI_INDEX_Y_OFFSET, 0);
+    }
+}
+
 /// Whether the interface is there. On most real computers nothing answers at
 /// its ports, and every register reads as ones.
 pub fn present() -> bool {
@@ -210,6 +221,7 @@ impl GpuDriver for BochsVgaGpu {
         // Toggle front page
         self.front_page ^= 1;
         let y_offset = self.front_page * self.height;
+        MOVED.store(y_offset != 0, core::sync::atomic::Ordering::Release);
         dispi_write(VBE_DISPI_INDEX_Y_OFFSET, y_offset as u16);
     }
 

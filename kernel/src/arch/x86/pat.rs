@@ -34,7 +34,7 @@ pub(super) fn program() {
             in("ecx") PAT_MSR,
             in("eax") (PAT_VALUE & 0xFFFF_FFFF) as u32,
             in("edx") ((PAT_VALUE >> 32) & 0xFFFF_FFFF) as u32,
-            options(nomem, nostack, preserves_flags),
+            options(nostack, preserves_flags),
         );
     }
 }

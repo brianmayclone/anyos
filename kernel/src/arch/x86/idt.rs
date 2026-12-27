@@ -351,7 +351,7 @@ pub extern "C" fn bad_kernel_iret_recovery(frame_rsp: u64, source: u32) -> ! {
     uart_puts(b"  unrecoverable kernel/idle IRET corruption; halting CPU\n");
     unsafe {
         loop {
-            asm!("cli; hlt", options(nomem, nostack));
+            asm!("cli; hlt", options(nostack));
         }
     }
 }

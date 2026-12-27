@@ -4,6 +4,17 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.6915 (2026-12-27)
+
+Corrections for 0.5.6893. This version stands outside of the cycle of releases ([why](docs/releases.md)).
+
+**If this computer was updated before,** the update to this version is still installed by the
+old one and can stop near the end with "Check free space and write permissions" ("storage" in the Terminal). Your system then stays as it was. Open the
+Terminal as administrator, enter `rm /boot/System/kernel.bak` and start the update again. Later
+updates no longer need this.
+
+**Android apps still cannot be installed**, except for the game Orbit. See 0.5.6893.
+
 - **Windows games with Direct3D 9:** black spots no longer flicker on figures. They were visible in Back to the Future: The Game.
 - **Surf:** pages built with Lit and similar libraries show their contents again. In 0.5.6893 parts of them stayed empty, because private members of a class were not found inside of template strings.
 - **Surf:** in the list of downloads the whole line opens the file, not only its name. Saved web pages find their pictures and links when file names contain spaces or signs such as `#`.
@@ -11,6 +22,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **App Store without the Android system files:** Android apps are no longer offered there. Before, a few could be installed in a limited mode that lost their data, among them the authenticator Aegis. What is installed already still opens.
 - **Scripts:** `cd` accepts variables, also with blanks in the name (`cd "$folder"`).
 - The first Linux program from the App Store asks for the administrator once. The answer covers setting up LXE and installing that program.
+- **The second update in a row no longer fails for lack of room.** anyOS keeps the kernel from before an update on the small boot volume. There was no room for a third one, so the next update could stop after the whole download. anyOS now removes the older copy first, and checks the room before the download.
+- **VirtualBox:** the position of the mouse can no longer get lost because the compiler moved memory accesses behind the command to the virtual device. We found this in the finished kernel and did not measure it in VirtualBox.
+- **The screen after a crash is visible in every virtual machine.** With the graphics of QEMU and VirtualBox, it could be drawn into the hidden half of the memory of the card.
 
 ## 0.5.6893 (2026-12-27)
 

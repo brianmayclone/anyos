@@ -32,7 +32,7 @@ fn syscall_diag_putc(b: u8) {
             "out dx, al",
             in("dx") 0x3F8u16,
             in("al") b,
-            options(nomem, nostack, preserves_flags)
+            options(nostack, preserves_flags)
         );
     }
 }

@@ -1,4 +1,5 @@
 // Freestanding anyOS x86-64 binary. Only run in the small disposable guest.
+#include "native-start.h"
 #include <sys/syscall.h>
 #include <stdint.h>
 
@@ -99,8 +100,7 @@ static int exercise(void) {
   return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
   int rc = exercise();
   const char *msg = rc ? "NATIVE_SHM_FAILED\n" : "NATIVE_SHM_OK\n";
   call(SYS_WRITE, 1, (uintptr_t)msg, rc ? 18 : 14);

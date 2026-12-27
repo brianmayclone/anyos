@@ -5,6 +5,7 @@
 // exit 0. Check that lxe status reports lxed-writer 0 after the holder exits.
 // Hold a daemon write lease without changing the rootfs. The holder starts
 // after 256 idle threads, beyond the old sysinfo snapshot limit.
+#include "native-start.h"
 #include <stdint.h>
 #include <stdatomic.h>
 #include <sys/syscall.h>
@@ -82,8 +83,7 @@ static int exercise(void) {
     return 0;
 }
 
-__attribute__((noreturn, section(".text._start"), force_align_arg_pointer))
-void _start(void) {
+__attribute__((noreturn, used)) static void start(void) {
     int code = exercise();
     if (!code) {
         const char line[] = "LXE LEASE PASS\n";
