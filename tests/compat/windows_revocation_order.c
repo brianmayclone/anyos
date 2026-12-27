@@ -121,6 +121,21 @@ u32 test_code_chain(const Bytes parts[5], const AuthTime *at, const AuthTime *to
     drop(&v);
     return status;
 }
+// The same for a caller that asks for a purpose the signer does not name.
+u32 test_other_purpose(const Bytes parts[5], const AuthTime *today, u32 flags, u32 policy, u32 policy_flags,
+                       u32 *errors) {
+    static const char *const mail = "1.3.6.1.5.5.7.3.4";
+    prepare(parts, today);
+    TlsCert leaf = CertCreateCertificateContext(1, parts[0].p, parts[0].n);
+    const TlsParameters params = {.size = sizeof params, .requested = {0, {1, &mail}}};
+    const Chain *chain;
+    if (!CertGetCertificateChain(0, leaf, NULL, 1, &params, flags, NULL, &chain)) return last_error;
+    *errors = chain->errors;
+    u32 result = chain_verdict(tls_find(chain, 0), tls_find(chain, 0)->validation, policy, policy_flags);
+    CertFreeCertificateChain(chain);
+    CertFreeCertificateContext(leaf);
+    return result;
+}
 // What CERT_CHAIN_POLICY_SSL says about a server for which the common check
 // has the answer SERVER. ERRORS are those of the chain.
 u32 test_server(const Bytes parts[5], const Bytes uris[2], const AuthTime *today, int server, u32 flags,

@@ -22,7 +22,7 @@ import foreign_signature as fs
 from foreign_signature import der, oid
 from windows_authenticode import OFFLINE, READ, REPO, Bytes, Store
 
-REVOKED, EXPIRED = 0x800B010C, 0x800B0101
+REVOKED, EXPIRED, WRONG_USAGE = 0x800B010C, 0x800B0101, 0x800B0110
 CHECK = 0x20000000  # CERT_CHAIN_REVOCATION_CHECK_CHAIN
 OFFLINE_OK = 0xF00
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -119,7 +119,7 @@ def test_checker(folder, root):
     subprocess.run(["cc", *flags, "-fshort-wchar", "-D__stdcall=", REPO / "tests/compat/windows_revocation_order.c",
                     checker, *sorted((bear / "src").rglob("*.c")), "-o", library], check=True)
     loaded = c.CDLL(str(library))
-    for name in ("test_code_chain", "test_server", "auth_file"):
+    for name in ("test_code_chain", "test_other_purpose", "test_server", "auth_file"):
         getattr(loaded, name).restype = c.c_uint32
     return loaded
 
@@ -172,6 +172,12 @@ def check_chains(lib, pki):
                 same(label + ", Microsoft root", run(signer, root_list, code_list, 7)[1], REVOKED if revoked else 0)
                 same(label + ", all excused", run(signer, root_list, code_list, 1, 1 | OFFLINE_OK)[1],
                      REVOKED if revoked else 0)
+                parts = (Bytes * 5)(*map(span, (encoded(signer), pki.code.der, pki.root.der, root_list, code_list)))
+                errors = c.c_uint32()
+                other = lambda policy: lib.test_other_purpose(parts, c.byref(now), CHECK, policy, 1 | OFFLINE_OK,
+                                                              c.byref(errors))
+                same(label + ", another purpose", other(1), REVOKED if revoked else WRONG_USAGE)
+                same(label + ", another purpose, Microsoft root", other(7), REVOKED if revoked else 0)
         # A caller that asks for no lists gets no answer about them, as in Windows.
         same("no lists asked", run(signer, clean, lists["revoked"], flags=0)[0], dated)
     # The same names below another root
