@@ -2195,7 +2195,8 @@ fn main() {
             // callbacks fire (e.g. boot sequences, animations).
             let run_screenshot_timers =
                 std::env::var_os("SURF_HOST_SKIP_SCREENSHOT_TIMERS").is_none();
-            let realtime = args.wait_for.is_some() || std::env::var_os("SURF_HOST_REALTIME").is_some();
+            // Answers of servers take real time. Counted steps are over sooner.
+            let realtime = args.wait_for.is_some() || live::enabled() || std::env::var_os("SURF_HOST_REALTIME").is_some();
             let start = Instant::now();
             let mut waited = 0u64;
             let mut unpainted = 0u64;
