@@ -39,6 +39,9 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
   instructions that do not change them.
 - Every indirect jump and every return looks for its target itself, which the
   processor predicts better than one shared jump.
+- Short functions become part of the block that calls them, if `stable` says that their
+  code does not change. Dropping the translation of such a function also drops the
+  blocks it is part of. Translating takes up to 7 % longer for it.
 - Halves of vectors stay in vector registers.
 - A value that is needed again is copied to a free register, not to memory.
 - `yield` no longer raises an exception.

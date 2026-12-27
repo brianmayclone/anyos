@@ -48,7 +48,10 @@ typedef struct {
     size_t cache_size; /* bytes for translated code, 0 for the default */
     a64_cache *cache;  /* optional, has to outlive the cpu */
     /* Which code goes into the cache: code that is at the same address again
-     * and does not change while it is translated. Required with a cache. */
+     * and does not change while it is translated. Required with a cache. Short
+     * functions there become part of the code that calls them, also without a
+     * cache. If the owner changes such code after all, it has to call
+     * a64_discard for it. Called often while code is translated. */
     int (*stable)(void *user, uint64_t address);
     int verify;        /* for tests: abort if a cached block is not what a new translation gives */
     int exact_faults;  /* 1: a64_fault works. Costs about a tenth, loops that only
