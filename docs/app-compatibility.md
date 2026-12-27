@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**529 app and platform combinations** · 216 Linux · 54 Windows · 235 Android · 24 macOS
+**546 app and platform combinations** · 216 Linux · 54 Windows · 252 Android · 24 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -559,6 +559,23 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Money Manager Ex 5.6.3-release](axe/apps.md) | Android · AXE | ? | ✓ | Created a database and an account and booked an expense, the balance was right after the second start. |
 | [Myne 5.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded a book from its catalog and opened it in the built-in reader. |
 | [Photok 3.12.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
+| [Album Jigsaw Puzzle 0.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Opened a folder with a picture, made a puzzle of it and moved pieces to the board with the mouse. |
+| [Braincup 3.9.1](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first task of the daily challenge. |
+| [Brixy 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Slid the first two blocks out of the board. |
+| [Bubble Shooter 1.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Aimed with the mouse and popped a whole row. |
+| [Calculator M3 1.9.0](axe/apps.md) | Android · AXE | ? | ✓ | Multiplied two numbers. In the small window of a low screen the keys leave no room for the result, a larger window shows it. |
+| [Calendula 3.0.0](axe/apps.md) | Android · AXE | ? | ✗ | Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
+| [Daylight 1.9.0](axe/apps.md) | Android · AXE | ? | ✓ | Rated the day, the entry was still there after the second start. |
+| [Dispensa 0.1.25-fdroid](axe/apps.md) | Android · AXE | ? | ✓ | Changed the number of a product in the pantry and saved it. |
+| [Flex 2.2.54](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Added a training set, it was still there after the second start. |
+| [Fractal Forge 1.2.2](axe/apps.md) | Android · AXE | ? | ✓ | Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
+| [Grit 6.5.6](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, it was still there after the second start. |
+| [PaperCraft 0.14.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a notebook, opened it after a new start and drew a line with the mouse. |
+| [PennyWise 2.29.0](axe/apps.md) | Android · AXE | ? | ✓ | Booked an expense by hand, it was still there after the second start. It cannot read bank messages, AXE has no SMS. |
+| [Principia 2026.12.18](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Loaded a community level from the internet and moved the robot in the rain. |
+| [TacticMaster 1.0.46](axe/apps.md) | Android · AXE | ? | ✓ | Played the right first move of a chess puzzle, the computer answered. |
+| [Time Tracking 1.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Checked in for work, the day shows the time. |
+| [Word Hunter Pocket 1.2.7](axe/apps.md) | Android · AXE | ? | ✓ | Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 
 ## macOS apps
 
