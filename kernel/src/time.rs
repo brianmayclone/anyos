@@ -42,7 +42,6 @@ fn ymd_hms_to_unix(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) ->
 }
 
 /// The clock was set: keeps the UTC base in step. Times since boot do not move.
-#[cfg(target_arch = "x86_64")]
 pub fn clock_was_set(unix: u64) {
     let now = wall_clock_unix_secs();
     if now.abs_diff(unix) > 1 {
@@ -102,5 +101,5 @@ fn hardware_clock() -> u64 {
 
 #[cfg(target_arch = "aarch64")]
 fn hardware_clock() -> u64 {
-    crate::arch::arm64::clock::unix_secs()
+    crate::drivers::rtc::unix_secs()
 }

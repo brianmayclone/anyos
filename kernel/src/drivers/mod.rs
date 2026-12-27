@@ -46,6 +46,9 @@ pub(crate) mod pci_msix;
 pub mod rsod;
 #[cfg(target_arch = "x86_64")]
 pub mod rtc;
+#[cfg(target_arch = "aarch64")]
+#[path = "rtc/pl031.rs"]
+pub mod rtc;
 pub mod serial;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod suspend;

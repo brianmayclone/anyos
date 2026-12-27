@@ -16,14 +16,8 @@ use super::helpers::{
 /// arg1=buf_ptr: output [year_lo:u8, year_hi:u8, month:u8, day:u8, hour:u8, min:u8, sec:u8, ahead:i8]
 /// The time is UTC; `ahead` tells how many quarters of an hour the hardware clock is ahead of it.
 pub fn sys_time(buf_ptr: u64) -> u32 {
-    #[cfg(target_arch = "x86_64")]
     let (year, month, day, hour, min, sec) = crate::drivers::rtc::read_datetime();
-    #[cfg(target_arch = "aarch64")]
-    let (year, month, day, hour, min, sec): (u16, u8, u8, u8, u8, u8) = (1970, 1, 1, 0, 0, 0);
-    #[cfg(target_arch = "x86_64")]
     let ahead = crate::drivers::rtc::quarters_ahead();
-    #[cfg(target_arch = "aarch64")]
-    let ahead = 0i8;
     // NULL buffer keeps the historical no-op-and-succeed behavior; a non-NULL
     // buffer is written through a mapping-validated copy so a kernel-space or
     // unmapped pointer returns an error instead of faulting / corrupting the
@@ -83,12 +77,9 @@ pub fn sys_set_time(buf_ptr: u64) -> u32 {
     {
         return u32::MAX;
     }
-    #[cfg(target_arch = "x86_64")]
-    {
-        let unix = crate::drivers::rtc::civil::to_unix((year, month, day, hour, min, sec));
-        crate::drivers::rtc::set_utc(unix, ahead);
-        crate::time::clock_was_set(unix as u64);
-    }
+    let unix = crate::drivers::rtc::civil::to_unix((year, month, day, hour, min, sec));
+    crate::drivers::rtc::set_utc(unix, ahead);
+    crate::time::clock_was_set(unix as u64);
     crate::serial_println!(
         "Clock set: {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC, hardware clock {:+} min",
         year,
