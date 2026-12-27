@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**579 app and platform combinations** · 216 Linux · 56 Windows · 273 Android · 34 macOS
+**580 app and platform combinations** · 216 Linux · 57 Windows · 273 Android · 34 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -299,6 +299,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [OBS Studio 33.0.3](https://github.com/brianmayclone/anyos/issues/2365) | Windows · WXE | ✓ | ✓ | Installed by an administrator with the official installer, started from the desktop icon. Recorded a color for 33 seconds to MP4, and Video Player plays the file. A color with a text was recorded, too, and the scene is still there after a restart. In a virtual machine without a graphics card on a busy computer, up to 9 percent of the pictures came late, and 49 percent while the computer was overloaded. For other users the program does not start yet, because the Visual C++ runtime [cannot be installed for them](https://github.com/brianmayclone/anyos/issues/2352). It records the microphone and the sound of other programs after anyOS has asked for each: 31 seconds of desktop audio had no gap. There is no camera. Text appears in a coarse pixel font. Other sources are not tested. |
 | [OpenTTD 16.0](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Generated a 256×256 map and built track with OpenGFX using both default and sprite fonts. |
 | [PowerShell 7.6.11](wxe/microsoft-payloads.md#powershell) | Windows · WXE | ✓ | ✓ | `wxe install-powershell` downloaded, checked and unpacked the original archive. Ran the script of a setup package and returned its exit code. An interactive session is untested. |
+| [PPSSPP 1.19.3, 32-bit](wxe/directx.md#direct3d-11-for-pe32-1) | Windows · WXE | ? | ✓ | Portable folder. Ran a small 3D demo for the PSP in a window with Direct3D 11, without a graphics card and with a virtual one. Commercial games, sound and controllers were not tried. |
 | [PuTTY 0.85](https://github.com/brianmayclone/anyos/issues/1955) | Windows · WXE | ? | ✓ | The portable program connected to a Telnet test server. Colors, frames and underlines were right, typed text arrived, and long output scrolled. A saved session appeared in the list. With SSH it reached a server and showed its key. The login with SSH and serial ports were not tested. |
 | [SQLite CLI 3.55.0](https://github.com/brianmayclone/anyos/issues/1948) | Windows · WXE | ? | ✓ | Stored three rows. Queries returned the expected count of 3 and sum of 92. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✓ | Client of December 2026, 64-bit. Signed in with the QR code, opened the store and the library, installed two games and started them. VirtIO graphics rendered by the processor. |
