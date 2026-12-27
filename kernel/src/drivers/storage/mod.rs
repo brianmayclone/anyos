@@ -25,6 +25,9 @@ pub(crate) mod scsi;
 pub mod nvme;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod optical;
+#[cfg(target_arch = "aarch64")]
+#[path = "optical/sense.rs"]
+pub(crate) mod sense;
 pub mod network_nvme;
 pub mod network_iscsi;
 pub mod network_spec;
@@ -1441,11 +1444,8 @@ fn flush_disk_now(disk_id: u8) -> bool {
         if ahci::hotplug::owns(disk_id) {
             return ahci::flush_disk(disk_id);
         }
-        #[cfg(target_arch = "x86_64")]
         return crate::drivers::usb::storage::flush(disk_id)
             .unwrap_or_else(|| has_io_override(disk_id));
-        #[cfg(target_arch = "aarch64")]
-        return has_io_override(disk_id);
     }
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();

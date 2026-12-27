@@ -30,6 +30,13 @@ pub(super) fn kernel_main(dtb_addr: u64) -> ! {
     enable_interrupts();
     start_processors();
     init_storage();
+    for dev in drivers::pci::devices() {
+        if (dev.class_code, dev.subclass, dev.prog_if) == (0x0c, 3, 0x30)
+            && drivers::usb::init(&dev) {
+            task::scheduler::spawn(drivers::usb::poll_thread, 50, "usb_poll");
+            break;
+        }
+    }
     run_integration_tests();
     init_userspace();
 }
@@ -152,6 +159,17 @@ fn init_storage() {
         label,
     });
     blockdev::scan_and_register_partitions(0);
+    if drivers::arm::blk::capacity() != 0 {
+        for dev in drivers::pci::devices() {
+            if (dev.class_code, dev.subclass, dev.prog_if) != (1, 8, 2) { continue; }
+            drivers::storage::nvme::init_and_register(&dev);
+            if let Some(ok) = drivers::storage::nvme::check_secondary() {
+                serial_println!("[ARM64] secondary NVMe read+flush={}", ok);
+                drivers::storage::nvme::spread_interrupts();
+                break;
+            }
+        }
+    }
 
     let devices = blockdev::list_devices();
     let mut found_root_lba = false;

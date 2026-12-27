@@ -24,7 +24,7 @@ mod own;
 #[path = "nvme/x86.rs"]
 mod own;
 #[cfg(target_arch = "aarch64")]
-pub use own::{init_and_register, probe};
+pub use own::{check_secondary, init_and_register, probe};
 mod queue;
 mod ranges;
 use queue::{Queue, LOST, SLOTS};
@@ -1106,6 +1106,15 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
     if drive.sectors == 0 || shape >> 16 & 0xFF != 9 || shape & 0xFFFF != 0 || format & 0x60 != 0 {
         return Err("unsupported namespace geometry");
     }
+    #[cfg(target_arch = "aarch64")]
+    if crate::drivers::arm::blk::capacity() != 0 {
+        // The controller slot is independent of the block-device number.
+        // ARM probes this controller after registering the MMIO boot disk.
+        drive.disk = (1..12).find(|&id| {
+            super::blockdev::find_device(id, None).is_none() && !super::has_io_override(id)
+        }).ok_or("no unused disk number")?;
+    }
+    #[cfg(target_arch = "x86_64")]
     if place > 0 {
         drive.disk = super::ahci::hotplug::next_disk_id().ok_or("no unused disk number")?;
     }
@@ -1123,7 +1132,11 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
         "NVMe: {} MiB, {} queues, {} sectors per command",
         drive.sectors / 2048, drive.queues().len(), drive.max_sectors
     );
-    if place == 0 {
+    #[cfg(target_arch = "x86_64")]
+    let primary = place == 0;
+    #[cfg(target_arch = "aarch64")]
+    let primary = drive.disk == 0;
+    if primary {
         super::set_backend_nvme();
     } else {
         let transport = super::blockdev::Transport::Nvme;

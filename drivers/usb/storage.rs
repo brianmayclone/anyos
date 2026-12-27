@@ -7,6 +7,9 @@
 //! REQUEST_SENSE, START_STOP_UNIT (eject).
 
 use super::{uas, ControllerType, UsbDevice, UsbInterface, UsbSpeed};
+#[cfg(target_arch = "aarch64")]
+use crate::drivers::storage::sense::{self, Sense};
+#[cfg(target_arch = "x86_64")]
 use crate::drivers::storage::optical::{sense::{self, Sense}, Answer, Drive};
 use crate::memory::{address::PhysAddr, physical, physmap};
 
@@ -758,6 +761,7 @@ fn read_attached(disk_id: u8, optical: Option<u64>, lba: u32, count: u32, buf: &
                 return false;
             }
             bot_error_recovery(dev);
+            #[cfg(target_arch = "x86_64")]
             if dev.is_cdrom {
                 if let Ok(sense) = scsi_request_sense(dev) {
                     Drive::Usb(dev.disk_id, dev.cdrom_index).heard(&sense);
@@ -875,8 +879,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         dev.address,
     );
 
-    let uas = match (iface.subclass, iface.protocol) {
+    let uas: Option<uas::Pipes> = match (iface.subclass, iface.protocol) {
         (0x06 | 0x02, 0x50) => None,
+        #[cfg(target_arch = "x86_64")]
         (0x06, 0x62)
             if dev.controller == ControllerType::Xhci
                 && matches!(dev.speed, UsbSpeed::High | UsbSpeed::Super) =>
@@ -1004,7 +1009,10 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             }
         }
         crate::serial_verbose_println!("  USB Storage: not ready (attempt {})", attempt + 1);
+        #[cfg(target_arch = "x86_64")]
         crate::arch::x86::pit::delay_ms(delay_ms);
+        #[cfg(target_arch = "aarch64")]
+        crate::arch::hal::delay_ms(delay_ms);
     }
     // An optical drive without a disc is kept, a disc may follow. An empty
     // card reader is not. Most drives only say in INQUIRY what they are.
@@ -1046,6 +1054,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
                 return false;
             }
         }
+    }
+
+    // ARM has no optical media manager yet.
+    #[cfg(target_arch = "aarch64")]
+    if stor_dev.is_cdrom || empty {
+        return false;
     }
 
     // READ_CAPACITY
@@ -1137,6 +1151,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
         // Auto-mount partitions under /Volumes/ (for removable media)
         blockdev::auto_mount_removable(disk_id);
+        #[cfg(target_arch = "aarch64")]
+        crate::serial_println!("[ARM64] USB disk {} flush={}", disk_id,
+            crate::drivers::storage::flush_disk_checked(disk_id));
 
         crate::serial_verbose_println!(
             "  USB Storage: registered as disk {} (hd{})",
@@ -1158,6 +1175,7 @@ fn with_disc<T>(disk: u8, index: u64, f: impl FnOnce(&mut UsbStorageDevice) -> T
 }
 
 /// Send a command without data to an optical drive.
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn disc_command(disk: u8, index: u64, command: &[u8; 6]) -> Answer {
     with_disc(disk, index, |dev| {
         let tag = dev.next_tag();

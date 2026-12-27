@@ -6,7 +6,8 @@ pub mod keyboard;
 pub mod layout;
 #[cfg(target_arch = "x86_64")]
 pub mod mouse;
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_arch = "aarch64")]
+pub(crate) use crate::drivers::arm::input as mouse;
 pub(crate) mod pointer;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod ps2;

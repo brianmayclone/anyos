@@ -6,25 +6,44 @@
 //! Class probes and removals run outside the controller lock. UAS uses one
 //! stream. Supports routed USB 2 and SuperSpeed devices behind external hubs.
 
+#[cfg(target_arch = "aarch64")]
+mod arm;
+#[cfg(target_arch = "aarch64")]
+use arm::delay_ms;
+#[cfg(target_arch = "aarch64")]
+use crate::arch::hal::timer_current_ticks as get_ticks;
+#[cfg(target_arch = "x86_64")]
 pub(super) mod synaptics_probe;
+#[cfg(target_arch = "x86_64")]
 pub(crate) mod camera;
+#[cfg(target_arch = "x86_64")]
 pub(super) mod iso;
+#[cfg(target_arch = "x86_64")]
 pub(crate) mod lent;
+#[cfg(target_arch = "x86_64")]
 pub(crate) mod microphone;
 mod poll;
 mod legacy;
 mod link;
+#[cfg(target_arch = "x86_64")]
 pub(super) mod renew;
 mod topology;
 use topology::{Path, RootPort};
 use poll::Receive;
 
 use super::*;
+#[cfg(target_arch = "x86_64")]
 use crate::arch::x86::pit::{delay_ms, get_ticks};
+#[cfg(target_arch = "x86_64")]
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
+#[cfg(target_arch = "aarch64")]
+use crate::drivers::pci::PciDevice;
 use crate::memory::address::PhysAddr;
 use crate::memory::physmap;
+#[cfg(target_arch = "x86_64")]
 use crate::memory::{physical, virtual_mem};
+#[cfg(target_arch = "aarch64")]
+use crate::memory::physical;
 use core::sync::atomic::{fence, Ordering};
 
 // ── MMIO virtual address ──────────────────────────────────────────────────────
@@ -187,11 +206,13 @@ fn rd32(base: u64, off: u32) -> u32 {
 
 #[inline]
 fn wr32(base: u64, off: u32, v: u32) {
+    crate::arch::hal::device::before_mmio();
     unsafe { core::ptr::write_volatile((base + off as u64) as *mut u32, v) }
 }
 
 #[inline]
 fn wr64(base: u64, off: u32, v: u64) {
+    crate::arch::hal::device::before_mmio();
     unsafe { core::ptr::write_volatile((base + off as u64) as *mut u64, v) }
 }
 
@@ -262,9 +283,13 @@ struct Ring {
     rx_page: Option<Page>,
     stream_contexts: Option<Page>,
     receive: Receive,
+    #[cfg(target_arch = "x86_64")]
     playback: Option<alloc::boxed::Box<iso::Playback>>,
+    #[cfg(target_arch = "x86_64")]
     capture: Option<alloc::boxed::Box<microphone::Input>>,
+    #[cfg(target_arch = "x86_64")]
     video: Option<alloc::boxed::Box<camera::Packets>>,
+    #[cfg(target_arch = "x86_64")]
     lent: Option<alloc::boxed::Box<lent::Flow>>,
 }
 
@@ -277,9 +302,13 @@ impl Ring {
             rx_page: None,
             stream_contexts: None,
             receive: Receive::Idle,
+            #[cfg(target_arch = "x86_64")]
             playback: None,
+            #[cfg(target_arch = "x86_64")]
             capture: None,
+            #[cfg(target_arch = "x86_64")]
             video: None,
+            #[cfg(target_arch = "x86_64")]
             lent: None,
         })
     }
@@ -314,6 +343,7 @@ impl Ring {
             }
         }
         fence(Ordering::Release);
+        crate::arch::hal::device::before_mmio();
         self.page.put32(first + 12, commit);
         self.page.0 + first as u64
     }
@@ -442,6 +472,7 @@ impl XhciController {
         if ctrl & TRB_C != self.evt_cycle {
             return None;
         }
+        crate::arch::hal::device::after_read();
         fence(Ordering::Acquire);
         let event = unsafe { p.read_volatile() };
         self.evt_dequeue += 1;
@@ -465,15 +496,19 @@ impl XhciController {
                 .find(|s| s.id == id)
                 .and_then(|slot| slot.endpoints[dci].as_mut())
             {
+                #[cfg(target_arch = "x86_64")]
                 if let Some(playback) = &mut ep.playback {
                     playback.complete(event.param, (event.status >> 24) as u8);
                 }
+                #[cfg(target_arch = "x86_64")]
                 if let Some(capture) = &mut ep.capture {
                     capture.complete(event.param, event.status);
                 }
+                #[cfg(target_arch = "x86_64")]
                 if let Some(video) = &mut ep.video {
                     video.complete(event.param, event.status);
                 }
+                #[cfg(target_arch = "x86_64")]
                 if let Some(flow) = &mut ep.lent {
                     flow.complete(event.param, event.status);
                 }
@@ -563,6 +598,11 @@ impl XhciController {
         let ring = slot.endpoints[dci]
             .as_mut()
             .ok_or("xHCI: endpoint not configured")?;
+        #[cfg(target_arch = "aarch64")]
+        if ring.rx_page.is_some() {
+            return Err("xHCI: endpoint in use by polling driver");
+        }
+        #[cfg(target_arch = "x86_64")]
         if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some() || ring.lent.is_some() {
             return Err("xHCI: endpoint in use by polling driver");
         }
@@ -761,6 +801,7 @@ impl XhciController {
         idx: usize,
         psi: u32,
         interfaces: &[UsbInterface],
+        #[cfg(target_arch = "x86_64")]
         uas: Option<super::uas::Pipes>,
     ) -> ResultHC<()> {
         self.input.clear();
@@ -800,6 +841,7 @@ impl XhciController {
             } else {
                 self.slots[idx].endpoints[dci] = Some(Ring::new()?);
                 self.endpoint_input(idx, dci, if dci & 1 == 1 { 6 } else { 2 }, mps);
+                #[cfg(target_arch = "x86_64")]
                 if self.streams && uas.is_some_and(|p| ep.address != p.command) {
                     // Linear primary array (MaxPStreams=1), context zero
                     // reserved. Only stream 1 has a transfer ring (SCT=1).
@@ -896,6 +938,9 @@ impl XhciController {
     fn first_descriptor(&mut self, idx: usize) -> ResultHC<[u8; 8]> {
         for _ in 0..2 {
             match self.descriptor(idx, DESC_DEVICE, 8) {
+                #[cfg(target_arch = "aarch64")]
+                Err(NO_ANSWER) => delay_ms(ADDRESS_MS),
+                #[cfg(target_arch = "x86_64")]
                 Err(NO_ANSWER) => crate::arch::x86::pit::delay_ms(ADDRESS_MS),
                 other => return other.map(|d| d[..8].try_into().unwrap()),
             }
@@ -906,6 +951,9 @@ impl XhciController {
     fn enumerate(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<UsbDevice> {
         let (idx, speed, initial) = self.address(path, psi, addr, false)?;
         let (id, port) = (self.slots[idx].id, self.slots[idx].port);
+        #[cfg(target_arch = "aarch64")]
+        delay_ms(ADDRESS_MS);
+        #[cfg(target_arch = "x86_64")]
         crate::arch::x86::pit::delay_ms(ADDRESS_MS);
 
         let head = self.first_descriptor(idx)?;
@@ -924,15 +972,23 @@ impl XhciController {
         }
         let raw = self.descriptor(idx, DESC_DEVICE, 18)?;
         let desc = unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const DeviceDescriptor) };
+        #[cfg(target_arch = "aarch64")]
+        let config_raw = self.configuration(idx, 0)?;
+        #[cfg(target_arch = "x86_64")]
         let mut config_raw = self.configuration(idx, 0)?;
         let mut interfaces = parse_config(&config_raw);
+        #[cfg(target_arch = "aarch64")]
+        interfaces.retain(|i| i.alternate == 0 &&
+            (i.class == 3 || (i.class == 8 && i.protocol == 0x50)));
         // Some USB network functions put RNDIS first and CDC Ethernet in a
         // second configuration. Never turn a network function into a UART.
         // Leave composites with other usable functions on the default.
         // The adapters of most docks (Realtek RTL8153 and RTL8156) start with
         // a mode only their vendor's driver understands and offer CDC second.
+        #[cfg(target_arch = "x86_64")]
         let vendor_only = interfaces.iter().all(|i| i.class == 255)
             && !interfaces.iter().any(|i| super::cdc_ecm::known_adapter(desc.id_vendor, desc.id_product, i));
+        #[cfg(target_arch = "x86_64")]
         if vendor_only || interfaces.iter().any(|i| {
             matches!(
                 (i.class, i.subclass, i.protocol),
@@ -963,11 +1019,15 @@ impl XhciController {
             }
         }
         let value = config_raw[5] as u16;
+        #[cfg(target_arch = "x86_64")]
         let uas = if speed == UsbSpeed::Super {
             super::uas::layout(&config_raw, true)
         } else {
             None
         };
+        #[cfg(target_arch = "aarch64")]
+        self.configure_endpoints(idx, psi, &interfaces)?;
+        #[cfg(target_arch = "x86_64")]
         self.configure_endpoints(idx, psi, &interfaces, uas)?;
         self.control(
             idx,
@@ -1134,6 +1194,7 @@ fn poll_input(
     let ring = ctrl.slots[idx].endpoints[dci]
         .as_mut()
         .ok_or("xHCI: no endpoint")?;
+    #[cfg(target_arch = "x86_64")]
     if ring.capture.is_some() || ring.video.is_some() || ring.stream_contexts.is_some() {
         return Err("xHCI: private endpoint");
     }
@@ -1174,6 +1235,7 @@ fn poll_input(
 
 /// Only bind a SuperSpeed UAS interface after Configure Endpoint installed
 /// stream contexts for every status and data endpoint.
+#[cfg(target_arch = "x86_64")]
 pub(super) fn uas_streams_ready(addr: u8, pipes: super::uas::Pipes) -> bool {
     let guard = XHCI_CTRL.lock();
     let Some(ctrl) = guard.owner(addr) else {
@@ -1279,6 +1341,11 @@ fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC
         let slot = &mut ctrl.slots[idx];
         let (id, attachment) = (slot.id, slot.attachment);
         let ring = slot.endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
+        #[cfg(target_arch = "aarch64")]
+        if ring.rx_page.is_some() || !matches!(ring.receive, Receive::Idle) {
+            return Err("bulk endpoint unavailable");
+        }
+        #[cfg(target_arch = "x86_64")]
         if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some()
             || !matches!(ring.receive, Receive::Idle)
         {
@@ -1294,6 +1361,9 @@ fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC
         ctrl.doorbell(id, dci as u32 | stream << 16);
         attachment
     };
+    #[cfg(target_arch = "aarch64")]
+    let now = crate::arch::hal::timer_current_ticks64;
+    #[cfg(target_arch = "x86_64")]
     let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
     let start = now();
     // During the start of the system and with interrupts off nobody can sleep.
@@ -1350,6 +1420,7 @@ fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC
 /// Submit one packet on an exclusively owned bulk OUT endpoint.
 /// Use the same per-endpoint DMA and completion tracking as poll_in.
 /// Never block keyboard polling while the radio NAKs.
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn class_bulk_out(addr: u8, ep: u8, bytes: &[u8]) -> ResultHC<()> {
     if ep & 0x80 != 0 || bytes.is_empty() || bytes.len() > 1024 {
         return Err("invalid class OUT packet");
@@ -1424,13 +1495,19 @@ pub(crate) fn connector_base(bdf: [u8; 3], ports: &[u8]) -> u8 {
 }
 
 /// The firmware may use the controller for its own keyboard support.
-fn take_from_firmware(mmio_base: u64, hccparams1: u32) -> bool {
+fn take_from_firmware(
+    mmio_base: u64, hccparams1: u32, #[cfg(target_arch = "aarch64")] bytes: u64,
+) -> bool {
     // ── BIOS hand-off (XHCI_USBLEGSUP) ───────────────────────────
     // Walk the xHCI Extended Capability list looking for USBLEGSUP (ID=1)
     let xecp = ((hccparams1 >> 16) & 0xFFFF) as u32;
     if xecp != 0 {
         let mut cap_ptr = mmio_base + (xecp * 4) as u64;
         for _ in 0..32 {
+            #[cfg(target_arch = "aarch64")]
+            if cap_ptr + 4 > mmio_base + bytes {
+                return false;
+            }
             if cap_ptr + 4 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
                 crate::serial_println!("  xHCI: capability outside MMIO window");
                 return false;
@@ -1442,6 +1519,9 @@ fn take_from_firmware(mmio_base: u64, hccparams1: u32) -> bool {
             }
             if cap_id == 1 {
                 // Keep the optional notebook experiment scoped to K.
+                #[cfg(target_arch = "aarch64")]
+                let mut suppress_smi = false;
+                #[cfg(target_arch = "x86_64")]
                 let mut suppress_smi = crate::boot::PROBE_PS2.load(Ordering::Relaxed);
                 if suppress_smi && cap_ptr + 8 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
                     crate::serial_println!("  xHCI: legacy control outside MMIO window");
@@ -1580,6 +1660,7 @@ impl XhciController {
 
 /// The computer goes to sleep. Transfers fail from here on, and the devices
 /// are found again after waking.
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn power_off() -> bool {
     for ctrl in XHCI_CTRL.lock().hosts.iter_mut().filter(|c| !c.halted) {
         (ctrl.halted, ctrl.asleep) = (true, true);
@@ -1594,6 +1675,7 @@ pub(crate) fn power_off() -> bool {
     }
     true
 }
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn power_back() {
     let sleeping: Vec<_> = XHCI_CTRL.lock().hosts.iter().enumerate()
         .filter(|(_, c)| c.asleep)
@@ -1626,8 +1708,13 @@ pub(crate) fn power_back() {
 
 pub fn init_controller(pci: &PciDevice) -> bool {
     // BAR0 = MMIO base (64-bit BAR possible)
+    #[cfg(target_arch = "aarch64")]
+    let Some((phys_base, bytes)) = arm::window(pci) else { return false };
+    #[cfg(target_arch = "x86_64")]
     let bar0 = pci.bars[0] as u64;
+    #[cfg(target_arch = "x86_64")]
     let bar1 = pci.bars[1] as u64;
+    #[cfg(target_arch = "x86_64")]
     let phys_base = if bar0 & 0x4 != 0 {
         // 64-bit BAR
         (bar1 << 32) | (bar0 & !0xF)
@@ -1652,15 +1739,24 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         return true;
     }
     // Enable bus mastering + memory space
+    #[cfg(target_arch = "aarch64")]
+    let Some(mmio_base) = arm::map(pci, phys_base, bytes) else {
+        crate::serial_println!("  xHCI: PCI register mapping failed");
+        return false;
+    };
+    #[cfg(target_arch = "x86_64")]
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
+    #[cfg(target_arch = "x86_64")]
     pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
 
     // A fixed address here previously replaced the LAPIC mapping, so
     // starting the first AP failed as soon as an xHCI device was present.
+    #[cfg(target_arch = "x86_64")]
     let Some(mmio) = virtual_mem::map_mmio(PhysAddr::new(phys_base), XHCI_MMIO_PAGES) else {
         crate::serial_println!("  xHCI: MMIO allocation failed");
         return false;
     };
+    #[cfg(target_arch = "x86_64")]
     let mmio_base = mmio.as_u64();
     let cap_header = rd32(mmio_base, CAP_CAPLENGTH);
     let caplength = cap_header & 0xff;
@@ -1703,10 +1799,20 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         crate::serial_println!("  xHCI: invalid controller capabilities");
         return false;
     }
+    #[cfg(target_arch = "aarch64")]
+    if !arm::valid_layout(bytes, caplength, n_ports, max_slots, dboff, rtsoff) {
+        crate::serial_println!("  xHCI: invalid BAR0 register layout");
+        return false;
+    }
     let op_base = mmio_base + caplength as u64;
     let rt_base = mmio_base + rtsoff as u64;
     let db_base = mmio_base + dboff as u64;
 
+    #[cfg(target_arch = "aarch64")]
+    if !take_from_firmware(mmio_base, hccparams1, bytes) {
+        return false;
+    }
+    #[cfg(target_arch = "x86_64")]
     if !take_from_firmware(mmio_base, hccparams1) {
         return false;
     }
@@ -1749,6 +1855,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         registry.hosts.push(ctrl);
         registry.hosts.len() - 1
     };
+    #[cfg(target_arch = "aarch64")]
+    arm::enable_irq(pci, op_base, rt_base);
     poll_controller(index, true);
     true
 }
@@ -1756,6 +1864,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 /// Called initially during boot and afterwards by the single USB poll
 /// thread. Debounce and reset waits deliberately do not hold the spinlock.
 pub fn poll_ports() {
+    #[cfg(target_arch = "aarch64")]
+    arm::report_irq();
     let count = XHCI_CTRL.lock().hosts.len();
     for index in 0..count {
         poll_controller(index, false);
@@ -1860,9 +1970,12 @@ fn poll_controller(index: usize, boot: bool) {
         let number = base + port + 1;
         if unplug {
             crate::serial_verbose_println!("  xHCI: disconnect port {}", number);
+            #[cfg(target_arch = "x86_64")]
             super::hub::disconnect(number, ControllerType::Xhci);
             detach(number);
+            #[cfg(target_arch = "x86_64")]
             super::cdc_acm::disconnect(number, ControllerType::Xhci);
+            #[cfg(target_arch = "x86_64")]
             super::cdc_ecm::disconnect(number, ControllerType::Xhci);
             super::storage::disconnect(number, ControllerType::Xhci);
             super::remove_device(number, ControllerType::Xhci);
