@@ -52,6 +52,8 @@ build/ci-tests/backlight
 rustc --edition 2021 -Awarnings --crate-type rlib -O libs/libregex/src/lib.rs -o build/ci-tests/liblibregex.rlib
 rustc --edition 2021 -Awarnings --test -O --extern libregex=build/ci-tests/liblibregex.rlib tests/grep_pattern.rs -o build/ci-tests/grep_pattern
 build/ci-tests/grep_pattern
+rustc --edition 2021 -Awarnings --test -O tests/logd_kernel_messages.rs -o build/ci-tests/logd_kernel_messages
+build/ci-tests/logd_kernel_messages
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib
 nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
 cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt

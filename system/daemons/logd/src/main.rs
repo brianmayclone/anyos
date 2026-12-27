@@ -9,6 +9,8 @@ use libconf_schema::{
 };
 use libsvc::ServiceLifecycle;
 
+mod kernel_messages;
+
 anyos_std::entry!(main);
 
 // ─── Configuration ──────────────────────────────────────────────────────────
@@ -248,42 +250,26 @@ fn file_size(path: &str) -> u32 {
     }
 }
 
-// ─── Dmesg Tracker ──────────────────────────────────────────────────────────
+// ─── Kernel messages ────────────────────────────────────────────────────────
 
-/// Tracks how much of the kernel dmesg buffer we've already consumed.
-/// Uses a 32 KiB buffer matching the kernel's LOG_BUF_SIZE to avoid truncation.
-struct DmesgTracker {
-    last_offset: usize,
+struct KernelMessages {
+    reader: kernel_messages::Reader,
     buf: Vec<u8>,
 }
 
-impl DmesgTracker {
+impl KernelMessages {
+    /// What the kernel printed before is not logged again.
     fn new() -> Self {
-        // Allocate buffer matching kernel ring buffer size (32 KiB)
+        // As large as the buffer of the kernel.
         let mut buf = alloc::vec![0u8; 32 * 1024];
-        // Read current dmesg to establish baseline — don't re-log boot messages
         let n = anyos_std::sys::dmesg(&mut buf) as usize;
-        DmesgTracker {
-            last_offset: n,
-            buf,
-        }
+        KernelMessages { reader: kernel_messages::Reader::new(&buf[..n.min(buf.len())]), buf }
     }
 
-    /// Poll for new kernel messages since last call.
-    /// Returns a slice of new bytes, or empty if nothing new.
     fn poll_new(&mut self) -> &[u8] {
         let n = anyos_std::sys::dmesg(&mut self.buf) as usize;
-        if n > self.last_offset {
-            let new = &self.buf[self.last_offset..n];
-            self.last_offset = n;
-            new
-        } else if n < self.last_offset {
-            // Ring buffer wrapped — read everything as new
-            self.last_offset = n;
-            &self.buf[..n]
-        } else {
-            &[]
-        }
+        let n = n.min(self.buf.len());
+        self.reader.fresh(&self.buf[..n])
     }
 }
 
@@ -387,7 +373,7 @@ fn main() {
 
     let mut writer = LogWriter::new(&cfg);
     let mut dmesg = if cfg.kernel {
-        Some(DmesgTracker::new())
+        Some(KernelMessages::new())
     } else {
         None
     };
@@ -438,15 +424,17 @@ fn main() {
         }
 
         // Poll kernel dmesg for new messages
-        if let Some(ref mut dmesg_tracker) = dmesg {
-            let new_data = dmesg_tracker.poll_new();
+        if let Some(ref mut messages) = dmesg {
+            let new_data = messages.poll_new();
             if !new_data.is_empty() {
                 got_data = true;
                 // Process kernel messages line by line
                 let mut line_start = 0;
                 for i in 0..new_data.len() {
                     if new_data[i] == b'\n' {
-                        if i > line_start {
+                        // Saving the log must not be a reason to save it again.
+                        let own = kernel_messages::mentions(&new_data[line_start..i], writer.log_dir.as_bytes());
+                        if i > line_start && !own {
                             let line = &new_data[line_start..i];
                             let mut formatted = Vec::new();
                             format_kernel_line(line, &mut formatted);
@@ -454,12 +442,6 @@ fn main() {
                         }
                         line_start = i + 1;
                     }
-                }
-                if line_start < new_data.len() {
-                    let line = &new_data[line_start..];
-                    let mut formatted = Vec::new();
-                    format_kernel_line(line, &mut formatted);
-                    writer.append(&formatted);
                 }
             }
         }
