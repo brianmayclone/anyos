@@ -45,6 +45,7 @@ static const U32 *throw_types(const Record *record, Image *img, const ThrowInfo 
     return types;
 }
 
+#ifndef WXE_CXX_OBJECTS_ONLY
 // Restrict diagnostics to the first TypeDescriptor's decorated name. No
 // access to the thrown object, exception text or arbitrary pointer strings.
 static U32 thrown_name(const Record *record, char *out) {
@@ -59,6 +60,8 @@ static U32 thrown_name(const Record *record, char *out) {
     U32 n = import_name(&img, (U64)img.base + root->type + 16, out);
     return n > 1 && out[0] == '.' ? n : 0;
 }
+
+#endif
 
 // Where the part of an object lies that a catch block names. A virtual base
 // is found through the table that the object points to.
@@ -113,6 +116,10 @@ static int match_object(Record *record, Frame *f, const CatchBlock *block) {
             f->catch_copy = type->copy && !reference ? span(&thrown, type->copy, 1) : NULL;
             if (type->copy && !reference && (!f->catch_copy || !executable(&thrown, (U64)f->catch_copy)))
                 return -1;
+#ifdef WXE_CXX_VALIDATE_BINDING
+            if (!WXE_CXX_VALIDATE_BINDING(record, type, reference))
+                return -1;
+#endif
             f->catch_dest = (void *)dest;
             f->catch_type = type;
             f->catch_reference = reference;
@@ -145,6 +152,7 @@ static void build_catch_object(Frame *f, Record *record) {
     }
 }
 
+#ifndef WXE_CXX_OBJECTS_ONLY
 // Older compilers end the record earlier: version 0 has no list of allowed
 // types, and only version 2 has flags.
 static U32 function_version(const FuncInfo *fi) { return (fi->magic & 0x1fffffffu) - 0x19930520u; }
@@ -349,3 +357,4 @@ static __declspec(noinline) U64 run_catch(ThreadState *thread, Frame *f, Pointer
         fatal(info->record->code);
     return next;
 }
+#endif

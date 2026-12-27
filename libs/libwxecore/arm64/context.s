@@ -82,7 +82,7 @@ RtlRaiseException:
     brk #0
 .seh_endproc
 
-// int wxe_funclet(void *arg, void *parent_fp, void *target, Context *ctx)
+// U64 wxe_funclet(void *arg, void *parent_fp, void *target, Context *ctx, U64 *callback_sp)
 // Filters receive ExceptionPointers in X0. Termination handlers receive
 // AbnormalTermination there. Both use X1 to address the caller's locals.
 // Keep our own SP and X18 throughout the callback.
@@ -121,7 +121,12 @@ wxe_funclet:
     ldp q10, q11, [x3, #432]
     ldp q12, q13, [x3, #464]
     ldp q14, q15, [x3, #496]
-    blr x2
+    cbz x4, 1f
+    mov x9, sp
+    str x9, [x4]
+1:  blr x2
+.globl wxe_funclet_return
+wxe_funclet_return:
     .seh_startepilogue
     ldp d14, d15, [sp, #144]
     .seh_save_fregp d14, 144

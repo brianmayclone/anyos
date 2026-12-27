@@ -15,7 +15,7 @@ extern U32 NtContinue(Context *, U32);
 extern U32 NtRaiseException(Record *, Context *, U32);
 extern U32 NtTerminateProcess(void *, U32);
 extern void RtlCaptureContext(Context *);
-extern int wxe_funclet(void *, void *, void *, Context *);
+extern U64 wxe_funclet(void *, void *, void *, Context *, U64 *);
 
 typedef struct { Record *record; Context *context; } ExceptionPointers;
 typedef int (*Vector)(ExceptionPointers *);
@@ -114,6 +114,7 @@ NORETURN void wxe_raise(Record *r, Context *ctx) {
     terminate(NtRaiseException(r, ctx, 1));
 }
 
+typedef struct CxxTarget CxxTarget;
 typedef struct Dispatch Dispatch;
 typedef int (*Routine)(Record *, U64, Context *, Dispatch *);
 struct Dispatch {
@@ -127,12 +128,18 @@ struct Dispatch {
     U32 scope;
     U8 unwound, pad[3];
     U64 *nonvolatile;
+    // Private extension after the native ARM64 DISPATCHER_CONTEXT.
+    CxxTarget *selected;
+    int override, state;
+    U64 root;
 };
 _Static_assert(__builtin_offsetof(Dispatch, nonvolatile) == 80, "ARM64 dispatcher");
 typedef struct { U32 start, end, handler, target; } Scope;
-typedef struct { U64 frame, pc, value; void *history; } Destination;
+typedef struct { U64 frame, pc, value; void *history; CxxTarget *selected; } Destination;
 
 static NORETURN void transfer(Record *, Context *, Destination);
+
+#include "cxxhandler.h"
 
 EXPORT int __C_specific_handler(Record *record, U64 frame, Context *origin, Dispatch *d) {
     if (!d || !d->context || !d->data || !origin || !record) return 1;
@@ -154,15 +161,15 @@ EXPORT int __C_specific_handler(Record *record, U64 frame, Context *origin, Disp
         if (record->flags & UNWINDING) {
             U64 dest = d->target - d->base;
             if (s.target || (dest >= s.start && dest < s.end)) continue;
-            wxe_funclet((void *)1, fp, (void *)callback, d->context);
+            wxe_funclet((void *)1, fp, (void *)callback, d->context, 0);
         } else if (s.target) {
             ExceptionPointers args = {record, origin};
-            int result = s.handler == 1 ? 1 : wxe_funclet(&args, fp, (void *)callback, d->context);
+            int result = s.handler == 1 ? 1 : wxe_funclet(&args, fp, (void *)callback, d->context, 0);
             if (result < 0) return 0;
             if (result > 0) {
                 U64 target = d->base + s.target;
                 if (!wxe_span(&img, target, 4, 1)) return 1;
-                transfer(record, origin, (Destination){frame, target, record->code, d->history});
+                transfer(record, origin, (Destination){frame, target, record->code, d->history, 0});
             }
         }
     }
@@ -173,7 +180,19 @@ EXPORT int __C_specific_handler(Record *record, U64 frame, Context *origin, Disp
 // inside that frame and must see its original FP, SP and saved registers.
 static __declspec(noinline) int walk(Record *r, Context *origin, const Destination *dest) {
     Context cursor = *origin;
+    CatchScope *active = cxx_thread()->active;
     for (U32 depth = 0; depth < 512 && cursor.pc; depth++) {
+        // When an exception escapes a catch, skip the dispatcher machinery
+        // and continue in the logical caller after its already-consumed try.
+        int crossed = active && cursor.pc == (U64)wxe_funclet_return &&
+                      cursor.sp == active->callback_sp;
+        int state = -1;
+        if (crossed) {
+            cursor = *active->resume;
+            state = active->outer_state;
+            if (dest) cxx_leave(active, r);
+            active = active->parent;
+        }
         Context before = cursor;
         int unwound = !!(before.flags & TO_CALL);
         U64 pc = before.pc - (unwound ? 4 : 0);
@@ -193,12 +212,15 @@ static __declspec(noinline) int walk(Record *r, Context *origin, const Destinati
                 .context = &before, .handler = (Routine)(f.image.base + f.result.handler),
                 .data = f.result.data, .history = dest ? dest->history : 0,
                 .unwound = unwound, .nonvolatile = nv,
+                .selected = target ? dest->selected : 0,
+                .override = crossed, .state = state, .root = active ? active->root : 0,
             };
             int code = d.handler(r, d.establisher, origin, &d);
             if (code == 0 && !dest) return 1;
             if (code != 1) return 0;
         }
         if (target) {
+            if (dest->selected) cxx_enter(r, &before, dest->selected);
             before.pc = dest->pc;
             before.x[0] = dest->value;
             *origin = before;
@@ -222,7 +244,7 @@ EXPORT NORETURN void RtlUnwindEx(U64 frame, U64 target, Record *r, U64 value,
     Frame self;
     if (!wxe_step(ctx->pc, ctx, &self, 0)) terminate(0xc0000028);
     Record synthetic = {.code = 0xc0000027, .address = (void *)ctx->pc};
-    transfer(r ? r : &synthetic, ctx, (Destination){frame, target, value, history});
+    transfer(r ? r : &synthetic, ctx, (Destination){frame, target, value, history, 0});
 }
 
 EXPORT NORETURN void KiUserExceptionDispatcher(Record *r, Context *ctx) {
@@ -233,5 +255,6 @@ EXPORT NORETURN void KiUserExceptionDispatcher(Record *r, Context *ctx) {
         notify(&continuations, r, ctx);
         RtlRestoreContext(ctx, r);
     }
+    if (r->code == CXX) cxx_terminate();
     unhandled(r, ctx);
 }

@@ -38,3 +38,5 @@ int wxe_executable(U64 pc);
 int wxe_step(U64 pc, Context *ctx, Frame *frame, Pointers *ptrs);
 Bounds wxe_stack(void);
 int wxe_image(U64 pc, Image *img);
+int wxe_data_image(U64 data, Image *img);
+int wxe_readable(U64 at, U64 bytes);
