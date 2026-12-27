@@ -104,6 +104,7 @@ fn receive(job: Job) -> Result<(), Phase> {
             (response.transfer.ok_or(Phase::Failed)?, response.headers)
         }
     };
+    shared.kind.push(download::media_type(&headers));
     let mut body = download::Body::new(&headers).ok_or(Phase::Failed)?;
     shared.total.store(body.total.unwrap_or(0), Relaxed);
     let coded = download::coded(&headers);

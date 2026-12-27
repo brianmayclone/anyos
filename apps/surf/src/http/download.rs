@@ -148,6 +148,17 @@ pub(crate) fn clean(name: &str) -> String {
     alloc::format!("{}{}", &name[..cut], ending)
 }
 
+/// What `/System/bin/open` gets for a finished file. The type comes from the
+/// server and must not turn into a path or another option.
+pub(crate) fn open_arguments(kind: &str, path: &str) -> String {
+    let word = |s: &str| !s.is_empty() && !s.starts_with('-') && s.len() < 100
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_'));
+    match kind.split_once('/') {
+        Some((a, b)) if word(a) && word(b) => alloc::format!("open --choose --type {kind} {path}"),
+        _ => alloc::format!("open --choose {path}"),
+    }
+}
+
 /// `name`, or with a number if something with this name is there already.
 pub(crate) fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
@@ -369,6 +380,15 @@ mod tests {
         assert_eq!(clean("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         let long = clean(&alloc::format!("{}.tar", "ä".repeat(200)));
         assert!(long.len() <= 120 && long.ends_with("ä.tar"));
+    }
+
+    #[test]
+    fn a_server_names_a_type_and_nothing_else() {
+        let path = "/Users/a/Downloads/Über uns";
+        assert_eq!(open_arguments("image/svg+xml", path), "open --choose --type image/svg+xml /Users/a/Downloads/Über uns");
+        for bad in ["", "text", "/", "text/", "text/x /System/bin/sh", "a/b/c", "--x/y", "text/x\n", "text/\"x\""] {
+            assert_eq!(open_arguments(bad, path), "open --choose /Users/a/Downloads/Über uns", "{bad}");
+        }
     }
 
     #[test]

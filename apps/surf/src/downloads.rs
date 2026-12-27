@@ -36,6 +36,8 @@ pub(crate) struct Shared {
     pub(crate) complete: AtomicBool,
     /// Carries the chosen path. Cancelled together with the download.
     pub(crate) target: Mailbox<String>,
+    /// The MIME type that the server named.
+    pub(crate) kind: Mailbox<String>,
 }
 
 impl Shared {
@@ -46,6 +48,7 @@ impl Shared {
             total: AtomicU64::new(0),
             complete: AtomicBool::new(false),
             target: Mailbox::new(),
+            kind: Mailbox::new(),
         })
     }
 
@@ -118,14 +121,9 @@ fn folder() -> String {
         return "/tmp".into();
     }
     let folder = format!("{home}/Downloads");
-    if !exists(&folder) {
-        // The user may have deleted it.
-        if fs::mkdir(&folder) != 0 {
-            return home.into();
-        }
-        fs::chmod_unix(&folder, 0o700);
-    }
-    folder
+    // The user may have deleted it.
+    anyos_std::user_dirs::ensure();
+    if exists(&folder) { folder } else { home.into() }
 }
 
 fn exists(path: &str) -> bool {

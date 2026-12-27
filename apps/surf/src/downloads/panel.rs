@@ -1,5 +1,6 @@
 //! The list below the button in the toolbar.
 use super::{Item, Phase};
+use crate::http::download;
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{i18n::{size, t}, process};
 use core::sync::atomic::Ordering::Relaxed;
@@ -160,8 +161,9 @@ impl Panel {
             content.add(&button);
             if phase == Phase::Done {
                 let path = item.path.clone();
+                let kind = item.shared.kind.with_queue(|kinds| kinds.front().cloned()).unwrap_or_default();
                 name.on_click(move |_| {
-                    open(&path);
+                    open(&path, &kind);
                     super::close_panel();
                 });
             }
@@ -201,8 +203,8 @@ fn show_folder(path: &str) {
 }
 
 /// Like a double click in the Finder, which also asks if no program fits.
-fn open(path: &str) {
-    let tid = process::spawn("/System/bin/open", &format!("open --choose {}", path));
+fn open(path: &str, kind: &str) {
+    let tid = process::spawn("/System/bin/open", &download::open_arguments(kind, path));
     if tid != u32::MAX {
         // What it starts stays open without Surf.
         process::detach(tid);
