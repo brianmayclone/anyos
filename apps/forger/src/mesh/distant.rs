@@ -102,7 +102,7 @@ impl Land {
     fn new(world: &World, [rx, rz]: [i32; 2]) -> Self {
         let from = [rx * SIDE - 1, rz * SIDE - 1];
         let wide = SIDE + 2;
-        let grounds = (0..wide * wide).map(|i| Ground::new(world, from[0] + i % wide, from[1] + i / wide)).collect();
+        let grounds = (0..wide * wide).map(|i| Ground::new(world, from[0] + i % wide, from[1] + i / wide).plain()).collect();
         Self { from, grounds }
     }
 

@@ -652,6 +652,46 @@ fn materials_share_every_border_and_no_cave_looks_out_of_a_slope() {
 }
 
 #[test]
+fn land_creeps_over_the_rim_of_old_paving_but_not_of_laid_one() {
+    // A path of cobbles through a snowy plain, as the villages have it.
+    let blended = |laid: bool, step: i32| {
+        let mut scene = world::World::new(0);
+        for (cx, cz) in (-1..=1).flat_map(|i| (-1..=1).map(move |k| (i, k))) {
+            let mut chunk = world::Chunk::new();
+            chunk.ground = Some([20; 256]);
+            for i in 0..256 {
+                let (x, z) = (i % 16, i / 16);
+                let path = cx == 0 && (6..9).contains(&x);
+                let top = if path { 20 + step as usize } else { 20 };
+                (18..=top).for_each(|y| chunk.set(x, y, z, block::SNOW));
+                if path {
+                    chunk.set(x, top, z, block::COBBLESTONE);
+                }
+            }
+            chunk.survey();
+            scene.chunks.insert((cx, cz), chunk);
+        }
+        if laid {
+            for z in 0..16 {
+                scene.modifications.insert((6, 20, z), block::COBBLESTONE);
+            }
+        }
+        let out = mesh::build_chunk_mesh(&scene, 0, 0);
+        let snow = textures::slot(block::SNOW) as f32;
+        // Corners of cobbles at the western rim that carry half of the snow.
+        out.vertices
+            .chunks_exact(mesh::FLOATS_PER_VERTEX * 3)
+            .filter(|f| f.chunks_exact(mesh::FLOATS_PER_VERTEX).all(|v| v[1] == 21.0 + step as f32 && (6.0..=7.0).contains(&v[0])))
+            .flat_map(|f| f.chunks_exact(mesh::FLOATS_PER_VERTEX))
+            .filter(|v| v[0] == 6.0 && ((v[9] - 0.01) / 0.0007 - snow - 0.45).abs() < 0.02)
+            .count()
+    };
+    assert!(blended(false, 0) >= 40, "{}", blended(false, 0));
+    assert_eq!(blended(true, 0), 0);
+    assert_eq!(blended(false, 1), 0);
+}
+
+#[test]
 fn coloured_panes_tell_the_shader_their_colour() {
     let row = [block::GLASS, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS];
     for (k, id) in row.into_iter().enumerate() {
