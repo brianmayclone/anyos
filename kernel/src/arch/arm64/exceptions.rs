@@ -83,6 +83,16 @@ fn dispatch_irq(from_user: bool) {
     if count < 3 {
         crate::serial_verbose_println!("  [IRQ] intid={} count={}", intid, count);
     }
+    // PCI callbacks drain device status before deactivating a level IRQ.
+    // LPIs use full-width INTIDs and never index the legacy handler table.
+    if intid >= 8192 || (32..1020).contains(&intid) {
+        let handled = super::gic::dispatch_pci(intid);
+        if handled || intid >= 8192 {
+            unsafe { core::arch::asm!("dsb sy", options(nostack)); }
+            super::gic::eoi(intid);
+            return;
+        }
+    }
     if intid < 1020 {
         // Not spurious
         // EOI FIRST: the handler may context-switch (schedule_tick), which would

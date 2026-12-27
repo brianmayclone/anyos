@@ -13,6 +13,8 @@ use super::TestSuite;
 
 static UNIT_SUITES: &[&TestSuite] = &[
     &super::tests::alloc_tests::SUITE,
+    #[cfg(target_arch = "aarch64")]
+    &crate::drivers::pci::arm::SUITE,
     &super::tests::blockcache_tests::SUITE,
     &super::tests::sync_tests::SUITE,
     &super::tests::net_tests::SUITE,

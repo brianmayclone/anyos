@@ -1,0 +1,286 @@
+//! ARM64 access to the common PCI enumerator. Only a direct, coherent DMA
+//! domain may bus-master. The initial storage path supports one root endpoint.
+use super::{capability, config_access, dt, ecam, PciDevice};
+use crate::arch::arm64::{boot, gic, pte};
+use crate::memory::{address::{PhysAddr, VirtAddr}, physmap, virtual_mem};
+use crate::sync::spinlock::Spinlock;
+use alloc::{boxed::Box, vec::Vec};
+use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicU8, Ordering};
+
+static HOST: AtomicPtr<dt::Host> = AtomicPtr::new(core::ptr::null_mut());
+static BUSES: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
+static NEXT_VECTOR: AtomicU8 = AtomicU8::new(1);
+
+fn host() -> Option<&'static dt::Host> {
+    // The only writer publishes an immutable, permanent host at boot.
+    unsafe { HOST.load(Ordering::Acquire).as_ref() }
+}
+
+pub(crate) fn init() {
+    let addr = boot::dtb_addr();
+    if addr < 0x4000_0000 || addr.checked_add(40).is_none_or(|n| n > physmap::limit()) { return; }
+    let Some(base) = physmap::phys_to_virt(PhysAddr::new(addr)) else { return };
+    // Read through the kernel mapping even if the boot identity map goes away.
+    let bytes = unsafe { u32::from_be(base.add(4).cast::<u32>().read_unaligned()) } as usize;
+    if !(40..=0x40_0000).contains(&bytes) || addr + bytes as u64 > physmap::limit() { return; }
+    let blob = unsafe { core::slice::from_raw_parts(base, bytes) };
+    let Some(root) = dt::parse(blob) else {
+        crate::serial_println!("[PCI] No usable generic ECAM host");
+        return;
+    };
+    crate::serial_println!("[PCI] ECAM {:#x} buses {}..{} coherent={} direct={}",
+        root.ecam, root.first, root.last, root.coherent, root.dma_supported);
+    HOST.store(Box::into_raw(Box::new(root)), Ordering::Release);
+    super::scan_all();
+}
+
+pub(crate) fn dma_coherent() -> bool {
+    host().is_some_and(|h| h.coherent && h.dma_supported)
+}
+
+/// Reuse the low Device-nGnRnE block of boot.S. High PCI windows live in
+/// their own TTBR1 aperture. Never give a page of normal RAM a Device alias.
+pub(crate) fn map_mmio(phys: u64, pages: usize) -> Option<u64> {
+    let end = phys.checked_add((pages as u64).checked_mul(4096)?)?;
+    if pages == 0 || phys & 4095 != 0 { return None; }
+    if end <= 0x4000_0000 { return Some(0xffff_0000_c000_0000 + phys); }
+    if phys < 0x8000_0000 || end > 1 << 46 { return None; }
+    const WINDOW: u64 = 0xffff_4000_0000_0000;
+    let flags = pte::soft::UNCACHED | virtual_mem::PAGE_WRITABLE
+        | virtual_mem::PAGE_NX | virtual_mem::PTE_BORROWED;
+    for pa in (phys..end).step_by(4096) {
+        if !virtual_mem::map_page(VirtAddr::new(WINDOW + pa), PhysAddr::new(pa), flags) {
+            return None;
+        }
+    }
+    Some(WINDOW + phys)
+}
+
+/// Only follow bridges whose secondary bus has already been configured.
+pub(super) fn reachable(bus: u8, seen: &[PciDevice]) -> bool {
+    let Some(h) = host() else { return false };
+    bus == h.first || (bus > h.first && bus <= h.last && seen.iter().any(|p| {
+        p.header_type & 0x7f == 1 && super::pci_config_read8(p.bus,p.device,p.function,0x19) == bus
+    }))
+}
+
+/// Called under CONFIG_ACCESS. Map one bus on first use, including high ECAM.
+pub(super) fn access(bus: u8, dev: u8, fun: u8, reg: u8, width: u8, value: Option<u32>) -> Option<u32> {
+    let h = host()?;
+    if !(h.first..=h.last).contains(&bus) { return None; }
+    let cache = &BUSES[bus as usize];
+    let mut base = cache.load(Ordering::Relaxed);
+    if base == 0 {
+        let pa = h.ecam.checked_add(u64::from(bus - h.first) * ecam::BUS_BYTES)?;
+        base = map_mmio(pa, 256)?;
+        cache.store(base, Ordering::Relaxed);
+    }
+    let addr = base + ecam::offset(dev,fun,u16::from(reg & !3))? + u64::from(reg & 3);
+    // Exact-width transactions avoid acknowledging unrelated W1C bits.
+    unsafe {
+        match (width, value) {
+            (1, None) => return Some((addr as *const u8).read_volatile().into()),
+            (2, None) => return Some((addr as *const u16).read_volatile().into()),
+            (4, None) => return Some((addr as *const u32).read_volatile()),
+            (1, Some(v)) => (addr as *mut u8).write_volatile(v as u8),
+            (2, Some(v)) => (addr as *mut u16).write_volatile(v as u16),
+            (4, Some(v)) => (addr as *mut u32).write_volatile(v),
+            _ => return None,
+        }
+        core::arch::asm!("dsb oshst", options(nostack, preserves_flags));
+    }
+    Some(0)
+}
+
+#[derive(Clone, Copy)]
+struct Window { rid: u16, index: usize, cpu: u64, size: u64 }
+static WINDOWS: Spinlock<Vec<Window>> = Spinlock::new(Vec::new());
+
+fn rid(p: &PciDevice) -> u16 {
+    u16::from(p.bus) << 8 | u16::from(p.device) << 3 | u16::from(p.function)
+}
+
+fn window(p: &PciDevice, index: usize) -> Option<Window> {
+    WINDOWS.lock().iter().find(|w| w.rid == rid(p) && w.index == index).copied()
+}
+
+pub(crate) fn bar_address(p: &PciDevice, index: usize) -> Option<u64> {
+    Some(window(p,index)?.cpu)
+}
+
+pub(crate) fn map_registers(p: &PciDevice, phys: u64, pages: usize) -> Option<u64> {
+    let w = window(p, 0)?;
+    if phys != w.cpu || pages as u64 > w.size / 4096 { return None; }
+    map_mmio(phys, pages)
+}
+
+fn config(p: &PciDevice, at: u8, width: u8, v: Option<u32>) -> Option<u32> {
+    config_access(p.bus,p.device,p.function,at,width,v)
+}
+
+fn nvme(p: &PciDevice) -> bool {
+    (p.class_code,p.subclass,p.prog_if,p.header_type & 0x7f) == (1,8,2,0)
+}
+
+pub(super) fn configure(devices: &mut [PciDevice]) {
+    let Some(h) = host() else { return };
+    for p in devices.iter_mut() {
+        p.interrupt_line = h.irq(p.bus,p.device,p.function,p.interrupt_pin)
+            .and_then(|id| id.try_into().ok()).unwrap_or(0xff);
+    }
+    if !dma_coherent() || crate::drivers::arm::blk::capacity() != 0 { return; }
+    let Some(i) = devices.iter().position(|p| nvme(p) && p.bus == h.first) else { return };
+    // Without a firmware resource allocator, allocate only on an otherwise
+    // unassigned root bus. Do not steal space from a bridge or live endpoint.
+    let free = devices.iter().all(|p| p.header_type & 0x7f == 0 && p.bars.iter().all(|b| b & !15 == 0));
+    let p = &mut devices[i];
+    let Some(command) = config(p,4,2,None) else { return };
+    if command & 4 != 0 || config(p,4,2,Some(command & !7)).is_none() { return; }
+    let original = p.bars;
+    let result = assign(h,p,free);
+    if let Some(windows) = result {
+        *WINDOWS.lock() = windows;
+    } else {
+        for (i,v) in original.into_iter().enumerate() {
+            config(p,0x10 + i as u8 * 4,4,Some(v));
+        }
+        p.bars = original;
+        crate::serial_println!("[PCI] No safe NVMe BAR layout");
+    }
+    config(p,4,2,Some(command));
+}
+
+fn assign(h: &dt::Host, p: &mut PciDevice, free: bool) -> Option<Vec<Window>> {
+    let mut windows: Vec<Window> = Vec::new();
+    let mut i = 0;
+    while i < 6 {
+        let index = i;
+        let low = p.bars[i];
+        let at = 0x10 + i as u8 * 4;
+        i += 1;
+        if low & 1 != 0 { continue; }
+        let wide = low & 6 == 4;
+        if low & 6 != 0 && !wide { return None; }
+        let high = if wide { i += 1; *p.bars.get(i-1)? } else { 0 };
+        config(p,at,4,Some(!0))?;
+        if wide { config(p,at+4,4,Some(!0))?; }
+        let mask = config(p,at,4,None)? & !15;
+        let upper = if wide { config(p,at+4,4,None)? } else { u32::MAX };
+        config(p,at,4,Some(low))?;
+        if wide { config(p,at+4,4,Some(high))?; }
+        if mask == 0 && (!wide || upper == 0) { continue; }
+        let size = (u64::from(upper) << 32 | u64::from(mask)).wrapping_neg();
+        if !size.is_power_of_two() || size > 1 << 30 { return None; }
+        let old = u64::from(high) << 32 | u64::from(low & !15);
+        if old == 0 && !free { return None; }
+        let (pci,cpu) = h.ranges.iter().filter(|r| !r.io && (!r.prefetch || low & 8 != 0))
+            .find_map(|r| {
+                let mut pci = if old != 0 { old } else { r.pci.max(4096).checked_next_multiple_of(size)? };
+                loop {
+                    let end = pci.checked_add(size)?;
+                    if pci < r.pci || pci % size != 0 || end > r.pci.checked_add(r.size)?
+                        || (!wide && end > 1 << 32) { return None; }
+                    let cpu = r.cpu.checked_add(pci-r.pci)?;
+                    let limit = cpu.checked_add(size)?;
+                    if limit > 0x4000_0000 && cpu < 0x8000_0000 { return None; }
+                    if let Some(w) = windows.iter().find(|w| cpu < w.cpu + w.size && w.cpu < limit) {
+                        if old != 0 { return None; }
+                        pci = pci.checked_add(w.cpu+w.size-cpu)?.checked_next_multiple_of(size)?;
+                    } else { return Some((pci,cpu)); }
+                }
+            })?;
+        let new = pci as u32 | (low & 15);
+        config(p,at,4,Some(new))?;
+        if wide { config(p,at+4,4,Some((pci>>32) as u32))?; }
+        if config(p,at,4,None)? != new || wide && config(p,at+4,4,None)? != (pci>>32) as u32 { return None; }
+        p.bars[index] = new;
+        if wide { p.bars[index+1] = (pci>>32) as u32; }
+        windows.push(Window { rid: rid(p), index, cpu, size });
+        crate::serial_println!("[PCI] BAR{} bus={:#x} cpu={:#x} bytes={:#x}",index,pci,cpu,size);
+    }
+    windows.first().filter(|w| w.index == 0 && w.size >= 8192)?;
+    Some(windows)
+}
+
+fn msix(p: &PciDevice, its: u64, id: u32, handler: fn(u8), vector: u8) -> Option<()> {
+    let cap = capability(p, 0x11)?;
+    if cap > 0xf4 { return None; }
+    let ctl = config(p,cap+2,2,None)?;
+    let table = config(p,cap+4,4,None)?;
+    let w = window(p,(table & 7) as usize)?;
+    let offset = u64::from(table & !7);
+    let entries = (ctl & 2047) as usize + 1;
+    if offset + entries as u64 * 16 > w.size { return None; }
+    let start = w.cpu.checked_add(offset)?;
+    let skip = start as usize & 4095;
+    let base = map_mmio(start & !4095,(skip+16*entries).div_ceil(4096))? + skip as u64;
+    let (doorbell,data) = gic::allocate_msi(its,id,handler,vector)?;
+    config(p,cap+2,2,Some(ctl | 0xc000))?;
+    unsafe {
+        let first = base as *mut u32;
+        for i in 0..entries { first.add(4*i+3).write_volatile(1); }
+        first.write_volatile(doorbell as u32);
+        first.add(1).write_volatile((doorbell >> 32) as u32);
+        first.add(2).write_volatile(data);
+        core::arch::asm!("dsb oshst", options(nostack,preserves_flags));
+        first.add(3).write_volatile(0);
+        first.add(3).read_volatile();
+    }
+    config(p,cap+2,2,Some((ctl | 0x8000) & !0x4000))?;
+    if config(p,cap+2,2,None)? & 0xc000 == 0x8000 { return Some(()); }
+    config(p,cap+2,2,Some(ctl & !0x8000))?;
+    None
+}
+
+fn msi(p: &PciDevice, its: u64, id: u32, handler: fn(u8), vector: u8) -> Option<()> {
+    let cap = capability(p,5)?;
+    if cap > 0xe8 { return None; }
+    let ctl = config(p,cap+2,2,None)? & !0x71;
+    let wide = ctl & 0x80 != 0;
+    let (doorbell,data) = gic::allocate_msi(its,id,handler,vector)?;
+    if !wide && doorbell > u32::MAX as u64 || data > 65535 { return None; }
+    config(p,cap+2,2,Some(ctl))?;
+    config(p,cap+4,4,Some(doorbell as u32))?;
+    if wide { config(p,cap+8,4,Some((doorbell>>32) as u32))?; }
+    let at = if wide { cap+12 } else { cap+8 };
+    config(p,at,2,Some(data))?;
+    if ctl & 0x100 != 0 {
+        let mask = config(p,at+4,4,None)?;
+        config(p,at+4,4,Some(mask & !1))?;
+    }
+    config(p,cap+2,2,Some(ctl | 1))?;
+    (config(p,cap+2,2,None)? & 1 != 0).then_some(())
+}
+
+/// One logical vector per controller. The bool distinguishes MSI-X because
+/// NVMe forbids INTMS and INTMC when an MSI-X table is enabled.
+pub(crate) fn enable_irq(p: &PciDevice, handler: fn(u8)) -> Option<(u8,bool)> {
+    let h = host()?;
+    let vector = NEXT_VECTOR.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|v| v.checked_add(1)).ok()?;
+    let command = config(p,4,2,None)?;
+    config(p,4,2,Some(command | 0x400))?;
+    if let Some((its,id)) = h.msi(rid(p)) {
+        if msix(p,its,id,handler,vector).is_some() {
+            crate::serial_println!("[PCI] MSI-X via ITS device={} vector={}",id,vector);
+            return Some((vector,true));
+        }
+        if msi(p,its,id,handler,vector).is_some() {
+            crate::serial_println!("[PCI] MSI via ITS device={} vector={}",id,vector);
+            return Some((vector,false));
+        }
+    }
+    let intid = h.irq(p.bus,p.device,p.function,p.interrupt_pin)?;
+    if !gic::register_intx(intid,handler,vector) { return None; }
+    config(p,4,2,Some(command & !0x400))?;
+    crate::serial_println!("[PCI] INTx INTID={} vector={}",intid,vector);
+    Some((vector,false))
+}
+
+#[cfg(feature="kunit")]
+pub(crate) static SUITE: crate::kunit::TestSuite = crate::kunit::TestSuite {
+    name: "pci_ecam",
+    cases: &[
+        crate::kunit::TestCase { name: "ranges", run: dt::test_ranges },
+        crate::kunit::TestCase { name: "interrupt_map", run: dt::test_interrupt_map },
+    ],
+};

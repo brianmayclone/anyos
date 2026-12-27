@@ -4034,6 +4034,7 @@
     "category": "storage",
     "bus": "pci",
     "devices": [
+      "1B36:0010",
       "80EE:4E56"
     ],
     "classes": [
@@ -4047,9 +4048,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM.",
+    "scope": "Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified.",
     "source": "kernel/src/drivers/storage/nvme.rs",
     "evidence": [
+      "tests/compat/arm64-pci.sh",
+      "kernel/src/drivers/pci/dt/tests.rs",
       "tests/power/README.md"
     ],
     "basis": "anyos",

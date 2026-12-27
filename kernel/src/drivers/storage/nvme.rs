@@ -7,6 +7,7 @@
 //! Tested with VirtualBox NVMe (`80EE:4E56`) and QEMU NVMe.
 
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
+#[cfg(target_arch = "x86_64")]
 use crate::drivers::{pci_msi, pci_msix::Msix};
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::{physical, physmap, virtual_mem};
@@ -15,6 +16,10 @@ use crate::task::scheduler;
 use alloc::{boxed::Box, vec::Vec};
 use core::sync::atomic::{fence, AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
+#[cfg(target_arch = "aarch64")]
+mod arm;
+#[cfg(target_arch = "aarch64")]
+pub use arm::{init_and_register, probe};
 mod queue;
 mod ranges;
 use queue::{Queue, LOST, SLOTS};
@@ -136,7 +141,10 @@ enum Interrupts {
     /// One message for all queues
     Single,
     /// One for each queue
+    #[cfg(target_arch = "x86_64")]
     Each(Msix),
+    #[cfg(target_arch = "aarch64")]
+    Table,
 }
 
 struct Drive {
@@ -222,7 +230,7 @@ fn max_transfer_sectors(mdts: u8, mpsmin: u8) -> u32 {
 
 /// Time in units of 100 ns. Runs on with interrupts off, unlike the tick counter.
 fn now() -> u64 {
-    crate::arch::x86::pit::elapsed_100ns()
+    crate::arch::hal::timer_elapsed_100ns()
 }
 const MS: u64 = 10_000;
 /// A drive may take seconds after long writes or when it leaves a power state.
@@ -243,6 +251,7 @@ fn pause(attempts: &mut u32) {
 /// Without interrupts this processor still has to answer the others, which may
 /// wait for it before they release what is missing here.
 fn spin() {
+    #[cfg(target_arch = "x86_64")]
     if !crate::arch::hal::interrupts_enabled() {
         crate::arch::x86::smp::poll_tlb_shootdown();
     }
@@ -256,6 +265,8 @@ unsafe fn read_completion(slot: *const Completion, phase: bool) -> Option<Comple
     if (status & 1 != 0) != phase {
         return None;
     }
+    #[cfg(target_arch = "aarch64")]
+    arm::after_read();
     fence(Ordering::Acquire);
     Some(core::ptr::read_volatile(slot))
 }
@@ -267,6 +278,8 @@ impl Drive {
         unsafe { ((self.registers + at) as *const u32).read_volatile() }
     }
     fn write32(&self, at: u64, value: u32) {
+        #[cfg(target_arch = "aarch64")]
+        arm::before_mmio();
         unsafe { ((self.registers + at) as *mut u32).write_volatile(value) }
     }
     // NVMe allows 64-bit registers to be used as two of 32 bits.
@@ -291,6 +304,8 @@ impl Drive {
             }
             core::hint::spin_loop();
         }
+        #[cfg(target_arch = "aarch64")]
+        arm::after_read();
         true
     }
     fn halt(&self) -> bool {
@@ -317,8 +332,14 @@ impl Drive {
             // The mask registers are not for drives with a message table.
             match &*self.interrupts.lock() {
                 Interrupts::None => self.write32(REG_INTMS, u32::MAX),
+                #[cfg(target_arch = "aarch64")]
+                Interrupts::Single => self.write32(REG_INTMS, u32::MAX),
+                #[cfg(target_arch = "x86_64")]
                 Interrupts::Single => self.write32(REG_INTMC, u32::MAX),
+                #[cfg(target_arch = "x86_64")]
                 Interrupts::Each(_) => {}
+                #[cfg(target_arch = "aarch64")]
+                Interrupts::Table => {}
             }
             self.write32(REG_AQA, u32::from(ADMIN_QUEUE_SIZE - 1) << 16 | u32::from(ADMIN_QUEUE_SIZE - 1));
             self.write64(REG_ASQ, admin.commands);
@@ -372,7 +393,10 @@ impl Drive {
         let (each, any) = match &*self.interrupts.lock() {
             Interrupts::None => (0, false),
             Interrupts::Single => (0, true),
+            #[cfg(target_arch = "x86_64")]
             Interrupts::Each(msix) => (msix.vectors().count(), true),
+            #[cfg(target_arch = "aarch64")]
+            Interrupts::Table => (1, true),
         };
         let mut used = 0;
         for (i, queue) in self.queues.iter().enumerate().take(granted) {
@@ -403,11 +427,16 @@ impl Drive {
         }
         if used > 0 {
             self.used.store(used, Ordering::Release);
+            #[cfg(target_arch = "aarch64")]
+            if matches!(*self.interrupts.lock(), Interrupts::Single) {
+                self.write32(REG_INTMC, 1);
+            }
         }
         used > 0
     }
 
     /// Ask for interrupts. The drive must stand or have no queues yet.
+    #[cfg(target_arch = "x86_64")]
     fn enable_interrupts(&'static self, pci: &PciDevice) {
         let found = if let Some(msix) = Msix::new(pci, self.queues.len(), interrupt) {
             let count = msix.vectors().count();
@@ -433,9 +462,11 @@ impl Drive {
         if !self.alive.load(Ordering::Acquire) {
             return true;
         }
-        if self.volatile_cache && self.flush().is_err() {
+        if (cfg!(target_arch = "aarch64") || self.volatile_cache) && self.flush().is_err() {
             return false;
         }
+        #[cfg(target_arch = "aarch64")]
+        self.mask_before_close();
         for queue in &self.queues {
             queue.close();
         }
@@ -461,6 +492,8 @@ impl Drive {
             pause(&mut attempts);
         }
         if queue.ended(mask) == 0 {
+            #[cfg(target_arch = "aarch64")]
+            self.mask_before_close();
             for queue in &self.queues {
                 queue.close();
             }
@@ -509,13 +542,17 @@ fn interrupt(vector: u8) {
 /// All processors run now. Each gets the answers to its own requests.
 pub(crate) fn spread_interrupts() {
     for drive in drives() {
+        #[cfg(target_arch = "x86_64")]
         if let Interrupts::Each(msix) = &mut *drive.interrupts.lock() {
             msix.spread(crate::arch::x86::smp::lapic_id_for_cpu);
         }
         let how = match &*drive.interrupts.lock() {
             Interrupts::None => "no interrupts",
             Interrupts::Single => "one interrupt",
+            #[cfg(target_arch = "x86_64")]
             Interrupts::Each(_) => "an interrupt each",
+            #[cfg(target_arch = "aarch64")]
+            Interrupts::Table => "one MSI-X interrupt",
         };
         crate::serial_println!("NVMe: disk {}: {} queues, {}", drive.disk, drive.queues().len(), how);
     }
@@ -856,6 +893,11 @@ fn mappable(buffer: *const u8, count: u32) -> bool {
 pub(crate) fn flush(disk: u8) -> bool {
     let Some(drive) = drive(disk) else { return false };
     let _active = drive.enter();
+    // A reset can discard volatile writes. Never report a lost Flush as
+    // successful merely because a second Flush after the reset succeeds.
+    #[cfg(target_arch = "aarch64")]
+    return drive.alive.load(Ordering::Acquire) && drive.flush().is_ok();
+    #[cfg(target_arch = "x86_64")]
     drive.with_retry(|| if drive.volatile_cache { drive.flush() } else { Ok(()) })
 }
 
@@ -957,8 +999,10 @@ pub(crate) fn stop() -> bool {
     drives().all(Drive::power_down)
 }
 pub(crate) fn start() {
+    #[cfg(target_arch = "x86_64")]
     super::vmd::resume();
     for drive in drives().filter(|d| d.alive.load(Ordering::Acquire)) {
+        #[cfg(target_arch = "x86_64")]
         if let Interrupts::Each(msix) = &*drive.interrupts.lock() {
             msix.program();
         }
@@ -972,6 +1016,7 @@ pub(crate) fn start() {
 // ── Init ────────────────────────────────────────────
 
 /// Initialize NVMe controller from PCI probe. Called by HAL.
+#[cfg(target_arch = "x86_64")]
 pub fn init_and_register(pci: &PciDevice) {
     // BAR0 = MMIO registers
     let bar0 = pci.bars[0];
@@ -994,10 +1039,12 @@ pub fn init_and_register(pci: &PciDevice) {
 /// Start the drive whose registers are at this address. The device decodes
 /// memory and may use it already. Behind such a controller the interrupts of
 /// the drive are out of reach.
+#[cfg(target_arch = "x86_64")]
 pub(super) fn attach(registers: u64) {
     attach_with(registers, None);
 }
 
+#[cfg(target_arch = "x86_64")]
 fn attach_with(registers: u64, pci: Option<&PciDevice>) {
     if let Err(why) = try_attach(registers, pci) {
         crate::serial_println!("NVMe: {}", why);
@@ -1006,7 +1053,13 @@ fn attach_with(registers: u64, pci: Option<&PciDevice>) {
 
 fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
     let place = DRIVES.iter().position(|d| d.load(Ordering::Acquire).is_null()).ok_or("too many drives")?;
+    #[cfg(target_arch = "x86_64")]
     let map = |pages| virtual_mem::map_mmio(PhysAddr::new(phys), pages).map(|v| v.as_u64()).ok_or("no room for registers");
+    #[cfg(target_arch = "aarch64")]
+    let map = |pages| {
+        let p = pci.ok_or("no PCI function")?;
+        crate::drivers::pci::arm::map_registers(p, phys, pages).ok_or("registers outside BAR0")
+    };
     let first = map(1)?;
     let cap = {
         let word = |at| u64::from(unsafe { ((first + at) as *const u32).read_volatile() });
@@ -1015,7 +1068,14 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
     let stride = 4u64 << (cap >> 32 & 0xF);
     let entries = ((cap & 0xFFFF) as u32 + 1).min(u32::from(IO_QUEUE_SIZE)) as u16;
     let most = if place == 0 { MAX_QUEUES } else { QUEUES_OF_FURTHER_DRIVES };
+    #[cfg(target_arch = "x86_64")]
     let wanted = (crate::arch::x86::smp::expected_cpus().min(most)).max(1);
+    #[cfg(target_arch = "aarch64")]
+    let wanted = crate::arch::hal::cpu_count().clamp(1, most);
+    #[cfg(target_arch = "aarch64")]
+    if cap == u64::MAX || entries < ADMIN_QUEUE_SIZE || cap >> 48 & 0xf != 0 {
+        return Err("unsupported queue size or minimum page size");
+    }
     let registers = map((0x1000 + (2 * wanted as u64 + 2) * stride).div_ceil(4096) as usize)?;
 
     let page = || physical::alloc_frame().map(|p| p.as_u64()).ok_or("no memory");
@@ -1113,6 +1173,7 @@ pub(super) fn geometry() -> Option<(u64, [u8; 40])> {
 }
 
 /// Probe: initialize NVMe and return a HAL driver.
+#[cfg(target_arch = "x86_64")]
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     init_and_register(pci);
     super::create_hal_driver("NVMe Controller")

@@ -6,10 +6,12 @@
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86::port::{inb, inl, inw, outb, outl, outw};
 #[cfg(target_arch = "aarch64")]
-use without_ports::{inb, inl, inw, outb, outl, outw};
+pub(crate) mod arm;
 #[cfg(target_arch = "aarch64")]
-#[path = "pci/without_ports.rs"]
-mod without_ports;
+pub(crate) mod dt;
+#[cfg(target_arch = "aarch64")]
+#[path = "pci_ecam.rs"]
+mod ecam;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
@@ -53,11 +55,16 @@ fn pci_config_address(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
 
 /// Read a 32-bit value from PCI configuration space.
 pub fn pci_config_read32(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
-    let _guard = CONFIG_ACCESS.lock();
-    let address = pci_config_address(bus, device, function, offset);
-    unsafe {
-        outl(PCI_CONFIG_ADDRESS, address);
-        inl(PCI_CONFIG_DATA)
+    #[cfg(target_arch = "aarch64")]
+    { config_access(bus, device, function, offset & !3, 4, None).unwrap_or(u32::MAX) }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let _guard = CONFIG_ACCESS.lock();
+        let address = pci_config_address(bus, device, function, offset);
+        unsafe {
+            outl(PCI_CONFIG_ADDRESS, address);
+            inl(PCI_CONFIG_DATA)
+        }
     }
 }
 
@@ -75,11 +82,16 @@ pub fn pci_config_read8(bus: u8, device: u8, function: u8, offset: u8) -> u8 {
 
 /// Write a 32-bit value to PCI configuration space.
 pub fn pci_config_write32(bus: u8, device: u8, function: u8, offset: u8, value: u32) {
-    let _guard = CONFIG_ACCESS.lock();
-    let address = pci_config_address(bus, device, function, offset);
-    unsafe {
-        outl(PCI_CONFIG_ADDRESS, address);
-        outl(PCI_CONFIG_DATA, value);
+    #[cfg(target_arch = "aarch64")]
+    { let _ = config_access(bus, device, function, offset & !3, 4, Some(value)); }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let _guard = CONFIG_ACCESS.lock();
+        let address = pci_config_address(bus, device, function, offset);
+        unsafe {
+            outl(PCI_CONFIG_ADDRESS, address);
+            outl(PCI_CONFIG_DATA, value);
+        }
     }
 }
 
@@ -96,23 +108,28 @@ pub(crate) fn config_access(
         return None;
     }
     let _guard = CONFIG_ACCESS.lock();
-    let port = PCI_CONFIG_DATA + u16::from(offset & 3);
-    unsafe {
-        outl(
-            PCI_CONFIG_ADDRESS,
-            pci_config_address(bus, device, function, offset),
-        );
-        match (width, write) {
-            (1, Some(v)) => outb(port, v as u8),
-            (2, Some(v)) => outw(port, v as u16),
-            (4, Some(v)) => outl(port, v),
-            (1, None) => return Some(u32::from(inb(port))),
-            (2, None) => return Some(u32::from(inw(port))),
-            (4, None) => return Some(inl(port)),
-            _ => unreachable!(),
+    #[cfg(target_arch = "aarch64")]
+    { arm::access(bus, device, function, offset, width, write) }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let port = PCI_CONFIG_DATA + u16::from(offset & 3);
+        unsafe {
+            outl(
+                PCI_CONFIG_ADDRESS,
+                pci_config_address(bus, device, function, offset),
+            );
+            match (width, write) {
+                (1, Some(v)) => outb(port, v as u8),
+                (2, Some(v)) => outw(port, v as u16),
+                (4, Some(v)) => outl(port, v),
+                (1, None) => return Some(u32::from(inb(port))),
+                (2, None) => return Some(u32::from(inw(port))),
+                (4, None) => return Some(inl(port)),
+                _ => unreachable!(),
+            }
         }
+        Some(0)
     }
-    Some(0)
 }
 
 /// One base address register with its size.
@@ -331,6 +348,8 @@ pub fn scan_all() {
     devices.clear();
 
     for bus in 0..=255u16 {
+        #[cfg(target_arch = "aarch64")]
+        if !arm::reachable(bus as u8, &devices) { continue; }
         for device in 0..32u8 {
             let vendor = pci_config_read16(bus as u8, device, 0, 0x00);
             if vendor == 0xFFFF {
@@ -352,6 +371,8 @@ pub fn scan_all() {
         }
     }
 
+    #[cfg(target_arch = "aarch64")]
+    arm::configure(&mut devices);
     crate::serial_println!("[OK] PCI scan: {} device(s) found", devices.len());
     // Debug: print all devices with BARs for storage controller diagnosis
     for dev in devices.iter() {

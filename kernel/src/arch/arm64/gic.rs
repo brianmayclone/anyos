@@ -6,6 +6,13 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+mod its;
+mod pci;
+
+pub use self::its::allocate_msi;
+pub use self::pci::register_intx;
+pub(super) use self::pci::dispatch_pci;
+
 /// Device MMIO virtual base: TTBR1 PUD[3] maps VA 0xFFFF_0000_C000_0000 → PA 0x0.
 const MMIO_VIRT_BASE: usize = 0xFFFF_0000_C000_0000;
 
@@ -171,7 +178,7 @@ pub fn eoi_current() {
     unsafe {
         core::arch::asm!("mrs {}, icc_iar1_el1", out(reg) intid, options(nostack));
     }
-    if intid < 1020 {
+    if intid < 1020 || intid >= 8192 {
         // Valid interrupt (not spurious)
         eoi(intid as u32);
     }
@@ -242,7 +249,7 @@ pub fn acknowledge_and_save() -> u32 {
 /// Send EOI for the last acknowledged interrupt (used by HAL irq_eoi()).
 pub fn eoi_last() {
     let intid = LAST_IAR.load(Ordering::Relaxed);
-    if intid < 1020 {
+    if intid < 1020 || intid >= 8192 {
         eoi(intid);
     }
 }

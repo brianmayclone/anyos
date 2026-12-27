@@ -98,6 +98,7 @@ fn init_devices() {
         }
     }
 
+    drivers::pci::arm::init();
     drivers::boot_console::init();
 }
 
@@ -115,7 +116,24 @@ fn init_storage() {
     use drivers::storage::blockdev;
     use fs::partition::PartitionType;
 
-    let capacity = drivers::arm::blk::capacity();
+    // Keep an existing VirtIO boot disk as disk 0. Only select an NVMe
+    // namespace when the firmware left us no MMIO boot disk.
+    let mut capacity = drivers::arm::blk::capacity();
+    let mut transport = blockdev::Transport::Other;
+    let mut label = [0; 40];
+    if capacity == 0 {
+        for dev in drivers::pci::devices() {
+            if (dev.class_code, dev.subclass, dev.prog_if) != (1, 8, 2) { continue; }
+            drivers::storage::nvme::init_and_register(&dev);
+            if let Some((sectors, model)) = drivers::storage::primary_nvme() {
+                transport = blockdev::Transport::Nvme;
+                capacity = sectors;
+                label = model;
+                drivers::storage::nvme::spread_interrupts();
+                break;
+            }
+        }
+    }
     if capacity == 0 {
         serial_println!("  [ARM64] No block device detected");
         fs::vfs::init();
@@ -124,14 +142,14 @@ fn init_storage() {
     }
 
     blockdev::register_device(blockdev::BlockDevice {
-        transport: blockdev::Transport::Other,
+        transport,
         id: 0,
         disk_id: 0,
         partition: None,
         part_type: PartitionType::Empty,
         start_lba: 0,
         size_sectors: capacity,
-        label: [0u8; 40],
+        label,
     });
     blockdev::scan_and_register_partitions(0);
 
