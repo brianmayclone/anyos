@@ -77,6 +77,7 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize, desc: &[u8]
         };
         let result = match dev.controller {
             ControllerType::Xhci => super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]),
+            #[cfg(target_arch = "x86_64")]
             ControllerType::Ohci => super::ohci::class_control_out(
                 dev.address, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
             ),
@@ -180,6 +181,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             } else if volume.is_some() {
                 HidType::Consumer
             } else {
+                #[cfg(target_arch = "aarch64")]
+                return false;
+                #[cfg(target_arch = "x86_64")]
                 return super::gamepad::probe(dev, iface, desc);
             }
         }
@@ -284,6 +288,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
 /// Whether it is the only thing that moves the pointer. Without one nobody gets
 /// out of the window of a machine that has taken it.
+#[cfg(target_arch = "x86_64")]
 pub(super) fn last_pointer(dev: &UsbDevice) -> bool {
     use crate::drivers::input::{i2c_hid, mouse};
     let own = |d: &HidDevice| d.controller == dev.controller && d.address == dev.address;
@@ -389,6 +394,9 @@ fn update_lights() {
     drop(devices);
     let _ = match controller {
         ControllerType::Xhci => super::xhci::class_control_out(address, &setup, &[lights]),
+        #[cfg(target_arch = "aarch64")]
+        _ => Err("class control OUT unavailable"),
+        #[cfg(target_arch = "x86_64")]
         _ => super::ohci::class_control_out(address, speed, max, &setup, &[lights]),
     };
 }
@@ -466,6 +474,10 @@ pub fn poll_all() {
                         let Some(p) = dev.pointer.as_mut() else {
                             continue;
                         };
+                        #[cfg(target_arch = "aarch64")]
+                        let screen = crate::drivers::framebuffer::info()
+                            .map(|fb| (fb.width, fb.height)).unwrap_or_default();
+                        #[cfg(target_arch = "x86_64")]
                         let screen = crate::drivers::input::vmmouse::get_screen_size_pub();
                         let Some((x, y, dz, buttons)) = p.decode(&buf[..n], screen) else {
                             continue;
@@ -474,6 +486,13 @@ pub fn poll_all() {
                         dev.buttons = buttons & 7;
                         let buttons = others | dev.buttons;
                         if p.kind == Kind::Tablet {
+                            #[cfg(target_arch = "aarch64")]
+                            {
+                                mouse::inject_absolute(x, y, buttons);
+                                mouse::inject_relative(0, 0, dz, buttons, &mut previous);
+                                continue;
+                            }
+                            #[cfg(target_arch = "x86_64")]
                             mouse::inject_absolute(
                                 x,
                                 y,
@@ -483,7 +502,9 @@ pub fn poll_all() {
                                     middle: buttons & 4 != 0,
                                 },
                             );
-                            previous = buttons;
+                            #[cfg(target_arch = "x86_64")]
+                            { previous = buttons; }
+                            #[cfg(target_arch = "x86_64")]
                             if dz != 0 {
                                 mouse::inject_relative(0, 0, dz, buttons, &mut previous);
                             }

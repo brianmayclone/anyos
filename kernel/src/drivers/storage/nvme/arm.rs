@@ -82,3 +82,13 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     }
     super::super::create_hal_driver("NVMe Controller")
 }
+
+/// Exercise the registered disk's read override and the storage flush path.
+/// No media writes, even when the namespace contains existing partitions.
+pub fn check_secondary() -> Option<bool> {
+    let disk = drives().find(|d| d.disk != 0)?.disk;
+    let mut sector = [0u8; 512];
+    Some(super::super::blockdev::find_device(disk, None)
+        .is_some_and(|dev| dev.read_sectors(0, 1, &mut sector))
+        && super::super::flush_disk_checked(disk))
+}

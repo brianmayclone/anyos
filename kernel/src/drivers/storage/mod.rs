@@ -25,6 +25,9 @@ pub(crate) mod scsi;
 pub mod nvme;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod optical;
+#[cfg(target_arch = "aarch64")]
+#[path = "optical/sense.rs"]
+pub(crate) mod sense;
 pub mod network_nvme;
 pub mod network_iscsi;
 pub mod network_spec;
@@ -1445,7 +1448,7 @@ fn flush_disk_now(disk_id: u8) -> bool {
         return crate::drivers::usb::storage::flush(disk_id)
             .unwrap_or_else(|| has_io_override(disk_id));
         #[cfg(target_arch = "aarch64")]
-        return has_io_override(disk_id);
+        return crate::drivers::usb::storage::flush(disk_id).unwrap_or(false);
     }
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();
@@ -1461,6 +1464,9 @@ fn flush_disk_now(disk_id: u8) -> bool {
     }
     let generation = disk_write_generation(disk_id);
     let flushed = DISK_FLUSHED_GENERATION.get(disk_id as usize);
+    // Secondary ARM disk probes can bypass the cache generation counters.
+    #[cfg(target_arch = "aarch64")]
+    let flushed = if nvme && disk_id != 0 { None } else { flushed };
     if flushed.is_some_and(|last| last.load(Ordering::Acquire) == generation) {
         return true;
     }

@@ -104,6 +104,10 @@ fn window(p: &PciDevice, index: usize) -> Option<Window> {
     WINDOWS.lock().iter().find(|w| w.rid == rid(p) && w.index == index).copied()
 }
 
+pub(crate) fn bar_size(p: &PciDevice, index: usize) -> Option<u64> {
+    Some(window(p,index)?.size)
+}
+
 pub(crate) fn bar_address(p: &PciDevice, index: usize) -> Option<u64> {
     Some(window(p,index)?.cpu)
 }
@@ -128,30 +132,33 @@ pub(super) fn configure(devices: &mut [PciDevice]) {
         p.interrupt_line = h.irq(p.bus,p.device,p.function,p.interrupt_pin)
             .and_then(|id| id.try_into().ok()).unwrap_or(0xff);
     }
-    if !dma_coherent() || crate::drivers::arm::blk::capacity() != 0 { return; }
-    let Some(i) = devices.iter().position(|p| nvme(p) && p.bus == h.first) else { return };
-    // Without a firmware resource allocator, allocate only on an otherwise
-    // unassigned root bus. Do not steal space from a bridge or live endpoint.
+    if !dma_coherent() { return; }
+    // Allocate on an unassigned root bus only. Reserve every successful
+    // endpoint across probes, including the MSI-X table BARs.
     let free = devices.iter().all(|p| p.header_type & 0x7f == 0 && p.bars.iter().all(|b| b & !15 == 0));
-    let p = &mut devices[i];
-    let Some(command) = config(p,4,2,None) else { return };
-    if command & 4 != 0 || config(p,4,2,Some(command & !7)).is_none() { return; }
-    let original = p.bars;
-    let result = assign(h,p,free);
-    if let Some(windows) = result {
-        *WINDOWS.lock() = windows;
-    } else {
-        for (i,v) in original.into_iter().enumerate() {
-            config(p,0x10 + i as u8 * 4,4,Some(v));
+    let mut windows = Vec::new();
+    for p in devices {
+        if p.bus != h.first || !(nvme(p) ||
+            (p.class_code,p.subclass,p.prog_if,p.header_type & 0x7f) == (12,3,48,0)) { continue; }
+        let Some(command) = config(p,4,2,None) else { continue };
+        if command & 4 != 0 || config(p,4,2,Some(command & !7)).is_none() { continue; }
+        let original = p.bars;
+        let start = windows.len();
+        if assign(h,p,free,&mut windows).is_none() {
+            windows.truncate(start);
+            for (i,v) in original.into_iter().enumerate() {
+                config(p,0x10 + i as u8 * 4,4,Some(v));
+            }
+            p.bars = original;
+            crate::serial_println!("[PCI] No safe BAR layout for RID {:#x}",rid(p));
         }
-        p.bars = original;
-        crate::serial_println!("[PCI] No safe NVMe BAR layout");
+        config(p,4,2,Some(command));
     }
-    config(p,4,2,Some(command));
+    *WINDOWS.lock() = windows;
 }
 
-fn assign(h: &dt::Host, p: &mut PciDevice, free: bool) -> Option<Vec<Window>> {
-    let mut windows: Vec<Window> = Vec::new();
+fn assign(h: &dt::Host, p: &mut PciDevice, free: bool, windows: &mut Vec<Window>) -> Option<()> {
+    let start = windows.len();
     let mut i = 0;
     while i < 6 {
         let index = i;
@@ -198,8 +205,8 @@ fn assign(h: &dt::Host, p: &mut PciDevice, free: bool) -> Option<Vec<Window>> {
         windows.push(Window { rid: rid(p), index, cpu, size });
         crate::serial_println!("[PCI] BAR{} bus={:#x} cpu={:#x} bytes={:#x}",index,pci,cpu,size);
     }
-    windows.first().filter(|w| w.index == 0 && w.size >= 8192)?;
-    Some(windows)
+    windows.get(start).filter(|w| w.index == 0 && w.size >= 8192)?;
+    Some(())
 }
 
 fn msix(p: &PciDevice, its: u64, id: u32, handler: fn(u8), vector: u8) -> Option<()> {

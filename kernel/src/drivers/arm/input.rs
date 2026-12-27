@@ -464,3 +464,31 @@ pub fn is_available() -> bool {
 pub fn device_count() -> u32 {
     INPUT_COUNT.load(Ordering::Relaxed)
 }
+
+/// USB HID uses the same event queue as the VirtIO pointer.
+pub(crate) fn inject_absolute(x: i32, y: i32, buttons: u8) {
+    MOUSE_BUF.lock().push(MouseEvent {
+        dx: x, dy: y, dz: 0, buttons, event_type: MouseEventType::MoveAbsolute,
+    });
+}
+
+pub(crate) fn inject_relative(dx: i32, dy: i32, dz: i32, buttons: u8, previous: &mut u8) {
+    let mut queue = MOUSE_BUF.lock();
+    if dx != 0 || dy != 0 {
+        queue.push(MouseEvent { dx, dy, dz: 0, buttons, event_type: MouseEventType::Move });
+    }
+    for bit in [1, 2, 4] {
+        if (*previous ^ buttons) & bit != 0 {
+            *previous ^= bit;
+            let event_type = if buttons & bit != 0 {
+                MouseEventType::ButtonDown
+            } else {
+                MouseEventType::ButtonUp
+            };
+            queue.push(MouseEvent { dx: 0, dy: 0, dz: 0, buttons: *previous, event_type });
+        }
+    }
+    if dz != 0 {
+        queue.push(MouseEvent { dx: 0, dy: 0, dz, buttons, event_type: MouseEventType::Scroll });
+    }
+}

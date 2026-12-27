@@ -5,20 +5,32 @@
 //! Class drivers: HID, Mass Storage, Hub, CDC-ACM, CDC-ECM, CDC-NCM, UAC1/UAC2 playback.
 
 mod class;
+#[cfg(target_arch = "x86_64")]
 pub mod audio;
+#[cfg(target_arch = "x86_64")]
 pub mod cdc_acm;
+#[cfg(target_arch = "x86_64")]
 pub mod cdc_ecm;
+#[cfg(target_arch = "x86_64")]
 pub mod digitizer;
+#[cfg(target_arch = "x86_64")]
 pub mod ehci;
 pub mod hid;
+#[cfg(target_arch = "x86_64")]
 pub(crate) mod gamepad;
+#[cfg(target_arch = "x86_64")]
 pub(crate) mod guest;
+#[cfg(target_arch = "x86_64")]
 pub mod hub;
+#[cfg(target_arch = "x86_64")]
 pub mod media;
+#[cfg(target_arch = "x86_64")]
 pub mod ohci;
 pub mod storage;
+#[cfg(target_arch = "x86_64")]
 mod synaptics;
 mod uas;
+#[cfg(target_arch = "x86_64")]
 pub mod uhci;
 pub mod xhci;
 
@@ -76,6 +88,7 @@ pub struct UsbDevice {
 pub struct UsbInterface {
     /// Outcome of the actual default-interface probe, exported by sysinfo 13.
     binding: u8,
+    #[cfg(target_arch = "x86_64")]
     sensor_query: Option<synaptics::Query>,
     pub alternate: u8,
     pub number: u8,
@@ -140,12 +153,17 @@ pub fn register_device(mut dev: UsbDevice) {
             continue;
         }
         let bound = match Class::identify(iface.class, iface.subclass, iface.protocol) {
+            #[cfg(target_arch = "x86_64")]
             Class::Serial => cdc_acm::probe(&dev, iface),
+            #[cfg(target_arch = "x86_64")]
             Class::Ethernet | Class::Ncm | Class::Rndis => cdc_ecm::probe(&dev, iface),
             Class::Hid => hid::probe(&dev, iface),
             Class::Storage | Class::Uas => storage::probe(&dev, iface),
+            #[cfg(target_arch = "x86_64")]
             Class::Hub => hub::probe(&dev, iface),
+            #[cfg(target_arch = "x86_64")]
             Class::Bluetooth => crate::drivers::bluetooth::usb_transport::probe(&dev, iface),
+            #[cfg(target_arch = "x86_64")]
             Class::Vendor if synaptics::matches(&dev, iface) => {
                 // Pending is not a successful bind. The USB worker finishes
                 // the one-shot version request outside enumeration.
@@ -154,7 +172,9 @@ pub fn register_device(mut dev: UsbDevice) {
                 dev.interfaces[i].binding = if query.is_some() { 0 } else { 2 };
                 continue;
             }
+            #[cfg(target_arch = "x86_64")]
             Class::Vendor if cdc_ecm::vendor_matches(&dev, iface) => cdc_ecm::probe(&dev, iface),
+            #[cfg(target_arch = "x86_64")]
             Class::Vendor => {
                 crate::drivers::network::rtl8188eu::probe(&dev, iface);
                 false
@@ -167,6 +187,8 @@ pub fn register_device(mut dev: UsbDevice) {
             // A DFU runtime interface is idle until a firmware updater
             // requests the device to enter firmware download mode.
             Class::Other if dfu_runtime(&dev, iface) => continue,
+            #[cfg(target_arch = "aarch64")]
+            Class::Serial | Class::Ethernet | Class::Ncm | Class::Rndis | Class::Hub | Class::Bluetooth | Class::Vendor => false,
             Class::Other => false,
         };
         dev.interfaces[i].binding = if bound { 1 } else { 2 };
@@ -175,12 +197,14 @@ pub fn register_device(mut dev: UsbDevice) {
     // The default SCO voice alternate has no bandwidth. Resolve it after
     // probing all interfaces so descriptor order cannot affect recognition.
     // Its state is detected, since we only support HCI/ACL audio currently.
+    #[cfg(target_arch = "x86_64")]
     for i in 0..dev.interfaces.len() {
         if crate::drivers::bluetooth::usb_transport::idle_sco_companion(&dev, &dev.interfaces[i]) {
             dev.interfaces[i].binding = 0;
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
     if let Some((number, opened)) = audio::probe(&dev) {
         for iface in &mut dev.interfaces {
             if iface.number == number && iface.class == 1 && iface.subclass == 2 {
@@ -188,15 +212,20 @@ pub fn register_device(mut dev: UsbDevice) {
             }
         }
     }
+    #[cfg(target_arch = "x86_64")]
     let change = super::hotplug::UsbChange::from_device(&dev, true);
     let mut devices = USB_DEVICES.lock();
+    #[cfg(target_arch = "x86_64")]
     if dev.interfaces.iter().any(|i| i.sensor_query.is_some()) {
         synaptics::wake();
     }
+    #[cfg(target_arch = "x86_64")]
     let added = dev.clone();
     devices.push(dev);
+    #[cfg(target_arch = "x86_64")]
     super::hotplug::publish(change);
     drop(devices);
+    #[cfg(target_arch = "x86_64")]
     super::nt::usb::arrived(&added);
 }
 
@@ -237,6 +266,7 @@ fn dfu_runtime(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
 /// Snapshot only sanitized stream descriptors. Hot-unplug removes the
 /// backing device from USB_DEVICES, so no stale handles are retained.
+#[cfg(target_arch = "x86_64")]
 pub fn media_devices(out: &mut [u8]) -> usize {
     let mut used = 0;
     for dev in USB_DEVICES.lock().iter() {
@@ -268,6 +298,7 @@ pub fn media_devices(out: &mut [u8]) -> usize {
 /// or allocate while holding the registry lock.
 pub(crate) const EXTENDED_INTERFACE_ROW: usize = 200;
 
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn interface_inventory(out: &mut [u8], extended: bool) -> usize {
     // The HCI transport is asynchronous. Descriptor acceptance alone does
     // not establish a working controller. Avoid nesting registry locks.
@@ -357,6 +388,7 @@ pub fn devices() -> Vec<UsbDevice> {
 
 /// Remove a device by port and controller type (for hot-unplug).
 pub fn remove_device(port: u8, controller: ControllerType) {
+    #[cfg(target_arch = "x86_64")]
     guest::gone(port, controller);
     let mut devs = USB_DEVICES.lock();
     if let Some(pos) = devs
@@ -364,13 +396,19 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         .position(|d| d.port == port && d.controller == controller)
     {
         let dev = devs.remove(pos);
+        #[cfg(target_arch = "x86_64")]
         super::hotplug::publish(super::hotplug::UsbChange::from_device(&dev, false));
         drop(devs);
+        #[cfg(target_arch = "x86_64")]
         gamepad::disconnect(&dev);
         hid::disconnect(&dev);
+        #[cfg(target_arch = "x86_64")]
         if controller == ControllerType::Ohci { ohci::disconnect(dev.address); }
+        #[cfg(target_arch = "x86_64")]
         audio::disconnect(&dev);
+        #[cfg(target_arch = "x86_64")]
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
+        #[cfg(target_arch = "x86_64")]
         super::nt::usb::gone(&dev);
         crate::serial_verbose_println!(
             "  USB: removed device {} (port {}, {:04x}:{:04x})",
@@ -384,8 +422,11 @@ pub fn remove_device(port: u8, controller: ControllerType) {
 
 /// Poll all USB controllers for hot-plug events.
 pub fn poll_all_controllers() {
+    #[cfg(target_arch = "x86_64")]
     uhci::poll_ports();
+    #[cfg(target_arch = "x86_64")]
     ohci::poll_ports();
+    #[cfg(target_arch = "x86_64")]
     ehci::poll_ports();
     xhci::poll_ports();
 }
@@ -395,25 +436,38 @@ mod poll_schedule;
 /// The shared USB worker always sleeps between bounded network batches.
 /// Service other devices first whenever their own deadline is due.
 pub extern "C" fn poll_thread() {
+    #[cfg(target_arch = "aarch64")]
+    use crate::arch::hal::timer_current_ticks as get_ticks;
+    #[cfg(target_arch = "x86_64")]
     use crate::arch::x86::pit::{get_ticks, TICK_HZ};
+    #[cfg(target_arch = "x86_64")]
     const _: () = assert!(TICK_HZ == 1000);
     let mut schedule = poll_schedule::Schedule::new(get_ticks());
     loop {
         let (classes, ports) = schedule.due(get_ticks());
         if classes {
             hid::poll_all();
+            #[cfg(target_arch = "x86_64")]
             gamepad::poll();
+            #[cfg(target_arch = "x86_64")]
             guest::poll();
+            #[cfg(target_arch = "x86_64")]
             cdc_acm::poll_all();
+            #[cfg(target_arch = "x86_64")]
             synaptics::poll();
+            #[cfg(target_arch = "x86_64")]
             crate::drivers::bluetooth::usb_transport::poll();
         }
         if ports {
             poll_all_controllers();
         }
+        #[cfg(target_arch = "x86_64")]
         if classes || ports {
             hub::poll_all(ports);
         }
+        #[cfg(target_arch = "aarch64")]
+        let activity = false;
+        #[cfg(target_arch = "x86_64")]
         let activity = cdc_ecm::poll_all();
         let now = get_ticks();
         let wait = schedule.sleep_ms(now, activity);
@@ -433,10 +487,15 @@ pub fn hid_control_transfer(
     data_len: u16,
 ) -> Result<Vec<u8>, &'static str> {
     match controller {
+        #[cfg(target_arch = "aarch64")]
+        ControllerType::Ohci | ControllerType::Ehci | ControllerType::Uhci => Err("unsupported USB controller"),
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Uhci => {
             uhci::hid_control_transfer(addr, speed, setup, data_in, data_len, max_packet)
         }
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Ohci => ohci::control(addr, speed, max_packet, setup, data_in, data_len),
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Ehci => {
             ehci::hid_control_transfer(addr, speed, max_packet, setup, data_in, data_len)
         }
@@ -462,12 +521,17 @@ pub fn bulk_transfer(
     len: usize,
 ) -> Result<usize, &'static str> {
     match controller {
+        #[cfg(target_arch = "aarch64")]
+        ControllerType::Ohci | ControllerType::Ehci | ControllerType::Uhci => Err("unsupported USB controller"),
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Uhci => {
             uhci::bulk_transfer(dev_addr, endpoint, max_packet, toggle, data_phys, len)
         }
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Ohci => ohci::bulk(
             dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
         ),
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Ehci => ehci::bulk_transfer(
             dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
         ),
@@ -490,13 +554,18 @@ pub fn interrupt_in_transfer(
     buf: &mut [u8],
 ) -> Result<usize, &'static str> {
     match controller {
+        #[cfg(target_arch = "aarch64")]
+        ControllerType::Ohci | ControllerType::Ehci | ControllerType::Uhci => Err("unsupported USB controller"),
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Uhci => {
             uhci::interrupt_in_transfer(dev_addr, speed, endpoint, max_packet, toggle, buf)
         }
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Ohci => ohci::poll_in(
             dev_addr, speed, endpoint, max_packet, toggle, buf, true,
         ),
         ControllerType::Xhci => xhci::poll_in(dev_addr, endpoint, buf),
+        #[cfg(target_arch = "x86_64")]
         ControllerType::Ehci => Ok(0),
     }
 }
@@ -639,6 +708,7 @@ pub fn parse_config(data: &[u8]) -> Vec<UsbInterface> {
             4 if len >= 9 => {
                 let iface = UsbInterface {
                     binding: 0,
+                    #[cfg(target_arch = "x86_64")]
                     sensor_query: None,
                     alternate: data[offset + 3],
                     number: data[offset + 2],
@@ -737,13 +807,17 @@ pub fn get_string_descriptor(
 
 // ── HAL integration ─────────────────────────────────────────────────────────
 
+#[cfg(target_arch = "x86_64")]
 use crate::drivers::hal::{Driver, DriverError, DriverType};
+#[cfg(target_arch = "x86_64")]
 use alloc::boxed::Box;
 
+#[cfg(target_arch = "x86_64")]
 struct UsbHalDriver {
     name: &'static str,
 }
 
+#[cfg(target_arch = "x86_64")]
 impl Driver for UsbHalDriver {
     fn name(&self) -> &str {
         self.name
@@ -766,6 +840,7 @@ impl Driver for UsbHalDriver {
 }
 
 /// Probe: initialize USB controller and return a HAL driver.
+#[cfg(target_arch = "x86_64")]
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
     let name = match pci.prog_if {
         0x00 => "UHCI USB Controller",
@@ -779,6 +854,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
 }
 
 /// Create a HAL driver for SMBus controller.
+#[cfg(target_arch = "x86_64")]
 pub fn smbus_probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
     if !crate::drivers::smbus::owns(pci) { return None; }
     Some(Box::new(UsbHalDriver {
@@ -791,14 +867,17 @@ pub fn smbus_probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
 /// Initialize USB for a PCI USB controller, dispatching by prog_if.
 pub fn init(pci: &PciDevice) -> bool {
     match pci.prog_if {
+        #[cfg(target_arch = "x86_64")]
         0x00 => {
             crate::serial_verbose_println!("  USB: UHCI controller detected (prog_if=0x00)");
             uhci::init_controller(pci);
         }
+        #[cfg(target_arch = "x86_64")]
         0x20 => {
             crate::serial_verbose_println!("  USB: EHCI controller detected (prog_if=0x20)");
             ehci::init_controller(pci);
         }
+        #[cfg(target_arch = "x86_64")]
         0x10 => return ohci::init_controller(pci),
         0x30 => {
             crate::serial_verbose_println!("  USB: xHCI controller detected (prog_if=0x30)");

@@ -66,7 +66,6 @@ pub mod comet;
 #[cfg(target_arch = "x86_64")]
 #[path = "../../../drivers/storage/rts522a/mod.rs"]
 pub mod rts522a;
-#[cfg(target_arch = "x86_64")]
 #[path = "../../../drivers/usb/mod.rs"]
 pub mod usb;
 #[cfg(target_arch = "x86_64")]
