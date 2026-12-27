@@ -203,6 +203,7 @@ mod timezone {
     }
 }
 mod fs {
+    pub const PATH_MAX: usize = 1023;
     pub fn list_mounts(buf: &mut [u8]) -> u32 {
         let Some(mounts) = super::MOUNTS.get() else {
             return u32::MAX;
