@@ -692,6 +692,35 @@ fn land_creeps_over_the_rim_of_old_paving_but_not_of_laid_one() {
 }
 
 #[test]
+fn steep_rock_under_the_open_sky_is_not_taken_for_a_roof() {
+    // A wall of rock that rises by twelve blocks with every step.
+    let mut scene = world::World::new(0);
+    for (cx, cz) in (-1..=1).flat_map(|i| (-1..=1).map(move |k| (i, k))) {
+        let mut chunk = world::Chunk::new();
+        for i in 0..256 {
+            let (x, z) = (i % 16, i / 16);
+            let top = 20 + (cx * 16 + x as i32 - 4).clamp(0, 5) as usize * 12;
+            (15..=top).for_each(|y| chunk.set(x, y, z, block::STONE));
+        }
+        chunk.survey();
+        scene.chunks.insert((cx, cz), chunk);
+    }
+    let out = mesh::build_chunk_mesh(&scene, 0, 0);
+    let mut tall = 0;
+    for f in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
+        let v: Vec<&[f32]> = f.chunks_exact(mesh::FLOATS_PER_VERTEX).collect();
+        // Open ground, not the rim of the small world.
+        if !(0.0100001..0.085).contains(&v[0][9]) || v[0][7] <= 0.0 || v.iter().any(|v| v[1] < 20.0) {
+            continue;
+        }
+        let high = v.iter().map(|v| v[1]).fold(f32::MIN, f32::max) - v.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
+        tall += (high > 8.0) as u32;
+        assert!(v.iter().all(|v| v[5] % 8.0 > 0.7), "{high} high, light {}", v[0][5]);
+    }
+    assert!(tall > 60, "{tall}");
+}
+
+#[test]
 fn coloured_panes_tell_the_shader_their_colour() {
     let row = [block::GLASS, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS];
     for (k, id) in row.into_iter().enumerate() {

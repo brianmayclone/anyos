@@ -44,8 +44,9 @@ pub fn cover(world: &World, roofs: &Roofs, sky: Option<&Sky>, vertices: &mut [f3
         let n = [side[6], side[7], side[8]];
         // The middle of a triangle tells in front of which cell it is.
         let [x, y, z] = [0, 1, 2].map(|k| floor((side[k] + side[N + k] + side[2 * N + k]) / 3.0 + n[k] * 0.05));
-        // Sloping land ends inside of its blocks.
-        let y = (y..y + 4).find(|&y| !block::is_solid(world.get_block(x, y, z)) || block::is_transparent(world.get_block(x, y, z))).unwrap_or(y);
+        // Sloping land ends inside of its blocks, a steep wall far below its top.
+        let top = floor(side[1].max(side[N + 1]).max(side[2 * N + 1]));
+        let y = (y..(y + 4).max(top + 2)).find(|&y| !block::is_solid(world.get_block(x, y, z)) || block::is_transparent(world.get_block(x, y, z))).unwrap_or(y);
         let most = if roofs.over(x, y, z) == Shelter::Open { f32::MAX } else { DRY };
         for v in side.chunks_exact_mut(N).filter(|v| v[LIGHT] < GLOWS) {
             let key = [v[0], v[1], v[2], n[0], n[1], n[2]];
