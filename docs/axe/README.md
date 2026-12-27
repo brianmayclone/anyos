@@ -25,7 +25,7 @@ a Google account or an Android virtual machine.
 | Feudal Tactics 1.5.5 | Tested the F-Droid tutorial, recruitment, conquest and a turn against the AI. |
 | Shattered Pixel Dungeon 4.0.3 | Tested the F-Droid introduction, warrior selection, movement and picking up a book. |
 | Local APK | Open a signed APK in Finder to inspect and install it for your account. Apps that consist of several APKs come as one `.apks`, `.apkm` or `.xapk` file: AXE checks that all parts have the same publisher and version and installs those for this processor. Encrypted packages and separate data files (OBB) are not supported. The separate `axe inspect FILE.apk` command reads metadata only. |
-| Sound | Apps and games play sound through the anyOS mixer. Music goes on while the window is minimized and ends when it is closed. Apps can record. anyOS asks at every recording, and the app hears silence until you allow it. Only the main process of an app can record. |
+| Sound | Apps and games play sound through the anyOS mixer. Music goes on while the window is minimized and ends when it is closed. Equalizer, bass, reverb and loudness of an app work. Apps can record. anyOS asks at every recording, and the app hears silence until you allow it. Only the main process of an app can record. |
 | Camera | Apps can show the camera of the computer, take photos and record video. anyOS asks each time an app turns the camera on, and shows that it is on. Only the main process of an app can use it. |
 | Video | Apps show video that Android's software decoders play. |
 | Network | Apps use the network connection of anyOS and are told when it changes. |

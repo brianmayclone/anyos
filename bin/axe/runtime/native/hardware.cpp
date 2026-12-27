@@ -1,4 +1,4 @@
-#include "services.h"
+#include "hidl.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -56,6 +56,10 @@ void **hardware_get(void **out, const std::string &type, const std::string &name
     if ((*out = factory)) hold(factory);
     return out;
   }
+  if (type == "android.hardware.audio.effect@7.0::IEffectsFactory" || type == "android.hidl.memory@1.0::IMapper") {
+    if ((*out = type.ends_with("IMapper") ? memory_mapper() : effects_factory())) hold(*out);
+    return out;
+  }
   if (!type.starts_with("android.hardware.media.c2@")) return out;
   static bool started;  // Registration itself looks for an existing service.
   if (!started) {
@@ -68,12 +72,19 @@ void **hardware_get(void **out, const std::string &type, const std::string &name
 }
 // The list of hardware services. Only one method is in use: the names under
 // which codecs are registered.
-struct hidl_text { const char *data; uint32_t size; bool owned; };
-struct hidl_list { const hidl_text *data; uint32_t size; bool owned; };
-struct hidl_status { int exception, code; std::string message; bool checked; };
-static void *manifest_unknown(void *out) {
-  __android_log_print(ANDROID_LOG_WARN, "AXE", "AXE_UNIMPLEMENTED hardware service manager");
+static void *method_unknown(void *out) {
+  __android_log_print(ANDROID_LOG_WARN, "AXE", "AXE_UNIMPLEMENTED method of a hardware service");
   return memset(out, 0, sizeof(hidl_status));
+}
+void *hidl_object(hidl_table &table, int slot, void *method) {
+  for (auto &unknown : table.slots) unknown = (void *)method_unknown;
+  table.slots[0] = (void *)offsetof(connection, base);
+  table.slots[1] = table.slots[2] = nullptr;
+  table.slots[3 + slot] = method;
+  auto *c = new connection{table.slots + 3, nullptr, {}};
+  ref_init(c->base);
+  hold(c);
+  return c;
 }
 static hidl_status *manifest_names(hidl_status *out, void *, const hidl_text *type, std::function<void(const hidl_list &)> &found) {
   static const hidl_text software = {"software", 8, false};
@@ -83,17 +94,8 @@ static hidl_status *manifest_names(hidl_status *out, void *, const hidl_text *ty
 }
 V void **manifest(void **out) __asm__("_ZN7android4hidl7manager4V1_215IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
 void **manifest(void **out) {
-  static void *list = [] {
-    static void *table[3 + 48];
-    for (auto &method : table) method = (void *)manifest_unknown;
-    table[0] = (void *)offsetof(connection, base);
-    table[1] = table[2] = nullptr;
-    table[3 + 25] = (void *)manifest_names;
-    auto *c = new connection{table + 3, nullptr, {}};
-    ref_init(c->base);
-    hold(c);
-    return c;
-  }();
+  static hidl_table table;
+  static void *list = hidl_object(table, 25, (void *)manifest_names);
   hold(list);
   *out = list;
   return out;

@@ -241,7 +241,11 @@ def assemble(root, tree):
     # The audio driver. Its sound card is the host layer.
     audio = [*(root / "vendor/lib64").glob("android.hardware.audio*@7.[01]*.so"),
              *(root / "vendor/lib64/hw").glob("android.hardware.audio*@7.1-impl.ranchu.so"),
-             root / "vendor/lib64/libtinyalsav2.so", root / "vendor/lib64/libmediautils_vendor.so"]
+             root / "vendor/lib64/libtinyalsav2.so", root / "vendor/lib64/libmediautils_vendor.so",
+             # Equalizer, bass, reverb, loudness, compressor. /system/etc/audio_effects.xml names them.
+             root / "vendor/lib64/hw/android.hardware.audio.effect@7.0-impl.so", root / "vendor/lib64/libeffects.so",
+             *(root / "vendor/lib64/soundfx" / f"lib{name}.so"
+               for name in ("bundlewrapper", "reverbwrapper", "visualizer", "downmix", "ldnhncr", "dynproc"))]
     for lib in audio:
         copy(lib, tree / lib.relative_to(root))
     for name in ("audio_policy_volumes.xml", "default_volume_tables.xml"):

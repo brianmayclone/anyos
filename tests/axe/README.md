@@ -634,3 +634,9 @@ empty until this message comes.
 `look/` chooses German on its first page and the dark look on the second. Both pages have to start
 anew with it, also the one behind. The log ends with `LOOK_TEST_OK`. The next start must say
 `LOOK_TEST_KEPT`, after which the app goes back to what the system says.
+
+## Sound effects
+
+`effects/` plays a quiet tone and measures the output. The equalizer has to lower it by more than
+8 dB, switching it off has to bring it back, and the loudness enhancer has to raise it by about
+10 dB. The log ends with `EFFECTS_TEST_OK`.

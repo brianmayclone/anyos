@@ -71,8 +71,6 @@ void **audio_devices(void **out) {
   if ((*out = make ? make() : nullptr)) hold(*out);
   return out;
 }
-V void **audio_effects(void **out) __asm__("_ZN7android26EffectsFactoryHalInterface6createEv");
-void **audio_effects(void **out) { *out = nullptr; return out; }
 
 static void *start_service(const std::u16string &name) {
   // SurfaceFlinger's clients expect an object. A plain Binder object refuses
