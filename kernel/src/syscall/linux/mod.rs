@@ -663,7 +663,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_DUP => linux_dup(a1),
         LINUX_SYS_DUP2 => linux_dup2(a1, a2),
         LINUX_SYS_DUP3 => linux_dup3(a1, a2, a3),
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MADVISE if a3 == 4 => match crate::memory::pager::dontneed(a1, a2) {
             Ok(()) => 0,
             // Pages of a shared file would come back with the same contents.
@@ -672,7 +671,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             Err(crate::memory::swap::SwapError::NotFound) => linux_err(ENOMEM),
             Err(_) => linux_err(EINVAL),
         },
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MADVISE if a3 == 21 => match crate::memory::pager::pageout(a1, a2) {
             Ok(_) | Err(crate::memory::swap::SwapError::NoSpace) => 0,
             Err(crate::memory::swap::SwapError::Invalid) => linux_err(EINVAL),
@@ -680,7 +678,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             Err(_) => linux_err(EIO),
         },
         // MADV_FREE: the contents may go at once. Only for private anonymous memory.
-        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MADVISE if a3 == 8 => match crate::memory::pager::dontneed(a1, a2) {
             Ok(()) => 0,
             Err(crate::memory::swap::SwapError::Busy) => linux_err(EAGAIN),

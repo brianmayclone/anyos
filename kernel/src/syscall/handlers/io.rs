@@ -208,7 +208,6 @@ pub(crate) fn read_from_entry(
 
     use crate::fs::fd_table::FdKind;
 
-    #[cfg(target_arch = "x86_64")]
     if let Some(FdKind::File { global_id }) = entry.map(|e| e.kind) {
         if let Some(n) = crate::fs::vfs::try_read_user(global_id, None, buf_ptr, len as usize) {
             if n != 0 {

@@ -264,7 +264,6 @@ fn open_proc_file_on(abs: &str, file: u16, pid: u32, linux_flags: u64, mount: u3
     fd as u64
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn anonymous_executable(tid: u32) -> Option<crate::fs::vfs::shm::Executable> {
     use crate::task::scheduler;
     if !scheduler::linux_owns_fds(tid) {
@@ -276,7 +275,6 @@ pub(super) fn anonymous_executable(tid: u32) -> Option<crate::fs::vfs::shm::Exec
     image
 }
 
-#[cfg(target_arch = "x86_64")]
 fn open_anonymous_readonly(exe: crate::fs::vfs::shm::Executable, flags: u64) -> u64 {
     use crate::fs::{fd_table::{FdFlags, FdKind}, vfs};
     if flags & 0o200000 != 0 {
@@ -297,7 +295,6 @@ fn open_anonymous_readonly(exe: crate::fs::vfs::shm::Executable, flags: u64) -> 
 }
 
 /// Open the file behind a descriptor once more. None for what is not a file.
-#[cfg(target_arch = "x86_64")]
 fn reopen_file(global_id: u32, linux_flags: u64) -> Option<u64> {
     use crate::fs::{fd_table::{FdFlags, FdKind}, file::FileFlags, vfs};
     let access = linux_flags & 3;
@@ -333,7 +330,6 @@ fn reopen_file(global_id: u32, linux_flags: u64) -> Option<u64> {
     })
 }
 
-#[cfg(target_arch = "x86_64")]
 fn stat_anonymous_exe(exe: crate::fs::vfs::shm::Executable, ptr: u64, extended: bool) -> u64 {
     let size = exe.file.data.lock().object.size;
     let write = if extended { write_linux_statx } else { write_linux_stat };
@@ -377,7 +373,6 @@ pub(super) fn linux_open_proc_fd_entry(
                 if linux_flags & opath::O_PATH == 0 && linux_flags & (3 | 0o100 | 0o1000) != 0 {
                     return Some(linux_err(EACCES));
                 }
-                #[cfg(target_arch = "x86_64")]
                 if let Some(exe) = anonymous_executable(packed) {
                     return Some(open_anonymous_readonly(exe, linux_flags));
                 }
@@ -422,7 +417,6 @@ pub(super) fn linux_open_proc_fd_entry(
     // A new description, also for Chromium, which opens shared memory for
     // reading before it passes it to a renderer. A dup would keep the write
     // access and share the position.
-    #[cfg(target_arch = "x86_64")]
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         if linux_flags & opath::O_PATH == 0 {
             if let Some(result) = reopen_file(global_id, linux_flags) {
@@ -1236,7 +1230,6 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
     }
     if file == LINUX_PROC_PID_EXE_TARGET {
-        #[cfg(target_arch = "x86_64")]
         if let Some(exe) = anonymous_executable(pid) {
             return stat_anonymous_exe(exe, stat_ptr, false);
         }
@@ -1314,7 +1307,6 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
     }
     if file == LINUX_PROC_PID_EXE_TARGET {
-        #[cfg(target_arch = "x86_64")]
         if let Some(exe) = anonymous_executable(pid) {
             return stat_anonymous_exe(exe, statx_ptr, true);
         }
@@ -1960,7 +1952,6 @@ fn linux_proc_pid_status(pid: u32) -> String {
             0, permitted, effective, id.bounding, 0, id.no_new_privs as u8,
         ));
     }
-    #[cfg(target_arch = "x86_64")]
     if same_address_space(pid) {
         if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
             // Snapshot mapping provenance before walking page tables. The
@@ -2617,7 +2608,6 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
     let entry = crate::task::scheduler::thread_fd_get(pid, fd)?;
     match entry.kind {
         crate::fs::fd_table::FdKind::File { global_id } => {
-            #[cfg(target_arch = "x86_64")]
             if let Some((object, _)) = crate::fs::vfs::shm::get(global_id) {
                 use crate::fs::vfs::shm::Label;
                 match &object.name {

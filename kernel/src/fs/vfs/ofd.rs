@@ -103,7 +103,6 @@ pub(super) fn same_file(file: &OpenFile, other: &OpenFile) -> bool {
         (None, None) => (),
         _ => return false,
     }
-    #[cfg(target_arch = "x86_64")]
     match (&file.shm, &other.shm) {
         (Some(a), Some(b)) => return Arc::ptr_eq(a, b),
         (None, None) => (),
@@ -157,7 +156,6 @@ pub(super) fn lock_settled(slot: FileDescriptor) -> Result<(super::SlotWriter, s
 /// A second, independent description of an open regular file. It never
 /// allows more than the first one. None if the file has no name any more and
 /// no content in memory, or is not a regular file.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn reopen(slot: FileDescriptor, flags: FileFlags) -> Option<Result<FileDescriptor, FsError>> {
     let (path, memory, mode, ram, pin, link) = {
         let vfs = vfs_lock();

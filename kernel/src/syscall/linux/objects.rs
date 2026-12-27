@@ -39,7 +39,6 @@ pub(crate) struct Ipc(u32, pub(super) mqueue::Set);
 impl Drop for Ipc {
     fn drop(&mut self) {
         ipc::release_namespace(self.0);
-        #[cfg(target_arch = "x86_64")]
         crate::ipc::shared_memory::sysv::release_namespace(self.0);
     }
 }

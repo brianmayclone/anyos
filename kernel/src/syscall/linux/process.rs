@@ -38,7 +38,6 @@ pub(super) struct FutexKey {
 // Independent Linux processes routinely use identical virtual addresses.
 // Only explicitly shared pages are cross-process futex keys, never CoW pages.
 pub(super) fn futex_key(address: u64, private: bool) -> FutexKey {
-    #[cfg(target_arch = "x86_64")]
     if !private && address < 1u64 << 47 {
         use crate::memory::{address::VirtAddr, virtual_mem as vm};
         let va = VirtAddr::new(address);

@@ -108,7 +108,6 @@ pub(crate) fn fd_info(slot: FileDescriptor) -> Option<(u32, u32)> {
 /// Names that an open file still has, if that is not simply one.
 pub(crate) fn fd_names(slot: FileDescriptor) -> Option<u32> {
     // Files that live in memory were removed or never had a name.
-    #[cfg(target_arch = "x86_64")]
     if super::shm::get(slot).is_some() {
         return Some(0);
     }
@@ -121,7 +120,6 @@ fn object_moved(old: &str, id: u32, shard: u32) -> Result<(), FsError> {
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     let (mut object, _) = volume(state, old).ok_or(FsError::IoError)?;
     object.push_str(&store::object_path(id));
-    #[cfg(target_arch = "x86_64")]
     file_pages::renamed(old, &object);
     for file in state.open_files.iter_mut().flatten() {
         if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.link.is_none()

@@ -42,7 +42,6 @@ fn descriptor(fd: u32) -> Result<(String, LinuxImage), i32> {
                 return Err(EACCES);
             }
         }
-        #[cfg(target_arch = "x86_64")]
         if let Some((file, _)) = vfs::shm::get(global_id) {
             return Ok(match &file.name {
                 vfs::shm::Label::Memfd(name) => alloc::format!("/memfd:{name} (deleted)"),
