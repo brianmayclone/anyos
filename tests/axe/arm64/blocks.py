@@ -18,7 +18,8 @@ work, rng, count, qemu, run = Path(sys.argv[1]), random.Random(int(sys.argv[2]))
 CONDITIONS = "eq ne cs cc mi pl vs vc hi ls ge lt gt le".split()
 SETS = 12
 
-# x0 to x15 and v0 to v15 are the program's. x16, x17: addresses, x20: 4 KiB of memory, x21, x22: loops.
+# x0 to x15 and v0 to v15 are the program's. x16, x17: addresses, x20: 4 KiB of memory, x21, x22, x24: loops.
+# x18: where a program returns to, x23: the stack pointer of the harness.
 R = lambda: rng.randrange(16)
 W = lambda: rng.choice("wx")
 C = lambda: rng.choice(CONDITIONS)
@@ -115,8 +116,45 @@ def selection():
     ])()
 
 
+def call():
+    return f"bl leaf{rng.randrange(LEAVES)}" if calls else integer()
+
+
 def plain():
-    return rng.choices([integer, number, memory, comparison, selection], [6, 3, 4, 1, 2])[0]()
+    return rng.choices([integer, number, memory, comparison, selection, call], [6, 3, 4, 1, 2, 1])[0]()
+
+
+LEAVES = 64
+calls = True
+
+
+def leaf(n):
+    """A function to be called: short ones become part of the block of the caller."""
+    global calls, labels
+    calls = False
+    kind = rng.random()
+    if kind < 0.1 and n:
+        return [f"b leaf{rng.randrange(n)}"]
+    if kind < 0.2 and n:
+        return [f"adr x16, leaf{rng.randrange(n)}", "br x16"]
+    lines = []
+    for _ in range(rng.choice([0, 1, 1, 2, 2, 3, 8])):
+        labels += 1
+        lines += [plain() for _ in range(rng.randrange(4))]
+        if rng.random() < 0.6:
+            here = f".L{labels}"
+            lines += [rng.choice([comparison() + f"\n b.{C()} {here}", f"cbz {W()}{R()}, {here}", f"tbnz x{R()}, #{rng.randrange(64)}, {here}"])]
+            lines += [plain() for _ in range(rng.randrange(1, 4))] + rng.choice([[], [], ["ret"]]) + [f"{here}:"]
+    if kind < 0.3:
+        lines = [f"mov x24, #{rng.randrange(1, 5)}", f".Lb{n}:"] + [l for l in lines if l != "ret"] + ["sub x24, x24, #1", f"cbnz x24, .Lb{n}"]
+    elif kind < 0.5 and n:
+        lines = ["str x30, [sp, #-16]!"] + [l for l in lines if l != "ret"] + [f"bl leaf{rng.randrange(n)}"] + [plain()] + ["ldr x30, [sp], #16"]
+    elif kind < 0.6:
+        lines = ["mov x17, x30"] + [integer(), "mov x30, x17"]
+    elif kind < 0.65:
+        lines += [f"add x{R()}, x30, #4"]
+    calls = True
+    return lines + ["ret"]
 
 
 random_pairs = int(sys.argv[2]) % 4 == 0  # then without faults
@@ -163,29 +201,37 @@ static u32 faulted;static void line(u32 i,u64 h){char b[32];int k=0;for(int j=28
 void run(void){if(FAULTS)prepare();for(u32 f=0;table[f];f++){q=88172645463325252ul+f;u64 h=1;for(int n=0;n<SETS;n++){for(int i=0;i<1024;i++)mem[i]=value();for(int i=0;i<32;i++)s.v[i]=value();for(int i=0;i<16;i++)s.x[i]=value();s.nzcv=r()&0xf0000000;fault_pc=0;enter(&s,FAULTS?(u64*)((char*)(mem+1024)-r()%2200):mem+256,table[f]);h=(h^fault_pc)*0x100000001b3ul;faulted+=!!fault_pc;
 for(u32 i=0;i<sizeof s/8;i++){h=(h^((u64*)&s)[i])*0x100000001b3ul;h^=h>>31;}for(int i=0;i<1024&&!fault_pc;i++){h=(h^mem[i])*0x100000001b3ul;h^=h>>31;}}line(f,h);}line(faulted,0);sys(93,0,0,0);}
 '''
+leaves = [leaf(n) for n in range(LEAVES)]
 functions = []
 for n in range(count):
     lines = []
     while len(lines) < 25:
         lines += part(0)
     functions.append(lines)
-asm = [".arch armv8-a", ".globl _start", "_start: bl run", ".globl enter", "enter: stp x29,x30,[sp,#-64]!", " stp x19,x20,[sp,#16]", " stp x21,x22,[sp,#32]",
-       " stp d8,d9,[sp,#48]", " mov x19,x0", " mov x20,x1", " mov x18,x2"]
+asm = [".arch armv8-a", ".globl _start", "_start: bl run", ".globl enter", "enter: stp x29,x30,[sp,#-80]!", " stp x19,x20,[sp,#16]", " stp x21,x22,[sp,#32]",
+       " stp d8,d9,[sp,#48]", " stp x23,x24,[sp,#64]", " mov x23,sp", " mov x19,x0", " mov x20,x1", " mov x18,x2"]
 asm += [f" ldp q{i},q{i + 1},[x19,#{i * 16}]" for i in range(0, 16, 2)] + [" ldr x0,[x19,#384]", " msr nzcv,x0", " add x17,x19,#256"]
-asm += [f" ldp x{i},x{i + 1},[x17,#{i * 8}]" for i in range(0, 16, 2)] + [" blr x18", ".globl after", "after:"]
+asm += [f" ldp x{i},x{i + 1},[x17,#{i * 8}]" for i in range(0, 16, 2)] + [" mov x30,x18", " mov x18,#0", " blr x30", ".globl after", "after:", " mov sp,x23", " str x30,[x19,#392]"]
 asm += [f" stp q{i},q{i + 1},[x19,#{i * 16}]" for i in range(0, 16, 2)] + [" add x17,x19,#256"]
 asm += [f" stp x{i},x{i + 1},[x17,#{i * 8}]" for i in range(0, 16, 2)] + [" mrs x0,nzcv", " str x0,[x19,#384]"]
-asm += [" ldp x19,x20,[sp,#16]", " ldp x21,x22,[sp,#32]", " ldp d8,d9,[sp,#48]", " ldp x29,x30,[sp],#64", " ret"]
+asm += [" ldp x19,x20,[sp,#16]", " ldp x21,x22,[sp,#32]", " ldp d8,d9,[sp,#48]", " ldp x23,x24,[sp,#64]", " ldp x29,x30,[sp],#80", " ret"]
+body = lambda lines: [line if line.endswith(":") else " " + line for line in lines]
 for n, lines in enumerate(functions):
-    asm += [f"f{n}:"] + [line if line.endswith(":") else " " + line for line in lines] + [" ret"]
+    if n % max(1, count // LEAVES) == 0 and n // max(1, count // LEAVES) < LEAVES:  # between the others: some calls go back, some forward
+        k = n // max(1, count // LEAVES)
+        asm += [f"leaf{k}:"] + body(leaves[k])
+    asm += [f"f{n}:", " mov x18, x30"] + body(lines) + [" ret x18"]
+for k in range(LEAVES):
+    if f"leaf{k}:" not in asm:
+        asm += [f"leaf{k}:"] + body(leaves[k])
 asm += [" .section .rodata", " .p2align 3", " .globl table", "table:"] + [f" .quad f{n}" for n in range(count)] + [" .quad 0"]
 (work / "blocks.c").write_text(HARNESS)
 (work / "blocks.S").write_text("\n".join(asm) + "\n")
-program = work / "blocks"
 failed = 0
 for name, faults, exact in (("", 0, 0), (", exact", 0, 1), (", with faults", 1, 1)):
     if faults and random_pairs:
         continue
+    program = work / ("blocks-faults" if faults else "blocks")  # cache.py runs the first one again
     subprocess.run(["clang", "--target=aarch64-linux-gnu", f"-DSETS={SETS}", f"-DFAULTS={faults}", "-O1", "-ffreestanding", "-fno-builtin", "-nostdlib", "-static",
                     "-fuse-ld=lld", "-fno-pic", "-mgeneral-regs-only", work / "blocks.c", work / "blocks.S", "-o", program], check=True)
     results = []
@@ -200,5 +246,8 @@ for name, faults, exact in (("", 0, 0), (", exact", 0, 1), (", with faults", 1, 
         failed = 1
         n = min(bad, key=lambda n: len(functions[n]))
         print(f"function {n}:", *functions[n], sep="\n ")
+        called = {int(w[4:]) for l in functions[n] for w in l.split() if w.startswith("leaf")}
+        for k in sorted(called):
+            print(f"leaf{k}:", *leaves[k], sep="\n ")
     print(f"{min(map(len, results)) - 1} random programs{name}, {len(bad)} different" + (f", {int(results[0][-1][0], 16)} faults" if faults and not failed else ""))
 sys.exit(failed)

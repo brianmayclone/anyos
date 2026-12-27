@@ -99,6 +99,25 @@ struct a64_cache {
         size_t code_at() const { return fixes_at() + fix_count * sizeof(StoredFix); }
         size_t size() const { return (code_at() + code_size + 7) & ~size_t{7}; }
         const unsigned char* bytes() const { return reinterpret_cast<const unsigned char*>(data); }
+        // The guest code is that from the program counter on, then what
+        // StoredFix::Guest names. f(address, size, bytes) until one is false.
+        template<typename F>
+        bool each_piece(std::uint64_t pc, F&& f) const {
+            const auto* fixes = reinterpret_cast<const StoredFix*>(bytes() + fixes_at());
+            std::uint64_t more = 0;
+            for (std::uint32_t i = 0; i < fix_count; i++) if (fixes[i].kind == StoredFix::Guest) more += fixes[i].offset;
+            if (more >= guest_size) return false;
+            const unsigned char* at = bytes();
+            const std::uint32_t first = guest_size - static_cast<std::uint32_t>(more);
+            if (!f(pc, first, at)) return false;
+            at += first;
+            for (std::uint32_t i = 0; i < fix_count; i++) {
+                if (fixes[i].kind != StoredFix::Guest) continue;
+                if (!fixes[i].offset || !f(fixes[i].target, fixes[i].offset, at)) return false;
+                at += fixes[i].offset;
+            }
+            return true;
+        }
     };
     static constexpr std::uint64_t head_magic = 0x3165686361633461, part_magic = 0x3174726170343661;
     static constexpr size_t max_block = 1 << 20;
@@ -180,12 +199,8 @@ struct a64_cache {
         return false;
     }
 
-    static bool same_code(const Entry& e, std::uint64_t pc) {
-        return !std::memcmp(e.bytes(), reinterpret_cast<const void*>(pc), e.guest_size);
-    }
-
-    void add(std::uint64_t key, const StoredBlock& b, const void* guest) {
-        Entry e{key, 0, b.guest_size, b.code_size, b.fix_count, 0};
+    void add(std::uint64_t key, const StoredBlock& b, const std::vector<unsigned char>& guest) {
+        Entry e{key, 0, static_cast<std::uint32_t>(guest.size()), b.code_size, b.fix_count, 0};
         const size_t size = e.size();
         if (size > max_block) return;
         std::lock_guard guard(lock);
@@ -204,7 +219,7 @@ struct a64_cache {
         g.left -= size;
         g.size += size;
         std::memset(to, 0, size);
-        std::memcpy(to, guest, b.guest_size);
+        std::memcpy(to, guest.data(), guest.size());
         std::memcpy(to + e.fixes_at(), b.fixes, b.fix_count * sizeof(StoredFix));
         std::memcpy(to + e.code_at(), b.code, b.code_size);
         e.data = reinterpret_cast<std::uint64_t>(to);

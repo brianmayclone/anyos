@@ -22,6 +22,8 @@ static u32 interp(int n){static const u8 code[]={0,1,2,3,4,1,5,2,0,3,6,1,4,7};st
 NEXT;o0:a+=b;NEXT;o1:b^=a>>3;NEXT;o2:a=a*5+1;NEXT;o3:b+=a&255;NEXT;o4:a-=b;NEXT;o5:b=b<<1|b>>31;NEXT;o6:a^=0x55;NEXT;o7:pc=0;if(--n)NEXT;return a^b;}
 static __attribute__((noinline)) u32 m0(u32 x){asm("");return x+3;}static __attribute__((noinline)) u32 m1(u32 x){asm("");return x^9;}static __attribute__((noinline)) u32 m2(u32 x){asm("");return x*3;}
 static u32 virt(int n){static u32(*volatile f[])(u32)={m0,m1,m2,m1};u32 x=1;for(int i=0;i<n;i++)x=f[i&3](x);return x;}
+static __attribute__((noinline)) u32 get(const u32*p,u32 i){asm("");return p[i&255];}static __attribute__((noinline)) u32 most(u32 a,u32 b){asm("");if(a>b){asm("");return a^b;}return b-a;}
+static u32 leaf(int n){u32*t=(u32*)A,x=1;for(int i=0;i<n;i++)x=most(x+i,get(t,x)>>3);return x;}
 static u32 copy(int n){for(int i=0;i<n;i++){A[i&1023]++;memcpy(B,A,1<<20);asm volatile("":::"memory");}return B[5];}
 static u32 table(int n){u32*t=(u32*)B,s=0;for(int i=0;i<1<<18;i++)t[i]=0;for(int i=0;i<n;i++){u32 h=rnd()>>14;t[h]+=i;s+=t[h*7&0x3ffff];}return s;}
 static u32 nbody(int n){double x[5][3]={{0,0,0},{4.8,-1.1,-.1},{8.3,4.1,-.4},{12.8,-15.1,-.2},{15.3,-25.9,.1}},v[5][3]={{0,-.0028,0},{.6,2.8,-.02},{-1,1.8,.008},{1.08,.86,-.01},{.97,.59,-.03}},m[5]={39,.03,.01,.0017,.002};for(int s=0;s<n;s++){for(int i=0;i<5;i++)for(int j=i+1;j<5;j++){double d[3],q=0;for(int k=0;k<3;k++){d[k]=x[i][k]-x[j][k];q+=d[k]*d[k];}double g=.01/(q*__builtin_sqrt(q));for(int k=0;k<3;k++){v[i][k]-=d[k]*m[j]*g;v[j][k]+=d[k]*m[i]*g;}}for(int i=0;i<5;i++)for(int k=0;k<3;k++)x[i][k]+=.01*v[i][k];}return (u32)(int)(x[1][0]*1000);}
@@ -32,7 +34,7 @@ static u32 atomic(int n){static u32 x;for(int i=0;i<n;i++){__atomic_fetch_add(&x
 static void put(const char*s,u64 v,int w){char b[64];int n=0;if(s)while(s[n]){b[n]=s[n];n++;}else{char t[24];int k=0;do t[k++]='0'+v%10;while(v/=10);while(n<w-k)b[n++]=' ';while(k)b[n++]=t[--k];}sys(WRITE,1,(long)b,n);}
 static void run(const char*name,u32(*f)(int),int n){f(n/20+1);rng=1;u64 t=now();u32 r=f(n);t=now()-t;put(name,0,0);put(0,t/1000,9);put(" us ",0,0);put(0,r,11);put("\n",0,0);}
 static u32 fibn(int n){return fib(n>20?n:20);}
-void start_c(void){for(int i=0;i<1<<20;i++)A[i]=i*7;run("hash   ",hash,400);run("sort   ",sort,30);run("calls  ",fibn,36);run("interp ",interp,8000000);run("virtual",virt,60000000);run("copy   ",copy,3000);run("table  ",table,30000000);run("nbody  ",nbody,1200000);run("mandel ",mandel,500);run("blend  ",blend,1500);run("matrix ",matrix,30000000);run("atomic ",atomic,15000000);sys(EXIT,0,0,0);for(;;);}
+void start_c(void){for(int i=0;i<1<<20;i++)A[i]=i*7;run("hash   ",hash,400);run("sort   ",sort,30);run("calls  ",fibn,36);run("interp ",interp,8000000);run("virtual",virt,60000000);run("leaf   ",leaf,60000000);run("copy   ",copy,3000);run("table  ",table,30000000);run("nbody  ",nbody,1200000);run("mandel ",mandel,500);run("blend  ",blend,1500);run("matrix ",matrix,30000000);run("atomic ",atomic,15000000);sys(EXIT,0,0,0);for(;;);}
 #ifdef __aarch64__
 asm(".globl _start\n_start: mov x29,#0\n mov x30,#0\n bl start_c\n");
 #else

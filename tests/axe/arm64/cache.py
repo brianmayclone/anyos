@@ -69,7 +69,7 @@ def damage(seed):
 
 
 with ThreadPoolExecutor(8) as pool:
-    for line in pool.map(program, [("atomics",), ("instructions1",), ("instructions24",), ("threads", "4")]):
+    for line in pool.map(program, [("atomics",), ("instructions1",), ("instructions24",), ("blocks",), ("threads", "4")]):
         print("kept code:", line)
     expected = run(("atomics",))[0]
     results = list(pool.map(damage, range(80)))

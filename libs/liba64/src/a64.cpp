@@ -41,9 +41,20 @@ struct a64_cpu final : Direct, A64::BlockStore {
     std::uint64_t tpidr = 0, tpidrro = 0, fault = 0;
     int reason = A64_STOPPED;
     std::optional<A64::Jit> jit;
-    std::vector<std::uint32_t> words;
-    std::uint64_t words_at = 0;
-    std::vector<unsigned char> found;
+    // The code a block is being made from, in case the memory changes meanwhile.
+    struct Piece {
+        std::uint64_t at;
+        std::vector<std::uint32_t> words;
+        std::uint64_t end() const { return at + words.size() * 4; }
+    };
+    std::vector<Piece> pieces;
+    const std::uint32_t* read(std::uint64_t address) const {
+        for (const Piece& p : pieces) {
+            if (p.at <= address && address < p.end()) return &p.words[(address - p.at) / 4];
+        }
+        return nullptr;
+    }
+    std::vector<unsigned char> found, guest;
 
     void halt(int why, std::uint64_t pc) {
         reason = why;
@@ -59,19 +70,21 @@ struct a64_cpu final : Direct, A64::BlockStore {
             return std::nullopt;
         }
         if (config.cache) {
-            // What the block is made from, in case the memory changes meanwhile.
-            // A block may contain several rounds of a loop.
-            if (address >= words_at && address < words_at + words.size() * 4) {
-                return word;
+            // A block may contain several rounds of a loop, and functions that it calls.
+            if (const auto* before = read(address)) {
+                return *before;
             }
-            if (address != words_at + words.size() * 4) {
-                words.clear();
-                words_at = address;
+            for (Piece& p : pieces) {
+                if (p.end() == address) {
+                    p.words.push_back(word);
+                    return word;
+                }
             }
-            words.push_back(word);
+            pieces.push_back({address, {word}});
         }
         return word;
     }
+    bool CanFollow(A64::VAddr address) override { return config.stable && config.stable(config.user, address); }
     void CallSVC(std::uint32_t immediate) override { config.svc(config.user, this, immediate); }
     void NativeCall(A64::VAddr pc) override {
         if (!config.call(config.user, this, pc)) halt(A64_NO_CODE, pc);
@@ -101,19 +114,39 @@ struct a64_cpu final : Direct, A64::BlockStore {
         const std::uint64_t pc = pc_of(location);
         a64_cache::Entry e;
         std::uint32_t word;
-        if (!config.stable(config.user, pc) || !config.cache->get(key(location), e, found) || !config.stable(config.user, pc + e.guest_size - 1)) return false;
-        if (config.fetch && !config.fetch(config.user, pc, &word)) return false;
-        if (!a64_cache::same_code(e, pc)) return false;
-        block = {location, e.guest_size, e.code_size, e.fix_count, e.bytes() + e.code_at(), reinterpret_cast<const StoredFix*>(e.bytes() + e.fixes_at())};
+        pieces.clear();
+        if (!config.stable(config.user, pc) || !config.cache->get(key(location), e, found)) return false;
+        std::uint32_t first = 0;
+        const bool same = e.each_piece(pc, [&](std::uint64_t at, std::uint32_t size, const unsigned char* bytes) {
+            if (!first) first = size;
+            return config.stable(config.user, at) && config.stable(config.user, at + size - 1) && (!config.fetch || config.fetch(config.user, at, &word)) &&
+                   !std::memcmp(bytes, reinterpret_cast<const void*>(at), size);
+        });
+        if (!same) return false;
+        block = {location, first, e.code_size, e.fix_count, e.bytes() + e.code_at(), reinterpret_cast<const StoredFix*>(e.bytes() + e.fixes_at())};
         config.cache->reused.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
     void Add(const StoredBlock& block) override {
         const std::uint64_t pc = pc_of(block.location);
-        if (!config.verify && words_at <= pc && pc + block.guest_size <= words_at + words.size() * 4 && config.stable(config.user, pc) && config.stable(config.user, pc + block.guest_size - 1)) {
-            config.cache->add(key(block.location), block, reinterpret_cast<const unsigned char*>(words.data()) + (pc - words_at));
+        const auto add = [&](std::uint64_t at, std::uint32_t size) {
+            if (!config.stable(config.user, at) || !config.stable(config.user, at + size - 1)) return false;
+            for (std::uint32_t i = 0; i < size; i += 4) {
+                const auto* word = read(at + i);
+                if (!word) return false;
+                const auto* bytes = reinterpret_cast<const unsigned char*>(word);
+                guest.insert(guest.end(), bytes, bytes + 4);
+            }
+            return true;
+        };
+        guest.clear();
+        bool all = !config.verify && add(pc, block.guest_size);
+        for (std::uint32_t i = 0; all && i < block.fix_count; i++) {
+            const StoredFix& fix = block.fixes[i];
+            if (fix.kind == StoredFix::Guest) all = add(fix.target, fix.offset);
         }
-        words.clear();
+        if (all) config.cache->add(key(block.location), block, guest);
+        pieces.clear();
     }
     std::uint64_t GetCNTPCT() override {
         timespec now;

@@ -151,6 +151,41 @@ static void calls(uint32_t* code) {
     a64_destroy(cpu);
 }
 
+// A short function becomes part of the block that calls it, and changes with it.
+static void follows(uint32_t* code) {
+    Thread thread;
+    a64_config c{};
+    c.size = sizeof c; c.user = &thread; c.svc = svc; c.fetch = fetch;
+    c.stable = [](void*, uint64_t) { return 1; };
+    c.cache = a64_cache_create();
+    CHECK(c.cache);
+    a64_cpu* cpu = a64_create(&c);
+    // 0: mov x0,#1; bl 512; add x0,x0,#1; bl 512; brk #1    512: add x0,x0,#2; cbz x1,+8; add x0,x0,#4; ret
+    const uint32_t caller[] = {0xd2800020, 0x940001ff, 0x91000400, 0x940001fd, 0xd4200020};
+    const uint32_t leaf[] = {0x91000800, 0xb4000041, 0x91001000, 0xd65f03c0};
+    memcpy(code, caller, sizeof caller);
+    memcpy(code + 512, leaf, sizeof leaf);
+    const auto go = [&](a64_cpu* on, uint64_t x1) {
+        a64_set(on, 1, x1); a64_set(on, A64_PC, (uint64_t)code);
+        CHECK(a64_run(on) == A64_BREAKPOINT && a64_get(on, A64_PC) == (uint64_t)(code + 4) && a64_get(on, 30) == (uint64_t)(code + 4));
+        return a64_get(on, 0);
+    };
+    CHECK(go(cpu, 0) == 6 && go(cpu, 1) == 14 && go(cpu, 0) == 6);
+    code[512] = 0x91004000;  // add x0,x0,#16
+    // Another thread takes over blocks, but none whose function has changed.
+    a64_cpu* other = a64_create(&c);
+    CHECK(go(other, 0) == 34);
+    a64_discard(cpu, (uint64_t)(code + 512), 4);
+    CHECK(go(cpu, 0) == 34 && go(cpu, 1) == 42);
+    uint64_t reused, added;
+    a64_cpu* third = a64_create(&c);
+    CHECK(go(third, 1) == 42);
+    a64_cache_counts(c.cache, &reused, &added);
+    CHECK(reused);
+    a64_destroy(cpu); a64_destroy(other); a64_destroy(third);
+    a64_cache_destroy(c.cache);
+}
+
 static void self() {
     auto* code = (uint32_t*)mmap(0, 1 << 16, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     Thread thread;
@@ -213,6 +248,7 @@ static void self() {
     faults(cpu, code + 512);
     a64_destroy(cpu);
     calls(code + 1024);
+    follows(code + 4096);
     puts("interface ok");
 }
 
