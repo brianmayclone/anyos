@@ -33,6 +33,8 @@ static int access(U64 at, U64 bytes, int exec) {
     return 1;
 }
 
+int wxe_readable(U64 at, U64 bytes) { return access(at, bytes, 0); }
+
 int wxe_executable(U64 pc) {
     return !(pc & 3) && access(pc, 4, 1);
 }
@@ -53,9 +55,9 @@ static U32 word(const U8 *p) {
     return p[0] | p[1] << 8 | p[2] << 16 | (U32)p[3] << 24;
 }
 
-int wxe_image(U64 pc, Image *img) {
+static int mapped_image(U64 pc, Image *img, int code) {
     Region r;
-    if (!query(pc, &r, 1) || r.type != 0x1000000 || !r.allocation) return 0;
+    if (!query(pc, &r, code) || r.type != 0x1000000 || !r.allocation) return 0;
     const U8 *p = (const U8 *)r.allocation;
     if (!access((U64)p, 64, 0) || p[0] != 'M' || p[1] != 'Z') return 0;
     U32 off = word(p + 60);
@@ -75,6 +77,9 @@ int wxe_image(U64 pc, Image *img) {
     img->count = bytes / sizeof(Function);
     return 1;
 }
+
+int wxe_image(U64 pc, Image *img) { return mapped_image(pc, img, 1); }
+int wxe_data_image(U64 data, Image *img) { return mapped_image(data, img, 0); }
 
 // Check every metadata page before the decoder receives its bounded slice.
 // Extended headers cap the number of epilog scopes and code words.

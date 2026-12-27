@@ -13,6 +13,7 @@ arm = src / 'arm64'
 target = 'aarch64-pc-windows-msvc'
 cc = ['clang', '-target', target, '-O2', '-ffreestanding', '-fno-builtin',
       '-fno-stack-protector', '-funwind-tables', '-nostdlibinc', '-c']
+cxx = [*cc, '-std=c++17', '-fexceptions', '-fcxx-exceptions', '-nostdinc++']
 link = ['lld-link', '/machine:arm64', '/nodefaultlib', '/timestamp:0',
         '/opt:ref,noicf', '/threads:2', '/subsystem:console']
 manifest = re.findall(r'^([\w.-]+)\.dll!([^=\s]+)=(\S+)', (src / 'src/rootfs.rs').read_text(), re.M)
@@ -129,8 +130,10 @@ def build(work, out):
         run('clang', '-target', target, '-DNAME=' + name, '-DBODY=' + body, '-c', arm / 'start.S',
             '-o', work / (unit + '.obj'))
     for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32',
-                 'arm64/process', 'arm64/sync'):
+                 'arm64/process', 'arm64/sync', 'arm64/cxxmeta', 'arm64/cxxrt', 'arm64/cxxrt_tls'):
         run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
+    run(*cxx, arm / 'cxxrt_ops.cpp', '-o', work / 'cxxrt_ops.obj')
+    run('clang', '-target', target, '-c', arm / 'cxxbridge.s', '-o', work / 'cxxbridge.obj')
     images = {}
 
     def dll(name, objects, exports='', imports=()):
@@ -142,8 +145,8 @@ def build(work, out):
             *('/export:' + e for e in exports.split()))
         images[name] = pe
 
-    dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context start process-start',
-        nt + ' RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
+    dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
+        nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
     dll('kernel32', 'kernel32 compare process sync forward thread-start',
         'CompareStringOrdinal ' + ' '.join(forward), ['ntdll'])
@@ -157,7 +160,9 @@ def build(work, out):
         exports = ' '.join(e for e in crt.split() if not e.endswith(',data') or
                            (name == 'msvcrt' and e not in ('_environ,data', '_wenviron,data')))
         dll(name, 'ucrt', exports, ['ntdll', 'kernel32'])
-    dll('vcruntime140', 'vcrt', memory)
+    runtime = memory + ' _CxxThrowException __CxxFrameHandler3 __CxxFrameHandler4 '
+    dll('vcruntime140', 'vcrt cxxbridge cxxrt cxxrt_ops',
+        runtime + (arm / 'cxxrt_exports.txt').read_text(), ['ntdll', 'kernel32', 'ucrtbase'])
     dll('oleaut32', 'decimal64')
     tests = repo / 'tests/compat/wxe-arm64'
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
@@ -177,6 +182,19 @@ def build(work, out):
         exe = work / ('wxe-' + test + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
             *([work / 'kernel32.lib'] if test in ('seh', 'console', 'stdio', 'libraries', 'refused', 'traps') else []))
+        images[exe.stem] = exe
+
+    run(*cc, '-x', 'c', arm / 'cxxrt_type.h', '-o', work / 'cxxrt_type.obj')
+    run('clang', '-target', target, '-c', tests / 'cxx-fh4.s', '-o', work / 'fh4.obj')
+    for name in ['cxx-simple', 'cxx', 'cxx-terminate', 'cxx-runtime']:
+        obj = work / (name + '.obj')
+        run(*cxx, tests / (name + '.cpp'), '-o', obj)
+        exe = work / ('wxe-' + name + '.exe')
+        support = [work / 'cxxrt_type.obj']
+        if name == 'cxx':
+            support = [work / 'cxxrt_tls.obj', '/include:_tls_used', work / 'fh4.obj']
+        run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, *support,
+            work / 'vcruntime140.lib', work / 'kernel32.lib', work / 'ucrtbase.lib')
         images[exe.stem] = exe
 
     out.mkdir(parents=True, exist_ok=True)
