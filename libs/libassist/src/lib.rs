@@ -9,6 +9,7 @@ extern crate alloc;
 
 pub mod clean;
 pub mod cpace;
+pub mod end;
 pub mod link;
 pub mod message;
 pub mod pairing;

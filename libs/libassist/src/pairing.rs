@@ -53,8 +53,8 @@ pub struct Tester {
 }
 
 impl Tester {
-    /// `run` is what the developer's side left at the place. Returns the first
-    /// message as well.
+    /// `run` is the name of this try, new random numbers made up on this side.
+    /// Returns the first message as well.
     pub fn new(ticket: &Ticket, run: &[u8], fresh: Fresh) -> (Self, Vec<u8>) {
         let run = Run::new(ticket.secret(), PARTIES, run, &fresh.scalar);
         let share = run.share.to_vec();
@@ -119,6 +119,16 @@ impl Attempts {
 
     pub fn new() -> Self {
         Self { begun: 0, wrong: 0, used: false }
+    }
+    /// After a restart of the desk.
+    pub fn with(begun: u32, wrong: u32) -> Self {
+        Self { begun, wrong, used: false }
+    }
+    pub fn begun(&self) -> u32 {
+        self.begun
+    }
+    pub fn wrong(&self) -> u32 {
+        self.wrong
     }
     pub fn open(&self) -> bool {
         !self.used && self.wrong < Self::WRONG && self.begun < Self::BEGUN

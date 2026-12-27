@@ -1,0 +1,21 @@
+[package]
+name = "assistdesk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Tickets and visits of Remote Driver Assistance, on the developer's computer"
+
+# For the developer's computer, not part of the anyOS workspace. Build with:
+# cargo +stable build --release
+
+[dependencies]
+libassist = { path = "../../libs/libassist", features = ["host"] }
+libnoise = { path = "../../libs/libnoise", features = ["host"] }
+serde_json = "1"
+getrandom = "0.2"
+ureq = { version = "2", default-features = false }
+
+[profile.release]
+opt-level = 2
+
+[workspace]

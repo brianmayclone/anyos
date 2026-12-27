@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
-"""A relay for tests on this computer. It behaves like the part of a Firebase
-Realtime Database that Remote Driver Assistance uses: PUT, PATCH, DELETE and
-GET with server-sent events, and the access rules of the design.
+"""A relay for tests on this computer. It behaves like the part of Firebase
+that Remote Driver Assistance uses: a Realtime Database (PUT, DELETE and GET
+with server-sent events) that is closed for everybody without a token, and two
+functions. `knock` passes on the pairing and gives a token once the desk has
+granted it, `desk` gives one to who knows its secret.
 
-The desk names itself with ?auth=SECRET. Everybody else reaches only what is
-below an open place whose name they know. Listens on 127.0.0.1 only.
+Listens on 127.0.0.1 only. Tokens are used as they are, without the exchange
+at Google.
 """
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import queue
 import re
+import secrets
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
 TEXT = 256 << 10
 WAITING = 64
-# Kind, place, direction, run, piece.
-GUEST = re.compile(r"/(places/[0-9]{4}|links/[0-9a-f]{32})/(up|down)/([0-9a-f]{16})(/p[0-9]{8})?")
-WHOLE = re.compile(r"/(places/[0-9]{4}|links/[0-9a-f]{32})(/run)?")
-
+RUN = r"[0-9a-f]{32}"
+LINK = re.compile(rf"/links/({RUN})/(up|down)/({RUN})(/p[0-9]{{8}})?")
+DESK = re.compile(rf"/(pair/[0-9]{{4}}|links/{RUN})(/run|/(up|down)(/{RUN}(/p[0-9]{{8}})?)?|/grant/{RUN})?")
 
 class Store:
     def __init__(self):
@@ -32,6 +34,10 @@ class Store:
         for name in path.strip("/").split("/"):
             node = node.get(name) if isinstance(node, dict) else None
         return node
+
+    def open(self, base):
+        run = self.at(base + "/run")
+        return bool(run) and run["until"] > time.time() * 1000
 
     def put(self, path, value):
         names = path.strip("/").split("/")
@@ -59,6 +65,16 @@ class Store:
             del node[names[0]]
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def token(self, claim):
+        token = secrets.token_hex(16)
+        self.tokens[token] = claim
+        return token
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -76,21 +92,20 @@ class Handler(BaseHTTPRequestHandler):
         self.server.store.sent += len(body)
 
     def target(self):
+        """The path, if this token may do this here."""
         parts = urlsplit(self.path)
-        query = parse_qs(parts.query)
-        if not parts.path.endswith(".json"):
-            return None
+        token = parse_qs(parts.query).get("auth", [""])[0]
         path = parts.path[:-5]
-        if query.get("auth") == [self.server.secret]:
-            return path if GUEST.fullmatch(path) or WHOLE.fullmatch(path) or re.fullmatch(r"/links/[0-9a-f]{32}/up", path) else None
-        found = GUEST.fullmatch(path)
-        whole = WHOLE.fullmatch(path)
-        # The run of a place is the only other thing that may be read.
-        if not found and not (whole and whole[2] and self.command == "GET"):
+        claim = self.server.tokens.get(token)
+        if not claim or not parts.path.endswith(".json"):
             return None
-        base = self.server.store.at("/" + (found or whole)[1])
-        run = base.get("run") if isinstance(base, dict) else None
-        return path if run and run["until"] > time.time() * 1000 else None
+        if claim == "desk":
+            return path if DESK.fullmatch(path) else None
+        found = LINK.fullmatch(path)
+        if not found or found[1] != claim or not self.server.store.open("/links/" + claim):
+            return None
+        way = {"PUT": "up", "GET": "down", "DELETE": "down"}[self.command]
+        return path if found[2] == way and (found[4] or self.command == "GET") else None
 
     def body(self):
         size = int(self.headers.get("Content-Length", 0))
@@ -105,10 +120,10 @@ class Handler(BaseHTTPRequestHandler):
             return False, None
 
     def fits(self, path, value):
-        store, found = self.server.store, GUEST.fullmatch(path)
-        if value is None or not found:
+        store = self.server.store
+        if value is None or not re.search("/(up|down)/", path):
             return True
-        if not found[4] or not isinstance(value, str) or len(value) > TEXT:
+        if not re.search("/p[0-9]{8}$", path) or not isinstance(value, str) or len(value) > TEXT:
             return False
         waiting = store.at(path.rsplit("/", 1)[0])
         # What is there stays as it is until the receiver deletes it.
@@ -125,6 +140,41 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(204)
 
     do_PUT = do_DELETE = change
+
+    def do_POST(self):
+        good, value = self.body()
+        value = value if good and isinstance(value, dict) else {}
+        call = {"/knock": self.knock, "/desk": self.desk}.get(self.path, lambda _: None)
+        answer = call(value)
+        self.reply(200 if answer else 403, answer or {"error": "no"})
+
+    def desk(self, value):
+        if secrets.compare_digest(str(value.get("secret")), self.server.secret):
+            return {"token": self.server.token("desk")}
+
+    def knock(self, value):
+        place, run, n, message = (value.get(k) for k in ("place", "run", "n", "message"))
+        if not (isinstance(place, str) and re.fullmatch("[0-9]{4}", place) and isinstance(run, str) and re.fullmatch(RUN, run)
+                and n in (1, 2) and isinstance(message, str) and re.fullmatch("[A-Za-z0-9_-]{1,1024}", message)):
+            return None
+        store, base = self.server.store, f"/pair/{place}"
+        end = time.time() + self.server.wait
+        with store.lock:
+            path = f"{base}/up/{run}/p{n:08}"
+            known = store.open(base) and store.at(path) is None
+            if known:
+                store.put(path, message)
+        while time.time() < end:
+            with store.lock:
+                answer = known and store.at(f"{base}/down/{run}/p{n:08}")
+                grant = known and store.at(f"{base}/grant/{run}")
+            if answer and n == 1:
+                return {"message": answer}
+            if answer and grant:
+                return {"message": answer, "token": self.server.token(grant["link"])}
+            time.sleep(0.02)
+        # The same answer and time, whatever was wrong.
+        return None
 
     def do_GET(self):
         store = self.server.store
@@ -161,11 +211,12 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("--secret", required=True, help="What the desk shows")
+    parser.add_argument("--secret", required=True, help="Of the desk")
     parser.add_argument("--alive", type=float, default=30, help="Seconds between signs of life")
+    parser.add_argument("--wait", type=float, default=20, help="Longest time for an answer of the desk")
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", args.port), Handler)
+    server.tokens, server.wait = {}, args.wait
     server.store, server.secret, server.alive = Store(), args.secret, args.alive
     print(server.server_port, flush=True)
     server.serve_forever()

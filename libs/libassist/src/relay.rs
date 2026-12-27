@@ -3,8 +3,9 @@
 //! listens there, takes them in their order and deletes them.
 //!
 //! ```text
-//! places/4827/run                the desk opens a ticket
-//! places/4827/up|down/RUN/PIECE  pairing, RUN is one try
+//! pair/4827/run                  the desk opens a ticket
+//! pair/4827/up|down/RUN/PIECE    pairing, RUN is one try
+//! pair/4827/grant/RUN            the number was right
 //! links/PLACE/up|down/RUN/PIECE  the visit, RUN is one connection
 //! ```
 

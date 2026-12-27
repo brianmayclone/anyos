@@ -146,13 +146,14 @@ the signer's key can approve one.
   says so. A watchdog comes later.
 - During a visit the crash screen restarts the computer after about a minute.
 
-### Open: consent after a restart
+### Consent holds for the whole visit
 
-The user decides this. Either the tester confirms with the password after
-every restart, or one consent holds for the whole visit: at most eight hours,
-a limited number of restarts, written only by the kernel, deleted by **End**,
-with a new random number each time. Signing in to the desktop automatically is
-not planned in either case.
+Decided by the user on 27 December 2026. The tester confirms with the password
+once. The consent then survives restarts, for at most eight hours and five
+restarts. Only the kernel writes it, **End** deletes it, and every start gets a
+new random number, so an old signature counts for nothing. Drivers are still
+never written to the disk. The tester signs in to the desktop after a restart
+as always, there is no automatic sign-in.
 
 ## The signer
 
@@ -200,6 +201,12 @@ marked as data, cut to a length, and without control characters.
 The result is a folder with sources, a report and the log. The session anyOS
 Drivers reviews it and brings it to `main`. The licence rules are the usual
 ones: no GPL code, no binaries of others.
+
+The session is an ordinary one that the developer can open, on the computer or
+elsewhere. It belongs to the project and is named after the number, such as
+"Ticket 4827 1930 6652". It starts when the computer has connected, so the
+number is already used up. The developer can write in it. What it sends to the
+tester's computer is limited to the tools, also then.
 
 **Limits:** two open tickets at once, one instance for each, an end for each
 visit, and a limit on turns and use for each instance. The desk stops the
@@ -252,13 +259,27 @@ cannot cost anything. Firebase's pages do not say what exactly happens at the
 limit of the Spark plan. The desk therefore counts bytes itself and ends a
 visit at 60 MB.
 
-Rules at the relay:
+The user has since decided (27 December 2026) that the session "anyOS Website"
+sets everything up at Firebase, with two conditions: the database cannot be
+read from outside, and functions work only with the right number.
 
-- Only the desk can create a place, signed in as one fixed user.
-- Others can read and write only below an existing place that has not expired,
-  and only if they know its name. Nothing can be listed.
-- A message has at most 256 KB, a place at most 64 waiting messages.
-- The desk deletes a place at the end of a visit, and old ones when it starts.
+**Rules at the relay.** `tests/assist/relay.py` has the same ones, and
+`libs/libassist/tests/over_relay.rs` tests them:
+
+- Nothing can be read or written without a token, and nothing can be listed.
+- The function `knock` passes the four messages of the pairing. It gives the
+  tester a token only after the desk has checked the proof and granted it. The
+  secret digits never reach Firebase, not even as a hash, because eight digits
+  are quickly guessed from a hash.
+- A wrong number, an unknown place and an expired one get the same answer.
+- The token is good for one visit until it expires: add messages in one
+  direction, read and delete them in the other. It cannot overwrite any.
+- The function `desk` gives the desk its token. The secret for it stays on the
+  developer's computer, the function only knows its SHA-256.
+- A message has at most 256 KB, at most 64 wait in one direction.
+- The desk deletes a place at the end of a visit. A function clears what has
+  expired, every hour.
+- One switch closes everything.
 
 ## Order of work
 
