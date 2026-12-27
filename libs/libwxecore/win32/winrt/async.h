@@ -18,7 +18,7 @@ struct RtAsync {
     void *args[4];
     u32 values[2];
 };
-typedef enum { RT_RESPONSE, RT_TEXT, RT_BUFFER, RT_STREAM, RT_COUNT, RT_READ, RT_LOAD, RT_KINDS } RtResult;
+typedef enum { RT_RESPONSE, RT_TEXT, RT_BUFFER, RT_STREAM, RT_COUNT, RT_READ, RT_LOAD, RT_ANSWER, RT_KINDS } RtResult;
 enum { RT_RUNNING, RT_COMPLETED, RT_CANCELED, RT_FAILED };
 RtAsync *rt_async(RtResult kind, RtWork work);
 // Starts the work and passes on the operation with its reference.

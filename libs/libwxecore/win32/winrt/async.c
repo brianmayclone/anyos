@@ -15,6 +15,7 @@ static void lock(RtAsync *a) {
 static void unlock(RtAsync *a) { __atomic_store_n(&a->lock, 0, __ATOMIC_RELEASE); }
 static int is_text(const RtAsync *a);
 static int is_number(const RtAsync *a);
+static int is_answer(const RtAsync *a);
 static void discard(const RtAsync *a, void *object) {
     if (is_text(a)) WindowsDeleteString(object);
     else rt_drop(object);
@@ -133,7 +134,8 @@ static u32 results(RtFace *f, void **out) {
     u32 e = ready(a);
     if (e) return e;
     if (is_number(a)) {
-        if (wide) *(uint64_t *)out = a->number;
+        if (is_answer(a)) *(u8 *)out = a->number != 0; // a boolean is one byte
+        else if (wide) *(uint64_t *)out = a->number;
         else *(u32 *)out = (u32)a->number;
         return 0;
     }
@@ -182,13 +184,16 @@ static const RtClass classes[RT_KINDS] = {
     [RT_RESPONSE] = STEPPED(id_AsyncResponse), [RT_TEXT] = STEPPED(id_AsyncText),
     [RT_BUFFER] = STEPPED(id_AsyncBuffer),     [RT_STREAM] = STEPPED(id_AsyncStream),
     [RT_COUNT] = STEPPED(id_AsyncCount),       [RT_READ] = STEPPED(id_AsyncRead),
+    [RT_ANSWER] = {L"Windows.Foundation.IAsyncOperation`1", sizeof(RtAsync), 2,
+                   {{&id_AsyncAnswer, plain}, {&id_IAsyncInfo, info}}, async_drop},
     [RT_LOAD] = {L"Windows.Foundation.IAsyncOperation`1", sizeof(RtAsync), 2,
                  {{&id_AsyncLoad, plain}, {&id_IAsyncInfo, info}}, async_drop},
 };
 static int is_text(const RtAsync *a) { return a->base.type == &classes[RT_TEXT]; }
 static int is_number(const RtAsync *a) {
-    return a->base.type == &classes[RT_LOAD] || a->base.type == &classes[RT_COUNT];
+    return a->base.type == &classes[RT_LOAD] || a->base.type == &classes[RT_COUNT] || is_answer(a);
 }
+static int is_answer(const RtAsync *a) { return a->base.type == &classes[RT_ANSWER]; }
 RtAsync *rt_async(RtResult kind, RtWork work) {
     RtAsync *a = (RtAsync *)rt_new(&classes[kind]);
     if (a) a->work = work;

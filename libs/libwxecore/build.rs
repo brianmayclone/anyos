@@ -767,6 +767,7 @@ fn build_graphics() {
         "winrt/content",
         "winrt/message",
         "winrt/client",
+        "winrt/key_credentials",
         "ro_metadata",
         "lsa",
         "url_cache",
