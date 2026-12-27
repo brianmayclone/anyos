@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Compare counted UTF-8 (WXE ACP) with UTF-16 on a real PE32 popup DC.
+// Compare counted code page 1252 with UTF-16 on a real PE32 popup DC.
 #include <stdint.h>
 typedef uintptr_t H;
 typedef struct { int l, t, r, b; } Rect;
@@ -39,10 +39,10 @@ void mainCRTStartup(void) {
     if (!h) ExitProcess(11);
     H dc = GetDC(h);
     if (!dc) ExitProcess(12);
-    static const char label[] = "Gr\xc3\xbc\xc3\x9f" "e &Men\xc3\xbc";
+    static const char label[] = "Gr\xfc\xdf" "e &Men\xfc";
     static const uint16_t wide[] = L"Gr\u00fc\u00dfe &Men\u00fc";
     if (!compare(dc, label, -1, wide, 0x420)) ExitProcess(13);
-    if (!compare(dc, label, 7, L"Gr\u00fc\u00dfe", 0xc20)) ExitProcess(14);
+    if (!compare(dc, label, 5, L"Gr\u00fc\u00dfe", 0xc20)) ExitProcess(14);
     if (!compare(dc, label, sizeof label - 1, wide, 0xc20)) ExitProcess(15);
     Rect r = {8, 8, 300, 36};
     if (!DrawTextA(dc, label, -1, &r, 0x25) || !TextOutA(dc, 8, 44, label, sizeof label - 1) ||
@@ -50,11 +50,10 @@ void mainCRTStartup(void) {
     if (DrawTextA(dc, label, -2, &r, 0) || DrawTextA(dc, label, -1, 0, 0) ||
         TextOutA(dc, 0, 0, label, -1) || TextOutA(dc, 0, 0, 0, 1) ||
         !TextOutA(dc, 0, 0, label, 0)) ExitProcess(17);
-    char counted[150];
+    char counted[75];
     uint16_t reference[76];
     for (unsigned i = 0; i < 75; ++i) {
-        counted[i * 2] = (char)0xc3;
-        counted[i * 2 + 1] = (char)0xbc;
+        counted[i] = (char)0xfc;
         reference[i] = 0xfc;
     }
     reference[75] = 0;

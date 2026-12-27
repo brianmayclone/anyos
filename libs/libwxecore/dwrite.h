@@ -284,6 +284,8 @@ static int usp_space(uint16_t c) {
 #include "dwrite_services.h"
 #include "dwrite_inline.h"
 #include "dwrite_raster.h"
+#include "glyph_coverage.h"
+#include "gdi_large_text.h"
 #include "dwrite_color_runs.h"
 #define DW_U DW_NO(2)
 static const void *const dw_factory[] = {
