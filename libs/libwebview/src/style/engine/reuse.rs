@@ -28,6 +28,8 @@ pub struct StyleReuse {
     near: Vec<bool>,
     /// The same for the `forms_index`.
     formless: Vec<bool>,
+    /// What each node answered as an anchor.
+    anchored: Vec<u64>,
     styles: alloc::sync::Arc<Vec<ComputedStyle>>,
     flags: Vec<u32>,
     custom: Vec<Variables>,
@@ -144,6 +146,8 @@ struct ReusePlan {
     tokens: Vec<Tokens>,
     near: Vec<bool>,
     formless: Vec<bool>,
+    /// What each node answered as an anchor.
+    anchored: Vec<u64>,
 }
 
 fn mix(hash: u64, value: u64) -> u64 {
@@ -601,6 +605,7 @@ impl StyleReuse {
         let (distant, forms) = (&prepared.distant_index, &prepared.forms_index);
         let general = !distant.wildcard.is_empty() || !distant.outside.is_empty() || !distant.parts.is_empty();
         let mut asked = true;
+        let mut anchored = core::mem::take(&mut self.anchored);
         let same_sheets = same_sheets && self.near.len() == self.prints.len();
         // Another sheet does not matter as long as it brings none of these.
         let same = |index: fn(&PreparedStylesheets) -> &RuleIndex| same_sheets && self.scopes == scopes
@@ -639,7 +644,9 @@ impl StyleReuse {
                 named(&old_tokens[id]) || new_tokens.get(&id).is_some_and(named)
             };
             let any_place = within.binary_search(&ANY_PLACE).is_ok();
-            asked = !same_distant || self.state != *state || within.first() == Some(&0)
+            let settled = modified.as_deref().filter(|_| same_distant && self.state == *state);
+            asked = prepared.anchors.update(&mut anchored, settled, dom, scopes, context);
+            asked |= !same_distant || self.state != *state || within.first() == Some(&0)
                 || (0..count).any(|id| {
                     let Some(old) = self.prints.get(id) else { return any_place || concerns(id) };
                     let new = &prints[id];
@@ -692,6 +699,7 @@ impl StyleReuse {
             tokens: Vec::new(),
             near,
             formless,
+            anchored,
         };
         let known = self.styles.len();
         let usable = self.viewport == viewport
@@ -956,7 +964,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 19] = [
+    const SHEETS: [&str; 20] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -988,6 +996,9 @@ mod reuse_tests {
      li:has(input:checked) { height: 42px } :has(> :first-child:empty) > .a { height: 43px } .a .b:not(:has(> .c)) { left: 41px }",
     ":where(:has(~ .c:last-of-type)) { bottom: 41px } .c ~ :has([data-on=y]) { bottom: 42px } ul > :has(> li + .b) { top: 41px } \
      :has(:not([class])):not(:has(.a))::before { content: 'h' } #r:has(:nth-last-child(2)) { top: 42px }",
+    ".a:has(.c) li { width: 51px } ul:has(> .b) + ul .c { width: 52px } :is(.b :has(.a), .c:has(+ .b)) > li { height: 53px } \
+     .c:not(:has(.a)) ~ .b { height: 54px } li:has(~ .a) * { top: 55px } .a:where(:has(.c):not(:has(.b))) li { left: 56px } \
+     :not(.b:has(> li:nth-child(2)) *) > .a { right: 57px } ul:has(.a, + .c) > li:has(.b)::before { content: 'g' }",
     "ul:has(:invalid) { width: 19px } .a:valid { height: 20px } :indeterminate { width: 21px } input.b:invalid { width: 22px }",
 ];
 

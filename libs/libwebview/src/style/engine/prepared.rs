@@ -554,6 +554,7 @@ pub struct PreparedStylesheets {
     /// Those that only look inside or beside the element, see `looks_inside`.
     inner_index: RuleIndex,
     inner_beside: bool,
+    anchors: Anchors,
     /// Selectors that ask for the state of a form.
     forms_index: RuleIndex,
     /// See `asks_beyond`.
@@ -578,6 +579,7 @@ struct SheetParts {
     distant: RuleIndex,
     inner: RuleIndex,
     inner_beside: bool,
+    anchors: Anchors,
     forms: RuleIndex,
     beyond: RuleIndex,
     shows_attributes: bool,
@@ -623,6 +625,7 @@ impl SheetParts {
             distant: RuleIndex::default(),
             inner: RuleIndex::default(),
             inner_beside: false,
+            anchors: Anchors::default(),
             forms: RuleIndex::default(),
             beyond: RuleIndex::default(),
             shows_attributes: rules.iter().flat_map(|rule| rule.declarations.iter()).any(shows_attribute),
@@ -645,6 +648,7 @@ impl SheetParts {
             let inner = |selector: &Selector| is_distant(selector) && !asks_forms(selector) && looks_inside(selector);
             parts.inner.add(at, rule, inner);
             parts.inner_beside |= rule.selectors.iter().any(|selector| inner(selector) && looks_beside(selector));
+            parts.anchors.add(at, rule);
             parts.forms.add(at, rule, asks_forms);
             parts.beyond.add(at, rule, asks_beyond);
             parts.generates |= !rule.selectors.iter().all(plain)
@@ -751,6 +755,7 @@ impl PreparedStylesheets {
             distant_index: RuleIndex::default(),
             inner_index: RuleIndex::default(),
             inner_beside: false,
+            anchors: Anchors::default(),
             forms_index: RuleIndex::default(),
             beyond_index: RuleIndex::default(),
             shows_attributes: false,
@@ -785,6 +790,7 @@ impl PreparedStylesheets {
             prepared.distant_index.append(&parts.distant, start);
             prepared.inner_index.append(&parts.inner, start);
             prepared.inner_beside |= parts.inner_beside;
+            prepared.anchors.append(&parts.anchors, start);
             prepared.forms_index.append(&parts.forms, start);
             prepared.beyond_index.append(&parts.beyond, start);
             prepared.shows_attributes |= parts.shows_attributes;
@@ -813,7 +819,7 @@ impl PreparedStylesheets {
                 cache.0.insert(key, parts);
             }
         }
-        for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.inner_index, &mut prepared.forms_index, &mut prepared.beyond_index, &mut prepared.paint_index, &mut prepared.hide_index] {
+        for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.inner_index, &mut prepared.anchors.index, &mut prepared.forms_index, &mut prepared.beyond_index, &mut prepared.paint_index, &mut prepared.hide_index] {
             index.finish();
         }
         prepared.invalidation.finish();

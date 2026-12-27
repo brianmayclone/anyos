@@ -85,8 +85,8 @@ impl Invalidation {
         let leaf = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key).unwrap_or(0);
         let known = self.within.len();
         self.walk(selector, Path::Itself, leaf);
-        if is_distant(selector) && looks_inside(selector) {
-            // The `inner_index` knows better where to look again.
+        if is_distant(selector) && (looks_inside(selector) || !asks_forms(selector) && anchors_of(selector, &mut Vec::new())) {
+            // The `inner_index` and the anchors know better where to look.
             self.within.truncate(known);
         }
     }

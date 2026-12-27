@@ -952,6 +952,7 @@ fn resolve_styles_prepared_impl(
         old.prints = plan.prints;
         old.near = plan.near;
         old.formless = plan.formless;
+        old.anchored = plan.anchored;
         old.tokens = plan.tokens;
         old.flags = set_flags_by_node;
         old.custom = custom_props;
