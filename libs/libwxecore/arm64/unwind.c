@@ -205,11 +205,13 @@ static int apply(State *s, Op op) {
     case CONTEXT_FRAME: {
         if (s->stack.high - c->sp < sizeof(Context)) return 0;
         Context *saved = (Context *)c->sp;
-        if (!set_sp(s, saved->sp)) return 0;
+        U64 original_sp = c->sp;
         for (U32 i = 19; i <= 30; i++) s->ptrs.x[i - 19] = &saved->x[i];
         for (U32 i = 8; i <= 15; i++) s->ptrs.d[i - 8] = &saved->v[i].lo;
         c->flags = (c->flags & ~TO_CALL) | (saved->flags & TO_CALL);
         __builtin_memcpy(&c->cpsr, &saved->cpsr, __builtin_offsetof(Context, debug) - 4);
+        // Validate the copied SP, never a separate load of the source frame.
+        if ((c->sp & 15) || c->sp < original_sp || c->sp > s->stack.high) return 0;
         break;
     }
     case CLEAR_CALL:
