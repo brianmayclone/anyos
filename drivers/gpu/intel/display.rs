@@ -70,17 +70,8 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     if pci.vendor_id != 0x8086 || (pci.subclass != 0 && !owns_non_vga_display(pci)) {
         return false;
     }
-    #[cfg(all(target_arch = "x86_64", not(test)))]
-    if let Some(fb) = crate::drivers::framebuffer::info().filter(|_| !super::is_available()) {
-        if blt::Encoding::for_id(pci.device_id) == Some(blt::Encoding::Wide) {
-            // The blitter follows in native::start, once the disk can note
-            // the attempt.
-            return super::firmware::register(pci, "Intel firmware framebuffer", "intel", "Intel");
-        }
-        if let Some(lease) = native::acquire(pci, fb) {
-            return register_with_bcs(pci, lease);
-        }
-    }
+    // Only the start menu adds the blitter, in native::start, once the disk
+    // can note the attempt.
     super::firmware::register(pci, "Intel firmware framebuffer", "intel", "Intel")
 }
 
@@ -97,7 +88,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
 pub(crate) mod bcs;
 
 /// Grant acceleration only after testing the dedicated scratch page.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", test))]
 pub(crate) fn register_with_bcs<L: bcs::Lease + 'static>(pci: &PciDevice, lease: L) -> bool {
     pci.vendor_id == 0x8086
         && (pci.subclass == 0 || owns_non_vga_display(pci))

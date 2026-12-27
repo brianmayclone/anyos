@@ -400,7 +400,7 @@ extern "C" fn proven() {
 pub(crate) fn start(params: &str) {
     let Some(dev) = pci::devices().into_iter().find(|p| {
         (p.bus, p.device, p.function) == (0, 2, 0)
-            && Encoding::for_id(p.device_id) == Some(Encoding::Wide)
+            && Encoding::for_id(p.device_id).is_some()
     }) else {
         return;
     };
@@ -414,7 +414,7 @@ pub(crate) fn start(params: &str) {
     };
     let wish = trial::wish(params);
     if wish == trial::Wish::Nothing {
-        return refuse("not wanted at this start");
+        return refuse("only starts from its entry in the start menu");
     }
     if crate::drivers::module::power::covers((0, 2, 0)) {
         return refuse("another driver has the card");
@@ -442,7 +442,11 @@ pub(crate) fn start(params: &str) {
         crate::serial_println!("Intel {:04x} hardware pointer: {}", dev.device_id, state);
     }
     let test = wish == trial::Wish::Test;
-    let mut blitter = logical(&dev, fb, test);
+    let mut blitter = if Encoding::for_id(dev.device_id) == Some(Encoding::Wide) {
+        logical(&dev, fb, test)
+    } else {
+        acquire(&dev, fb).and_then(|lease| super::bcs::probe(&dev, fb, lease))
+    };
     if let Some(b) = blitter.as_deref_mut().filter(|_| test) {
         let at = |x: u32| (fb.addr + u64::from(4 * x)) as *mut u32;
         let right = trial::first_copy(

@@ -15,8 +15,8 @@ pub static SUITE: TestSuite = TestSuite {
 
 fn start_entries(ctx: &mut TestContext) {
     for (params, expected) in [
-        ("", Wish::Usual),
-        ("bootlog", Wish::Usual),
+        ("", Wish::Nothing),
+        ("bootlog", Wish::Nothing),
         ("bootlog gpu=intel2d", Wish::Test),
         ("bootlog gpu=pointer", Wish::Pointer),
         ("gpu=off", Wish::Nothing),

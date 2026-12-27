@@ -4,12 +4,13 @@
     cargo ... --features intel-boot-guest-test  (kernel, into BUILD/kernel)
     python3 tests/drivers/intel_boot.py --build BUILD --output DIR
 
-The kernel takes the model's picture as the one of the firmware. Checked are a
-normal start, a plane with other harmless settings, a tiled one, a notebook whose
-firmware caches all graphics memory without and with the entry for that, an engine that
-never answers or stops later, and a computer that freezes at each attempt: after two of those
-the system has to start without the card. The last entry of the
-start menu leaves the card alone. With --desktop the pointer is tested too. One guest runs at a time.
+The kernel takes the model's picture as the one of the firmware. A normal start
+has to leave the card alone. The entry of the start menu for the 2D test is
+checked with several settings of the picture, a tiled one, a notebook whose
+firmware caches all graphics memory, an engine that never answers or stops
+later, and a computer that freezes at each attempt: after two of those the
+system has to start without the card. The last entry of the start menu leaves
+the card alone. With --desktop the pointer is tested too. One guest runs at a time.
 """
 import argparse
 import contextlib
@@ -78,7 +79,7 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
     log.write_bytes(b"")
     with (args.output / f"{name}-model.log").open("w") as out:
         card = subprocess.Popen([sys.executable, ROOT / "tests/drivers" / card, "--socket", sock, "--picture",
-                                 args.output / f"{name}.png", *model], stdout=out, stderr=out)
+                                 args.output / f"{name}.png", "--id", args.id, *model], stdout=out, stderr=out)
         try:
             while not sock.exists():
                 time.sleep(.05)
@@ -153,6 +154,7 @@ def main():
     p.add_argument("--module", type=Path, help="i915.mod, tested as the start menu offers it, needs --desktop."
                    " With an empty file the desktop has to start without it")
     p.add_argument("--limit", type=float, default=60, help="seconds for each start")
+    p.add_argument("--id", default="9b41", help="device ID of the model")
     p.add_argument("--only", help="regular expression for the names of the checks")
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -160,15 +162,14 @@ def main():
     ran = r"[\s\S]*2D acceleration after 20 s: "
     off = "off after failed starts"
     checks = [
-        ("normal", DRAWN + ran + "running", ["--firmware"], None),
-        ("settings", DRAWN + ran + "running", ["--firmware", "c4902030"], None),
-        ("tiled", r"ctl=84000400" + ran + r"firmware picture is tiled or compressed\s[\s\S]*ctl=84000400[\s\S]*wanted: ", ["--firmware", "84000400"], None),
-        ("hang", "scratch fill did not complete" + ran + "scratch fill", ["--firmware", "--fault", "hang"], None),
-        ("lose", GOOD + r"[\s\S]*pattern: (?!60)\d+ fills, copied false" + ran + "BCS submission or completion lost",
+        ("normal", "2D acceleration: only starts from its entry in the start menu", ["--firmware"], None),
+        ("2d-firmware", DRAWN + ran + "running", ["--firmware"], None),
+        ("2d-settings", DRAWN + ran + "running", ["--firmware", "c4902030"], None),
+        ("2d-tiled", r"ctl=84000400" + ran + r"firmware picture is tiled or compressed\s[\s\S]*ctl=84000400[\s\S]*wanted: ", ["--firmware", "84000400"], None),
+        ("2d-plain-hang", "scratch fill did not complete" + ran + "scratch fill", ["--firmware", "--fault", "hang"], None),
+        ("2d-plain-lose", GOOD + r"[\s\S]*pattern: (?!60)\d+ fills, copied false" + ran + "BCS submission or completion lost",
          ["--firmware", "--fault", "lose"], None),
-        ("menu", r"gpu=off[\s\S]*2D acceleration: not wanted at this start", ["--firmware"], None),
-        ("notebook", r"live=20[\s\S]*caches all graphics memory" + ran + "the firmware caches all",
-         ["--firmware", "--notebook"], None),
+        ("menu", r"gpu=off[\s\S]*2D acceleration: only starts from its entry", ["--firmware"], None),
         ("2d", r"gpu=intel2d[\s\S]*memory types: 03030303 before, 00030303 now[\s\S]*first copy on the screen: correct"
          r"[\s\S]*pattern: 60 fills, copied true, 4800 of 4800 pixels, 0 outside" + ran + "running",
          ["--firmware", "--notebook"], None),
@@ -176,16 +177,16 @@ def main():
          ["--firmware", "--notebook", "--fault", "hang"], None),
         ("2d-lose", r"first copy on the screen: correct" + ran + "BCS submission or completion lost",
          ["--firmware", "--notebook", "--fault", "lose"], None),
-        ("freeze1", "", ["--firmware"], GOOD),
-        ("freeze2", "", ["--firmware"], GOOD),
-        ("after", off, ["--firmware"], None),
-        ("again", off, ["--firmware"], None),
+        ("2d-freeze1", "", ["--firmware"], GOOD),
+        ("2d-freeze2", "", ["--firmware"], GOOD),
+        ("2d-after", off, ["--firmware"], None),
+        ("2d-again", off, ["--firmware"], None),
     ]
     if args.desktop:
         checks = [("pointer", r"gpu=pointer[\s\S]*hardware pointer: running" + ran + "running",
                    ["--firmware"], None),
-                  ("with", DRAWN + ran + "running", ["--firmware"], None),
-                  ("without", ran + "firmware picture is tiled or compressed", ["--firmware", "84000400"], None)]
+                  ("2d-with", DRAWN + ran + "running", ["--firmware"], None),
+                  ("2d-without", ran + "firmware picture is tiled or compressed", ["--firmware", "84000400"], None)]
     if args.desktop and args.module:
         shown = r"gpu=i915[\s\S]*Desktop on Intel graphics driver[\s\S]*Userspace started"
         shown_later = r"[\s\S]*Desktop on Intel graphics driver[\s\S]*Userspace started"

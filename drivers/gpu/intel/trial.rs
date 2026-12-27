@@ -21,18 +21,18 @@ pub(crate) fn next(note: Option<&[u8]>) -> Option<u8> {
 /// What the start menu asks for
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Wish {
-    /// Only what leaves the firmware's settings alone
-    Usual,
     /// "Intel 2D acceleration test": may give the spare memory type a use
     Test,
     /// The pointer of the display engine, which no real computer has shown
     /// yet. One that stays invisible does not look like a failed start.
     Pointer,
+    /// The usual start. No job has run on a real card yet, and the desktop
+    /// gains little, so the picture stays as the firmware set it up.
     Nothing,
 }
 
 pub(crate) fn wish(params: &str) -> Wish {
-    let mut wish = Wish::Usual;
+    let mut wish = Wish::Nothing;
     for word in params.split_whitespace() {
         wish = match word {
             "gpu=intel2d" => Wish::Test,
