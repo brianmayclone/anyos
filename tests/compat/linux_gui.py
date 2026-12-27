@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from run import Guest, check, stage_image
+from serial_log import serial_log
 from vm_process import vm_process
 
 MEMORY = int(os.environ.get("GUEST_MEMORY", 6144))  # MiB
@@ -123,7 +124,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
          boot_keys=("v",), fresh=False, cpus=4, standard_user=False, scratch_partition=None):
     log = args.output / ("install.log" if install else "verify.log")
     gpu = getattr(args, "host_gpu", None) if not install else None
-    with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock:
+    with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock, \
+            serial_log(log) as serial:
         monitor = str(Path(work) / "monitor")
         graphics = ["-display", "none", "-vga", "std"]
         # A larger screen, like 1600x900. Most tests click on places of one with 1024x768.
@@ -157,7 +159,7 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                "-drive", f"if=none,id=os,format={disk_format},cache=unsafe,file={disk}",
                "-device", "ahci,id=ahci0",
                "-device", "nvme,drive=os,serial=anyos" if getattr(args, "nvme", False) else "ide-hd,drive=os,bus=ahci0.0",
-               "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off",
+               "-serial", serial, "-monitor", f"unix:{monitor},server=on,wait=off",
                "-netdev", "user,id=n0" + ("" if install or online else ",restrict=on"),
                "-device", "virtio-net-pci,netdev=n0"]
         if getattr(args, "guestfwd", None):
