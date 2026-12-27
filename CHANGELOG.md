@@ -34,6 +34,7 @@ Focus: Stabilize ([what that means](docs/releases.md)).
 - **VPN and firewall apps for Android no longer crash:** a VPN is still not possible in Android apps. The app now gets a no instead of an error, and a message tells you why.
 - **USB sticks and memory cards with FAT:** anyOS can now write on them: create, copy, rename and delete files and folders on FAT12, FAT16 and FAT32, with long names. Before, it could only read them.
 - **Memory cards** can be inserted, changed and pulled out while anyOS runs. Before, a card reader found only the card that was in it at the start. The write lock on a card is respected. Tested in a virtual machine, not on a real reader yet.
+- **VirtualBox:** the mouse works without being captured. Before, every click landed in the top left corner.
 - **Installing from a USB stick:** if a USB 3 port gets stuck at the start, anyOS now resets it and finds the stick. If the stick is still missing, anyOS no longer stops with an error. It says what you can do, waits, and goes on by itself as soon as the stick is there.
 - **Drives in the terminal:** `ls /Volumes` shows the connected drives instead of an error.
 - **Hardware, VMware:** VMware's original drivers for its virtual disks (PVSCSI) and network card (vmxnet3) now work. We tested them in QEMU, not yet in VMware itself.

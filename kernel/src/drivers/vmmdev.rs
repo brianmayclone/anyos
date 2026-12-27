@@ -33,10 +33,10 @@ const VMMDEVREQ_REPORT_GUEST_INFO: u32 = 50;
 
 // ── Mouse feature flags ─────────────────────────────
 
-const VMMDEV_MOUSE_GUEST_CAN_ABSOLUTE: u32 = 0x01;
-const VMMDEV_MOUSE_HOST_WANTS_ABSOLUTE: u32 = 0x04;
-const VMMDEV_MOUSE_GUEST_NEEDS_HOST_CURSOR: u32 = 0x10;
-const VMMDEV_MOUSE_NEW_PROTOCOL: u32 = 0x20;
+const VMMDEV_MOUSE_GUEST_CAN_ABSOLUTE: u32 = 1 << 0;
+const VMMDEV_MOUSE_HOST_WANTS_ABSOLUTE: u32 = 1 << 1;
+const VMMDEV_MOUSE_GUEST_NEEDS_HOST_CURSOR: u32 = 1 << 2;
+const VMMDEV_MOUSE_NEW_PROTOCOL: u32 = 1 << 4;
 
 // ── Event flags ─────────────────────────────────────
 
