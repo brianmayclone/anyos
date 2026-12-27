@@ -334,6 +334,16 @@ pub struct Fault {
     pub address: usize,
     pub write: bool,
 }
+impl Fault {
+    const SENT: c_int = 0x10001; // SI_USER
+    /// No fault, but a signal from this or another program.
+    pub fn sent(signal: c_int) -> Self {
+        Fault { signal, code: Self::SENT, address: 0, write: false }
+    }
+    pub fn is_sent(&self) -> bool {
+        self.code == Self::SENT
+    }
+}
 thread_local!(static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) });
 impl Fault {
     pub fn of(memory: bool, breakpoint: bool, pc: u64) -> Option<Fault> {
@@ -345,7 +355,7 @@ impl Fault {
 }
 /// The handler of a translated program for its own fault, the end of the stack
 /// for it, and the signals that were blocked so far.
-pub unsafe fn begin_handler(signal: c_int, sp: usize) -> Option<(usize, usize, u32)> {
+pub unsafe fn begin_handler(signal: c_int, fault: bool, sp: usize) -> Option<(usize, usize, u32)> {
     let action = &ACTIONS[signal as usize];
     let handler = action.handler.load(Acquire);
     if handler <= 1 {
@@ -353,7 +363,7 @@ pub unsafe fn begin_handler(signal: c_int, sp: usize) -> Option<(usize, usize, u
     }
     // A few only: Java, for one, uses faults as part of its normal work.
     static TOLD: AtomicU32 = AtomicU32::new(0);
-    if crate::debug() && TOLD.fetch_add(1, Relaxed) < 4 {
+    if fault && crate::debug() && TOLD.fetch_add(1, Relaxed) < 4 {
         eprintln!("mxe: the program takes care of signal {signal} itself");
         crate::arm64::report();
     }
@@ -361,7 +371,13 @@ pub unsafe fn begin_handler(signal: c_int, sp: usize) -> Option<(usize, usize, u
     let own = if flags & 0x10 != 0 { 0 } else { 1 << (signal - 1) };
     let mut old = std::mem::zeroed();
     libc::pthread_sigmask(libc::SIG_BLOCK, &set_to_linux(action.mask.load(Relaxed) | own), &mut old);
-    Some((handler, stack_for(flags, sp), set_to_mac(&old)))
+    let before = set_to_mac(&old);
+    if !fault && before >> (signal - 1) & 1 != 0 {
+        libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+        keep(signal);
+        return None;
+    }
+    Some((handler, stack_for(flags, sp), before))
 }
 pub unsafe fn end_handler(mask: u32) {
     libc::pthread_sigmask(libc::SIG_SETMASK, &set_to_linux(mask), std::ptr::null_mut());
@@ -394,30 +410,41 @@ pub unsafe fn deliver_waiting() {
     let mut old = std::mem::zeroed();
     libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut old);
     let blocked = set_to_mac(&old);
-    let waiting = WAITING.with(|w| w.swap(0, Relaxed));
-    if waiting & 1 != 0 {
-        eprint!("{}", crate::arm64::whereabouts());
-    }
-    for signal in (1..32).filter(|n| waiting >> n & 1 != 0) {
+    each_waiting(|signal| {
         let action = &ACTIONS[signal as usize];
         let handler = action.handler.load(Acquire);
         if blocked >> (signal - 1) & 1 != 0 {
-            // Blocked since it arrived, by its own handler above all: the kernel keeps it.
-            if let Some(linux) = to_linux(signal) {
-                libc::pthread_kill(libc::pthread_self(), linux);
-            }
+            keep(signal);
         } else if handler > 1 {
             // As the kernel does, without the signal and those of the action.
             let block = blocked | action.mask.load(Relaxed) | 1 << (signal - 1);
             libc::pthread_sigmask(libc::SIG_SETMASK, &set_to_linux(block), std::ptr::null_mut());
             let mut info = [0u64; 13];
             put(info.as_mut_ptr() as *mut u8, 0, signal);
-            put(info.as_mut_ptr() as *mut u8, 8, 0x10001);
+            put(info.as_mut_ptr() as *mut u8, 8, Fault::SENT);
             run_translated(signal, handler, info.as_mut_ptr() as *mut u8, blocked);
             libc::pthread_sigmask(libc::SIG_SETMASK, &all, std::ptr::null_mut());
         }
-    }
+        true
+    });
     libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+}
+/// Blocked since it arrived, by its own handler above all: the kernel keeps it.
+unsafe fn keep(signal: c_int) {
+    if let Some(linux) = to_linux(signal) {
+        libc::pthread_kill(libc::pthread_self(), linux);
+    }
+}
+/// Hands over each signal that arrived within translated code. `start` tells
+/// whether the program has a handler for it.
+pub unsafe fn each_waiting(mut start: impl FnMut(c_int) -> bool) {
+    let waiting = WAITING.with(|w| w.swap(0, Relaxed));
+    if waiting & 1 != 0 {
+        eprint!("{}", crate::arm64::whereabouts());
+    }
+    for signal in (1..32).filter(|n| waiting >> n & 1 != 0) {
+        start(signal);
+    }
 }
 
 unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32) {

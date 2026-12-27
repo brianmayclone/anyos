@@ -284,8 +284,19 @@ static void counters(void) {
   CHECK(b > a && c >= b && (b - a) * 1000 / rate >= 20 && (b - a) * 1000 / rate < 5000);
 #endif
 }
+// Go asks for the place of the error number once and then only reads it.
+static void *error_number(void *unused) {
+  int *place = __error(); char byte; struct stat st;
+  CHECK(open("/no/such/file", O_RDONLY) == -1 && *place == ENOENT);
+  CHECK(close(-1) == -1 && *place == EBADF); CHECK(stat("/etc/hosts/x", &st) == -1 && *place == ENOTDIR);
+  int f = open("/", O_RDONLY); CHECK(read(f, &byte, 1) == -1 && *place == EISDIR); close(f);
+  int p[2]; CHECK(!pipe(p)); fcntl(p[0], F_SETFL, O_NONBLOCK); CHECK(read(p[0], &byte, 1) == -1 && *place == EAGAIN && errno == EAGAIN);
+  close(p[0]); close(p[1]); errno = 0; CHECK(!*place && __error() == place); return NULL;
+}
+static void error_numbers(void) { pthread_t t; error_number(NULL); pthread_create(&t, NULL, error_number, NULL); pthread_join(t, NULL); }
+
 int main(void) {
-  counters();
+  counters(); error_numbers();
   CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide(); ports();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);

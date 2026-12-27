@@ -537,13 +537,14 @@ unsafe fn run(t: &Thread, function: u64) {
         }
         if crate::sys::signal::waiting() {
             t.running.store(false, SeqCst);
-            interrupted(t);
+            crate::sys::signal::each_waiting(|signal| faults::start_handler(t, crate::sys::signal::Fault::sent(signal)));
             continue;
         }
         let why = a64_run(t.cpu);
         t.running.store(false, SeqCst);
         let fault = if why == STOPPED || why == NO_CODE { None } else { crate::sys::signal::Fault::of(why == FAULT, why == BREAKPOINT, t.x(PC)) };
-        if crate::sys::signal::waiting() {
+        // The next round starts the handlers, except when this code is done.
+        if why != STOPPED && crate::sys::signal::waiting() {
             interrupted(t);
         }
         let pc = t.x(PC);
@@ -569,8 +570,8 @@ unsafe fn run(t: &Thread, function: u64) {
     }
 }
 
-/// Runs the handlers of signals that arrived within translated code. That code
-/// expects no call there: all its registers, the flags and the 128 bytes below
+/// Runs the handlers of signals that arrived within translated code, where the
+/// program cannot go on at another place. That code expects no call there: all its registers, the flags and the 128 bytes below
 /// the stack pointer stay as they are.
 unsafe fn interrupted(t: &Thread) {
     let x: [u64; PC + 1] = std::array::from_fn(|n| t.x(n));

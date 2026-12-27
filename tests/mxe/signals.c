@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#include <sys/ucontext.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -129,6 +130,26 @@ static int results(void) {
 }
 static char *volatile where; static volatile int told;
 static void on_other(int s) { char here; stack_t now; sigaltstack(NULL, &now); told = now.ss_flags; where = &here; }
+/* Returns its argument + 7, but only after a signal. */
+long endless(long n);
+extern char endless_out[];
+#ifdef __aarch64__
+__asm__(".globl _endless\n.p2align 2\n_endless: mov x9, x0\n mov x10, #0\n1: add x10, x10, #1\n str x9, [sp, #-16]\n b 1b\n"
+        ".globl _endless_out\n_endless_out: ldr x11, [sp, #-16]\n cmp x11, x9\n csel x9, x9, xzr, eq\n add x0, x9, x10\n ret\n");
+static void on_away(int s, siginfo_t *i, void *p) {
+    ucontext_t *u = p;
+    u->uc_mcontext->__ss.__pc = (unsigned long)endless_out;
+    u->uc_mcontext->__ss.__x[10] = 7;
+}
+#else
+__asm__(".globl _endless\n_endless: xor %eax, %eax\n1: inc %rax\n mov %rdi, -16(%rsp)\n jmp 1b\n"
+        ".globl _endless_out\n_endless_out: cmp -16(%rsp), %rdi\n jne 2f\n add %rdi, %rax\n2: ret\n");
+static void on_away(int s, siginfo_t *i, void *p) {
+    ucontext_t *u = p;
+    u->uc_mcontext->__ss.__rip = (unsigned long)endless_out;
+    u->uc_mcontext->__ss.__rax = 7;
+}
+#endif
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
 #if defined(__x86_64__)
@@ -195,6 +216,16 @@ int main(void) {
     sigaction(SIGALRM, &there, NULL); raise(SIGALRM);
     CHECK(where && !(where > other && where < other + sizeof other));
     CHECK(!sigaltstack(&none, NULL));
+
+    /* The handler gets the registers of the loop and may send it somewhere else, as Go does. */
+    struct sigaction away = {0};
+    away.sa_sigaction = on_away; away.sa_flags = SA_SIGINFO;
+    sigaction(SIGALRM, &away, NULL);
+    for (int i = 0; i < 20; i++) {
+        struct itimerval soon = {{0, 0}, {0, 3000 + i * 100}};
+        setitimer(ITIMER_REAL, &soon, NULL);
+        CHECK(endless(1000 + i) == 1000 + i + 7);
+    }
 
     /* The default action ends a program that computes. */
     pid_t p = fork();

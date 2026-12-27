@@ -1,5 +1,5 @@
-//! Faults of translated instructions. Java, .NET, Go and others catch their
-//! own ones: the handler runs like on macOS, with the registers as they were
+//! Faults of translated instructions, and signals that arrive between them. Java,
+//! .NET, Go and others catch their own ones, and stop their threads with a signal: the handler runs like on macOS, with the registers as they were
 //! before the instruction, and may change them.
 use super::{a64_fault, a64_get, a64_set, end, Thread, CURRENT, LINK, PC, SP, STATE};
 use crate::sys::{exception, signal::{Fault, Link}};
@@ -58,10 +58,11 @@ struct Frame {
     info: [u64; 14],
     link: Link,
 }
-/// Starts the handler for a fault of the instruction at PC. The program goes
+/// Starts the handler for a fault of the instruction at PC, or for a signal that
+/// arrived there. The program goes
 /// on where the handler says, or leaves it with `longjmp`.
 pub(super) unsafe fn start_handler(t: &Thread, f: Fault) -> bool {
-    let Some((handler, stack, mask)) = crate::sys::signal::begin_handler(f.signal, t.x(SP) as usize) else {
+    let Some((handler, stack, mask)) = crate::sys::signal::begin_handler(f.signal, !f.is_sent(), t.x(SP) as usize) else {
         return false;
     };
     let frame = ((stack - 128 - std::mem::size_of::<Frame>()) & !15) as *mut Frame;
@@ -76,7 +77,7 @@ pub(super) unsafe fn start_handler(t: &Thread, f: Fault) -> bool {
     info[3] = f.address as u64;
     frame.write(Frame {
         address: f.address as u64,
-        syndrome: 0x9200_0006 | (f.write as u32) << 6,
+        syndrome: if f.is_sent() { 0 } else { 0x9200_0006 | (f.write as u32) << 6 },
         exception: 0,
         x: std::array::from_fn(|n| t.x(n)),
         flags: state[0],
