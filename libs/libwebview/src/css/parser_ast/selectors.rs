@@ -248,8 +248,9 @@ fn parse_simple_selector_ast(input: &str) -> Option<CssSimpleSelectorAst> {
                 }
             }
             b'[' => {
-                if let Some(attr) = parse_attr_selector_ast(input, &mut i) {
-                    attrs.push(attr);
+                match parse_attr_selector_ast(input, &mut i) {
+                    Some(attr) => attrs.push(attr),
+                    None => pseudo_classes.push(CssPseudoClassAst::Malformed),
                 }
             }
             b':' if i + 1 < bytes.len() && bytes[i + 1] == b':' => {
@@ -324,76 +325,74 @@ fn parse_simple_selector_ast(input: &str) -> Option<CssSimpleSelectorAst> {
     }
 }
 
+/// An attribute selector, with `i` behind it afterwards. None if it breaks
+/// the grammar (https://www.w3.org/TR/selectors-4/#attribute-selectors).
 fn parse_attr_selector_ast(input: &str, i: &mut usize) -> Option<CssAttrSelectorAst> {
     let bytes = input.as_bytes();
+    let selector = attr_selector_inside(input, i);
+    if selector.is_none() {
+        while *i < bytes.len() && bytes[*i] != b']' {
+            *i = if bytes[*i] == b'\\' { escape_end(bytes, *i) } else { *i + 1 };
+        }
+        *i = (*i + 1).min(bytes.len());
+    }
+    selector
+}
+
+fn attr_selector_inside(input: &str, i: &mut usize) -> Option<CssAttrSelectorAst> {
+    let bytes = input.as_bytes();
+    let at = |i: usize| bytes.get(i).copied();
+    // The end of the text closes the bracket too.
+    let closes = |i: &mut usize| match at(*i) {
+        Some(b']') => {
+            *i += 1;
+            true
+        }
+        byte => byte.is_none(),
+    };
     *i += 1;
     skip_inline_selector_whitespace(input, i);
+    if starts_with_at(bytes, *i, b"*|") {
+        *i += 2;
+    } else if at(*i) == Some(b'|') {
+        *i += 1;
+    }
     let name = read_ident_at(input, i);
     if name.is_empty() {
-        while *i < bytes.len() && bytes[*i] != b']' {
-            *i += 1;
-        }
-        if *i < bytes.len() && bytes[*i] == b']' {
-            *i += 1;
-        }
         return None;
     }
-
     skip_inline_selector_whitespace(input, i);
-    if *i < bytes.len() && bytes[*i] == b']' {
-        *i += 1;
-        return Some(CssAttrSelectorAst {
-            name,
-            op: CssAttrOpAst::Exists,
-            value: None,
-        });
+    if closes(i) {
+        return Some(CssAttrSelectorAst { name, op: CssAttrOpAst::Exists, value: None });
     }
-
-    let op = if starts_with_at(bytes, *i, b"~=") {
-        *i += 2;
-        CssAttrOpAst::Contains
-    } else if starts_with_at(bytes, *i, b"^=") {
-        *i += 2;
-        CssAttrOpAst::Prefix
-    } else if starts_with_at(bytes, *i, b"$=") {
-        *i += 2;
-        CssAttrOpAst::Suffix
-    } else if starts_with_at(bytes, *i, b"*=") {
-        *i += 2;
-        CssAttrOpAst::Substring
-    } else if starts_with_at(bytes, *i, b"|=") {
-        *i += 2;
-        CssAttrOpAst::DashMatch
-    } else if *i < bytes.len() && bytes[*i] == b'=' {
+    let op = match at(*i)? {
+        b'=' => CssAttrOpAst::Exact,
+        b'~' => CssAttrOpAst::Contains,
+        b'^' => CssAttrOpAst::Prefix,
+        b'$' => CssAttrOpAst::Suffix,
+        b'*' => CssAttrOpAst::Substring,
+        b'|' => CssAttrOpAst::DashMatch,
+        _ => return None,
+    };
+    if at(*i) != Some(b'=') {
         *i += 1;
-        CssAttrOpAst::Exact
-    } else {
-        while *i < bytes.len() && bytes[*i] != b']' {
-            *i += 1;
-        }
-        if *i < bytes.len() && bytes[*i] == b']' {
-            *i += 1;
-        }
+    }
+    if at(*i) != Some(b'=') {
         return None;
-    };
-
-    skip_inline_selector_whitespace(input, i);
-    let value = if *i < bytes.len() && (bytes[*i] == b'"' || bytes[*i] == b'\'') {
-        read_quoted_string_at(input, i)
-    } else {
-        read_ident_at(input, i)
-    };
-
-    skip_inline_selector_whitespace(input, i);
-    if *i < bytes.len() && bytes[*i] == b']' {
-        *i += 1;
     }
-
-    Some(CssAttrSelectorAst {
-        name,
-        op,
-        value: Some(value),
-    })
+    *i += 1;
+    skip_inline_selector_whitespace(input, i);
+    let value = match at(*i)? {
+        b'"' | b'\'' => read_quoted_string_at(input, i),
+        byte if byte.is_ascii_digit() => return None,
+        _ => Some(read_ident_at(input, i)).filter(|value| !value.is_empty())?,
+    };
+    skip_inline_selector_whitespace(input, i);
+    if matches!(at(*i), Some(b'i' | b'I' | b's' | b'S')) {
+        *i += 1;
+        skip_inline_selector_whitespace(input, i);
+    }
+    closes(i).then_some(CssAttrSelectorAst { name, op, value: Some(value) })
 }
 
 fn parse_pseudo_class_ast_from_name(

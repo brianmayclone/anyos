@@ -130,6 +130,8 @@ enum CssPseudoClassAst {
     Default,
     Indeterminate,
     Unsupported,
+    /// Against the grammar, so the whole list of selectors is invalid.
+    Malformed,
 }
 
 #[derive(Clone, Debug)]

@@ -14,7 +14,12 @@ fn lower_qualified_rule_ast(node: &CssQualifiedRuleNode, around: &Surroundings, 
         Some(parent) => combine_nested_selector_preludes(parent, &node.prelude),
         None => node.prelude.clone(),
     };
-    let selectors = lower_selector_list_ast(&parse_selector_list_ast(&prelude));
+    let list = parse_selector_list_ast(&prelude);
+    // Selectors 4, 3.9: one invalid selector makes the list invalid.
+    if list.iter().any(is_malformed) {
+        return;
+    }
+    let selectors = lower_selector_list_ast(&list);
     if selectors.is_empty() {
         return;
     }
@@ -26,6 +31,11 @@ fn lower_qualified_rule_ast(node: &CssQualifiedRuleNode, around: &Surroundings, 
         let inner = Surroundings { parent: Some(prelude), ..around.clone() };
         lower_ast_items(&node.block.items, &inner, sheet);
     }
+}
+
+fn is_malformed(selector: &CssSelectorAst) -> bool {
+    let bad = |part: &CssSimpleSelectorAst| part.pseudo_classes.iter().any(|p| matches!(p, CssPseudoClassAst::Malformed));
+    bad(&selector.first) || selector.rest.iter().any(|(_, part)| bad(part))
 }
 
 fn combine_nested_selector_preludes(parent_prelude: &str, nested_prelude: &str) -> String {
@@ -298,7 +308,7 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::OutOfRange => PseudoClass::OutOfRange,
         CssPseudoClassAst::Default => PseudoClass::Default,
         CssPseudoClassAst::Indeterminate => PseudoClass::Indeterminate,
-        CssPseudoClassAst::Unsupported => PseudoClass::Unsupported,
+        CssPseudoClassAst::Unsupported | CssPseudoClassAst::Malformed => PseudoClass::Unsupported,
     })
 }
 
@@ -365,5 +375,19 @@ mod stylesheet_selector_tests {
             .declarations
             .iter()
             .any(|d| d.property == Property::Display));
+    }
+}
+
+#[cfg(test)]
+mod attribute_grammar {
+    #[test]
+    fn a_broken_attribute_selector_drops_the_rule() {
+        let rules = |css: &str| crate::css::parse_stylesheet(css).rules.len();
+        for bad in [".a[\\:has\\(.open\\)]", ".a[x y], .a", ".a[x=1]", ".a[]", ".a[x=]", "[x!=y]", ".a[x=y z]"] {
+            assert_eq!(rules(&alloc::format!("{bad} {{ color: red }}")), 0, "{bad}");
+        }
+        for good in [".a[\\:has\\(x\\)]", "[ x ]", "[x=y i]", "[x = 'a]b' s]", "[*|x|=y]", "[x~=\\31 0]", "[x$='']", ":is([x y], .b)"] {
+            assert_eq!(rules(&alloc::format!("{good} {{ color: red }}")), 1, "{good}");
+        }
     }
 }
