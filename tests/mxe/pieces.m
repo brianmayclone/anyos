@@ -48,6 +48,11 @@ int main(void) {
         NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)]; [field setFormatter:[[NSNumberFormatter alloc] init]]; [field setObjectValue:@12]; CHECK([[field stringValue] isEqual:@"12"]); [field setStringValue:@"34"]; CHECK([[field objectValue] isEqual:@34]);
         NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 300, 300)]; [[box contentView] addSubview:field]; [box sizeToFit]; CHECK([box frame].size.width < 200 && [box frame].size.width >= 80);
         NSTableView *grid = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; for (NSString *n in @[@"a", @"b"]) { NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:n]; [c setWidth:50]; [grid addTableColumn:c]; } CHECK([grid rectOfColumn:1].origin.x == 50 && [grid rectOfColumn:1].size.width == 50 && NSIsEmptyRect([grid rectOfColumn:2]));
+        // A type of the clipboard that nobody declared still gets a name, and the name leads back to it.
+        extern CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef, CFStringRef, CFStringRef), UTTypeCopyPreferredTagWithClass(CFStringRef, CFStringRef);
+        const CFStringRef board = CFSTR("com.apple.nspboard-type"); CFStringRef own = UTTypeCreatePreferredIdentifierForTag(board, CFSTR("MozillaTestType"), NULL), back = own ? UTTypeCopyPreferredTagWithClass(own, board) : NULL;
+        CHECK(own && CFStringHasPrefix(own, CFSTR("dyn."))); CHECK(back && CFEqual(back, CFSTR("MozillaTestType")));
+        CFStringRef plain = UTTypeCreatePreferredIdentifierForTag(board, CFSTR("NSStringPboardType"), NULL); CHECK(plain && CFEqual(plain, CFSTR("public.utf8-plain-text")));
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }
     return failures != 0;

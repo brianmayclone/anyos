@@ -1,6 +1,7 @@
 // Small helpers of the services for files and programs.
+#import "CoreServices/dynamictypes.h"
 #import <Foundation/Foundation.h>
-extern const CFStringRef kUTTagClassFilenameExtension, kUTTagClassMIMEType, kUTTagClassOSType; // typenames.m
+extern const CFStringRef kUTTagClassFilenameExtension, kUTTagClassMIMEType, kUTTagClassOSType, kUTTagClassNSPboardType; // typenames.m
 #define NAME(k, v) const CFStringRef k = CFSTR(v);
 NAME(kLSQuarantineTypeKey, "LSQuarantineType") NAME(kLSQuarantineAgentNameKey, "LSQuarantineAgentName") NAME(kLSQuarantineOriginURLKey, "LSQuarantineOriginURL") NAME(kLSQuarantineDataURLKey, "LSQuarantineDataURL") NAME(kLSQuarantineTypeWebDownload, "LSQuarantineTypeWebDownload") NAME(kLSQuarantineTypeOtherDownload, "LSQuarantineTypeOtherDownload")
 OSStatus CSBackupSetItemExcluded(CFURLRef u, Boolean y, Boolean by) { return 0; }
@@ -11,8 +12,20 @@ Boolean UTTypeEqual(CFStringRef a, CFStringRef b) { return a && b && CFStringCom
 @end
 static id type(CFStringRef n) { return [NSClassFromString(@"UTType") typeWithIdentifier:(id)n]; }
 Boolean UTTypeConformsTo(CFStringRef a, CFStringRef b) { return UTTypeEqual(a, b) || [type(a) conformsToType:type(b)]; }
-CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef k, CFStringRef v, CFStringRef above) { Class c = NSClassFromString(@"UTType"); return (CFStringRef)[[(CFEqual(k, kUTTagClassMIMEType) ? [c typeWithMIMEType:(id)v] : [c typeWithFilenameExtension:(id)v]) identifier] copy]; }
-CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef n, CFStringRef k) { return (CFStringRef)[(CFEqual(k, kUTTagClassMIMEType) ? [type(n) preferredMIMEType] : [type(n) preferredFilenameExtension]) copy]; }
+// The names of the clipboard before types had identifiers.
+static NSString *clipboard_type(NSString *v) {
+  NSDictionary *d = @{@"NSStringPboardType": @"public.utf8-plain-text", @"NSRTFPboardType": @"public.rtf", @"NSTIFFPboardType": @"public.tiff", @"Apple PDF pasteboard type": @"com.adobe.pdf", @"Apple PNG pasteboard type": @"public.png", @"Apple HTML pasteboard type": @"public.html", @"NeXT Rich Text Format v1.0 pasteboard type": @"public.rtf", @"NeXT TIFF v4.0 pasteboard type": @"public.tiff", @"NSURLPboardType": @"public.url"};
+  return [d objectForKey:v];
+}
+CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef k, CFStringRef v, CFStringRef above) {
+  if (!k || !v) return NULL; Class c = NSClassFromString(@"UTType");
+  NSString *n = CFEqual(k, kUTTagClassMIMEType) ? [[c typeWithMIMEType:(id)v] identifier] : CFEqual(k, kUTTagClassFilenameExtension) ? [[c typeWithFilenameExtension:(id)v] identifier] : CFEqual(k, kUTTagClassNSPboardType) ? clipboard_type((id)v) : nil;
+  return (CFStringRef)(n ? [n copy] : dynamic_type((id)k, (id)v));
+}
+CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef n, CFStringRef k) {
+  if (!n || !k) return NULL; NSString *t = CFEqual(k, kUTTagClassMIMEType) ? [type(n) preferredMIMEType] : CFEqual(k, kUTTagClassFilenameExtension) ? [type(n) preferredFilenameExtension] : nil;
+  return (CFStringRef)[(t ? t : dynamic_tag((id)n, (id)k)) copy];
+}
 
 // Encodings of the Text Encoding Converter. Its numbers are those of
 // CFStringEncoding; variant 2 of Unicode means decomposed characters.
