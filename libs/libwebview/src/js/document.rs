@@ -550,7 +550,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     );
     obj.set(
         String::from("compatMode"),
-        JsValue::String(String::from("CSS1Compat").into()),
+        JsValue::String(if dom.quirks() { "BackCompat" } else { "CSS1Compat" }.into()),
     );
     obj.set(String::from("defaultView"), JsValue::Null);
     obj.set(String::from("currentScript"), JsValue::Null);

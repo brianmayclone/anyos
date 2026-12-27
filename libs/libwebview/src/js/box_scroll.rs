@@ -18,7 +18,7 @@ fn is_page(bridge: &DomBridge, node: i64) -> bool {
         Some(Tag::Html) => dom.nodes[id].parent.is_none(),
         Some(Tag::Body) => {
             let scrolls = |id: usize| bridge.geometry.controls.get(id).is_some_and(|style| !style.shows_overflow());
-            !dom.has_doctype || scrolls(id) && dom.nodes[id].parent.is_some_and(scrolls)
+            dom.quirks() || scrolls(id) && dom.nodes[id].parent.is_some_and(scrolls)
         }
         _ => false,
     })

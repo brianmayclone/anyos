@@ -1457,7 +1457,7 @@ pub fn layout_with_budget(
         style,
         (viewport_width, viewport_height),
         root.padding.top + root.padding.bottom + root.border_top_width + root.border_bottom_width,
-        dom.has_doctype,
+        !dom.quirks(),
     );
     let body_definite_h = own_height.definite();
 

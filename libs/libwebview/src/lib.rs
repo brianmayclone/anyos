@@ -75,6 +75,7 @@ mod nodes;
 pub mod sandbox;
 mod scroll_anchor;
 mod sheet_nodes;
+mod doctype;
 pub mod dom;
 pub mod file_input;
 mod fonts;
