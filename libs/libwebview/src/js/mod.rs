@@ -80,6 +80,7 @@ use crate::style::{apply_timing, TimingFunction, TransitionDef};
 
 pub(crate) use late::LateReply;
 pub(crate) use element::live_frame::same_origin;
+pub use storage::{folder as storage_folder, forget_sessions};
 pub use transport::{Destination, FirstPartyCookies, Referrer, ReferrerPolicy, ScriptRequest, ScriptResponse};
 
 /// Optional progressive Fetch transport. The callback receives the

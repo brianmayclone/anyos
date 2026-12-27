@@ -1053,8 +1053,9 @@ fn script_load(
     let origin = request.origin.as_deref().unwrap_or(if request.cross_origin { script_cache::NO_CORS } else { "" });
     let key = script_key(&url);
     let mut epoch = 0;
-    // No cookies went out with it, so everyone gets the same answer.
-    let fetched = request.allow_cache && request.destination == Destination::Page
+    // Without cookies everyone gets the same answer.
+    let personal = request.first_party.is_some() && from_same_site(request, &url);
+    let fetched = request.allow_cache && request.destination == Destination::Page && !personal
         && request.method == "GET" && request.cross_origin && request.headers.is_empty();
     let cache = if fetched { core::ptr::addr_of_mut!(FETCH_CACHE) } else { core::ptr::addr_of_mut!(CLASSIC_CACHE) };
     if classic || fetched {
@@ -1101,6 +1102,13 @@ fn script_load(
         }
     }
     Some(script_response(response.status, &response.headers, response.body))
+}
+
+/// Whether the page that asks belongs to the site of `url`. Ports don't matter.
+fn from_same_site(request: &libwebview::js::ScriptRequest, url: &Url) -> bool {
+    request.origin.as_deref().and_then(|origin| parse_url(origin).ok()).is_some_and(|source| {
+        source.scheme == url.scheme && libpublicsuffix::same_site(&source.host, &url.host)
+    })
 }
 
 fn script_response(status: u16, raw: &str, body: Vec<u8>) -> libwebview::js::ScriptResponse {
@@ -1288,7 +1296,7 @@ fn fetch_once(
 
         if destination != FetchDestination::SameOriginGet {
             cookies.store_from_headers(header_str, &current);
-        } else if let Some(request) = script.filter(|r| !r.cross_origin && r.destination == Destination::Page) {
+        } else if let Some(request) = script.filter(|r| r.destination == Destination::Page) {
             if let Some(first_party) = &request.first_party {
                 first_party.response(&request.url, header_str);
             }
@@ -2020,10 +2028,7 @@ fn build_request_with_method(
         req.push_str("\r\nSec-Fetch-Site: ");
         req.push_str(if !script.cross_origin {
             "same-origin"
-        } else if script.origin.as_deref().and_then(|origin| parse_url(origin).ok())
-            .is_some_and(|source| source.scheme == url.scheme && source.host.eq_ignore_ascii_case(&url.host))
-        {
-            // Different ports on one scheme and host are still same-site.
+        } else if from_same_site(script, url) {
             "same-site"
         } else {
             "cross-site"
@@ -2064,7 +2069,7 @@ fn build_request_with_method(
     let is_secure = url.scheme == "https";
     let header = if let Some(request) = script {
         request.first_party.as_ref()
-            .filter(|_| !request.cross_origin && request.destination == Destination::Page)
+            .filter(|_| request.destination == Destination::Page)
             .and_then(|jar| jar.request(&request.url))
     } else if destination == FetchDestination::Document {
         cookies.navigation_header(url, method)

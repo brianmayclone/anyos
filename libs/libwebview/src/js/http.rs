@@ -559,7 +559,9 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         return None;
     }
     let headers = request_headers(options.headers, no_cors, body.content_type)?;
-    let first_party = if !cross_origin && !options.omit_credentials {
+    // The jar gives nothing to other sites, so this only adds other hosts of
+    // the same site.
+    let first_party = if !options.omit_credentials && (!cross_origin || options.include_credentials) {
         handler.first_party.clone()
     } else {
         None
@@ -1211,7 +1213,8 @@ mod tests {
         let base = "https://example.test/index.html";
         runtime.set_script_transport(base, |req| {
             assert_eq!(req.first_party.is_some(), matches!(req.url.as_str(),
-                "https://example.test/default" | "https://example.test/clone" | "https://example.test/xhr"));
+                "https://example.test/default" | "https://example.test/clone" | "https://example.test/xhr"
+                    | "https://example.test:444/other"));
             Some(ScriptResponse {
                 status: 200,
                 headers: vec![
@@ -1229,6 +1232,7 @@ mod tests {
             const copy = new Request('/clone', {credentials:'include'}).clone();
             fetch(copy).then(r => window.copyOK = copy.credentials === 'include' && r.ok);
             fetch('https://example.test:444/other', {credentials:'include'}).then(r => window.other = r.ok);
+            fetch('https://api.example.test/plain').then(r => window.plain = r.ok);
             const xhr = new XMLHttpRequest();
             xhr.open('GET', '/xhr', false); xhr.send();
             window.xhrOK = xhr.status === 200;
@@ -1238,7 +1242,7 @@ mod tests {
         "#)]);
         let win = runtime.engine.vm().get_global("window");
         assert_eq!(win.get_property("view").to_js_string(), "a=1");
-        for key in ["normal", "omit", "copyOK", "other", "xhrOK"] {
+        for key in ["normal", "omit", "copyOK", "other", "plain", "xhrOK"] {
             assert!(win.get_property(key).to_boolean(), "{key}");
         }
         for key in ["construct", "rejected"] {

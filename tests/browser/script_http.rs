@@ -66,8 +66,10 @@ mod net {
         sync::Mutex,
     };
     static SOCKET: Mutex<Option<TcpStream>> = Mutex::new(None);
-    pub fn dns(_: &str, _: &mut [u8; 4]) -> u32 {
-        unreachable!()
+    pub fn dns(name: &str, ip: &mut [u8; 4]) -> u32 {
+        assert!(name.ends_with(".test"));
+        *ip = [127, 0, 0, 1];
+        0
     }
     pub fn tcp_connect(ip: &[u8; 4], port: u16, _: u32) -> u32 {
         let Ok(sock) = TcpStream::connect((std::net::Ipv4Addr::from(*ip), port)) else { return u32::MAX };
@@ -634,4 +636,48 @@ fn a_silent_connection_gets_a_second_chance() {
     let url = http::parse_url(&format!("{base}/a.woff2")).ok().unwrap();
     let response = http::fetch(&url, &mut http::CookieJar::new(), &mut http::ConnPool::new());
     assert!(response.is_ok_and(|response| response.body == b"font"));
+}
+
+/// Other hosts of the page's site get and set its cookies, other sites do not.
+#[test]
+fn hosts_of_one_site_share_cookies() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let worker = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        while seen.len() < 3 {
+            let mut socket = server.accept().unwrap().0;
+            let fields: Vec<String> = BufReader::new(&socket).lines().map_while(Result::ok)
+                .take_while(|line| !line.is_empty()).collect();
+            let find = |name: &str| fields.iter().find_map(|line| line.strip_prefix(name)).unwrap_or("").to_string();
+            seen.push((find("Cookie: "), find("Sec-Fetch-Site: ")));
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=60\r\nAccess-Control-Allow-Origin: *\r\n\
+                Set-Cookie: id=7; Domain=site.test; Path=/; HttpOnly\r\nConnection: close\r\n\r\nok").unwrap();
+        }
+        seen
+    });
+    let jar = http::CookieJar::new();
+    let page = http::parse_url("http://www.site.test/").ok().unwrap();
+    let mut request = libwebview::js::ScriptRequest {
+        first_party: Some(jar.for_document(&page)),
+        referrer: Default::default(),
+        method: "GET".into(),
+        url: format!("http://api.site.test:{port}/id"),
+        headers: Vec::new(),
+        body: Vec::new(),
+        origin: Some("http://www.site.test".into()),
+        cross_origin: true,
+        no_cors: false,
+        destination: libwebview::js::Destination::Page,
+        allow_cache: true,
+    };
+    for _ in 0..2 {
+        assert_eq!(http::script_request(&request).unwrap().body, b"ok");
+    }
+    request.url = format!("http://api.other.test:{port}/id");
+    http::script_request(&request).unwrap();
+    let seen = worker.join().unwrap();
+    let seen: Vec<_> = seen.iter().map(|(cookie, site)| (cookie.as_str(), site.as_str())).collect();
+    assert_eq!(seen, [("", "same-site"), ("id=7", "same-site"), ("", "cross-site")]);
 }

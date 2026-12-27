@@ -73,6 +73,7 @@ mod deflate {
     pub(crate) use libzip::zlib::zlib_decompress as decompress_zlib;
 }
 mod devtools;
+mod cookie_file;
 mod disk_writer;
 mod debugger;
 mod http;
@@ -3712,7 +3713,7 @@ fn main() {
             devtools,
             tabs: vec![initial_tab],
             active_tab: 0,
-            cookies: http::CookieJar::new(),
+            cookies: cookie_file::open(),
             conn_pool: http::ConnPool::new(),
             sockets: Vec::new(),
             event_streams: Vec::new(),
@@ -3969,5 +3970,6 @@ fn main() {
     }
     crate::surf_log!("[surf] entering event loop");
     ui_lib::run();
+    cookie_file::finish();
     anyos_std::process::exit(0);
 }

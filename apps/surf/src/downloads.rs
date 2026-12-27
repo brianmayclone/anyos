@@ -390,6 +390,7 @@ fn close_panel() {
 pub(crate) fn quit() {
     let running = all().items.iter().filter(|i| i.running()).count();
     if running == 0 {
+        crate::cookie_file::finish();
         return ui::quit();
     }
     ui::MessageBox::confirm(t("Quit and cancel the downloads?"), t("Files that are not complete are deleted."), t("Quit"), || {
@@ -397,6 +398,7 @@ pub(crate) fn quit() {
             item.shared.target.cancelled.store(true, Relaxed);
             fs::unlink(&item.part);
         }
+        crate::cookie_file::finish();
         ui::quit();
     });
 }

@@ -13,7 +13,7 @@ use crate::state;
 pub fn open_settings() {
     let st = state();
 
-    let win = ui_lib::Window::new(i18n::t("Settings"), -1, -1, 500, 336);
+    let win = ui_lib::Window::new(i18n::t("Settings"), -1, -1, 500, 386);
 
     // ── General section ──
     let panel = ui_lib::View::new();
@@ -95,6 +95,19 @@ pub fn open_settings() {
     lbl_js_hint.set_size(405, 18);
     lbl_js_hint.set_font_size(11);
     panel.add(&lbl_js_hint);
+
+    let btn_data = ui_lib::Button::new(i18n::t("Delete Website Data"));
+    btn_data.set_position(16, 270);
+    btn_data.set_size(200, 28);
+    btn_data.on_click(|_| {
+        ui_lib::MessageBox::confirm(
+            i18n::t("Delete the data of all websites?"),
+            i18n::t("You will be signed out everywhere."),
+            i18n::t("Delete"),
+            || crate::cookie_file::delete_all(&state().cookies),
+        );
+    });
+    panel.add(&btn_data);
 
     // ── Buttons ──
     let btn_bar = ui_lib::View::new();

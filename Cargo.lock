@@ -2228,6 +2228,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpublicsuffix"
+version = "0.1.0"
+
+[[package]]
 name = "libregex"
 version = "0.1.0"
 
@@ -2382,6 +2386,7 @@ dependencies = [
  "libgpu",
  "libjs",
  "libmailcrypt",
+ "libpublicsuffix",
  "libstd",
  "libtls",
  "p256",
@@ -3568,6 +3573,7 @@ dependencies = [
  "libconf_schema",
  "libfont_client",
  "libimage_client",
+ "libpublicsuffix",
  "libsvg_client",
  "libtls",
  "libvideo",

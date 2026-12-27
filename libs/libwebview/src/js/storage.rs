@@ -14,6 +14,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(not(feature = "host"))]
 use libstd::sync::Mutex;
@@ -28,8 +29,18 @@ use super::arg_string;
 
 type Items<T> = Vec<(T, T)>;
 
-/// The `sessionStorage` items of a browser tab by origin.
-pub(crate) type Session = Arc<Mutex<BTreeMap<String, Items<String>>>>;
+/// The `sessionStorage` items of a browser tab by origin, each with the value
+/// that `FORGOTTEN` had.
+pub(crate) type Session = Arc<Mutex<BTreeMap<String, (u32, Items<String>)>>>;
+
+/// How often the user deleted the data of all websites. Tabs may be busy at
+/// that time, so older items stay where they are and count as gone.
+static FORGOTTEN: AtomicU32 = AtomicU32::new(0);
+
+/// Forget the `sessionStorage` of all tabs.
+pub fn forget_sessions() {
+    FORGOTTEN.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Keys and values of an origin may take this many bytes.
 const QUOTA: usize = 5 * 1024 * 1024;
@@ -207,7 +218,10 @@ impl Place {
         match self {
             Self::File(path) => anyos_std::fs::read_to_string(path).map(|text| parse(&text)).unwrap_or_default(),
             Self::Session(session, origin) => {
-                session.lock().ok().and_then(|session| session.get(origin).cloned()).unwrap_or_default()
+                let time = FORGOTTEN.load(Ordering::Relaxed);
+                let session = session.lock().ok();
+                let items = session.as_ref().and_then(|session| session.get(origin)).filter(|(then, _)| *then == time);
+                items.map(|(_, items)| items.clone()).unwrap_or_default()
             }
         }
     }
@@ -219,7 +233,7 @@ impl Place {
             }
             Self::Session(session, origin) => {
                 if let Ok(mut session) = session.lock() {
-                    session.insert(origin.clone(), items);
+                    session.insert(origin.clone(), (FORGOTTEN.load(Ordering::Relaxed), items));
                 }
             }
         }
@@ -303,13 +317,13 @@ impl Areas {
 }
 
 #[cfg(feature = "host")]
-fn folder() -> String {
+pub fn folder() -> String {
     String::from("/tmp")
 }
 
 /// In the home folder, out of the reach of other users.
 #[cfg(not(feature = "host"))]
-fn folder() -> String {
+pub fn folder() -> String {
     let mut buffer = [0u8; 256];
     let text = |buffer: &[u8], length: u32| {
         let text = buffer.get(..length as usize).and_then(|text| core::str::from_utf8(text).ok());
@@ -413,6 +427,12 @@ mod tests {
         run(&mut runtime, "delete localStorage.a");
         other.reset();
         assert_eq!(run(&mut other, "console.log(localStorage.getItem('a'), localStorage.c)"), "null 3");
+        // The user deletes the data of all websites, a tab stays open.
+        super::forget_sessions();
+        runtime.reset();
+        assert_eq!(run(&mut runtime, "console.log(sessionStorage.length); sessionStorage.d = 4"), "0");
+        runtime.reset();
+        assert_eq!(run(&mut runtime, "console.log(sessionStorage.length, sessionStorage.d)"), "1 4");
     }
 
     #[test]

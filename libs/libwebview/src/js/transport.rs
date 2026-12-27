@@ -2,7 +2,8 @@
 //! compiled by Surf's standalone loopback test without the JS engine.
 use alloc::{string::String, vec::Vec};
 
-/// Host-owned session, bound to one document origin. Never expose the
+/// Host-owned session, bound to the site of one document: `request` and
+/// `response` ignore addresses of other sites. Never expose the
 /// network view to JS; only document() may return script-readable values.
 pub trait FirstPartyCookies: Send + Sync {
     fn document(&self, set: Option<&str>) -> String;
@@ -19,7 +20,7 @@ pub struct ScriptRequest {
     pub origin: Option<String>,
     /// Where the request comes from, see [`Referrer::header`].
     pub referrer: Referrer,
-    /// Absent for cross-origin, credential-omitting or untrusted requests.
+    /// Absent for cross-origin (unless the page includes them), credential-omitting or untrusted requests.
     pub first_party: Option<alloc::sync::Arc<dyn FirstPartyCookies>>,
     pub cross_origin: bool,
     pub no_cors: bool,
@@ -162,20 +163,18 @@ impl Referrer {
         Some(value)
     }
 
-    /// Value of the Sec-Fetch-Site field. Hosts count as one site only if
-    /// one contains the other, as there is no list of public suffixes.
+    /// Value of the Sec-Fetch-Site field.
     pub fn relation(&self, target: &str) -> &'static str {
         let (Some((scheme, host, _)), Some((to_scheme, to_host, _))) = (site(&self.document), site(target)) else {
             return "none";
         };
         let name = |host: &str| host.split(':').next().unwrap_or("").to_ascii_lowercase();
         let (from, to) = (name(host), name(to_host));
-        let below = |inner: &str, outer: &str| inner.strip_suffix(outer).is_some_and(|rest| rest.ends_with('.'));
         if !scheme.eq_ignore_ascii_case(to_scheme) {
             "cross-site"
         } else if host.eq_ignore_ascii_case(to_host) {
             "same-origin"
-        } else if from == to || below(&from, &to) || below(&to, &from) {
+        } else if libpublicsuffix::same_site(&from, &to) {
             "same-site"
         } else {
             "cross-site"

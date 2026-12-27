@@ -8,6 +8,7 @@ anyos_std = { path = "../stdlib" }
 libdns = { path = "../libdns" }
 libanyui_client = { path = "../libanyui_client" }
 libfont_client = { path = "../libfont_client" }
+libpublicsuffix = { path = "../libpublicsuffix" }
 libjs = { path = "../libjs" }
 # The calculations of `crypto.subtle`.
 libtls = { path = "../libtls" }

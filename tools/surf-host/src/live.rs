@@ -23,9 +23,9 @@ struct Session {
 }
 
 impl Session {
-    fn same_host(&self, address: &str) -> bool {
+    fn same_site(&self, address: &str) -> bool {
         match (parse_host_url(address), parse_host_url(&self.document)) {
-            (Some(a), Some(b)) => a.scheme == b.scheme && a.host == b.host,
+            (Some(a), Some(b)) => a.scheme == b.scheme && libpublicsuffix::same_site(&a.host, &b.host),
             _ => false,
         }
     }
@@ -41,14 +41,14 @@ impl FirstPartyCookies for Session {
     }
 
     fn request(&self, address: &str) -> Option<String> {
-        if !self.same_host(address) {
+        if !self.same_site(address) {
             return None;
         }
         self.jar.lock().unwrap().cookie_header_for_url(address)
     }
 
     fn response(&self, address: &str, headers: &str) {
-        if !self.same_host(address) {
+        if !self.same_site(address) {
             return;
         }
         let Some(parts) = parse_host_url(address) else { return };

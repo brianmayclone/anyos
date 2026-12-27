@@ -18,6 +18,7 @@ const MAX_WAITING_BYTES: usize = 32 * 1024 * 1024;
 const STACK_BYTES: usize = 256 * 1024;
 const POLL_MS: u32 = 20;
 const RETIRE_AFTER: u32 = 5_000 / POLL_MS;
+const SAVE_COOKIES_AFTER: u32 = 1_000 / POLL_MS;
 
 struct Entry {
     key: String,
@@ -72,7 +73,12 @@ pub(crate) fn put(key: &str, body: &[u8], headers: &str) {
 
 fn run() {
     let mut idle = 0;
+    let mut rounds = 0u32;
     loop {
+        rounds = rounds.wrapping_add(1);
+        if rounds % SAVE_COOKIES_AFTER == 0 {
+            crate::cookie_file::save();
+        }
         let next = with_queue(|queue| {
             let entry = queue.entries.pop_front()?;
             queue.bytes -= entry.body.len() + entry.headers.len();

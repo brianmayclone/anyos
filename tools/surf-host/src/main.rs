@@ -76,6 +76,8 @@ struct HostCookie {
     path: String,
     secure: bool,
     http_only: bool,
+    /// Without the attribute `Domain`.
+    host_only: bool,
 }
 
 #[derive(Default)]
@@ -121,6 +123,7 @@ impl HostCookieJar {
         let mut path = default_cookie_path(request_path);
         let mut secure = false;
         let mut http_only = false;
+        let mut host_only = true;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
         let (mut max_age, mut expires) = (None, None);
 
@@ -139,6 +142,10 @@ impl HostCookieJar {
                 let val = val.trim().trim_matches('"');
                 if key.eq_ignore_ascii_case("domain") {
                     domain = val.trim_start_matches('.').to_ascii_lowercase();
+                    host_only = false;
+                    if !libpublicsuffix::same_site(&domain, request_host) || !domain_matches(request_host, &domain) {
+                        return;
+                    }
                 } else if key.eq_ignore_ascii_case("path") && val.starts_with('/') {
                     path = val.to_string();
                 } else if key.eq_ignore_ascii_case("max-age") {
@@ -173,6 +180,7 @@ impl HostCookieJar {
             path,
             secure,
             http_only,
+            host_only,
         });
     }
 
@@ -192,7 +200,7 @@ impl HostCookieJar {
             if cookie.http_only && !network {
                 continue;
             }
-            if !domain_matches(&parts.host, &cookie.domain) {
+            if !domain_matches(&parts.host, &cookie.domain) || cookie.host_only && parts.host != cookie.domain {
                 continue;
             }
             if !parts.path.starts_with(&cookie.path) {

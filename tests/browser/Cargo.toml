@@ -13,6 +13,7 @@ name = "script_http"
 path = "script_http.rs"
 
 [dependencies]
+libpublicsuffix = { path = "../../libs/libpublicsuffix" }
 libwebview = { path = "../../libs/libwebview", features = ["host"] }
 libfont = { path = "../../libs/libfont", features = ["host"] }
 

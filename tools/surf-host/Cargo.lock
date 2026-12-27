@@ -1865,6 +1865,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpublicsuffix"
+version = "0.1.0"
+
+[[package]]
 name = "libredox"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1921,6 +1925,7 @@ dependencies = [
  "libgpu",
  "libjs",
  "libmailcrypt",
+ "libpublicsuffix",
  "libstd",
  "libtls",
  "p256",
@@ -3089,6 +3094,7 @@ dependencies = [
  "libfont_client",
  "libimage",
  "libjs",
+ "libpublicsuffix",
  "libsvg",
  "libwebview",
  "minifb",
