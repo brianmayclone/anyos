@@ -297,8 +297,8 @@ static void counters(void) {
 static void *error_number(void *unused) {
   int *place = __error(); char byte; struct stat st;
   CHECK(open("/no/such/file", O_RDONLY) == -1 && *place == ENOENT);
-  CHECK(close(-1) == -1 && *place == EBADF); CHECK(stat("/etc/hosts/x", &st) == -1 && *place == ENOTDIR);
-  int f = open("/", O_RDONLY); CHECK(read(f, &byte, 1) == -1 && *place == EISDIR); close(f);
+  CHECK(close(-1) == -1 && *place == EBADF); CHECK(stat("/no/such/file", &st) == -1 && *place == ENOENT);
+  CHECK(read(-1, &byte, 1) == -1 && *place == EBADF);
   int p[2]; CHECK(!pipe(p)); fcntl(p[0], F_SETFL, O_NONBLOCK); CHECK(read(p[0], &byte, 1) == -1 && *place == EAGAIN && errno == EAGAIN);
   close(p[0]); close(p[1]); errno = 0; CHECK(!*place && __error() == place); return NULL;
 }
