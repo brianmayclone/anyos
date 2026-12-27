@@ -2,19 +2,19 @@
 
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
-Current releases from F-Droid and IzzyOnDroid, tested from 23 to 27 December 2026.
+Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 2026.
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-176 packages were tried, 71 of them games. The selection holds well-known apps
+189 packages were tried, 73 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 176 | 176 |
-| Games | 71 | 71 |
-| Apps | 105 | 105 |
-| Only with ARM64 code, translated | 35 | 35 |
+| All | 189 | 189 |
+| Games | 73 | 73 |
+| Apps | 116 | 116 |
+| Only with ARM64 code, translated | 37 | 37 |
 
 ## What the columns mean
 
@@ -103,6 +103,7 @@ tried. **✗** means that it did not get that far.
 | Idle Fantasy | 2.3.6 | x86-64 | ✓ | **✓** Created a character and sent it mining. |
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **✓** Started a journey as a war veteran and walked a few steps by keyboard. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
+| King Pong | 2.0.1 | none | ✓ | **✗** The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
 | Lichess | 0.32.4 | ARM64 | ✓ | **✓** Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **✓** 3D. Installed a game from the online catalogue, created a world and looked around in it. |
 | Ludo | 1.0.5 | x86-64 | ✓ | **✓** Rolled the dice in a game against three computer players. |
@@ -112,6 +113,7 @@ tried. **✗** means that it did not get that far.
 | Match 3 | 1.0.18 | x86-64 | ✓ | **✓** Swapped fruits in the first level and scored. |
 | Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **✓** Played a move against the computer, which answered. |
 | Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **✓** 3D. Started a custom game and built a turret. |
+| Minimal Primitives | 0.5.24 | none | ✓ | **✓** 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
 | Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **✓** Flutter. Moved the cube in the first level. |
 | MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
@@ -142,6 +144,7 @@ tried. **✗** means that it did not get that far.
 
 | Name | Version | Native code | Starts on the Linux host | In anyOS |
 |---|---|---|---|---|
+| 40C3 Schedule | 2.0.1 | x86-64 | ✓ | **✓** Loaded the timetable of the congress and opened a talk. |
 | Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
 | AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
@@ -183,6 +186,7 @@ tried. **✗** means that it did not get that far.
 | Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **✓** Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | Gramophone | 1.1.2 | x86-64 | ✓ | **✓** Asked for the music of the user, listed the songs with their covers and played one of them. |
 | Grit | 6.5.6 | x86-64 | ✓ | **✓** Added a task, it was still there after the second start. |
+| GrooveForge | 4.2.0 | x86-64 | ✓ | **✓** Flutter. Played notes on the keyboard with the mouse, they were in the recorded sound. |
 | Home Assistant | 2026.11.1-minimal | x86-64 | ✓ | **?** Searched the network for a server. It needs an own server. |
 | Immich | 3.4.3 | x86-64 | ✓ | **?** Flutter. Opened the settings. It needs an own server. |
 | Impress Remote | 2.6.1 | none | ✓ | **?** Opened the page to add a computer. No computer was connected. |
@@ -196,10 +200,12 @@ tried. **✗** means that it did not get that far.
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
 | Koler | 1.7.0 | x86-64 | ✓ | **?** Opened. It makes phone calls and shows contacts, AXE has neither. The app gets no access and says so. |
 | KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
+| LibreCrate | 0.7.0 | ARM64 | ✓ | **?** Set a password and opened the empty vault. No document was added yet. |
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **✓** Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
+| Linux Command Library | 4.9.3 | x86-64 | ✓ | **✓** Searched for a command and got the list of matches. |
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
@@ -215,7 +221,9 @@ tried. **✗** means that it did not get that far.
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Obtainium | 1.7.4 | ARM64 | ✓ | **✓** Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
+| Offline Currency Converter | 0.8.4 | x86-64 | ✓ | **✓** Loaded current rates and converted 25 dollars into euros. |
 | Open Camera | 1.57 | none | ✓ | **✓** Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
+| Open Keep | 6.6.0 | x86-64 | ✓ | **✓** Wrote a note, it was still there after the second start. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
@@ -223,11 +231,14 @@ tried. **✗** means that it did not get that far.
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | PaperCraft | 0.14.4 | ARM64 | ✓ | **✓** Created a notebook, opened it after a new start and drew a line with the mouse. |
+| PeerTube | 3.1.0 | x86-64 | ✓ | **✓** Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026. |
 | PennyWise | 2.29.0 | ARM64 | ✓ | **✓** Booked an expense by hand, it was still there after the second start. It cannot read bank messages, AXE has no SMS. |
 | Photok | 3.12.0 | x86-64 | ✓ | **✓** Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
 | qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
+| RapidSplit | 4.2.4 | none | ✓ | **✓** Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |
+| Simple Text Editor | 1.31.5 | none | ✓ | **✓** Wrote a text and saved it through the file dialog of anyOS. |
 | SimpleX Chat | 7.1.9 | ARM64 | ✓ | **?** Opened the page to create a profile. No profile was created. |
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
@@ -246,4 +257,6 @@ tried. **✗** means that it did not get that far.
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✓** Searched, opened the article of the day with its pictures and scrolled in it. |
 | Word Hunter Pocket | 1.2.7 | ARM64 | ✓ | **✓** Opened a German book and looked at a word in it. The first page takes about ten seconds. |
+| XFiles | 1.8.0 | x86-64 | ✓ | **✓** Created a folder, searched for a file and went through the storage. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |
+| Z2Term | 1.2.144 | ARM64 | ✓ | **✓** Ran commands and pipes in the shell of Android, wrote a file and read it again. Its download of a Linux system was not tried. |

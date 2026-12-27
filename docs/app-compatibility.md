@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**557 app and platform combinations** · 216 Linux · 56 Windows · 252 Android · 33 macOS
+**570 app and platform combinations** · 216 Linux · 56 Windows · 265 Android · 33 macOS
 
 Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -578,6 +578,19 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [TacticMaster 1.0.46](axe/apps.md) | Android · AXE | ? | ✓ | Played the right first move of a chess puzzle, the computer answered. |
 | [Time Tracking 1.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Checked in for work, the day shows the time. |
 | [Word Hunter Pocket 1.2.7](axe/apps.md) | Android · AXE | ? | ✓ | Opened a German book and looked at a word in it. The first page takes about ten seconds. |
+| [40C3 Schedule 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Loaded the timetable of the congress and opened a talk. |
+| [GrooveForge 4.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Played notes on the keyboard with the mouse, they were in the recorded sound. |
+| [King Pong 2.0.1](axe/apps.md) | Android · AXE | ? | ✗ | The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
+| [LibreCrate 0.7.0](axe/apps.md) | Android · AXE | ? | ? | Set a password and opened the empty vault. No document was added yet. |
+| [Linux Command Library 4.9.3](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a command and got the list of matches. |
+| [Minimal Primitives 0.5.24](axe/apps.md) | Android · AXE | ? | ✓ | 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
+| [Offline Currency Converter 0.8.4](axe/apps.md) | Android · AXE | ? | ✓ | Loaded current rates and converted 25 dollars into euros. |
+| [Open Keep 6.6.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |
+| [PeerTube 3.1.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026. |
+| [RapidSplit 4.2.4](axe/apps.md) | Android · AXE | ? | ✓ | Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
+| [Simple Text Editor 1.31.5](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a text and saved it through the file dialog of anyOS. |
+| [XFiles 1.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a folder, searched for a file and went through the storage. |
+| [Z2Term 1.2.144](axe/apps.md) | Android · AXE | ? | ✓ | Ran commands and pipes in the shell of Android, wrote a file and read it again. Its download of a Linux system was not tried. |
 
 ## macOS apps
 
