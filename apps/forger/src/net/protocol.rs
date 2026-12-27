@@ -34,7 +34,7 @@ use crate::tokamak::Yield as Burn;
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
 pub const VERSION: u16 = 34;
 /// TCP for the game, UDP to find it in the local network.
-pub const PORT: u16 = 25733;
+pub use super::rules::PORT;
 /// Longest frame a guest may send.
 pub const GUEST_FRAME: usize = 512;
 /// Longest frame a server may send.
