@@ -792,12 +792,17 @@ fn last_syscall_diag(cpu: usize) -> (u32, &'static str, &'static str) {
 fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) -> bool {
     crate::drivers::module::host::fault(frame);
     // Signals are numbered from 128 here.
-    if frame.int_no != 3 && crate::drivers::module::host::program_fault(frame, signal - 128) {
+    let number = signal.saturating_sub(128);
+    if frame.int_no != 3 && crate::drivers::module::host::program_fault(frame, number) {
         return true;
     }
     let rip = frame.rip;
     if frame.int_no != 3 && crate::task::debug::fault(frame, rip) {
         return true;
+    }
+    if frame.cs & 3 == 3 {
+        // This end does not go through exit_current.
+        crate::task::debug::exiting(crate::task::scheduler::linux_signal_exit(number));
     }
     let tid = crate::task::scheduler::debug_current_tid();
     // TID 0 = idle context

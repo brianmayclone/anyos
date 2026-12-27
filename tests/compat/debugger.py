@@ -106,9 +106,9 @@ def main():
             ("next", r"done"),
             ("set var code = 100", r""),
             ("continue", r"SIGSEGV.*volatile int \*\)16 = 1"),
-            ("kill", r"killed"),
+            ("continue", r"terminated with signal SIGSEGV"),
         ], args.output / "debug32", port)
-        print("PASS i386 registers, auxiliary vector, breakpoints, SSE, stepping and fault", flush=True)
+        print("PASS i386 registers, auxiliary vector, breakpoints, SSE, stepping, fault and end by it", flush=True)
         time.sleep(1)
         serve(guest, "--linux debugwatch /System/bin/lxe run /opt/debugwatch")
         expect([
