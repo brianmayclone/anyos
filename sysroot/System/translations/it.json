@@ -8833,5 +8833,11 @@
   "Could not save the file: the disk is full": "Impossibile salvare il file: il disco è pieno",
   "Could not save the file: you may not change it": "Impossibile salvare il file: non hai il permesso di modificarlo",
   "The program crashed: {}": "Il programma si è bloccato: {}",
-  "Stack overflow": "Overflow dello stack"
+  "Stack overflow": "Overflow dello stack",
+  "Draw diagrams and flowcharts. Quitting can take several seconds.": "Disegna diagrammi e diagrammi di flusso. La chiusura può richiedere alcuni secondi.",
+  "Notes and to-dos in notebooks. Synchronisation is untested.": "Note e attività in taccuini. Sincronizzazione non provata.",
+  "Cut videos without encoding them again.": "Taglia video senza ricodificarli.",
+  "Write Markdown and see the finished text at once.": "Scrivi in Markdown e vedi subito il testo finito.",
+  "Edit videos on a timeline and export them.": "Monta video su una linea temporale ed esportali.",
+  "Edit source code, with a terminal. Needs 8 GB of memory. Extensions are untested.": "Modifica codice sorgente, con un terminale. Richiede 8 GB di memoria. Estensioni non provate."
 }
