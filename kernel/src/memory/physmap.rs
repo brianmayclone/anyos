@@ -190,14 +190,13 @@ pub fn phys_to_virt(phys: PhysAddr) -> Option<*mut u8> {
     Some((PHYSMAP_BASE + p) as *mut u8)
 }
 
-/// ARM64 variant: the bootloader's 1 GiB TTBR1 block already maps
-/// all RAM at KERNEL_VIRT_BASE, so physmap is just a bookkeeping
-/// veneer over that mapping. Translation is `vaddr = phys + offset`
-/// with the offset taken from the linker layout.
+/// ARM64 variant: boot.S maps RAM from 0x4000_0000 on at
+/// 0xFFFF_0000_8000_0000, so physmap is just a bookkeeping veneer over
+/// that mapping.
 #[cfg(target_arch = "aarch64")]
 #[inline]
 pub fn phys_to_virt(phys: PhysAddr) -> Option<*mut u8> {
-    const ARM64_PHYS_TO_VIRT_OFFSET: u64 = 0xFFFF_0000_0000_0000;
+    use crate::memory::virtual_mem::PHYS_TO_VIRT_OFFSET;
     let p = phys.as_u64();
     if !is_ready() {
         return None;
@@ -205,7 +204,7 @@ pub fn phys_to_virt(phys: PhysAddr) -> Option<*mut u8> {
     if p >= limit() {
         return None;
     }
-    Some((p + ARM64_PHYS_TO_VIRT_OFFSET) as *mut u8)
+    Some((p + PHYS_TO_VIRT_OFFSET) as *mut u8)
 }
 
 /// Identity-map fallback: translate a phys addr using whichever map
