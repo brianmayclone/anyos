@@ -24,6 +24,8 @@ const MAX_LENGTH: usize = 256;
 pub fn run(login: bool) {
     if login {
         process::sleep(SETTLE_MS);
+        // Only does something after an update of anyOS.
+        crate::ahead::start();
         if messages() != Some(true) {
             return;
         }

@@ -3,6 +3,7 @@
 anyos_std::entry!(main);
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod ahead;
 mod apps;
 mod camera;
 mod folders;
@@ -184,6 +185,8 @@ fn main() {
                 process::exit(1)
             }
         }
+        // In the background, after an installation and after signing in.
+        ["compile"] => ahead::run(),
         // The switch in Settings.
         ["messages", answer @ ("on" | "off")] => {
             if let Err(message) = services::set_messages(*answer == "on") {

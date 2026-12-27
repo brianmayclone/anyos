@@ -403,6 +403,7 @@ pub fn finish(mut app: Prepared) -> Result<()> {
         return Err("The app could not be saved. Install it again.".into());
     }
     publish(&record_file(&record.id)?, record.write().as_bytes(), PRIVATE)?;
+    crate::ahead::start();
     crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.opens, &app.shares)
 }
 
@@ -464,6 +465,20 @@ fn delete(path: &str, depth: usize) -> bool {
     names.iter().all(|name| delete(&format!("{path}/{name}"), depth - 1)) && fs::unlink(path) == 0
 }
 
+/// The folder where the launcher puts what it has compiled for a package.
+fn compiled(id: &str) -> String {
+    native(&format!("{}.oat", package_file(id)))
+}
+pub fn is_compiled(id: &str) -> bool {
+    is_folder(&compiled(id))
+}
+pub fn drop_compiled(id: &str) {
+    crate::ahead::forget(id);
+    let path = compiled(id);
+    delete(&path, 3);
+    delete(&format!("{path}.new"), 3);
+}
+
 /// Remove an app together with everything it has stored.
 pub fn remove(id: &str) -> Result<()> {
     let record = find(id).ok_or("This app is not installed.")?;
@@ -472,6 +487,7 @@ pub fn remove(id: &str) -> Result<()> {
         return Err("The app could not be removed. Close it and try again.".into());
     }
     fs::unlink(&record_file(id)?);
+    drop_compiled(id);
     if let Some(store) = libaxe::store_dir() {
         crate::store::desktop::drop_entry(&store, &record.id);
         fs::unlink(&format!("{store}/apps/{id}.folders"));

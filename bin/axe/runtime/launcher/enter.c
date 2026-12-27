@@ -4,6 +4,7 @@
 //   enter TREE DATA APK SOCKET WIDTH HEIGHT DENSITY [NAME=VALUE...]
 // APK is a path, or "installed" or "staged" for the account's own copy of
 // the package named by DATA: anyOS passes at most 255 bytes of arguments.
+// With +COMPILE=... it does not start the app, but compiles it, see ahead.h.
 // SOCKET is the window's listening socket, or "-" to only report messages.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -25,6 +26,7 @@
 #include <grp.h>
 #include <unistd.h>
 
+#include "ahead.h"
 #include "partner.h"
 
 enum { APP = 10100 };
@@ -204,6 +206,8 @@ int main(int argc, char** argv) {
     if (!strcmp(argv[i], "+SHOW=1")) show = 1;
     if (!strcmp(argv[i], "AXE_DESCRIBE=1")) asks = 0;  // None of its code runs.
   }
+  const char* compile = ahead_wanted(argc, argv);
+  if (compile) asks = 0;
   if (show) return partner_show(window(argv[4]), user, argv);
   if (services) partner = partner_listen(user);
   else if (asks) {
@@ -234,6 +238,7 @@ int main(int argc, char** argv) {
   // An administrator needs no user namespace, but the app must not keep
   // the rights: it continues as an ordinary user below.
   if (!uid && chown(data, APP, APP)) die(data);
+  if (compile && !ahead_begin(apk, uid ? uid : APP)) die("the compiler's folder");
   // The namespaces belong to the child alone. Only then may it swap its root.
   long flags = (uid ? CLONE_NEWUSER : 0) | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | SIGCHLD;
   pid_t child = syscall(SYS_clone, flags, NULL, NULL, NULL, NULL);
@@ -245,6 +250,7 @@ int main(int argc, char** argv) {
     int status;
     while (waitpid(child, &status, 0) < 0)
       if (errno != EINTR) die("wait");
+    if (compile && ahead_finish(apk, WIFEXITED(status) && !WEXITSTATUS(status)) && !status) return 71;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
   }
   prctl(PR_SET_PDEATHSIG, SIGKILL);
@@ -275,7 +281,7 @@ int main(int argc, char** argv) {
   static const char* const empty[] = {"/data", "/app", "/dev", "/proc", "/odm", "/tmp"};
   for (unsigned i = 0; i < sizeof empty / sizeof *empty; i++)
     if (mkdir(AT(empty[i]), 0755)) die(path);
-  attach(OLD(data), AT("/data"), MS_NOSUID | MS_NODEV);
+  if (!compile) attach(OLD(data), AT("/data"), MS_NOSUID | MS_NODEV);
   file(AT("/app/base.apk"));
   attach(OLD(apk), path, MS_RDONLY | MS_NOSUID | MS_NODEV);
   // Further parts of the app lie beside it, numbered from 1.
@@ -287,6 +293,15 @@ int main(int argc, char** argv) {
     snprintf(name, sizeof name, "/app/part%d.apk", parts + 1);
     file(AT(name));
     attach(from, path, MS_RDONLY | MS_NOSUID | MS_NODEV);
+  }
+  const char* code = ahead_result("/oldroot", apk);
+  if (compile) {
+    snprintf(from, sizeof from, "/oldroot%s.oat.new", apk);
+    code = from;
+  }
+  if (code) {
+    if (mkdir(AT("/app/oat"), 0755)) die(path);
+    attach(code, path, (compile ? 0 : MS_RDONLY) | MS_NOSUID | MS_NODEV);
   }
   attach(OLD("/proc"), AT("/proc"), 0);  // LXE answers for the caller's own processes
   static const char* const devices[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"};
@@ -329,16 +344,20 @@ int main(int argc, char** argv) {
   if (!uid && (setgroups(0, NULL) || setresgid(APP, APP, APP) || setresuid(APP, APP, APP))) die("drop rights");
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
-  int code = code_for("/app/base.apk"), a = 0;
+  if (compile) {
+    env[n] = NULL;
+    ahead_run(compile, env);
+  }
+  int abis = code_for("/app/base.apk"), a = 0;
   for (int i = 1; i <= parts; i++) {
     snprintf(path, sizeof path, "/app/part%d.apk", i);
-    code |= code_for(path);
+    abis |= code_for(path);
   }
   // An app made for both processors runs its ARM64 code if that was asked for.
-  int arm = code == 1;
+  int arm = abis == 1;
   for (int i = 0; i < n; i++)
     if (!strcmp(env[i], "AXE_ARM64=1")) {
-      if (code & 1) arm = 1;
+      if (abis & 1) arm = 1;
       else env[i] = "AXE_ARM64=0";
     }
   char* args[16];
