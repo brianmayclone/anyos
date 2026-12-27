@@ -7,7 +7,7 @@ pub(crate) fn supports_condition(cond: &str) -> bool {
 /// `CSS.supports(property, value)`.
 pub(crate) fn supports_declaration(name: &str, value: &str) -> bool {
     let (name, value) = (name.trim(), value.trim());
-    if value.is_empty() {
+    if value.is_empty() || name.starts_with("-moz-") || name.starts_with("-ms-") {
         return false;
     }
     name.starts_with("--") || parse_property(name).is_some() && known_keyword(name, value)
