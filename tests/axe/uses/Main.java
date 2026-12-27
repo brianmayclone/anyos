@@ -91,6 +91,16 @@ public class Main extends Activity {
             new RingtoneManager(this).getCursor();
             RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE);
         });
+        on("shortcuts", () -> {
+            android.content.pm.ShortcutManager m = getSystemService(android.content.pm.ShortcutManager.class);
+            check(m.getMaxShortcutCountPerActivity() >= 4 && m.getIconMaxWidth() > 0, "no room for shortcuts");
+            android.content.pm.ShortcutInfo s = new android.content.pm.ShortcutInfo.Builder(this, "one").setShortLabel("One")
+                    .setIntent(new Intent(Intent.ACTION_VIEW, null, this, Main.class)).build();
+            check(m.setDynamicShortcuts(java.util.List.of(s)) && m.addDynamicShortcuts(java.util.List.of(s)), "not taken");
+            check(m.getDynamicShortcuts().size() == 1 && "One".equals(m.getDynamicShortcuts().get(0).getShortLabel()), "not kept");
+            m.removeDynamicShortcuts(java.util.List.of("one"));
+            check(m.getDynamicShortcuts().isEmpty() && !m.isRequestPinShortcutSupported(), "not removed");
+        });
         on("tones", () -> {
             ToneGenerator t = new ToneGenerator(AudioManager.STREAM_MUSIC, 10);
             t.startTone(ToneGenerator.TONE_PROP_BEEP, 50);

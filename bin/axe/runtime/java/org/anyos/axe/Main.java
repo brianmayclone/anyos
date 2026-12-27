@@ -22,6 +22,8 @@ public final class Main {
                     case "density": density = n; break;
                 }
             }
+            // As on Android: also for apps that handle their own errors.
+            Thread.setUncaughtExceptionPreHandler((thread, e) -> Log.e("AndroidRuntime", "FATAL EXCEPTION: " + thread.getName(), e));
             Host.install();
             Processes.install();
             Services.install();

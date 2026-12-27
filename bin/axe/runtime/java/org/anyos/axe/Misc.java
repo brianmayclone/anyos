@@ -47,6 +47,7 @@ final class Misc {
         Services.add("android.net.ITetheringConnector", new Hotspot());
         Services.add("android.hardware.biometrics.IAuthService", new Fingers());
         Services.add("android.net.nsd.INsdManager", new Neighbours());
+        Services.add("android.content.pm.IShortcutService", new Shortcuts.Service());
         Services.add("android.app.ILocaleManager", new Locales());
         Services.add("android.webkit.IWebViewUpdateService", new WebViews());
         Services.add("android.os.IDeviceIdentifiersPolicyService", new Identifiers());
