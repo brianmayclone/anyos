@@ -27,7 +27,8 @@ import java.util.concurrent.TimeoutException;
 
 /**
  * Folders the user has opened for the app. An entry is named by the number of
- * the folder and the path below it, "3:Notes/today.txt". anyOS carries out
+ * the folder, its name and the path below it, "3:Notes/today.txt" for a file
+ * in the folder Notes. Many apps show the name from there. anyOS carries out
  * every operation and keeps the app inside of the folder.
  */
 final class Folders extends DocumentsProvider {
@@ -68,11 +69,13 @@ final class Folders extends DocumentsProvider {
     }
     private static Answer ask(int operation, String id, String argument) throws FileNotFoundException { return ask(operation, id, argument, 30); }
     private static Answer ask(int operation, String id, String argument, int seconds) throws FileNotFoundException {
-        int colon = id.indexOf(':'), request;
+        int colon = id.indexOf(':'), slash = id.indexOf('/'), request;
+        // The name of a folder is only for the app, anyOS knows it by its number.
+        String below = operation == LIBRARY || operation == READ ? id.substring(colon + 1) : slash < 0 ? "" : id.substring(slash + 1);
         CompletableFuture<Answer> f = new CompletableFuture<>();
         synchronized (waiting) { waiting.put(request = ++next, f); }
         try {
-            byte[] text = (id.substring(colon + 1) + "\u001f" + argument).getBytes(StandardCharsets.UTF_8);
+            byte[] text = (below + "\u001f" + argument).getBytes(StandardCharsets.UTF_8);
             Host.send(Host.FOLDER, ByteBuffer.allocate(12 + text.length).order(ByteOrder.LITTLE_ENDIAN)
                     .putInt(request).putInt(operation).putInt(Integer.parseInt(id.substring(0, Math.max(colon, 0)))).put(text).array());
             Answer a = f.get(seconds, TimeUnit.SECONDS);
@@ -122,7 +125,7 @@ final class Folders extends DocumentsProvider {
                         String[] file = id.split("\u001f");
                         boolean single = file.length == 3;
                         out.add(new UriPermission(single ? DocumentsContract.buildDocumentUri(Documents.AUTHORITY, file[0] + ":" + file[1])
-                                : DocumentsContract.buildTreeDocumentUri(AUTHORITY, id + ":"),
+                                : DocumentsContract.buildTreeDocumentUri(AUTHORITY, file[0] + ":" + file[1]),
                                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                                 | (single && file[2].equals("0") ? 0 : android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION), 1));
                     }
@@ -149,7 +152,7 @@ final class Folders extends DocumentsProvider {
     }
 
     private static void add(MatrixCursor c, String id, String[] entry) {
-        boolean folder = entry[1].equals("1"), top = id.endsWith(":");
+        boolean folder = entry[1].equals("1"), top = id.indexOf('/') < 0;
         MatrixCursor.RowBuilder row = c.newRow();
         for (String column : c.getColumnNames()) switch (column) {
             case Document.COLUMN_DOCUMENT_ID: row.add(id); break;
@@ -163,11 +166,11 @@ final class Folders extends DocumentsProvider {
         }
     }
     private static String below(String folder, String name) {
-        return folder.endsWith(":") ? folder + name : folder + "/" + name;
+        return folder + "/" + name;
     }
     private static String parent(String id) {
         int slash = id.lastIndexOf('/');
-        return slash < 0 ? id.substring(0, id.indexOf(':') + 1) : id.substring(0, slash);
+        return slash < 0 ? id : id.substring(0, slash);
     }
 
     @Override public boolean onCreate() { return true; }
@@ -209,13 +212,13 @@ final class Folders extends DocumentsProvider {
         return below(parent(id), ask(RENAME, id, FileUtils.buildValidFatFilename(name)).text);
     }
     @Override public boolean isChildDocument(String folder, String id) {
-        return id.equals(folder) || id.startsWith(folder.endsWith(":") ? folder : folder + "/");
+        return id.equals(folder) || id.startsWith(folder + "/");
     }
     @Override public DocumentsContract.Path findDocumentPath(String folder, String id) {
         List<String> path = new ArrayList<>();
         for (String at = id; ; at = parent(at)) {
             path.add(0, at);
-            if (at.endsWith(":") || at.equals(folder)) break;
+            if (at.indexOf('/') < 0 || at.equals(folder)) break;
         }
         return new DocumentsContract.Path(null, path);
     }

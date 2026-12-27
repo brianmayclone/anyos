@@ -85,6 +85,8 @@ public class Main extends Activity {
             check(DocumentsContract.isDocumentUri(this, root), "is a document " + root);
             Log.i("FOLDER", "name " + field(root, Document.COLUMN_DISPLAY_NAME) + " holds " + list(root).keySet());
             check(Document.MIME_TYPE_DIR.equals(r.getType(root)), "is a folder");
+            // Apps show the part after the colon as the name of the folder.
+            check(tree.getLastPathSegment().endsWith(":" + field(root, Document.COLUMN_DISPLAY_NAME)), "named in its address");
             Uri dir;
             if (again) {
                 dir = list(root).get("Größe");
@@ -121,7 +123,7 @@ public class Main extends Activity {
                 for (Map.Entry<String, Uri> e : list(dir).entrySet()) if (e.getKey().startsWith("f")) DocumentsContract.deleteDocument(r, e.getValue());
                 String top = DocumentsContract.getTreeDocumentId(tree);
                 for (String bad : new String[] {"..", "../passwd", "Größe/../../passwd", "/System/etc/passwd", "Größe//Notiz.txt", "."})
-                    check(refused(root, top + bad), "refused " + bad);
+                    check(refused(root, top + "/" + bad), "refused " + bad);
                 check(refused(root, "99:Notiz.txt"), "refused another folder");
             }
             view.setText("All " + checks + " checks passed");
