@@ -62,15 +62,29 @@ struct Watch {
     change: u64,
 }
 
-static HANDLES: Spinlock<Vec<Handle>> = Spinlock::new(Vec::new());
+/// Bound for all Linux programs together. An Android app has two for each
+/// thread with a message queue.
+const MAX_HANDLES: usize = 16384;
+/// Handles that programs with very many descriptors leave to the others
+const KEPT_FREE: usize = 2048;
+
+/// Sorted by number, as every wait looks its handles up.
+struct Handles(Vec<Handle>);
+
+impl Handles {
+    fn position(&self, id: u32) -> Option<usize> { self.0.binary_search_by_key(&id, |h| h.id).ok() }
+    fn get(&self, id: u32) -> Option<&Handle> { self.position(id).map(|i| &self.0[i]) }
+    fn iter(&self) -> core::slice::Iter<'_, Handle> { self.0.iter() }
+}
+
+static HANDLES: Spinlock<Handles> = Spinlock::new(Handles(Vec::new()));
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_CHANGE: AtomicU64 = AtomicU64::new(1);
 
 fn lookup(id: u32) -> Option<Arc<Object>> {
     HANDLES
         .lock()
-        .iter()
-        .find(|h| h.id == id)
+        .get(id)
         .map(|h| h.object.clone())
 }
 
@@ -80,7 +94,8 @@ pub(crate) fn event_incref(id: u32) {
 
 pub(crate) fn try_event_incref(id: u32) -> bool {
     let mut table = HANDLES.lock();
-    let Some(handle) = table.iter_mut().find(|h| h.id == id) else { return false; };
+    let Some(i) = table.position(id) else { return false; };
+    let handle = &mut table.0[i];
     let Some(next) = handle.refs.checked_add(1) else { return false; };
     handle.refs = next;
     true
@@ -88,10 +103,10 @@ pub(crate) fn try_event_incref(id: u32) -> bool {
 
 pub(crate) fn event_decref(id: u32) {
     let mut list = HANDLES.lock();
-    if let Some(i) = list.iter().position(|h| h.id == id) {
-        list[i].refs -= 1;
-        if list[i].refs == 0 {
-            let removed = list.swap_remove(i);
+    if let Some(i) = list.position(id) {
+        list.0[i].refs -= 1;
+        if list.0[i].refs == 0 {
+            let removed = list.0.remove(i);
             drop(list);
             drop(removed);
         }
@@ -139,12 +154,15 @@ pub(super) fn create(init: Option<u32>, flags: u32) -> u64 {
 
 fn install(object: Arc<Object>, flags: u32) -> u64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let most = if scheduler::current_fd_many() { MAX_HANDLES - KEPT_FREE } else { MAX_HANDLES };
     {
         let mut list = HANDLES.lock();
-        if list.len() >= 4096 || list.iter().any(|h| h.id == id) {
+        // Numbers count up, so the place is the end until they start over.
+        let place = list.0.binary_search_by_key(&id, |h| h.id);
+        let Some(i) = place.err().filter(|_| list.0.len() < most) else {
             return linux_err(EMFILE);
-        }
-        list.push(Handle {
+        };
+        list.0.insert(i, Handle {
             id,
             refs: 1,
             object,
@@ -422,8 +440,7 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
                 if op == 1 {
                     let table = HANDLES.lock();
                     let nested = children.lock().iter().any(|w| match w.kind {
-                        FdKind::LinuxEvent { id } => table.iter().any(|h|
-                            h.id == id && matches!(&*h.object, Object::Epoll(_))),
+                        FdKind::LinuxEvent { id } => table.get(id).is_some_and(|h| matches!(&*h.object, Object::Epoll(_))),
                         _ => false,
                     });
                     let Some(parent) = table.iter().find(|h| Arc::ptr_eq(&h.object, &obj)) else {

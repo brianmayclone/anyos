@@ -75,6 +75,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// limit. An IDE and its build workers can each hold hundreds of archives.
 /// The slot vector grows on demand. Only the gates and bitmap are fixed.
 const MAX_OPEN_FILES: usize = 16384;
+/// Places that programs with very many descriptors leave to the others
+const KEPT_FREE: usize = 4096;
 
 // An exFAT append can drop VFS for disk I/O. Serialize its snapshot,
 // execution and completion with writers, metadata commits and final close
@@ -1287,7 +1289,7 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    if state.free_slots.is_empty() && state.open_files.len() >= MAX_OPEN_FILES {
+    if !state.has_slot() {
         return Err(FsError::TooManyOpenFiles);
     }
 
@@ -1973,9 +1975,18 @@ impl VfsState {
             .map(|(_, d)| Arc::clone(d))
     }
 
+    /// Can the current process take another place?
+    fn has_slot(&self) -> bool {
+        let left = MAX_OPEN_FILES - self.open_files.len() + self.free_slots.len();
+        left > KEPT_FREE || left > 0 && !crate::task::scheduler::current_fd_many()
+    }
+
     /// Allocate a free slot in the global open_files table. O(1) via free stack.
     /// Returns the slot index (global_id), or None if the table is full.
     fn alloc_slot(&mut self) -> Option<u32> {
+        if !self.has_slot() {
+            return None;
+        }
         // Fast path: pop from free stack (O(1))
         if let Some(idx) = self.free_slots.pop() {
             return Some(idx);
@@ -2500,7 +2511,7 @@ fn open_backing(
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
-    if state.free_slots.is_empty() && state.open_files.len() >= MAX_OPEN_FILES {
+    if !state.has_slot() {
         return Err(FsError::TooManyOpenFiles);
     }
 
