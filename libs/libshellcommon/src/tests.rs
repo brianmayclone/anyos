@@ -21,7 +21,11 @@ impl ScriptExecutor for Log {
     }
 }
 
+/// Scripts share the variables of the program, tests run at the same time.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn run(script: &str) -> Vec<String> {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|failed| failed.into_inner());
     let mut log = Log::default();
     let program = parse_shell_program(&parse_shell_script(script)).unwrap_or_else(|error| panic!("{}", error.message()));
     run_shell_program(&program, &mut log);
