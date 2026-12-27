@@ -1,0 +1,256 @@
+# Remote Driver Assistance
+
+**Status: design.** Nothing described here is built yet, and nothing has been
+set up at a cloud provider.
+
+Somebody runs a Testing version of anyOS on a computer whose hardware is not
+fully supported. They get a ticket number, type it into an app and watch. On
+the developer's computer a Claude instance looks at the hardware, writes a
+driver, and tries it on the other computer. What works becomes a proposal for
+anyOS.
+
+## Parts
+
+| Part | Where | What it does |
+|---|---|---|
+| **Assistant app** (`apps/`) | The tester's computer | Takes the ticket number, asks for consent, shows what happens, carries out a fixed list of requests |
+| **Relay** | Between both | Passes on sealed messages that it cannot read |
+| **Desk** (`tools/`) | The developer's computer, `127.0.0.1` only | Makes tickets, shows and ends visits, starts one Claude instance per visit |
+| **Signer** (`tools/`) | The developer's computer, its own process | Signs a driver for one visit and one device, or refuses |
+| **Kernel** (`kernel/src/drivers/module`) | The tester's computer | Checks the signature and loads the driver from memory |
+
+Both sides only make outgoing HTTPS connections. No VPN, no open port.
+
+## A visit
+
+1. The developer makes a ticket on the desk: twelve digits, such as
+   `4827 1930 6652`, with a note and an end.
+2. The tester starts the app, reads what will happen, agrees, and types the
+   number. An administrator of that computer confirms with the password.
+3. Both sides prove to each other that they know the number. The ticket is
+   used up.
+4. The app sends the list of devices. Claude chooses what to look at.
+5. Claude writes a driver. The desk builds it for exactly the kernel that runs
+   there. The signer signs it. The app hands it to the kernel, which checks
+   it, loads it and reports the result.
+6. If the computer crashes, it starts without the driver. The app connects
+   again by itself after sign-in and says which driver was running.
+7. The visit ends when either side ends it, or when its time is over. **End**
+   is always visible in the app and works without the network.
+
+## Ticket number and encryption
+
+The first four digits name a place at the relay. The other eight are the
+secret and never leave either computer.
+
+- **Agreement:** CPace (`CPACE-RISTR255-SHA512`, draft-irtf-cfrg-cpace), checked against the
+  test vectors of the draft. A short number is safe with it, because nobody
+  can try numbers offline: every guess needs an answer from the desk.
+- **Guesses:** the desk counts an attempt when it *sends its answer*, not when
+  somebody reports a failure. After five answers without success the ticket is
+  dead. That leaves a chance of 5 in 100 million.
+- **Connection:** `libs/libnoise` (Noise XX, already used by Forger). The
+  result of CPace goes into its opening, so it fails unless both know the
+  number. Each side remembers the key of the other for this visit. After a
+  restart they recognize each other by these keys, and the number is not
+  needed again.
+- The messages then move to a place with a random name of 128 bits, which
+  only these two know.
+
+Someone who watches or controls the relay sees sizes and times, and can block
+messages. They cannot read or change them.
+
+Somebody who tries all four-digit places can use up the attempts of an open
+ticket. The developer then makes another one.
+
+## Messages
+
+Every message is one sealed record with a number. Numbers must arrive in
+order, each once. The receiver deletes what it has read. Large content goes in
+pieces.
+
+| To the tester's computer | Answer |
+|---|---|
+| `devices` | PCI, USB and ACPI device identifiers, which driver is bound |
+| `config` *device* | PCI configuration space of one device |
+| `table` *name* | One ACPI table from a fixed list (DSDT, SSDT, …). Never MSDM or SLIC, which hold product keys |
+| `log` *since* | Kernel messages, cleaned |
+| `load` *manifest, signature, driver* | Running, or the reason for refusal or failure |
+| `status`, `unload` | State of the loaded driver, what it printed |
+| `restart` | The app shows a countdown that the tester can stop |
+| `say` *phase* | Nothing. Shows one of a fixed list of sentences |
+| `end` | Nothing |
+
+There is no message to run a command, read a file, see the screen or send
+input. An unknown message ends the visit. Registers of a device are read by a
+signed driver, not by a message, because reading some of them has effects.
+
+`say` carries a number and the name of a device from the list, not free text.
+So nobody can write to the tester through Claude, and the app can show the
+sentence in the language of the computer.
+
+## Loading a driver
+
+`docs/externe-treiber.md` describes how own drivers are installed today: they
+start at the next start of the system, on trial. A visit needs many attempts,
+so it uses the part of that code which loads and unloads at any time. Today
+this exists only in a virtual machine for driver development.
+
+The kernel gets a **visit**:
+
+- It opens only with a new approval, which only this app can ask for. The
+  prompt says that drivers from outside will be tried.
+- It has a random number from the kernel, an end after at most eight hours,
+  and exists only in memory. A restart closes it. The app then asks to open a
+  new one, and the tester confirms again.
+- Only one driver at a time. It is handed over from memory and **never written
+  to the disk**, so it cannot start again after a crash.
+
+A driver is loaded only with a signed manifest that names
+
+- the random number of this visit, so it is useless on any other computer and
+  after the visit,
+- the running kernel,
+- the address and the identifiers of one device,
+- the SHA-256 of the driver.
+
+The kernel checks all of it over the same bytes that it then loads. The driver
+finds only this one device. The classes that own drivers cannot see today stay
+out: disks, displays, bridges, USB controllers, SMBus, and everything that
+already has a driver.
+
+This protects against mistakes. It cannot confine a hostile driver, because a
+driver in the kernel can do everything. What protects the tester is that only
+the signer's key can approve one.
+
+**Open for review by anyOS Drivers**
+
+1. `window::prepare` must run before the first process. Always prepare it
+   (two page frames), or ask for one restart when a visit starts?
+2. Signature: RSA-3072 as in `bin/sysupdate/src/release.rs`, which the kernel
+   already contains, with a key of its own. No new cryptography in the kernel.
+3. Is there a safe place for the crash text across a restart? Without one the
+   app only knows *that* a driver crashed the computer, not where.
+4. A driver that hangs with interrupts off needs the power button. Is there a
+   usable watchdog (TCO, NMI)?
+
+## The signer
+
+It is a separate process with its own key, and Claude has no way to talk to it
+directly. It signs only if
+
+- the visit is open and the manifest names its number, kernel and device,
+- the device is on the list that the tester's computer sent, and is not of an
+  excluded class (storage, display, bridge, USB controller, embedded
+  controller, SMBus),
+- the desk built the driver itself from the sources it keeps. A finished
+  binary is not accepted,
+- the driver imports only services from an allowed list. `ak_backlight`,
+  `ak_display*`, `ak_acpi`, `ak_file` and the services for programs are not on
+  it,
+- fewer than the allowed number were signed for this visit.
+
+Firmware, fans, voltages and charging are excluded. A check of imports cannot
+prove that a driver leaves them alone, because it can reach any address of the
+computer. The sources of every signed driver are kept, and the first visits
+need a click by the developer before each signature.
+
+## The Claude instance
+
+Everything that comes from the other computer is data. A device name or a log
+line may contain sentences that look like orders.
+
+The instance therefore has **no built-in tools at all**: no shell, no files, no
+web. It is started without the user's settings, memory, plugins and other
+connections, and gets a handful of tools from the desk:
+
+| Tool | Effect |
+|---|---|
+| `devices`, `config`, `table`, `log`, `status` | Ask the tester's computer |
+| `reference` | Read a file from an exported copy of the public anyOS sources |
+| `write_source`, `read_source` | Files in the folder of this visit, C sources and notes only |
+| `build` | Compile in a container without network and without the home folder |
+| `try_driver` | Ask the signer, then load it there |
+| `unload`, `restart`, `say`, `finish` | As above |
+
+Even if it were tricked, it could not reach keys, other sessions, the NAS or
+Git, because no tool leads there. Text from the other computer is returned
+marked as data, cut to a length, and without control characters.
+
+The result is a folder with sources, a report and the log. The session anyOS
+Drivers reviews it and brings it to `main`. The licence rules are the usual
+ones: no GPL code, no binaries of others.
+
+**Limits:** two open tickets at once, one instance for each, an end for each
+visit, and a limit on turns and use for each instance. The desk stops the
+instance when any of them is reached.
+
+## What is removed before sending
+
+The app cleans the data on the tester's computer, before encryption:
+
+- MAC addresses, serial numbers and UUIDs become `[removed]`,
+- names of accounts, of the computer and of wireless networks as well,
+- IP addresses outside the local ranges too,
+- product keys are never read.
+
+The app offers *Show what was sent*, so the tester can check it.
+
+## Relay: comparison and cost
+
+Prices and limits were read on 27 December 2026.
+
+| | Firebase Realtime Database | Cloudflare Durable Objects | Tailscale Funnel |
+|---|---|---|---|
+| Free allowance | 100 connections, 1 GB stored, 10 GB downloaded a month (360 MB a day) | 100,000 requests a day, 13,000 GB-s a day, 5 GB stored | All plans, bandwidth limited, no number given |
+| Beyond it | Spark plan: not billed. Blaze: $1 per GB downloaded, $5 per GB stored | Requests fail | – |
+| Own code at the provider | None, only access rules | A worker to maintain | None |
+| Reaches the developer's computer from outside | No | No | **Yes** |
+| New account | No | Yes | No |
+
+**Choice: Firebase Realtime Database.** It needs plain HTTPS and server-sent
+events, which `libs/libhttps` and the code in Surf can already do. Funnel would
+put a service of the developer's computer on the internet.
+
+Estimate for one visit, both directions together. Encryption and headers count
+as download at Firebase (about 3.5 KB for each new connection):
+
+| | Typical | Upper limit |
+|---|---|---|
+| Drivers (20 or 100 attempts of 150 KB, as text) | 4 MB | 20 MB |
+| Logs and device data | 3 MB | 15 MB |
+| Connections and headers (1,000 or 4,000 requests) | 4 MB | 16 MB |
+| **One visit** | **11 MB** | **51 MB** |
+| **10 visits a month** | **0.1 GB** | **0.5 GB** |
+| **100 visits a month** | **1.1 GB** | **5.1 GB** |
+
+Both are within the free 10 GB. The daily 360 MB is enough for seven visits at
+the upper limit. The website uses the same project, so its own use has to be
+added before deciding. If that project is on the Blaze plan, a **separate
+project on the Spark plan** is the safe choice: it has no payment method, so it
+cannot cost anything. Firebase's pages do not say what exactly happens at the
+limit of the Spark plan. The desk therefore counts bytes itself and ends a
+visit at 60 MB.
+
+Rules at the relay:
+
+- Only the desk can create a place, signed in as one fixed user.
+- Others can read and write only below an existing place that has not expired,
+  and only if they know its name. Nothing can be listed.
+- A message has at most 256 KB, a place at most 64 waiting messages.
+- The desk deletes a place at the end of a visit, and old ones when it starts.
+
+## Order of work
+
+1. Protocol library in `libs/`, with tests: CPace, messages, reconnection.
+2. Test relay on `127.0.0.1` that behaves like Firebase, desk page, app in the
+   VM. Reading only.
+3. Kernel visit and signer. A driver for a test device of QEMU: load, unload,
+   refuse a wrong signature, device, kernel and visit.
+4. Crash and reconnection.
+5. The Claude instance, first against the VM.
+6. After the user agrees: Firebase. After another agreement: the first
+   computer of somebody else.
+
+First devices: Dell Precision 7520 (card reader RTS525A, Wi-Fi Intel 8265,
+touchpad) and ThinkPad P15s.
