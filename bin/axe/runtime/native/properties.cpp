@@ -58,6 +58,7 @@ static void init_props() {
       {"ro.product.device", "axe"}, {"ro.product.manufacturer", "anyOS"}, {"ro.product.board", "axe"},
       {"ro.hardware", "axe"}, {"ro.board.platform", "axe"}, {"ro.build.characteristics", "default"},
       {"ro.build.fingerprint", "anyOS/axe/axe:14/UE1A.230829.036.A1/1:user/release-keys"},
+      {"log.tag.FrameEvents", "S"}, // One line for each frame of the renderer, about times that nobody asks for.
       {"ro.build.type", "user"}, {"ro.build.tags", "release-keys"}, {"ro.debuggable", "0"}, {"ro.secure", "1"},
       {"ro.product.cpu.abi", "x86_64"}, {"ro.product.cpu.abilist", "x86_64,arm64-v8a"},
       {"ro.product.cpu.abilist64", "x86_64,arm64-v8a"}, {"ro.product.cpu.abilist32", ""},
