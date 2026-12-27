@@ -41,10 +41,9 @@ fn page_align_up(v: u64) -> u64 {
 /// Register a MAP_SHARED file mapping for the current address space.
 pub(super) fn register_shared_file_mapping(addr: u64, len: u64, path: (String, u64), file_offset: u64,
                                           readonly_prot: Option<u64>,
-                                          #[cfg(target_arch = "x86_64")]
                                           pages: Option<alloc::sync::Arc<crate::fs::vfs::file_pages::FilePages>>) -> bool {
     current_pd().is_some_and(|pd| shared_files::register(pd, addr, page_align_up(len), path, file_offset, readonly_prot,
-        #[cfg(target_arch = "x86_64")] pages))
+        pages))
 }
 
 /// Whether a shared mapping in this range must never become writable.
@@ -168,17 +167,13 @@ fn writeback_entry(
     };
     // Nobody can open a file that is gone. Its pages go with the mappings.
     let Some(path) = entry.path() else { return Ok(()) };
-    #[cfg(target_arch = "x86_64")]
     let on_disk = entry.pages().is_some();
-    #[cfg(not(target_arch = "x86_64"))]
-    let on_disk = false;
     let global_id = crate::fs::vfs::open_mapped(&path, on_disk, flags).map_err(|_| EIO)?;
     let result = write_dirty_pages(entry, &dirty_pages, global_id, durable);
     let _ = crate::fs::vfs::close(global_id);
 
     // The dirty bits were cleared on pages user space can still write to;
     // make sure no other CPU keeps a stale D=1 translation (see module doc).
-    #[cfg(target_arch = "x86_64")]
     virtual_mem::flush_user_translations();
 
     result

@@ -87,6 +87,7 @@ pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
         Some(_) if matches!(regs.rax, 200 | 234) && !crate::task::confinement::own_task(if regs.rax == 200 { regs.rdi } else { regs.rsi } as u32) => {
             linux_err(ESRCH)
         }
+        #[cfg(target_arch = "x86_64")]
         Some(_) if regs.rax == GRAPHICS => crate::syscall::vulkan::call(arguments),
         Some(_) => dispatch(regs),
     }

@@ -6,7 +6,6 @@ use crate::fs::fat::esp::Esp;
 pub(super) const ID: u32 = 10;
 pub(super) type Volume = Arc<Mutex<Esp>>;
 
-#[cfg(target_arch = "x86_64")]
 pub fn mount_uefi_boot() {
     use crate::drivers::storage::blockdev;
     use crate::fs::partition::PartitionType;
@@ -92,7 +91,6 @@ pub(super) fn volume(path: &str) -> Option<(Volume, &str)> {
     Some((handle(vfs.as_ref()?, id, path).ok()?, rel))
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(super) fn mount_update(device: &str) -> Result<(), FsError> {
     use crate::drivers::storage::blockdev;
     use crate::fs::partition::PartitionType;

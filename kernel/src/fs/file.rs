@@ -101,7 +101,6 @@ pub struct OpenFile {
     pub(crate) ofd_locks: Vec<crate::fs::vfs::ofd::Lock>,
     /// The entries of an open directory since it was last read from the start.
     pub(crate) listing: Option<alloc::sync::Arc<Listing>>,
-    #[cfg(target_arch = "x86_64")]
     pub(crate) shm: Option<alloc::sync::Arc<crate::fs::vfs::shm::Anonymous>>,
     /// FAT chain seek cache: (byte_offset, cluster) — avoids re-walking
     /// the FAT chain from the start on sequential reads. Updated on every read.

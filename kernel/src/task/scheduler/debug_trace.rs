@@ -137,6 +137,7 @@ fn entry_registers(thread: &crate::task::thread::Thread) -> Option<(crate::task:
 }
 
 /// What a request for the registers of a thread finds.
+#[cfg(target_arch = "x86_64")]
 pub(crate) enum Halt {
     /// Still on its way to a point where it stands still
     Moving,

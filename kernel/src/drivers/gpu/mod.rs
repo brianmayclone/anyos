@@ -108,8 +108,14 @@ fn validate_gpu_vtable(driver: &dyn GpuDriver) -> bool {
     let fat: [usize; 2] = unsafe { core::mem::transmute_copy(&(driver as *const dyn GpuDriver)) };
     let data = fat[0] as u64;
     let vtable = fat[1] as u64;
+    #[cfg(target_arch = "x86_64")]
     const KERNEL_HIGHER_HALF: u64 = 0xFFFF_FFFF_8000_0000;
+    #[cfg(target_arch = "aarch64")]
+    const KERNEL_HIGHER_HALF: u64 = 0xFFFF_0000_0000_0000;
     if data < KERNEL_HIGHER_HALF || vtable < KERNEL_HIGHER_HALF {
+        #[cfg(target_arch = "aarch64")]
+        crate::serial_println!("!!! GPU VTABLE CORRUPT vtable={:#x}", vtable);
+        #[cfg(target_arch = "x86_64")]
         unsafe {
             use crate::arch::x86::port::{inb, outb};
             let msg = b"\r\n!!! GPU VTABLE CORRUPT vtable=";
@@ -223,6 +229,7 @@ pub trait GpuDriver: Send {
 
     /// The module that shows the picture has another monitor. False: not such
     /// a picture.
+    #[cfg(target_arch = "x86_64")]
     fn new_modes(&mut self, _modes: picture::Modes) -> bool {
         false
     }

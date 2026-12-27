@@ -2182,7 +2182,7 @@ impl Scheduler {
                         target,
                         self.threads[idx].context.get_pc(),
                         self.threads[idx].context.get_sp(),
-                        self.threads[idx].state,
+                        self.threads[idx].state.get(),
                     );
                 }
                 return if needs_kick { Some(target) } else { None };

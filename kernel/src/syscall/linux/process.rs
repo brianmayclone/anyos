@@ -130,6 +130,7 @@ fn fork_failure() -> u64 {
 // clone3 explicitly rejects it, even when creating a thread.
 const CLONE_DETACHED: u64 = 0x0040_0000;
 
+#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_clone(
     regs: &SyscallRegs,
     flags: u64,
@@ -442,6 +443,7 @@ pub(super) fn linux_clone(
     child_tid as u64
 }
 
+#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 {
     const CLONE_ARGS_MIN_SIZE: u64 = 64;
     const CLONE_ARGS_KNOWN_SIZE: u64 = 88;
@@ -518,6 +520,7 @@ pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 
     linux_clone(regs, clone_flags, child_stack, parent_tid, child_tid, tls)
 }
 
+#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_fork(regs: &SyscallRegs) -> u64 {
     let child_tid = handlers::sys_fork(regs);
     crate::serial_verbose_println!(
@@ -532,6 +535,7 @@ pub(super) fn linux_fork(regs: &SyscallRegs) -> u64 {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub(super) fn linux_vfork(regs: &SyscallRegs) -> u64 {
     // vfork's shared-address-space/suspended-parent semantics are stricter
     // than fork. A real fork is conservative for early userland tools and

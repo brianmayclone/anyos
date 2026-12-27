@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(crate) fn is_private_device(pte: u64) -> bool {
+    pte & PTE_PRIVATE_DEVICE != 0
+}
+
 /// Map one page of a driver, or find it there already.
 pub(crate) fn map_device_page(virt: VirtAddr, phys: PhysAddr, write: bool, caching: u64) -> bool {
     let flags = PAGE_USER | PAGE_NX | PTE_BORROWED | PTE_PRIVATE_DEVICE | caching

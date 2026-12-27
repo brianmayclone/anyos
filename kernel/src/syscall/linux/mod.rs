@@ -71,6 +71,10 @@ use memory::*;
 pub(crate) use path::{invalidate_native_paths, link_leads_out};
 use path::*;
 use process::*;
+#[cfg(target_arch = "aarch64")]
+mod without_clone;
+#[cfg(target_arch = "aarch64")]
+use without_clone::*;
 use procfs::*;
 use socket::*;
 
@@ -567,6 +571,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         // device-independent compute ICD and its ABI below.
         #[cfg(target_arch = "x86_64")]
         0x4159_564e => venus::dispatch([a1, a2, a3, a4, a5, a6]),
+        #[cfg(target_arch = "x86_64")]
         0x4159_5653 => vulkan_service::dispatch([a1, a2, a3, a4, a5, a6]),
         0x4159_4750 => match a1 {
             0 => (handlers::sys_gpu_compute(0, 0, 0, 0, 0) & libgpu_abi::GPU_COMPUTE_GRID) as u64,

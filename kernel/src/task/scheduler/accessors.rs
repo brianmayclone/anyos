@@ -68,7 +68,7 @@ pub fn current_thread_name() -> [u8; 32] {
 pub(crate) fn stalled_at(tid: u32) -> Option<(ThreadState, u64, u64)> {
     let guard = SCHEDULER.lock();
     let thread = guard.as_ref()?.threads.iter().find(|t| t.tid == tid)?;
-    Some((thread.state.get(), thread.context.rip, thread.context.rsp))
+    Some((thread.state.get(), thread.context.get_pc(), thread.context.get_sp()))
 }
 
 /// Lock-free read of the current TID on this CPU.

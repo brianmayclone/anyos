@@ -372,6 +372,7 @@ fn mac_program() -> bool {
     crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64
 }
 
+#[cfg(target_arch = "x86_64")]
 fn regs_of(frame: &crate::arch::x86::idt::InterruptFrame) -> super::super::SyscallRegs {
     super::super::SyscallRegs {
         r15: frame.r15,
@@ -397,6 +398,7 @@ fn regs_of(frame: &crate::arch::x86::idt::InterruptFrame) -> super::super::Sysca
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 fn enter_handler(frame: &mut crate::arch::x86::idt::InterruptFrame, regs: &super::super::SyscallRegs) -> bool {
     frame.rax = regs.rax;
     frame.rdi = regs.rdi;
@@ -486,6 +488,7 @@ fn next_linux_handler(spare: impl Fn(u32) -> bool) -> Option<(u32, LinuxAction, 
 
 /// Deliver one pending Linux x86_64 signal using the same user-visible
 /// rt_sigframe as synchronous exceptions.
+#[cfg(target_arch = "x86_64")]
 pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, mut result: u64) -> u64 {
     // A driver test whose program sends itself a deadly signal: a debugger stops
     // before the call, which is then made again.

@@ -487,7 +487,6 @@ pub struct Thread {
     /// TID of the parent process (set by fork/spawn, 0 for init/kernel threads).
     pub parent_tid: u32,
     /// WXE leaders and workers share an identity independent of recycled TIDs and page directories.
-    #[cfg(target_arch = "x86_64")]
     pub(crate) windows_generation: u64,
     #[cfg(target_arch = "x86_64")]
     pub(crate) windows_parent_generation: u64,
@@ -787,7 +786,6 @@ impl Thread {
             linux_pdeathsig: 0,
             linux_subreaper: false,
             parent_tid: 0,
-            #[cfg(target_arch = "x86_64")]
             windows_generation: 0,
             #[cfg(target_arch = "x86_64")]
             windows_eco: None,

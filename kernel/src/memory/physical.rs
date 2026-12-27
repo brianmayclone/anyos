@@ -633,7 +633,6 @@ mod backend {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn try_cache_run(count: usize) -> Option<PhysAddr> {
         if !BUDDY_LIVE.load(Ordering::Acquire) || NORMAL_FREE.load(Ordering::Relaxed) < 64 * 1024 {
             return None;
@@ -942,7 +941,6 @@ mod backend {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) use backend::try_cache_run;
 pub(crate) use backend::FrameRelease;
 #[cfg(target_arch = "x86_64")]

@@ -28,10 +28,8 @@ pub mod udp;
 pub mod wifi;
 
 use crate::sync::spinlock::Spinlock;
-#[cfg(target_arch = "x86_64")]
 mod primary_rx;
 use core::sync::atomic::{AtomicU64, Ordering};
-#[cfg(target_arch = "x86_64")]
 pub(crate) use primary_rx::{poll_primary_rx, switch_idle};
 use types::{Ipv4Addr, Ipv6Addr, MacAddr, NetConfig};
 
@@ -117,34 +115,21 @@ pub fn config() -> NetConfig {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
 static PHYSICAL_GENERATION: AtomicU64 = AtomicU64::new(0);
-#[cfg(target_arch = "x86_64")]
 static PHYSICAL_WIFI: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn physical_generation() -> u64 {
-    #[cfg(target_arch = "x86_64")]
     {
         PHYSICAL_GENERATION.load(Ordering::Acquire)
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        0
     }
 }
 
 pub(crate) fn physical_wifi() -> bool {
-    #[cfg(target_arch = "x86_64")]
     {
         PHYSICAL_WIFI.load(Ordering::Acquire)
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
 }
 
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn select_physical_link(mac: [u8; 6], wifi: bool) {
     let mut cfg = NET_CONFIG.lock();
     changes::ipv4(&cfg, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
@@ -176,10 +161,7 @@ fn preferred_name() -> alloc::string::String {
 }
 /// Settings of the preferred adapter
 fn current_profile(mac: [u8; 6], wifi: bool) -> interfaces::IfaceConfig {
-    #[cfg(target_arch = "x86_64")]
     let name = crate::drivers::network::interface_name(mac, wifi);
-    #[cfg(not(target_arch = "x86_64"))]
-    let name = { let _ = (mac, wifi); "eth0" };
     interfaces::profile(&name)
 }
 
@@ -350,7 +332,6 @@ pub fn poll() {
 /// Fast path: process incoming packets only, no retransmission checks.
 /// Used by recv/send hot paths and IRQ handler for maximum throughput.
 pub fn poll_rx() {
-    #[cfg(target_arch = "x86_64")]
     {
         // Poll only the primary NIC selected by the network driver registry.
         // Multiple emulated NICs can exist at once in QEMU; accepting RX from a
@@ -358,13 +339,6 @@ pub fn poll_rx() {
         poll_primary_rx();
     }
 
-    #[cfg(target_arch = "aarch64")]
-    {
-        crate::drivers::network::poll_rx();
-        while let Some(packet) = crate::drivers::network::recv_packet() {
-            ethernet::handle_frame(&packet);
-        }
-    }
 }
 
 /// Yield briefly between polling attempts in blocking network helpers.

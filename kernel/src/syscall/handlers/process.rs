@@ -264,15 +264,12 @@ pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
     use crate::task::scheduler;
 
     let mut freed = 0i32;
-    #[cfg(target_arch = "x86_64")]
     let mut device = 0i32; // never counted as memory of the process
-    #[cfg(target_arch = "x86_64")]
     let (shared, mut pending, mut count) =
         (scheduler::has_live_pd_siblings(), [0u64; 128], 0usize);
     let mut addr = start;
     while addr < end {
         let virt = VirtAddr::new(addr);
-        #[cfg(target_arch = "x86_64")]
         {
             if let Some(block) = vm::blocks::take(virt, end) {
                 vm::flush_user_translations();
@@ -297,26 +294,16 @@ pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
                 count = 0;
             }
         }
-        #[cfg(target_arch = "aarch64")]
-        {
-            addr += crate::memory::FRAME_SIZE as u64;
-            let Some(phys) = vm::virt_to_phys(virt) else { continue };
-            vm::unmap_page(virt);
-            crate::memory::physical::free_frame(crate::memory::address::PhysAddr::new(phys));
-        }
         freed += 1;
     }
     if freed == 0 {
         return 0;
     }
-    #[cfg(target_arch = "x86_64")]
     {
         vm::reclaim_empty_user_tables(VirtAddr::new(start), end - start, shared);
         vm::release_user_frames(&pending[..count]);
         freed -= device;
     }
-    #[cfg(target_arch = "aarch64")]
-    vm::reclaim_empty_user_tables(VirtAddr::new(start), end - start);
     freed
 }
 

@@ -180,7 +180,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     } else {
         None
     };
-    #[cfg(target_arch = "x86_64")]
     let pages = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
         Some(crate::fs::fd_table::FdKind::File { global_id })
             if shared_file_path.is_some() && offset % 4096 == 0 => crate::fs::vfs::file_pages::of(global_id),
@@ -384,7 +383,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         }
         if let Some((path, cookie, writable)) = shared_file_path {
             let restricted = (!writable).then_some(prot);
-            #[cfg(target_arch = "x86_64")]
             if let Some(pages) = pages.as_ref().filter(|_| writable) {
                 pages.note_stores();
             }
@@ -394,7 +392,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                 return linux_err(EACCES);
             }
             if !super::shared_mmap::register_shared_file_mapping(mapped, len, (path, cookie), offset, restricted,
-                #[cfg(target_arch = "x86_64")] pages.clone()) {
+                pages.clone()) {
                 let _ = linux_munmap(mapped, len);
                 return linux_err(ENOMEM);
             }
