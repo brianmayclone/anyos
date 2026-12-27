@@ -101,6 +101,9 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 // it. Browsers look at the Command key themselves and say so, programs with Qt
 // have shortcuts that are in no menu. Going through tabs is a shortcut with
 // Control in all of them.
+// Views of web pages take every key that they are asked about. On a Mac nobody asks them about
+// plain ones, and those that a page leaves over would go round in circles.
+static BOOL may_be_shortcut(NSWindow *w, NSEvent *e) { return [e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagFunction) || ![[w firstResponder] respondsToSelector:@selector(_wantsKeyDownForEvent:)]; }
 static BOOL takes_command(NSWindow *w, NSEvent *e) { id r = [w firstResponder]; if ([e keyCode] == 48) return NO; if ([NSStringFromClass([r class]) hasPrefix:@"QNSView"]) return YES; return [r respondsToSelector:@selector(_wantsKeyDownForEvent:)] && [r _wantsKeyDownForEvent:e]; }
 @implementation NSApplication
 static NSApplicationActivationPolicy first_policy; // from before there was an application
@@ -169,7 +172,7 @@ static CFRunLoopSourceRef posted(void) { static CFRunLoopSourceRef s; static dis
     if (r == kCFRunLoopRunFinished && !over) return nil; if (_code != NSModalResponseContinue && _modal) return nil; }
 }
 - (void)postEvent:(NSEvent *)e atStart:(BOOL)y { [e retain]; void (^add)(void) = ^{ [queue insertObject:e atIndex:y ? 0 : [queue count]]; [e release]; CFRunLoopSourceSignal(posted()); }; if ([NSThread isMainThread]) add(); else CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, add); CFRunLoopWakeUp(CFRunLoopGetMain()); }
-- (void)sendEvent:(NSEvent *)e { pulse_event(e->_type, [e window], _modal); e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if ([w->_content performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
+- (void)sendEvent:(NSEvent *)e { pulse_event(e->_type, [e window], _modal); e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if (may_be_shortcut(w, e) && [w performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
 - (id)targetForAction:(SEL)a { NSWindow *w = [self keyWindow]; for (NSResponder *r = [w firstResponder]; r; r = [r nextResponder]) if ([r respondsToSelector:a]) return r; if ([w respondsToSelector:a]) return w; if ([[w delegate] respondsToSelector:a]) return [w delegate]; if ([self respondsToSelector:a]) return self; return [_delegate respondsToSelector:a] ? _delegate : nil; }
 - (id)targetForAction:(SEL)a to:(id)t from:(id)s { return t ? t : [self targetForAction:a]; }
 - (BOOL)sendAction:(SEL)a to:(id)t from:(id)s { if (!a) return NO; if (!t) t = [self targetForAction:a]; if (![t respondsToSelector:a]) return NO; [t performSelector:a withObject:s]; return YES; }

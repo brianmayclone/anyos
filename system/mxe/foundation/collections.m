@@ -71,6 +71,8 @@ static NSEnumerator *enumerate(NSArray *a, BOOL back) { MXEIndexEnumerator *e = 
 }
 @end
 @implementation NSArray
+// Not documented, but Electron asks the file types of its dialogs for it.
+- (NSArray *)allObjects { return [[self copy] autorelease]; }
 PLACEHOLDER(NSArray, NSMutableArray, MXEPlaceholderArray)
 + (BOOL)supportsSecureCoding { return YES; }
 - (id)init { return [super init]; }

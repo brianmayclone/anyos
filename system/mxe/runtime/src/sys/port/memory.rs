@@ -23,11 +23,29 @@ fn new_file(size: usize) -> Option<Arc<OwnedFd>> {
     let file = wire::memory_file(c"memory")?;
     (unsafe { libc::ftruncate(file.as_raw_fd(), size as i64) } == 0).then(|| Arc::new(file))
 }
+/// How many files are open, with the most frequent kinds, for messages.
+fn open_files() -> String {
+    let mut kinds = BTreeMap::<String, usize>::new();
+    // Without a free descriptor the folder cannot be listed, but every number can be asked.
+    for fd in 0..8192 {
+        let mut name = [0u8; 256];
+        let path = format!("/proc/self/fd/{fd}\0");
+        let n = unsafe { libc::readlink(path.as_ptr().cast(), name.as_mut_ptr().cast(), name.len()) };
+        if n > 0 {
+            let name = String::from_utf8_lossy(&name[..n as usize]).into_owned();
+            *kinds.entry(name.split(":[").next().unwrap_or_default().into()).or_default() += 1;
+        }
+    }
+    let mut most: Vec<_> = kinds.iter().map(|(k, n)| (*n, k)).collect();
+    most.sort_by(|a, b| b.cmp(a));
+    most.truncate(5);
+    format!("{} {most:?}", kinds.values().sum::<usize>())
+}
 /// Another descriptor of the file, with which nobody can write.
 fn read_only(file: &OwnedFd) -> Option<Arc<OwnedFd>> {
     let path = std::ffi::CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
     let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
-    (fd >= 0).then(|| Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }))
+    (fd >= 0).then(|| Arc::new(wire::above(unsafe { OwnedFd::from_raw_fd(fd) })))
 }
 /// The file behind this memory of the program.
 unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
@@ -188,7 +206,8 @@ pub unsafe extern "C" fn mach_make_memory_entry_64(_task: u32, size: *mut u64, a
         None => file_of(at as usize & !(PAGE - 1), length),
     };
     let refused = |step: &str| {
-        eprintln!("mxe: {length} bytes of shared memory: {step} failed: {}", std::io::Error::last_os_error());
+        let error = std::io::Error::last_os_error();
+        eprintln!("mxe: {length} bytes of shared memory: {step} failed: {error}; open files: {}", open_files());
         FAILURE
     };
     let Some((mut file, offset)) = found else { return refused("making them") };
@@ -290,6 +309,12 @@ pub fn process(task: u32) -> Option<c_int> {
         Some(Thing::Task(pid, _)) => Some(pid),
         _ => None,
     }
+}
+/// A port that only names a process. This one names itself; others are not told about.
+pub unsafe extern "C" fn task_name_for_pid(_task: u32, pid: c_int, out: *mut u32) -> c_int {
+    let own = pid == libc::getpid();
+    *out = if own { super::super::mach::TASK_SELF } else { 0 };
+    if own { SUCCESS } else { FAILURE }
 }
 pub unsafe extern "C" fn pid_for_task(task: u32, out: *mut c_int) -> c_int {
     match process(task) {

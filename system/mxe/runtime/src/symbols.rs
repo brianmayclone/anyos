@@ -259,7 +259,7 @@ fn own(t: &mut Table) {
         "vm_protect" => mach::vm_protect, "mach_vm_protect" => mach::vm_protect,
         "mach_port_deallocate" => port::mach_port_deallocate, "mig_put_reply_port" => mach::success, "mig_dealloc_reply_port" => mach::success,
         "mach_make_memory_entry_64" => port::mach_make_memory_entry_64, "fileport_makeport" => port::fileport_makeport, "fileport_makefd" => port::fileport_makefd,
-        "pid_for_task" => port::pid_for_task, "vm_copy" => port::vm_copy, "mach_vm_read" => port::mach_vm_read, "vm_read" => port::mach_vm_read,
+        "pid_for_task" => port::pid_for_task, "task_name_for_pid" => port::task_name_for_pid, "vm_copy" => port::vm_copy, "mach_vm_read" => port::mach_vm_read, "vm_read" => port::mach_vm_read,
         "mach_vm_read_overwrite" => port::mach_vm_read_overwrite, "vm_read_overwrite" => port::mach_vm_read_overwrite, "mach_vm_region" => port::mach_vm_region, "vm_region_64" => port::mach_vm_region,
         "mach_vm_region_recurse" => port::mach_vm_region_recurse, "vm_region_recurse_64" => port::mach_vm_region_recurse, "host_page_size" => port::host_page_size,
         "task_get_special_port" => port::task_get_special_port,

@@ -160,11 +160,22 @@ static void short_queues(void) {
     CHECK(close(-1) == -1);
 }
 
+// Shared memory takes no descriptor on a Mac, and a browser makes more pieces at once than a process may have open files.
+static void many(void) {
+    extern kern_return_t task_name_for_pid(mach_port_t, int, mach_port_t *); mach_port_t own = 0, parent = 1; int named = 0;
+    CHECK(task_name_for_pid(mach_task_self(), getpid(), &own) == 0 && pid_for_task(own, &named) == 0 && named == getpid() && task_name_for_pid(mach_task_self(), getppid(), &parent) == 5 && !parent);
+    enum { MANY = 1500 }; static mach_port_t piece[MANY]; int made = 0, good = 0, low = open("/dev/null", 0); close(low);
+    for (int i = 0; i < MANY; i++) { uint64_t size = 16384; made += mach_make_memory_entry_64(mach_task_self(), &size, 0, 0x20003, &piece[i], 0) == 0; }
+    if (made != MANY) printf("ports: %d of %d pieces of shared memory\n", made, MANY);
+    CHECK(made == MANY); int next = open("/dev/null", 0); CHECK(next == low); close(next);
+    for (int i = 0; i < made; i++) { uint64_t at = 0; if (mach_vm_map(mach_task_self(), &at, 16384, 0, VM_FLAGS_ANYWHERE, piece[i], 0, 0, 3, 3, 0)) continue; *(int *)at = i; good += *(int *)at == i; munmap((void *)at, 16384); }
+    CHECK(good == MANY); for (int i = 0; i < made; i++) mach_port_deallocate(mach_task_self(), piece[i]);
+}
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 2) return reader(argv[2]);
     if (argc > 1) return other(argv[1]);
-    wakeups(); short_queues(); memory(); room(); far_room(argv[0]);
+    wakeups(); short_queues(); memory(); many(); room(); far_room(argv[0]);
     char name[64]; snprintf(name, sizeof name, "org.anyos.test.ports.%d", getpid()); mach_port_t service = 0, none = 0;
     CHECK(bootstrap_look_up(bootstrap_port, name, &none) == 1102); CHECK(bootstrap_check_in(bootstrap_port, name, &service) == 0);
     pid_t child = 0; char *args[] = {argv[0], name, NULL}; CHECK(posix_spawn(&child, argv[0], NULL, NULL, args, *_NSGetEnviron()) == 0);

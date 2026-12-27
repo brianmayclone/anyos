@@ -129,6 +129,7 @@ static NSView *wanting_keys(NSView *v) {
   if (e->kind == EVENT_FOCUS) { if (!e->v[0]) MXEReleaseKeys(); [self _key:e->v[0] != 0]; } else if (e->kind == EVENT_CLOSE) [self performClose:nil];
   else if (e->kind == EVENT_RESIZED) { NSSize s = NSMakeSize(e->v[0], e->v[1] + bar(_style)); CGFloat top = NSMaxY(_frame); if ([_delegate respondsToSelector:@selector(windowWillResize:toSize:)]) { NSSize t = [_delegate windowWillResize:self toSize:s]; if (!NSEqualSizes(s, t)) { _frame.origin.y = top - s.height; _frame.size = s; [self _grow:t]; return; } } _resizing = YES; [self _grow:s]; _resizing = NO; [_content displayIfNeeded]; }
 }
+- (BOOL)performKeyEquivalent:(NSEvent *)e { return [_content performKeyEquivalent:e]; }
 - (void)sendEvent:(NSEvent *)e {
   [self _gestures:e];
   NSEventType t = [e type]; if (t == NSEventTypeFlagsChanged) { NSResponder *r = [self firstResponder]; [r && r != self ? r : (NSResponder *)_content flagsChanged:e]; return; } if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) { NSResponder *r = [self firstResponder]; if (t == NSEventTypeKeyUp) [r == self ? (NSResponder *)_content : r keyUp:e]; else if (r != self) [r keyDown:e]; else [self keyDown:e]; return; }

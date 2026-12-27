@@ -245,6 +245,9 @@ static void processes(char *self) {
     t.lflag &= ~0x108ul; t.cc[16] = 1; CHECK(tcsetattr(terminal, 0, &t) == 0);
     CHECK(tcgetattr(terminal, &t) == 0 && !(t.lflag & 0x108) && t.cc[16] == 1);
   }
+  char side[128] = ""; int other = -1; /* TIOCPTYGRANT, TIOCPTYUNLK, TIOCPTYGNAME */
+  if (terminal >= 0) CHECK(!ioctl(terminal, 0x20007454) && !ioctl(terminal, 0x20007452) && !ioctl(terminal, 0x40807453, side) && !strcmp(side, ptsname(terminal)) && (other = open(side, 2)) >= 0 && isatty(other));
+  close(other);
   int (*length)(const char *) = dlsym((void *)-2, "strlen"); CHECK(length && length("four") == 4);
   CHECK(!dlsym((void *)-2, "no_such_function") && dlerror() && !dlerror());
   CHECK(!dlopen("/no/such.dylib", 1) && dlerror());

@@ -66,7 +66,24 @@ static void scrolling(void) {
 @implementation Ordered
 - (void)orderWindow:(NSWindowOrderingMode)m relativeTo:(NSInteger)n { if (m == NSWindowOut) gone++; else shown++; [super orderWindow:m relativeTo:n]; }
 @end
+// A page takes every key that it is asked about. It is asked about shortcuts only, and through its window.
+@interface Page : NSView { @public int asked, pressed; } @end
+@implementation Page
+- (BOOL)acceptsFirstResponder { return YES; } - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e { return YES; }
+- (BOOL)performKeyEquivalent:(NSEvent *)e { asked++; return YES; } - (void)keyDown:(NSEvent *)e { pressed++; }
+@end
+@interface Asking : NSWindow { @public int asked; } @end
+@implementation Asking
+- (BOOL)performKeyEquivalent:(NSEvent *)e { asked++; return [super performKeyEquivalent:e]; }
+@end
+static void shortcuts(void) {
+  Asking *w = [[Asking alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
+  Page *p = [[Page alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; w.contentView = p; [w makeKeyAndOrderFront:nil]; [w makeFirstResponder:p];
+  for (int i = 0; i < 2; i++) [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:i ? NSEventModifierFlagCommand : 0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0]];
+  CHECK(w->asked == 1 && p->asked == 1 && p->pressed == 1); [w close];
+}
 static void ordering(void) {
+  shortcuts();
   Ordered *w = [[Ordered alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
   CHECK(w.occlusionState == 0x2000);
   [w makeKeyAndOrderFront:nil]; CHECK(w->shown == 1 && w.visible && w.occlusionState == (0x2000 | NSWindowOcclusionStateVisible));
