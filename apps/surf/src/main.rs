@@ -2605,6 +2605,7 @@ fn handle_nav_done(
     // only to immediately throw it away once CSS arrives.
     st.tabs[tab_idx].load_state.begin_parse();
     log_tab_load_state(tab_idx, "begin_parse");
+    st.tabs[tab_idx].webview.set_base_background(0xFFFF_FFFF);
     st.tabs[tab_idx].webview.set_html_dom_only(&body_text);
     if st.config.js_enabled && matches!(base_url.scheme.as_str(), "http" | "https") {
         st.tabs[tab_idx].webview.enable_html_clicks(&response.headers);
@@ -3752,6 +3753,7 @@ fn main() {
     }
 
     ui::apply_theme();
+    ui::color_empty_tabs();
     ui::ensure_theme_timer();
 
     // Initialize background network worker queues.

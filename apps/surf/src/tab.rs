@@ -1050,6 +1050,7 @@ fn navigate_file(path: &str, replace: bool) {
     // Parse the HTML first, then drive scripts through Surf's normal worker
     // pipeline.  This keeps file:// test runs aligned with HTTP navigation.
     st.tabs[tab_idx].load_state.begin_parse();
+    st.tabs[tab_idx].webview.set_base_background(0xFFFF_FFFF);
     st.tabs[tab_idx].webview.set_html_dom_only(&html);
     let local_stylesheets = load_local_stylesheets(tab_idx, path);
     if local_stylesheets > 0 {

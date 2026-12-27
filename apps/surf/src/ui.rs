@@ -71,6 +71,17 @@ pub(crate) fn update_status() {
     show_load_line();
 }
 
+/// Tabs without a page look like the window. Pages without a background of
+/// their own expect white.
+pub(crate) fn color_empty_tabs() {
+    let color = ui::theme::colors().window_bg;
+    for tab in &mut crate::state().tabs {
+        if tab.current_url.is_none() {
+            tab.webview.set_base_background(color);
+        }
+    }
+}
+
 fn show_load_line() {
     let st = crate::state();
     let tc = ui::theme::colors();
@@ -208,6 +219,7 @@ pub(crate) fn ensure_theme_timer() {
         if st.last_theme_light != is_light {
             st.last_theme_light = is_light;
             apply_theme();
+            color_empty_tabs();
             update_tab_labels();
             update_status();
             update_devtools();
@@ -248,6 +260,7 @@ pub(crate) fn add_tab() {
 
     crate::devtools::detach();
     st.tabs.push(tab);
+    color_empty_tabs();
     st.active_tab = st.tabs.len() - 1;
     update_devtools();
     crate::resize_active_webview_now();

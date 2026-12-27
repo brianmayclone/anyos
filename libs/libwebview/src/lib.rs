@@ -1039,6 +1039,9 @@ impl WebView {
     /// The colour shown where a page has no background of its own, also while
     /// it loads. White unless the embedder sets another (ARGB).
     pub fn set_base_background(&mut self, color: u32) {
+        if self.base_background == color {
+            return;
+        }
         self.base_background = color;
         if self.dom_val.is_some() {
             self.relayout();
