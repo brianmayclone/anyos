@@ -4,7 +4,7 @@
 
 **498 app and platform combinations** · 215 Linux · 44 Windows · 215 Android · 24 macOS
 
-Reviewed 26 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
+Reviewed 27 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release.
 
@@ -528,9 +528,11 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 
 **MXE · Alpha** · [State and limits](mxe/README.md)
 
+A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmission again. All passed, Firefox as Intel code, the others as ARM64 code.
+
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
-| [Audacity 4.0.2](../tests/compat/mxe_audacity.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Generated a tone, played it without gaps and exported it as AIFF. The waveform of a clip stays empty, because graphics through Metal and OpenGL are missing. The ARM64 version also [recorded](../tests/compat/mxe_audacity_record.py) a tone from a synthetic microphone and played it. Plug-ins do not work, the update and account functions are untested. |
+| [Audacity 4.0.2](../tests/compat/mxe_audacity.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Generated a tone, played it without gaps and exported it as AIFF. The waveform of a clip stays empty. The ARM64 version also [recorded](../tests/compat/mxe_audacity_record.py) a tone from a synthetic microphone and played it. Plug-ins do not work, the update and account functions are untested. |
 | [bat 0.27.0](../tests/compat/mxe_guest.py) | macOS · MXE | ? | ✓ | Intel, command line. Printed a file. |
 | [Cyberduck 9.7.0](../tests/compat/mxe_cyberduck.py) | macOS · MXE | ? | ✓ | ARM64 (translated), with its own Java. Connected to an FTP server, listed a folder, renamed a file, downloaded another and quit. The checksum of the file matched. Encrypted connections, uploads, cloud storage, Bonjour and dragging files out are untested or missing; passwords are forgotten when it quits. |
 | [darktable 5.8.0](../tests/compat/mxe_darktable.py) | macOS · MXE | ? | ✓ | ARM64 (translated). `darktable-cli` developed a JPEG, which was compared with the source; the window opened the photo in the darkroom, switched a module on and quit. When it is started with a photo, darktable itself rarely stops: its scripts touch the window before the main loop runs. Raw files, OpenCL and the functions with neural networks are untested. |

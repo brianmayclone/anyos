@@ -21,7 +21,7 @@ from build_axe_tree import keep, key, link, run
 from build_lxe_vulkan import SOURCES, mesa
 from build_mxe_mesa import CLANG, stay_apart
 
-PATCHES = ("venus", "wake", "lost", "commands")
+PATCHES = ("venus", "wake", "lost", "commands", "rings")
 ENTRY = "vk_icdGetInstanceProcAddr"
 PARTS = ("intel", "radeon", "amdgpu", "nouveau", "vmwgfx", "freedreno", "etnaviv", "vc4", "man-pages", "cairo-tests", "valgrind")
 

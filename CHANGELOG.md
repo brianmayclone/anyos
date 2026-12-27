@@ -20,7 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Moving a large window** takes less processor time, because its shadow is drawn faster: about 1.1 instead of 2 ms for each picture in our test without a graphics card.
 - **3D programs of anyOS** such as Forger bring finished pictures into the window faster. Without a graphics card, this step took about 0.4 instead of 0.8 ms in a window of 1600x860.
 - **3D programs of anyOS** draw through Vulkan if a graphics card does the work. This was tested in a virtual machine that shares an RTX 5090.
-- **3D programs with many threads:** native and Linux programs no longer hang when very many threads prepare 3D graphics at the same time.
+- **3D programs with many threads:** native, Linux and Mac programs no longer hang when very many threads prepare 3D graphics at the same time.
 - **Android apps start with less work:** anyOS prepares the program code of an app once after you install it, in the background. In a virtual machine on a busy computer, the first start of 2FAS Auth then took 1.3 instead of 2.2 seconds (median of seven starts each). Smaller apps gain less.
 - **Android and Mac programs for ARM64:** translated code runs faster. In our measurements on a Linux host it needs 1.75 times as long as native code on average, before 2.9 times. The longer pieces of code it now translates at once take no longer to translate than the short ones before.
 - **Mac apps:** some pictures that programs calculate with Metal had stripes and wrong colors, such as the previews of clips in DaVinci Resolve. They are right now.
