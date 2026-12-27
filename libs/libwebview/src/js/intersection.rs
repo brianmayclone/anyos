@@ -6,7 +6,7 @@ use super::{
     element::extract_node_id_pub, get_bridge, make_array, window::make_dom_rect, JsRuntime,
 };
 use alloc::vec::Vec;
-use libjs::{vm::native_fn, JsValue, Vm};
+use libjs::{JsValue, Vm};
 
 #[derive(Default)]
 pub(super) struct Observers {
@@ -45,7 +45,14 @@ impl JsRuntime {
     }
 }
 
-pub(super) fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn class() -> JsValue {
+    super::interface::interface("IntersectionObserver", constructor, &[
+        ("observe", observe), ("unobserve", unobserve), ("disconnect", disconnect),
+        ("takeRecords", |_, _| make_array(Vec::new())),
+    ])
+}
+
+fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let observer = JsValue::new_object();
     vm.track_realm_object(&observer);
     let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
@@ -79,13 +86,6 @@ pub(super) fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     thresholds.sort_by(|x, y| x.to_number().total_cmp(&y.to_number()));
     observer.set_property("thresholds".into(), make_array(thresholds));
-    observer.set_property("observe".into(), native_fn("observe", observe));
-    observer.set_property("unobserve".into(), native_fn("unobserve", unobserve));
-    observer.set_property("disconnect".into(), native_fn("disconnect", disconnect));
-    observer.set_property(
-        "takeRecords".into(),
-        native_fn("takeRecords", |_, _| make_array(Vec::new())),
-    );
     observer
 }
 

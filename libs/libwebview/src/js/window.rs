@@ -543,18 +543,17 @@ pub fn make_window(
     );
     obj.set(String::from("CSS"), css);
 
-    // Observer stubs.
     obj.set(
         String::from("ResizeObserver"),
-        native_ctor_fn("ResizeObserver", super::resize::constructor),
+        super::resize::class(),
     );
     obj.set(
         String::from("MutationObserver"),
-        native_ctor_fn("MutationObserver", super::mutation_observer::constructor),
+        super::mutation_observer::class(),
     );
     obj.set(
         String::from("IntersectionObserver"),
-        native_ctor_fn("IntersectionObserver", super::intersection::constructor),
+        super::intersection::class(),
     );
 
     // Event constructors (W3C DOM Events Level 3 / UIEvents / Pointer Events).

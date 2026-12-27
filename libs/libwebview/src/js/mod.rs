@@ -57,6 +57,7 @@ mod workers;
 pub(crate) mod fonts;
 mod own_data;
 mod performance;
+mod interface;
 mod intersection;
 mod resize;
 mod xhr;

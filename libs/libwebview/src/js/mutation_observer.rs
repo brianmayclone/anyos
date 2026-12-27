@@ -165,16 +165,18 @@ pub(super) fn group(vm: &mut Vm) -> Group {
     }))
 }
 
-pub(super) fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn class() -> JsValue {
+    super::interface::interface("MutationObserver", constructor,
+        &[("observe", observe), ("disconnect", disconnect), ("takeRecords", take_records)])
+}
+
+fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(callback) = args.first().filter(|callback| callback.is_function()) else {
         vm.throw_native(vm.make_type_error("MutationObserver requires a callback"));
         return JsValue::Undefined;
     };
     let observer = JsValue::new_object();
-    observer.set_hidden_property("__callback".into(), callback.clone());
-    observer.set_hidden_property("observe".into(), native_fn("observe", observe));
-    observer.set_hidden_property("disconnect".into(), native_fn("disconnect", disconnect));
-    observer.set_hidden_property("takeRecords".into(), native_fn("takeRecords", take_records));
+    observer.set_hidden_property("\0callback".into(), callback.clone());
     observer
 }
 
@@ -279,7 +281,7 @@ fn notify(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         };
         if !records.is_empty() {
             let records = records.into_iter().map(|record| record.into_value(vm)).collect();
-            let callback = observer.get_property("__callback");
+            let callback = observer.get_property("\0callback");
             vm.call_value(&callback, &[JsValue::new_array(records), observer.clone()], observer);
         }
     }

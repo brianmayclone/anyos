@@ -4,7 +4,7 @@
 
 use super::{element::extract_node_id_pub, get_bridge, make_array, window::make_dom_rect, DomBridge};
 use alloc::vec::Vec;
-use libjs::{vm::native_fn, JsValue, Vm};
+use libjs::{JsValue, Vm};
 
 pub(super) struct Group {
     observer: JsValue,
@@ -17,7 +17,12 @@ struct Target {
     reported: (i32, i32),
 }
 
-pub(super) fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn class() -> JsValue {
+    super::interface::interface("ResizeObserver", constructor,
+        &[("observe", observe), ("unobserve", unobserve), ("disconnect", disconnect)])
+}
+
+fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
     if !callback.is_function() {
         let error = vm.make_type_error("ResizeObserver needs a callback function");
@@ -27,9 +32,6 @@ pub(super) fn constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let observer = JsValue::new_object();
     vm.track_realm_object(&observer);
     observer.set_hidden_property("\0callback".into(), callback);
-    observer.set_property("observe".into(), native_fn("observe", observe));
-    observer.set_property("unobserve".into(), native_fn("unobserve", unobserve));
-    observer.set_property("disconnect".into(), native_fn("disconnect", disconnect));
     observer
 }
 
