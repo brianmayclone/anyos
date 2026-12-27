@@ -4,6 +4,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
+- **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
+
 ## 0.5.6915 (2026-12-27)
 
 Corrections for 0.5.6893. This version stands outside of the cycle of releases ([why](docs/releases.md)).
