@@ -1139,10 +1139,7 @@ fn linux_renameat_impl(
         return exists_already(&new_path);
     }
     let _names = NameChange::begin(&[&old_path, &new_path]);
-    #[cfg(target_arch = "x86_64")]
     let renamed = crate::fs::vfs::shm::rename(&old_path, &new_path);
-    #[cfg(not(target_arch = "x86_64"))]
-    let renamed = crate::fs::vfs::rename(&old_path, &new_path);
     let ret = match renamed {
         Ok(()) => {
             change.commit();
@@ -1513,14 +1510,11 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
         }
     };
     let _names = NameChange::begin(&[path]);
-    #[cfg(target_arch = "x86_64")]
     let deletion = if regular {
         crate::fs::vfs::shm::unlink(path)
     } else {
         crate::fs::vfs::delete(path)
     };
-    #[cfg(not(target_arch = "x86_64"))]
-    let deletion = crate::fs::vfs::delete(path);
     let ret = match deletion {
         Ok(()) => {
             opath::moved(path, None);
@@ -1686,7 +1680,6 @@ pub(super) fn linux_fallocate(fd: u32, mode: u64, offset: u64, len: u64) -> u64 
         Ok((_file_type, size, _position, _mtime)) => size,
         Err(e) => return linux_fs_err(e),
     };
-    #[cfg(target_arch = "x86_64")]
     if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
         if let Err(e) = file.data.lock().reserve(end) {
             return linux_fs_err(e);
@@ -1752,7 +1745,6 @@ pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
 }
 
 pub(super) fn chmod_file(global_id: u32, mode: u64) -> u64 {
-    #[cfg(target_arch = "x86_64")]
     if mode & 0o111 != 0 {
         if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
             if file.exec_sealed() { return linux_err(EPERM); }
@@ -2336,7 +2328,6 @@ pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
                     || crate::fs::vfs::get_fd_path(global_id).is_ok_and(|path| mounts::readonly(&path));
                 return ram_statfs(buf_ptr, &file.node.quota, readonly);
             }
-            #[cfg(target_arch = "x86_64")]
             if let Some((file, _)) = crate::fs::vfs::shm::get(global_id) {
                 use crate::fs::vfs::shm::{DEVICE, MAX_SHM_BYTES};
                 let free = MAX_SHM_BYTES.saturating_sub(file.data.lock().object.frames().len() as u64 * 4096);
