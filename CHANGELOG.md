@@ -17,6 +17,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** sand, grass, rock and snow run into each other softly also where three of them meet. Before, there were hard zigzag edges on slopes.
 - **Forger:** where a cave comes to the surface in the desert, the sand runs down into a hollow. Before, there were sharp triangular holes.
 - **Forger:** nobody walks through trains any more, and animals, villagers and helpers go around them. A moving one pushes you aside, you can ride on its roof, and whoever gets off stands on the platform or beside the vehicle.
+- **Forger:** things that were dropped tip over and lie flat on the ground, also on a slope. Before, they hovered above it on one edge.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
 - **App Store:** 112 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100, Battle for Wesnoth, Ardour, LibreCAD and Shotcut. 142 Linux programs are marked now.
 - **Linux programs:** Battle for Wesnoth and other programs that start through a

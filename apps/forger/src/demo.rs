@@ -112,6 +112,7 @@ pub mod hunt;
 #[path = "demo/line.rs"]
 pub mod line;
 pub mod hull;
+pub mod litter;
 pub mod rails;
 pub mod ride;
 

@@ -103,9 +103,22 @@ impl Movers {
             for v in mesh.chunks_exact_mut(FLOATS_PER_VERTEX) {
                 (0..3).for_each(|k| v[k] = (v[k] - (low[k] + high[k]) * 0.5) * wide / most);
             }
+            // What is flat lies on its broad side.
+            let thin = |k: usize| high[k] - low[k];
+            if thin(0).min(thin(2)) < thin(1) * 0.6 {
+                let side = if thin(0) < thin(2) { 0 } else { 2 };
+                for v in mesh.chunks_exact_mut(FLOATS_PER_VERTEX) {
+                    for at in [0, 6] {
+                        (v[at + 1], v[at + side]) = (v[at + side], -v[at + 1]);
+                    }
+                }
+            }
             mesh
         });
-        self.shape(&mesh, pos, turn, half);
+        // Its lowest point is just above what it lies on, flat things would
+        // sink into the ground here and there.
+        let low = mesh.chunks_exact(FLOATS_PER_VERTEX).map(|v| turn.apply([v[0], v[1], v[2]])[1]).fold(0.0, f32::min);
+        self.shape(&mesh, add(pos, [0.0, 0.03 - half * (0.94 + low), 0.0]), turn, half);
         self.things.insert(id, mesh);
     }
 
@@ -184,13 +197,9 @@ impl Movers {
             let (pos, part) = match c.kind {
                 Kind::Loose => (c.pos, 1.0),
                 Kind::Chip => (c.pos, 0.25),
-                // Things float a little to be seen.
-                Kind::Item => {
-                    let wave = libgl_client::sin((now % 6284) as f32 * 0.003 + c.pos[0]);
-                    (add(c.pos, [0.0, 0.07 + wave * 0.04, 0.0]), 1.0)
-                }
+                Kind::Item => (c.pos, 1.0),
             };
-            if c.kind == Kind::Item && c.id >= block::PICKAXE && !(block::CONCRETE_WET..=block::AMBER_GLASS).contains(&c.id) {
+            if c.kind == Kind::Item && block::is_thing(c.id) {
                 self.thing(c.id, pos, &c.turn, c.half);
                 continue;
             }

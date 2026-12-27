@@ -373,3 +373,31 @@ fn building_on_an_old_bridge_does_not_break_it() {
     }
     assert!(places > 100, "{places}");
 }
+
+#[test]
+fn things_come_to_lie_flat() {
+    let level = {
+        let mut w = land();
+        table(&mut w);
+        (w, [0.5, 153.0, 0.5])
+    };
+    for (mut w, from) in [level, hill(0.3..0.62)] {
+        for id in [block::COAL_ORE, block::PICKAXE] {
+            let mut b = Bodies::new(5);
+            for i in 0..6 {
+                b.drop_item(id, from);
+                b.cubes.last_mut().unwrap().spin = [5.0 - i as f32, 2.0, i as f32 - 4.0];
+            }
+            run(&mut w, &mut b, 6.0);
+            assert_eq!(b.cubes.len(), 6);
+            for c in &b.cubes {
+                let table = c.pos[1] > 150.0;
+                let up = relief::normal(&w, c.pos[0], c.pos[2]).filter(|_| !table).unwrap_or([0.0, 1.0, 0.0]);
+                // A tool lies on its broad side.
+                let sides = if block::is_thing(id) { &c.turn.0[1..2] } else { &c.turn.0[..] };
+                let best = sides.iter().map(|a| math::dot(*a, up).abs()).fold(0.0, f32::max);
+                assert!(best > 0.998, "{id}: {best} at {:?}", c.pos);
+            }
+        }
+    }
+}
