@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**689 app and platform combinations** · 234 Linux · 83 Windows · 332 Android · 40 macOS
+**690 app and platform combinations** · 234 Linux · 83 Windows · 332 Android · 41 macOS
 
 Reviewed 29 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -773,6 +773,7 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 | [ripgrep 16.0.0](../tests/compat/mxe_guest.py) | macOS · MXE | ? | ✓ | Intel, command line. Searched a file and a folder. |
 | [Shotcut 26.11.15](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ✓ | ARM64 (translated). Played a video with sound in the preview, put it on the timeline and exported 20 seconds as MP4 in 7 seconds. The preview uses Metal. Filters, titles and recording are untested. |
 | [TextMate 2.0.23](../tests/compat/mxe_textmate.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Opened a C file with colours, moved with shortcuts of the Mac, typed, saved, quit and opened it again. Windows with web pages (HTML output, help) are missing; bundles that run commands, the file browser and printing are untested. |
+| [Thunderbird 162.0](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✗ | Universal app, ARM64 selected in an offline anyOS 0.6.7900 VM. During startup, `GeckoNSMenuItem` did not recognize `setPreferredImageVisibility:`. The extracted app then stopped with signal 11 before setup appeared. Installation, accounts and mail were not tested. |
 | [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
 | [UltiMaker Cura 5.14.1](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ? | ARM64 (translated). Starts up to its user agreement, which was not accepted in the test. Loading and slicing a model is untested. |
 | [VLC 3.0.24](../tests/compat/mxe_vlc.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Played videos in H.264 and MPEG-4 with AAC sound: the picture moved and the sound card recorded the tone without a gap. Full screen, streams, discs and the browser for media servers are untested. |
