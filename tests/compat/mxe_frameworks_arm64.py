@@ -11,6 +11,9 @@ window-input to test guest editing, panes, dialogs and cross-window drops.
 Use --case paste-windows with --kernel for a guest clipboard round trip.
 Use --case tab-drop with --kernel for a drop inside one tabbed window.
 Use --case sort-input or outline-sort with --kernel for sorting and cell editing.
+Use --case cell-typing with --kernel for a known failing libanyui DataGrid probe.
+Active cell text is private to the grid until submission. The test expects
+Undo and Redo to work before Enter, separately from model edits.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
 --kernel with --case amount-input to enter a valid and invalid amount.
 Use --case collection for a local fixed-grid test or --case collection-input with
@@ -298,7 +301,7 @@ def large_input(guest):
     print("PASS guest End/Up/Home within scrollable split pane", flush=True)
 
 
-def sort_input(guest, tree=False):
+def sort_input(guest, tree=False, typing=False):
     from mxe_native_arm64 import image
     image.sign_in(guest)
     case = "outline-sort" if tree else "sort-input"
@@ -332,8 +335,17 @@ def sort_input(guest, tree=False):
     guest.wait(b"row keyboard", 15)
     guest.key("ret")
     time.sleep(.45)
-    guest.enter("oak")
-    guest.wait(b"row undo", 15)
+    if typing:
+        # In the active cell, "oax" -> "oa" -> "o" -> "oa", then submit "oak".
+        for key in ("o", "a", "x", "ctrl-y", "ctrl-y", "ctrl-shift-y", "k", "ret"):
+            guest.key(key)
+            time.sleep(.2)
+        result = guest.wait(rb"row undo|cell mismatch.*", 15)
+        if b"cell mismatch" in result:
+            raise RuntimeError("active cell did not undo and redo before Enter")
+    else:
+        guest.enter("oak")
+        guest.wait(b"row undo", 15)
     guest.key("ctrl-y")
     guest.wait(b"row redo", 15)
     guest.key("ctrl-shift-y")
@@ -376,6 +388,7 @@ def paste_windows(guest):
 
 
 GUEST_CASES = {"paste-windows": paste_windows,
+               "cell-typing": lambda guest: sort_input(guest, typing=True),
                "large-input": large_input,
                "outline-sort": lambda guest: sort_input(guest, tree=True),
                "tab-drop": lambda guest: window_input(guest, same_window=True),

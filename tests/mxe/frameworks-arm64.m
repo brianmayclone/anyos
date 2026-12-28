@@ -361,7 +361,11 @@ static int sortInput(BOOL tree) {
     if (tree && [outline itemAtRow:table.selectedRow] != source.rows[1]) return 210;
     if (!awaitInput("row keyboard", ^BOOL{ return source.edits == 1; })) return 211;
     if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"oak",@"B"]] ||
-        ![source.rows[1][@"Count"] isEqual:@2]) return 212;
+        ![source.rows[1][@"Count"] isEqual:@2]) {
+        printf("cell mismatch: expected oak, got %s\n", [source.rows[1][@"Name"] UTF8String]);
+        fflush(stdout);
+        return 212;
+    }
     if (!awaitInput("row undo", ^BOOL{ return source.edits == 2; }) ||
         ![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"C",@"B"]] || !window.undoManager.canRedo) return 225;
     if (!awaitInput("row redo", ^BOOL{ return source.edits == 3; }) ||
