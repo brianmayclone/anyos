@@ -36,7 +36,11 @@ See [Wi-Fi is not available](Wi-Fi-and-drivers.md#wi-fi-is-not-available).
 
 anyOS asks before a program may use the microphone or record what the computer plays. An
 unanswered question goes away after 30 seconds. If you missed it or chose **Deny**, start
-the recording again and choose **Allow once**. Some programs need a restart for that.
+the recording again and choose **Allow once**.
+
+If you denied a Windows program access to the microphone or system sound, quit the
+program and reopen it before trying again. The Windows audio interface (WASAPI)
+remembers the refusal for that source until the program exits.
 
 ## A program hangs
 

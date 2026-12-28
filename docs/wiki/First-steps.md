@@ -17,12 +17,18 @@ this later in **Settings → Apps**.
 
 ![Question about the rights of a program](../../assets/screenshots/anyos-permission.png)
 
-## Microphone, sound and screen
+## Microphone, sound, camera and screen
 
-anyOS asks when a program wants to record from the microphone, record what the computer
-plays, use the camera or record the screen. The question names the program. Choose
-**Allow once** or **Deny**. To end a recording, open the sound menu in the menu bar and
-choose **Stop recording**.
+When anyOS asks for permission to record, check the program name and the source.
+Choose **Allow once** or **Deny** for each source. A video call may ask separately
+for the camera and microphone.
+
+To stop a recording, click the sound icon in the menu bar. When the camera is in use,
+the camera icon takes its place. Choose **Stop camera** for the camera or **Stop recording**
+for sound or screen capture. To stop both the camera and microphone, stop each one.
+
+See [Recording](../capture.md#purpose-and-limits) for the sources available to
+programs from other systems.
 
 ## Videos
 
