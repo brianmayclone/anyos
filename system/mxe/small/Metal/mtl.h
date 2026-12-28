@@ -100,7 +100,7 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXECommandQueue : MXEMetalObject { @public dispatch_queue_t _after, _before; }
 @end
-@interface MXECommandBuffer : MXEMetalObject { @public MXECommandQueue *_queue; NSMutableArray *_kept, *_scheduled, *_completed, *_shown, *_waits, *_signals, *_surfaces; dispatch_group_t _done; NSUInteger _status; BOOL _open; }
+@interface MXECommandBuffer : MXEMetalObject { @public MXECommandQueue *_queue; NSMutableArray *_kept, *_scheduled, *_completed, *_shown, *_steps, *_surfaces; dispatch_group_t _done; NSUInteger _status; BOOL _open, _failed; }
 - (id)initWithQueue:(MXECommandQueue *)q; - (void)keep:(id)o;
 @end
 @interface MXEEncoder : MXEMetalObject { @public MXECommandBuffer *_commands; }
@@ -129,8 +129,11 @@ MXEMetalState *MXEBoundState(MXEStateEncoder *encoder, MXEMetalState *scratch);
 - (void)dispatchThreads:(MTLSize)t threadsPerThreadgroup:(MTLSize)g;
 @end
 @interface MTLSharedEventListener : NSObject { @public dispatch_queue_t _queue; }
++ (id)sharedListener;
 @end
 @interface MXEEvent : MXEMetalObject { @public NSCondition *_turn; NSMutableArray *_told; uint64_t _value; }
+- (uint64_t)signaledValue;
+- (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)value block:(void (^)(id, uint64_t))block;
 - (id)initWithDevice:(id)d; - (void)setSignaledValue:(uint64_t)v; - (BOOL)_waitFor:(uint64_t)v until:(NSDate *)end;
 @end
 @interface MXEHeap : MXEMetalObject {
