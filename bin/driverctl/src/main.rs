@@ -46,7 +46,15 @@ fn main() {
             let enable = verb == "wifi-test";
             match anyos_std::wifi_trial::change([bus, slot, function], enable) {
                 Ok(()) => true,
-                Err(code) => fail("The Wi-Fi driver choice was not saved.", code),
+                Err(-16) => {
+                    println!("error: Another adapter already has a Wi-Fi test scheduled. Cancel that test first.");
+                    false
+                }
+                Err(-5) => {
+                    println!("error: Could not verify the Wi-Fi driver choice on disk. Check it before restarting.");
+                    false
+                }
+                Err(code) => fail("Could not change the Wi-Fi driver choice.", code),
             }
         }
         // The same for programs.

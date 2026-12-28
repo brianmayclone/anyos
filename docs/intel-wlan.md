@@ -87,6 +87,12 @@ Six German screenshots showed the error and both buttons in light and
 dark mode at 100%, 150% and 200%. This tests competing requests and the
 error display. It does not simulate a disk failure or exercise a radio.
 
+With the same two simulated adapters and kernel, six competing
+`driverctl wifi-test 1 0 0` calls returned status 1 and advised cancelling
+the scheduled test first. Only the original request was written and
+`driverctl wifi-cancel 2 0 0` succeeded. The disk error message was not
+exercised.
+
 ## Intel Wi-Fi installer test
 
 Use an anyOS test ISO from revision ef82c4971 or later. Press Esc during
