@@ -172,6 +172,7 @@ impl Endpoint {
             typed_windows: false,
             master: 0,
             redirected: 0,
+            unshown: false,
             dynamic: Some(State {
                 output,
                 uid,

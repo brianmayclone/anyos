@@ -2091,7 +2091,8 @@ fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
 pub(super) fn linux_fd_is_tty(fd: u32) -> bool {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
-        Some(FdKind::PtySlave { .. } | FdKind::UnixPty { .. }) => true,
+        Some(FdKind::PtySlave { pty_id }) => crate::ipc::pty::is_terminal(pty_id),
+        Some(FdKind::UnixPty { .. }) => true,
         Some(FdKind::Tty) => !crate::task::scheduler::current_tty_is_stream(),
         _ => false,
     }

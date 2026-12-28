@@ -37,7 +37,8 @@ def main():
     disk = args.output / "test.qcow2"
     files = [(args.build / "sysroot" / name, "/" + name) for name in PROGRAMS]
     for name, text in [("flood.sh", FLOOD), ("complain.sh", b"echo 'something is missing' >&2\n"),
-                       ("forever.sh", FOREVER), ("ignores.sh", IGNORES)]:
+                       ("forever.sh", FOREVER), ("ignores.sh", IGNORES),
+                       ("where.sh", b"if [ -t 2 ]; then echo terminal; else echo file; fi >&2\n")]:
         script = args.output / name
         script.write_bytes(text)
         files.append((script, "/System/var/lxe/rootfs/opt/" + name))
@@ -115,6 +116,10 @@ def main():
         check(count(f"{failing} 2>/errors | /System/bin/wc -c") == [0], "2>file: something got into the next program")
         check(b"missing" in guest.command("/System/bin/cat /errors"), "2>file: the file lacks the error")
         check(count(f"{failing} 2>/dev/null | /System/bin/wc -c") == [0], "2>/dev/null: something got through")
+        for where, target in [(b"terminal", ""), (b"file", "2> /where")]:
+            shown = guest.command(f"/System/bin/sh -c 'lxe run /bin/sh /opt/where.sh | /System/bin/cat' {target}")
+            shown = guest.command("/System/bin/cat /where") if target else shown
+            check(where in [line.strip() for line in shown.splitlines()], f"errors in a {where.decode()} look different")
         print("PASS redirected errors in a pipeline")
 
         # What the shell itself gives: its output has no errors in it.

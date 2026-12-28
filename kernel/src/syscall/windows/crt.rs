@@ -279,6 +279,7 @@ fn console_stream(handle: u64) -> Option<(usize, Option<u32>)> {
     let pty = match crate::task::scheduler::current_fd_get(slot)?.kind {
         FdKind::Tty if super::files::redirected(slot) => return None,
         FdKind::Tty => None,
+        FdKind::PtySlave { pty_id } if !crate::ipc::pty::is_terminal(pty_id) => return None,
         FdKind::PtySlave { pty_id } => Some(pty_id),
         _ => return None,
     };

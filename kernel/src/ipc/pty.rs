@@ -83,6 +83,8 @@ struct Pty {
     /// Descriptor that goes to the output pipe of the program instead, for
     /// `> file` (1) and `2> file` (2). 0 for none.
     redirected: u32,
+    /// Its errors go on to a file or a program, see `create_errors`.
+    unshown: bool,
     /// First threads of the Windows console programs in this terminal, and
     /// whether Ctrl+C is a key for them. For the others it is an event.
     windows: Vec<(u32, bool)>,
@@ -152,6 +154,7 @@ fn add(input_pipe: u32, output_pipe: u32) -> u32 {
         closed: false,
         keys_for: None,
         redirected: 0,
+        unshown: false,
         windows: Vec::new(),
         typed_windows: false,
         master,
@@ -174,12 +177,20 @@ pub fn create_redirected(input_pipe: u32, output_pipe: u32, fd: u32) -> u32 {
 /// to as well: the errors of a program whose output goes to the next one. No
 /// program is in it, and it goes with the pipe. Line ends stay as they are,
 /// like those of the output, and a shell can put the errors into a file.
-pub fn create_errors(output_pipe: u32) -> u32 {
+/// `shown` says that a user sees them. Otherwise it is a terminal only inside
+/// the kernel, and the program must not write colors or progress into it.
+pub fn create_errors(output_pipe: u32, shown: bool) -> u32 {
     let id = add(0, output_pipe);
     if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id && id != 0) {
         pty.termios.oflag &= !ONLCR;
+        pty.unshown = !shown;
     }
     id
+}
+
+/// What a program is told about a descriptor of this terminal.
+pub fn is_terminal(id: u32) -> bool {
+    !PTYS.lock().iter().any(|pty| pty.id == id && pty.unshown)
 }
 
 /// Standard descriptors for a program in this terminal.

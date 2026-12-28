@@ -735,15 +735,18 @@ fn test_redirected_output(ctx: &mut TestContext) {
     pipe::close(input);
 
     // The errors of a program in a pipeline, beside what the last one prints
-    let errors = pty::create_errors(output);
+    let errors = pty::create_errors(output, true);
     pipe::write_all(output, b"out ", true);
     ctx.expect_eq(pty::write_slave(errors, b"error\n"), 6, "errors are written");
+    ctx.expect_true(pty::is_terminal(errors), "the user sees them");
     let n = pipe::read(output, &mut buf) as usize;
     ctx.expect_true(&buf[..n] == b"out error\n", "errors are shown, and the output stays in the pipe until then");
     ctx.expect_eq(pty::read_slave(errors, &mut buf, true), 0, "nothing can be typed there");
     pipe::close(output);
     let next = pipe::create("kunit_redirect_next");
-    pty::destroy(pty::create_errors(next));
+    let unshown = pty::create_errors(next, false);
+    ctx.expect_true(!pty::is_terminal(unshown), "errors for a file are not in a terminal");
+    pty::destroy(unshown);
     ctx.expect_eq(pty::write_slave(errors, b"late"), u32::MAX, "it goes with the pipe");
     ctx.expect_true(pipe::write_all(output, b"late", true), "output outlives a closed terminal");
     ctx.expect_true(!pipe::write_all(pipe::UNREAD, b"late", true), "but not the next program of a pipeline");

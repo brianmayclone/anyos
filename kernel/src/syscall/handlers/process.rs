@@ -1223,7 +1223,10 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         create_spawn_stdio(stdout_pipe, stdin_pipe, false)
     } else {
         let errors_pty = match kind {
-            Stdio::Files { shown, .. } => crate::ipc::pty::create_errors(shown),
+            Stdio::Files { shown, .. } => {
+                // They are seen where the errors of the caller are seen.
+                crate::ipc::pty::create_errors(shown, super::io::sys_isatty(2) != 0)
+            }
             _ => 0,
         };
         (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, errors_pty, ..crate::task::loader::SpawnStdio::NONE }, false)

@@ -793,7 +793,8 @@ pub fn sys_isatty(fd: u32) -> u32 {
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
             FdKind::Tty => !crate::task::scheduler::current_tty_is_stream() as u32,
-            FdKind::PtySlave { .. } | FdKind::UnixPty { .. } => 1,
+            FdKind::PtySlave { pty_id } => crate::ipc::pty::is_terminal(pty_id) as u32,
+            FdKind::UnixPty { .. } => 1,
             FdKind::File { .. }
             | FdKind::PipeRead { .. }
             | FdKind::PipeWrite { .. }
