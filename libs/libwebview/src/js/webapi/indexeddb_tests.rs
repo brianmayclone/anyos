@@ -144,3 +144,183 @@ fn answers_are_stored_with_their_requests() {
     assert_eq!(out, "201 yes text text true\nundefined 201 undefined\nhttps://site.test/a?x=1 1 new\nTypeError TypeError\n\
         true false true v1 true false [object CacheStorage] true");
 }
+
+/// Pages of one origin after each other or at once, with files in a folder of
+/// this test.
+struct Pages(String);
+
+impl Pages {
+    fn new(test: &str) -> Self {
+        let folder = alloc::format!("{}/surf-idb-{}-{test}", std::env::temp_dir().display(), std::process::id());
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        super::journal::FOLDER.with(|place| *place.borrow_mut() = Some(folder.clone()));
+        Self(folder)
+    }
+
+    fn open(&self, url: &str) -> crate::WebView {
+        let mut page = crate::WebView::new(400, 300);
+        page.set_url(url);
+        page.set_html_no_js("<body></body>");
+        page.execute_js(&[SETUP.replace("const ", "var ")]);
+        page
+    }
+
+    fn run(&self, page: &mut crate::WebView, script: &str) -> String {
+        let before = page.js_console().len();
+        page.execute_js(&[alloc::format!("(async () => {{ {script} }})().catch(error => console.log('failed', error.name, error.message));")]);
+        for _ in 0..60 {
+            page.run_timers_with_budget(16, 50);
+        }
+        page.js_console()[before..].iter().map(|line| line.to_string()).collect::<alloc::vec::Vec<_>>().join("\n")
+    }
+
+    fn fresh(&self, script: &str) -> String {
+        self.run(&mut self.open("https://site.test/"), script)
+    }
+
+    fn files(&self) -> alloc::vec::Vec<std::path::PathBuf> {
+        std::fs::read_dir(&self.0).unwrap().map(|file| file.unwrap().path()).collect()
+    }
+}
+
+impl Drop for Pages {
+    fn drop(&mut self) {
+        super::journal::FOLDER.with(|place| *place.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const FILL: &str = r#"
+    const db = await open('kept', 3, people), tx = db.transaction('people', 'readwrite'), store = tx.objectStore('people');
+    for (let id = 1; id < 6; id++) store.put({ id, town: id % 2 ? 'Ulm' : 'Bonn', tags: ['t' + id], mail: 'm' + id, when: new Date(id), data: new Uint8Array([id]) });
+    store.delete(2); store.put({ id: 3, town: 'Kiel', mail: 'new', file: new File(['abc'], 'a.txt', { type: 'text/plain', lastModified: 5 }) });
+    console.log(await end(tx));
+"#;
+
+#[test]
+fn a_database_outlives_its_page() {
+    let pages = Pages::new("outlives");
+    assert_eq!(pages.fresh(FILL), "complete");
+    let out = pages.fresh(r#"
+        console.log(show(await indexedDB.databases()));
+        const db = await open('kept', undefined, () => console.log('upgrade'));
+        const store = db.transaction('people').objectStore('people');
+        console.log(db.version, show(await wait(store.getAllKeys())), show(Array.from(store.indexNames)), store.keyPath);
+        const five = await wait(store.get(5)), three = await wait(store.get(3));
+        console.log(five.when.getTime(), five.data[0], three.file instanceof File, three.file.name, three.file.lastModified, three.file.type, await three.file.text());
+        const again = db.transaction('people').objectStore('people');
+        console.log(show(await wait(again.index('town').getAllKeys())), show(await wait(again.index('mail').getKey('new'))), await wait(again.index('mail').count('m3')));
+        const change = db.transaction('people', 'readwrite'), ended = end(change);
+        const twice = change.objectStore('people').add({ id: 9, mail: 'new' });
+        twice.onerror = event => { event.preventDefault(); console.log(twice.error.name); };
+        console.log(await ended);
+    "#);
+    assert_eq!(out, "[{\"name\":\"kept\",\"version\":3}]\n3 [1,3,4,5] [\"mail\",\"tags\",\"town\"] id\n\
+        5 5 true a.txt 5 text/plain abc\n[4,3,1,5] 3 0\nConstraintError\ncomplete");
+    let foreign = pages.run(&mut pages.open("https://other.test/"), "console.log((await indexedDB.databases()).length); await open('kept', 1, () => console.log('new'));");
+    assert_eq!(foreign, "0\nnew");
+}
+
+#[test]
+fn a_half_written_transaction_is_left_out() {
+    let pages = Pages::new("half");
+    let add = "const db = await open('log', 1, db => db.createObjectStore('s', { autoIncrement: true })); \
+        const tx = db.transaction('s', 'readwrite'); tx.objectStore('s').add('text'); await end(tx); \
+        console.log(show(await wait(db.transaction('s').objectStore('s').getAllKeys())));";
+    assert_eq!([pages.fresh(add), pages.fresh(add)], ["[1]", "[1,2]"]);
+    let file = &pages.files()[0];
+    let bytes = std::fs::read(file).unwrap();
+    std::fs::write(file, &bytes[..bytes.len() - 3]).unwrap();
+    assert_eq!([pages.fresh(add), pages.fresh(add)], ["[1,2]", "[1,2,3]"]);
+    // Something else entirely is no database.
+    std::fs::write(file, b"other").unwrap();
+    assert_eq!(pages.fresh(add), "[1]");
+}
+
+#[test]
+fn pages_that_are_open_at_once_see_each_other() {
+    let pages = Pages::new("both");
+    let (mut one, mut two) = (pages.open("https://site.test/"), pages.open("https://site.test/"));
+    let begin = "window.db = await open('shared', 1, people); db.onclose = () => console.log('closed'); \
+        window.add = async id => { const tx = db.transaction('people', 'readwrite'); tx.objectStore('people').put({ id, mail: 'm' + id }); return end(tx); }; \
+        window.all = async () => show(await wait(db.transaction('people').objectStore('people').index('mail').getAllKeys())); console.log(await all());";
+    assert_eq!([pages.run(&mut one, begin), pages.run(&mut two, begin)], ["[]", "[]"]);
+    pages.run(&mut one, "await add(1);");
+    assert_eq!(pages.run(&mut two, "console.log(await all()); await add(2);"), "[1]");
+    // Both have begun before either has ended.
+    pages.run(&mut one, "window.held = db.transaction('people', 'readwrite'); window.done = end(held); held.objectStore('people').put({ id: 3, mail: 'm3' }); \
+        window.hold = true; const wait1 = () => { if (hold) held.objectStore('people').get(1).onsuccess = wait1; }; wait1();");
+    pages.run(&mut two, "await add(4);");
+    assert_eq!(pages.run(&mut one, "hold = false; console.log(await done, await all());"), "complete [1,2,3,4]");
+    assert_eq!(pages.run(&mut two, "console.log(await all());"), "[1,2,3,4]");
+    // One page deletes the database. The other one is told when it goes on.
+    pages.run(&mut one, "db.close(); await wait(indexedDB.deleteDatabase('shared'));");
+    assert_eq!(pages.run(&mut two, "console.log(name(() => db.transaction('people')));"), "InvalidStateError\nclosed");
+    assert!(pages.files().is_empty());
+}
+
+#[test]
+fn replaced_records_do_not_fill_the_disk() {
+    let pages = Pages::new("replaced");
+    let out = pages.fresh(r#"
+        const db = await open('big', 1, db => db.createObjectStore('s'));
+        for (let i = 0; i < 20; i++) { const tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put('x'.repeat(200000) + i, 'k'); await end(tx); }
+        console.log((await wait(db.transaction('s').objectStore('s').get('k'))).length);
+    "#);
+    assert_eq!(out, "200002");
+    let size = std::fs::metadata(&pages.files()[0]).unwrap().len();
+    assert!(size < 1_700_000, "{size}");
+    assert_eq!(pages.fresh("const db = await open('big'); console.log((await wait(db.transaction('s').objectStore('s').get('k'))).slice(-3));"), "x19");
+}
+
+#[test]
+fn values_that_cannot_be_written_keep_the_database_in_memory() {
+    let pages = Pages::new("memory");
+    let out = pages.fresh(r#"
+        const db = await open('keys', 1, db => db.createObjectStore('s'));
+        const key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        const tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put(key, 'k'); console.log(await end(tx));
+        console.log(await wait(db.transaction('s').objectStore('s').count()));
+    "#);
+    assert_eq!(out, "complete\n1");
+    assert!(pages.files().is_empty());
+}
+
+#[test]
+fn a_file_with_replaced_and_deleted_records_is_read_in_its_order() {
+    let pages = Pages::new("order");
+    pages.fresh(r#"
+        const db = await open('o', 1, db => { db.createObjectStore('a', { autoIncrement: true }).createIndex('v', 'v'); db.createObjectStore('b'); });
+        const change = async (name, run) => { const tx = db.transaction(name, 'readwrite'); run(tx.objectStore(name)); await end(tx); };
+        await change('a', s => { s.add({ v: 1 }); s.add({ v: 2 }); s.add({ v: 3 }); });
+        await change('a', s => { s.put({ v: 9 }, 1); s.delete(3); s.delete(2); s.put({ v: 4 }, 2); });
+        await change('b', s => { for (const key of ['1', 1, [1, 'x'], ['1,x'], new Uint8Array([1, 2]), new Date(1), -0]) s.put(typeof key, key); });
+        await change('b', s => { s.clear(); s.put('left', [1, 'x']); s.put('zero', 0); s.put('text', '0'); });
+    "#);
+    let out = pages.fresh(r#"
+        const db = await open('o'), tx = db.transaction(['a', 'b'], 'readwrite'), a = tx.objectStore('a'), b = tx.objectStore('b');
+        console.log(show(await wait(a.getAllKeys())), show(await wait(a.index('v').getAll())), await wait(a.add({ v: 5 })));
+        console.log(show(await wait(b.getAllKeys())), show(await wait(b.getAll())));
+    "#);
+    assert_eq!(out, "[1,2] [{\"v\":4},{\"v\":9}] 4\n[0,\"0\",[1,\"x\"]] [\"zero\",\"text\",\"left\"]");
+}
+
+#[test]
+fn an_exchanged_record_comes_back_when_its_change_fails() {
+    let out = run(r#"
+        const db = await open('x', 1, people);
+        const first = db.transaction('people', 'readwrite');
+        first.objectStore('people').put({ id: 1, town: 'Ulm', mail: 'a', n: 1 });
+        await end(first);
+        const second = db.transaction('people', 'readwrite'), done = end(second);
+        second.objectStore('people').put({ id: 1, town: 'Ulm', mail: 'a', n: 2 });
+        second.objectStore('people').put({ id: 1, town: 'Ulm', mail: 'a', n: 3 });
+        const during = await wait(second.objectStore('people').index('town').get('Ulm'));
+        second.abort();
+        const ended = await done;
+        const read = db.transaction('people').objectStore('people');
+        console.log(during.n, ended, (await wait(read.get(1))).n, (await wait(read.index('mail').get('a'))).n, await wait(read.index('town').count()));
+    "#);
+    assert_eq!(out, "3 abort 1 1 1");
+}

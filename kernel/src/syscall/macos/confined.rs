@@ -2,8 +2,9 @@
 //! It works with the descriptors and the memory that it has, reads the files
 //! that its rules name, and starts threads. With the internet among its rules
 //! it opens connections, but takes none. The list is separate from the one
-//! in `mac`, so that a call added there stays closed here.
-use super::*;
+//! in `macos`, so that a call added there stays closed here.
+use super::{linux_err, EFAULT, EINVAL, EPERM};
+use crate::syscall::handlers;
 use crate::task::confinement::{self, Confinement};
 
 /// The process gives up its rights. `ptr` names the folders to be read.
@@ -11,7 +12,7 @@ pub(super) fn enter(ptr: u64, len: u64) -> u64 {
     if len > confinement::MAX_BYTES as u64 {
         return linux_err(EINVAL);
     }
-    let text = if len == 0 { Some(Vec::new()) } else { handlers::helpers::copy_user_bytes(ptr, len as usize, confinement::MAX_BYTES) };
+    let text = if len == 0 { Some(alloc::vec::Vec::new()) } else { handlers::helpers::copy_user_bytes(ptr, len as usize, confinement::MAX_BYTES) };
     let Some(text) = text else { return linux_err(EFAULT) };
     let Some(next) = Confinement::new(&text) else { return linux_err(EINVAL) };
     if crate::task::scheduler::confine_process(next) { 0 } else { linux_err(EPERM) }

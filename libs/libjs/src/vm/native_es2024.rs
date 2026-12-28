@@ -436,6 +436,10 @@ fn deep_clone(value: &JsValue, seen: &mut BTreeMap<usize, JsValue>) -> Option<Js
             if let Some(clone) = seen.get(&id) {
                 return Some(clone.clone());
             }
+            if object.borrow().internal_tag.as_deref() == Some("__blob__") {
+                // The content of a blob never changes.
+                return Some(value.clone());
+            }
             let source = object.borrow();
             let clone = Rc::new(RefCell::new(JsObject::new()));
             seen.insert(id, JsValue::Object(clone.clone()));

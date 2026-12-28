@@ -11,6 +11,8 @@
 mod defs;
 pub mod handlers;
 pub(crate) mod linux;
+#[cfg(target_arch = "x86_64")]
+mod macos;
 pub mod table;
 #[cfg(target_arch = "x86_64")]
 mod vulkan;
@@ -795,7 +797,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
             return if restart.contains(&result) { -4i64 as u64 } else { result }; // EINTR
         }
         if abi == crate::task::abi::AbiPersonality::MacX86_64 {
-            let result = linux::dispatch_mac(regs);
+            let result = macos::dispatch(regs);
             return handlers::deliver_pending_signal_linux64(regs, result);
         }
         if abi == crate::task::abi::AbiPersonality::LinuxI386 {

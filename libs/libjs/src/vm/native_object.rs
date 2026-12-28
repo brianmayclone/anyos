@@ -1151,8 +1151,9 @@ pub(crate) fn set_prototype_of_internal(
     if new_proto.is_some() && prototype_slots_equal(&current, &new_proto) {
         return true;
     }
+    // The last prototype has none and never gets one.
     if Rc::ptr_eq(obj, &vm.object_proto) {
-        return false;
+        return new_proto.is_none();
     }
     if would_create_prototype_cycle(obj, &new_proto) {
         return false;

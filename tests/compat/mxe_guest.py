@@ -228,6 +228,14 @@ def main():
                               + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", f"mxe run /System/mxe/root/bin/sh {NATIVE}/reports.sh"] if libraries else [])):
                 path = f"{NATIVE}/out-{len(native)}"
                 native[command] = path, output(guest, command, path, 90)
+        if args.command and libraries:
+            # Programs read the language of the desktop; Swiss German is German to them.
+            for language, locale in (("de", "de_DE"), ("gsw", "de_CH"), ("en", "en_US")):
+                guest.enter(f"export LANG={language}")  # starts no program to wait for
+                said = guest.command(f"mxe run {NATIVE}/foundation locale", 60).decode(errors="replace")
+                good = f"locale {locale}, {locale.replace('_', '-')} first" in said
+                print("PASS" if good else "FAIL", f"language {language}", flush=True)
+                failures += [] if good else [f"language {language}"]
         guest.command("sync", 60)
     texts = guest_files.read(disk, [f"{GUEST}/out/{n}" for n in range(len(checks))] + [path for path, _ in native.values()])
     check("MXE-DONE" in out, f"the guest script did not finish, see {guest.log}")

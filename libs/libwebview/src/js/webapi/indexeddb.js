@@ -1,8 +1,9 @@
 // https://w3c.github.io/IndexedDB/
-// The databases live as long as the page. Unlike localStorage, they are not saved yet.
+// Each page has the content in memory. A file that all pages of the origin share
+// gets every finished transaction, see journal.rs.
 (function (w) {
   'use strict';
-  var clone = w.structuredClone, HANDLERS = Symbol('handlers'), SECRET = {};
+  var clone = w.structuredClone, journal = w.__journal || function () { return null; }, kept = !!journal('kept'), HANDLERS = Symbol('handlers'), SECRET = {};
   var databases = new Map();
   function define(name, value) { Object.defineProperty(w, name, { value: value, writable: true, enumerable: false, configurable: true }); }
   function fail(name, message) { return new DOMException(message, name); }
@@ -123,21 +124,46 @@
     found = found === undefined ? null : toKey(found);
     return found ? [found] : [];
   }
+  // Records from the file are only read when they are needed.
+  function content(record) {
+    if (record.raw) { record.value = journal('unpack', record.raw); record.raw = null; }
+    return record.value;
+  }
   function insert(list, at, record, undo) {
     list.splice(at, 0, record);
-    undo.push(function () { list.splice(list.indexOf(record), 1); });
+    undo.push(function () { var at = list.indexOf(record); if (at >= 0) list.splice(at, 1); });
   }
   function remove(store, at, undo) {
     var record = store.records.splice(at, 1)[0];
-    undo.push(function () { store.records.splice(at, 0, record); });
+    record.gone = true;
+    undo.push(function () { store.records.splice(at, 0, record); record.gone = false; });
     store.indexes.forEach(function (index) {
-      indexKeys(index, record.value).forEach(function (key) {
+      indexKeys(index, content(record)).forEach(function (key) {
         var place = find(index.records, key, record.key), entry = index.records[place];
         if (!entry || entry.of !== record) return;
         index.records.splice(place, 1);
         undo.push(function () { index.records.splice(place, 0, entry); });
       });
     });
+  }
+  // A record with the same keys in all indexes takes the place of the old one.
+  function exchange(store, at, record, undo) {
+    var old = store.records[at], places = [], same = true;
+    store.indexes.forEach(function (index) {
+      var before = indexKeys(index, content(old)), after = indexKeys(index, record.value);
+      same = same && before.length === after.length && before.every(function (key, n) {
+        var place = find(index.records, key, old.key), entry = index.records[place];
+        places.push(entry);
+        return !compare(key, after[n]) && entry && entry.of === old;
+      });
+    });
+    if (!same) return false;
+    function put(now) { store.records[at] = now; places.forEach(function (entry) { entry.of = now; }); }
+    put(record);
+    old.gone = true;
+    undo.push(function () { at = find(store.records, record.key); put(old); old.gone = false; });
+    note(undo, 'put', store, record);
+    return true;
   }
   function save(store, value, key, replace, undo) {
     if (store.auto) {
@@ -152,8 +178,9 @@
     var at = find(store.records, key), old = store.records[at];
     old = old && !compare(old.key, key);
     if (old && !replace) throw fail('ConstraintError', 'Key already exists in the object store.');
-    if (old) remove(store, at, undo);
     var record = { key: key, value: value }, entries = [];
+    if (old && exchange(store, at, record, undo)) return key;
+    if (old) remove(store, at, undo);
     store.indexes.forEach(function (index) {
       indexKeys(index, value).forEach(function (one) {
         var place = find(index.records, one), found = index.records[place];
@@ -162,6 +189,7 @@
       });
     });
     insert(store.records, at, record, undo);
+    note(undo, 'put', store, record);
     entries.forEach(function (entry) {
       var list = entry[0].records;
       insert(list, find(list, entry[1], key), { key: entry[1], primary: key, of: record }, undo);
@@ -263,7 +291,7 @@
     constructor(secret, db, scope, mode, durability) {
       super(secret);
       Object.defineProperty(this, '_', { value: {
-        db: db, scope: scope, mode: mode, durability: durability, queue: [], undo: [], error: null, stores: new Map(),
+        db: db, scope: scope, mode: mode, durability: durability, queue: [], undo: [], log: [], error: null, stores: new Map(),
         active: true, started: false, state: 'open'
       } });
     }
@@ -331,23 +359,28 @@
       }
       if (!step) return;
       base.turn = (base.running.indexOf(step) + 1) % base.running.length;
-      run(step);
+      // What nobody listens to needs no task of its own.
+      var start = performance.now();
+      while (run(step) && step._.state === 'open' && performance.now() - start < 8);
       if (base.running.length) pump(base);
     });
   }
   function run(transaction) {
     var own = transaction._, next = own.queue.shift();
     own.active = false;
-    if (!next) return finish(transaction);
+    if (!next) return void finish(transaction);
     var request = next[0], state = request._, undo = [];
     try { state.result = next[1](undo); state.error = null; } catch (error) {
       while (undo.length) undo.pop()();
       state.result = undefined; state.error = error;
     }
     for (var i = 0; i < undo.length; i++) own.undo.push(undo[i]);
+    if (!state.error && undo.log) for (var n = 0; n < undo.log.length; n++) own.log.push(undo.log[n]);
     state.done = true;
+    if (!state.error && !request[HANDLERS].list.length && !transaction[HANDLERS].list.some(hears) && !own.db[HANDLERS].list.some(hears)) return true;
     answer(transaction, request);
   }
+  function hears(one) { return one.type === 'success' && one.capture; }
   function answer(transaction, request) {
     var own = transaction._, error = request._.error;
     var event = new Event(error ? 'error' : 'success', { bubbles: !!error, cancelable: !!error });
@@ -365,6 +398,7 @@
     base.turn = 0;
   }
   function finish(transaction) {
+    if (!commit(transaction)) return abort(transaction, fail('QuotaExceededError', 'The changes could not be saved.'));
     leave(transaction, 'complete');
     transaction._.undo = [];
     send(transaction, new Event('complete'), [transaction._.db]);
@@ -429,7 +463,7 @@
     openCursor(query, direction) { return cursor(this, query, direction, true); }
     openKeyCursor(query, direction) { return cursor(this, query, direction, false); }
   }
-  function value(record) { return clone((record.of || record).value); }
+  function value(record) { return clone(content(record.of || record)); }
   function primary(record) { return record.primary || record.key; }
   function check(source) {
     if (source._.of.deleted || source._.store && source._.store._.of.deleted) throw fail('InvalidStateError', 'The object store or index has been deleted.');
@@ -471,13 +505,14 @@
     delete(query) {
       change(this);
       var range = toRange(query, true), of = this._.of;
-      return ask(this._.transaction, this, function (undo) { var at = part(of.records, range); for (var i = at[1]; i-- > at[0];) remove(of, i, undo); });
+      return ask(this._.transaction, this, function (undo) { var at = part(of.records, range); for (var i = at[1]; i-- > at[0];) { note(undo, 'delete', of, of.records[i]); remove(of, i, undo); } });
     }
     clear() {
       change(this);
       var of = this._.of;
       return ask(this._.transaction, this, function (undo) {
         [of].concat(Array.from(of.indexes.values())).forEach(function (one) { var old = one.records; one.records = []; undo.push(function () { one.records = old; }); });
+        note(undo, 'clear', of);
       });
     }
     index(name) {
@@ -502,7 +537,7 @@
       transaction._.queue.push([new IDBRequest(SECRET, this, transaction), function () {
         try {
           of.records.forEach(function (record) {
-            indexKeys(made, record.value).forEach(function (key) {
+            indexKeys(made, content(record)).forEach(function (key) {
               var at = find(made.records, key, record.key), same = made.records[at] && made.records[at].of === record;
               if (same) return;
               var first = find(made.records, key), found = made.records[first];
@@ -643,7 +678,7 @@
     }
     delete() {
       var store = place(this), key = this._.primary, of = store._.of;
-      return ask(store._.transaction, this, function (undo) { var at = part(of.records, [key, key, false, false]); if (at[0] < at[1]) remove(of, at[0], undo); });
+      return ask(store._.transaction, this, function (undo) { var at = part(of.records, [key, key, false, false]); if (at[0] < at[1]) { note(undo, 'delete', of, of.records[at[0]]); remove(of, at[0], undo); } });
     }
   }
   function place(made) {
@@ -688,6 +723,7 @@
     transaction(scope, mode, options) {
       mode = mode === undefined ? 'readonly' : String(mode);
       if (this._.upgrade) throw fail('InvalidStateError', 'A version change transaction is running.');
+      if (!this._.base.running.length) follow(this._.base);
       if (this._.closed) throw fail('InvalidStateError', 'The database connection is closing.');
       scope = typeof scope === 'object' && scope && scope[Symbol.iterator] ? Array.from(scope, String) : [String(scope)];
       var stores = this._.base.stores;
@@ -699,6 +735,138 @@
     close() { this._.closed = true; settle(this._.base); }
   }
   Handler(IDBDatabase, 'abort close error versionchange');
+  // The file of a database starts with all of its content. Each transaction
+  // adds what it has changed. Other pages of the origin may add as well.
+  function note(undo, what, store, record) { (undo.log = undo.log || []).push([what, store, record]); }
+  // One change as it stands in the file.
+  function line(one) {
+    var store = one[1], record = one[2];
+    if (one[0] === 'clear') return ['clear', store.name];
+    if (one[0] === 'delete') return ['delete', store.name, record.key];
+    var raw = record.raw || journal('pack', record.value);
+    if (!raw) return null;
+    var keys = [];
+    store.indexes.forEach(function (index) { keys.push(indexKeys(index, content(record))); });
+    return ['put', store.name, record.key, raw, keys, store.next];
+  }
+  // Without a file, the content lives as long as the page.
+  function forget(base) { base.file = 'none'; journal('remove', base.name); return true; }
+  // Whether everything is safe, or nothing of it has to be.
+  function commit(transaction) {
+    var own = transaction._, base = own.db._.base, lines = [];
+    if (own.mode === 'versionchange') { if (!kept) return true; base.file = null; return rewrite(base); }
+    if (!own.log.length || !kept || base.file === 'none') return true;
+    for (var i = 0; i < own.log.length; i++) {
+      var one = own.log[i];
+      // Replaced by a later one, or deleted.
+      if (one[0] === 'put' && one[2].gone) continue;
+      var made = line(one);
+      if (!made) return forget(base);
+      lines.push(made);
+    }
+    var end = journal('add', base.name, base.file, base.end, lines);
+    if (end === null) {
+      // Another page was faster. Its changes come first.
+      if (!follow(base)) return false;
+      apply(base, lines);
+      end = journal('add', base.name, base.file, base.end, lines);
+      // Undoing in the mixed content would not fit, so it is read again.
+      if (!end) base.file = null;
+    }
+    if (!end) return false;
+    base.end = end;
+    if (end > base.limit) rewrite(base);
+    return true;
+  }
+  function rewrite(base) {
+    var stores = [], lines = [], good = true;
+    base.stores.forEach(function (store) {
+      var indexes = [];
+      store.indexes.forEach(function (one) { indexes.push([one.name, one.path, one.unique, one.multi]); });
+      stores.push([store.name, store.path, store.auto, store.next, indexes]);
+      if (good) good = store.records.every(function (record) { var made = line(['put', store, record]); lines.push(made); return made; });
+    });
+    if (!good) return forget(base);
+    var made = journal('write', base.name, base.file, base.end, base.version, stores, lines);
+    if (!made) return false;
+    base.file = made[0]; base.end = made[1]; base.limit = 2 * made[1] + 1048576;
+    return true;
+  }
+  function apply(base, lines) {
+    lines.forEach(function (one) {
+      var store = base.stores.get(one[1]), undo = [];
+      if (!store) return;
+      if (one[0] === 'clear') { store.records = []; store.indexes.forEach(function (index) { index.records = []; }); return; }
+      var at = find(store.records, one[2]), old = store.records[at];
+      if (old && !compare(old.key, one[2])) remove(store, at, undo);
+      if (one[0] !== 'put') return;
+      var record = { key: one[2], raw: one[3] }, n = 0;
+      store.records.splice(at, 0, record);
+      store.next = Math.max(store.next, one[5]);
+      store.indexes.forEach(function (index) {
+        (one[4][n++] || []).forEach(function (key) { index.records.splice(find(index.records, key, one[2]), 0, { key: key, primary: one[2], of: record }); });
+      });
+    });
+  }
+  // Text that is the same for equal keys only.
+  function mark(key) {
+    if (key[0] === 5) return '5' + key[1].map(function (one) { one = mark(one); return one.length + ':' + one; }).join('');
+    return key[0] + (key[0] === 4 ? Array.prototype.join.call(key[1]) : String(key[1]));
+  }
+  // The changes of a whole file without those that later ones replace.
+  function newest(base, parts) {
+    var seen = new Map(), left = [];
+    for (var n = parts.length; n--;) for (var i = parts[n].length; i--;) {
+      var one = parts[n][i], store = base.stores.get(one[1]), keys = seen.get(one[1]);
+      if (!store) continue;
+      if (one[0] === 'put') store.next = Math.max(store.next, one[5]);
+      if (keys === null) continue;
+      if (one[0] === 'clear') { seen.set(one[1], null); continue; }
+      if (!keys) seen.set(one[1], keys = new Set());
+      var key = mark(one[2]);
+      if (keys.has(key)) continue;
+      keys.add(key);
+      if (one[0] === 'put') left.push(one);
+    }
+    return left.reverse();
+  }
+  // Reads what other pages have added. False if the database is no longer the
+  // one that the connections of this page have opened.
+  function follow(base) {
+    if (!kept || base.file === 'none') return true;
+    var news = journal('read', base.name, base.file, base.end);
+    if (!news) return true;
+    var same = true;
+    if (news.file !== base.file) {
+      var old = base.stores;
+      same = base.version === (news.version || 0);
+      base.stores = new Map();
+      base.version = news.version || 0;
+      (news.stores || []).forEach(function (one) {
+        // Handles of a page stay valid if only the file is a new one.
+        var store = same && old.get(one[0]) || { indexes: new Map() }, indexes = new Map();
+        store.name = one[0]; store.path = one[1]; store.auto = one[2]; store.next = one[3]; store.records = [];
+        one[4].forEach(function (index) {
+          var made = store.indexes.get(index[0]) || {};
+          made.name = index[0]; made.path = index[1]; made.unique = index[2]; made.multi = index[3]; made.records = [];
+          indexes.set(made.name, made);
+        });
+        store.indexes = indexes;
+        base.stores.set(store.name, store);
+      });
+      if (!same) base.connections.forEach(function (db) {
+        if (db._.closed) return;
+        db._.closed = true;
+        later(function () { send(db, new Event('close'), []); });
+      });
+      base.limit = 2 * news.end + 1048576;
+    }
+    base.file = news.file; base.end = news.end;
+    if (news.stores) apply(base, newest(base, news.lines));
+    else news.lines.forEach(function (lines) { apply(base, lines); });
+    settle(base);
+    return same;
+  }
   function begin(db, scope, mode, durability) {
     var made = new IDBTransaction(SECRET, db, scope, mode, durability);
     db._.base.running.push(made);
@@ -709,7 +877,7 @@
   // Opening and deleting wait for each other and for old connections.
   function base(name) {
     var known = databases.get(name);
-    if (!known) databases.set(name, known = { name: name, version: 0, stores: new Map(), connections: new Set(), running: [], turn: 0, waiting: [], busy: false });
+    if (!known) databases.set(name, known = { name: name, version: 0, stores: new Map(), connections: new Set(), running: [], turn: 0, waiting: [], busy: false, file: null, end: 0, limit: 0 });
     return known;
   }
   function settle(base) {
@@ -753,6 +921,7 @@
       }
       var request = new IDBOpenDBRequest(SECRET, null, null), store = base(name);
       queue(store, function (next) {
+        if (!store.running.length) follow(store);
         var wanted = version === undefined ? store.version || 1 : version;
         if (wanted < store.version) { done(request, null, undefined, fail('VersionError', 'The requested version (' + wanted + ') is less than the existing version (' + store.version + ').')); return next(); }
         if (wanted === store.version) { var db = connect(store); done(request, null, db); return next(); }
@@ -785,9 +954,11 @@
       name = String(name);
       var request = new IDBOpenDBRequest(SECRET, null, null), store = base(name);
       queue(store, function (next) {
+        if (!store.running.length) follow(store);
         alone(store, request, null, function () {
           var old = store.version;
-          store.version = 0; store.stores = new Map();
+          store.version = 0; store.stores = new Map(); store.file = null; store.end = 0;
+          journal('remove', name);
           done(request, new IDBVersionChangeEvent('success', { oldVersion: old, newVersion: null }), undefined);
           next();
         });
@@ -797,6 +968,9 @@
     databases() {
       var list = [];
       databases.forEach(function (one) { if (one.version) list.push({ name: one.name, version: one.version }); });
+      (kept ? journal('names') : []).forEach(function (one) {
+        if (!list.some(function (known) { return known.name === one[0]; })) list.push({ name: one[0], version: one[1] });
+      });
       return Promise.resolve(list);
     }
     cmp(a, b) { return compare(needKey(a), needKey(b)); }

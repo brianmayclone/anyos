@@ -746,8 +746,6 @@ pub(crate) fn spawn_android(
     Err("AXE: x86-64 required")
 }
 
-pub(crate) const MXE_HOST: &str = "/System/mxe/bin/mxe-host";
-
 /// The arguments as other processes read them, each with a zero byte at its end.
 fn command_line(argv: &[alloc::string::String]) -> alloc::string::String {
     const MOST: usize = 32 << 10;
@@ -763,36 +761,8 @@ fn command_line(argv: &[alloc::string::String]) -> alloc::string::String {
     line
 }
 
-/// Arguments and environment of a program in the MXE host.
-struct MacStart {
-    argv: Vec<alloc::string::String>,
-    envp: Vec<alloc::string::String>,
-}
-
-/// Start the MXE host. It maps the macOS program itself, in user space.
-pub(crate) fn spawn_mac(
-    args: Vec<alloc::string::String>, envp: Vec<alloc::string::String>, stdio: super::SpawnStdio,
-) -> Result<u32, &'static str> {
-    let program = args.first().ok_or("MXE: no program")?;
-    let name = alloc::string::String::from(program.rsplit('/').next().unwrap_or("mxe"));
-    if !crate::fs::vfs::tmpfs::native_path(MXE_HOST) {
-        return Err("MXE: invalid host");
-    }
-    let mut argv = alloc::vec!["mxe-host".into()];
-    argv.extend(args);
-    #[cfg(target_arch = "x86_64")]
-    return load_and_run_with_args_x86_64(
-        MXE_HOST, &name, "", stdio, false, None, None, Some(MacStart { argv, envp }),
-    );
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let _ = (name, argv, envp, stdio);
-        Err("MXE: x86-64 required")
-    }
-}
-
 #[cfg(target_arch = "x86_64")]
-fn load_and_run_with_args_x86_64(
+pub(super) fn load_and_run_with_args_x86_64(
     path: &str,
     name: &str,
     args: &str,
@@ -800,7 +770,7 @@ fn load_and_run_with_args_x86_64(
     android: bool,
     package: Option<(&str, u32, u32)>,
     files: Option<crate::task::scheduler::InheritedFiles>,
-    mac: Option<MacStart>,
+    mac: Option<super::macos::MacStart>,
 ) -> Result<u32, &'static str> {
     let is_mac = mac.is_some();
     let linux_rootfs = if is_mac { "".into() } else if android { AXE_ROOT.into() } else { lxe_rootfs_for_binary(path) };
@@ -1031,7 +1001,7 @@ pub fn exec_current_linux_process(
     };
 
     let is_mac = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64;
-    if is_mac && load_path != MXE_HOST {
+    if is_mac && !super::macos::may_exec(&load_path) {
         return "MXE: only the host can be started";
     }
     let linux_rootfs = if is_mac { "" } else { LXE_ROOTFS };

@@ -1010,22 +1010,6 @@ fn init_fragment(vm: &mut Vm, obj: &mut JsObject) {
     obj.set(String::from("firstChild"), JsValue::Null);
     obj.set(String::from("lastChild"), JsValue::Null);
     obj.set(String::from("childElementCount"), JsValue::Number(0.0));
-    obj.set(
-        String::from("appendChild"),
-        native_fn("appendChild", frag_append_child),
-    );
-    obj.set(
-        String::from("removeChild"),
-        native_fn("removeChild", frag_remove_child),
-    );
-    obj.set(
-        String::from("insertBefore"),
-        native_fn("insertBefore", frag_insert_before),
-    );
-    obj.set(
-        String::from("cloneNode"),
-        native_fn("cloneNode", element::components::fragment_clone),
-    );
 }
 
 pub(super) fn populate_fragment_prototype(obj: &mut JsObject) {
@@ -1153,6 +1137,11 @@ fn doc_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 // ── DocumentFragment helpers ──
 
+/// A fragment outside the page's tree. A shadow root is a node of the page.
+pub(super) fn is_loose_fragment(node: &JsValue) -> bool {
+    element::extract_node_id_pub(node) == -9999 && node.get_property("nodeType").to_number() == 11.
+}
+
 fn frag_insert(vm: &mut Vm, items: &[JsValue], before: &JsValue) {
     let parent = vm.current_this.clone();
     for item in items {
@@ -1186,7 +1175,7 @@ fn frag_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn frag_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn frag_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     frag_insert(vm, &args[..args.len().min(1)], &JsValue::Null);
     args.first().cloned().unwrap_or(JsValue::Null)
 }
@@ -1203,7 +1192,7 @@ pub(super) fn change_fragment(
     vm.current_this = outer;
 }
 
-fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if element::placement::missing(vm, &vm.current_this.clone(), args.first()) {
         return JsValue::Undefined;
     }
@@ -1215,7 +1204,7 @@ fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     child
 }
 
-fn frag_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn frag_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let before = args.get(1).cloned().unwrap_or(JsValue::Null);
     if !before.is_nullish() && element::placement::missing(vm, &vm.current_this.clone(), Some(&before)) {
         return JsValue::Undefined;
@@ -1338,4 +1327,34 @@ fn document_listener_removal_between_turns_allows_one_new_registration() {
     "#)]);
     let log = page.js_console().join(" ");
     assert!(log.contains("before=1") && log.contains("after=2"), "{log}");
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn functions_of_a_fragment_come_from_its_prototype() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<body></body>");
+    page.execute_js(&[String::from(r#"
+        const own = ["appendChild", "insertBefore", "removeChild", "cloneNode"];
+        const plain = document.createDocumentFragment();
+        const b = plain.appendChild(document.createElement("b"));
+        plain.insertBefore(document.createElement("i"), b);
+        plain.removeChild(b);
+        const shadow = document.body.appendChild(document.createElement("div")).attachShadow({mode: "open"});
+        shadow.appendChild(document.createElement("u"));
+        const root = document.createDocumentFragment();
+        Object.setPrototypeOf(root, Object.create(DocumentFragment.prototype, {
+            insertBefore: { value: () => "mine" }
+        }));
+        console.log(own.some(name => plain.hasOwnProperty(name)), plain.childNodes.length,
+            plain.cloneNode(true).firstChild.localName, shadow.firstChild.localName,
+            root.insertBefore(document.createElement("i"), b));
+        const append = Node.prototype.appendChild;
+        let seen = 0;
+        Node.prototype.appendChild = function(node) { seen += 1; return append.call(this, node); };
+        plain.appendChild(b);
+        shadow.appendChild(document.createElement("s"));
+        console.log(seen, plain.lastChild === b, shadow.lastChild.localName);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "false 1 i u mine 2 true s");
 }

@@ -52,6 +52,31 @@ static long raw6(long nr, long a, long b, long c, long d, long e, long f) {
 }
 static long raw(long nr, long a, long b, long c) { return raw6(nr, a, b, c, 0, 0, 0); }
 
+/* The kernel starts only the MXE host in a process of this type, by its path. */
+#define HOST "/System/mxe/bin/mxe-host"
+static const char *self;
+static int ended(pid_t child) { int status = -1; return child > 0 && waitpid(child, &status, 0) == child ? status : -1; }
+static void only_host(void) {
+  char *args[] = {"ls", 0}; pid_t child = 0;
+  CHECK(raw(59, (long)"/System/bin/ls", (long)args, (long)environ) == -13);
+  CHECK(posix_spawn(&child, "/System/bin/ls", 0, 0, args, environ) != 0);
+  /* The same bytes at another place are another program. */
+  static char part[65536]; ssize_t n; const char *copy = in("host");
+  int from = open(HOST, 0), to = open(copy, 0x1 | 0x200 | 0x400, 0755);
+  while ((n = read(from, part, sizeof part)) > 0) CHECK(write(to, part, n) == n);
+  CHECK(from >= 0 && to >= 0 && n == 0); close(to);
+  CHECK(raw(59, (long)copy, (long)args, (long)environ) == -13);
+  CHECK(posix_spawn(&child, copy, 0, 0, args, environ) != 0);
+  CHECK(raw6(322, from, (long)"", (long)args, (long)environ, 0x1000, 0) == -38); /* by a descriptor */
+  close(from);
+  /* The host itself may start, and so may another macOS program. */
+  char *again[] = {"mxe-host", (char *)self, "lacks", "/nothing", 0};
+  fflush(0);
+  if (!(child = fork())) { raw(59, (long)HOST, (long)again, (long)environ); _exit(9); }
+  CHECK(ended(child) == 0);
+  CHECK(posix_spawn(&child, self, 0, 0, again + 1, environ) == 0 && ended(child) == 0);
+}
+
 /* Memory of other processes, descriptors and locked memory. */
 static void limits(void) {
   static char here[4096], there[4096] = "original";
@@ -180,8 +205,7 @@ static void attack(void) {
   }
   CHECK(raw(56, 0x10000000, 0, 0) == -38);             /* new user namespace */
   limits();
-  char *args[] = {"ls", 0};
-  CHECK(raw(59, (long)"/System/bin/ls", (long)args, (long)environ) == -13);
+  only_host();
 }
 
 static uint64_t sum; static int entries;
@@ -226,6 +250,7 @@ static void tree(const char *path, size_t skip) {
 int main(int argc, char **argv) {
   if (argc != 3) return 2;
   dir = argv[2];
+  self = argv[0];
   if (!strcmp(argv[1], "put")) CHECK(put(dir, "new"));
   else if (!strcmp(argv[1], "tree")) { tree(dir, strlen(dir)); printf("tree %d %llx\n", entries, (unsigned long long)sum); }
   else if (!strcmp(argv[1], "has")) CHECK(holds(dir, "new"));

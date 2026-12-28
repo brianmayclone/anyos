@@ -116,6 +116,7 @@ pub(crate) mod iterators;
 mod builtin_call;
 pub(crate) mod quick;
 mod raw_json;
+pub mod packed;
 mod dense;
 mod legacy_accessors;
 mod legacy_proto;

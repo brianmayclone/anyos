@@ -63,8 +63,9 @@ with boot(args, disk, fresh=True, qmp=q, cpus=2, online=False, standard_user=Tru
         expect(rb"set on of 0 to 1")
         at(60, 52, "left-down", "left-up")
         time.sleep(.6)
-        # German keyboard: two umlauts, over the second one, the first one away.
-        for k in ("bracket_left", "semicolon", "left", "backspace", "x", "ret"):
+        # The whole text is selected at first. German keyboard: two umlauts,
+        # over the second one, the first one away.
+        for k in ("end", "bracket_left", "semicolon", "left", "backspace", "x", "ret"):
             guest.key(k)
         expect("set name of 0 to Antonxö".encode())
         at(170, 72, "left-down", "left-up")

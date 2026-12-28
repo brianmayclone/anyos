@@ -91,6 +91,11 @@ pub fn get_regex(val: &JsValue) -> Option<Rc<Regex>> {
     }
 }
 
+/// Source and flags of a RegExp object.
+pub(super) fn parts(value: &JsValue) -> Option<(String, String)> {
+    get_regex(value).map(|regex| (regex.source.clone(), flag_text(&regex)))
+}
+
 fn get_last_index(val: &JsValue) -> usize {
     if let JsValue::Object(obj) = val {
         let o = obj.borrow();

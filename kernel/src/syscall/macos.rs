@@ -3,9 +3,28 @@
 //! The host translates the macOS interface to Linux calls. Everything it does
 //! not use stays closed: a macOS program runs in the same process and can
 //! issue any call itself. Each call needs the capability of its native
-//! counterpart. File access is checked in `fs::vfs::foreign`.
-use super::*;
+//! counterpart. File access is checked in `fs::vfs::foreign`, and what a
+//! process may do that has confined itself in `confined`.
+//!
+//! An allowed call goes to `linux::dispatch` and nowhere else. The start of
+//! such a process is in `task::loader::macos`.
+use super::{linux, SyscallRegs};
 use crate::task::capabilities::*;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+mod confined;
+
+const EPERM: i32 = 1;
+const ESRCH: i32 = 3;
+const EFAULT: i32 = 14;
+const EINVAL: i32 = 22;
+const ENOSYS: i32 = 38;
+
+/// The result of a refused call, as Linux gives it.
+fn linux_err(errno: i32) -> u64 {
+    -(errno as i64) as u64
+}
 
 const THREAD_CALL: u64 = 0x10000; // CLONE_THREAD
 /// "MXLK": the process confines itself.
@@ -69,7 +88,7 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
     })
 }
 
-pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
+pub(super) fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let arguments = [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9];
     if regs.rax == CONFINE {
         return confined::enter(regs.rdi, regs.rsi);
@@ -87,7 +106,7 @@ pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
         Some(_) if matches!(regs.rax, 200 | 234) && !crate::task::confinement::own_task(if regs.rax == 200 { regs.rdi } else { regs.rsi } as u32) => {
             linux_err(ESRCH)
         }
-        Some(_) if regs.rax == GRAPHICS => crate::syscall::vulkan::call(arguments),
-        Some(_) => dispatch(regs),
+        Some(_) if regs.rax == GRAPHICS => super::vulkan::call(arguments),
+        Some(_) => linux::dispatch(regs),
     }
 }

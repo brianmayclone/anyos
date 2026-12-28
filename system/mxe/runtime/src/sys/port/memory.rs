@@ -117,6 +117,7 @@ unsafe extern "C" fn mxe_memory_around(at: usize, size: usize, start: *mut usize
     (*start, *length) = (from, bytes);
     true
 }
+#[cfg(mxe_metal)]
 extern "C" {
     fn mxe_metal_leave(at: usize, size: u64);
     fn mxe_metal_left();
@@ -124,6 +125,21 @@ extern "C" {
     fn mxe_metal_apart(at: usize, size: u64);
     fn mxe_metal_holds(at: usize, size: u64) -> bool;
 }
+/// Built without Metal: no memory belongs to it.
+#[cfg(not(mxe_metal))]
+mod without_metal {
+    pub unsafe fn mxe_metal_leave(_at: usize, _size: u64) {}
+    pub unsafe fn mxe_metal_left() {}
+    pub unsafe fn mxe_metal_forks() -> bool {
+        true
+    }
+    pub unsafe fn mxe_metal_apart(_at: usize, _size: u64) {}
+    pub unsafe fn mxe_metal_holds(_at: usize, _size: u64) -> bool {
+        false
+    }
+}
+#[cfg(not(mxe_metal))]
+use without_metal::*;
 pub fn metal_holds(at: usize, size: usize) -> bool {
     unsafe { mxe_metal_holds(at, size as u64) }
 }

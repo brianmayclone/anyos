@@ -111,6 +111,21 @@ fn construct(vm: &mut Vm, args: &[JsValue], class: &str) -> JsValue {
     result
 }
 
+/// The class of an error object, as far as storing it keeps the class.
+pub(super) fn class_of(vm: &Vm, error: &JsObject) -> Option<&'static str> {
+    let mut current = error.prototype.clone();
+    while let Some(proto) = current {
+        if Rc::ptr_eq(&proto, &vm.error_proto) {
+            return Some("Error");
+        }
+        if let Some((name, _)) = vm.error_classes.iter().find(|(_, class)| Rc::ptr_eq(class, &proto)) {
+            return Some(name);
+        }
+        current = proto.borrow().prototype.clone();
+    }
+    None
+}
+
 fn descends(object: &Rc<RefCell<JsObject>>, ancestor: &Rc<RefCell<JsObject>>) -> bool {
     let mut current = object.borrow().prototype.clone();
     while let Some(proto) = current {

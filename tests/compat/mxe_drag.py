@@ -9,11 +9,11 @@ import sys
 HERE = Path(__file__).resolve().parent
 # Finder opens beside the program. Its list begins below 584.
 STEPS = """
-expect "ready" 60
+expect "size=420x260" 60
 wait 2
-click 340 725
+click 362 725
 wait 4
-click 148 262
+click 148 294
 wait 2
 drag 300 119 260 480
 wait 1

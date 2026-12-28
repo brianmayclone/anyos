@@ -258,8 +258,8 @@ WXE for Windows, AXE for Android and MXE for macOS.
 | **Starter in the app's folder** | [`bin/lxelaunch`](../bin/lxelaunch) | [`bin/wxelaunch`](../bin/wxelaunch) | [`bin/axelaunch`](../bin/axelaunch) | a copy of `mxe` named `Launch` |
 | **Window host** | [`bin/lxegui`](../bin/lxegui) (X11) | [`bin/wxeui`](../bin/wxeui) | [`session.rs`](../bin/axe/src/session.rs) in `axe` | [`desktop.rs`](../bin/mxe/src/desktop.rs) in `mxe` |
 | **Library** | [`libs/liblxecore`](../libs/liblxecore) | [`libs/libwxecore`](../libs/libwxecore), [`libs/libwxeui`](../libs/libwxeui) | [`libs/libaxe`](../libs/libaxe) | [`libs/libmxecore`](../libs/libmxecore), [`libs/libmacho`](../libs/libmacho), [`libs/libdmg`](../libs/libdmg) |
-| **Kernel: loader** | [`loader/linux.rs`](../kernel/src/task/loader/linux.rs) | [`loader/windows.rs`](../kernel/src/task/loader/windows.rs) and `loader/windows/` | apps: `loader/linux.rs`; Orbit: also [`loader/android.rs`](../kernel/src/task/loader/android.rs) | `spawn_mac` in `loader/linux.rs`, only for the host |
-| **Kernel: calls** | [`syscall/linux`](../kernel/src/syscall/linux) | [`syscall/windows`](../kernel/src/syscall/windows) | apps: `syscall/linux`; Orbit: [`android.rs`](../kernel/src/syscall/linux/android.rs) in it | [`mac.rs`](../kernel/src/syscall/linux/mac.rs) in `syscall/linux` |
+| **Kernel: loader** | [`loader/linux.rs`](../kernel/src/task/loader/linux.rs) | [`loader/windows.rs`](../kernel/src/task/loader/windows.rs) and `loader/windows/` | apps: `loader/linux.rs`; Orbit: also [`loader/android.rs`](../kernel/src/task/loader/android.rs) | [`loader/macos.rs`](../kernel/src/task/loader/macos.rs), only for the host |
+| **Kernel: calls** | [`syscall/linux`](../kernel/src/syscall/linux) | [`syscall/windows`](../kernel/src/syscall/windows) | apps: `syscall/linux`; Orbit: [`android.rs`](../kernel/src/syscall/linux/android.rs) in it | [`syscall/macos.rs`](../kernel/src/syscall/macos.rs), then `syscall/linux` |
 | **Start call** | `lxe_spawn` | `wxe_spawn` | apps: `lxe_spawn`; Orbit: `axe_activity` | `mxe_spawn` |
 | **Runtime, source** | Debian packages, own additions in [`bin/lxe/linux`](../bin/lxe/linux) | own DLLs, C files in `libs/libwxecore` | Android system files, own parts in [`bin/axe/runtime`](../bin/axe/runtime) | [`system/mxe`](../system/mxe): the host in `runtime`, the frameworks beside it |
 | **Runtime, in anyOS** | `/System/var/lxe/rootfs` | `/System/var/wxe/drive_c` | `/opt/axe` in the Linux tree; Orbit: `/System/axe` | `/System/mxe` |
@@ -334,7 +334,7 @@ library itself (`loader/android.rs`).
 
 1. `mxe launch` ([`main.rs`](../bin/mxe/src/main.rs)) prepares the environment and calls
    `mxe_spawn`.
-2. The kernel (`spawn_mac` in `loader/linux.rs`) always loads the same file,
+2. The kernel ([`loader/macos.rs`](../kernel/src/task/loader/macos.rs)) always loads the same file,
    `/System/mxe/bin/mxe-host`, and marks the process as `MacX86_64`.
 3. **First instruction:** the host. [`dyld.rs`](../system/mxe/runtime/src/dyld.rs) in it maps
    the Mach-O file and its libraries, [`entry.rs`](../system/mxe/runtime/src/entry.rs) jumps
@@ -353,7 +353,7 @@ to choose the list of calls.
 | `LinuxX86_64`, `LinuxI386` | LXE and Android apps | `syscall/linux/mod.rs`, `i386.rs` |
 | `WindowsX86_64`, `WindowsI386` | WXE | `syscall/windows/mod.rs` |
 | `AndroidX86_64` | Orbit and tests | `syscall/linux/android.rs`, a short list |
-| `MacX86_64` | the MXE host | `syscall/linux/mac.rs`, a short list |
+| `MacX86_64` | the MXE host | `syscall/macos.rs`, a short list |
 
 ---
 

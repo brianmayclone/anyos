@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.
@@ -19,6 +20,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Updates tidy up.** Programs and files that earlier versions had installed and that no longer belong to anyOS are removed once, after the first start of the new version. Files that somebody changed stay and are named in the system log.
 - `tar` takes its options without a dash, too: `tar xzf archive.tar.gz`.
 - **Forger has a command line.** `/` opens it, in every world: `/time`, `/weather`, `/tp` and `/give` change the game, `/who`, `/kick`, `/ban` and others look after a game with several players. It suggests what fits while you type. In a game with others only the host may use it, and players the host trusts with `/trust`. All players of a game need this version.
+- Surf: placeholders like "[[tooltip]]" no longer appear on pages that build
+  their parts from templates, for example YouTube's result pages.
+- Surf: large uploads over a plain HTTP connection arrive completely, even if
+  the other side is slow.
+- **Surf: websites keep their larger data when you close Surf.** What a page
+  stores in its database (IndexedDB) used to be gone with the page. Deleting
+  the website data in the settings deletes it as well.
 
 ## 0.5.7570 (2026-12-28)
 

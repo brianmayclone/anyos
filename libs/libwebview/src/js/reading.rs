@@ -74,6 +74,19 @@ pub(super) fn read_text_content(vm: &mut Vm, node_id: i64) -> String {
     String::new()
 }
 
+/// The text of a text or comment node with the changes scripts have made.
+/// Those stay at the node's object until the next commit, and for good in the
+/// content of a template.
+pub(super) fn live_text(vm: &mut Vm, node_id: i64) -> libjs::value::JsStr {
+    let changed = get_bridge(vm)
+        .and_then(|bridge| bridge.element_wrappers.get(&node_id))
+        .map(|node| node.get_property("__dom_prop_textContent"));
+    match changed {
+        Some(JsValue::String(text)) => text,
+        _ => read_text_content(vm, node_id).into(),
+    }
+}
+
 /// Read the tag name of a real or virtual node.
 pub(super) fn read_tag_name(vm: &mut Vm, node_id: i64) -> String {
     if let Some(bridge) = get_bridge(vm) {

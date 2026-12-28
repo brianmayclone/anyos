@@ -686,7 +686,7 @@ fn send_data(sock: u32, tls_handle: Option<crate::tls::TlsHandle>, data: &[u8]) 
     if let Some(handle) = tls_handle {
         crate::tls::send(handle, data) >= 0
     } else {
-        net::tcp_send(sock, data) != u32::MAX
+        net::tcp_send_all(sock, data)
     }
 }
 
