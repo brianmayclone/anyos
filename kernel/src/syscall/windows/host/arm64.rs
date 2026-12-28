@@ -68,25 +68,34 @@ pub(in crate::syscall::windows) fn contains(entry: u64) -> bool {
     with(|host| host.program(entry).is_some()).unwrap_or(false)
 }
 
-/// Before a call of the translator itself: what it gives back is not kept.
-pub(in crate::syscall::windows) fn forget(service: u32, x: &[u64; 31]) {
+/// Before a call of the translator itself: what it gives back is not kept,
+/// since another thread may get the place at once. The answer goes to `remember`.
+pub(in crate::syscall::windows) fn forget(service: u32, x: &[u64; 31]) -> Option<Range> {
     if !matches!(service, WXE_NT_FREE_VIRTUAL_MEMORY | sections::UNMAP) || !present() {
-        return;
+        return None;
     }
     let base = match service {
         sections::UNMAP => Some(x[0]),
         _ if x[3] == RELEASE => read_user_u64(x[1]),
         _ => None,
     };
-    with(|host| host.kept.retain(|range| Some(range.0) != base));
+    with(|host| {
+        let at = host.kept.iter().position(|range| Some(range.0) == base)?;
+        Some(host.kept.swap_remove(at))
+    })?
 }
 
-/// After a call of the translator itself: what it got is kept.
-pub(in crate::syscall::windows) fn remember(service: u32, x: &[u64; 31], result: u64) {
-    if !matches!(service, WXE_NT_ALLOCATE_VIRTUAL_MEMORY | sections::MAP | sections::MAP_AT) || !present() {
+/// After a call of the translator itself: what it got is kept, and also what
+/// it could not give back.
+pub(in crate::syscall::windows) fn remember(service: u32, x: &[u64; 31], result: u64, forgotten: Option<Range>) {
+    if !matches!(service, WXE_NT_ALLOCATE_VIRTUAL_MEMORY | sections::MAP | sections::MAP_AT)
+        && forgotten.is_none() || !present()
+    {
         return;
     }
     let range = match service {
+        WXE_NT_FREE_VIRTUAL_MEMORY if result as u32 != 0 => forgotten,
+        sections::UNMAP if result == 0 => forgotten,
         WXE_NT_ALLOCATE_VIRTUAL_MEMORY if result as u32 == 0 => {
             read_user_u64(x[1]).zip(read_user_u64(x[3])).and_then(|(base, size)| Some((base, base.checked_add(size)?)))
         }
@@ -112,6 +121,10 @@ pub(in crate::syscall::windows) fn refuse(service: u32, r10: u64, rdx: u64, r8: 
         sections::UNMAP => (r10, 1, 0),
         _ => return None,
     };
+    // Zero is no place but the wish for any free one.
+    if service == WXE_NT_ALLOCATE_VIRTUAL_MEMORY && base == 0 {
+        return None;
+    }
     let end = base.saturating_add(size.max(1));
     let touched = |range: &Range| range.0 < end && base < range.1;
     if !with(|host| touched(&host.program) || touched(&host.stack) || host.kept.iter().any(touched))? {
