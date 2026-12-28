@@ -1080,7 +1080,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         );
         return;
     }
-    let account_idx = a.current_account.min(a.config.accounts.len() - 1);
+    let src = src.or_else(|| a.current_full_msg.as_ref().filter(|m| m.summary.inbox_account.is_some()));
+    let source = src.filter(|_| mode != ComposeMode::New);
+    let current = a.current_account.min(a.config.accounts.len() - 1);
+    let ids = a.config.accounts.iter().map(|acc| acc.id.as_str());
+    let Some(account_idx) = crate::mail::unified::sender(source, current, ids) else { return };
     let account = a.config.accounts[account_idx].clone();
     // Every account with its aliases is a possible sender.
     let mut from_entries: Vec<(String, String, String)> = Vec::new();

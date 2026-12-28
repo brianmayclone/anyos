@@ -18,6 +18,8 @@ pub const FLAG_HAS_ATTACHMENT: u32 = 64;
 /// Summary of a message (stored in index, displayed in grid).
 #[derive(Clone)]
 pub struct MessageSummary {
+    /// Source account of a unified inbox row. Never serialized in folder indexes.
+    pub inbox_account: Option<String>,
     pub uid: u32,
     pub message_id: String,
     pub from: EmailAddress,
@@ -35,6 +37,7 @@ pub struct MessageSummary {
 impl MessageSummary {
     pub fn new() -> Self {
         Self {
+            inbox_account: None,
             uid: 0,
             message_id: String::new(),
             from: EmailAddress::new(""),

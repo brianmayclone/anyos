@@ -33,6 +33,7 @@ mod oauth;
 mod outbox;
 mod mail;
 mod layout;
+mod message_source;
 mod msgview;
 mod search;
 mod secure;
@@ -1221,12 +1222,9 @@ fn main() {
 
 fn load_unified_inbox() {
     let a = app();
-    let mut messages = Vec::new();
-    for account in &a.config.accounts {
-        let path = maildir::index_path(&a.base_dir, &account.id, "INBOX");
-        messages.extend(maildir::load_index(&path));
-    }
-    messages.sort_by(|left, right| right.date.cmp(&left.date));
+    let messages = mail::unified::collect(a.config.accounts.iter().map(|acc| acc.id.as_str()), |id| {
+        maildir::load_index(&maildir::index_path(&a.base_dir, id, "INBOX"))
+    });
     a.current_account = usize::MAX;
     a.current_folder = String::from("Unified Inbox");
     a.all_messages = messages;
@@ -1238,20 +1236,12 @@ fn load_unified_inbox() {
     set_status(&format!("{} - {} {}", anyos_std::i18n::t("Unified Inbox"), a.messages.len(), anyos_std::i18n::t("messages")));
 }
 
-/// Locate the account that owns a summary displayed in the unified inbox.
-fn unified_origin(msg: &MessageSummary) -> Option<(usize, Account)> {
-    let a = app();
-    for (index, account) in a.config.accounts.iter().enumerate() {
-        let path = maildir::index_path(&a.base_dir, &account.id, "INBOX");
-        if maildir::load_index(&path).iter().any(|m| m.uid == msg.uid && m.message_id == msg.message_id) {
-            return Some((index, account.clone()));
-        }
-    }
-    None
-}
-
 fn load_folder_messages() {
     let a = app();
+    if a.current_account == usize::MAX {
+        load_unified_inbox();
+        return;
+    }
     if a.current_account >= a.config.accounts.len() {
         return;
     }
@@ -1294,15 +1284,8 @@ fn load_folder_messages() {
 fn load_selected_full() -> Option<FullMessage> {
     let a = app();
     let msg = a.messages.get(a.selected_msg_idx?)?;
-    let (account, folder) = if a.current_account == usize::MAX {
-        (unified_origin(msg)?.1, "INBOX")
-    } else {
-        (a.config.accounts.get(a.current_account)?.clone(), a.current_folder.as_str())
-    };
-    let path = maildir::message_path(&a.base_dir, &account.id, folder, msg.uid);
-    let raw = maildir::load_message(&path)
-        .or_else(|| fetch_body_on_demand(&account, folder, msg.uid))?;
-    Some(crate::secure::parse_message(&raw))
+    let raw = message_source::bytes(a, msg)?;
+    Some(message_source::parse(&raw, msg))
 }
 
 /// Mailbox actions work on the list selection; refuse them while a message
@@ -1328,6 +1311,7 @@ fn on_message_selected(row: u32) {
     let idx = row as usize;
     if idx >= a.messages.len() {
         a.selected_msg_idx = None;
+        a.current_full_msg = None;
         ui::msgpane::clear(a.preview_pane);
         return;
     }
@@ -1337,33 +1321,18 @@ fn on_message_selected(row: u32) {
 
     // Load the full message for the preview pane.
     let pane = a.preview_pane;
-    let mut shown = false;
-    let origin = if a.current_account == usize::MAX {
-        unified_origin(msg).map(|(_, account)| (account, String::from("INBOX")))
-    } else {
-        a.config.accounts.get(a.current_account).cloned().map(|account| (account, a.current_folder.clone()))
-    };
-    if let Some((account, folder)) = origin {
-        let msg_path = maildir::message_path(&a.base_dir, &account.id, &folder, msg.uid);
-        if let Some(raw) = maildir::load_message(&msg_path)
-            .or_else(|| fetch_body_on_demand(&account, &folder, msg.uid))
-        {
-            let full = crate::secure::parse_message(&raw);
-            ui::msgpane::show(pane, &full);
-            // Stored sizes of older syncs may be 0: use the real one.
-            if a.messages[idx].size != raw.len() as u64 && !raw.is_empty() {
-                a.messages[idx].size = raw.len() as u64;
-                if let Some(ci) = columns::index_of(columns::Col::Size) {
-                    let txt = anyos_std::i18n::size(raw.len() as u64);
-                    a.msg_grid.set_cell(idx as u32, ci as u32, &txt);
-                }
+    if let Some(raw) = message_source::bytes(a, msg) {
+        let full = message_source::parse(&raw, msg);
+        ui::msgpane::show(pane, &full);
+        if msg.size != raw.len() as u64 && !raw.is_empty() {
+            a.messages[idx].size = raw.len() as u64;
+            if let Some(ci) = columns::index_of(columns::Col::Size) {
+                let txt = anyos_std::i18n::size(raw.len() as u64);
+                a.msg_grid.set_cell(idx as u32, ci as u32, &txt);
             }
-            a.current_full_msg = Some(full);
-            shown = true;
         }
-    }
-    if !shown {
-        let msg = &a.messages[idx];
+        a.current_full_msg = Some(full);
+    } else {
         ui::msgpane::show_preview_text(pane, &msg.from, &msg.subject, &msg.date, &msg.to, &msg.preview);
         a.current_full_msg = None;
     }
@@ -1377,6 +1346,10 @@ fn on_message_selected(row: u32) {
 
 fn mark_message_seen(idx: usize) {
     let a = app();
+    if a.current_account == usize::MAX {
+        mark_messages_flag(&[idx], FLAG_SEEN, true);
+        return;
+    }
     if idx >= a.messages.len() {
         return;
     }
@@ -1589,9 +1562,7 @@ fn export_selected_message() {
     let a = app();
     let Some(idx) = a.selected_msg_idx else { return };
     let Some(msg) = a.messages.get(idx) else { return };
-    let Some(account) = a.config.accounts.get(a.current_account) else { return };
-    let path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
-    let raw = maildir::load_message(&path).or_else(|| fetch_body_on_demand(account, &a.current_folder, msg.uid));
+    let raw = message_source::bytes(a, msg);
     let Some(raw) = raw else {
         set_status(anyos_std::i18n::t("Message body is not available."));
         return;
@@ -1629,6 +1600,10 @@ fn mark_message_flag(idx: usize, flag: u32, set: bool) {
 /// Set or clear a flag on many messages with one IMAP connection.
 fn mark_messages_flag(indices: &[usize], flag: u32, set: bool) {
     let a = app();
+    if a.current_account == usize::MAX {
+        ui::list::mark_unified(indices, flag, set);
+        return;
+    }
     let uids: Vec<u32> = indices
         .iter()
         .filter_map(|&i| a.messages.get(i).map(|m| m.uid))

@@ -549,17 +549,14 @@ fn header_action(id: usize, act: u8) {
 
 /// Reply / forward / edit the message shown in pane `id`.
 fn compose_from_pane(id: usize, mode: crate::ComposeMode) {
-    // The preview shows the selected message of the list.
-    if id == crate::app().preview_pane {
-        crate::open_compose(mode);
-        return;
+    let message = if id == crate::app().preview_pane {
+        crate::app().current_full_msg.as_ref()
+    } else {
+        crate::msgview::pane_message(id)
+    };
+    if let Some(full) = message {
+        crate::open_compose_from(mode, full);
     }
-    let Some(p) = pane(id) else { return };
-    if p.raw.is_empty() {
-        return;
-    }
-    let full = crate::mail::mime::parse_message(&p.raw);
-    crate::open_compose_from(mode, &full);
 }
 
 fn export_eml(id: usize) {

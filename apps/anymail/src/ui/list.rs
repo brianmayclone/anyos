@@ -89,7 +89,18 @@ pub(crate) fn bind_grid(
     ctx_menu: &anyui::ContextMenu,
 ) {
     msg_grid.on_selection_changed(|_| {
-        let row = app().msg_grid.selected_row();
+        let a = app();
+        let row = a.msg_grid.selected_row();
+        if a.current_account == usize::MAX {
+            // Column changes and Ctrl-deselection also fire this callback.
+            if row as usize >= a.messages.len() || !a.msg_grid.is_row_selected(row) {
+                on_message_selected(u32::MAX);
+                return;
+            }
+            if a.selected_msg_idx == Some(row as usize) {
+                return;
+            }
+        }
         on_message_selected(row);
     });
 
@@ -276,6 +287,22 @@ pub(crate) fn update_category_summary() {
     a.category_summary.set_text(&anyos_std::i18n::tf("{} messages   ·   {} unread", &[&a.all_messages.len(), &unread]));
 }
 
+/// As before, changes in the combined view last only until reload. A sync
+/// worker may still be writing the folder index from an earlier snapshot.
+pub(crate) fn mark_unified(indices: &[usize], flag: u32, set: bool) {
+    use crate::mail::unified::{apply_flag, selected_uids};
+    let a = app();
+    for account in &a.config.accounts {
+        let id = account.id.as_str();
+        let uids = selected_uids(&a.messages, indices, id);
+        if uids.is_empty() { continue; }
+        apply_flag(&mut a.messages, id, &uids, flag, set);
+        apply_flag(&mut a.all_messages, id, &uids, flag, set);
+    }
+    update_category_summary();
+    refresh_grid();
+}
+
 /// Category and unread/starred/attachment toggles (without the text query).
 pub(crate) fn passes_flag_filters(m: &MessageSummary) -> bool {
     let a = app();
@@ -287,6 +314,14 @@ pub(crate) fn passes_flag_filters(m: &MessageSummary) -> bool {
 
 pub(crate) fn apply_filters() {
     let a = app();
+    // Grid selection is positional. Filtering can put a different account's
+    // message at the same row, even with an identical UID and Message-ID.
+    if a.current_account == usize::MAX {
+        a.msg_grid.set_selected_row(u32::MAX);
+        a.selected_msg_idx = None;
+        a.current_full_msg = None;
+        super::msgpane::clear(a.preview_pane);
+    }
     let query = a.filter_text.clone();
     let query_lower = to_lower(&query);
     let category_filter = a.category_filter;
@@ -304,12 +339,17 @@ pub(crate) fn apply_filters() {
     let any_snoozed = !extras::get().snoozed.is_empty();
     let snooze_account = a.config.accounts.get(a.current_account).map(|x| x.id.clone()).unwrap_or_default();
     let snooze_folder = a.current_folder.clone();
+    let snoozed = |m: &MessageSummary| {
+        let (account, folder) = match m.inbox_account.as_deref() {
+            Some(id) => (id, "INBOX"),
+            None => (snooze_account.as_str(), snooze_folder.as_str()),
+        };
+        any_snoozed && extras::get().is_snoozed(account, folder, m.uid)
+    };
     a.messages = source
         .into_iter()
+        .filter(|m| !snoozed(m))
         .filter(|m| {
-            if any_snoozed && extras::get().is_snoozed(&snooze_account, &snooze_folder, m.uid) {
-                return false;
-            }
             if !query_lower.is_empty() {
                 let from_match = to_lower(m.from.display_short()).contains(&query_lower);
                 let subj_match = to_lower(&m.subject).contains(&query_lower);
@@ -364,7 +404,8 @@ pub(crate) fn apply_filters() {
         let rest: Vec<MessageSummary> = a
             .all_messages
             .iter()
-            .filter(|m| !a.messages.iter().any(|h| h.uid == m.uid))
+            .filter(|m| !snoozed(m))
+            .filter(|m| !a.messages.iter().any(|h| h.uid == m.uid && h.inbox_account == m.inbox_account))
             .cloned()
             .collect();
         search::start(rest, &query);

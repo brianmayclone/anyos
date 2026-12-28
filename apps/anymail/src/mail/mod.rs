@@ -9,3 +9,4 @@ pub mod mime;
 pub mod quoted_printable;
 pub mod rfc2047;
 pub mod rfc2822;
+pub mod unified;
