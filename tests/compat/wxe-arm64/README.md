@@ -23,17 +23,16 @@ the parent directory. Select one or more with `image.py --shared`.
 Each requires exit code zero. This group passed on the ARM64 desktop.
 
 ```sh
-python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle windowsize windowtext
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext
 ```
 
-Three more cases are selectable individually. Initial ARM64 runs exposed
+Two more cases are selectable individually. Initial ARM64 runs exposed
 these failures. They are outside the default suite and retain their original
 assertions. No x86-64 comparison is implied.
 
 | Probe | Exit | Failing operation |
 | --- | ---: | --- |
 | staticwindow | 51 | STM_SETIMAGE and STM_GETIMAGE on a top-level STATIC |
-| pipewait | 81 | ReadFileEx submission, preserved last error and deferred callback |
 | registryspeed | 85 | RegCreateKeyExW with REG_OPTION_VOLATILE |
 
 Run each EXE as a separate process. Use real.py for wxe-loopback.exe and image.py --file-dialogs for wxe-pickers.exe. Expect **42** unless the table
