@@ -5,6 +5,7 @@
     lab.py adopt NAME --number N --days D --hour EUR [--setup EUR]
     lab.py order NAME --product ID --cpu TEXT --days D [--buy]
     lab.py run JOB.json --on NAME --output DIR [--end]
+    lab.py setup NAME                             Linux and QEMU, erases its first disk
     lab.py restart NAME | end NAME | status | state | due
 
 "order" only lets Hetzner check the order. With --buy it costs money: only after
@@ -32,6 +33,13 @@ import runner
 import runs
 
 FAR = os.environ.get("ANYOS_LAB_FAR", "/root/anyos-lab")
+PAUSE = float(os.environ.get("ANYOS_LAB_PAUSE", 10))
+# With serial numbers and addresses, so it is not for the public.
+FACTS = """for word in "uname -a" "qemu-system-x86_64 --version" "lspci -nnk" "lsusb -t" "lsblk -o NAME,TRAN,SIZE,MODEL"; do
+echo "== $word"; $word 2>&1; done
+echo "== groups"; for d in /sys/kernel/iommu_groups/*/devices/*; do g=${d%/devices/*}; echo "${g##*/} ${d##*/}"; done | sort -n
+echo "== board"; cat /sys/class/dmi/id/board_vendor /sys/class/dmi/id/board_name /sys/class/dmi/id/bios_version
+echo "== iommu"; dmesg | grep -i -e dmar -e iommu"""
 OVMF = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 
 
@@ -95,25 +103,62 @@ class Far:
                         "-o", f"UserKnownHostsFile={book.STATE / ('hosts-' + entry['name'])}"]
 
     def ssh(self, command, check=True):
-        return subprocess.run(["ssh", *self.options, self.host, command], check=check, capture_output=True, text=True)
+        done = subprocess.run(["ssh", *self.options, self.host, command], capture_output=True, text=True)
+        if check and done.returncode:
+            raise SystemExit(f"{self.entry['name']} refused: {command[:80]}\n{done.stderr.strip()[-1500:]}")
+        return done
 
     def copy(self, *paths, back=False):
         subprocess.run(["rsync", "-azS", "-e", "ssh " + " ".join(self.options), *paths], check=True)
 
-    def fresh(self):
-        """Restart Linux when a guest had the card since the last start."""
-        if self.ssh(f"test -e {runner.USED}", check=False).returncode:
-            return
+    def restart(self):
         boot = "cat /proc/sys/kernel/random/boot_id"
         before = self.ssh(boot).stdout
         self.ssh("systemctl reboot", check=False)
+        self.back(before)
+
+    def back(self, before):
         end = time.monotonic() + 600
         while time.monotonic() < end:
-            time.sleep(10)
-            answer = self.ssh(boot, check=False)
+            time.sleep(PAUSE)
+            answer = self.ssh("cat /proc/sys/kernel/random/boot_id", check=False)
             if answer.returncode == 0 and answer.stdout != before:
                 return
         raise SystemExit(f"The computer did not come back. Try: lab.py restart {self.entry['name']}")
+
+    def fresh(self):
+        """Restart Linux when a guest had the card since the last start."""
+        if self.ssh(f"test -e {runner.USED}", check=False).returncode == 0:
+            self.restart()
+
+    def setup(self):
+        """Linux with QEMU from the rescue system of Hetzner. The first disk is
+        erased for it, NVMe before SATA. The others stay as they are."""
+        installer = "/root/.oldroot/nfs/install/installimage"
+        if self.ssh(f"test -x {installer}", check=False).returncode == 0:
+            disks = json.loads(self.ssh("lsblk -J -d -b -o NAME,TYPE,TRAN,SIZE").stdout)["blockdevices"]
+            disks = [d for d in disks if d["type"] == "disk" and d["tran"] in ("nvme", "sata")]
+            if not disks:
+                raise SystemExit("The computer has no disk that is known here")
+            disk = min(disks, key=lambda d: (d["tran"] != "nvme", d["name"]))["name"]
+            image = self.ssh("ls /root/images/Ubuntu-2404-*-amd64-base.tar.gz").stdout.split()[-1]
+            print(f"Linux goes to {disk}")
+            before = self.ssh("cat /proc/sys/kernel/random/boot_id").stdout
+            self.ssh(f"export TERM=xterm; {installer} -a -n anyos-lab -r no -f no -t yes -d {disk} -i {image} "
+                     "-p /boot:ext4:1G,/:ext4:all > /root/install.log 2>&1 || { tail -20 /root/install.log >&2; exit 1; }")
+            self.ssh("systemctl reboot || reboot", check=False)
+            # The new Linux has a new key. This is the only moment when it may change.
+            (book.STATE / f"hosts-{self.entry['name']}").unlink(missing_ok=True)
+            self.back(before)
+        self.ssh("export DEBIAN_FRONTEND=noninteractive; apt-get -q update && apt-get -q install -y --no-install-recommends "
+                 "qemu-system-x86 qemu-utils python3 rsync pciutils usbutils")
+        self.ssh("mkdir -p /etc/default/grub.d && echo 'GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX intel_iommu=on\"' "
+                 "> /etc/default/grub.d/zz-anyos-lab.cfg && update-grub")
+        self.restart()
+        facts = book.STATE / f"facts-{self.entry['name']}.txt"
+        facts.write_text(self.ssh(FACTS, check=False).stdout)
+        facts.chmod(0o600)
+        print(f"Ready. What the computer has: {facts}")
 
     def run(self, job, output):
         results = []
@@ -326,7 +371,7 @@ def main():
     p.add_argument("--hour", type=float, required=True, help="price of an hour without VAT")
     p.add_argument("--setup", type=float, default=0, help="price of the setup without VAT")
     p.add_argument("--since", metavar="TIME", help="when the computer was handed over, such as 2026-12-28T14:00, now by default")
-    for order in ("restart", "end"):
+    for order in ("restart", "end", "setup"):
         orders.add_parser(order).add_argument("name")
     orders.add_parser("status")
     orders.add_parser("due", help="end computers that are over their last day")
@@ -344,6 +389,10 @@ def main():
         return status()
     if args.order == "state":
         return print(json.dumps(state()))
+    if args.order == "setup":
+        with book.opened() as pages:
+            entry = ready(pages, args.name)
+        return Far(entry).setup()
     if args.order == "restart":
         with book.opened() as pages:
             hetzner.restart(ready(pages, args.name)["number"])

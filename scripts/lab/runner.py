@@ -13,7 +13,10 @@ JOB.json:
     devices    PCI addresses that are handed to the guest, such as 0000:0d:00.0
     memory     MiB, 4096
     files      other files of the tests, named @files/NAME in "qemu"
-    tests      list of {name, expect, fail, timeout, patience, devices, qemu}
+    tests      list of {name, expect, fail, timeout, patience, devices, qemu, restart}
+
+"restart" starts the computer again after the test. It is for guests that get
+its only network card, because nobody can reach it before that.
 """
 import ctypes
 import json
@@ -34,6 +37,7 @@ PCI = Path("/sys/bus/pci")
 USED = Path("/run/anyos-lab-card-used")
 FAIL = "KERNEL PANIC"
 LONGEST = 3600
+GUARD = "anyos-lab-guard"
 
 
 class Monitor:
@@ -94,6 +98,14 @@ def hand_over(addresses, pci=PCI):
             raise SystemExit(f"{address} was not given to vfio-pci")
 
 
+def guard(seconds):
+    """Restart this computer if it is still busy with a device then, whatever hangs."""
+    subprocess.run(["systemctl", "stop", GUARD + ".timer"], stderr=subprocess.DEVNULL)
+    if seconds:
+        subprocess.run(["systemd-run", "--quiet", "--collect", "--unit", GUARD, f"--on-active={int(seconds)}",
+                        "systemctl", "reboot", "--force"], check=True)
+
+
 def die_with_parent():
     ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)
 
@@ -151,6 +163,7 @@ def run_test(job, test, folder, started=None):
         if devices:
             if USED.exists():
                 return result | {"result": "restart needed"}
+            guard(limit + 400)
             hand_over(devices)
             USED.touch()
         attach = started(command) if started else None
@@ -185,6 +198,12 @@ def run_test(job, test, folder, started=None):
             result.update(result="QEMU did not start", reason=str(error))
         finally:
             result["end"] = stop(guest, monitor, test.get("patience", 90 if devices else 5))
+            if devices:
+                # Refused memory accesses of the device are in there.
+                with (folder / "host.log").open("wb") as said:
+                    subprocess.run(["dmesg"], stdout=said, stderr=said)
+                if not test.get("restart"):
+                    guard(0)
     return result
 
 
@@ -216,3 +235,6 @@ if __name__ == "__main__":
     os.umask(0o077)
     for entry in run(json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2]).resolve()):
         print(entry)
+    if any(test.get("restart") for test in json.loads(Path(sys.argv[1]).read_text())["tests"]):
+        os.sync()
+        subprocess.run(["systemctl", "reboot"], check=True)

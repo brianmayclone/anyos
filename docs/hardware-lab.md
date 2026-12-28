@@ -42,6 +42,10 @@ of the provider.
   Without a desktop anyOS reacts to it from the second minute on. A guest is only
   ended hard after that, which can leave a card unusable until the next start.
 - After a guest had a card, Linux restarts before the next test.
+- While a guest has a device, a timer of the rented Linux restarts it if anything
+  hangs. `host.log` next to `serial.log` has the messages of that Linux.
+- `lab.py setup NAME` installs Linux and QEMU from Hetzner's rescue system. It
+  erases the first disk. Not tried on a rented computer yet.
 - Cards of the development computer are never handed over.
 
 ## Money
@@ -72,7 +76,8 @@ one. `lab.py state` gives out what it shows. Runs are kept in
   orders, one computer at a time, only with the processor that was named, without
   a price for the setup and within the limit. Only after the person who pays has
   said yes to this very computer. Hetzner needs "Ordering" allowed in the settings
-  of the web service. Not tried with the real service yet.
+  of the web service. The check works with the real service, a real order was not
+  sent yet.
 - The timer uses a copy of the tool in `~/.local/share/anyos-lab`, so it works
   while this folder is changed or gone. After a change of the tool run
   `access.py --timer`. If the timer fails, stands still or this computer was off

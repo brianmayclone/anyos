@@ -102,8 +102,10 @@ class Model(unittest.TestCase):
     def limit(self, euro):
         (self.config / "limit.json").write_text(json.dumps({"month": euro, "vat": 19}))
 
+    more = {}
+
     def lab(self, *words):
-        env = os.environ | {"ANYOS_LAB_CONFIG": str(self.config), "ANYOS_LAB_STATE": self.work.name + "/state",
+        env = os.environ | self.more | {"ANYOS_LAB_CONFIG": str(self.config), "ANYOS_LAB_STATE": self.work.name + "/state",
                             "ANYOS_LAB_ROBOT": f"http://127.0.0.1:{self.server.server_port}"}
         r = subprocess.run([sys.executable, ROOT / "scripts/lab/lab.py", *words], env=env, capture_output=True, text=True)
         self.assertNotIn("secret-word", r.stdout + r.stderr)
@@ -278,6 +280,74 @@ class Lab(Model):
         job = Path(self.work.name) / "job.json"
         job.write_text(json.dumps({"image": "a.img", "devices": ["0000:01:00.0"], "tests": [{"name": "a", "expect": "b"}]}))
         self.assertIn("never given", self.lab("run", str(job), "--output", self.work.name + "/out").stderr)
+
+
+SSH = """#!/usr/bin/env python3
+import json, pathlib, sys
+here, command = pathlib.Path(__file__).parent, sys.argv[-1]
+with (here / "said").open("a") as file:
+    file.write(command + "\\n")
+boots = here / "boots"
+count = int(boots.read_text()) if boots.exists() else 0
+if "systemctl reboot" in command:
+    boots.write_text(str(count + 1))
+elif "boot_id" in command:
+    print(count)
+elif command.startswith("test -x"):
+    sys.exit(0 if (here / "rescue").exists() else 1)
+elif command.startswith("lsblk"):
+    print(json.dumps({"blockdevices": [{"name": n, "type": t, "tran": b, "size": 1} for n, t, b in
+        [("loop0", "loop", None), ("sda", "disk", "sata"), ("nvme1n1", "disk", "nvme"), ("nvme0n1", "disk", "nvme"),
+         ("sdb", "disk", "usb")]]}))
+elif command.startswith("ls /root/images"):
+    print("/root/images/Ubuntu-2404-noble-amd64-base.tar.gz")
+elif "apt-get" in command and (here / "broken").exists():
+    sys.exit("no network")
+"""
+
+
+class Setup(Model):
+    """Linux for a rented computer, with a model of ssh"""
+
+    def test_setup(self):
+        self.lab("adopt", "skylake", "--number", "321", "--days", "3", "--hour", "0.1357")
+        tools = Path(self.work.name) / "tools"
+        tools.mkdir()
+        (tools / "ssh").write_text(SSH)
+        (tools / "ssh").chmod(0o755)
+        (tools / "rescue").touch()
+        self.more = {"PATH": f"{tools}:{os.environ['PATH']}", "ANYOS_LAB_PAUSE": "0.01"}
+        known = Path(self.work.name) / "state/hosts-skylake"
+        known.write_text("key of the rescue system")
+        r = self.lab("setup", "skylake")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        said = (tools / "said").read_text()
+        self.assertIn(" -d nvme0n1 ", said)
+        self.assertEqual(said.count("installimage -a"), 1)
+        self.assertFalse(known.exists())
+        # On a computer that has its Linux nothing is erased.
+        (tools / "rescue").unlink()
+        (tools / "said").unlink()
+        self.assertEqual(self.lab("setup", "skylake").returncode, 0)
+        self.assertNotIn("installimage -a", (tools / "said").read_text())
+        (tools / "broken").touch()
+        self.assertIn("no network", self.lab("setup", "skylake").stderr)
+
+
+class Guard(unittest.TestCase):
+    def test_command(self):
+        with tempfile.TemporaryDirectory() as work:
+            for name in ("systemctl", "systemd-run"):
+                (Path(work) / name).write_text(f"#!/bin/sh\necho {name} $* >> {work}/said\n")
+                (Path(work) / name).chmod(0o755)
+            old = os.environ["PATH"]
+            self.addCleanup(os.environ.update, PATH=old)
+            os.environ["PATH"] = f"{work}:{old}"
+            runner.guard(500)
+            runner.guard(0)
+            said = (Path(work) / "said").read_text().splitlines()
+            self.assertIn("--on-active=500 systemctl reboot --force", said[1])
+            self.assertEqual(len(said), 3)
 
 
 class Access(Model):
