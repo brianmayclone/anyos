@@ -115,7 +115,20 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t {
   switch (e->v[0]) { case ACTION_FOCUS: if (_window && [_window firstResponder] != self) _window->_first = self; break;
     case ACTION_CHANGE: { BOOL first = !_editing; _editing = YES; if (first) [self _note:NSControlTextDidBeginEditingNotification call:@selector(controlTextDidBeginEditing:)]; if (![t isEqual:[self stringValue]]) { [self setObjectValue:t]; [self _note:NSControlTextDidChangeNotification call:@selector(controlTextDidChange:)]; if (_continuous) [self sendAction:_action to:_target]; } break; }
-    case ACTION_SUBMIT: case ACTION_BLUR: if (_editing) { _editing = NO; [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)]; [self _store]; } if (e->v[0] == ACTION_SUBMIT) [self sendAction:_action to:_target]; break; }
+    case ACTION_SUBMIT: case ACTION_BLUR:
+      if (_editing) {
+        id parsed = nil;
+        BOOL formatted = _formatter && [_value isKindOfClass:[NSString class]];
+        // An invalid edit stays available for correction. Do not send a
+        // string to a target expecting the formatter's object type.
+        if (formatted && ![_formatter getObjectValue:&parsed forString:_value errorDescription:NULL]) return;
+        _editing = NO;
+        if (formatted) [self setObjectValue:parsed];
+        [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)];
+        [self _store];
+      }
+      if (e->v[0] == ACTION_SUBMIT) [self sendAction:_action to:_target];
+      break; }
 }
 @end
 @implementation NSSecureTextField
