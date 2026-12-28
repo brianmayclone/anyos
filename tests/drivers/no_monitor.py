@@ -29,10 +29,13 @@ BAD = r"KERNEL PANIC|FATAL|No bootable option|driver stopped|Module: [^\n]*faile
 
 
 def told_by_programs(disk):
-    """What the 3D tests wrote into their file, once they are done. Two of them say PASS or FAIL: buffers and all together."""
+    """The lines of the 3D tests that matter, once they are done. The pieces of
+    their file may lie anywhere on the disk, so only whole lines are looked for.
+    Two of them say PASS or FAIL: buffers, and all together."""
     time.sleep(2)
-    found = re.search(rb"CLIENT /usr/bin/buffers [\s\S]{,20000}?CLIENT (PASS|FAIL) \d+\n[\s\S]{,20000}?CLIENT (PASS|FAIL) \d+\n", disk.read_bytes())
-    return found and found[0].decode(errors="replace")
+    lines = re.findall(rb"(?:CLIENT (?:PASS|FAIL|WRONG:|/usr/bin/|ended with)|GLES (?:renderer|picture): |\tdeviceName +=)[ -~]*(?=\n)", disk.read_bytes())
+    ends = [line for line in lines if re.match(rb"CLIENT (PASS|FAIL) \d", line)]
+    return len(ends) > 1 and "\n".join(line.decode() for line in lines)
 
 
 def main():
