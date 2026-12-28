@@ -200,7 +200,7 @@ fn hw_entropy() -> Option<u64> {
     #[cfg(target_arch = "aarch64")]
     {
         if !crate::arch::arm64::cpu_features::HAS_RNG.load(core::sync::atomic::Ordering::Relaxed) {
-            return None;
+            return Some(crate::random::next_u64());
         }
         let val: u64;
         unsafe {
@@ -1718,3 +1718,6 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64, first: u6
         options(noreturn)
     );
 }
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) const FOREIGN_PROGRAM: &str = "wxe: x86 programs need a translator on this processor";

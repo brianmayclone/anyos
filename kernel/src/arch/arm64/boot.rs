@@ -41,6 +41,12 @@ pub fn detect_memory(addr: u64) -> Option<(u64,u64)> {
     (base == RAM_START && size >= 64 << 20).then_some((base, size.min(MAPPED_RAM)))
 }
 
+/// Give the random numbers their first seed. Needs the heap.
+pub(crate) fn seed_random(addr: u64) {
+    super::entropy::init(if addr == uefi::HANDOFF { uefi::take_seed() }
+                         else { dtb(addr).and_then(dt::random_seed) });
+}
+
 pub(crate) fn discover(addr: u64) -> Option<Hardware> {
     let hw = if addr == uefi::HANDOFF {
         let f = acpi::discover()?;

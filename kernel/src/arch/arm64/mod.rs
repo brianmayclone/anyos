@@ -5,6 +5,7 @@ pub(crate) mod uefi;
 pub mod boot;
 pub mod context;
 pub mod cpu_features;
+pub(crate) mod entropy;
 pub mod hwcap;
 pub mod exceptions;
 mod faults;

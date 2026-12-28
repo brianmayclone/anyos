@@ -3217,8 +3217,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
                 return 0;
             }
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        return 0;
+        // Bit 5 asks for what is always so on ARM64: the kernel turns no
+        // shadow stacks on there.
     }
     let wide = mode & 1 != 0;
     let streams = if mode & (22 | 256) != 0 {
@@ -3331,9 +3331,9 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
         Ok(tid) => tid as u64 | handle << 32,
         Err(e) => {
             crate::serial_verbose_println!("wxe: child image rejected ({}): {}", e, path);
-            if e == loader::JOB_FULL {
-                write_user_u32(last_error_address(), 1816); // ERROR_NOT_ENOUGH_QUOTA
-            }
+            if e == loader::JOB_FULL { write_user_u32(last_error_address(), 1816); } // ERROR_NOT_ENOUGH_QUOTA
+            #[cfg(target_arch = "aarch64")] // ERROR_EXE_MACHINE_TYPE_MISMATCH
+            if e == loader::FOREIGN_PROGRAM { write_user_u32(last_error_address(), 216); }
             0
         }
     }
