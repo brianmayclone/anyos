@@ -226,6 +226,19 @@ darf X0 nicht durch den normalen SVC-Rückgabewert überschreiben.
 `brk #0xf003` beendet den Prozess mit `0xc0000409`, ohne einen Handler zu
 rufen.
 
+### Register eines anderen Threads
+
+Dienst `0x0318` mit Modus 5 (lesen) und 6 (setzen) bekommt in X2 den
+ARM64-CONTEXT des Programms, nicht das eigene Format von x86-64. `ContextFlags`
+wählt die Teile. Beim Lesen bleiben die übrigen Felder unverändert, und das
+Bit `0x40000000` fragt, ob der Thread in einem Dienst steht. Beim Setzen gelten
+dieselben Prüfungen wie bei `NtContinue`. X18 bleibt immer der TEB, Haltepunkte
+werden mit Fehler 50 abgewiesen. Bei einem noch nicht gestarteten Thread lassen
+sich nur PC und SP ändern.
+
+Der Kernel findet die Register oben auf dem Kernelstack des Threads. Deshalb
+beginnt jeder Sprung in ein Programm mit einem leeren Kernelstack.
+
 ## Unwind in der Laufzeit
 
 Das PE-Ausnahmeverzeichnis verweist auf eine nach Beginn geordnete Tabelle

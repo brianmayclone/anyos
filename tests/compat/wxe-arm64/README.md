@@ -33,6 +33,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-traps.exe | ARM64 assertion and division exception dispatch |
 | wxe-ntdll.exe | Native termination |
 | wxe-threads.exe | Thread return, TEB and handle lifetime |
+| wxe-context.exe | Registers of computing, waiting and unstarted threads |
 | wxe-x18.exe | Per-thread ARM64 TEB pointer under scheduling pressure |
 | wxe-cxx-simple.exe | Typed throw across a call without static TLS |
 | wxe-cxx.exe | FH3 and FH4, inheritance, copies, cleanups, rethrow, replacement exception, thread and local static guards |

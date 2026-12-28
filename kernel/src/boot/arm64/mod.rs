@@ -234,6 +234,11 @@ fn init_userspace() -> ! {
     task::users::init();
     // Frees the stacks of ended threads. Before every program, as on x86-64.
     task::scheduler::spawn(task::scheduler::deferred_reaper_thread, 120, "deferred_reaper");
+    task::scheduler::spawn(task::cpu_monitor::start, 10, "cpu_monitor");
+    // Writes changed files to the disk when programs stop writing.
+    task::scheduler::spawn(fs::vfs::writeback_daemon, task::abi::NORMAL_USER_PRIORITY, "fs_writeback");
+    // Programs for Windows wait for their registry.
+    task::scheduler::spawn(crate::syscall::windows::hives::thread, task::abi::NORMAL_USER_PRIORITY, "wxe_registry");
 
     // Also without a network card: programs talk to each other over loopback.
     net::init();

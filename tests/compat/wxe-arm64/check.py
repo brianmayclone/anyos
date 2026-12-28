@@ -188,6 +188,13 @@ IMPORTS = {
     },
     "wxe-threads.exe": {"kernel32.dll": {"CreateThread", "WaitForSingleObject",
                                          "GetExitCodeThread", "CloseHandle", "ExitProcess"}},
+    "wxe-context.exe": {
+        "kernel32.dll": {"CloseHandle", "CreateEventW", "CreateThread", "ExitProcess",
+                         "ExitThread", "GetExitCodeThread", "GetLastError", "GetThreadContext",
+                         "ResumeThread", "SetEvent", "SetThreadContext", "SuspendThread",
+                         "WaitForSingleObject"},
+        "ntdll.dll": {"memset"},
+    },
     "wxe-x18.exe": {"kernel32.dll": {"CreateThread", "WaitForSingleObject",
                                          "GetExitCodeThread", "CloseHandle", "ExitProcess"}},
 }
