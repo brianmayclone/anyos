@@ -195,7 +195,7 @@ pub(crate) fn dispatch_inner(
         // SYS_MMAP / SYS_MUNMAP are intercepted in syscall_dispatch_64
         // (u64 ABI). The legacy u32 handlers below are kept for in-kernel
         // call sites that still go through dispatch_inner directly.
-        SYS_MMAP => handlers::sys_mmap(arg1 as u32),
+        SYS_MMAP => handlers::map_data(arg1.into(), false) as u32,
         SYS_MUNMAP => handlers::sys_munmap(arg1 as u32, arg2 as u32),
         SYS_WAITPID => handlers::sys_waitpid(arg1 as u32, arg2, arg3 as u32),
         SYS_KILL => handlers::sys_kill(arg1 as u32, arg2 as u32),
@@ -861,7 +861,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
         SYS_MMAP => {
             // SYS_MMAP now returns the full 64-bit virtual address; user
             // space uses libsyscall::mmap() which already plumbs u64.
-            let r = handlers::sys_mmap_u64(arg1_64);
+            let r = handlers::map_data(arg1_64, true);
             handlers::deliver_pending_signal_default();
             return r;
         }
@@ -873,10 +873,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
         }
         #[cfg(target_arch = "x86_64")]
         SYS_MMAP_PAGEABLE => {
-            let addr = handlers::sys_mmap_reserve_u64(arg1_64);
-            if addr != u64::MAX {
-                crate::memory::pager::track(addr, arg1_64);
-            }
+            let addr = handlers::sys_mmap_pageable(arg1_64);
             handlers::deliver_pending_signal_default();
             return addr;
         }

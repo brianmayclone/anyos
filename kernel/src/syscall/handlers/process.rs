@@ -564,37 +564,14 @@ pub fn sys_sbrk(increment: i32) -> u32 {
     }
 }
 
-/// sys_mmap - Map anonymous pages into user address space.
-/// arg1=size (bytes, rounded up to page boundary). Returns virtual address or u32::MAX on error.
-///
-/// Allocates physical frames, maps them with PAGE_USER|PAGE_WRITABLE, zeroes them.
-/// Virtual addresses are found via the per-process VMA gap-finder, which reuses
-/// freed regions (unlike the old bump-pointer allocator).
-///
-/// NOTE: kept for the legacy in-kernel u32-only call sites. The 64-bit
-/// SYSCALL ABI for SYS_MMAP routes through `sys_mmap_u64` instead.
-pub fn sys_mmap(size: u32) -> u32 {
-    let addr = sys_mmap_impl(size as u64, false, 0);
-    if addr > u32::MAX as u64 {
-        u32::MAX
-    } else {
-        addr as u32
-    }
-}
-
-/// sys_mmap_u64 - Map anonymous pages, returning a full 64-bit user address.
-///
-/// This is the SYS_MMAP entry point used by syscall_dispatch_64. It routes
-/// through the high-VA allocator (MMAP64 region, above 4 GiB) so the result
-/// always fits in u64 but never collides with the legacy 32-bit
-/// PROGRAM_LOAD_ADDR / DLIB region. Callers must propagate the address as
-/// u64 throughout (libsyscall::mmap and stdlib::process::mmap).
+/// Map anonymous pages that a Linux program may also run, until its own
+/// protection applies. Everything else is data from the start, see `map_data`.
 pub fn sys_mmap_u64(size: u64) -> u64 {
     sys_mmap_impl(size, true, 0)
 }
 
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn map_thread_storage(size: u64, high: bool) -> u64 {
+/// Pages of a program for data. `sys_protect_code` turns them into code.
+pub(crate) fn map_data(size: u64, high: bool) -> u64 {
     sys_mmap_impl(size, high, crate::memory::virtual_mem::page_nx_flag())
 }
 
@@ -629,7 +606,17 @@ pub fn sys_munmap_u64(addr: u64, size: u64) -> u64 {
 /// low addresses. Large native-only buffers, such as AVM guest RAM, can use this
 /// high-VA path and pass the resulting pointer to 64-bit-aware syscalls.
 pub fn sys_mmap64(size: u64) -> u64 {
-    sys_mmap_impl(size, true, 0)
+    map_data(size, true)
+}
+
+/// Like `sys_mmap64`, but the pages appear on first use.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_mmap_pageable(size: u64) -> u64 {
+    let base = map_thread_stack(size, true);
+    if base != u64::MAX {
+        crate::memory::pager::track(base, size);
+    }
+    base
 }
 
 /// Reserve native 64-bit mmap address space without immediately backing it
