@@ -92,7 +92,7 @@ IMPORT int SetWindowSubclass(HANDLE, Subclass, WPARAM, WPARAM);
 IMPORT int GetWindowSubclass(HANDLE, Subclass, WPARAM, WPARAM *);
 IMPORT int RemoveWindowSubclass(HANDLE, Subclass, WPARAM);
 IMPORT LRESULT DefSubclassProc(HANDLE, DWORD, WPARAM, LPARAM);
-static int intercepted;
+static int intercepted, root_move, root_size;
 static LRESULT intercept(HANDLE h, DWORD m, WPARAM w, LPARAM l, WPARAM id, WPARAM ref) {
     if (id != REQUEST || ref != REQUEST + 1) ExitProcess(83);
     if (m == WM_SENT) intercepted++;
@@ -102,6 +102,8 @@ static LRESULT intercept(HANDLE h, DWORD m, WPARAM w, LPARAM l, WPARAM id, WPARA
 static LRESULT procedure(HANDLE hwnd, DWORD message, WPARAM w, LPARAM l) {
     if (GetCurrentThreadId() != owner) ExitProcess(66);
     switch (message) {
+    case 3: ++root_move; break;
+    case 5: ++root_size; break;
     case WM_PAINT:
         paint(hwnd);
         return 0;
@@ -196,9 +198,73 @@ static void class_name(HANDLE window, const WCHAR *expected, DWORD failure) {
         if (wide[i] != expected[i] || ansi[i] != expected[i]) ExitProcess(failure + 1);
 }
 
+IMPORT int SetWindowPos(HANDLE, HANDLE, int, int, int, int, DWORD);
+IMPORT int MoveWindow(HANDLE, int, int, int, int, int);
+IMPORT int GetClientRect(HANDLE, RECT *);
+IMPORT int GetWindowRect(HANDLE, RECT *);
+typedef struct {
+    HANDLE hwnd, after;
+    int x, y, width, height;
+    DWORD flags;
+} WINDOWPOS;
+_Static_assert(sizeof(WINDOWPOS) == 40, "Win64 WINDOWPOS");
+
+static int changing, changed, moves, sizes, suppress, edit;
+static DWORD position, extent;
+
 static LRESULT child_proc(HANDLE h, DWORD m, WPARAM w, LPARAM l) {
+    if (m == 0x46 || m == 0x47) {
+        WINDOWPOS *p = (WINDOWPOS *)l;
+        if (!p || p->hwnd != h || w || GetCurrentThreadId() != owner) ExitProcess(124);
+        if (m == 0x46) { // WM_WINDOWPOSCHANGING
+            ++changing;
+            if (edit) {
+                if (p->x != 8 || p->width != 60) ExitProcess(125);
+                p->x = 17;
+                p->width = 95;
+            }
+        } else { // WM_WINDOWPOSCHANGED
+            ++changed;
+            if (edit && (p->x != 17 || p->width != 95)) ExitProcess(126);
+            if (suppress) return 0;
+        }
+    }
+    if (m == 3) ++moves, position = (DWORD)l;
+    if (m == 5) ++sizes, extent = (DWORD)l;
     // Destroying the child must not post WM_QUIT for its parent.
     return DefWindowProcW(h, m, w, l);
+}
+
+static void placement(HANDLE host) {
+    RECT initial, bounds;
+    if (!GetWindowRect(host, &initial)) ExitProcess(127);
+    changing = changed = moves = sizes = 0;
+    // Same sequence as windows_child_paint.c. Consuming WM_WINDOWPOSCHANGED
+    // suppresses WM_MOVE and WM_SIZE. SWP_NOSENDCHANGING skips only the edit.
+    suppress = 1;
+    if (!MoveWindow(host, 0, 0, 150, 70, 1) || changing != 1 || changed != 1 || sizes || moves)
+        ExitProcess(128);
+    suppress = 0;
+    if (!SetWindowPos(host, 0, 10, 10, 200, 80, 0x414) ||
+        changing != 1 || changed != 2 || sizes != 1 || moves != 1 ||
+        !GetClientRect(host, &bounds) || bounds.left || bounds.top ||
+        bounds.right != 200 || bounds.bottom != 80) ExitProcess(129);
+    if (!MoveWindow(host, 10, 10, 200, 80, 1) || changing != 2 || sizes != 1 || moves != 1 ||
+        !MoveWindow(host, 11, 10, 200, 80, 1) || sizes != 1 || moves != 2 ||
+        !MoveWindow(host, 11, 10, 199, 80, 1) || sizes != 2 || moves != 2 ||
+        !MoveWindow(host, 10, 10, 200, 80, 1) || sizes != 3 || moves != 3)
+        ExitProcess(130);
+
+    edit = 1;
+    if (!MoveWindow(host, 8, 12, 60, 55, 0) || moves != 4 || sizes != 4 ||
+        position != (17 | 12 << 16) || extent != (95 | 55 << 16)) ExitProcess(131);
+    edit = 0;
+    // Ignore the size, then the position. The initial parent-relative origin was (4,4).
+    if (!SetWindowPos(host, 0, 20, 15, 0, 0, 0x15) || sizes != 4 || moves != 5 ||
+        !SetWindowPos(host, 0, 0, 0, 91, 52, 0x16) || sizes != 5 || moves != 5 ||
+        !GetWindowRect(host, &bounds) || bounds.left != initial.left + 16 ||
+        bounds.top != initial.top + 11 || bounds.right - bounds.left != 91 ||
+        bounds.bottom - bounds.top != 52) ExitProcess(132);
 }
 
 static void hierarchy(HANDLE window, const WNDCLASSEXW *wc) {
@@ -235,6 +301,7 @@ static void hierarchy(HANDLE window, const WNDCLASSEXW *wc) {
         GetTopWindow(child)) ExitProcess(116);
     // Focus can belong to another application. A disabled child cannot own it.
     if (GetForegroundWindow() == child) ExitProcess(117);
+    placement(child);
     if (!DestroyWindow(child) || GetWindow(window, GW_CHILD) || GetTopWindow(window) ||
         IsChild(window, child)) ExitProcess(118);
 
@@ -257,6 +324,12 @@ void mainCRTStartup(void) {
     HANDLE hwnd = CreateWindowExW(0, wc.name, L"WXE ARM64", 0x00cf0000,
                                   60, 80, 320, 160, 0, 0, wc.instance, 0);
     if (!hwnd) ExitProcess(76);
+    root_move = root_size = 0;
+    RECT before, after;
+    if (!GetWindowRect(hwnd, &before) || !MoveWindow(hwnd, 105, 121, 370, 210, 1) ||
+        !GetWindowRect(hwnd, &after) || after.left == before.left || after.top == before.top ||
+        after.right - after.left == before.right - before.left ||
+        root_move != 1 || root_size != 1) ExitProcess(133);
     hierarchy(hwnd, &wc);
     clipboard(hwnd);
     DWORD init[] = {8, 0x20};

@@ -5,6 +5,7 @@ from gdi_build import build_gdi
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
+    'SetWindowPos': 'SET_POS', 'WindowStyle': 'WINDOW_STYLE', 'ClientFrame': 'CLIENT_FRAME',
     'RelatedWindow': 'RELATED_WINDOW', 'IsWindowEnabled': 'IS_ENABLED',
     'ClipboardSequenceNumber': 'CLIPBOARD_SEQUENCE', 'ClipboardText': 'CLIPBOARD_TEXT',
     'RegisterClassA': 'REGISTER', 'RegisterClassW': 'REGISTER_W',
@@ -135,3 +136,21 @@ def window_queries(work, src):
         ancestor,
     ]
     (work / 'window_queries.h').write_text('\n'.join(queries))
+
+    # Keep the shared placement algorithm and Win64 WINDOWPOS layout.
+    # ARM64 currently supports local windows on the calling thread.
+    place = part('controls64.h', 'static u32 child_serial(uintptr_t h) {', '// A batch is owned')
+    place = place.replace('b->child_of != 0', 'child_parent(b) != 0')
+    place = place.replace('    int done;\n    if (!serial && by_owner(h, PLACE_WINDOW, 0, &p, &done)) return done;',
+                          '    if (!serial && wxe_owner(h) != me()) return fail(1400);')
+    style = (shared / 'window_style64.h').read_text()
+    position = [
+        part('peers.h', 'typedef struct {\n    uint64_t hwnd, after;', 'static uintptr_t control_message('),
+        'typedef Window64 SizedWindow;\n#define SIZED(h) binding(h)',
+        part('size_report.h', 'static int note_size(', '#undef SIZED'),
+        '#undef SIZED',
+        style[style.index('static void apply_style('):].replace('b->extended', 'b->ex'),
+        part('window64.h', 'static void client_frame(uintptr_t h,', 'static void first_show('),
+        place,
+    ]
+    (work / 'window_position.h').write_text('\n'.join(position))

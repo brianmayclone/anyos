@@ -167,6 +167,12 @@ NtSetEaFile returns STATUS_EAS_NOT_SUPPORTED and NtCreateNamedPipeFile
 returns STATUS_NOT_SUPPORTED, as on x64. CreateRemoteThread remains
 unresolved.
 
+The window test moves a hidden top-level window and repeats the child
+placement sequence from windows_child_paint.c. It checks editable
+WM_WINDOWPOSCHANGING data, suppression of WM_MOVE and WM_SIZE by the
+window procedure, and the resulting client and screen rectangles.
+SetWindowPos and MoveWindow currently require the owning thread.
+
 The window test replaces the guest clipboard with a short UTF-16 string.
 It checks both Unicode and ANSI availability and reads the native text
 through the compositor to verify CRLF conversion. Run only on a disposable
@@ -198,7 +204,7 @@ also includes additional imports, so some missing counts have increased.
 | kernel32 | 769 | 324 |
 | kernelbase | 328 | 106 |
 | ntdll | 140 | 128 |
-| user32 | 539 | 509 |
+| user32 | 539 | 507 |
 | msvcrt | 388 | 306 |
 | ucrtbase | 260 | 310 |
 | vcruntime140 | 15 | 12 |
@@ -211,7 +217,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 4312 |
+| All manifest entries including unchanged DLLs | 5657 | 4310 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

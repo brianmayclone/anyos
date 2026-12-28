@@ -171,7 +171,7 @@ IMPORTS = {
             WxeRegisterClassA WxeRegisterClassW WxeScreenToClient WxeSendA WxeSendW
             WxeSetFocus WxeSetWindowTextA WxeSetWindowTextW WxeShowWindow WxeTell
             WxeTranslateMessage WxeTryMessage WxeUnregisterClassA WxeUnregisterClassW
-            WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
+            WxeSetWindowPos WxeWindowStyle WxeClientFrame WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
             WxeWindowProc memcmp memcpy memset""".split()),
         "ucrtbase.dll": {"free", "malloc"},
     },
@@ -185,6 +185,7 @@ IMPORTS = {
         "user32.dll": set("""
             GetClassNameW GetClassNameA GetDesktopWindow IsWindowEnabled IsZoomed GetWindow
             GetAncestor IsChild IsIconic GetForegroundWindow GetTopWindow
+            SetWindowPos MoveWindow GetClientRect GetWindowRect
             OpenClipboard EmptyClipboard SetClipboardData CloseClipboard IsClipboardFormatAvailable
             BeginPaint CreateWindowExW DefSubclassProc DefWindowProcW DestroyWindow
             DispatchMessageW EndPaint FillRect GetMessageW GetWindowSubclass KillTimer
