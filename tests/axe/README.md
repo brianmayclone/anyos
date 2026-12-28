@@ -642,6 +642,29 @@ that the desktop stayed at 200%. An earlier 2 GiB boot already reported
 The two runs exercised an additional timing condition. In the original failure,
 file removal had already finished before extraction started.
 
+#### One fresh read after an archive failure (#2558)
+
+The following checks used AXE 0.6.8212 and lxed 0.6.7948 on the
+0.6.7900 LXE VM. Run [axe_unpack.py](../compat/axe_unpack.py) on private
+overlays with the matching programs and a new output directory. Select
+the cases below with repeated `--case` options.
+
+| Case | Result with 4 GiB RAM |
+| --- | --- |
+| `checksum` | Changing one byte kept the length at 164 bytes. Both reads failed verification. Each failure triggered a second calculation on the same buffer. The previous launcher remained in place. |
+| `overlong` | Appending 256 KiB made the file 262,308 bytes long. Each read stopped at byte count 165. AXE rejected the file and kept the previous launcher. The same check passed with 2 GiB RAM. |
+| `damaged` | Each unpack request read the truncated file twice, receiving 5 of 164 bytes each time. The saved files survived. |
+| `incomplete` | AXE replaced the incomplete staging tree from a valid archive. The version and launcher matched and a second unpack preserved the launcher. |
+
+`AXE_UNPACK_RETRY` marks the single new read per failed part in one
+unpack request. In `AXE_UNPACK_RECHECK`, `first_difference=None` means
+the two reads returned identical bytes. Check `verified` separately.
+Only a fresh read matching both the expected length and checksum can
+recover the operation.
+
+The nine [host tests](part.rs) also simulate a transient failure followed
+by a valid read. The VM tests did not reproduce that transient failure.
+
 ### Additional public ISO upgrades (#2218)
 
 Each row uses the cold boot and file checks described above. The target
