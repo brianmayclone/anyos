@@ -99,41 +99,6 @@ EXPORT void FreeLibraryAndExitThread(void *module, U32 code) {
     ExitThread(code);
 }
 
-// As in WXE's PE32+ process heap, handle 1 denotes the shared allocator.
-// The raw services return zeroed blocks even for recycled small slots.
-EXPORT void *GetProcessHeap(void) { return (void *)1; }
-EXPORT U32 GetProcessHeaps(U32 count, void **out) {
-    if (count && out) *out = GetProcessHeap();
-    return 1;
-}
-static int process_heap(void *heap) {
-    if (heap == GetProcessHeap()) return 1;
-    SetLastError(6);
-    return 0;
-}
-EXPORT void *HeapAlloc(void *heap, U32 flags, U64 bytes) {
-    (void)flags;
-    return process_heap(heap) ? WxeRawAlloc(bytes) : 0;
-}
-EXPORT void *HeapReAlloc(void *heap, U32 flags, void *p, U64 bytes) {
-    if (!process_heap(heap) || !p) return 0;
-    if (flags & 16) return WxeRawSize(p) == bytes ? p : 0;
-    return WxeRawRealloc(p, bytes);
-}
-EXPORT int HeapFree(void *heap, U32 flags, void *p) {
-    (void)flags;
-    return process_heap(heap) && WxeRawFree(p);
-}
-EXPORT U64 HeapSize(void *heap, U32 flags, const void *p) {
-    (void)flags;
-    U64 size = process_heap(heap) ? WxeRawSize(p) : 0;
-    return size ? size : (U64)-1;
-}
-EXPORT int HeapValidate(void *heap, U32 flags, const void *p) {
-    (void)flags;
-    return process_heap(heap) && (!p || WxeRawSize(p));
-}
-
 static int success(U32 status) {
     if (!status) return 1;
     switch (status) {
@@ -164,6 +129,9 @@ EXPORT int VirtualProtectEx(void *process, void *base, U64 bytes, U32 protect, U
 EXPORT int VirtualProtect(void *base, U64 bytes, U32 protect, U32 *old) {
     return VirtualProtectEx((void *)-1, base, bytes, protect, old);
 }
+
+#include "heap.h"
+
 EXPORT int QueryPerformanceCounter(U64 *value) {
     return success(NtQueryPerformanceCounter(value, 0));
 }

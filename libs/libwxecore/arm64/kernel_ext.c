@@ -70,7 +70,7 @@ EXPORT void *LocalFree(void *p) {
     return !p || HeapFree(GetProcessHeap(), 0, p) ? 0 : p;
 }
 
-IMPORT unsigned WxeObjectInfo(uintptr_t, unsigned);
+IMPORT uintptr_t WxeObjectInfo(uintptr_t, uintptr_t);
 IMPORT unsigned WxeProcessQuery(uintptr_t, unsigned, void *);
 IMPORT uintptr_t WxeRawSize(const void *);
 EXPORT unsigned GetThreadId(uintptr_t h) { return FIRST(h) ? WxeProcessQuery(OWNER(h), 0, 0) : WxeObjectInfo(h, 0); }

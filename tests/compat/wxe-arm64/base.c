@@ -24,6 +24,18 @@ I void GetCurrentThreadStackLimits(uintptr_t *, uintptr_t *);
 I int GlobalMemoryStatusEx(void *);
 I int GetDateFormatW(unsigned, unsigned, const uint16_t *, const uint16_t *, uint16_t *, int);
 
+I int GetSystemTimes(uint64_t *, uint64_t *, uint64_t *);
+I int EnumTimeFormatsEx(int (*)(const uint16_t *, intptr_t), const uint16_t *, unsigned, intptr_t);
+I int FindStringOrdinal(unsigned, const uint16_t *, int, const uint16_t *, int, int);
+I int K32EnumProcessModules(void *, uintptr_t *, unsigned, unsigned *);
+I unsigned K32GetModuleBaseNameW(void *, uintptr_t, uint16_t *, unsigned);
+I int QueryFullProcessImageNameW(void *, unsigned, uint16_t *, unsigned *);
+I uintptr_t GetModuleHandleW(const uint16_t *);
+static int format(const uint16_t *value, intptr_t arg) {
+    *(int *)arg = value && *value;
+    return 1;
+}
+
 static int test(void) {
     uint16_t now[8], back[8], temp[260];
     uint64_t ticks;
@@ -52,6 +64,18 @@ static int test(void) {
     if (!GlobalMemoryStatusEx(memory) || !memory[1] || memory[2] > memory[1]) return 20;
     if (GetDateFormatW(0x409, 0, now, L"yyyy-MM-dd", temp, 260) != 11 ||
         temp[4] != '-' || temp[7] != '-') return 21;
+    uint64_t idle, kernel, user;
+    if (!GetSystemTimes(&idle, &kernel, &user) || kernel < idle || !(kernel | user)) return 22;
+    int seen = 0;
+    if (!EnumTimeFormatsEx(format, L"en-US", 0, (intptr_t)&seen) || !seen) return 23;
+    if (FindStringOrdinal(0x400000, L"xyAbC", -1, L"abc", -1, 1) != 2) return 24;
+    uintptr_t module;
+    unsigned required;
+    if (!K32EnumProcessModules((void *)-1, &module, sizeof module, &required) ||
+        module != GetModuleHandleW(0) || required < 3 * sizeof module) return 25;
+    if (K32GetModuleBaseNameW((void *)-1, module, temp, 260) != 12 || temp[0] != 'w') return 26;
+    required = 260;
+    if (!QueryFullProcessImageNameW((void *)-1, 0, temp, &required) || required <= 12) return 27;
     return 42;
 }
 void mainCRTStartup(void) { ExitProcess(test()); }

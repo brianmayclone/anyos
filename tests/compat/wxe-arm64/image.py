@@ -14,6 +14,9 @@ from run import Guest
 
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
     "console", "child", "spawn", "port", "pool", "base", "files", "registry", "random", "net",
+    "watch",
+    "term",
+    "heap",
     "ole", "combase", "shell", "paths", "version", "window",
 ))
 
