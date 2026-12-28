@@ -374,6 +374,30 @@ provider, keep translation disabled on this WXE path. The Linux proof
 can continue separately. An anyOS result on the Linux ABI does not
 demonstrate support in the Windows section API.
 
+#### LLVM libc++ host service mapping
+
+The separate local LLVM libc++ inventory (174 names in fex/bare/need.txt,
+28 December) includes locale, wide text and condition variables. Keep it
+separate from the 170-name GNU link above. The Windows calls below are
+candidate backends. The local ARM64 kernel32 export list includes the
+thread, lock, time, conversion and virtual memory calls below. Each
+adapter still needs tests for the specified semantics.
+
+| Input family | Proposed mapping and limits |
+| --- | --- |
+| pthread_self, gettid, getpid, pthread_join, pthread_detach | Give each native worker a durable record with GetCurrentThreadId and a real handle. GetCurrentProcessId identifies the process. WaitForSingleObject joins, then read the pointer-sized result from the record. CloseHandle exactly once on join or detach. Keep detached records alive through exit. |
+| pthread_key_create, pthread_getspecific, pthread_setspecific, __errno_location | Use FlsAlloc, FlsGetValue and FlsSetValue for worker state with explicit destructor passes at thread exit. Reserve a separate errno slot. Check fiber switching before relying on FLS for thread identity. |
+| pthread_mutex*, pthread_rwlock* | Use exclusive SRW locks for normal mutexes, critical sections for recursive ones. Validate mutex attributes and try-lock errors. Track shared or exclusive acquisition per owner because pthread_rwlock_unlock omits the mode required by ReleaseSRWLockShared or ReleaseSRWLockExclusive. Account for repeated read locks. |
+| pthread_cond_* | InitializeConditionVariable, SleepConditionVariableSRW or SleepConditionVariableCS with matching mutex, WakeConditionVariable and WakeAllConditionVariable. Convert absolute deadlines to remaining milliseconds rounded up, recheck after wakes, and reject destruction while busy. |
+| clock_gettime, nanosleep | QueryPerformanceCounter and QueryPerformanceFrequency for monotonic time. GetSystemTimePreciseAsFileTime for realtime with epoch conversion. Use a relative waitable timer for sleep. Verify clock rate on multiple cores and report unsupported interruption semantics. |
+| mmap, munmap, mprotect, __clear_cache | VirtualAlloc, VirtualFree, VirtualProtect and FlushInstructionCache for private code. Track reservation bases and subranges. Treat memfd_create plus shared aliases as a separate section requirement. Do not silently substitute private copies. Defer mremap and madvise until their flags are known. |
+| malloc family, aligned_alloc, memalign, posix_memalign, valloc, malloc_usable_size | Use one allocator with alignment metadata and checked arithmetic. Preserve the underlying HeapAlloc pointer for HeapSize and HeapFree. Never pass an adjusted address to HeapReAlloc. |
+| mbr*, mbs*, mbtowc, wcr*, wcsnrtombs, btowc, wctob | Keep per-stream partial sequences. Use MultiByteToWideChar and WideCharToMultiByte for complete UTF-8 input and explicitly convert UTF-16 surrogate pairs to Linux 32-bit wide characters. Test invalid and incomplete sequences separately. |
+| locale*, *locale, *_l, cat*, str*, wcs*, wmem*, ctype, printf and scanf families | Start with the C locale and private thread-local locale objects. Keep collation, classification, numeric parsing, wide formats and variadic decoding in the source ABI. Reject unsupported locales. Do not pass an ELF va_list to Windows. |
+| open*, stat family, directory, file and stdio operations | Maintain a descriptor table over CreateFileW, ReadFile, WriteFile and CloseHandle. Preserve positional I/O offsets and directory-relative resolution. Keep FILE, stdout and stderr inside the source runtime. Defer flock until cross-handle semantics are verified. |
+| sysconf, getrlimit, uname, prctl, syscall, dladdr, dl_iterate_phdr | Expose only reviewed host queries. Inventory operation numbers first. PE modules cannot stand in for ELF program headers. |
+| Math, memory primitives, compiler helpers, __cxa_atexit, jumps and abort | Link matching target runtime routines. Keep binary128 helpers and jump buffers private to the producing ABI. Run shutdown callbacks before releasing the runtime. |
+
 #### Proposed C boundary
 
 Keep on_call and executable in x86_config. Supply a separate versioned
