@@ -6,8 +6,8 @@ display and verifies cancellation without interactive file selection.
 The table and pasteboard suites run locally with the system fonts. With
 --kernel, QEMU also drags text between split panes using the virtual mouse,
 checks table window presentation and exercises the native file dialogs.
-Use --kernel with --case editor-input or --case pane-input for separate guest
-keyboard and mouse tests of editing, outline disclosure, split panes and shortcuts.
+Use --kernel with --case editor-input, pane-input, resize-input or panel-input for
+guest input tests of editing, panes, shortcuts, Auto Layout and file dialogs.
 Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
 """
 import argparse
@@ -27,7 +27,8 @@ sys.path.insert(0, str(repo / "system/mxe"))
 import libraries
 
 
-SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m", "editor-suite": "editor.m"}
+SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m", "editor-suite": "editor.m",
+          "layout-suite": "layout.m"}
 SCROLL_PROBES = ("scroll-wheel", "scroll-sizes")
 CASES = ("gcd", "session", "panel", "tables", "scroll-table", "split", "toolbar-close", "document", "doc-window", "text-clipboard", "text-undo", "audio", *SUITES)
 
@@ -117,7 +118,57 @@ def pane_input(guest):
     print("PASS guest Command-K and Shift-Command-K", flush=True)
 
 
-GUEST_CASES = {"editor-input": editor_input, "pane-input": pane_input}
+def resize_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe resize-input")
+    guest.wait(b"resize ready", 40)
+    time.sleep(.8)
+    # From the centre to two pixels inside the lower-right resize corner.
+    for _ in range(2):
+        guest.send("mouse_move 89 59")
+        time.sleep(.3)
+    guest.send("mouse_button 1")
+    try:
+        for _ in range(4):
+            time.sleep(.25)
+            guest.send("mouse_move 20 15")
+    finally:
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+    result = guest.wait(guest.done, 25)
+    if b"PASS resize-input" not in result or b"resize complete" not in result:
+        raise RuntimeError("guest resize did not update constraints")
+    print("PASS guest window resize and Auto Layout", flush=True)
+
+
+def panel_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe panel-input")
+    for marker, key in ((b"guest alert ready", "esc"), (b"guest alert canceled", "ret")):
+        guest.wait(marker, 40)
+        time.sleep(.8)
+        guest.key(key)
+    opened = rb"first_present tid=\d+ win=\d+ size=784x494\b"
+    guest.wait(opened, 30)
+    time.sleep(.7)
+    guest.key("esc")
+    guest.wait(b"guest open canceled", 30)
+    guest.wait(opened, 30)
+    time.sleep(.7)
+    guest.key("end")
+    guest.key("ret")
+    guest.wait(rb"first_present tid=\d+ win=\d+ size=784x534\b", 30)
+    time.sleep(.7)
+    guest.key("ret")
+    if b"PASS panel-input" not in guest.wait(guest.done, 30):
+        raise RuntimeError("guest panel file copy failed")
+    print("PASS guest alert, canceled open and file copy through open/save dialogs", flush=True)
+
+
+GUEST_CASES = {"editor-input": editor_input, "pane-input": pane_input,
+               "resize-input": resize_input, "panel-input": panel_input}
 
 
 def desktop(guest):
@@ -254,7 +305,7 @@ def main():
             try:
                 result = subprocess.run(cmd, check=True, timeout=15, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE)
-                expected = rb"(?:(?:drag|undo|editor): )?[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
+                expected = rb"(?:(?:drag|undo|editor|layout): )?[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
                 if not any(re.fullmatch(expected, line) for line in result.stdout.splitlines()):
                     raise RuntimeError(f"missing result for {name}: {result.stdout!r}")
                 print(f"PASS {name}", flush=True)

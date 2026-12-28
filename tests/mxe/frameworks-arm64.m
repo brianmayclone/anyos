@@ -212,6 +212,88 @@ static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
     return done();
 }
 
+@interface ResizeObserver : NSObject <NSWindowDelegate>
+@property NSUInteger count;
+@end
+@implementation ResizeObserver
+- (void)windowDidResize:(NSNotification *)note { self.count++; }
+@end
+
+// The guest compositor resizes this window. The child has four fixed margins.
+static int resizeInput(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 240)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    ResizeObserver *observer = [ResizeObserver new];
+    window.delegate = observer;
+    NSView *root = window.contentView;
+    NSView *child = [NSView new];
+    child.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:child];
+    [NSLayoutConstraint activateConstraints:@[
+        [child.leftAnchor constraintEqualToAnchor:root.leftAnchor constant:12],
+        [child.rightAnchor constraintEqualToAnchor:root.rightAnchor constant:-12],
+        [child.topAnchor constraintEqualToAnchor:root.topAnchor constant:16],
+        [child.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-16]
+    ]];
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 180, NSMidY(screen) + 148)];
+    [window makeKeyAndOrderFront:nil];
+    [root layoutSubtreeIfNeeded];
+    [window display];
+    if (!NSEqualRects(child.frame, NSInsetRect(root.bounds, 12, 16))) return 150;
+    observer.count = 0;
+    if (!awaitInput("resize ready", ^BOOL{
+        return observer.count > 0 && NSWidth(root.bounds) >= 430 && NSHeight(root.bounds) >= 290 &&
+            NSEqualRects(child.frame, NSInsetRect(root.bounds, 12, 16));
+    })) {
+        fprintf(stderr, "resize events %lu content %.0fx%.0f child %.0fx%.0f\n", (unsigned long)observer.count,
+            NSWidth(root.bounds), NSHeight(root.bounds), NSWidth(child.frame), NSHeight(child.frame));
+        return 151;
+    }
+    printf("resize complete %.0fx%.0f child %.0fx%.0f\n", NSWidth(root.bounds), NSHeight(root.bounds),
+           NSWidth(child.frame), NSHeight(child.frame));
+    fflush(stdout);
+    window.delegate = nil;
+    [window close];
+    return 0;
+}
+
+// Only on an isolated guest disk. Verify the panel URLs by reading and writing data.
+static int panelInput(void) {
+    [NSApplication sharedApplication];
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Copy the sample file?";
+    [alert addButtonWithTitle:@"Copy"];
+    [alert addButtonWithTitle:@"Cancel"];
+    puts("guest alert ready");
+    fflush(stdout);
+    if ([alert runModal] != NSAlertSecondButtonReturn) return 152;
+    puts("guest alert canceled");
+    fflush(stdout);
+    if ([alert runModal] != NSAlertFirstButtonReturn) return 153;
+
+    NSURL *folder = [NSURL fileURLWithPath:@"/picker"];
+    NSOpenPanel *open = NSOpenPanel.openPanel;
+    open.directoryURL = folder;
+    open.allowedFileTypes = @[@"txt"];
+    if ([open runModal] != NSModalResponseCancel || open.URL || open.URLs.count) return 154;
+    puts("guest open canceled");
+    fflush(stdout);
+    if ([open runModal] != NSModalResponseOK || ![open.URL.path isEqual:@"/picker/input.txt"]) return 155;
+    NSData *sample = [NSData dataWithContentsOfURL:open.URL options:0 error:NULL];
+    if (![sample isEqual:[@"input" dataUsingEncoding:NSUTF8StringEncoding]]) return 156;
+    NSSavePanel *save = NSSavePanel.savePanel;
+    save.directoryURL = folder;
+    save.nameFieldStringValue = @"copy.txt";
+    if ([save runModal] != NSModalResponseOK || ![save.URL.path isEqual:@"/picker/copy.txt"]) return 157;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:save.URL.path] ||
+        ![sample writeToURL:save.URL options:NSDataWritingAtomic error:NULL]) return 158;
+    if (![sample isEqual:[NSData dataWithContentsOfURL:save.URL options:0 error:NULL]]) return 159;
+    return 0;
+}
+
 @interface PaneActions : NSObject
 @property NSInteger steps;
 @end
@@ -769,6 +851,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "doc-window")) result = documentWindow(NO);
         if (!strcmp(argv[1], "doc-prompt")) result = documentWindow(YES);
         if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
+        if (!strcmp(argv[1], "resize-input")) result = resizeInput();
+        if (!strcmp(argv[1], "panel-input")) result = panelInput();
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
