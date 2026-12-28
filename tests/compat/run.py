@@ -950,7 +950,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     if args.pressure and app in NEEDS_DEBIAN:
                         continue
                     with guest.step(app):
-                        guest.command("lxe run /opt/" + app)
+                        # Each step of the heap writes a line to the slow serial port.
+                        guest.command("lxe run /opt/" + app, 400 if app == "linux_heap_end" else 90)
                 for action in ("start", "check", "stop"):
                     with guest.step("a service outlives its command: " + action):
                         guest.command("lxe run /opt/linux_service " + action)
