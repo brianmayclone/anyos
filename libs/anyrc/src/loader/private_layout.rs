@@ -138,7 +138,10 @@ pub(crate) fn apply(
                 let path = format!("{}{}", prefix, names.resolve(s.name));
                 let Some(record) = records.iter().find(|r| r.path == path) else {
                     if s.fields.iter().any(|f| {
-                        f.vis == Visibility::Private && names.resolve(f.name) == "__private"
+                        f.vis == Visibility::Private
+                            && (names.resolve(f.name) == "__private"
+                                || names.resolve(f.name).parse::<usize>().is_ok()
+                                    && matches!(f.ty, Ty::Tuple(ref ts, _) if ts.is_empty()))
                     }) {
                         return Err(format!(
                             "missing private layout for {path}, rebuild dependency"

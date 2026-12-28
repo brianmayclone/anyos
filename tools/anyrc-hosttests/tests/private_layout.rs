@@ -62,3 +62,43 @@ fn private_field_storage_survives_import() {
     assert!(unpack_rlib(&pack_rlib(&obj, &meta)).is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn tuple_fields_need_their_original_positions() {
+    let path = std::env::temp_dir().join(format!("anyrc-tuple-{}.rlib", std::process::id()));
+    let opts = CompileOptions {
+        crate_name: Some("pair".into()),
+        crate_type: CrateType::Lib,
+        emit: EmitKind::Rlib,
+        ..Default::default()
+    };
+    let lib = compile("pub struct Pair([u8; 40], pub u8);", "lib.rs", &opts).unwrap();
+    let (_, meta) = unpack_rlib(&lib).unwrap();
+    assert_eq!(meta.interface.private_layouts[0].slots, [(0, 40)]);
+    let caller = CompileOptions {
+        crate_name: Some("caller".into()),
+        crate_type: CrateType::Lib,
+        emit: EmitKind::Obj,
+        extern_crates: vec![ExternCrateSpec {
+            name: "pair".into(),
+            rlib_path: path.display().to_string(),
+        }],
+        ..Default::default()
+    };
+    let probe = "pub fn get(p: &pair::Pair) -> u8 { p.1 }";
+    std::fs::write(&path, &lib).unwrap();
+    compile(probe, "caller.rs", &caller).unwrap();
+    assert!(compile(
+        "fn f(p: &pair::Pair) { let x = p.0; }",
+        "caller.rs",
+        &caller
+    )
+    .is_err());
+    let offset = lib.windows(4).rposition(|w| w == b"ARCL").unwrap();
+    std::fs::write(&path, &lib[..offset]).unwrap();
+    let errors = compile(probe, "caller.rs", &caller).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("rebuild dependency")));
+    std::fs::remove_file(path).unwrap();
+}
