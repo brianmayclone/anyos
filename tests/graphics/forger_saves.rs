@@ -158,6 +158,10 @@ fn everything_comes_back_and_nothing_is_lost_by_saving_again() {
     let (mut snapshot, mut sim) = awake(&summary.id);
     let at = [4, 80, 4];
     sim.world.modifications.insert((4, 80, 4), block::BRICK);
+    for (y, id, amount) in [(81, block::WATER, 0.75), (82, block::AIR, 0.25)] {
+        sim.world.set_block(4, y, 4, id);
+        sim.world.catch_rain([4, y, 4], amount);
+    }
     // An animal that belongs to somebody, and one that is wild.
     let sheep = sim.life.add(Species::Woolly, [6.5, 80.0, 6.5]);
     (sheep.farm.kept, sheep.farm.full, sheep.health) = (true, 77.0, 5.0);
@@ -185,6 +189,8 @@ fn everything_comes_back_and_nothing_is_lost_by_saving_again() {
 
     let (mut again, sim) = awake(&summary.id);
     assert_eq!(sim.world.modifications.get(&(4, 80, 4)), Some(&block::BRICK));
+    assert_eq!(sim.world.rain.stored[&[4, 81, 4]], 0.75);
+    assert_eq!(sim.world.rain.stored[&[4, 82, 4]], 0.25);
     let kept: Vec<_> = sim.life.creatures.iter().filter(|c| c.farm.kept).collect();
     assert_eq!(kept.iter().map(|c| (c.species, c.farm.full, c.health)).collect::<Vec<_>>(), [(Species::Woolly, 77.0, 5.0)]);
     assert_eq!((sim.science.research.deeds[0], sim.science.made), (7, 0b1010));

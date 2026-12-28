@@ -57,6 +57,7 @@ pub struct WorldSnapshot {
     pub inventory_counts: [u16; block::KINDS],
     pub inventory_hotbar: [block::Id; HOTBAR_SLOTS],
     pub inventory_selected_slot: usize,
+    pub rain: BTreeMap<[i32; 3], f32>,
     pub modifications: BTreeMap<(i32, i32, i32), block::Id>,
     pub trains: Vec<Train>,
     /// The bed to wake up in.
@@ -160,6 +161,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         inventory_counts: inventory.counts_snapshot(),
         inventory_hotbar: inventory.hotbar_snapshot(),
         inventory_selected_slot: 0,
+        rain: BTreeMap::new(),
         modifications: BTreeMap::new(),
         trains: Vec::new(),
         home: None,

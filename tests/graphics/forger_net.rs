@@ -1182,3 +1182,44 @@ fn commands_do_what_they_say() {
     assert_eq!(g.sim.weather.kind, weather::Kind::Rain);
     assert_eq!(g.guests[b].sim.weather.kind, weather::Kind::Rain);
 }
+
+#[test]
+fn rain_in_a_dug_hole_is_shared_with_present_and_late_guests() {
+    use block::{STONE, WATER, AIR};
+    use weather::Kind;
+    let mut g = game(false);
+    let first = g.join("First");
+    for (x, z) in [(0, 0), (0, 1), (0, -1), (-1, 0), (1, 0)] {
+        g.sim.world.set_block(x, 149, z, block::BEDROCK);
+        for y in 150..=151 {
+            g.sim.world.set_block(x, y, z, STONE);
+        }
+    }
+    let at = [0, 151, 0];
+    g.sim.dig(at, [0.5, 153.0, 0.5]);
+    assert!(g.sim.world.rain.stored.contains_key(&at));
+    g.sim.weather.set(1.0, Kind::Rain, 1.0, 0.0);
+    g.sim.weather.brew(Kind::Rain, 80.0);
+    g.sim.weather.settle();
+    g.sim.rough = false;
+    g.run(30);
+    assert_eq!(g.sim.world.rain.stored[&at], 0.0);
+    g.sim.rough = true;
+    g.run(15 * 60);
+    assert_eq!(g.sim.world.get_block(0, 151, 0), WATER);
+    let late = g.join("Late");
+    for i in [first, late] {
+        assert_eq!(g.guests[i].sim.world.get_block(0, 151, 0), WATER);
+    }
+    g.sim.weather.set(3.5, Kind::Clear, 0.0, 0.0);
+    g.sim.weather.settle();
+    g.sim.world.set_block(1, 151, 0, AIR);
+    g.run(180);
+    assert_eq!(g.sim.world.get_block(0, 151, 0), WATER);
+    g.sim.weather.set(1.0, Kind::Clear, 0.0, 0.0);
+    g.sim.weather.settle();
+    g.run(180);
+    for i in [first, late] {
+        assert_eq!(g.guests[i].sim.world.get_block(0, 151, 0), AIR);
+    }
+}

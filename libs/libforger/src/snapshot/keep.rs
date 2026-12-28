@@ -10,6 +10,7 @@ impl WorldSnapshot {
     /// Write down how everything stands.
     pub fn keep(&mut self, sim: &Sim) {
         self.modifications = sim.moored();
+        self.rain = sim.world.rain.stored.clone();
         self.trains = sim.rails.trains.clone();
         self.weather = Some(WeatherSnapshot::of(&sim.weather));
         self.favours = sim.life.village.done.clone();
@@ -32,6 +33,9 @@ impl WorldSnapshot {
         use core::mem::take;
         if let Some(weather) = self.weather {
             weather.restore(&mut sim.weather);
+        }
+        for (at, level) in take(&mut self.rain) {
+            sim.world.catch_rain(at, level);
         }
         sim.rails.trains = take(&mut self.trains);
         for old in take(&mut self.animals) {

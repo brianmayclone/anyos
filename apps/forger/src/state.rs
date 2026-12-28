@@ -433,6 +433,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         goals: s.goals,
         story: s.campaign.as_ref().map(|c| c.story.clone()),
         charts: s.sim.charts.get(&crate::net::server::HOST).cloned().unwrap_or_default(),
+        rain: Default::default(),
         modifications: Default::default(),
         trains: Vec::new(),
         weather: None,

@@ -135,3 +135,61 @@ pub fn workshop(s: &mut GameState) {
     s.player.move_to(x0 as f32 + 4.2, y as f32 + 2.6, z0 as f32 + 8.6);
     s.sim.circuit.light(&mut s.sim.world, [x0 + 10, y + 1, z0 + 1], 14.0);
 }
+
+/// Two equally deep cuts, one sheltered. Use the same digging and weather
+/// as in play so the pictures also exercise the simulation.
+pub fn trench(s: &mut GameState) -> Demo {
+    use crate::block::*;
+    use crate::weather::Kind;
+    let (px, _, pz) = s.player.position();
+    let (x, z) = (px as i32, pz as i32 - 6);
+    let y = s.sim.world.top(x, z).clamp(crate::world::SEA_LEVEL + 5, 96);
+    let w = &mut s.sim.world;
+    for dx in -9..=9 {
+        for dz in -8..=8 {
+            w.set_block(x + dx, y - 6, z + dz, BEDROCK);
+            for h in y - 5..=y {
+                w.set_block(x + dx, h, z + dz, if h == y { GRASS } else { STONE });
+            }
+            for h in y + 1..=w.top(x + dx, z + dz) {
+                w.set_block(x + dx, h, z + dz, AIR);
+            }
+        }
+    }
+    let from = [x as f32 - 2.5, y as f32 + 7.5, z as f32 + 8.5];
+    let before = s.sim.bodies.cubes.len();
+    for dx in [-4, -3, -2, 2, 3, 4] {
+        for dz in -4..=3 {
+            for h in [y, y - 1] {
+                s.sim.dig([x + dx, h, z + dz], from);
+            }
+            if dx > 0 {
+                s.sim.world.set_block(x + dx, y + 4, z + dz, GLASS);
+            }
+        }
+    }
+    // Leave the two trench floors visible after digging.
+    s.sim.bodies.cubes.truncate(before);
+    for dx in [1, 5] {
+        for dz in [-4, 3] {
+            for h in 1..=4 {
+                s.sim.world.set_block(x + dx, y + h, z + dz, WOOD_LOG);
+            }
+        }
+        for dz in -4..=3 {
+            s.sim.world.set_block(x + dx, y + 4, z + dz, WOOD_PLANKS);
+        }
+    }
+    super::camera::look(s, from, [x as f32 + 0.5, y as f32, z as f32]);
+    s.sim.weather.set(1.0, Kind::Rain, 0.8, 0.0);
+    s.sim.weather.brew(Kind::Rain, 120.0);
+    s.sim.weather.settle();
+    Demo::of(Scene::steps(move |s, second| {
+        if second % 3 == 0 {
+            let wet = |start| (start..start + 3).flat_map(|dx| (-4..=3).map(move |dz| (dx, dz)))
+                .map(|(dx, dz)| (y - 1..=y).filter(|&h| s.sim.world.get_block(x + dx, h, z + dz) == WATER).count())
+                .sum::<usize>();
+            anyos_std::println!("forger: trench {}s open={} covered={}", second, wet(-4), wet(2));
+        }
+    }))
+}

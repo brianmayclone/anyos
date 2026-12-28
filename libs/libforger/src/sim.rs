@@ -411,6 +411,10 @@ impl Sim {
             self.dig([x, y + 1, z], by);
         }
         self.take_down(at);
+        if matches!(id, block::STONE | block::DIRT | block::GRASS | block::SAND | block::GRAVEL
+            | block::CLAY | block::COBBLESTONE | block::IRON_ORE | block::GOLD_ORE | block::COAL_ORE | block::DIAMOND_ORE) {
+            self.world.catch_rain(at, 0.0);
+        }
         self.harvest(at, id);
         science::reveal(&mut self.world, at);
         self.bodies.chips(block::item(id), middle(at), 14, 2.4);
@@ -498,6 +502,10 @@ impl Sim {
         self.bodies.step(&mut self.world, &mut self.flow, dt);
         self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), self.weather.wind(), dt);
         self.flow.step(&mut self.world);
+        if self.rough && self.weather.cold() < 0.5 {
+            let rain = self.weather.fall * (1.0 - self.weather.flakes);
+            self.world.collect_rain(rain, dt);
+        }
         self.settle();
         let mut hits = self.run_trains(people, dt);
         self.storm(people, dt);

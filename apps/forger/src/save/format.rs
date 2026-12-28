@@ -275,6 +275,16 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
         boilers: science::read_boilers(&root["boilers"]),
         cores: science::read_cores(&root["cores"]),
         rings: science::read_rings(&root["rings"]),
+        rain: lore::numbers(&root["rain"]).chunks_exact(4).filter_map(|row| {
+            let [x, y, z] = [row[0] as i32, row[1] as i32, row[2] as i32];
+            let amount = row[3] as f32;
+            let id = *modifications.get(&(x, y, z))?;
+            ((1..crate::world::CHUNK_Y as i32).contains(&y)
+                && x.unsigned_abs() < i32::MAX as u32 && z.unsigned_abs() < i32::MAX as u32
+                && (0.0..=1.0).contains(&amount)
+                && (id == block::AIR || id == block::WATER && amount > 0.0))
+                .then_some(([x, y, z], amount))
+        }).collect(),
         lifts: machines::read(&root["lifts"]),
         guests,
         helper,
@@ -402,6 +412,11 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
     root.set("boilers", science::write_boilers(&snapshot.boilers));
     root.set("cores", science::write_cores(&snapshot.cores));
     root.set("rings", science::write_rings(&snapshot.rings));
+    if !snapshot.rain.is_empty() {
+        root.set("rain", lore::list(snapshot.rain.iter().flat_map(|(&[x, y, z], &level)| {
+            [x as f64, y as f64, z as f64, level as f64]
+        })));
+    }
     root.set("lifts", machines::write(&snapshot.lifts));
     root.set("markets", market::write(&snapshot.markets));
     let mut animals = Value::new_array();

@@ -20,6 +20,8 @@ pub mod flood;
 pub mod ice;
 #[path = "world/lay.rs"]
 mod lay;
+#[path = "world/rain.rs"]
+pub mod rain;
 #[path = "world/sea.rs"]
 pub mod sea;
 #[path = "world/skyline.rs"]
@@ -212,6 +214,9 @@ pub struct World {
     pub start: (i32, i32),
     resident: alloc::vec::Vec<(i32, i32, i32)>,
     pub modifications: BTreeMap<(i32, i32, i32), block::Id>,
+    /// Only freshly excavated cells. Water here belongs to the rain cycle
+    /// until another edit takes the cell over, even with the same block.
+    pub rain: rain::Rain,
     /// Changes not told to guests yet. Whoever hosts takes them out.
     pub journal: alloc::vec::Vec<([i32; 3], block::Id)>,
     pub hosting: bool,
@@ -311,6 +316,7 @@ impl World {
             seed,
             resident: alloc::vec::Vec::new(),
             modifications: BTreeMap::new(),
+            rain: Default::default(),
             journal: alloc::vec::Vec::new(),
             hosting: false,
             sparks: alloc::vec::Vec::new(),
@@ -464,6 +470,7 @@ impl World {
             chunk.heap(local_coord(x), local_coord(z));
             chunk.dirty = true;
         }
+        self.rain.forget([x, y, z]);
         self.modifications.insert((x, y, z), id);
         self.note(([x, y, z], id));
         if self.hosting {
@@ -858,6 +865,7 @@ impl World {
                 if my < 0 || my >= CHUNK_Y as i32 {
                     continue;
                 }
+                self.rain.wake([mx, my, mz]);
                 chunk.set(local_coord(mx), my as usize, local_coord(mz), block_id);
                 touched[local_coord(mz) * 16 + local_coord(mx)] = true;
             }
@@ -903,6 +911,7 @@ impl World {
             keep
         });
         for (x, z) in expired {
+            self.rain.unload((x, z));
             evict(x, z);
             self.dirty_borders(x, z);
         }
