@@ -1985,6 +1985,24 @@ impl<'a> MirBuilder<'a> {
                     }
                 }
 
+                if let (TyKind::Adt(crate::typeck::MAYBE_UNINIT_DEF_ID, _), "write", [value]) =
+                    (&inner_ty, method_str.as_str(), args.as_slice())
+                {
+                    // MaybeUninit<T> and T occupy the same storage. Keep its
+                    // address before evaluating the argument and return &mut T.
+                    let mut slot = self.lower_place(recv);
+                    if matches!(recv_ty, TyKind::Ref(..)) {
+                        slot.projections.push(Projection::Deref);
+                    }
+                    let address = Place::local(self.alloc_temp(self.get_expr_ty(expr), expr.span));
+                    self.emit_assign(address.clone(), Rvalue::Ref(BorrowKind::Mutable, slot), expr.span);
+                    let mut target = address.clone();
+                    target.projections.push(Projection::Deref);
+                    let value = self.lower_expr(value);
+                    self.emit_assign(target, Rvalue::Use(value), expr.span);
+                    return Operand::Copy(address);
+                }
+
                 if method_str == "try_into" && args.is_empty() {
                     if let Some(value) = self.lower_try_into(expr, recv) {
                         return value;
@@ -2927,6 +2945,7 @@ impl<'a> MirBuilder<'a> {
     /// Lower an expression to a Place (for assignment targets)
     fn lower_place(&mut self, expr: &HirExpr) -> Place {
         match &expr.kind {
+            HirExprKind::Paren(inner) => self.lower_place(inner),
             HirExprKind::Path(path) => {
                 // Check if it's a static - allocate a temp with StaticRef
                 if let Some(&def_id) = self.resolve.resolutions.get(&expr.id) {

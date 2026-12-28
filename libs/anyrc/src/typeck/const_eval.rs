@@ -243,6 +243,54 @@ impl<'a> TypeChecker<'a> {
         self.eval_typed(expr).map(|(value, _)| value)
     }
 
+    /// Initial storage for a scalar or an inline byte array, including
+    /// a single-field tuple struct whose first field starts at offset zero.
+    pub(super) fn static_bytes(&mut self, ty: &TyKind, expr: &HirExpr) -> Vec<u8> {
+        fn ungroup(mut e: &HirExpr) -> &HirExpr {
+            while let HirExprKind::Paren(inner) = &e.kind {
+                e = inner;
+            }
+            e
+        }
+        let expr = ungroup(expr);
+        let (field, init) = match (ty, &expr.kind) {
+            (TyKind::Adt(id, _), HirExprKind::Call(callee, args)) => {
+                match (
+                    self.struct_defs.get(id).map(|v| v.as_slice()),
+                    &ungroup(callee).kind,
+                    args.as_slice(),
+                ) {
+                    (Some([(_, field)]), HirExprKind::Path(path), [arg])
+                        if path.segments.last().is_some_and(|segment| {
+                            self.type_name_to_def.get(&segment.ident) == Some(id)
+                        }) => (field, ungroup(arg)),
+                    _ => (ty, expr),
+                }
+            }
+            _ => (ty, expr),
+        };
+        if let (TyKind::Array(elem, len), HirExprKind::Deref(inner)) = (field, &init.kind) {
+            if let (TyKind::Uint(UintTy::U8), HirExprKind::Lit(Literal::ByteString(bytes))) =
+                (elem.as_ref(), &ungroup(inner).kind)
+            {
+                if bytes.len() != *len {
+                    self.error(init.span, "byte string length does not match static array");
+                    return Vec::new();
+                }
+                let mut data = bytes.clone();
+                // Each static starts at a word boundary in the data section.
+                data.resize((bytes.len().max(1) + 7) & !7, 0);
+                return data;
+            }
+        }
+        let value = match self.eval_const_expr(expr).unwrap_or(ConstVal::Int(0)) {
+            ConstVal::Int(v) => v as i64,
+            ConstVal::Bool(v) => v as i64,
+            ConstVal::Char(v) => v as i64,
+        };
+        value.to_le_bytes().to_vec()
+    }
+
     fn eval_integer(&self, expr: &HirExpr) -> Option<i128> {
         match self.eval_const_expr(expr)? {
             ConstVal::Int(value) => Some(value),

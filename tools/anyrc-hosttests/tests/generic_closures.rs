@@ -42,6 +42,11 @@ common::runs! {
     question_mark = 13, r#"
         fn next(v: Option<u32>) -> Option<u32> { let v = v?; Some(v + 1) }
         #[no_mangle] pub extern "C" fn probe() -> u32 { next(Some(2)).unwrap() + next(None).unwrap_or(10) }"#;
+    result_question_mark = 37, r#"
+        fn next(v: Result<u32, u32>) -> Result<u32, u32> { let n = v?; Ok(n + 1) }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            next(Ok(2)).unwrap() * 10 + next(Err(7)).unwrap_err()
+        }"#;
     ok_or = 27, r#"
         #[no_mangle] pub extern "C" fn probe() -> u32 { let n: Option<u32> = None; let a = match n.ok_or(7u32) { Ok(_) => 0, Err(e) => e }; let b = match Some(2u32).ok_or(7u32) { Ok(v) => v, Err(_) => 0 }; a + b * 10 }"#;
 }

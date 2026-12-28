@@ -265,17 +265,9 @@ pub fn compile(
     let static_data: Vec<StaticData> = typeck_result
         .static_defs
         .values()
-        .map(|(name, _ty, val, _is_mut)| {
-            let name_str = interner.resolve(*name).to_string();
-            let bytes = match val {
-                crate::typeck::ConstVal::Int(v) => (*v as i64).to_le_bytes().to_vec(),
-                crate::typeck::ConstVal::Bool(v) => (*v as i64).to_le_bytes().to_vec(),
-                crate::typeck::ConstVal::Char(v) => (*v as i64).to_le_bytes().to_vec(),
-            };
-            StaticData {
-                name: name_str,
-                data: bytes,
-            }
+        .map(|(name, _ty, bytes, _is_mut)| StaticData {
+            name: interner.resolve(*name).to_string(),
+            data: bytes.clone(),
         })
         .collect();
 

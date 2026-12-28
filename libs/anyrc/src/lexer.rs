@@ -350,6 +350,13 @@ impl<'a> Lexer<'a> {
             let b = self.advance();
             match b {
                 b'"' => break,
+                b'\\' if self.peek() == b'\n'
+                    || (self.peek() == b'\r' && self.peek_at(1) == b'\n') =>
+                {
+                    while matches!(self.peek(), b' ' | b'\t' | b'\r' | b'\n') {
+                        self.pos += 1;
+                    }
+                }
                 b'\\' => v.push(self.lex_char_escape() as u8),
                 _ => v.push(b),
             }

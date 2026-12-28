@@ -23,7 +23,7 @@ impl<'a> MirBuilder<'a> {
         if let TyKind::Adt(result_id, result_args) = &result {
             let mut fields = Vec::new();
             if let (false, Some(from), Some(to)) = (is_option, args.get(1), result_args.get(1)) {
-                let error = Operand::Copy(self.variant_field(&value, from, 1, expr.span));
+                let error = Operand::Copy(self.variant_field(&value, from, 0, expr.span));
                 fields.push(self.converted_error(error, from, to, expr.span));
             }
             let variant = 1 - good as usize;
@@ -44,7 +44,7 @@ impl<'a> MirBuilder<'a> {
 
         self.current_block = go_on;
         let content = self.get_expr_ty(expr);
-        Operand::Copy(self.variant_field(&value, &content, 1, expr.span))
+        Operand::Copy(self.variant_field(&value, &content, 0, expr.span))
     }
 
     /// The error as the function reports it, with its own `From` if it has one.

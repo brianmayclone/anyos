@@ -1,0 +1,60 @@
+//! A mutable reborrow must preserve the access allowed by its source.
+mod common;
+
+common::runs! {
+    mutable_slot = 7, r#"
+        use core::mem::MaybeUninit;
+        fn store(p: &mut MaybeUninit<u8>) {
+            let q = &mut *p;
+            q.write(7u8);
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut b = [MaybeUninit::<u8>::uninit(); 2];
+            store(&mut b[1]);
+            unsafe { *(b.as_ptr() as *const u8).add(1) as u32 }
+        }"#;
+    mutable_slice = 9, r#"
+        fn store(b: &mut [u8]) {
+            let q = &mut *b;
+            let a: &mut [u8; 2] = q.try_into().unwrap();
+            a[1] = 9;
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut b = [1u8, 2u8];
+            store(&mut b);
+            b[1] as u32
+        }"#;
+    mutable_binding_holding_shared_reference = 3, r#"
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let a = 1u8;
+            let b = 3u8;
+            let mut p = &a;
+            let q = &mut p;
+            *q = &b;
+            *p as u32
+        }"#;
+}
+
+#[test]
+fn shared_reference_cannot_be_reborrowed_as_mutable() {
+    use anyrc::driver::{compile, CompileOptions, CrateType, EmitKind};
+    let opts = CompileOptions {
+        input: "probe.rs".into(),
+        crate_name: Some("probe".into()),
+        crate_type: CrateType::Lib,
+        emit: EmitKind::Obj,
+        ..Default::default()
+    };
+    for source in [
+        "use core::mem::MaybeUninit; fn f(p: &MaybeUninit<u8>) { let q = &mut *p; q.write(7u8); }",
+        "fn f(b: &[u8]) { let q = &mut *b; let a: &mut [u8; 2] = q.try_into().unwrap(); }",
+        "fn f(b: &[u8]) { let q = &mut (b[0]); *q = 7; }",
+    ] {
+        let errors = compile(source, &opts.input, &opts).expect_err("invalid reborrow accepted");
+        assert!(
+            errors.iter().any(|e| e.message.contains("cannot borrow through a shared reference as mutable")),
+            "{source}: {:?}",
+            errors.iter().map(|e| &e.message).collect::<Vec<_>>()
+        );
+    }
+}

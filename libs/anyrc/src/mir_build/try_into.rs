@@ -5,7 +5,7 @@ use crate::diagnostics::Span;
 use crate::hir::HirExpr;
 use crate::mir::*;
 use crate::prelude::*;
-use crate::typeck::{IntTy, TyKind, UintTy};
+use crate::typeck::{IntTy, TyKind};
 
 impl<'a> MirBuilder<'a> {
     /// None if the program has its own conversion between these types.
@@ -43,6 +43,8 @@ impl<'a> MirBuilder<'a> {
         };
         let (count, by_ref) = match &target {
             TyKind::Array(of, count) if of == elements => (*count, false),
+            TyKind::Ref(_, crate::ast::Mutability::Mut)
+                if matches!(source, TyKind::Ref(_, crate::ast::Mutability::Immutable)) => return None,
             TyKind::Ref(of, _) => match &**of {
                 TyKind::Array(of, count) if of == elements => (*count, true),
                 _ => return None,
@@ -51,13 +53,16 @@ impl<'a> MirBuilder<'a> {
         };
         let list = self.lower_expr(receiver);
         let list = self.kept(source.clone(), Rvalue::Use(list), span);
-        let usize_ty = TyKind::Uint(UintTy::Usize);
-        let mut content = list.clone();
-        content.projections.push(Projection::Deref);
-        let length = self.kept(usize_ty.clone(), Rvalue::Len(content), span);
+        // The second word of a slice reference is its runtime length.
+        let mut length = list.clone();
+        length.projections.push(Projection::Field(1));
         let fits = self.holds(BinOp::Eq, Operand::Copy(length), self.const_usize(count as u128), span);
         let array = TyKind::Array(elements.clone(), count);
-        let address_ty = TyKind::Ref(Box::new(array), crate::ast::Mutability::Mut);
+        let address_ty = if by_ref {
+            target
+        } else {
+            TyKind::Ref(Box::new(array), crate::ast::Mutability::Immutable)
+        };
         let address = self.kept(address_ty.clone(), Rvalue::Cast(Operand::Copy(list), address_ty), span);
         // Reading the elements is only right if they are all there.
         if by_ref {

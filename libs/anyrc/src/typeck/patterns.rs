@@ -29,8 +29,11 @@ impl<'a> TypeChecker<'a> {
     pub(super) fn bind_pattern(&mut self, pat: &HirPattern, ty: TyKind) {
         let resolved_ty = self.shallow_resolve(ty.clone());
         match pat {
-            HirPattern::Ident(hir_id, _, _, sub, _) => {
+            HirPattern::Ident(hir_id, _, mutability, sub, _) => {
                 if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
+                    if *mutability == crate::ast::Mutability::Immutable {
+                        self.immutable_bindings.insert(def_id);
+                    }
                     self.local_types.insert(def_id, ty.clone());
                 }
                 if let Some(sub) = sub {

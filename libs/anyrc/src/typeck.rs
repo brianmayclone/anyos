@@ -20,6 +20,7 @@ mod known_types;
 mod operators;
 mod paths;
 mod patterns;
+mod reborrow;
 mod unify;
 
 /// Internal type representation
@@ -116,8 +117,8 @@ pub struct TypeckResult {
     pub const_values: HashMap<DefId, (ConstVal, TyKind)>,
     /// Expressions that name a constant of a type, such as `Buffer::LEN`
     pub path_consts: HashMap<HirId, (ConstVal, TyKind)>,
-    /// Static definitions: DefId -> (name, type, initial_value, is_mut)
-    pub static_defs: HashMap<DefId, (Symbol, TyKind, ConstVal, bool)>,
+    /// Static definitions: DefId -> (name, type, initial bytes, is_mut)
+    pub static_defs: HashMap<DefId, (Symbol, TyKind, Vec<u8>, bool)>,
     /// Closure expression HirId -> synthetic DefId
     pub closure_defs: HashMap<HirId, DefId>,
     /// Trait method ordering: trait DefId -> ordered list of (method_name, method_def_id)
@@ -203,6 +204,8 @@ pub struct TypeChecker<'a> {
 
     expr_types: HashMap<HirId, TyKind>,
     local_types: HashMap<DefId, TyKind>,
+    immutable_bindings: HashSet<DefId>,
+    shared_slice_conversions: Vec<(TyKind, Span)>,
     fn_sigs: HashMap<DefId, (Vec<TyKind>, TyKind)>,
     struct_defs: HashMap<DefId, Vec<(Symbol, TyKind)>>,
     /// Inherent impl methods keyed by the concrete self type DefId.
@@ -266,7 +269,7 @@ pub struct TypeChecker<'a> {
     const_name_to_def: HashMap<Symbol, DefId>,
     qualified_const_names: HashMap<String, DefId>,
     /// Static definitions
-    static_defs: HashMap<DefId, (Symbol, TyKind, ConstVal, bool)>,
+    static_defs: HashMap<DefId, (Symbol, TyKind, Vec<u8>, bool)>,
 
     /// Trait method ordering: trait DefId -> ordered list of (method_name, method_def_id)
     trait_methods: HashMap<DefId, Vec<(Symbol, DefId)>>,
@@ -329,6 +332,8 @@ impl<'a> TypeChecker<'a> {
             resolve,
             expr_types: HashMap::new(),
             local_types: HashMap::new(),
+            immutable_bindings: HashSet::new(),
+            shared_slice_conversions: Vec::new(),
             fn_sigs: HashMap::new(),
             struct_defs: HashMap::new(),
             impl_methods_by_type: HashMap::new(),
@@ -599,6 +604,14 @@ impl<'a> TypeChecker<'a> {
             self.check_item(item);
         }
         self.report_unknown_lengths();
+        // The target may be inferred only by a later use of the Result.
+        for (target, span) in core::mem::take(&mut self.shared_slice_conversions) {
+            if let TyKind::Ref(inner, Mutability::Mut) = self.resolve_ty_full(target) {
+                if matches!(*inner, TyKind::Array(..)) {
+                    self.error(span, "cannot convert a shared slice to a mutable array reference");
+                }
+            }
+        }
 
         // Resolve all infer vars
         let mut expr_types = core::mem::take(&mut self.expr_types);
@@ -1787,6 +1800,9 @@ impl<'a> TypeChecker<'a> {
 
             HirExprKind::Ref(inner, mutability) => {
                 let inner_ty = self.check_expr(inner);
+                if *mutability == Mutability::Mut {
+                    self.check_mutable_reborrow(inner);
+                }
                 TyKind::Ref(Box::new(inner_ty), *mutability)
             }
 
@@ -2177,7 +2193,21 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
 
+                if let (TyKind::Adt(MAYBE_UNINIT_DEF_ID, params), "write", [value]) =
+                    (&inner_ty, method_str, args.as_slice())
+                {
+                    if let [element] = params.as_slice() {
+                        self.check_writable_receiver(recv);
+                        let actual = self.get_expr_ty_cached(value);
+                        self.unify(element, &actual, value.span);
+                        return TyKind::Ref(Box::new(element.clone()), Mutability::Mut);
+                    }
+                }
+
                 if let Some(ty) = self.slice_method_ty(&inner_ty, method_str, args) {
+                    if method_str == "get_unchecked_mut" {
+                        self.check_writable_receiver(recv);
+                    }
                     return ty;
                 }
 
@@ -2369,6 +2399,11 @@ impl<'a> TypeChecker<'a> {
                 // The place that takes the value decides what it becomes.
                 if method_str == "try_into" && args.is_empty() {
                     let target = self.fresh_infer(InferKind::General);
+                    if matches!(base_ty, TyKind::Ref(_, Mutability::Immutable))
+                        && matches!(inner_ty, TyKind::Slice(_))
+                    {
+                        self.shared_slice_conversions.push((target.clone(), expr.span));
+                    }
                     if let Some(result) = self.result_of2(target, TyKind::Unit) {
                         return result;
                     }

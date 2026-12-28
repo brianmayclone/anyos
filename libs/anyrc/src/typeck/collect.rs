@@ -2,7 +2,7 @@
 use crate::hir::*;
 use crate::intern::Symbol;
 use crate::prelude::*;
-use super::{AssocTypeImpl, ConstVal, TyKind, TypeChecker, UNKNOWN_FN};
+use super::{AssocTypeImpl, TyKind, TypeChecker, UNKNOWN_FN};
 
 impl<'a> TypeChecker<'a> {
     pub(super) fn collect_qualified_type_names(&mut self, items: &[HirItem], prefix: &mut Vec<Symbol>) {
@@ -770,9 +770,9 @@ impl<'a> TypeChecker<'a> {
             HirItemKind::Static(s) => {
                 let ty = self.hir_ty_to_ty(&s.ty);
                 if let Some(val_expr) = &s.value {
-                    let cv = self.eval_const_expr(val_expr).unwrap_or(ConstVal::Int(0));
+                    let bytes = self.static_bytes(&ty, val_expr);
                     self.static_defs
-                        .insert(s.def_id, (s.name, ty.clone(), cv, s.is_mut));
+                        .insert(s.def_id, (s.name, ty.clone(), bytes, s.is_mut));
                 }
                 self.local_types.insert(s.def_id, ty);
             }

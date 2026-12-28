@@ -172,6 +172,13 @@ impl<'a> TypeChecker<'a> {
                 self.unify(a, b, span);
                 return;
             }
+            (TyKind::Adt(a, lhs), TyKind::Adt(b, rhs)) if a == b => {
+                // A surrounding Result<T, E> can supply the target of try_into().
+                for (left, right) in lhs.iter().zip(rhs) {
+                    self.unify(left, right, span);
+                }
+                return;
+            }
             _ if Self::contains_deferred_ty(&expected) || Self::contains_deferred_ty(&actual) => {
                 return
             }
@@ -425,7 +432,6 @@ impl<'a> TypeChecker<'a> {
                 return;
             }
 
-            (TyKind::Adt(a, _), TyKind::Adt(b, _)) if a == b => return,
             (TyKind::Adt(a, _), TyKind::Adt(b, _)) if a.0 >= 10000 || b.0 >= 10000 => return,
             (TyKind::DynTrait(a), TyKind::DynTrait(b)) if a == b => return,
 
