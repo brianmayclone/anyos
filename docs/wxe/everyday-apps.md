@@ -176,6 +176,12 @@ The original disk overlay had the same SHA-256 checksum before and after
 the test. This does not verify mission progress or saved references
 between objects.
 
+A second snapshot of the same save produced the same 42 warnings on the
+same lines. After finishing the conversation and departing New Boston,
+the pilot dismissed the navigation tutorial. The Left and Right keys
+turned the shuttle in opposite directions. Holding Up twice produced
+visible engine thrust each time. The game exited with status 0.
+
 The [UUID conversion in Endless Sky 0.11.4](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/EsUuid.cpp#L75-L77)
 passes the text to [its UTF-8 helper](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/text/Utf8.cpp#L51-L63).
 For a 36-character UUID, the helper requests 36 output bytes and ignores
