@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 33 DLLs (including five fixtures) and 53 freestanding PE32+ tests.
+The first command builds 33 DLLs (including five fixtures) and 54 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -32,6 +32,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
 | wxe-watch.exe | Directory additions, removal and cancellation via IOCP |
 | wxe-term.exe | Console handles, modes, titles, code page and screen state |
+| wxe-duplicate.exe | DuplicateHandle without a target, pipe EOF and errors on closed handles. Ends with 0 |
 | wxe-continue.exe | Vectored handler order, separate lists, removal and batched completion port reads. Ends with 0 |
 | wxe-events.exe | Ctrl+C and Ctrl+Break: order of the handlers, process groups, restricted children, a handler set in DllMain, and one that hangs. Ends with 0 |
 | wxe-heap.exe | Process and private heaps, enumeration, limits, locking and destruction |
@@ -123,12 +124,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 34 ARM64 programs on a temporary disk copy. It also
+The test stages 35 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 35 exit codes and the console marker. It runs
+The test checks all 36 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.

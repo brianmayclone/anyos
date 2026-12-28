@@ -216,6 +216,9 @@ IMPORTS = {
         CancelIo CancelIoEx CloseHandle CreateDirectoryW CreateEventW CreateFileW CreateIoCompletionPort
         DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
         ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
+    "wxe-duplicate.exe": {"kernel32.dll": set("""
+        DuplicateHandle CreatePipe ReadFile CreateEventW SetEvent CloseHandle GetFileType
+        GetLastError SetLastError ExitProcess""".split())},
     "wxe-continue.exe": {"kernel32.dll": set("""
         AddVectoredExceptionHandler RemoveVectoredExceptionHandler AddVectoredContinueHandler
         RemoveVectoredContinueHandler RaiseException ExitProcess GetLastError CreateIoCompletionPort
