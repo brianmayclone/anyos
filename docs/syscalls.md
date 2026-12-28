@@ -214,7 +214,7 @@ status layout as the adapter descriptor.
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 100 | `tcp_connect` | params_ptr, —, — | socket_id or 0xFFFFFFFF | Connect to remote host. Params: 12 bytes [ip:4, port:u32, timeout:u32] |
-| 101 | `tcp_send` | socket_id, buf_ptr, len | bytes_sent or error | Send data on TCP socket |
+| 101 | `tcp_send` | socket_id, buf_ptr, len | bytes accepted or error | Send data on TCP socket. Accepted bytes are delivered also after `tcp_close` |
 | 102 | `tcp_recv` | socket_id, buf_ptr, len | bytes_received (0=EOF) | Receive data from TCP socket |
 | 103 | `tcp_close` | socket_id | 0 | Close TCP connection |
 | 104 | `tcp_status` | socket_id | state_enum | Get TCP connection state |

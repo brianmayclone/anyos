@@ -113,6 +113,11 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
         if table[i].as_mut().is_some_and(|tcb| super::stream::expire_connect(tcb, now)) {
             remove_slot_hash(stack, table, i);
         }
+        if table[i].as_mut().is_some_and(|tcb| super::stream::forgotten(tcb, now)) {
+            remove_slot_hash(stack, table, i);
+            table[i] = None;
+            continue;
+        }
         let should_retransmit;
         let should_cleanup;
         let should_syn_retransmit;

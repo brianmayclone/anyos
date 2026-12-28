@@ -259,7 +259,7 @@ fn main() {
         // Check client limit
         if child_count >= cfg.max_clients as usize {
             // Send 421 too many connections
-            net::tcp_send(sock, b"421 Too many connections.\r\n");
+            net::tcp_send_all(sock, b"421 Too many connections.\r\n");
             net::tcp_close(sock);
             continue;
         }

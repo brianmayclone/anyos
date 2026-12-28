@@ -1,12 +1,12 @@
 //! TCP segment construction and data sending.
 //!
 //! Provides low-level segment building (`send_segment`, `send_syn_segment`)
-//! with dynamic receive window advertisement, and the high-level `send()`
-//! function with sliding window, batched locking, and send buffer tracking.
+//! with dynamic receive window advertisement, and the high-level `send()`,
+//! which hands its data to the buffered stream.
 
 use crate::net::namespace::{self, NetworkNamespace};
 use super::tcb::*;
-use super::util::is_seq_gte;
+use super::stream;
 use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::Ordering;
 
@@ -402,213 +402,43 @@ pub(crate) fn send_segment_auto(
 
 // ── High-level send ─────────────────────────────────────────────────
 
-/// Send data on an established connection. Returns bytes sent or u32::MAX on error.
+/// Send data on an established connection. Returns the number of bytes that
+/// were accepted, or u32::MAX if the connection cannot take any.
 ///
-/// Uses sliding window with batched locking. Data is appended to the
-/// connection's send buffer for retransmission support.
-pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
-    let stack = &*namespace::current();
-    let id = socket_id as usize;
-    if id >= MAX_CONNECTIONS || data.is_empty() {
-        return if data.is_empty() { 0 } else { u32::MAX };
+/// Accepted bytes are kept and repeated until the other side has them, also
+/// after `close`. The caller must not send them again. A slow receiver is no
+/// error: this waits until everything is accepted, and only gives up if there
+/// is no room for `patience_ticks`.
+pub fn send(socket_id: u32, data: &[u8], patience_ticks: u32) -> u32 {
+    if data.is_empty() {
+        return 0;
     }
-
-    // Record the base sequence number at the start of our data.
-    let (send_base_seq, addresses_v6) = {
-        let conns = stack.tcp.lock();
-        let table = match conns.as_ref() {
-            Some(t) => t,
-            None => return u32::MAX,
-        };
-        match &table[id] {
-            Some(tcb) if tcb.state == TcpState::Established => (tcb.snd_nxt,tcb.is_ipv6.then_some((tcb.local_ip6,tcb.remote_ip6))),
-            _ => return u32::MAX,
-        }
-    };
-
-    let start = crate::arch::hal::timer_current_ticks();
-    let mut send_offset = 0usize;
-    let cuts = crate::net::large::supported(stack);
-
-    // Stack-allocated batch buffer — avoids heap alloc per segment.
-    let mut batch: [core::mem::MaybeUninit<BatchSegment>; SEND_BATCH_SIZE] =
-        unsafe { core::mem::MaybeUninit::uninit().assume_init() };
-
+    let Some(key) = stream::adopt(socket_id) else { return u32::MAX };
+    let mut accepted = 0;
+    let mut progress = crate::arch::hal::timer_current_ticks();
     loop {
-        // ── Single lock acquisition: compute ack_offset, prepare batch ──
-        let (ack_offset, batch_count, mss) = {
-            let mut conns = stack.tcp.lock();
-            let table = match conns.as_mut() {
-                Some(t) => t,
-                None => return u32::MAX,
-            };
-            let tcb = match table[id].as_mut() {
-                Some(t) => t,
-                None => return u32::MAX,
-            };
-
-            if tcb.reset_received || tcb.state == TcpState::Closed {
-                return if send_offset > 0 {
-                    send_offset as u32
-                } else {
-                    u32::MAX
-                };
-            }
-            if tcb.state != TcpState::Established {
-                return if send_offset > 0 {
-                    send_offset as u32
-                } else {
-                    u32::MAX
-                };
-            }
-
-            // The input path already drains send_buf by the *delta* of
-            // each ACK. Draining the cumulative offset here would discard
-            // bytes still needed for retransmission after a partial ACK.
-            let ack_offset = if is_seq_gte(tcb.snd_una, send_base_seq) {
-                (tcb.snd_una.wrapping_sub(send_base_seq) as usize).min(send_offset)
-            } else {
-                0
-            };
-
-            // All data acknowledged?
-            if ack_offset >= data.len() {
-                return data.len() as u32;
-            }
-
-            let now = crate::arch::hal::timer_current_ticks();
-            // A zero-window probe may use a single byte. Keep it in the
-            // retransmit queue until ACKed, and never send a full MSS
-            // beyond the advertised right edge.
-            let window = if tcb.snd_wnd == 0
-                && tcb.snd_nxt == tcb.snd_una
-                && now.wrapping_sub(tcb.last_send_tick) >= RETRANSMIT_TICKS
-            {
-                1
-            } else {
-                (tcb.snd_wnd as usize).min(MAX_IN_FLIGHT)
-            };
-            let win_val = tcb.advertised_window();
-
-            // Prepare up to SEND_BATCH_SIZE segments under this single lock.
-            let mut count = 0usize;
-            let mss = super::stream::mss(tcb);
-            let most = if cuts { crate::net::large::MOST } else { mss };
-            while send_offset < data.len() && count < SEND_BATCH_SIZE {
-                let in_flight = tcb.snd_nxt.wrapping_sub(tcb.snd_una) as usize;
-                if in_flight >= window {
-                    break; // window full
-                }
-                let remaining_window = window - in_flight;
-                let mut chunk_len = most.min(data.len() - send_offset).min(remaining_window);
-                if chunk_len > mss {
-                    // Only full segments share a burst.
-                    chunk_len -= chunk_len % mss;
-                }
-                let chunk_end = send_offset + chunk_len;
-                let chunk = &data[send_offset..chunk_end];
-
-                // Never put bytes on the wire unless they are retained for
-                // retransmission. Otherwise a transient TX drop or lost ACK can
-                // make the stream unrecoverable.
-                if tcb.send_buf.len() + chunk_len > MAX_SEND_BUF {
+        match stream::write(socket_id, key, &data[accepted..], 0) {
+            Ok(n) => {
+                accepted += n;
+                progress = crate::arch::hal::timer_current_ticks();
+                if accepted == data.len() {
                     break;
                 }
-
-                let seg = BatchSegment {
-                    local_ip: tcb.local_ip,
-                    local_port: tcb.local_port,
-                    remote_ip: tcb.remote_ip,
-                    remote_port: tcb.remote_port,
-                    seq: tcb.snd_nxt,
-                    ack_num: tcb.rcv_nxt,
-                    window: win_val,
-                    data_start: send_offset,
-                    data_end: chunk_end,
-                };
-
-                // Append to send buffer for retransmission
-                tcb.send_buf.extend(chunk);
-
-                // Update TCB for this segment
-                tcb.snd_nxt = tcb.snd_nxt.wrapping_add(chunk_len as u32);
-                tcb.last_send_tick = now;
-                tcb.retransmit_count = 0;
-
-                batch[count].write(seg);
-                count += 1;
-                send_offset = chunk_end;
             }
-
-            (ack_offset, count, mss)
-        }; // lock released here
-
-        // ── Send all batched segments outside the lock ──
-        let mut failed_segment = None;
-        for i in 0..batch_count {
-            let seg = unsafe { batch[i].assume_init_ref() };
-            let ends = match addresses_v6 {
-                Some((local, remote)) => {
-                    (IpAddr::V6(local), seg.local_port, IpAddr::V6(remote), seg.remote_port)
-                }
-                None => {
-                    (IpAddr::V4(seg.local_ip), seg.local_port, IpAddr::V4(seg.remote_ip), seg.remote_port)
-                }
-            };
-            let part = &data[seg.data_start..seg.data_end];
-            let ok = send_burst(stack, ends, seg.seq, seg.ack_num, seg.window, part, mss);
-            if !ok {
-                failed_segment = Some(i);
-                break;
-            }
-        }
-
-        if let Some(failed_idx) = failed_segment {
-            let seg = unsafe { batch[failed_idx].assume_init_ref() };
-            let mut conns = stack.tcp.lock();
-            if let Some(table) = conns.as_mut() {
-                if let Some(tcb) = table[id].as_mut() {
-                    if tcb.state == TcpState::Established && is_seq_gte(tcb.snd_nxt, seg.seq) {
-                        let rollback = tcb.snd_nxt.wrapping_sub(seg.seq) as usize;
-                        if rollback <= tcb.send_buf.len() {
-                            let keep = tcb.send_buf.len() - rollback;
-                            tcb.send_buf.truncate(keep);
-                        } else {
-                            tcb.send_buf.clear();
-                        }
-                        tcb.snd_nxt = seg.seq;
-                        tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
-                    }
+            Err(stream::SendError::WouldBlock) => {
+                let now = crate::arch::hal::timer_current_ticks();
+                if now.wrapping_sub(progress) >= patience_ticks {
+                    crate::serial_verbose_println!("TCP: no room to send on socket {}", socket_id);
+                    break;
                 }
             }
-            send_offset = seg.data_start;
+            Err(_) => break,
         }
-
-        // All data acknowledged?
-        if ack_offset >= data.len() {
-            return data.len() as u32;
+        if crate::task::scheduler::user_retirement_requested() {
+            break;
         }
-
-        // Poll network and TCP timers. Retransmits and delayed ACK flushes must
-        // continue while a userspace send() is waiting for peer ACKs.
         crate::net::poll();
-
-        // Check timeout.
-        let now = crate::arch::hal::timer_current_ticks();
-        if now.wrapping_sub(start) >= timeout_ticks {
-            crate::serial_verbose_println!("TCP: send timeout on socket {}", socket_id);
-            return if ack_offset > 0 {
-                ack_offset as u32
-            } else {
-                u32::MAX
-            };
-        }
-
-        // If no segments were sent (window full), sleep briefly.
-        if batch_count == 0 || failed_segment.is_some() {
-            let wake_at = crate::arch::hal::timer_current_ticks() + 1;
-            crate::task::scheduler::sleep_until(wake_at);
-            crate::net::poll();
-        }
+        crate::net::wait_for_poll_progress();
     }
+    if accepted > 0 { accepted as u32 } else { u32::MAX }
 }

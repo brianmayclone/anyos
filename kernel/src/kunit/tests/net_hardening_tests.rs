@@ -45,6 +45,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "tcp_bursts_for_the_adapter", run: test_tcp_bursts },
         TestCase { name: "tcp_unreachable_ends_connect", run: test_tcp_unreachable },
         TestCase { name: "tcp_connect_without_answer_ends", run: test_tcp_connect_expiry },
+        TestCase { name: "tcp_rest_arrives_after_close", run: test_tcp_left_connections },
         TestCase { name: "dns_waits_for_the_reply_to_its_query", run: test_dns_reply },
     ],
 };
@@ -319,13 +320,14 @@ fn test_trace_tcp(ctx: &mut TestContext) {
 
 fn test_tcp_slot_identity(ctx: &mut TestContext) {
     use crate::net::tcp::connect::ConnectStatus;
-    let Some((own, foreign, untouched)) = crate::net::tcp::connect::kunit_slot_identity() else {
+    let Some((own, foreign, untouched, quick)) = crate::net::tcp::connect::kunit_slot_identity() else {
         ctx.skip("no free TCP slot");
         return;
     };
     ctx.expect_true(own == ConnectStatus::Established, "own connection is reported");
     ctx.expect_true(foreign == ConnectStatus::Failed, "a recycled slot counts as failed");
     ctx.expect_true(untouched, "the other connection is not removed");
+    ctx.expect_true(quick == ConnectStatus::Established, "a peer that closed right after its data was connected");
 }
 
 fn test_tcp_segment_size(ctx: &mut TestContext) {
@@ -386,6 +388,21 @@ fn test_tcp_connect_expiry(ctx: &mut TestContext) {
     ctx.expect_false(few || early, "the last repetition gets its full time");
     ctx.expect_true(expired, "then the attempt ends as timed out");
     ctx.expect_false(open, "an open connection is not affected");
+}
+
+fn test_tcp_left_connections(ctx: &mut TestContext) {
+    use crate::net::tcp::stream::{kunit_closed_window, kunit_leave, kunit_left_expiry};
+    let [rest, empty, unused, reset, ending] = kunit_leave();
+    ctx.expect_true(rest && ending, "accepted bytes and the end are still delivered after close");
+    ctx.expect_false(empty || unused || reset, "without a rest nothing stays behind");
+    let [early, late, repeated, given_up] = kunit_left_expiry();
+    ctx.expect_false(early || repeated, "the other side gets its full time");
+    ctx.expect_true(late && given_up, "then the connection is given up");
+    let [closed, open, silent] = kunit_closed_window();
+    ctx.expect_true(closed < silent, "a full receiver that answers is not given up");
+    ctx.expect_true(open == silent, "an open window changes nothing");
+    let opens = crate::net::tcp::stream::kunit_window_opens();
+    ctx.expect_true(opens == [(0, 1460), (1460, 1460), (1, 1460)], "only a refused probe is sent again when there is room");
 }
 
 fn test_dns_reply(ctx: &mut TestContext) {

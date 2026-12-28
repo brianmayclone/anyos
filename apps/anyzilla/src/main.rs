@@ -436,7 +436,7 @@ impl FtpClient {
         buf.extend_from_slice(arg.as_bytes());
         buf.push(b'\r');
         buf.push(b'\n');
-        net::tcp_send(self.ctrl, &buf);
+        net::tcp_send_all(self.ctrl, &buf);
     }
 
     fn send_cmd_only(&mut self, cmd: &str) {
@@ -444,18 +444,18 @@ impl FtpClient {
         buf.extend_from_slice(cmd.as_bytes());
         buf.push(b'\r');
         buf.push(b'\n');
-        net::tcp_send(self.ctrl, &buf);
+        net::tcp_send_all(self.ctrl, &buf);
     }
 
     fn read_response(&mut self) -> String {
         let mut result = Vec::new();
         let mut buf = [0u8; 1024];
         loop {
-            let n = net::tcp_recv(self.ctrl, &mut buf);
-            if n == 0 || n == u32::MAX {
+            // After a transfer the server answers once it has everything.
+            let Some(n @ 1..) = net::tcp_recv_wait(self.ctrl, &mut buf, net::TRANSFER_PATIENCE_MS) else {
                 break;
-            }
-            result.extend_from_slice(&buf[..n as usize]);
+            };
+            result.extend_from_slice(&buf[..n]);
             if is_complete_response(&result) {
                 break;
             }
@@ -499,12 +499,8 @@ impl FtpClient {
         }
         let mut raw = Vec::new();
         let mut buf = [0u8; RECV_BUF];
-        loop {
-            let n = net::tcp_recv(data_sock, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            raw.extend_from_slice(&buf[..n as usize]);
+        while let Some(n @ 1..) = net::tcp_recv_wait(data_sock, &mut buf, net::TRANSFER_PATIENCE_MS) {
+            raw.extend_from_slice(&buf[..n]);
         }
         net::tcp_close(data_sock);
         let _ = self.read_response();
@@ -577,48 +573,47 @@ impl FtpClient {
         resp.starts_with("250")
     }
 
-    fn download(&mut self, remote_name: &str, local_path: &str) -> u32 {
+    fn download(&mut self, remote_name: &str, local_path: &str) -> Option<u32> {
         self.set_binary_mode();
         let (ip, port) = match self.pasv_addr() {
             Some(v) => v,
-            None => return 0,
+            None => return None,
         };
         self.send_command("RETR ", remote_name);
         let data_sock = net::tcp_connect(&ip, port, CONNECT_TIMEOUT);
         if data_sock == u32::MAX {
-            return 0;
+            return None;
         }
         let resp = self.read_response();
         if !resp.starts_with("150") && !resp.starts_with("125") {
             net::tcp_close(data_sock);
-            return 0;
+            return None;
         }
         let fd = fs::open(local_path, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
         if fd == u32::MAX {
             net::tcp_close(data_sock);
-            return 0;
+            return None;
         }
         let mut total = 0u32;
         let mut buf = [0u8; RECV_BUF];
-        loop {
-            let n = net::tcp_recv(data_sock, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
+        let complete = loop {
+            match net::tcp_recv_wait(data_sock, &mut buf, net::TRANSFER_PATIENCE_MS) {
+                Some(0) => break true,
+                Some(n) if fs::write(fd, &buf[..n]) as usize == n => total += n as u32,
+                _ => break false,
             }
-            fs::write(fd, &buf[..n as usize]);
-            total += n;
-        }
+        };
         fs::close(fd);
         net::tcp_close(data_sock);
-        let _ = self.read_response();
-        total
+        let resp = self.read_response();
+        (complete && finished(&resp)).then_some(total)
     }
 
-    fn upload(&mut self, local_path: &str, remote_name: &str) -> u32 {
+    fn upload(&mut self, local_path: &str, remote_name: &str) -> Option<u32> {
         self.set_binary_mode();
         let fd = fs::open(local_path, 0);
         if fd == u32::MAX {
-            return 0;
+            return None;
         }
         let mut file_data = Vec::new();
         let mut buf = [0u8; RECV_BUF];
@@ -633,34 +628,24 @@ impl FtpClient {
         let (ip, port) = match self.pasv_addr() {
             Some(v) => v,
             None => {
-                return 0;
+                return None;
             }
         };
         self.send_command("STOR ", remote_name);
         let data_sock = net::tcp_connect(&ip, port, CONNECT_TIMEOUT);
         if data_sock == u32::MAX {
-            return 0;
+            return None;
         }
         let resp = self.read_response();
         if !resp.starts_with("150") && !resp.starts_with("125") {
             net::tcp_close(data_sock);
-            return 0;
+            return None;
         }
         let total = file_data.len() as u32;
-        let mut offset = 0;
-        // A send returns once all of it has arrived. Small pieces would
-        // wait for the way there and back each time.
-        while offset < file_data.len() {
-            let end = (offset + 256 * 1024).min(file_data.len());
-            let sent = net::tcp_send(data_sock, &file_data[offset..end]);
-            if sent == 0 || sent == u32::MAX {
-                break;
-            }
-            offset += sent as usize;
-        }
+        let sent = net::tcp_send_all(data_sock, &file_data);
         net::tcp_close(data_sock);
-        let _ = self.read_response();
-        total
+        let resp = self.read_response();
+        (sent && finished(&resp)).then_some(total)
     }
 
     fn set_binary_mode(&mut self) {
@@ -676,6 +661,11 @@ impl FtpClient {
 }
 
 // ─── FTP Helpers ──────────────────────────────────────────────────────────────
+
+/// Whether the server says that a transfer is complete.
+fn finished(resp: &str) -> bool {
+    resp.starts_with("226") || resp.starts_with("250")
+}
 
 fn is_complete_response(data: &[u8]) -> bool {
     let s = core::str::from_utf8(data).unwrap_or("");
@@ -1073,8 +1063,7 @@ fn worker_entry() {
                 let remote_name = unsafe { read_cstr(&PARAM1) }.to_string();
                 let local_path = unsafe { read_cstr(&PARAM2) }.to_string();
                 if let Some(ftp) = unsafe { FTP_CLIENT.as_mut() } {
-                    let bytes = ftp.download(&remote_name, &local_path);
-                    if bytes > 0 {
+                    if let Some(bytes) = ftp.download(&remote_name, &local_path) {
                         unsafe {
                             write_result_str(&anyos_std::i18n::tf("Downloaded: {} ({} bytes)", &[&(remote_name), &(bytes)]));
                         }
@@ -1093,8 +1082,7 @@ fn worker_entry() {
                 let local_path = unsafe { read_cstr(&PARAM1) }.to_string();
                 let remote_name = unsafe { read_cstr(&PARAM2) }.to_string();
                 if let Some(ftp) = unsafe { FTP_CLIENT.as_mut() } {
-                    let bytes = ftp.upload(&local_path, &remote_name);
-                    if bytes > 0 {
+                    if let Some(bytes) = ftp.upload(&local_path, &remote_name) {
                         unsafe {
                             write_result_str(&anyos_std::i18n::tf("Uploaded: {} ({} bytes)", &[&(remote_name), &(bytes)]));
                         }

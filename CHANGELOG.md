@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.7570 (2026-12-28)
+
+Focus: Stabilize. Network, USB and the start on real computers ([how releases follow each other](docs/releases.md)).
+
 - **Network cables on Realtek adapters (RTL8168, RTL8111):** anyOS now takes the adapter over from the firmware completely and sets its buffers and flow control. Without that an adapter could receive an address and then stay silent. Tested with a model of the adapter, not yet with a real one.
 - **Windows drivers, such as those for Wi-Fi, start on more computers:** Some firmware leaves its memory protection for devices switched on. anyOS now switches it off in an orderly way instead of refusing the driver, and Device Manager names the exact reason if something is still in the way.
 - **Network cables on Intel adapters (I217, I218, I219):** anyOS refused an adapter that the firmware had left running, for example after an attempt to start over the network, or that offers remote management (Intel AMT), as in many business computers. It now takes such an adapter over as Linux does. This was checked on a real computer with an I219.
@@ -68,6 +72,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
 - **Surf: buttons on very simple web pages work.** On pages without any script of their own, commands written directly into a button or into the page did nothing.
 - **Java programs on the Linux side read files completely.** Some took a file for empty, because they were told that nothing is left to read in it.
+- **Transfers to slow receivers are complete.** If the other side paused for more than a second, parts of a file could be missing. This affected the web server, the FTP server and other programs that send much.
+- **The web server answers several visitors at the same time.** Until now a slow visitor kept all others waiting.
+- **FTP reports a transfer that was broken off as broken off**, on the server, in AnyZilla and in `ftp`, instead of as complete. Uploads and downloads also survive pauses of the other side.
+- **Connecting to a server that answers and closes at once works reliably.** Programs sometimes waited in vain, for example for the file list of an FTP server. Linux programs could stand still for good.
 
 ## 0.5.7339 (2026-12-28)
 

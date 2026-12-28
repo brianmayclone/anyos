@@ -4,7 +4,7 @@
 //! store lock. Per account the base state (last synchronised remote card) is
 //! kept in `<store>/.sync/<account>/<id>.base`.
 use crate::carddav::{Card, Client, PushError};
-use crate::lock::Lock;
+use anyos_std::lock::Lock;
 use crate::store::{self, Store};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;

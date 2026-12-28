@@ -58,8 +58,7 @@ fn main() {
                 break;
             }
             // Echo back
-            let sent = net::tcp_send(sock, &buf[..n as usize]);
-            if sent == u32::MAX {
+            if !net::tcp_send_all(sock, &buf[..n as usize]) {
                 println!("echoserver: send error");
                 break;
             }

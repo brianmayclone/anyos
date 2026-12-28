@@ -174,7 +174,6 @@ def main():
     return
    for scheme,port,target in ([] if a.ui_only else [('iscsi',3260,'iqn.2026-01.org.anyos:fixture'),('nvme+tcp',4420,'nqn.2026-01.org.anyos:fixture')]):
     uri=f'{scheme}://10.0.2.120:{port}/{target}?fs=auto'
-    vm.command('mkdir /mnt/netblock-shell',timeout=30)
     vm.command('mount '+uri+' /mnt/netblock-shell',timeout=180)
     vm.command('/System/bin/echo shell-network-block > /mnt/netblock-shell/shell.txt',timeout=60)
     proof=vm.command('cat /mnt/netblock-shell/shell.txt',timeout=60);assert b'shell-network-block'in proof,proof[-2000:]
