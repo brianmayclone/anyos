@@ -26,7 +26,6 @@ mod credits;
 mod fire;
 mod frost;
 mod files;
-#[cfg(any(target_os = "none", feature = "native"))]
 mod saver;
 mod game;
 mod hearth;
@@ -147,12 +146,9 @@ pub(crate) fn place_targeted_block(s: &mut GameState) {
 
 pub(crate) fn save_if_needed(s: &GameState) {
     // Never two at the same file, and the newest last.
-    #[cfg(any(target_os = "none", feature = "native"))]
-    {
-        saver::settle();
-        if let session::Session::Host { door, .. } = &s.session {
-            door.flush();
-        }
+    saver::settle();
+    if let session::Session::Host { door, .. } = &s.session {
+        door.flush();
     }
     if let Some(snapshot) = state::snapshot(s) {
         save::save_world_snapshot(&snapshot);
@@ -162,20 +158,15 @@ pub(crate) fn save_if_needed(s: &GameState) {
 /// Save now and then while the game goes on. False if the last time has not
 /// ended yet.
 pub(crate) fn save_beside(s: &mut GameState) -> bool {
-    #[cfg(any(target_os = "none", feature = "native"))]
-    {
-        if saver::busy() {
-            return false;
-        }
-        if saver::outcome() == Some(false) {
-            session::say(s, "", anyos_std::i18n::t("The world could not be saved. Is the disk full?"));
-        }
-        if let Some(snapshot) = state::snapshot(s) {
-            saver::begin(snapshot);
-        }
+    if saver::busy() {
+        return false;
     }
-    #[cfg(not(any(target_os = "none", feature = "native")))]
-    save_if_needed(s);
+    if saver::outcome() == Some(false) {
+        session::say(s, "", anyos_std::i18n::t("The world could not be saved. Is the disk full?"));
+    }
+    if let Some(snapshot) = state::snapshot(s) {
+        saver::begin(snapshot);
+    }
     true
 }
 
@@ -286,7 +277,6 @@ fn main() {
         anyos_std::process::sleep(2500);
     }
     // --crowd=12 --join=127.0.0.1 --password=...: a server full of guests.
-    #[cfg(any(target_os = "none", feature = "native"))]
     {
         let of = |name: &str| opts.split_whitespace().find_map(|arg| arg.strip_prefix(name));
         if let Some(count) = of("--crowd-watch=") {
@@ -556,7 +546,6 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--grid") {
                 s.demo = Some(demo::grid(s));
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             if opts.split_whitespace().any(|arg| arg == "--night") {
                 s.demo = Some(demo::night::night(s));
             }
@@ -842,7 +831,6 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--aboard") {
                 s.demo = Some(demo::Demo::passenger());
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             if opts.split_whitespace().any(|arg| arg == "--together") {
                 s.demo = Some(demo::together::scene());
             }

@@ -9,13 +9,10 @@ pub mod light;
 pub mod siege;
 #[path = "demo/shadows.rs"]
 pub mod shadows;
-#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/night.rs"]
 pub mod night;
-#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/together.rs"]
 pub mod together;
-#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/crowd.rs"]
 pub mod crowd;
 #[path = "demo/fog.rs"]
@@ -207,7 +204,6 @@ enum Scene {
     /// The people of the campaign in a row.
     Cast([i32; 3]),
     /// The bed of the host.
-    #[cfg(any(target_os = "none", feature = "native"))]
     Night([i32; 3]),
     Siege([i32; 3]),
     Shadows(bool),
@@ -572,12 +568,10 @@ impl Demo {
             Scene::Glasshouse => {
                 return self.each(second, |second, new| glasshouse::work(s, second, new));
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             Scene::Together => {
                 together::work(s, second, second != self.stage);
                 self.stage = second;
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             Scene::Night(bed) => {
                 night::work(s, second, second != self.stage, bed);
                 self.stage = second;
