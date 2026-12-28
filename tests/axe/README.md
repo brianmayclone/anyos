@@ -256,6 +256,20 @@ The first two full seconds were silent. In the eight full seconds starting
 at 3 s, the strongest frequency in each channel was 999–1001 Hz.
 The test used simulated input throughout.
 
+### Opening an app with an older permission list (#2556)
+
+In the same standard account setup on 0.6.7945 with Store and AXE from
+`43dc21cc12`, we kept the current Audio Recorder 2.6.0 launcher and
+removed only `network,audio,camera` from the capabilities in `Info.conf`
+to reproduce the older entry. Opening it from the Store logged one
+`AXE_ENTRY_RENEWED`, one app permission request and one `AXE_WINDOW_READY`,
+in that order. Recording prompted separately for line input.
+
+After shutdown the launcher matched the system copy and all three
+capabilities were back in the entry. The 11.77 s stereo AAC-LC file at
+44.1 kHz started with three seconds of silence. Both channels contained
+the simulated 1 kHz tone in the next eight full seconds.
+
 ### Repairing an older launcher (#2556)
 
 Use another overlay of the same Audio Recorder installation and the
