@@ -51,3 +51,30 @@ CRT size_t mbrlen(const char *text, size_t limit, State *state) {
     static State own; // one for the program, as documented
     return mbrtowc(0, text, limit, state ? state : &own);
 }
+CRT int mblen(const char *text, size_t limit) {
+    if (!text) return 0; // no states between characters
+    State fresh = {0};
+    const size_t n = mbrtowc(0, text, limit, &fresh);
+    return n >= (size_t)-2 ? -1 : (int)n;
+}
+// Without room for the result only counts, and leaves *text alone.
+CRT size_t mbsrtowcs(uint16_t *out, const char **text, size_t room, State *state) {
+    static State own;
+    State *s = state ? state : &own;
+    const char *at = *text;
+    for (size_t n = 0;; ++n) {
+        if (out && n == room) return *text = at, n;
+        uint16_t c;
+        const size_t used = mbrtowc(&c, at, 5, s);
+        if (used >= (size_t)-2) {
+            if (out) *text = at;
+            return (size_t)-1;
+        }
+        if (out) out[n] = c;
+        if (!used) {
+            if (out) *text = 0;
+            return n;
+        }
+        at += used;
+    }
+}

@@ -502,6 +502,17 @@ CRT int64_t llrint(double x) {
 CRT int64_t llrintf(float x) { return llrint(x); }
 #ifndef _M_IX86
 CRT float rintf(float x) { return (float)nearbyint(x); }
+// The exponent of the leading digit, also of numbers with less than all digits.
+CRT double logb(double x) {
+    uint64_t bits = (Real){.x = x}.bits & ~SIGN;
+    if (bits >= INF) return x * x; // infinity, NaN
+    if (!bits) {
+        *_errno() = 34;
+        return -__builtin_inf();
+    }
+    return bits >> 52 ? (int)(bits >> 52) - 1023 : -1011 - __builtin_clzll(bits);
+}
+CRT float logbf(float x) { return (float)logb(x); }
 CRT int64_t llround(double x) {
     x = round(x);
     if (x >= -0x1p63 && x < 0x1p63) return (int64_t)x;

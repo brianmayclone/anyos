@@ -189,6 +189,8 @@ EXPORT uintptr_t CreateNamedPipeA(const char *name, u32 open, u32 mode, u32 coun
 // CRT helpers without a counterpart in the PE32+ runtime so far
 EXPORT int iswascii(u16 c) { return c < 128; }
 EXPORT int iswupper(u16 c) { return c >= 'A' && c <= 'Z'; }
+EXPORT int iswlower(u16 c) { return c >= 'a' && c <= 'z'; }
+EXPORT int iswcntrl(u16 c) { return c < 32 || (c >= 127 && c < 160); }
 static int new_mode;
 EXPORT int _set_new_mode(int mode) {
     if (mode & ~1) {
