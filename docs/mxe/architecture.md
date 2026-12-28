@@ -123,7 +123,20 @@ runs shaders as processor code by itself.
 | Compiled shaders to SPIR-V | [`metal/air.cpp`](../../system/mxe/metal/air.cpp) |
 | Shaders as text to compiled ones | [`msl`](../../system/mxe/msl) |
 
-Missing: tessellation, argument encoders, indirect command buffers, texture buffers,
+An indirect command buffer (ICB) records compute dispatches or direct and
+indexed draws on the CPU. Execution expands the selected range into ordinary
+commands and restores the parent encoder's pipeline and resource bindings.
+
+Argument encoders describe flat tables from explicit descriptors or from
+MSL fields with explicit `[[id]]` attributes. One table may hold GPU buffer
+addresses and numeric values, or it may hold textures and samplers. For
+the latter, the compiler assigns separate Vulkan bindings. The framework
+tracks each resource by buffer and byte offset. Copying raw bytes therefore
+does not transfer resource bindings. Rebuild both mxe-host and the Metal
+framework for MSL reflection.
+
+Remaining gaps include GPU-generated ICBs, nested and mixed resource tables,
+reflection in precompiled libraries, tessellation, texture buffers,
 function constants in compiled libraries, tile functions for targets with several
 samples, and `MetalPerformanceShaders`.
 
