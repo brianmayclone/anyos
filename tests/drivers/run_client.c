@@ -4,7 +4,8 @@
  * environment. A line that names a device waits until it exists and keeps it open. A
  * program after "& " goes on running while the next lines follow 3 s later.
  * The others are ended after ten minutes, or after 90 seconds from a line
- * "limit 90" on, so that the next ones run too. */
+ * "limit 90" on, so that the next ones run too. After a line "output /file"
+ * everything goes into that file, which is written to the disk each time. */
 #include "linux_program.h"
 #define MAX_WORDS 24
 
@@ -79,8 +80,12 @@ void _start(void)
 		else if (line[0] == 'l' && line[5] == ' ')
 			for (limit = 0, line += 6; *line; line++)
 				limit = limit * 10 + *line - '0';
-		else
+		else if (line[0] == 'o' && line[6] == ' ') {
+			fd = OK("output", SYS(open, line + 7, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_SYNC, 0644));
+			SYS(dup2, fd, 1, 0);
+		} else
 			run(line);
+		SYS(fsync, 1, 0, 0);
 	}
 	finish();
 }
