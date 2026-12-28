@@ -1845,6 +1845,7 @@ dependencies = [
  "libconf_schema",
  "libimage_client",
  "libinstall",
+ "libupdate",
 ]
 
 [[package]]
@@ -1897,6 +1898,7 @@ dependencies = [
  "libpixel",
  "libsvg_client",
  "libtls",
+ "libupdate",
  "libvolume",
  "libzip_client",
 ]
@@ -2545,6 +2547,14 @@ dependencies = [
  "libfont_client",
  "libpixel",
  "librender_client",
+]
+
+[[package]]
+name = "libupdate"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libtls",
 ]
 
 [[package]]
@@ -3975,6 +3985,7 @@ dependencies = [
  "libhttp_client",
  "libinf",
  "libtls",
+ "libupdate",
  "libwindrivers",
 ]
 

@@ -17,11 +17,8 @@ anyos_std::entry!(main);
 mod driver_index;
 mod driver_update;
 mod windows_update;
-mod journal;
-mod manifest;
-mod replacement;
 mod transaction;
-use manifest::version;
+use libupdate::manifest::{self, version};
 
 const RELEASES: &str = "https://api.github.com/repos/brianmayclone/anyos/releases/latest";
 const CURRENT: &str = env!("ANYOS_VERSION");

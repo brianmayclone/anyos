@@ -5,14 +5,14 @@
 //! A file goes only if it is still exactly what a release had installed. What
 //! somebody changed stays, and so does everything that is not in the list
 //! (scripts/retired_files.py): people's own files can be in the same folders.
-use super::{
-    manifest::FileEntry,
-    replacement::{matches, parents, stat},
-    Result,
-};
+use super::Result;
 use alloc::{string::String, vec, vec::Vec};
 use anyos_std::{fs, log_info, log_warn, sys};
 use libtls::crypto::sha256::Sha256;
+use libupdate::{
+    manifest::FileEntry,
+    replacement::{matches, parents, stat},
+};
 
 const LIST: &str = "/System/retired-files";
 /// Hash of the last list that was worked through

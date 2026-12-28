@@ -5,12 +5,19 @@
 extern crate alloc;
 extern crate self as anyos_std;
 extern crate self as libtls;
+extern crate self as libupdate;
 
 #[path = "../libs/libtls/src/crypto/sha256.rs"]
 pub mod sha256;
 pub mod crypto {
     pub use crate::sha256;
 }
+#[path = "../libs/libupdate/src/journal.rs"]
+pub mod journal;
+#[path = "../libs/libupdate/src/manifest.rs"]
+pub mod manifest;
+#[path = "../libs/libupdate/src/replacement.rs"]
+pub mod replacement;
 #[path = "../apps/installer/src/target.rs"]
 mod target;
 #[path = "../apps/installer/src/upgrade.rs"]

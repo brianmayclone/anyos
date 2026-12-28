@@ -1,3 +1,3 @@
 extern crate alloc;
-#[path = "../bin/sysupdate/src/manifest.rs"]
+#[path = "../libs/libupdate/src/manifest.rs"]
 mod manifest;

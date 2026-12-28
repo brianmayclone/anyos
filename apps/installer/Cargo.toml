@@ -12,6 +12,7 @@ libini_client = { path = "../../libs/libini_client" }
 libgpu = { path = "../../libs/libgpu" }
 libsvg_client = { path = "../../libs/libsvg_client" }
 libtls = { path = "../../libs/libtls" }
+libupdate = { path = "../../libs/libupdate" }
 libvolume = { path = "../../libs/libvolume" }
 libpixel = { path = "../../libs/libpixel" }
 

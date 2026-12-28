@@ -7,20 +7,20 @@ use libtls::crypto::sha256::Sha256;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
-pub(super) struct Change<'a> {
-    pub(super) file: &'a FileEntry<'a>,
-    pub(super) target: &'a str,
-    pub(super) temp: String,
-    pub(super) backup: String,
-    pub(super) existed: bool,
-    pub(super) mode: u32,
-    pub(super) boot: bool,
+pub struct Change<'a> {
+    pub file: &'a FileEntry<'a>,
+    pub target: &'a str,
+    pub temp: String,
+    pub backup: String,
+    pub existed: bool,
+    pub mode: u32,
+    pub boot: bool,
     // Offline ESP supports atomic active/backup swaps. Online updates retain
     // the original two-rename protocol on the live boot volume.
-    pub(super) atomic_swap: bool,
+    pub atomic_swap: bool,
 }
 
-pub(super) fn stat(path: &str) -> Result<Option<[u32; 7]>> {
+pub fn stat(path: &str) -> Result<Option<[u32; 7]>> {
     let mut st = [0; 7];
     match fs::lstat_result(path, &mut st) {
         Ok(0) => {}
@@ -33,7 +33,7 @@ pub(super) fn stat(path: &str) -> Result<Option<[u32; 7]>> {
     Ok(Some(st))
 }
 
-pub(super) fn parents(path: &str, create: bool, root_len: usize) -> Result<()> {
+pub fn parents(path: &str, create: bool, root_len: usize) -> Result<()> {
     for (n, _) in path.match_indices('/').filter(|(i, _)| *i > root_len) {
         let p = &path[..n];
         match stat(p)? {
@@ -46,7 +46,7 @@ pub(super) fn parents(path: &str, create: bool, root_len: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn matches(path: &str, file: &FileEntry, buf: &mut [u8]) -> Result<bool> {
+pub fn matches(path: &str, file: &FileEntry, buf: &mut [u8]) -> Result<bool> {
     let Some(st) = stat(path)? else {
         return Ok(false);
     };
@@ -71,7 +71,7 @@ pub(super) fn matches(path: &str, file: &FileEntry, buf: &mut [u8]) -> Result<bo
     Ok(hash.finalize() == file.hash)
 }
 
-pub(super) fn prepare(
+pub fn prepare(
     change: &Change,
     src: &File,
     buf: &mut [u8],
@@ -138,11 +138,11 @@ fn revert_failed_swap(change: &Change) -> bool {
 }
 
 /// Writes down what is about to be exchanged, before the first copy is made.
-pub(super) fn announce(place: Place, changes: &[Change]) -> Result<()> {
+pub fn announce(place: Place, changes: &[Change]) -> Result<()> {
     journal::begin(place, changes.iter().map(|c| (c.target, c.temp.as_str(), c.backup.as_str(), c.existed)))
 }
 
-pub(super) fn publish(place: Place, changes: &[Change]) -> Result<()> {
+pub fn publish(place: Place, changes: &[Change]) -> Result<()> {
     journal::ready(place)?;
     for (i, c) in changes.iter().enumerate() {
         let saved = c.atomic_swap || !c.existed || fs::rename(c.target, &c.backup) == 0;

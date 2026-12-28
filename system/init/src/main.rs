@@ -14,6 +14,7 @@ use libconf_schema::{
 
 use libanyui_client as ui;
 use libinstall;
+use libupdate::journal;
 use ui::Widget;
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -21,9 +22,6 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 anyos_std::entry!(main);
 
 mod assets;
-#[allow(dead_code)]
-#[path = "../../../bin/sysupdate/src/journal.rs"]
-mod journal;
 mod retire_asl;
 mod retire_code;
 

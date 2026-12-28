@@ -5,9 +5,6 @@ include apps/anycode/src/logic/mod.rs -> libs/libanyui/src/controls/text_pattern
 include apps/avmmanager/src/main.rs -> bin/avm/src/clipboard.rs
 include apps/avmmanager/src/main.rs -> bin/avm/src/transfer.rs
 include apps/driverassist/src/wifi.rs -> tests/assist/radio.rs
-include apps/installer/src/upgrade.rs -> bin/sysupdate/src/journal.rs
-include apps/installer/src/upgrade.rs -> bin/sysupdate/src/manifest.rs
-include apps/installer/src/upgrade.rs -> bin/sysupdate/src/replacement.rs
 include apps/rdpclient/build.rs -> system/daemons/rdpd/build.rs
 include apps/surf/src/media.rs -> apps/videoplayer/src/clock.rs
 include bin/anybench/src/main.rs -> apps/anybench/src/workloads/crypto_hash.rs
@@ -120,7 +117,6 @@ include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/la
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/pl.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/us.rs
 include system/daemons/searchd/src/store.rs -> libs/libsearch/src/file.rs
-include system/init/src/main.rs -> bin/sysupdate/src/journal.rs
 include system/utilities/runner/src/files.rs -> libs/libsearch/src/file.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/base64.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/message.rs
@@ -161,7 +157,6 @@ size 1700 drivers/gpu/virgl/src/lib.rs
 size 1700 drivers/nt/ndis.rs
 size 2700 drivers/storage/ahci/mod.rs
 size 2100 drivers/usb/xhci.rs
-size 2500 kernel/src/arch/x86/idt.rs
 size 1800 kernel/src/arch/x86/virt/svm.rs
 size 2000 kernel/src/arch/x86/virt/vmx.rs
 size 3400 kernel/src/drivers/gpu/virtio_gpu.rs

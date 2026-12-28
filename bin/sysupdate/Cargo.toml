@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
 libtls = { path = "../../libs/libtls" }
+libupdate = { path = "../../libs/libupdate" }
 libhttp_client = { path = "../../libs/libhttp_client" }
 libdevices = { path = "../../libs/libdevices" }
 libcab = { path = "../../libs/libcab" }
