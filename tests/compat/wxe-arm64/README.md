@@ -200,6 +200,12 @@ added with AddArc. A second comparison applies scale, quarter turn and
 translation to a pixel-width line, a rectangular path and a padded bitmap,
 then checks the reset transform and all row padding.
 
+For two overlapping rectangles the probe computes union, intersection
+and exclusion independently at each pixel. It deletes the source region
+before painting through its clip. A separate image-attributes check
+swaps channels and inverts green while enlarging six pixels, then
+disables the color matrix and verifies the original colors and padding.
+
 The GraphicsPath probe fills a closed cubic Bézier and checks its
 analytic boundary with one pixel of tolerance. It matches pixel-center
 sampling and flattening tolerance before comparing every pixel of a

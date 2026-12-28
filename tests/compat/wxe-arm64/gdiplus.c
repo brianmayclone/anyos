@@ -519,6 +519,61 @@ static void transformed(void *g, void *brush, void *pen) {
         }
 }
 
+API int GdipCreateRegionRectI(const int *, void **);
+API int GdipCombineRegionRectI(void *, const int *, int);
+API int GdipSetClipRegion(void *, void *, int);
+API int GdipDeleteRegion(void *);
+API int GdipCreateImageAttributes(void **);
+API int GdipSetImageAttributesColorMatrix(void *, U, int, const float *, const float *, U);
+API int GdipDisposeImageAttributes(void *);
+
+static void region_colors(void *g, void *brush) {
+    CHECK(97, !GdipGraphicsClear(g, 0xffffffff));
+    const int first[] = {7, 3, 43, 21}, second[] = {29, 11, 54, 25};
+    const int modes[] = {2, 1, 4}; // union, intersection, exclusion
+    for (int i = 0; i < 3; ++i) {
+        void *r;
+        CHECK(81, !GdipCreateRegionRectI(first, &r));
+        CHECK(82, !GdipCombineRegionRectI(r, second, modes[i]));
+        CHECK(83, !GdipSetClipRegion(g, r, 0) && !GdipDeleteRegion(r));
+        CHECK(84, !GdipFillRectangleI(g, brush, 0, 0, W, H));
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < PITCH; ++x) {
+                int a = x >= 7 && x < 50 && y >= 3 && y < 24;
+                int b = x >= 29 && x < 83 && y >= 11 && y < 36;
+                int in = i == 0 ? a || b : i == 1 ? a && b : a && !b;
+                CHECK(85+i, pixels[y][x] == (x >= W ? 0 : in ? 0xffff0000 : 0xffffffff));
+            }
+        CHECK(88, !GdipResetClip(g) && !GdipGraphicsClear(g, 0xffffffff));
+    }
+
+    // R' = B, G' = R, B' = 255-G. Distinct channels catch transposition.
+    static const float matrix[25] = {
+        0,1,0,0,0, 0,0,-1,0,0, 1,0,0,0,0, 0,0,0,1,0, 0,0,1,0,1
+    };
+    U src[2][4] = {{0xff102030,0xff00ff80,0xff000000,0},
+                   {0xff123456,0xffaabbcc,0xffffffff,0}};
+    void *a, *image;
+    CHECK(89, !GdipCreateBitmapFromScan0(3, 2, 16, ARGB32, *src, &image));
+    CHECK(90, !GdipCreateImageAttributes(&a) && !GdipSetInterpolationMode(g, 5));
+    CHECK(91, GdipSetImageAttributesColorMatrix(a, 1, 1, 0, 0, 0) == 2);
+    for (int enabled = 1; enabled >= 0; --enabled) {
+        CHECK(92, !GdipSetImageAttributesColorMatrix(a, 1, enabled, enabled ? matrix : 0, 0, 0));
+        CHECK(93, !GdipDrawImageRectRectI(g, image, 8, 6, 12, 8, 0, 0, 3, 2, 2, a, 0, 0));
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < PITCH; ++x) {
+                U expected = x >= W ? 0 : 0xffffffff;
+                if (x >= 8 && x < 20 && y >= 6 && y < 14) {
+                    U c = src[(y-6)/4][(x-8)/4];
+                    expected = enabled ? 0xff000000 | ((c & 255) << 16) | ((c >> 8) & 0xff00)
+                                         | (255 - ((c >> 8) & 255)) : c;
+                }
+                CHECK(94+enabled, pixels[y][x] == expected);
+            }
+    }
+    CHECK(96, !GdipDisposeImageAttributes(a) && !GdipDisposeImage(image));
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -545,6 +600,7 @@ void mainCRTStartup(void) {
     curved_clip(g, brush);
     winding(g);
     transformed(g, brush, pen);
+    region_colors(g, brush);
 
     // Like windows_gdip_text.c, allow different glyph outlines but require
     // red ink near the left edge and a clean area beyond the two glyphs.
