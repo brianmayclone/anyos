@@ -12,6 +12,7 @@ pub fn run() {
     spawn("/System/bin/wxe", "wxe --prepare-system", "WXE");
     // AXE is optional. Only locally installed runtime files are read. There
     // is no network access and no package is run.
+    #[cfg(target_arch = "x86_64")]
     if fs::stat("/System/axe/system/bin/activity", &mut [0; 7]) == 0 {
         spawn("/System/bin/axe", "axe prepare", "AXE");
     }

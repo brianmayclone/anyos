@@ -2,14 +2,14 @@
 
 #![no_std]
 #![no_main]
-
+#[cfg(not(target_arch = "aarch64"))]
 mod licensing;
-mod package;
-mod tasks;
+#[cfg(not(target_arch = "aarch64"))] mod package;
+#[cfg(not(target_arch = "aarch64"))] mod tasks;
 use anyos_std::process;
 
 anyos_std::entry!(main);
-
+#[cfg(not(target_arch = "aarch64"))]
 fn main() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args_buf);
@@ -43,4 +43,10 @@ fn main() {
     if raw == "--prepare-system" {
         tasks::session(true);
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn main() {
+    let mut buffer = [0; process::ARGS_MAX];
+    libwxecore::run_cli(process::args(&mut buffer));
 }

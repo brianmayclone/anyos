@@ -188,7 +188,7 @@ fn processor_level() -> u32 {
 fn processor_level() -> u32 { 6 }
 
 /// Conditions read the environment of the installer service, a 64-bit program.
-const ARCHITECTURE: (&str, &str) = ("%PROCESSOR_ARCHITECTURE", "AMD64");
+const ARCHITECTURE: (&str, &str) = ("%PROCESSOR_ARCHITECTURE", PROCESSOR);
 
 /// Result of a condition for a first installation. None if it reads anything
 /// else, or a property that the package itself defines.
@@ -1719,3 +1719,8 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(target_arch = "aarch64", not(feature = "host")))]
+const PROCESSOR: &str = "ARM64";
+#[cfg(any(not(target_arch = "aarch64"), feature = "host"))]
+const PROCESSOR: &str = "AMD64";

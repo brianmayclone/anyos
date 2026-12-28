@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 13 DLLs and 18 freestanding PE32+ tests.
+The first command builds 13 DLLs and 19 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -69,3 +69,25 @@ ANSI message aliases pass scalar values without translating strings.
 Window filters match the specified HWND directly. Common controls cover
 initialization and subclassing. The shared GDI text path uses the UI host
 for masks and lacks the DirectWrite outline fallback above 256 px/em.
+
+## Installed runtime
+
+The regular ARM64 image builder includes wxe, wxelaunch, wxeui, libanyui
+and ten native runtime DLLs in /System/Library/WXE/arm64. The service
+manager starts setup at boot. The launcher checks the installed files
+in drive C before spawning a program. Intel programs require translation.
+Neither an Intel runtime nor the probe executables are part of the image.
+
+Build the probes above and use a fresh ARM64 data disk with its matching
+graphical kernel, the registry writer and the stock account picker.
+
+```sh
+python3 -B tests/compat/wxe-arm64/image.py
+```
+
+The test adds just the two EXEs to a temporary copy of the disk, signs
+in as UID 1000 and types their absolute paths into Terminal after wxe.
+It checks both exit codes and the console marker. Use --image, --kernel
+and --fixtures to select different local build outputs. The guest uses
+the stock German keyboard layout and needs QEMU virt with virtio GPU
+and input devices. No password is supplied.

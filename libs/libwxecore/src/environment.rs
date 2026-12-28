@@ -27,7 +27,7 @@ const MACHINE: [(&str, bool, &str); 8] = [
     ("ComSpec", true, r"%SystemRoot%\system32\cmd.exe"),
     ("OS", false, "Windows_NT"),
     ("PATHEXT", false, ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"),
-    ("PROCESSOR_ARCHITECTURE", false, "AMD64"),
+    ("PROCESSOR_ARCHITECTURE", false, if cfg!(target_arch = "aarch64") { "ARM64" } else { "AMD64" }),
     ("TEMP", true, r"%SystemRoot%\TEMP"),
     ("TMP", true, r"%SystemRoot%\TEMP"),
 ];
@@ -53,11 +53,11 @@ fn seed_key(drive: &str, key: &str, values: &[(&str, bool, &str)]) -> bool {
         store::write(drive, &format!("{key}/V{name}"), &record)
     })
 }
-
+#[cfg(not(target_arch = "aarch64"))]
 pub(crate) fn present(drive: &str) -> bool {
     MACHINE.iter().all(|v| store::exists(drive, &format!("{MACHINE_KEY}/V{}", v.0)))
 }
-
+#[cfg(not(target_arch = "aarch64"))]
 pub(crate) fn seed(drive: &str) -> bool {
     seed_key(drive, MACHINE_KEY, &MACHINE)
 }
@@ -189,4 +189,31 @@ mod tests {
             (String::from("Path"), String::from(r"C:\Windows;D:\r\bin;%none%;C:\u")),
         ]);
     }
+}
+
+// An older installation could have seeded the Intel default on ARM64.
+// Migrate only this exact stock value. Other administrator values survive.
+#[cfg(target_arch = "aarch64")]
+fn intel_default(drive: &str) -> Option<String> {
+    let path = format!("{MACHINE_KEY}/VPROCESSOR_ARCHITECTURE");
+    let (expandable, value) = text(&store::read(drive, &path)?)?;
+    (!expandable && value == "AMD64").then_some(path)
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn present(drive: &str) -> bool {
+    if intel_default(drive).is_some() {
+        return false;
+    }
+    MACHINE.iter().all(|v| store::exists(drive, &format!("{MACHINE_KEY}/V{}", v.0)))
+}
+
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn seed(drive: &str) -> bool {
+    if let Some(path) = intel_default(drive) {
+        if !store::write(drive, &path, &crate::clr_registry::text("ARM64")) {
+            return false;
+        }
+    }
+    seed_key(drive, MACHINE_KEY, &MACHINE)
 }

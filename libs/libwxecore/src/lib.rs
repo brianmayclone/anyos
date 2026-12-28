@@ -43,11 +43,11 @@ mod time_zones;
 pub mod native_images;
 #[cfg(not(feature = "host"))]
 pub mod rootfs;
-#[cfg(not(feature = "host"))]
+#[cfg(not(any(feature = "host", target_arch = "aarch64")))]
 mod runtime_files;
 #[cfg(not(feature = "host"))]
 mod providers;
-#[cfg(not(feature = "host"))]
+#[cfg(not(any(feature = "host", target_arch = "aarch64")))]
 pub mod wxedll;
 
 #[cfg(not(feature = "host"))]
