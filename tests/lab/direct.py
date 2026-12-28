@@ -21,6 +21,7 @@ These images are for tests and never for others: they skip the start menu.
 """
 import argparse
 import json
+import mmap
 import os
 from pathlib import Path
 import shutil
@@ -59,6 +60,23 @@ def add_programs(root, linux, driver):
                     "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none", "-DLINUX", "-DQUIET",
                     ROOT / "tests/drivers/idle.S", "-o", service], check=True)
     (rootfs / "commands").write_text("\n".join(["output /graphics-test.log", "/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *PROGRAMS]) + "\n")
+
+
+def hide_builder(raw):
+    """Programs contain the paths of their sources for error messages. The name
+    in the path of the home folder becomes as many x, in the finished image, so
+    that nothing is missed. A release is built in a neutral folder instead."""
+    home = os.fsencode(Path.home()) + b"/"
+    name = os.path.basename(home[:-1])
+    neutral, count, at = home.replace(name, b"x" * len(name)), 0, 0
+    with raw.open("r+b") as file, mmap.mmap(file.fileno(), 0) as data:
+        while (at := data.find(home, at)) >= 0:
+            data[at : at + len(home)] = neutral
+            count += 1
+        data.flush()
+        if data.find(home) >= 0:
+            raise RuntimeError("the image still contains private paths")
+    return count
 
 
 def main():
@@ -104,10 +122,11 @@ def main():
             raw = work / f"{kind}.img"
             with (out / f"{kind}.log").open("w") as log:
                 subprocess.run([*common, "--output", raw, *options], stdout=log, stderr=log, check=True)
+            hidden = hide_builder(raw)
             image = out / f"anyos-{kind}.qcow2"
             subprocess.run(["qemu-img", "convert", "-c", "-W", "-O", "qcow2", raw, image], check=True)
             raw.unlink()
-            print(image, image.stat().st_size >> 20, "MiB")
+            print(image, image.stat().st_size >> 20, "MiB,", hidden, "paths made neutral")
     (out / "manifest.json").write_text(json.dumps({"commit": commit()}) + "\n")
 
 
