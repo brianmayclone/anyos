@@ -9,6 +9,9 @@ from kernel_build import shared
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
+    'SetWindowTextA': 'SET_TEXT_A', 'SetWindowTextW': 'SET_TEXT_W',
+    'GetWindowTextA': 'GET_TEXT_A', 'GetWindowTextW': 'GET_TEXT_W',
+    'GetWindowTextLengthA': 'TEXT_LENGTH_A', 'GetWindowTextLengthW': 'TEXT_LENGTH_W',
     'RaiseWindow': 'BRING_TO_TOP', 'OpenFileNameW': 'OPEN_FILE_W',
     'SaveFileNameW': 'SAVE_FILE_W', 'DialogError': 'DIALOG_ERROR',
     'WindowRelation': 'WINDOW_RELATION', 'EnableWindow': 'ENABLE_WINDOW',
@@ -35,9 +38,6 @@ FORWARD = {
     'GetParent': 'GET_PARENT', 'IsWindowVisible': 'IS_VISIBLE',
     'GetDlgItem': 'GET_DLG_ITEM', 'SetFocus': 'SET_FOCUS', 'GetFocus': 'GET_FOCUS',
     'GetDpiForWindow': 'WINDOW_DPI', 'GetDpiForSystem': 'SYSTEM_DPI',
-    'SetWindowTextA': 'SET_TEXT_A', 'SetWindowTextW': 'SET_TEXT_W',
-    'GetWindowTextA': 'GET_TEXT_A', 'GetWindowTextW': 'GET_TEXT_W',
-    'GetWindowTextLengthA': 'TEXT_LENGTH_A', 'GetWindowTextLengthW': 'TEXT_LENGTH_W',
     'ClientToScreen': 'CLIENT_TO_SCREEN', 'ScreenToClient': 'SCREEN_TO_CLIENT',
     'GetCursorPos': 'CURSOR_POS', 'GetSysColor': 'SYSTEM_COLOR',
 }
@@ -76,6 +76,7 @@ def build_ui(work, src, cc, run, thunks, dll):
     run(*cc, work / 'class.bc', '-o', work / 'class.obj')
     for unit in ('window', 'messages', 'controls'):
         run(*cc, '-I', work, src / 'arm64' / (unit + '.c'), '-o', work / (unit + '.obj'))
+    run(*cc, src / 'win32/window_text.c', '-o', work / 'window_text.obj')
     thunks(work, 'ui-forward', [*FORWARD, 'MessageBoxW'], prefix='Wxe')
     # Distinct internal names keep references from binding to the same DLL.
     def aliases(unit, names):
@@ -88,7 +89,7 @@ def build_ui(work, src, cc, run, thunks, dll):
     (work / 'icon_source.c').write_text(source)
     shared(work, src, [*cc, '-DZ_SOLO='], run, 'icons',
            [str(work / 'icon_source'), 'win32/png', *zlib], icons.split() + ['wxe_present_icon'])
-    dll('user32', 'class icons window messages ui-forward paint keyboard key_map',
+    dll('user32', 'class icons window window_text messages ui-forward paint keyboard key_map',
         ' '.join([CLASSES, icons, 'MessageBoxW', keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
         ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     common = ('ChooseColorA ChooseColorW ChooseFontA ChooseFontW CommDlgExtendedError '

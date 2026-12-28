@@ -11,8 +11,21 @@ static int native_set_w(uintptr_t h, const void *text) { return wxe_call(0x120, 
 static int native_set_a(uintptr_t h, const void *text) { return wxe_call(0x121, h, U(text), 0, 0); }
 static int native_get_w(uintptr_t h, void *out, int cap) { return cap > 0 ? (int)wxe_call(0x122, h, U(out), cap, 0) : 0; }
 #else
+#ifdef _M_ARM64
+// ARM64 links these entry points and the message queue into USER32.
+// The native text services retain their original NTDLL names.
+#define API(name, bytes) __declspec(dllexport) name
+#define USER(type) type
+#define WxeNativeSetTextW WxeSetWindowTextW
+#define WxeNativeSetTextA WxeSetWindowTextA
+#define WxeNativeGetTextW WxeGetWindowTextW
+#define WxeNativeGetTextA WxeGetWindowTextA
+#define WxeNativeTextLengthW WxeGetWindowTextLengthW
+#define WxeNativeTextLengthA WxeGetWindowTextLengthA
+#else
 #define API(name, bytes) __declspec(dllexport) Wxe##name
 #define USER(type) DISPATCH_IMPORT type
+#endif
 USER(int) WxeNativeSetTextW(uintptr_t, const void *);
 USER(int) WxeNativeSetTextA(uintptr_t, const void *);
 USER(int) WxeNativeGetTextW(uintptr_t, void *, int);
@@ -95,7 +108,7 @@ int API(GetWindowTextW, 12)(uintptr_t h, void *out, int cap) {
     }
     return native_get_w(h, out, cap);
 }
-#ifdef _M_X64
+#if defined(_M_X64) || defined(_M_ARM64)
 int API(GetWindowTextA, 12)(uintptr_t h, void *out, int cap) {
     if (!out || cap <= 0 || !ours(h)) return WxeNativeGetTextA(h, out, cap);
     char *text = out;
