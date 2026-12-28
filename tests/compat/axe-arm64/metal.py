@@ -81,7 +81,8 @@ def probe(guest):
     guest.enter("lxe run /opt/axe/tree/system/bin/inside /opt/axe/tree /system/bin/mxe-metal /system/bin/shaders.bc")
     exited = rb"lxe exit: tid=\d+ parent=\d+ code=(\d+) waiter=[1-9]"
     result = guest.wait(exited, 180)
-    if re.search(exited, result)[1] != b"0":
+    checks = (b"PASS Metal AIR group sums", b"PASS Metal AIR triangle, 4096 pixels")
+    if re.search(exited, result)[1] != b"0" or not all(tag in result for tag in checks):
         raise RuntimeError(f"guest Metal probe failed: {result[-700:]!r}")
     print("PASS guest Metal AIR group sums and all 4096 pixels", flush=True)
 
