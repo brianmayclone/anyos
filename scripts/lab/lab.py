@@ -28,7 +28,6 @@ ROOT = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(ROOT / "tests/compat")]
 import book
 from far import Far
-import hetzner
 import rent
 import runner
 import runs
@@ -124,22 +123,8 @@ def main():
         return rent.status()
     if args.order == "state":
         return print(json.dumps(rent.state()))
-    if args.order == "setup":
-        with book.opened() as pages:
-            entry = rent.ready(pages, args.name)
-        return Far(entry).setup()
-    if args.order == "rescue":
-        with book.opened() as pages:
-            entry = rent.ready(pages, args.name)
-        hetzner.rescue(entry["number"], hetzner.fingerprint((book.CONFIG / "key.pub").read_text()))
-        hetzner.restart(entry["number"])
-        # The rescue system has another key than the installed Linux.
-        (book.STATE / f"hosts-{args.name}").unlink(missing_ok=True)
-        return None
-    if args.order == "restart":
-        with book.opened() as pages:
-            hetzner.restart(rent.ready(pages, args.name)["number"])
-        return None
+    if args.order in ("setup", "rescue", "restart"):
+        return {"setup": rent.setup, "rescue": rent.rescue, "restart": rent.restart}[args.order](args.name)
     if args.end and not args.on:
         parser.error("--end needs --on")
     output = args.output.resolve()

@@ -42,6 +42,10 @@ class Far:
     def copy(self, *paths, back=False):
         subprocess.run(["rsync", "-azS", "-e", "ssh " + " ".join(self.options), *paths], check=True)
 
+    def forget(self):
+        """The next system on this computer has another key."""
+        (book.STATE / f"hosts-{self.entry['name']}").unlink(missing_ok=True)
+
     def restart(self):
         boot = "cat /proc/sys/kernel/random/boot_id"
         before = self.ssh(boot).stdout
@@ -62,24 +66,12 @@ class Far:
         if self.ssh(f"test -e {runner.USED}", check=False).returncode == 0:
             self.restart()
 
-    def setup(self):
-        """Linux with QEMU from the rescue system of Hetzner. The first disk is
-        erased for it, NVMe before SATA. The others stay as they are."""
-        installer = "/root/.oldroot/nfs/install/installimage"
-        if self.ssh(f"test -x {installer}", check=False).returncode == 0:
-            disks = json.loads(self.ssh("lsblk -J -d -b -o NAME,TYPE,TRAN,SIZE").stdout)["blockdevices"]
-            disks = [d for d in disks if d["type"] == "disk" and d["tran"] in ("nvme", "sata")]
-            if not disks:
-                raise SystemExit("The computer has no disk that is known here")
-            disk = min(disks, key=lambda d: (d["tran"] != "nvme", d["name"]))["name"]
-            image = self.ssh("ls /root/images/Ubuntu-2404-*-amd64-base.tar.gz").stdout.split()[-1]
-            print(f"Linux goes to {disk}")
-            before = self.ssh("cat /proc/sys/kernel/random/boot_id").stdout
-            self.ssh(f"export TERM=xterm; {installer} -a -n anyos-lab -r no -f no -t yes -d {disk} -i {image} "
-                     "-p /boot:ext4:1G,/:ext4:all > /root/install.log 2>&1 || { tail -20 /root/install.log >&2; exit 1; }")
-            self.ssh("systemctl reboot || reboot", check=False)
+    def setup(self, install):
+        """Linux with QEMU. install(ssh, name) of the provider says if it put a new Linux there."""
+        before = self.ssh("cat /proc/sys/kernel/random/boot_id").stdout
+        if install(self.ssh, "anyos-lab"):
             # The new Linux has a new key. This is the only moment when it may change.
-            (book.STATE / f"hosts-{self.entry['name']}").unlink(missing_ok=True)
+            self.forget()
             self.back(before)
         self.ssh("export DEBIAN_FRONTEND=noninteractive; apt-get -q update && apt-get -q install -y --no-install-recommends "
                  "qemu-system-x86 qemu-utils python3 rsync pciutils usbutils")

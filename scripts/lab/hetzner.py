@@ -1,6 +1,7 @@
 """Dedicated computers of Hetzner through the Robot web service.
 
-It can restart, cancel and order a computer. Hetzner takes orders only after the
+Everything that is special about this provider is here. rent.py and access.py use
+it, nothing else does. It can order, install, restart and cancel a computer. Hetzner takes orders only after the
 person who pays has allowed them in the settings of Robot. The access data lie in
 ~/.config/anyos-lab/hetzner.json as {"user": "...", "password": "..."}.
 https://robot.hetzner.com/doc/webservice/en.html
@@ -14,7 +15,16 @@ import urllib.request
 
 import book
 
+SITE = "https://robot.hetzner.com"
 ADDRESS = os.environ.get("ANYOS_LAB_ROBOT", "https://robot-ws.your-server.de")
+
+
+class Refused(SystemExit):
+    """The provider answered and said no. status is the number of HTTP."""
+
+    def __init__(self, path, status, reason):
+        super().__init__(f"Hetzner refused {path}: {status} {reason}")
+        self.status = status
 
 
 def ask(path, **fields):
@@ -36,7 +46,7 @@ def ask(path, **fields):
             reason = json.load(error)["error"]["code"]
         except (ValueError, KeyError, TypeError):
             reason = error.reason
-        raise SystemExit(f"Hetzner refused {path}: {error.code} {reason}") from None
+        raise Refused(path, error.code, reason) from None
     except urllib.error.URLError as error:
         raise SystemExit(f"Hetzner cannot be reached: {error.reason}") from None
 
@@ -62,8 +72,8 @@ def fingerprint(public):
         for entry in ask("/key"):
             if entry["key"]["data"].split()[:2] == public.split()[:2]:
                 return entry["key"]["fingerprint"]
-    except SystemExit as error:
-        if ": 404 " not in str(error):
+    except Refused as error:
+        if error.status != 404:
             raise
     return ask("/key", name="anyos-lab", data=public)["key"]["fingerprint"]
 
@@ -113,3 +123,23 @@ def restart(number):
 def rescue(number, key):
     """The next start goes into the rescue system, once and within an hour."""
     ask(f"/boot/{int(number)}/rescue", **{"os": "linux", "authorized_key[]": key})
+
+
+def install(ssh, name):
+    """Linux from the rescue system. The first disk is erased for it, NVMe before SATA,
+    the others stay as they are. The computer restarts then. False if it does not run the
+    rescue system, so an installed Linux is never erased."""
+    installer = "/root/.oldroot/nfs/install/installimage"
+    if ssh(f"test -x {installer}", check=False).returncode:
+        return False
+    disks = json.loads(ssh("lsblk -J -d -b -o NAME,TYPE,TRAN,SIZE").stdout)["blockdevices"]
+    disks = [d for d in disks if d["type"] == "disk" and d["tran"] in ("nvme", "sata")]
+    if not disks:
+        raise SystemExit("The computer has no disk that is known here")
+    disk = min(disks, key=lambda d: (d["tran"] != "nvme", d["name"]))["name"]
+    image = ssh("ls /root/images/Ubuntu-2404-*-amd64-base.tar.gz").stdout.split()[-1]
+    print(f"Linux goes to {disk}")
+    ssh(f"export TERM=xterm; {installer} -a -n {name} -r no -f no -t yes -d {disk} -i {image} "
+        "-p /boot:ext4:1G,/:ext4:all > /root/install.log 2>&1 || { tail -20 /root/install.log >&2; exit 1; }")
+    ssh("systemctl reboot || reboot", check=False)
+    return True

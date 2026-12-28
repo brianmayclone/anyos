@@ -95,7 +95,7 @@ def accept(user, password, month):
         found = hetzner.ask("/server")
     except SystemExit as error:
         # Hetzner answers 404 if there is no computer yet, but 401 for a wrong password.
-        if ": 404 " not in str(error):
+        if not isinstance(error, hetzner.Refused) or error.status != 404:
             return False, f"Gespeichert, aber die Anmeldung klappt nicht: {error}"
         found = []
     timer()

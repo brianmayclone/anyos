@@ -105,12 +105,12 @@ def beat(error=None):
     part.replace(path)
 
 
-def warnings(book):
+def warnings(book, site):
     """What the person who pays has to know about the guard against forgotten computers"""
     open_ = [e for e in book["computers"] if not e.get("ended") and not (e.get("provider_ends") and last_moment(e) <= now())]
     if not open_:
         return []
-    look = " Look at https://robot.hetzner.com and cancel there if in doubt."
+    look = f" Look at {site} and cancel there if in doubt."
     try:
         timer = json.loads((STATE / "timer.json").read_text())
     except (OSError, ValueError):

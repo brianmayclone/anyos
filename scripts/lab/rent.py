@@ -6,6 +6,7 @@ Everything that costs money goes through here and is written into the book
 from datetime import datetime, timedelta, timezone
 
 import book
+from far import Far
 import hetzner
 import runs
 
@@ -35,7 +36,7 @@ def place(args):
         try:
             answer = hetzner.order(args.product, key, args.buy)
         except SystemExit as error:
-            if args.buy and ": 4" in str(error):  # refused for certain
+            if args.buy and isinstance(error, hetzner.Refused) and 400 <= error.status < 500:  # for certain
                 pages["computers"].remove(entry)
                 book.save(pages)
             raise
@@ -48,7 +49,7 @@ def place(args):
 def arrived(entry):
     """Fill in an ordered computer as soon as Hetzner has it ready."""
     if entry["transaction"] == "unknown":
-        print(f"The answer to the order of {entry['name']} is missing. Look at https://robot.hetzner.com")
+        print(f"The answer to the order of {entry['name']} is missing. Look at {hetzner.SITE}")
         return
     answer = hetzner.ordered(entry["transaction"])
     if answer["status"] == "cancelled":
@@ -130,6 +131,26 @@ def ready(pages, name):
     return entry
 
 
+def setup(name):
+    with book.opened() as pages:
+        entry = ready(pages, name)
+    Far(entry).setup(hetzner.install)
+
+
+def restart(name):
+    with book.opened() as pages:
+        hetzner.restart(ready(pages, name)["number"])
+
+
+def rescue(name):
+    """Restart into the rescue system, for a Linux that does not start any more"""
+    with book.opened() as pages:
+        entry = ready(pages, name)
+    hetzner.rescue(entry["number"], hetzner.fingerprint((book.CONFIG / "key.pub").read_text()))
+    hetzner.restart(entry["number"])
+    Far(entry).forget()
+
+
 def end(name):
     with book.opened() as pages:
         entry = ready(pages, name)
@@ -151,7 +172,7 @@ def status():
             moment = min(book.now(), book.last_moment(e))
             print(f"{e['name']}: {state}, {book.cost(e, moment) * vat():.2f} EUR so far, "
                   f"{book.cost(e, book.last_moment(e)) * vat():.2f} EUR at most")
-        for warning in book.warnings(pages):
+        for warning in book.warnings(pages, hetzner.SITE):
             print("WARNING:", warning)
         print(f"{month}: {book.planned(pages, month) * vat():.2f} EUR at most, limit {book.limit()['month']:.2f} EUR")
 
@@ -170,4 +191,4 @@ def state():
                       "most": book.cost(e, book.last_moment(e)) * vat()} for e in reversed(pages["computers"])]
         return {"month": month, "limit": rules["month"], "spent": spent * vat(),
                 "most": book.planned(pages, month) * vat(), "computers": computers, "runs": runs.listed(),
-                "warnings": book.warnings(pages)}
+                "warnings": book.warnings(pages, hetzner.SITE)}
