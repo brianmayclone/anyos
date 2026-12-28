@@ -9,17 +9,17 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 21 DLLs (including three fixtures) and 38 freestanding PE32+ tests.
+The first command builds 22 DLLs (including four fixtures) and 43 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
 the host. None of these commands boots the guest.
 
 Use a private guest disk with the ARM64 WXE loader and services enabled.
-Place the DLLs in `C:\Windows\System32` and the EXEs in writable
+Place wxe-factory.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
 Run each EXE as a separate process. Expect **42** except for the
-deliberate DLL initialization failure below. For the window probe start
+deliberate DLL initialization failure and unhandled fiber exception below. For the window probe start
 the compositor and install a matching ARM64 /System/bin/wxeui and
 /Libraries/libanyui.so in the guest. The login screen suffices.
 
@@ -34,6 +34,11 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-term.exe | Console handles, modes, titles, code page and screen state |
 | wxe-heap.exe | Process and private heaps, enumeration, limits, locking and destruction |
 | wxe-fiber.exe | Repeated stack switches, stack bounds and fiber-local callbacks |
+| wxe-fiberseh.exe | Catch a software exception inside a fiber via the vcruntime140 SEH handler |
+| wxe-fiberescape.exe | Unwind to the stack root and exit with 0xe0123456 |
+| wxe-crtthread.exe | Suspended CRT thread, return and explicit exit with FLS cleanup |
+| wxe-activate.exe | Register and instantiate a private in-process COM class |
+| wxe-variant.exe | BSTR, VARIANT and SAFEARRAY ownership and copies |
 | wxe-base.exe | API set import, calendar, locale, mapping, module, process and thread queries |
 | wxe-files.exe | File operations, stream enumeration and compressed size |
 | wxe-registry.exe | Registry write and read |
@@ -104,12 +109,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 21 ARM64 programs on a temporary disk copy. It also
+The test stages 27 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 21 exit codes and the console marker. Use --image,
+The test checks all 27 exit codes and the console marker. Use --image,
 --kernel and --fixtures to select different local build outputs. QEMU virt
 uses cortex-a72, virtio GPU and input devices. The kernel requires a
 firmware random seed here since the CPU lacks RNDR.
@@ -118,24 +123,24 @@ The guest uses the stock German keyboard layout without a password.
 ## Export coverage
 
 [Per-DLL counts](coverage.tsv) compare missing.txt from 5d7adb4dc and
-8e1c04338, grouped by the DLL before each exclamation mark. The 143 rows
+the current ARM64 build, grouped by the DLL before each exclamation mark. The 143 rows
 include API contracts resolved through host libraries. Multiple contracts
 can refer to the same implementation. The counts measure import coverage
 and do not establish full behavioral compatibility.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 383 |
-| kernelbase | 328 | 133 |
-| api-ms-win-* | 764 | 403 |
+| kernel32 | 769 | 380 |
+| kernelbase | 328 | 132 |
+| api-ms-win-* | 764 | 400 |
 | advapi32 | 269 | 228 |
-| ole32 | 123 | 101 |
+| ole32 | 123 | 94 |
 | shlwapi | 115 | 64 |
 | shell32 | 78 | 70 |
 | bcrypt | 22 | 21 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4567 |
+| All manifest entries including unchanged DLLs | 5657 | 4544 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
@@ -155,5 +160,6 @@ concurrency. Directory watches compare snapshots during dequeue at
 100 ms intervals. Changes reversed within an interval can go undetected.
 The shared watch implementation supports up to 32 requests, 4096 entries
 and 24 directory levels. Event-only directory watches are unsupported.
-Remaining gaps include transactional registry operations and general COM
-class activation. BCrypt support covers BCryptGenRandom.
+Console control handlers can be registered and removed. Signal delivery,
+transactional registry operations and out-of-process COM
+class activation remain unsupported. BCrypt support covers BCryptGenRandom.

@@ -38,7 +38,7 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
 KERNEL.update({"memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
 CRT = {"ntdll.dll": RAW, "kernel32.dll": set("""
-    AcquireSRWLockExclusive CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
+    AcquireSRWLockExclusive CreateThread ExitThread CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
     FlsFree FlsGetValue FlsSetValue FlushFileBuffers GetCurrentThreadId GetEnvironmentVariableW
     GetFileSizeEx GetFileType GetLastError GetModuleFileNameW GetProcessHeap GetStdHandle
     HeapAlloc HeapFree HeapReAlloc InitializeCriticalSectionEx LeaveCriticalSection
@@ -47,7 +47,7 @@ CRT = {"ntdll.dll": RAW, "kernel32.dll": set("""
 IMPORTS = {
     "ntdll.dll": {},
     "vcruntime140.dll": {
-        "ntdll.dll": {"WxeCxxFrameHandler3", "WxeCxxFrameHandler4", "WxeCxxThrowException",
+        "ntdll.dll": {"__C_specific_handler", "WxeCxxFrameHandler3", "WxeCxxFrameHandler4", "WxeCxxThrowException",
                       "WxeWaitWord", "WxeWakeWord", "wxe_data_image", "wxe_span"},
         "kernel32.dll": {"ExitProcess", "GetProcessHeap", "HeapAlloc", "HeapFree",
                          "TlsAlloc", "TlsFree", "TlsGetValue2", "TlsSetValue"},
@@ -64,6 +64,8 @@ IMPORTS = {
     },
     "wxe-cxx.exe": {
         "vcruntime140.dll": {"_CxxThrowException", "__CxxFrameHandler3", "__CxxFrameHandler4",
+                             "__current_exception", "__current_exception_context",
+                             "__uncaught_exceptions", "__processing_throw",
                              "__std_terminate", "_Init_thread_header", "_Init_thread_abort",
                              "_Init_thread_footer"},
         "kernel32.dll": {"CloseHandle", "CreateThread", "ExitProcess",
@@ -78,7 +80,10 @@ IMPORTS = {
             __std_type_info_compare __std_type_info_hash _purecall _set_purecall_handler""".split()),
         "kernel32.dll": {"ExitProcess"}, "ucrtbase.dll": {"_initterm", "atexit", "exit", "free"},
     },
-    "oleaut32.dll": {},
+    "oleaut32.dll": {
+        "kernel32.dll": set("CompareStringW GetDateFormatW GetLocalTime GetLocaleInfoW GetTimeFormatW".split()),
+        "ucrtbase.dll": set("__stdio_common_vsprintf _errno free malloc memcmp memcpy memset".split()),
+    },
     "kernel32.dll": {"ntdll.dll": KERNEL},
     "kernelbase.dll": {"kernel32.dll": set()},
     "msvcrt.dll": CRT,
@@ -195,6 +200,7 @@ IMPORTS = {
         DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
         ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
     "wxe-term.exe": {"kernel32.dll": set("""
+        SetErrorMode GetErrorMode SetConsoleCtrlHandler
         CloseHandle CreateFileW ExitProcess GetConsoleCP GetConsoleMode GetConsoleOutputCP
         GetConsoleProcessList GetConsoleScreenBufferInfo GetConsoleTitleA GetConsoleTitleW
         GetCurrentProcessId GetLargestConsoleWindowSize GetLastError GetNumberOfConsoleInputEvents
@@ -204,6 +210,16 @@ IMPORTS = {
         ExitProcess GetLastError GetProcessHeap GetProcessHeaps HeapAlloc HeapCreate HeapDestroy HeapFree
         HeapLock HeapQueryInformation HeapReAlloc HeapSetInformation HeapSize HeapUnlock HeapValidate
         HeapWalk""".split())},
+    "wxe-crtthread.exe": {
+        "ucrtbase.dll": {"_beginthreadex", "_endthreadex", "_errno", "__doserrno"},
+        "kernel32.dll": set("""GetLastError GetCurrentThreadId WaitForSingleObject ResumeThread
+            GetExitCodeThread CloseHandle FlsAlloc FlsSetValue FlsFree ExitProcess""".split()),
+    },
+    **{f"wxe-{name}.exe": {
+        "kernel32.dll": set("""ConvertThreadToFiber CreateFiber SwitchToFiber DeleteFiber
+            ConvertFiberToThread RaiseException ExitProcess""".split()),
+        **({"vcruntime140.dll": {"__C_specific_handler"}} if name == "fiberseh" else {}),
+    } for name in ("fiberseh", "fiberescape")},
     "wxe-fiber.exe": {"kernel32.dll": set("""
         ConvertFiberToThread ConvertThreadToFiber CreateFiber CreateFiberEx DeleteFiber ExitProcess
         FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadStackLimits IsThreadAFiber SwitchToFiber""".split())},
@@ -249,7 +265,7 @@ IMPORTS = {
     },
     "combase.dll": {
         "ole32.dll": set("""
-            CLSIDFromString CoCreateGuid CoDecrementMTAUsage CoGetApartmentType
+            CLSIDFromString CoCreateGuid CoCreateInstance CoCreateInstanceEx CoGetClassObject CoDecrementMTAUsage CoGetApartmentType
             CoIncrementMTAUsage CoInitialize CoInitializeEx CoRegisterMessageFilter
             CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CoUninitialize GetErrorInfo
             IIDFromString OleInitialize OleUninitialize SetErrorInfo StringFromCLSID
@@ -315,12 +331,26 @@ IMPORTS = {
     "ole32.dll": {
         "kernel32.dll": set("""
             CreateStreamOnHGlobal FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId
-            GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc""".split()),
+            GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc
+            RegOpenKeyExW RegCloseKey RegGetValueW LoadLibraryW FreeLibrary GetProcAddress""".split()),
         "ntdll.dll": {"WxeCreateGuid"},
     },
     "shlwapi.dll": {
         "kernel32.dll": set("""
             GetFileAttributesW MultiByteToWideChar SHCreateMemStream WideCharToMultiByte""".split()),
+    },
+    "wxe-variant.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "oleaut32.dll": set("""SafeArrayCreateVector SafeArrayGetElement SafeArrayLock SafeArrayPutElement
+            SafeArrayUnlock SysAllocString SysAllocStringByteLen SysAllocStringLen SysFreeString
+            SysReAllocStringLen SysStringByteLen SysStringLen VariantChangeType VariantChangeTypeEx
+            VariantClear VariantCopy VariantCopyInd VariantInit""".split()),
+    },
+    "wxe-factory.dll": {},
+    "wxe-activate.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "advapi32.dll": {"RegCreateKeyExW", "RegSetValueExW", "RegCloseKey", "RegDeleteKeyW", "RegDeleteValueW"},
+        "ole32.dll": {"CoInitializeEx", "CoUninitialize", "CoCreateInstance"},
     },
     "wxe-ole.exe": {
         "ole32.dll": set("""

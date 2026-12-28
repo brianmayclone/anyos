@@ -49,7 +49,16 @@ static void title(void) {
         if (wide[i] != (W)expected[i] || narrow[i] != expected[i]) ExitProcess(63);
 }
 
+I U32 SetErrorMode(U32);
+I U32 GetErrorMode(void);
+I int SetConsoleCtrlHandler(int (*)(U32), int);
+static int handler(U32 code) { return code == 0; }
+
 void mainCRTStartup(void) {
+    U32 old = GetErrorMode();
+    if (SetErrorMode(3) != old || GetErrorMode() != 3 || SetErrorMode(old) != 3) ExitProcess(81);
+    if (!SetConsoleCtrlHandler(handler, 1) || !SetConsoleCtrlHandler(handler, 0) ||
+        SetConsoleCtrlHandler(handler, 0) || GetLastError() != 87) ExitProcess(82);
     U32 ids[32], count = GetConsoleProcessList(ids, 32);
     if (!count || count > 32 || ids[0] != GetCurrentProcessId()) ExitProcess(64);
     if (GetConsoleCP() != 65001 || GetConsoleOutputCP() != 65001 ||

@@ -15,15 +15,16 @@ from run import Guest
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
     "console", "child", "spawn", "port", "pipe", "pool", "base", "files",
     "registry", "random", "net", "watch", "term", "heap", "fiber",
+    "crtthread", "cxx", "fiberseh", "fiberescape", "activate", "variant",
     "ole", "combase", "shell", "paths", "version", "window",
 ))
 
 
 def stage(work, image, fixtures, mkimage):
-    # Stage only the programs. DLLs have to come from the normal image.
+    # Stage the programs and their private COM server. Runtime DLLs come from the image.
     folder = work / "add/System/var/wxe/drive_c/test"
     folder.mkdir(parents=True)
-    for program in PROGRAMS:
+    for program in (*PROGRAMS, "wxe-factory.dll"):
         shutil.copyfile(fixtures / program, folder / program)
     # Real PE32 and PE32+ files, used only to check architecture rejection.
     for cpu, machine in (("i686", "x86"), ("x86_64", "x64")):
@@ -58,11 +59,12 @@ def desktop(guest):
     time.sleep(1)
     for program in PROGRAMS:
         guest.enter("wxe " + program)
-        out = guest.finish_windows(42, timeout=30)
+        expected = 0xe0123456 if "fiberescape" in program else 42
+        out = guest.finish_windows(expected, timeout=30)
         time.sleep(.6)
         if program == "wxe-console.exe" and b"wxe-console OK threads=4 rounds=100000" not in out:
             raise RuntimeError("Missing console output")
-        print(f"PASS Terminal {program} exit 42", flush=True)
+        print(f"PASS Terminal {program} exit {expected}", flush=True)
 
 
 def check(work, kernel):

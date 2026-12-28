@@ -3,6 +3,12 @@
 // structures have the same layout on both 64-bit Windows targets.
 #include "../typeinfo.c"
 #include "cxxrt_type.h"
+#include "cxxrt_state.h"
+
+EXPORT void **__current_exception(void) { return &cxx_runtime()->record; }
+EXPORT void **__current_exception_context(void) { return &cxx_runtime()->context; }
+EXPORT int *__processing_throw(void) { return &cxx_runtime()->processing; }
+EXPORT int __uncaught_exceptions(void) { return cxx_runtime()->processing; }
 
 IMPORT unsigned TlsAlloc(void);
 IMPORT void *TlsGetValue2(unsigned);

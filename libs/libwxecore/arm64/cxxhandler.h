@@ -95,6 +95,48 @@ static CxxThread *cxx_thread(void) {
     __asm__ volatile ("mov %0, x18" : "=r"(teb));
     return (CxxThread *)(teb + 0x1fd0);
 }
+#include "cxxrt_state.h"
+
+// Each live dispatcher owns a level on its stack. An exception that
+// escapes a catch removes the older level from underneath the new one.
+// Its record may refer to the same object on a rethrow, so compare the
+// records themselves, never the object address.
+struct CxxLevel {
+    CxxLevel *parent;
+    Record *record;
+    Context *context;
+    int throwing;
+};
+
+static void cxx_push(CxxLevel *level, Record *r, Context *ctx) {
+    CxxRuntime *state = cxx_runtime();
+    *level = (CxxLevel){state->top, r, ctx, 1};
+    state->top = level;
+    state->record = r;
+    state->context = ctx;
+    ++state->processing;
+}
+
+static void cxx_caught(Record *r) {
+    CxxRuntime *state = cxx_runtime();
+    CxxLevel *level = state->top;
+    if (level && level->record == r && level->throwing) {
+        level->throwing = 0;
+        --state->processing;
+    }
+}
+
+static void cxx_remove(const Record *r) {
+    CxxRuntime *state = cxx_runtime();
+    CxxLevel **link = &state->top;
+    while (*link && (*link)->record != r) link = &(*link)->parent;
+    if (!*link) return;
+    if ((*link)->throwing) --state->processing;
+    *link = (*link)->parent;
+    state->record = state->top ? state->top->record : NULL;
+    state->context = state->top ? state->top->context : NULL;
+}
+
 static NORETURN void cxx_terminate(void) {
     void (*fn)(void) = cxx_thread()->terminate_fn;
     if (fn && wxe_executable((U64)fn)) fn();
@@ -125,6 +167,7 @@ EXPORT NORETURN void WxeCxxThrowException(void *object, void *metadata, void (*f
 
 static void cxx_leave(CatchScope *scope, const Record *escaping) {
     cxx_thread()->active = scope->parent;
+    if (scope->record->code == CXX) cxx_remove(scope->record);
     U64 object = scope->record->info[1];
     if (!scope->destroy || (escaping && escaping->code == CXX && escaping->info[1] == object)) return;
     for (CatchScope *outer = scope->parent; outer; outer = outer->parent)
@@ -140,6 +183,7 @@ static NORETURN void cxx_enter(Record *record, Context *ctx, CxxTarget *choice) 
         .root = b->root, .outer_state = choice->outer_state, .destroy = b->destroy,
     };
     cxx_thread()->active = &scope;
+    if (record->code == CXX) cxx_caught(record);
     U64 pc = wxe_funclet(NULL, (void *)b->root, (void *)(b->image.base + block->handler),
                          ctx, &scope.callback_sp);
     cxx_leave(&scope, NULL);

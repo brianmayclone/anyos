@@ -28,3 +28,8 @@ __attribute__((naked)) static void change(uintptr_t *from, uintptr_t to) {
         "ldp x23,x24,[sp,#32]\n ldp x25,x26,[sp,#48]\n"
         "ldp x21,x22,[sp,#16]\n ldp x19,x20,[sp],#176\n ret");
 }
+
+// A fresh stack has no caller. Leave a null LR for exception unwinding.
+__attribute__((naked)) static void first_entry(void) {
+    __asm__("mov x30,xzr\n br x19");
+}

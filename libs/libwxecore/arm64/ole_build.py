@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 from kernel_build import shared
+import activation_build
 
 services = {'WxeCreateGuid': 0x29d}
 APARTMENT = """CoInitialize CoInitializeEx CoUninitialize CoGetApartmentType
@@ -13,12 +14,13 @@ RoInitialize RoUninitialize""".split()
 
 
 def build(work, src, cc, run, thunks, dll):
+    activation_build.build(work, src, cc, run)
     source = (src / 'com.c').read_text()
     start = source.index('enum { BAD_CLASS =')
     end = source.index('static const struct {', start)
     (work / 'parse_guid.h').write_text(source[start:end])
     run(*cc, '-I', work, src / 'arm64/ole.c', '-o', work / 'ole.obj')
-    # No class activation tables to release until those exports are ported.
+    # In-process server references remain pinned across apartment teardown.
     apartment = (src / 'apartment.c').read_text().replace('movq %%gs:0x30, %0', 'mov %0, x18')
     apartment = apartment.replace('void wxe_com_leave(int mta);',
                                   'static void wxe_com_leave(int mta) { (void)mta; }')
@@ -27,10 +29,10 @@ def build(work, src, cc, run, thunks, dll):
     shared(work, src, cc, run, 'ole_shared', ['strings', str(unit.with_suffix(''))], APARTMENT + GUID)
     streams = ['CreateStreamOnHGlobal', 'GetHGlobalFromStream']
     thunks(work, 'streams', streams, local='Stream_')
-    dll('ole32', 'ole ole_shared streams',
+    dll('ole32', 'ole activation ole_shared streams',
         ' '.join(APARTMENT + GUID + [f'{name}=Stream_{name}' for name in streams]),
         ['kernel32', 'ntdll', 'ucrtbase'])
-    aliases = APARTMENT + GUID + 'CoCreateGuid CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CLSIDFromString IIDFromString'.split()
+    aliases = APARTMENT + GUID + ["CoCreateInstance", "CoCreateInstanceEx", "CoGetClassObject"] + 'CoCreateGuid CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CLSIDFromString IIDFromString'.split()
     thunks(work, 'ole_aliases', aliases, local='Ole_')
     shared(work, src, cc, run, 'winrt', ['win32/winrt'], STRINGS)
     dll('combase', 'winrt ole_aliases', ' '.join([f'{name}=Ole_{name}' for name in aliases] + STRINGS), ['ole32', 'kernel32', 'ntdll'])

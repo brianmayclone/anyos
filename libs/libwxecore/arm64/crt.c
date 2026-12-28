@@ -72,3 +72,28 @@ void *calloc(size_t count, size_t width) {
     return p ? memset(p, 0, count * width) : NULL;
 }
 size_t _msize(void *p) { return WxeRawSize(p); }
+
+// As in win32/runtime.c the starting thread owns the join handle. ARM64
+// CreateThread already installs a zeroed TEB and invokes thread attach.
+// Both returning from the entry and ExitThread release CRT state via FLS
+// and run DLL detach callbacks. No second stack or startup allocation.
+typedef unsigned (*ThreadProc)(void *);
+__declspec(dllimport) uintptr_t CreateThread(const void *, size_t, ThreadProc, void *, unsigned, unsigned *);
+__declspec(dllimport) __declspec(noreturn) void ExitThread(unsigned);
+__declspec(dllimport) unsigned GetLastError(void);
+__declspec(dllimport) void SetLastError(unsigned);
+unsigned long *__doserrno(void);
+
+uintptr_t _beginthreadex(void *security, unsigned stack, ThreadProc entry, void *arg,
+                         unsigned flags, unsigned *tid) {
+    uintptr_t handle = CreateThread(security, stack, entry, arg, flags, tid);
+    if (!handle) {
+        unsigned error = GetLastError();
+        *__doserrno() = error;
+        *_errno() = error == 8 ? 11 : 22; // EAGAIN for exhausted resources, otherwise EINVAL
+        SetLastError(error); // __doserrno can allocate the thread's FLS state
+    }
+    return handle;
+}
+
+__declspec(noreturn) void _endthreadex(unsigned status) { ExitThread(status); }
