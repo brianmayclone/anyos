@@ -12,7 +12,13 @@ repo = Path(__file__).resolve().parents[2]
 src = repo / 'libs/libwxecore'
 arm = src / 'arm64'
 sys.path.insert(0, str(arm))
+import security_build
+import extra_files_build
+import net_build
+import ole_build
+import shell_build
 from ui_build import build_ui, ui_services
+from kernel_build import KERNEL, kernel, contracts, contract_probe
 
 target = 'aarch64-pc-windows-msvc'
 cc = ['clang', '-target', target, '-O2', '-ffreestanding', '-fno-builtin',
@@ -37,6 +43,10 @@ nt = memory + ''' RtlInitUnicodeString RtlCopyUnicodeString RtlIntegerToUnicodeS
 RtlCompareUnicodeString RtlEqualUnicodeString RtlPrefixUnicodeString RtlUpcaseUnicodeChar'''
 services = {name: int(route[3:], 16) for dll, name, route in manifest
             if dll == 'ntdll' and route.startswith('nt:0x')}
+services.update(security_build.services)
+services.update(net_build.services)
+services.update(ole_build.services)
+services.update(shell_build.services)
 services.update(ui_services(repo))
 services.update(NtContinue=0x13, NtRaiseException=0x14, WxeVirtualQuery=0x228,
                 NtClose=3, NtQueryInformationProcess=12, NtCreateFile=14,
@@ -123,18 +133,20 @@ def portable(work):
     select('rtl', nt)
     select('ucrt', crt)
     select('vcrt', memory)
-    select('compare', 'CompareStringOrdinal')
 
 
 def build(work, out, runtime_only=False):
     stubs(work)
     portable(work)
+    kernel(work, src, cc, run)
+    security_build.build_registry(work, src, cc, run)
+    extra_files_build.build(work, src, cc, run)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
     for name, body, unit in [('WxeProcessStart', 'wxe_process_start', 'process-start'),
                              ('WxeThreadStart', 'wxe_thread_start', 'thread-start')]:
         run('clang', '-target', target, '-DNAME=' + name, '-DBODY=' + body, '-c', arm / 'start.S',
             '-o', work / (unit + '.obj'))
-    for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32',
+    for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32', 'arm64/kernel_ext',
                  'arm64/process', 'arm64/sync', 'arm64/threads', 'arm64/cxxmeta', 'arm64/cxxrt', 'arm64/cxxrt_tls'):
         run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
     run(*cxx, arm / 'cxxrt_ops.cpp', '-o', work / 'cxxrt_ops.obj')
@@ -153,8 +165,8 @@ def build(work, out, runtime_only=False):
     dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
         nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 compare process sync threads forward thread-start',
-        'CompareStringOrdinal ' + ' '.join(forward), ['ntdll'])
+    dll('kernel32', 'kernel32 security extra_files kernel_ext common process sync threads forward thread-start',
+        ' '.join(KERNEL + forward), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
     functions = re.findall(r'^  Name: (\S+)', table, re.M)
@@ -170,6 +182,11 @@ def build(work, out, runtime_only=False):
         runtime + (arm / 'cxxrt_exports.txt').read_text(), ['ntdll', 'kernel32', 'ucrtbase'])
     dll('oleaut32', 'decimal64')
     build_ui(work, src, cc, run, thunks, dll)
+    registry = [name for name in functions if name.startswith('Reg') and not name.startswith('Register')]
+    security_build.build(work, src, cc, run, thunks, dll, registry)
+    net_build.build(work, src, cc, run, thunks, dll)
+    ole_build.build(work, src, cc, run, thunks, dll)
+    shell_build.build(work, src, cc, run, thunks, dll)
     if not runtime_only:
         build_probes(work, images)
     publish(images, out, runtime_only)
@@ -177,6 +194,25 @@ def build(work, out, runtime_only=False):
 
 def build_probes(work, images):
     tests = repo / 'tests/compat/wxe-arm64'
+    contract_probe(work, run)
+    probes = {'base': ['contract', 'kernelbase']}
+    probes['files'] = ['kernel32']
+    probes['registry'] = ['advapi32', 'kernel32']
+    probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
+    probes['net'] = ['ws2_32', 'kernel32']
+    probes['ole'] = ['ole32', 'kernel32']
+    probes['combase'] = ['combase', 'kernel32']
+    probes['shell'] = ['shell32', 'ole32', 'kernel32']
+    probes['paths'] = ['shlwapi', 'kernel32']
+    probes['version'] = ['version', 'kernel32']
+    for name, libs in probes.items():
+        obj = work / (name + '-probe.obj')
+        run(*cc, tests / (name + '.c'), '-o', obj)
+        exe = work / ('wxe-' + name + '.exe')
+        run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
+            *(work / (lib + '.lib') for lib in libs),
+            *([shell_build.resource(work, run)] if name == 'version' else []))
+        images[exe.stem] = exe
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
         obj = work / ('wxe-' + name + '.obj')
         run(*cc, '-fms-extensions', '-fexceptions', *defines, tests / 'library.c', '-o', obj)
@@ -227,6 +263,7 @@ def publish(images, out, runtime_only):
     if runtime_only:
         return
     expected = {(dll.lower(), e) for dll, e, _ in manifest}
+    available.update(contracts(repo, expected, available))
     missing = [f'{dll}.dll!{e}' for dll, e in sorted(expected - available)]
     (out / 'missing.txt').write_text('\n'.join(missing) + '\n')
 

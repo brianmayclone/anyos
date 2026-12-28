@@ -36,6 +36,7 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
         number, name = line.split()
         SERVICE_MAP["Wxe" + name.lstrip("+")] = int(number, 16)
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
+KERNEL.update({"memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
 CRT = {"ntdll.dll": RAW, "kernel32.dll": set("""
     AcquireSRWLockExclusive CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
     FlsFree FlsGetValue FlsSetValue FlushFileBuffers GetCurrentThreadId GetEnvironmentVariableW
@@ -180,6 +181,126 @@ IMPORTS = {
     },
     "wxe-calls.exe": {"ntdll.dll": {"NtCreateFile", "NtWriteFile", "NtClose", "NtQuerySystemTime", "NtContinue",
                                     "NtRaiseException", "NtTerminateProcess"}},
+    "bcrypt.dll": {
+        "advapi32.dll": {"SystemFunction036"},
+    },
+    "wxe-registry.exe": {
+        "advapi32.dll": set("""
+            GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW
+            RegDeleteKeyW RegDeleteValueW RegGetValueW RegOpenKeyExW RegQueryValueExW
+            RegSetValueExW""".split()),
+        "kernel32.dll": {"CloseHandle", "ExitProcess"},
+    },
+    "wxe-random.exe": {
+        "bcrypt.dll": {"BCryptGenRandom"},
+        "advapi32.dll": {"SystemFunction036"},
+        "kernel32.dll": {"ExitProcess"},
+    },
+    "ws2_32.dll": {
+        "kernel32.dll": set("""
+            CloseHandle CreateEventW CreateThread FlsAlloc FlsFree FlsGetValue FlsSetValue
+            GetLastError GetModuleHandleW GetProcAddress GetProcessHeap HeapAlloc HeapFree
+            MultiByteToWideChar QueryPerformanceCounter ResetEvent SetEvent SetLastError Sleep
+            WaitForMultipleObjectsEx""".split()),
+        "ntdll.dll": set("""
+            WxeInetCall WxeLocalHostName WxeLookupAddress WxeNetworkInfo""".split()),
+    },
+    "wxe-net.exe": {
+        "ws2_32.dll": set("""
+            WSACleanup WSAGetLastError WSAStartup accept bind closesocket connect getsockname
+            inet_addr listen recv recvfrom select send sendto socket""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
+    "combase.dll": {
+        "ole32.dll": set("""
+            CLSIDFromString CoCreateGuid CoDecrementMTAUsage CoGetApartmentType
+            CoIncrementMTAUsage CoInitialize CoInitializeEx CoRegisterMessageFilter
+            CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CoUninitialize GetErrorInfo
+            IIDFromString OleInitialize OleUninitialize SetErrorInfo StringFromCLSID
+            StringFromGUID2 StringFromIID""".split()),
+        "kernel32.dll": {"GetProcessHeap", "HeapAlloc", "HeapFree"},
+        "ntdll.dll": {"memcpy"},
+    },
+    "wxe-combase.exe": {
+        "combase.dll": set("""
+            CoGetApartmentType RoInitialize RoUninitialize WindowsCreateString
+            WindowsDeleteString WindowsDuplicateString WindowsGetStringRawBuffer""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
+    "wxe-paths.exe": {
+        "shlwapi.dll": set("""
+            PathAppendW PathCombineA PathCombineW PathFileExistsW PathFindExtensionW
+            PathFindFileNameW PathIsDirectoryW PathIsRelativeW PathMatchSpecA PathMatchSpecW
+            PathRemoveFileSpecW""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
+    "advapi32.dll": {
+        "kernel32.dll": set("""
+            GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
+            RegCreateKeyExW RegCreateKeyW RegDeleteKeyA RegDeleteKeyExA RegDeleteKeyExW
+            RegDeleteKeyW RegDeleteValueA RegDeleteValueW RegFlushKey RegGetValueA
+            RegGetValueW RegOpenCurrentUser RegOpenKeyA RegOpenKeyExA RegOpenKeyExW
+            RegOpenKeyW RegQueryValueA RegQueryValueExA RegQueryValueExW RegQueryValueW
+            RegSetValueExA RegSetValueExW SetLastError Sleep""".split()),
+        "ntdll.dll": set("""
+            WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
+    },
+    "wxe-files.exe": {
+        "kernel32.dll": set("""
+            CloseHandle CompareFileTime CopyFileW CreateFileW DeleteFileW ExitProcess
+            GetCurrentDirectoryA GetFileTime GetLogicalDriveStringsA GetLogicalDriveStringsW
+            GetSystemDirectoryW GetTempFileNameW GetTempPathW GetWindowsDirectoryA MoveFileW
+            ReadFile WriteFile""".split()),
+    },
+    "shell32.dll": {
+        "kernel32.dll": set("""
+            CreateDirectoryW GetFileAttributesW GetLastError GetProcessHeap SetLastError""".split()),
+        "ole32.dll": {"CoTaskMemAlloc"},
+        "ntdll.dll": {"WxeCommandLineToArgvW"},
+    },
+    "version.dll": {
+        "kernel32.dll": set("""
+            CloseHandle CreateFileW GetFileSizeEx GetLastError GetProcessHeap HeapAlloc
+            HeapFree MultiByteToWideChar ReadFile SetFilePointer SetLastError VerLanguageNameW
+            WideCharToMultiByte""".split()),
+    },
+    "wxe-shell.exe": {
+        "shell32.dll": {"CommandLineToArgvW", "SHGetFolderPathW", "SHGetKnownFolderPath"},
+        "ole32.dll": {"CoTaskMemFree"},
+        "kernel32.dll": {"ExitProcess", "LocalFree"},
+    },
+    "wxe-version.exe": {
+        "version.dll": {"GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW"},
+        "kernel32.dll": set("""
+            ExitProcess FindResourceW GetModuleFileNameW LoadResource LockResource
+            SizeofResource""".split()),
+    },
+    "ole32.dll": {
+        "kernel32.dll": set("""
+            CreateStreamOnHGlobal FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId
+            GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc""".split()),
+        "ntdll.dll": {"WxeCreateGuid"},
+    },
+    "shlwapi.dll": {
+        "kernel32.dll": set("""
+            GetFileAttributesW MultiByteToWideChar SHCreateMemStream WideCharToMultiByte""".split()),
+    },
+    "wxe-ole.exe": {
+        "ole32.dll": set("""
+            CLSIDFromString CoCreateGuid CoInitializeEx CoTaskMemFree CoTaskMemRealloc
+            CoUninitialize CreateStreamOnHGlobal GetHGlobalFromStream StringFromCLSID""".split()),
+        "kernel32.dll": set("""
+            ExitProcess GlobalAlloc GlobalFree GlobalLock GlobalUnlock""".split()),
+    },
+    "wxe-base.exe": {
+        "api-ms-win-core-sysinfo-l1-1-0.dll": {"GetSystemTime"},
+        "kernelbase.dll": set("""
+            CloseHandle CompareStringW CreateFileMappingW ExitProcess FileTimeToSystemTime
+            GetCurrentProcessId GetCurrentThreadId GetCurrentThreadStackLimits GetDateFormatW
+            GetDriveTypeW GetExitCodeProcess GetProcessId GetTempPathW GetThreadId
+            GetVersionExW GlobalMemoryStatusEx MapViewOfFile SystemTimeToFileTime
+            UnmapViewOfFile""".split()),
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
@@ -228,7 +349,8 @@ def check_imports(folder):
         raise SystemExit(f"ntdll.dll lacks {sorted(missing)}")
     for image, deps in IMPORTS.items():
         for dll, names in deps.items():
-            missing = names - exports[dll]
+            host = {"api-ms-win-core-sysinfo-l1-1-0.dll": "kernel32.dll"}.get(dll, dll)
+            missing = names - exports[host]
             if missing:
                 raise SystemExit(f"{image}: {dll} lacks {sorted(missing)}")
 
@@ -261,6 +383,10 @@ def check_services(path):
                     WxeWindowProc=0x12d, WxeGetSurface=0x118, WxeSetDIBitsToDevice=0x115,
                     WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,
                     WxeTryMessage=0x14c, WxeWindowOwner=0x14d, WxeUpdateRegion=0x16e)
+    services.update(WxeCommandLineToArgvW=0x233, WxeCreateGuid=0x29d, WxeCurrentPrincipal=0x2aa,
+                    WxeRandomStrong=0x2af, WxeRegistryStore=0x336, WxeLocalUserName=0x2ab,
+                    WxeRestrict=0x31d, WxeProcessDetail=0x2dd, WxeInetCall=0x306,
+                    WxeLookupAddress=0x2a1, WxeNetworkInfo=0x2ae, WxeLocalHostName=0x2ac)
     for name, number in (SERVICE_MAP | services).items():
         expect(name, 0x52800008 | (number << 5), svc, ret)  # mov w8, #number
     # Forward W0 to W1 and load the full-width -1 / -2 pseudohandle in X0.

@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 13 DLLs and 19 freestanding PE32+ tests.
+The first command builds 21 DLLs (including three fixtures) and 29 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -25,6 +25,16 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 
 | Image | Checks |
 | --- | --- |
+| wxe-base.exe | API set import, calendar, locale, mapping, process and thread queries |
+| wxe-files.exe | File operations |
+| wxe-registry.exe | Registry write and read |
+| wxe-random.exe | BCryptGenRandom |
+| wxe-net.exe | TCP and UDP over IPv4 loopback |
+| wxe-ole.exe | GUID creation and HGLOBAL stream |
+| wxe-combase.exe | Windows Runtime string operations |
+| wxe-shell.exe | Known folder path |
+| wxe-paths.exe | SHLWAPI path helpers |
+| wxe-version.exe | File version information |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
 | wxe-window.exe | Class registration, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
@@ -73,7 +83,7 @@ for masks and lacks the DirectWrite outline fallback above 256 px/em.
 ## Installed runtime
 
 The regular ARM64 image builder includes wxe, wxelaunch, wxeui, libanyui
-and ten native runtime DLLs in /System/Library/WXE/arm64. The service
+and 18 native runtime DLLs in /System/Library/WXE/arm64. The service
 manager starts setup at boot. The launcher checks the installed files
 in drive C before spawning a program. Intel programs require translation.
 Neither an Intel runtime nor the probe executables are part of the image.
@@ -85,9 +95,47 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test adds just the two EXEs to a temporary copy of the disk, signs
-in as UID 1000 and types their absolute paths into Terminal after wxe.
-It checks both exit codes and the console marker. Use --image, --kernel
-and --fixtures to select different local build outputs. The guest uses
-the stock German keyboard layout and needs QEMU virt with virtio GPU
-and input devices. No password is supplied.
+The test adds twelve EXEs to a temporary disk copy and signs in as UID
+1000. Terminal runs each program with wxe from the drive C test directory.
+The test checks all twelve exit codes and the console marker. Use --image,
+--kernel and --fixtures to select different local build outputs. QEMU virt
+uses the max CPU for hardware random numbers, virtio GPU and input devices.
+The guest uses the stock German keyboard layout without a password.
+
+## Export coverage
+
+[Per-DLL counts](coverage.tsv) compare missing.txt from 5d7adb4dc and
+ddb038eed, grouped by the DLL before each exclamation mark. The 143 rows
+include API contracts resolved through host libraries. Multiple contracts
+can refer to the same implementation. The counts measure import coverage
+and do not establish full behavioral compatibility.
+
+| Library | Missing before | Missing after |
+| --- | ---: | ---: |
+| kernel32 | 769 | 509 |
+| kernelbase | 328 | 193 |
+| api-ms-win-* | 764 | 410 |
+| advapi32 | 269 | 228 |
+| ole32 | 123 | 101 |
+| shlwapi | 115 | 64 |
+| shell32 | 78 | 70 |
+| bcrypt | 22 | 21 |
+| version | 11 | 0 |
+| combase | 35 | 21 |
+| All manifest entries including unchanged DLLs | 5657 | 4760 |
+
+Winsock uses a separate definition file outside the manifest. Comparing
+named exports with llvm-readobj --coff-exports gives 82 missing before
+and 22 after for ws2_32. ARM64 exports 60 matching names plus InetPtonW.
+
+The link_scripts column counts local tests/compat/build-pe*.sh scripts
+mentioning the DLL or its import library, once per script. Across 479
+scripts the priority order by references was kernel32 (309), advapi32
+(45), ole32 (23), shlwapi (8), ws2_32 (7), shell32 (6), bcrypt (3),
+version and combase (2 each). This sample approximates application use.
+KernelBase and API contracts follow the corresponding host implementations.
+
+Remaining gaps include CreateProcessW, completion ports, transactional
+registry operations and general COM class activation. BCrypt support
+covers only BCryptGenRandom. The installed-image tests exercise selected
+paths in each library.

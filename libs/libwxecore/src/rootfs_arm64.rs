@@ -20,6 +20,14 @@ native_runtime!(
     "gdi32.dll",
     "user32.dll",
     "comctl32.dll",
+    "shlwapi.dll",
+    "shell32.dll",
+    "version.dll",
+    "ole32.dll",
+    "combase.dll",
+    "ws2_32.dll",
+    "advapi32.dll",
+    "bcrypt.dll",
 );
 
 // No generated per-export routes. Keep the existing database layout and the

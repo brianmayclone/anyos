@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: MIT
+"""Compile PE32+ identity, registry and strong random support for Windows ARM64."""
+import re
+
+services = dict(WxeCurrentPrincipal=0x2aa, WxeRandomStrong=0x2af, WxeRegistryStore=0x336,
+                WxeLocalUserName=0x2ab, WxeRestrict=0x31d, WxeProcessDetail=0x2dd)
+
+TOKEN = ('OpenProcessToken GetTokenInformation CheckTokenMembership IsValidSid GetLengthSid '
+         'GetSidSubAuthority GetSidSubAuthorityCount EqualSid CreateWellKnownSid IsWellKnownSid '
+         'GetSidLengthRequired CopySid InitializeSid AllocateAndInitializeSid FreeSid')
+RANDOM = 'SystemFunction036 ProcessPrng'
+
+
+def section(text, start, end):
+    begin = text.index(start)
+    return text[begin:text.index(end, begin)]
+
+
+def registry_support(src):
+    # Reuse the PE32+ slot table (including generation checks), canonical
+    # encoding, and the kernel hive protocol. App hives, transaction handles
+    # and directory watches are not part of this persistent-key subset.
+    registry = (src / 'registry.c').read_text()
+    store = (src / 'registry_store.h').read_text()
+    handles = section(registry, 'static int principal(', 'static void tell_change(')
+    handles = handles.replace('static void app_count(const Unit *path, int change);', '')
+    handles = handles.replace('app_count(key->path, 1);', '')
+    close = section(registry, 'static long close_key(', '    close_cursors(h, NULL, 0);')
+    return '\n'.join((
+        section(registry, 'enum {\n    MISSING', '// UNICODE_STRING and OBJECT_ATTRIBUTES'),
+        handles, close, '    return 0;\n}',
+        section(registry, 'static int equal(', '#include "registry_app.h"'),
+        section(registry, 'static int append(', 'static void unspell('),
+        section(registry, 'static void control_set(', '// Both views share'),
+        section(registry, 'static int value_filter(', '// No path to a value'),
+        section(store, 'enum { STORE_FIND', '// Whether a key of the volatile'),
+    )).replace('"pause"', '"yield"')
+
+
+def build(work, src, cc, run, thunks, dll, registry):
+    shared = src / 'win32'
+    arm = src / 'arm64'
+    temp = work / 'security'
+    temp.mkdir()
+    version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
+
+    def select(unit, names, source):
+        # Drop unrelated PE exports before instruction selection.
+        path = temp / (unit + '.c')
+        path.write_text(source)
+        run(*cc, '-I', temp, '-I', shared, '-I', src.parent.parent / 'third_party/bearssl/inc',
+            '-emit-llvm', '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=',
+            '-DWXE_dllimport=__attribute__((dllimport))', '-DWXE_noreturn=__attribute__((noreturn))',
+            path, '-o', temp / 'all.bc')
+        run('opt-' + version, '-passes=internalize,globaldce',
+            '-internalize-public-api-list=' + ','.join(names.split()),
+            temp / 'all.bc', '-o', temp / 'selected.bc')
+        run(*cc, temp / 'selected.bc', '-o', work / (unit + '.obj'))
+
+    def adapt(name):
+        return ((shared / name).read_text().replace('movq %%gs:0x30, %0', 'mov %0, x18')
+                .replace('movq %%gs:0x60, %0', 'ldr %0, [x18, #0x60]').replace('"pause"', '"yield"'))
+
+    (temp / 'session.h').write_text(adapt('session.h'))
+    token = adapt('token.c')
+    # There is no ARM64 RPC server runtime. Keep TEB impersonation state
+    # and the kernel's process and thread restrictions as in token.c.
+    token = token.replace(section(token, '    if (wxe_rpc_thread_identity(out)) {',
+                                  '    *level = *thread_level()'), '')
+    token += '''
+__declspec(dllimport) int WxeProcessDetail(uintptr_t, unsigned, unsigned *);
+int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3, out); }
+'''
+    select('security-token', TOKEN + ' close_token', token)
+    select('security-random', RANDOM, adapt('random.c'))
+    # All three public libraries share the handle table in kernel32.
+    thunks(work, 'reg_aliases', registry, local='Adv_')
+    aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
+    dll('advapi32', 'reg_aliases security-token security-random',
+        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token ' + RANDOM, ['kernel32', 'ntdll'])
+    # Only the RNG entry point is retained. BearSSL types in the common
+    # translation unit require string declarations, not a linked provider.
+    (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
+    select('security-bcrypt', 'BCryptGenRandom', adapt('bcrypt.c'))
+    dll('bcrypt', 'security-bcrypt', 'BCryptGenRandom', ['advapi32'])
+
+
+def build_registry(work, src, cc, run):
+    shared = src / 'win32'
+    arm = src / 'arm64'
+    temp = work
+    (temp / 'security_shared.h').write_text(registry_support(src))
+    registry = (src / 'registry.c').read_text()
+    api = (shared / 'registry_api.h').read_text()
+    (temp / 'security_values.h').write_text('\n'.join((
+        section(api, 'long API(RegGetValueW,', 'long API(RegQueryInfoKeyW,'),
+        section(registry, 'OS int MultiByteToWideChar(', 'long API(RegDeleteTreeA,'),
+        section(registry, 'long API(RegSetValueExA,', '// Delegate legacy enumeration'),
+    )))
+    run(*cc, '-I', temp, arm / 'security.c', '-o', work / 'security.obj')
