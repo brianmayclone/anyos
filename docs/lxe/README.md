@@ -1,6 +1,6 @@
 # LXE Documentation
 
-**Beta testing**
+**Release candidate**
 
 `lxe` is the Linux Experience Extension for anyOS. It runs selected Linux
 x86-64 and i386 binaries on the anyOS kernel without starting a Linux VM.

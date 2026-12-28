@@ -1,6 +1,6 @@
 # AXE · Android Extension Experience
 
-**Alpha testing · x86-64**
+**Beta testing · x86-64**
 
 ## Published versions
 

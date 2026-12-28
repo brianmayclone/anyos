@@ -1,6 +1,6 @@
 # MXE: macOS programs on anyOS
 
-**Alpha testing**
+**Beta testing**
 
 MXE runs unmodified macOS programs. It is in an early stage: command-line
 programs work, and so do VLC, GIMP, LibreOffice Writer, Transmission, MacVim,

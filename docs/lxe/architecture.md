@@ -2,7 +2,7 @@
 
 LXE runs Linux programs on the anyOS kernel, without a virtual machine and
 without a Linux kernel. This page shows how it is built and where to change it.
-To use LXE, read the [README](README.md). LXE is in beta.
+To use LXE, read the [README](README.md). LXE is a release candidate.
 
 ## Purpose and limits
 
