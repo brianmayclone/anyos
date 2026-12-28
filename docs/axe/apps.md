@@ -6,14 +6,14 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-233 packages were tried, 74 of them games. The selection holds well-known apps
+248 packages were tried, 74 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 233 | 232 |
+| All | 248 | 247 |
 | Games | 74 | 74 |
-| Apps | 159 | 158 |
+| Apps | 174 | 173 |
 | Only with ARM64 code, translated | 45 | 45 |
 
 ## What the columns mean
@@ -164,8 +164,10 @@ tried. **✗** means that it did not get that far.
 | Baby Dots | 1.10.0 | none | ✓ | **✓** The moving shapes appear, which is all the app is for. |
 | BeatBridge | 1.0.89 | none | ✗ | **✗** Closes itself at once with a message, because AXE offers no Bluetooth to apps. |
 | Binary Eye | 1.77.1 | x86-64 | ✓ | **✓** Read a QR code from the camera after anyOS had asked, and showed its text. |
+| BoxingClock | 1.1.0 | x86-64 | ✓ | **✓** Started a workout, the countdown went over into the first round. The bell was not heard. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **✓** Searched for a place and showed its weather and the forecast, also after a restart. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
+| Caffeine Health | 3.0.0 | x86-64 | ✓ | **?** Finished the introduction and opened the overview. No drink was added yet. In a low window the first button is cut off. |
 | Calculator M3 | 1.9.0 | ARM64 | ✓ | **✓** Multiplied two numbers. In the small window of a low screen the keys leave no room for the result, a larger window shows it. |
 | Calendula | 3.0.0 | x86-64 | ✓ | **✗** Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
 | Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
@@ -173,6 +175,7 @@ tried. **✗** means that it did not get that far.
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | Cofi | 1.22.3 | x86-64 | ✓ | **✓** Started the timer of a coffee recipe, it went on to the next step by itself. |
 | Constanza | 1.2.1 | x86-64 | ✓ | **✓** Added a habit, it was in the list of today. |
+| Copypus | 1.8.0 | x86-64 | ✓ | **✓** Added an entry by hand, it was in the history. |
 | CountAway | 1.3.0 | none | ✓ | **✓** Added an event, the list counts the days to it. |
 | Cryptomator | 3.2.0 | x86-64 | ✓ | **?** Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
 | Daylight | 1.9.0 | ARM64 | ✓ | **✓** Rated the day, the entry was still there after the second start. |
@@ -180,6 +183,7 @@ tried. **✗** means that it did not get that far.
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Dispensa | 0.1.25-fdroid | x86-64 | ✓ | **✓** Changed the number of a product in the pantry and saved it. |
 | Drift | 1.2.1 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
+| Drink Water! | 1.5.0 | x86-64 | ✓ | **✓** Added a glass of water, the total and the list changed. |
 | Drinkable | 1.61.0 | none | ✓ | **✓** Chose metric units and opened a recipe with picture and amounts. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✓** Went through the introduction and opened two web pages. |
@@ -194,12 +198,14 @@ tried. **✗** means that it did not get that far.
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | FingerList | 1.2.3 | none | ✓ | **?** Asked for the address of a finger server. None was tried. |
 | Flex | 2.2.54 | ARM64 | ✓ | **✓** Flutter. Added a training set, it was still there after the second start. |
+| FluxNews | 3.0.0 | x86-64 | ✓ | **?** Asks for a Miniflux server first. None was available. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **✓** Entered an event with a title, the month shows it. |
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
 | Fossify Documents | 1.3.0 | x86-64 | ✓ | **✓** Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
 | Fractal Forge | 1.2.2 | x86-64 | ✓ | **✓** Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
 | Freqcast | 3.24.0 | x86-64 | ✓ | **✓** Played an Internet radio station with sound. |
+| GeauxWeather | 1.0.25 | none | ✓ | **✓** Searched for a city and got its current weather and the curve of the day. |
 | Ghost Commander | 1.64.2b6 | none | ✓ | **✓** Went through the folders of the app and created a new one, it was still there after the second start. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **✓** Created a project, opened it in the editor and added a 3D scene. |
@@ -210,6 +216,7 @@ tried. **✗** means that it did not get that far.
 | Home Assistant | 2026.11.1-minimal | x86-64 | ✓ | **?** Searched the network for a server. It needs an own server. |
 | Immich | 3.4.3 | x86-64 | ✓ | **?** Flutter. Opened the settings. It needs an own server. |
 | Impress Remote | 2.6.1 | none | ✓ | **?** Opened the page to add a computer. No computer was connected. |
+| InterTune | 0.13.7 | x86-64 | ✓ | **?** Finished the introduction and loaded the start page with pictures. No song was played. |
 | Jami | 20261208-01 | x86-64 | ✓ | **?** Opened the page to create an account. No account was created. |
 | Jellyfin | 2.7.3 | x86-64 | ✓ | **?** Opened the search for servers. It needs an own server. |
 | Joplin | 3.7.14 | x86-64 | ✓ | **✓** Wrote a note, the list shows it. The first start takes about ten seconds. |
@@ -228,10 +235,12 @@ tried. **✗** means that it did not get that far.
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. A double click on an FB2 book in the Finder opens it in the app. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **✓** Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
+| Life RPG | 1.0.1 | x86-64 | ✓ | **✓** Finished the introduction and added a task to the list. |
 | LimeLog | 1.24.1 | x86-64 | ✓ | **?** Opened as a guest up to the choice of the language. No training was recorded. |
 | Linux Command Library | 4.9.3 | x86-64 | ✓ | **✓** Searched for a command and got the list of matches. |
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Léon - The URL Cleaner | 76 | x86-64 | ✓ | **✓** Removed the tracking part of an address. |
+| MapFlip | 1.5.6 | x86-64 | ✓ | **✓** Turned a link of Apple Maps into coordinates. |
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
@@ -244,11 +253,13 @@ tried. **✗** means that it did not get that far.
 | Myne | 5.2.0 | x86-64 | ✓ | **✓** Downloaded a book from its catalog and opened it in the built-in reader. |
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
 | NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
+| News Provider | 2.7.0 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Notes Tech | 3.8.0 | x86-64 | ✓ | **✓** Wrote a note, it is saved and shown. |
 | Obtainium | 1.7.4 | ARM64 | ✓ | **✓** Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
+| Office Break | 0.10.0 | x86-64 | ✓ | **✓** Chose the kind of breaks and started the timer. |
 | Offline Currency Converter | 0.8.4 | x86-64 | ✓ | **✓** Loaded current rates and converted 25 dollars into euros. |
 | Open Camera | 1.57 | none | ✓ | **✓** Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | Open Keep | 6.6.0 | x86-64 | ✓ | **✓** Wrote a note, it was still there after the second start. |
@@ -272,13 +283,16 @@ tried. **✗** means that it did not get that far.
 | RapidSplit | 4.2.4 | none | ✓ | **✓** Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
 | Remember | 1.32.0 | x86-64 | ✓ | **✓** Wrote a note, it was still there after the second start. |
 | Rowtine | 1.5.3 | x86-64 | ✓ | **✓** Chose a folder, followed the example instructions, ticked off a row and started the timer. |
+| S File Encryptor | 3.2.1 | x86-64 | ✓ | **?** Confirmed its notice and opened the main page. No file was encrypted. |
 | ScoreHub | 1.22.0 | none | ✓ | **?** Listed its games and opened one. No game was scored. |
 | Scottish Tides | 0.1.10 | x86-64 | ✓ | **✓** Showed the tides of a harbour for the day. |
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |
 | Simple Text Editor | 1.31.5 | none | ✓ | **✓** Wrote a text and saved it through the file dialog of anyOS. |
 | SimpleX Chat | 7.1.9 | ARM64 | ✓ | **?** Opened the page to create a profile. No profile was created. |
 | Sleep Noise | 1.2.0 | x86-64 | ✓ | **✓** Played a noise, it was in the recorded sound. Stopped it. |
+| SportWetter | 0.9.1 | x86-64 | ✓ | **✓** Searched for a city, it showed warnings and a rating for running. |
 | Suntimes Calendars | 0.7.1 | none | ✓ | **?** Opened. It is an addition to the app Suntimes, which was not installed. |
+| SynSound | 1.0.10 | none | ✓ | **?** Opened the equalizer page. No sound was recorded or changed. |
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
 | Thenfold | 0.0.16-alpha.2 | none | ✓ | **✓** Wrote a diary entry, it was still there after the second start. |
@@ -289,6 +303,7 @@ tried. **✗** means that it did not get that far.
 | Tor VPN Beta | 1.10.0Beta | ARM64 | ✓ | **?** Go and Rust. Opened the welcome page. No connection was made. |
 | Tower Collector | 3.0.2 | none | ✓ | **?** Opened its empty start page. There are no mobile networks. |
 | TrackerControl | 2026.11.01 | x86-64 | ✓ | **?** Opened the introduction. Nothing was protected. |
+| TuneFriend | 2.49 | none | ✓ | **?** Asks for a music server first. None was available. |
 | Tuner (Bill Farmer) | 1.58 | none | ✓ | **✓** Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
 | Tuner (Michael Moessner) | 10.0.0 | x86-64 | ✓ | **✓** Showed the note of a test tone. |
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |

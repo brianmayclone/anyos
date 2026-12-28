@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**638 app and platform combinations** · 228 Linux · 66 Windows · 309 Android · 35 macOS
+**653 app and platform combinations** · 228 Linux · 66 Windows · 324 Android · 35 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -657,6 +657,21 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Remember 1.32.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |
 | [Rowtine 1.5.3](axe/apps.md) | Android · AXE | ? | ✓ | Chose a folder, followed the example instructions, ticked off a row and started the timer. |
 | [Yumi Co. Radio 1.1.2312](axe/apps.md) | Android · AXE | ? | ✓ | Played the station and changed the sound with the equalizer. Needs AXE from 28 December 2026, it crashed at random before. |
+| [BoxingClock 1.1.0](axe/apps.md) | Android · AXE | ? | ✓ | Started a workout, the countdown went over into the first round. The bell was not heard. |
+| [Caffeine Health 3.0.0](axe/apps.md) | Android · AXE | ? | ? | Finished the introduction and opened the overview. No drink was added yet. In a low window the first button is cut off. |
+| [Copypus 1.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Added an entry by hand, it was in the history. |
+| [Drink Water! 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Added a glass of water, the total and the list changed. |
+| [FluxNews 3.0.0](axe/apps.md) | Android · AXE | ? | ? | Asks for a Miniflux server first. None was available. |
+| [GeauxWeather 1.0.25](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a city and got its current weather and the curve of the day. |
+| [InterTune 0.13.7](axe/apps.md) | Android · AXE | ? | ? | Finished the introduction and loaded the start page with pictures. No song was played. |
+| [Life RPG 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Finished the introduction and added a task to the list. |
+| [MapFlip 1.5.6](axe/apps.md) | Android · AXE | ? | ✓ | Turned a link of Apple Maps into coordinates. |
+| [News Provider 2.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Added a news feed over the network and read an entry. |
+| [Office Break 0.10.0](axe/apps.md) | Android · AXE | ? | ✓ | Chose the kind of breaks and started the timer. |
+| [S File Encryptor 3.2.1](axe/apps.md) | Android · AXE | ? | ? | Confirmed its notice and opened the main page. No file was encrypted. |
+| [SportWetter 0.9.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a city, it showed warnings and a rating for running. |
+| [SynSound 1.0.10](axe/apps.md) | Android · AXE | ? | ? | Opened the equalizer page. No sound was recorded or changed. |
+| [TuneFriend 2.49](axe/apps.md) | Android · AXE | ? | ? | Asks for a music server first. None was available. |
 
 ## macOS apps
 
