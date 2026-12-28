@@ -189,15 +189,19 @@ back, then saves one file and opens the same one. The window shows whether all c
 Run `sh tests/axe/sounds/sounds.sh ASSETS` with an empty assets directory.
 Package the four files uncompressed with the manifest and activity in `sounds/`.
 Run the app in an anyOS guest with audio and keep its serial log for one run.
-After the app shows **Passed**, save `44100-1.m4a` from its cache before discarding
-the guest. Check the log and file on the host with FFmpeg's `ffprobe` installed.
+After the app shows **Passed**, copy all five M4A files from its cache into
+a directory named `recordings`, keeping their original names. Check the
+log and files on the host with FFmpeg's `ffprobe` installed.
 
 ```sh
-python3 tests/axe/sounds/check.py verify.log 44100-1.m4a
+python3 tests/axe/sounds/check.py verify.log recordings
 ```
 
-All five recordings must have increasing timestamps. The mono case requests
-HE-AAC. The encoder writes AAC-LC, so the file must identify the track as LC.
+The directory check verifies the AAC-LC profile, sample rate, channel count,
+duration, packet count and increasing packet timestamps in every file.
+The mono case requests HE-AAC but saves AAC-LC. For older runs that kept
+only that file, pass `44100-1.m4a` instead of the directory. This checks
+the guest log for all five cases and the saved packets for mono only.
 
 ### ISO regression check for Codec2
 
