@@ -1,14 +1,14 @@
 //! One file with keys on an exFAT volume in memory
 use super::disk::Disk;
 use super::import::import;
-use super::merge::merge;
+use super::merge::{merge, steps};
 use super::{writer, Owner};
 use crate::fs::file::FileFlags;
 use crate::fs::exfat::links_test::{self, Random};
 use crate::fs::vfs::{self, extent_test::{on_test_disk, on_test_volume, remount, MOUNT}, FsError};
 use crate::kunit::TestContext;
 use crate::sync::spinlock::Spinlock;
-use alloc::{format, vec, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 use libregstore::Found;
 
@@ -81,6 +81,19 @@ fn stays() -> Result<Vec<bool>, u32> {
     Ok(vec![empty && !again, limited, quiet && waits && seen, same, lost, errors, damaged])
 }
 
+/// Takes all of the free space. Returns the file that has it.
+fn fill() -> Result<String, u32> {
+    let path = format!("{MOUNT}/rest");
+    let flags = FileFlags { write: true, create: true, ..FileFlags::READ_ONLY };
+    let fd = vfs::open_posix(&path, flags, None).map_err(|_| 1u32)?;
+    let (mut size, mut step) = (0u64, 1u64 << 20);
+    while step >= 512 {
+        if vfs::ftruncate_to(fd, size + step).is_ok() { size += step } else { step /= 2 }
+    }
+    let _ = vfs::close(fd);
+    Ok(path)
+}
+
 /// On a full disk nothing is accepted that cannot be stored, and removing
 /// makes room again.
 fn full() -> Result<Vec<bool>, u32> {
@@ -94,13 +107,7 @@ fn full() -> Result<Vec<bool>, u32> {
         put(&disk, &format!("K8\\Vlong{i}"), &long)?;
     }
     let grows = disk.commit().is_ok() && vfs::stat(&path).is_ok_and(|s| s.size > 1 << 20);
-    let flags = FileFlags { write: true, create: true, ..FileFlags::READ_ONLY };
-    let fd = vfs::open_posix(&format!("{MOUNT}/rest"), flags, None).map_err(|_| 1u32)?;
-    let (mut size, mut step) = (0u64, 1u64 << 20);
-    while step >= 512 {
-        if vfs::ftruncate_to(fd, size + step).is_ok() { size += step } else { step /= 2 }
-    }
-    let _ = vfs::close(fd);
+    fill()?;
     let data = [7u8; 3000];
     let mut count = 0;
     let end = loop {
@@ -156,29 +163,97 @@ fn takes_over() -> Result<Vec<bool>, u32> {
     Ok(vec![begins, !empty && count == [2, 3, 1], found, other, stay])
 }
 
-/// `HKLM\\SYSTEM` of 32-bit programs joins that of the others.
+const OLD: &str = "K800000023\\KSYSTEM";
+const NEW: &str = "K800000026\\KSYSTEM";
+
+/// Two registries with something that only one has, and with something in both
+fn two_systems(disk: &Disk, long: &[u8]) -> Result<(), u32> {
+    for key in ["K800000023", OLD, "K800000023\\KSOFTWARE", "K800000026", NEW] {
+        make(disk, key)?;
+    }
+    for (root, key) in [(OLD, "\\KBoth"), (OLD, "\\KOnly"), (OLD, "\\KOnly\\KBelow"), (OLD, "\\KOpen"), (OLD, "\\KOpen\\KIn"),
+        (NEW, "\\Kboth"), (NEW, "\\KOpen")] {
+        make(disk, &format!("{root}{key}"))?;
+    }
+    for (key, data) in [("KBoth\\Vsame", &b"32"[..]), ("KBoth\\Vmore", b"32"), ("KOnly\\S", b"list"), ("KOnly\\KBelow\\V", long),
+        ("KOpen\\S", b"wide"), ("KOpen\\VEvil", b"32")] {
+        put(disk, &format!("{OLD}\\{key}"), data)?;
+    }
+    put(disk, &format!("{NEW}\\KBoth\\Vsame"), b"64")
+}
+fn one_system(disk: &Disk, long: &[u8]) -> bool {
+    let new = |name: &str| get(disk, &format!("{NEW}\\{name}"));
+    let is = |name: &str, data: &[u8]| new(name).as_deref() == Ok(data);
+    is("KBoth\\Vsame", b"64") && is("KBoth\\Vmore", b"32") && is("KOnly\\S", b"list") && is("KOnly\\KBelow\\V", long)
+        && new("KOpen\\S") == Err(2) && new("KOpen\\VEvil") == Err(2)
+        && disk.read(|h| h.find(format!("{NEW}\\KOpen\\KIn").as_bytes())).is_err()
+}
+
+/// Stopped before each of its changes, with everything before it stored, the
+/// next start gets the same result. No key is there without its access list.
+fn joins_again() -> Result<Vec<bool>, u32> {
+    let long = vec![7u8; 9000];
+    let (mut same, mut listed, mut stops) = (true, true, 0);
+    loop {
+        let path = format!("{MOUNT}/stop{stops}");
+        let (disk, _) = Disk::open(&path, LIMIT)?;
+        two_systems(&disk, &long)?;
+        disk.complete()?;
+        let mut left = stops;
+        let result = steps(&disk, &mut || if left == 0 { Err(1) } else { left -= 1; Ok(()) });
+        disk.commit()?;
+        drop(disk);
+        let (disk, _) = Disk::open(&path, LIMIT)?;
+        let there = disk.read(|h| h.find(format!("{NEW}\\KOnly").as_bytes())).is_ok();
+        listed &= !there || get(&disk, &format!("{NEW}\\KOnly\\S")).as_deref() == Ok(b"list");
+        merge(&disk)?;
+        same &= one_system(&disk, &long);
+        drop(disk);
+        vfs::delete(&path).map_err(|_| 1u32)?;
+        match result {
+            Ok(_) => break,
+            Err(1) if stops < 100 => stops += 1,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(vec![stops > 5, same, listed])
+}
+
+/// Without room the registry stays usable, and the step succeeds later.
+fn joins_full() -> Result<Vec<bool>, u32> {
+    let path = format!("{MOUNT}/tight");
+    let (disk, _) = Disk::open(&path, LIMIT)?;
+    let long = vec![7u8; 9000];
+    two_systems(&disk, &long)?;
+    let large = vec![9u8; 70_000];
+    for i in 0..10 {
+        put(&disk, &format!("{OLD}\\KOnly\\Vlarge{i}"), &large)?;
+    }
+    disk.complete()?;
+    let rest = fill()?;
+    let refused = merge(&disk) == Err(112);
+    let _ = disk.commit();
+    drop(disk);
+    let (disk, _) = Disk::open(&path, LIMIT)?;
+    let usable = get(&disk, &format!("{NEW}\\KBoth\\Vsame"))? == b"64" && get(&disk, &format!("{OLD}\\KOnly\\Vlarge9"))? == large
+        && !disk.merged();
+    vfs::delete(&rest).map_err(|_| 1u32)?;
+    merge(&disk)?;
+    disk.set_merged()?;
+    let done = one_system(&disk, &long) && (0..10).all(|i| get(&disk, &format!("{NEW}\\KOnly\\Vlarge{i}")).as_ref() == Ok(&large));
+    Ok(vec![refused, usable, done])
+}
+
+/// `HKLM\SYSTEM` of 32-bit programs joins that of the others.
 fn joins() -> Result<Vec<bool>, u32> {
     let path = format!("{MOUNT}/joined");
     let (disk, _) = Disk::open(&path, LIMIT)?;
     let nothing = merge(&disk)? == [0, 0];
-    const OLD: &str = "K800000023\\KSYSTEM";
-    const NEW: &str = "K800000026\\KSYSTEM";
-    for key in ["K800000023", OLD, "K800000023\\KSOFTWARE", "K800000026", NEW] {
-        make(&disk, key)?;
-    }
-    for (root, key) in [(OLD, "\\KBoth"), (OLD, "\\KOnly"), (OLD, "\\KOnly\\KBelow"), (OLD, "\\KOpen"), (OLD, "\\KOpen\\KIn"),
-        (NEW, "\\Kboth"), (NEW, "\\KOpen")] {
-        make(&disk, &format!("{root}{key}"))?;
-    }
+    let long = vec![7u8; 9000];
+    two_systems(&disk, &long)?;
     for n in 0..200 {
         make(&disk, &format!("{OLD}\\KMany{n:03}"))?;
     }
-    let long = vec![7u8; 9000];
-    for (key, data) in [("KBoth\\Vsame", &b"32"[..]), ("KBoth\\Vmore", b"32"), ("KOnly\\S", b"list"), ("KOnly\\KBelow\\V", &long),
-        ("KOpen\\S", b"wide"), ("KOpen\\VEvil", b"32")] {
-        put(&disk, &format!("{OLD}\\{key}"), data)?;
-    }
-    put(&disk, &format!("{NEW}\\KBoth\\Vsame"), b"64")?;
     let count = merge(&disk)?;
     let new = |name: &str| get(&disk, &format!("{NEW}\\{name}"));
     let kept = new("KBoth\\Vsame")? == b"64" && new("KBoth\\Vmore")? == b"32";
@@ -448,4 +523,6 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "not those of others", "the old files stay"], takes_over);
     run("joins", &["nothing to join is no error", "it counts what it copies", "values of the other key stay", "keys, values and lists are there",
         "an open key gives nothing to one that is there", "the old keys stay", "it happens once"], joins);
+    run("joins again", &["it was stopped at each change", "the next start gets the same result", "a key is never there without its list"], joins_again);
+    run("joins on a full disk", &["a full disk refuses it", "both registries stay as they were", "with room it succeeds"], joins_full);
 }

@@ -151,7 +151,7 @@ Focus: Extend. More Windows, Mac and Linux programs work, and more games ([how r
 - **Windows games:** Age of Mythology: Extended Edition from Steam starts and plays, with saving and loading. In our test in a virtual machine with a fast graphics card it reached 16 to 31 pictures per second at 1920×1080, depending on the map.
 - **Microsoft Excel can open workbooks through its Browse button.** Before, it stopped responding. Creating a blank workbook still does nothing without a signed-in account.
 - **File dialogs understand a typed folder or path.** A folder opens, a full path is used as it is, and a folder that does not exist gives a message instead of a file in the wrong place.
-- **32-bit and 64-bit Windows programs see the same system settings in the registry**, as on Windows. What 32-bit programs stored there earlier is taken over once.
+- **32-bit and 64-bit Windows programs see the same system settings in the registry**, as on Windows. What 32-bit programs stored there earlier is taken over once. If you go back to an older version of anyOS, its 32-bit programs see their settings from before the update, but not what changed since.
 
 ## 0.5.6915 (2026-12-27)
 

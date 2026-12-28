@@ -27,6 +27,8 @@ access after an update, the kernel (`hives/merge.rs`) copies what only that one
 has. Values that are already there win, and a key with its own access list gives
 nothing to one that exists. The former keys stay in the file, but nothing reads
 them. If the step is interrupted, it begins again.
+An older version of anyOS still finds the former keys, but not what changed
+since. What it adds there is not taken over again.
 
 `tests/compat/windows_shared_system.c` checks this in both widths, and the
 KUnit suite `joins` the takeover.
