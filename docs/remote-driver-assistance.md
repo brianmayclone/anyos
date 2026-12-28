@@ -374,13 +374,30 @@ own driver for the device.
   that nobody changes one by accident.
 - **Files.** Only the kernel writes them, in a folder of its own that updates
   leave alone, with signature and permission. It checks both at every start.
-- **After a crash** the driver is blocked, as with drivers of the owner
-  (`drivers/module/trial.rs`), and does not load again by itself.
+- **After a crash** in the code of a driver, that one is blocked at once. If the
+  computer stopped before the start had proved itself and nobody knows why, which
+  can also be a power cut, the start is counted on the disk. The second time in
+  a row blocks the driver that was added last, the next time all of them. A
+  start that proved itself sets the count back. A blocked driver never loads by
+  itself. An administrator can try it once more or remove it.
+- **After that** anyOS says once after the sign-in, in plain words, which device
+  does not work because of it. The start menu has a start without these drivers.
+- **Taking back.** An update can bring a list of checksums that are never loaded,
+  and another key.
 - **When anyOS has its own driver** for the device and it is proved, that one is
   used and the kept file is removed. An unproved driver of anyOS does not
   replace one that works.
-- The person at the computer sees at the end which drivers stay, and can remove
-  them in the settings.
+- **The person decides.** The page with the results asks which drivers stay. The
+  default is that none does. Later an administrator can remove them.
+- **The number of the computer** is made by the kernel when a driver stays for the
+  first time. Only the kernel can read the file. A new installation gets another
+  one, and older permissions then count for nothing.
+- Drivers for disks stay excluded.
+- The code is `own.rs`, made more general, and not a second copy. For drivers of
+  the owner nothing changes. It has a build switch of its own, off until it is
+  finished and tested. The user decided on 28 December 2026 that stable versions
+  may then load such drivers, if they are signed for exactly this computer.
+  Trying new ones stays with Testing versions.
 
 Drivers of visits are kept in a separate private repository, `anyos-drivers`.
 Its README has the structure. They are not published there and not part of
