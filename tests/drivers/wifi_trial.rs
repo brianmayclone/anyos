@@ -91,3 +91,21 @@ fn explicit_trial_wins_in_both_pci_orders() {
     assert!(!trial::permitted(None, Some(CARD), false));
     assert!(!trial::permitted(Some(CARD), None, true));
 }
+
+#[path = "../../drivers/network/wlan/startup.rs"]
+mod startup;
+
+#[test]
+fn vendor_table_match_does_not_authorize_another_board() {
+    use startup::{policy, Startup::*};
+    assert_eq!(policy(0x10ec, 0xb85b), Disabled);
+    for id in 0..=u16::MAX {
+        let expected = match id {
+            0xb852 | 0xc852 => Trial,
+            0x8922 => Automatic,
+            _ => Disabled,
+        };
+        assert_eq!(policy(0x10ec, id), expected);
+        assert_eq!(policy(0x8086, id), Disabled);
+    }
+}

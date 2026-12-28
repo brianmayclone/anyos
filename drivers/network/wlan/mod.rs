@@ -5,6 +5,8 @@
 //! driver callbacks arrive on the worker.
 #[path = "../iwl_wifi/softmac.rs"]
 mod softmac;
+mod startup;
+use startup::{policy, Startup};
 
 use super::dma_domain::Remappers;
 use crate::drivers::hal;
@@ -464,13 +466,17 @@ static UNITS: Spinlock<Option<Remappers<'static>>> = Spinlock::new(None);
 
 /// Only offer a registered station driver, never the receive-only diagnostic.
 pub(crate) fn can_try(p: &pci::PciDevice) -> bool {
-    matches!((p.vendor_id, p.device_id), (0x10ec, 0xb852 | 0xc852))
+    policy(p.vendor_id, p.device_id) == Startup::Trial
         && !unsafe { wlan_supported(&describe(p)) }.is_null()
 }
 
-// The RTL8922AE has passed association and data transfer on a physical card.
+// Apply the same restrictions at boot, after sleep and after Windows exits.
 fn allowed(p: &pci::PciDevice) -> bool {
-    super::selection::permitted(p, (p.vendor_id, p.device_id) == (0x10ec, 0x8922))
+    match policy(p.vendor_id, p.device_id) {
+        Startup::Disabled => false,
+        Startup::Trial => super::selection::selected(p),
+        Startup::Automatic => super::selection::permitted(p, true),
+    }
 }
 
 /// Run once after the root filesystem is mounted.
