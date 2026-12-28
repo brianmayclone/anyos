@@ -30,7 +30,13 @@ x86_process *x86_process_create(const x86_config *config) {
     Config::Set(Config::CONFIG_TSOENABLED, config->unordered ? "0" : "1");
     Config::Set(Config::CONFIG_X87REDUCEDPRECISION, config->short_x87 ? "1" : "0");
     auto *process = new x86_process(*config);
-    process->core = FEXCore::Context::Context::CreateNewContext(FEX::FetchHostFeatures(config->wide));
+    auto features = FEX::FetchHostFeatures(config->wide);
+    // LDAPUR waits like LDAR on several Cortex cores, ARM erratum 3877900, and
+    // loads after stores take nine times as long then. The list of these cores
+    // does not help, since a virtual machine may give all cores one identity.
+    // LDAPR is as fast everywhere and only needs the address in one register.
+    features.SupportsTSOImm9 = false;
+    process->core = FEXCore::Context::Context::CreateNewContext(features);
     process->core->SetSignalDelegator(&process->signals);
     process->core->SetSyscallHandler(&process->calls);
     if (!process->core->InitCore()) {
