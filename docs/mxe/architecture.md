@@ -123,6 +123,18 @@ runs shaders as processor code by itself.
 | Compiled shaders to SPIR-V | [`metal/air.cpp`](../../system/mxe/metal/air.cpp) |
 | Shaders as text to compiled ones | [`msl`](../../system/mxe/msl) |
 
+Heap buffers are views into one Vulkan buffer per heap. CPU pointers,
+GPU addresses and encoder offsets include the placement offset. Reference
+counts on 64 KiB pages let intersecting views share memory and account
+for overlapping pages only once. Automatic buffers take the first free
+span and release it on destruction or `makeAliasable`.
+
+Placement textures use the linear buffer texture path for single-sample
+2D RGBA8/BGRA8 (including sRGB), RGBA16Float and RGBA32Float without
+mipmaps or arrays. Other placement formats and sparse heaps are unsupported.
+Automatic textures still allocate separately and count against heap capacity.
+Heap size is bounded by the device's maximum buffer length.
+
 An indirect command buffer (ICB) records compute dispatches or direct and
 indexed draws on the CPU. Execution expands the selected range into ordinary
 commands and restores the parent encoder's pipeline and resource bindings.

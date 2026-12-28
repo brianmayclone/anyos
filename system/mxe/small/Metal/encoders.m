@@ -36,11 +36,18 @@
 - (void)endEncoding { } - (void)insertDebugSignpost:(NSString *)s { } - (void)pushDebugGroup:(NSString *)s { } - (void)popDebugGroup { } - (void)updateFence:(id)f { } - (void)waitForFence:(id)f { } - (void)useResource:(id)r usage:(NSUInteger)u { [_commands keep:r]; } - (void)useResources:(const id *)r count:(NSUInteger)n usage:(NSUInteger)u { for (NSUInteger i = 0; i < n; i++) [_commands keep:r[i]]; } - (void)useHeap:(id)h { } - (void)memoryBarrierWithScope:(NSUInteger)s { } - (void)memoryBarrierWithResources:(const id *)r count:(NSUInteger)n { }
 @end
 
-#define SLOT(b, o) (MXEMetalSlot){(b) ? ((MXEBuffer *)(b))->handle : 0, (o)}
+// Heap views share one Vulkan buffer. The public offsets are view-relative.
+static MXEMetalSlot SLOT(MXEBuffer *b, NSUInteger o) {
+  if (!b || (b->_borrowed && o >= b->_length)) return (MXEMetalSlot){0,0};
+  return (MXEMetalSlot){b->handle, b->_heapOffset + o};
+}
+static BOOL fitsView(MXEBuffer *b, NSUInteger o, NSUInteger n) {
+  return b && (!b->_borrowed || (o <= b->_length && n <= b->_length - o));
+}
 @implementation MXEBlitEncoder
 static void copies(MXEEncoder *e, MXEMetalCopy m, id a, id b) { [e->_commands keep:a]; [e->_commands keep:b]; CALL(COPY, e->_commands->handle, &m, 0, 0); }
 #define THREE(p, x, y, z) p[0] = (uint32_t)(x); p[1] = (uint32_t)(y); p[2] = (uint32_t)(z)
-- (void)copyFromBuffer:(MXEBuffer *)a sourceOffset:(NSUInteger)o toBuffer:(MXEBuffer *)b destinationOffset:(NSUInteger)p size:(NSUInteger)n { MXEMetalCopy m = {MXE_COPY_BUFFER}; m.from = SLOT(a, o); m.to = SLOT(b, p); m.bytes = n; copies(self, m, a, b); } - (void)fillBuffer:(MXEBuffer *)b range:(NSRange)r value:(uint8_t)v { MXEMetalCopy m = {MXE_COPY_FILL, v}; m.to = SLOT(b, r.location); m.bytes = r.length; copies(self, m, b, nil); }
+- (void)copyFromBuffer:(MXEBuffer *)a sourceOffset:(NSUInteger)o toBuffer:(MXEBuffer *)b destinationOffset:(NSUInteger)p size:(NSUInteger)n { if (!fitsView(a, o, n) || !fitsView(b, p, n)) return; MXEMetalCopy m = {MXE_COPY_BUFFER}; m.from = SLOT(a, o); m.to = SLOT(b, p); m.bytes = n; copies(self, m, a, b); } - (void)fillBuffer:(MXEBuffer *)b range:(NSRange)r value:(uint8_t)v { if (!fitsView(b, r.location, r.length)) return; MXEMetalCopy m = {MXE_COPY_FILL, v}; m.to = SLOT(b, r.location); m.bytes = r.length; copies(self, m, b, nil); }
 - (void)copyFromBuffer:(MXEBuffer *)a sourceOffset:(NSUInteger)o sourceBytesPerRow:(NSUInteger)r sourceBytesPerImage:(NSUInteger)i sourceSize:(MTLSize)s toTexture:(MXETexture *)t destinationSlice:(NSUInteger)l destinationLevel:(NSUInteger)v destinationOrigin:(MTLOrigin)p options:(NSUInteger)w { MXEMetalCopy m = {MXE_COPY_IN}; m.from = SLOT(a, o); m.row = r; m.image = s.depth > 1 ? i : 0; m.to_texture = t->handle; THREE(m.size, s.width, s.height, s.depth); THREE(m.to_at, p.x, p.y, p.z); m.to_mipmap = (uint32_t)v; m.to_layer = (uint32_t)l; copies(self, m, a, t); }
 - (void)copyFromBuffer:(MXEBuffer *)a sourceOffset:(NSUInteger)o sourceBytesPerRow:(NSUInteger)r sourceBytesPerImage:(NSUInteger)i sourceSize:(MTLSize)s toTexture:(MXETexture *)t destinationSlice:(NSUInteger)l destinationLevel:(NSUInteger)v destinationOrigin:(MTLOrigin)p { [self copyFromBuffer:a sourceOffset:o sourceBytesPerRow:r sourceBytesPerImage:i sourceSize:s toTexture:t destinationSlice:l destinationLevel:v destinationOrigin:p options:0]; }
 - (void)copyFromTexture:(MXETexture *)t sourceSlice:(NSUInteger)l sourceLevel:(NSUInteger)v sourceOrigin:(MTLOrigin)p sourceSize:(MTLSize)s toBuffer:(MXEBuffer *)b destinationOffset:(NSUInteger)o destinationBytesPerRow:(NSUInteger)r destinationBytesPerImage:(NSUInteger)i options:(NSUInteger)w { MXEMetalCopy m = {MXE_COPY_OUT}; m.to = SLOT(b, o); m.row = r; m.image = s.depth > 1 ? i : 0; m.from_texture = t->handle; THREE(m.size, s.width, s.height, s.depth); THREE(m.from_at, p.x, p.y, p.z); m.from_mipmap = (uint32_t)v; m.from_layer = (uint32_t)l; copies(self, m, t, b); }
@@ -52,9 +59,14 @@ static void copies(MXEEncoder *e, MXEMetalCopy m, id a, id b) { [e->_commands ke
 
 @implementation MXEStateEncoder
 static MXEMetalStage *stage(MXEStateEncoder *e, int s) { return s < 2 ? &e->_state.stages[s] : &e->_tiles; }  // vertex or kernel, fragment, tile
-static void put_offset(MXEStateEncoder *e, int s, NSUInteger o, NSUInteger i) { if (i <= 30) stage(e, s)->buffers[i].offset = o; }
-static void put_buffer(MXEStateEncoder *e, int s, MXEBuffer *b, NSUInteger o, NSUInteger i) { if (i > 30) return; [e->_commands keep:b]; if (s < 2) e->_args.buffers[s][i] = b; stage(e, s)->buffers[i] = SLOT(b, o); }
-static void put_bytes(MXEStateEncoder *e, int s, const void *p, NSUInteger n, NSUInteger i) { if (s < 2 && i <= 30) e->_args.buffers[s][i] = nil; if (i <= 30) CALL(BYTES, e->_commands->handle, p, n, &stage(e, s)->buffers[i]); }
+static void put_offset(MXEStateEncoder *e, int s, NSUInteger o, NSUInteger i) {
+  if (i > 30) return;
+  MXEBuffer *b = e->_args.buffers[s][i];
+  if (b) stage(e, s)->buffers[i] = SLOT(b, o);
+  else stage(e, s)->buffers[i].offset = o;
+}
+static void put_buffer(MXEStateEncoder *e, int s, MXEBuffer *b, NSUInteger o, NSUInteger i) { if (i > 30) return; [e->_commands keep:b]; e->_args.buffers[s][i] = b; stage(e, s)->buffers[i] = SLOT(b, o); }
+static void put_bytes(MXEStateEncoder *e, int s, const void *p, NSUInteger n, NSUInteger i) { if (i <= 30) e->_args.buffers[s][i] = nil; if (i <= 30) CALL(BYTES, e->_commands->handle, p, n, &stage(e, s)->buffers[i]); }
 static void put_texture(MXEStateEncoder *e, int s, MXETexture *t, NSUInteger i) { if (i > 127) return; [e->_commands keep:t]; stage(e, s)->textures[i] = t ? t->handle : 0; } static void put_sampler(MXEStateEncoder *e, int s, MXEMetalObject *x, NSUInteger i) { if (i > 15) return; [e->_commands keep:x]; stage(e, s)->samplers[i] = x ? x->handle : 0; }
 @end
 // The same calls for a kernel, a vertex function and a fragment function.
@@ -64,7 +76,7 @@ static void put_texture(MXEStateEncoder *e, int s, MXETexture *t, NSUInteger i) 
 - (void)set##Name##SamplerState:(id)x atIndex:(NSUInteger)i { put_sampler(self, s, x, i); } - (void)set##Name##SamplerStates:(const id *)x withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) put_sampler(self, s, x[i], r.location + i); } - (void)set##Name##SamplerState:(id)x lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { put_sampler(self, s, x, i); }
 
 @implementation MXEComputeEncoder
-- (void)setBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { if (i <= 30) _state.stages[0].buffers[i].offset = o; } - (NSUInteger)dispatchType { return 0; }
+- (void)setBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { put_offset(self, 0, o, i); } - (NSUInteger)dispatchType { return 0; }
 - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i { put_buffer(self, 0, b, o, i); } - (void)setBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i { put_bytes(self, 0, p, n, i); } - (void)setBuffers:(const id *)b offsets:(const NSUInteger *)o withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) put_buffer(self, 0, b[i], o[i], r.location + i); }
 - (void)setTexture:(id)t atIndex:(NSUInteger)i { put_texture(self, 0, t, i); } - (void)setTextures:(const id *)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) put_texture(self, 0, t[i], r.location + i); } - (void)setSamplerState:(id)x atIndex:(NSUInteger)i { put_sampler(self, 0, x, i); } - (void)setSamplerStates:(const id *)x withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) put_sampler(self, 0, x[i], r.location + i); }
 - (void)setComputePipelineState:(MXEPipelineState *)p { _args.pipeline = p; _indirect = p && p->_indirect; [_commands keep:p]; _state.pipeline = p ? p->handle : 0; } - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { if (i <= 30) _state.group_memory[i] = (uint32_t)n; }

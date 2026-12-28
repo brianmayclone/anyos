@@ -169,9 +169,11 @@ MXEMetalState *MXEBoundState(MXEStateEncoder *e, MXEMetalState *scratch) {
       MXEBuffer *table = e->_args.buffers[stage][b.buffer];
       MXEMetalSlot slot = scratch->stages[stage].buffers[b.buffer];
       MXEMetalObject *resource = nil;
-      if (table && slot.object == table->handle && slot.offset <= table->_length &&
-          b.offset < table->_length - slot.offset)
-        resource = [table->_resources objectForKey:@(slot.offset + b.offset)];
+      if (table && slot.object == table->handle && slot.offset >= table->_heapOffset) {
+        NSUInteger relative = slot.offset - table->_heapOffset;
+        if (relative <= table->_length && b.offset < table->_length - relative)
+          resource = [table->_resources objectForKey:@(relative + b.offset)];
+      }
       // Different encoders may interpret the same bytes differently. Never
       // forward a texture handle as a sampler or a sampler as an image.
       if (![resource isKindOfClass:b.kind == Image ? [MXETexture class] : [MXESampler class]]) resource = nil;
