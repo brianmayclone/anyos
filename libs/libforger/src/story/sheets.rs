@@ -1,6 +1,6 @@
 //! Twelve pages about a sun in a ring that somebody hid in the hills.
 
-pub const SHEETS: [&str; 12] = [
+pub static SHEETS: [&str; 12] = [
     "Page 1. They have locked the drawer. They have not locked my head. I write it all down again, and I put every page in another place. Whoever finds all of them has at least walked a good deal, and that helps with thinking. Veit.",
     "Page 2. A question from a child in Birkfeld: What is the sun made of? Of almost nothing, I said, but of a great deal of it. The child was content. I have not slept since.",
     "Page 3. Two small things that do not want to touch. You have to throw them at each other so hard that they forget what they wanted. Then they stay together, and a little is left over. That little is light.",

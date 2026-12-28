@@ -343,7 +343,7 @@ pub fn burning(logs: u8) -> Id {
 
 /// The name of a material.
 pub fn name(id: Id) -> &'static str {
-    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread", "Cement"];
+    static NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread", "Cement"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     if TECH.contains(&id) {
         return TECH_NAMES[(id - DESK) as usize];
@@ -643,7 +643,7 @@ pub enum MaterialKind {
     Unbreakable,
 }
 
-pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
+pub static BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Air",
     "Stone",
     "Dirt",

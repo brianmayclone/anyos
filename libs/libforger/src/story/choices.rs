@@ -34,7 +34,7 @@ pub const AMBITION: u8 = 11;
 /// Questions with a place of their own in saves. Later ones are kept as notes.
 pub const KEPT: usize = 9;
 
-pub const CHOICES: [Choice; 12] = [
+pub static CHOICES: [Choice; 12] = [
     Choice { ask: "Who gets the last coal?", ways: &[
         way("The village", "The houses stay warm. The boiler freezes and needs new parts.", &[(Mara, 3), (Jorin, -2)]),
         way("The engine", "It can run sooner. One family will not stay.", &[(Jorin, 3), (Mara, -2)]),

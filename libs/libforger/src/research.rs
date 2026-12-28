@@ -62,7 +62,7 @@ const fn about(topic: Topic, name: &'static str, hint: &'static str, after: &'st
     Study { topic, name, hint, after, samples, deeds }
 }
 
-pub const STUDIES: [Study; 16] = [
+pub static STUDIES: [Study; 16] = [
     about(Metals, "Metals", "Compare ores and what the flame makes of them.", &[], &[(block::IRON_ORE, 12), (block::IRON, 6), (block::COAL_ORE, 12)], &[]),
     about(Steam, "Steam", "Learn from an engine at work.", &[Metals], &[(block::IRON, 12), (block::COAL_ORE, 24)], &[(Deed::SteamWay, 3)]),
     about(Currents, "Currents", "Keep a line under power and watch it.", &[Metals], &[(block::CABLE, 40), (block::BATTERY, 4), (block::LAMP, 8)], &[(Deed::PowerHours, 2)]),

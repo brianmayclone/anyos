@@ -39,7 +39,7 @@ pub struct Goal {
     reached: fn(&Facts) -> bool,
 }
 
-pub const GOALS: [Goal; 23] = [
+pub static GOALS: [Goal; 23] = [
     Goal { name: "The first tree", hint: "Hold the left button on a trunk and collect a log.", reached: |f| (f.count)(block::WOOD_LOG) > 0 },
     Goal { name: "Planks", hint: "Open the supplies with E and make planks from a log.", reached: |f| (f.count)(block::WOOD_PLANKS) > 0 },
     Goal { name: "A workbench", hint: "Make a workbench from planks and put it down with the right button.", reached: |f| f.bench },

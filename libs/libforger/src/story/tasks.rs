@@ -259,7 +259,7 @@ const FUSION: u8 = 15;
 /// Both ways to the north are marked.
 pub const STAKES: u8 = 44;
 
-pub const CHAPTERS: [&str; 8] = ["End of the line", "Silent tracks", "What a village is worth", "The first light", "The line to the north", "The stone that glows", "High water", "A sun in a ring"];
+pub static CHAPTERS: [&str; 8] = ["End of the line", "Silent tracks", "What a village is worth", "The first light", "The line to the north", "The stone that glows", "High water", "A sun in a ring"];
 
 const fn main(number: u8, chapter: u8, name: &'static str, hint: &'static str, after: &'static [u8], needs: &'static [Need]) -> Task {
     Task { number, chapter, side: false, name, hint, after, only: None, needs, trust: &[], gift: None, told: None }
@@ -302,7 +302,7 @@ pub fn by_number(n: u8) -> Option<&'static Task> {
 
 use Need::*;
 
-pub const TASKS: [Task; 81] = [
+pub static TASKS: [Task; 81] = [
     // Chapter 1: the end of the line.
     main(0, 1, "The last train", "The line ends here. Make a workbench and torches before it gets dark.", &[], &[Stand(block::WORKBENCH, 1), Stand(block::TORCH, 2)]).by(Mara, "You came on the last train. There will be no other: somebody has taken up the rails. Make yourself a workbench and light before night falls."),
     main(1, 1, "An engine without rails", "Jorin wants to mend the boiler. Bring him iron and coal.", &[0], &[Bring(Jorin, block::IRON_ORE, 40), Bring(Jorin, block::COAL_ORE, 60)]).earns(&[(Jorin, 1)]).by(Jorin, "She has pulled forty years. Now her boiler is torn. Iron and coal, and I bring her back to life. Not that there is anywhere to go."),

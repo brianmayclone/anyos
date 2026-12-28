@@ -7,7 +7,7 @@ use super::tasks::{side, Task};
 use super::Who::*;
 use crate::block;
 
-pub const ERRANDS: [Task; 47] = [
+pub static ERRANDS: [Task; 47] = [
     side(90, 3, "The pages of the drawer", "Twelve pages lie in old towers and temples. Charts from chests and friends in the villages show the way there.", &[27], &[Pages(12)]).gives(block::DIAMOND_ORE, 24).earns(&[(Runa, 3)]).by(Runa, "I had a teacher. Veit. When the company locked the drawer with the drawing, Veit took the notes for it, twelve pages, and walked off into the hills. Not one of them ever turned up. Veit loved old towers, and hated it when somebody read along. If you come past one, look on the floor."),
     side(91, 2, "The yard on the slope", "Fence in a yard, put hay into it and win six animals with their favourite food. They stay where they are fed. Then stand in the middle.", &[6], &[Herd(6), Stand(block::FENCE, 24), Stand(block::HAY, 6)]).gives(block::WHEAT, 40).earns(&[(Mara, 1)]).by(Mara, "We had thirty sheep. In the first winter without a train we ate them, one after another, and gave each of them a name first. I would like to hear bleating again in the morning. Not to eat. Well. Not only to eat."),
     side(92, 3, "Wool for the winter", "Shear, milk and collect eggs, and bring it all to Mara.", &[91], &[Bring(Mara, block::WOOL, 30), Bring(Mara, block::MILK, 16), Bring(Mara, block::EGG, 20)]).gives(block::GOLD, 15).earns(&[(Mara, 2)]).by(Mara, "The women in the upper lane have knitting needles and nothing on them. Thirty bales of wool, and nobody here will be cold. If there is milk and a few eggs with it, I will bake. You have never eaten my cake. You will want to build a second railway."),

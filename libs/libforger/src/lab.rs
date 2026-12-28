@@ -120,7 +120,7 @@ const fn when(from: f32, needs: &'static [(Stuff, f32)], gives: &'static [(Stuff
     Reaction { needs, gives, from, rate, warms, gas }
 }
 
-pub const REACTIONS: [Reaction; 16] = [
+pub static REACTIONS: [Reaction; 16] = [
     // Neutral, and hot.
     when(0.0, &[(Acid, 1.0), (Lye, 1.0)], &[(Salt, 1.0), (Water, 1.0)], [0.9, 230.0, 0.1]),
     when(0.0, &[(Ash, 1.0), (Acid, 1.0)], &[(Fertilizer, 2.0)], [0.5, 25.0, 0.8]),
