@@ -1,7 +1,8 @@
 //! Every connection has its own thread, so that a slow reader does not keep the
 //! others waiting.
 
-use crate::{handle_request, SiteConfig};
+use crate::response::handle_request;
+use crate::sites::SiteConfig;
 use anyos_std::process::{sleep, Thread};
 use anyos_std::lock::Lock;
 use anyos_std::{net, Vec};
