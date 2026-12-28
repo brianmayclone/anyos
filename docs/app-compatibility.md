@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**588 app and platform combinations** · 216 Linux · 57 Windows · 281 Android · 34 macOS
+**595 app and platform combinations** · 216 Linux · 57 Windows · 288 Android · 34 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -608,6 +608,13 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [ScoreHub 1.22.0](axe/apps.md) | Android · AXE | ? | ? | Listed its games and opened one. No game was scored. |
 | [Scottish Tides 0.1.10](axe/apps.md) | Android · AXE | ? | ✓ | Showed the tides of a harbour for the day. |
 | [Sleep Noise 1.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a noise, it was in the recorded sound. Stopped it. |
+| [AgePony 5.4.1](axe/apps.md) | Android · AXE | ? | ? | Created a vault with a password. Nothing was encrypted with it. |
+| [CountAway 1.3.0](axe/apps.md) | Android · AXE | ? | ✓ | Added an event, the list counts the days to it. |
+| [Cubit 1.11.2](axe/apps.md) | Android · AXE | ? | ✓ | Played the first cube in 3D, free arrows left it and blocked ones bounced back. |
+| [Elite Memo Pro 1.3.0-alpha03](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note and saved it. |
+| [LimeLog 1.24.1](axe/apps.md) | Android · AXE | ? | ? | Opened as a guest up to the choice of the language. No training was recorded. |
+| [Notes Tech 3.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it is saved and shown. |
+| [Twig 1.19.1](axe/apps.md) | Android · AXE | ? | ? | Showed the folders of the app memory. It is not clear if a new folder was made. |
 
 ## macOS apps
 
