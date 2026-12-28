@@ -90,6 +90,43 @@ The translator, `libs/liba64`, is shared with AXE
   development computer under other load. Sound that came late: 19 parts before,
   3 after.
 
+## Loading a program
+
+[`dyld.rs`](../../system/mxe/runtime/src/dyld.rs) does what the dynamic linker of
+macOS does:
+
+1. It picks the code for the processor out of a universal file. The Intel half
+   runs if there is one, unless `MXE_ARCH=arm64` is set. A program protected by the
+   App Store is refused with a message.
+2. It maps the program and then every library it names, each one once. A library
+   that is missing ends the start, unless the program marks it as optional or it
+   is one of macOS: then only the functions in it are missing.
+3. `@executable_path` is the folder of the program and `@loader_path` that of
+   the image that asks. `@rpath` tries the run paths of the image that asks, then
+   those of the images that loaded it, then those of the program and of all others.
+4. Only when everything is mapped, it fills in the addresses, libraries first. An
+   image may use a name without saying which library has it.
+5. Constant data becomes read-only and the initializers run.
+
+A library opened later with `dlopen` goes the same way. If it fails halfway, the
+list of images is as before.
+
+Names of libSystem that belong to the host come from
+[`symbols.rs`](../../system/mxe/runtime/src/symbols.rs). Everything else is a real Mach-O
+library below `/System/mxe/root`, built by
+[`libraries.py`](../../system/mxe/libraries.py). XML is one example: libxml2, libxslt,
+libexslt and expat are the free originals, and Foundation reads XML with libxml2.
+
+Questions about the system (`sysctl`) are answered in
+[`sysctl.rs`](../../system/mxe/runtime/src/sys/sysctl.rs). Programs are told macOS 14.7,
+and the real number of processors and size of the memory.
+
+## Language
+
+Programs read the language of the desktop as `LANG`, which the `mxe` command sets
+([`language.rs`](../../libs/libmxecore/src/language.rs)). CoreFoundation picks the best
+translation that a program brings with it, and English if none fits.
+
 ## Short ways
 
 Some functions of libSystem are on the side of the program (`libmxe_quick.dylib`),
