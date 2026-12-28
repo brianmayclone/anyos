@@ -247,6 +247,19 @@ impl Control for AutoCompleteTextField {
             0
         };
         let scroll = self.scroll_for_cursor(cursor_px, w, font_size);
+        if focused && self.has_selection() {
+            let anchor_px = crate::draw::text_width_n_at(display, self.sel_anchor, font_size);
+            let accent = if b.style.accent != 0 { b.style.accent } else { tc.accent };
+            let pad = crate::theme::scale(3);
+            crate::draw::fill_rect(
+                &clipped,
+                text_x - scroll + anchor_px.min(cursor_px) as i32,
+                y + pad as i32,
+                anchor_px.abs_diff(cursor_px),
+                h.saturating_sub(2 * pad),
+                accent & 0x60FFFFFF,
+            );
+        }
         if display.is_empty() && !self.placeholder.is_empty() {
             crate::draw::draw_text_sized(
                 &clipped, text_x, ty, tc.text_secondary, &self.placeholder, font_size,
