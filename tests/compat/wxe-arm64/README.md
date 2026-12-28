@@ -191,6 +191,14 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The ARM64 virtual printer accepts `CreateDCW(L"WINSPOOL", L"anyOS EMF", 0, 0)`.
+StartDocW requires an explicit new output filename in DOCINFOW and no
+datatype or flags. StartPage records one A4 page at 96 dpi. Select drawing
+objects after StartPage. EndPage seals the EMF in memory and EndDoc writes
+it with CREATE_NEW. The probe checks invalid transitions, abort, an occupied
+filename and playback of the saved rectangle into a DIB. Multiple pages,
+physical devices, DEVMODE options and spooling are unsupported.
+
 The ARM64-only GdipAddPathString and GdipAddPathStringI exports trace
 closed polygon contours around the existing GDI bitmap glyphs at the
 requested size. They preserve holes but lack the original font splines

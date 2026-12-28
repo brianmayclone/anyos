@@ -185,6 +185,7 @@ IMPORTS = {
         "kernel32.dll": {"CreateFileW", "ReadFile", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
         "gdi32.dll": set("""
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
+            CreateDCW GetDeviceCaps StartDocW StartPage EndPage AbortDoc EndDoc GetEnhMetaFileW CreateSolidBrush Rectangle
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
             GdipGetPointCount GdipGetPathTypes GdipCloneFont

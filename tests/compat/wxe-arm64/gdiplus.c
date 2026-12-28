@@ -231,6 +231,42 @@ API int GdipDrawImageRectI(void *, void *, int, int, int, int);
 API int GdipRecordMetafileI(void *, int, const int *, int, const uint16_t *, void **);
 API int GdipGetHemfFromMetafile(void *, void **);
 API int GdipGetMetafileHeaderFromEmf(void *, U *);
+API void *CreateDCW(const uint16_t *, const uint16_t *, void *, void *);
+API int GetDeviceCaps(void *, int);
+API int StartDocW(void *, const void *);
+API int StartPage(void *);
+API int EndPage(void *);
+API int AbortDoc(void *);
+API int EndDoc(void *);
+API void *GetEnhMetaFileW(const uint16_t *);
+API void *CreateSolidBrush(U);
+API int Rectangle(void *, int, int, int, int);
+
+static void print_page(void *target, U *dst, const int *frame) {
+    uint16_t dir[260], name[260];
+    U n = GetTempPathW(260, dir);
+    CHECK(303, n && n < 260 && GetTempFileNameW(dir, L"emf", 0, name));
+    struct { int size; const uint16_t *title, *output, *type; U flags; } info =
+        {sizeof info, L"sample", name, 0, 0};
+    void *dc = CreateDCW(L"WINSPOOL", L"anyOS EMF", 0, 0);
+    CHECK(304, dc && GetDeviceCaps(dc, 2) == 2 && GetDeviceCaps(dc, 8) == 794);
+    CHECK(305, StartPage(dc) < 0 && StartDocW(target, &info) < 0);
+    CHECK(306, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && EndPage(dc) > 0);
+    CHECK(307, EndDoc(dc) < 0 && !GetEnhMetaFileW(name) && DeleteFileW(name));
+    CHECK(308, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && AbortDoc(dc) > 0);
+    CHECK(309, !DeleteFileW(name) && StartDocW(dc, &info) > 0 && StartDocW(dc, &info) < 0);
+    CHECK(310, StartPage(dc) > 0 && StartPage(dc) < 0 && EndDoc(dc) < 0);
+    void *brush = CreateSolidBrush(0xff), *old = SelectObject(dc, brush);
+    CHECK(311, brush && old && Rectangle(dc, 100, 100, 700, 1000));
+    CHECK(312, SelectObject(dc, old) == brush && DeleteObject(brush));
+    CHECK(313, EndPage(dc) > 0 && StartPage(dc) < 0 && EndDoc(dc) > 0 && DeleteDC(dc));
+    void *emf = GetEnhMetaFileW(name);
+    CHECK(314, emf && DeleteFileW(name));
+    for (int i = 0; i < W * H; ++i) dst[i] = 0xffffff;
+    CHECK(315, PlayEnhMetaFile(target, emf, frame) && DeleteEnhMetaFile(emf));
+    CHECK(316, (dst[H / 2 * W + W / 2] & 0xffffff) == 0xff0000 && dst[0] == 0xffffff);
+}
+
 
 static void metafile(void) {
     const int frame[] = {0, 0, W, H};
@@ -269,6 +305,7 @@ static void metafile(void) {
         }
         CHECK(147, DeleteEnhMetaFile(emf) && !GdipDisposeImage(meta));
     }
+    print_page(dc, bits, frame);
     CHECK(148, SelectObject(dc, old) == bitmap && DeleteObject(bitmap) && DeleteDC(dc));
 }
 
