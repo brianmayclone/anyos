@@ -80,10 +80,10 @@ pub(super) fn connect(state: &Rc<RefCell<Manager>>) {
             State::Pending => (
                 "wifi-cancel",
                 [
-                    t("Cancel Wi-Fi test", "WLAN-Test absagen"),
+                    t("Wi-Fi at next start", "WLAN beim Neustart"),
                     t(
-                        "Keep the current driver at the next start.",
-                        "Beim nächsten Start bleibt der bisherige Treiber aktiv.",
+                        "Keeping the current driver cancels the scheduled test.",
+                        "Mit „Beibehalten“ entfällt der geplante WLAN-Test.",
                     ),
                     t("Keep driver", "Beibehalten"),
                 ],

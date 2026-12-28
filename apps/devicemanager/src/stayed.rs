@@ -94,7 +94,7 @@ pub(super) fn confirm(state: &Rc<RefCell<Manager>>, owner: ui::Window, device: &
                 win.destroy();
                 state.borrow_mut().populate(true);
             } else {
-                info.set_text(t("Nothing was changed.", "Es wurde nichts geändert."));
+                info.set_text(t("Could not confirm the change. Refresh and check.", "Änderung nicht bestätigt. Bitte aktualisieren und prüfen."));
                 ok.set_enabled(true);
             }
         }));
