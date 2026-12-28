@@ -18,6 +18,7 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 mod battery;
+mod consumption;
 static SUPPLIES: Spinlock<battery::Sources> = Spinlock::new(battery::Sources::new());
 
 // ── Private Virtual Window ────────────────────────────────────────────────────
@@ -1065,6 +1066,8 @@ extern "C" {
     ) -> u32;
     fn anyos_power_stalled() -> u32;
     fn anyos_power_read(packs: *mut [u32; 5], online: *mut u32) -> u32;
+    /// Rate, voltage and capacity when new, as of the last reading
+    fn anyos_power_details(battery: u32, out: *mut [u32; 3]);
 }
 
 extern "C" fn read_ec_byte(offset: u8) -> u32 {
@@ -1080,6 +1083,30 @@ extern "C" fn write_ec_byte(offset: u8, value: u8) -> u32 {
 /// Does the firmware report the battery through its methods?
 static DYNAMIC: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+static METER: crate::sync::spinlock::Spinlock<consumption::Meter> =
+    crate::sync::spinlock::Spinlock::new(consumption::Meter::new());
+
+/// One line per battery at the start, and each minute without mains power
+fn log_consumption(packs: &[[u32; 5]], online: u32) {
+    use consumption::Known;
+    let now = super::pit::real_ms_since_boot() as u32;
+    let Some(average) = METER.lock().sample(now, packs, online) else { return };
+    let unit = |pack: &[u32; 5]| match pack[4] { 0 => "mW", 1 => "mA", _ => "(unknown unit) " };
+    for (i, pack) in packs.iter().enumerate().filter(|(_, p)| consumption::here(p)) {
+        let mut more = [u32::MAX; 3];
+        unsafe { anyos_power_details(i as u32, &mut more) };
+        let unit = unit(pack);
+        crate::serial_println!(
+            "[ACPI] battery {}: {} of {} {}h, {} when new, uses {} {} at {} mV{}",
+            i, Known(pack[2]), Known(pack[3]), unit, Known(more[2]), Known(more[0]), unit, Known(more[1]),
+            if online == 1 { ", mains power" } else { "" },
+        );
+    }
+    if let Some((rate, pack)) = average.zip(packs.iter().find(|p| consumption::here(p))) {
+        crate::serial_println!("[ACPI] battery: {} {} on average since mains power ended", rate, unit(pack));
+    }
+}
+
 /// Read batteries and adapter. True if the controller missed its deadline.
 fn sample(dynamic: bool) -> bool {
     let fallback = SUPPLIES.lock().static_power();
@@ -1089,7 +1116,9 @@ fn sample(dynamic: bool) -> bool {
         let mut online = u32::MAX;
         let count = unsafe { anyos_power_read(packs.as_mut_ptr(), &mut online) };
         stalled = unsafe { anyos_power_stalled() } != 0;
-        battery::Sources::firmware_sample(&packs[..(count as usize).min(8)], online)
+        let packs = &packs[..(count as usize).min(8)];
+        log_consumption(packs, online);
+        battery::Sources::firmware_sample(packs, online)
     } else {
         let mut cache = [None; 256];
         let mut failed = false;

@@ -57,6 +57,9 @@ int main(int argc, char **argv)
             assert(packs[0].status == 31 && packs[0].unit == 0);
             assert(packs[0].state == (sample == 1 ? 2 : 1));
             assert(packs[0].remaining == 257 + sample && packs[0].full == 4000);
+            uint32_t more[3];
+            anyos_power_details(0, more);
+            assert(more[0] == 200 && more[1] == 11000 && more[2] == 5000);
         }
     }
     // The full capacity is cached, the charge is not.

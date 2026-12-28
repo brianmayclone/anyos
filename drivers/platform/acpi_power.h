@@ -17,7 +17,8 @@ static struct {
     uacpi_u32 (*write)(uacpi_u8, uacpi_u8);
     /* Unit and full capacity change rarely, but reading them can take
      * dozens of controller transactions and firmware sleeps. */
-    struct { uacpi_u32 unit, full; unsigned samples; } info[8];
+    struct { uacpi_u32 unit, full, design; unsigned samples; } info[8];
+    struct { uacpi_u32 rate, voltage; } use[8];
 } power_bus;
 #define POWER_INFO_SAMPLES 12
 
@@ -146,8 +147,10 @@ static uacpi_u32 power_integer(uacpi_object *obj)
     return (uacpi_u32)value;
 }
 
+/* Fields start and start + 2. The field after them may be left out. */
 static uacpi_bool power_pair(uacpi_namespace_node *node, const char *method,
-                            unsigned minimum, unsigned start, uacpi_u32 *a, uacpi_u32 *b)
+                            unsigned minimum, unsigned start, uacpi_u32 *a, uacpi_u32 *b,
+                            uacpi_u32 *between, uacpi_u32 *after)
 {
     uacpi_object *obj;
     uacpi_object_array values;
@@ -158,6 +161,8 @@ static uacpi_bool power_pair(uacpi_namespace_node *node, const char *method,
     if (valid) {
         *a = power_integer(values.objects[start]);
         *b = power_integer(values.objects[start + 2]);
+        *between = power_integer(values.objects[start + 1]);
+        if (after) *after = power_integer(values.objects[start + 3]);
     }
     uacpi_object_unref(obj);
     return valid;
@@ -195,9 +200,10 @@ uacpi_u32 anyos_power_read(struct power_pack packs[8], uacpi_u32 *online)
             continue;
         }
         if (!power_bus.info[i].samples) {
-            uacpi_u32 unit = POWER_UNKNOWN, full = POWER_UNKNOWN;
-            if (!power_pair(node, "_BIX", 20, 1, &unit, &full))
-                power_pair(node, "_BIF", 13, 0, &unit, &full);
+            uacpi_u32 unit = POWER_UNKNOWN, full = POWER_UNKNOWN, design = POWER_UNKNOWN;
+            if (!power_pair(node, "_BIX", 20, 1, &unit, &full, &design, UACPI_NULL))
+                power_pair(node, "_BIF", 13, 0, &unit, &full, &design, UACPI_NULL);
+            power_bus.info[i].design = design;
             power_bus.info[i].unit = unit;
             power_bus.info[i].full = full;
             if (unit != POWER_UNKNOWN && full != POWER_UNKNOWN && !power_bus.ec_failed)
@@ -207,7 +213,18 @@ uacpi_u32 anyos_power_read(struct power_pack packs[8], uacpi_u32 *online)
         }
         p->unit = power_bus.info[i].unit;
         p->full = power_bus.info[i].full;
-        power_pair(node, "_BST", 4, 0, &p->state, &p->remaining);
+        power_bus.use[i].rate = power_bus.use[i].voltage = POWER_UNKNOWN;
+        power_pair(node, "_BST", 4, 0, &p->state, &p->remaining,
+                   &power_bus.use[i].rate, &power_bus.use[i].voltage);
     }
     return power_bus.batteries;
+}
+
+/* Rate, voltage and capacity when new, as of the last reading. */
+void anyos_power_details(uacpi_u32 battery, uacpi_u32 out[3])
+{
+    if (battery >= power_bus.batteries) return;
+    out[0] = power_bus.use[battery].rate;
+    out[1] = power_bus.use[battery].voltage;
+    out[2] = power_bus.info[battery].design;
 }
