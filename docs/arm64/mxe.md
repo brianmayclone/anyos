@@ -39,6 +39,31 @@ and runs the following commands in Terminal.
 The last three commands require the full tree and should each return zero.
 The existing `tests/compat/mxe_arm64.py` exercises translation on x86-64.
 
+## Undo while editing a table cell
+
+Use the full MXE tree and disk above. Set `KERNEL` to an existing verbose
+ARM64 kernel. Run each case in its own guest.
+
+```sh
+python3 -B tests/compat/mxe_frameworks_arm64.py .work/mxe-full --kernel "$KERNEL" --case sort-input
+python3 -B tests/compat/mxe_frameworks_arm64.py .work/mxe-full --kernel "$KERNEL" --case cell-typing
+```
+
+The first case passes. It submits `oak` and checks undo and redo of the
+committed model value. The second reproduces a failure in the active
+editor. It types `oax`, sends Ctrl+Y twice and Ctrl+Shift+Y once, then
+types `k` and presses Enter. The expected intermediate values are `oa`,
+`o` and `oa`. The guest reports `cell mismatch: expected oak, got oaxk`
+and the probe returns 212 in `tests/mxe/frameworks-arm64.m`.
+
+In `libs/libanyui/src/controls/data_grid.rs`, `handle_key_down` keeps
+unsubmitted text in `edit_buffer`. Its Ctrl shortcut handler handles
+selection and clipboard operations and consumes the undo and redo keys
+without updating the buffer. Enter or Tab calls `commit_edit` and
+returns `SUBMIT`. In `system/mxe/appkit/table.m`, the `ACTION_SUBMIT`
+path stores the edited value in the model. The model's undo history
+therefore cannot recover individual keystrokes inside that buffer.
+
 ## Optional Node checks
 
 Use a local Darwin ARM64 Node executable and a full MXE build. The scripts do
