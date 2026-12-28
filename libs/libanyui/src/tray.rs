@@ -3,7 +3,7 @@
 
 use crate::control::{self, ControlId};
 use crate::popup_layout::Kind;
-use crate::{compositor, event_loop, popup, state, theme, AnyuiState, Callback};
+use crate::{event_loop, popup, state, theme, AnyuiState, Callback};
 
 #[derive(Default)]
 pub(crate) struct Clicks {
