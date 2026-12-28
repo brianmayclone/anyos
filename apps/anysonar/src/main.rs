@@ -74,6 +74,7 @@ mod util;
 mod targets;
 mod store;
 mod book;
+mod book_rules;
 mod discovery_wire;
 mod discovery;
 mod wol;
@@ -132,8 +133,9 @@ fn page_height(page: usize, graph: bool) -> i32 {
         3 => 640,
         2 => 540,
         4 | 5 => 580,
-        6 | 9 | 10 => 840,
-        8 => 1100,
+        6 => 840,
+        9 | 10 => 840 + book::ROW_H,
+        8 => 1100 + book::ROW_H,
         _ => 0,
     }
 }
@@ -173,6 +175,7 @@ pub struct App {
     pub report_private: bool,
     /// How far each page is scrolled.
     pub page_scroll: [usize; PAGES.len()],
+    pub book_pages: [book::Page; book::KINDS],
     pub extra_pool: util::Pool,
     pub win: anyui::Window,
     pub canvas: anyui::Canvas,
@@ -844,16 +847,16 @@ impl App {
             Act::SpeedStart => { let path=self.field_text(TF_SPEED); if let Err(e)=speed::start(&mut self.extra_pool,&path) {self.toast(e);} }
             Act::SpeedConsent => self.speed_consent = !self.speed_consent,
             Act::SpeedHttp => {let url=self.field_text(TF_SPEED_URL);if !self.speed_consent {self.toast("Agree to the test endpoint first");} else if let Err(e)=speed::http_start(&mut self.extra_pool,&url){self.toast(e);}}
-            Act::SpeedPeerClient | Act::SpeedPeerServer => {let host=self.field_text(TF_SPEED_HOST);let port=self.field_text(TF_SPEED_PORT).parse::<u16>().unwrap_or(0);if let Err(e)=speed::peer_start(&mut self.extra_pool,&host,port,act==Act::SpeedPeerServer){self.toast(e);}}
+            Act::SpeedPeerClient | Act::SpeedPeerServer => {let host=self.field_text(TF_SPEED_HOST);let port=self.field_text(TF_SPEED_PORT).parse::<u16>().unwrap_or(0);if let Err(e)=speed::peer_start(&mut self.extra_pool,&host,port,act==Act::SpeedPeerServer){self.toast(e);}else if act==Act::SpeedPeerClient{book::record(book::K_SPEED,&host);}}
             Act::SpeedStop => speed::cancel(),
             Act::ReportPrivate => self.report_private = !self.report_private,
             Act::ReportCopy => {anyui::clipboard_set(&tools_report::build(self.report_private,false));self.toast("Diagnostic report copied");}
             Act::ReportSave => {if let Some(path)=anyui::FileDialog::save_file("anysonar-diagnostics.html"){let extension=path.to_ascii_lowercase();let html=extension.ends_with(".html")||extension.ends_with(".htm");if anyos_std::fs::write_bytes(&path,tools_report::build(self.report_private,html).as_bytes()).is_err(){self.toast("The report could not be saved");}}}
             Act::ToolsCopy => {anyui::clipboard_set(&tools_worker::report());self.toast("Tool result copied (contains target information)");}
             Act::DomainConsent => {tools_worker::PUBLIC.fetch_xor(true,Ordering::AcqRel);}
-            Act::DomainStart => {let host=self.field_text(TF_CERT);let consent=tools_worker::PUBLIC.load(Ordering::Acquire);if let Err(e)=tools_worker::domain_start(&mut self.extra_pool,&host,consent){self.toast(e);}}
-            Act::SubnetProbe => {let input=self.field_text(TF_SUBNET);if let Err(e)=tools_worker::subnet_probe(&mut self.extra_pool,&input){self.toast(e);}}
-            Act::CertStart => {let host=self.field_text(TF_CERT); let ca=self.field_text(TF_CERT_CA); if let Err(e)=tools_worker::start(&mut self.extra_pool,&host,&ca) {self.toast(e);} }
+            Act::DomainStart => {let host=self.field_text(TF_CERT);let consent=tools_worker::PUBLIC.load(Ordering::Acquire);if let Err(e)=tools_worker::domain_start(&mut self.extra_pool,&host,consent){self.toast(e);}else{book::record(book::K_CERT,&host);}}
+            Act::SubnetProbe => {let input=self.field_text(TF_SUBNET);if let Err(e)=tools_worker::subnet_probe(&mut self.extra_pool,&input){self.toast(e);}else{book::record(book::K_SUBNET,&input);}}
+            Act::CertStart => {let host=self.field_text(TF_CERT); let ca=self.field_text(TF_CERT_CA); if let Err(e)=tools_worker::start(&mut self.extra_pool,&host,&ca) {self.toast(e);}else{book::record(book::K_CERT,&host);} }
             Act::Nav(p) => self.goto(p),
             Act::ScanStart => {
                 if scan::start(&mut self.scan_pool) {
@@ -1174,6 +1177,7 @@ impl App {
             }
             Act::BookStar(kind) => book::toggle_star(self, kind),
             Act::BookPick(kind, idx) => book::pick(self, kind, idx),
+            Act::BookMore(kind) => book::more(self, kind),
             Act::Noop => {}
         }
     }
@@ -1412,6 +1416,7 @@ fn main() {
             speed_consent: false,
             report_private: false,
             page_scroll: [0; PAGES.len()],
+            book_pages: [book::Page::default(); book::KINDS],
             extra_pool: util::Pool::new(),
             toast: None,
             last_click: (0, Act::Noop),
@@ -1446,7 +1451,9 @@ fn main() {
         a.map_view.mouse_move(x, y, three_d);
     });
     a.canvas.on_wheel(|dz| app().wheel(dz));
-    a.win.on_close(|_| {
+    // Before the window goes: on_close comes after its text fields are gone, and
+    // the settings would be saved with empty inputs.
+    a.win.on_close_request(|_| {
         scan::stop();
         ports::stop();
         netscan::stop();

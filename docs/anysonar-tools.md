@@ -4,6 +4,24 @@ Issue #1381 covers the four new tool areas. The implementation uses existing
 anyOS capabilities and established SMB/TLS implementations. Application and
 kernel changes must be deployed together for share enumeration and capacity.
 
+## Favorites and history
+
+The star below a target field keeps the current entry as a favorite. Favorites
+are one list for the whole app (at most 72). Each field shows the ones it can
+work with: port scan, scan of several targets, ping, traceroute, DNS query, own
+DNS server, subnet calculator, certificate check, LAN speed test and the search
+for network drives. A single IPv4 address appears in all of them, a network only
+where networks are allowed. The subnet calculator adds the prefix of the own
+network, or /24 and /64. Removing a favorite removes it everywhere.
+
+The history belongs to one field and is filled on every start. When a row has no
+room for all entries, its last chip (`+N`) leads to the others.
+
+`state.json` holds the list under `targets.favorites`. Lists per field from
+earlier versions and exports (`targets.<field>.fav`) are read and joined with it
+at the first change. The rules are in `book_rules.rs`, tests in
+`tests/anysonar_book.rs`.
+
 ## Traceroute map and submarine cables
 
 Open **Traceroute** and start a trace. On the flat map and globe, orange

@@ -100,7 +100,7 @@ pub fn draw_ping(app: &mut App, area: Rect) {
         ui::button(&mut app.ui, br, "Start ping", Act::PingStart, BtnStyle::Primary, !app.ping_pool.busy());
     }
     let y0 = body.y + 18;
-    app.want_field(TF_PING, Rect::new(body.x, y0, 320, 34), "TARGETS · UP TO 4, SEPARATED BY COMMAS");
+    app.want_field(TF_PING, Rect::new(body.x, y0, 320, 34), "TARGETS · UP TO 8, SEPARATED BY COMMAS");
     let mut x = body.x + 344;
     app.ui.fb.text(x + 4, y0 - 18, 11, FONT_BOLD, ui::TEXT_FAINT, "INTERVAL");
     for (label, ms) in [("250 ms", 250u32), ("500 ms", 500), ("1 s", 1000), ("2 s", 2000)] {

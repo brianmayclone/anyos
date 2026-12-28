@@ -369,7 +369,9 @@ pub fn draw(app: &mut App, area: Rect) {
     app.want_field(crate::TF_DRIVE_SEARCH, Rect::new(body.x, body.y, search_w, 34), "Search targets: 192.168.1.1-254, server or CIDR");
     ui::button(&mut app.ui, Rect::new(body.x + search_w + 10, body.y, start_w, 34), "Search network", Act::DriveScan, BtnStyle::Primary, !STATE.lock().busy);
     ui::button(&mut app.ui, Rect::new(body.x + search_w + start_w + 20, body.y, 90, 34), "Stop", Act::DriveScanStop, BtnStyle::Secondary, STATE.lock().busy);
-    let body = Rect::new(body.x, body.y + 64, body.w, body.h - 64);
+    crate::book::draw_row(app, body.x, body.y + 40, body.w, crate::book::K_DRIVES);
+    let top = 64 + crate::book::ROW_H;
+    let body = Rect::new(body.x, body.y + top, body.w, body.h - top);
     for (index, offset, hint) in [
         (TF_DRIVE_SOURCE, 0, "Share or service URL"),
         (TF_DRIVE_MOUNT, 60, "Local mount point (/mnt/name)"),
@@ -1485,7 +1487,9 @@ pub fn scan_stop(_: &mut App) { SCAN.lock().cancel=true; }
 pub fn scan(app: &mut App) {
     app.drives.pool.reap();
     if STATE.lock().busy { return; }
-    let (mut ips,names)=match crate::targets::parse(&app.field_text(crate::TF_DRIVE_SEARCH)) { Ok(v)=>v, Err(e)=>{STATE.lock().status=e;return;} };
+    let spec=app.field_text(crate::TF_DRIVE_SEARCH);
+    let (mut ips,names)=match crate::targets::parse(&spec) { Ok(v)=>v, Err(e)=>{STATE.lock().status=e;return;} };
+    crate::book::record(crate::book::K_DRIVES,&spec);
     let total=ips.len()+names.len();
     // Resolution happens in the workers, keeping the UI responsive.
     SERVER_NAMES.lock().clear();

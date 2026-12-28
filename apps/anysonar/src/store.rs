@@ -147,9 +147,11 @@ pub fn dirty() -> bool {
     ST.lock().dirty
 }
 
-// ── Target book: favorites + history per input field ───────────────────────
-pub const BOOK_KINDS: [&str; 6] = ["ports", "multi", "ping", "trace", "dns", "dns_server"];
-pub const MAX_FAV: usize = 12;
+// ── Target book: favorites of the whole app + history per input field ──────
+pub const BOOK_KINDS: [&str; 10] =
+    ["ports", "multi", "ping", "trace", "dns", "dns_server", "subnet", "cert", "speed", "drives"];
+/// Room for everything the former lists (12 for each of 6 fields) could hold.
+pub const MAX_FAV: usize = 72;
 pub const MAX_HIST: usize = 8;
 const MAX_ENTRY: usize = 200;
 
@@ -179,47 +181,79 @@ fn list_value(l: &[String]) -> Value {
     }
     a
 }
-/// (favorites, history) of one input field, newest history first.
-pub fn book_get(kind: &str) -> (Vec<String>, Vec<String>) {
-    let st = ST.lock();
-    let Some(doc) = st.doc.as_ref() else { return (Vec::new(), Vec::new()) };
-    let b = &doc["targets"][kind];
-    (read_list(&b["fav"], MAX_FAV), read_list(&b["hist"], MAX_HIST))
-}
-pub fn book_set(kind: &str, fav: &[String], hist: &[String]) {
-    if !BOOK_KINDS.contains(&kind) {
-        return;
+/// Favorites of a `targets` section. Earlier versions kept a list per field
+/// (`targets.<field>.fav`); those entries follow the shared ones.
+fn read_favorites(targets: &Value) -> Vec<String> {
+    let mut out = read_list(&targets["favorites"], MAX_FAV);
+    for kind in BOOK_KINDS {
+        for t in read_list(&targets[kind]["fav"], MAX_FAV) {
+            if !out.contains(&t) && out.len() < MAX_FAV {
+                out.push(t);
+            }
+        }
     }
+    out
+}
+fn targets_of(doc: &Value) -> Value {
+    if doc["targets"].as_object().is_some() { doc["targets"].clone() } else { Value::new_object() }
+}
+fn write_favorites(targets: &mut Value, fav: &[String]) {
+    targets.set("favorites", list_value(fav));
+    for kind in BOOK_KINDS {
+        if targets[kind]["fav"].as_array().is_some() {
+            let hist = read_list(&targets[kind]["hist"], MAX_HIST);
+            write_history(targets, kind, &hist);
+            if let Some(o) = targets.as_object_mut().and_then(|o| o.get_mut(kind)).and_then(Value::as_object_mut) {
+                o.remove("fav");
+            }
+        }
+    }
+}
+fn write_history(targets: &mut Value, kind: &str, hist: &[String]) {
+    let mut b = if targets[kind].as_object().is_some() { targets[kind].clone() } else { Value::new_object() };
+    b.set("hist", list_value(hist));
+    targets.set(kind, b);
+}
+fn edit_targets(edit: impl FnOnce(&mut Value)) {
     let mut st = ST.lock();
     if let Some(doc) = st.doc.as_mut() {
-        let mut all = doc["targets"].clone();
-        if all.as_object().is_none() {
-            all = Value::new_object();
-        }
-        let mut b = Value::new_object();
-        b.set("fav", list_value(fav));
-        b.set("hist", list_value(hist));
-        all.set(kind, b);
+        let mut all = targets_of(doc);
+        edit(&mut all);
         doc.set("targets", all);
         st.dirty = true;
         st.revision = st.revision.wrapping_add(1);
     }
 }
+/// Favorites shared by all input fields, oldest first.
+pub fn favorites() -> Vec<String> {
+    ST.lock().doc.as_ref().map(|d| read_favorites(&d["targets"])).unwrap_or_default()
+}
+pub fn set_favorites(fav: &[String]) {
+    edit_targets(|all| write_favorites(all, fav));
+}
+/// History of one input field, newest first.
+pub fn target_history(kind: &str) -> Vec<String> {
+    ST.lock().doc.as_ref().map(|d| read_list(&d["targets"][kind]["hist"], MAX_HIST)).unwrap_or_default()
+}
+pub fn set_target_history(kind: &str, hist: &[String]) {
+    if BOOK_KINDS.contains(&kind) {
+        edit_targets(|all| write_history(all, kind, hist));
+    }
+}
 /// Union of two target books; mine first, theirs appended while room is left.
 fn merge_book(doc: &mut Value, other: &Value) -> usize {
-    let mut all = doc["targets"].clone();
-    if all.as_object().is_none() {
-        all = Value::new_object();
-    }
+    let mut all = targets_of(doc);
     let mut added = 0;
-    for kind in BOOK_KINDS {
-        let (mut fav, mut hist) = (read_list(&all[kind]["fav"], MAX_FAV), read_list(&all[kind]["hist"], MAX_HIST));
-        for t in read_list(&other["targets"][kind]["fav"], MAX_FAV) {
-            if !fav.contains(&t) && fav.len() < MAX_FAV {
-                fav.push(t);
-                added += 1;
-            }
+    let mut fav = read_favorites(&all);
+    for t in read_favorites(&other["targets"]) {
+        if !fav.contains(&t) && fav.len() < MAX_FAV {
+            fav.push(t);
+            added += 1;
         }
+    }
+    write_favorites(&mut all, &fav);
+    for kind in BOOK_KINDS {
+        let mut hist = read_list(&all[kind]["hist"], MAX_HIST);
         for t in read_list(&other["targets"][kind]["hist"], MAX_HIST) {
             if !hist.contains(&t) && !fav.contains(&t) && hist.len() < MAX_HIST {
                 hist.push(t);
@@ -228,11 +262,8 @@ fn merge_book(doc: &mut Value, other: &Value) -> usize {
         }
         // A history entry that became a favorite is no longer listed twice.
         hist.retain(|t| !fav.contains(t));
-        if !fav.is_empty() || !hist.is_empty() {
-            let mut b = Value::new_object();
-            b.set("fav", list_value(&fav));
-            b.set("hist", list_value(&hist));
-            all.set(kind, b);
+        if !hist.is_empty() || all[kind].as_object().is_some() {
+            write_history(&mut all, kind, &hist);
         }
     }
     doc.set("targets", all);

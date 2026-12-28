@@ -89,9 +89,6 @@ mod fs {
             u32::MAX
         }
     }
-    pub fn chmod(_: &str, _: u16) -> u32 {
-        0
-    }
     pub fn chmod_unix(_: &str, _: u16) -> u32 {
         0
     }
@@ -407,25 +404,37 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
     store::flush();
     assert!(!store::dirty());
     // Target book: favorites + history persist, are bounded, and merge on import.
-    store::book_set("ping", &["8.8.8.8".into(), "1.1.1.1, 9.9.9.9".into()], &["a.example".into()]);
-    store::book_set("bogus", &["x".into()], &[]);
+    store::set_favorites(&["8.8.8.8".into(), "1.1.1.1, 9.9.9.9".into()]);
+    store::set_target_history("ping", &["a.example".into()]);
+    store::set_target_history("bogus", &["x".into()]);
     store::flush();
     store::init();
-    let (fav, hist) = store::book_get("ping");
-    assert_eq!(fav, ["8.8.8.8", "1.1.1.1, 9.9.9.9"]);
-    assert_eq!(hist, ["a.example"]);
-    assert!(store::book_get("bogus").0.is_empty());
+    assert_eq!(store::favorites(), ["8.8.8.8", "1.1.1.1, 9.9.9.9"]);
+    assert_eq!(store::target_history("ping"), ["a.example"]);
+    assert!(store::target_history("bogus").is_empty());
     let other = json::Value::parse(
         r#"{"targets":{"ping":{"fav":["8.8.8.8","4.4.4.4","bad\u0007"],"hist":["a.example","b.example"]},"dns":{"fav":["wikipedia.org"],"hist":[]}}}"#,
     )
     .unwrap();
     let (_, _, _, added, _) = store::merge_state(&other);
     assert_eq!(added, 3); // 4.4.4.4, b.example, wikipedia.org; the control-character entry is rejected
-    let (fav, hist) = store::book_get("ping");
-    assert_eq!(fav, ["8.8.8.8", "1.1.1.1, 9.9.9.9", "4.4.4.4"]);
-    assert_eq!(hist, ["a.example", "b.example"]);
-    assert_eq!(store::book_get("dns").0, ["wikipedia.org"]);
-    assert_eq!(store::snapshot()["targets"]["dns"]["fav"][0].as_str(), Some("wikipedia.org"));
+    assert_eq!(store::favorites(), ["8.8.8.8", "1.1.1.1, 9.9.9.9", "4.4.4.4", "wikipedia.org"]);
+    assert_eq!(store::target_history("ping"), ["a.example", "b.example"]);
+    // Lists per field from an earlier version stay visible, and the first
+    // change moves them into the shared list without touching the history.
+    store::set_section(
+        "targets",
+        json::Value::parse(r#"{"ping":{"fav":["8.8.8.8","10.0.0.7"],"hist":["a.example"]},"trace":{"fav":["10.0.0.7","nas.local"],"hist":[]}}"#).unwrap(),
+    );
+    let mut fav = store::favorites();
+    assert_eq!(fav, ["8.8.8.8", "10.0.0.7", "nas.local"]);
+    fav.remove(1);
+    store::set_favorites(&fav);
+    store::flush();
+    store::init();
+    assert_eq!(store::favorites(), ["8.8.8.8", "nas.local"]); // removed everywhere
+    assert_eq!(store::target_history("ping"), ["a.example"]);
+    assert!(store::snapshot()["targets"]["trace"]["fav"].as_array().is_none());
     store::flush();
     // A malformed state is reported and preserved instead of silently replaced.
     std::fs::write(&path, b"{broken").unwrap();

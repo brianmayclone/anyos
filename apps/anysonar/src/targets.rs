@@ -25,7 +25,7 @@ fn ip_u32(ip: &[u8; 4]) -> u32 {
 fn u32_ip(ip: u32) -> [u8; 4] {
     ip.to_be_bytes()
 }
-fn valid_hostname(s: &str) -> bool {
+pub fn valid_hostname(s: &str) -> bool {
     let s = s.strip_suffix('.').unwrap_or(s);
     !s.is_empty()
         && s.len() <= 253

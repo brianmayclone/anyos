@@ -145,6 +145,7 @@ pub enum Act {
     Sort(u8, u8),
     BookStar(u8),
     BookPick(u8, u8),
+    BookMore(u8),
     Noop,
 }
 

@@ -32,6 +32,9 @@ pub fn draw_tools(app:&mut App,area:Rect){
  let b=Rect::new(b.x,b.y+14,b.w,b.h-14);
  app.want_field(crate::TF_SUBNET,Rect::new(b.x,b.y,b.w/2-8,34),"IP/prefix");
  app.want_field(crate::TF_CERT,Rect::new(b.x+b.w/2,b.y,b.w/2-8,34),"TLS host name · port 443");
+ crate::book::draw_row(app,b.x,b.y+40,b.w/2-8,crate::book::K_SUBNET);
+ crate::book::draw_row(app,b.x+b.w/2,b.y+40,b.w/2-8,crate::book::K_CERT);
+ let b=Rect::new(b.x,b.y+crate::book::ROW_H,b.w,b.h-crate::book::ROW_H);
  ui::button(&mut app.ui,Rect::new(b.x,b.y+58,190,34),"Read certificate",Act::CertStart,BtnStyle::Primary,!RUN.load(Ordering::Acquire));
  let compact=b.w<425;
  let ca_x=if compact {b.x}else{b.x+205};
@@ -61,6 +64,8 @@ pub fn draw_speed(app:&mut App,area:Rect){
  ui::button(&mut app.ui,Rect::new(area.x+w+16,area.y,180,32),"Measure drive",Act::SpeedStart,BtnStyle::Primary,!running);
  app.want_field(crate::TF_SPEED_HOST,Rect::new(area.x,area.y+56,w,32),"LAN peer (client)");
  app.want_field(crate::TF_SPEED_PORT,Rect::new(area.x+w+16,area.y+56,95,32),"TCP port");
+ crate::book::draw_row(app,area.x,area.y+94,area.w,crate::book::K_SPEED);
+ let area=Rect::new(area.x,area.y+crate::book::ROW_H,area.w,area.h-crate::book::ROW_H);
  ui::button(&mut app.ui,Rect::new(area.x,area.y+104,180,32),"Start LAN test",Act::SpeedPeerClient,BtnStyle::Primary,!running);
  ui::button(&mut app.ui,Rect::new(area.x+190,area.y+104,180,32),"Start test server",Act::SpeedPeerServer,BtnStyle::Secondary,!running);
  app.want_field(crate::TF_SPEED_URL,Rect::new(area.x,area.y+164,area.w.min(650),32),"Own HTTP GET/POST test endpoint");
