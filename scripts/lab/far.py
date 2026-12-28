@@ -96,9 +96,9 @@ class Far:
             here.write_text(json.dumps(far | {"tests": [test]}))
             self.copy(str(here), f"{self.host}:{FAR}/job.json")
             # Goes on without this connection, the runner has its own deadline.
-            # Waits a little, so that this command has ended before a network card goes to the guest.
-            self.ssh(f"cd {FAR} && rm -rf out && setsid nohup sh -c 'sleep 3; exec python3 files/runner.py job.json out' "
-                     "> runner.log 2>&1 < /dev/null &")
+            # The braces and the pause let this command end before a network card goes to the guest.
+            self.ssh(f"cd {FAR} && rm -rf out && {{ setsid nohup sh -c 'sleep 3; exec python3 files/runner.py job.json out' "
+                     "> runner.log 2>&1 < /dev/null & }")
             end = time.monotonic() + min(test.get("timeout", 120), runner.LONGEST) + 180
             while self.ssh(f"test -e {FAR}/out/result.json", check=False).returncode:
                 if time.monotonic() > end or self.ssh("pgrep -f files/runner.py", check=False).returncode == 1 \
