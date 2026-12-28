@@ -126,7 +126,7 @@ if __name__ == "__main__":
     parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
     parser.add_argument("--log", type=Path, help="keeps the serial log here")
     cases = parser.add_mutually_exclusive_group()
-    cases.add_argument("--clipboard", action="store_true", help="check all three formats across two processes")
+    cases.add_argument("--clipboard", action="store_true", help="check three local clipboard formats and cross-process text")
     cases.add_argument("--file-dialogs", action="store_true", help="run only the interactive open and save probe")
     options = parser.parse_args()
     if options.clipboard:
