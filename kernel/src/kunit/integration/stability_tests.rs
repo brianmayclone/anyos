@@ -199,6 +199,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "aarch64")]
         TestCase {
+            name: "windows_shared_page",
+            run: crate::syscall::windows::arm64::shared_data::test,
+        },
+        #[cfg(target_arch = "aarch64")]
+        TestCase {
             name: "programs_end_on_all_processors",
             run: |ctx| {
                 use crate::arch::arm64::program_test::{programs_end_on_all_processors, TOLERATED};

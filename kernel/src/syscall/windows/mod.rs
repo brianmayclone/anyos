@@ -1847,7 +1847,7 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         .map(|(start, end, initial, prot, mapped)| {
             (start, end, initial, prot, if mapped { 0x40000 } else { MEM_PRIVATE })
         });
-    let region = region.or_else(|| sections::query_fixed(pd, page));
+    let region = region.or_else(|| sections::query_fixed(pd, page).or_else(|| shared_region(page)));
     // The PE loader maps the user stack eagerly, outside the private
     // reservation allocator. Use kernel-owned limits, never the writable
     // TEB fields. Exclude the guard and each worker's TLS/TEB storage.
@@ -3760,7 +3760,7 @@ fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
     read_user_u64(regs.rsp.checked_add(offset)?)
 }
 #[cfg(target_arch = "aarch64")]
-use arm64::{argument as stack_arg, PROCESSOR};
+use arm64::{argument as stack_arg, shared_data::region as shared_region, PROCESSOR};
 #[cfg(target_arch = "x86_64")]
 /// PROCESSOR_ARCHITECTURE_AMD64 and PROCESSOR_AMD_X8664
 const PROCESSOR: (u8, u32) = (9, 8664);
@@ -3819,4 +3819,10 @@ fn align_up(value: u64, align: u64) -> u64 {
         .checked_add(align - 1)
         .map(|v| v & !(align - 1))
         .unwrap_or(u64::MAX)
+}
+
+/// The page of shared_data.rs exists only on ARM64 so far.
+#[cfg(target_arch = "x86_64")]
+fn shared_region(_: u64) -> Option<(u64, u64, u32, u32, u32)> {
+    None
 }

@@ -2,6 +2,10 @@
 //! The contract is in docs/arm64-wxe-abi.md.
 
 use super::*;
+#[path = "processor_arm64.rs"]
+mod processor;
+#[path = "shared_data.rs"]
+pub(crate) mod shared_data;
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::scheduler;
 
