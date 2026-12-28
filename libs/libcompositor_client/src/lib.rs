@@ -518,11 +518,13 @@ impl TrayClient {
         (raw::exports().set_clipboard)(self.channel_id, text.as_ptr(), text.len() as u32, 0);
     }
 
-    /// Read only a complete text/uri-list. Plain and confidential text stay separate.
+    /// Read only a complete text/uri-list. The desktop reports the copied
+    /// length, so the buffer must hold the full 64 KiB clipboard capacity.
     pub fn clipboard_uri_list(&self, buf: &mut [u8]) -> Option<usize> {
+        let buf = buf.get_mut(..65536)?;
         let mut format = 0;
         let n = (raw::exports().get_clipboard)(
-            self.channel_id, self.sub_id, buf.as_mut_ptr(), buf.len().try_into().ok()?, &mut format);
+            self.channel_id, self.sub_id, buf.as_mut_ptr(), buf.len() as u32, &mut format);
         (format == 1 && n != 0 && n as usize <= buf.len()).then_some(n as usize)
     }
 
