@@ -47,6 +47,7 @@ Programs that need Google services may not work.
 - Easiest: the page **macOS** in the App Store.
 - Or double-click a **.dmg** or **.pkg** file, or an unpacked Mac app.
 - Afterwards, documents of the app open with a double click too.
+- Since anyOS 0.6, a program with translations appears in the language of the desktop.
 
 New in the App Store are Shotcut, LosslessCut, MarkText, Joplin, QOwnNotes, VSCodium,
 draw.io and OBS Studio. Their details say what was tested and what does not work.

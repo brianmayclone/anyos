@@ -74,7 +74,7 @@ kernel maps the program and its dynamic linker, builds the first stack and marks
 | Containers and sandboxes | `namespace.rs`, `mounts.rs`, `netns.rs`, `seccomp.rs` |
 | Devices | `devices.rs`, `module_dev.rs`, `ptmx.rs`, `kvm.rs`, `loopdev.rs` |
 
-`android.rs`, `mac.rs` and `confined.rs` in the same folder serve AXE and MXE.
+`android.rs` in the same folder serves AXE.
 [Kernel extensions](kernel-extensions.md) has the details of calls, memory and stack.
 
 ## Who may do what
@@ -156,8 +156,8 @@ copies. So LXE evens out the differences to a Linux disk itself.
 
 A change to a Linux call can affect three layers, so test all of them:
 
-- **MXE:** its host is a Linux program for the kernel. `mac.rs` lists the calls that it
-  may use. See [the design of MXE](../mxe/architecture.md).
+- **MXE:** its host is a Linux program for the kernel.
+  [`syscall/macos.rs`](../../kernel/src/syscall/macos.rs) lists the calls that it may use. See [the design of MXE](../mxe/architecture.md).
 - **AXE:** Android apps run as Linux processes and use the same calls.
 
 ## Tests
