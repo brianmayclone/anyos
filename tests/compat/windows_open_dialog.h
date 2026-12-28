@@ -7,6 +7,7 @@ typedef uint16_t W;
 typedef unsigned char B;
 API U CoInitializeEx(void *, U);
 API void CoUninitialize(void);
+API U CreateBindCtx(U, void **);
 API U CoCreateInstance(const B *, void *, U, const B *, void **);
 API void CoTaskMemFree(void *);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
@@ -153,7 +154,14 @@ static void check_open(H owner) {
     static const B stream_handler[] = {0xab,0xb3,0xeb,0x1c,0x10,0x7c,0x9a,0x49,
                                        0xa4,0x17,0x92,0xca,0x16,0xc4,0xcb,0x83};
     static const B stream_iid[16] = {0x0c, [8] = 0xc0, [15] = 0x46};
-    ItemStream **stream;
+    // A real IBindCtx is unsupported even for an otherwise valid file.
+    typedef struct { void *unknown[2]; U (*release)(void *); } Binding;
+    Binding **context = 0;
+    if (CreateBindCtx(0, (void **)&context) || !context) ExitProcess(28);
+    ItemStream **stream = (ItemStream **)selected;
+    U result = (*selected)->bind(selected, context, stream_handler, stream_iid, (void **)&stream);
+    (*context)->release(context);
+    if (result != 0x80004001u || stream) ExitProcess(29);
     if (!(*parent)->bind(parent, 0, stream_handler, stream_iid, (void **)&stream) || stream ||
         !(*selected)->bind(selected, 0, stream_handler, dialog, (void **)&stream) || stream ||
         (*selected)->bind(selected, 0, stream_handler, stream_iid, (void **)&stream))
