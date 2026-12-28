@@ -301,3 +301,29 @@ EXPORT void RtlGetNtVersionNumbers(U32 *major, U32 *minor, U32 *build) {
     if (minor) *minor = version[2];
     if (build) *build = version[3] | 0xf0000000u;
 }
+
+// Walk return addresses without invoking language handlers. CaptureContext
+// starts in this routine, so the first step yields our caller's return PC.
+extern void RtlCaptureContext(Context *);
+EXPORT U16 RtlCaptureStackBackTrace(U32 skip, U32 count, void **frames, U32 *hash) {
+    U32 used = 0, sum = 0;
+    if (frames && count) {
+        Context cursor;
+        RtlCaptureContext(&cursor);
+        while (used < count && used < 65535 && cursor.pc >= 4) {
+            U64 previous = cursor.sp;
+            Frame frame;
+            // A return PC may already point into the caller's epilogue.
+            if (!wxe_step(cursor.pc - 4, &cursor, &frame, 0) ||
+                cursor.sp <= previous || !cursor.pc) break;
+            if (skip) {
+                --skip;
+                continue;
+            }
+            frames[used++] = (void *)cursor.pc;
+            sum += (U32)cursor.pc;
+        }
+    }
+    if (hash) *hash = sum;
+    return (U16)used;
+}

@@ -71,6 +71,8 @@ def build(work, src, cc, run, thunks, dll, registry):
     dll('secur32', 'sspi', '', ['kernel32', 'ntdll'])
     events = 'RegisterEventSourceW RegisterEventSourceA DeregisterEventSource ReportEventW ReportEventA'
     select('events', events, adapt('event_log.c'))
+    etw = 'EventRegister EventSetInformation EventUnregister'
+    select('etw', etw, adapt('events.c'))
     token = adapt('token.c').replace('#ifdef _M_X64', '#ifdef _WIN64')
     # There is no ARM64 RPC server runtime. Keep TEB impersonation state
     # and the kernel's process and thread restrictions as in token.c.
@@ -102,8 +104,8 @@ int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3
     aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
     thunks(work, 'user_name', ['GetUserNameW'], local='Adv_')
     aliases += ' GetUserNameW=Adv_GetUserNameW ConvertSidToStringSidA ConvertSidToStringSidW'
-    dll('advapi32', 'reg_aliases user_name file-security sid-text security-token security-random events providers',
-        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events + ' ' + capi, ['kernel32', 'ntdll', 'secur32'])
+    dll('advapi32', 'reg_aliases user_name file-security sid-text security-token security-random events etw providers',
+        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events + ' ' + etw + ' ' + capi, ['kernel32', 'ntdll', 'secur32'])
     # The token handle table belongs to advapi32.
     thunks(work, 'profile', ['GetUserProfileDirectoryW'], local='Profile_')
     dll('userenv', 'profile', 'GetUserProfileDirectoryW=Profile_GetUserProfileDirectoryW', ['advapi32'])

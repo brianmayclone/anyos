@@ -326,7 +326,7 @@ IMPORTS = {
     "advapi32.dll": {
         "secur32.dll": {"GetUserNameW"},
         "kernel32.dll": set("""
-            GetComputerNameW GetFileAttributesW WideCharToMultiByte
+            GetEnvironmentVariableW GetComputerNameW GetFileAttributesW WideCharToMultiByte
             CloseHandle CreateDirectoryW CreateFileW GetLastError GetSystemTimeAsFileTime
             MultiByteToWideChar ReadFile SetEndOfFile SetFilePointer WriteFile
             GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
@@ -339,7 +339,8 @@ IMPORTS = {
             memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
     },
     "wxe-files.exe": {
-        "ntdll.dll": {"__C_specific_handler", "NtDeviceIoControlFile", "NtQueryVolumeInformationFile", "RtlGetNtVersionNumbers",
+        "advapi32.dll": {"EventRegister", "EventSetInformation", "EventUnregister"},
+        "ntdll.dll": {"RtlCaptureStackBackTrace", "__C_specific_handler", "NtDeviceIoControlFile", "NtQueryVolumeInformationFile", "RtlGetNtVersionNumbers",
                       "VerSetConditionMask", "RtlVerifyVersionInfo", "RtlLookupFunctionEntry",
                       "RtlAddGrowableFunctionTable", "RtlGrowFunctionTable", "RtlDeleteGrowableFunctionTable"},
         "kernel32.dll": set("""

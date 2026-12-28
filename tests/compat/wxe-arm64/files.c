@@ -177,6 +177,61 @@ __declspec(noinline) static U32 cross_frame(void) {
     return result;
 }
 
+IMPORT W RtlCaptureStackBackTrace(U32, U32, void **, U32 *);
+IMPORT U32 EventRegister(const U32 *, void *, void *, Handle *);
+IMPORT U32 EventSetInformation(Handle, U32, const unsigned char *, U32);
+IMPORT U32 EventUnregister(Handle);
+
+// Keep all three call sites on the stack, including at -O2. The innermost
+// return PC depends on the call site. The next two remain identical on skip.
+#define FRAME __attribute__((noinline, disable_tail_calls))
+FRAME static U32 trace_outer(void);
+FRAME static U32 trace_middle(void);
+
+FRAME static U32 trace_inner(void) {
+    void *all[4], *skipped[3];
+    all[3] = skipped[2] = (void *)-1;
+    U32 sum = 0, hash = 0;
+    if (RtlCaptureStackBackTrace(0, 3, all, &hash) != 3 || all[3] != (void *)-1)
+        return 140;
+    const Handle expected[] = {(Handle)trace_inner, (Handle)trace_middle, (Handle)trace_outer};
+    for (U32 i = 0; i < 3; ++i) {
+        Handle base = 0;
+        Function *fn = RtlLookupFunctionEntry((Handle)all[i] - 4, &base, 0);
+        if (!fn || base + fn->begin != expected[i]) return 141 + i;
+        sum += (U32)(Handle)all[i];
+    }
+    if (sum != hash) return 144;
+    if (RtlCaptureStackBackTrace(1, 2, skipped, &hash) != 2 || skipped[2] != (void *)-1)
+        return 145;
+    if (skipped[0] != all[1] || skipped[1] != all[2] ||
+        hash != sum - (U32)(Handle)all[0]) return 146;
+    if (RtlCaptureStackBackTrace(0, 0, skipped, 0) || skipped[0] != all[1]) return 147;
+    return 42;
+}
+FRAME static U32 trace_middle(void) { return trace_inner(); }
+FRAME static U32 trace_outer(void) { return trace_middle(); }
+
+static U32 events(void) {
+    static const U32 guid[4] = {0xef9d3710, 0x4adb5aca, 0x56b41381, 0x45eed61e};
+    // EventProviderSetTraits includes the little-endian size and NUL.
+    static const unsigned char traits[] = {6, 0, 'W', 'X', 'E', 0};
+    static const unsigned char missing_nul[] = {3, 0, 'X'};
+    Handle first = 0, next = 0;
+    if (EventRegister(guid, 0, 0, &first) || !first) return 150;
+    if (EventSetInformation(first, 2, traits, sizeof traits)) return 151;
+    if (EventSetInformation(first, 2, traits, sizeof traits - 1) != 87 ||
+        EventSetInformation(first, 2, missing_nul, sizeof missing_nul) != 87) return 152;
+    if (EventSetInformation(first, 2, traits, sizeof traits) || EventUnregister(first))
+        return 153;
+    if (EventRegister(guid, 0, 0, &next) || !next || next == first) return 154;
+    if (EventSetInformation(first, 2, traits, sizeof traits) != 87 ||
+        EventUnregister(first) != 87) return 155;
+    if (EventSetInformation(next, 2, traits, sizeof traits) || EventUnregister(next))
+        return 156;
+    return 42;
+}
+
 static W source[260], dest[260], temp[260];
 
 static U32 test(void) {
@@ -250,6 +305,8 @@ void mainCRTStartup(void) {
     U32 code = tables();
     if (code == 42) code = cache();
     if (code == 42) code = cross_frame();
+    if (code == 42) code = trace_outer();
+    if (code == 42) code = events();
     if (code == 42) code = test();
     if (source[0] && !DeleteFileW(source) && code == 42) code = 76;
     if (dest[0]) DeleteFileW(dest);
