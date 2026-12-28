@@ -218,5 +218,62 @@
     },
     "notes": "Checked by hand on the notebook. The installer still does not find its USB stick, with a USB 2 and a USB 3 stick at every port. Version 0.5.7385 talks to USB devices in a new way and has not been tried on this notebook.",
     "evidence": []
+  },
+  {
+    "id": "d3401-boot-0.5.7385",
+    "device": "Fujitsu D3401-H1, Core i7-6700",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7385",
+    "commit": "a8395b7bfea82212172eefd0a8bf0579554c5274",
+    "results": {
+      "boot": "works"
+    },
+    "notes": "Installed with the installer in a virtual machine and copied to the first SSD, started with the old BIOS. Two starts, each ran for at least a minute by the system's own log. The computer has no screen, so the desktop was not seen.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-pm9a1-0.5.7385",
+    "device": "Samsung PM9A1 NVMe SSD",
+    "kind": "storage",
+    "bus": "pci",
+    "hwid": "144D:A80A",
+    "driver": "storage.nvme",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7385",
+    "commit": "a8395b7bfea82212172eefd0a8bf0579554c5274",
+    "results": {
+      "storage": "works"
+    },
+    "notes": "anyOS starts from this SSD and writes its log and settings to it. The file system was clean after the power was cut twice. Speed and long use were not tested.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-i219-0.5.7385",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7385",
+    "commit": "a8395b7bfea82212172eefd0a8bf0579554c5274",
+    "results": {
+      "network": "fails"
+    },
+    "notes": "No link and no address, while Linux uses the same adapter with the same cable. The reason is not known yet.",
+    "evidence": []
   }
 ]
