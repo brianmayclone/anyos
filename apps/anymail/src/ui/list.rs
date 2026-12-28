@@ -163,7 +163,7 @@ pub(crate) fn bind_grid(
 
 /// Positions include separators. Copy has no handler. Both deletion commands
 /// share on_delete, whose behavior depends on the active mailbox.
-fn row_items(single: bool, trash: bool) -> String {
+pub(super) fn row_items(single: bool, trash: bool) -> String {
     let t = anyos_std::i18n::t;
     let enabled = |yes| if yes { "" } else { "\x1d" };
     format!(
@@ -461,6 +461,7 @@ pub(crate) fn update_filter_summary() {
 }
 
 pub(crate) fn refresh_grid() {
+    super::events::update_delete(app());
     let a = app();
     let colors = tc();
     let count = a.messages.len();
@@ -469,8 +470,6 @@ pub(crate) fn refresh_grid() {
     } else {
         super::sidebar::folder_title(a.current_folder.rsplit('/').next().unwrap_or(""))
     };
-    super::events::update_delete(a);
-    a.row_menu.set_text(&row_items(a.current_account != usize::MAX, a.current_folder == "Trash"));
     a.mailbox_title.set_text(folder);
     a.msg_grid.set_row_count(count as u32);
 

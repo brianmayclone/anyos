@@ -112,6 +112,7 @@ pub(crate) fn update_delete(a: &crate::state::AppState) {
     let enabled = a.current_account < a.config.accounts.len()
         && a.selected_msg_idx.is_some_and(|i| i < a.messages.len())
         && !msgview::tab_in_front();
+    a.row_menu.set_text(&super::list::row_items(enabled, a.current_folder == "Trash"));
     a.menu_bar.update_item(13, if enabled { 0 } else { anyui::MENU_FLAG_DISABLED });
 }
 
