@@ -148,11 +148,22 @@ NAMED(NSViewAnimationTargetKey, "NSViewAnimationTargetKey") NAMED(NSViewAnimatio
 @implementation NSSharingServicePicker { __weak id _delegate; }
 - (id)initWithItems:(NSArray *)a { return [super init]; } VALUE(id, delegate, setDelegate, _delegate) - (void)showRelativeToRect:(NSRect)r ofView:(NSView *)v preferredEdge:(NSRectEdge)e { }
 @end
-@implementation NSDocumentController { NSMutableArray *_recent; }
+@implementation NSDocumentController { NSMutableArray *_recent, *_documents; }
 SHARED(sharedDocumentController, NSDocumentController)
-- (id)init { if ((self = [super init])) { _recent = [[NSMutableArray alloc] init]; for (NSString *p in [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"NSRecentDocuments"]) [_recent addObject:[NSURL fileURLWithPath:p]]; } return self; }
+- (id)init { if ((self = [super init])) { _documents = [[NSMutableArray alloc] init]; _recent = [[NSMutableArray alloc] init]; for (NSString *p in [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"NSRecentDocuments"]) [_recent addObject:[NSURL fileURLWithPath:p]]; } return self; }
 - (void)_keep { NSMutableArray *a = [NSMutableArray array]; for (NSURL *u in _recent) [a addObject:[u path]]; [[NSUserDefaults standardUserDefaults] setObject:a forKey:@"NSRecentDocuments"]; }
-- (NSArray *)recentDocumentURLs { return [[_recent copy] autorelease]; } - (NSArray *)documents { return [NSArray array]; } - (void)noteNewRecentDocumentURL:(NSURL *)u { if (![u isFileURL]) return; [[u retain] autorelease]; [_recent removeObject:u]; [_recent insertObject:u atIndex:0]; if ([_recent count] > 10) [_recent removeLastObject]; [self _keep]; } - (void)clearRecentDocuments:(id)s { [_recent removeAllObjects]; [self _keep]; }
+- (NSArray *)recentDocumentURLs { return [[_recent copy] autorelease]; }
+- (void)dealloc { [_documents release]; [_recent release]; [super dealloc]; }
+- (NSArray *)documents { return [[_documents copy] autorelease]; }
+- (void)addDocument:(NSDocument *)document {
+  if ([_documents indexOfObjectIdenticalTo:document] == NSNotFound) [_documents addObject:document];
+}
+- (void)removeDocument:(NSDocument *)document { [_documents removeObjectIdenticalTo:document]; }
+- (NSDocument *)documentForURL:(NSURL *)url {
+  for (NSDocument *document in _documents) if ([[document fileURL] isEqual:url]) return document;
+  return nil;
+}
+- (void)noteNewRecentDocumentURL:(NSURL *)u { if (![u isFileURL]) return; [[u retain] autorelease]; [_recent removeObject:u]; [_recent insertObject:u atIndex:0]; if ([_recent count] > 10) [_recent removeLastObject]; [self _keep]; } - (void)clearRecentDocuments:(id)s { [_recent removeAllObjects]; [self _keep]; }
 @end
 @implementation NSHelpManager
 SHARED(sharedHelpManager, NSHelpManager) - (void)openHelpAnchor:(NSString *)a inBook:(NSString *)b { } - (void)findString:(NSString *)q inBook:(NSString *)b { }

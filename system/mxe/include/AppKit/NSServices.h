@@ -2,6 +2,7 @@
    documentation. */
 #pragma once
 #import <AppKit/NSBars.h>
+#import <AppKit/NSDocument.h>
 NS_ASSUME_NONNULL_BEGIN
 @class UTType, NSRunningApplication, NSWorkspaceOpenConfiguration;
 typedef NSString *NSAppearanceName;
@@ -166,6 +167,9 @@ APPKIT_EXTERN NSViewAnimationEffectName const NSViewAnimationFadeInEffect, NSVie
 @property (class, readonly, strong) NSDocumentController *sharedDocumentController;
 @property (readonly, copy) NSArray<NSURL *> *recentDocumentURLs;
 @property (readonly, copy) NSArray *documents;
+- (void)addDocument:(NSDocument *)document;
+- (void)removeDocument:(NSDocument *)document;
+- (nullable NSDocument *)documentForURL:(NSURL *)url;
 - (void)noteNewRecentDocumentURL:(NSURL *)u; - (void)clearRecentDocuments:(nullable id)s;
 @end
 @interface NSHelpManager : NSObject
