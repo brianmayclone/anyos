@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 
 use super::floor3;
 use crate::block;
-use crate::math::*;
 use crate::physics::Cell;
 use crate::story::tasks::Need;
 use crate::world::{World, SEA_LEVEL};
@@ -103,7 +102,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
     if lit > 0 {
         let [x, y, z] = crowns[0];
         c.wildfire.at = Some([x, z]);
-        anyos_std::println!("forger: forest burns at {:?}", [x, y, z]);
+        crate::outside::note(format_args!("forger: forest burns at {:?}", [x, y, z]));
         nearby(s, line("Smoke! The forest is burning. Fetch water."));
     }
 }

@@ -1,0 +1,3 @@
+GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
+SetProcessDpiAwareness=forward:wxegdi.dll!SetProcessDpiAwareness
+GetDpiForMonitor=forward:wxegdi.dll!GetDpiForMonitor

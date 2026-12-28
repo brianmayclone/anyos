@@ -1,0 +1,9 @@
+ExitProcess=forward:kernelbase.dll!ExitProcess
+GetCurrentThread=forward:kernel32.dll!GetCurrentThread
+QueueUserAPC=forward:wxegdi.dll!QueueUserAPC
+OpenProcessToken=forward:advapi32.dll!OpenProcessToken
+OpenThreadToken=forward:advapi32.dll!OpenThreadToken
+TlsAlloc=forward:kernel32.dll!TlsAlloc
+TlsFree=forward:kernel32.dll!TlsFree
+TlsGetValue=forward:kernel32.dll!TlsGetValue
+TlsSetValue=forward:kernel32.dll!TlsSetValue

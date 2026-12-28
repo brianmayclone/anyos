@@ -1,0 +1,1 @@
+GetNativeSystemInfo=forward:kernel32.dll!GetNativeSystemInfo

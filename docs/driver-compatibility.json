@@ -4086,7 +4086,7 @@
       "QEMU NVMe"
     ],
     "present": true,
-    "tested": "vm",
+    "tested": "hardware",
     "stable": null,
     "scope": "Namespace 1 with 512-byte sectors. On x86-64 up to four drives and repeated VM suspend cycles. On ARM64 one root-bus NVMe boot drive with coherent direct DMA when no VirtIO MMIO disk is present. QEMU virt tested with GICv3 ITS MSI-X and INTx, exFAT root and Flush including an injected error. Physical ARM64 hardware unverified. ARM64 also tested with VirtIO MMIO as disk 0, NVMe as disk 1 and a separate USB disk. QEMU virt UEFI via AAVMF with ACPI MCFG and IORT reaches the NVMe exFAT root. PCI DMA remains disabled with SMMUv3. Tested firmware handoff of the NVMe boot controller with a GPT disk containing both ESP and exFAT, four CPUs and graphical login.",
     "source": "kernel/src/drivers/storage/nvme.rs",
@@ -4278,10 +4278,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "USB host controller probe and enumeration. Any number of controllers. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/uhci.rs",
     "evidence": [
-      "tests/drivers/uhci_interrupt.rs"
+      "tests/drivers/uhci_interrupt.rs",
+      "tests/drivers/usb_several.py",
+      "tests/drivers/usb_sockets.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4301,11 +4303,15 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "USB host controller probe and enumeration. Any number of controllers. Keyboard, mouse and storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ohci.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/ohci.py",
+      "tests/drivers/usb_several.py",
+      "tests/drivers/usb_sockets.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -4326,10 +4332,13 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "USB host controller probe and enumeration. Any number of controllers. Storage and keyboard at high speed in a VM, also starting from a stick. Slower devices behind a fast hub, as in chipsets of Intel from 2009 on, only against a model. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ehci.rs",
     "evidence": [
-      "tests/drivers/fat_sticks.py"
+      "tests/drivers/fat_sticks.py",
+      "tests/drivers/usb_several.py",
+      "tests/drivers/usb_sockets.rs",
+      "tests/drivers/ehci.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4355,14 +4364,14 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. ARM64 QEMU virt with coherent direct DMA, GICv3 ITS MSI-X and INTx. HID and bulk-only storage on root ports.",
+    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.",
     "source": "drivers/usb/xhci.rs",
     "evidence": [
       "tests/drivers/usb_shy.py",
       "tests/drivers/xhci_legacy.rs",
       "tests/power/README.md",
       "tests/drivers/fat_sticks.py",
-      "tests/compat/arm64-usb.py"
+      "tests/drivers/xhci_switch.rs"
     ],
     "basis": "anyos",
     "shipped": true,

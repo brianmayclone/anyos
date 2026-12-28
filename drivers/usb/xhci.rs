@@ -26,6 +26,8 @@ mod poll;
 mod legacy;
 mod link;
 #[cfg(target_arch = "x86_64")]
+mod switch;
+#[cfg(target_arch = "x86_64")]
 pub(super) mod renew;
 mod topology;
 use topology::{Path, RootPort};
@@ -186,14 +188,13 @@ impl Controllers {
     }
 
     fn new_address(&self) -> ResultHC<u8> {
-        let preferred = alloc_address();
+        let preferred = next_address();
         (preferred..=127).chain(1..preferred)
             .find(|&a| self.ports[a as usize] == 0)
             .ok_or("xHCI: USB address exhausted")
     }
 
-    /// For a slot that is given up at once. Other controllers count through
-    /// the addresses only once, so this must not use one up.
+    /// For a slot that is given up at once
     fn spare_address(&self) -> ResultHC<u8> {
         (1..=127).rev().find(|&a| self.ports[a as usize] == 0).ok_or("xHCI: USB address exhausted")
     }
@@ -1731,6 +1732,27 @@ impl XhciController {
     }
 }
 
+/// Take the sockets that this controller shares with EHCI. Only for one that
+/// runs, otherwise their devices would be gone.
+#[cfg(target_arch = "x86_64")]
+fn take_sockets([bus, device, function]: [u8; 3]) {
+    let all = crate::drivers::pci::devices();
+    let Some(own) = all.iter().find(|d| (d.bus, d.device, d.function) == (bus, device, function)) else { return };
+    let others = all.iter().map(|d| (d.vendor_id, [d.class_code, d.subclass, d.prog_if]));
+    if !switch::shared(own.vendor_id, own.subsystem, others) {
+        return;
+    }
+    let taken = switch::take(
+        |at| pci_config_read32(bus, device, function, at),
+        |at, value| pci_config_write32(bus, device, function, at, value),
+    );
+    if taken {
+        crate::serial_println!("  xHCI: took over the sockets of EHCI");
+        // The devices are new for this controller.
+        delay_ms(100);
+    }
+}
+
 /// The computer goes to sleep. Transfers fail from here on, and the devices
 /// are found again after waking.
 #[cfg(target_arch = "x86_64")]
@@ -1774,9 +1796,11 @@ pub(crate) fn power_back() {
         // The poll thread sees new connections on ports that it knows as
         // occupied. It removes the old devices and adds what is there now.
         fresh.ports = old.ports;
+        let bdf = fresh.bdf;
         let old = core::mem::replace(old, fresh);
         drop(guard);
         drop(old);
+        take_sockets(bdf);
     }
 }
 
@@ -1929,6 +1953,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     };
     #[cfg(target_arch = "aarch64")]
     arm::enable_irq(pci, op_base, rt_base);
+    #[cfg(target_arch = "x86_64")]
+    take_sockets([pci.bus, pci.device, pci.function]);
     poll_controller(index, true);
     true
 }
@@ -2068,7 +2094,15 @@ fn poll_controller(index: usize, boot: bool) {
         };
         let number = base + port + 1;
         if unplug {
-            crate::serial_verbose_println!("  xHCI: disconnect port {}", number);
+            // Tells a pulled device from one that dropped off by itself.
+            let why = if !connected {
+                "device is gone"
+            } else if changes & PORTSC_CSC != 0 {
+                "connection was interrupted"
+            } else {
+                "port switched itself off"
+            };
+            crate::serial_println!("  xHCI: disconnect port {}: {}, status {:08x}", number, why, state);
             #[cfg(target_arch = "x86_64")]
             super::hub::disconnect(number, ControllerType::Xhci);
             detach(number);

@@ -1,0 +1,11 @@
+PropVariantToInt32=forward:wxegdi.dll!PropVariantToInt32
+PropVariantToUInt32=forward:wxegdi.dll!PropVariantToUInt32
+PropVariantToInt64=forward:wxegdi.dll!PropVariantToInt64
+PropVariantToUInt64=forward:wxegdi.dll!PropVariantToUInt64
+PropVariantGetElementCount=forward:wxegdi.dll!PropVariantGetElementCount
+PropVariantGetStringElem=forward:wxegdi.dll!PropVariantGetStringElem
+VariantToString=forward:wxegdi.dll!VariantToString
+PSGetPropertyKeyFromName=forward:wxegdi.dll!PSGetPropertyKeyFromName
+PSGetNameFromPropertyKey=forward:wxegdi.dll!PSGetNameFromPropertyKey
+PSGetPropertyDescription=forward:wxegdi.dll!PSGetPropertyDescription
+PSGetPropertyDescriptionByName=forward:wxegdi.dll!PSGetPropertyDescriptionByName

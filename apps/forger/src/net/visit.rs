@@ -51,11 +51,6 @@ impl Visit {
             played: false, retry: Retry::new(text, password), then: anyos_std::sys::uptime_ms() })
     }
 
-    /// Whether the server has let us in.
-    pub fn inside(&self) -> bool {
-        self.caller.inside
-    }
-
     /// See what came in. `name` is needed to call again.
     pub fn read(&mut self, name: &str) -> Came {
         let now = anyos_std::sys::uptime_ms();

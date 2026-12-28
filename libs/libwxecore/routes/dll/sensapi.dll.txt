@@ -1,0 +1,3 @@
+IsNetworkAlive=forward:wxegdi.dll!IsNetworkAlive
+IsDestinationReachableW=forward:wxegdi.dll!IsDestinationReachableW
+IsDestinationReachableA=forward:wxegdi.dll!IsDestinationReachableA

@@ -19,7 +19,7 @@ pub fn debts(s: &mut GameState) -> Demo {
     }
     // What walks at night is not what this is about.
     s.vitals.survival = false;
-    (0..80).for_each(|_| drop(s.inventory.add_block(SALT)));
+    (0..80).for_each(|_| _ = s.inventory.add_block(SALT));
     demo
 }
 

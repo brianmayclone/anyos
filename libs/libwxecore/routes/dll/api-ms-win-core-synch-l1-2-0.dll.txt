@@ -1,0 +1,11 @@
+WaitOnAddress=forward:wxegdi.dll!WaitOnAddress
+WakeByAddressAll=forward:wxegdi.dll!WakeByAddressAll
+WakeByAddressSingle=forward:wxegdi.dll!WakeByAddressSingle
+InitOnceExecuteOnce=forward:kernel32.dll!InitOnceExecuteOnce
+SleepEx=forward:wxegdi.dll!SleepEx
+Sleep=forward:kernel32.dll!Sleep
+InitializeConditionVariable=forward:kernel32.dll!InitializeConditionVariable
+SleepConditionVariableCS=forward:kernel32.dll!SleepConditionVariableCS
+WakeAllConditionVariable=forward:kernel32.dll!WakeAllConditionVariable
+WakeConditionVariable=forward:kernel32.dll!WakeConditionVariable
+InitializeCriticalSectionEx=forward:kernelbase.dll!InitializeCriticalSectionEx

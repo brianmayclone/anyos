@@ -16,8 +16,6 @@ pub enum Next {
     /// Nothing to do now.
     Wait,
     Call,
-    /// It makes no sense any more.
-    Over,
 }
 
 pub struct Retry {

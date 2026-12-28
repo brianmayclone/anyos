@@ -79,7 +79,7 @@ pub fn tick(s: &mut Stage) {
                 let number = sim.bodies.number();
                 let there = sim.rails.place(world, number, block::LOCO, rail, look);
                 sim.rails.drain(number);
-                anyos_std::println!("forger: shed at {:?}, engine {:?}", f.yard(), there);
+                crate::outside::note(format_args!("forger: shed at {:?}, engine {:?}", f.yard(), there));
             }
         }
         found

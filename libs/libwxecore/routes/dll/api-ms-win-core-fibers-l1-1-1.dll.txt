@@ -1,0 +1,4 @@
+FlsAlloc=forward:kernelbase.dll!FlsAlloc
+FlsFree=forward:kernelbase.dll!FlsFree
+FlsGetValue=forward:kernelbase.dll!FlsGetValue
+FlsSetValue=forward:kernelbase.dll!FlsSetValue

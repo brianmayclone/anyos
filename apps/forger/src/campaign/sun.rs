@@ -36,7 +36,7 @@ pub struct Finale {
 
 impl Finale {
     pub fn new(story: &Story, end: End) -> Self {
-        Self { end, lines: epilogue::lines(story, end), since: anyos_std::sys::uptime_ms() }
+        Self { end, lines: epilogue::lines(story, end), since: crate::outside::uptime() }
     }
 
     pub fn part(&self) -> Option<(curtain::Part, f32)> {
@@ -44,7 +44,7 @@ impl Finale {
     }
 
     pub fn age(&self) -> u32 {
-        anyos_std::sys::uptime_ms().wrapping_sub(self.since)
+        crate::outside::uptime().wrapping_sub(self.since)
     }
 
     /// Whether rockets rise, and nobody celebrates alone.

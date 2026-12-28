@@ -2,7 +2,6 @@
 //! talks and races of their own, and guests only see what the server tells.
 #![allow(dead_code)]
 extern crate alloc;
-extern crate self as anyos_std;
 #[path = "../../apps/forger/src/tokamak.rs"]
 mod tokamak;
 #[path = "../../apps/forger/src/reactor.rs"]
@@ -63,19 +62,14 @@ mod beacon;
 mod story;
 #[path = "../../apps/forger/src/campaign.rs"]
 mod campaign;
+#[path = "../../apps/forger/src/outside.rs"]
+mod outside;
 
-/// What the story asks the system and the picture for.
-pub use std::println;
-pub mod sys {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    pub static NOW: AtomicU32 = AtomicU32::new(1000);
-    pub fn uptime_ms() -> u32 {
-        NOW.load(Ordering::Relaxed)
-    }
-}
-mod player {
-    pub const EYE_HEIGHT: f32 = 1.62;
-}
+use std::sync::atomic::{AtomicU32, Ordering};
+static NOW: AtomicU32 = AtomicU32::new(1000);
+static TEST: outside::Outside = outside::Outside { uptime: || NOW.load(Ordering::Relaxed), note: |line| println!("{line}") };
+#[path = "../../apps/forger/src/gait.rs"]
+mod gait;
 
 use beacon::Beacons;
 use campaign::{course, shared, Campaign};
@@ -127,6 +121,7 @@ struct Game {
 }
 
 fn game(story: Story) -> Game {
+    outside::set(&TEST);
     let of = land::for_story(42);
     let mut world = World::with_land(of.seed, of.land);
     world.load_start();
@@ -151,7 +146,7 @@ impl Game {
 
     fn run(&mut self, steps: usize) {
         for _ in 0..steps {
-            sys::NOW.fetch_add(16, std::sync::atomic::Ordering::Relaxed);
+            NOW.fetch_add(16, Ordering::Relaxed);
             for g in &mut self.guests {
                 g.client.step(&mut g.sim, g.pos, 0.3, 0.1, DT);
                 let bytes = std::mem::take(&mut g.client.out);

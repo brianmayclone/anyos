@@ -30,10 +30,6 @@ pub fn along(with: f32) -> f32 {
 }
 
 impl Rig {
-    pub fn is_bare(&self) -> bool {
-        self.across + self.along == 0
-    }
-
     /// Speed the wind alone gives a craft that looks along `ahead`, and how
     /// far it leans, to the right above zero.
     pub fn drive(&self, ahead: V3, wind: [f32; 2], mass: f32) -> (f32, f32) {

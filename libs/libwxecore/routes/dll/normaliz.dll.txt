@@ -1,0 +1,2 @@
+IdnToAscii=forward:wxegdi.dll!IdnToAscii
+IdnToUnicode=forward:wxegdi.dll!IdnToUnicode

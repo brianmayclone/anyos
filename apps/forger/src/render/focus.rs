@@ -25,9 +25,11 @@ pub struct Ramp {
 }
 
 impl Ramp {
+    #[allow(dead_code)] // Tests ask it.
     pub fn at(&self, z: f32) -> f32 {
         ((z - self.start) * self.rate).clamp(0.0, 1.0) * self.most
     }
+
 }
 
 impl Focus {

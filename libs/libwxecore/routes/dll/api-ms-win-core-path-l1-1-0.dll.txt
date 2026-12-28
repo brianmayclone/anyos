@@ -1,0 +1,4 @@
+PathCchCanonicalize=forward:wxegdi.dll!PathCchCanonicalize
+PathCchSkipRoot=forward:wxegdi.dll!PathCchSkipRoot
+PathCchCombineEx=forward:wxegdi.dll!PathCchCombineEx
+PathCchRemoveExtension=forward:wxegdi.dll!PathCchRemoveExtension

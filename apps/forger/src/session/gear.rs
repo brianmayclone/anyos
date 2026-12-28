@@ -8,7 +8,9 @@ use crate::math::*;
 use crate::net::protocol::ToServer;
 use crate::net::server::HOST;
 use crate::state::GameState;
-use super::{Session, finds::angled, own, place, say, sight, talk::in_view};
+use super::finds::angled;
+use super::talk::in_view;
+use super::{Session, own, place, say, sight};
 
 /// Look after the animal in view with what is in the hand. False if there
 /// is none.

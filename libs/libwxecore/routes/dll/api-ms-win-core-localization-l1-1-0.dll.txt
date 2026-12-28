@@ -1,0 +1,2 @@
+LCMapStringEx=forward:kernel32.dll!LCMapStringEx
+LCMapStringW=forward:kernel32.dll!LCMapStringW

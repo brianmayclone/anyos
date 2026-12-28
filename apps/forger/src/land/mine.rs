@@ -4,7 +4,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use super::{hollow, places, wild, Lines};
+use super::{hollow, wild, Lines};
 use crate::block::{self, Id};
 use crate::world::SEA_LEVEL;
 

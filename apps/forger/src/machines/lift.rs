@@ -5,7 +5,6 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use crate::block;
 use crate::circuit::{live, AHEAD};
 use crate::math::*;
 use crate::physics::{step, Cell, SIDES};

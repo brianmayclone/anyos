@@ -94,7 +94,7 @@ creates a missing user registry in the WXE Default profile on first use.
 
 | Command | Purpose |
 | --- | --- |
-| `wxe status` | Show WXE profile, root path, drive mappings, DLL health and `wxed` status |
+| `wxe status` | Show WXE profile, root path, drive mappings and DLL health |
 | `wxe init` | Create root layout, install WXE DLLs and seed default files |
 | `wxe init --bootstrap-ms --accept-microsoft-licenses` | Download, unpack and install Microsoft-provided bootstrap payloads from official sources |
 | `wxe repair` | Reinstall missing WXE DLLs and repair default drive directories |
@@ -103,7 +103,7 @@ creates a missing user registry in the WXE Default profile on first use.
 | `wxe install-powershell` | Download PowerShell 7 (MIT licence) from its project page, compare it with the known hash and unpack it to `C:\Program Files\PowerShell\7`. Asks for an administrator |
 | `wxe run` | Start an x64 Windows console or GUI executable through `SYS_WXE_SPAWN` |
 | `wxe schtasks` | Manage user tasks and import authorized system tasks |
-| `wxe shell` | Open the WXE shell app or run the PTY bridge mode |
+| `wxe shell` | Open the command prompt in this terminal. `--builtin` always uses the one inside `wxe` |
 | `wxe inspect` | Show PE32 or PE32+ architecture, subsystem, import, relocation and TLS directory metadata |
 | `wxe dlls` | List installed WXE DLLs and exported API subsets |
 | `wxe import-ms` | Future opt-in import path for Microsoft payloads after license acceptance |
@@ -312,11 +312,7 @@ Required built-ins:
 - executable lookup through `PATH`
 - `.exe` extension probing
 
-It must start Windows console programs attached to a PTY-backed console, using
-the same general terminal app approach as LXE Shell but with Windows path and
-environment semantics.
-
-The command prompt should expose Windows state:
+The command prompt shows the Windows folder:
 
 ```text
 C:\Users\Default>
@@ -350,46 +346,6 @@ kernel still validates the PE image, subsystem and import graph.
 
 Arguments are passed to the process as a Windows command line. WXE DLLs derive
 `argv` for CRTs from that command line using Windows quoting rules.
-
-## `wxed`
-
-`system/daemons/wxed` should mirror `lxed`'s role:
-
-- serialize writes to the WXE root and DLL manifest
-- provide runtime leases for `wxe run`/`wxe shell`
-- track active WXE processes
-- expose status to `wxe status`
-
-The first implementation can be smaller than `lxed`, because WXE does not need
-Debian package downloads. It still gives WXE one owner for root repair and DLL
-manifest state.
-
-## Shell App
-
-`apps/wxeshell` should mirror the LXE Shell terminal architecture:
-
-- anyui window with a canvas terminal
-- PTY bridge mode through `/System/bin/wxe shell --pty-bridge`
-- key input translated to console input
-- output decoded as UTF-8 first, then UTF-16 console writes through WXE console
-  APIs once the console layer grows
-- explicit close/kill behavior for the child process
-
-This keeps the first acceptance step user-visible while avoiding GUI Windows
-application support.
-
-## Manager App
-
-`apps/wxemanager` can start as a diagnostic manager:
-
-- status and profile
-- drive mappings
-- installed WXE DLLs and missing exports
-- recent WXE process failures
-- buttons for `init`, `repair`, `open shell`
-
-It should not be required for the first console acceptance, but planning it now
-keeps WXE parallel to LXE's app surface.
 
 ## Ctrl+C and closing the window
 

@@ -55,7 +55,7 @@ fn on(s: &mut GameState, id: Id, from: V3, to: V3) {
     s.inventory.bind(id);
     crate::game::sync_selected_block(&s.inventory, &mut s.player);
     super::errands::look(s, from, to);
-    crate::place_targeted_block(s);
+    crate::input::place_targeted_block(s);
 }
 
 /// Do it. True if it is there afterwards.

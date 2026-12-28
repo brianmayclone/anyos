@@ -73,8 +73,8 @@ fn throw(vm: &mut Vm, error: JsValue) -> Option<JsBigInt> {
     None
 }
 
-/// ToBigInt, which unlike `BigInt()` refuses Numbers.
-pub(super) fn to_bigint(vm: &mut Vm, value: &JsValue) -> Option<JsBigInt> {
+/// ToBigInt. Without a result there is a pending exception.
+pub fn to_bigint(vm: &mut Vm, value: &JsValue) -> Option<JsBigInt> {
     let value = vm.to_primitive_for_op(value.clone(), "number");
     if vm.pending_exception.is_some() {
         return None;

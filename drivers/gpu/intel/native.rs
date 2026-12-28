@@ -74,9 +74,8 @@ impl Admission {
     }
     fn identity(&self) -> bool {
         self.units.iter().all(|unit| {
-            // GSTS. Reject live translation, interrupt remapping, or queued invalidation.
-            let status = unsafe { ((unit.base() + 0x1c) as *const u32).read_volatile() };
-            status & ((1 << 31) | (1 << 26) | (1 << 25)) == 0
+            // Translation or interrupt remapping came on since.
+            vtd::status(unit) & vtd::LIVE == 0
         })
     }
 }
@@ -121,7 +120,7 @@ fn admit(dev: &PciDevice, acpi: Option<&AcpiInfo>) -> Result<Admission, &'static
         let registers = result.as_ref().map_err(|_| "invalid DMAR table")?;
         if !vtd::all_units_idle(registers, |base| {
             let unit = DeviceMapping::new(base, PAGE)?;
-            let status = unsafe { ((unit.base() + 0x1c) as *const u32).read_volatile() };
+            let status = vtd::status(&unit);
             units.push(unit);
             Some(status)
         }) {

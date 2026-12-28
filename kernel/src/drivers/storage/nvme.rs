@@ -6,9 +6,7 @@
 //!
 //! Tested with VirtualBox NVMe (`80EE:4E56`) and QEMU NVMe.
 
-use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
-#[cfg(target_arch = "x86_64")]
-use crate::drivers::{pci_msi, pci_msix::Msix};
+use crate::drivers::pci::PciDevice;
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::{physical, physmap, virtual_mem};
 use crate::arch::hal;
@@ -23,8 +21,11 @@ mod own;
 #[cfg(target_arch = "x86_64")]
 #[path = "nvme/x86.rs"]
 mod own;
+pub use own::{init_and_register, probe};
 #[cfg(target_arch = "aarch64")]
-pub use own::{check_secondary, init_and_register, probe};
+pub use own::check_secondary;
+#[cfg(target_arch = "x86_64")]
+pub(super) use own::attach;
 mod queue;
 mod ranges;
 use queue::{Queue, LOST, SLOTS};
@@ -420,28 +421,6 @@ impl Drive {
             self.queues_ready();
         }
         used > 0
-    }
-
-    /// Ask for interrupts. The drive must stand or have no queues yet.
-    #[cfg(target_arch = "x86_64")]
-    fn enable_interrupts(&'static self, pci: &PciDevice) {
-        let found = if let Some(msix) = Msix::new(pci, self.queues.len(), interrupt) {
-            let count = msix.vectors().count();
-            for (i, vector) in msix.vectors().enumerate() {
-                // Queues share a vector if there are fewer.
-                let queue = if count == self.queues.len() { i as u32 } else { u32::MAX };
-                listen(vector, self, queue);
-            }
-            Interrupts::Each(msix)
-        } else if let Some(vector) = pci_msi::enable_msi(pci) {
-            pci_msi::register_msi_handler(vector, interrupt);
-            listen(vector, self, u32::MAX);
-            self.write32(REG_INTMC, u32::MAX);
-            Interrupts::Single
-        } else {
-            return;
-        };
-        *self.interrupts.lock() = found;
     }
 
     /// Tell the drive that its power goes.
@@ -975,8 +954,7 @@ pub(crate) fn stop() -> bool {
     drives().all(Drive::power_down)
 }
 pub(crate) fn start() {
-    #[cfg(target_arch = "x86_64")]
-    super::vmd::resume();
+    own::before_start();
     for drive in drives().filter(|d| d.alive.load(Ordering::Acquire)) {
         if let Interrupts::Each(msix) = &*drive.interrupts.lock() {
             msix.program();
@@ -989,42 +967,6 @@ pub(crate) fn start() {
 }
 
 // ── Init ────────────────────────────────────────────
-
-/// Initialize NVMe controller from PCI probe. Called by HAL.
-#[cfg(target_arch = "x86_64")]
-pub fn init_and_register(pci: &PciDevice) {
-    // BAR0 = MMIO registers
-    let bar0 = pci.bars[0];
-    if bar0 & 1 != 0 {
-        crate::serial_println!("NVMe: BAR0 is I/O port (expected MMIO)");
-        return;
-    }
-    let high = if bar0 & 6 == 4 { u64::from(pci.bars[1]) << 32 } else { 0 };
-    let registers = high | u64::from(bar0 & !0xF);
-    if registers == 0 {
-        crate::serial_println!("NVMe: BAR0 is zero, cannot initialize");
-        return;
-    }
-    // Enable PCI bus mastering + memory
-    let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
-    pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
-    attach_with(registers, Some(pci));
-}
-
-/// Start the drive whose registers are at this address. The device decodes
-/// memory and may use it already. Behind such a controller the interrupts of
-/// the drive are out of reach.
-#[cfg(target_arch = "x86_64")]
-pub(super) fn attach(registers: u64) {
-    attach_with(registers, None);
-}
-
-#[cfg(target_arch = "x86_64")]
-fn attach_with(registers: u64, pci: Option<&PciDevice>) {
-    if let Err(why) = try_attach(registers, pci) {
-        crate::serial_println!("NVMe: {}", why);
-    }
-}
 
 fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
     let place = DRIVES.iter().position(|d| d.load(Ordering::Acquire).is_null()).ok_or("too many drives")?;
@@ -1106,18 +1048,7 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
     if drive.sectors == 0 || shape >> 16 & 0xFF != 9 || shape & 0xFFFF != 0 || format & 0x60 != 0 {
         return Err("unsupported namespace geometry");
     }
-    #[cfg(target_arch = "aarch64")]
-    if crate::drivers::arm::blk::capacity() != 0 {
-        // The controller slot is independent of the block-device number.
-        // ARM probes this controller after registering the MMIO boot disk.
-        drive.disk = (1..12).find(|&id| {
-            super::blockdev::find_device(id, None).is_none() && !super::has_io_override(id)
-        }).ok_or("no unused disk number")?;
-    }
-    #[cfg(target_arch = "x86_64")]
-    if place > 0 {
-        drive.disk = super::ahci::hotplug::next_disk_id().ok_or("no unused disk number")?;
-    }
+    drive.disk = own::disk_number(place)?;
 
     let drive: &'static Drive = Box::leak(Box::new(drive));
     if let Some(pci) = pci {
@@ -1132,11 +1063,7 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
         "NVMe: {} MiB, {} queues, {} sectors per command",
         drive.sectors / 2048, drive.queues().len(), drive.max_sectors
     );
-    #[cfg(target_arch = "x86_64")]
-    let primary = place == 0;
-    #[cfg(target_arch = "aarch64")]
-    let primary = drive.disk == 0;
-    if primary {
+    if drive.disk == 0 {
         super::set_backend_nvme();
     } else {
         let transport = super::blockdev::Transport::Nvme;
@@ -1148,11 +1075,4 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
 /// Called during boot, after controller selection.
 pub(super) fn geometry() -> Option<(u64, [u8; 40])> {
     drive(0).map(|drive| (drive.sectors, drive.model))
-}
-
-/// Probe: initialize NVMe and return a HAL driver.
-#[cfg(target_arch = "x86_64")]
-pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
-    init_and_register(pci);
-    super::create_hal_driver("NVMe Controller")
 }

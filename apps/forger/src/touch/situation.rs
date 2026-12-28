@@ -1,7 +1,7 @@
 //! What is on the picture, so that the page shows the right buttons.
 
 use crate::state::{AppMode, GameState};
-use crate::{campaign, life, session};
+use crate::{life, session, theatre};
 
 // What `forger_situation` tells, the same as in web/touch.js.
 const WORLD: u32 = 1;
@@ -24,7 +24,7 @@ const WORLDS: u32 = 1 << 12;
 
 /// How many rows of a list there are to choose from.
 pub fn answers(s: &GameState) -> u32 {
-    if let Some(choice) = campaign::asks(s) {
+    if let Some(choice) = theatre::asks(s) {
         return crate::story::choices::CHOICES[choice as usize].ways.len() as u32;
     }
     s.orders as u32 * (life::Order::ALL.len() as u32 + 1)

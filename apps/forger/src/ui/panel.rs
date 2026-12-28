@@ -97,7 +97,7 @@ pub fn draw(c: &libanyui_client::Canvas, w: u32, h: u32, unit: Option<&Unit>, no
     let indent = if alarm == Alarm::Quiet { 18 } else { 42 };
     c.draw_text(ox + indent, oy + 45, 0xFFE4E8EA, 1, 13, t(state));
 
-    rods(c, &p, ox, oy, u);
+    rods(&p, ox, oy, u);
     let dials = [
         ("Heat", u.core.heat / 1200.0, WARM / 1200.0 + 0.05, format!("{} °C", number(u.core.heat))),
         ("Chain reaction", u.core.flux, 1.1, format!("{} %", number(u.core.flux * 100.0))),
@@ -137,7 +137,7 @@ pub fn draw(c: &libanyui_client::Canvas, w: u32, h: u32, unit: Option<&Unit>, no
 }
 
 /// The rods in their slot. The deeper they hang, the calmer the core.
-fn rods(c: &libanyui_client::Canvas, p: &Painter, ox: i32, oy: i32, u: &Unit) {
+fn rods(p: &Painter, ox: i32, oy: i32, u: &Unit) {
     let (x, y, wide, high) = (ox + SLOT.0, oy + SLOT.1, SLOT.2, SLOT.3);
     p.text_middle(x + wide / 2, y - 48, 12, SOFT, t("Control rods"));
     p.text_middle(x + wide / 2, y - 32, 15, 0xFFFFFFFF, &tf("{} % in", &[&number(u.core.rods * 100.0)]));

@@ -1,0 +1,12 @@
+WNetGetConnectionW=forward:wxegdi.dll!WNetGetConnectionW
+WNetOpenEnumW=forward:wxegdi.dll!WNetOpenEnumW
+WNetOpenEnumA=forward:wxegdi.dll!WNetOpenEnumA
+WNetEnumResourceW=forward:wxegdi.dll!WNetEnumResourceW
+WNetEnumResourceA=forward:wxegdi.dll!WNetEnumResourceA
+WNetCloseEnum=forward:wxegdi.dll!WNetCloseEnum
+WNetGetResourceInformationW=forward:wxegdi.dll!WNetGetResourceInformationW
+WNetGetResourceParentW=forward:wxegdi.dll!WNetGetResourceParentW
+WNetAddConnection2W=forward:wxegdi.dll!WNetAddConnection2W
+WNetAddConnection2A=forward:wxegdi.dll!WNetAddConnection2A
+WNetCancelConnection2W=forward:wxegdi.dll!WNetCancelConnection2W
+WNetCancelConnection2A=forward:wxegdi.dll!WNetCancelConnection2A

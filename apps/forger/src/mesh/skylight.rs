@@ -61,7 +61,6 @@ pub struct Sky {
 
 /// The highest cells that keep light off, for a field around a chunk.
 struct Field<'a> {
-    from: [i32; 2],
     chunks: [Option<&'a Chunk>; 9],
     tops: Vec<i32>,
     /// What `shuts` says about each kind of block, asked for every cell.
@@ -71,7 +70,6 @@ struct Field<'a> {
 impl<'a> Field<'a> {
     fn new(world: &'a World, cx: i32, cz: i32) -> Self {
         let mut field = Self {
-            from: [cx * 16 - REACH, cz * 16 - REACH],
             chunks: core::array::from_fn(|i| world.chunks.get(&(cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1))),
             tops: Vec::new(),
             walls: (0..block::KINDS as block::Id).map(shuts).collect(),

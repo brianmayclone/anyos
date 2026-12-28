@@ -16,6 +16,7 @@
 #![no_std]
 
 extern crate alloc;
+pub mod names;
 pub mod squashfs;
 #[cfg(feature = "host")]
 extern crate std;

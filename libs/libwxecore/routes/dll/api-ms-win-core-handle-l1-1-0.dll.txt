@@ -1,0 +1,1 @@
+DuplicateHandle=forward:kernel32.dll!DuplicateHandle

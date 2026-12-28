@@ -1,0 +1,6 @@
+TTGetEmbeddingType=forward:wxegdi.dll!TTGetEmbeddingType
+TTIsEmbeddingEnabled=forward:wxegdi.dll!TTIsEmbeddingEnabled
+TTEmbedFont=forward:wxegdi.dll!TTEmbedFont
+TTLoadEmbeddedFont=forward:wxegdi.dll!TTLoadEmbeddedFont
+TTDeleteEmbeddedFont=forward:wxegdi.dll!TTDeleteEmbeddedFont
+TTIsEmbeddingEnabledForFacename=forward:wxegdi.dll!TTIsEmbeddingEnabledForFacename

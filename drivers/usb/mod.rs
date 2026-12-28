@@ -26,6 +26,10 @@ pub mod hub;
 pub mod media;
 #[cfg(target_arch = "x86_64")]
 pub mod ohci;
+#[cfg(target_arch = "x86_64")]
+mod roots;
+#[cfg(target_arch = "x86_64")]
+mod route;
 pub mod storage;
 #[cfg(target_arch = "x86_64")]
 mod synaptics;
@@ -109,15 +113,20 @@ pub struct UsbEndpoint {
 // ── Global Device List ───────────────────────────
 
 static USB_DEVICES: Spinlock<Vec<UsbDevice>> = Spinlock::new(Vec::new());
-static NEXT_ADDRESS: Spinlock<u8> = Spinlock::new(1);
 
-pub fn alloc_address() -> u8 {
-    let mut addr = NEXT_ADDRESS.lock();
-    let a = *addr;
-    if a < 127 {
-        *addr = a + 1;
-    }
-    a
+/// A device of any controller uses this address.
+fn address_taken(address: u8) -> bool {
+    USB_DEVICES.lock().iter().any(|d| d.address == address)
+}
+
+/// For xHCI, which looks for a free one itself from here on.
+fn next_address() -> u8 {
+    #[cfg(target_arch = "x86_64")]
+    let free = roots::ROUTES.lock().free(address_taken);
+    // Only the older controllers reserve addresses.
+    #[cfg(target_arch = "aarch64")]
+    let free = (1..=127).find(|&address| !address_taken(address));
+    free.unwrap_or(1)
 }
 
 pub fn register_device(mut dev: UsbDevice) {
@@ -405,6 +414,8 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         #[cfg(target_arch = "x86_64")]
         if controller == ControllerType::Ohci { ohci::disconnect(dev.address); }
         #[cfg(target_arch = "x86_64")]
+        if controller != ControllerType::Xhci { roots::ROUTES.lock().forget(dev.address); }
+        #[cfg(target_arch = "x86_64")]
         audio::disconnect(&dev);
         #[cfg(target_arch = "x86_64")]
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
@@ -566,7 +577,29 @@ pub fn interrupt_in_transfer(
         ),
         ControllerType::Xhci => xhci::poll_in(dev_addr, endpoint, buf),
         #[cfg(target_arch = "x86_64")]
-        ControllerType::Ehci => Ok(0),
+        ControllerType::Ehci => ehci::poll_in(dev_addr, speed, endpoint, max_packet, toggle, buf),
+    }
+}
+
+/// Control transfer with data for the device
+fn class_control_out(
+    address: u8,
+    controller: ControllerType,
+    speed: UsbSpeed,
+    max_packet: u16,
+    setup: &SetupPacket,
+    payload: &[u8],
+) -> Result<(), &'static str> {
+    match controller {
+        ControllerType::Xhci => xhci::class_control_out(address, setup, payload),
+        #[cfg(target_arch = "x86_64")]
+        ControllerType::Ohci => ohci::class_control_out(address, speed, max_packet, setup, payload),
+        #[cfg(target_arch = "x86_64")]
+        ControllerType::Ehci => ehci::class_control_out(address, speed, max_packet, setup, payload),
+        #[cfg(target_arch = "x86_64")]
+        ControllerType::Uhci => Err("class control OUT unavailable"),
+        #[cfg(target_arch = "aarch64")]
+        _ => Err("only xHCI on this processor"),
     }
 }
 
@@ -870,20 +903,19 @@ pub fn init(pci: &PciDevice) -> bool {
         #[cfg(target_arch = "x86_64")]
         0x00 => {
             crate::serial_verbose_println!("  USB: UHCI controller detected (prog_if=0x00)");
-            uhci::init_controller(pci);
+            uhci::init_controller(pci)
         }
         #[cfg(target_arch = "x86_64")]
         0x20 => {
             crate::serial_verbose_println!("  USB: EHCI controller detected (prog_if=0x20)");
-            ehci::init_controller(pci);
+            ehci::init_controller(pci)
         }
         #[cfg(target_arch = "x86_64")]
-        0x10 => return ohci::init_controller(pci),
+        0x10 => ohci::init_controller(pci),
         0x30 => {
             crate::serial_verbose_println!("  USB: xHCI controller detected (prog_if=0x30)");
-            return xhci::init_controller(pci);
+            xhci::init_controller(pci)
         }
-        _ => return false,
+        _ => false,
     }
-    true
 }

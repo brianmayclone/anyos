@@ -7,24 +7,9 @@
 //! Legacy backends without private serialization use the yielding IO_LOCK.
 //! Reads are accelerated by the global block cache (`fs::blockcache`).
 
-#[cfg(target_arch = "x86_64")]
-#[path = "../../../../drivers/storage/ahci/mod.rs"]
-pub mod ahci;
-#[cfg(target_arch = "x86_64")]
-#[path = "../../../../drivers/storage/vmd.rs"]
-pub(crate) mod vmd;
 pub mod async_io;
-#[cfg(target_arch = "x86_64")]
-pub mod ata;
-#[cfg(target_arch = "x86_64")]
-pub mod atapi;
 pub mod blockdev;
-#[cfg(target_arch = "x86_64")]
-#[path = "../../../../drivers/storage/scsi/mod.rs"]
-pub(crate) mod scsi;
 pub mod nvme;
-#[cfg(target_arch = "x86_64")]
-pub(crate) mod optical;
 #[cfg(target_arch = "aarch64")]
 #[path = "optical/sense.rs"]
 pub(crate) mod sense;
@@ -33,13 +18,24 @@ pub mod network_iscsi;
 pub mod network_spec;
 pub mod network_block;
 mod recent_writes;
-#[cfg(target_arch = "x86_64")]
-mod sd_csd;
-#[cfg(target_arch = "x86_64")]
-pub mod sdhci;
 // The remaining unported controllers answer "no" for every disk.
 #[cfg(target_arch = "aarch64")]
 mod without_pci;
+
+crate::arch::x86_only! {
+    #[path = "../../../../drivers/storage/ahci/mod.rs"]
+    pub mod ahci;
+    #[path = "../../../../drivers/storage/vmd.rs"]
+    pub(crate) mod vmd;
+    pub mod ata;
+    pub mod atapi;
+    #[path = "../../../../drivers/storage/scsi/mod.rs"]
+    pub(crate) mod scsi;
+    pub(crate) mod optical;
+    mod sd_csd;
+    pub mod sdhci;
+}
+
 #[cfg(target_arch = "aarch64")]
 pub(crate) use without_pci::{ahci, ata, mmio, optical, scsi, sdhci};
 

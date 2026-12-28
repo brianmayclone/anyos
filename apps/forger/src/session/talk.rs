@@ -13,7 +13,8 @@ use crate::net::protocol::ToServer;
 use crate::net::server::HOST;
 use crate::physics::layer::Halt;
 use crate::state::GameState;
-use super::{Session, finds::show_find, own, place};
+use super::finds::show_find;
+use super::{Session, own, place};
 
 pub fn say(s: &mut GameState, from: &str, text: &str) {
     let line = if from.is_empty() { String::from(text) } else { alloc::format!("{}: {}", from, text) };
@@ -66,11 +67,11 @@ pub fn speak(s: &mut GameState) -> bool {
         client.send(ToServer::Talk(id));
         return true;
     }
-    if crate::campaign::speak(s, id) {
+    if crate::theatre::speak(s, id) {
         s.deal = None;
         return true;
     }
-    crate::campaign::close(s);
+    crate::theatre::close(s);
     let inventory = &mut s.inventory;
     if let Some(speech) = s.sim.life.talk(id, HOST, |id| inventory.count(id)) {
         if speech.thanks {

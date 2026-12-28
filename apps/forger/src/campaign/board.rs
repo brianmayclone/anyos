@@ -4,12 +4,11 @@
 use alloc::vec::Vec;
 
 use super::stage::Stage;
-use super::sun::Finale;
-use super::{course, ruin, survey, targets, Campaign, Speaker, Tale};
+use super::{course, targets, Campaign, Speaker};
 use crate::life::village::NAMES;
 use crate::net::telling::{Board, Row, Voice};
-use crate::story::tasks::{self, FEAST};
-use crate::story::{Story, Who};
+use crate::story::tasks::{self};
+use crate::story::Who;
 
 fn voice(who: Speaker) -> Voice {
     match who {
@@ -21,7 +20,7 @@ fn voice(who: Speaker) -> Voice {
     }
 }
 
-pub(super) fn speaker(voice: Voice) -> Option<Speaker> {
+pub fn speaker(voice: Voice) -> Option<Speaker> {
     Some(match voice {
         Voice::Letter => Speaker::Letter,
         Voice::Cast(n) => Speaker::Cast(*Who::ALL.get(n as usize)?),

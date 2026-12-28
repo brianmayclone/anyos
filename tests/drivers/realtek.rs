@@ -113,6 +113,7 @@ enum Space {
     Port,
     Lanes,
     Pci,
+    Eri,
 }
 
 struct Model {
@@ -181,7 +182,7 @@ impl Model {
     fn write(&mut self, at: u32, size: usize, value: u32) {
         let data = (value >> 31 == 1).then_some(value & 0xffff);
         match (at, size, self.multigig) {
-            (0xb0, 4, true) => return self.window(Space::MacCpu, at, (value >> 16 & 0x7fff) * 2, data, false),
+            (0xb0, 4, _) => return self.window(Space::MacCpu, at, (value >> 16 & 0x7fff) * 2, data, false),
             (0xb8, 4, true) => return self.window(Space::Port, at, (value >> 16 & 0x7fff) * 2, data, true),
             (0x80, 4, true) => return self.window(Space::Lanes, at, value >> 16 & 0x7f, data, true),
             (0x60, 4, false) => return self.window(Space::Port, at, value >> 16 & 0x1f, data, true),
@@ -200,6 +201,21 @@ impl Model {
                 return;
             }
             (0x64, 4, true) => return self.put(at, 4, value),
+            (0x74, 4, false) => {
+                assert_eq!(value & 0xf000, 0xf000, "all four bytes");
+                let key = value & 0xfff;
+                if value >> 31 == 1 {
+                    let v = self.get(0x70, 4);
+                    self.behind.insert((Space::Eri, key), v);
+                    self.writes.push((Space::Eri, key, v));
+                    self.put(at, 4, 0);
+                } else {
+                    let v = self.behind.get(&(Space::Eri, key)).copied().unwrap_or(0);
+                    self.put(0x70, 4, v);
+                    self.put(at, 4, 1 << 31);
+                }
+                return;
+            }
             _ => {}
         }
         self.writes.push((Space::Chip, at, value));
@@ -333,6 +349,42 @@ fn gigabit_opens_the_gate_of_newer_chips() {
         gigabit::Chip::send(&mut m);
         assert_eq!(m.chip_writes(0x38), [0x40]);
     }
+}
+
+#[test]
+fn gigabit_is_taken_from_the_firmware() {
+    for (version, h, managed) in [(0x5410_0000, true, false), (0x4c00_0000, false, false), (0x5010_0000, false, true)] {
+        let mut m = Model::new(version, false);
+        // Left behind: energy saving on the line and a filter that is set.
+        m.behind.insert((Space::Eri, 0x1b0), 0xabcd_1003);
+        m.behind.insert((Space::Eri, 0xdc), 0x0001_0001);
+        m.regs[0x37] = 0x0c;
+        gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+        let at = |space, reg, value: u32| m.writes.iter().position(|w| (w.0, w.1) == (space, reg) && w.2 == value);
+        // Nothing may arrive any more before the chip changes hands, and that
+        // comes before the reset and the rings.
+        let closed = m.writes.iter().position(|w| w.1 == 0xf0 && w.2 & 1 << 19 != 0).unwrap();
+        let taken = m.writes.iter().position(|w| (w.0, w.1) == (Space::Chip, 0xd3) && w.2 & 0x80 == 0).unwrap();
+        let reset = at(Space::Chip, 0x37, 0x10).unwrap();
+        let buffers = at(Space::Eri, 0xc8, 0x0008_0002).unwrap();
+        let on = at(Space::Chip, 0x37, 0x0c).unwrap();
+        assert!(closed < taken && taken < reset && reset < buffers && buffers < on, "{version:x}");
+        assert_eq!(m.read8(0xd3) & 0x80, 0);
+        assert_eq!(m.read32(0xf0) & 1 << 19, 0);
+        assert_eq!(m.behind[&(Space::MacCpu, 0xe8de)] & 0xc000, 0x8000);
+        assert_eq!(m.behind[&(Space::Eri, 0xe8)], 0x0010_0006);
+        assert_eq!((m.behind[&(Space::Eri, 0xcc)], m.behind[&(Space::Eri, 0xd0)]), if managed { (0x2f, 0x5f) } else { (0x38, 0x48) });
+        assert_eq!(m.behind[&(Space::Eri, 0x1b0)], 0xabcd_0000);
+        assert_eq!(m.behind[&(Space::Eri, 0xdc)], if h { 0x0001_001d } else { 0x0001_0001 });
+        assert!(at(Space::Eri, 0xdc, 0x0001_0000).is_some(), "the filter was not started anew");
+        assert_eq!(m.behind.get(&(Space::MacCpu, 0xe0d6)).copied(), h.then_some(0x017f));
+        assert_eq!(m.read32(0x40) & 0x80, 0x80);
+        assert_eq!(m.read8(0x50) & 0xc0, 0, "settings left open");
+    }
+    // Older chips do not know these windows.
+    let mut m = Model::new(0x2c80_0000, false);
+    gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+    assert!(!m.writes.iter().any(|w| matches!(w.0, Space::Eri | Space::MacCpu)));
 }
 
 #[test]

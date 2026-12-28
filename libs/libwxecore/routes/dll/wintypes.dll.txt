@@ -1,0 +1,1 @@
+RoResolveNamespace=forward:wxegdi.dll!RoResolveNamespace

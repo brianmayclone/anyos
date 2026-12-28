@@ -4355,6 +4355,7 @@
   "Check your internet connection and try again.": "Prüef dini Internetverbindig.",
   "The update signature could not be verified.": "D Signatur vom Update isch ungültig.",
   "The release information is invalid.": "D Versionsinformatione sind ungültig.",
+  "{} more free space is needed. Delete something and try again.": "Es fähled {} freie Speicherplatz. Lösch öppis und probier's nomal.",
   "Check free space and write permissions.": "Prüef Speicherplatz und Schriibrächt.",
   "This system does not support this update.": "S System unterstützt dä Update nöd.",
   "Another update is already running.": "Es louft scho en anderi Aktualisierig.",

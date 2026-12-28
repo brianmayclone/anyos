@@ -5,7 +5,6 @@ use crate::block;
 use crate::inventory::Inventory;
 use crate::mesh;
 use crate::player;
-use crate::save;
 use crate::state::{AppMode, MiningTarget, STATE};
 use libgl_client as gl;
 
@@ -596,7 +595,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {
         return;
     }
-    if crate::save_beside(s) {
+    if crate::state::save_beside(s) {
         s.autosave_at_ms = now.wrapping_add(15_000);
     }
 }
@@ -612,7 +611,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
         s.sim.world.chunks.values_mut().for_each(|c| c.dirty = true);
     }
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
-    s.renderer.set_mist(crate::campaign::mist(s, eye));
+    s.renderer.set_mist(crate::theatre::mist(s, eye));
     s.renderer.look_far(&s.sim.world, x, z);
     s.renderer.spread_light(&s.sim.world, eye, now);
 }
@@ -624,7 +623,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
         return;
     }
 
-    if crate::paint::APART {
+    if libgl_client::picture_stays() {
         s.canvas.clear(0);
         draw_overlay_if_needed(s, draw_hud);
         s.renderer.phases.mark(7);
@@ -705,7 +704,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),
-            crate::campaign::known(s),
+            crate::theatre::known(s),
             s.page,
             s.goals.next().filter(|_| s.campaign.is_none() && s.vitals.survival && s.settings.tasks && lesson.is_none()),
         );

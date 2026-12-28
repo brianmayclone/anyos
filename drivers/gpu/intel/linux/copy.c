@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * Copies for the desktop with the copy engine of Gen8 to Gen12 graphics. */
+#include "gem/i915_gem_domain.h"
 #include "gem/i915_gem_object.h"
 #include "gt/intel_context.h"
 #include "gt/intel_engine_pm.h"
@@ -25,10 +26,21 @@ static struct i915_vma *place(struct drm_i915_gem_object *object, struct i915_ad
 	int error = i915_vma_pin(vma, 0, 0, i915_is_ggtt(space) ? PIN_GLOBAL : PIN_USER);
 	return error != 0 ? ERR_PTR(error) : vma;
 }
-/* The picture is in the computer's memory, and its mapping holds it there. */
+/* The picture is in the computer's memory, and its mapping holds it there. But a
+ * screen can only show what does not wait in the processor's caches, and once the
+ * copies have started that cannot change any more. So a picture that no screen
+ * shows yet gets this now, for a monitor that is connected later. */
 int card_hold_picture(struct drm_gem_object *picture, bool hold)
 {
-	return 0;
+	if (!hold)
+		return 0;
+	struct drm_i915_gem_object *object = to_intel_bo(picture);
+	int error = i915_gem_object_lock_interruptible(object, NULL);
+	if (error != 0)
+		return error;
+	error = i915_gem_object_set_cache_level(object, HAS_WT(to_i915(picture->dev)) ? I915_CACHE_WT : I915_CACHE_NONE);
+	i915_gem_object_unlock(object);
+	return error;
 }
 
 int card_copy_start(struct drm_gem_object *picture, struct drm_gem_object *source, void **state)

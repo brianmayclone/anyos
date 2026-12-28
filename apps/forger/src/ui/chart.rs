@@ -8,8 +8,7 @@ use anyos_std::i18n::t;
 
 use crate::land::atlas::Atlas;
 use crate::land::hoard::{name, Chart};
-use crate::campaign::survey;
-use crate::campaign::{self, targets};
+use crate::theatre;
 use crate::land::{self, dice, Origin};
 use crate::math::*;
 use crate::paint::{mix, Painter};
@@ -50,7 +49,7 @@ impl Sheet {
     /// surveyed and built.
     pub fn open(s: &GameState) -> Self {
         let world = &s.sim.world;
-        match world.lines.home().zip(world.lines.north()).filter(|_| !campaign::ways(s).is_empty() || !targets(s).is_empty()) {
+        match world.lines.home().zip(world.lines.north()).filter(|_| !theatre::ways(s).is_empty() || !theatre::targets(s).is_empty()) {
             Some((home, north)) => Self::far(world, [(home[0] + north.pos[0]) / 2, (home[2] + north.pos[2]) / 2]),
             None => Self::new(world, crate::session::place(s)),
         }
@@ -206,7 +205,7 @@ pub fn draw(s: &GameState) {
         }
         label(x, y + 9, name);
     }
-    let ways = campaign::ways(s);
+    let ways = theatre::ways(s);
     for (route, left) in &ways {
         // A dashed line, and a small flag where a stake is still missing.
         for pair in route.corners.windows(2) {
@@ -226,7 +225,7 @@ pub fn draw(s: &GameState) {
             p.fill(x as i32 + 1, y as i32 - 12, 8, 5, 1, color);
         }
     }
-    let goals = targets(s);
+    let goals = theatre::targets(s);
     for goal in &goals {
         let ([x, y], _) = on(goal.at[0] as f32, goal.at[1] as f32);
         stroke(&p, [x - 6.0, y - 6.0], [x + 6.0, y + 6.0], 3, 0xFFA8281E);
@@ -264,7 +263,7 @@ fn pointer(s: &GameState) {
     let (px, _, pz) = s.player.position();
     let way = |x: i32, z: i32| [x as f32 - px, 0.0, z as f32 - pz];
     // Marks of the survey come before old places.
-    let (ways, goals) = (campaign::ways(s), targets(s));
+    let (ways, goals) = (theatre::ways(s), theatre::targets(s));
     let flags = ways.iter().flat_map(|(r, left)| r.marks.iter().enumerate().filter(move |(i, _)| left >> i & 1 == 1)).map(|(_, m)| (way(m[0], m[1]), "Next mark".into()));
     let nearest = |a: &(V3, Cow<'static, str>), b: &(V3, Cow<'static, str>)| length(a.0).total_cmp(&length(b.0));
     let old = charts(s).iter().filter(|c| !c.seen).map(|c| (way(c.at[0], c.at[2]), name(c.kind).into()));

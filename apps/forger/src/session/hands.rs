@@ -9,7 +9,10 @@ use crate::net::server::{HOST, turned};
 use crate::physics::Cell;
 use crate::physics::craft::Refusal;
 use crate::state::GameState;
-use super::{Session, entry::refuse, finds::show_find, place, ride::board, ride::moor, say};
+use super::entry::refuse;
+use super::finds::show_find;
+use super::ride::{board, moor};
+use super::{Session, place, say};
 
 /// Why a machine stands still, or that it runs.
 fn inspect(s: &mut GameState, at: Cell, id: block::Id) -> bool {
@@ -60,7 +63,7 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     }
     let id = s.sim.world.get_block(x, y, z);
     if id == block::JOURNAL {
-        crate::campaign::read(s, at);
+        crate::theatre::read(s, at);
         return true;
     }
     let hand = s.inventory.selected_block().unwrap_or(block::AIR);
@@ -86,11 +89,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     }
     if id == block::WORKBENCH {
         (s.backpack, s.lab, s.page) = (true, None, 1);
-        crate::release_mouse(s);
+        crate::input::release_mouse(s);
         return true;
     }
     if matches!(id, block::LAB | block::DESK | block::PANEL | block::CONSOLE) {
-        crate::release_mouse(s);
+        crate::input::release_mouse(s);
         (s.backpack, s.lab) = (true, Some(at));
         return true;
     }
@@ -349,7 +352,6 @@ pub fn dig(s: &mut GameState, at: Cell) {
 /// Put the block in hand into a free cell.
 pub fn put(s: &mut GameState, at: Cell) {
     let Some(id) = s.inventory.selected_block() else { return };
-    let [x, y, z] = at;
     if block::is_vehicle(id) {
         let by = place(s);
         match &mut s.session {

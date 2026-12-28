@@ -24,6 +24,12 @@ pub(in crate::js) use crypto::{integrity_matches, native as native_crypto, sha1}
 pub(super) use crypto::sha256_of;
 pub(in crate::js) mod modules;
 #[cfg(all(test, feature = "host"))]
+mod indexeddb_tests;
+mod wasm;
+#[cfg(all(test, feature = "host"))]
+mod wasm_tests;
+pub(in crate::js) use wasm::native as native_wasm;
+#[cfg(all(test, feature = "host"))]
 mod tests;
 
 const MAP: &str = "getOrInsert getOrInsertComputed";
@@ -160,6 +166,10 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
     ]),
     (include_str!("broadcast.js"), &[("", "BroadcastChannel")]),
     (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
+    (include_str!("indexeddb.js"), &[("", "indexedDB IDBFactory IDBDatabase IDBTransaction IDBObjectStore IDBIndex \
+        IDBRequest IDBOpenDBRequest IDBKeyRange IDBCursor IDBCursorWithValue IDBVersionChangeEvent")]),
+    (include_str!("caches.js"), &[("", "caches Cache CacheStorage")]),
+    (include_str!("wasm.js"), &[("", "WebAssembly")]),
     (include_str!("crypto/crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];
 

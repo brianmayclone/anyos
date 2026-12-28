@@ -131,6 +131,8 @@ unsafe fn mxe_metal_leave(_: usize, _: u64) {}
 #[cfg(not(mxe_metal))]
 unsafe fn mxe_metal_left() {}
 #[cfg(not(mxe_metal))]
+unsafe fn mxe_metal_forks() -> bool { true }
+#[cfg(not(mxe_metal))]
 unsafe fn mxe_metal_apart(_: usize, _: u64) {}
 #[cfg(not(mxe_metal))]
 unsafe fn mxe_metal_holds(_: usize, _: u64) -> bool { false }

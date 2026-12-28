@@ -2,7 +2,7 @@
 //! its command runs, so they are shown first.
 use anyos_std::{shell, Vec};
 
-use super::{TerminalBuffer, COLOR_FG};
+use libterminal::{TerminalBuffer, COLOR_FG};
 
 static mut ERRORS: Vec<u8> = Vec::new();
 

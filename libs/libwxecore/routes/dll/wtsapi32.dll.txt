@@ -1,0 +1,10 @@
+WTSEnumerateSessionsW=forward:wxegdi.dll!WTSEnumerateSessionsW
+WTSQuerySessionInformationW=forward:wxegdi.dll!WTSQuerySessionInformationW
+WTSQueryUserToken=forward:wxegdi.dll!WTSQueryUserToken
+WTSFreeMemory=forward:wxegdi.dll!WTSFreeMemory
+WTSEnumerateProcessesW=forward:wxegdi.dll!WTSEnumerateProcessesW
+WTSEnumerateProcessesA=forward:wxegdi.dll!WTSEnumerateProcessesA
+WTSRegisterSessionNotification=anyui:session:register
+WTSUnRegisterSessionNotification=anyui:session:unregister
+WTSRegisterSessionNotificationEx=anyui:session:register-ex
+WTSUnRegisterSessionNotificationEx=anyui:session:unregister-ex

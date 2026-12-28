@@ -217,9 +217,9 @@ function duration(n) {
 function caption(el, item) {
   const {vm, shown} = item;
   const live = connected && shown && vm.running && vm.frame && vm.live && age(item) < 4 && !item.failed;
-  const time = !connected ? 'Host offline' : vm.running ? 'Up '+duration(vm.uptime) : 'Stopped';
+  const time = !connected ? 'Host offline' : vm.resting ? 'No virtual machine now' : vm.running ? 'Up '+duration(vm.uptime) : 'Stopped';
   const label = live ? 'Live' : shown ? 'Snapshot · '+duration(age(item))+' ago' :
-    !vm.running ? 'Stopped' : item.failed ? 'Unavailable' : 'Waiting';
+    vm.resting ? 'No picture yet' : !vm.running ? 'Stopped' : item.failed ? 'Unavailable' : 'Waiting';
   const tag = el.querySelector('.tag');
   tag.textContent = label;
   tag.dataset.live = live ? 'yes' : 'no';
@@ -513,6 +513,8 @@ function render(vms, requested) {
       machines.set(vm.id,{card,screen,placeholder:screen.firstElementChild});
       grid.append(card);
     }
+    // Running desktops first, then the sessions without one
+    machines.get(vm.id).card.style.order = vm.running ? 0 : vm.resting ? 2 : 1;
     acceptFrame(machines.get(vm.id),vm,requested);
   }
   pumpFrames();

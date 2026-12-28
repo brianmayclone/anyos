@@ -1,0 +1,13 @@
+NtUserCreateWindowEx=anyui-kernel:user:create-window
+NtUserDestroyWindow=anyui-kernel:user:destroy-window
+NtUserGetMessage=anyui-kernel:user:get-message
+NtUserPeekMessage=anyui-kernel:user:peek-message
+NtUserDispatchMessage=anyui-kernel:user:dispatch-message
+NtUserMessageCall=anyui-kernel:user:message-call
+NtUserGetDC=anyui-kernel:user:get-dc
+NtUserReleaseDC=anyui-kernel:user:release-dc
+NtGdiCreateCompatibleDC=anyui-kernel:gdi:create-compatible-dc
+NtGdiDeleteObjectApp=anyui-kernel:gdi:delete-object
+NtGdiSelectBrush=anyui-kernel:gdi:select-brush
+NtGdiPatBlt=anyui-kernel:gdi:pat-blt
+NtGdiBitBlt=anyui-kernel:gdi:bit-blt

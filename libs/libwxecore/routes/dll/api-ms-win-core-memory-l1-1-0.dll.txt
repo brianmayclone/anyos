@@ -1,0 +1,8 @@
+CreateFileMappingW=forward:kernel32.dll!CreateFileMappingW
+MapViewOfFile=forward:kernel32.dll!MapViewOfFile
+UnmapViewOfFile=forward:kernel32.dll!UnmapViewOfFile
+VirtualQuery=forward:kernel32.dll!VirtualQuery
+VirtualAlloc=forward:kernelbase.dll!VirtualAlloc
+VirtualAllocEx=forward:kernelbase.dll!VirtualAllocEx
+VirtualFree=forward:kernelbase.dll!VirtualFree
+VirtualProtect=forward:kernelbase.dll!VirtualProtect

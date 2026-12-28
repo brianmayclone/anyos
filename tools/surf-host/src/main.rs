@@ -693,7 +693,7 @@ fn load_page_inner(
             &base_url,
             cookies,
             libwebview::js::ScriptExecutionLimits {
-                max_scripts: 256,
+                max_scripts: usize::MAX,
                 max_script_bytes: None,
                 step_limit: None,
             },
@@ -1196,7 +1196,7 @@ fn render_iframe_snapshot(
             &mut frame,
             &base_url,
             cookies,
-            libwebview::js::ScriptExecutionLimits::for_child_document(256),
+            libwebview::js::ScriptExecutionLimits::for_child_document(usize::MAX),
         ) {
             frame.relayout();
         }
@@ -5033,7 +5033,7 @@ fn script_request(
     ); }
     let status_text = response.status_text().to_string();
     let mut body = Vec::new();
-    const MAX_BYTES: u64 = 10 * 1024 * 1024;
+    const MAX_BYTES: u64 = 64 * 1024 * 1024;
     response.into_reader().take(MAX_BYTES + 1).read_to_end(&mut body).ok()?;
     if body.len() as u64 > MAX_BYTES { return None; }
     Some(libwebview::js::ScriptResponse { status, status_text, headers, body })

@@ -1,0 +1,11 @@
+FreeLibrary=forward:kernel32.dll!FreeLibrary
+GetModuleFileNameW=forward:kernel32.dll!GetModuleFileNameW
+GetModuleHandleA=forward:kernel32.dll!GetModuleHandleA
+GetModuleHandleExW=forward:kernel32.dll!GetModuleHandleExW
+GetModuleHandleW=forward:kernel32.dll!GetModuleHandleW
+GetProcAddress=forward:kernel32.dll!GetProcAddress
+LoadLibraryExA=forward:kernel32.dll!LoadLibraryExA
+SetDefaultDllDirectories=forward:kernelbase.dll!SetDefaultDllDirectories
+AddDllDirectory=forward:kernelbase.dll!AddDllDirectory
+RemoveDllDirectory=forward:kernelbase.dll!RemoveDllDirectory
+LoadLibraryExW=forward:kernel32.dll!LoadLibraryExW

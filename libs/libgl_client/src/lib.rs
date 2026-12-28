@@ -949,6 +949,21 @@ pub fn get_hw_backend() -> bool {
     (lib().get_hw_backend)() != 0
 }
 
+/// Whether the picture is drawn in main memory, where a program may write to
+/// it. Always false in the versions of this library outside anyOS.
+pub fn draws_in_memory() -> bool {
+    !get_hw_backend()
+}
+
+/// Whether the finished picture stays on the graphics card. The window then
+/// shows it below the canvas, which has to be clear where nothing lies over
+/// it. Never in anyOS so far, always in browsers. Ask for every picture: later
+/// this may depend on the graphics card.
+#[inline]
+pub fn picture_stays() -> bool {
+    false
+}
+
 /// Query whether SVGA3D hardware is available (even if not currently in use).
 pub fn has_hw_backend() -> bool {
     (lib().has_hw_backend)() != 0

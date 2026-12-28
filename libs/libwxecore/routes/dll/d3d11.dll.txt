@@ -1,0 +1,2 @@
+D3D11CreateDeviceAndSwapChain=forward:wxegdi.dll!D3D11CreateDeviceAndSwapChain
+D3D11CreateDevice=forward:wxegdi.dll!D3D11CreateDevice

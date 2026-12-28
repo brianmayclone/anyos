@@ -40,7 +40,7 @@ fn every_line_goes_through() {
         let home = w.lines.home().expect("a first station");
         let mut spot = Spot::middle(&w, home, EAST).expect("rails at the platform");
         let (mut last, mut up, mut long) = (home, 0, 0);
-        while spot.cell[0] < home[0] + 4 * land::HOP {
+        while spot.cell[0] < home[0] + 4 * land::line::HOP {
             let height = spot.point()[1];
             spot = spot.go(&w, 1.0).unwrap_or_else(|| panic!("{seed}: the track ends at {:?}", spot.cell));
             assert!((spot.point()[1] - height).abs() < 0.14, "{seed}: a step at {:?}", spot.cell);
@@ -48,9 +48,9 @@ fn every_line_goes_through() {
             last = spot.cell;
             long += 1;
         }
-        let ways: Vec<_> = (0..4).map(|k| w.lines.leg(home[0] + k * land::HOP, home[2]).unwrap().ways()).collect();
+        let ways: Vec<_> = (0..4).map(|k| w.lines.leg(home[0] + k * land::line::HOP, home[2]).unwrap().ways()).collect();
         println!("{seed}: {long} blocks, {up} steps up or down, ground tunnel bridge {ways:?}");
-        assert!(long >= 4 * land::HOP - 8 && up < long / 9);
+        assert!(long >= 4 * land::line::HOP - 8 && up < long / 9);
     }
 }
 
@@ -63,7 +63,7 @@ fn land_and_line_agree() {
         let mut w = new(seed);
         let home = w.lines.home().unwrap();
         let mut spot = Spot::middle(&w, home, EAST).unwrap();
-        for _ in 0..land::HOP / 2 + 400 {
+        for _ in 0..land::line::HOP / 2 + 400 {
             let [x, y, z] = spot.cell;
             w.ensure_chunks_around(x, z, 0);
             let at = |up: i32| w.get_block(x, y + up, z);
@@ -105,7 +105,7 @@ fn a_long_journey() {
             w.chunks.retain(|k, _| (k.0 - (x >> 4)).abs() < 3 && (k.1 - (z >> 4)).abs() < 3);
         }
         // A rest at every tank, as long as it takes to fill up.
-        let along = (x - home[0]).rem_euclid(land::HOP);
+        let along = (x - home[0]).rem_euclid(land::line::HOP);
         if minutes.len() > rest && along >= 4 {
             r.steer(1, [if seen.speed.abs() > 0.4 { -1.0 } else { 0.0 }, 0.0]);
             if seen.speed == 0.0 {
@@ -120,7 +120,7 @@ fn a_long_journey() {
             }
             continue;
         }
-        if seen.pos[0] as i32 >= home[0] + (minutes.len() as i32 + 1) * land::HOP {
+        if seen.pos[0] as i32 >= home[0] + (minutes.len() as i32 + 1) * land::line::HOP {
             minutes.push(n as f32 / 3600.0);
             if minutes.len() == 4 {
                 break;
@@ -142,7 +142,7 @@ fn the_record_can_be_beaten() {
     let mut r = Rails::default();
     let from = Spot::middle(&w, home, EAST).unwrap();
     let mut start = from;
-    while start.cell[0] < home[0] + land::HOP * 3 - 40 {
+    while start.cell[0] < home[0] + land::line::HOP * 3 - 40 {
         start = start.go(&w, 8.0).unwrap();
     }
     w.ensure_chunks_around(start.cell[0], start.cell[2], 2);

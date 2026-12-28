@@ -114,7 +114,8 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     let mut dma_tables_complete = true;
     let mut vfct = None;
 
-    for table_phys in table_addrs {
+    // Some firmware leaves entries empty.
+    for table_phys in table_addrs.into_iter().filter(|&t| t != 0) {
         // Retain the signature even for malformed lengths or checksums, so
         // a rejected DMA/VBIOS table cannot look like an absent one.
         let mut header = [0u8; core::mem::size_of::<AcpiSdtHeader>()];

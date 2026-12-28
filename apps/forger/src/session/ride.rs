@@ -9,7 +9,8 @@ use crate::net::server::{HOST, turned};
 use crate::physics::Cell;
 use crate::physics::train::{Call, Seen, Use};
 use crate::state::GameState;
-use super::{Session, entry::refuse, own, place, say};
+use super::entry::refuse;
+use super::{Session, own, place, say};
 
 /// Take the wheel. The bow is where the player looks.
 pub(super) fn board(s: &mut GameState, at: Cell) {
@@ -146,7 +147,7 @@ fn is_loco(s: &GameState, car: u32) -> bool {
 /// Step into a vehicle on rails, stoke it or load it. False if none is in view.
 pub fn handle(s: &mut GameState) -> bool {
     let Some(car) = vehicle_in_view(s) else { return false };
-    if is_loco(s, car) && crate::campaign::cold(s, car) {
+    if is_loco(s, car) && crate::theatre::cold(s, car) {
         return true;
     }
     let with = s.inventory.selected_block().unwrap_or(block::AIR);
@@ -176,7 +177,7 @@ pub fn unrail(s: &mut GameState) -> bool {
         return false;
     }
     let Some(car) = vehicle_in_view(s) else { return false };
-    if is_loco(s, car) && crate::campaign::cold(s, car) {
+    if is_loco(s, car) && crate::theatre::cold(s, car) {
         return true;
     }
     match &mut s.session {

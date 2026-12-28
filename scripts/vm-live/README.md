@@ -74,6 +74,12 @@ labels suppress publication. `ANYOS_VM_PREVIEW=0` always takes precedence.
 Never export a label across unrelated tests. A running agent appears only
 while it has a published guest. Compiles and offline tests have no desktop.
 
+## Sessions without a virtual machine
+
+With `--chat`, a session that runs no virtual machine has a card with the last
+picture of its desktop, or a newer picture that it looked at (`resting.py`). No
+virtual machine is asked for it. Pictures older than a minute are not shown.
+
 ## What the agents say
 
 The second tab shows what the Claude Code sessions of this checkout and of its

@@ -28,6 +28,7 @@ import runs
 class Robot(BaseHTTPRequestHandler):
     calls, date, broken, stuck = [], None, False, False
     status, refuse = "in process", False
+    wall, mine, shuts = {}, "", True
 
     def reply(self, value, code=200):
         body = json.dumps(value).encode()
@@ -45,6 +46,13 @@ class Robot(BaseHTTPRequestHandler):
             self.reply({"server": {"server_ip": "192.0.2.1"}})
         elif self.path == "/server/321/cancellation":
             self.reply(self.state())
+        elif self.path == "/mine":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(Robot.mine.encode())
+        elif self.path == "/firewall/321":
+            wall, Robot.wall = Robot.wall, dict(Robot.wall, status="active")
+            self.reply({"firewall": wall})
         elif self.path == "/reset/321":
             self.reply({"reset": {"type": ["sw", "hw", "man"]}})
         elif self.path == "/order/server_market/product/77":
@@ -74,6 +82,11 @@ class Robot(BaseHTTPRequestHandler):
             return self.reply({"error": {"code": "INTERNAL_ERROR"}}, 500)
         if self.path.endswith("/cancellation") and not Robot.broken:
             Robot.date = fields["cancellation_date"][0]
+        if self.path == "/firewall/321":
+            names = [fields[f"rules[input][{i}][name]"][0] for i in range(9) if f"rules[input][{i}][name]" in fields]
+            Robot.wall = {"status": "in process", "filter_ipv6": Robot.shuts,
+                          "rules": {"input": [{"name": name} for name in names]}}
+            return self.reply({"firewall": Robot.wall}, 202)
         if self.path == "/key":
             return self.reply({"key": {"fingerprint": "15:28"}}, 201)
         if self.path == "/order/server_market/transaction":
@@ -90,6 +103,7 @@ class Model(unittest.TestCase):
     def setUp(self):
         Robot.calls, Robot.date, Robot.broken, Robot.stuck = [], None, False, False
         Robot.status, Robot.refuse = "in process", False
+        Robot.wall, Robot.mine, Robot.shuts = {}, "192.0.2.77\n", True
         self.server = HTTPServer(("127.0.0.1", 0), Robot)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.work = tempfile.TemporaryDirectory()
@@ -116,7 +130,8 @@ class Model(unittest.TestCase):
 
     def lab(self, *words):
         env = os.environ | self.more | {"ANYOS_LAB_CONFIG": str(self.config), "ANYOS_LAB_STATE": self.work.name + "/state",
-                            "ANYOS_LAB_ROBOT": f"http://127.0.0.1:{self.server.server_port}"}
+                            "ANYOS_LAB_ROBOT": f"http://127.0.0.1:{self.server.server_port}",
+                            "ANYOS_LAB_MINE": f"http://127.0.0.1:{self.server.server_port}/mine", "ANYOS_LAB_PAUSE": "0"}
         r = subprocess.run([sys.executable, ROOT / "scripts/lab/lab.py", *words], env=env, capture_output=True, text=True)
         self.assertNotIn("secret-word", r.stdout + r.stderr)
         return r
@@ -192,6 +207,25 @@ class Lab(Model):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.posts()[-2:], [("/boot/321/rescue", {"os": ["linux"], "authorized_key[]": ["15:28"]}),
                                              ("/reset/321", {"type": ["hw"]})])
+
+    def test_firewall(self):
+        self.adopt()
+        self.assertEqual(self.lab("firewall", "skylake").returncode, 0)
+        sent = [c[2] for c in Robot.calls if c[:2] == ("POST", "/firewall/321")]
+        self.assertEqual(sent[0]["rules[input][0][src_ip]"], ["192.0.2.77/32"])
+        self.assertEqual(sent[0]["filter_ipv6"], ["true"])
+        self.assertEqual(sent[0]["rules[input][1][tcp_flags]"], ["ack"])
+        self.assertEqual(self.lab("firewall", "skylake", "--closed").returncode, 0)
+        self.assertNotIn("192.0.2.77", str([c[2] for c in Robot.calls if c[:2] == ("POST", "/firewall/321")][-1]))
+        self.assertEqual([r["name"] for r in Robot.wall["rules"]["input"]], ["answers"])
+
+    def test_firewall_that_is_not_shut(self):
+        self.adopt()
+        Robot.mine = "<html>"
+        self.assertIn("not known", self.lab("firewall", "skylake").stderr)
+        self.assertFalse(any(c[:2] == ("POST", "/firewall/321") for c in Robot.calls))
+        Robot.mine, Robot.shuts = "192.0.2.77", False
+        self.assertIn("do not start anyOS", self.lab("firewall", "skylake").stderr)
 
     def order(self, *more, cpu="i7-6700"):
         return self.lab("order", "skylake", "--product", "77", "--cpu", cpu, "--days", "3", *more)
@@ -343,7 +377,8 @@ elif command.startswith("lsblk"):
         [("loop0", "loop", None), ("sda", "disk", "sata"), ("nvme1n1", "disk", "nvme"), ("nvme0n1", "disk", "nvme"),
          ("sdb", "disk", "usb")]]}))
 elif command.startswith("ls /root/images"):
-    print("/root/images/Ubuntu-2404-noble-amd64-base.tar.gz")
+    print("/root/images/Ubuntu-2404-noble-amd64-base.tar.zst")
+    print("/root/images/Ubuntu-2404-noble-amd64-base.tar.zst.sig")
 elif "apt-get" in command and (here / "broken").exists():
     sys.exit("no network")
 """
@@ -373,6 +408,12 @@ class Setup(Model):
         (tools / "said").unlink()
         self.assertEqual(self.lab("setup", "skylake").returncode, 0)
         self.assertNotIn("installimage -a", (tools / "said").read_text())
+        (tools / "rescue").touch()
+        (tools / "said").unlink()
+        self.assertIn("no disk sdb", self.lab("setup", "skylake", "--disk", "sdb").stderr)
+        self.assertEqual(self.lab("setup", "skylake", "--disk", "nvme1n1").returncode, 0)
+        self.assertIn(" -d nvme1n1 ", (tools / "said").read_text())
+        (tools / "rescue").unlink()
         (tools / "broken").touch()
         self.assertIn("no network", self.lab("setup", "skylake").stderr)
 

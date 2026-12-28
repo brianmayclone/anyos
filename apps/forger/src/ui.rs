@@ -63,7 +63,6 @@ pub fn draw_hud(
     goal: Option<&crate::goals::Goal>,
 ) {
     let cx = canvas_w as i32 / 2;
-    let cy = canvas_h as i32 / 2;
     if let Some(fps) = fps {
         let text = format!("{} FPS", fps);
         canvas.draw_text(13, 11, 0x90000000, 1, 13, &text);

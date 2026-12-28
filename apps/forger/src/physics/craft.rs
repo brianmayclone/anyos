@@ -330,8 +330,8 @@ impl Bodies {
             }
             body.craft = Some(craft);
             if hit > 4.0 {
-                let (pos, id) = (add(body.pivot, body.moved), body.parts[0].1);
-                self.impacts.push(Impact { pos, speed: 4.0, id });
+                let pos = add(body.pivot, body.moved);
+                self.impacts.push(Impact { pos, speed: 4.0 });
             }
             i += 1;
         }

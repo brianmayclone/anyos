@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The few x86-64 instructions the compiler uses.
+//! The few x86-64 instructions the compilers use.
 
 use alloc::vec::Vec;
 
@@ -32,7 +32,11 @@ pub enum Cond {
     Above = 7,
     Sign = 8,
     Parity = 10,
+    NoParity = 11,
+    Less = 12,
+    GreaterEqual = 13,
     LessEqual = 14,
+    Greater = 15,
 }
 
 impl Cond {
@@ -44,13 +48,19 @@ impl Cond {
             Cond::NotEqual => Cond::Equal,
             Cond::BelowEqual => Cond::Above,
             Cond::Above => Cond::BelowEqual,
-            Cond::Overflow | Cond::Sign | Cond::Parity | Cond::LessEqual => unreachable!(),
+            Cond::Less => Cond::GreaterEqual,
+            Cond::GreaterEqual => Cond::Less,
+            Cond::LessEqual => Cond::Greater,
+            Cond::Greater => Cond::LessEqual,
+            Cond::Parity => Cond::NoParity,
+            Cond::NoParity => Cond::Parity,
+            Cond::Overflow | Cond::Sign => unreachable!(),
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Label(u32);
+pub struct Label(pub(crate) u32);
 
 /// Arithmetic opcodes in the form `op reg, r/m`.
 pub const ADD: u8 = 0x03;
@@ -86,6 +96,11 @@ impl Asm {
         self.labels[label.0 as usize] = self.code.len();
     }
 
+    /// Where a label that is already bound lies.
+    pub fn place(&self, label: Label) -> usize {
+        self.labels[label.0 as usize]
+    }
+
     pub fn finish(mut self) -> Vec<u8> {
         for &(at, label) in &self.fixups {
             let target = self.labels[label.0 as usize];
@@ -96,7 +111,7 @@ impl Asm {
         self.code
     }
 
-    fn bytes(&mut self, bytes: &[u8]) {
+    pub fn bytes(&mut self, bytes: &[u8]) {
         self.code.extend_from_slice(bytes);
     }
 
@@ -111,7 +126,7 @@ impl Asm {
     }
 
     /// `op reg, [base + disp]` or the reverse, depending on the opcode.
-    fn memory(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, base: Reg, disp: i32) {
+    pub fn memory(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, base: Reg, disp: i32) {
         self.prefix(prefix, wide, reg, base, false);
         self.bytes(op);
         let short = i8::try_from(disp).ok();
@@ -125,7 +140,27 @@ impl Asm {
         }
     }
 
-    fn registers(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, rm: Reg) {
+    /// `op reg, [base + index + disp]` or the reverse.
+    pub fn indexed(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, base: Reg, index: Reg, disp: i32) {
+        debug_assert!(index != RSP);
+        if prefix != 0 {
+            self.code.push(prefix);
+        }
+        let rex = 0x40 | (wide as u8) << 3 | (reg >> 3) << 2 | (index >> 3) << 1 | base >> 3;
+        if rex != 0x40 {
+            self.code.push(rex);
+        }
+        self.bytes(op);
+        let short = i8::try_from(disp).ok();
+        self.code.push(if short.is_some() { 0x44 } else { 0x84 } | (reg & 7) << 3);
+        self.code.push((index & 7) << 3 | base & 7);
+        match short {
+            Some(disp) => self.code.push(disp as u8),
+            None => self.bytes(&disp.to_le_bytes()),
+        }
+    }
+
+    pub fn registers(&mut self, prefix: u8, wide: bool, op: &[u8], reg: Reg, rm: Reg) {
         self.prefix(prefix, wide, reg, rm, false);
         self.bytes(op);
         self.code.push(0xc0 | (reg & 7) << 3 | rm & 7);
@@ -193,7 +228,7 @@ impl Asm {
         self.registers(0, false, &[op], to, from);
     }
     /// `kind` is the opcode extension: 0 add, 4 and, 5 sub, 6 xor, 7 cmp.
-    fn immediate(&mut self, wide: bool, kind: u8, reg: Reg, value: i32) {
+    pub fn immediate(&mut self, wide: bool, kind: u8, reg: Reg, value: i32) {
         match i8::try_from(value) {
             Ok(value) => {
                 self.registers(0, wide, &[0x83], kind, reg);
@@ -249,6 +284,12 @@ impl Asm {
         self.registers(0, false, &[0x0f, 0xb6], reg, reg);
     }
 
+    /// Sets only the low byte, and the flags stay.
+    pub fn set_keeping(&mut self, cond: Cond, reg: Reg) {
+        debug_assert!(reg < 4);
+        self.bytes(&[0x0f, 0x90 | cond as u8, 0xc0 | reg]);
+    }
+
     pub fn push(&mut self, reg: Reg) {
         self.prefix(0, false, 0, reg, false);
         self.code.push(0x50 | reg & 7);
@@ -280,7 +321,7 @@ impl Asm {
         self.bytes(&[0x4c, 0x8d, 0x05]);
         self.reference(label);
     }
-    fn reference(&mut self, label: Label) {
+    pub fn reference(&mut self, label: Label) {
         self.fixups.push((self.code.len(), label));
         self.bytes(&[0; 4]);
     }
@@ -349,5 +390,7 @@ fn encodings_match_the_architecture_manual() {
     check(&mut |a| a.bits_to_f64(15, RAX), &[0x66, 0x4c, 0x0f, 0x6e, 0xf8]);
     check(&mut |a| a.f64_to_bits(RAX, 3), &[0x66, 0x48, 0x0f, 0x7e, 0xd8]);
     check(&mut |a| a.f64_to_i32(RCX, 8), &[0xf2, 0x41, 0x0f, 0x2c, 0xc8]);
+    check(&mut |a| a.indexed(0, false, &[0x8b], RAX, R13, RCX, 0), &[0x41, 0x8b, 0x44, 0x0d, 0]);
+    check(&mut |a| a.indexed(0x66, false, &[0x89], 10, R13, RCX, 256), &[0x66, 0x45, 0x89, 0x94, 0x0d, 0, 1, 0, 0]);
     check(&mut |a| a.set(Cond::Equal, RCX), &[0x0f, 0x94, 0xc1, 0x0f, 0xb6, 0xc9]);
 }

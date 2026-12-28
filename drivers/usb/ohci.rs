@@ -6,6 +6,7 @@
 //! bounce buffer. Two more pages hold asynchronous CDC receives. No caller's
 //! address is retained by the controller.
 
+use super::roots::{self, Hosts, Sockets};
 use super::*;
 use crate::arch::x86::pit::{delay_ms, rdtsc, tsc_hz};
 use crate::drivers::pci::{pci_config_read32, pci_config_write32};
@@ -45,12 +46,12 @@ const DATA1: u32 = 3 << 24;
 const PENDING: u32 = 15 << 28;
 
 type ResultHc<T> = Result<T, &'static str>;
-static HOST: Mutex<Option<Host>> = Mutex::new(None);
+static HOSTS: Hosts<Mutex<Host>> = Hosts::new();
 struct Host {
     regs: u64,
     dma: u32,
+    base: u64,
     ports: u8,
-    connected: u16,
     pipes: [Option<(u8, u8)>; PIPES],
     running: bool,
 }
@@ -59,7 +60,7 @@ fn ptr(addr: u64) -> *mut u8 {
     physmap::phys_to_virt_or_identity(PhysAddr::new(addr))
 }
 
-fn wait(ms: u64, mut done: impl FnMut() -> bool) -> bool {
+pub(super) fn wait(ms: u64, mut done: impl FnMut() -> bool) -> bool {
     let start = rdtsc();
     let cycles = tsc_hz().max(1_000_000_000) / 1000 * ms;
     while !done() {
@@ -294,8 +295,8 @@ fn control_data(
 ) -> ResultHc<Vec<u8>> {
     let len = setup.w_length;
     let flags = endpoint(addr, 0, speed, mps)?;
-    let mut host = HOST.lock();
-    let h = host.as_mut().ok_or("no OHCI")?;
+    let host = HOSTS.of(addr).ok_or("no OHCI")?;
+    let mut h = host.lock();
     unsafe {
         write_volatile(h.mem(SETUP).cast(), *setup);
     }
@@ -353,8 +354,8 @@ pub(super) fn bulk(
         return Err("invalid OHCI bulk transfer");
     }
     let flags = endpoint(addr, ep, speed, mps)?;
-    let mut host = HOST.lock();
-    let h = host.as_mut().ok_or("no OHCI")?;
+    let host = HOSTS.of(addr).ok_or("no OHCI")?;
+    let mut h = host.lock();
     let input = ep & 128 != 0;
     if !input && len != 0 {
         unsafe {
@@ -399,10 +400,13 @@ pub(super) fn poll_in(
     } else {
         buf.len().min(4096)
     };
-    let Some(mut host) = HOST.try_lock() else {
+    let host = HOSTS.of(addr).ok_or("no OHCI")?;
+    let Some(mut h) = host.try_lock() else {
         return Ok(0);
     };
-    let h = host.as_mut().filter(|h| h.running).ok_or("OHCI offline")?;
+    if !h.running {
+        return Err("OHCI offline");
+    }
     let key = Some((addr, ep));
     let range = if periodic {
         0..PERIODIC_PIPES
@@ -453,8 +457,8 @@ pub(super) fn poll_in(
 }
 
 pub(super) fn disconnect(addr: u8) {
-    let mut host = HOST.lock();
-    let Some(h) = host.as_mut() else { return };
+    let Some(host) = HOSTS.of(addr) else { return };
+    let mut h = host.lock();
     for i in 0..PIPES {
         if h.pipes[i].is_some_and(|(a, _)| a == addr) {
             h.put(FIRST_PIPE + i as u32 * PIPE_SIZE, SKIP);
@@ -463,68 +467,37 @@ pub(super) fn disconnect(addr: u8) {
     }
 }
 
-pub(super) fn poll_ports() {
-    let ports = HOST
-        .lock()
-        .as_ref()
-        .filter(|h| h.running)
-        .map_or(0, |h| h.ports);
-    for port in 1..=ports {
-        let reg = PORT + 4 * (port - 1) as u32;
-        let bit = 1 << port;
-        let (remove, attach) = {
-            let mut host = HOST.lock();
-            let h = host.as_mut().unwrap();
-            let status = h.read(reg);
-            h.write(reg, status & 0x1f0000);
-            let connected = status & 1 != 0;
-            let known = h.connected & bit != 0;
-            if known && connected && status & (1 << 16) == 0 {
-                continue;
-            }
-            h.connected &= !bit;
-            (known, connected)
-        };
-        if remove {
-            let c = ControllerType::Ohci;
-            hub::disconnect(port, c);
-            storage::disconnect(port, c);
-            cdc_acm::disconnect(port, c);
-            cdc_ecm::disconnect(port, c);
-            remove_device(port, c);
+impl Sockets for Mutex<Host> {
+    fn look(&self, port: u8) -> Option<(bool, bool)> {
+        let h = self.lock();
+        if !h.running {
+            return None;
         }
-        if !attach {
-            continue;
+        let reg = PORT + 4 * u32::from(port);
+        let status = h.read(reg);
+        h.write(reg, status & 0x1f0000);
+        Some((status & 1 != 0, status & (1 << 16) != 0))
+    }
+    fn reset(&self, port: u8) -> Option<UsbSpeed> {
+        let h = self.lock();
+        let reg = PORT + 4 * u32::from(port);
+        if h.read(reg) & 1 == 0 {
+            return None;
         }
-        delay_ms(100);
-        let speed = {
-            let mut host = HOST.lock();
-            let h = host.as_mut().unwrap();
-            if h.read(reg) & 1 == 0 {
-                continue;
-            }
-            h.write(reg, 1 << 4);
-            if !wait(100, || h.read(reg) & (1 << 4) == 0) || h.read(reg) & 3 != 3 {
-                continue;
-            }
-            h.write(reg, 1 << 20);
-            h.connected |= bit;
-            if h.read(reg) & (1 << 9) != 0 {
-                UsbSpeed::Low
-            } else {
-                UsbSpeed::Full
-            }
-        };
-        delay_ms(10);
-        hub::enumerate_port(ControllerType::Ohci, 0, port, speed);
+        h.write(reg, 1 << 4);
+        if !wait(100, || h.read(reg) & (1 << 4) == 0) || h.read(reg) & 3 != 3 {
+            return None;
+        }
+        h.write(reg, 1 << 20);
+        Some(if h.read(reg) & (1 << 9) != 0 { UsbSpeed::Low } else { UsbSpeed::Full })
     }
 }
 
+pub(super) fn poll_ports() {
+    roots::poll(ControllerType::Ohci, &HOSTS);
+}
+
 pub(super) fn init_controller(pci: &PciDevice) -> bool {
-    let mut host = HOST.lock();
-    if host.is_some() {
-        return false;
-    }
     let bar = pci.bars[0];
     if bar & 1 != 0 || bar & !15 == 0 {
         return false;
@@ -535,6 +508,9 @@ pub(super) fn init_controller(pci: &PciDevice) -> bool {
         } else {
             0
         };
+    if HOSTS.any(|h| h.lock().base == base) {
+        return true;
+    }
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 4);
     pci_config_write32(pci.bus, pci.device, pci.function, 4, (cmd & 0xffff) | 6);
     let Some(mmio) = virtual_mem::map_mmio(PhysAddr::new(base & !4095), 1) else {
@@ -543,8 +519,8 @@ pub(super) fn init_controller(pci: &PciDevice) -> bool {
     let mut h = Host {
         regs: mmio.as_u64() + (base & 4095),
         dma: 0,
+        base,
         ports: 0,
-        connected: 0,
         pipes: [None; PIPES],
         running: false,
     };
@@ -552,9 +528,10 @@ pub(super) fn init_controller(pci: &PciDevice) -> bool {
         crate::serial_println!("  OHCI: init failed: {}", e);
         return false;
     }
-    crate::serial_println!("  OHCI: running ({} ports)", h.ports);
-    *host = Some(h);
-    drop(host);
-    poll_ports();
-    true
+    let ports = h.ports;
+    crate::serial_println!("  OHCI: running ({} ports)", ports);
+    roots::add(ControllerType::Ohci, HOSTS.add(Mutex::new(h)), ports) && {
+        poll_ports();
+        true
+    }
 }

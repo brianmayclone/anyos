@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 5 · VM 42 · Host 75 · Unknown 172
+Hardware 6 · VM 42 · Host 75 · Unknown 171
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2680,7 +2680,7 @@ Serial port. Free source that may be ported. Not part of anyOS yet.
 | [LSI SAS2 host adapters](#driver-free-mps) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [LSI SAS3 host adapters](#driver-free-mpr) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [LSI and Broadcom MegaRAID SAS 12 Gbit/s](#driver-free-mrsas) | anyOS | PCI | No | No | Yes | unknown | Unknown |
-| [NVM Express](#driver-storage-nvme) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
+| [NVM Express](#driver-storage-nvme) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
 | [NVMe](#driver-free-nvme) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [NVMe over TCP](#driver-storage-nvme-tcp) | anyOS | NETWORK | Yes | Yes | Yes | unknown | Unknown |
 | [Realtek PCIe card readers](#driver-free-rtsx) | anyOS | PCI | No | No | Yes | unknown | Unknown |
@@ -2965,7 +2965,7 @@ Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by di
 | [EHCI host controller](#driver-usb-ehci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [HID digitizer report parser](#driver-usb-digitizer) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [HID game controller](#driver-usb-gamepad) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
-| [OHCI host controller](#driver-usb-ohci) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
+| [OHCI host controller](#driver-usb-ohci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Synaptics fingerprint reader](#driver-usb-synaptics) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
 | [UHCI host controller](#driver-usb-uhci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [USB Attached SCSI](#driver-usb-uas) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
@@ -3004,12 +3004,12 @@ Recognizes idle runtime interfaces with a DFU descriptor. No firmware upload.
 <a id="driver-usb-ehci"></a>
 ### EHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Any number of controllers. Storage and keyboard at high speed in a VM, also starting from a stick. Slower devices behind a fast hub, as in chipsets of Intel from 2009 on, only against a model. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:20`
 - **License** MIT
 - **Source** [drivers/usb/ehci.rs](../drivers/usb/ehci.rs)
-- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py)
+- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs), [tests/drivers/ehci.rs](../tests/drivers/ehci.rs)
 
 <a id="driver-usb-digitizer"></a>
 ### HID digitizer report parser
@@ -3033,11 +3033,12 @@ Input reports for AVM game controllers. No force feedback.
 <a id="driver-usb-ohci"></a>
 ### OHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Any number of controllers. Keyboard, mouse and storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:10`
 - **License** MIT
 - **Source** [drivers/usb/ohci.rs](../drivers/usb/ohci.rs)
+- **Evidence** [tests/drivers/ohci.py](../tests/drivers/ohci.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
 
 <a id="driver-usb-synaptics"></a>
 ### Synaptics fingerprint reader
@@ -3052,12 +3053,12 @@ GET_VERSION on the matching command interface only. Fingerprint capture and auth
 <a id="driver-usb-uhci"></a>
 ### UHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Any number of controllers. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:00`
 - **License** MIT
 - **Source** [drivers/usb/uhci.rs](../drivers/usb/uhci.rs)
-- **Evidence** [tests/drivers/uhci_interrupt.rs](../tests/drivers/uhci_interrupt.rs)
+- **Evidence** [tests/drivers/uhci_interrupt.rs](../tests/drivers/uhci_interrupt.rs), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
 
 <a id="driver-usb-uas"></a>
 ### USB Attached SCSI
@@ -3193,14 +3194,14 @@ Control-ring model requiring an exclusively owned ring pair. No automatic hardwa
 <a id="driver-usb-xhci"></a>
 ### XHCI host controller
 
-USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. ARM64 QEMU virt with coherent direct DMA, GICv3 ITS MSI-X and INTx. HID and bulk-only storage on root ports.
+USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.
 
 - **Models** `QEMU xHCI`
 - **Device IDs** `1B36:000D`
 - **Class codes** `0C:03:30`
 - **License** MIT
 - **Source** [drivers/usb/xhci.rs](../drivers/usb/xhci.rs)
-- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/compat/arm64-usb.py](../tests/compat/arm64-usb.py)
+- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/xhci_switch.rs](../tests/drivers/xhci_switch.rs)
 
 ## Virtualization
 

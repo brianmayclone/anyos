@@ -1,0 +1,3 @@
+AlphaBlend=forward:wxegdi.dll!AlphaBlend
+GradientFill=forward:wxegdi.dll!GradientFill
+TransparentBlt=forward:wxegdi.dll!TransparentBlt

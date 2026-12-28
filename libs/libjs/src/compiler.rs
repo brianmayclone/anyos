@@ -3690,6 +3690,7 @@ impl Compiler {
                             *is_generator,
                         );
                         if is_computed {
+                            self.emit(Op::NameFunction(0));
                             self.emit(Op::SetProp);
                         } else {
                             let ki = self.add_const(Constant::String(fn_name.clone().into()));
@@ -3734,6 +3735,7 @@ impl Compiler {
                         let getter_name = alloc::format!("get {}", shown_name);
                         self.compile_function(Some(&getter_name.into()), &[], body, false);
                         if is_computed {
+                            self.emit(Op::NameFunction(1));
                             self.emit(Op::DefineGetterComputed);
                         } else if let Some(ref kn) = key_name {
                             let ki = self.add_const(Constant::String(kn.clone().into()));
@@ -3752,6 +3754,7 @@ impl Compiler {
                         let setter_name = alloc::format!("set {}", shown_name);
                         self.compile_function(Some(&setter_name.into()), params, body, false);
                         if is_computed {
+                            self.emit(Op::NameFunction(2));
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
                             let ki = self.add_const(Constant::String(kn.clone().into()));
@@ -3788,6 +3791,7 @@ impl Compiler {
                             *is_generator,
                         );
                         if is_computed {
+                            self.emit(Op::NameFunction(0));
                             self.emit(Op::SetProp); // TODO: non-enum for computed methods
                         } else {
                             let ki = self.add_const(Constant::String(fn_name.clone().into()));
@@ -3808,6 +3812,7 @@ impl Compiler {
                         let getter_name = alloc::format!("get {}", shown_name);
                         self.compile_function(Some(&getter_name.into()), &[], body, false);
                         if is_computed {
+                            self.emit(Op::NameFunction(1));
                             self.emit(Op::DefineGetterComputed);
                         } else if let Some(ref kn) = key_name {
                             let ki = self.add_const(Constant::String(kn.clone().into()));
@@ -3828,6 +3833,7 @@ impl Compiler {
                         let setter_name = alloc::format!("set {}", shown_name);
                         self.compile_function(Some(&setter_name.into()), params, body, false);
                         if is_computed {
+                            self.emit(Op::NameFunction(2));
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
                             let ki = self.add_const(Constant::String(kn.clone().into()));
@@ -3996,12 +4002,8 @@ impl Compiler {
                                 self.emit(Op::Dup); // [obj, obj]
                                 self.compile_expr(key); // [obj, obj, key]
                                 self.emit(Op::ToPropertyKey);
-                                let accessor_name = if prop.kind == PropKind::Get {
-                                    alloc::format!("get [computed]")
-                                } else {
-                                    alloc::format!("set [computed]")
-                                };
-                                self.compile_expr_with_name(&prop.value, &accessor_name); // [obj, obj, key, fn]
+                                self.compile_expr(&prop.value); // [obj, obj, key, fn]
+                                self.emit(Op::NameFunction(if prop.kind == PropKind::Get { 1 } else { 2 }));
                                 if prop.kind == PropKind::Get {
                                     self.emit(Op::DefineGetterComputed);
                                 } else {
@@ -4036,7 +4038,7 @@ impl Compiler {
                             self.emit(Op::Dup);
                             let key_ci = self.add_const(Constant::Number(*n));
                             self.emit(Op::LoadConst(key_ci));
-                            self.compile_expr(&prop.value);
+                            self.compile_expr_with_name(&prop.value, &crate::JsValue::Number(*n).to_js_string());
                             self.emit(Op::SetProp);
                             self.emit(Op::Pop);
                         }
@@ -4046,6 +4048,12 @@ impl Compiler {
                             self.compile_expr(key);
                             self.emit(Op::ToPropertyKey);
                             self.compile_expr(&prop.value);
+                            if matches!(
+                                &prop.value,
+                                Expr::FunctionExpr { name: None, .. } | Expr::Arrow { .. } | Expr::ClassExpr { name: None, .. }
+                            ) {
+                                self.emit(Op::NameFunction(0));
+                            }
                             self.emit(Op::SetProp);
                             self.emit(Op::Pop);
                         }

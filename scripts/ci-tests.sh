@@ -3,20 +3,22 @@
 # Run from the repository root after scripts/setup_toolchain.sh --install --tests.
 set -euo pipefail
 . scripts/toolchain_env.sh
+# Tests only compile some of the programs. On GitHub another job does this.
+[[ -n ${GITHUB_ACTIONS:-} ]] || bash scripts/ci-compile.sh
 version=$(python3 scripts/version.py)
 mkdir -p build/ci-tests
 failed=()
 for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.rs tests/installer_upgrade.rs tests/storage/update_esp.rs tests/{compositor_pixels,window_stacking,title_actions,anyui_controls,anyui_menu,anyui_modal,anyui_damage,anyui_transition,popup_layout,scroll_glide,conf_text,menu_layout,boot_screen,graphics/render_alpha,media/sound,audio/mixer,avm_manager,desktop_components,desktop_files,system_update,update_power,shell_words,init_retire_asl}.rs \
             tests/{file_ops,stdlib_mem,translations,libdb_power,run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs tests/browser/{page_numbers,mailboxes,places,image_size}.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,x11_clipboard,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations,windows_api_set}.rs \
-            drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
+            drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,xhci_switch,ehci,usb_sockets,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             tests/graphics/{service,lxe_venus,venus_aperture,venus_queue,virgl_commands,routing,gpu_contexts,gpu_shaders,gpu_subimages,gpu_surface}.rs \
             tests/graphics/{gl_framebuffer,gl_targets,gl_shadow_size,shader_execution,shader_jit,spirv_shaders,nvidia_encode,nvidia_gp108,video_clock,motion,glassy_native,png_gray}.rs \
             tests/drivers/{atheros,displayport,elf_module,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,permit,platform,realtek}.rs \
             tests/drivers/{rts522a,smsc95xx,synaptics,synaptics_xhci,trial,uas,usb4_dp,usb4_nhi,usb_classes,visit}.rs \
             tests/power/ec.rs tests/fat_volume.rs tests/permdialog.rs tests/windows_{program_check,file_types}.rs tests/security/protected_paths.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs tests/avm_profile.rs kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs \
-            libs/libgpu_abi/src/lib.rs libs/libdevices/src/model.rs; do
+            libs/libgpu_abi/src/lib.rs libs/libdevices/src/model.rs libs/libzip_client/src/names.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
     # Go on after a failure, so that one run names them all.
     if ! ANYOS_VERSION="$version" rustc --edition 2021 -Awarnings --test -O "$file" -o "$binary" || ! "$binary"; then
@@ -71,6 +73,7 @@ build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
+cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm --features libmachine/host,libwasm/host
 cargo test --locked --target x86_64-unknown-linux-gnu -p libterminal --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libshellcommon --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p anyos_std --features host --lib

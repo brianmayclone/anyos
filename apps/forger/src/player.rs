@@ -17,7 +17,7 @@ pub fn floor(x: f32) -> i32 {
     }
 }
 
-pub const EYE_HEIGHT: f32 = 1.62;
+pub use crate::gait::EYE_HEIGHT;
 pub const PLAYER_WIDTH: f32 = 0.6;
 pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const WALK_SPEED: f32 = 4.317;
@@ -343,15 +343,6 @@ impl Player {
 
     pub fn is_flying(&self) -> bool {
         physics::is_flying(self.body_id)
-    }
-
-    pub fn scroll_block(&mut self, delta: i32) {
-        let min = 1i32;
-        let max = block::BLOCK_COUNT as i32 - 1;
-        let range = max - min + 1;
-        let mut cur = self.selected_block as i32 - min;
-        cur = ((cur + delta) % range + range) % range;
-        self.selected_block = (cur + min) as block::Id;
     }
 }
 

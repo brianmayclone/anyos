@@ -1,7 +1,7 @@
 //! Friends give something to somebody who drops by without business.
 
 
-use super::stage::{line, say, Cue, Stage, Tone};
+use super::stage::{line, Cue, Stage, Tone};
 use crate::story::{bonds, Who};
 
 /// Seconds until a friend has put something aside again.
@@ -36,7 +36,7 @@ pub fn visit(s: &mut Stage, who: Who) -> bool {
     let rest = &mut c.bonds.rest[who as usize];
     let Some((id, count)) = bonds::gift(who, trust).filter(|_| *rest <= 0.0) else { return false };
     *rest = AGAIN;
-    (0..count).for_each(|_| drop(s.inventory.add_block(id)));
+    (0..count).for_each(|_| _ = s.inventory.add_block(id));
     s.near(Tone::PickUp, 0.9);
     s.cues.push((Some(s.who), Cue::Say(who.name().into(), line(bonds::words(who)))));
     true

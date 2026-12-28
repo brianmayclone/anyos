@@ -5,6 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::FORGER;
 use crate::math::sin_cos;
 use crate::net::client::{Client, News};
 use crate::net::protocol::ToServer;
@@ -12,7 +13,6 @@ use crate::net::visit::{Came, Visit};
 use crate::sim::Sim;
 use crate::world::World;
 
-const FORGER: &str = "/Applications/Forger.app/Forger";
 pub const PASSWORD: &str = "Eikdal1903";
 
 struct Bot {

@@ -349,7 +349,7 @@ fn poll_controller() {
     let result = if host == ControllerType::Xhci {
         poll_xhci(addr, ep).and_then(|_| poll_acl(addr))
     } else {
-        let queues = uhci::bluetooth_pipes();
+        let queues = uhci::bluetooth_pipes(addr);
         let mut slot = ADAPTER.lock();
         let Some(adapter) = slot.as_mut() else { return };
         adapter.step(queues, get_ticks())

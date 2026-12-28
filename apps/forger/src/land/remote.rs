@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::{near, Kind, Lines, SQUARE};
+use super::{Kind, Lines, SQUARE};
 use crate::math::length;
 
 /// Blocks from every stop of the line: a way worth a train.

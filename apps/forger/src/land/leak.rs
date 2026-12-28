@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use super::{dice, places, ruin::Ruin, unit, wild, Lines};
+use super::{dice, ruin::Ruin, unit, wild, Lines};
 use crate::block::{self, Id};
 use crate::world::SEA_LEVEL;
 

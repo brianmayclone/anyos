@@ -1,0 +1,3 @@
+GetStringTypeW=forward:kernel32.dll!GetStringTypeW
+MultiByteToWideChar=forward:kernel32.dll!MultiByteToWideChar
+WideCharToMultiByte=forward:kernel32.dll!WideCharToMultiByte

@@ -198,6 +198,7 @@ impl Market {
     }
 
     /// What somebody offers who has been done `done` favours.
+    #[allow(dead_code)] // Tests ask it.
     pub fn offer(&self, house: u8, done: u16) -> Favour {
         self.offer_to(house, done, 0)
     }

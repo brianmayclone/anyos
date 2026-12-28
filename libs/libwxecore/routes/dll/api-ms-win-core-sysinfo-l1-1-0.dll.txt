@@ -1,0 +1,6 @@
+GetSystemDirectoryW=forward:kernel32.dll!GetSystemDirectoryW
+GetSystemInfo=forward:kernel32.dll!GetSystemInfo
+GetSystemTime=forward:kernel32.dll!GetSystemTime
+GetTickCount64=forward:kernel32.dll!GetTickCount64
+GetTickCount=forward:kernel32.dll!GetTickCount
+SystemTimeToFileTime=forward:kernel32.dll!SystemTimeToFileTime

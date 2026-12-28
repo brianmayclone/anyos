@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT
 """Compile the shared flat GDI+ API for ARM64."""
 import re
+import routes
 
 
 def build(work, src, cc, run):
-    manifest = (src / 'src/rootfs.rs').read_text()
+    manifest = routes.table(src)
     # The in-memory renderer uses the same DC and bitmap handles as GDI32.
     # Image streams, codecs and metafile playback need additional backends.
     names = re.findall(r'^gdiplus\.dll!(Gdip\w+)=', manifest, re.M)

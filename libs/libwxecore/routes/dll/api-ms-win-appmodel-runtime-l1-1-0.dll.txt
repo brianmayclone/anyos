@@ -1,0 +1,7 @@
+GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+GetCurrentPackagePath=forward:wxegdi.dll!GetCurrentPackagePath
+GetPackagePathByFullName=forward:wxegdi.dll!GetPackagePathByFullName
+GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
+GetCurrentPackageId=forward:wxegdi.dll!GetCurrentPackageId
+GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
+GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId

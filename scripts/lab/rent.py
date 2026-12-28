@@ -138,15 +138,21 @@ def ready(pages, name):
     return entry
 
 
-def setup(name):
+def setup(name, disk=None):
     with book.opened() as pages:
         entry = ready(pages, name)
-    Far(entry).setup(hetzner.install)
+    Far(entry).setup(lambda ssh, host: hetzner.install(ssh, host, disk))
 
 
 def restart(name):
     with book.opened() as pages:
         hetzner.restart(ready(pages, name)["number"])
+
+
+def firewall(name, closed=False):
+    with book.opened() as pages:
+        number = ready(pages, name)["number"]
+    hetzner.firewall(number, closed)
 
 
 def rescue(name):

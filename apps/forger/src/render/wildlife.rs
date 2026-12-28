@@ -4,10 +4,9 @@ use super::beasts::{Life, Neck};
 use super::flesh::Stand;
 use super::movers::Movers;
 use crate::block;
-use crate::life::{Creature, Species};
+use crate::life::Creature;
 use crate::math::*;
 use crate::textures::{DARK, FUR, HAIR, HUSK, METAL, WOOL};
-use crate::world::World;
 
 impl Movers {
     pub(super) fn deer(&mut self, c: &Creature, on: &mut Stand, a: &Life) {
