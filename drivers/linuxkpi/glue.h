@@ -37,6 +37,9 @@ struct thread *program_enter(void);
 void program_leave(struct thread *own);
 int thread_start(struct thread *, void (*entry)(void *), void *arg);
 
+/* files.c: a program has used a node, and none is open now */
+bool programs_done(void);
+
 /* timer.c */
 void timer_start(void);
 

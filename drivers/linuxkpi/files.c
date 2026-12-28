@@ -53,6 +53,10 @@ static long linux_error(long result)
 static const struct fileops unused_ops;
 static const struct ak_file_ops program_ops;
 
+/* Files of the drivers' nodes that programs have open */
+static volatile int nodes_open, nodes_used;
+bool programs_done(void) { return nodes_used != 0 && nodes_open == 0; }
+
 static struct file *new_file(void)
 {
 	struct file *fp = malloc(sizeof(*fp), M_TEMP, M_WAITOK | M_ZERO);
@@ -65,6 +69,8 @@ static struct file *new_file(void)
 int _fdrop(struct file *fp, struct thread *td)
 {
 	int error = fp->f_ops == &unused_ops ? 0 : fo_close(fp, td);
+	if (fp->f_vnode != NULL)
+		__sync_fetch_and_sub(&nodes_open, 1);
 	free(fp, M_TEMP);
 	return error;
 }
@@ -392,6 +398,8 @@ static int64_t do_open(void *context, int flags, void **result)
 	} else {
 		*result = fp;
 		error = 0;
+		__sync_fetch_and_add(&nodes_open, 1);
+		nodes_used = 1;
 	}
 	program_leave(own);
 	return linux_error(-error);
