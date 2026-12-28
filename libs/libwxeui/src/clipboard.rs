@@ -1,4 +1,4 @@
-//! Text on its way between a Windows program and the clipboard of anyOS.
+//! Text or local file names on their way between a Windows program and the clipboard of anyOS.
 //! A short-lived host carries one item in one direction.
 use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
@@ -6,6 +6,9 @@ use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 pub const TEXT_BYTES: usize = 65536;
 pub const READ: u32 = 0;
 pub const WRITE: u32 = 1;
+/// Absolute native paths in UTF-8, each followed by a zero byte.
+pub const READ_FILES: u32 = 2;
+pub const WRITE_FILES: u32 = 3;
 
 #[repr(C)]
 pub struct Transfer {
@@ -31,7 +34,7 @@ impl Transfer {
     pub fn get<'a>(&self, buf: &'a mut [u8]) -> Option<&'a [u8]> {
         let n = self.len.load(Ordering::Acquire) as usize;
         let to = buf.get_mut(..n)?;
-        for (to, from) in to.iter_mut().zip(&self.text) {
+        for (to, from) in to.iter_mut().zip(self.text.get(..n)?) {
             *to = from.load(Ordering::Relaxed);
         }
         Some(to)

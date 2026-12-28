@@ -1,8 +1,9 @@
-//! Carries one text between a Windows program and the clipboard of anyOS.
+//! Carries text or a file list between a Windows program and the clipboard of anyOS.
+mod uri;
 use anyos_std::{ipc, vec};
 use core::sync::atomic::Ordering;
 use libcompositor_client::TrayClient;
-use libwxeui::clipboard::{Transfer, READ, TEXT_BYTES};
+use libwxeui::clipboard::{Transfer, READ, READ_FILES, TEXT_BYTES, WRITE, WRITE_FILES};
 
 /// Arguments: shared region, thread that lent it, direction.
 pub fn run(args: &str) {
@@ -17,11 +18,25 @@ pub fn run(args: &str) {
     let transfer = unsafe { &*(address as *const Transfer) };
     if let Some(client) = TrayClient::init() {
         let mut buf = vec![0u8; TEXT_BYTES];
-        let ok = if direction == READ {
-            let n = client.clipboard_text(&mut buf);
-            transfer.set(&buf[..n])
-        } else {
-            transfer.get(&mut buf).map(|text| client.set_clipboard_text(text)).is_some()
+        let ok = match direction {
+            READ => {
+                let n = client.clipboard_text(&mut buf);
+                transfer.set(&buf[..n])
+            }
+            WRITE => transfer.get(&mut buf).map(|text| client.set_clipboard_text(text)).is_some(),
+            READ_FILES => {
+                let mut paths = vec![0u8; TEXT_BYTES];
+                client.clipboard_uri_list(&mut buf)
+                    .and_then(|n| uri::decode(&buf[..n], &mut paths))
+                    .is_some_and(|n| transfer.set(&paths[..n]))
+            }
+            WRITE_FILES => {
+                let mut list = vec![0u8; TEXT_BYTES];
+                transfer.get(&mut buf)
+                    .and_then(|paths| uri::encode(paths, &mut list))
+                    .is_some_and(|n| client.set_clipboard_uri_list(&list[..n]))
+            }
+            _ => false,
         };
         transfer.done.store(ok as u32, Ordering::Release);
     }

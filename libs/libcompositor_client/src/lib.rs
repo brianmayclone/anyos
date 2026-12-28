@@ -518,6 +518,23 @@ impl TrayClient {
         (raw::exports().set_clipboard)(self.channel_id, text.as_ptr(), text.len() as u32, 0);
     }
 
+    /// Read only a complete text/uri-list. Plain and confidential text stay separate.
+    pub fn clipboard_uri_list(&self, buf: &mut [u8]) -> Option<usize> {
+        let mut format = 0;
+        let n = (raw::exports().get_clipboard)(
+            self.channel_id, self.sub_id, buf.as_mut_ptr(), buf.len().try_into().ok()?, &mut format);
+        (format == 1 && n != 0 && n as usize <= buf.len()).then_some(n as usize)
+    }
+
+    /// Reject oversized lists before the compositor can truncate the last path.
+    pub fn set_clipboard_uri_list(&self, list: &[u8]) -> bool {
+        if list.is_empty() || list.len() > 65536 {
+            return false;
+        }
+        (raw::exports().set_clipboard)(self.channel_id, list.as_ptr(), list.len() as u32, 1);
+        true
+    }
+
     /// Register or update a square ARGB tray icon with 16 to 64 pixels per
     /// side. 48 keep it sharp at every display scale.
     pub fn set_icon(&self, icon_id: u32, pixels: &[u32]) {
