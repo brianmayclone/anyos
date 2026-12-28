@@ -89,6 +89,9 @@ Hr swap_buffer(Swap *s, unsigned index, const Guid *iid, void **out) {
 Hr swap_allocate(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt) {
     if (s->desc.window) {
         int width,height,pitch;
+        // A zero extent means the client area as it is now. The pixels follow
+        // a new size of the window only with the next frame.
+        wxe_dc_fit(s->dc);
         if (!wxe_dc_pixels(s->dc,&width,&height,&pitch) || width <= 0 || height <= 0) return INVALID_CALL;
         if (!w) w = width;
         if (!h) h = height;

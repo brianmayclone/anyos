@@ -758,6 +758,7 @@ fn build_graphics() {
         "d3d11/state",
         "d3d11/swap_buffers",
         "d3d11/swap_create",
+        "d3d11/swap_fullscreen",
         "d3d11/swap_present",
         "d3d11/swapchain",
         "d3d11/texture",

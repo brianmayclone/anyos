@@ -59,6 +59,10 @@ typedef struct {
     // A Direct3D 12 queue draws into resources of its own (queue_buffers.h).
     Object *queue;
     struct QueueBuffers *drawn;
+    // Full screen: the window's earlier place (x, y, width, height) and styles.
+    unsigned char switching;
+    int full, placed[4];
+    unsigned style, ex_style;
 } Swap;
 typedef struct { unsigned numerator, denominator, scan, scaling; int windowed; } FullscreenDesc;
 extern const void *const swap_methods[40];
