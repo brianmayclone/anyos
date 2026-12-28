@@ -66,7 +66,7 @@ pub extern "C" fn anyui_begin_transition(id: ControlId, kind: u32, duration_ms: 
     if !motion::enabled() || win.clip.is_some() || win.dirty && win.dirty_rect.is_none() {
         return 0;
     }
-    win.transition = event_loop::scale_and_clamp_rect(area, win.width, win.height)
+    win.transition = event_loop::damage::scale_and_clamp_rect(area, win.width, win.height)
         .and_then(|area| {
             transition::Transition::capture(&win.back_buffer, win.width, area, kind, duration_ms)
         });

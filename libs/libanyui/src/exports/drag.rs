@@ -88,7 +88,7 @@ pub extern "C" fn anyui_drag_begin(id: ControlId) -> u32 {
         return 0;
     }
     let (x, y) = (st.press_mouse_x, st.press_mouse_y);
-    event_loop::begin_drag_session(st, id, x, y);
+    event_loop::drag::begin_drag_session(st, id, x, y);
     1
 }
 

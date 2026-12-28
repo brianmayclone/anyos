@@ -51,7 +51,7 @@ pub(crate) fn open_popup(
     place: Option<(i32, i32)>,
 ) {
     // Removing a previous transient menu can shift the owner and menu indices.
-    event_loop::dismiss_popup_pub(st);
+    event_loop::menus::dismiss_popup_pub(st);
     let Some(ctrl_idx) = control::find_idx(&st.controls, id) else { return };
     let Some(mi) = control::find_idx(&st.controls, menu_id) else { return };
 
