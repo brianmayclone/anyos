@@ -281,7 +281,7 @@ pub fn place_targeted_block(s: &mut GameState) {
 
 /// Keys while a line is written or an order chosen. False if the key is for
 /// the game.
-fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
+pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
     use libanyui_client::{KEY_BACKSPACE, KEY_ENTER, KEY_ESCAPE};
     if let Some(line) = &mut s.chat {
         match key {
