@@ -30,3 +30,21 @@ keine einzelne Verkaufsvariante der Radeon RX 6000 ableiten.
 
 Der Menütest passt für den Modelllauf Modul und Firmware an. Die beiden
 Ergebnisse unter 0.5.7776 gelten jeweils nur für den genannten Aufbau.
+
+## Intel Comet Lake (8086:9B41, #1958)
+
+Der [Starttest](../drivers/intel_boot.py) lief unter anyOS 0.5.7408
+in getrennten VM-Starts. Bei beiden Panelstarts (`module` und
+`module-lit`) meldete i915 1.6.0 einen Desktop mit 1920 × 1080 und
+jeweils null Fehler bei 1.048.576 geprüften Wörtern. Die DMC-Firmware
+fehlte, die Energieverwaltung zur Laufzeit blieb aus.
+
+- Bei simuliertem Stillstand der Recheneinheiten meldete i915 einen
+  Initialisierungsfehler für GT0. Der Desktop startete dennoch über i915.
+- Bei verschwundener Karte oder stummem Panel übernahm Bochs/QEMU VGA.
+- Beim absichtlich ausgelösten Modulabsturz protokollierte der Gast einen
+  ungültigen Maschinenbefehl und einen Seitenfehler. Erst der anschließende
+  Normalstart belegt den Start des Benutzerraums über Bochs/QEMU VGA.
+
+Diese Läufe erfolgten vor der Auslieferung von `i915.mod` in 0.6.7867.
+Das mitgelieferte Modul bleibt beim normalen Start ausgeschaltet.

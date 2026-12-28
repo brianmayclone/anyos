@@ -662,7 +662,7 @@ Display modes, framebuffer and page flipping. Software 3D. Suspend to RAM: repea
 <a id="driver-gpu-intel-alder-lake"></a>
 ### Intel Alder Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Alder Lake`, `UHD Graphics 710`, `UHD Graphics 730`, `UHD Graphics 770`, `Iris Xe Graphics`
 - **Device IDs** `8086:4626`, `8086:4628`, `8086:462A`, `8086:4680`, `8086:4682`, `8086:4688`, `8086:468A`, `8086:468B`, `8086:4690`, `8086:4692`, `8086:4693`, `8086:46A0`, `8086:46A1`, `8086:46A2`, `8086:46A3`, `8086:46A6`, `8086:46A8`, `8086:46AA`, `8086:46B0`, `8086:46B1`, `8086:46B2`, `8086:46B3`, `8086:46C0`, `8086:46C1`, `8086:46C2`, `8086:46C3`, `8086:46D0`, `8086:46D1`, `8086:46D2`, `8086:46D3`, `8086:46D4`
@@ -673,7 +673,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-apollo-lake"></a>
 ### Intel Apollo Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Apollo Lake`, `Broxton`, `HD Graphics 500`, `HD Graphics 505`
 - **Device IDs** `8086:0A84`, `8086:1A84`, `8086:1A85`, `8086:5A84`, `8086:5A85`
@@ -684,7 +684,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-arc-alchemist"></a>
 ### Intel Arc A series
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `DG2`, `Alchemist`, `Arc A310`, `Arc A380`, `Arc A580`, `Arc A750`, `Arc A770`, `Data Center GPU Flex`
 - **Device IDs** `8086:5690`, `8086:5691`, `8086:5692`, `8086:5693`, `8086:5694`, `8086:5695`, `8086:5696`, `8086:5697`, `8086:56A0`, `8086:56A1`, `8086:56A2`, `8086:56A3`, `8086:56A4`, `8086:56A5`, `8086:56A6`, `8086:56B0`, `8086:56B1`, `8086:56B2`, `8086:56B3`, `8086:56BA`, `8086:56BB`, `8086:56BC`, `8086:56BD`, `8086:56BE`, `8086:56BF`, `8086:56C0`, `8086:56C1`, `8086:56C2`
@@ -695,7 +695,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-valleyview"></a>
 ### Intel Bay Trail integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Bay Trail`, `Valley View`, `Atom Z36xxx`, `Atom Z37xxx`
 - **Device IDs** `8086:0F30`, `8086:0F31`, `8086:0F32`, `8086:0F33`
@@ -706,7 +706,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-cherryview"></a>
 ### Intel Braswell and Cherry Trail integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Braswell`, `Cherry Trail`, `Cherry View`
 - **Device IDs** `8086:22B0`, `8086:22B1`, `8086:22B2`, `8086:22B3`
@@ -717,7 +717,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-gen8"></a>
 ### Intel Broadwell integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Broadwell`
 - **Device IDs** `8086:1602`, `8086:1606`, `8086:160B`, `8086:160E`, `8086:1612`, `8086:1616`, `8086:161B`, `8086:161E`, `8086:1622`, `8086:1626`, `8086:162B`, `8086:162E`
@@ -728,7 +728,7 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-gen9-coffee"></a>
 ### Intel Coffee Lake integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Coffee Lake`
 - **Device IDs** `8086:3E90`, `8086:3E91`, `8086:3E92`, `8086:3E93`, `8086:3E94`, `8086:3E96`, `8086:3E98`, `8086:3E99`, `8086:3E9B`, `8086:3EA0`, `8086:3EA1`, `8086:3EA2`, `8086:3EA3`, `8086:3EA4`, `8086:3EA5`, `8086:3EA6`, `8086:3EA7`, `8086:3EA8`, `8086:3EA9`
@@ -739,18 +739,18 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-gen9-comet"></a>
 ### Intel Comet Lake integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. The mouse pointer of the display engine is a separate start menu entry. Models only: on that ThinkPad the driver has read the registers and stayed off so far. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Intel's open i915 driver is a separate module and not part of the image. On a model of Comet Lake (8086:9B41) in a VM it shows the desktop and copies memory. The model does not draw 3D. Never run on real hardware.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. The mouse pointer of the display engine is a separate start menu entry. Models only: on that ThinkPad the driver has read the registers and stayed off so far. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. The 0.6.7867 image includes Intel's open i915 module switched off. The following tests used earlier builds. On a model of Comet Lake (8086:9B41) in a VM it shows the desktop and copies memory. The model does not draw 3D. Never run on real hardware. In anyOS 0.5.7408 VMs, i915 1.6.0 passed both panel copy checks on the 8086:9B41 model. The desktop survived a simulated engine hang. A missing card or silent panel led to Bochs/QEMU VGA. After a deliberate module crash the next normal boot reached userspace on VGA (#1958).
 
 - **Models** `Comet Lake`, `UHD Graphics`, `ThinkPad P15s Gen 1`
 - **Device IDs** `8086:9B21`, `8086:9B41`, `8086:9BA2`, `8086:9BA4`, `8086:9BA5`, `8086:9BA8`, `8086:9BC2`, `8086:9BC4`, `8086:9BC5`, `8086:9BC6`, `8086:9BC8`, `8086:9BE6`, `8086:9BF6`
 - **License** MIT
 - **Source** [drivers/gpu/intel/blt.rs](../drivers/gpu/intel/blt.rs)
-- **Evidence** [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_cursor.rs](../tests/graphics/intel_cursor.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs), [tests/drivers/intel_boot.py](../tests/drivers/intel_boot.py), [tests/power/README.md](../tests/power/README.md), [tests/drivers/intel_gpu.py](../tests/drivers/intel_gpu.py), [tests/drivers/desktop_copy.py](../tests/drivers/desktop_copy.py)
+- **Evidence** [tests/graphics/intel-amd-models.md](../tests/graphics/intel-amd-models.md), [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_cursor.rs](../tests/graphics/intel_cursor.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs), [tests/drivers/intel_boot.py](../tests/drivers/intel_boot.py), [tests/power/README.md](../tests/power/README.md), [tests/drivers/intel_gpu.py](../tests/drivers/intel_gpu.py), [tests/drivers/desktop_copy.py](../tests/drivers/desktop_copy.py)
 
 <a id="driver-gpu-intel-gemini-lake"></a>
 ### Intel Gemini Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Gemini Lake`, `UHD Graphics 600`, `UHD Graphics 605`
 - **Device IDs** `8086:3184`, `8086:3185`
@@ -761,7 +761,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-gen75"></a>
 ### Intel Haswell integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Haswell`
 - **Device IDs** `8086:0402`, `8086:0406`, `8086:0412`, `8086:0416`, `8086:0A02`, `8086:0A06`, `8086:0A0E`, `8086:0A12`, `8086:0A16`, `8086:0A1E`
@@ -772,7 +772,7 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-gen11"></a>
 ### Intel Ice Lake integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Enhanced submission queue probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Enhanced submission queue probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Ice Lake`
 - **Device IDs** `8086:8A51`, `8086:8A52`, `8086:8A53`, `8086:8A56`, `8086:8A58`, `8086:8A5A`, `8086:8A5C`
@@ -783,7 +783,7 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-dg1"></a>
 ### Intel Iris Xe MAX graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `DG1`, `Iris Xe MAX`
 - **Device IDs** `8086:4905`, `8086:4906`, `8086:4907`, `8086:4908`, `8086:4909`
@@ -794,7 +794,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-gen7"></a>
 ### Intel Ivy Bridge integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Ivy Bridge`
 - **Device IDs** `8086:0152`, `8086:0156`, `8086:015A`, `8086:0162`, `8086:0166`, `8086:016A`
@@ -805,7 +805,7 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-jasper-elkhart-lake"></a>
 ### Intel Jasper Lake and Elkhart Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Jasper Lake`, `Elkhart Lake`
 - **Device IDs** `8086:4541`, `8086:4551`, `8086:4555`, `8086:4557`, `8086:4570`, `8086:4571`, `8086:4E51`, `8086:4E55`, `8086:4E57`, `8086:4E61`, `8086:4E71`
@@ -816,7 +816,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-gen9-kaby"></a>
 ### Intel Kaby Lake integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Kaby Lake`
 - **Device IDs** `8086:5902`, `8086:5906`, `8086:5908`, `8086:590B`, `8086:590E`, `8086:5912`, `8086:5913`, `8086:5915`, `8086:5916`, `8086:5917`, `8086:591B`, `8086:591C`, `8086:591E`, `8086:5921`, `8086:5923`, `8086:5926`, `8086:5927`
@@ -837,7 +837,7 @@ No accelerated driver yet. The i915 driver does not cover these chips, they need
 <a id="driver-gpu-intel-meteor-arrow-lake"></a>
 ### Intel Meteor Lake and Arrow Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Meteor Lake`, `Arrow Lake`
 - **Device IDs** `8086:7D40`, `8086:7D41`, `8086:7D45`, `8086:7D51`, `8086:7D55`, `8086:7D60`, `8086:7D67`, `8086:7DD1`, `8086:7DD5`, `8086:B640`
@@ -848,7 +848,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-raptor-lake"></a>
 ### Intel Raptor Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Raptor Lake`, `UHD Graphics 770`, `Iris Xe Graphics`
 - **Device IDs** `8086:A720`, `8086:A721`, `8086:A780`, `8086:A781`, `8086:A782`, `8086:A783`, `8086:A788`, `8086:A789`, `8086:A78A`, `8086:A78B`, `8086:A7A0`, `8086:A7A1`, `8086:A7A8`, `8086:A7A9`, `8086:A7AA`, `8086:A7AB`, `8086:A7AC`, `8086:A7AD`
@@ -859,7 +859,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-rocket-lake"></a>
 ### Intel Rocket Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Rocket Lake`, `UHD Graphics 730`, `UHD Graphics 750`
 - **Device IDs** `8086:4C80`, `8086:4C8A`, `8086:4C8B`, `8086:4C8C`, `8086:4C90`, `8086:4C9A`
@@ -870,7 +870,7 @@ The image shows the picture of the firmware, without graphics acceleration. Inte
 <a id="driver-gpu-intel-gen6"></a>
 ### Intel Sandy Bridge integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Sandy Bridge`
 - **Device IDs** `8086:0102`, `8086:0106`, `8086:010A`, `8086:0112`, `8086:0116`, `8086:0122`, `8086:0126`
@@ -881,7 +881,7 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-gen9"></a>
 ### Intel Skylake integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. In a separate VM on anyOS 0.5.6802, i915 1.6.0 on the 8086:191B model passed the client test and verified 1048576 words without error. DMC firmware was missing and runtime power management was disabled (#1966).
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. The 0.6.7867 image includes Intel's open i915 module switched off. The following tests used earlier builds. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. In a separate VM on anyOS 0.5.6802, i915 1.6.0 on the 8086:191B model passed the client test and verified 1048576 words without error. DMC firmware was missing and runtime power management was disabled (#1966).
 
 - **Models** `Skylake`
 - **Device IDs** `8086:1902`, `8086:1906`, `8086:190B`, `8086:190E`, `8086:1912`, `8086:1913`, `8086:1915`, `8086:1916`, `8086:1917`, `8086:191B`, `8086:191E`, `8086:1921`, `8086:1923`, `8086:1926`, `8086:1927`, `8086:192B`, `8086:1932`, `8086:193B`
@@ -892,7 +892,7 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-tiger-lake"></a>
 ### Intel Tiger Lake integrated graphics
 
-The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Tiger Lake`, `Iris Xe Graphics`
 - **Device IDs** `8086:9A40`, `8086:9A49`, `8086:9A59`, `8086:9A60`, `8086:9A68`, `8086:9A70`, `8086:9A78`, `8086:9AC0`, `8086:9AC9`, `8086:9AD9`, `8086:9AF8`
