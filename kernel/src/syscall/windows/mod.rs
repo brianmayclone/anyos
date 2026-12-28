@@ -2812,6 +2812,11 @@ fn nt_open_path(
     if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
         return STATUS_ACCESS_VIOLATION;
     }
+    // Before a folder is made: a refused request leaves nothing behind.
+    if !sharing::valid(share) {
+        write_io_status(io_status, STATUS_INVALID_PARAMETER, 0);
+        return STATUS_INVALID_PARAMETER;
+    }
     let opened = nt_open_kind(path, creation, options).and_then(|(creation, new)| {
         open_wxe_file_handle(path, desired_access, creation, share, false)
             .map(|(handle, info)| (handle, if new { FILE_CREATED } else { info }))
