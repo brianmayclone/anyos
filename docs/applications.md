@@ -452,6 +452,10 @@ for notes come from the program (`outside.rs`). `apps/forger` is the program
 around it: drawing, sound, menus, input, saving and the network connection. The game, its
 server and the versions for other systems all use this one core.
 
+In the campaign, M opens the map. Tasks appear beside it when space permits.
+Esc closes the map and returns to the conversation. See the
+[800 × 600 VM check on anyOS 0.6.7900](../tests/graphics/forger.md#campaign-map).
+
 With weather enabled, rain collects in new outdoor excavations. A stone or
 clay bed holds water longer than soil or sand. Cut an opening in the bank
 to drain the water. Existing holes in older saves stay dry.

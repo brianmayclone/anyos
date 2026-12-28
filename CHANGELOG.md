@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Forger, the map leaves room for campaign tasks and their completion messages. Close the map to read the conversation and choose an answer.
+
 - **anyMail leaves more space for writing.** Click To or press Ctrl+Shift+C to show Cc and Bcc. Addresses already entered stay visible. Formatting appears on request, and the Message menu contains the signature, receipt and security options. The subject becomes the window title.
 
 - Autocomplete fields now highlight text selected with the keyboard, including the visible part of a long address.

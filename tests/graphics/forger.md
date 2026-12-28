@@ -28,6 +28,20 @@ installer or a physical device. Extra scenes require the `scenes` feature.
   tour started with a visible train and seven views, the three save files
   gave the same results, and the river, ice and two pond views rendered.
 
+## Campaign map
+
+[Forger #2303](https://github.com/brianmayclone/anyos/issues/2303), native
+app 1.0, build `1351a8ce1e`. In the x86-64 anyOS 0.6.7900 VM on
+`22acbee0c433`, the software renderer drew a 400 × 300 scene under an
+800 × 600 interface. Run `--showcase --story --fps-log --size=800x600`.
+Open the map with M, close with M, open it again and press Esc.
+
+The map left the Wood and bread task and five completion messages readable
+on its right. The legend remained clear. Esc returned to Mara’s dialogue.
+The host test in `forger_places.rs` checks widths from 384 to 1600.
+It also checks centring without a task panel. The VM run did not cover an
+empty task list, a numbered choice or touch input.
+
 ## Rain in trenches
 
 [Forger #2537](https://github.com/brianmayclone/anyos/issues/2537) · Native app
