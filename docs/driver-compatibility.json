@@ -6282,6 +6282,40 @@
     "firmware": ""
   },
   {
+    "id": "network.mediatek-pcie-model",
+    "name": "MediaTek MT7921, MT7922 and MT7925 PCIe firmware model",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "0B48:7922",
+      "14C3:0608",
+      "14C3:0616",
+      "14C3:0717",
+      "14C3:7922",
+      "14C3:7925",
+      "14C3:7961"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Offline inventory for PCI class 02:80, all subsystems. Host model checked chip selection and six firmware image layouts. No kernel registration, radio operation, VM or hardware test.",
+    "source": "tests/drivers/mediatek/model.py",
+    "evidence": [
+      "tests/drivers/mediatek/test_firmware.py",
+      "tests/drivers/mediatek/inspect_images.py",
+      "docs/mediatek-wlan.md",
+      "tests/drivers/mediatek/LICENSE"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "ISC",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/mediatek/mt76",
+    "firmware": "Local files only. No firmware included."
+  },
+  {
     "id": "free.mt76",
     "name": "MediaTek MT7603 to MT7925",
     "category": "network",
