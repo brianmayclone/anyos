@@ -103,6 +103,8 @@ mod flesh;
 mod beasts;
 #[path = "render/dents.rs"]
 mod dents;
+#[path = "render/foliage.rs"]
+mod foliage;
 #[path = "render/froth.rs"]
 mod froth;
 #[path = "render/wildlife.rs"]
@@ -197,6 +199,9 @@ pub struct Renderer {
     horizon: f32,
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
+    foliage: foliage::Foliage,
+    /// Crowns without single leaves, to measure what they cost.
+    pub bare: bool,
     pub block_program: u32,
     pub sky_program: u32,
     pub shadow_program: u32,
@@ -713,6 +718,8 @@ impl Renderer {
             horizon: 0.0,
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program, rich),
+            foliage: Default::default(),
+            bare: false,
             block_program,
             sky_program,
             shadow_program,
@@ -813,6 +820,7 @@ impl Renderer {
             gl::delete_buffers(&ids);
         }
         self.chunk_vbos.clear();
+        self.foliage.clear();
         self.surface.chunks.clear();
         self.shade.forget();
         self.surface.origin = None;
@@ -837,6 +845,7 @@ impl Renderer {
             return;
         }
         let key = (cx, cz);
+        self.foliage.changed(key);
         self.skies.take(key, mesh.sky);
         self.lamps.changed(cx, cz);
         self.shade.changed(cx, cz);
@@ -1223,6 +1232,7 @@ impl Renderer {
         gl::uniform4f(morph, near[0], near[1], near[2], near[3]);
         self.phases.mark(3);
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
+        self.foliage.draw(&mvp, [cam_x, cam_y, cam_z], |vbo, count| self.draw_triangles(vbo, 0, count, stride));
         self.phases.mark(11);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
@@ -1438,6 +1448,9 @@ impl Renderer {
 
     /// Let the light of the torches spread around the camera.
     pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
+        if self.post.is_some() && !self.bare {
+            self.foliage.grow(world, eye);
+        }
         self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
     }
 
@@ -1500,6 +1513,8 @@ impl Renderer {
         let old = core::mem::replace(self, fresh);
         self.chunk_vbos = old.chunk_vbos;
         self.surface.chunks = old.surface.chunks;
+        self.foliage = old.foliage;
+        self.bare = old.bare;
         self.movers = old.movers;
         self.yaw = old.yaw;
         self.pitch = old.pitch;

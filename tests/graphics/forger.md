@@ -532,6 +532,12 @@ who leaves them where and how long they stay.
 lie on a side, tools on their broad one, and `forger_physics` checks the same on
 level ground and on a slope.
 
+## Leaves
+
+`mesh/foliage.rs` makes the single leaves of a chunk, `render/foliage.rs` keeps
+them for the chunks around the eye and draws a part of them that grows with
+nearness. They throw no shadow. `--bare` leaves them out, to compare what they cost.
+
 ## Learning helpers and night walkers
 
 `tests/graphics/forger_learn.rs` checks the rules of `life/learn`: a building

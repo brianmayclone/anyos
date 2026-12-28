@@ -744,6 +744,7 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--prints") {
                 s.demo = Some(demo::prints::prints(s));
             }
+            s.renderer.bare = opts.split_whitespace().any(|arg| arg == "--bare");
             if opts.split_whitespace().any(|arg| arg == "--litter") {
                 s.demo = Some(demo::litter::litter(s));
             }

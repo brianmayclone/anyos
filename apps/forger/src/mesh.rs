@@ -45,6 +45,8 @@ mod roofs;
 pub mod ground;
 #[path = "mesh/cells.rs"]
 mod cells;
+#[path = "mesh/foliage.rs"]
+pub mod foliage;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/shelter.rs"]

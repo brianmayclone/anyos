@@ -2,6 +2,7 @@
 //! drives mining, collision, saves and the coarser reflected silhouettes.
 use super::skylight::Sky;
 use super::shelter::{Roofs, Shelter};
+use crate::math;
 use super::{block, push_vertex, textures, visible_face_cell, MaskCell, Vec, World, FACE_NORMALS};
 
 pub(super) const RING: [[f32; 2]; 8] = [
@@ -96,6 +97,7 @@ fn corner(world: &World, [x, y, z]: [i32; 3], face: [f32; 3]) -> ([f32; 3], [f32
     let p = [x as f32, y as f32, z as f32];
     let mut inward = [0.0; 3];
     let mut count = 0;
+    let mut last = [0; 3];
     for i in 0..8 {
         let [dx, dy, dz] = [i & 1, (i >> 1) & 1, (i >> 2) & 1];
         match world.get_block(x + dx - 1, y + dy - 1, z + dz - 1) {
@@ -105,40 +107,39 @@ fn corner(world: &World, [x, y, z]: [i32; 3], face: [f32; 3]) -> ([f32; 3], [f32
                     inward[j] += d as f32 * 2.0 - 1.0;
                 }
                 count += 1;
+                last = [x + dx - 1, y + dy - 1, z + dz - 1];
             }
             _ => return (p, face),
         }
     }
     let h = hash(x, y, z);
     let strength = match count {
+        1 if inward[1] < 0.0 && tip(world, last) => 0.46,
         1 => 0.30,
         2 => 0.11,
         3 => 0.045,
         _ => 0.0,
     };
+    let loose = if strength > 0.4 { 0.06 } else { 0.32 };
     let point =
-        [0, 1, 2].map(|j| p[j] + inward[j] * strength + (unit(h, j as u32 * 8) - 0.5) * 0.32);
-    let normal = [0, 1, 2].map(|j| face[j] * 0.55 - inward[j] * 0.45);
+        [0, 1, 2].map(|j| p[j] + inward[j] * strength + (unit(h, j as u32 * 8) - 0.5) * loose);
+    // Light runs around a crown, its faces are not meant to be seen.
+    let out = math::length(inward);
+    let normal = if out < 0.5 { face } else { [0, 1, 2].map(|j| face[j] * 0.22 - inward[j] / out) };
     (point, normal)
+}
+
+/// The last needles at the top of a tree, with nothing around them.
+fn tip(world: &World, [x, y, z]: [i32; 3]) -> bool {
+    world.get_block(x, y, z) == block::NEEDLES
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dz)| world.get_block(x + dx, y, z + dz) == block::AIR)
 }
 
 // Negative U selects explicit UVs in the block shader. One tile per curved
 // patch avoids sliding and stretching when a normal crosses the main axis.
 fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell) {
-    let n = FACE_NORMALS[cell.face];
     let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
-    let (u, v) = if n[1] != 0.0 {
-        ([1.0, 0.0, 0.0], [0.0, 0.0, -n[1]])
-    } else {
-        ([n[2], 0.0, -n[0]], [0.0, 1.0, 0.0])
-    };
-    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| {
-        let lattice =
-            [0, 1, 2].map(|i| block_pos[i] + ((1.0 + n[i] + a * u[i] + b * v[i]) * 0.5) as i32);
-        let (p, normal) = corner(world, lattice, n);
-        let color = 0.86 + unit(hash(lattice[0], lattice[1], lattice[2]), 9) * 0.26;
-        (p, normal, color)
-    });
+    let corners = crown_corners(world, block_pos, cell.face);
     let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
     for i in [0, 1, 2, 0, 2, 3] {
         let (p, normal, light) = corners[i];
@@ -151,6 +152,24 @@ fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell)
             block::translucency(cell.block_id),
         );
     }
+}
+
+/// Place, normal and light of the corners of a face of a crown,
+/// counterclockwise from outside.
+pub(super) fn crown_corners(world: &World, block_pos: [i32; 3], face: usize) -> [([f32; 3], [f32; 3], f32); 4] {
+    let n = FACE_NORMALS[face];
+    let (u, v) = if n[1] != 0.0 {
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -n[1]])
+    } else {
+        ([n[2], 0.0, -n[0]], [0.0, 1.0, 0.0])
+    };
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| {
+        let lattice =
+            [0, 1, 2].map(|i| block_pos[i] + ((1.0 + n[i] + a * u[i] + b * v[i]) * 0.5) as i32);
+        let (p, normal) = corner(world, lattice, n);
+        let color = 0.86 + unit(hash(lattice[0], lattice[1], lattice[2]), 9) * 0.26;
+        (p, normal, color)
+    })
 }
 
 // Only replace free-standing columns rooted in grass with a leafy crown.

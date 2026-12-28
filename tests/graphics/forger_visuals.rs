@@ -1334,3 +1334,60 @@ fn bare_sandstone_is_ground_and_a_temple_is_not() {
         }
     }
 }
+
+/// Faces of a crown that meet in a corner have almost the same normal there,
+/// so that no edge of a block shows. A spruce ends in a point.
+#[test]
+fn crowns_are_round_and_spruces_are_pointed() {
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for (x, z) in (5..8).flat_map(|x| (5..8).map(move |z| (x, z))) {
+        (4..7).for_each(|y| chunk.set(x, y, z, block::NEEDLES));
+    }
+    chunk.set(6, 7, 6, block::NEEDLES);
+    scene.chunks.insert((0, 0), chunk);
+    let m = mesh::build_chunk_mesh(&scene, 0, 0);
+    let mut at = std::collections::BTreeMap::<[u32; 3], Vec<[f32; 3]>>::new();
+    let mut top: Vec<[f32; 3]> = Vec::new();
+    for v in m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        at.entry([0, 1, 2].map(|k| v[k].to_bits())).or_default().push(math::normalize([v[6], v[7], v[8]]));
+        if v[1] > 7.3 {
+            top.push([v[0], v[1], v[2]]);
+        }
+    }
+    let worst = at.values().filter(|n| n.len() >= 3).flat_map(|n| n.iter().map(|a| math::dot(*a, n[0]))).fold(1.0, f32::min);
+    assert!(worst > 0.55, "{worst}");
+    assert!(!top.is_empty() && top.iter().all(|p| (p[0] - 6.5).abs() < 0.12 && (p[2] - 6.5).abs() < 0.12), "{top:?}");
+}
+
+/// Leaves stand on the crowns, look outwards, and any part of them is spread
+/// over all of the crowns.
+#[test]
+fn leaves_cover_the_crowns_evenly() {
+    use mesh::foliage::{leaves, CORNERS, EACH};
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for (x, y, z) in (2..5).flat_map(|x| (4..7).flat_map(move |y| (2..5).map(move |z| (x, y, z)))) {
+        chunk.set(x, y, z, block::LEAVES);
+        chunk.set(x + 8, y, z + 8, block::NEEDLES);
+    }
+    scene.chunks.insert((0, 0), chunk);
+    let all = leaves(&scene, 0, 0);
+    const N: usize = mesh::FLOATS_PER_VERTEX;
+    assert_eq!(all.len(), 2 * 54 * EACH * CORNERS * N);
+    assert_eq!(all, leaves(&scene, 0, 0));
+    let mut left = 0;
+    for (i, leaf) in all.chunks_exact(CORNERS * N).enumerate() {
+        let p = |k: usize| [leaf[k * N], leaf[k * N + 1], leaf[k * N + 2]];
+        let n = [leaf[6], leaf[7], leaf[8]];
+        let from = if p(0)[0] < 7.0 { [3.5, 5.5, 3.5] } else { [11.5, 5.5, 11.5] };
+        let away = math::sub(p(0), from);
+        assert!((0..3).all(|k| away[k].abs() < 2.2), "{away:?}");
+        assert!(math::dot(n, away) > 0.0, "looks inwards");
+        assert!(leaf[3] < 0.0 && leaf[9] > 0.4);
+        left += (i < 54 && p(0)[0] < 7.0) as usize;
+    }
+    assert!((14..40).contains(&left), "{left} of the first 54 on one crown");
+    scene.chunks.insert((0, 0), world::Chunk::new());
+    assert!(leaves(&scene, 0, 0).is_empty());
+}
