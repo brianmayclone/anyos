@@ -9,6 +9,15 @@ extern id MTLCreateSystemDefaultDevice(void);
 typedef struct { NSUInteger width, height, depth; } GroupSize;
 @protocol Metal <NSObject>
 - (NSUInteger)argumentBuffersSupport;
+- (id)newArgumentEncoderWithArguments:(NSArray *)args;
+- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index;
+- (void)setIndex:(NSUInteger)index;
+- (void)setDataType:(NSUInteger)type;
+- (NSUInteger)encodedLength;
+- (NSUInteger)alignment;
+- (void)setArgumentBuffer:(id)b offset:(NSUInteger)o;
+- (void)setArgumentBuffer:(id)b startOffset:(NSUInteger)o arrayElement:(NSUInteger)i;
+- (void *)constantDataAtIndex:(NSUInteger)i;
 - (BOOL)supportIndirectCommandBuffers;
 - (id)newLibraryWithSource:(NSString *)source options:(id)options error:(NSError **)error;
 - (id)newFunctionWithName:(NSString *)name;
@@ -73,13 +82,13 @@ int main(void) {
         // A nonzero indirect offset and guard words detect accidental direct
         // dispatch or a driver reading the wrong number of threadgroups.
         enum { Count = 64 };
-        id<Metal> data = [device newBufferWithLength:Count*4 options:0];
+        id<Metal> data = [device newBufferWithLength:(Count+1)*4 options:0];
         id<Metal> result = [device newBufferWithLength:(Count+1)*4 options:0];
-        id<Metal> table = [device newBufferWithLength:16 options:0];
+        id<Metal> table = [device newBufferWithLength:32 options:0];
         id<Metal> sizes = [device newBufferWithLength:16 options:0];
         CHECK([data contents] && [result contents] && [table contents] && [sizes contents] && [data gpuAddress]);
         uint32_t *values = [data contents], *out = [result contents];
-        for (unsigned i = 0; i < Count; ++i) values[i] = 100 + i;
+        for (unsigned i = 0; i <= Count; ++i) values[i] = 100 + i;
         memset(out, 0xff, (Count+1)*4);
         const uint32_t groups[] = {0, 4, 1, 1};
         memcpy([sizes contents], groups, sizeof groups);
@@ -98,6 +107,43 @@ int main(void) {
         [buffer waitUntilCompleted];
         CHECK([buffer status] == 4 && out[Count] == UINT32_MAX);
         for (unsigned i = 0; i < Count; ++i) CHECK(out[i] == 3*values[i] + bias);
+        id<Metal> ptr = [NSClassFromString(@"MTLArgumentDescriptor") new];
+        id<Metal> number = [NSClassFromString(@"MTLArgumentDescriptor") new];
+        [ptr setDataType:60];
+        [number setDataType:33];
+        [number setIndex:1];
+        CHECK((![device newArgumentEncoderWithArguments:@[ptr,ptr]]));
+        id<Metal> manual = [device newArgumentEncoderWithArguments:@[number,ptr]];
+        id<Metal> reflected = [function newArgumentEncoderWithBufferIndex:0];
+        CHECK(manual && reflected && ![function newArgumentEncoderWithBufferIndex:1]);
+        for (id<Metal> args in @[manual, reflected]) {
+            CHECK([args encodedLength] == 16 && [args alignment] == 8);
+            [args setArgumentBuffer:table offset:24];
+            CHECK(![args constantDataAtIndex:1]);
+            [args setArgumentBuffer:table startOffset:0 arrayElement:1];
+            CHECK(![args constantDataAtIndex:0] && ![args constantDataAtIndex:2]);
+            [args setBuffer:data offset:4 atIndex:0];
+            uint32_t *field = [args constantDataAtIndex:1];
+            CHECK(field == (uint32_t *)[table contents] + 6);
+            const uint32_t delta = args == manual ? 123 : 456;
+            *field = delta;
+            memset(out, 0xff, (Count+1)*4);
+            buffer = [queue commandBuffer];
+            encoder = [buffer computeCommandEncoder];
+            [encoder setComputePipelineState:pipeline];
+            [encoder useResource:data usage:1];
+            [encoder setBuffer:table offset:16 atIndex:0];
+            [encoder setBuffer:result offset:0 atIndex:1];
+            [encoder dispatchThreadgroupsWithIndirectBuffer:sizes indirectBufferOffset:4
+                                     threadsPerThreadgroup:(GroupSize){16,1,1}];
+            [encoder endEncoding];
+            [buffer commit];
+            [buffer waitUntilCompleted];
+            CHECK([buffer status] == 4 && out[Count] == UINT32_MAX);
+            for (unsigned i = 0; i < Count; ++i) CHECK(out[i] == 3*values[i+1] + delta);
+            CHECK(!memcmp([table contents], &address, sizeof address));
+        }
+        puts("PASS argument encoders descriptor+MSL, offsets and guards");
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;

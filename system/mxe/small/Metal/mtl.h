@@ -84,11 +84,12 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @end
 extern MXEMetalTexture MXETextureOf(MTLTextureDescriptor *d);
 extern void MXESurfacesBegin(NSArray *buffers), MXESurfacesEnd(NSArray *buffers); // the card works on pictures that others can see
+NSUInteger MXEDataSize(NSUInteger type);
 extern id MXEFunctionConstant(NSString *line);
 @interface MXELibrary : MXEMetalObject { @public NSMutableDictionary *_functions; NSDictionary *_constants; NSString *_source; id _options; }
 - (id)initWithBytes:(NSData *)d device:(id)v error:(NSError **)e; - (id)initWithSource:(NSString *)s options:(id)o device:(id)v error:(NSError **)e;
 @end
-@interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; NSDictionary *_constants; }
+@interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; NSDictionary *_constants; NSMutableDictionary *_arguments; }
 @end
 @interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; NSUInteger tiles; }  // tiles: 0 not for them, 2 with a thread for each pixel
 @end

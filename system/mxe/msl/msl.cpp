@@ -90,7 +90,13 @@ extern "C" void mxe_msl_compile(const MXESource *s, MXECompiled *out) {
   memset(out, 0, sizeof *out); Program seen; std::string messages, left, functions, text = valued(s->text, *s) + "\n";
   // A function that needs something unknown is left out, the others can be used.
   Look look(seen, left); if (!run(look, text, *s, messages) || (seen.functions.empty() && !left.empty())) { messages = left + messages; out->messages = copy(messages.empty() ? "error: the program was not understood" : messages); return; }
-  for (const Seen &x : seen.functions) { text += x.text; functions += x.entry.stage + " " + x.entry.name + "\n"; }
+  for (const Seen &x : seen.functions) {
+    text += x.text;
+    functions += x.entry.stage + " " + x.entry.name + "\n";
+    // A row without spaces is ignored by frameworks predating reflection.
+    for (const auto &a : x.entry.parameters)
+      if (!a.arguments.empty()) functions += "args," + std::to_string(a.place) + "," + a.arguments + "\n";
+  }
   llvm::LLVMContext context; EmitLLVMOnlyAction make(&context); if (!run(make, text, *s, messages)) { out->messages = copy(messages); return; }
   std::unique_ptr<llvm::Module> m = make.takeModule(); if (!m) { out->messages = copy("error: the compiler made nothing"); return; }
   for (const Seen &x : seen.functions) if (std::string why; !msl::wrap(*m, x.entry, why)) { out->messages = copy("error: " + why); return; }

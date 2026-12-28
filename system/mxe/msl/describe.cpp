@@ -39,6 +39,31 @@ bool number(ASTContext &c, QualType t, Piece &p) {
   const char *base = p.element == 'f' ? p.bits == 16 ? "half" : "float" : p.element == 'b' ? "bool" : p.bits == 8 ? "char" : p.bits == 16 ? "short" : p.bits == 32 ? "int" : "long";
   p.type = (p.element == 'u' ? "u" : "") + std::string(base) + (p.count > 1 ? std::to_string(p.count) : ""); return true;
 }
+// Keep the compiler's field offsets even when the Metal IDs are sparse or
+// out of order. An unrecognised member makes the entire layout unavailable.
+std::string argumentLayout(ASTContext &c, QualType type) {
+  auto *r = type->getAsCXXRecordDecl();
+  if (!r || !r->isCompleteDefinition() || r->isUnion() || !r->isStandardLayout() ||
+      r->getNumBases() || r->field_empty()) return {};
+  const auto &layout = c.getASTRecordLayout(r);
+  std::string out = std::to_string(layout.getSize().getQuantity()) + "," +
+                    std::to_string(layout.getAlignment().getQuantity());
+  bool seen[256] = {};
+  for (auto *f : r->fields()) {
+    Piece field;
+    label(c, *f, field);
+    unsigned id;
+    if (f->isBitField() || field.what != "id" || field.words.size() != 1 ||
+        StringRef(field.words[0]).getAsInteger(10, id) || id >= 256 || seen[id]) return {};
+    seen[id] = true;
+    auto t = f->getType();
+    bool pointer = t->isPointerType();
+    if (pointer ? c.getTypeSize(t) != 64 : !number(c, t, field)) return {};
+    out += "," + std::to_string(id) + "," + std::to_string(layout.getFieldOffset(f->getFieldIndex()) / 8) +
+           "," + std::to_string(c.getTypeSize(t) / 8) + (pointer ? ",1" : ",0");
+  }
+  return out;
+}
 const CXXRecordDecl *metal(QualType t) {
   auto *r = t->getAsCXXRecordDecl(); if (!r) return nullptr; auto *n = dyn_cast<NamespaceDecl>(r->getDeclContext()); return n && n->getName() == "metal" ? r : nullptr;
 }
@@ -107,7 +132,7 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
     }
     return true;
   }
-  else if (direct) { a.form = Form::Buffer; a.place = given >= 0 ? given : places.next(places.buffers, 1); a.writes = !to.isConstQualified(); }
+  else if (direct) { a.form = Form::Buffer; a.place = given >= 0 ? given : places.next(places.buffers, 1); a.writes = !to.isConstQualified(); a.arguments = argumentLayout(c, to); }
   else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
   else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + where + " comes from"; return false; } a.form = Form::Value; }
   else if (auto *r = to->getAsCXXRecordDecl(); r && !own && w.what.empty()) {
