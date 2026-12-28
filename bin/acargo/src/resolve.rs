@@ -9,6 +9,7 @@ use crate::lockfile::{self, LockedPackage, Lockfile};
 use crate::manifest::{self, CrateKind, Manifest};
 use crate::prelude::*;
 use crate::registry;
+use crate::semver::{Version, VersionReq};
 use crate::toml;
 use anyos_std::collections::HashMap;
 use anyos_std::println;
@@ -239,17 +240,16 @@ fn queue_manifest_dependencies(
             ));
         } else if let Some(ref version_req) = dep.version {
             let actual_name = dep.package.clone().unwrap_or_else(|| dep.name.clone());
-            let resolved = if let Some(lf) = lockfile {
-                if let Some(locked) = lf.find(&actual_name) {
-                    let pinned_req = format!("={}", locked.version);
-                    registry::get_crate(&actual_name, &pinned_req)
-                } else {
-                    registry::get_crate(&actual_name, version_req)
-                }
-            } else {
-                registry::get_crate(&actual_name, version_req)
-            };
-
+            // A lockfile records a selection under the previous manifest.
+            // Only pin it while the current requirement still permits it.
+            let pin = lockfile.and_then(|lf| {
+                let locked = lf.find(&actual_name)?;
+                let version = Version::parse(&locked.version)?;
+                let req = VersionReq::parse(version_req)?;
+                req.matches(&version)
+                    .then(|| format!("={}", locked.version))
+            });
+            let resolved = registry::get_crate(&actual_name, pin.as_deref().unwrap_or(version_req));
             let (src_dir, _) = resolved
                 .ok_or_else(|| format!("failed to resolve `{}` {}", actual_name, version_req))?;
             queue.push((src_dir, true, dep_requested_features, dep_default_features));

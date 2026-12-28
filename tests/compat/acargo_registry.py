@@ -16,23 +16,36 @@ def main():
     binary = args.ccargo or args.build / "sysroot/System/bin/ccargo"
     files = [(binary.resolve(strict=True), "/System/bin/ccargo")]
 
+    def put(name, path, contents):
+        fixture = args.output / name / path
+        fixture.parent.mkdir(exist_ok=True, parents=True)
+        fixture.write_text(contents)
+        files.append((fixture, f"/{name}/{path}"))
+
+    def project(name, deps, *, library=False, pinned=None):
+        put(name, "Cargo.toml",
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
+            f'[dependencies]\n{deps}\n')
+        if library:
+            put(name, "src/lib.rs", "pub fn value() -> u8 { 1 }\n")
+        else:
+            put(name, "src/main.rs", "fn main() {}\n")
+        if pinned:
+            put(name, "Cargo.lock",
+                f'version = 3\n[[package]]\nname = "itoa"\nversion = "{pinned}"\n'
+                'source = "registry+https://github.com/rust-lang/crates.io-index"\n')
+
     # Libraries exercise fetching and compiling independently of executable linking.
-    for name, dependency in [
-        ("cold", '"=1.0.19"'),
-        ("warm", '"=1.0.19"'),
-        ("badpath", '{ path = "../absent" }'),
-        ("missing", '"=9999.1.1"'),
-        ("optional", '{ version = "=9999.1.1", optional = true }'),
-    ]:
-        manifest = (f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
-                    f'[dependencies]\nitoa = {dependency}\n')
-        source = ("src/lib.rs", "pub fn value() -> u8 { 1 }\n") if name in ("cold", "warm") else (
-            "src/main.rs", "fn main() {}\n")
-        for path, contents in [("Cargo.toml", manifest), source]:
-            fixture = args.output / name / path
-            fixture.parent.mkdir(exist_ok=True, parents=True)
-            fixture.write_text(contents)
-            files.append((fixture, f"/{name}/{path}"))
+    for name in ("cold", "warm"):
+        project(name, 'itoa = "=1.0.19"', library=True)
+    project("badpath", 'itoa = { path = "../absent" }')
+    project("missing", 'itoa = "=9999.1.1"')
+    project("optional", 'itoa = { version = "=9999.1.1", optional = true }')
+
+    # A compatible pin must win even if a newer version is already cached.
+    project("pinned", 'itoa = "1.0.14"', library=True, pinned="1.0.18")
+    project("changed", 'itoa = "=1.0.19"', library=True, pinned="1.0.18")
+    project("stale", 'itoa = "=9999.1.1"', pinned="1.0.19")
 
     overlay(args.base.resolve(strict=True), disk, files)
     with boot(args, disk, fresh=True, online=True, cpus=2) as guest:
@@ -42,6 +55,14 @@ def main():
                 assert (action in out) == (name == "cold"), out[-1500:]
             assert b"Compiling itoa v1.0.19" in out and b"Finished" in out, out[-1500:]
             print("PASS", name)
+
+        for name, version in [("pinned", "1.0.18"), ("changed", "1.0.19")]:
+            out = guest.command(f"cd /{name} && acargo build")
+            assert f"Compiling itoa v{version}".encode() in out, out[-1500:]
+            print("PASS", name, version)
+        out = guest.command("cd /stale && acargo build", expected_status=1)
+        assert b"failed to resolve `itoa`" in out and b"Compiling" not in out, out[-1500:]
+        print("PASS incompatible lock with no available version")
 
         out = guest.command("cd /optional && acargo build")
         assert b"itoa" not in out and b"Finished" in out, out[-1500:]
