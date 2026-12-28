@@ -966,3 +966,6 @@ FindPackagesByPackageFamily=forward:wxegdi.dll!FindPackagesByPackageFamily
 QueueUserAPC2=forward:wxegdi.dll!QueueUserAPC2
 GetBinaryTypeW=forward:wxegdi.dll!GetBinaryTypeW
 CreateDirectoryExW=forward:wxegdi.dll!CreateDirectoryExW
+ReadFileScatter=forward:wxegdi.dll!ReadFileScatter
+WriteFileGather=forward:wxegdi.dll!WriteFileGather
+GetBinaryTypeA=forward:wxegdi.dll!GetBinaryTypeA
