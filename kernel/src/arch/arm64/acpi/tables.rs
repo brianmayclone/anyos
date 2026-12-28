@@ -123,11 +123,11 @@ fn interrupts(b: &[u8]) -> Option<Gic> {
 
 fn timer(b: &[u8]) -> Option<u32> {
     header(b, b"GTDT", 96)?;
-    let irq = u32_at(b, 56)?;
-    // The physical non-secure timer is a level-sensitive, active-high PPI.
+    let irq = u32_at(b, 64)?;
+    // The virtual timer is a level-sensitive, active-high PPI.
     // Bit 2 (always on) is independent of the interrupt polarity.
     (matches!((b[8], b.len()), (2, 96) | (3, 104)) && (16..32).contains(&irq)
-        && u32_at(b, 60)? & !4 == 0 && u64_at(b, 88)? == 0).then_some(irq)
+        && u32_at(b, 68)? & !4 == 0 && u64_at(b, 88)? == 0).then_some(irq)
 }
 
 fn console(b: &[u8]) -> Option<(u64, u32)> {

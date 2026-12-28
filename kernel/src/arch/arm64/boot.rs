@@ -18,7 +18,7 @@ pub(crate) struct Hardware {
     pub pci: Option<dt::Host>,
 }
 
-static TIMER: AtomicU32 = AtomicU32::new(30);
+static TIMER: AtomicU32 = AtomicU32::new(27);
 pub fn timer_irq() -> u32 { TIMER.load(Ordering::Acquire) }
 
 fn dtb(addr: u64) -> Option<&'static [u8]> {

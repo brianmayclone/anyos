@@ -304,7 +304,8 @@ pub(crate) fn hardware(blob: &[u8]) -> Option<crate::arch::arm64::boot::Hardware
     let mut irq = serial.get(b"interrupts")?;
     if cell(&mut irq)? != 0 { return None; }
     let uart_irq = cell(&mut irq)?.checked_add(32)?;
-    let mut timer = find(b"arm,armv8-timer")?.get(b"interrupts")?.get(12..)?;
+    // Secure, physical, virtual: three cells each. The kernel uses the virtual one.
+    let mut timer = find(b"arm,armv8-timer")?.get(b"interrupts")?.get(24..)?;
     if cell(&mut timer)? != 1 { return None; }
     let timer_irq = cell(&mut timer)?.checked_add(16)?;
     let smmu = find(b"arm,smmu-v3").is_some();

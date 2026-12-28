@@ -1,7 +1,10 @@
 //! ARM Generic Timer driver.
 //!
-//! Uses CNTPCT_EL0 for monotonic tick counting and CNTP_TVAL_EL0 / CNTP_CTL_EL0
-//! for periodic timer interrupts (scheduling tick).
+//! Uses the virtual counter (CNTVCT_EL0) and the virtual timer (CNTV_*) for
+//! the time and the scheduling tick. The physical timer may belong to the
+//! hypervisor: Windows gives a guest none, and using it is an undefined
+//! instruction there. Started at EL2, processor_start.h sets the offset
+//! between the two counters to zero.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -27,8 +30,7 @@ pub fn init() {
 
     // Programs read the virtual counter and its frequency themselves, the Go
     // runtime for example. EL0VCTEN alone: no timers, no physical counter.
-    // Under a hypervisor it may differ from the counter of the kernel by a
-    // fixed amount, so never compare the two.
+    // It is the counter the kernel uses itself.
     // SAFETY: the register only controls what programs may use.
     unsafe { core::arch::asm!("msr cntkctl_el1, {}", "isb", in(reg) 1u64 << 1, options(nomem, nostack)) };
 
@@ -36,9 +38,9 @@ pub fn init() {
     let tval = freq / TICK_HZ as u64;
     unsafe {
         // Set timer value (countdown)
-        core::arch::asm!("msr cntp_tval_el0, {}", in(reg) tval, options(nostack));
+        core::arch::asm!("msr cntv_tval_el0, {}", in(reg) tval, options(nostack));
         // Enable timer, unmask interrupt (ENABLE=1, IMASK=0)
-        core::arch::asm!("msr cntp_ctl_el0, {}", in(reg) 1u64, options(nostack));
+        core::arch::asm!("msr cntv_ctl_el0, {}", in(reg) 1u64, options(nostack));
         core::arch::asm!("isb", options(nostack));
     }
 
@@ -55,7 +57,7 @@ pub fn irq_handler() {
     let freq = TIMER_FREQ.load(Ordering::Relaxed) as u64;
     let tval = freq / TICK_HZ as u64;
     unsafe {
-        core::arch::asm!("msr cntp_tval_el0, {}", in(reg) tval, options(nostack));
+        core::arch::asm!("msr cntv_tval_el0, {}", in(reg) tval, options(nostack));
     }
 
     if super::smp::current_cpu_id() != 0 {
@@ -82,12 +84,12 @@ pub fn get_ticks() -> u32 {
     TICK_COUNT.load(Ordering::Relaxed)
 }
 
-/// Read the raw counter value (CNTPCT_EL0).
+/// Read the raw counter value (CNTVCT_EL0).
 #[inline]
 pub fn read_counter() -> u64 {
     let cnt: u64;
     unsafe {
-        core::arch::asm!("mrs {}, cntpct_el0", out(reg) cnt, options(nomem, nostack));
+        core::arch::asm!("mrs {}, cntvct_el0", out(reg) cnt, options(nomem, nostack));
     }
     cnt
 }
@@ -99,7 +101,7 @@ pub fn elapsed(per_second: u64) -> u64 {
         // Without the barrier the counter may be read too early.
         core::arch::asm!(
             "isb",
-            "mrs {}, cntpct_el0",
+            "mrs {}, cntvct_el0",
             "mrs {}, cntfrq_el0",
             out(reg) count, out(reg) hz, options(nostack),
         );

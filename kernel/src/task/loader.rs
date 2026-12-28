@@ -215,7 +215,7 @@ fn hw_entropy() -> Option<u64> {
     }
 }
 
-/// Counter-based entropy fallback (TSC on x86, CNTPCT on ARM64).
+/// Counter-based entropy fallback (TSC on x86, CNTVCT on ARM64).
 fn counter_entropy() -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
@@ -231,7 +231,7 @@ fn counter_entropy() -> u64 {
     {
         let cnt: u64;
         unsafe {
-            core::arch::asm!("mrs {}, cntpct_el0", out(reg) cnt, options(nomem, nostack));
+            core::arch::asm!("mrs {}, cntvct_el0", out(reg) cnt, options(nomem, nostack));
         }
         cnt ^ (cnt >> 17) ^ (cnt << 31)
     }

@@ -101,7 +101,7 @@ fn counter_entropy() -> u64 {
     {
         let cnt: u64;
         unsafe {
-            core::arch::asm!("mrs {}, cntpct_el0", out(reg) cnt, options(nomem, nostack));
+            core::arch::asm!("mrs {}, cntvct_el0", out(reg) cnt, options(nomem, nostack));
         }
         cnt
     }

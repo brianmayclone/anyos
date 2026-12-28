@@ -8,7 +8,7 @@ pub(crate) fn now() -> u64 {
     {
         let count: u64;
         // SAFETY: reading the counter changes nothing.
-        unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) count, options(nomem, nostack, preserves_flags)) };
+        unsafe { core::arch::asm!("mrs {}, cntvct_el0", out(reg) count, options(nomem, nostack, preserves_flags)) };
         count
     }
 }

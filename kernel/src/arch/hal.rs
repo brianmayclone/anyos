@@ -255,7 +255,7 @@ pub(crate) fn timer_exact_end(ns: u128) -> Option<u64> {
 pub fn timer_current_ticks64() -> u64 {
     let cnt: u64;
     unsafe {
-        core::arch::asm!("mrs {}, cntpct_el0", out(reg) cnt, options(nomem, nostack));
+        core::arch::asm!("mrs {}, cntvct_el0", out(reg) cnt, options(nomem, nostack));
     }
     let freq: u64;
     unsafe {

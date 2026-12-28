@@ -42,8 +42,8 @@ fn fixture() -> [Vec<u8>; 6] {
     put(&mut a, 252, 0x0808_0000);
 
     let mut g = sdt(b"GTDT", 3, 104);
-    put(&mut g, 56, 30);
-    put(&mut g, 60, 4);
+    put(&mut g, 64, 27);
+    put(&mut g, 68, 4);
     let mut s = sdt(b"SPCR", 2, 80);
     s[36] = 3;
     s[40..44].copy_from_slice(&[0, 32, 0, 3]);
@@ -84,7 +84,7 @@ fn enabled_cpus_timer_serial_and_psci() {
     let mut t = fixture();
     let f = parse(&t).unwrap();
     assert_eq!(f.cpus, [0, 1]);
-    assert_eq!((f.timer_irq, f.uart_irq, f.uart), (30, 33, 0x0900_0000));
+    assert_eq!((f.timer_irq, f.uart_irq, f.uart), (27, 33, 0x0900_0000));
     assert!(f.psci_hvc && f.coherent && f.direct && !f.smmu);
     assert_eq!(f.its, Some(0x0808_0000));
     assert_eq!((f.ecam, f.first, f.last), (0x4010000000, 0, 255));
