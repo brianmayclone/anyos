@@ -8,7 +8,7 @@ printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetCommandLineA GetModuleFileNameW 
     CreateProcessW WaitForSingleObject GetExitCodeProcess ExitProcess >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY api-ms-win-crt-runtime-l1-1-0.dll' EXPORTS _configure_narrow_argv _configure_wide_argv \
     __p___argc __p___argv __p___wargv __p__acmdln >"$work/ucrt.def"
-printf '%s\n' 'LIBRARY api-ms-win-crt-multibyte-l1-1-0.dll' EXPORTS _ismbblead _setmbcp >"$work/mb.def"
+printf '%s\n' 'LIBRARY api-ms-win-crt-multibyte-l1-1-0.dll' EXPORTS _ismbblead _setmbcp _getmbcp >"$work/mb.def"
 for lib in kernel32 ucrt mb; do llvm-dlltool -m i386:x86-64 -d "$work/$lib.def" -l "$work/$lib.lib"; done
 build() {
     clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
