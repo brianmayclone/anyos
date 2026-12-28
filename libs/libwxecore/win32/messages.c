@@ -92,6 +92,7 @@ static u32 slot = UINT32_MAX;
 static void release_queue(void *);
 #endif
 #include "news.h"
+void wxe_tell(u32 tid) { news_tell(tid); }
 static u32 loop_pause(void); // user_timers.h
 extern int wxe_elsewhere(uintptr_t); // window_text.c
 static void enter(void) {
@@ -2562,7 +2563,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             return 258;
         if (mask) report_input_idle();
         // Without a mask only the objects end the wait.
-        u32 waited = native ? n : 0, pause = native && !(flags & 2) ? loop_pause() : NEWS_FOREIGN;
+        u32 waited = native ? n : 0, pause = native ? loop_pause() : NEWS_FOREIGN;
         if (mask) pause = app_pause(pause); // without one nobody looks for the change
         if (ms != UINT32_MAX) {
             u32 spent = GetTickCount() - start, rest = spent < ms ? ms - spent : 0;

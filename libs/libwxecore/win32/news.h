@@ -26,7 +26,7 @@ enum {
     // Longest sleep of a message loop. A new color scheme, a USB device or a
     // pointer that has left the window do not tell anybody.
     NEWS_LOOP = 10,
-    // Handles that are no objects of the kernel, and calls for this thread (APC)
+    // Handles that are no objects of the kernel
     NEWS_FOREIGN = 1,
 };
 // Wait for an answer at most until `ms` have passed since `start`.

@@ -4,6 +4,7 @@
 // fail(), and names an event or thread handle ApcHandle.
 #pragma once
 uint32_t wxe_apc_thread(uintptr_t handle);
+void wxe_tell(uint32_t thread); // messages.c
 static uint32_t lock;
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) Sleep(0);
@@ -75,7 +76,12 @@ uint32_t wxe_alertable_sleep(uint32_t ms) {
     leave();
     // A routine queued before this point is still found by the first look.
     int ran = wxe_run_apcs();
-    if (!ran && !WaitForSingleObject(me.event, ms)) ran = wxe_run_apcs();
+    // The wake for a routine that has already run may arrive in the next sleep.
+    // It must not end that one.
+    for (uint32_t begin = GetTickCount(), past = 0; !ran && past <= ms; past = GetTickCount() - begin) {
+        if (WaitForSingleObject(me.event, ms == UINT32_MAX ? ms : ms - past)) break;
+        ran = wxe_run_apcs();
+    }
     enter();
     Sleeper **link = &sleepers;
     while (*link != &me) link = &(*link)->next;
@@ -107,6 +113,7 @@ static void wake(uint32_t thread) {
     for (Sleeper *s = sleepers; s; s = s->next)
         if (s->thread == thread) SetEvent(s->event);
     leave();
+    wxe_tell(thread); // it may wait for messages as well
 }
 // The routine of a transfer that ended while its thread went on.
 int wxe_queue_transfer(uint32_t thread, void *routine, uint32_t error, uint32_t bytes, void *ov) {
@@ -121,4 +128,10 @@ uint32_t WIN(QueueUserAPC, 12) QueueUserAPC(void *proc, ApcHandle thread, uintpt
     if (!queue_apc(id, proc, 0, data, 0, 0)) return 0;
     wake(id);
     return 1;
+}
+// A special APC interrupts a thread that does not wait. That does not exist
+// here, and programs fall back to normal ones.
+int WIN(QueueUserAPC2, 16) QueueUserAPC2(void *proc, ApcHandle thread, uintptr_t data, uint32_t flags) {
+    if (flags) return fail(flags & ~0x10001u ? 87 : 50);
+    return QueueUserAPC(proc, thread, data) != 0;
 }
