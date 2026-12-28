@@ -16,6 +16,8 @@ const TD_NAK: u32 = 1 << 19;
 const LP_TERMINATE: u32 = 1;
 const LP_QH: u32 = 2;
 const PID_IN: u8 = 0x69;
+#[path = "../../drivers/usb/uhci/control.rs"]
+mod control;
 
 #[repr(C)]
 struct UhciTd {
@@ -215,4 +217,28 @@ fn refuses_sizes_that_do_not_fit() {
     for length in [0, 65, 1024] {
         assert!(s.poll(0, 1, false, 1, length, &mut 0, &mut [0; 64]).is_err());
     }
+}
+
+/// Status word after `n` bytes
+fn got(n: u32) -> u32 {
+    n.wrapping_sub(1) & 0x7ff
+}
+
+#[test]
+fn a_control_transfer_ends_early_at_a_short_answer_or_an_error() {
+    use control::{stage, Stage};
+    let at = |setup, data: &[(u32, u16)]| stage(setup, data.iter().copied());
+    let done = got(8);
+    assert_eq!(at(TD_ACTIVE, &[(TD_ACTIVE, 8)]), Stage::Busy);
+    assert_eq!(at(done, &[]), Stage::Whole(0));
+    assert_eq!(at(done, &[(got(8), 8), (TD_ACTIVE, 8)]), Stage::Busy);
+    assert_eq!(at(done, &[(got(8), 8), (got(8), 8), (got(2), 2)]), Stage::Whole(18));
+    // The controller never touches what comes after these.
+    assert_eq!(at(done, &[(got(18), 64)]), Stage::Short(18));
+    assert_eq!(at(done, &[(got(8), 8), (got(2), 8), (TD_ACTIVE, 8)]), Stage::Short(10));
+    assert_eq!(at(done, &[(got(0), 64)]), Stage::Short(0));
+    assert_eq!(at(1 << 22, &[(TD_ACTIVE, 8)]), Stage::Failed);
+    assert_eq!(at(done, &[(1 << 18, 8), (TD_ACTIVE, 8)]), Stage::Failed);
+    // It was refused before it came.
+    assert_eq!(at(done | TD_NAK, &[(got(8) | TD_NAK, 8)]), Stage::Whole(8));
 }

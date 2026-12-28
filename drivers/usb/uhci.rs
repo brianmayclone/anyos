@@ -4,6 +4,7 @@
 //! Frame list (1024 entries) provides 1ms scheduling granularity.
 //! QH/TD structures in DMA memory, reached through the physical map.
 
+mod control;
 mod hci;
 mod interrupt;
 pub(crate) use hci::Pipes;
@@ -279,7 +280,6 @@ fn control_transfer(
         (*td).token = make_token(status_pid, dev_addr, 0, 1, 0); // zero-length status
         (*td).buffer_ptr = 0;
     }
-    td_count += 1;
 
     // Point QH to first TD
     unsafe {
@@ -290,16 +290,36 @@ fn control_transfer(
     // Wait for completion (poll status TD)
     let timeout = 500u32; // ms
     let start = crate::arch::x86::pit::get_ticks();
+    let status_of = |td: u64| unsafe {
+        core::ptr::read_volatile(&raw const (*crate::memory::physmap::ptr::<UhciTd>(td)).ctrl_status)
+    };
+    let mut total = None;
 
     loop {
-        let status_ctrl = unsafe {
-            let td = crate::memory::physmap::ptr::<UhciTd>(status_td);
-            core::ptr::read_volatile(&(*td).ctrl_status)
-        };
-
-        if status_ctrl & TD_ACTIVE == 0 {
+        if total.is_none() {
+            let sizes = (0..data_len).step_by(max_packet.into()).map(|at| (data_len - at).min(max_packet));
+            let data = sizes.zip(1..).map(|(size, i)| (status_of(td_base + i * 32), size));
+            match control::stage(status_of(setup_td), data) {
+                control::Stage::Busy => {}
+                control::Stage::Failed => {
+                    ctrl.park();
+                    return Err("USB transfer error");
+                }
+                control::Stage::Whole(n) => total = Some(n),
+                control::Stage::Short(n) => {
+                    // The queue stands still, so it may be moved on.
+                    unsafe {
+                        let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
+                        core::ptr::write_volatile(&raw mut (*qh).element_link, status_td as u32);
+                    }
+                    total = Some(n);
+                }
+            }
+        }
+        let status_ctrl = status_of(status_td);
+        if total.is_some() && status_ctrl & TD_ACTIVE == 0 {
             // Check for errors
-            if status_ctrl & TD_ERR_MASK != 0 {
+            if status_ctrl & TD_ERR_MASK & !TD_NAK != 0 {
                 ctrl.park();
                 return Err("USB transfer error");
             }
@@ -320,19 +340,7 @@ fn control_transfer(
         (*qh).element_link = LP_TERMINATE;
     }
 
-    // Calculate actual bytes transferred from data TDs
-    let mut total = 0usize;
-    for i in 1..td_count.saturating_sub(1) {
-        let td_phys = td_base + (i as u64) * 32;
-        let ctrl_status = unsafe {
-            let td = crate::memory::physmap::ptr::<UhciTd>(td_phys);
-            core::ptr::read_volatile(&(*td).ctrl_status)
-        };
-        let actual = ((ctrl_status + 1) & 0x7FF) as usize;
-        total += actual;
-    }
-
-    Ok(total)
+    Ok(total.unwrap_or(0))
 }
 
 /// Read data from data buffer after a control transfer.

@@ -213,7 +213,7 @@ const COMMAND_REFUSED: &str = "xHCI: command failed";
 const NO_ANSWER: &str = "xHCI: device does not answer";
 /// Time for a device to take its new address. USB 2.0 section 9.2.6.3 grants
 /// 2 ms, many need more.
-const ADDRESS_MS: u32 = 10;
+pub(super) const ADDRESS_MS: u32 = 10;
 /// Time for a device after a reset of its port. USB 2.0 section 7.1.7.5 grants
 /// 10 ms, Linux waits this long.
 pub(super) const RECOVERY_MS: u32 = 50;

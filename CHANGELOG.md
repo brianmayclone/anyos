@@ -37,6 +37,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Connections do not end too early.** On computers with several processors, a rare coincidence made the network take a new connection for an expired one.
 - **One user cannot take the 3D graphics away from the others.** Programs of one user could use up all places, so that nobody else could draw. A program that closes its 3D graphics while something is still running no longer waits up to five seconds.
 - Programs with several threads: a thread that started while another one asked for memory could get memory that was in use already.
+- **A USB device that does not answer no longer disturbs others.** anyOS switches its socket off until it is plugged in again. A USB controller that no longer reacts is switched off safely, so that it cannot write into memory of other programs.
+- **USB 1 and USB 2 sockets ask new devices in the same order as Windows**, as the USB 3 sockets already do. Some devices only answer when they are asked this way. Tested with emulated devices.
+- **A USB socket whose device needs longer to start is tried again.** Three failed attempts to reset the socket ended the search until the device was unplugged. Now anyOS tries again every five seconds.
 
 ## 0.5.7570 (2026-12-28)
 
@@ -60,7 +63,6 @@ Focus: Stabilize. Network, USB and the start on real computers ([how releases fo
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
 - **Windows programs can list the registry key with the program folders again.** Two entries in it had wrong names, so that setup and update programs could stop there. Existing systems are corrected.
 - **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.
-- **A USB device that does not answer no longer disturbs others.** anyOS switches its socket off until it is plugged in again. A USB controller that no longer reacts is switched off safely, so that it cannot write into memory of other programs.
 - **USB devices are addressed in the same order as on Windows.** Some devices only answer when they are asked this way. The installer keeps looking for its USB stick, and if it still does not find it, its message names the step that failed. Whether this helps on the computers where the stick was not found is not confirmed yet.
 - **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.
 - **Microsoft Excel can open workbooks through its Browse button.** Before, it stopped responding. Creating a blank workbook still does nothing without a signed-in account.

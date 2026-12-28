@@ -204,25 +204,60 @@ fn attach(hub: &HubDevice, port: u8) -> Result<u8, &'static str> {
         if !super::roots::ROUTES.lock().behind(hub.usb_addr, port, fast(hub.speed), fast(speed)) {
             return Err("the hub is gone");
         }
-        enumerate_port(hub.controller, hub.usb_addr, port, speed)
+        let mut again = || reset_hub_port(hub, port) == Ok(speed);
+        // The last attempt does without, as in roots/socket.rs.
+        let greets = hub.failures[port as usize - 1] < 2;
+        enumerate_port(hub.controller, hub.usb_addr, port, speed, greets.then_some(&mut again))
     }
 }
 
 /// Set up the device that `roots::ROUTES` has at address 0. A `hub_addr` of
 /// zero stands for the controller itself. Returns the key of the device.
+/// `again` resets the port once more. With it the device is asked before it
+/// gets its address, which some devices expect because Windows does it.
 pub(super) fn enumerate_port(
     controller: ControllerType,
     hub_addr: u8,
     hub_port: u8,
     speed: UsbSpeed,
+    again: Option<&mut dyn FnMut() -> bool>,
 ) -> Result<u8, &'static str> {
     let taken = super::address_taken;
     let address = super::roots::ROUTES.lock().free(taken).ok_or("no USB address left")?;
-    let result = enumerate_at(controller, hub_addr, hub_port, speed, address);
+    let result = enumerate_at(controller, hub_addr, hub_port, speed, address, again);
     if result.is_err() {
         super::roots::ROUTES.lock().forget(address);
     }
     result
+}
+
+/// Ask up to three times, a device may still be busy with its reset or address.
+fn patient_descriptor(
+    controller: ControllerType,
+    address: u8,
+    speed: UsbSpeed,
+    packet: u16,
+    length: u16,
+) -> Result<Vec<u8>, &'static str> {
+    let setup = SetupPacket {
+        bm_request_type: DIR_DEVICE_TO_HOST,
+        b_request: REQ_GET_DESCRIPTOR,
+        w_value: DESC_DEVICE,
+        w_index: 0,
+        w_length: length,
+    };
+    let start = crate::arch::x86::pit::get_ticks();
+    for _ in 0..3 {
+        match hid_control_transfer(address, controller, speed, packet, &setup, true, length) {
+            Ok(d) if d.len() >= 8 => return Ok(d),
+            _ => crate::arch::x86::pit::delay_ms(super::xhci::ADDRESS_MS),
+        }
+        // One that does not even refuse would only take more time.
+        if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > 200 {
+            break;
+        }
+    }
+    Err("no device descriptor")
 }
 
 fn enumerate_at(
@@ -231,33 +266,22 @@ fn enumerate_at(
     hub_port: u8,
     speed: UsbSpeed,
     new_addr: u8,
+    again: Option<&mut dyn FnMut() -> bool>,
 ) -> Result<u8, &'static str> {
-    // Step 1: GET_DESCRIPTOR to address 0 (first 8 bytes for max packet size)
-    let setup_dev8 = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 8,
-    };
-    let first = if speed == UsbSpeed::High { 64 } else { 8 };
-    let data8 = match hid_control_transfer(0, controller, speed, first, &setup_dev8, true, 8) {
-        Ok(d) if d.len() >= 8 => d,
-        _ => {
-            crate::serial_verbose_println!(
-                "  Hub: downstream port {} — GET_DESCRIPTOR(8) failed",
-                hub_port
-            );
-            return Err("no device descriptor");
+    use crate::arch::x86::pit::delay_ms;
+    // Step 1: the question of Windows, answered with at least one packet. The
+    // answer is not needed, but tells the packet size.
+    let ask = |address, packet, length| patient_descriptor(controller, address, speed, packet, length);
+    let guess = if speed == UsbSpeed::Low { 8 } else { 64 };
+    let mut packet = None;
+    if let Some(again) = again {
+        // A slow device has packets of 8 bytes and would need eight of them.
+        let length = if speed == UsbSpeed::Low { 18 } else { 64 };
+        packet = ask(0, guess, length).ok().and_then(|d| protocol::packet_size(speed, &d));
+        if !again() {
+            return Err("gone after the second reset");
         }
-    };
-    let max_packet = data8[7] as u16;
-    if !matches!(max_packet, 8 | 16 | 32 | 64) {
-        crate::serial_verbose_println!(
-            "  Hub: downstream port {} — invalid EP0 max packet",
-            hub_port
-        );
-        return Err("invalid packet size");
+        delay_ms(super::xhci::RECOVERY_MS);
     }
 
     // Step 2: SET_ADDRESS
@@ -268,39 +292,22 @@ fn enumerate_at(
         w_index: 0,
         w_length: 0,
     };
-    if hid_control_transfer(0, controller, speed, max_packet, &setup_addr, false, 0).is_err() {
+    if hid_control_transfer(0, controller, speed, guess, &setup_addr, false, 0).is_err() {
         crate::serial_verbose_println!("  Hub: downstream port {} — SET_ADDRESS failed", hub_port);
         return Err("no answer to SET_ADDRESS");
     }
     super::roots::ROUTES.lock().settle(new_addr);
-    crate::arch::x86::pit::delay_ms(5);
+    delay_ms(super::xhci::ADDRESS_MS);
 
-    // Step 3: GET_DESCRIPTOR full (18 bytes)
-    let setup_dev18 = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 18,
+    // Step 3: GET_DESCRIPTOR full (18 bytes), first 8 if the size is not known
+    let max_packet = match packet {
+        Some(size) => size,
+        None => protocol::packet_size(speed, &ask(new_addr, guess, 8)?).ok_or("invalid packet size")?,
     };
-    let dev_data = match hid_control_transfer(
-        new_addr,
-        controller,
-        speed,
-        max_packet,
-        &setup_dev18,
-        true,
-        18,
-    ) {
-        Ok(d) if d.len() >= 18 => d,
-        _ => {
-            crate::serial_verbose_println!(
-                "  Hub: device {} — full device descriptor failed",
-                new_addr
-            );
-            return Err("incomplete device descriptor");
-        }
-    };
+    let dev_data = ask(new_addr, max_packet, 18)?;
+    if dev_data.len() < 18 {
+        return Err("incomplete device descriptor");
+    }
 
     let vendor_id = u16::from_le_bytes([dev_data[8], dev_data[9]]);
     let product_id = u16::from_le_bytes([dev_data[10], dev_data[11]]);

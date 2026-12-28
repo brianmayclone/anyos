@@ -14,35 +14,84 @@ const REMOVE: Step = Step { remove: true, attach: false };
 #[test]
 fn a_device_comes_and_goes() {
     let mut s = Socket::default();
-    assert_eq!(s.see(false, false), NOTHING);
-    assert_eq!(s.see(true, true), ATTACH);
+    assert_eq!(s.see(false, false, 0), NOTHING);
+    assert_eq!(s.see(true, true, 0), ATTACH);
     s.attached();
-    assert_eq!(s.see(true, false), NOTHING);
-    assert_eq!(s.see(false, true), REMOVE);
-    assert_eq!(s.see(false, false), NOTHING);
+    assert_eq!(s.see(true, false, 0), NOTHING);
+    assert_eq!(s.see(false, true, 0), REMOVE);
+    assert_eq!(s.see(false, false, 0), NOTHING);
 }
 
 #[test]
 fn a_swap_between_two_looks_is_seen() {
     let mut s = Socket::default();
-    s.see(true, true);
+    s.see(true, true, 0);
     s.attached();
-    assert_eq!(s.see(true, true), Step { remove: true, attach: true });
+    assert_eq!(s.see(true, true, 0), Step { remove: true, attach: true });
 }
 
 #[test]
 fn a_broken_device_gets_three_tries_until_it_is_plugged_again() {
     let mut s = Socket::default();
     for _ in 0..3 {
-        assert_eq!(s.see(true, false), ATTACH);
+        assert_eq!(s.see(true, false, 0), ATTACH);
     }
-    assert_eq!(s.see(true, false), NOTHING);
-    assert_eq!(s.see(true, true), ATTACH);
+    assert_eq!(s.see(true, false, 0), NOTHING);
+    assert_eq!(s.see(true, true, 0), ATTACH);
     for _ in 0..5 {
-        s.see(true, false);
+        s.see(true, false, 0);
     }
-    s.see(false, false);
-    assert_eq!(s.see(true, false), ATTACH);
+    s.see(false, false, 0);
+    assert_eq!(s.see(true, false, 0), ATTACH);
+}
+
+#[test]
+fn the_last_attempt_does_without_the_first_question() {
+    let mut s = Socket::default();
+    let ways = [0; 3].map(|_| {
+        assert!(s.see(true, false, 0).attach);
+        s.greets()
+    });
+    assert_eq!(ways, [true, true, false]);
+    s.see(true, true, 0);
+    assert!(s.greets());
+}
+
+#[test]
+fn a_socket_that_does_not_get_ready_is_asked_less_often_but_never_given_up() {
+    let mut s = Socket::default();
+    for now in [0, 50, 100] {
+        assert_eq!(s.see(true, false, now), ATTACH);
+        s.not_ready();
+    }
+    for round in 0..100 {
+        let last = 100 + round * 5000;
+        assert_eq!(s.see(true, false, last + 4999), NOTHING);
+        assert_eq!(s.see(true, false, last + 5000), ATTACH);
+        s.not_ready();
+    }
+    // Then the device is ready, and has its three attempts.
+    let mut now = 1_000_000;
+    for _ in 0..3 {
+        assert_eq!(s.see(true, false, now), ATTACH);
+        now += 5000;
+    }
+    assert_eq!(s.see(true, false, now), NOTHING);
+    // One that is plugged in again does not have to wait.
+    assert_eq!(s.see(true, true, now), ATTACH);
+    s.not_ready();
+    assert_eq!(s.see(true, false, now + 1), ATTACH);
+}
+
+#[test]
+fn the_pause_survives_the_clock_starting_over() {
+    let mut s = Socket::default();
+    for _ in 0..3 {
+        s.see(true, false, u32::MAX - 10);
+        s.not_ready();
+    }
+    assert_eq!(s.see(true, false, 100), NOTHING);
+    assert_eq!(s.see(true, false, 5000), ATTACH);
 }
 
 fn set_up(r: &mut Routes) -> u8 {

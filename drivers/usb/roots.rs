@@ -87,7 +87,12 @@ pub(super) fn poll<T: Sockets>(kind: ControllerType, hosts: &Hosts<T>) {
         let Some(host) = hosts.get(host_index) else { continue };
         for port in 0..ports {
             let Some((connected, changed)) = host.look(port) else { break };
-            let step = ROWS.lock()[index].sockets[usize::from(port)].see(connected, changed);
+            // The clock runs at 1000 Hz, see poll_thread().
+            let now_ms = crate::arch::hal::timer_current_ticks();
+            let (step, greets) = {
+                let socket = &mut ROWS.lock()[index].sockets[usize::from(port)];
+                (socket.see(connected, changed, now_ms), socket.greets())
+            };
             let number = first + port;
             if step.remove {
                 hub::detach(number, kind);
@@ -97,10 +102,14 @@ pub(super) fn poll<T: Sockets>(kind: ControllerType, hosts: &Hosts<T>) {
             }
             // USB 2.0, 7.1.7.3: the plug has to rest for 100 ms.
             delay_ms(100);
-            let Some(speed) = host.reset(port) else { continue };
+            let Some(speed) = host.reset(port) else {
+                ROWS.lock()[index].sockets[usize::from(port)].not_ready();
+                continue;
+            };
             delay_ms(10);
             ROUTES.lock().root(host_index);
-            match hub::enumerate_port(kind, 0, number, speed) {
+            let mut again = || host.reset(port) == Some(speed);
+            match hub::enumerate_port(kind, 0, number, speed, greets.then_some(&mut again)) {
                 Ok(_) => ROWS.lock()[index].sockets[usize::from(port)].attached(),
                 Err(e) => {
                     crate::serial_println!("  USB: {:?} port {}: {}", kind, number, e);
