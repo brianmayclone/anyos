@@ -17,12 +17,13 @@ pub(crate) struct Inherited<'a> {
 
 impl<'a> Inherited<'a> {
     /// The list is sorted, descriptors come before objects.
-    pub(super) fn capture(mut streams: [u32; 3], list: Option<&'a [u64]>) -> Option<Self> {
+    pub(super) fn capture(streams: [u32; 3], list: Option<&'a [u64]>) -> Option<Self> {
         let mut objects = [0; 3];
-        for (stream, object) in streams.iter_mut().zip(&mut objects) {
-            if OBJECTS && handles::is_object_handle(u64::from(*stream)) {
-                *object = u64::from(*stream);
-                *stream = InheritedFiles::CONSOLE;
+        let mut descriptors = streams.map(Some);
+        for (stream, object) in descriptors.iter_mut().zip(&mut objects) {
+            if let Some(handle) = stream.filter(|s| OBJECTS && handles::is_object_handle(u64::from(*s))) {
+                *object = u64::from(handle);
+                *stream = None;
             }
         }
         let (files, selected) = match list {
@@ -32,7 +33,7 @@ impl<'a> Inherited<'a> {
             }
             None => (None, None),
         };
-        Some(Self { files: InheritedFiles::capture(streams, files)?, selected, objects })
+        Some(Self { files: InheritedFiles::capture(descriptors, files)?, selected, objects })
     }
 
     /// StandardInput, StandardOutput and StandardError of the child, zero for

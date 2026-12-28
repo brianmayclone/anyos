@@ -155,6 +155,10 @@ static void refused(void) {
     // The stream is not in the list.
     H list[2] = {other, other};
     if (start('b', 0, client, client, client, 1, list, &c)) ExitProcess(75);
+    // An invalid handle is not a console.
+    H valid[2] = {client, other};
+    if (start('b', 0, client, client, (H)0xffffffff, 1, valid, &c)) ExitProcess(76);
+    if (start('b', 0, client, (H)0xffffffff, (H)-12, 1, valid, &c)) ExitProcess(77);
     if (!CloseHandle(client) || !CloseHandle(other)) ExitProcess(64);
     ends(out, 94);
     ends(more, 96);
