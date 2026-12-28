@@ -77,6 +77,15 @@ that repeating index 1 on the old handle returned B, then restarting at
 index 0 on that handle returned C. A fresh handle listed C and D.
 The test requires error 1018 for both calls on the old handle.
 
+To enumerate value names instead of subkeys, use two prefix characters,
+for example `wxe run /system/var/wxe/drive_c/rs64.exe @@c:/rs32.exe`.
+The probe calls `RegEnumValueW` without requesting the value data.
+In all four pairings on 0.6.7900, the old handle returned
+`ERROR_FILE_NOT_FOUND` (2) at index 1 and succeeded with C at index 0.
+The new handle listed C and D. All four child processes exited with 0.
+Both old-handle calls should return 1018. Repeating the subkey test with
+the same binaries again returned B and C on the old handle.
+
 ## Memory
 
 At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64
