@@ -555,6 +555,17 @@ On the first cold boot of 0.6.7945, Android unpacked in 16,066 ms.
 Both markers and the full Android version header matched. This
 checked file retention only. Neither app was opened.
 
+For the following UEFI tests, we checked the public ISO against
+SHA256SUMS and the release asset digest, then installed it on a blank
+24 GiB NVMe disk. We checked both synthetic files before upgrading a
+private overlay to 0.6.7945 and again after the first cold boot.
+The checks cover file retention and the complete Android version line.
+They do not cover account migration or app startup.
+
+| Starting version | Android identifier | 2FAS file | microG file | Unpack time |
+| --- | --- | --- | --- | --- |
+| 0.4.4709 | Matched | Preserved | Preserved | 15,806 ms |
+
 ## Android files after an ISO upgrade
 
 On private VM disks, upgrade each previous installation and cold boot the
