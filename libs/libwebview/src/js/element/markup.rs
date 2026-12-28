@@ -135,14 +135,7 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
         }
         let name = spelling(&read_tag_name(vm, id));
         if name == "#text" || name == "#comment" {
-            let live = get_bridge(vm)?
-                .element_wrappers
-                .get(&id)
-                .map(|node| node.get_property("__dom_prop_textContent"));
-            let text = match live {
-                Some(JsValue::String(value)) => value,
-                _ => read_text_content(vm, id).into(),
-            };
+            let text = crate::js::live_text(vm, id);
             if name == "#comment" {
                 out.push_str("<!--");
                 out.push_str(&text);

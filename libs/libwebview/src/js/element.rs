@@ -295,6 +295,12 @@ pub(super) fn named_getter(name: &str) -> JsValue {
     }, alloc::vec![JsValue::String(name.into())])
 }
 
+/// Text and comments. Attributes have a `nodeValue` of their own, all other
+/// nodes have none (DOM §4.4).
+fn has_data(node: &JsValue) -> bool {
+    matches!(node.get_property("nodeType").to_number() as i32, 3 | 8)
+}
+
 pub fn populate_node_prototype(proto: &JsValue) {
     if let JsValue::Object(o) = proto {
         o.borrow_mut().properties.insert("baseURI".into(), Property::accessor(
@@ -315,6 +321,16 @@ pub fn populate_node_prototype(proto: &JsValue) {
         for name in ["nodeName", "nodeType"] {
             object.properties.insert(name.into(), Property::accessor(Some(named_getter(name)), None));
         }
+        object.properties.insert("nodeValue".into(), Property::accessor(
+            Some(native_fn("get nodeValue", |vm, _| match has_data(&vm.current_this) {
+                true => reflected_get(vm, "nodeValue".into()),
+                false => JsValue::Null,
+            })),
+            Some(native_fn("set nodeValue", |vm, args| match has_data(&vm.current_this) {
+                true => reflected_set(vm, args, "nodeValue".into()),
+                false => JsValue::Undefined,
+            })),
+        ));
     }
     proto.set_property("compareDocumentPosition".into(), native_fn("compareDocumentPosition", position::compare));
     proto.set_property("hasChildNodes".into(), native_fn("hasChildNodes", has_child_nodes));
@@ -1280,7 +1296,6 @@ const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
     "outerHTML",
     "textContent",
     "innerText",
-    "nodeValue",
     "value",
     "src",
     "srcdoc",
@@ -1347,16 +1362,7 @@ pub(super) fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
         }
         match read_node_type(vm, id) as i32 {
             1 => ids.extend(read_all_child_ids(vm, id).into_iter().rev()),
-            3 => {
-                let live = get_bridge(vm)
-                    .and_then(|b| b.element_wrappers.get(&id))
-                    .map(|node| node.get_property("__dom_prop_textContent"));
-                if let Some(JsValue::String(value)) = live {
-                    text.push_str(&value);
-                } else {
-                    text.push_str(&read_text_content(vm, id));
-                }
-            }
+            3 => text.push_str(&super::live_text(vm, id)),
             _ => {}
         }
     }

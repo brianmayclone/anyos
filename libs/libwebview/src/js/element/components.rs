@@ -74,7 +74,7 @@ fn copy_tree(vm: &mut Vm, source: i64, deep: bool, inert: bool) -> JsValue {
             continue;
         }
         let character = matches!(tag.as_str(), "#comment" | "#text");
-        let text = if character { super::read_text_content(vm, original) } else { String::new() };
+        let text = if character { String::from(&*super::super::live_text(vm, original)) } else { String::new() };
         let attrs = if character { Vec::new() } else { super::node_attributes(vm, original) };
         let Some(bridge) = get_bridge(vm) else { return JsValue::Null };
         let id = bridge.alloc_virtual_id();
@@ -1113,6 +1113,27 @@ mod tests {
                         content.getRootNode({composed:true}) === host.getRootNode());
         "#)]);
         assert_eq!(page.js_console().join(" "), "true true true false true #document-fragment undefined true true true true true true true");
+    }
+
+    #[test]
+    fn copies_of_a_template_have_the_changed_text() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<body><p>old</p></body>");
+        page.execute_js(&[String::from(r#"
+            const t = document.createElement("template");
+            t.innerHTML = "<b>[[a]]</b><!--c--><i>[[b]]</i>";
+            const [b, note, i] = t.content.childNodes;
+            b.firstChild.textContent = " ";
+            Object.getOwnPropertyDescriptor(Node.prototype, "nodeValue").set.call(i.firstChild, "new");
+            note.data = "d";
+            for (const copy of [document.importNode(t.content, true), t.content.cloneNode(true), t.cloneNode(true).content])
+                console.log(JSON.stringify([...copy.childNodes].map(node => node.textContent)));
+            const p = document.querySelector("p");
+            p.firstChild.data = "changed";
+            console.log(p.cloneNode(true).textContent, p.nodeValue, p.firstChild.nodeValue, document.nodeValue);
+        "#)]);
+        let copy = r#"[" ","d","new"]"#;
+        assert_eq!(page.js_console().join(" "), alloc::format!("{copy} {copy} {copy} changed null changed null"));
     }
 
     #[test]
