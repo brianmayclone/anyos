@@ -148,3 +148,23 @@ Host tests check that print layout preserves screen bounds and scroll offset.
 The print view uses already loaded styles. Complex painting, shaped text or
 unavailable outlines can require rasterizing a selected page. These checks
 cover local PDF output and cancellation only. No physical printer was used.
+
+## Signed-out page timings, 2026-12-28 (#2523)
+
+Each of the 18 launches used a fresh QEMU guest profile on anyOS
+0.6.7900 (`22acbee0c433`, 4 CPUs, 4 GiB, 1024 × 768). Only the Surf
+bundle changed. The table gives the first one-second screenshot sample
+showing each item, measured from pressing Return to launch Surf with
+the URL. Each cell lists three runs in order. Sampling ended at 25 s.
+
+| Page and visible item | Surf 0.6.7867 (s) | Surf 0.6.7938 (s) |
+| --- | --- | --- |
+| Google Search home page, search form | 4, 3, 2 | 2, 4, 2 |
+| Google Maps, consent notice | 5, 6, 3 | 6, 5, 3 |
+| YouTube, grey placeholders | 4, 3, 3 | 3, 6, 7 |
+| YouTube, consent notice | 19, 13, 9 | 7, 12, 18 |
+
+No query was submitted and no consent button was pressed. The Maps
+and YouTube runs did not establish a time to a usable map or playable
+video. The order reversed between runs on YouTube. These samples do
+not establish a consistent speed improvement.
