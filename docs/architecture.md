@@ -1320,14 +1320,12 @@ helps to choose.
 
 ### uisys.dlib
 
-The UI system before libanyui. Its functions implement these components:
-- Inputs: Button, Toggle, Checkbox, Radio, Slider, Stepper, TextField, SearchField, TextArea
-- Layout: Sidebar, NavigationBar, Toolbar, TabBar, SegmentedControl, SplitView, ScrollView
-- Data: TableView, ContextMenu, Card, GroupBox, Badge, Tag, ProgressBar
-- Display: Label, Tooltip, StatusIndicator, ColorWell, ImageView, IconButton, Divider, Alert
-- v2 API: GPU acceleration, anti-aliased shapes, shadow/blur effects, font-aware text
+The controls of the first anyOS versions. No program in this repository draws
+with them any more; new programs use libanyui. The library is still loaded at
+start for two reasons: its first page holds the display settings that all
+programs read, and older installed programs may still call its functions.
 
-See [uisys API](uisys-api.md) for the complete component reference.
+See [uisys.dlib](uisys-api.md) for the settings on that page.
 
 ### libimage.dlib
 
