@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static dispatch_time_t deadline(void) {
@@ -316,6 +317,79 @@ static int toolbarClose(void) {
     return 0;
 }
 
+@interface NotesDocument : NSDocument
+@property (copy) NSString *text;
+@end
+
+@implementation NotesDocument
+- (NSData *)dataOfType:(NSString *)type error:(NSError **)error {
+    return [self.text dataUsingEncoding:NSUTF8StringEncoding];
+}
+- (BOOL)readFromData:(NSData *)data ofType:(NSString *)type error:(NSError **)error {
+    self.text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return self.text != nil;
+}
+- (void)replace:(NSString *)value {
+    [self.undoManager registerUndoWithTarget:self selector:@selector(replace:) object:self.text];
+    self.text = value;
+}
+- (void)undo:(id)sender { [self.undoManager undo]; }
+- (void)redo:(id)sender { [self.undoManager redo]; }
+@end
+
+static NSEvent *shortcut(NSEventModifierFlags flags) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+            timestamp:0 windowNumber:0 context:nil characters:@"z" charactersIgnoringModifiers:@"z"
+            isARepeat:NO keyCode:6];
+}
+
+// Only run with a private /tmp or a disposable guest disk.
+static int document(void) {
+    [NSApplication sharedApplication];
+    char path[] = "/tmp/mxe-notes-XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) return 70;
+    close(fd);
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    NSString *type = @"public.plain-text";
+    NSError *error = nil;
+    NotesDocument *draft = [[NotesDocument alloc] initWithType:type error:&error];
+    draft.text = @"Björk";
+    if (![draft writeToURL:url ofType:type error:&error]) { unlink(path); return 71; }
+    NotesDocument *doc = [[NotesDocument alloc] initWithContentsOfURL:url ofType:type error:&error];
+    unlink(path);
+    if (!doc || ![doc.text isEqual:draft.text] || ![doc.fileType isEqual:type] ||
+        ![doc.displayName isEqual:url.lastPathComponent] || doc.documentEdited) return 72;
+    if ([[NotesDocument alloc] initWithContentsOfURL:url ofType:type error:&error] || !error) return 73;
+    NSDocumentController *controller = NSDocumentController.sharedDocumentController;
+    [controller addDocument:doc];
+    [controller addDocument:doc];
+    if (controller.documents.count != 1 || [controller documentForURL:url] != doc) return 74;
+    NSUndoManager *undo = doc.undoManager;
+    undo.groupsByEvent = NO;
+    [undo beginUndoGrouping];
+    [doc replace:@"One"];
+    [doc replace:@"Two"];
+    [undo setActionName:@"Replace"];
+    [undo endUndoGrouping];
+    if (!doc.documentEdited || !undo.canUndo || ![undo.undoActionName isEqual:@"Replace"]) return 75;
+
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [bar addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit;
+    NSMenuItem *back = [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem *forward = [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    back.target = forward.target = doc;
+    if ([bar performKeyEquivalent:shortcut(0)]) return 76;
+    if (![bar performKeyEquivalent:shortcut(NSEventModifierFlagCommand)] || ![doc.text isEqual:draft.text] ||
+        doc.documentEdited || !undo.canRedo) return 77;
+    if (![bar performKeyEquivalent:shortcut(NSEventModifierFlagCommand | NSEventModifierFlagShift)] ||
+        ![doc.text isEqual:@"Two"] || !doc.documentEdited) return 78;
+    [doc close];
+    if (controller.documents.count || undo.canUndo) return 79;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -328,6 +402,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "split")) result = split(NO);
         if (!strcmp(argv[1], "drag")) result = split(YES);
         if (!strcmp(argv[1], "toolbar-close")) result = toolbarClose();
+        if (!strcmp(argv[1], "document")) result = document();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }
