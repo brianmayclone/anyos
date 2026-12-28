@@ -4,6 +4,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Menu bars and context menus use the same symbols for frequent commands** such as Open, Save and Delete. Less common commands stay plain, with their labels lined up. Programs built with the updated menu bar keep their symbols when they use a different language from the desktop.
+- The [app list](docs/app-compatibility.md) and the guides now show the 0.6 status of the compatibility layers. LXE is a release candidate. WXE, AXE and MXE are in beta.
+
 - The macOS installer no longer adds a second period when you cancel administrator approval.
 
 - The battery indicator reads the remaining charge when the firmware names a value in its reply.
