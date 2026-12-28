@@ -83,6 +83,11 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 - (id)newFunctionWithName:(NSString *)name;
 - (id)newComputePipelineStateWithFunction:(id)function error:(NSError **)error;
 - (id)newCommandQueue;
+- (id)newSharedEvent;
+- (void)encodeSignalEvent:(id)e value:(uint64_t)value;
+- (void)encodeWaitForEvent:(id)e value:(uint64_t)value;
+- (void)setSignaledValue:(uint64_t)value;
+- (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)timeout;
 - (id)commandBuffer;
 - (id)computeCommandEncoder;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)options;
@@ -838,6 +843,41 @@ int main(void) {
         }
         CHECK(out[Count] == UINT32_MAX);
         puts("PASS compute ICB groups+threads, range, reset and inheritance");
+        // Replay the same inherited ICB on either side of a CPU handoff.
+        // The second encoder must read data updated after commit.
+        id<Metal> gate = [device newSharedEvent];
+        CHECK(gate);
+        memset(out, 0xff, (Count+1)*4);
+        buffer = [queue commandBuffer];
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            if (pass) [buffer encodeWaitForEvent:gate value:2];
+            encoder = [buffer computeCommandEncoder];
+            [encoder setComputePipelineState:indirect];
+            [encoder useResource:data usage:1];
+            [encoder setBuffer:table offset:0 atIndex:0];
+            [encoder setBuffer:result offset:pass*64 atIndex:1];
+            [encoder executeCommandsInBuffer:inherited withRange:NSMakeRange(0,1)];
+            [encoder endEncoding];
+            if (!pass) [buffer encodeSignalEvent:gate value:1];
+        }
+        [buffer commit];
+        BOOL ready = [gate waitUntilSignaledValue:1 timeoutMS:10000];
+        BOOL ordered = ready;
+        if (ready) {
+            for (unsigned i = 0; i < 16; ++i) {
+                ordered &= out[i] == 3*values[i] + bias && out[16+i] == UINT32_MAX;
+                values[i] += 800;
+            }
+        }
+        [gate setSignaledValue:2];
+        [buffer waitUntilCompleted];
+        CHECK(ordered && [buffer status] == 4);
+        for (unsigned i = 0; i < 16; ++i) {
+            CHECK(out[i] == 3*(100+i) + bias);
+            CHECK(out[16+i] == 3*(900+i) + bias);
+        }
+        for (unsigned i = 32; i <= Count; ++i) CHECK(out[i] == UINT32_MAX);
+        puts("PASS compute ICB replay across a CPU event, updated inputs and intact guard");
         CHECK(!checkRender(device, library, queue));
         CHECK(!checkGenerated(device, library, queue));
         CHECK(!checkResources(device, library, queue));

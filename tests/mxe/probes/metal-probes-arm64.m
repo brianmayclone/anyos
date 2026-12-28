@@ -240,7 +240,7 @@ static int handoff(M device, M queue) {
             printf("HANDOFF event %s ready_before_gate=%d", mode == Split ? "split" : "inline", signaled);
             if (signaled) printf(" producer_visible=%d consumer_blocked=%d\n", visible, blocked);
             else puts(" timeout, intermediate bytes not inspected");
-            if (mode == Split || signaled) REQUIRE(visible && blocked);
+            REQUIRE(signaled && visible && blocked);
         }
         [first waitUntilCompleted];
         [second waitUntilCompleted];

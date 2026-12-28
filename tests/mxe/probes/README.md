@@ -29,7 +29,7 @@ Omit the argument for all probes or select one of the following names.
   wait in two command buffers (`split`) and in one (`inline`). The signal
   should expose the producer's output while the destination is unchanged.
   The CPU releases the wait after at most two seconds even if no signal
-  arrives. A timeout skips the intermediate read and reports a limitation.
+  arrives. A timeout skips the intermediate read and fails the probe.
   Synchronized cases must still complete with correct data and guard.
 * `heap` requests two shared buffers at the same nonzero aligned placement
   offset and checks writes through each view plus an independent guard.
@@ -67,8 +67,13 @@ The manually described child returned 412 with an intact guard.
 The compute-to-blit copy succeeds with and without the fence. Serialization
 also masks the omitted fence here. The split event test observes the first
 encoder's output and an untouched destination before releasing the wait.
-The inline event test times out before that release, then completes with
-the correct data. In `system/mxe/small/Metal/encoders.m`, MXE processes
-waits before submission and signals after completion of the whole command
-buffer. An application waiting for a signal from an earlier encoder before
-releasing a later encoder in that same buffer can therefore deadlock.
+The inline test now requires the same result. Earlier MXE builds deferred
+signals until the entire command buffer completed, so this test timed out
+while the command buffer waited for the CPU.
+
+MXE splits the work at event boundaries and waits for the preceding
+Vulkan fence before publishing a signal. A pending wait pauses the
+logical Metal queue until its event listener resumes it. MXE uses one
+Vulkan queue for all Metal queues. Submitting a pending timeline wait
+there could block the producer's later submission on the same queue.
+These tests cover local events, with no external semaphore transport.

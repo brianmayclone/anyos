@@ -144,10 +144,11 @@ def metal_motion(guest, mode="animate"):
 
 def metal_events(guest):
     out = guest.command("mxe run /System/mxe/tests/metal-events-arm64", 150)
-    for name in (b"heap placement offsets", b"automatic heap reuses", b"MTLHeap", b"MTLEvent", b"MTLSharedEvent"):
+    for name in (b"heap placement offsets", b"automatic heap reuses", b"MTLHeap", b"MTLEvent",
+                 b"MTLSharedEvent", b"reciprocal events between encoders"):
         if b"PASS " + name not in out:
             raise RuntimeError(f"missing {name.decode()} result")
-    print("PASS MTLHeap placement, aliasing, MTLEvent and MTLSharedEvent", flush=True)
+    print("PASS MTLHeap placement, aliasing, MTLEvent, MTLSharedEvent and reciprocal encoder events", flush=True)
 
 
 def exercise(guest, args):
@@ -166,7 +167,8 @@ def exercise(guest, args):
     if args.metal_features:
         out = guest.command("mxe run /System/mxe/tests/metal-features-arm64", 150)
         for name in (b"MTLIndirectCommandBuffer", b"MTLArgumentEncoder", b"PASS indirect dispatch",
-                     b"PASS argument encoders", b"PASS compute ICB", b"PASS render ICB",
+                     b"PASS argument encoders", b"PASS compute ICB groups", b"PASS render ICB",
+                     b"PASS compute ICB replay across a CPU event",
                      b"PASS GPU-generated indirect draws", b"PASS GPU-generated indirect dispatch",
                      b"PASS texture and sampler tables", b"PASS mixed and nested arguments",
                      b"PASS three-level arguments", b"PASS texture arrays", b"PASS nested sampler",

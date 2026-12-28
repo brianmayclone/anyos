@@ -216,7 +216,11 @@ For the event check, the reader queue is submitted first.
 An MTLSharedEvent from the CPU releases the writer, an MTLEvent orders
 the reader after the writer, and a listener reports completion through
 a shared handle. The test compares 4096 bytes after the two blits.
-The event checks cover same-process handles and whole-command-buffer ordering.
+Two more command buffers each signal a shared event after producing data,
+wait for the other event, then copy the other queue's data. Test both commit
+orders, verify a following buffer cannot overtake the wait and count one
+scheduled and one completion callback on a buffer split into several Vulkan
+submissions. All handles are local to the same process.
 See the optional probes for the separate fence and barrier comparisons.
 
 ### Profiling drawing and checking indirect APIs
@@ -266,6 +270,10 @@ program. Stage the matching mxe-host and Metal framework together.
   all 256 pixels, including the strip reserved for the zero-instance draw.
 * Replay compute ICBs with explicit and inherited bindings. Exercise both
   thread and threadgroup dispatch, range selection and command reset.
+  Replay one inherited ICB on either side of a shared event. After the
+  first 16 results become visible, update the input on the CPU and signal
+  the event to release the next encoder. Verify both sets of results and
+  the guard words.
 * Verify all 256 pixels of a render target containing a direct draw, an
   indexed draw, an inherited draw and an untouched clear strip.
 * Bind a texture and sampler table with sparse IDs to compute and fragment
