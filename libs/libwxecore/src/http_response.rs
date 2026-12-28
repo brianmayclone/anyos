@@ -14,6 +14,9 @@ impl Input<'_> {
     fn available(&mut self) -> Result<bool> {
         if self.pos == self.end {
             let n = (self.recv)(&mut self.data);
+            if n == libhttps::TIMED_OUT {
+                return Err("Timeout");
+            }
             if n < 0 || n as usize > self.data.len() {
                 return Err("Read failed");
             }

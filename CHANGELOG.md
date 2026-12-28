@@ -11,6 +11,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs in the Terminal can react to Ctrl+C and to the closing window**, for example to finish and save. Without that they end, as on Windows.
 - **App Store:** KDevelop, GNOME Builder and VLC for Linux are marked as tested. With the two development environments the App Store also installs the compiler and the tools they need to build a project.
 - **The administrator has `Documents` and `Downloads` right after signing in.** In 0.5.7339 they only appeared when the Finder or Surf was opened, and the Finder showed them in its sidebar the second time.
+- **Long downloads in Windows programs no longer stop after 30 seconds.** The limit now counts only while no data arrives.
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.
 - **Krita for Windows starts**, and you can paint, save and open pictures.
 - **The editor Geany for Windows works** from the setup to the icon on the desktop. Other Windows programs made with GTK should benefit too: letters no longer appear as boxes, shortcuts such as Ctrl+A work, and their windows for opening and saving files appear.

@@ -83,6 +83,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/slow":
             time.sleep(1)
             self.answer(200, b"late")
+        elif path in ("/drip", "/stall"):
+            # Pieces with pauses, or one piece and then nothing.
+            self.send_response(200)
+            self.send_header("Content-Length", "6")
+            self.end_headers()
+            for n in range(6):
+                self.wfile.write(b"%d" % n)
+                time.sleep(1.2 if path == "/drip" else 15)
         elif path == "/large":
             self.answer(200, bytes(i % 251 for i in range(300000)))
         else:

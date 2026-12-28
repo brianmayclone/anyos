@@ -33,6 +33,7 @@ API(int) WinHttpQueryAuthSchemes(H, U *, U *, U *);
 API(int) WinHttpSetCredentials(H, U, U, const W *, const W *, void *);
 API(int) WinHttpGetProxyForUrl(H, const W *, void *, void *);
 API(int) WinHttpCloseHandle(H);
+API(int) WinHttpSetTimeouts(H, int, int, int, int);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 
 static H session, connection;
@@ -123,6 +124,14 @@ static void synchronous(void) {
               body_is(r, "open") && WinHttpCloseHandle(r));
 
     struct { U flags, detect; const W *url; void *reserved; U more; int logon; } options = {1, 3, 0, 0, 0, 0};
+    // The limit counts while nothing arrives and not for the whole transfer.
+    CHECK(29, WinHttpSetTimeouts(session, 0, 10000, 3000, 3000));
+    r = request(0, L"/drip");
+    CHECK(30, go(r) && body_is(r, "012345") && WinHttpCloseHandle(r));
+    r = request(0, L"/stall");
+    U began = GetTickCount();
+    CHECK(31, go(r) && WinHttpReadData(r, text, 1, &n) && n == 1 && !WinHttpReadData(r, text, 1, &n) &&
+              GetLastError() == 12002 && GetTickCount() - began < 10000 && WinHttpCloseHandle(r));
     void *proxy[3];
     CHECK(26, !WinHttpGetProxyForUrl(session, L"http://example.com/", &options, proxy) && GetLastError() == 12180);
 }

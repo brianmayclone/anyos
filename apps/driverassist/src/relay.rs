@@ -54,7 +54,7 @@ fn request(method: &str, address: &str, accept: &str, body: &str) -> Option<(Str
 
 fn exchange(method: &str, address: &str, body: &str) -> Result<Vec<u8>, Failed> {
     let (host, port, secure, request) = request(method, address, "*/*", body).ok_or(Failed::Away)?;
-    let timeouts = Timeouts { resolve: 10_000, connect: 10_000, send: 60_000, receive: 90_000 };
+    let timeouts = Timeouts { resolve: 10_000, connect: 10_000, send: 60_000, receive: 90_000, total: 90_000 };
     let done = exchange_with_timeouts(&host, port, secure, &request, timeouts, |read| {
         let (mut response, mut out, mut buf) = (Response::default(), Vec::new(), [0; 4096]);
         while !response.done() {
@@ -224,7 +224,7 @@ fn stream() {
 }
 fn follow(own: u32, address: &str) -> Option<u16> {
     let (host, port, secure, request) = request("GET", address, "text/event-stream", "")?;
-    let timeouts = Timeouts { resolve: 10_000, connect: 10_000, send: 30_000, receive: STREAM };
+    let timeouts = Timeouts { resolve: 10_000, connect: 10_000, send: 30_000, receive: STREAM, total: STREAM };
     exchange_with_timeouts(&host, port, secure, &request, timeouts, |read| {
         let (mut response, mut events, mut buf) = (Response::default(), Events::default(), vec![0; 16 << 10]);
         loop {

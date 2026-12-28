@@ -8,6 +8,10 @@ mod certificate;
 #[path = "http_response.rs"]
 mod response;
 
+const TIMEOUT: &str = "Timeout";
+/// In place of the length of the next piece: the server went silent.
+const TIMED_OUT: u32 = u32::MAX - 1;
+
 fn read(mut out: &mut [u8]) -> Result<()> {
     while !out.is_empty() {
         let n = fs::read(0, out) as usize;
@@ -53,6 +57,8 @@ fn request(started: &mut bool) -> Result<()> {
     {
         return Err("Invalid request");
     }
+    let mut total = [0; 4];
+    read(&mut total)?;
     let host = string(host_len, 253)?;
     let method = string(method_len, 32)?;
     let path = string(path_len, 16384)?;
@@ -128,6 +134,9 @@ fn request(started: &mut bool) -> Result<()> {
             connect,
             send: send_ms,
             receive,
+            // As on Windows only the wait for the next data is limited, unless
+            // the caller asked for more.
+            total: u32::from_le_bytes(total),
         },
         |recv| {
             response::forward(
@@ -143,12 +152,14 @@ pub(super) fn run() {
     let mut started = false;
     if let Err(error) = request(&mut started) {
         let code: u32 = if started {
-            u32::MAX
+            // The program only learns that the connection was lost.
+            anyos_std::log::log_msg("WARN", format_args!("an HTTP answer ended early: {error}"));
+            if error == TIMEOUT { TIMED_OUT } else { u32::MAX }
         } else {
             match (libhttps::refusal(error), error) {
                 (Some(code), _) => certificate::internet_error(code),
                 (_, "DNS lookup failed") => 12007,
-                (_, "Timeout") => 12002,
+                (_, TIMEOUT) => 12002,
                 (_, "Cannot connect to server") => 12029,
                 (_, "Connection lost") => 12030,
                 (_, "TLS handshake or authenticated write failed" | "TLS needs entropy") => 12175,

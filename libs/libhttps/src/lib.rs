@@ -10,14 +10,20 @@ use zeroize::Zeroizing;
 pub type Result<T> = core::result::Result<T, &'static str>;
 
 /// Budgets in milliseconds. DNS is a blocking native operation, so a
-/// resolver overrun can only be reported when the lookup returns.
+/// resolver overrun can only be reported when the lookup returns. `send` and
+/// `receive` count since the last data in that direction, so a long transfer
+/// that makes progress does not end. `total` is the end of the whole exchange.
 #[derive(Clone, Copy)]
 pub struct Timeouts {
     pub resolve: u32,
     pub connect: u32,
     pub send: u32,
     pub receive: u32,
+    pub total: u32,
 }
+
+/// What the reader of a response returns when a time limit ended the wait.
+pub const TIMED_OUT: i32 = -2;
 
 type Handle = *mut u64;
 extern "C" {
@@ -40,10 +46,23 @@ extern "C" {
 mod native {
     use crate::Result;
     use anyos_std::{net, process, sys};
-    pub struct Socket(u32, u32, super::Timeouts);
+    pub struct Socket {
+        fd: u32,
+        start: u32,
+        /// when data last went out or came in
+        last: u32,
+        limits: super::Timeouts,
+        pub late: bool,
+    }
+    impl Socket {
+        fn in_time(&self, idle: u32) -> bool {
+            let now = sys::uptime_ms();
+            now.wrapping_sub(self.last) < idle && now.wrapping_sub(self.start) < self.limits.total
+        }
+    }
     impl Drop for Socket {
         fn drop(&mut self) {
-            net::tcp_close(self.0);
+            net::tcp_close(self.fd);
         }
     }
     impl Socket {
@@ -62,27 +81,35 @@ mod native {
             if fd == u32::MAX {
                 return Err("Cannot connect to server");
             }
-            Ok(Self(fd, sys::uptime_ms(), timeouts))
+            let now = sys::uptime_ms();
+            Ok(Self { fd, start: now, last: now, limits: timeouts, late: false })
         }
         pub fn write(&mut self, data: &[u8]) -> i32 {
-            if sys::uptime_ms().wrapping_sub(self.1) > self.2.send {
+            if !self.in_time(self.limits.send) {
                 return -1;
             }
-            net::tcp_send(self.0, &data[..data.len().min(8192)]) as i32
+            let n = net::tcp_send(self.fd, &data[..data.len().min(8192)]) as i32;
+            if n > 0 {
+                self.last = sys::uptime_ms();
+            }
+            n
         }
         pub fn read(&mut self, out: &mut [u8]) -> i32 {
-            while sys::uptime_ms().wrapping_sub(self.1) < self.2.receive {
-                let n = net::tcp_recv(self.0, out);
+            // The time the caller needed for the data before does not count.
+            self.last = sys::uptime_ms();
+            while self.in_time(self.limits.receive) {
+                let n = net::tcp_recv(self.fd, out);
                 if n != u32::MAX {
                     return n as i32;
                 }
-                match net::tcp_recv_available(self.0) {
+                match net::tcp_recv_available(self.fd) {
                     u32::MAX => break,
                     0xffff_fffe => return 0,
                     0 => process::sleep(20),
                     _ => {}
                 }
             }
+            self.late = !self.in_time(self.limits.receive);
             -1
         }
     }
@@ -98,7 +125,10 @@ mod native {
         net::TcpStream,
         time::Duration,
     };
-    pub struct Socket(TcpStream);
+    pub struct Socket {
+        stream: TcpStream,
+        pub late: bool,
+    }
     impl Socket {
         pub fn connect(host: &str, port: u16, timeouts: super::Timeouts) -> Result<Self> {
             let stream = TcpStream::connect((host, port)).map_err(|_| "connect")?;
@@ -108,13 +138,19 @@ mod native {
             stream
                 .set_write_timeout(Some(Duration::from_millis(timeouts.send as u64)))
                 .map_err(|_| "timeout")?;
-            Ok(Self(stream))
+            Ok(Self { stream, late: false })
         }
         pub fn read(&mut self, data: &mut [u8]) -> i32 {
-            self.0.read(data).map(|n| n as i32).unwrap_or(-1)
+            match self.stream.read(data) {
+                Ok(n) => n as i32,
+                Err(e) => {
+                    self.late = matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+                    -1
+                }
+            }
         }
         pub fn write(&mut self, data: &[u8]) -> i32 {
-            self.0.write(data).map(|n| n as i32).unwrap_or(-1)
+            self.stream.write(data).map(|n| n as i32).unwrap_or(-1)
         }
     }
     pub fn entropy(out: &mut [u8; 32]) -> Result<()> {
@@ -194,6 +230,7 @@ pub fn exchange<T>(
             } else {
                 180000
             },
+            total: 180000,
         },
         consume,
     )
@@ -253,10 +290,11 @@ pub fn exchange_with_timeouts<T>(
         }
     }
     consume(&mut |buf| {
-        if secure {
+        let n = if secure {
             unsafe { https_tls_read(state.as_mut_ptr(), buf.as_mut_ptr(), buf.len()) }
         } else {
             socket.read(buf)
-        }
+        };
+        if n < 0 && socket.late { TIMED_OUT } else { n }
     })
 }

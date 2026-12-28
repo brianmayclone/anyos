@@ -181,7 +181,7 @@ typedef void(__stdcall *Notify)(Handle, uintptr_t, u32, void *, u32);
 enum { SESSION = 1, CONNECTION, REQUEST, SLOTS = 1024, MAX_HEADERS = 65536 };
 typedef struct {
     Handle id, parent, rx;
-    u32 kind, flags, access, timeouts[4], mask, disabled, secure_protocols;
+    u32 kind, flags, access, timeouts[4], whole, mask, disabled, secure_protocols;
     u32 fault; // WINHTTP_CALLBACK_STATUS_FLAG of the last secure failure
     Notify notify, internet_notify;
     uintptr_t context;
@@ -395,7 +395,7 @@ static Http *create(u32 kind, Http *parent) {
     Http *p = malloc(sizeof *p);
     if (!p)
         return NULL;
-    *p = (Http){.kind = kind, .timeouts = {UINT32_MAX, 60000, 30000, 30000}, .secure_protocols = 0x800,
+    *p = (Http){.kind = kind, .timeouts = {UINT32_MAX, 60000, 30000, 30000}, .whole = UINT32_MAX, .secure_protocols = 0x800,
                  .logon = 0, .retries = 5, .redirect = 2, .redirects = 10};
     if (parent) {
         p->parent = parent->id;
@@ -423,6 +423,7 @@ static Http *create(u32 kind, Http *parent) {
             p->password = duplicate(parent->password);
         }
         __builtin_memcpy(p->timeouts, parent->timeouts, sizeof p->timeouts);
+        p->whole = parent->whole;
         if (parent->agent)
             p->agent = duplicate(parent->agent);
         if (parent->host)
@@ -559,6 +560,15 @@ Handle WIN(WinHttpOpenRequest, 28)
         return fail(e);
     }
     return publish(p);
+}
+// The other limits only count while nothing arrives. This one ends an exchange
+// in any case, for callers that cannot wait on a slow server.
+int wxe_http_limit(Handle h, u32 ms) {
+    Http *p = get(h, 0);
+    if (!p)
+        return 0;
+    p->whole = ms;
+    return finish(p, 0);
 }
 int WIN(WinHttpSetTimeouts, 20)
     WinHttpSetTimeouts(Handle h, int resolve, int connect, int send_ms, int recv) {

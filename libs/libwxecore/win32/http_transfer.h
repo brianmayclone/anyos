@@ -89,7 +89,8 @@ static int start(Http *p, const void *data, u32 count) {
                   p->timeouts[0],
                   p->timeouts[1],
                   p->timeouts[2],
-                  p->timeouts[3]};
+                  p->timeouts[3],
+                  p->whole};
     int ok = tid && write_all(tx, info, sizeof info) && write_all(tx, p->host, info[1]) &&
              write_all(tx, p->method, info[4]) && write_all(tx, p->path, info[5]) &&
              write_all(tx, p->headers, info[6] - extra) &&
@@ -256,13 +257,14 @@ static u32 receive_core(Http *p) {
     p->received = 1;
     return 0;
 }
+#define TIMED_OUT 0xfffffffeu // in place of a length, see http.rs
 static u32 available(Http *p) {
     if (!p->received)
         return 12019;
     if (!p->remaining && !p->eof) {
         u32 count;
         if (!read_all(p->rx, &count, 4) || count > 8192)
-            return 12030;
+            return count == TIMED_OUT ? 12002 : 12030;
         if (!count) {
             p->eof = 1;
             CloseHandle(p->rx);

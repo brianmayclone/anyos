@@ -892,6 +892,9 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   proxies, client certificates and NTLM, Negotiate, Digest or Passport
   sign-in are not available. `tests/compat/windows_winhttp.c` checks both
   ABIs against `winhttp_server.py` on the host.
+- The receive limit counts while nothing arrives, not for the whole transfer. A
+  server that goes silent ends the read with 12002, a lost connection with 12030.
+  The log service gets the reason of an answer that ended early.
 - 64-bit programs can use the classes of `Windows.Web.Http`: the client and
   its base filter, requests, responses, their headers and content, plus
   `DataReader` and `CryptographicBuffer`. They send their requests through
