@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Stage a native ARM64 MXE smoke test. Run on aarch64 Linux, offline.
 
-Copy the contents of .work/mxe-guest into the image and run /System/bin/mxe-check.
+Pass the output to scripts/arm64/build-image.sh --mxe, then run /System/bin/mxe-check.
 Use the matching runtime for --full. The examples require /System/fonts.
 The static host needs no guest glibc tree. Pass --full to build all frameworks
-and two Objective-C examples. Run /System/bin/mxe-check --full in the guest
-to include both examples (each exits 0).
+and check page sizes, generated code and two Objective-C examples.
+See docs/arm64/mxe.md for the guest test.
 """
 import argparse
 import os
@@ -139,7 +139,7 @@ def main():
             run("cc", "-O2", "-static", "scripts/arm64/mxe-proc-test.c", "-o", probe)
             if subprocess.run([probe], timeout=15).returncode != 42:
                 raise SystemExit("FIFO/pidfd Linux reference probe failed")
-            for name in ("foundation-arm64", "appkit-arm64"):
+            for name in ("pages-arm64", "foundation-arm64", "appkit-arm64"):
                 run(host, dest / "tests" / name, timeout=20,
                     env=dict(os.environ, MXE_ROOT=str(root), MXE_FONTS=str(repo / "sysroot/System/fonts")))
                 print(f"PASS MXE {name} exit=0")
