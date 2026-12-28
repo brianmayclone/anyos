@@ -10,8 +10,6 @@ use std::sync::{
 pub mod launch;
 #[path = "../../kernel/src/net/checksum.rs"]
 pub mod checksum;
-#[path = "../../kernel/src/task/launch.rs"]
-pub mod launch;
 #[path = "../../kernel/src/net/tcp/sack.rs"]
 mod sack;
 #[path = "../../kernel/src/net/tcp/stream.rs"]
