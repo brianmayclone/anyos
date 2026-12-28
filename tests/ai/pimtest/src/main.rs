@@ -153,6 +153,15 @@ fn run() -> Check<()> {
     if storage::schema().read_i64("config/accounts_count") != Some(0) {
         return Err("requires a fresh profile");
     }
+    // A missing executable is not evidence that the provider refused its caller.
+    let provider = process::spawn("/System/bin/mailmcpd", "mailmcpd");
+    if matches!(provider, 0 | u32::MAX) {
+        return Err("could not start mailmcpd");
+    }
+    if process::waitpid(provider) != 1 {
+        return Err("expected direct mailmcpd launch to exit with status 1");
+    }
+    println!("pim: direct mailmcpd launch refused");
     let mut c = Client::spawn("/System/bin/ai", "mcp --desktop")?;
     let query = || object([("query", string("anna.keller@example.org"))]);
     let recent = || object([("limit", int(3))]);
