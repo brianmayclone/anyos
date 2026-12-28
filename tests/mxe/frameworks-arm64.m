@@ -399,6 +399,42 @@ static int documentWindow(BOOL interactive) {
     return 0;
 }
 
+// Run only in the private namespace or a headless guest without clipboard sharing.
+static int textClipboard(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 140)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextView *view = [[NSTextView alloc] initWithFrame:window.contentView.bounds];
+    [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    NSString *piece = @"Björk 🎹";
+    NSString *original = [NSString stringWithFormat:@"A %@ Z", piece];
+    view.string = original;
+    NSRange selection = NSMakeRange(2, piece.length);
+    view.selectedRange = selection;
+    if (!NSEqualRanges(view.selectedRange, selection)) return 110;
+    [view copy:nil];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    if (![[board stringForType:NSPasteboardTypeString] isEqual:piece] ||
+        ![view.string isEqual:original]) return 111;
+    [view cut:nil];
+    if (![view.string isEqual:@"A  Z"] || !NSEqualRanges(view.selectedRange, NSMakeRange(2, 0))) return 112;
+    [view paste:nil];
+    if (![view.string isEqual:original] ||
+        !NSEqualRanges(view.selectedRange, NSMakeRange(NSMaxRange(selection), 0))) return 113;
+    [view selectAll:nil];
+    [view paste:nil];
+    if (![view.string isEqual:piece]) return 114;
+    view.editable = NO;
+    [view selectAll:nil];
+    [view cut:nil];
+    if (![view.string isEqual:piece]) return 115;
+    [board clearContents];
+    [window close];
+    return 0;
+}
+
 static NSEvent *shortcut(NSEventModifierFlags flags) {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
             timestamp:0 windowNumber:0 context:nil characters:@"z" charactersIgnoringModifiers:@"z"
@@ -498,6 +534,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "document")) result = document();
         if (!strcmp(argv[1], "doc-window")) result = documentWindow(NO);
         if (!strcmp(argv[1], "doc-prompt")) result = documentWindow(YES);
+        if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
         if (!strcmp(argv[1], "audio")) result = audio();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;

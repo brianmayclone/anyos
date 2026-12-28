@@ -25,7 +25,7 @@ import libraries
 
 
 SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m"}
-CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "doc-window", "audio", *SUITES)
+CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "doc-window", "text-clipboard", "audio", *SUITES)
 
 
 def build(root, work, output, cases, *, source="frameworks-arm64.m"):
@@ -72,7 +72,7 @@ def desktop(guest):
     print("PASS guest toolbar, split and local drag", flush=True)
     time.sleep(.8)  # Return keyboard focus to Terminal before typing the next command.
 
-    for name in ("gcd", "session", "tables", "toolbar-close", "document", "audio"):
+    for name in ("gcd", "session", "tables", "toolbar-close", "document", "text-clipboard", "audio"):
         data = guest.command("mxe run /probe " + name, 120)
         if b"spawn: '/System/mxe/bin/mxe-host'" not in data or f"PASS {name}".encode() not in data:
             raise RuntimeError(f"missing guest result for {name}")
