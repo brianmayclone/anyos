@@ -1,6 +1,7 @@
 //! Tasks beside the story, one after the other: pages in old places, a yard
 //! with sheep, a school, a raft on deep water and a dive below it.
 
+use super::camera::look;
 use super::{lastrail, Demo, Scene};
 use crate::block::*;
 use crate::land::hoard::Chart;
@@ -25,11 +26,6 @@ pub fn errands(s: &mut GameState) -> Demo {
         c.story = crate::story::Story::unpack(&told).unwrap_or_default();
     }
     demo
-}
-
-pub(super) fn look(s: &mut GameState, from: V3, to: V3) {
-    let way = sub(to, add(from, [0.0, 1.6, 0.0]));
-    super::fog::stand(s, from, atan2(way[0], -way[2]), atan2(-way[1], length([way[0], 0.0, way[2]])));
 }
 
 /// Hear of the next old place and go there.
@@ -119,7 +115,7 @@ fn raft(s: &mut GameState, [x, y, z]: Cell) {
         s.sim.world.set_block(x + i, y, z + k, WOOD_PLANKS);
     }
     s.sim.world.set_block(x, y + 1, z - 2, HELM);
-    super::fog::stand(s, [x as f32 + 0.5, y as f32 + 1.2, z as f32 + 1.0], 0.0, 0.1);
+    super::camera::stand(s, [x as f32 + 0.5, y as f32 + 1.2, z as f32 + 1.0], 0.0, 0.1);
 }
 
 /// Turn to the first entry of a kind.

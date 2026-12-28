@@ -1,7 +1,7 @@
 //! The wolves of the north: along their prints to the den, then one of the
 //! three ways with them.
 
-use super::errands::look;
+use super::camera::look;
 use super::{northway, Demo, Scene};
 use crate::block::*;
 use crate::life::errand::Errand;

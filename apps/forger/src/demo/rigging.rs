@@ -54,7 +54,7 @@ fn make(s: &mut GameState, id: Id, count: u16) {
 fn on(s: &mut GameState, id: Id, from: V3, to: V3) {
     s.inventory.bind(id);
     crate::game::sync_selected_block(&s.inventory, &mut s.player);
-    super::errands::look(s, from, to);
+    super::camera::look(s, from, to);
     crate::input::place_targeted_block(s);
 }
 

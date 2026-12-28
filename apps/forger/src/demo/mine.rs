@@ -1,6 +1,6 @@
 //! Down into the buried mine, through its rubble, and out with the people.
 
-use super::errands::look;
+use super::camera::look;
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::life::errand::Errand;

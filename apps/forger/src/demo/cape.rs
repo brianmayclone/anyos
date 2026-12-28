@@ -1,7 +1,7 @@
 //! A lighthouse at a lake: at night its beams go around, seen from its foot,
 //! from the water and from far away. Then winter, and fish through the ice.
 
-use super::errands::look;
+use super::camera::look;
 use super::{fishing, Demo, Scene};
 use crate::block::*;
 use crate::math::*;

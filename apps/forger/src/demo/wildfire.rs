@@ -1,6 +1,6 @@
 //! A forest beside water burns: fill a bucket, throw it, again and again.
 
-use super::errands::look;
+use super::camera::look;
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::math::*;

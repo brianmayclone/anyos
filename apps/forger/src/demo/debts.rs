@@ -1,6 +1,6 @@
 //! Salt by night: into the light of a guard once, then behind their backs.
 
-use super::errands::look;
+use super::camera::look;
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::life::errand::Errand;

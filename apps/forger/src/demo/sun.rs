@@ -77,7 +77,7 @@ fn yard(s: &mut GameState, [x, y, z]: Cell) {
 
 fn look(s: &mut GameState, from: V3, to: V3) {
     let way = sub(to, add(from, [0.0, 1.6, 0.0]));
-    super::fog::stand(s, from, atan2(way[0], -way[2]), atan2(-way[1], length([way[0], 0.0, way[2]])));
+    super::camera::stand(s, from, atan2(way[0], -way[2]), atan2(-way[1], length([way[0], 0.0, way[2]])));
 }
 
 fn mark(s: &mut GameState, tasks: &[u8]) {

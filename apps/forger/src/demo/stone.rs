@@ -24,7 +24,7 @@ pub fn sixth_chapter(s: &mut GameState) -> Demo {
 }
 
 fn stand(s: &mut GameState, at: [f32; 3], yaw: f32, pitch: f32) {
-    fog::stand(s, at, yaw, pitch);
+    super::camera::stand(s, at, yaw, pitch);
 }
 
 pub(super) fn work(s: &mut GameState, second: u32, new: bool) {

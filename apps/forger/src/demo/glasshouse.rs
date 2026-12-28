@@ -1,6 +1,6 @@
 //! Wheat below glass while snow lies outside, then a round with the mail.
 
-use super::errands::look;
+use super::camera::look;
 use super::{wolves, Demo, Scene};
 use crate::block::*;
 use crate::math::*;

@@ -26,7 +26,7 @@ pub fn coal(s: &mut GameState) -> Demo {
 fn look(s: &mut GameState, from: V3, to: V3) {
     let at = place(s).map(|v| v as f32);
     let there = |p: V3| [at[0] + 0.5 + p[0], at[1] + p[1], at[2] + 0.5 + p[2]];
-    super::errands::look(s, there(from), there(to));
+    super::camera::look(s, there(from), there(to));
 }
 
 pub fn act(s: &mut GameState, second: u32) {

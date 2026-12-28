@@ -112,6 +112,7 @@ pub mod sun;
 pub mod hunt;
 #[path = "demo/line.rs"]
 pub mod line;
+mod camera;
 pub mod checks;
 pub mod collapse;
 pub mod guests;
