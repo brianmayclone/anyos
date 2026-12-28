@@ -42,8 +42,30 @@ static void check_volume(uint32_t mib, int multi) {
     free(disk);
 }
 
+static ExFatNode *child(ExFatNode *parent, const char *name) {
+    ExFatNode *node = exfat_find_child(parent, name);
+    assert(node);
+    return node;
+}
+
+static void check_mxe_modes(ExFatNode *root, int synced) {
+    ExFatNode *bin = child(root, "bin");
+    ExFatNode *usr = child(root, "usr");
+    ExFatNode *usr_bin = child(usr, "bin");
+    assert(child(bin, "sh")->mode == 0xF311);
+    assert(child(usr_bin, "toybox")->mode == 0xF311);
+    /* Sync must promote a command even if its contents did not change. */
+    assert(child(usr_bin, "late")->mode == (synced ? 0xF311 : 0xFFF));
+    assert(child(bin, "data")->mode == 0xFFF);
+    assert(child(child(root, "bin-extra"), "sh")->mode == 0xFFF);
+    assert(child(child(usr, "lib"), "helper")->mode == 0xFFF);
+}
+
 static void check_templates(ExFat *fs, int synced) {
     ExFatNode *root = exfat_read_dir_tree(fs, fs->root_cluster);
+    ExFatNode *mxe = child(child(root, "System"), "mxe");
+    check_mxe_modes(child(mxe, "root"), synced);
+    check_mxe_modes(child(mxe, "root-arm64"), synced);
     assert(!exfat_find_child(root, ".bash_logout"));
     const char *parts[] = {"System", "var", "lxe", "rootfs", "etc", "skel"};
     ExFatNode *dir = root;

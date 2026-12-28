@@ -15,6 +15,17 @@ for stage in first sync; do
     printf 'logout\n' >"$skel/.bash_logout"
     printf 'hidden\n' >"$skel/.unrelated"
     printf 'hidden\n' >"$work/$stage/.bash_logout"
+    for root in root root-arm64; do
+        mac="$work/$stage/System/mxe/$root"
+        mkdir -p "$mac"/{bin,usr/bin,bin-extra,usr/lib}
+        for path in bin/sh usr/bin/toybox bin-extra/sh usr/lib/helper; do
+            printf 'command\n' >"$mac/$path"
+            chmod 0555 "$mac/$path"
+        done
+        printf 'data\n' >"$mac/bin/data"
+        printf 'unchanged\n' >"$mac/usr/bin/late"
+        if [[ $stage == sync ]]; then chmod 0555 "$mac/usr/bin/late"; fi
+    done
 done
 printf 'profile\n' >"$skel/.profile"
 printf 'bashrc\n' >"$skel/.bashrc"

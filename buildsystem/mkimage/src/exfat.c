@@ -1045,7 +1045,10 @@ static uint16_t image_mode(const char *path, const HostStat *st)
         host_stat_is_reg(st) && (st->st.st_mode & 0555) == 0555)
         return LXE_EXEC_MODE;
     /* Commands for macOS programs, which ask the same question. */
-    static const char *const mac[] = {"System/mxe/root/bin/", "System/mxe/root/usr/bin/"};
+    static const char *const mac[] = {
+        "System/mxe/root/bin/", "System/mxe/root/usr/bin/",
+        "System/mxe/root-arm64/bin/", "System/mxe/root-arm64/usr/bin/",
+    };
     for (size_t i = 0; i < sizeof(mac) / sizeof(*mac); i++)
         if (strncmp(path, mac[i], strlen(mac[i])) == 0 &&
             host_stat_is_reg(st) && (st->st.st_mode & 0111))
