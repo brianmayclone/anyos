@@ -16,6 +16,9 @@ extern u16 wxe_uppercase(u16);
 long __stdcall RegOpenKeyExW(Handle, const u16 *, u32, u32, Handle *);
 long __stdcall RegQueryValueExW(Handle, const u16 *, u32 *, u32 *, void *, u32 *);
 long __stdcall RegCloseKey(Handle);
+DISPATCH_IMPORT Handle __stdcall GetProcessHeap(void);
+DISPATCH_IMPORT void *__stdcall HeapAlloc(Handle, u32, size_t);
+DISPATCH_IMPORT int __stdcall HeapFree(Handle, u32, void *);
 
 enum {
     DENIED = 5,
@@ -240,11 +243,25 @@ static void display_name(Handle key, const u16 *name, u16 display[MAX_NAME + 1])
     }
     while ((display[n] = name[n])) ++n;
 }
-static int enumerate(Handle manager, u32 types, u32 states, unsigned char *out, u32 bytes, u32 *needed,
-                     u32 *returned, u32 *resume, u32 words, const u16 *group) {
+// Whether the list DependOnService of a service names `other`.
+static int depends(Handle key, const u16 *other) {
+    static const u16 label[] = L"DependOnService";
+    u32 kind, size = 0;
+    if (RegQueryValueExW(key, label, NULL, &kind, NULL, &size) || kind != 7 || size < 4 || size > 65536) return 0;
+    u16 *list = HeapAlloc(GetProcessHeap(), 8, size + 4); // cleared, so the list always ends
+    int found = 0;
+    if (list && !RegQueryValueExW(key, label, NULL, &kind, list, &size) && kind == 7)
+        for (const u16 *at = list; *at && !found; ++at) {
+            found = equal(at, other);
+            while (*at) ++at;
+        }
+    if (list) HeapFree(GetProcessHeap(), 0, list);
+    return found;
+}
+// All services, those of `group`, or those that need the service `base`.
+static int enumerate(u32 types, u32 states, unsigned char *out, u32 bytes, u32 *needed, u32 *returned,
+                     u32 *resume, u32 words, const u16 *group, const u16 *base) {
     enum { MORE = 234, NO_MORE = 259 };
-    if (!lookup(manager, MANAGER, 4, NULL))
-        return 0;
     if (!needed || !returned || !(types & 0x33f) || !(states & 3) || (states & ~3u))
         return fail(INVALID);
     Handle root = 0;
@@ -275,8 +292,9 @@ static int enumerate(Handle manager, u32 types, u32 states, unsigned char *out, 
             member[0] = 0;
         else
             member[member_size / 2 - 1] = 0;
+        int wanted = known && (type & types) && (!group || equal(group, member)) && (!base || depends(key, base));
         RegCloseKey(key);
-        if (!known || !(type & types) || (group && !equal(group, member)))
+        if (!wanted)
             continue;
         if (WxeService(SC_QUERY, (Handle)name, (Handle)live, 0)) {
             live[0] = type;
@@ -362,18 +380,23 @@ int WIN(GetServiceKeyNameW, 16) GetServiceKeyNameW(Handle manager, const u16 *di
 int WIN(EnumServicesStatusW, 32)
     EnumServicesStatusW(Handle manager, u32 types, u32 states, void *out, u32 bytes, u32 *needed,
                         u32 *returned, u32 *resume) {
-    return enumerate(manager, types, states, out, bytes, needed, returned, resume, 7, NULL);
+    return lookup(manager, MANAGER, 4, NULL) &&
+           enumerate(types, states, out, bytes, needed, returned, resume, 7, NULL, NULL);
+}
+int WIN(EnumDependentServicesW, 24)
+    EnumDependentServicesW(Handle service, u32 states, void *out, u32 bytes, u32 *needed, u32 *returned) {
+    u16 name[MAX_NAME + 1];
+    return lookup(service, SERVICE, 8, name) &&
+           enumerate(0x30, states, out, bytes, needed, returned, NULL, 7, NULL, name);
 }
 int WIN(EnumServicesStatusExW, 40)
     EnumServicesStatusExW(Handle manager, u32 level, u32 types, u32 states, void *out, u32 bytes, u32 *needed,
                           u32 *returned, u32 *resume, const u16 *group) {
     return level ? fail(BAD_LEVEL)
-                 : enumerate(manager, types, states, out, bytes, needed, returned, resume, 9, group);
+                 : lookup(manager, MANAGER, 4, NULL) &&
+                       enumerate(types, states, out, bytes, needed, returned, resume, 9, group, NULL);
 }
 
-DISPATCH_IMPORT Handle __stdcall GetProcessHeap(void);
-DISPATCH_IMPORT void *__stdcall HeapAlloc(Handle, u32, size_t);
-DISPATCH_IMPORT int __stdcall HeapFree(Handle, u32, void *);
 typedef struct {
     u32 type, start, error;
     u16 *binary, *group;

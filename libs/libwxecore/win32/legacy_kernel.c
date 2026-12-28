@@ -281,6 +281,8 @@ int WIN(FindNextVolumeW, 12) FindNextVolumeW(u32 find, u16 *name, u32 cap) {
 }
 int WIN(FindVolumeClose, 4) FindVolumeClose(u32 find) { return (void)find, fail(6); }
 
+int WIN(IsSystemResumeAutomatic, 0) IsSystemResumeAutomatic(void) { return 0; } // only a person wakes the computer
+
 #include "multimedia_io.h"
 
 // No event sounds yet. Stopping them always succeeds, playing one reports failure.

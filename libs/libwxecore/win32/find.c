@@ -379,6 +379,25 @@ int WIN(GetVolumePathNameW, 12) GetVolumePathNameW(const u16 *path, u16 *out, u3
     return !error;
 }
 
+// Drives have no volume names of the form \\?\Volume{GUID}\ here, so there is
+// none to tell and none that could be found.
+int WIN(GetVolumeNameForVolumeMountPointW, 12)
+    GetVolumeNameForVolumeMountPointW(const u16 *root, u16 *out, u32 cap) {
+    u32 n = 0;
+    while (root && n < PATH_CAP && root[n]) ++n;
+    if (out && cap) *out = 0;
+    SetLastError(!out || !cap ? 87 : !n || root[n - 1] != '\\' ? 123 : 50);
+    return 0;
+}
+int WIN(GetVolumePathNamesForVolumeNameW, 16)
+    GetVolumePathNamesForVolumeNameW(const u16 *volume, u16 *out, u32 cap, u32 *needed) {
+    (void)volume;
+    if (out && cap) *out = 0;
+    if (needed) *needed = 0;
+    SetLastError(2);
+    return 0;
+}
+
 // The return value and the file-part offset are measured in ACP bytes.
 // Do not modify either caller output for a sizing query or short buffer.
 u32 WIN(SearchPathA, 24) SearchPathA(const char *list, const char *name, const char *ext,

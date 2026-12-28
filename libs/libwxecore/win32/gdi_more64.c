@@ -113,6 +113,11 @@ EXPORT int TranslateCharsetInfo(uintptr_t source, u32 *out, u32 flags) {
     return 0;
 }
 EXPORT int UnrealizeObject(Handle object) { return object != 0; } // no palette to realize
+// Font files are not registered system-wide. A program sees that none was added.
+EXPORT int AddFontResourceW(const u16 *file) { return (void)file, fail_with(50); }
+EXPORT int AddFontResourceA(const char *file) { return (void)file, fail_with(50); }
+EXPORT int RemoveFontResourceW(const u16 *file) { return (void)file, fail_with(2); }
+EXPORT int RemoveFontResourceA(const char *file) { return (void)file, fail_with(2); }
 // GDI of PE32+ has no fonts of a single program yet.
 EXPORT Handle AddFontMemResourceEx(const void *data, u32 size, void *reserved, u32 *count) {
     (void)data, (void)size, (void)reserved;
