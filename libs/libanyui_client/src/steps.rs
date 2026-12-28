@@ -38,7 +38,9 @@ pub fn page(v: &View, picture: Option<Icon>, title: &str, detail: &str) {
         view.set_pixels(&icon.pixels, icon.width, icon.height);
         v.add(&view);
     }
-    label(v, title, 108, 28, WIDTH - 132, 20, c.text).set_font(1);
+    // Without an explanation the title stands beside the middle of the picture.
+    let y = if detail.is_empty() { 41 } else { 28 };
+    label(v, title, 108, y, WIDTH - 132, 20, c.text).set_font(1);
     label(v, detail, 108, 60, WIDTH - 132, 13, c.text_secondary);
 }
 
