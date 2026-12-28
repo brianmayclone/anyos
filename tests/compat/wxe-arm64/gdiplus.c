@@ -608,6 +608,36 @@ API int GdipCreateRegionRectI(const int *, void **);
 API int GdipCombineRegionRectI(void *, const int *, int);
 API int GdipSetClipRegion(void *, void *, int);
 API int GdipDeleteRegion(void *);
+API int GdipCreatePathGradientI(const int *, int, int, void **);
+API int GdipSetPathGradientCenterPointI(void *, const int *);
+API int GdipSetPathGradientSurroundColorsWithCount(void *, const U *, int *);
+API int GdipSetPathGradientFocusScales(void *, float, float);
+API int GdipSetPathGradientPresetBlend(void *, const U *, const float *, int);
+
+static void gradient_points(void *g) {
+    const int points[] = {8,4, 88,4, 88,36, 8,36}, center[] = {28,20};
+    const U red = 0xffff0000, green = 0xff00ff00, blue = 0xff0000ff;
+    const U rim[] = {blue, green, green, blue}, stops[] = {blue, green, red};
+    const float positions[] = {0, 0.5f, 1};
+    void *brush;
+    int count = 4;
+    CHECK(357, !GdipCreatePathGradientI(points, 4, 4, &brush));
+    CHECK(358, !GdipSetPathGradientCenterPointI(brush, center) && !GdipSetPathGradientCenterColor(brush, red));
+    CHECK(359, !GdipSetPathGradientSurroundColorsWithCount(brush, rim, &count));
+    CHECK(360, !GdipFillRectangleI(g, brush, 8, 4, 80, 32) && pixels[20][28] == red);
+    // Halfway to the left, right and top. The top edge is 1/4 green.
+    CHECK(361, near_channel(pixels[20][18], 16, 128) && near_channel(pixels[20][18], 0, 128));
+    CHECK(362, near_channel(pixels[20][58], 16, 128) && near_channel(pixels[20][58], 8, 128));
+    CHECK(363, near_channel(pixels[12][28], 8, 32) && near_channel(pixels[12][28], 0, 96));
+    CHECK(364, !GdipSetPathGradientFocusScales(brush, 0.5f, 0.5f));
+    CHECK(365, !GdipFillRectangleI(g, brush, 8, 4, 80, 32) && pixels[20][58] == red);
+    CHECK(366, !GdipSetPathGradientFocusScales(brush, 0, 0));
+    CHECK(367, !GdipSetPathGradientPresetBlend(brush, stops, positions, 3));
+    CHECK(368, !GdipFillRectangleI(g, brush, 8, 4, 80, 32));
+    CHECK(369, pixels[20][28] == red && pixels[20][18] == green && pixels[20][58] == green);
+    CHECK(370, !GdipDeleteBrush(brush));
+}
+
 API int GdipAddPathLineI(void *, int, int, int, int);
 API int GdipDrawPath(void *, void *, void *);
 API int GdipSetPenWidth(void *, float);
@@ -883,6 +913,7 @@ void mainCRTStartup(void) {
     winding(g);
     transformed(g, brush, pen);
     stroke_paths(g);
+    gradient_points(g);
     path_region(g, brush);
     region_colors(g, brush);
 

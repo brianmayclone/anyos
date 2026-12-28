@@ -191,6 +191,10 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The path-gradient probe moves the center off axis, interpolates distinct
+surround colors on a rectangle, checks equal focus scales and samples a
+three-stop preset at the center and both horizontal half distances.
+
 The stroke probe checks the dash phase of four built-in styles and an
 offset custom array. A right-angle turn distinguishes flat, square and
 round ends as well as miter, bevel and round joins by their pixels.
