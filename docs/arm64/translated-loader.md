@@ -193,6 +193,16 @@ An arbitrary suspended ARM64 frame does not supply guest CONTEXT.
 Keep context editing and debugger exception delivery unavailable until
 the corresponding guest operations are implemented.
 
+Exceptions of the program itself go to its x64 dispatcher (service 0x2002 of
+the translator, `faults/translated.rs`). `faults64.exe`, a test that also runs
+on x86-64, passes with two differences that stay for now:
+
+- No ARM64 processor we use can trap in floating-point code. An unmasked SSE or
+  x87 exception never arrives; the result is the masked one.
+- The upper eight bits of an address are ignored, as programs for Linux and
+  Android need it. An x86-64 program that sets only these gets no fault, other
+  addresses with wrong upper bits fail as on x86-64.
+
 ### Thread lifetime
 
 For a child thread allocate its guest TEB, TLS vector and stack, then

@@ -10,6 +10,7 @@ using namespace x86run;
 extern "C" const char __executable_start[], etext[];
 
 constexpr uint32_t STOP = 0xd4395fc0; // BRK 0xcafe at the start of a block
+constexpr uint32_t DIVIDE = 0xd4395fa0; // BRK 0xcafd in a division that cannot be done
 
 // Whether the instruction also stores. The processor reports a failed atomic
 // change as a load when the page is not there, but x86 as a store.
@@ -76,9 +77,12 @@ x86_fault_result x86_fault(x86_thread *thread, x86_host *host, x86_fault_kind ki
     }
     const bool stop = kind == X86_FAULT_BREAK;
     if (!stop && stores(host->pc)) error |= 2;
-    if (stop && *reinterpret_cast<const uint32_t *>(host->pc) != STOP) return X86_FOREIGN;
+    const uint32_t code = *reinterpret_cast<const uint32_t *>(host->pc);
+    if (stop && code != STOP && code != DIVIDE) return X86_FOREIGN;
     rebuild(thread, host);
-    if (stop) {
+    if (stop && code == DIVIDE) {
+        thread->event = {.reason = X86_TRAP, .trap = 0, .error = 0, .address = 0, .host_pc = 0};
+    } else if (stop) {
         __atomic_store_n(&thread->core->CurrentFrame->SuspendDoorbell, 0, __ATOMIC_RELAXED);
         thread->event = {.reason = X86_STOP, .trap = 0, .error = 0, .address = 0, .host_pc = 0};
     } else thread->event = {.reason = X86_FAULT, .trap = 14, .error = error, .address = address, .host_pc = host->pc};

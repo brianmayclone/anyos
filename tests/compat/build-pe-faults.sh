@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-faults.sh DIRECTORY: faults32.exe and faults64.exe
+# build-pe-faults.sh DIRECTORY [FLAG...]: faults32.exe and faults64.exe
+# -DNO_FLOAT_TRAPS is for processors that never trap in floating-point code.
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -25,7 +26,7 @@ for bits in 32 64; do
     if ((${#extra[@]})); then library "$machine" ntdll "${extra[@]}"; libs+=("$work/ntdll.lib"); fi
     clang --target="$target"-pc-windows-msvc -O1 -msse2 -ffreestanding -fno-stack-protector -mno-stack-arg-probe \
         -fms-extensions -fasync-exceptions -Xclang -funwind-tables=2 -Wall -Wextra -Werror -Wno-infinite-recursion \
-        -c "$(dirname "$0")/windows_faults.c" -o "$work/faults.obj"
+        "${@:2}" -c "$(dirname "$0")/windows_faults.c" -o "$work/faults.obj"
     lld-link /machine:"$arch" /nodefaultlib /entry:mainCRTStartup /subsystem:console /safeseh:no \
         /out:"$1/faults$bits.exe" "$work/faults.obj" "${libs[@]}"
 done

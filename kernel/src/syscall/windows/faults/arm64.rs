@@ -84,6 +84,8 @@ pub(crate) fn deliver(frame: &mut ExceptionFrame, syndrome: u64, address: u64) -
     with_interrupts(|| {
         let missing = matches!(class, 0x20 | 0x24) && status & 0x3c == 4;
         let code = match code {
+            // A translator reports it again as one of its program.
+            ACCESS_VIOLATION if super::host::present() => code,
             ACCESS_VIOLATION if current().is_some_and(|guard| guard.overflow(address)) => STACK_OVERFLOW,
             ACCESS_VIOLATION if missing && crate::memory::vma::lazy_files::allowed(address) => IN_PAGE_ERROR,
             code => code,

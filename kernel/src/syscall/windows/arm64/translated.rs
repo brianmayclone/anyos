@@ -8,6 +8,8 @@ use super::*;
 pub(super) const CALL: u32 = 0x2000;
 /// Once per process: X0 is where exceptions of the program continue.
 pub(super) const FAULT_ENTRY: u32 = 0x2001;
+/// An exception of the program: X0 is described in faults/translated.rs.
+pub(super) const FAULT: u32 = 0x2002;
 
 /// RAX, R10, RDX, R8, R9, RSP and RIP as eight bytes each. The program goes on
 /// at RIP, which only the library calls of ntdll change.
@@ -24,7 +26,9 @@ fn own_way(service: u32, first: u64, second: u64) -> bool {
         // single thread may only stop where it holds no lock of the translator.
         threads::SUSPEND => matches!(second, 0 | 3 | 5 | 6),
         debugger::SERVICE => first == 5,
-        CONTINUE | RAISE_EXCEPTION | faults::SERVICE | CREATE_THREAD => true,
+        CONTINUE | RAISE_EXCEPTION | CREATE_THREAD => true,
+        // The stack pointer is that of the program.
+        faults::SERVICE => !host::present(),
         _ => false,
     }
 }

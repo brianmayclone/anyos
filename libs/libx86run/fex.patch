@@ -14,6 +14,10 @@ EmitBackwardBranch in JIT.cpp and JITClass.h, CondJump in BranchOps.cpp:
 Core.cpp:
   The start of a block would have no guest address in the debug data, unless
   its first instruction can fail.
+EmitDivideCheck in ALUOps.cpp and JITClass.h, 8 bits in OpcodeDispatcher.cpp,
+RegisterAllocationPass.cpp, and the flags in the tables:
+  A division by zero gave zero, and a quotient that is too large lost its
+  upper bits. x86 raises #DE and shows the state before the instruction.
 
 diff --git a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
 index 09828be..cb7fcb5 100644
@@ -77,6 +81,200 @@ index 1fb812a..2dce996 100644
  
    FEXCore::Allocator::VirtualName("FEXMem_Misc", reinterpret_cast<void*>(GetBufferBase()), MAX_DISPATCHER_CODE_SIZE);
  }
+diff --git a/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp b/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
+index 7d553cd..a78fa54 100644
+--- a/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
+@@ -1018,6 +1018,125 @@ void Arm64JITCore::EmitDivllu(ARMEmitter::Register Quotient, ARMEmitter::Registe
+   orr(EmitSize, Quotient, Remainder, Quotient, ARMEmitter::ShiftType::LSL, 32);
+ }
+ 
++void Arm64JITCore::EmitDivideCheck(IR::OpSize OpSize, bool Signed, IR::OrderedNodeWrapper LowerNode, IR::OrderedNodeWrapper UpperNode,
++                                   IR::OrderedNodeWrapper DivisorNode) {
++  using ARMEmitter::Condition;
++  using ARMEmitter::ForwardLabel;
++  constexpr auto X = ARMEmitter::Size::i64Bit;
++  // Whoever handles the exception sees all registers and flags as they were
++  // before the instruction. So this changes only temporaries.
++  static constexpr uint16_t DivideMagic {0xCAFD};
++  const uint32_t Bits = IR::OpSizeAsBits(OpSize);
++  const auto S = OpSize == IR::OpSize::i64Bit ? X : ARMEmitter::Size::i32Bit;
++  const auto Lower = GetReg(LowerNode);
++  const auto Divisor = GetReg(DivisorNode);
++  const bool Long = !UpperNode.IsInvalid();
++  ForwardLabel Good, Bad;
++
++  if (!Signed && !Long) {
++    (void)cbnz(S, Divisor, &Good);
++  } else if (!Signed && OpSize != IR::OpSize::i64Bit) {
++    // The quotient fits if the upper half is less than the divisor.
++    const auto Upper = GetReg(UpperNode);
++    ubfx(X, TMP1, Upper, OpSize == IR::OpSize::i8Bit ? 8 : 0, Bits);
++    ubfx(X, TMP2, Divisor, 0, Bits);
++    sub(X, TMP1, TMP1, TMP2);
++    (void)tbnz(TMP1, 63, &Good);
++  } else if (!Signed) {
++    const auto Upper = GetReg(UpperNode);
++    ForwardLabel Compare;
++    (void)cbnz(X, Upper, &Compare);
++    (void)cbnz(X, Divisor, &Good);
++    (void)Bind(&Compare);
++    // Bit 63 of the borrow of Upper - Divisor
++    sub(X, TMP1, Upper, Divisor);
++    orn(X, TMP2, Divisor, Upper);
++    and_(X, TMP1, TMP1, TMP2);
++    bic(X, TMP2, Divisor, Upper);
++    orr(X, TMP1, TMP1, TMP2);
++    (void)tbnz(TMP1, 63, &Good);
++  } else if (OpSize < IR::OpSize::i32Bit) {
++    if (OpSize == IR::OpSize::i8Bit) {
++      sxth(X, TMP1, Lower);
++    } else {
++      uxth(ARMEmitter::Size::i32Bit, TMP1, Lower);
++      bfi(ARMEmitter::Size::i32Bit, TMP1, GetReg(UpperNode), 16, 16);
++      sxtw(TMP1, TMP1.W());
++    }
++    sbfx(X, TMP2, Divisor, 0, Bits);
++    (void)cbz(X, TMP2, &Bad);
++    sdiv(X, TMP1, TMP1, TMP2);
++    sbfx(X, TMP2, TMP1, 0, Bits);
++    sub(X, TMP1, TMP1, TMP2);
++    (void)cbz(X, TMP1, &Good);
++  } else {
++    ForwardLabel Two;
++    (void)cbz(S, Divisor, &Bad);
++    if (Long) {
++      asr(S, TMP1, Lower, Bits - 1);
++      eor(S, TMP1, TMP1, GetReg(UpperNode));
++      (void)cbnz(S, TMP1, &Two);
++    }
++    // Just the smallest value by -1 is too much.
++    add(S, TMP1, Divisor, 1);
++    (void)cbnz(S, TMP1, &Good);
++    LoadConstant(S, TMP1, 1ULL << (Bits - 1));
++    eor(S, TMP1, TMP1, Lower);
++    (void)cbnz(S, TMP1, &Good);
++    if (Long) {
++      (void)b(&Bad);
++      (void)Bind(&Two);
++    }
++    if (Long && OpSize == IR::OpSize::i32Bit) {
++      mov(ARMEmitter::Size::i32Bit, TMP1, Lower);
++      bfi(X, TMP1, GetReg(UpperNode), 32, 32);
++      sxtw(TMP2, Divisor.W());
++      sdiv(X, TMP1, TMP1, TMP2);
++      sxtw(TMP2, TMP1.W());
++      sub(X, TMP1, TMP1, TMP2);
++      (void)cbz(X, TMP1, &Good);
++    } else if (Long) {
++      // Compares the absolute values. This is rare, so it may save the flags.
++      const auto Upper = GetReg(UpperNode);
++      const auto Restore = [this] {
++        ldr(TMP1.W(), STATE.R(), offsetof(FEXCore::Core::CpuStateFrame, State.flags[X86State::RFLAG_NZCV_LOC]));
++        msr(ARMEmitter::SystemRegister::NZCV, TMP1);
++      };
++      ForwardLabel Fits, TooLarge;
++      mrs(TMP1, ARMEmitter::SystemRegister::NZCV);
++      str(TMP1.W(), STATE.R(), offsetof(FEXCore::Core::CpuStateFrame, State.flags[X86State::RFLAG_NZCV_LOC]));
++      asr(X, TMP1, Upper, 63);
++      eor(X, TMP3, Lower, TMP1);
++      eor(X, TMP2, Upper, TMP1);
++      subs(X, TMP3, TMP3, TMP1);
++      sbc(X, TMP2, TMP2, TMP1);
++      cmp(X, Divisor, 0);
++      cneg(X, TMP4, Divisor, Condition::CC_LT);
++      // The quotient reaches 2^63 if the dividend without its lower 63 bits
++      // reaches the divisor. Then only -2^63 itself fits.
++      cmp(X, TMP2, TMP4);
++      (void)b(Condition::CC_CS, &TooLarge);
++      extr(X, TMP2, TMP2, TMP3, 63);
++      cmp(X, TMP2, TMP4);
++      (void)b(Condition::CC_CC, &Fits);
++      (void)b(Condition::CC_HI, &TooLarge);
++      eor(X, TMP1, TMP1, Divisor);
++      (void)tbz(TMP1, 63, &TooLarge);
++      ubfx(X, TMP3, TMP3, 0, 63);
++      cmp(X, TMP3, TMP4);
++      (void)b(Condition::CC_CS, &TooLarge);
++      (void)Bind(&Fits);
++      Restore();
++      (void)b(&Good);
++      (void)Bind(&TooLarge);
++      Restore();
++    }
++  }
++  (void)Bind(&Bad);
++  brk(DivideMagic);
++  (void)Bind(&Good);
++}
++
+ DEF_OP(Div) {
+   auto Op = IROp->C<IR::IROp_Div>();
+   const auto OpSize = IROp->Size;
+@@ -1027,6 +1146,7 @@ DEF_OP(Div) {
+   auto Lower = GetReg(Op->Lower);
+   auto Divisor = GetReg(Op->Divisor);
+ 
++  EmitDivideCheck(OpSize, true, Op->Lower, Op->Upper, Op->Divisor);
+   if (Op->Upper.IsInvalid()) {
+     const auto EmitSize = ConvertSize(IROp);
+ 
+@@ -1055,6 +1175,13 @@ DEF_OP(Div) {
+   // Each source is OpSize in size
+   // So you can have up to a 128bit divide from x86-64
+   switch (OpSize) {
++  case IR::OpSize::i8Bit: {
++    sxth(EmitSize, TMP1, Lower);
++    sxtb(EmitSize, TMP2, Divisor);
++    sdiv(EmitSize, Quotient, TMP1, TMP2);
++    msub(EmitSize, Remainder, Quotient, TMP2, TMP1);
++    break;
++  }
+   case IR::OpSize::i16Bit: {
+     uxth(EmitSize, TMP1, Lower);
+     bfi(EmitSize, TMP1, Upper, 16, 16);
+@@ -1083,9 +1210,6 @@ DEF_OP(Div) {
+ 
+     // If the sign bit matches then the result is zero
+     (void)cbz(EmitSize, TMP1, &Only64Bit);
+-    // The x86 instruction raises #DE when the divisor is zero which we don't do.
+-    // TODO: #DE
+-    (void)cbz(EmitSize, Divisor, &Only64Bit);
+ 
+     // Long divide
+     // EmitDivllu() is the unsigned case, so we need to "cast" to unsigned first,
+@@ -1155,6 +1279,7 @@ DEF_OP(UDiv) {
+ 
+   // Each source is OpSize in size
+   // So you can have up to a 128bit divide from x86-64=
++  EmitDivideCheck(OpSize, false, Op->Lower, Op->Upper, Op->Divisor);
+   if (Op->Upper.IsInvalid()) {
+     const auto EmitSize = ConvertSize(IROp);
+     udiv(EmitSize, Quotient, Lower, Divisor);
+@@ -1166,6 +1291,13 @@ DEF_OP(UDiv) {
+   const auto Upper = GetReg(Op->Upper);
+ 
+   switch (OpSize) {
++  case IR::OpSize::i8Bit: {
++    uxth(EmitSize, TMP1, Lower);
++    uxtb(EmitSize, TMP2, Divisor);
++    udiv(EmitSize, Quotient, TMP1, TMP2);
++    msub(EmitSize, Remainder, Quotient, TMP2, TMP1);
++    break;
++  }
+   case IR::OpSize::i16Bit: {
+     uxth(EmitSize, TMP1, Lower);
+     bfi(EmitSize, TMP1, Upper, 16, 16);
+@@ -1192,9 +1324,6 @@ DEF_OP(UDiv) {
+     // Check the upper bits for zero
+     // If the upper bits are zero then we can do a 64-bit divide
+     (void)cbz(EmitSize, Upper, &Only64Bit);
+-    // The x86 instruction raises #DE when the divisor is zero which we don't do.
+-    // TODO: #DE
+-    (void)cbz(EmitSize, Divisor, &Only64Bit);
+ 
+     // Long divide
+     {
 diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
 index ae3ed51..6149249 100644
 --- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
@@ -240,7 +438,7 @@ index fa9c8c8..99c8a79 100644
  
    CPUBackend::CompiledCode Result;
 diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
-index 5528685..40ea33c 100644
+index 5528685..8d6bf20 100644
 --- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
 +++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
 @@ -97,6 +97,14 @@ private:
@@ -258,16 +456,46 @@ index 5528685..40ea33c 100644
  
    ARMEmitter::BiDirectionalLabel* JumpTarget(IR::OrderedNodeWrapper Node) {
      auto Block = IR->GetOp<IR::IROp_CodeBlock>(Node);
-@@ -655,6 +663,9 @@ private:
+@@ -655,6 +663,13 @@ private:
  
    void EmitSuspendInterruptCheck();
  
++  // Stops with #DE if the divisor is zero or the quotient does not fit.
++  // An invalid Upper is only the extension of Lower.
++  void EmitDivideCheck(IR::OpSize OpSize, bool Signed, IR::OrderedNodeWrapper Lower, IR::OrderedNodeWrapper Upper, IR::OrderedNodeWrapper Divisor);
++
 +  // Every loop goes through here, so that a thread can be stopped in it.
 +  void EmitBackwardBranch(ARMEmitter::BiDirectionalLabel* Target);
 +
    void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF);
  
    [[nodiscard]] CodeBuffer::CodeBufferAllocation AllocateCodeBufferInSharedCache(size_t Size);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+index 356fc3b..8191c81 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -3820,7 +3820,8 @@ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
+   if (Size == OpSize::i8Bit) {
+     Ref Src1 = LoadGPRRegister(X86State::REG_RAX, OpSize::i16Bit);
+ 
+-    _UDiv(OpSize::i16Bit, Src1, Invalid(), Divisor, Quotient, Remainder);
++    // Lower has the whole dividend.
++    _UDiv(Size, Src1, Src1, Divisor, Quotient, Remainder);
+ 
+     // AX[15:0] = concat<URem[7:0]:UDiv[7:0]>
+     auto ResultAX = _Bfi(GPRSize, 8, 8, Quotient, Remainder);
+@@ -3864,10 +3865,7 @@ void OpDispatchBuilder::IDIVOp(OpcodeArgs) {
+ 
+   if (Size == OpSize::i8Bit) {
+     Ref Src1 = LoadGPRRegister(X86State::REG_RAX);
+-    Src1 = _Sbfe(OpSize::i64Bit, 16, 0, Src1);
+-    Divisor = _Sbfe(OpSize::i64Bit, 8, 0, Divisor);
+-
+-    _Div(OpSize::i64Bit, Src1, Invalid(), Divisor, Quotient, Remainder);
++    _Div(Size, Src1, Src1, Divisor, Quotient, Remainder);
+ 
+     // AX[15:0] = concat<URem[7:0]:UDiv[7:0]>
+     auto ResultAX = _Bfi(GPRSize, 8, 8, Quotient, Remainder);
 diff --git a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
 index eee5023..6dca027 100644
 --- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
@@ -296,6 +524,80 @@ index eee5023..6dca027 100644
  }
  
  SharedCodeBufferManager::SharedCodeBufferManager() {
+diff --git a/FEXCore/Source/Interface/Core/X86Tables/BaseTables.cpp b/FEXCore/Source/Interface/Core/X86Tables/BaseTables.cpp
+index 265b575..869870c 100644
+--- a/FEXCore/Source/Interface/Core/X86Tables/BaseTables.cpp
++++ b/FEXCore/Source/Interface/Core/X86Tables/BaseTables.cpp
+@@ -159,7 +159,7 @@ constexpr std::array<X86InstInfo[2], ENTRY_MAX> Primary_ArchSelect_LUT = {{
+   },
+   // ENTRY_D4
+   {
+-    {"AAM",    TYPE_INST, GenFlagsSameSize(SIZE_8BIT), 1, { .OpDispatch = &IR::OpDispatchBuilder::AAMOp } },
++    {"AAM",    TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_DEBUG_MEM_ACCESS, 1, { .OpDispatch = &IR::OpDispatchBuilder::AAMOp } },
+     {"", TYPE_INVALID, FLAGS_NONE, 0, { .OpDispatch = nullptr } },
+   },
+   // ENTRY_D5
+diff --git a/FEXCore/Source/Interface/Core/X86Tables/PrimaryGroupTables.cpp b/FEXCore/Source/Interface/Core/X86Tables/PrimaryGroupTables.cpp
+index cab98f9..f461f42 100644
+--- a/FEXCore/Source/Interface/Core/X86Tables/PrimaryGroupTables.cpp
++++ b/FEXCore/Source/Interface/Core/X86Tables/PrimaryGroupTables.cpp
+@@ -165,8 +165,8 @@ constexpr std::array<X86InstInfo, MAX_INST_GROUP_TABLE_SIZE> PrimaryInstGroupOps
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF6), 3), 1, X86InstInfo{"NEG",  TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_SUPPORTS_LOCK,                                      0}},
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF6), 4), 1, X86InstInfo{"MUL",  TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST,                                      0}},
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF6), 5), 1, X86InstInfo{"IMUL", TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST,                                      0}},
+-    {OPD(TYPE_GROUP_3, OpToIndex(0xF6), 6), 1, X86InstInfo{"DIV",  TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST,                                      0}},
+-    {OPD(TYPE_GROUP_3, OpToIndex(0xF6), 7), 1, X86InstInfo{"IDIV", TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST,                                      0}},
++    {OPD(TYPE_GROUP_3, OpToIndex(0xF6), 6), 1, X86InstInfo{"DIV",  TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_DEBUG_MEM_ACCESS,                                      0}},
++    {OPD(TYPE_GROUP_3, OpToIndex(0xF6), 7), 1, X86InstInfo{"IDIV", TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_DEBUG_MEM_ACCESS,                                      0}},
+ 
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 0), 1, X86InstInfo{"TEST", TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_SRC_SEXT64BIT | FLAGS_DISPLACE_SIZE_DIV_2 | FLAGS_LITERAL_PATCHABLE,                          4}},
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 1), 1, X86InstInfo{"TEST", TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_SRC_SEXT64BIT | FLAGS_DISPLACE_SIZE_DIV_2,                          4}},
+@@ -174,8 +174,8 @@ constexpr std::array<X86InstInfo, MAX_INST_GROUP_TABLE_SIZE> PrimaryInstGroupOps
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 3), 1, X86InstInfo{"NEG",  TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_SUPPORTS_LOCK,                                                      0}},
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 4), 1, X86InstInfo{"MUL",  TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST,                                                      0}},
+     {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 5), 1, X86InstInfo{"IMUL", TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST,                                                      0}},
+-    {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 6), 1, X86InstInfo{"DIV",  TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST,                                                      0}},
+-    {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 7), 1, X86InstInfo{"IDIV", TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST,                                                      0}},
++    {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 6), 1, X86InstInfo{"DIV",  TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_DEBUG_MEM_ACCESS,                                                      0}},
++    {OPD(TYPE_GROUP_3, OpToIndex(0xF7), 7), 1, X86InstInfo{"IDIV", TYPE_INST, FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_DEBUG_MEM_ACCESS,                                                      0}},
+ 
+     // GROUP 4
+     {OPD(TYPE_GROUP_4, OpToIndex(0xFE), 0), 1, X86InstInfo{"INC",   TYPE_INST, GenFlagsSameSize(SIZE_8BIT) | FLAGS_MODRM | FLAGS_SF_MOD_DST | FLAGS_SUPPORTS_LOCK,                                     0}},
+diff --git a/FEXCore/Source/Interface/IR/IR.json b/FEXCore/Source/Interface/IR/IR.json
+index 4b79cf3..e4e86ed 100644
+--- a/FEXCore/Source/Interface/IR/IR.json
++++ b/FEXCore/Source/Interface/IR/IR.json
+@@ -570,6 +570,7 @@
+       "FPR = LoadMemX87SVEOptPredicate OpSize:#RegisterSize, OpSize:#ElementSize, GPR:$Addr": {
+         "Desc": [ "Loads a value to memory using SVE predicate mask that's designed",
+                   "specifically for use in the X87 SVE Ldst optimization." ],
++        "HasSideEffects": true,
+         "DestSize": "RegisterSize",
+         "ElementSize": "ElementSize"
+       },
+diff --git a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+index 0f0a9c8..bd82fb1 100644
+--- a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
++++ b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+@@ -509,12 +509,17 @@ bool ConstrainedRAPass::TryPostRAMerge(Ref LastNode, Ref CodeNode, IROp_Header*
+   } else if ((IROp->Op == OP_DIV || IROp->Op == OP_UDIV) && IROp->Size >= OpSize::i32Bit) {
+     // If Upper came from a sign/zero extension, we only need a 64-bit division.
+     auto Op = IROp->CW<IR::IROp_Div>();
++    // The extension itself stays, since a division that fails shows its result.
++    if (LastOp->Op == OP_GUESTOPCODE) {
++      LastNode = IR->GetNode(LastNode->Header.Previous);
++      LastOp = IR->GetOp<IROp_Header>(LastNode);
++    }
+     if (!Op->Upper.IsInvalid() && PhysicalRegister(Op->Upper) == PhysicalRegister(LastNode)) {
+       if (IROp->Op == OP_DIV ? IsSignext(LastOp, Op->Lower, IROp->Size) : IsZero(LastOp)) {
+         Op->Upper.SetInvalid();
+-        return PhysicalRegister(LastNode) == PhysicalRegister(Op->OutRemainder);
+       }
+     }
++    return false;
+   } else if (IROp->Op == OP_XGETBV && PhysicalRegister(IROp->Args[0]) == PhysicalRegister(LastNode) && LastOp->Op == OP_CONSTANT) {
+     // Try to constant fold
+     uint64_t ConstantFunction = LastOp->C<IROp_Constant>()->Constant;
 diff --git a/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp b/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
 index 01e5bb2..b9d6fb2 100644
 --- a/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
@@ -416,13 +718,3 @@ index c4cadf4..28c3325 100644
  // Memory allocation routines to be defined externally.
  // This allows to use jemalloc for emulation while using the normal allocator
  // for host tools without building FEXCore twice.
---- a/FEXCore/Source/Interface/IR/IR.json
-+++ b/FEXCore/Source/Interface/IR/IR.json
-@@ -570,6 +570,7 @@
-       "FPR = LoadMemX87SVEOptPredicate OpSize:#RegisterSize, OpSize:#ElementSize, GPR:$Addr": {
-         "Desc": [ "Loads a value to memory using SVE predicate mask that's designed",
-                   "specifically for use in the X87 SVE Ldst optimization." ],
-+        "HasSideEffects": true,
-         "DestSize": "RegisterSize",
-         "ElementSize": "ElementSize"
-       },

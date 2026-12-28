@@ -179,7 +179,7 @@ static U faults(void) {
     expect(0);
     __asm__ volatile(FLAGS_PUSH "; orl $0x100, (%%" SP "); " FLAGS_POP "; nop; nop" ::: "cc", "memory");
     CHECK(next.code == 0x80000004 && next.hits == 1);
-#ifdef _M_X64
+#if defined(_M_X64) && !defined(NO_FLOAT_TRAPS)
     // An unmasked floating-point exception arrives masked in the handler.
     U mxcsr = 0x1f80 & ~0x200u;
     expect(4);
@@ -187,8 +187,12 @@ static U faults(void) {
     mxcsr = 0x1f80;
     __asm__ volatile("ldmxcsr %0" : : "m"(mxcsr));
     CHECK(next.code == 0xc000008e);
+#else
+    ++step;
+#endif
+#ifdef _M_X64
     expect(3); // non-canonical address: no address is known
-    __asm__ volatile(".byte 0x48, 0x8b, 0x01" : : "c"(0x8000000000000000ull) : "rax");
+    __asm__ volatile(".byte 0x48, 0x8b, 0x01" : : "c"(0x1000000000000ull) : "rax");
     CHECK(next.code == 0xc0000005 && !next.params[0] && next.params[1] == ~0ull);
 #endif
     // A call to address zero. The return address is on top of the stack.
