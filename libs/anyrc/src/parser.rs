@@ -827,7 +827,10 @@ impl<'a> Parser<'a> {
                 None
             };
             self.expect_exact(&TokenKind::FatArrow);
+            let previous = self.stop_stmt_after_block_expr;
+            self.stop_stmt_after_block_expr = true;
             let body = Box::new(self.parse_expr());
+            self.stop_stmt_after_block_expr = previous;
             let span = self.span_from(arm_start);
             arms.push(MatchArm {
                 attrs,
@@ -3475,6 +3478,15 @@ impl<'a> Parser<'a> {
                 Mutability::Immutable,
                 self.span_from(start),
             );
+        }
+
+        // The sign is a separate token. Keep the two's complement value
+        // used by integer patterns when lowered to a signed MIR constant.
+        if self.at_exact(&TokenKind::Minus) && matches!(self.peek_kind(), TokenKind::IntLit(..)) {
+            self.bump();
+            if let TokenKind::IntLit(value, _) = self.bump().kind {
+                return Pattern::Literal(Literal::Int(value.wrapping_neg()), self.span_from(start));
+            }
         }
 
         // Literal patterns
