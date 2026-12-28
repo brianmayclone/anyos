@@ -146,6 +146,12 @@ exited with status 0. The game logged 37 warnings about skipped `uuid`
 attributes on reload, including the shuttle and missions. This test
 does not establish that all save data survived.
 
+In a separate session, the shuttle departed New Boston and the navigation
+tutorial appeared in space. On the next launch, **Enter Ship** returned
+to New Boston with the shuttle and the balance from before departure.
+The game logged 31 warnings about `uuid` attributes in that session.
+Both launches ended with status 0.
+
 ### 28 December 2026
 
 The checks of the seven programs linked here used anyOS 0.5.7397 (`8843abd6e97d`) offline
