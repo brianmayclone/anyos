@@ -1,3 +1,4 @@
+use anyrc::codegen::layout::Layouts;
 use anyrc::ast::Mutability;
 use anyrc::codegen::emit::CodeEmitter;
 use anyrc::codegen::regalloc;
@@ -34,17 +35,13 @@ fn compile_fn_with_relocs(src: &str) -> (Vec<u8>, Vec<anyrc::codegen::x86asm::Re
     let typeck_result = checker.check_crate(&hir);
     let bodies = MirBuilder::build_crate(&mut interner, &resolve_result, &typeck_result, &hir);
     let body = &bodies[0];
-    let struct_sizes = regalloc::StructSizes::new();
-    let field_offsets = regalloc::StructFieldOffsets::new();
-    let field_types = regalloc::StructFieldTypes::new();
-    let alloc = regalloc::allocate(body, &struct_sizes);
+    let layouts = Layouts::new();
+    let alloc = regalloc::allocate(body, &layouts);
     CodeEmitter::emit_fn(
         body,
         &alloc,
         &interner,
-        &struct_sizes,
-        &field_offsets,
-        &field_types,
+        &layouts,
     )
 }
 
@@ -118,14 +115,12 @@ fn codegen_fnitem_that_names_local_param_is_indirect_call() {
         no_mangle: false,
     };
 
-    let alloc = regalloc::allocate(&body, &regalloc::StructSizes::new());
+    let alloc = regalloc::allocate(&body, &Layouts::new());
     let (_code, relocs) = CodeEmitter::emit_fn(
         &body,
         &alloc,
         &interner,
-        &regalloc::StructSizes::new(),
-        &regalloc::StructFieldOffsets::new(),
-        &regalloc::StructFieldTypes::new(),
+        &Layouts::new(),
     );
 
     assert!(
@@ -194,7 +189,7 @@ fn regalloc_reuses_non_overlapping_single_block_stack_slots() {
         no_mangle: false,
     };
 
-    let alloc = regalloc::allocate(&body, &regalloc::StructSizes::new());
+    let alloc = regalloc::allocate(&body, &Layouts::new());
     assert_eq!(alloc.frame_size, 16);
     assert_eq!(alloc.stack_slots[1], alloc.stack_slots[2]);
 }
@@ -249,7 +244,7 @@ fn regalloc_keeps_values_live_across_basic_block_edges() {
         no_mangle: false,
     };
 
-    let alloc = regalloc::allocate(&body, &regalloc::StructSizes::new());
+    let alloc = regalloc::allocate(&body, &Layouts::new());
     assert_ne!(alloc.stack_slots[1], alloc.stack_slots[2]);
 }
 
@@ -303,6 +298,6 @@ fn regalloc_reuses_slots_after_dead_predecessor_value() {
         no_mangle: false,
     };
 
-    let alloc = regalloc::allocate(&body, &regalloc::StructSizes::new());
+    let alloc = regalloc::allocate(&body, &Layouts::new());
     assert_eq!(alloc.stack_slots[1], alloc.stack_slots[2]);
 }

@@ -6,7 +6,6 @@
 //! stack. A larger result is written directly to memory of the caller, whose
 //! address arrives as a hidden first argument.
 use super::{CodeEmitter, ARG_REGS};
-use crate::codegen::regalloc;
 use crate::codegen::x86asm::Reg;
 use crate::mir::*;
 use crate::prelude::*;
@@ -42,7 +41,7 @@ fn places(sizes: impl Iterator<Item = i32>, hidden_result: bool) -> (Vec<Passed>
 
 impl CodeEmitter<'_> {
     fn size_of(&self, ty: &TyKind) -> i32 {
-        regalloc::ty_size(ty, self.struct_sizes)
+        self.layouts.size(ty)
     }
 
     /// Whether this is the call of a function that this program contains, and

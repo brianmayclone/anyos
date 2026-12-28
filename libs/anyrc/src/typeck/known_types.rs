@@ -1,4 +1,5 @@
 //! Types and functions of the standard library that the compiler knows itself.
+use crate::codegen::layout::Layouts;
 use crate::ast::Mutability;
 use crate::diagnostics::Span;
 use crate::hir::*;
@@ -101,6 +102,28 @@ impl<'a> TypeChecker<'a> {
                 .unwrap_or(SYNTH_PROC_MACRO_TOKEN_TREE_DEF_ID),
             vec![],
         )
+    }
+
+    /// The fields of all types that are known.
+    pub(super) fn layouts(&self) -> Layouts {
+        let mut layouts = Layouts::new();
+        for (id, fields) in &self.struct_defs {
+            layouts.structs.insert(*id, fields.iter().map(|(_, ty)| ty.clone()).collect());
+        }
+        // These two are not defined anywhere in the program.
+        for (name, id) in &self.type_name_to_def {
+            let first = || vec![TyKind::Param(0)];
+            let variants = match self.interner.resolve(*name) {
+                "Option" => vec![Vec::new(), first()],
+                "Result" => vec![first(), vec![TyKind::Param(1)]],
+                _ => continue,
+            };
+            layouts.enums.insert(*id, variants);
+        }
+        for (id, variants) in &self.enum_variant_fields {
+            layouts.enums.insert(*id, variants.iter().map(|(_, fields)| fields.clone()).collect());
+        }
+        layouts
     }
 
     pub(super) fn option_of(&self, inner: TyKind) -> Option<TyKind> {

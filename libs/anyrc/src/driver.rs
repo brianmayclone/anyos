@@ -12,6 +12,7 @@ use crate::macros::expand_macros_with_base_dir;
 use crate::mir::MirBody;
 use crate::mir_build::MirBuilder;
 use crate::mir_opt::optimize;
+use crate::codegen::layout::Layouts;
 use crate::mono::monomorphize;
 use crate::parser::Parser;
 use crate::prelude::*;
@@ -260,85 +261,6 @@ pub fn compile(
         }
     }
 
-    // 9. Build struct size map: DefId -> stack storage size in bytes
-    //    Uses typeck struct_defs for field types to compute accurate sizes.
-    let struct_sizes = {
-        use crate::codegen::regalloc::ty_size;
-        use crate::hir::{HirItem, HirItemKind, HirVariantFields};
-
-        // First pass: collect field storage as fallback for structs not in typeck
-        let mut map: anyos_std::collections::HashMap<crate::hir::DefId, usize> =
-            anyos_std::collections::HashMap::new();
-        fn collect_struct_counts(
-            items: &[HirItem],
-            map: &mut anyos_std::collections::HashMap<crate::hir::DefId, usize>,
-        ) {
-            for item in items {
-                match &item.kind {
-                    HirItemKind::Struct(s) => {
-                        map.insert(s.def_id, s.fields.len().max(1) * 8);
-                    }
-                    HirItemKind::Enum(e) => {
-                        let max_fields = e
-                            .variants
-                            .iter()
-                            .map(|v| match &v.fields {
-                                HirVariantFields::Unit => 0,
-                                HirVariantFields::Tuple(tys) => tys.len(),
-                                HirVariantFields::Struct(fields) => fields.len(),
-                            })
-                            .max()
-                            .unwrap_or(0);
-                        if max_fields > 0 {
-                            map.insert(e.def_id, (1 + max_fields) * 8);
-                        }
-                    }
-                    HirItemKind::Mod(m) => {
-                        if let Some(sub_items) = &m.items {
-                            collect_struct_counts(sub_items, map);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        collect_struct_counts(&hir.items, &mut map);
-
-        // Second pass: compute accurate storage sizes from field types.
-        for (def_id, fields) in &typeck_result.struct_defs {
-            let total_bytes: i32 = fields.iter().map(|(_, ty)| ty_size(ty, &map)).sum();
-            map.insert(*def_id, total_bytes.max(8) as usize);
-        }
-        map
-    };
-
-    // 9a. Build struct field offset map
-    let field_offsets: regalloc::StructFieldOffsets = {
-        use crate::codegen::regalloc::ty_size;
-        let mut offsets = anyos_std::collections::HashMap::new();
-        for (def_id, fields) in &typeck_result.struct_defs {
-            let mut field_offsets_vec = Vec::new();
-            let mut offset = 0i32;
-            for (_, ty) in fields {
-                field_offsets_vec.push(offset);
-                offset += ty_size(ty, &struct_sizes);
-            }
-            offsets.insert(*def_id, field_offsets_vec);
-        }
-        offsets
-    };
-
-    let field_types: regalloc::StructFieldTypes = typeck_result
-        .struct_defs
-        .iter()
-        .map(|(def_id, fields)| {
-            (
-                *def_id,
-                fields.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-
     // 9b. Collect static data from typeck results
     let static_data: Vec<StaticData> = typeck_result
         .static_defs
@@ -363,9 +285,7 @@ pub fn compile(
             let obj = codegen_to_object_with_statics(
                 &mir_bodies,
                 &interner,
-                &struct_sizes,
-                &field_offsets,
-                &field_types,
+                &typeck_result.layouts,
                 &static_data,
                 &typeck_result.enum_variants,
                 &typeck_result.type_def_to_name,
@@ -376,9 +296,7 @@ pub fn compile(
             let obj = codegen_to_object_with_statics(
                 &mir_bodies,
                 &interner,
-                &struct_sizes,
-                &field_offsets,
-                &field_types,
+                &typeck_result.layouts,
                 &static_data,
                 &typeck_result.enum_variants,
                 &typeck_result.type_def_to_name,
@@ -439,9 +357,7 @@ pub fn compile(
             let obj = codegen_to_object_with_statics(
                 &mir_bodies,
                 &interner,
-                &struct_sizes,
-                &field_offsets,
-                &field_types,
+                &typeck_result.layouts,
                 &static_data,
                 &typeck_result.enum_variants,
                 &typeck_result.type_def_to_name,
@@ -802,16 +718,12 @@ fn link_diagnostic_at(message: String, span: Span) -> Diagnostic {
 fn codegen_to_object(
     bodies: &[MirBody],
     interner: &Interner,
-    struct_sizes: &regalloc::StructSizes,
-    field_offsets: &regalloc::StructFieldOffsets,
-    field_types: &regalloc::StructFieldTypes,
+    layouts: &Layouts,
 ) -> ObjectFile {
     codegen_to_object_with_statics(
         bodies,
         interner,
-        struct_sizes,
-        field_offsets,
-        field_types,
+        layouts,
         &[],
         &anyos_std::collections::HashMap::new(),
         &anyos_std::collections::HashMap::new(),
@@ -827,9 +739,7 @@ pub struct StaticData {
 fn codegen_to_object_with_statics(
     bodies: &[MirBody],
     interner: &Interner,
-    struct_sizes: &regalloc::StructSizes,
-    field_offsets: &regalloc::StructFieldOffsets,
-    field_types: &regalloc::StructFieldTypes,
+    layouts: &Layouts,
     statics: &[StaticData],
     enum_variants: &anyos_std::collections::HashMap<
         crate::hir::DefId,
@@ -843,14 +753,12 @@ fn codegen_to_object_with_statics(
 
     let own_functions = bodies.iter().map(|body| body.name).collect();
     for body in bodies {
-        let alloc = regalloc::allocate(body, struct_sizes);
+        let alloc = regalloc::allocate(body, layouts);
         let (code, relocs) = CodeEmitter::emit_fn_among(
             body,
             &alloc,
             interner,
-            struct_sizes,
-            field_offsets,
-            field_types,
+            layouts,
             &own_functions,
         );
 

@@ -1,5 +1,6 @@
 use crate::ast::BinOp;
-use crate::codegen::regalloc::{self, RegAlloc, StructFieldOffsets, StructFieldTypes, StructSizes};
+use crate::codegen::layout::Layouts;
+use crate::codegen::regalloc::RegAlloc;
 use crate::codegen::x86asm::{CondCode, Label, Reg, Relocation, X86Assembler};
 use crate::hir::DefId;
 use crate::intern::{Interner, Symbol};
@@ -19,9 +20,7 @@ pub struct CodeEmitter<'a> {
     alloc: &'a RegAlloc,
     body: &'a MirBody,
     interner: &'a Interner,
-    struct_sizes: &'a StructSizes,
-    field_offsets: &'a StructFieldOffsets,
-    field_types: &'a StructFieldTypes,
+    layouts: &'a Layouts,
     block_labels: Vec<Label>,
     /// The functions of this program. They come before builtins of that name.
     own_functions: &'a HashSet<Symbol>,
@@ -34,12 +33,10 @@ impl<'a> CodeEmitter<'a> {
         body: &MirBody,
         alloc: &RegAlloc,
         interner: &Interner,
-        struct_sizes: &StructSizes,
-        field_offsets: &StructFieldOffsets,
-        field_types: &StructFieldTypes,
+        layouts: &Layouts,
     ) -> (Vec<u8>, Vec<Relocation>) {
         let none = HashSet::new();
-        Self::emit_fn_among(body, alloc, interner, struct_sizes, field_offsets, field_types, &none)
+        Self::emit_fn_among(body, alloc, interner, layouts, &none)
     }
 
     /// Like `emit_fn`, for a program that consists of these functions.
@@ -47,9 +44,7 @@ impl<'a> CodeEmitter<'a> {
         body: &MirBody,
         alloc: &RegAlloc,
         interner: &Interner,
-        struct_sizes: &StructSizes,
-        field_offsets: &StructFieldOffsets,
-        field_types: &StructFieldTypes,
+        layouts: &Layouts,
         own_functions: &HashSet<Symbol>,
     ) -> (Vec<u8>, Vec<Relocation>) {
         let mut asm = X86Assembler::new();
@@ -64,9 +59,7 @@ impl<'a> CodeEmitter<'a> {
             alloc,
             body,
             interner,
-            struct_sizes,
-            field_offsets,
-            field_types,
+            layouts,
             block_labels,
             own_functions,
             literals: Vec::new(),
@@ -90,110 +83,14 @@ impl<'a> CodeEmitter<'a> {
         (emitter.asm.code().to_vec(), relocations)
     }
 
-    /// Get the byte offset of a field within its parent struct.
-    /// Walks the projection chain up to the Field to determine the struct type.
-    fn substitute_params(ty: &TyKind, substs: &[TyKind]) -> TyKind {
-        match ty {
-            TyKind::Param(idx) => substs
-                .get(*idx as usize)
-                .cloned()
-                .unwrap_or_else(|| ty.clone()),
-            TyKind::Ref(inner, m) => {
-                TyKind::Ref(Box::new(Self::substitute_params(inner, substs)), *m)
+    /// The distance of the field that this step of a place names from the
+    /// beginning of the value it belongs to.
+    fn field_byte_offset(&self, place: &Place, step: usize) -> i32 {
+        match &place.projections[step] {
+            Projection::Field(index) => {
+                self.layouts.field_offset(&self.projection_ty_before(place, step), *index)
             }
-            TyKind::RawPtr(inner, m) => {
-                TyKind::RawPtr(Box::new(Self::substitute_params(inner, substs)), *m)
-            }
-            TyKind::Tuple(items) => TyKind::Tuple(
-                items
-                    .iter()
-                    .map(|item| Self::substitute_params(item, substs))
-                    .collect(),
-            ),
-            TyKind::Array(inner, len) => {
-                TyKind::Array(Box::new(Self::substitute_params(inner, substs)), *len)
-            }
-            TyKind::Slice(inner) => TyKind::Slice(Box::new(Self::substitute_params(inner, substs))),
-            TyKind::Adt(def_id, args) => TyKind::Adt(
-                *def_id,
-                args.iter()
-                    .map(|arg| Self::substitute_params(arg, substs))
-                    .collect(),
-            ),
-            TyKind::FnDef(def_id, args) => TyKind::FnDef(
-                *def_id,
-                args.iter()
-                    .map(|arg| Self::substitute_params(arg, substs))
-                    .collect(),
-            ),
-            TyKind::FnPtr(params, ret) => TyKind::FnPtr(
-                params
-                    .iter()
-                    .map(|param| Self::substitute_params(param, substs))
-                    .collect(),
-                Box::new(Self::substitute_params(ret, substs)),
-            ),
-            TyKind::Projection(self_ty, trait_def, assoc) => TyKind::Projection(
-                Box::new(Self::substitute_params(self_ty, substs)),
-                *trait_def,
-                *assoc,
-            ),
-            _ => ty.clone(),
-        }
-    }
-
-    fn adt_field_ty(&self, def_id: DefId, substs: &[TyKind], field_idx: usize) -> TyKind {
-        self.field_types
-            .get(&def_id)
-            .and_then(|fields| fields.get(field_idx))
-            .map(|ty| Self::substitute_params(ty, substs))
-            .unwrap_or(TyKind::Error)
-    }
-
-    fn field_byte_offset(&self, place: &Place, field_proj_index: usize) -> i32 {
-        let field_idx = match &place.projections[field_proj_index] {
-            Projection::Field(idx) => *idx,
-            _ => return 0,
-        };
-        // Walk type through projections up to (but not including) the Field
-        let mut ty = self.body.locals[place.local.0].ty.clone();
-        for proj in &place.projections[..field_proj_index] {
-            match proj {
-                Projection::Deref => {
-                    ty = match ty {
-                        TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => *inner,
-                        _ => ty,
-                    };
-                }
-                Projection::Field(idx) => {
-                    ty = match &ty {
-                        TyKind::Adt(def_id, substs) => self.adt_field_ty(*def_id, substs, *idx),
-                        TyKind::Tuple(elems) => elems.get(*idx).cloned().unwrap_or(TyKind::Error),
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Index(_) => {
-                    ty = match ty {
-                        TyKind::Array(elem, _) => *elem,
-                        _ => TyKind::Error,
-                    };
-                }
-            }
-        }
-        // Now ty is the struct type at the point of the Field projection
-        match &ty {
-            TyKind::Adt(def_id, _) => {
-                if let Some(offsets) = self.field_offsets.get(def_id) {
-                    offsets
-                        .get(field_idx)
-                        .copied()
-                        .unwrap_or(field_idx as i32 * 8)
-                } else {
-                    field_idx as i32 * 8
-                }
-            }
-            TyKind::Tuple(elems) => regalloc::tuple_offset(elems, field_idx, self.struct_sizes),
-            _ => field_idx as i32 * 8,
+            _ => 0,
         }
     }
 
@@ -201,65 +98,27 @@ impl<'a> CodeEmitter<'a> {
         ((size.max(1) + 7) / 8) as usize
     }
 
-    fn projection_ty_before(&self, place: &Place, projection_index: usize) -> TyKind {
+    /// The type of a place after some of its steps.
+    fn projection_ty_before(&self, place: &Place, steps: usize) -> TyKind {
         let mut ty = self.body.locals[place.local.0].ty.clone();
-        for proj in &place.projections[..projection_index] {
-            match proj {
-                Projection::Deref => {
-                    ty = match ty {
-                        TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => *inner,
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Field(idx) => {
-                    ty = match ty {
-                        TyKind::Tuple(elems) => elems.get(*idx).cloned().unwrap_or(TyKind::Error),
-                        TyKind::Adt(def_id, substs) => self.adt_field_ty(def_id, &substs, *idx),
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Index(_) => {
-                    ty = match ty {
-                        TyKind::Array(elem, _) | TyKind::Slice(elem) => *elem,
-                        _ => TyKind::Error,
-                    };
-                }
-            }
+        for step in &place.projections[..steps] {
+            ty = match (step, ty) {
+                (Projection::Deref, TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _)) => *inner,
+                (Projection::Field(index), ty) => self.layouts.field_type(&ty, *index),
+                (Projection::Index(_), TyKind::Array(elem, _) | TyKind::Slice(elem)) => *elem,
+                _ => TyKind::Error,
+            };
         }
         ty
     }
 
     fn projection_value_ty(&self, place: &Place) -> TyKind {
-        let mut ty = self.body.locals[place.local.0].ty.clone();
-        for proj in &place.projections {
-            match proj {
-                Projection::Deref => {
-                    ty = match ty {
-                        TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => *inner,
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Field(idx) => {
-                    ty = match ty {
-                        TyKind::Tuple(elems) => elems.get(*idx).cloned().unwrap_or(TyKind::Error),
-                        TyKind::Adt(def_id, substs) => self.adt_field_ty(def_id, &substs, *idx),
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Index(_) => {
-                    ty = match ty {
-                        TyKind::Array(elem, _) | TyKind::Slice(elem) => *elem,
-                        _ => TyKind::Error,
-                    };
-                }
-            }
-        }
-        ty
+        self.projection_ty_before(place, place.projections.len())
     }
 
     fn index_stride(&self, place: &Place, projection_index: usize) -> i32 {
         match self.projection_ty_before(place, projection_index) {
-            TyKind::Array(elem, _) | TyKind::Slice(elem) => regalloc::ty_layout_size(&elem, self.struct_sizes).max(1),
+            TyKind::Array(elem, _) | TyKind::Slice(elem) => self.layouts.exact_size(&elem).max(1),
             _ => 8,
         }
     }
@@ -268,12 +127,12 @@ impl<'a> CodeEmitter<'a> {
         if place.projections.is_empty() {
             self.alloc.local_sizes[place.local.0]
         } else {
-            regalloc::ty_layout_size(&self.projection_value_ty(place), self.struct_sizes).max(1)
+            self.layouts.exact_size(&self.projection_value_ty(place)).max(1)
         }
     }
 
     fn ty_layout_size(&self, ty: &TyKind) -> i32 {
-        regalloc::ty_layout_size(ty, self.struct_sizes).max(1)
+        self.layouts.exact_size(ty).max(1)
     }
 
     fn aggregate_field_layout(
@@ -281,22 +140,17 @@ impl<'a> CodeEmitter<'a> {
         place: &Place,
         agg_kind: &AggregateKind,
         field_idx: usize,
+        operand: &Operand,
     ) -> (i32, i32) {
         match agg_kind {
-            AggregateKind::Adt(def_id, _) => {
-                let offset = self
-                    .field_offsets
-                    .get(def_id)
-                    .and_then(|offs| offs.get(field_idx))
-                    .copied()
-                    .unwrap_or((field_idx as i32) * 8);
-                let size = self
-                    .field_types
-                    .get(def_id)
-                    .and_then(|fields| fields.get(field_idx))
-                    .map(|ty| self.ty_layout_size(ty))
-                    .unwrap_or(8);
-                (offset, size)
+            AggregateKind::Adt(..) => {
+                let ty = &self.body.locals[place.local.0].ty;
+                let size = match self.layouts.field_type(ty, field_idx) {
+                    // The fields of an enum are as large as their values.
+                    TyKind::Error => self.layouts.size(&self.operand_ty(operand)),
+                    field => self.ty_layout_size(&field),
+                };
+                (self.layouts.field_offset(ty, field_idx), size)
             }
             AggregateKind::Array => {
                 let elem_size = match &self.body.locals[place.local.0].ty {
@@ -307,7 +161,7 @@ impl<'a> CodeEmitter<'a> {
             }
             AggregateKind::Tuple => {
                 if let TyKind::Tuple(elems) = &self.body.locals[place.local.0].ty {
-                    let offset = regalloc::tuple_offset(elems, field_idx, self.struct_sizes);
+                    let offset = self.layouts.field_offset(&TyKind::Tuple(elems.clone()), field_idx);
                     let size = elems
                         .get(field_idx)
                         .map(|ty| self.ty_layout_size(ty))
@@ -723,7 +577,7 @@ impl<'a> CodeEmitter<'a> {
                         let base_slot = self.alloc.stack_slots[place.local.0];
                         for (i, op) in operands.iter().enumerate() {
                             let (field_off, field_size) =
-                                self.aggregate_field_layout(place, agg_kind, i);
+                                self.aggregate_field_layout(place, agg_kind, i, op);
                             self.store_operand_to_stack_offset(
                                 op,
                                 Reg::RBP,
@@ -1249,7 +1103,7 @@ impl<'a> CodeEmitter<'a> {
             }
             "from_ne_bytes" | "from_le_bytes" | "from_be_bytes" => {
                 let size =
-                    regalloc::ty_layout_size(&self.body.locals[dest.local.0].ty, self.struct_sizes)
+                    self.layouts.exact_size(&self.body.locals[dest.local.0].ty)
                         .clamp(1, 8);
                 self.emit_primitive_from_ne_bytes(args, dest, size, false);
                 true
@@ -1259,7 +1113,7 @@ impl<'a> CodeEmitter<'a> {
                 || s.ends_with("::from_be_bytes") =>
             {
                 let size =
-                    regalloc::ty_layout_size(&self.body.locals[dest.local.0].ty, self.struct_sizes)
+                    self.layouts.exact_size(&self.body.locals[dest.local.0].ty)
                         .clamp(1, 8);
                 self.emit_primitive_from_ne_bytes(args, dest, size, false);
                 true
@@ -1489,7 +1343,7 @@ impl<'a> CodeEmitter<'a> {
             "size_of" => {
                 let bytes = match func_ty {
                     TyKind::FnDef(_, types) if types.len() == 1 => {
-                        regalloc::ty_layout_size(&types[0], self.struct_sizes)
+                        self.layouts.exact_size(&types[0])
                     }
                     _ => 8,
                 };
@@ -3270,7 +3124,7 @@ impl<'a> CodeEmitter<'a> {
                 // semantics require invoking the closure once per element; for
                 // now materialize a zeroed aggregate-shaped result.
                 let slot = self.alloc.stack_slots[dest.local.0];
-                let size = regalloc::ty_size(&self.body.locals[dest.local.0].ty, self.struct_sizes)
+                let size = self.layouts.size(&self.body.locals[dest.local.0].ty)
                     .max(8) as usize;
                 self.asm.xor_rr(Reg::RAX, Reg::RAX);
                 for off in (0..size).step_by(8) {

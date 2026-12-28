@@ -1,3 +1,4 @@
+use anyrc::codegen::layout::Layouts;
 use anyrc::codegen::emit::CodeEmitter;
 use anyrc::codegen::regalloc;
 use anyrc::hir_lower::LoweringContext;
@@ -26,18 +27,14 @@ fn compile_to_object(src: &str) -> Vec<u8> {
     let mut text_data = Vec::new();
     let mut symbols = Vec::new();
 
-    let struct_sizes = regalloc::StructSizes::new();
-    let field_offsets = regalloc::StructFieldOffsets::new();
-    let field_types = regalloc::StructFieldTypes::new();
+    let layouts = Layouts::new();
     for body in &bodies {
-        let alloc = regalloc::allocate(body, &struct_sizes);
+        let alloc = regalloc::allocate(body, &layouts);
         let (code, _relocs) = CodeEmitter::emit_fn(
             body,
             &alloc,
             &interner,
-            &struct_sizes,
-            &field_offsets,
-            &field_types,
+            &layouts,
         );
         let fn_offset = text_data.len() as u64;
         let fn_size = code.len() as u64;

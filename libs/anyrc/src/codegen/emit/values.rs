@@ -4,6 +4,7 @@
 //! extended by their sign or with zeros. In memory only as many bytes as the
 //! type has are valid, so every value is loaded by its type.
 use super::CodeEmitter;
+use crate::codegen::layout::Layouts;
 use crate::codegen::x86asm::{CondCode, Reg};
 use crate::mir::*;
 use crate::prelude::*;
@@ -21,7 +22,7 @@ pub(super) fn is_signed(ty: &TyKind) -> bool {
 fn number_size(ty: &TyKind) -> Option<i32> {
     match ty {
         TyKind::Int(_) | TyKind::Uint(_) | TyKind::Bool | TyKind::Char => {
-            Some(crate::codegen::regalloc::ty_layout_size(ty, &Default::default()))
+            Some(Layouts::default().exact_size(ty))
         }
         _ => None,
     }

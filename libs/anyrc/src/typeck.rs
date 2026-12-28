@@ -137,6 +137,8 @@ pub struct TypeckResult {
     pub trait_default_methods: HashMap<DefId, bool>,
     /// ADTs known to be Copy through derives or impls.
     pub copy_types: HashSet<DefId>,
+    /// The fields of all types, for their places in memory
+    pub layouts: crate::codegen::layout::Layouts,
 }
 
 #[derive(Debug, Clone)]
@@ -603,6 +605,7 @@ impl<'a> TypeChecker<'a> {
         }
 
         TypeckResult {
+            layouts: self.layouts(),
             expr_types,
             local_types,
             struct_defs: core::mem::take(&mut self.struct_defs),

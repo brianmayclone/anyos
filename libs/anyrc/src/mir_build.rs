@@ -4111,43 +4111,7 @@ impl<'a> MirBuilder<'a> {
     }
 
     fn estimate_ty_size(&self, ty: &TyKind) -> usize {
-        match ty {
-            TyKind::Bool => 1,
-            TyKind::Char => 4,
-            TyKind::Int(IntTy::I8) | TyKind::Uint(UintTy::U8) => 1,
-            TyKind::Int(IntTy::I16) | TyKind::Uint(UintTy::U16) => 2,
-            TyKind::Int(IntTy::I32) | TyKind::Uint(UintTy::U32) | TyKind::Float(FloatTy::F32) => 4,
-            TyKind::Int(IntTy::I64)
-            | TyKind::Int(IntTy::Isize)
-            | TyKind::Uint(UintTy::U64)
-            | TyKind::Uint(UintTy::Usize)
-            | TyKind::Float(FloatTy::F64)
-            | TyKind::FnDef(_, _)
-            | TyKind::FnPtr(_, _)
-            | TyKind::DynTrait(_) => 8,
-            TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _)
-                if matches!(
-                    inner.as_ref(),
-                    TyKind::Slice(_) | TyKind::Str | TyKind::DynTrait(_)
-                ) =>
-            {
-                16
-            }
-            TyKind::Ref(_, _) | TyKind::RawPtr(_, _) => 8,
-            TyKind::Int(IntTy::I128) | TyKind::Uint(UintTy::U128) => 16,
-            TyKind::Array(inner, n) if *n > (1usize << 30) => self.estimate_ty_size(inner.as_ref()),
-            TyKind::Array(inner, n) => self.estimate_ty_size(inner.as_ref()) * *n,
-            TyKind::Slice(_) | TyKind::Str => 16,
-            TyKind::Projection(_, _, _) => 8,
-            TyKind::Tuple(tys) => tys.iter().map(|ty| self.estimate_ty_size(ty)).sum(),
-            TyKind::Adt(def_id, _) => self
-                .typeck
-                .struct_defs
-                .get(def_id)
-                .map(|fields| fields.iter().map(|(_, ty)| self.estimate_ty_size(ty)).sum())
-                .unwrap_or(8),
-            TyKind::Unit | TyKind::Never | TyKind::Error | TyKind::Infer(_) | TyKind::Param(_) => 0,
-        }
+        self.typeck.layouts.exact_size(ty) as usize
     }
 
     /// Get the field list for a struct type.
