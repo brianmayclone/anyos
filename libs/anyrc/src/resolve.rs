@@ -31,9 +31,13 @@ impl ResolveResult {
     /// An imported constructor can be spelled differently from its variant.
     pub(crate) fn variant_name(&self, id: HirId, path: &HirPath) -> Option<Symbol> {
         self.resolutions.get(&id)
-            .filter(|def| self.variant_to_enum.contains_key(*def))
-            .and_then(|def| self.imported_value_names.get(def).copied())
+            .and_then(|def| self.imported_variant_name(*def))
             .or_else(|| path.segments.last().map(|segment| segment.ident))
+    }
+
+    pub(crate) fn imported_variant_name(&self, def: DefId) -> Option<Symbol> {
+        self.variant_to_enum.get(&def)?;
+        self.imported_value_names.get(&def).copied()
     }
 }
 

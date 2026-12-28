@@ -284,7 +284,7 @@ pub enum HirPattern {
     Tuple(Vec<HirPattern>, Span),
     Slice(Vec<HirPattern>, Span),
     Struct(HirPath, Vec<HirFieldPat>, bool, Span),
-    TupleStruct(HirPath, Vec<HirPattern>, Span),
+    TupleStruct(HirId, HirPath, Vec<HirPattern>, Span),
     Wildcard(Span),
     Rest(Span),
     Ref(Box<HirPattern>, Mutability, Span),

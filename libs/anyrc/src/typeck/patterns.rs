@@ -31,6 +31,9 @@ impl<'a> TypeChecker<'a> {
         match pat {
             HirPattern::Ident(hir_id, _, mutability, sub, _) => {
                 if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
+                    if self.resolve.variant_to_enum.contains_key(&def_id) {
+                        return;
+                    }
                     if *mutability == crate::ast::Mutability::Immutable {
                         self.immutable_bindings.insert(def_id);
                     }
@@ -123,9 +126,9 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
             },
-            HirPattern::TupleStruct(path, pats, _) => match &resolved_ty {
+            HirPattern::TupleStruct(id, path, pats, _) => match &resolved_ty {
                 TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => {
-                    if let Some(field_tys) = self.pattern_variant_tys(path, inner.as_ref()) {
+                    if let Some(field_tys) = self.pattern_variant_tys(*id, path, inner.as_ref()) {
                         for (pat, field_ty) in pats
                             .iter()
                             .filter(|p| !matches!(p, HirPattern::Rest(_)))
@@ -141,7 +144,7 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
                 _ => {
-                    if let Some(field_tys) = self.pattern_variant_tys(path, &ty) {
+                    if let Some(field_tys) = self.pattern_variant_tys(*id, path, &ty) {
                         for (pat, field_ty) in pats
                             .iter()
                             .filter(|p| !matches!(p, HirPattern::Rest(_)))
@@ -204,12 +207,12 @@ impl<'a> TypeChecker<'a> {
         Some(field_tys)
     }
 
-    fn pattern_variant_tys(&self, path: &HirPath, ty: &TyKind) -> Option<Vec<TyKind>> {
+    fn pattern_variant_tys(&self, id: HirId, path: &HirPath, ty: &TyKind) -> Option<Vec<TyKind>> {
         let resolved = self.shallow_resolve(ty.clone());
         let TyKind::Adt(def_id, substs) = resolved else {
             return None;
         };
-        let variant_name = path.segments.last()?.ident;
+        let variant_name = self.resolve.variant_name(id, path)?;
         let variant_str = self.interner.resolve(variant_name);
 
         if self.is_result_def(def_id) {

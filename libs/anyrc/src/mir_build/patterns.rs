@@ -273,9 +273,10 @@ impl<'a> MirBuilder<'a> {
                 let subject = self.look_through(subject);
                 self.fit_fields(pats, &subject, None, fail, names, span);
             }
-            HirPattern::TupleStruct(path, pats, _) => {
+            HirPattern::TupleStruct(id, path, pats, _) => {
                 let subject = self.look_through(subject);
-                let variant = path.segments.last().and_then(|name| self.variant_of(&subject.ty, name.ident));
+                let variant = self.resolve.variant_name(*id, path)
+                    .and_then(|name| self.variant_of(&subject.ty, name));
                 if let Some(variant) = variant {
                     self.fit_variant(&subject, variant, fail, span);
                 }
@@ -322,9 +323,11 @@ impl<'a> MirBuilder<'a> {
         fail: BlockId,
         span: Span,
     ) -> bool {
-        if !self.interner.resolve(name).starts_with(|c: char| c.is_ascii_uppercase()) {
+        let imported = definition.and_then(|id| self.resolve.imported_variant_name(id));
+        if imported.is_none() && !self.interner.resolve(name).starts_with(|c: char| c.is_ascii_uppercase()) {
             return false;
         }
+        let name = imported.unwrap_or(name);
         let subject = self.look_through(subject.clone());
         if let Some(variant) = self.variant_of(&subject.ty, name) {
             self.fit_variant(&subject, variant, fail, span);

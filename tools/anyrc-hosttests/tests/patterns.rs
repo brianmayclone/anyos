@@ -15,6 +15,29 @@ common::runs! {
             use device::State::{Ready as Active, Count as Total};
             value(Active) + value(Total(7))
         }"#;
+    imported_variant_patterns = 127, r#"
+        mod device { pub enum State { Idle, Ready, Count(u32) } }
+        fn value(state: device::State) -> u32 {
+            use device::State::{Ready as Active, Count as Total};
+            match state {
+                Active => 2,
+                Total(n) => n,
+                _ => 1,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            value(device::State::Idle) * 100 + value(device::State::Ready) * 10
+                + value(device::State::Count(7))
+        }"#;
+    imported_variant_lowercase = 13, r#"
+        enum Flag { Off, On }
+        fn value(flag: Flag) -> u32 {
+            use Flag::On as enabled;
+            match flag { enabled => 3, _ => 1 }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            value(Flag::Off) * 10 + value(Flag::On)
+        }"#;
     guard = 21, r#"
         fn kind(v: u32) -> u32 { match v { 0 => 0, n if n > 10 => 2, _ => 1 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { kind(11) * 10 + kind(3) + kind(0) }"#;

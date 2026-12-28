@@ -6,16 +6,17 @@ impl<'a> Resolver<'a> {
     /// Define bindings introduced by a pattern
     pub(super) fn resolve_pattern_binding(&mut self, pat: &HirPattern) {
         match pat {
-            HirPattern::Ident(hir_id, name, _, None, _)
-                if self.interner.resolve(*name).starts_with(|c: char| c.is_ascii_uppercase())
-                    && self.lookup(*name, Namespace::Value).is_some() =>
-            {
-                // A variant or a constant that already exists, not a new name
-                if let Some(definition) = self.lookup(*name, Namespace::Value) {
-                    self.resolutions.insert(*hir_id, definition);
-                }
-            }
             HirPattern::Ident(hir_id, name, _, sub, _) => {
+                if sub.is_none() {
+                    if let Some(definition) = self.lookup(*name, Namespace::Value) {
+                        if self.variant_to_enum.contains_key(&definition)
+                            || self.interner.resolve(*name).starts_with(|c: char| c.is_ascii_uppercase())
+                        {
+                            self.resolutions.insert(*hir_id, definition);
+                            return;
+                        }
+                    }
+                }
                 let did = self.alloc_synthetic_def_id();
                 self.define(*name, Namespace::Value, did);
                 self.resolutions.insert(*hir_id, did);
@@ -35,8 +36,8 @@ impl<'a> Resolver<'a> {
                     self.resolve_pattern_binding(&fp.pat);
                 }
             }
-            HirPattern::TupleStruct(path, pats, _) => {
-                self.resolve_path(path, Namespace::Value, HirId(u32::MAX));
+            HirPattern::TupleStruct(id, path, pats, _) => {
+                self.resolve_path(path, Namespace::Value, *id);
                 for p in pats {
                     self.resolve_pattern_binding(p);
                 }
