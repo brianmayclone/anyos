@@ -110,6 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("--kernel", type=Path, default=build / "kernel.elf")
     parser.add_argument("--image", type=Path, default=build / "anyos.img")
     parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
+    parser.add_argument("--log", type=Path, help="keeps the serial log here")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="wxe-arm64-") as tmp:
         work = Path(tmp)
@@ -122,3 +123,6 @@ if __name__ == "__main__":
                     if "lxe exit:" in line or "wxe" in line.lower() or "panic" in line.lower():
                         print(line, file=sys.stderr)
             raise
+        finally:
+            if options.log and (work / "serial").exists():
+                shutil.copyfile(work / "serial", options.log)

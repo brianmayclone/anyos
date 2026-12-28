@@ -254,7 +254,7 @@ Snapdragon needs much more work per device: clocks, power, keyboard and touchpad
 
 Notes:
 
-- [QEMU supports the hypervisor of Windows on ARM64](https://www.qemu.org/docs/master/system/whpx.html), documented from Windows 11 24H2. That would run anyOS at almost full speed without starting it on the hardware itself. It needs a Windows feature to be switched on, so it is a question for the owner of the computer.
+- [QEMU supports the hypervisor of Windows on ARM64](https://www.qemu.org/docs/master/system/whpx.html), documented from Windows 11 24H2. It runs anyOS at almost full speed without starting it on the hardware itself. The owner of the test computer has switched the Windows feature on. The guest tests use it through `scripts/arm64/whpx`, see [real-processor.md](real-processor.md).
 - Virtual machines *inside* WSL are probably not accelerated on ARM64: WSL [turns this off there](https://github.com/microsoft/WSL/issues/40735), according to a report that quotes its source. To check on the device.
 - [Miri](https://github.com/rust-lang/miri) can show many ordering errors on a PC, for small pieces of Rust.
 - GitHub offers ARM64 computers for public projects. A run per push on this branch could build and test the parts that are normal programs.
