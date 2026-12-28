@@ -29,7 +29,7 @@ static RawPointer raw_pointers[WINDOWS];
 // Registrations describe requested HID top-level collections, regardless
 // of whether a matching device is currently connected. Reserve the first
 // two slots for the mouse and keyboard so dispatch stays constant-time.
-enum { RAW_REGISTRATIONS = 128 };
+enum { RAW_REGISTRATIONS = 128, RAW_SINKS = 0x1100 };
 static RawDevice registration[RAW_REGISTRATIONS];
 
 static unsigned raw_index(const RawDevice *devices, RawDevice d) {
@@ -70,9 +70,12 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             leave();
             return fail(87);
         }
-        // No system-wide hooks or legacy suppression. RIDEV_DEVNOTIFY asks
-        // for news of devices as well; the merged ones never leave.
-        if (d.flags & ~0x2001u) {
+        // No legacy suppression. RIDEV_DEVNOTIFY asks for news of devices as
+        // well; the merged ones never leave. RIDEV_INPUTSINK and
+        // RIDEV_EXINPUTSINK deliver to a hidden window, but only while a
+        // window of this program has the input: no program reads what the
+        // user types into another one.
+        if (d.flags & ~(1u | RAW_SINKS | 0x2000u)) {
             leave();
             return fail(50);
         }
@@ -297,6 +300,7 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
         *s = (RawSlot){.token = token, .tid = tid, .target = target, .input = input};
         queue[count++] = (Message){.tid = tid, .category = 0x400,
             .data = {.h = target, .msg = 0xff, .l = token, .ticks = GetTickCount()}};
+        if (tid != me()) news_tell(tid); // the target waits on a thread of its own
         return;
     }
 }

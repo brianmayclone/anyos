@@ -65,6 +65,11 @@ static int raw_registration_test(uintptr_t h, int interactive) {
     if (RegisterRawInputDevices(devices, 2, size) || GetLastError() != 87 ||
         GetRegisteredRawInputDevices(copy, &count, size) != 2)
         return 0;
+    // A hidden window may ask for the input of the whole program.
+    ProbeRawDevice sink = {1, 6, 0x100, h};
+    if (!RegisterRawInputDevices(&sink, 1, size) ||
+        GetRegisteredRawInputDevices(copy, &count, size) != 2 || copy[1].flags != 0x100 || copy[1].target != h)
+        return 0;
     // Notifications about devices belong to an ordinary registration.
     ProbeRawDevice notify = {1, 2, 0x2000, h};
     if (!RegisterRawInputDevices(&notify, 1, size) ||
