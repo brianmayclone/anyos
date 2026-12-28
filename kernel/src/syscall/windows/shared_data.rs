@@ -135,11 +135,16 @@ pub(crate) fn show(pd: PhysAddr) -> Result<(), &'static str> {
 }
 
 /// What VirtualQuery says about it: start, end, first and current protection,
-/// and the type.
+/// and the type. The rest of the granule is reserved and has no pages.
 pub(crate) fn region(page: u64) -> Option<(u64, u64, u32, u32, u32)> {
     const PAGE_READONLY: u32 = 2;
     const MEM_PRIVATE: u32 = 0x20000;
-    (page == ADDRESS).then_some((ADDRESS, ADDRESS + SIZE, PAGE_READONLY, PAGE_READONLY, MEM_PRIVATE))
+    let (end, protection) = match page.checked_sub(ADDRESS)? {
+        0..SIZE => (ADDRESS + SIZE, PAGE_READONLY),
+        SIZE..GRANULE => (ADDRESS + GRANULE, 0),
+        _ => return None,
+    };
+    Some((ADDRESS, end, PAGE_READONLY, protection, MEM_PRIVATE))
 }
 
 #[cfg(feature = "kunit")]
@@ -156,6 +161,9 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     let entry = foreign::entry(pd, ADDRESS);
     let rights = virtual_mem::PAGE_USER | virtual_mem::PAGE_WRITABLE | virtual_mem::page_nx_flag();
     ctx.expect_true(entry & rights == rights & !virtual_mem::PAGE_WRITABLE, "readable only");
+    let ends = [ADDRESS - 1, ADDRESS, ADDRESS + SIZE, ADDRESS + GRANULE].map(|page| region(page).map(|r| (r.1, r.3)));
+    let expected = [None, Some((ADDRESS + SIZE, 2)), Some((ADDRESS + GRANULE, 0)), None];
+    ctx.expect_true(ends == expected, "one page to read, the rest reserved");
     let word = |at: usize| PAGE.0[at / 4].load(Ordering::Acquire);
     let time = |at: usize| u64::from(word(at + 4)) << 32 | u64::from(word(at));
     ctx.expect_true(word(MAJOR_VERSION) == 10 && word(BUILD_NUMBER) == 19041, "version");
