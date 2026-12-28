@@ -32,7 +32,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
 | wxe-watch.exe | Directory additions, removal and cancellation via IOCP |
 | wxe-term.exe | Console handles, modes, titles, code page and screen state |
-| wxe-events.exe | Ctrl+C and Ctrl+Break: order of the handlers, process groups, a handler set in DllMain, and one that hangs. Ends with 0 |
+| wxe-events.exe | Ctrl+C and Ctrl+Break: order of the handlers, process groups, restricted children, a handler set in DllMain, and one that hangs. Ends with 0 |
 | wxe-heap.exe | Process and private heaps, enumeration, limits, locking and destruction |
 | wxe-fiber.exe | Repeated stack switches, stack bounds and fiber-local callbacks |
 | wxe-fiberseh.exe | Catch a software exception inside a fiber via the vcruntime140 SEH handler |
@@ -44,7 +44,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-streams.exe | Named pipes as standard streams of a child, found in its process parameters |
 | wxe-fileinfo.exe | NtQueryInformationFile against the Win32 answers for the same file, with a cut name |
 | wxe-files.exe | File operations, volume and device queries, machine name, version predicates and growable unwind tables |
-| wxe-registry.exe | Registry write and read |
+| wxe-registry.exe | Registry write and read, restricted token SID and handle lifetime |
 | wxe-gitapi.exe | Service queries, in-memory ACL, NT file status codes and CRT process launch via wxe-child.exe |
 | wxe-random.exe | CryptoAPI provider lifetime, RNG, hashes, HMAC, PBKDF2 and AES-CBC decryption |
 | wxe-loopback.exe | Only with the optional curl installation on a disposable disk |
@@ -135,6 +135,13 @@ The test also checks MEM_RESERVE on the remaining 15 pages through
 0x7ffeffff. ReadProcessMemory must return all 64 feature bytes from a
 suspended wxe-child.exe and match the local copy.
 
+The console event test runs the shared restricted-token cases. A child
+started by CreateProcessAsUserW with a LUA token must be denied access
+to an unrestricted console group and can signal its own restricted child.
+The runtime accepts only primary tokens for the current process identity.
+The registry test checks a separate token with a restricting SID and
+verifies that the original token remains unchanged.
+
 The keyboard test loads all five DLLs by name. It compares character
 rows and modifier levels with explicit layout handles and expected Unicode
 values. It leaves the active layout unchanged. Physical scan codes still
@@ -174,8 +181,8 @@ also includes additional imports, so some missing counts have increased.
 | msvcrt | 388 | 306 |
 | ucrtbase | 260 | 310 |
 | vcruntime140 | 15 | 12 |
-| api-ms-win-* | 764 | 323 |
-| advapi32 | 269 | 201 |
+| api-ms-win-* | 764 | 322 |
+| advapi32 | 269 | 198 |
 | ole32 | 123 | 94 |
 | shlwapi | 115 | 88 |
 | shell32 | 78 | 70 |
@@ -183,7 +190,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 4357 |
+| All manifest entries including unchanged DLLs | 5657 | 4353 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

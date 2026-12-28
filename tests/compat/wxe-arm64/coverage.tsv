@@ -1,5 +1,5 @@
 DLL	missing_before	missing_after	resolved	link_scripts
-advapi32.dll	269	201	68	50
+advapi32.dll	269	198	71	50
 api-ms-win-appmodel-runtime-l1-1-0.dll	10	10	0	0
 api-ms-win-appmodel-runtime-l1-1-2.dll	12	12	0	0
 api-ms-win-core-com-l1-1-0.dll	26	12	14	0
@@ -57,7 +57,7 @@ api-ms-win-crt-utility-l1-1-0.dll	11	0	11	1
 api-ms-win-ntuser-sysparams-l1-1-0.dll	4	3	1	0
 api-ms-win-power-base-l1-1-0.dll	2	2	0	0
 api-ms-win-power-setting-l1-1-0.dll	2	2	0	0
-api-ms-win-security-base-l1-1-0.dll	16	5	11	0
+api-ms-win-security-base-l1-1-0.dll	16	4	12	0
 api-ms-win-security-systemfunctions-l1-1-0.dll	1	0	1	0
 api-ms-win-shcore-obsolete-l1-1-0.dll	1	1	0	0
 api-ms-win-shcore-scaling-l1-1-1.dll	4	4	0	0

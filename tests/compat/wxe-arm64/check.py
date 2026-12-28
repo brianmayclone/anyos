@@ -215,7 +215,9 @@ IMPORTS = {
         CancelIo CancelIoEx CloseHandle CreateDirectoryW CreateEventW CreateFileW CreateIoCompletionPort
         DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
         ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
-    "wxe-events.exe": {"kernel32.dll": set("""
+    "wxe-events.exe": {
+        "advapi32.dll": {"OpenProcessToken", "CreateRestrictedToken", "CreateProcessAsUserW"},
+        "kernel32.dll": set("""
         CloseHandle CreateEventW CreateProcessW CreateToolhelp32Snapshot ExitProcess ExitThread
         GenerateConsoleCtrlEvent GetCommandLineW GetCurrentProcessId GetExitCodeProcess GetLastError
         GetModuleFileNameW GetStdHandle GetTickCount LoadLibraryW Process32FirstW Process32NextW
@@ -275,10 +277,10 @@ IMPORTS = {
         WaitForMultipleObjects GetThreadId GetExitCodeThread ReadFile CloseHandle ExitProcess""".split())},
     "wxe-registry.exe": {
         "advapi32.dll": set("""
-            GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW
+            CreateRestrictedToken IsTokenRestricted EqualSid GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW
             RegDeleteKeyW RegDeleteValueW RegGetValueW RegOpenKeyExW RegQueryValueExW
             RegSetValueExW""".split()),
-        "kernel32.dll": {"CloseHandle", "ExitProcess"},
+        "kernel32.dll": {"CloseHandle", "ExitProcess", "GetLastError"},
     },
     "wxe-random.exe": {
         "bcrypt.dll": set("""BCryptGenRandom BCryptOpenAlgorithmProvider BCryptCloseAlgorithmProvider
@@ -359,7 +361,7 @@ IMPORTS = {
     "advapi32.dll": {
         "secur32.dll": {"GetUserNameW"},
         "kernel32.dll": set("""
-            GetEnvironmentVariableW GetComputerNameW GetFileAttributesW WideCharToMultiByte
+            WxeCreateProcessWithLimits GetEnvironmentVariableW GetComputerNameW GetFileAttributesW WideCharToMultiByte
             CloseHandle CreateDirectoryW CreateFileW GetLastError GetSystemTimeAsFileTime
             MultiByteToWideChar ReadFile SetEndOfFile SetFilePointer WriteFile
             GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
