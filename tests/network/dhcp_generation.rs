@@ -29,6 +29,20 @@ fn physical_generation() -> u64 {
 fn physical_snapshot() -> (types::MacAddr, u64) {
     (types::MacAddr([2, 1, 2, 3, 4, 5]), physical_generation())
 }
+/// One adapter. Its generation ends when it changes its role.
+mod links {
+    use super::types::NetConfig;
+    pub fn alive(generation: u64) -> bool {
+        super::physical_generation() == generation
+    }
+    pub fn config(generation: u64) -> Option<NetConfig> {
+        alive(generation).then(|| {
+            let mut cfg = NetConfig::new();
+            cfg.mac = super::physical_snapshot().0;
+            cfg
+        })
+    }
+}
 fn poll() {}
 fn wait_for_poll_progress() {}
 

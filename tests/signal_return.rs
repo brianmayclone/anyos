@@ -55,8 +55,8 @@ impl Identity {
     fn is_init(&self, _: u32) -> bool {
         false
     }
-    fn display(&self, _: bool, id: u16) -> u16 {
-        id
+    fn shown(&self, _: bool, id: u16) -> u32 {
+        id.into()
     }
 }
 mod arch {
@@ -128,6 +128,12 @@ impl Default for SignalState {
     }
 }
 #[derive(Default)]
+struct Job {
+    pgid: u32,
+    sid: u32,
+    detached: bool,
+}
+#[derive(Default)]
 struct Thread {
     worker_start: WorkerStart,
     abi: Abi,
@@ -150,6 +156,11 @@ struct Thread {
     parent_tid: u32,
     wake_at_tick: Option<u32>,
     exit_waiter_tid: Option<u32>,
+    signal_wait: u64,
+    signal_wake: bool,
+    unwatched_helper: bool,
+    linux_job: Job,
+    linux_stopped: bool,
 }
 impl Thread {
     fn retirement_requested(&self) -> bool {
@@ -167,7 +178,7 @@ impl Queue {
     }
 }
 struct Scheduler {
-    threads: Vec<Thread>,
+    threads: Vec<Box<Thread>>,
     per_cpu: Vec<Cpu>,
 }
 impl Scheduler {
@@ -175,13 +186,20 @@ impl Scheduler {
         self.threads.iter().position(|t| t.tid == id)
     }
     fn thread_by_tid(&self, id: u32) -> Option<&Thread> {
-        self.threads.get(self.find_idx(id)?)
+        self.threads.get(self.find_idx(id)?).map(|t| &**t)
     }
     fn thread_by_tid_mut(&mut self, id: u32) -> Option<&mut Thread> {
         let i = self.find_idx(id)?;
-        self.threads.get_mut(i)
+        self.threads.get_mut(i).map(|t| &mut **t)
     }
     fn linux_adopter(&self, _: usize) -> Option<u32> {
+        unreachable!()
+    }
+    // Job control has tests of its own in the kernel.
+    fn linux_job_signal(&mut self, _: usize, _: u32) -> bool {
+        false
+    }
+    fn linux_set_stopped(&mut self, _: usize, _: Option<u32>) {
         unreachable!()
     }
 
@@ -231,6 +249,7 @@ fn invalidate_across_cpus_and_abis() {
                 pty_id: 7,
                 ..Thread::default()
             })
+            .map(Box::new)
             .collect(),
         per_cpu: (0..CPUS)
             .map(|cpu| Cpu {
@@ -395,15 +414,16 @@ fn linux_cancellation_does_not_alias_zero_or_jump_the_queue() {
         pid: 7,
         uid: 8,
         status: 0,
+        value: 0,
     };
     state.send(32);
     state.enqueue(0, info, true);
-    state.enqueue(33, info, true);
+    state.enqueue(65, info, true);
     assert_eq!(state.pending(), 0);
     state.enqueue(32, info, true);
     state.enqueue(SIGUSR1, info, true);
     assert_eq!(state.dequeue(), Some(SIGUSR1));
-    state.blocked = 1;
+    state.blocked = signal_bit(32);
     assert!(!state.interrupts_io());
     assert_eq!(state.dequeue(), None);
     state.blocked = 0;

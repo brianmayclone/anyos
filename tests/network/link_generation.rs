@@ -46,6 +46,9 @@ mod drivers {
             SENT.fetch_add(1, Ordering::SeqCst);
             true
         }
+        pub fn transmit_from(_: [u8; 6], _: &[u8]) -> bool {
+            false // the adapter of the old identity is gone
+        }
     }
 }
 
@@ -83,11 +86,28 @@ mod namespace {
         }
     }
 }
+/// One adapter. Its generation ends when it changes its role.
+mod links {
+    use super::*;
+    pub type Neighbors = alloc::collections::BTreeMap<u32, (MacAddr, u32)>;
+    pub fn alive(generation: u64) -> bool {
+        physical_generation() == generation
+    }
+    pub fn config(generation: u64) -> Option<NetConfig> {
+        alive(generation).then(super::config)
+    }
+    pub fn neighbor(generation: u64, ip: Ipv4Addr) -> Option<MacAddr> {
+        alive(generation).then(|| arp::lookup(ip)).flatten()
+    }
+    pub fn learn(_: [u8; 6], _: Ipv4Addr, _: MacAddr) -> Option<(NetConfig, u64)> {
+        None
+    }
+}
 mod forward {
     pub fn resolved(_: super::Ipv4Addr, _: super::MacAddr) {}
 }
 mod ipv4 {
-    pub fn handle_ipv4(_: &[u8], _: super::MacAddr, _: super::MacAddr) {}
+    pub fn handle_ipv4(_: &[u8], _: super::MacAddr, _: super::MacAddr, _: Option<[u8; 6]>) {}
 }
 mod icmpv6 {
     use super::*;

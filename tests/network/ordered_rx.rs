@@ -30,6 +30,7 @@ mod drivers {
         pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
             out.append(&mut crate::IN.lock().unwrap());
         }
+        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {}
     }
 }
 
@@ -39,7 +40,8 @@ mod primary_rx;
 mod ethernet {
     use super::{primary_rx::poll_primary_rx, IN, SEEN};
 
-    pub fn handle_frame(frame: &[u8]) {
+    pub fn handle_frame_at(frame: &[u8], at: Option<[u8; 6]>) {
+        assert_eq!(at, None);
         SEEN.lock().unwrap().push(frame[0]);
         if frame[0] == 1 {
             assert!(!super::primary_rx::switch_idle(|| true));
