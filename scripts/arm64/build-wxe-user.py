@@ -13,7 +13,7 @@ src = repo / 'libs/libwxecore'
 arm = src / 'arm64'
 sys.path.insert(0, str(arm))
 from ui_build import build_ui, ui_services
-from kernel_build import KERNEL, kernel
+from kernel_build import KERNEL, kernel, contracts, contract_probe
 
 target = 'aarch64-pc-windows-msvc'
 cc = ['clang', '-target', target, '-O2', '-ffreestanding', '-fno-builtin',
@@ -178,6 +178,15 @@ def build(work, out, runtime_only=False):
 
 def build_probes(work, images):
     tests = repo / 'tests/compat/wxe-arm64'
+    contract_probe(work, run)
+    probes = {'base': ['contract', 'kernelbase']}
+    for name, libs in probes.items():
+        obj = work / (name + '-probe.obj')
+        run(*cc, tests / (name + '.c'), '-o', obj)
+        exe = work / ('wxe-' + name + '.exe')
+        run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
+            *(work / (lib + '.lib') for lib in libs))
+        images[exe.stem] = exe
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
         obj = work / ('wxe-' + name + '.obj')
         run(*cc, '-fms-extensions', '-fexceptions', *defines, tests / 'library.c', '-o', obj)
@@ -228,6 +237,7 @@ def publish(images, out, runtime_only):
     if runtime_only:
         return
     expected = {(dll.lower(), e) for dll, e, _ in manifest}
+    available.update(contracts(repo, expected, available))
     missing = [f'{dll}.dll!{e}' for dll, e in sorted(expected - available)]
     (out / 'missing.txt').write_text('\n'.join(missing) + '\n')
 

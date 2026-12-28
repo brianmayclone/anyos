@@ -180,6 +180,13 @@ IMPORTS = {
     },
     "wxe-calls.exe": {"ntdll.dll": {"NtCreateFile", "NtWriteFile", "NtClose", "NtQuerySystemTime", "NtContinue",
                                     "NtRaiseException", "NtTerminateProcess"}},
+    "wxe-base.exe": {
+        "api-ms-win-core-sysinfo-l1-1-0.dll": {"GetSystemTime"},
+        "kernelbase.dll": set("""
+            CloseHandle CompareStringW CreateFileMappingW ExitProcess FileTimeToSystemTime
+            GetDriveTypeW GetTempPathW GetVersionExW MapViewOfFile SystemTimeToFileTime
+            UnmapViewOfFile""".split()),
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
@@ -228,7 +235,8 @@ def check_imports(folder):
         raise SystemExit(f"ntdll.dll lacks {sorted(missing)}")
     for image, deps in IMPORTS.items():
         for dll, names in deps.items():
-            missing = names - exports[dll]
+            host = {"api-ms-win-core-sysinfo-l1-1-0.dll": "kernel32.dll"}.get(dll, dll)
+            missing = names - exports[host]
             if missing:
                 raise SystemExit(f"{image}: {dll} lacks {sorted(missing)}")
 

@@ -48,3 +48,28 @@ def kernel(work, src, cc, run):
         run(sys.executable, '-B', src / 'win32' / (name + '.py'), work / (name + '.inc'))
     shared(work, src, cc, run, 'common', ['kernel64', 'strings', 'win32/calendar',
                                          'win32/codepages', 'win32/nls'], KERNEL)
+
+
+def contract_probe(work, run):
+    # Force a real API-set import, without installing a duplicate host DLL.
+    definition = work / 'contract.def'
+    definition.write_text('LIBRARY api-ms-win-core-sysinfo-l1-1-0.dll\nEXPORTS\nGetSystemTime\n')
+    run('llvm-dlltool', '-m', 'arm64', '-d', definition, '-l', work / 'contract.lib')
+
+
+def contracts(repo, expected, available):
+    # Fileless API sets resolve by family, not by the DLL in the Intel route.
+    source = (repo / 'kernel/src/task/loader/windows/api_set.rs').read_text()
+    hosts = re.findall(r'\("([\w-]+)", "(\w+)\.dll"\)', source)
+    for dll, name in expected:
+        match = re.fullmatch(r'api-ms-win-(.+)-l([1-3])-([0-4])-\d{1,2}', dll)
+        if not match:
+            continue
+        family, major, minor = match.groups()
+        if family.startswith('crt-') and (major, minor) != ('1', '1'):
+            continue
+        for prefix, host in hosts:
+            if family == prefix or family.startswith(prefix + '-'):
+                if (host, name) in available:
+                    yield dll, name
+                break
