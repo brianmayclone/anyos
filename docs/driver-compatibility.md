@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 10 · VM 39 · Host 76 · Unknown 171
+Hardware 10 · VM 40 · Host 75 · Unknown 171
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2575,7 +2575,7 @@ Host events, capability reporting and absolute pointer input. Suspend to RAM: no
 | Driver | Basis | Bus | Present | In image | Redistribution | Tested | Stable |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [ACPI battery](#driver-power-battery) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
-| [ACPI fan](#driver-power-fan) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
+| [ACPI fan](#driver-power-fan) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
 | [Lid, power button and sleep button](#driver-power-buttons) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
 | [Panel brightness](#driver-power-backlight) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
 | [System sleep (S0 and S3)](#driver-power-sleep) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
@@ -2593,7 +2593,7 @@ Battery discovery, status, charge and capacity through firmware methods. Embedde
 <a id="driver-power-fan"></a>
 ### ACPI fan
 
-Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Host fixtures distinguish stopped, absent and unknown speeds, reject incomplete packages and count duplicate matches once. No fan control or physical speed verification (#1135, #1030).
+Passive ACPI discovery via _HID or a literal _CID string, EISA ID or package. Host fixtures distinguish stopped, absent and unknown speeds, reject incomplete packages and count duplicate matches once. Kernel 0.6.7987 on VM 0.6.7900 returned 4660 rpm for a simulated direct ID and 0 rpm for a simulated compatible ID. No fan control or physical speed verification (#1135, #1030).
 
 - **Models** `PNP0C0B`
 - **License** MIT
