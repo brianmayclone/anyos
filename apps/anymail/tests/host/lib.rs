@@ -1,5 +1,18 @@
 extern crate alloc;
 
+// The production composer reads the guest clock for Date and Message-ID.
+#[cfg(test)]
+extern crate self as anyos_std;
+#[cfg(test)]
+pub mod sys {
+    pub fn time(buf: &mut [u8]) {
+        buf.copy_from_slice(&[0xea, 7, 1, 2, 12, 0, 0, 0]);
+    }
+}
+#[cfg(test)]
+#[path = "../../src/mail/compose.rs"]
+mod compose;
+
 #[path = "../../src/mail/attach_check.rs"]
 pub mod attach_check;
 #[path = "../../src/mail/base64.rs"]
@@ -18,6 +31,44 @@ pub mod mime;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blind_recipients_round_trip_in_drafts_only() {
+        use rfc2822::EmailAddress;
+        let from = EmailAddress::new("author@example.invalid");
+        let blind = [EmailAddress::new("blind@example.invalid")];
+        for visible in [false, true] {
+            let to = [EmailAddress::new("to@example.invalid")];
+            let cc = [EmailAddress::new("copy@example.invalid")];
+            let n = usize::from(visible);
+            for draft in [false, true] {
+                let extras = compose::Extras {
+                    bcc: if draft { &blind } else { &[] },
+                    ..Default::default()
+                };
+                let bytes = compose::build_message_ex(
+                    &from, &to[..n], &cc[..n], "Subject", "Hello", "", &[], "", "", &extras,
+                );
+                let raw = String::from_utf8_lossy(&bytes);
+                assert_eq!(raw.contains("blind@example.invalid"), draft);
+                let full = mime::parse_message(&bytes);
+                assert_eq!(full.cc.len(), n);
+                assert_eq!(full.bcc.len(), usize::from(draft));
+                if draft {
+                    assert_eq!(full.bcc[0].address, blind[0].address);
+                }
+                let (reply, copies, ..) = compose::prepare_reply(&full, false);
+                assert_eq!(reply[0].address, from.address);
+                assert!(copies.is_empty());
+                let (_, copies, ..) = compose::prepare_reply(&full, true);
+                assert_eq!(copies.len(), 2 * n);
+                assert!(copies.iter().all(|c| c.address != blind[0].address));
+                let (_, body) = compose::prepare_forward(&full);
+                assert!(body.contains("Hello"));
+                assert!(!body.contains("blind@example.invalid"));
+            }
+        }
+    }
 
     #[test]
     fn encoded_words_preserve_space_before_plain_text() {
