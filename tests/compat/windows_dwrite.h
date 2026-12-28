@@ -472,6 +472,10 @@ static int test_gdi_outline(uintptr_t dc, uint16_t a) {
     unsigned m[5], second[5];
     static unsigned char first[4096], next[4096];
     if (!outline || outline(dc,'A',0,m,0,NULL,matrix) == ~0u || !m[0] || !m[1]) return 0;
+    // Change only the horizontal scale. A valid glyph and format must not
+    // silently produce an untransformed mask for an unsupported MAT2.
+    const int stretch_x[4] = {2 * 65536, 0, 0, 65536};
+    if (outline(dc,'A',6,second,sizeof next,next,stretch_x) != ~0u) return 0;
     unsigned n = outline(dc,'A',6,m,0,NULL,matrix);
     if (!n || n >= sizeof first || n != ((m[0]+3)&~3u)*m[1]) return 0;
     first[n] = 77;
