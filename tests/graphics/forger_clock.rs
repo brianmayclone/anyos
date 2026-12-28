@@ -1,26 +1,27 @@
 //! The time of day in Forger, without a window.
 
-extern crate self as anyos_std;
-
 #[path = "../../apps/forger/src/clock.rs"]
 mod clock;
+#[path = "../../apps/forger/src/outside.rs"]
+mod outside;
 
-pub mod sys {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    pub static NOW: AtomicU32 = AtomicU32::new(0);
-    pub fn uptime_ms() -> u32 {
-        NOW.load(Ordering::Relaxed)
-    }
-}
+use std::sync::atomic::{AtomicU32, Ordering};
+static NOW: AtomicU32 = AtomicU32::new(0);
+static TEST: outside::Outside = outside::Outside { uptime: || NOW.load(Ordering::Relaxed), note: |_| {} };
 
 fn at(ms: u32) -> f32 {
-    sys::NOW.store(ms, std::sync::atomic::Ordering::Relaxed);
+    NOW.store(ms, Ordering::Relaxed);
     clock::hour(ms)
 }
 
 /// One test, because there is one clock.
 #[test]
 fn the_day_goes_on_from_the_hour_that_was_set() {
+    assert_eq!(outside::uptime(), 0, "nobody handed the time in yet");
+    outside::set(&TEST);
+    NOW.store(77, Ordering::Relaxed);
+    assert_eq!(outside::uptime(), 77);
+
     assert!((at(0) - 9.0).abs() < 0.01, "a new session begins in the morning");
 
     at(1_234_567);

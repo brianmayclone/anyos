@@ -14,7 +14,7 @@ use super::{bench, engine, own, place, say};
 
 pub(super) fn angled(s: &mut GameState, news: Bite) {
     use crate::audio::sounds;
-    crate::campaign::angled(s, &news);
+    crate::theatre::angled(s, &news);
     let (recipe, line) = match news {
         Bite::Splash => (sounds::PLOP, None),
         Bite::Bites => (sounds::BITE, Some(String::from(t("Something bites! Right-click to strike.")))),
@@ -74,12 +74,12 @@ pub fn look_at_goals(s: &mut GameState) {
         return;
     }
     s.goals_in = 30;
-    crate::campaign::tick(s);
+    crate::theatre::tick(s);
     let (me, at) = (own(s), cell(place(s)));
     if let Some(chart) = s.sim.arrive(me, at) {
         s.goals.places = s.goals.places.saturating_add(1);
         say(s, "", &tf("You have found it: {}", &[&t(crate::land::hoard::name(chart.kind))]));
-        crate::campaign::arrived(s, chart.kind);
+        crate::theatre::arrived(s, chart.kind);
     }
     if !s.vitals.survival {
         return;

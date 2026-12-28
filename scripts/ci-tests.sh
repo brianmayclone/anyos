@@ -73,18 +73,22 @@ build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
-cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm --features libmachine/host,libwasm/host
+cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm -p libwebwire --features libmachine/host,libwasm/host
+cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path libs/libphysics/Cargo.toml --target-dir build/ci-tests/libphysics --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libterminal --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libshellcommon --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p anyos_std --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libwxeui --lib
 python3 tests/anycode_git_sign_in.py
+python3 -B tests/anycode_app_sources.py
 python3 tests/prebuilt.py
+python3 -B scripts/team/test_team.py
 python3 tests/lab/rented.py
 python3 tests/compat/test_hardware_tests.py
 python3 tests/axe/start_image.py
 python3 tests/build_rules.py
+python3 tests/source_structure.py
 python3 tests/private_data.py
 python3 tests/assist/closed.py
 python3 tests/place_dll.py

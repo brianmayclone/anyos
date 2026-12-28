@@ -71,8 +71,11 @@ pub mod display {
     pub fn get_rotation(_: u32) -> u32 {
         0
     }
+    thread_local!(pub static FLUSHED: std::cell::Cell<u32> = const {std::cell::Cell::new(0)});
     pub fn flush(id: u32, x: u32, y: u32, w: u32, h: u32) {
-        assert_eq!((id, x, y, w, h), (1, 0, 0, super::WIDTH, super::HEIGHT));
+        assert_eq!(id, 1);
+        assert!(w > 0 && h > 0 && x + w <= super::WIDTH && y + h <= super::HEIGHT);
+        FLUSHED.set(FLUSHED.get() + 1);
     }
 }
 #[path = "../system/compositor/compositor/src/compositor/mod.rs"]
@@ -568,7 +571,7 @@ fn secondary_scanout_preserves_rounded_corners() {
             fb_height: HEIGHT,
             fb_pitch: PITCH * 4,
             back_buffer: vec![0; (WIDTH * HEIGHT) as usize],
-            damage: Vec::new(),
+            damage: Rect::new(0, 0, WIDTH, HEIGHT),
             primary: false,
             mirror_of: None,
             scale_percent: 150,
@@ -581,7 +584,7 @@ fn secondary_scanout_preserves_rounded_corners() {
             pixels[..8].fill(0);
             pixels[56..].fill(0);
         }
-        c.render_secondary_outputs(true);
+        c.render_secondary_outputs();
         assert!(fb.chunks_exact(PITCH as usize).all(|row|
             row[WIDTH as usize..].iter().all(|&pixel| pixel == SENTINEL)));
         fb
@@ -604,6 +607,90 @@ fn secondary_scanout_preserves_rounded_corners() {
     }
 }
 
+fn beside(fb: &mut [u32], rotation: u8) -> compositor::Output {
+    compositor::Output {
+        id: 1, virtual_x: WIDTH as i32, virtual_y: 0, fb_ptr: fb.as_mut_ptr(),
+        fb_width: WIDTH, fb_height: HEIGHT, fb_pitch: PITCH * 4,
+        back_buffer: vec![0; (WIDTH * HEIGHT) as usize],
+        damage: Rect::new(0, 0, WIDTH, HEIGHT),
+        primary: false, mirror_of: None, scale_percent: 100, rotation,
+    }
+}
+
+#[test]
+fn secondary_scanout_follows_changes_the_primary_does_not_show() {
+    let (_primary, mut c) = scene();
+    let mut fb = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+    c.outputs.push(beside(&mut fb, 0));
+    let id = paint(&mut c, WIDTH as i32 + 30, 20, 40, 30, 0xFF336699, true, 0);
+    c.compose();
+    c.render_secondary_outputs();
+    let at = (30 * PITCH + 40) as usize;
+    assert_eq!(fb[at], 0xFF336699);
+
+    // One changed letter in a window of the second screen.
+    c.get_layer_mut(id).unwrap().pixels[10 * 40 + 10] = 0xFFFFFFFF;
+    c.add_layer_damage(id, Rect::new(WIDTH as i32 + 40, 30, 1, 1));
+    assert!(!c.compose(), "nothing to show on the primary");
+    let before = fb.clone();
+    c.render_secondary_outputs();
+    let changed: Vec<_> = (0..fb.len()).filter(|&i| fb[i] != before[i]).collect();
+    assert_eq!(changed, [at]);
+
+    // Without a change nothing is sent to the screen.
+    let sent = display::FLUSHED.get();
+    c.compose();
+    c.render_secondary_outputs();
+    assert_eq!(display::FLUSHED.get(), sent);
+}
+
+#[test]
+fn secondary_scanout_repaints_parts_like_the_whole() {
+    let mut seed = 7u32;
+    let mut next = |n: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % n
+    };
+    for rotation in [0, 2] {
+        let (_primary, mut c) = scene();
+        let mut fb = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+        c.outputs.push(beside(&mut fb, rotation));
+        let left = WIDTH as i32;
+        let ids = [
+            paint(&mut c, left - 20, 5, 70, 60, 0xFF204060, true, 0),
+            paint(&mut c, left + 25, 15, 50, 40, 0x80808080, true, 5),
+            paint(&mut c, left + 60, 30, 45, 50, 0xFFC0A020, true, 0),
+            paint(&mut c, left + 40, 60, 60, 20, 0x60FFFFFF, false, 9),
+        ];
+        for step in 0..600 {
+            let id = ids[next(4) as usize];
+            match next(6) {
+                0 => c.move_layer(id, left - 40 + next(150) as i32, next(100) as i32 - 10),
+                1 => c.raise_layer(id),
+                2 => {
+                    let shown = c.get_layer(id).unwrap().visible;
+                    c.set_layer_visible(id, !shown);
+                }
+                3 => c.set_focused_layer(Some(id)),
+                _ => {
+                    let layer = c.get_layer_mut(id).unwrap();
+                    let (x, y) = (next(layer.width), next(layer.height));
+                    let alpha = layer.pixels[0] & 0xFF000000;
+                    layer.pixels[(y * layer.width + x) as usize] = alpha | next(1 << 24);
+                    let place = Rect::new(layer.x + x as i32, layer.y + y as i32, 1, 1);
+                    c.add_layer_damage(id, place);
+                }
+            }
+            c.compose();
+            c.render_secondary_outputs();
+            let parts = fb.clone();
+            c.outputs[1].damage = Rect::new(0, 0, WIDTH, HEIGHT);
+            c.render_secondary_outputs();
+            assert!(parts == fb, "step {step}, rotation {rotation}");
+        }
+    }
+}
+
 #[test]
 fn secondary_scanout_draws_shadows_on_the_windows_below() {
     let frame = |shadow: bool, clip: Option<Rect>| {
@@ -612,7 +699,7 @@ fn secondary_scanout_draws_shadows_on_the_windows_below() {
         c.outputs.push(compositor::Output {
             id: 1, virtual_x: WIDTH as i32, virtual_y: 0, fb_ptr: fb.as_mut_ptr(),
             fb_width: WIDTH, fb_height: HEIGHT, fb_pitch: PITCH * 4,
-            back_buffer: vec![0; (WIDTH * HEIGHT) as usize], damage: Vec::new(),
+            back_buffer: vec![0; (WIDTH * HEIGHT) as usize], damage: Rect::new(0, 0, WIDTH, HEIGHT),
             primary: false, mirror_of: None, scale_percent: 100, rotation: 0,
         });
         paint(&mut c, WIDTH as i32, 0, WIDTH, HEIGHT, 0xFFFFFFFF, true, 0);
@@ -620,7 +707,7 @@ fn secondary_scanout_draws_shadows_on_the_windows_below() {
         let layer = c.get_layer_mut(above).unwrap();
         layer.has_shadow = shadow;
         layer.clip = clip;
-        c.render_secondary_outputs(true);
+        c.render_secondary_outputs();
         fb
     };
     let below = (52 * PITCH + 50) as usize;

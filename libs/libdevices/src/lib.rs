@@ -2,13 +2,16 @@
 //! System Update and Settings use it.
 //!
 //! `model` sorts devices into classes, `drivers` handles packages for anyOS,
-//! `windows` those for Windows. The library finds, checks and stores packages.
+//! `windows` those for Windows. `icons` has the picture of each class, for
+//! programs with a window (feature `icons`). The library finds, checks and stores packages.
 //! The kernel alone runs them. Windows, dialogs and downloads stay in the
 //! programs.
 #![no_std]
 extern crate alloc;
 
 pub mod drivers;
+#[cfg(feature = "icons")]
+pub mod icons;
 pub mod model;
 pub mod windows;
 

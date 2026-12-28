@@ -36,7 +36,8 @@ pub(crate) fn too_large(wanted: Size, flags: u32) -> bool {
 
 /// Keep a window on the screen that was placed for its full size.
 pub(crate) fn place(at: (i32, i32), view: Size) -> (i32, i32) {
-    let area = crate::dialogs::work_area();
+    let middle = (at.0 + view.0 as i32 / 2, at.1 + view.1 as i32 / 2);
+    let area = crate::screens::work_area_at(middle.0, middle.1);
     let along = |at: i32, start: u32, span: u32, size: u32| {
         if at == -1 { -1 } else { at.min((start + span) as i32 - size as i32).max(start as i32) }
     };

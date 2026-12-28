@@ -116,6 +116,11 @@ impl JsRuntime {
         self.loading = true;
     }
 
+    /// Whether the scripts of a new document are still to come.
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
     pub(super) fn install_stage(&mut self) {
         if self.loading {
             let document = self.engine.vm().get_global("document");

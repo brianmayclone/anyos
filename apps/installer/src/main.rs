@@ -9,9 +9,10 @@ mod progress;
 mod script;
 mod state;
 mod target;
-mod view;
-mod worker;
 mod upgrade;
+mod view;
+mod wireless;
+mod worker;
 
 use anyos_std::i18n::t;
 use anyos_std::{format, process, sys, String};

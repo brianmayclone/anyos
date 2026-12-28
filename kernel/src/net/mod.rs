@@ -30,6 +30,8 @@ pub mod wifi;
 use crate::sync::spinlock::Spinlock;
 #[cfg(target_arch = "x86_64")]
 mod primary_rx;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod worker;
 use core::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use primary_rx::{poll_primary_rx, switch_idle};
@@ -336,14 +338,18 @@ pub fn poll() {
     if stack.id() == 0 {
         poll_rx();
     }
+    maintain(&stack);
+}
 
+/// Send the acknowledgements and repeated segments that are due.
+fn maintain(stack: &namespace::NetworkNamespace) {
     // Rate-limit retransmission checks (every 2 ticks = 20ms).
     // Must match DELAYED_ACK_TICKS so delayed ACKs are flushed on time.
     let now = crate::arch::hal::timer_current_ticks();
     let last = stack.last_check.load(Ordering::Relaxed);
     if now.wrapping_sub(last) >= 2 {
         stack.last_check.store(now, Ordering::Relaxed);
-        tcp::maintain(&stack);
+        tcp::maintain(stack);
     }
 }
 

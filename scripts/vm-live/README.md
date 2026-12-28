@@ -102,7 +102,9 @@ listener for the local network has no sign-in. Give it the address of the
 other one with `--chat-link`, then its second tab leads there.
 
 The ring at the top shows how much of the weekly Claude limit is used, tap it
-for the rest. `usage.py` asks `claude -p /usage` every five minutes while
+for the rest. `codex_talk.py` does the same for the Codex sessions below `~/.codex`.
+The small mark at a picture tells whether Claude or Codex works there. The page has
+a ring for each of them. `usage.py` asks the local Codex service, and it asks `claude -p /usage` every five minutes while
 somebody looks at the chat. That costs nothing and starts no conversation.
 
 On phones and tablets the sun button keeps the screen on. It is off until
@@ -200,3 +202,10 @@ Open the reported HTTPS URL from a permitted tailnet device. Everyone with
 access to this endpoint can view published desktops. Restrict access using
 tailnet policy. Keep the listener on loopback and avoid public forwarding.
 To stop just this endpoint, run `tailscale serve --https=8446 off`.
+
+## Messages to the managers
+
+The round button writes to the session that leads the agents (`--releases`), typed or spoken. If its terminal takes no
+text, or the second manager leads at the moment, that one gets the message through the post of `scripts/team`. Like every
+answer it needs the PIN. *Speak* uses the dictation of the browser, which may send the sound to the maker of the browser
+(Apple or Google). Only the text reaches this server, after *Send*. An unsent text stays in the browser.

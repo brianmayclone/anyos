@@ -3,7 +3,7 @@
 The **libsvg** DLL is a shared library for parsing and rasterizing SVG 1.1 static images into ARGB8888 pixel buffers. It supports a practical subset of SVG elements including paths, basic shapes, gradients, transforms, and fill/stroke styling.
 
 **Loaded via:** `dl_open("/Libraries/libsvg.so")`
-**Exports:** 3
+**Exports:** [list](../libs/libsvg/exports.def)
 **Client crate:** `libsvg_client`
 
 ---

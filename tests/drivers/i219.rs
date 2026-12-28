@@ -55,6 +55,9 @@ struct Model {
     silent: bool,
     toggles: u32,
     commands: Vec<u32>,
+    resets: u32,
+    keeps_address: bool,
+    keeps_queues: bool,
 }
 impl Model {
     fn new() -> Self {
@@ -74,6 +77,9 @@ impl Model {
             silent: false,
             toggles: 0,
             commands: Vec::new(),
+            resets: 0,
+            keeps_address: true,
+            keeps_queues: false,
         };
         m.write(0x5400, 0x44332202);
         m.write(0x5404, 0x80006655);
@@ -97,6 +103,25 @@ impl Bus for Model {
             assert_ne!(self.read(CTRL) & GIO_MASTER_DISABLE, 0);
         }
         if self.ignore == Some(reg) {
+            return;
+        }
+        if reg == CTRL && value & 1 << 26 != 0 {
+            assert_eq!(value & 1 << 31, 0, "the PHY is shared");
+            assert!(!self.master, "reset during transfers");
+            assert_ne!(self.read(EXTCNF) & 32, 0);
+            self.resets += 1;
+            if !self.keeps_queues {
+                for reg in (RCTL..0x5000).step_by(4).filter(|r| *r != EXTCNF) {
+                    self.words[(reg / 4) as usize] = 0;
+                }
+            }
+            for reg in [CTRL, EXT, EXTCNF] {
+                self.words[(reg / 4) as usize] = 0;
+            }
+            if !self.keeps_address {
+                self.words[0x5400 / 4] = 0;
+                self.words[0x5404 / 4] = 0;
+            }
             return;
         }
         if reg == CTRL && value & 1 << 16 != 0 {
@@ -192,7 +217,7 @@ fn pci_preflight_is_specific_and_bounded() {
     }
 }
 #[test]
-fn skip_active_firmware_and_invalid_receive_addresses() {
+fn remote_management_is_no_obstacle() {
     for (reg, val) in [
         (0x5b54, 0x8004),
         (0x5b54, 1 << 24),
@@ -200,12 +225,72 @@ fn skip_active_firmware_and_invalid_receive_addresses() {
         (0x5820, 2),
         (0x5820, 1 << 17),
         (0x5820, 1 << 21),
-        (RCTL, 2),
-        (TCTL, 2),
-        (TX + TAIL, 1),
-        (TX + 0x108, 1024),
-        (RX + 0x108, 1024),
-        (EXT, DRV_LOAD),
+    ] {
+        let mut m = Model::new();
+        m.write(reg, val);
+        let mut nic = setup(m).unwrap();
+        nic.start().unwrap();
+        assert_eq!(nic.bus.resets, 0);
+        assert_eq!(nic.bus.read(reg), val);
+        assert!(found(&nic.bus).iter().any(|(name, value)| *value == val && matches!(*name, "fwsm" | "manc")));
+        nic.bus.write(STATUS, 2 | LINK);
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.read(TIPG) & 0x3ff, 8);
+    }
+    let mut m = Model::new();
+    m.family = Family::Cougar;
+    m.write(0x5b54, 1 << 24);
+    assert!(prepare(&mut m).is_err());
+}
+/// As after a start over the network
+#[test]
+fn stop_what_the_firmware_left_running() {
+    for left in [
+        &[(RCTL, 0x8002), (TCTL, 0xa)][..],
+        &[(TX, 0x9000), (TX + 8, 256), (TX + TAIL, 1)],
+        &[(TX + 0x108, 1024)],
+        &[(RX + 0x108, 1024)],
+        &[(EXT, DRV_LOAD), (RCTL, 2), (EXTCNF, 0x80)],
+    ] {
+        for keeps_address in [true, false] {
+            let mut m = Model::new();
+            m.keeps_address = keeps_address;
+            for &(reg, value) in left {
+                m.words[(reg / 4) as usize] = value;
+            }
+            let mut nic = setup(m).unwrap();
+            assert_eq!(nic.bus.resets, 1);
+            assert_eq!(nic.mac, [2, 0x22, 0x33, 0x44, 0x55, 0x66]);
+            assert_eq!(nic.bus.read(EXTCNF) & 32, 0);
+            nic.start().unwrap();
+            assert_eq!(nic.bus.read(RX), 0x120000);
+        }
+    }
+}
+#[test]
+fn refuse_an_adapter_that_does_not_stop() {
+    // Requests never end: no reset, and the rings are not touched.
+    let mut m = Model::new();
+    m.words[(RCTL / 4) as usize] = 2;
+    m.write(STATUS, GIO_MASTER_ENABLE);
+    assert!(prepare(&mut m).is_err());
+    assert_eq!(m.resets, 0);
+    // The firmware keeps the PHY.
+    let mut m = Model::new();
+    m.words[(RCTL / 4) as usize] = 2;
+    m.write(EXTCNF, 0xa0);
+    assert!(prepare(&mut m).is_err());
+    assert_eq!((m.resets, m.read(EXTCNF)), (0, 0xa0));
+    // The reset has no effect.
+    let mut m = Model::new();
+    m.words[(RCTL / 4) as usize] = 2;
+    m.ignore = Some(RCTL);
+    m.keeps_queues = true;
+    assert!(prepare(&mut m).is_err());
+}
+#[test]
+fn skip_resets_in_progress_and_invalid_receive_addresses() {
+    for (reg, val) in [
         (EXT, 0x800),
         (0x5400, 1),
         (0x5404, 0),
@@ -261,6 +346,20 @@ fn negotiate_copper_and_observe_real_carrier() {
     assert!(nic.link());
     nic.bus.write(STATUS, u32::MAX);
     assert!(!nic.link());
+}
+#[test]
+fn announces_frames_only_if_somebody_listens() {
+    for listens in [false, true] {
+        let mut nic = setup(Model::new()).unwrap();
+        nic.announces = listens;
+        nic.start().unwrap();
+        assert_eq!(nic.bus.read(0xd0), if listens { 0xd0 } else { 0 });
+        nic.bus.write(0xd0, 0);
+        nic.pause().unwrap();
+        nic.resume().unwrap();
+        assert_eq!(nic.bus.read(0xd0), if listens { 0xd0 } else { 0 });
+    }
+    assert!(received(0x80) && !received(4) && !received(0) && !received(u32::MAX));
 }
 #[test]
 fn retain_working_phy_and_verify_dma_layout() {
@@ -448,8 +547,6 @@ fn resume_refuses_reset_or_foreign_queue_state_before_enabling_dma() {
         (CTRL, GIO_MASTER_DISABLE),
         (STATUS, u32::MAX),
         (EXT, 0),
-        (0x5b54, 1 << 24),
-        (0x5820, 1 << 17),
     ] {
         let mut nic = running();
         nic.enable(false);

@@ -3,7 +3,7 @@
 The **libini** shared library provides parsing of INI/conf-style configuration files. It supports sections, key=value pairs, comments, quoted values, and typed value parsing (bool, int, hex).
 
 **Format:** ELF64 shared object (.so)
-**Exports:** 13
+**Exports:** [list](../libs/libini/exports.def)
 **Client crate:** `libini_client` (uses `dynlink::dl_open("/Libraries/libini.so")`)
 
 ---

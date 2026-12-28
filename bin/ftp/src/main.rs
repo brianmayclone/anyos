@@ -80,7 +80,7 @@ impl FtpClient {
         buf.extend_from_slice(arg.as_bytes());
         buf.push(b'\r');
         buf.push(b'\n');
-        net::tcp_send(self.ctrl, &buf);
+        net::tcp_send_all(self.ctrl, &buf);
     }
 
     fn send_cmd_only(&mut self, cmd: &str) {
@@ -88,7 +88,7 @@ impl FtpClient {
         buf.extend_from_slice(cmd.as_bytes());
         buf.push(b'\r');
         buf.push(b'\n');
-        net::tcp_send(self.ctrl, &buf);
+        net::tcp_send_all(self.ctrl, &buf);
     }
 
     fn read_response(&mut self) -> String {
@@ -96,11 +96,11 @@ impl FtpClient {
         let mut recv_buf = [0u8; 1024];
 
         loop {
-            let n = net::tcp_recv(self.ctrl, &mut recv_buf);
-            if n == 0 || n == u32::MAX {
+            // After a transfer the server answers once it has everything.
+            let Some(n @ 1..) = net::tcp_recv_wait(self.ctrl, &mut recv_buf, net::TRANSFER_PATIENCE_MS) else {
                 break;
-            }
-            result.extend_from_slice(&recv_buf[..n as usize]);
+            };
+            result.extend_from_slice(&recv_buf[..n]);
             if is_complete_response(&result) {
                 break;
             }
@@ -234,19 +234,25 @@ impl FtpClient {
 
         let mut total = 0u32;
         let mut buf = [0u8; 2048];
-        loop {
-            let n = net::tcp_recv(data_sock, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
+        let complete = loop {
+            match net::tcp_recv_wait(data_sock, &mut buf, net::TRANSFER_PATIENCE_MS) {
+                Some(0) => break true,
+                Some(n) if fs::write(fd, &buf[..n]) as usize == n => total += n as u32,
+                Some(_) => {
+                    println!("Cannot write to {}", local_path);
+                    break false;
+                }
+                None => {
+                    println!("The connection was lost while receiving {}", local_path);
+                    break false;
+                }
             }
-            fs::write(fd, &buf[..n as usize]);
-            total += n;
-        }
+        };
         fs::close(fd);
         net::tcp_close(data_sock);
 
         let resp = self.read_response();
-        if resp.starts_with("226") {
+        if complete && resp.starts_with("226") {
             println!("Downloaded {} bytes to {}", total, local_path);
         } else {
             println!("Transfer issue: {}", resp.trim_end());
@@ -301,22 +307,14 @@ impl FtpClient {
             return;
         }
 
-        let mut offset = 0;
-        // A send returns once all of it has arrived. Small pieces would
-        // wait for the way there and back each time.
-        while offset < file_data.len() {
-            let end = (offset + 256 * 1024).min(file_data.len());
-            let sent = net::tcp_send(data_sock, &file_data[offset..end]);
-            if sent == 0 || sent == u32::MAX {
-                println!("Send error at offset {}", offset);
-                break;
-            }
-            offset += sent as usize;
+        let sent = net::tcp_send_all(data_sock, &file_data);
+        if !sent {
+            println!("The connection was lost while sending {}", local_path);
         }
         net::tcp_close(data_sock);
 
         let resp = self.read_response();
-        if resp.starts_with("226") {
+        if sent && resp.starts_with("226") {
             println!("Uploaded {} bytes from {}", file_data.len(), local_path);
         } else {
             println!("Transfer issue: {}", resp.trim_end());
@@ -451,12 +449,8 @@ impl FtpClient {
         }
         let mut raw = Vec::new();
         let mut buf = [0u8; 4096];
-        loop {
-            let n = net::tcp_recv(data_sock, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            raw.extend_from_slice(&buf[..n as usize]);
+        while let Some(n @ 1..) = net::tcp_recv_wait(data_sock, &mut buf, net::TRANSFER_PATIENCE_MS) {
+            raw.extend_from_slice(&buf[..n]);
         }
         net::tcp_close(data_sock);
         let _ = self.read_response();

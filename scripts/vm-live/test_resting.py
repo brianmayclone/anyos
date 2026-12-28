@@ -25,7 +25,8 @@ class Sessions(unittest.TestCase):
         for folder, name, last in (("-x-anyos-aoe", "anyOS Games", 50), ("-x-anyos-aoe", "old", 40),
                                    ("-x-anyos-office", "anyOS Office", 60), ("-x-anyos", "anyOS Master", 70),
                                    ("-x-anyos-avm", "anyOS AVM", -90000), ("-x-anyos-remote-1", "Ticket 1", 80)):
-            self.talk.sessions[Path(f"/t/{folder}/{name}.jsonl")] = SimpleNamespace(id=name, name=name, last=time.time() - 100 + last)
+            self.talk.sessions[Path(f"/t/{folder}/{name}.jsonl")] = SimpleNamespace(
+                id=name, name=name, team="claude", place=folder, last=time.time() - 100 + last)
         self.rest = resting.Resting(self.talk)
 
     def desktop(self, group):

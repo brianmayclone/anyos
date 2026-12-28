@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 6 · VM 40 · Host 75 · Unknown 172
+Hardware 8 · VM 40 · Host 73 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -236,7 +236,7 @@ Needed before the Bluetooth adapter answers. The anyOS Bluetooth stack talks to 
 | [Intel Raptor Lake integrated graphics](#driver-gpu-intel-raptor-lake) | anyOS | PCI | Yes | No | Yes | unknown | Unknown |
 | [Intel Rocket Lake integrated graphics](#driver-gpu-intel-rocket-lake) | anyOS | PCI | Yes | No | Yes | unknown | Unknown |
 | [Intel Sandy Bridge integrated graphics](#driver-gpu-intel-gen6) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
-| [Intel Skylake integrated graphics](#driver-gpu-intel-gen9) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
+| [Intel Skylake integrated graphics](#driver-gpu-intel-gen9) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
 | [Intel Tiger Lake integrated graphics](#driver-gpu-intel-tiger-lake) | anyOS | PCI | Yes | No | Yes | unknown | Unknown |
 | [Intel Xe-LPD Type-C DisplayPort discovery](#driver-graphics-intel-aux) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [Monitor identification](#driver-graphics-edid) | anyOS | DISPLAY | Yes | Yes | Yes | unknown | Unknown |
@@ -881,7 +881,7 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-gen9"></a>
 ### Intel Skylake integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. Never run on real hardware. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Skylake`
 - **Device IDs** `8086:1902`, `8086:1906`, `8086:190B`, `8086:190E`, `8086:1912`, `8086:1913`, `8086:1915`, `8086:1916`, `8086:1917`, `8086:191B`, `8086:191E`, `8086:1921`, `8086:1923`, `8086:1926`, `8086:1927`, `8086:192B`, `8086:1932`, `8086:193B`
@@ -1401,7 +1401,7 @@ Signed binary from virtio-win for virtual machines. The license text has to acco
 | [Intel Gigabit Ethernet](#driver-net-e1000) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Intel Gigabit Ethernet MT](#driver-net-e1000mt) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
 | [Intel I225 and I226](#driver-free-igc) | anyOS | PCI | No | No | Yes | unknown | Unknown |
-| [Intel PCH Ethernet](#driver-net-i219) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
+| [Intel PCH Ethernet](#driver-net-i219) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
 | [Intel PCI WLAN inventory](#driver-net-intel-inventory) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
 | [Intel PCIe Ethernet](#driver-net-igc) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [Intel PRO/1000 and I217 to I219](#driver-free-em) | anyOS | PCI | No | No | Yes | unknown | Unknown |

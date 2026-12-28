@@ -9,10 +9,9 @@ use anyos_std::process::Thread;
 
 mod cache;
 mod http;
-mod lock;
 
 use cache::Kind;
-use lock::Lock;
+use anyos_std::lock::Lock;
 
 anyos_std::entry!(main);
 

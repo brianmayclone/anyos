@@ -241,6 +241,10 @@ impl<H: Send> GpuDriver for Picture<H> {
         } else if self.copier.as_mut().is_some_and(|c| c.copy(x, y, width, height)) {
             self.copies += 1;
             self.copied += bytes as u64;
+            // For computers that nobody looks at: early, then ever more rarely.
+            if self.copies >= 8 && self.copies.is_power_of_two() {
+                crate::serial_println!("[OK] {}: the card has copied {} areas, {} MiB", self.name, self.copies, self.copied >> 20);
+            }
         } else {
             crate::serial_println!("[WARN] {}: the card stopped copying, the processor goes on", self.name);
             self.broken = true;

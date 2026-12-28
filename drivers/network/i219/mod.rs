@@ -4,11 +4,12 @@ mod pch;
 use super::{dma::Ring, NetworkDriver};
 use crate::{
     arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping, pit},
-    drivers::pci::{self, PciDevice},
+    drivers::{pci::{self, PciDevice}, pci_msi},
     memory::physical::FrameAllocPolicy,
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, vec::Vec};
+use core::sync::atomic::{AtomicU64, Ordering};
 use controller::{Controller, Queue, Stats};
 use pch::Bus;
 
@@ -20,6 +21,17 @@ pub fn matches(p: &PciDevice) -> bool {
 
 const BAR_LEN: usize = 0x6000;
 type Bdf = (u8, u8, u8);
+/// Registers for the interrupt handler, which must not take the lock.
+static ARMED: AtomicU64 = AtomicU64::new(0);
+
+fn interrupt(_vector: u8) {
+    let base = ARMED.load(Ordering::Acquire);
+    // SAFETY: the mapping of a registered adapter stays.
+    if base != 0 && pch::received(unsafe { ((base + u64::from(pch::ICR)) as *const u32).read_volatile() }) && super::serves("i219") {
+        crate::net::poll_primary_rx();
+    }
+}
+
 static BOUND: Spinlock<Option<(Bdf, u16)>> = Spinlock::new(None);
 
 struct Mmio {
@@ -152,10 +164,28 @@ fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
     if !bus.command(cmd) {
         return Err("PCI command readback failed");
     }
+    let mut line = alloc::string::String::new();
+    for (name, value) in pch::found(&bus) {
+        let _ = core::fmt::Write::write_fmt(&mut line, format_args!(" {name}={value:x}"));
+    }
+    crate::serial_println!("[i219] 8086:{:04x} from the firmware:{}", p.device_id, line);
     let mut nic = Controller::new(bus, rx, tx)?;
-    nic.start()?;
+    let registers = nic.bus.regs.base();
+    // Without it `net::worker` fetches the frames, a little later.
+    let vector = pci_msi::enable_msi(p);
+    nic.announces = vector.is_some();
+    if let Some(vector) = vector {
+        pci_msi::register_msi_handler(vector, interrupt);
+    }
+    if let Err(why) = nic.start() {
+        if let Some(vector) = vector {
+            pci_msi::disable_msi(p, vector);
+        }
+        return Err(why);
+    }
     super::register(Box::new(nic));
     *BOUND.lock() = Some((bdf, p.device_id));
+    ARMED.store(registers, Ordering::Release);
     Ok(())
 }
 
@@ -168,11 +198,11 @@ pub fn init(acpi: Option<&AcpiInfo>) -> bool {
     }
     match attach(&p, acpi) {
         Ok(()) => {
-            crate::serial_verbose_println!("  i219: 8086:{:04x} ready (poll)", p.device_id);
+            crate::serial_verbose_println!("  i219: 8086:{:04x} ready", p.device_id);
             true
         }
         Err(reason) => {
-            crate::serial_verbose_println!("  i219: skipped: {}", reason);
+            crate::serial_println!("[WARN] i219: 8086:{:04x} not started: {}", p.device_id, reason);
             false
         }
     }

@@ -1,4 +1,4 @@
-//! Minimal spin lock for state shared between the IPC loop and the sync thread.
+//! Minimal lock for state that the threads of a program share for short moments.
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,7 +18,7 @@ impl<T> Lock<T> {
     /// and never do network I/O inside it.
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         while self.flag.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            anyos_std::process::yield_cpu();
+            crate::process::yield_cpu();
         }
         let r = f(unsafe { &mut *self.value.get() });
         self.flag.store(false, Ordering::Release);

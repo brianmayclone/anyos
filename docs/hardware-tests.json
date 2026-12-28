@@ -273,7 +273,126 @@
     "results": {
       "network": "fails"
     },
-    "notes": "No link and no address, while Linux uses the same adapter with the same cable. The reason is not known yet.",
+    "notes": "No link and no address, while Linux uses the same adapter with the same cable. Same result with 0.5.7495, whose log names the reason: the firmware (Intel AMT) still uses the adapter, and the driver left it alone.",
     "evidence": []
+  },
+  {
+    "id": "d3401-boot-0.5.7497",
+    "device": "Fujitsu D3401-H1, Core i7-6700",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7497",
+    "commit": "df64ad9158e6fc20dcbf07f2918b2cde3a714e1f",
+    "results": {
+      "boot": "works"
+    },
+    "notes": "Installed from the ISO in a virtual machine and copied to the first SSD, started with the old BIOS. The same kernel also started after the power had been off and ran for eleven minutes. The computer has no screen, so the desktop was not seen.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-i219-0.5.7497",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7497",
+    "commit": "df64ad9158e6fc20dcbf07f2918b2cde3a714e1f",
+    "results": {
+      "network": "works"
+    },
+    "notes": "The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, three times, at 63 to about 115 MB/s, also after the power had been off. Not tried: many hours of use, sleep.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-hd530-0.5.7517",
+    "device": "Intel HD Graphics 530",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "8086:1912",
+    "driver": "gpu.intel-gen9",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7517",
+    "commit": "6d7589b5035510742435c9d2c010c48fd9f85ecf",
+    "results": {
+      "2d": "works"
+    },
+    "notes": "With Intel's open driver i915, which is not part of the usual image. The card copied 328 areas without a wrong pixel, and the desktop ran on it for a minute. No monitor was connected, so nobody saw the picture. Not tried: output to a monitor, 3D, sleep.",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
+    "id": "d3401-boot-0.5.7570",
+    "device": "Fujitsu D3401-H1, Core i7-6700",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7570",
+    "commit": "977e95346c24e9b6803ed890a0b735bfe50f19a0",
+    "results": {
+      "boot": "works"
+    },
+    "notes": "Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. No screen was connected, so the desktop was not seen.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-i219-0.5.7570",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7570",
+    "commit": "977e95346c24e9b6803ed890a0b735bfe50f19a0",
+    "results": {
+      "network": "works"
+    },
+    "notes": "60 of 60 pings answered over the internet after ten quiet minutes, the slowest after 47 ms. 1 GiB loaded over HTTPS with the right checksum in all three starts, at about 107 MB/s twice and at 63 MB/s with the detailed log. The network delivers many packets out of order, which does not slow it down. Not tried: many hours of use, sleep.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-hd530-0.5.7566",
+    "device": "Intel HD Graphics 530",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "8086:1912",
+    "driver": "gpu.intel-gen9",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7566",
+    "commit": "2a7101cf67b968c627a32cd8b4bdc9c09f7aeb40",
+    "results": {
+      "2d": "works",
+      "3d": "partly"
+    },
+    "notes": "With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. No monitor was connected, so nobody saw the picture.",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
   }
 ]

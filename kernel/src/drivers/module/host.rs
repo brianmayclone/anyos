@@ -10,6 +10,8 @@
 //!   for every loaded or unloaded driver, so that a debugger finds the code,
 //!   for a crash, and for the program: where its page tables are, before it
 //!   runs and before they go, and what it is about to fail at. A byte read from it is a request of the host, 0 is none.
+//! - `verbose` with "1" is the detailed serial log from the first line on, as
+//!   the entry "Verbose" of the boot menu.
 //!
 //! Software in the guest cannot do any of that, and there is no such host on
 //! real hardware, where these ports may belong to another device.
@@ -91,6 +93,9 @@ fn file(name: &str) -> Option<Vec<u8>> {
 pub fn init() {
     if open("driver-port") == Some(2) {
         PORT.store(u16::from_le_bytes(array()), Relaxed);
+    }
+    if open("verbose") == Some(1) && array() == [b'1'] {
+        crate::drivers::serial::set_verbose(true);
     }
 }
 

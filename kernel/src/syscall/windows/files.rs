@@ -206,6 +206,7 @@ pub(super) fn file_type(handle: u64) -> Option<u64> {
             _ => 1,
         },
         FdKind::Tty if redirected(slot) => 3,
+        FdKind::PtySlave { pty_id } if !crate::ipc::pty::is_terminal(pty_id) => 3,
         FdKind::Tty | FdKind::PtySlave { .. } => 2,
         FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => 3,
         _ => 0,

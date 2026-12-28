@@ -13,6 +13,7 @@ const END_OF_FILE: u32 = 0xc000_0011;
 const IO_DEVICE_ERROR: u32 = 0xc000_0185;
 const DISK_FULL: u32 = 0xc000_007f;
 const WRITE_PROTECTED: u32 = 0xc000_00a2;
+const PIPE_BROKEN: u32 = 0xc000_014b;
 
 fn fail(error: u32) -> u64 {
     write_user_u32(last_error_address(), error);
@@ -32,7 +33,7 @@ fn status_error(status: u32) -> u32 {
         0xc0000120 => 995,
         DISK_FULL => 112,
         WRITE_PROTECTED => 19,
-        0xc000014b => 109,
+        PIPE_BROKEN => 109,
         // FACILITY_NTWIN32: the Win32 error itself
         n if n >> 16 == 0xc007 => n & 0xffff,
         _ => 1117,
@@ -57,6 +58,13 @@ fn seek_failure(error: crate::fs::vfs::FsError) -> u32 {
     failure(helpers::fs_err(error), STATUS_INVALID_PARAMETER)
 }
 
+/// Whether a failed write without a better reason means that the reader is gone.
+fn is_output_pipe(fd: u32) -> bool {
+    use crate::fs::fd_table::FdKind;
+    crate::task::scheduler::current_fd_get(fd)
+        .is_some_and(|entry| matches!(entry.kind, FdKind::Tty | FdKind::PipeWrite { .. }))
+}
+
 // Windows exposes a DWORD byte count, whereas native read/write return
 // errors in the same word and cap each user copy. Split only disk requests,
 // under the caller's single position guard and completion record. Test for
@@ -78,7 +86,11 @@ fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool, otherwise: u32) -
             handlers::sys_read(fd, at, chunk)
         };
         if is_syscall_error(n) || n > chunk {
-            return if total == 0 { Err(failure(n, otherwise)) } else { Ok(total) };
+            if total != 0 {
+                return Ok(total);
+            }
+            let otherwise = if write && is_output_pipe(fd) { PIPE_BROKEN } else { otherwise };
+            return Err(failure(n, otherwise));
         }
         total += n;
         if n < chunk {
@@ -355,7 +367,7 @@ fn stream(fd: u32, buffer: u64, len: u32, count: u64, ov: u64, write: bool) -> u
     let (status, n) = match transfer_bytes(fd, buffer, len, write, IO_DEVICE_ERROR) {
         Err(status) => (status, 0),
         Ok(0) if !write && len != 0 => match entry.kind {
-            crate::fs::fd_table::FdKind::PipeRead { .. } => (0xc000_014b, 0), // STATUS_PIPE_BROKEN
+            crate::fs::fd_table::FdKind::PipeRead { .. } => (PIPE_BROKEN, 0),
             crate::fs::fd_table::FdKind::File { .. } => (END_OF_FILE, 0),
             _ => (STATUS_SUCCESS, 0),
         },

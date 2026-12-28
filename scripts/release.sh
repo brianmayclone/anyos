@@ -31,6 +31,7 @@ if [[ ${1:-} == --inside ]]; then
         -DANYOS_DRIVER_ASSISTANCE=ON -DANYOS_VISIT_DRIVERS=OFF -DANYOS_IMAGE_SIZE_MIB=4096
     cmake --build build --parallel "${ANYOS_JOBS:-8}" --target iso
     python3 scripts/check_built.py build
+    scripts/no_test_parts.sh build
     # A missing tool only makes CMake leave a part out. Releases need them all.
     python3 scripts/pack_update.py --check build/sysroot
     for part in share/wxe/{d3d9,d3d11,d3d12,opengl32,wxe_gallium_wgl}.dll share/licenses/mesa/opengl.rst \

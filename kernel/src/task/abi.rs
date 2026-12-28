@@ -43,6 +43,10 @@ impl AbiPersonality {
         matches!(self, Self::LinuxX86_64 | Self::LinuxI386 | Self::AndroidX86_64 | Self::MacX86_64)
     }
 
+    pub const fn is_windows(self) -> bool {
+        matches!(self, Self::WindowsX86_64 | Self::WindowsI386)
+    }
+
     /// 64-bit processes with Linux signals, thread registers and identity.
     pub const fn is_linux64(self) -> bool {
         matches!(self, Self::LinuxX86_64 | Self::MacX86_64)

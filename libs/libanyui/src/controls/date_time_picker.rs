@@ -23,7 +23,7 @@
 use crate::control::{
     prepare_render, Control, ControlBase, ControlKind, EventResponse, TextControlBase,
 };
-use crate::control::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_TAB, KEY_UP};
+use crate::control::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_TAB, KEY_UP};
 
 /// Segments the user can navigate between.
 #[derive(Clone, Copy, PartialEq, Eq)]

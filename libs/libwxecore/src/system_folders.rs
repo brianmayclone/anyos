@@ -1,6 +1,7 @@
 //! The program folders in the registry. Setup programs read them there, in
 //! the view of 32-bit or of 64-bit programs that fits what they install.
 use crate::clr_registry::text;
+use crate::registry_names::part;
 use crate::registry_store as store;
 use alloc::format;
 use alloc::string::String;
@@ -18,16 +19,22 @@ fn values(view: char) -> [(&'static str, String); 6] {
     [
         ("ProgramFilesDir", own.into()),
         ("CommonFilesDir", format!(r"{own}\Common Files")),
-        ("ProgramFilesDir~0020(x86)", X86.into()),
-        ("CommonFilesDir~0020(x86)", format!(r"{X86}\Common Files")),
+        ("ProgramFilesDir (x86)", X86.into()),
+        ("CommonFilesDir (x86)", format!(r"{X86}\Common Files")),
         ("ProgramW6432Dir", NATIVE.into()),
         ("CommonW6432Dir", format!(r"{NATIVE}\Common Files")),
     ]
 }
 
+/// Up to 0.5.7385 these had names that registry.c does not accept. No program
+/// could list the key then or count what is in it.
+const MISNAMED: [&str; 2] = ["VProgramFilesDir~0020(x86)", "VCommonFilesDir~0020(x86)"];
+
 pub(crate) fn present(drive: &str) -> bool {
     ['6', '3'].iter().all(|view| {
-        values(*view).iter().all(|(name, _)| store::exists(drive, &format!("{}/V{name}", key(*view))))
+        let key = key(*view);
+        values(*view).iter().all(|(name, _)| store::exists(drive, &format!("{key}/{}", part('V', name))))
+            && !MISNAMED.iter().any(|name| store::exists(drive, &format!("{key}/{name}")))
     })
 }
 
@@ -38,8 +45,12 @@ pub(crate) fn seed(drive: &str) -> bool {
         let key = key(view);
         ok &= store::create(drive, &key);
         for (name, value) in values(view) {
-            let path = format!("{key}/V{name}");
+            let path = format!("{key}/{}", part('V', name));
             ok &= store::exists(drive, &path) || store::write(drive, &path, &text(&value));
+        }
+        for name in MISNAMED {
+            let path = format!("{key}/{name}");
+            ok &= !store::exists(drive, &path) || store::remove(drive, &path);
         }
     }
     ok

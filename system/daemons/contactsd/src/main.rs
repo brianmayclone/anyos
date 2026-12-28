@@ -9,7 +9,6 @@
 #![no_main]
 
 mod carddav;
-mod lock;
 mod store;
 mod sync;
 

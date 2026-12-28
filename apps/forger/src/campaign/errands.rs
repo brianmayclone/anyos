@@ -46,7 +46,7 @@ fn wants(s: &Stage, f: impl Fn(&Need) -> bool) -> bool {
 
 /// Metres of water above the eyes.
 fn dive(s: &Stage, at: V3) -> u16 {
-    let [x, y, z] = floor3([at[0], at[1] + crate::player::EYE_HEIGHT, at[2]]);
+    let [x, y, z] = floor3([at[0], at[1] + crate::gait::EYE_HEIGHT, at[2]]);
     (0..60).take_while(|up| s.sim.world.get_block(x, y + up, z) == block::WATER).count() as u16
 }
 

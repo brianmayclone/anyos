@@ -203,6 +203,7 @@ impl Compositor {
     /// Propagate through overlapping filters in z-order. Cursor and drag
     /// overlays are drawn last and never affect cached background pixels.
     fn damage_above(&mut self, first: usize, rect: Rect) {
+        self.damage_beside(rect);
         let mut affected = rect.clip_to_screen(self.fb_width, self.fb_height);
         if affected.is_empty() {
             return;
@@ -217,6 +218,12 @@ impl Compositor {
                 }
             }
         }
+    }
+
+    /// Repaint this part of the desktop, on whichever screen it is.
+    fn push_damage(&mut self, rect: Rect) {
+        self.damage_beside(rect);
+        self.damage.push(rect);
     }
 
     pub fn add_damage(&mut self, rect: Rect) {
@@ -274,6 +281,7 @@ impl Compositor {
 
     /// Full-screen damage (force recomposition of everything).
     pub fn damage_all(&mut self) {
+        self.damage_all_beside();
         self.damage
             .push(Rect::new(0, 0, self.fb_width, self.fb_height));
         self.blur_generation = self.blur_generation.wrapping_add(1);

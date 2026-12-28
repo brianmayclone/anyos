@@ -1,0 +1,49 @@
+//! Fetches frames from adapters that do not announce them.
+//!
+//! Programs fetch frames while they use the network. In between, a frame for
+//! somebody else, such as a ping from outside, waited for the next program
+//! unless the interrupt of the adapter arrived. Some adapters have none, and
+//! on computers without the old interrupt lines the others can be silent too.
+use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+use crate::task::scheduler::sleep_until;
+
+/// How often to look: seldom, and often for a while after a frame that nobody
+/// had announced.
+struct Pace {
+    /// Rounds left at the quick pace
+    quick: u32,
+}
+
+/// Milliseconds between two looks
+const SELDOM: u64 = 50;
+const OFTEN: u64 = 10;
+/// Two seconds
+const QUICK_ROUNDS: u32 = 200;
+
+impl Pace {
+    fn next(&mut self, found: bool) -> u64 {
+        self.quick = if found { QUICK_ROUNDS } else { self.quick.saturating_sub(1) };
+        if self.quick > 0 { OFTEN } else { SELDOM }
+    }
+}
+
+pub extern "C" fn run() {
+    let mut pace = Pace { quick: 0 };
+    loop {
+        let found = super::poll_primary_rx();
+        // Acknowledgements and repeated segments are due as well.
+        super::maintain(&super::namespace::current());
+        let ticks = (pace.next(found) * timer_frequency_hz() / 1000).max(1);
+        sleep_until(timer_current_ticks().wrapping_add(ticks as u32));
+    }
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
+    let mut pace = Pace { quick: 0 };
+    ctx.expect_true(pace.next(false) == SELDOM, "seldom while nothing arrives");
+    ctx.expect_true(pace.next(true) == OFTEN, "often after a frame");
+    let quick = (0..QUICK_ROUNDS * 2).take_while(|_| pace.next(false) == OFTEN).count();
+    ctx.expect_true(quick as u32 == QUICK_ROUNDS - 1, "for two seconds");
+    ctx.expect_true(pace.next(false) == SELDOM, "then seldom again");
+}

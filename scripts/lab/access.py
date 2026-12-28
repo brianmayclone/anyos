@@ -3,6 +3,7 @@
 
     python3 scripts/lab/access.py          asks for user, password and limit
     python3 scripts/lab/access.py --link   asks on a page that is only open in the own Tailscale network
+    python3 scripts/lab/access.py --console  the same page for a remote console: address, user, password
     python3 scripts/lab/access.py --stdin  the same for the page of the agents: {"user", "password", "month"}
     python3 scripts/lab/access.py --timer  installs the present tool for the timer again
     python3 scripts/lab/access.py --key    only makes the SSH key and shows its public part
@@ -103,6 +104,15 @@ def accept(user, password, month):
     return True, "Anmeldung klappt. Rechner in deinem Konto: " + ("; ".join(names) or "noch keine")
 
 
+def console(address, user, password):
+    """Keep the access data of a remote console (KVM over IP) that the provider sent by mail"""
+    address = address.strip()
+    if not address.startswith("https://") or not user.strip() or not password:
+        return False, "Nichts gespeichert: Es fehlt etwas, oder die Adresse beginnt nicht mit https://."
+    keep("console.json", {"address": address, "user": user.strip(), "password": password})
+    return True, "Gespeichert. Die Hardware-Lab-Sitzung kann die Konsole jetzt öffnen."
+
+
 PAGE = """<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Hardware Lab</title><style>body{{font:17px system-ui;max-width:26em;margin:2em auto;padding:0 1em}}
 input,button{{font:inherit;width:100%;box-sizing:border-box;padding:.6em;margin:.3em 0 1em}}</style>
@@ -111,6 +121,12 @@ FORM = """<form method="post" autocomplete="off"><label>Webservice-Benutzer<inpu
 <label>Webservice-Kennwort<input name="password" type="password" autocomplete="new-password" required></label>
 <label>Höchstens Euro im Monat, mit Mehrwertsteuer<input name="month" value="25" inputmode="decimal"></label>
 <button>Speichern und prüfen</button></form>"""
+
+CONSOLE = """<form method="post" autocomplete="off"><label>Adresse aus der E-Mail (https://…)<input name="address" required></label>
+<label>Benutzer<input name="user" required></label>
+<label>Kennwort<input name="password" type="password" autocomplete="new-password" required></label>
+<button>Speichern</button></form>"""
+KINDS = {"access": (FORM, accept, ("user", "password", "month")), "console": (CONSOLE, console, ("address", "user", "password"))}
 
 
 class Form(BaseHTTPRequestHandler):
@@ -122,7 +138,7 @@ class Form(BaseHTTPRequestHandler):
         self.send_error(404)
         return False
 
-    def page(self, text, form=FORM):
+    def page(self, text, form):
         body = PAGE.format(text=html.escape(text), form=form).encode()
         self.send_response(200)
         for name, value in (("Content-Type", "text/html; charset=utf-8"), ("Content-Length", len(body)),
@@ -134,7 +150,7 @@ class Form(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.known():
-            self.page("Die Daten bleiben auf deinem PC.")
+            self.page("Die Daten bleiben auf deinem PC.", KINDS[self.server.kind][0])
 
     def do_POST(self):
         if not self.known():
@@ -145,14 +161,15 @@ class Form(BaseHTTPRequestHandler):
         fields = parse_qs(self.rfile.read(length).decode())
         # Three wrong passwords would close Hetzner's service for ten minutes.
         self.server.tries += 1
-        self.server.done, text = accept(*(fields.get(k, [""])[0] for k in ("user", "password", "month")))
-        self.page(text, "" if self.server.done or self.server.tries >= 3 else FORM)
+        form, take, names = KINDS[self.server.kind]
+        self.server.done, text = take(*(fields.get(k, [""])[0] for k in names))
+        self.page(text, "" if self.server.done or self.server.tries >= 3 else form)
 
     def log_message(self, *_):
         pass
 
 
-def link():
+def link(kind="access"):
     """Open the page in the background, so that the command ends at once and shows the address."""
     address = os.environ.get("ANYOS_LAB_ADDRESS")
     if not address:
@@ -161,6 +178,7 @@ def link():
             raise SystemExit("Tailscale läuft nicht. Ohne das private Netz öffne ich keine Seite für ein Kennwort.")
         address = answer.stdout.split()[0]
     server = HTTPServer((address, 0), Form)
+    server.kind = kind
     server.secret, server.done, server.tries = "/" + secrets.token_urlsafe(24), False, 0
     print(f"Diesen Link auf einem Gerät in deinem Tailscale-Netz öffnen, er gilt eine Stunde und nur einmal:\n\n"
           f"http://{address}:{server.server_port}{server.secret}", flush=True)
@@ -189,6 +207,8 @@ def main():
         return print(json.dumps({"good": good, "text": text}))
     if sys.argv[1:] == ["--link"]:
         return link()
+    if sys.argv[1:] == ["--console"]:
+        return link("console")
     print("Zugang für das Hardware Lab. Die Daten bleiben auf diesem Rechner.\n")
     good, text = accept(input("Webservice-Benutzer (beginnt meist mit #ws+): "),
                         getpass.getpass("Webservice-Kennwort (wird nicht angezeigt): "),

@@ -3,7 +3,7 @@
 The **libdb** shared library provides a file-based SQL database engine with page-based storage. It supports a subset of SQL (CREATE TABLE, DROP TABLE, INSERT, SELECT, UPDATE, DELETE) with INTEGER and TEXT column types, WHERE clauses with AND/OR/NOT/IS NULL/LIKE logic, ORDER BY, LIMIT/OFFSET, DISTINCT, and case-insensitive identifiers.
 
 **Format:** ELF64 shared object (.so), loaded via `dl_open("/Libraries/libdb.so")`
-**Exports:** 13
+**Exports:** [list](../libs/libdb/exports.def)
 **Client crate:** `libdb_client` (uses `dynlink::dl_open` / `dl_sym`)
 
 ---

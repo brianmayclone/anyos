@@ -1,5 +1,8 @@
 //! Networking — config, ping, DHCP, DNS, ARP, and WiFi.
 
+mod transfer;
+pub use transfer::{tcp_recv_wait, tcp_send_all, tcp_send_all_with, TRANSFER_PATIENCE_MS};
+
 use crate::raw::*;
 
 /// Current network namespace ID. Zero is the initial network stack.
@@ -622,7 +625,10 @@ pub fn tcp_connect_v6(ip: &[u8; 16], port: u16, timeout_ms: u32) -> u32 {
     syscall1(SYS_TCP_CONNECT_V6, &params as *const _ as u64)
 }
 
-/// Send data on a TCP connection. Returns bytes sent or u32::MAX on error.
+/// Send data on a TCP connection. Returns the number of bytes that were
+/// accepted, which may be fewer than given, or u32::MAX on error. Accepted
+/// bytes arrive also if the connection is closed right away. Use
+/// [`tcp_send_all`] unless you handle the rest yourself.
 pub fn tcp_send(socket_id: u32, data: &[u8]) -> u32 {
     syscall3(
         SYS_TCP_SEND,

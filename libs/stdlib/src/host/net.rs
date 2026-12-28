@@ -96,6 +96,40 @@ pub fn tcp_send(socket_id: u32, data: &[u8]) -> u32 {
     })
 }
 
+/// Send all of `data`. Returns false if the connection was lost or the other
+/// side took nothing for minutes. Waits as long as a slow receiver needs.
+pub fn tcp_send_all(socket_id: u32, data: &[u8]) -> bool {
+    tcp_send_all_with(socket_id, data, |_| true)
+}
+
+/// Like [`tcp_send_all`], but reports after every piece how many bytes have
+/// been accepted so far. Sending ends if `progress` returns false.
+pub fn tcp_send_all_with(socket_id: u32, data: &[u8], mut progress: impl FnMut(usize) -> bool) -> bool {
+    const PIECE: usize = 256 * 1024;
+    let mut done = 0;
+    while done < data.len() {
+        let end = data.len().min(done + PIECE);
+        match tcp_send(socket_id, &data[done..end]) {
+            0 | u32::MAX => return false,
+            n => done = end.min(done + n as usize),
+        }
+        if !progress(done) {
+            return false;
+        }
+    }
+    true
+}
+
+pub const TRANSFER_PATIENCE_MS: u32 = 120_000;
+
+/// The sockets of the host wait themselves.
+pub fn tcp_recv_wait(socket_id: u32, buf: &mut [u8], _patience_ms: u32) -> Option<usize> {
+    match tcp_recv(socket_id, buf) {
+        u32::MAX => None,
+        n => Some(n as usize),
+    }
+}
+
 pub fn tcp_recv(socket_id: u32, buf: &mut [u8]) -> u32 {
     with_stream(socket_id, |stream| match stream.read(buf) {
         Ok(0) => 0,

@@ -36,8 +36,10 @@ class Resting:
         busy = {item["group"].lower() for item in items if item["running"]}
         newest = {}
         for path, session in list(self.chat.sessions.items()):
-            if time.time() - session.last < QUIET and session.last > newest.get(path.parent.name, (0,))[0]:
-                newest[path.parent.name] = session.last, session
+            if session.team == "codex" and not session.name.startswith("Codex "):
+                continue  # not one of the team
+            if time.time() - session.last < QUIET and session.last > newest.get(session.place, (0,))[0]:
+                newest[session.place] = session.last, session
         looked = self.chat.looked_at()
         cards, now = [], time.time()
         for folder, (_, session) in newest.items():

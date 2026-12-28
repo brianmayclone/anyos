@@ -15,6 +15,7 @@ function face(agent) {
   const words = name.split(/[\s-]+/);
   const el = make('span','face',agentIcon(name) || (words.length > 1 ? words[0][0]+words[1][0] : name.slice(0,2)).toUpperCase());
   el.ariaHidden = 'true';
+  if (agent.team) el.append(teamMark(agent.team));
   // Neighbours in the list get colors far apart.
   el.style.setProperty('--hue',[...chat.agents.keys()].indexOf(agent.id)*137 % 360);
   return el;
@@ -110,7 +111,7 @@ function build(messages, edge) {
     const day = dayOf(message.time);
     if (day !== edge.day) { out.append(make('div','day',day)); edge.day = day; edge.talk = null; }
     if (!edge.talk || edge.agent !== message.agent || message.time - edge.time > 900) {
-      edge.talk = make('article','talk',face(agent),make('div','who',make('b','',shortName(agent.name)),make('time','',clock(message.time))));
+      edge.talk = make('article','talk',face(agent),make('div','who',make('b','',shortName(agent.name)),make('span','team',agent.team === 'codex' ? 'Codex' : 'Claude'),make('time','',clock(message.time))));
       edge.agent = message.agent;
       out.append(edge.talk);
     }
@@ -162,7 +163,7 @@ function drawAgents() {
     const symbol = face(agent);
     if (agent.working) symbol.classList.add('on');
     const el = chip(agent.id,symbol,make('span','label',make('span','title',shortName(agent.name)),make('span','said',agent.said)),make('time','',ago(agent.last)));
-    el.title = agent.name+(agent.working ? ' · working' : ' · idle since '+clock(agent.last));
+    el.title = agent.name+(agent.team === 'codex' ? ' · Codex' : ' · Claude')+(agent.working ? ' · working' : ' · idle since '+clock(agent.last));
     return el;
   }));
   row.firstChild.ariaPressed = String(!chat.only);
@@ -171,23 +172,32 @@ function drawAgents() {
   if (focus) row.querySelector(`[data-agent="${focus}"]`)?.focus();
 }
 
+// One ring for each team, both open the same details.
 function drawUsage(usage) {
-  const week = usage?.limits.find(l => l.kind === 'week' && !l.scope);
-  const button = $('#usage');
-  button.hidden = !week;
-  if (!week || button.dataset.at === String(usage.at)) return;
-  button.dataset.at = usage.at;
+  const teams = [['claude','Claude',usage],['codex','Codex',usage?.codex]].filter(t => t[2]?.limits.length);
+  const button = $('#usage'), key = teams.map(t => t[0]+t[2].at).join();
+  button.hidden = !teams.length;
+  if (!teams.length || button.dataset.at === key) return;
+  button.dataset.at = key;
   const percent = l => Math.round(l.used)+' %';
-  button.querySelector('b').textContent = Math.round(week.used);
-  button.querySelector('.used').style.strokeDasharray = week.used+' 100';
-  button.title = button.ariaLabel = percent(week)+' of the weekly limit used. Show details';
-  $('#limits div').replaceChildren(...usage.limits.map(l => {
+  const told = [];
+  for (const [team, name, {limits}] of teams) {
+    const ring = button.querySelector('[data-team='+team+']');
+    const week = limits.find(l => l.kind === 'week' && !l.scope) || limits[0];
+    ring.hidden = false;
+    ring.querySelector('b').textContent = Math.round(week.used);
+    ring.querySelector('.used').style.strokeDasharray = week.used+' 100';
+    told.push(name+': '+percent(week));
+  }
+  button.title = button.ariaLabel = 'Used of the weekly limit. '+told.join(', ')+'. Show details';
+  $('#limits').replaceChildren(...teams.flatMap(([team, title, {limits, at}]) => [make('h2','',teamMark(team),title),...limits.map(l => {
     const bar = make('i');
     bar.style.width = l.used+'%';
+    bar.dataset.team = team;
     const name = (l.kind === 'week' ? 'This week' : 'Current session')+(l.scope ? ' · '+l.scope : '');
     const reset = l.resets && 'Resets '+new Date(l.resets*1000).toLocaleString('en-GB',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
     return make('section','',make('p','',make('b','',name),make('span','',percent(l))),make('div','bar',bar),make('small','',reset || ''));
-  }),make('small','','As of '+clock(usage.at)));
+  }),make('small','asof','As of '+clock(at))]));
 }
 
 async function ask(query) {

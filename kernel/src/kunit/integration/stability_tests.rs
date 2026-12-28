@@ -165,6 +165,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_redirected_output,
         },
         TestCase {
+            name: "writer_ends_with_its_last_reader",
+            run: test_last_reader,
+        },
+        TestCase {
             name: "desktop_keys_stay_with_compositor",
             run: test_console_keys,
         },
@@ -501,6 +505,7 @@ fn test_pty_output(ctx: &mut TestContext) {
     pipe::set_reader_gone(output);
     pty::write_slave(id, &alloc::vec![b'x'; 300 * 1024]);
     ctx.expect_true(true, "does not wait for a reader that has ended");
+    ctx.expect_true(!pipe::write_all(output, b"x", true), "the writer learns that its reader has ended");
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);
@@ -533,6 +538,36 @@ fn test_rename(ctx: &mut TestContext) {
         core::hint::spin_loop();
     };
     ctx.expect_eq(right, 1001, "every new name is seen at once");
+}
+
+static READERS_END: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Two threads read the same input. Each stays until its bit is set.
+extern "C" fn read_until_told() {
+    let bit = if scheduler::current_thread_name().starts_with(b"kunit/reader1") { 1 } else { 2 };
+    while READERS_END.load(core::sync::atomic::Ordering::Acquire) & bit == 0 {
+        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+    }
+    scheduler::exit_current(0);
+}
+
+/// A writer goes on as long as one program reads what it writes.
+fn test_last_reader(ctx: &mut TestContext) {
+    use crate::ipc::pipe;
+    let input = pipe::create("kunit_last_reader");
+    let readers = ["kunit/reader1", "kunit/reader2"].map(|name| {
+        let tid = scheduler::spawn_blocked(read_until_told, 100, name);
+        scheduler::set_thread_stdin_pipe(tid, input);
+        scheduler::wake_thread(tid);
+        tid
+    });
+    for (i, tid) in readers.into_iter().enumerate() {
+        ctx.expect_true(pipe::write_all(input, b"x", false), "somebody reads");
+        READERS_END.fetch_or(1 << i, core::sync::atomic::Ordering::Release);
+        scheduler::waitpid(tid);
+    }
+    ctx.expect_true(!pipe::write_all(input, b"x", false), "nobody reads");
+    pipe::close(input);
 }
 
 static BUSY_LOCK: crate::sync::mutex::Mutex<u32> = crate::sync::mutex::Mutex::new(0);
@@ -700,16 +735,21 @@ fn test_redirected_output(ctx: &mut TestContext) {
     pipe::close(input);
 
     // The errors of a program in a pipeline, beside what the last one prints
-    let errors = pty::create_errors(output);
+    let errors = pty::create_errors(output, true);
     pipe::write_all(output, b"out ", true);
     ctx.expect_eq(pty::write_slave(errors, b"error\n"), 6, "errors are written");
+    ctx.expect_true(pty::is_terminal(errors), "the user sees them");
     let n = pipe::read(output, &mut buf) as usize;
     ctx.expect_true(&buf[..n] == b"out error\n", "errors are shown, and the output stays in the pipe until then");
     ctx.expect_eq(pty::read_slave(errors, &mut buf, true), 0, "nothing can be typed there");
     pipe::close(output);
     let next = pipe::create("kunit_redirect_next");
-    pty::destroy(pty::create_errors(next));
+    let unshown = pty::create_errors(next, false);
+    ctx.expect_true(!pty::is_terminal(unshown), "errors for a file are not in a terminal");
+    pty::destroy(unshown);
     ctx.expect_eq(pty::write_slave(errors, b"late"), u32::MAX, "it goes with the pipe");
+    ctx.expect_true(pipe::write_all(output, b"late", true), "output outlives a closed terminal");
+    ctx.expect_true(!pipe::write_all(pipe::UNREAD, b"late", true), "but not the next program of a pipeline");
     pipe::close(next);
 }
 

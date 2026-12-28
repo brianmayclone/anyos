@@ -3,7 +3,7 @@
 The **libzip** shared library provides reading and writing of ZIP, TAR, and GZIP archives. It includes DEFLATE compression/decompression, CRC-32 verification, and transparent `.tar.gz` handling.
 
 **Format:** ELF64 shared object (.so), loaded on demand via `dl_open("/Libraries/libzip.so")`
-**Exports:** 28 (14 ZIP + 2 GZIP + 12 TAR)
+**Exports:** [list](../libs/libzip/exports.def)
 **Client crate:** `libzip_client` (uses `dynlink::dl_open` / `dl_sym`)
 
 The library uses a **handle-based API** with an internal table of up to **8 concurrent archive handles**. Handles are integer IDs (>0) returned by open/create calls. The client wrapper types (`ZipReader`, `ZipWriter`, `TarReader`, `TarWriter`) manage handles automatically via `Drop`.

@@ -43,7 +43,7 @@ stdlib = (ROOT / "libs/stdlib/src/icons.rs").read_text()
 paths = set(re.findall(r"/System/media/icons/[\w/-]+\.ico", stdlib))
 drives = (ROOT / "system/daemons/desktopd/src/drives.rs").read_text()
 paths |= set(re.findall(r"/System/media/icons/[\w/-]+\.ico", drives))
-devices = (ROOT / "apps/devicemanager/src/icons.rs").read_text()
+devices = (ROOT / "libs/libdevices/src/icons.rs").read_text()
 paths |= {f"/System/media/icons/devices/{n}.ico"
           for n in re.findall(r'=> "([\w-]+)"|load\("([\w-]+)"', devices) for n in n if n}
 for path in sorted(paths):

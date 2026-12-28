@@ -603,6 +603,9 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     }
     let len = len.min(TRANSFER_LIMIT);
     let ret = transfer_ret(handlers::sys_write(fd, buf_ptr, len as u32), buf_ptr, len, false);
+    if entry.kind == crate::fs::fd_table::FdKind::Tty && ret == linux_err(EPERM) {
+        return linux_err(EPIPE);
+    }
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         if ret == linux_err(EACCES) {
             return linux_err(write_errno(global_id, crate::fs::vfs::FsError::PermissionDenied));
@@ -1909,6 +1912,9 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
                     }
                     return 0;
                 }
+                if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
+                    return linux_file_fionread(global_id, arg);
+                }
                 if let crate::fs::fd_table::FdKind::PtySlave { pty_id } = entry.kind {
                     if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, 4) {
                         return linux_err(EFAULT);
@@ -1937,6 +1943,25 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             linux_err(ENOTTY)
         }
     }
+}
+
+/// What is left from the position to the end of a file, below 0 behind the end.
+/// Java reads files with a buffer of this size.
+fn linux_file_fionread(global_id: u32, arg: u64) -> u64 {
+    use crate::fs::file::FileType;
+    let (kind, size, position, _, _) = match crate::fs::vfs::fstat_with_metadata(global_id) {
+        Ok(found) => found,
+        Err(e) => return linux_fs_err(e),
+    };
+    let left = match kind {
+        FileType::Regular => size.wrapping_sub(position) as i32,
+        FileType::Directory => return linux_err(ENOTTY),
+        _ => 0,
+    };
+    if !handlers::helpers::copy_to_user_bytes(arg, &left.to_ne_bytes(), 4) {
+        return linux_err(EFAULT);
+    }
+    0
 }
 
 fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
@@ -2066,7 +2091,8 @@ fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
 pub(super) fn linux_fd_is_tty(fd: u32) -> bool {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
-        Some(FdKind::PtySlave { .. } | FdKind::UnixPty { .. }) => true,
+        Some(FdKind::PtySlave { pty_id }) => crate::ipc::pty::is_terminal(pty_id),
+        Some(FdKind::UnixPty { .. }) => true,
         Some(FdKind::Tty) => !crate::task::scheduler::current_tty_is_stream(),
         _ => false,
     }

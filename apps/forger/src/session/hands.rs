@@ -63,7 +63,7 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     }
     let id = s.sim.world.get_block(x, y, z);
     if id == block::JOURNAL {
-        crate::campaign::read(s, at);
+        crate::theatre::read(s, at);
         return true;
     }
     let hand = s.inventory.selected_block().unwrap_or(block::AIR);

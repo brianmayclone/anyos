@@ -233,56 +233,7 @@ fn parse_hex16(s: &str) -> Option<u16> {
 
 impl core::fmt::Display for Ipv6Addr {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        // Find longest run of zero groups for :: compression
-        let mut groups = [0u16; 8];
-        for i in 0..8 {
-            groups[i] = ((self.0[i * 2] as u16) << 8) | self.0[i * 2 + 1] as u16;
-        }
-
-        // Find longest run of zeros
-        let mut best_start = 8usize;
-        let mut best_len = 0usize;
-        let mut cur_start = 0;
-        let mut cur_len = 0;
-        for i in 0..8 {
-            if groups[i] == 0 {
-                if cur_len == 0 {
-                    cur_start = i;
-                }
-                cur_len += 1;
-                if cur_len > best_len {
-                    best_start = cur_start;
-                    best_len = cur_len;
-                }
-            } else {
-                cur_len = 0;
-            }
-        }
-        if best_len < 2 {
-            best_start = 8; // Don't compress single zero
-            best_len = 0;
-        }
-
-        let mut first = true;
-        let mut i = 0;
-        while i < 8 {
-            if i == best_start {
-                if i == 0 {
-                    write!(f, ":")?;
-                }
-                write!(f, ":")?;
-                i += best_len;
-                first = i >= 8;
-                continue;
-            }
-            if !first {
-                write!(f, ":")?;
-            }
-            write!(f, "{:x}", groups[i])?;
-            first = false;
-            i += 1;
-        }
-        Ok(())
+        core::net::Ipv6Addr::from(self.0).fmt(f)
     }
 }
 
@@ -411,12 +362,13 @@ impl Ipv4Addr {
         self.0[0] >= 224 && self.0[0] <= 239
     }
 
-    /// Check if this is a broadcast address for the given subnet
+    /// Check if this is a broadcast address for the given subnet. A network of
+    /// one or two addresses has none (RFC 3021). Rented computers often have one.
     pub fn is_broadcast_for(&self, mask: Ipv4Addr) -> bool {
         let ip = self.to_u32();
         let m = mask.to_u32();
         // Broadcast: all host bits are 1
-        ip | m == 0xFFFFFFFF
+        m.count_ones() < 31 && ip | m == 0xFFFFFFFF
     }
 }
 

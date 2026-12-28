@@ -278,6 +278,16 @@ fn offered(entry: &BootEntry) -> bool {
     DRIVER_MODULES.split(';').any(|name| name == module)
 }
 
+/// What starts by itself: the first entry. For a test computer without a
+/// keyboard, tests/lab/direct.py names another one by its parameters.
+fn usual_entry() -> usize {
+    let wanted = option_env!("ANYOS_START_ENTRY").unwrap_or("");
+    BOOT_ENTRIES
+        .iter()
+        .position(|entry| !wanted.is_empty() && entry.params == wanted.as_bytes() && offered(entry))
+        .unwrap_or(0)
+}
+
 enum BootDecision {
     Default,
     Menu,
@@ -380,12 +390,17 @@ fn main() -> Status {
 
     // -- Step 1: Set up GOP framebuffer ---------------------------------------
     serial_print("[UEFI] Querying GOP...\n");
-    let Ok(gop_handle) = boot::get_handle_for_protocol::<GraphicsOutput>() else {
-        return display_error();
-    };
-    let (gop_handle, gop_pci, real) = display_owner(gop_handle);
-    let Some((fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format)) = setup_gop(gop_handle, real) else {
-        return display_error();
+    let found = boot::get_handle_for_protocol::<GraphicsOutput>().ok().and_then(|handle| {
+        let (handle, pci, real) = display_owner(handle);
+        setup_gop(handle, real).map(|picture| (picture, pci, Some(handle)))
+    });
+    // Without a monitor some firmware has no picture at all. Only an entry
+    // whose driver makes its own can go on then, see usual_entry.
+    let own_picture = BOOT_ENTRIES[usual_entry()].params.windows(4).any(|part| part == b"gpu=");
+    let ((fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format), gop_pci, gop_handle) = match found {
+        Some(found) => found,
+        None if own_picture => ((0, 0, 0, 0, 32, FramebufferFormat::Bgr), [0; 3], None),
+        None => return display_error(),
     };
     serial_print("[UEFI] Framebuffer: ");
     serial_print_hex(fb_addr);
@@ -409,6 +424,10 @@ fn main() -> Status {
     unsafe { SCREEN = Some(screen) };
     language::init();
     let selected_entry = run_boot_menu(screen);
+    if usual_entry() != 0 {
+        // scripts/release.sh looks for these words.
+        serial_print("[UEFI] This entry starts by itself in a test image\n");
+    }
     serial_print("[UEFI] Boot entry: ");
     serial_print(BOOT_ENTRIES[selected_entry].title);
     if !BOOT_ENTRIES[selected_entry].params.is_empty() {
@@ -526,7 +545,7 @@ fn main() -> Status {
             buf[n..n + hint.len()].copy_from_slice(hint);
         }
     }
-    let active = active_edid(gop_handle);
+    let active = gop_handle.and_then(active_edid);
     boot_info.edid_valid = u8::from(active.is_some());
     boot_info.edid_data = active.unwrap_or([0; 128]);
     boot_info.gop_pci = gop_pci;
@@ -849,10 +868,13 @@ fn setup_gop(gop_handle: Handle, real: bool) -> Option<Framebuffer> {
 // -- Boot menu ----------------------------------------------------------------
 
 fn run_boot_menu(screen: screen::Screen) -> usize {
+    if screen.width == 0 {
+        return usual_entry();
+    }
     screen.splash();
     flush_keyboard();
     let choice = match wait_for_splash_choice(&screen) {
-        BootDecision::Default => 0,
+        BootDecision::Default => usual_entry(),
         BootDecision::Entry(index) => index,
         BootDecision::Menu => show_interactive_menu(&screen),
     };

@@ -172,9 +172,9 @@
       "Skylake"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "hardware",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. Never run on real hardware. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/drivers/intel_gpu.py",
@@ -2876,7 +2876,7 @@
       "I219"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "hardware",
     "stable": null,
     "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
     "source": "drivers/network/i219/mod.rs",

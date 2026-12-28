@@ -208,7 +208,7 @@ fn download(url: &Url, ip: &[u8; 4]) -> Result<(u16, Option<u32>, Vec<u8>, u64),
         "GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: lxediag/{}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
         url.path, url.host, VERSION
     );
-    if !send_all(sock, request.as_bytes()) {
+    if !net::tcp_send_all(sock, request.as_bytes()) {
         let _ = net::tcp_close(sock);
         return Err("send");
     }
@@ -406,18 +406,6 @@ fn parse_url(raw: &str) -> Option<Url> {
         port,
         path: String::from(path),
     })
-}
-
-fn send_all(sock: u32, mut data: &[u8]) -> bool {
-    while !data.is_empty() {
-        let n = net::tcp_send(sock, data);
-        if n == u32::MAX || n == 0 {
-            return false;
-        }
-        let n = (n as usize).min(data.len());
-        data = &data[n..];
-    }
-    true
 }
 
 fn recv_some(sock: u32, buf: &mut [u8]) -> usize {

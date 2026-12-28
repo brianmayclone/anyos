@@ -4,7 +4,7 @@ The **librender** DLL provides software 2D rendering primitives for drawing shap
 
 **DLL Address:** `0x04300000`
 **Version:** 1
-**Exports:** 19
+**Exports:** [list](../libs/librender/src/exports.rs)
 **Client crate:** `librender_client`
 
 ---

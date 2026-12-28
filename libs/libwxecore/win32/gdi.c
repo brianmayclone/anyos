@@ -1755,3 +1755,9 @@ int WIN(GetDeviceGammaRamp, 8) GetDeviceGammaRamp(u32 dc, u16 *ramp) {
     return 1;
 }
 int WIN(SetDeviceGammaRamp, 8) SetDeviceGammaRamp(u32 dc, const u16 *ramp) { return (void)dc, (void)ramp, 0; }
+// No device context has a color profile. Colors are sRGB.
+int WIN(GetICMProfileW, 12) GetICMProfileW(u32 dc, u32 *units, u16 *name) {
+    (void)dc, (void)name;
+    SetLastError(units ? 2 : 87); // ERROR_FILE_NOT_FOUND
+    return 0;
+}

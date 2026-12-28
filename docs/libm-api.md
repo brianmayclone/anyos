@@ -3,7 +3,7 @@
 The **libm** shared library provides hardware-accelerated math functions for f64 and f32 types, using x86-64 SSE2 and x87 FPU instructions for maximum performance.
 
 **Format:** ELF64 shared object (.so), loaded on demand via `SYS_DLL_LOAD`
-**Exports:** 56
+**Exports:** [list](../libs/libm/exports.def)
 **Client crate:** `libm_client` (uses `dynlink::dl_open` / `dl_sym`)
 
 libm is a pure computation library — no heap allocation, no mutable state. Every function is thread-safe and reentrant.

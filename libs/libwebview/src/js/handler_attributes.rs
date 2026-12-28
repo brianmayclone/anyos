@@ -55,6 +55,27 @@ impl crate::WebView {
 }
 
 impl JsRuntime {
+    /// A document without scripts has no window until something in it asks
+    /// for one. The handlers in its markup do.
+    pub(crate) fn prepare_for_event(&mut self, dom: &Dom, url: &str, node: NodeId, event: &str) {
+        if !self.native_api_initialized && self.has_event_listener_for_node_path(dom, node, event) {
+            self.prepare_window(dom, url);
+        }
+    }
+
+    /// The same for `<body onload>`. Without it nobody hears the event.
+    pub(crate) fn prepare_for_load(&mut self, dom: &Dom, url: &str) {
+        if self.native_api_initialized || !self.window_load_pending {
+            return;
+        }
+        if !dom.html_clicks || of_window(dom).is_empty() {
+            self.document_ready_pending = false;
+            self.window_load_pending = false;
+        } else {
+            self.prepare_window(dom, url);
+        }
+    }
+
     /// Register the handlers in the markup of these nodes.
     pub(super) fn adopt_handler_attributes(&mut self, dom: &Dom, nodes: impl Iterator<Item = NodeId>) {
         if !dom.html_clicks {
@@ -192,6 +213,39 @@ mod tests {
         ] {
             assert_eq!(super::restricts_handlers(policy), blocked, "{policy}");
         }
+    }
+
+    #[test]
+    fn handlers_work_in_a_page_without_scripts() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_url("https://example.test/");
+        page.set_html_no_js(r#"<body onload="document.title = 'loaded'"><p onclick="this.textContent = 'clicked'">x</p>"#);
+        page.enable_html_clicks("");
+        let dom = page.dom().unwrap();
+        let p = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(crate::dom::Tag::P)).unwrap();
+        page.dispatch_dom_event_and_apply(p, "click", &crate::js::EventData::None);
+        assert_eq!(page.dom().unwrap().text_content(p), "clicked");
+
+        page.set_html_no_js(r#"<body onload="document.title = 'loaded'">"#);
+        page.enable_html_clicks("");
+        page.js_runtime().queue_window_load();
+        page.run_timers(1);
+        assert_eq!(page.take_changed_title().as_deref(), Some("loaded"));
+    }
+
+    #[test]
+    fn a_page_without_scripts_can_forbid_its_handlers() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_url("https://example.test/");
+        page.set_html_no_js(r#"<body onload="document.title = 'loaded'"><p onclick="this.textContent = 'clicked'">x</p>"#);
+        page.enable_html_clicks("Content-Security-Policy: script-src 'self'");
+        page.js_runtime().queue_window_load();
+        page.run_timers(1);
+        assert_eq!(page.take_changed_title(), None);
+        let dom = page.dom().unwrap();
+        let p = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(crate::dom::Tag::P)).unwrap();
+        page.dispatch_dom_event_and_apply(p, "click", &crate::js::EventData::None);
+        assert_eq!(page.dom().unwrap().text_content(p), "x");
     }
 
     #[test]

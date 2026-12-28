@@ -179,7 +179,7 @@ fn scale_step(depth: i32) -> i32 {
 
 /// Number of logical pixels the pointer must move after mouse-down before a
 /// drag session is initiated. Matches the hard-coded value previously in
-/// `event_loop::maybe_begin_drag`; centralised so tests can assert it.
+/// `event_loop::drag::maybe_begin_drag`; centralised so tests can assert it.
 pub const DND_DRAG_THRESHOLD: i32 = 4;
 
 /// Returns true when a press-to-current-pointer delta exceeds the drag

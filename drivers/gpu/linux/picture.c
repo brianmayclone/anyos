@@ -17,6 +17,7 @@
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_modes.h>
+#include <drm/drm_print.h>
 #include <drm/drm_vblank.h>
 
 #include "../../module/include/anyos_module.h"
@@ -321,7 +322,7 @@ static void plugged(struct work_struct *work)
 	mutex_unlock(&p->lock);
 }
 /* The mapping stays as long as the buffer, in RAM or on the card. */
-static bool give_to_desktop(struct picture *p, struct drm_client_buffer *buffer)
+static bool give_to_desktop(struct picture *p, struct drm_client_buffer *buffer, int width, int height)
 {
 	struct drm_client_dev *client = &p->client;
 	static const char *const kinds[] = { "i915", "amdgpu", "nouveau" };
@@ -342,17 +343,67 @@ static bool give_to_desktop(struct picture *p, struct drm_client_buffer *buffer)
 		return false;
 	}
 	struct ak_display display = {
-		.name = name, .picture = map.vaddr, .width = p->set->mode->hdisplay, .height = p->set->mode->vdisplay,
+		.name = name, .picture = map.vaddr, .width = width, .height = height,
 		.pitch = buffer->fb->pitches[0], .card = pci_function(client->dev->dev->bsddev),
 	};
 	desktop_copies(buffer);
-	offer_sizes(p, buffer->fb);
+	if (p->set != NULL)
+		offer_sizes(p, buffer->fb);
 	if (display.card != NULL && ak_display(&display))
 		return true;
 	drm_client_buffer_vunmap(buffer);
 	card_hold_picture(buffer->gem, false);
 	return false;
 }
+/* Computers in a data centre have no monitor. /System/etc/linuxkpi-screen, only in
+ * test images, says what to do then: with the name of a connector, such as
+ * HDMI-A-1, the card sends its picture there as if there was a monitor. With
+ * anything else the desktop gets a picture that no screen shows. Without the
+ * file the desktop stays on the firmware's picture. */
+enum { NO_SCREEN_WIDTH = 1920, NO_SCREEN_HEIGHT = 1080 };
+static bool without_monitor(struct drm_device *dev)
+{
+	size_t bytes;
+	char *text = ak_file("/System/etc/linuxkpi-screen", &bytes);
+	if (text == NULL)
+		return false;
+	struct drm_connector *connector;
+	struct drm_connector_list_iter list;
+	drm_connector_list_iter_begin(dev, &list);
+	drm_for_each_connector_iter(connector, &list) {
+		size_t length = strlen(connector->name);
+		if (length > bytes || memcmp(connector->name, text, length) != 0 || (length < bytes && text[length] > ' '))
+			continue;
+		printf("picture: %s is used without asking for a monitor\n", connector->name);
+		mutex_lock(&dev->mode_config.mutex);
+		connector->force = DRM_FORCE_ON;
+		connector->cmdline_mode = (struct drm_cmdline_mode){ .specified = true, .refresh_specified = true,
+		    .xres = NO_SCREEN_WIDTH, .yres = NO_SCREEN_HEIGHT, .refresh = 60 };
+		mutex_unlock(&dev->mode_config.mutex);
+	}
+	drm_connector_list_iter_end(&list);
+	ak_free(text);
+	return true;
+}
+static void show_without_screen(struct picture *p)
+{
+	if (ak_display_begin() != 1)
+		return;
+	struct drm_client_buffer *buffer = paint(&p->client, NO_SCREEN_WIDTH, NO_SCREEN_HEIGHT, NO_SCREEN_WIDTH, NO_SCREEN_HEIGHT);
+	if (IS_ERR(buffer)) {
+		printf("picture: no buffer (%ld)\n", PTR_ERR(buffer));
+		return;
+	}
+	mutex_lock(&p->lock);
+	p->buffers[p->screens++] = buffer;
+	p->width = NO_SCREEN_WIDTH;
+	p->height = NO_SCREEN_HEIGHT;
+	if (give_to_desktop(p, buffer, p->width, p->height))
+		p->desktop = buffer;
+	mutex_unlock(&p->lock);
+	printf("picture: %s\n", p->desktop != NULL ? "the desktop is in memory, no screen shows it" : "the desktop does not take it");
+}
+
 void drm_client_setup(struct drm_device *dev, const struct drm_format_info *format)
 {
 	struct picture *p = kzalloc(sizeof(*p), GFP_KERNEL);
@@ -367,6 +418,14 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 	}
 	mutex_init(&p->lock);
 	INIT_DELAYED_WORK(&p->plugged, plugged);
+	/* Test images: everything the driver tells about screens goes into the log. */
+	size_t bytes;
+	char *wanted = ak_file("/System/etc/linuxkpi-debug", &bytes);
+	if (wanted != NULL)
+		__drm_debug = DRM_UT_DRIVER | DRM_UT_KMS;
+	ak_free(wanted);
+	desktop_test(client);
+	bool alone = without_monitor(dev);
 	drm_client_register(client);
 	struct drm_connector *connector;
 	struct drm_connector_list_iter list;
@@ -408,6 +467,8 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 	p->set = first;
 	if (p->screens == 0) {
 		printf("picture: no screen (%d)\n", error);
+		if (alone)
+			show_without_screen(p);
 		return;
 	}
 	if (ak_display_begin() < 0) {
@@ -420,7 +481,7 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 	p->height = first->mode->vdisplay;
 	/* Only a picture that is on a screen */
 	for (int i = 0; error == 0 && i < p->screens; i++)
-		if (p->buffers[i]->fb == first->fb && give_to_desktop(p, p->buffers[i]))
+		if (p->buffers[i]->fb == first->fb && give_to_desktop(p, p->buffers[i], p->width, p->height))
 			p->desktop = p->buffers[i];
 	if (p->desktop != NULL)
 		stay_awake(p);

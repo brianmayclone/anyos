@@ -39,7 +39,7 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
     let at = |dx: f32, dy: f32, dz: f32| [x + dx, y + dy + 0.5, z + dz];
     let journals = ruin.journals();
     let read = |s: &mut GameState, n: usize| {
-        crate::campaign::close(s);
+        crate::theatre::close(s);
         session::touch(s, journals[n]);
     };
     match second {
@@ -62,16 +62,16 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
         43 => read(s, 0),
         44 => read(s, 1),
         45 => read(s, 2),
-        48 => _ = crate::campaign::close(s),
+        48 => _ = crate::theatre::close(s),
         _ => {}
     }
     if second > 49 {
         if s.campaign.as_ref().is_some_and(|c| c.tale.is_none() && c.story.way(TRUTH).is_none()) {
             super::lastrail::tell(s, second);
         } else if second == 62 {
-            crate::campaign::choose(s, 0);
+            crate::theatre::choose(s, 0);
         }
     }
     let open = s.campaign.as_ref().and_then(|c| c.story.open().next()).map_or("", |t| t.name);
-    anyos_std::println!("forger: fog {}s task {} health {} rays {} mist {}", second, open, s.vitals.health as i32, (s.sound.as_ref().map_or(0.0, |a| a.rays) * 100.0) as i32, (crate::campaign::mist(s, session::place(s)) * 100.0) as i32);
+    anyos_std::println!("forger: fog {}s task {} health {} rays {} mist {}", second, open, s.vitals.health as i32, (s.sound.as_ref().map_or(0.0, |a| a.rays) * 100.0) as i32, (crate::theatre::mist(s, session::place(s)) * 100.0) as i32);
 }

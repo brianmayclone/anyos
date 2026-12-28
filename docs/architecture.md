@@ -153,6 +153,12 @@ These are the aims for new code. Some older parts do not follow them yet: a few
 drivers still lie in `kernel/src/drivers`, and some programs include source files of
 others.
 
+`tests/source_structure.py` checks part of this in `scripts/ci-tests.sh`: no new file
+above 1500 lines, no source file of another program, no library that knows an app.
+Tests, tables, generated files and `third_party` are left out. `source_structure.txt`
+lists what was there before. A file in that list may grow up to its limit there. After a
+cleanup, `python3 tests/source_structure.py --shorten` makes the list shorter.
+
 | I want to… | Start here |
 |---|---|
 | add a command | [Write a command line program](wiki/Write-a-command-line-program.md) |
@@ -256,7 +262,7 @@ WXE for Windows, AXE for Android and MXE for macOS.
 | **Start call** | `lxe_spawn` | `wxe_spawn` | apps: `lxe_spawn`; Orbit: `axe_activity` | `mxe_spawn` |
 | **Runtime, source** | Debian packages, own additions in [`bin/lxe/linux`](../bin/lxe/linux) | own DLLs, C files in `libs/libwxecore` | Android system files, own parts in [`bin/axe/runtime`](../bin/axe/runtime) | [`system/mxe`](../system/mxe): the host in `runtime`, the frameworks beside it |
 | **Runtime, in anyOS** | `/System/var/lxe/rootfs` | `/System/var/wxe/drive_c` | `/opt/axe` in the Linux tree; Orbit: `/System/axe` | `/System/mxe` |
-| **Guide** | [LXE](lxe/README.md), [design](lxe/architecture.md) | [WXE](wxe/README.md) | [AXE](axe/README.md) | [MXE](mxe/README.md), [design](mxe/architecture.md) |
+| **Guide** | [LXE](lxe/README.md), [design](lxe/architecture.md) | [WXE](wxe/README.md), [design](wxe/architecture.md) | [AXE](axe/README.md) | [MXE](mxe/README.md), [design](mxe/architecture.md) |
 
 LXE has a service as well, [`lxed`](../system/daemons/lxed). It makes sure that only one
 program at a time changes the Linux tree. AXE and MXE share
@@ -1276,27 +1282,27 @@ anyOS uses two shared library formats. Both lie between 0x04000000 and 0x07FFFFF
 
 ### Library Overview
 
-| Library | Format | Base Address | Exports | Description |
-|---------|--------|-------------|---------|-------------|
-| **uisys** | DLIB | `0x04000000` | 80 | Legacy UI components (31 types, deprecated -- use libanyui) |
-| **libimage** | DLIB | `0x04100000` | 10 | Image/video decoding (BMP, PNG, JPEG, GIF, ICO, MJV) + scaling + BMP encoding + iconpack rendering |
-| **librender** | DLIB | `0x04300000` | 18 | 2D rendering primitives (shapes, gradients, anti-aliasing) |
-| **libcompositor** | DLIB | `0x04380000` | 16 | Window management IPC (SHM surfaces, event channels) |
-| **libanyui** | .so | -- | -- | anyui UI framework ([controls](libanyui/anyui-api.md), clipboard, theming, tooltips, dialogs, icons) |
-| **libfont** | .so | -- | -- | TrueType font rendering (gamma-corrected greyscale + LCD subpixel AA); font data served from fontd via SHM |
-| **libini** | .so | -- | 13 | INI/conf file parser (sections, typed values, iteration) |
-| **libgl** | .so | -- | -- | OpenGL ES, see [3D graphics](#3d-graphics) |
-| **libhttp** | .so | -- | -- | HTTP client |
-| **libm** | .so | -- | -- | Hardware-accelerated math (SSE2 + x87 FPU: sin, cos, sqrt, matrix ops) |
-| **libsvg** | .so | -- | -- | SVG rasterizer |
-| **libdb** | .so | -- | -- | Key-value database |
-| **libphysics** | .so | -- | -- | Physics engine |
-| **libzip** | .so | -- | -- | ZIP/TAR/GZIP archive handling |
-| **libvulkan** | .so | -- | -- | Vulkan for native programs |
-| **libcorevm** | .so | -- | -- | CoreVM x86 virtual machine engine |
-| **libc64** | static | -- | -- | 64-bit C standard library |
-| **libcxx** | static | -- | -- | C++20 standard library |
-| **libcxxabi** | static | -- | -- | C++ ABI runtime (exception handling, RTTI) |
+| Library | Format | Base Address | Description |
+|---------|--------|-------------|-------------|
+| **uisys** | DLIB | `0x04000000` | Legacy UI components (31 types, deprecated -- use libanyui) |
+| **libimage** | DLIB | `0x04100000` | Image/video decoding (BMP, PNG, JPEG, GIF, ICO, MJV) + scaling + BMP encoding + iconpack rendering |
+| **librender** | DLIB | `0x04300000` | 2D rendering primitives (shapes, gradients, anti-aliasing) |
+| **libcompositor** | DLIB | `0x04380000` | Window management IPC (SHM surfaces, event channels) |
+| **libanyui** | .so | -- | anyui UI framework ([controls](libanyui/anyui-api.md), clipboard, theming, tooltips, dialogs, icons) |
+| **libfont** | .so | -- | TrueType font rendering (gamma-corrected greyscale + LCD subpixel AA); font data served from fontd via SHM |
+| **libini** | .so | -- | INI/conf file parser (sections, typed values, iteration) |
+| **libgl** | .so | -- | OpenGL ES, see [3D graphics](#3d-graphics) |
+| **libhttp** | .so | -- | HTTP client |
+| **libm** | .so | -- | Hardware-accelerated math (SSE2 + x87 FPU: sin, cos, sqrt, matrix ops) |
+| **libsvg** | .so | -- | SVG rasterizer |
+| **libdb** | .so | -- | Key-value database |
+| **libphysics** | .so | -- | Physics engine |
+| **libzip** | .so | -- | ZIP/TAR/GZIP archive handling |
+| **libvulkan** | .so | -- | Vulkan for native programs |
+| **libcorevm** | .so | -- | CoreVM x86 virtual machine engine |
+| **libc64** | static | -- | 64-bit C standard library |
+| **libcxx** | static | -- | C++20 standard library |
+| **libcxxabi** | static | -- | C++ ABI runtime (exception handling, RTTI) |
 
 Most libraries are Rust crates that are built into the programs that use them. Some that
 several programs share:
@@ -1313,7 +1319,7 @@ helps to choose.
 
 ### uisys.dlib
 
-The main UI system DLIB provides 80 exported functions implementing 31 UI components:
+The UI system before libanyui. Its functions implement these components:
 - Inputs: Button, Toggle, Checkbox, Radio, Slider, Stepper, TextField, SearchField, TextArea
 - Layout: Sidebar, NavigationBar, Toolbar, TabBar, SegmentedControl, SplitView, ScrollView
 - Data: TableView, ContextMenu, Card, GroupBox, Badge, Tag, ProgressBar

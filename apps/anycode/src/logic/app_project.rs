@@ -130,6 +130,45 @@ category=Utilities
 capabilities=dll,event,thread,pipe,shm
 ";
 
+/// Up to 0.5.7570 the Makefile itself named the libraries. Such a project cannot
+/// be built any more once the libraries of a newer anyOS need others.
+/// Each pair is what stood there and what stands there now.
+const RENEWED: [(&str, &str); 2] = [
+    (
+        r#"ANYOS_LIBRARIES := /libs/*_client/ /libs/stdlib/ /libs/dynlink/ /libs/libheap/ \
+	/libs/libwifi/ /libs/libsyscall/ /libs/libgpu_abi/ /libs/libzip/ \
+	/libs/libcompositor/src/title_actions.rs /libs/libanyui/src/dpi.rs \
+	/x86_64-anyos-user.json /VERSION
+"#,
+        r#"# Names the libraries that apps need. Every version of anyOS has its own list.
+ANYOS_LIBRARIES := libs/app-libraries.txt
+"#,
+    ),
+    (
+        r#"	git sparse-checkout set --no-cone $(foreach p,$(ANYOS_LIBRARIES),'$(p)') && \
+"#,
+        r#"	git show $(VERSION):$(ANYOS_LIBRARIES) >.git/anycode.list && \
+	git sparse-checkout set --no-cone --stdin <.git/anycode.list && \
+"#,
+    ),
+];
+
+/// The Makefile with the libraries of the running system, if it still names
+/// them itself. One that was changed there by hand stays as it is.
+fn renewed(makefile: &str) -> Option<String> {
+    app_name(makefile)?;
+    RENEWED.iter().try_fold(String::from(makefile), |text, (old, new)| {
+        text.contains(old).then(|| text.replacen(old, new, 1))
+    })
+}
+
+/// Before a build. True if the Makefile was changed.
+pub fn renew(root: &str) -> bool {
+    let path = format!("{root}/Makefile");
+    let new = anyos_std::fs::read_to_string(&path).ok().and_then(|text| renewed(&text));
+    new.is_some_and(|text| anyos_std::fs::write_bytes(&path, text.as_bytes()).is_ok())
+}
+
 const MAKEFILE: &str = r#"# anyOS app for x86-64
 #
 # ANYOS is the version whose libraries are used, as in
@@ -142,10 +181,8 @@ ANYOS ?= $(shell cat sdk/commit 2>/dev/null)
 # A system built from changed sources is closest to the commit it started from.
 VERSION := $(firstword $(subst +, ,$(ANYOS)))
 SOURCES := https://github.com/brianmayclone/anyos.git
-ANYOS_LIBRARIES := /libs/*_client/ /libs/stdlib/ /libs/dynlink/ /libs/libheap/ \
-	/libs/libwifi/ /libs/libsyscall/ /libs/libgpu_abi/ /libs/libzip/ \
-	/libs/libcompositor/src/title_actions.rs /libs/libanyui/src/dpi.rs \
-	/@TARGET@.json /VERSION
+# Names the libraries that apps need. Every version of anyOS has its own list.
+ANYOS_LIBRARIES := libs/app-libraries.txt
 
 BUNDLE := build/$(NAME).app
 
@@ -171,7 +208,8 @@ sdk/commit:
 	git config remote.origin.promisor true && \
 	git config remote.origin.partialclonefilter blob:none && \
 	git fetch -q --depth 1 --filter=blob:none origin $(VERSION) && \
-	git sparse-checkout set --no-cone $(foreach p,$(ANYOS_LIBRARIES),'$(p)') && \
+	git show $(VERSION):$(ANYOS_LIBRARIES) >.git/anycode.list && \
+	git sparse-checkout set --no-cone --stdin <.git/anycode.list && \
 	git -c advice.detachedHead=false checkout -q --force $(VERSION) ); \
 	then echo $(VERSION) > $@; \
 	elif cat sdk/.git/anycode.log; test -f $@; then echo "They could not be loaded. The older ones are used again."; \
@@ -195,5 +233,19 @@ mod tests {
         assert_eq!(app_name(&files[2].1.replace("NAME := MyApp", "NAME := ../x")), None);
         assert!(["@NAME@", "@PACKAGE@", "@TARGET@"].iter().all(|p| files.iter().all(|f| !f.1.contains(p))));
         assert_eq!(bundle_name(" My App 2"), "MyApp2");
+    }
+
+    #[test]
+    fn older_makefiles_are_renewed_once() {
+        let current = files("MyApp", "my_app")[2].1.clone();
+        assert_eq!(renewed(&current), None);
+        let older = RENEWED.iter().fold(current.clone(), |text, (old, new)| {
+            assert!(text.contains(new));
+            text.replacen(new, old, 1)
+        });
+        assert_eq!(renewed(&older).as_deref(), Some(current.as_str()));
+        // Changed by hand, or no app at all.
+        assert_eq!(renewed(&older.replace("/VERSION", "/VERSION /libs/own/")), None);
+        assert_eq!(renewed(RENEWED[0].0), None);
     }
 }

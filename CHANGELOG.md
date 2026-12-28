@@ -4,13 +4,32 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
+- **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
+- **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.
+- **More 32-bit Windows games and programs start**, among them those with SDL 2. Copying pictures, icons and mouse pointers was missing for them.
+
+## 0.5.7570 (2026-12-28)
+
+Focus: Stabilize. Network, USB and the start on real computers ([how releases follow each other](docs/releases.md)).
+
 - **Network cables on Realtek adapters (RTL8168, RTL8111):** anyOS now takes the adapter over from the firmware completely and sets its buffers and flow control. Without that an adapter could receive an address and then stay silent. Tested with a model of the adapter, not yet with a real one.
 - **Windows drivers, such as those for Wi-Fi, start on more computers:** Some firmware leaves its memory protection for devices switched on. anyOS now switches it off in an orderly way instead of refusing the driver, and Device Manager names the exact reason if something is still in the way.
+- **Network cables on Intel adapters (I217, I218, I219):** anyOS refused an adapter that the firmware had left running, for example after an attempt to start over the network, or that offers remote management (Intel AMT), as in many business computers. It now takes such an adapter over as Linux does. This was checked on a real computer with an I219.
+- **The computer answers over the network at once, also while nothing is going on.** With some adapters, such as Intel I219, a frame that arrived waited until a program on the computer used the network. On a real computer a ping from outside took up to 15 seconds.
+- **A failing SATA drive is noticed.** If the first drive reported a device fault, anyOS took what it was writing for saved. Now programs get an error.
 - Computers without UEFI can start anyOS from a drive that is not the first one.
+- **Networks that consist of one address work**, as many rented servers have them. Until now anyOS sent no questions to the name server there, so that no web page opened.
 - The system log now also contains what the kernel printed before the log service started.
 
+- **A second screen shows everything at once.** Typed text, the blinking text cursor and other changes in a window on the second screen appeared only when something changed on the first one. The second screen now also draws only what changed instead of the whole picture.
+- **The mouse pointer changes its shape on the second screen, too**, for example at the edge of a window. The new shape went to the first screen.
+- **Menus, lists and dialogs open on the screen of their window.** With two screens they opened on the first one.
+- **The menu of text fields speaks your language.** Cut, Copy, Paste and Select All were always in English.
+- **3D graphics stay available after many programs have used them.** A program that had closed its 3D graphics kept a place until it ended. After 64 such programs no other one could draw.
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
+- **Windows programs can list the registry key with the program folders again.** Two entries in it had wrong names, so that setup and update programs could stop there. Existing systems are corrected.
 - **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.
 - **USB devices are addressed in the same order as on Windows.** Some devices only answer when they are asked this way. The installer keeps looking for its USB stick, and if it still does not find it, its message names the step that failed. Whether this helps on the computers where the stick was not found is not confirmed yet.
 - **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.
@@ -20,6 +39,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs in the Terminal can react to Ctrl+C and to the closing window**, for example to finish and save. Without that they end, as on Windows.
 - **App Store:** KDevelop, GNOME Builder and VLC for Linux are marked as tested. With the two development environments the App Store also installs the compiler and the tools they need to build a project.
 - **Planned tasks (`crontab`) get all of their arguments and start at the next minute.** Before, the first argument was lost, and new tasks waited up to five minutes. `crontab -e` opens the list of tasks instead of an empty file. `crontab -r` and a new list really remove the earlier tasks.
+- **`acargo` can load crates again.** It stopped with "LibZip not loaded" as soon as a program used a library from crates.io.
+- **Updates say how much space is missing.** If a system update does not fit, Settings and `sysupdate` name the amount before anything is downloaded.
 - **`tar` and `zip` keep the folders of the names you give them.** Until now, only the last part was stored, so two folders with the same name became one and files could get lost. Both also return an error if a file could not be added.
 - **anySonar keeps one list of favorites for all of its target fields**, up to 72. Each field offers those it can use, and earlier favorites are taken over. The subnet calculator, the certificate check, the LAN speed test and the search for network drives have favorites and a history as well. Closing the window no longer empties the saved inputs.
 - **File manager `ac`:** editing opens the chosen file instead of an empty one.
@@ -61,6 +82,12 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** the sign-in page of Discord appears, with the code for signing in with a phone. Before, it stayed blank.
 - **Surf:** pages can encrypt and sign with RSA keys (`crypto.subtle`), as for sign-in and encrypted messages.
 - **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
+- **Surf: buttons on very simple web pages work.** On pages without any script of their own, commands written directly into a button or into the page did nothing.
+- **Java programs on the Linux side read files completely.** Some took a file for empty, because they were told that nothing is left to read in it.
+- **Transfers to slow receivers are complete.** If the other side paused for more than a second, parts of a file could be missing. This affected the web server, the FTP server and other programs that send much.
+- **The web server answers several visitors at the same time.** Until now a slow visitor kept all others waiting.
+- **FTP reports a transfer that was broken off as broken off**, on the server, in AnyZilla and in `ftp`, instead of as complete. Uploads and downloads also survive pauses of the other side.
+- **Connecting to a server that answers and closes at once works reliably.** Programs sometimes waited in vain, for example for the file list of an FTP server. Linux programs could stand still for good.
 
 ## 0.5.7339 (2026-12-28)
 

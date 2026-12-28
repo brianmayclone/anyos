@@ -235,7 +235,6 @@ int WIN(DestroyIcon, 4) DestroyIcon(uintptr_t h) {
     return 1;
 }
 
-#ifdef _M_X64
 // Copy color icon/cursor images. Resizing also scales the cursor hotspot.
 static uintptr_t copy_bitmap(uintptr_t h, int w, int v, u32 flags) {
     int width, height, pitch;
@@ -251,10 +250,11 @@ static uintptr_t copy_bitmap(uintptr_t h, int w, int v, u32 flags) {
         SetLastError(8);
         return 0;
     }
-    for (int y = 0; y < v; ++y)
-        for (int x = 0; x < w; ++x)
-            copy[(size_t)y * w + x] = pixels[(size_t)((int64_t)y * height / v) * pitch + (int64_t)x * width / w];
-    uintptr_t result = CreateBitmap(w, v, 1, 32, copy);
+    // Bitmaps are at most 16384 wide and high, so 32 bits hold the products.
+    for (u32 y = 0; y < (u32)v; ++y)
+        for (u32 x = 0; x < (u32)w; ++x)
+            copy[(size_t)y * w + x] = pixels[(size_t)(y * height / v) * pitch + x * width / w];
+    uintptr_t result = CreateBitmap(w, v, 1, 32, (const void *)copy);
     free(copy);
     if (result && (flags & 8)) DeleteObject(h);
     return result;
@@ -304,7 +304,6 @@ uintptr_t WIN(CopyImage, 20) CopyImage(uintptr_t h, u32 kind, int w, int v, u32 
     if (result && (flags & 8)) DestroyIcon(h);
     return result;
 }
-#endif
 
 // COMCTL32 icon lists keep their own icon references, independent of the
 // caller's HICON lifetime. Hold the icon table lock only for metadata changes.

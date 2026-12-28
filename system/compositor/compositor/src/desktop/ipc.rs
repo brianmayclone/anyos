@@ -1210,7 +1210,11 @@ impl Desktop {
         self.set_cursor_shape(super::cursors::CursorShape::Arrow);
         self.mouse_x = self.mouse_x.clamp(0, self.screen_width as i32 - 1);
         self.mouse_y = self.mouse_y.clamp(0, self.screen_height as i32 - 1);
-        self.compositor.move_hw_cursor(self.mouse_x, self.mouse_y);
+        if self.compositor.outputs.len() >= 2 {
+            self.place_cursor_on_its_output();
+        } else {
+            self.compositor.move_hw_cursor(self.mouse_x, self.mouse_y);
+        }
 
         // Damage entire screen for full recomposition
         self.compositor.damage_all();

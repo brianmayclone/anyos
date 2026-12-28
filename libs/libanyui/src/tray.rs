@@ -3,7 +3,7 @@
 
 use crate::control::{self, ControlId};
 use crate::popup_layout::Kind;
-use crate::{compositor, event_loop, popup, state, theme, AnyuiState, Callback};
+use crate::{event_loop, popup, state, theme, AnyuiState, Callback};
 
 #[derive(Default)]
 pub(crate) struct Clicks {
@@ -47,7 +47,7 @@ pub extern "C" fn anyui_on_tray_menu(icon_id: u32, cb: Callback, userdata: u64) 
 #[no_mangle]
 pub extern "C" fn anyui_open_tray_menu(menu: ControlId) -> u32 {
     let st = state();
-    event_loop::dismiss_popup_pub(st);
+    event_loop::menus::dismiss_popup_pub(st);
     if control::find_idx(&st.controls, menu).is_none() {
         return 0;
     }

@@ -188,6 +188,14 @@ fn test_broadcast(ctx: &mut TestContext) {
         Ipv4Addr::new(192, 168, 1, 254).is_broadcast_for(mask),
         "192.168.1.254 is not /24 broadcast",
     );
+    // Without this a rented computer never asks its name server.
+    for last in [254, 255] {
+        let mask = Ipv4Addr::new(255, 255, 255, last);
+        ctx.expect_false(
+            Ipv4Addr::new(192, 168, 1, 255).is_broadcast_for(mask),
+            "a network of one or two addresses has no broadcast",
+        );
+    }
 }
 
 fn test_ipv4_constants(ctx: &mut TestContext) {
@@ -216,6 +224,7 @@ fn test_ipv6_parse_valid(ctx: &mut TestContext) {
         let parsed = Ipv6Addr::parse(s);
         if let Some(ip) = ctx.expect_some(parsed, "valid IPv6 parses to Some") {
             ctx.expect_eq(ip.as_bytes(), expected, "parsed IPv6 bytes match");
+            ctx.expect_true(alloc::format!("{ip}") == *s, "written as it was read");
         }
     }
 }

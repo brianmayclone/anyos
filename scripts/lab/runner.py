@@ -85,6 +85,7 @@ def hand_over(addresses, pci=PCI):
             bridge = (other / "class").read_text().startswith("0x0604")
             if other.name not in addresses and not bridge:
                 raise SystemExit(f"{address} shares its group with {other.name}, name that device as well")
+    subprocess.run(["modprobe", "vfio-pci"], check=True)  # not loaded after a start
     for address in addresses:
         device = pci / "devices" / address
         driver = device / "driver"

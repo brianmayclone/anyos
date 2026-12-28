@@ -278,7 +278,7 @@ fn mapped_rings_work_in_irqs_and_polling_across_wraparound() {
                     *driver() = detached;
                 }
                 if seq % 2 == 0 {
-                    net::poll_primary_rx()
+                    net::poll_primary_rx();
                 } else {
                     irq(11)
                 }

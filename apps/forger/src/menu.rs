@@ -412,7 +412,7 @@ fn perform(s: &mut GameState, action: Action) {
         Action::Create => create_world(s),
         Action::Story => {
             let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525);
-            if let Some(world) = crate::campaign::create(t("The last rail"), seed) {
+            if let Some(world) = crate::theatre::create(t("The last rail"), seed) {
                 s.world_summaries = crate::save::load_world_summaries();
                 open_world(s, &world.id);
             } else {

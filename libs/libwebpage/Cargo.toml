@@ -1,0 +1,12 @@
+[package]
+name = "libwebpage"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+libwebview = { path = "../libwebview" }
+libwebwire = { path = "../libwebwire" }
+
+[features]
+host = ["libwebview/host"]

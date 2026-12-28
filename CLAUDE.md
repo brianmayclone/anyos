@@ -47,7 +47,7 @@ Affected files:
 ### Libraries
 - `libs/stdlib/` -- anyos_std: Core no_std standard library (Vec, String, HashMap, fs, process, args)
 - `libs/dynlink/` -- Dynamic library loading (dl_open, dl_sym)
-- `libs/libanyui/` -- Server-side GUI framework (44 controls, 178 exports, runs in compositor process)
+- `libs/libanyui/` -- Server-side GUI framework (runs in compositor process)
 - `libs/libanyui_client/` -- Client-side GUI wrapper (user apps link against this)
 - `libs/libcompositor/` / `libs/libcompositor_client/` -- Low-level compositor protocol
 - `libs/libfont/` / `libs/libfont_client/` -- Font rendering (TTF parsing, glyph rasterization; fonts served via fontd SHM)
@@ -65,6 +65,8 @@ Affected files:
 - `libs/libregex/` -- The regular expressions of libjs alone, for programs and libraries without JavaScript
 - `libs/libwasm/` -- WebAssembly: checks modules and runs them, interpreted and as machine code
 - `libs/libmachine/` -- x86-64 assembler and executable memory (shared by libjs and libwasm)
+- `libs/libwebwire/` -- Messages between programs and the service for web pages
+- `libs/libwebpage/` -- The pages of one connection to that service
 - `libs/libfasttext/` -- Length, search and comparison of C strings, sixteen bytes at a time (C, used by MXE)
 - `libs/libraster/` -- Turns outlines into rows of coverage (C, used by MXE)
 - `libs/libwebview/` -- HTML/CSS/JS rendering engine
@@ -81,7 +83,7 @@ Affected files:
 - `libs/libcxx/` / `libs/libcxxabi/` -- C++20 standard library
 - `libs/uisys/` / `libs/uisys_client/` -- Legacy UI system (deprecated, use libanyui_client)
 
-### CLI Programs (`bin/`) -- 105 programs
+### CLI Programs (`bin/`)
 - Standard Unix-like tools: ls, cat, cp, mv, rm, mkdir, grep, find, head, tail, sort, tar, gzip, zip, unzip, etc.
 - Network tools: ping, ssh, scp, wget, ftp, ftpd, curl, dhcp, dns, ifconfig, arp, netstat, vncd, httpd, openvpn
 - System: ps, top, htop, mount (`-t fat|exfat|iso9660|smb`), umount, sysinfo, dmesg, neofetch, kill, killall
@@ -91,7 +93,7 @@ Affected files:
 - Dev tools: cc (TCC), nasm, make, jscript, anyrc (Rust compiler), acargo (Rust build system)
 - VM: vmd (CoreVM daemon), vmctl (AI-friendly CoreVM CLI controller)
 
-### GUI Applications (`apps/`) -- 28 apps
+### GUI Applications (`apps/`)
 - `calendar/` -- Calendar (Day/Week/Month/Agenda, drag-to-create/move/resize, CalDAV + ICS sync; see `docs/calendar.md`)
 - `anycode/` -- Code editor (VSCode-like, reference anyui app)
 - `anymail/` -- Email client (IMAP/SMTP, address book, autocomplete)
@@ -123,8 +125,8 @@ Affected files:
 - `installprep/` -- Install-Preparation: adds drivers to the anyOS installer (offered as a package, not in the image)
 
 ## Documentation
-- `docs/anyui-api.md` -- anyui widget library reference (44 controls, 178 exports, events, layout, dialogs, icons)
-- `docs/syscalls.md` -- Kernel syscall reference (183 syscalls)
+- `docs/anyui-api.md` -- anyui widget library reference (controls, events, layout, dialogs, icons)
+- `docs/syscalls.md` -- Kernel syscall reference
 - `docs/stdlib-api.md` -- anyos_std library reference
 - `docs/architecture.md` -- System architecture overview
 - `docs/services.md` -- System services documentation
@@ -150,6 +152,7 @@ Affected files:
 - `docs/libwebview-api.md` -- HTML/CSS/JS rendering engine API
 - `docs/graphics-api.md` -- One interface for 3D, 2D and compute, kernel calls and renderers
 - `docs/libwasm.md` -- WebAssembly engine: use, structure, limits
+- `docs/web-view.md` -- Web pages inside Android and Mac programs (work in progress)
 - `docs/libtpm.md` -- Security chip (TPM 2.0) for virtual machines
 - `docs/libgl-api.md` -- OpenGL ES 2.0 3D engine API
 - `docs/libm-api.md` -- Hardware-accelerated math API

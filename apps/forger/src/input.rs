@@ -8,7 +8,7 @@ use libanyui_client::KeyEvent;
 use libgl_client as gl;
 
 use crate::state::{AppMode, GameState, STATE};
-use crate::{block, campaign, game, keys, lessons, life, menu, net, pasteboard, physics, player, session, ui};
+use crate::{block, game, keys, lessons, life, menu, net, pasteboard, physics, player, session, theatre, ui};
 
 /// Listen to the window. The state must be there.
 pub fn listen() {
@@ -133,7 +133,7 @@ fn key_down(s: &mut GameState, ke: &KeyEvent) {
         }
         _ => match ke.keycode {
             libanyui_client::KEY_ESCAPE if s.sheet.is_some() => s.sheet = None,
-            libanyui_client::KEY_ESCAPE if campaign::close(s) => {}
+            libanyui_client::KEY_ESCAPE if theatre::close(s) => {}
             libanyui_client::KEY_ESCAPE => {
                 release_mouse(s);
                 menu::pause(s);
@@ -192,7 +192,7 @@ fn press(s: &mut GameState, x: i32, y: i32, button: u32) {
                 session::operate(s, x, y);
                 return;
             }
-            let (bench, known) = (session::bench(s), campaign::known(s));
+            let (bench, known) = (session::bench(s), theatre::known(s));
             if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.page, bench, known, s.canvas_w, s.canvas_h, x, y) {
                 if let Some(client) = s.session.guest() {
                     client.send(net::protocol::ToServer::Craft(recipe as u8));
@@ -315,10 +315,10 @@ pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
         }
         return true;
     }
-    if campaign::asks(s).is_some() {
+    if theatre::asks(s).is_some() {
         let number = ch.wrapping_sub('1' as u32);
         if number < 9 {
-            campaign::choose(s, number as u8);
+            theatre::choose(s, number as u8);
             return true;
         }
     }

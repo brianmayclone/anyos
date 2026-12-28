@@ -137,6 +137,7 @@ const ENODEV: i32 = 19;
 const EFBIG: i32 = 27;
 const ESPIPE: i32 = 29;
 const EPERM: i32 = 1;
+const EPIPE: i32 = 32;
 const ESRCH: i32 = 3;
 const EINTR: i32 = 4;
 /// Never reaches the program. Signal delivery turns it into EINTR or runs

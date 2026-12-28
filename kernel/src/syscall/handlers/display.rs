@@ -1302,6 +1302,12 @@ pub(super) fn capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> Resu
                 }
                 mapped += 1;
             }
+            if mapped == count && g.has_dma_back_buffer() {
+                // The card writes past the processor's cache, which may still
+                // hold the picture of the last recording.
+                // SAFETY: these pages have just been mapped.
+                unsafe { crate::arch::x86::cache::flush(address(0).as_u64() as *const u8, count * 4096) };
+            }
             let result = if mapped == count {
                 copy(address(0).as_u64() as *const u8)
             } else { 1 };

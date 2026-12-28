@@ -60,8 +60,14 @@ pub(super) fn can_submit(cmd: u32, issued: u32, active: u32) -> bool {
     cmd != u32::MAX && cmd & enabled == enabled && issued == 0 && active == 0
 }
 
+/// The drive reports an error or a device fault. A drive that breaks can report
+/// the fault alone, and then nothing was written.
+pub(super) fn failed(tfd: u32) -> bool {
+    tfd & 0x21 != 0
+}
+
 // Polled commands on secondary ports are non-NCQ. PRDBC must match the
 // requested transfer, including zero for FLUSH CACHE. Reject ERR and DF.
 pub(super) fn complete(tfd: u32, transferred: u32, requested: u32) -> bool {
-    tfd & 0x21 == 0 && transferred == requested
+    !failed(tfd) && transferred == requested
 }

@@ -23,11 +23,12 @@ KERNEL_SOURCES = ["kernel", "drivers", "libs/libgpu_abi", "libs/libinf", "libs/l
                   "third_party/rtw89", "third_party/uacpi", "Cargo.toml", "Cargo.lock",
                   "x86_64-anyos.json", "aarch64-anyos.json", "rust-toolchain.toml"]
 
-# The same as ANYOS_LIBRARIES in apps/anycode/src/logic/app_project.rs.
-LIBRARY_SOURCES = ["libs/*_client/*", "libs/stdlib", "libs/dynlink", "libs/libheap", "libs/libwifi",
-                   "libs/libsyscall", "libs/libgpu_abi", "libs/libzip",
-                   "libs/libcompositor/src/title_actions.rs", "libs/libanyui/src/dpi.rs",
-                   "x86_64-anyos-user.json", "VERSION"]
+
+def library_sources(root):
+    """The paths that apps load, as Git finds them."""
+    lines = (root / "libs/app-libraries.txt").read_text().splitlines()
+    names = [line.removeprefix("/") for line in lines if line and not line.startswith("#")]
+    return [name + "*" if name.endswith("/") else name for name in names]
 
 
 def state(root, sources=KERNEL_SOURCES):
@@ -56,7 +57,7 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     if sys.argv[1:2] == ["--libraries"]:
         del sys.argv[1]
-        source = state(root, LIBRARY_SOURCES)
+        source = state(root, library_sources(root))
     else:
         source = state(root)
     if len(sys.argv) == 1:

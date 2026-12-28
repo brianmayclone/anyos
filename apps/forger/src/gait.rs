@@ -1,4 +1,7 @@
-//! Running: the forward key is tapped twice and held. Rules only.
+//! Walking and running: the forward key is tapped twice and held. Rules only.
+
+/// How high the eyes are above the feet.
+pub const EYE_HEIGHT: f32 = 1.62;
 
 /// Milliseconds between the two taps at most.
 const TWICE: u32 = 320;
