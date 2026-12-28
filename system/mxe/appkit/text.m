@@ -71,6 +71,8 @@ static NSUInteger index_of(NSString *s, NSUInteger bytes) { const uint8_t *p = (
 @end
 
 @implementation NSTextView {
+  NSUndoManager *_textUndo;
+  BOOL _applying;
   NSTextStorage *_text; NSTextContainer *_container; __weak id _delegate; NSColor *_back, *_colour, *_caret; NSFont *_font; NSTextAlignment _alignment; NSSize _least, _most, _inset; NSRange _selected; NSDictionary *_typing, *_links, *_marks;
   BOOL _fixed, _unselectable, _rich, _field, _pictures, _panel, _clear, _tall, _broad, _stale, _mine, _editing, _undo, _bar, _finds, _searches, _tips, _quotes, _dashes, _replaces, _corrects, _detects, _data, _spells, _grammar;
 }
@@ -83,9 +85,39 @@ static NSTextContainer *chain(NSTextStorage *s, NSRect r) { NSLayoutManager *m =
   // Flags: 1 can be selected, 2 can be edited, 4 several fonts, 0x800 background. They are in an object that several views could share.
   id d = [c decodeObjectForKey:@"NSSharedData"]; if ([d isKindOfClass:[MXETextFlags class]]) { MXETextFlags *t = d; _unselectable = !(t->_flags & 1); _fixed = !(t->_flags & 2); _rich = t->_flags >> 2 & 1; _clear = !(t->_flags & 0x800); if (!_clear) _back = [t->_back copy]; } id x = [c decodeObjectForKey:@"NSTextViewTextColor"]; if ([x isKindOfClass:[NSColor class]]) _colour = [x copy]; _delegate = [c decodeObjectForKey:@"NSDelegate"]; return self;
 }
-- (void)dealloc { if (_container) _container->_view = nil; [_container release]; [_text release]; [_back release]; [_colour release]; [_caret release]; [_font release]; [_typing release]; [_links release]; [_marks release]; [super dealloc]; }
+// The manager holds non-retained action targets. Remember which manager owns
+// our ranges even if the view has already left its window when it is released.
+- (void)_forgetTextUndo {
+  [_textUndo removeAllActionsWithTarget:self];
+  [_textUndo release];
+  _textUndo = nil;
+}
+- (BOOL)allowsUndo { return _undo; }
+- (void)setAllowsUndo:(BOOL)enabled {
+  if (!enabled) [self _forgetTextUndo];
+  _undo = enabled;
+}
+- (void)_recordEdit:(NSRange)range newLength:(NSUInteger)length {
+  NSUndoManager *manager = _undo ? [self undoManager] : nil;
+  if (manager != _textUndo || ![manager isUndoRegistrationEnabled]) {
+    [self _forgetTextUndo];
+    if (![manager isUndoRegistrationEnabled]) return;
+    _textUndo = [manager retain];
+  }
+  NSAttributedString *before = [_text attributedSubstringFromRange:range];
+  NSRange replacement = NSMakeRange(range.location, length), selection = _selected;
+  [manager registerUndoWithTarget:self handler:^(NSTextView *view) {
+    [view _recordEdit:replacement newLength:[before length]];
+    view->_applying = YES;
+    [view->_text replaceCharactersInRange:replacement withAttributedString:before];
+    view->_applying = NO;
+    [view setSelectedRange:selection];
+    [view didChangeText];
+  }];
+}
+- (void)dealloc { [self _forgetTextUndo]; if (_container) _container->_view = nil; [_container release]; [_text release]; [_back release]; [_colour release]; [_caret release]; [_font release]; [_typing release]; [_links release]; [_marks release]; [super dealloc]; }
 - (NSTextStorage *)textStorage { return _text; } - (NSLayoutManager *)layoutManager { return _container ? _container->_manager : nil; } - (NSTextContainer *)textContainer { return _container; }
-- (void)setTextContainer:(NSTextContainer *)c { if (c != _container) { if (_container) _container->_view = nil; [_container autorelease]; _container = [c retain]; } if (c) c->_view = self; NSTextStorage *s = c && c->_manager ? c->_manager->_storage : nil; if (s != _text) { [_text autorelease]; _text = [s retain]; } _selected = NSMakeRange(0, 0); [self _later]; }
+- (void)setTextContainer:(NSTextContainer *)c { if (c != _container) { if (_container) _container->_view = nil; [_container autorelease]; _container = [c retain]; } if (c) c->_view = self; NSTextStorage *s = c && c->_manager ? c->_manager->_storage : nil; if (s != _text) { [self _forgetTextUndo]; [_text autorelease]; _text = [s retain]; } _selected = NSMakeRange(0, 0); [self _later]; }
 
 // ---- To the desktop
 - (BOOL)isFlipped { return YES; } - (int)_kind { return [self _draws] ? KIND_VIEW : KIND_TEXTAREA; } - (BOOL)_scrollsItself { return ![self _draws]; } - (BOOL)acceptsFirstResponder { return !_unselectable; }
@@ -102,7 +134,9 @@ static NSTextContainer *chain(NSTextStorage *s, NSRect r) { NSLayoutManager *m =
 }
 - (void)_describe { [super _describe]; [self _look]; [self _send]; }
 - (void)_storageChanged:(NSRange)r by:(NSInteger)d {
-  if (_mine) return; NSUInteger a = _selected.location, b = NSMaxRange(_selected), end = NSMaxRange(r); a = a >= end ? a + (NSUInteger)d : MIN(a, r.location); b = b >= end ? b + (NSUInteger)d : MIN(b, r.location); if (b < a) b = a; _selected = NSMakeRange(a, b - a); [self _later];
+  if (_mine) return;
+  if (!_applying) [self _forgetTextUndo];
+  NSUInteger a = _selected.location, b = NSMaxRange(_selected), end = NSMaxRange(r); a = a >= end ? a + (NSUInteger)d : MIN(a, r.location); b = b >= end ? b + (NSUInteger)d : MIN(b, r.location); if (b < a) b = a; _selected = NSMakeRange(a, b - a); [self _later];
 }
 
 // ---- From the desktop
@@ -120,6 +154,7 @@ static void tell(NSTextView *v, NSString *n, SEL s) { NSNotification *o = [NSNot
     // Not through the middle of a character.
     if (a && CFStringIsSurrogateHighCharacter([old characterAtIndex:a - 1])) a--; if (z && CFStringIsSurrogateLowCharacter([old characterAtIndex:n - z])) z--;
     NSRange r = NSMakeRange(a, n - z - a); NSString *s = [t substringWithRange:NSMakeRange(a, m - z - a)]; if (![self shouldChangeTextInRange:r replacementString:s]) { [self _later]; return; }
+    [self _recordEdit:r newLength:[s length]];
     _mine = YES; [_text replaceCharactersInRange:r withString:s]; _mine = NO; [self _choose:chosen]; [self didChangeText]; return;
   }
   if ([t isEqualToString:old]) [self _choose:chosen]; if (what == ACTION_BLUR && _editing) { _editing = NO; tell(self, NSTextDidEndEditingNotification, @selector(textDidEndEditing:)); }
@@ -131,7 +166,11 @@ static void tell(NSTextView *v, NSString *n, SEL s) { NSNotification *o = [NSNot
 - (NSRange)selectedRange { return _selected; } - (void)setSelectedRange:(NSRange)r { NSUInteger n = [_text length]; r.location = MIN(r.location, n); r.length = MIN(r.length, n - r.location); [self _choose:r]; if (_number && !_stale) [self _select]; }
 - (void)insertText:(id)s replacementRange:(NSRange)r {
   if (r.location == NSNotFound) r = _selected; NSString *t = [s isKindOfClass:[NSAttributedString class]] ? [s string] : s; if (NSMaxRange(r) > [_text length] || ![self shouldChangeTextInRange:r replacementString:t]) return;
-  if (t == s) [_text replaceCharactersInRange:r withString:t]; else [_text replaceCharactersInRange:r withAttributedString:s]; [self setSelectedRange:NSMakeRange(r.location + [t length], 0)]; [self didChangeText];
+  [self _recordEdit:r newLength:[t length]];
+  _applying = YES;
+  if (t == s) [_text replaceCharactersInRange:r withString:t]; else [_text replaceCharactersInRange:r withAttributedString:s];
+  _applying = NO;
+  [self setSelectedRange:NSMakeRange(r.location + [t length], 0)]; [self didChangeText];
 }
 - (void)insertText:(id)s { [self insertText:s replacementRange:NSMakeRange(NSNotFound, 0)]; }
 // The area shows the place where its selection ends.
@@ -147,6 +186,6 @@ VALUE(BOOL, isRichText, setRichText, _rich) VALUE(BOOL, isFieldEditor, setFieldE
 - (NSFont *)font { NSFont *f = _font ? _font : [_text font]; return f ? f : [NSFont userFontOfSize:0]; } - (void)setFont:(NSFont *)f { [_font autorelease]; _font = [f retain]; [_text setFont:f]; [self _look]; } - (NSTextAlignment)alignment { return _alignment; } - (void)setAlignment:(NSTextAlignment)a { _alignment = a; [self _look]; }
 - (NSDictionary *)typingAttributes { return _typing ? _typing : [NSDictionary dictionaryWithObjectsAndKeys:[self font], NSFontAttributeName, [self textColor], NSForegroundColorAttributeName, nil]; } - (void)setTypingAttributes:(NSDictionary *)d { [_typing autorelease]; _typing = [d copy]; }
 - (NSDictionary *)linkTextAttributes { return _links ? _links : [NSDictionary dictionaryWithObjectsAndKeys:[NSColor linkColor], NSForegroundColorAttributeName, [NSNumber numberWithInt:NSUnderlineStyleSingle], NSUnderlineStyleAttributeName, [NSCursor pointingHandCursor], NSCursorAttributeName, nil]; } - (void)setLinkTextAttributes:(NSDictionary *)d { [_links autorelease]; _links = [d copy]; } - (NSDictionary *)selectedTextAttributes { return _marks ? _marks : [NSDictionary dictionary]; } - (void)setSelectedTextAttributes:(NSDictionary *)d { [_marks autorelease]; _marks = [d copy]; } OBJECT(NSColor *, insertionPointColor, setInsertionPointColor, _caret, copy)
-VALUE(BOOL, allowsUndo, setAllowsUndo, _undo) VALUE(BOOL, usesFindBar, setUsesFindBar, _bar) VALUE(BOOL, usesFindPanel, setUsesFindPanel, _finds) VALUE(BOOL, incrementalSearchingEnabled, setIncrementalSearchingEnabled, _searches) VALUE(BOOL, displaysLinkToolTips, setDisplaysLinkToolTips, _tips) VALUE(BOOL, isAutomaticQuoteSubstitutionEnabled, setAutomaticQuoteSubstitutionEnabled, _quotes) VALUE(BOOL, isAutomaticDashSubstitutionEnabled, setAutomaticDashSubstitutionEnabled, _dashes)
+VALUE(BOOL, usesFindBar, setUsesFindBar, _bar) VALUE(BOOL, usesFindPanel, setUsesFindPanel, _finds) VALUE(BOOL, incrementalSearchingEnabled, setIncrementalSearchingEnabled, _searches) VALUE(BOOL, displaysLinkToolTips, setDisplaysLinkToolTips, _tips) VALUE(BOOL, isAutomaticQuoteSubstitutionEnabled, setAutomaticQuoteSubstitutionEnabled, _quotes) VALUE(BOOL, isAutomaticDashSubstitutionEnabled, setAutomaticDashSubstitutionEnabled, _dashes)
 VALUE(BOOL, isAutomaticTextReplacementEnabled, setAutomaticTextReplacementEnabled, _replaces) VALUE(BOOL, isAutomaticSpellingCorrectionEnabled, setAutomaticSpellingCorrectionEnabled, _corrects) VALUE(BOOL, isAutomaticLinkDetectionEnabled, setAutomaticLinkDetectionEnabled, _detects) VALUE(BOOL, isAutomaticDataDetectionEnabled, setAutomaticDataDetectionEnabled, _data) VALUE(BOOL, isContinuousSpellCheckingEnabled, setContinuousSpellCheckingEnabled, _spells) VALUE(BOOL, isGrammarCheckingEnabled, setGrammarCheckingEnabled, _grammar)
 @end
