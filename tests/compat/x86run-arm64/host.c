@@ -4,6 +4,7 @@
 #include "tasks.h"
 #include "x86run.h"
 #include "marked.h"
+#include "divisions.h"
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -381,6 +382,21 @@ static void faults(void) {
     end();
 }
 
+/* A processor for ARM64 never fails to divide. */
+static void divisions(void) {
+    x86_event e;
+    memset(task, 0, sizeof *task);
+    divisions_choose(task, wide);
+    current = start(DIVIDE, 0);
+    do {
+        mark();
+        x86_run(current, &e);
+        note_mark();
+    } while (e.reason != X86_CALL && divisions_failed(task, current, &e));
+    check("divisions", e.reason == X86_CALL && divisions_right(task, wide));
+    end();
+}
+
 /* The translator chooses its instructions by the identification registers.
  * They must agree with what the system tells about the processor. */
 static void processor(void) {
@@ -421,6 +437,7 @@ int main(int argc, char **argv) {
     run(CALLS, 1000), end();
     check("calls of the host", task->result == 999 * 500 + 3000);
     faults();
+    divisions();
     run(ODD, 2000), end();
     check("atomic access across a cache line", task->result == 2000);
     printf("     %d alignment faults\n", unaligned);

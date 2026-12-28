@@ -133,6 +133,7 @@ _start(struct task *t, int test) {
         for (u32 i = 0; i < t->rounds; i++) __asm__ volatile("lock; incl %0" : "+m"(t->cells[0]));
         break;
     case WRONG: wrong(t); break;
+    case DIVIDE: divide(t); break;
     default: part(t, test - PART); break;
     }
     call(CALL_EXIT, 0);
