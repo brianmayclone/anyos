@@ -125,14 +125,19 @@ impl Read {
     }
 }
 
-/// Answer such an instruction of a Linux, Android or macOS program and continue behind it.
+/// Answer such an instruction of a Linux, Android or macOS program, or of the
+/// translator for x64, and continue behind it.
 /// Once a debugger can step through programs here, this has to end its step.
 #[cfg(not(test))]
 pub(super) fn answer(frame: &mut super::exceptions::ExceptionFrame, esr: u64) -> bool {
     /// Expected kind of the next jump, which this instruction ends.
     const BTYPE: u64 = 3 << 10;
     let class = esr >> 26 & 0x3f;
-    if !matches!(class, 0x00 | 0x18) || !crate::task::scheduler::current_thread_abi().is_linux() {
+    if !matches!(class, 0x00 | 0x18) {
+        return false;
+    }
+    // On Windows only the translator for x64 asks, which runs without DLLs.
+    if !crate::task::scheduler::current_thread_abi().is_linux() && !crate::syscall::windows::faults::in_translator() {
         return false;
     }
     let read = if class == 0x18 {
