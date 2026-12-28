@@ -46,6 +46,9 @@ of the provider.
   hangs. `host.log` next to `serial.log` has the messages of that Linux.
 - `lab.py setup NAME` installs Linux and QEMU from Hetzner's rescue system. It
   erases the first disk. Not tried on a rented computer yet.
+- `lab.py restart NAME` is a hardware reset at the provider, it works while the
+  computer hangs. `lab.py rescue NAME` does it into the rescue system, for a Linux
+  that does not start any more. Not tried on a rented computer yet.
 - Cards of the development computer are never handed over.
 
 ## Money

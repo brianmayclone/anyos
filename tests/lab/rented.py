@@ -150,6 +150,14 @@ class Lab(Model):
         self.assertEqual(Robot.date, "now")
         self.assertTrue(self.page()["over"])
 
+    def test_rescue(self):
+        self.adopt()
+        Robot.calls.clear()
+        r = self.lab("rescue", "skylake")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.posts()[-2:], [("/boot/321/rescue", {"os": ["linux"], "authorized_key[]": ["15:28"]}),
+                                             ("/reset/321", {"type": ["hw"]})])
+
     def order(self, *more, cpu="i7-6700"):
         return self.lab("order", "skylake", "--product", "77", "--cpu", cpu, "--days", "3", *more)
 

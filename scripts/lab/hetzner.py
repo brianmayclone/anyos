@@ -108,3 +108,8 @@ def restart(number):
     if "hw" not in offered:
         raise SystemExit(f"This computer has no hardware reset, only {', '.join(offered)}")
     ask(f"/reset/{int(number)}", type="hw")
+
+
+def rescue(number, key):
+    """The next start goes into the rescue system, once and within an hour."""
+    ask(f"/boot/{int(number)}/rescue", **{"os": "linux", "authorized_key[]": key})

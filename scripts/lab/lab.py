@@ -6,6 +6,7 @@
     lab.py order NAME --product ID --cpu TEXT --days D [--buy]
     lab.py run JOB.json --on NAME --output DIR [--end]
     lab.py setup NAME                             Linux and QEMU, erases its first disk
+    lab.py rescue NAME                            hardware reset into the rescue system
     lab.py restart NAME | end NAME | status | state | due
 
 "order" only lets Hetzner check the order. With --buy it costs money: only after
@@ -371,7 +372,7 @@ def main():
     p.add_argument("--hour", type=float, required=True, help="price of an hour without VAT")
     p.add_argument("--setup", type=float, default=0, help="price of the setup without VAT")
     p.add_argument("--since", metavar="TIME", help="when the computer was handed over, such as 2026-12-28T14:00, now by default")
-    for order in ("restart", "end", "setup"):
+    for order in ("restart", "end", "setup", "rescue"):
         orders.add_parser(order).add_argument("name")
     orders.add_parser("status")
     orders.add_parser("due", help="end computers that are over their last day")
@@ -393,6 +394,14 @@ def main():
         with book.opened() as pages:
             entry = ready(pages, args.name)
         return Far(entry).setup()
+    if args.order == "rescue":
+        with book.opened() as pages:
+            entry = ready(pages, args.name)
+        hetzner.rescue(entry["number"], hetzner.fingerprint((book.CONFIG / "key.pub").read_text()))
+        hetzner.restart(entry["number"])
+        # The rescue system has another key than the installed Linux.
+        (book.STATE / f"hosts-{args.name}").unlink(missing_ok=True)
+        return None
     if args.order == "restart":
         with book.opened() as pages:
             hetzner.restart(ready(pages, args.name)["number"])
