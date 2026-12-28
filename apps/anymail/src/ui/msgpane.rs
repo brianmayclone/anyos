@@ -342,7 +342,7 @@ fn address_link(addr: &EmailAddress, x: i32, y: i32, size: u32) -> (anyui::LinkL
     link.set_tooltip(&format!("mailto:{}", addr.address));
     let a = addr.address.clone();
     link.on_click(move |_| write_to(&a));
-    let menu = anyui::ContextMenu::new(&format!("{}|{}", t("Write Mail"), t("Copy Address")));
+    let menu = anyui::ContextMenu::new(&format!("@edit\x1f{}|{}", t("Write Mail"), t("Copy Address")));
     let a = addr.address.clone();
     menu.on_item_click(move |e| match e.index {
         0 => write_to(&a),
@@ -443,7 +443,7 @@ fn build_header(
     y += 24;
 
     if with_actions {
-        let mut actions = format!("{}|{}|{}|-|{}|{}|{}|{}", t("Text view"), t("Copy text"),
+        let mut actions = format!("{}|{}|{}|-|{}|{}|@mail-forward\x1f{}|{}", t("Text view"), t("Copy text"),
             t("Export..."), t("Reply"), t("Reply All"), t("Forward"), t("Edit as New"));
         if p.unsub.any() {
             actions.push('|');

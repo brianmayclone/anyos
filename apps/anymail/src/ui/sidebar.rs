@@ -11,12 +11,21 @@ use super::{compose::open_compose, style};
 use anyos_std::{String, Vec};
 use libanyui_client as anyui;
 
+fn folder_menu() -> anyui::ContextMenu {
+    let t = anyos_std::i18n::t;
+    anyui::ContextMenu::new(&anyos_std::format!(
+        "{}|@refresh\x1f{}|-|@edit\x1f{}|-|{}|{}|-|{}|{}|{}|{}",
+        t("Refresh Folder"), t("Check Mail"), t("Compose"), t("Add Account"), t("Remove Account"),
+        t("New Folder..."), t("Delete Folder"), t("Move Folder Up"), t("Move Folder Down"),
+    ))
+}
+
 pub(crate) fn build(background: u32, text: u32) -> (anyui::TreeView, anyui::ContextMenu) {
     let tree = anyui::TreeView::new(200, 600);
     tree.set_color(background);
     tree.set_text_color(text);
     tree.set_row_height(22);
-    let menu = anyui::ContextMenu::new(&anyos_std::i18n::t_items("Refresh Folder|Check Mail|-|Compose|-|Add Account|Remove Account|-|New Folder...|Delete Folder|Move Folder Up|Move Folder Down"));
+    let menu = folder_menu();
     tree.set_context_menu(&menu);
     (tree, menu)
 }
@@ -57,7 +66,7 @@ pub(crate) fn build_panel(
     tree.set_color(colors.sidebar_bg);
     tree.set_text_color(colors.text);
     tree.set_row_height(34);
-    let menu = anyui::ContextMenu::new(&anyos_std::i18n::t_items("Refresh Folder|Check Mail|-|Compose|-|Add Account|Remove Account|-|New Folder...|Delete Folder|Move Folder Up|Move Folder Down"));
+    let menu = folder_menu();
     tree.set_context_menu(&menu);
     panel.add(&tree);
     (panel, tree, menu)

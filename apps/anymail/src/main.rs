@@ -1076,7 +1076,7 @@ fn main() {
     // ── Context menu for message grid ──────────────────────────────────
     // Index = position in this list (separators count); see `on_context_action`.
     let ctx_items = format!(
-        "{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}",
+        "{}|{}|@mail-forward\x1f{}|{}|-|{}|{}|{}|{}|{}|{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}",
         t("Reply"),
         t("Reply All"),
         t("Forward"),
