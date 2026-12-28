@@ -253,10 +253,13 @@ linear gradients are checked at every pixel with a two-level tolerance
 for interpolated channels. The first row or column catches a wrap to
 the opposite color from floating-point drift at a tile boundary.
 
-BMP and PNG also round-trip through an OLE stream created with
-CreateStreamOnHGlobal. The probe checks signatures, raw format and every
-pixel. It verifies cursor restoration after successful loading and after
-a truncated stream fails, then checks the final COM release count.
+BMP, JPEG and PNG also round-trip through an OLE stream created with
+CreateStreamOnHGlobal. The probe checks signatures, raw format and exact
+pixel agreement with the file decoder. It verifies cursor restoration on
+success and truncated input, then checks the final COM release count.
+JPEG stream headers including the quantization table must match file output
+at quality 0, 50, 75 and 100. A padded PNG fixture checks straight alpha
+and RGB preservation even for fully transparent pixels.
 
 Private font collections accept single-face SFNT files and memory
 buffers with Unicode family names and head/hhea metrics. The guest probe

@@ -110,6 +110,21 @@ static void other_formats(void) {
     check_image(0xb1, 1, tiff, 8, 0, 222);
 }
 
+typedef struct Stream Stream;
+typedef struct {
+    U (*query)(Stream *, const void *, void **);
+    U (*add)(Stream *);
+    U (*release)(Stream *);
+    U (*read)(Stream *, void *, U, U *);
+    U (*write)(Stream *, const void *, U, U *);
+    U (*seek)(Stream *, int64_t, U, uint64_t *);
+    U (*resize)(Stream *, uint64_t);
+} StreamMethods;
+struct Stream { const StreamMethods *v; };
+API U CreateStreamOnHGlobal(void *, int, Stream **);
+API int GdipSaveImageToStream(void *, Stream *, const void *, const void *);
+API int GdipLoadImageFromStream(Stream *, void **);
+
 static void quality(void *image, const uint16_t *name, const void *codec) {
     U value = 101;
     struct {
@@ -131,27 +146,20 @@ static void quality(void *image, const uint16_t *name, const void *codec) {
         CHECK(230, ReadFile(file, header, sizeof header, &n, 0) && n == sizeof header && CloseHandle(file));
         CHECK(231, header[20] == 255 && header[21] == 219);
         for (U j = 25; j < sizeof header; ++j) CHECK(232, header[j] == steps[i]);
+        Stream *stream;
+        unsigned char streamed[sizeof header];
+        CHECK(420, !CreateStreamOnHGlobal(0, 1, &stream));
+        CHECK(421, !GdipSaveImageToStream(image, stream, codec, &params));
+        CHECK(422, !stream->v->seek(stream, 0, 0, 0));
+        CHECK(423, !stream->v->read(stream, streamed, sizeof streamed, &n) && n == sizeof streamed);
+        for (U j = 0; j < sizeof streamed; ++j) CHECK(424, streamed[j] == header[j]);
+        CHECK(425, !stream->v->release(stream));
         void *loaded;
         CHECK(233, !GdipLoadImageFromFile(name, &loaded) && !GdipDisposeImage(loaded));
     }
 }
 
-typedef struct Stream Stream;
-typedef struct {
-    U (*query)(Stream *, const void *, void **);
-    U (*add)(Stream *);
-    U (*release)(Stream *);
-    U (*read)(Stream *, void *, U, U *);
-    U (*write)(Stream *, const void *, U, U *);
-    U (*seek)(Stream *, int64_t, U, uint64_t *);
-    U (*resize)(Stream *, uint64_t);
-} StreamMethods;
-struct Stream { const StreamMethods *v; };
-API U CreateStreamOnHGlobal(void *, int, Stream **);
-API int GdipSaveImageToStream(void *, Stream *, const void *, const void *);
-API int GdipLoadImageFromStream(Stream *, void **);
-
-static void stream_image(void *source, const void *codec, int png) {
+static void stream_image(void *source, const void *codec, U raw, void *file_image) {
     Stream *stream;
     void *back = 0;
     uint64_t pos;
@@ -162,18 +170,23 @@ static void stream_image(void *source, const void *codec, int png) {
     CHECK(3, !stream->v->seek(stream, 0, 1, &pos) && pos > 54);
     CHECK(4, !stream->v->seek(stream, 0, 0, 0));
     CHECK(5, !stream->v->read(stream, header, 8, &n) && n == 8);
-    if (png) {
+    if (raw == 0xb96b3caf) {
         const unsigned char sig[] = {137,80,78,71,13,10,26,10};
         for (int i = 0; i < 8; ++i) CHECK(6, header[i] == sig[i]);
+    } else if (raw == 0xb96b3cae) {
+        CHECK(418, header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff && header[3] == 0xe0);
     } else CHECK(7, header[0] == 'B' && header[1] == 'M');
     // Loading starts at the beginning and must restore our nonzero cursor.
     CHECK(8, !GdipLoadImageFromStream(stream, &back) && back);
     CHECK(9, !stream->v->seek(stream, 0, 1, &pos) && pos == 8);
-    CHECK(10, !GdipGetImageRawFormat(back, format) && format[0] == (png ? 0xb96b3caf : 0xb96b3cab));
+    CHECK(10, !GdipGetImageRawFormat(back, format) && format[0] == raw);
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
-            U color;
-            CHECK(11, !GdipBitmapGetPixel(back, x, y, &color) && color == pixels[y][x]);
+            U color, expected;
+            // The file decoder has already been checked against the source
+            // with a JPEG tolerance. Stream and file results must match exactly.
+            CHECK(419, !GdipBitmapGetPixel(file_image, x, y, &expected));
+            CHECK(11, !GdipBitmapGetPixel(back, x, y, &color) && color == expected);
         }
     CHECK(12, !GdipDisposeImage(back));
     back = 0;
@@ -181,6 +194,25 @@ static void stream_image(void *source, const void *codec, int png) {
     CHECK(14, GdipLoadImageFromStream(stream, &back) != 0 && !back);
     CHECK(15, !stream->v->seek(stream, 0, 1, &pos) && pos == 3);
     CHECK(16, !stream->v->release(stream));
+}
+
+// Distinguish straight alpha from premultiplied bytes, including hidden
+// RGB at alpha zero. Each row has an extra pixel outside the image.
+static void png_alpha_stream(const void *codec) {
+    U data[2][4] = {{0x00123456, 0x0180ff20, 0x7f4092ee, 0xdeadcafe},
+                    {0x80eeddcc, 0xfeddaa55, 0xff102030, 0xbadbeef0}};
+    Stream *stream;
+    void *image, *back;
+    CHECK(426, !GdipCreateBitmapFromScan0(3, 2, 16, ARGB32, *data, &image));
+    CHECK(427, !CreateStreamOnHGlobal(0, 1, &stream));
+    CHECK(428, !GdipSaveImageToStream(image, stream, codec, 0) && !GdipDisposeImage(image));
+    CHECK(429, !GdipLoadImageFromStream(stream, &back));
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 3; ++x) {
+            U color;
+            CHECK(430, !GdipBitmapGetPixel(back, x, y, &color) && color == data[y][x]);
+        }
+    CHECK(431, !GdipDisposeImage(back) && !stream->v->release(stream));
 }
 
 static void roundtrip(void *image) {
@@ -212,9 +244,10 @@ static void roundtrip(void *image) {
                     }
                 }
             }
+        stream_image(image, codecs + 104*i, format[0], loaded);
         CHECK(126 + i * 5, !GdipDisposeImage(loaded));
         if (i == 1) quality(image, name, codecs + 104);
-        else stream_image(image, codecs + 104*i, i == 2);
+        if (i == 2) png_alpha_stream(codecs + 104*i);
         CHECK(127 + i * 5, DeleteFileW(name));
     }
 }
