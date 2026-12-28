@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * Copies for the desktop with the engine that the driver moves buffers with. */
+ * Copies for the desktop with the engine that the driver moves buffers with. The
+ * commands are those of nouveau_boa0b5.c. */
 #include "nouveau_bo.h"
 #include "nouveau_chan.h"
 #include "nouveau_dma.h"
@@ -54,9 +55,9 @@ static int map(struct nouveau_drm *drm, struct nouveau_bo *bo, struct nvif_vma *
 	return error;
 }
 
-int card_copy_start(struct drm_gem_object *picture, struct drm_gem_object *source, void **state)
+/* The target is pinned already. */
+static int start(struct nouveau_bo *screen, struct nouveau_bo *bo, uint32_t where, struct copies **state)
 {
-	struct nouveau_bo *screen = nouveau_gem_object(picture), *bo = nouveau_gem_object(source);
 	struct nouveau_drm *drm = nouveau_bdev(bo->bo.bdev);
 	/* All cards since 2012 take the commands below. */
 	if (drm->ttm.move != nve0_bo_move_copy)
@@ -68,12 +69,11 @@ int card_copy_start(struct drm_gem_object *picture, struct drm_gem_object *sourc
 	c->source = bo;
 	int error = ttm_bo_reserve(&screen->bo, false, false, NULL);
 	if (error == 0) {
-		/* On the screen, so it is pinned. */
 		error = screen->bo.pin_count != 0 ? map(drm, screen, &c->to) : -EINVAL;
 		ttm_bo_unreserve(&screen->bo);
 	}
 	if (error == 0) {
-		error = nouveau_bo_pin(bo, NOUVEAU_GEM_DOMAIN_GART, false);
+		error = nouveau_bo_pin(bo, where, false);
 		if (error == 0) {
 			error = map(drm, bo, &c->from);
 			if (error != 0)
@@ -88,6 +88,12 @@ int card_copy_start(struct drm_gem_object *picture, struct drm_gem_object *sourc
 	}
 	*state = c;
 	return 0;
+}
+
+int card_copy_start(struct drm_gem_object *picture, struct drm_gem_object *source, void **state)
+{
+	return start(nouveau_gem_object(picture), nouveau_gem_object(source), NOUVEAU_GEM_DOMAIN_GART,
+	    (struct copies **)state);
 }
 
 static int wait(struct copies *c)
@@ -157,4 +163,63 @@ int card_copy_stop(void *state)
 	int error = nouveau_bo_unpin(c->source);
 	kfree(c);
 	return error;
+}
+
+/* From the computer's memory to the card and back to another place there, before
+ * anybody else uses the card. The log tells whether every word arrived. */
+#define TEST_BYTES (4u << 20)
+#define TEST_WORDS (TEST_BYTES / 4)
+static int move(struct nouveau_bo *from, struct nouveau_bo *to, uint32_t where)
+{
+	const struct card_copy all = { .from_pitch = 4096, .to_pitch = 4096, .bytes = 4096, .rows = TEST_BYTES / 4096 };
+	struct copies *c;
+	int error = start(to, from, where, &c);
+	if (error != 0)
+		return error;
+	error = card_copy(c, &all);
+	int stopped = card_copy_stop(c);
+	return error != 0 ? error : stopped;
+}
+void nouveau_test_copies(struct nouveau_drm *drm)
+{
+	static const uint32_t places[3] = { NOUVEAU_GEM_DOMAIN_GART, NOUVEAU_GEM_DOMAIN_VRAM, NOUVEAU_GEM_DOMAIN_GART };
+	struct nouveau_bo *bo[3] = {};
+	bool pinned[3] = {}, mapped[3] = {};
+	int error = 0;
+	for (int i = 0; i < 3 && error == 0; i++) {
+		error = nouveau_bo_new(&drm->client, TEST_BYTES, 0, places[i], 0, 0, NULL, NULL, &bo[i]);
+		if (error == 0)
+			error = nouveau_bo_pin(bo[i], places[i], false);
+		pinned[i] = error == 0;
+		if (error == 0 && i != 1) {
+			error = nouveau_bo_map(bo[i]);
+			mapped[i] = error == 0;
+		}
+	}
+	for (u32 i = 0; error == 0 && i < TEST_WORDS; i++) {
+		nouveau_bo_wr32(bo[0], i, i * 2654435761u + 1);
+		nouveau_bo_wr32(bo[2], i, 0);
+	}
+	u64 begin = ktime_get_ns();
+	if (error == 0)
+		error = move(bo[0], bo[1], places[0]);
+	u64 there = ktime_get_ns();
+	if (error == 0)
+		error = move(bo[1], bo[2], places[1]);
+	u64 back = ktime_get_ns();
+	u32 wrong = 0;
+	for (u32 i = 0; error == 0 && i < TEST_WORDS; i++)
+		wrong += nouveau_bo_rd32(bo[2], i) != i * 2654435761u + 1;
+	printf("copy engine: result %d, %u of %u words wrong, to the card in %llu us, back in %llu us\n", error,
+	    wrong, TEST_WORDS, (there - begin) / 1000, (back - there) / 1000);
+	if (error == -EBUSY || error == -ETIMEDOUT)
+		return; /* the card may still write there */
+	for (int i = 0; i < 3; i++) {
+		if (mapped[i])
+			nouveau_bo_unmap(bo[i]);
+		if (pinned[i])
+			nouveau_bo_unpin(bo[i]);
+		if (bo[i] != NULL)
+			nouveau_bo_fini(bo[i]);
+	}
 }

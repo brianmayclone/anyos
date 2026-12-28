@@ -1,8 +1,16 @@
 diff --git a/drivers/gpu/drm/nouveau/nouveau_drm.c b/drivers/gpu/drm/nouveau/nouveau_drm.c
-index 5664c4c..dab4fce 100644
+index 5664c4c..b209709 100644
 --- a/drivers/gpu/drm/nouveau/nouveau_drm.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
-@@ -841,8 +841,6 @@ static void quirk_broken_nv_runpm(struct pci_dev *pdev)
+@@ -657,6 +657,7 @@ nouveau_drm_device_init(struct nouveau_drm *drm)
+ 		goto fail_bios;
+ 
+ 	nouveau_accel_init(drm);
++	nouveau_test_copies(drm);
+ 
+ 	ret = nouveau_display_create(dev);
+ 	if (ret)
+@@ -841,8 +842,6 @@ static void quirk_broken_nv_runpm(struct pci_dev *pdev)
  
  	switch (bridge->device) {
  	case 0x1901:
@@ -11,7 +19,7 @@ index 5664c4c..dab4fce 100644
  		NV_INFO(drm, "Disabling PCI power management to avoid bug\n");
  		break;
  	}
-@@ -926,9 +924,6 @@ nouveau_drm_remove(struct pci_dev *pdev)
+@@ -926,9 +925,6 @@ nouveau_drm_remove(struct pci_dev *pdev)
  {
  	struct nouveau_drm *drm = pci_get_drvdata(pdev);
  
@@ -21,7 +29,7 @@ index 5664c4c..dab4fce 100644
  	nouveau_drm_device_remove(drm);
  	pci_disable_device(pdev);
  }
-@@ -1187,7 +1182,7 @@ nouveau_drm_open(struct drm_device *dev, struct drm_file *fpriv)
+@@ -1187,7 +1183,7 @@ nouveau_drm_open(struct drm_device *dev, struct drm_file *fpriv)
  
  	rcu_read_lock();
  	snprintf(name, sizeof(name), "%s[%d]",
@@ -30,7 +38,7 @@ index 5664c4c..dab4fce 100644
  	rcu_read_unlock();
  
  	if (!(cli = kzalloc(sizeof(*cli), GFP_KERNEL))) {
-@@ -1495,10 +1490,8 @@ nouveau_drm_exit(void)
+@@ -1495,10 +1491,8 @@ nouveau_drm_exit(void)
  	nouveau_module_debugfs_fini();
  }
  

@@ -148,3 +148,6 @@ struct elf64_shdr {
 	u32 sh_link, sh_info;
 	u64 sh_addralign, sh_entsize;
 };
+
+struct nouveau_drm;
+void nouveau_test_copies(struct nouveau_drm *); /* copy.c */

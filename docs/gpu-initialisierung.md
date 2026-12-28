@@ -253,6 +253,35 @@ gelaufen, der Bildschirm kann dabei dunkel bleiben. Einen Eintrag im
 Startmenü gibt es deshalb nicht. Es liegt nicht im Abbild. Der Kernel lädt nur Module, die
 `/System/etc/modules.conf` nennt. Der Starteintrag „Textmode“ übergeht sie.
 
+#### NVIDIA mit dem Treiber nouveau
+
+Der freie Linux-Treiber `nouveau` (Stand Linux 6.14) läuft als Modul auf denselben Schichten
+wie AMD und Intel. Er soll Karten von Pascal (GTX 10) bis Ada (RTX 40) tragen und bietet
+Programmen über `/dev/dri` die Schnittstelle, die Mesas Vulkan-Treiber NVK braucht.
+Ob er die beiden anderen Wege oben ablöst, entscheidet sich nach dem ersten Lauf auf einer Karte.
+
+```bash
+scripts/build_drm_module.py --driver nouveau --output build/nouveau
+echo 1 > build/unload
+python3 tests/drivers/module_boot.py --module build/nouveau/nouveau.mod \
+    --file build/unload=System/etc/linuxkpi-unload \
+    --expect 'linuxkpi: devices released' --log build/nouveau.log
+```
+
+| Geprüft | Offen |
+|---|---|
+| Bauen, Laden und Entladen in einer VM ohne NVIDIA-Karte | Alles auf einer Karte: Start der Firmware, Speicher, Kopien, Bild, 3D |
+
+Beim Start kopiert der Treiber 4 MiB in den Speicher der Karte und zurück und vergleicht jedes
+Wort (`copy engine:` im Protokoll). [`nouveau_client.c`](../tests/drivers/nouveau_client.c)
+macht dasselbe aus einem Programm. Die Firmware holt
+[`nvidia_firmware.py`](../tests/lab/nvidia_firmware.py) nur für Tests.
+
+- **GTX 10 bleibt beim Starttakt.** nouveau hat für sie keine Taktsteuerung, sie ist deshalb langsam.
+  Ab Turing regelt die Firmware der Karte den Takt.
+- Das Modul liegt in keinem Abbild. Ihm fehlen der Lauf auf einer Karte und die Klärung der
+  [Lizenzen](../third_party/ORIGINS.md#linux-graphics-drivers).
+
 #### AMD-Treiber als Modul
 
 AMDs freier Linux-Treiber `amdgpu` läuft ebenfalls als Modul. Drei Schichten
