@@ -33,6 +33,7 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     case 0xc0000061: return 1314;
     case 0xc000007f: return 112;
     case 0xc000009a: return 1450;
+    case 0xc00000a2: return 19;
     case 0xc00000a3: return 21;
     // States of named pipes
     case 0xc00000ab: case 0xc00000ac: case 0xc00000ae: return 231;
@@ -54,6 +55,7 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     case 0xc000014b: return 109;
     case 0xc000017c: return 1018;
     case 0xc0000181: return 1021;
+    case 0xc0000185: return 1117;
     case 0xc0000225: return 1168;
     case 0xc0000604: return 1655;
     default: return 317; // ERROR_MR_MID_NOT_FOUND

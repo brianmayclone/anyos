@@ -112,7 +112,8 @@ static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, vo
     uint64_t io[2] = {0};
     u32 status = wxe_call8(service, fd, 0, 0, 0, U(io), U(buf), len, 0);
     if (status && status != 0xc0000011) { // ReadFile succeeds at the end of the file.
-        SetLastError(status == 0xc000000d ? 87 : status == 0xc0000022 ? 5 : status == 0xc0000054 ? 33 : 6);
+        u32 error = RtlNtStatusToDosError(status);
+        SetLastError(error == 317 ? 6 : error);
         return 0;
     }
     if (service == 4 && len && !io[1] && wxe_call(0x290, fd, 0, 0, 0) == 3) {
