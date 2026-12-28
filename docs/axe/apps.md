@@ -258,7 +258,7 @@ this round. The other seven apps ran from staged APKs.
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Léon - The URL Cleaner | 76 | x86-64 | ✓ | **✓** Removed the tracking part of an address. |
 | MapFlip | 1.5.6 | x86-64 | ✓ | **✓** Turned a link of Apple Maps into coordinates. |
-| Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. In a follow-up test QuickNote displayed the text typed after restart. Saving and reopening that text were not tested. |
+| Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Saved “test 7945” in QuickNote and read it back on the third app launch. The VM stayed running. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
 | MeteoCompare | 1.28.0 | x86-64 | ✓ | **✓** Searched a town and compared the forecasts of nine weather models. |

@@ -544,7 +544,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |
 | [Key Mapper 4.7.2-foss](axe/apps.md) | Android · AXE | ? | ? | Opened the list of key maps. The access it needs is not available. |
-| [Markor 2026.10.0](axe/apps.md) | Android · AXE | ✓ | ✓ | Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. In a follow-up test QuickNote displayed the text typed after restart. Saving and reopening that text were not tested. |
+| [Markor 2026.10.0](axe/apps.md) | Android · AXE | ✓ | ✓ | Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Saved “test 7945” in QuickNote and read it back on the third app launch. The VM stayed running. |
 | [Neo Store 1.3.3](axe/apps.md) | Android · AXE | ? | ? | Opened the setup. No app was installed. |
 | [Nextcloud Notes 35.1.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No account was added. |
 | [qBitController 2.3.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a server. No server was added. |
