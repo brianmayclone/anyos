@@ -30,7 +30,11 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "PADS", 1)
             }
         }
         Device (I2C9) {
+#ifdef SKYLAKE
+            Name (_ADR, 0x00150001)
+#else
             Name (_ADR, 0x00160000)
+#endif
             Device (TPAD) {
                 Name (_HID, "TEST0003")
                 Name (_CID, EisaId ("PNP0C50"))

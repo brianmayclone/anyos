@@ -5,6 +5,8 @@ that never answers, and a second touchpad that has to be polled.
     iasl -p DIR/pads tests/drivers/i2c_several_pads.asl
     i2c_several.py --disk IMAGE --aml DIR/pads.aml --log LOG
 
+For two functions of the same Skylake PCI device, add -D SKYLAKE to
+iasl and --skylake to this script. Both use the same synthetic HID reports.
 It proves nothing about real hardware. See i2c_pad.py for the emulation."""
 import argparse
 import json
@@ -60,20 +62,26 @@ def run(args, work, stack):
     check_baseline(args.disk, fmt)
     controls = [work / f'input{i}' for i in range(2)]
     models, devices = [], []
+    ids = ("a160", "a161") if args.skylake else ("02e8", "02e8")
     for i, control in enumerate(controls):
         path = work / f'pad{i}'
         out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
         model = subprocess.Popen(
-            [sys.executable, HERE / 'i2c_pad.py', '--socket', path, '--control-socket', control],
+            [sys.executable, HERE / 'i2c_pad.py', '--id', ids[i],
+             '--socket', path, '--control-socket', control],
             stdout=out,
         )
         stack.callback(stop, model)
         models.append(model)
-        for address, end in ((f'{15 + i}.0', ''), (f'{5 + i}.0', '.line')):
-            devices += ['-device', json.dumps({
+        controller = f'15.{i}' if args.skylake else f'{15 + i}.0'
+        for address, end in ((controller, ''), (f'{5 + i}.0', '.line')):
+            device = {
                 'driver': 'vfio-user-pci', 'addr': address,
                 'socket': {'type': 'unix', 'path': f'{path}{end}'},
-            })]
+            }
+            if args.skylake and i == 0 and not end:
+                device['multifunction'] = True
+            devices += ['-device', json.dumps(device)]
     monitor = work / 'monitor'
     serial = stack.enter_context(serial_log(log))
     cmd = [
@@ -110,6 +118,10 @@ def run(args, work, stack):
         guest.offset = 0
         guest.login(False)
         check(b'[OK] Intel HDA initialized' in log.read_bytes(), 'HDA did not start')
+        if args.skylake:
+            for fn, ident in enumerate(ids):
+                check(f'PCI 00:15.{fn} 8086:{ident}'.encode() in log.read_bytes(),
+                      f'missing PCI function {fn} ({ident})')
         found = log.read_bytes().count(b'I2C-HID touchpad initialized')
         check(found == 2, f'{found} of 2 touchpads work')
         print('PASS both touchpads next to a silent device', flush=True)
@@ -130,6 +142,7 @@ def run(args, work, stack):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--aml', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
