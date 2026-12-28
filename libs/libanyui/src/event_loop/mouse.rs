@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use crate::{control, popup, popup_layout};
 use crate::control::{ControlId, ControlKind};
 use crate::event_loop::double_click_ms;
+use crate::dialogs::tr;
 use crate::event_loop::callbacks::{PendingCallback, fire_event_callback, fire_key_callback};
 use crate::event_loop::drag::maybe_begin_drag;
 use crate::event_loop::menus::{combo_row, dismiss_popup, open_dropdown};
@@ -401,7 +402,13 @@ fn secondary_click(
         let kind = st.controls[idx2].kind();
         let has_menu =
             st.controls[idx2].base().context_menu.is_some();
-        let is_text_input = matches!(
+        // Nothing can be typed into a list that only offers a choice.
+        let only_choice = control::cast_ref::<crate::controls::combobox::ComboBox>(
+            &st.controls[idx2],
+            ControlKind::ComboBox,
+        )
+        .is_some_and(|combo| !combo.editable);
+        let is_text_input = !only_choice && matches!(
             kind,
             ControlKind::TextField
                 | ControlKind::TextArea
@@ -425,11 +432,7 @@ fn secondary_click(
                 ControlKind::TextEditor,
             )
             .is_some_and(|editor| editor.read_only);
-            let items_text: &[u8] = if read_only {
-                b"\x1dCut|Copy|\x1dPaste|-|Select All"
-            } else {
-                b"Cut|Copy|Paste|-|Select All"
-            };
+            let items_text = text_menu(read_only);
             let menu_ctrl = crate::controls::create_control(
                 ControlKind::ContextMenu,
                 new_menu_id,
@@ -438,7 +441,7 @@ fn secondary_click(
                 0,
                 0,
                 0,
-                items_text,
+                &items_text,
             );
             st.controls.push(menu_ctrl);
             if let Some(i2) =
@@ -499,6 +502,18 @@ fn secondary_click(
             }
         }
     }
+}
+
+/// The entries of the menu every text field has. `accept_popup` finds the
+/// chosen one by its place, not by its text.
+fn text_menu(read_only: bool) -> Vec<u8> {
+    // Entries that would change the text are grey, which the mark says.
+    let changes: &[u8] = if read_only { b"\x1d" } else { b"" };
+    [
+        changes, tr("Cut"), b"|", tr("Copy"), b"|", changes, tr("Paste"), b"|-|",
+        tr("Select All"),
+    ]
+    .concat()
 }
 
 /// A click with the left button.
