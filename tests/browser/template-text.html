@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Template text after copying</title>
+<style>
+  body { margin: 28px; font: 20px sans-serif }
+  div { padding: 12px; border-bottom: 1px solid #888 }
+  span { display: inline-block; width: 220px }
+</style>
+<h1>Template text after copying</h1>
+<p>Each row should show Search and no placeholder.</p>
+<main></main>
+<p id="status">Waiting for copies</p>
+<script>
+  const template = document.createElement('template');
+  template.innerHTML = '<b>[[title]]</b><!--old--><i>[[tooltip]]</i>';
+  const [title, note, tip] = template.content.childNodes;
+  title.firstChild.nodeValue = 'Search';
+  note.data = 'updated';
+  tip.firstChild.textContent = '';
+  let passed = 0;
+  function show(label, copy) {
+    const row = document.createElement('div');
+    const name = document.createElement('span');
+    name.textContent = label;
+    row.appendChild(name);
+    row.appendChild(copy);
+    document.querySelector('main').appendChild(row);
+    const nodes = row.childNodes;
+    if (nodes.length === 4 && nodes[1].textContent === 'Search' &&
+        nodes[2].data === 'updated' && nodes[3].textContent === '') passed++;
+  }
+  show('Import fragment', document.importNode(template.content, true));
+  show('Clone fragment', template.content.cloneNode(true));
+  show('Clone template', template.cloneNode(true).content);
+  document.getElementById('status').textContent = passed + ' of 3 rows correct';
+</script>

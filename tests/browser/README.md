@@ -545,3 +545,16 @@ wheel steps to the bottom. Move to the address bar, press and release
 right, then release left. The page received one `mousedown`, one
 `pointercancel`, no `mouseup` and no click. This checks cancellation
 after scrolling. Tile reuse itself was not instrumented in the guest.
+
+## Copied template text (#771)
+
+Open [template-text.html](template-text.html) offline. The script replaces
+the title, updates a comment and clears the tooltip before copying the
+template. Check that each row shows **Search** without either placeholder.
+The counter also checks the copied comment and the empty tooltip.
+
+Surf 0.6.8255 (c91166f155) on anyOS 0.6.7900 (22acbee0c433) showed
+**3 of 3 rows correct** at 5 and 9 seconds. Importing the fragment,
+cloning it and cloning the entire template all preserved the changes.
+This local regression test for 40c17612fd does not cover live YouTube
+search results or playback.
