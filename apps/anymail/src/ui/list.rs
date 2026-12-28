@@ -312,15 +312,21 @@ pub(crate) fn passes_flag_filters(m: &MessageSummary) -> bool {
         && !(a.filter_attach_on && !m.has_attachment())
 }
 
+/// Grid rows are positional. Clear both the marks and the preview before
+/// replacing the messages behind those positions.
+pub(crate) fn clear_selection(a: &mut crate::state::AppState) {
+    a.msg_grid.set_selected_row(u32::MAX);
+    a.selected_msg_idx = None;
+    a.current_full_msg = None;
+    super::msgpane::clear(a.preview_pane);
+}
+
 pub(crate) fn apply_filters() {
     let a = app();
     // Grid selection is positional. Filtering can put a different account's
     // message at the same row, even with an identical UID and Message-ID.
     if a.current_account == usize::MAX {
-        a.msg_grid.set_selected_row(u32::MAX);
-        a.selected_msg_idx = None;
-        a.current_full_msg = None;
-        super::msgpane::clear(a.preview_pane);
+        clear_selection(a);
     }
     let query = a.filter_text.clone();
     let query_lower = to_lower(&query);

@@ -1249,11 +1249,7 @@ fn load_folder_messages() {
     let account = &a.config.accounts[a.current_account];
     let idx_path = maildir::index_path(&a.base_dir, &account.id, &a.current_folder);
     a.all_messages = maildir::load_index(&idx_path);
-    a.selected_msg_idx = None;
-    a.current_full_msg = None;
-
-    // Clear preview
-    ui::msgpane::clear(a.preview_pane);
+    ui::list::clear_selection(a);
 
     update_category_summary();
     apply_filters();
