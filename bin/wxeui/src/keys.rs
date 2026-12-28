@@ -5,10 +5,11 @@ use libanyui_client as ui;
 
 /// Scan codes of the keys with a character, the block of digits aside.
 const LETTERS: [(u32, &[u8]); 3] = [(0x10, b"QWERTYUIOP"), (0x1e, b"ASDFGHJKL"), (0x2c, b"ZXCVBNM")];
-const PUNCTUATION: [u32; 12] = [0x0c, 0x0d, 0x1a, 0x1b, 0x27, 0x28, 0x29, 0x2b, 0x33, 0x34, 0x35, 0x56];
-const OF_US: [u8; 12] = [0xbd, 0xbb, 0xdb, 0xdd, 0xba, 0xde, 0xc0, 0xdc, 0xbc, 0xbe, 0xbf, 0xe2];
-const OF_GERMAN: [u8; 12] = [0xdb, 0xdd, 0xba, 0xbb, 0xc0, 0xde, 0xdc, 0xbf, 0xbc, 0xbe, 0xbd, 0xe2];
-const GERMAN: u32 = 1;
+#[path = "../../../kernel/src/drivers/input/layout/windows_keys.rs"]
+#[allow(dead_code)]
+mod windows_keys;
+/// The layouts whose main block has another sign than "/" at its place
+const SLASH_ELSEWHERE: core::ops::RangeInclusive<u32> = 1..=3; // German, Swiss, French
 /// Text without a known key.
 const VK_PACKET: u32 = 0xe7;
 
@@ -41,8 +42,8 @@ pub fn virtual_key(k: &ui::KeyEvent, layout: u32) -> Option<u32> {
         0x1d if k.char_code == 0 => 0x11,
         0x38 if k.char_code == 0 => 0x12,
         0x45 => 0x90, // Num Lock
-        // The slash key itself is somewhere else on a German keyboard.
-        0x35 if layout == GERMAN && k.char_code == '/' as u32 => 0x6f,
+        // The slash key itself is somewhere else on these keyboards.
+        0x35 if SLASH_ELSEWHERE.contains(&layout) && k.char_code == '/' as u32 => 0x6f,
         _ => return character_key(scan, k.char_code, k.ctrl(), layout),
     })
 }
@@ -68,8 +69,9 @@ fn character_key(scan: u32, char_code: u32, ctrl: bool, layout: u32) -> Option<u
         0x4e => return Some(0x6b),
         _ => {}
     }
-    if let Some(i) = PUNCTUATION.iter().position(|&s| s == scan) {
-        return Some(u32::from(if layout == GERMAN { OF_GERMAN[i] } else { OF_US[i] }));
+    let oem = windows_keys::oem_key(layout as usize, scan);
+    if oem != 0 {
+        return Some(oem);
     }
     for (first, row) in LETTERS {
         if let Some(&key) = scan.checked_sub(first).and_then(|i| row.get(i as usize)) {

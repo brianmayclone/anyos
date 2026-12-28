@@ -3,7 +3,6 @@
 // clipboard enumeration and keyboard names.
 DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-DISPATCH_IMPORT u32 MapVirtualKeyW(u32, u32);
 DISPATCH_IMPORT int LoadStringW(uintptr_t, u32, u16 *, int);
 DISPATCH_IMPORT int GetClipboardFormatNameW(u32, u16 *, int);
 uintptr_t GetKeyboardLayout(u32);
@@ -173,48 +172,6 @@ int WIN(GetClipboardFormatNameA, 12) GetClipboardFormatNameA(u32 format, char *o
 }
 
 // ---- Keyboard
-int WIN(GetKeyNameTextW, 12) GetKeyNameTextW(int data, u16 *out, int cap) {
-    static const struct { u8 scan, extended; const u16 *name; } names[] = {
-        {0x01, 0, L"Esc"}, {0x0e, 0, L"Backspace"}, {0x0f, 0, L"Tab"}, {0x1c, 0, L"Enter"}, {0x1c, 1, L"Num Enter"},
-        {0x1d, 0, L"Ctrl"}, {0x1d, 1, L"Right Ctrl"}, {0x2a, 0, L"Shift"}, {0x36, 0, L"Right Shift"}, {0x38, 0, L"Alt"},
-        {0x38, 1, L"Right Alt"}, {0x39, 0, L"Space"}, {0x3a, 0, L"Caps Lock"}, {0x46, 0, L"Scroll Lock"},
-        {0x47, 1, L"Home"}, {0x48, 1, L"Up"}, {0x49, 1, L"Page Up"}, {0x4b, 1, L"Left"}, {0x4d, 1, L"Right"},
-        {0x4f, 1, L"End"}, {0x50, 1, L"Down"}, {0x51, 1, L"Page Down"}, {0x52, 1, L"Insert"}, {0x53, 1, L"Delete"},
-        {0x57, 0, L"F11"}, {0x58, 0, L"F12"}};
-    if (!out || cap < 1) return fail(87);
-    u32 scan = ((u32)data >> 16) & 0xff, extended = ((u32)data >> 24) & 1, n = 0;
-    u16 own[4] = {0};
-    const u16 *text = own;
-    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i)
-        if (names[i].scan == scan && names[i].extended == extended) text = names[i].name;
-    if (text == own) {
-        if (scan >= 0x3b && scan <= 0x44) {
-            u32 f = scan - 0x3a;
-            own[n++] = 'F';
-            if (f > 9) own[n++] = '1';
-            own[n] = (u16)('0' + f % 10);
-        } else own[0] = (u16)MapVirtualKeyW(MapVirtualKeyW(scan, 1), 2);
-    }
-    for (n = 0; text[n] && (int)n < cap - 1; ++n) out[n] = text[n];
-    out[n] = 0;
-    return (int)n;
-}
-int WIN(GetKeyNameTextA, 12) GetKeyNameTextA(int data, char *out, int cap) {
-    u16 wide[32];
-    if (!out || cap < 1) return fail(87);
-    int n = GetKeyNameTextW(data, wide, 32);
-    n = n ? WideCharToMultiByte(0, 0, wide, n < cap ? n : cap - 1, out, cap - 1, NULL, NULL) : 0;
-    out[n] = 0;
-    return n;
-}
-// The session has one layout, every handle maps keys through it.
-u32 WIN(MapVirtualKeyExW, 12) MapVirtualKeyExW(u32 code, u32 type, uintptr_t layout) {
-    (void)layout;
-    return MapVirtualKeyW(code, type);
-}
-u32 WIN(MapVirtualKeyExA, 12) MapVirtualKeyExA(u32 code, u32 type, uintptr_t layout) {
-    return MapVirtualKeyExW(code, type, layout);
-}
 int WIN(ToAsciiEx, 24) ToAsciiEx(u32 key, u32 scan, const u8 *state, u16 *out, u32 flags, uintptr_t layout) {
     u16 wide[4];
     char bytes[2] = {0};

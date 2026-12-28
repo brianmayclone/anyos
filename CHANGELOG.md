@@ -27,6 +27,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs written in Go start** instead of ending with an error at once. In 64 bit they can also work with files and folders and start other programs. Network connections do not work yet.
 - **Pipelines in the Terminal show the errors of every program.** In `a | b`, errors of `a` went into the input of `b` and could get lost. `2>&1` and `>&2` work there too, and Ctrl+C ends all programs of the pipeline, not only the last one.
 - **`$(command)` runs only once.** As an argument of a program it ran twice. Its errors are now shown and are no longer part of the value.
+- **Windows programs know the keys of your keyboard.** Programs that ask for keys by their place mixed up Y and Z with German and Swiss keyboards, and signs with Swiss and French ones.
 - **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
 
 ## 0.5.7339 (2026-12-28)

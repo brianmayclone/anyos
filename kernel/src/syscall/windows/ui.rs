@@ -2275,9 +2275,6 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
-    if nr == MAP_VIRTUAL_KEY {
-        return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
-    }
     // A message loop of a 32-bit program learns here that another program calls.
     // 64-bit programs leave anything in this register and ask themselves.
     if nr == TRY_MESSAGE

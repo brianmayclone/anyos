@@ -137,7 +137,7 @@ pub const CLIPBOARD_LISTEN: u32 = 0x0172;
 pub const CLIPBOARD_UNLISTEN: u32 = 0x0173;
 pub const CLIPBOARD_SEQUENCE: u32 = 0x0174;
 pub const REPARENT_CHILD: u32 = 0x0175;
-pub const MAP_VIRTUAL_KEY: u32 = 0x0176;
+// 0x0176 was MapVirtualKey, now in libs/libwxecore/win32/key_map.c.
 pub const VIRGL_OPEN: u32 = 0x0177;
 pub const CLIENT_FRAME: u32 = 0x0178;
 pub const VENUS_CAPS: u32 = 0x0179;

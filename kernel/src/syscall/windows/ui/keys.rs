@@ -5,8 +5,6 @@ use crate::drivers::input::layout;
 fn virtual_key(scan: u32) -> u32 {
     match scan {
         1 => 27,
-        2..=10 => scan + 47,
-        11 => 48,
         14 => 8,
         15 => 9,
         28 | 0xe01c => 13,
@@ -32,38 +30,7 @@ fn virtual_key(scan: u32) -> u32 {
             0x24, 0x26, 0x21, 0, 0x25, 0, 0x27, 0, 0x23, 0x28, 0x22, 0x2d, 0x2e,
         ][scan as usize - 0xe047],
         0xe05b..=0xe05d => scan & 255,
-        12..=13 | 16..=27 | 30..=41 | 43..=53 | 86 => {
-            match layout::translate(scan as u8, false, false, false).to_ascii_uppercase() {
-                c @ 'A'..='Z' => c as u32,
-                '+' | '=' => 0xbb,
-                ',' => 0xbc,
-                '-' => 0xbd,
-                '.' => 0xbe,
-                _ if layout::get_layout() as u32 == 0 => match scan {
-                    26 => 0xdb,
-                    27 => 0xdd,
-                    39 => 0xba,
-                    40 => 0xde,
-                    41 => 0xc0,
-                    43 => 0xdc,
-                    53 => 0xbf,
-                    86 => 0xe2,
-                    _ => 0,
-                },
-                _ => match scan {
-                    12 => 0xdb,
-                    13 => 0xdd,
-                    26 => 0xba,
-                    39 => 0xc0,
-                    40 => 0xde,
-                    41 => 0xdc,
-                    43 => 0xbf,
-                    53 => 0xbf,
-                    86 => 0xe2,
-                    _ => 0,
-                },
-            }
-        }
+        2..=13 | 16..=27 | 30..=41 | 43..=53 | 86 => layout::windows_key(scan),
         _ => 0,
     }
 }
@@ -78,22 +45,6 @@ fn scan_code(vk: u32) -> u32 {
         .chain(0xe01c..=0xe05d)
         .find(|&s| virtual_key(s) == key)
         .unwrap_or(0)
-}
-
-pub(super) fn map(code: u32, kind: u32) -> u32 {
-    match kind {
-        0 => scan_code(code) & 255,
-        1 | 3 => match virtual_key(code) {
-            v @ 0xa0..=0xa5 if kind == 1 => 0x10 + (v - 0xa0) / 2,
-            v => v,
-        },
-        2 => match code {
-            8 | 9 | 13 | 27 | 32 | 65..=90 => code,
-            _ => layout::translate(scan_code(code) as u8, false, false, false) as u32,
-        },
-        4 => scan_code(code),
-        _ => 0,
-    }
 }
 
 /// Key messages name Shift, Ctrl and Alt without their side. Only the scan

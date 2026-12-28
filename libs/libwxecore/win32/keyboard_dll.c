@@ -5,13 +5,14 @@
 // are those of kbd.h in the Windows driver kit; on 64-bit Windows their
 // pointers have 64 bits in 32-bit programs too.
 #include "dispatcher.h"
+#include "extended_keys.h"
 #ifdef _M_IX86
 uintptr_t __stdcall GetKeyboardLayout(u32);
 int __stdcall ToUnicodeEx(u32, u32, const uint8_t *, u16 *, int, u32, uintptr_t);
-u32 __stdcall MapVirtualKeyW(u32, u32);
+u32 __stdcall MapVirtualKeyExW(u32, u32, uintptr_t);
 #else
 int ToUnicodeEx(u32, u32, const uint8_t *, u16 *, int, u32, uintptr_t);
-DISPATCH_IMPORT u32 MapVirtualKeyW(u32, u32);
+u32 MapVirtualKeyExW(u32, u32, uintptr_t);
 #endif
 
 typedef union { const void *at; uint64_t bits; } Long;
@@ -20,7 +21,6 @@ typedef struct { Long keys; u16 highest; uint8_t level[8]; } Modifiers;
 typedef struct { uint8_t key, attributes; u16 character[4]; } Characters;
 typedef struct { uint8_t key, attributes; u16 character[1]; } Digit;
 typedef struct { Long rows; uint8_t levels, size; } Table;
-typedef struct { uint8_t scan; u16 key; } Extended;
 typedef struct { uint8_t scan; Long name; } KeyName;
 typedef struct {
     Long modifiers, tables, dead_keys, names, extended_names, dead_names, scans;
@@ -39,12 +39,6 @@ static const ModifierKey modifier_keys[] = {{0x10, SHIFT}, {0x11, CONTROL}, {0x1
 static const Digit digits[] = {
     {0x60, 0, {'0'}}, {0x61, 0, {'1'}}, {0x62, 0, {'2'}}, {0x63, 0, {'3'}}, {0x64, 0, {'4'}}, {0x65, 0, {'5'}},
     {0x66, 0, {'6'}}, {0x67, 0, {'7'}}, {0x68, 0, {'8'}}, {0x69, 0, {'9'}}, {0, 0, {0}}};
-static const Extended after_e0[] = {
-    {0x10, 0x1b1}, {0x19, 0x1b0}, {0x1c, 0x10d}, {0x1d, 0x1a3}, {0x20, 0x1ad}, {0x21, 0x1b7}, {0x22, 0x1b3},
-    {0x24, 0x1b2}, {0x2e, 0x1ae}, {0x30, 0x1af}, {0x32, 0x1ac}, {0x35, 0x16f}, {0x37, 0x12c}, {0x38, 0x1a5},
-    {0x46, 0x103}, {0x47, 0x124}, {0x48, 0x126}, {0x49, 0x121}, {0x4b, 0x125}, {0x4d, 0x127}, {0x4f, 0x123},
-    {0x50, 0x128}, {0x51, 0x122}, {0x52, 0x12d}, {0x53, 0x12e}, {0x5b, 0x15b}, {0x5c, 0x15c}, {0x5d, 0x15d}, {0, 0}};
-static const Extended after_e1[] = {{0x1d, 0x13}, {0, 0}}; // Pause
 static const KeyName no_names[1];
 static const Long no_dead_names[1];
 
@@ -69,8 +63,8 @@ static u16 character(u32 key, u32 level, uintptr_t layout) {
     return ToUnicodeEx(key, 0, state, out, 4, 0, layout) == 1 ? out[0] : NO_CHARACTER;
 }
 static int is_keypad_digit(u32 key) { return key >= 0x60 && key <= 0x69; }
-static u16 scan_entry(u32 scan) {
-    u32 key = MapVirtualKeyW(scan, 3); // with left and right told apart
+static u16 scan_entry(u32 scan, uintptr_t layout) {
+    u32 key = MapVirtualKeyExW(scan, 3, layout); // with left and right told apart
     if (!key) return 0xff; // no key
     if (key == 0xa1) return (u16)(key | EXTENDED);
     if (key == 0x90) return (u16)(key | EXTENDED | MULTIPLE);
@@ -100,7 +94,7 @@ static void fill(Library *l, uintptr_t layout) {
     l->tables[0] = (Table){{l->rows}, 4, sizeof(Characters)};
     l->tables[1] = (Table){{digits}, 1, sizeof(Digit)}; // last, so that the main keys are found first
     l->modifiers = (Modifiers){{modifier_keys}, 7, {0, 1, NO_LEVEL, NO_LEVEL, NO_LEVEL, NO_LEVEL, 2, 3}};
-    for (u32 scan = 0; scan < SCANS; ++scan) l->scans[scan] = scan_entry(scan);
+    for (u32 scan = 0; scan < SCANS; ++scan) l->scans[scan] = scan_entry(scan, layout);
     l->layout = (Layout){.modifiers = {&l->modifiers}, .tables = {l->tables}, .names = {no_names},
                          .extended_names = {no_names}, .dead_names = {no_dead_names}, .scans = {l->scans},
                          .scan_count = SCANS, .e0 = {after_e0}, .e1 = {after_e1},
