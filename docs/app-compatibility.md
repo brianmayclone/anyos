@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**666 app and platform combinations** · 230 Linux · 77 Windows · 324 Android · 35 macOS
+**667 app and platform combinations** · 230 Linux · 77 Windows · 325 Android · 35 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -386,7 +386,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. Moving also works through the graphics interface of anyOS with a virtual card. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 | [Binary Eye 1.77.1](axe/apps.md) | Android · AXE | ? | ✓ | Read a QR code from the camera after anyOS had asked, and showed its text. |
-| [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
+| [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. |
 | [MuPDF viewer 1.28.5a](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ✓ | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
 | [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
@@ -412,7 +412,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Termux 0.119.0-beta.3](axe/apps.md) | Android · AXE | ? | ✗ | The setup stops because two of its files differ only in letter case. |
 | [Thunderbird: Free Your Inbox 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to the page for a new account. |
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
-| [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ✓ | Played a local video that was opened from the Finder. The sound was not checked. |
+| [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. |
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ✓ | ✓ | Played a live video with picture and used its controls. |
@@ -435,7 +435,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ✓ | Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
 | [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ✓ | ? | ARM64. Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
-| [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
+| [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Recorded 10.6 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 455 increasing timestamps. A previous test also took a photo. |
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
 | [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Turned the pages of its quick start guide. |
 | [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ✓ | Installed a free game from the built-in store and started it. |
@@ -459,7 +459,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | Created a file, the list shows it. |
 | [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ? | Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
-| [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played a film with sound that was opened from Finder. The position is set by dragging, a click on the bar does nothing. |
+| [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. anyOS 0.5.7397 VM (#2218). Installed the APK and opened an Open Camera MP4 from Downloads. The picture moved and the capture contained its 1 kHz tone. The player declined an audio-only M4A. Seeking required dragging the slider in an earlier test. |
 | [openHAB 3.21.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. It needs an own server. |
 | [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
 | [Tasks.org: Open-source To-Do Lists & Reminders 15.14.2](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, the list shows it. |
@@ -528,14 +528,14 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Xtra 2.61.1](axe/apps.md) | Android · AXE | ? | ✓ | Opened a live stream from the internet with its chat. |
 | [Mahjong Solitaire 1.0.8](axe/apps.md) | Android · AXE | ? | ✓ | Took a first pair of tiles away. |
 | [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Removed pairs of tiles in the first level. |
-| [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ✓ | ✓ | Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
+| [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.5.7397 VM (#2218). Saved a 13.7 s stereo AAC-LC file at 44.1 kHz and started playback. The recording was silent until the simulated microphone was allowed, then contained its 1 kHz tone. A previous test without a microphone recorded silence. |
 | [Audio Spectrum Analyzer 3.2](axe/apps.md) | Android · AXE | ? | ✓ | Showed a test tone of 1 kHz at 999.9 Hz. |
 | [Tuner (Bill Farmer) 1.58](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
 | [Tuner (Michael Moessner) 10.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. |
-| [Voice Recorder (Fossify) 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | Recorded a test tone into the folder Documents of its storage after anyOS had asked, and listed the recording. |
+| [Voice Recorder (Fossify) 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Saved a 15 s mono AAC-LC file at 48 kHz in Documents, listed it and played it to the end. The simulated microphone tone began after permission. |
 | [Fossify Clock 1.6.0](axe/apps.md) | Android · AXE | ? | ✓ | A timer of four seconds ran out, and its notification appeared on the desktop. |
 | [Gramophone 1.1.2](axe/apps.md) | Android · AXE | ? | ✓ | Asked for the music of the user, listed the songs with their covers and played one of them. |
-| [Fossify Music Player 1.8.6](axe/README.md) | Android · AXE | ? | ✓ | Played a test tone, also with the window minimized. The recorded sound had the right pitch. |
+| [Fossify Music Player 1.8.6](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.5.7397 VM (#2218). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
 | [Diary 1.105](axe/README.md) | Android · AXE | ✓ | ? | Installed from the App Store, opened, removed and installed again. No entry was written. |
 | [KC3ICT Ham Study 1.0.1](axe/README.md) | Android · AXE | ? | ? | Opened its page in a separate process and reacted to a click. No question was answered. |
 | [Link Clear 1.1.0](axe/README.md) | Android · AXE | ✓ | ? | Installed from an APK, opened and removed again. No link was cleaned. |
@@ -666,7 +666,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Caravella 2.7.1](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Created a group, added an expense of 12 euros and saw the new total. |
 | [Constanza 1.2.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a habit, it was in the list of today. |
 | [Drift 1.2.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a news feed over the network and read an entry. |
-| [Freqcast 3.24.0](axe/apps.md) | Android · AXE | ? | ✓ | Played an Internet radio station with sound. |
+| [Freqcast 3.24.0](axe/apps.md) | Android · AXE | ? | ✗ | anyOS 0.5.7397 VM (#2218). Saved a local AAC station but reported a network error before requesting the audio in the isolated guest. An earlier online test played an Internet station. |
 | [Pocket Prose 0.3](axe/apps.md) | Android · AXE | ? | ✓ | Chose a folder of anyOS and wrote a text, the file was in the folder afterwards. |
 | [PriceGrab 0.1.17](axe/apps.md) | Android · AXE | ? | ✓ | Compared two offers and got the cheaper one per kilogram. |
 | [Remember 1.32.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |
@@ -686,6 +686,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [S File Encryptor 3.2.1](axe/apps.md) | Android · AXE | ? | ? | Confirmed its notice and opened the main page. No file was encrypted. |
 | [SportWetter 0.9.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a city, it showed warnings and a rating for running. |
 | [SynSound 1.0.10](axe/apps.md) | Android · AXE | ? | ? | Opened the equalizer page. No sound was recorded or changed. |
+| [Transistor 4.3.11](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Saved a local live AAC station and played it again after restarting the app. Android’s decoder ran both times. The capture confirmed 440 Hz on the left and 880 Hz on the right. |
 | [TuneFriend 2.49](axe/apps.md) | Android · AXE | ? | ? | Asks for a music server first. None was available. |
 
 ## macOS apps
