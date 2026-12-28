@@ -45,6 +45,9 @@ def build(work, src, cc, run, thunks, dll):
         ' '.join((ansi, wide, filesystem, 'PathAppendA SHCreateMemStream=Shell_SHCreateMemStream,@12')), ['kernel32'])
     compile_unit('shell-folders', 'arm64/shell')
     dll('shell32', 'shell-folders shell-common', '', ['kernel32', 'ole32', 'ntdll'])
+    folders = ['SHGetFolderPathA', 'SHGetFolderPathW']
+    thunks(work, 'folder_alias', folders, local='Folder_')
+    dll('shfolder', 'folder_alias', ' '.join(f'{f}=Folder_{f}' for f in folders), ['shell32'])
     compile_unit('shell-version', 'win32/version')
     thunks(work, 'version_alias', ['VerLanguageNameW'], local='Version_')
     dll('version', 'shell-version shell-common version_alias', 'VerLanguageNameW=Version_VerLanguageNameW', ['kernel32'])

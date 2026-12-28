@@ -9,14 +9,14 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 26 DLLs (including four fixtures) and 50 freestanding PE32+ tests.
+The first command builds 33 DLLs (including five fixtures) and 52 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
 the host. None of these commands boots the guest.
 
 Use a private guest disk with the ARM64 WXE loader and services enabled.
-Place wxe-factory.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
+Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
 Run each EXE as a separate process. Skip wxe-loopback.exe outside real.py. Expect **42** except for the
 deliberate DLL initialization failure and unhandled fiber exception below. For the window probe start
@@ -51,7 +51,8 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-net.exe | IP Helper adapter queries, TCP and UDP over IPv4 loopback and overlapped TCP completions |
 | wxe-ole.exe | GUID creation and HGLOBAL stream |
 | wxe-combase.exe | Windows Runtime string operations |
-| wxe-shell.exe | Known folder path |
+| wxe-shell.exe | Known folder path and ANSI and Unicode System32 paths through shfolder.dll |
+| wxe-keyboard.exe | KbdLayerDescriptor and ToUnicodeEx for US, German, Swiss German, French and Polish layouts |
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
@@ -121,18 +122,23 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 31 ARM64 programs on a temporary disk copy. It also
+The test stages 33 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 32 exit codes and the console marker. It runs
+The test checks all 34 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
 The test also checks MEM_RESERVE on the remaining 15 pages through
 0x7ffeffff. ReadProcessMemory must return all 64 feature bytes from a
 suspended wxe-child.exe and match the local copy.
+
+The keyboard test loads all five DLLs by name. It compares character
+rows and modifier levels with explicit layout handles and expected Unicode
+values. It leaves the active layout unchanged. Physical scan codes still
+use the shared MapVirtualKeyW table, which assumes a US keyboard.
 
 The Git API test checks local service manager handles, missing services,
 invalid status queries and a SID-based ACL in memory. It checks errno on
@@ -161,32 +167,32 @@ also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 330 |
+| kernel32 | 769 | 331 |
 | kernelbase | 328 | 114 |
 | ntdll | 140 | 128 |
-| user32 | 539 | 532 |
+| user32 | 539 | 520 |
 | msvcrt | 388 | 306 |
 | ucrtbase | 260 | 310 |
 | vcruntime140 | 15 | 12 |
 | api-ms-win-* | 764 | 323 |
-| advapi32 | 269 | 200 |
+| advapi32 | 269 | 201 |
 | ole32 | 123 | 94 |
-| shlwapi | 115 | 87 |
+| shlwapi | 115 | 88 |
 | shell32 | 78 | 70 |
 | bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 4363 |
+| All manifest entries including unchanged DLLs | 5657 | 4357 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
 and 15 after for ws2_32. ARM64 exports 67 matching names plus InetPtonW.
 
 The link_scripts column counts local tests/compat/build-pe*.sh scripts
-mentioning the DLL or its import library, once per script. Across 497
-scripts the priority order by references was kernel32 (327), advapi32
-(47), ole32 (24), shlwapi (9), ws2_32 (7), shell32 (6), bcrypt (3),
+mentioning the DLL or its import library, once per script. Across 505
+scripts the priority order by references was kernel32 (335), advapi32
+(50), ole32 (24), shlwapi (10), ws2_32 (7), shell32 (7), bcrypt (3),
 version and combase (2 each). This sample approximates application use.
 KernelBase and API contracts follow the corresponding host implementations.
 

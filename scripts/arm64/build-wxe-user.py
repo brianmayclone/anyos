@@ -29,7 +29,7 @@ import nt_files_build
 import ole_build
 import automation_build
 import shell_build
-from ui_build import build_ui, ui_services
+from ui_build import build_ui, ui_services, build_layouts
 from kernel_build import KERNEL, kernel, contracts, contract_probe
 
 target = 'aarch64-pc-windows-msvc'
@@ -228,6 +228,7 @@ def build(work, out, runtime_only=False):
     ole_build.build(work, src, cc, run, thunks, dll)
     shell_build.build(work, src, cc, run, thunks, dll)
     net_build.build_adapters(work, src, cc, run, dll)
+    build_layouts(work, src, cc, run, dll)
     if not runtime_only:
         build_probes(work, images)
     publish(images, out, runtime_only)
@@ -264,7 +265,8 @@ def build_probes(work, images):
     probes['variant'] = ['oleaut32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
     probes['combase'] = ['combase', 'kernel32']
-    probes['shell'] = ['shell32', 'ole32', 'kernel32']
+    probes['keyboard'] = ['user32', 'kernel32']
+    probes['shell'] = ['shfolder', 'shell32', 'ole32', 'kernel32']
     probes['paths'] = ['shlwapi', 'kernel32']
     probes['version'] = ['version', 'kernel32']
     for name in ('fiberseh', 'fiberescape'):

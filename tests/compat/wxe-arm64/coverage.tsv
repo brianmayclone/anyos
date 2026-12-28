@@ -1,5 +1,5 @@
 DLL	missing_before	missing_after	resolved	link_scripts
-advapi32.dll	269	200	69	47
+advapi32.dll	269	201	68	50
 api-ms-win-appmodel-runtime-l1-1-0.dll	10	10	0	0
 api-ms-win-appmodel-runtime-l1-1-2.dll	12	12	0	0
 api-ms-win-core-com-l1-1-0.dll	26	12	14	0
@@ -69,7 +69,7 @@ bcryptprimitives.dll	1	0	1	0
 cfgmgr32.dll	8	12	-4	1
 combase.dll	35	21	14	3
 comctl32.dll	54	54	0	4
-comdlg32.dll	16	16	0	0
+comdlg32.dll	16	19	-3	1
 crypt32.dll	48	48	0	6
 cryptui.dll	1	1	0	1
 d2d1.dll	2	2	0	1
@@ -81,7 +81,7 @@ dcomp.dll	3	3	0	0
 dhcpcsvc.dll	3	3	0	0
 dnsapi.dll	5	5	0	0
 dwmapi.dll	11	11	0	0
-dwrite.dll	1	1	0	1
+dwrite.dll	1	1	0	2
 dxgi.dll	3	3	0	0
 fontsub.dll	1	1	0	0
 gdi32.dll	156	156	0	26
@@ -91,7 +91,7 @@ httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
 iphlpapi.dll	15	13	2	3
-kernel32.dll	769	330	439	327
+kernel32.dll	769	331	438	335
 kernelbase.dll	328	114	214	0
 ktmw32.dll	3	3	0	1
 mfplat.dll	0	3	-3	0
@@ -118,15 +118,15 @@ rstrtmgr.dll	11	11	0	1
 sensapi.dll	3	3	0	0
 setupapi.dll	26	26	0	3
 shcore.dll	8	8	0	0
-shell32.dll	78	70	8	6
-shlwapi.dll	115	87	28	9
+shell32.dll	78	70	8	7
+shlwapi.dll	115	88	27	10
 slc.dll	31	31	0	0
 sppc.dll	31	31	0	0
 t2embed.dll	6	6	0	0
 ucrtbase.dll	260	310	-50	11
 uiautomationcore.dll	13	13	0	0
 urlmon.dll	16	16	0	3
-user32.dll	539	532	7	72
+user32.dll	539	520	19	74
 userenv.dll	11	10	1	0
 usp10.dll	21	21	0	0
 uxtheme.dll	66	66	0	0

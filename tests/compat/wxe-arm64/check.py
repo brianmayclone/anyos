@@ -161,7 +161,7 @@ IMPORTS = {
             GlobalAlloc GlobalFree GlobalLock GlobalSize GlobalUnlock WideCharToMultiByte
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
         "ntdll.dll": set("""
-            WxeClipboardSequenceNumber WxeClipboardText WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
+            WxeKeyboardLayout WxeClipboardSequenceNumber WxeClipboardText WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
             WxeDestroyWindow WxeGetClientRect WxeGetCursorPos WxeGetDlgItem WxeGetDpiForSystem
             WxeGetDpiForWindow WxeGetFocus WxeGetParent WxeGetSysColor WxeGetSystemMetrics
             WxeGetWindowRect WxeGetWindowTextA WxeGetWindowTextLengthA WxeGetWindowTextLengthW
@@ -396,6 +396,11 @@ IMPORTS = {
             GetSystemDirectoryW GetTempFileNameW GetTempPathW GetWindowsDirectoryA MoveFileW
             ReadFile WriteFile""".split()),
     },
+    "shfolder.dll": {"shell32.dll": {"SHGetFolderPathA", "SHGetFolderPathW"}},
+    "wxe-keyboard.exe": {
+        "kernel32.dll": {"LoadLibraryW", "GetProcAddress", "ExitProcess"},
+        "user32.dll": {"ToUnicodeEx"},
+    },
     "shell32.dll": {
         "kernel32.dll": set("""
             CreateDirectoryW GetFileAttributesW GetLastError GetProcessHeap SetLastError""".split()),
@@ -409,7 +414,8 @@ IMPORTS = {
             WideCharToMultiByte""".split()),
     },
     "wxe-shell.exe": {
-        "shell32.dll": {"CommandLineToArgvW", "SHGetFolderPathW", "SHGetKnownFolderPath"},
+        "shell32.dll": {"CommandLineToArgvW", "SHGetKnownFolderPath"},
+        "shfolder.dll": {"SHGetFolderPathA", "SHGetFolderPathW"},
         "ole32.dll": {"CoTaskMemFree"},
         "kernel32.dll": {"ExitProcess", "LocalFree"},
     },
@@ -481,6 +487,11 @@ IMPORTS = {
 }
 
 
+LAYOUTS = ("kbdus.dll", "kbdgr.dll", "kbdsg.dll", "kbdfr.dll", "kbdpl1.dll")
+for layout in LAYOUTS:
+    IMPORTS[layout] = {"user32.dll": {"MapVirtualKeyW", "ToUnicodeEx"}, "kernel32.dll": {"Sleep"}}
+
+
 def check_imports(folder):
     exports = {}
     for image, expected in IMPORTS.items():
@@ -495,6 +506,9 @@ def check_imports(folder):
         if imports != expected or "DelayImport {" in text:
             raise SystemExit(f"{image}: unexpected imports {imports}, expected {expected}")
         exports[image] = set(re.findall(r"^Export \{\n  Ordinal: \d+\n  Name: (\S+)", text, re.M))
+    for layout in LAYOUTS:
+        if exports[layout] != {"KbdLayerDescriptor"}:
+            raise SystemExit(f"{layout}: unexpected exports {exports[layout]}")
     if exports["kernelbase.dll"] != exports["kernel32.dll"]:
         raise SystemExit("kernelbase exports differ from kernel32")
     for dll in ("ucrtbase.dll", "msvcrt.dll"):
@@ -541,7 +555,7 @@ def check_services(path):
                     WxeWriteFile=0x2ba, WxeEnvironmentBlock=0x2d9, WxeWaitWord=0x331, WxeWakeWord=0x332)
     services.update(WxeRegisterClassW=0x11b, WxeCreateWindowExW=0x112, WxeCreateProc=0x11c,
                     WxeWindowProc=0x12d, WxeGetSurface=0x118, WxeSetDIBitsToDevice=0x115,
-                    WxeClipboardSequenceNumber=0x174, WxeClipboardText=0x18c, WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,
+                    WxeKeyboardLayout=0x2a5, WxeClipboardSequenceNumber=0x174, WxeClipboardText=0x18c, WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,
                     WxeTryMessage=0x14c, WxeWindowOwner=0x14d, WxeUpdateRegion=0x16e)
     services.update(WxeCommandLineToArgvW=0x233, WxeCreateGuid=0x29d, WxeCurrentPrincipal=0x2aa,
                     WxeRandomStrong=0x2af, WxeRegistryStore=0x336, WxeLocalUserName=0x2ab,

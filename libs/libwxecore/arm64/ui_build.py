@@ -39,7 +39,7 @@ def ui_services(repo):
     source = (repo / 'libs/libwxeui/src/lib.rs').read_text()
     ids = dict(re.findall(r'^pub const (\w+): u32 = (0x[\da-f]+);', source, re.M))
     numbers = {'Wxe' + k: int(ids[v], 16) for k, v in (UI | FORWARD).items()}
-    numbers.update(WxeWaitNews=0x333, WxeTell=0x334, WxeMapViewOfFile=0x26e,
+    numbers.update(WxeKeyboardLayout=0x2a5, WxeWaitNews=0x333, WxeTell=0x334, WxeMapViewOfFile=0x26e,
                    WxeUnmapViewOfFile=0x26f)
     return numbers
 
@@ -66,8 +66,37 @@ def build_ui(work, src, cc, run, thunks, dll):
     def aliases(unit, names):
         thunks(work, unit, names.split(), local='UI_')
         return ' '.join(f'{name}=UI_{name}' for name in names.split())
-    dll('user32', 'class window messages ui-forward paint',
-        ' '.join([CLASSES, *FORWARD, aliases('paint', GDI)]),
+    dll('user32', 'class window messages ui-forward paint keyboard',
+        ' '.join([CLASSES, keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
         ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     dll('comctl32', 'controls subclass', aliases('subclass', SUBCLASS),
         ['user32', 'kernel32'])
+
+
+def keyboard(work, src, cc, run, version):
+    # Run the same table generator as the Intel build on the host.
+    generator = work / 'layouts.rs'
+    generator.write_text(f'#[path = r"{src}/keyboard_tables.rs"] mod tables;\n'
+                         'fn main() { tables::generate(); }\n')
+    run('rustc', '--edition=2021', generator, '-o', work / 'layouts')
+    run('env', f'OUT_DIR={work}', work / 'layouts')
+    names = ('GetKeyboardLayout GetKeyboardLayoutList GetKeyboardLayoutNameW GetKeyboardLayoutNameA '
+             'MapVirtualKeyW MapVirtualKeyA GetKeyNameTextA GetKeyNameTextW '
+             'ToUnicode ToUnicodeEx VkKeyScanW VkKeyScanExW')
+    # Drop GetKeyState, which depends on the message queue and async input.
+    run(*cc, '-I', work, '-emit-llvm', src / 'arm64/keyboard.c', '-o', work / 'keys.bc')
+    run('opt-' + version, '-passes=internalize,globaldce',
+        '-internalize-public-api-list=' + ','.join(names.split()),
+        work / 'keys.bc', '-o', work / 'keyboard.bc')
+    run(*cc, work / 'keyboard.bc', '-o', work / 'keyboard.obj')
+    return names
+
+
+def build_layouts(work, src, cc, run, dll):
+    # Each DLL has a single public descriptor, independent of the active HKL.
+    run(*cc, '-ffunction-sections', '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=',
+        '-DWXE_dllimport=__attribute__((dllimport))', src / 'win32/keyboard_dll.c',
+        '-o', work / 'layout.obj')
+    for name, language in [('kbdus', 'Us'), ('kbdgr', 'German'), ('kbdsg', 'Swiss'),
+                           ('kbdfr', 'French'), ('kbdpl1', 'Polish')]:
+        dll(name, 'layout', 'KbdLayerDescriptor=WxeKeyboard' + language, ['user32', 'kernel32', 'ntdll'])
