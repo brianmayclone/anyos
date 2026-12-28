@@ -26,7 +26,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
-| [0 A.D. 28](https://github.com/brianmayclone/anyos/issues/1185) | Linux · LXE | ? | ✓ | Played [Acropolis Bay](../assets/screenshots/anyos-0ad-lxe.png) and moved a worker with VirGL. [Edge artifacts](https://github.com/brianmayclone/anyos/issues/1327) were reported. |
+| [0 A.D. 28](https://github.com/brianmayclone/anyos/issues/1185) | Linux · LXE | ? | ✓ | Played [Acropolis Bay](../assets/screenshots/anyos-0ad-lxe.png) and moved a worker with VirGL. In a [separate VirGL test](../tests/graphics/game-renderers.md#0-ad-window-edges), wallpaper showed through the edges in 10 of 400 frames before the compositor fix and 0 of 400 after it. |
 | [AirSim Blocks 1.8.1](lxe/vulkan.md#airsim-blocks-on-lxe) | Linux · LXE | ? | ✓ | Switched drone cameras in UE4. The optional Venus driver reached 48 FPS at 800×600 without audio. |
 | [Ardour 7.3.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Imported a WAV file, played it without a gap and saved the session. Choose PulseAudio in its audio setup. Without the change of 28 December 2026 for installed systems it found no sound device. |
 | [Arduino 1.8.19](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened with readable text after a [fix for patterned fills](https://github.com/brianmayclone/anyos/issues/1991). No sketch was built and no board connected. |

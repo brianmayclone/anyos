@@ -1,6 +1,6 @@
 //! Exercise the production compositor with RAM framebuffers. The test only
 //! replaces the display syscalls, so it includes damage, clipping and scanout.
-//! rustc --edition 2021 --test -O tests/compositor_pixels.rs -o build/comp-pixels
+//! python3 tests/host_rust.py tests/compositor_pixels.rs
 #![allow(dead_code, unused_imports)]
 extern crate alloc;
 extern crate self as anyos_std;

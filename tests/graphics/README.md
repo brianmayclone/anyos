@@ -13,13 +13,12 @@ See [LXE GLX](../../docs/lxe/glx.md) for GPU rendering from Linux and the separa
 
 ## Host
 
-From the repository root, run these with the project Rust toolchain.
+From the repository root, use the same runner as CI. It builds and links
+`libpixel` for the compositor and window tests.
 
 ```sh
-for test in compositor_damage compositor_pixels display_transfer stdlib_mem; do
-    rustc --edition 2021 -O --test tests/$test.rs -o build/$test &&
-        build/$test > build/$test.log 2>&1 || exit 1
-done
+python3 tests/host_rust.py tests/compositor_damage.rs tests/compositor_pixels.rs \
+    tests/display_transfer.rs tests/stdlib_mem.rs tests/graphics/render_alpha.rs
 ```
 
 The tests compare damage to reference pixels, check all four rotations
@@ -41,8 +40,6 @@ after building the UEFI image. The Python checks use Pillow, KVM and QEMU
 snapshots at the default 1024 × 768 resolution.
 
 ```sh
-rustc --edition 2021 -O --test --extern libpixel=build/ci-tests/rust/liblibpixel.rlib tests/graphics/render_alpha.rs -o build/render_alpha
-build/render_alpha
 python3 tests/graphics/terminal_tabs.py
 python3 tests/graphics/window_chrome.py
 python3 tests/graphics/dock_switch.py
@@ -189,7 +186,7 @@ insertion, compositing, scanout to a RAM framebuffer and extraction of GPU
 commands. Client drawing and physical display latency are outside the timer.
 
 ```sh
-build/compositor_pixels --ignored --nocapture > build/scroll.log 2>&1
+build/ci-tests/rust/compositor_pixels --ignored --nocapture > build/scroll.log 2>&1
 ```
 
 The test uses a 1024×640 view on a 1280×800 desktop with overlapping
