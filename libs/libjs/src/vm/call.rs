@@ -1169,9 +1169,8 @@ impl Vm {
             return;
         }
 
-        let ctor = self.stack[ctor_idx].clone();
-        let args: Vec<JsValue> = self.stack[args_start..].to_vec();
-        self.stack.truncate(ctor_idx);
+        let args = CallArgs::take(&mut self.stack, args_start);
+        let ctor = self.stack.pop().unwrap();
 
         let mut ctor_to_construct = ctor.clone();
         if !self.is_constructable_value(&ctor_to_construct) {
@@ -1205,7 +1204,7 @@ impl Vm {
             }
         }
 
-        if self.construct_with_new_target(&ctor_to_construct, &args, &ctor_to_construct) {
+        if self.construct_with_new_target(&ctor_to_construct, args.as_slice(), &ctor_to_construct) {
             return;
         }
 
@@ -1245,7 +1244,7 @@ impl Vm {
             if let Some(maybe_ctor) =
                 self.unwrap_namespace_constructor_candidate(&ctor, fallback_prop.as_deref(), 4)
             {
-                if self.construct_with_new_target(&maybe_ctor, &args, &maybe_ctor) {
+                if self.construct_with_new_target(&maybe_ctor, args.as_slice(), &maybe_ctor) {
                     self.log_engine("[libjs] recovered constructor via namespace wrapper");
                     return;
                 }
@@ -1463,11 +1462,8 @@ impl Vm {
             return;
         }
         let args_start = self.stack.len() - argc;
-        let ctor_idx = args_start - 1;
-
-        let mut super_ctor = self.stack[ctor_idx].clone();
-        let args: Vec<JsValue> = self.stack[args_start..].to_vec();
-        self.stack.truncate(ctor_idx);
+        let args = CallArgs::take(&mut self.stack, args_start);
+        let mut super_ctor = self.stack.pop().unwrap();
 
         // If stack value isn't a function, try the constructor's super_class field.
         // This handles cases where the upvalue for $$super$$ was lost (e.g. timer callbacks).
@@ -1509,7 +1505,7 @@ impl Vm {
                 match kind {
                     FnKind::Native(native_fn) => {
                         self.native_constructor_depth += 1;
-                        let result = native_fn(self, &args);
+                        let result = native_fn(self, args.as_slice());
                         self.native_constructor_depth -= 1;
                         if let Some(exc) = self.pending_exception.take() {
                             self.throw_from_call(exc);
@@ -1539,8 +1535,8 @@ impl Vm {
                     }
                     FnKind::Bytecode(chunk) => {
                         let captured_with_scopes = func_rc.borrow().with_scopes.clone();
-                        let locals = Vm::make_call_locals(&chunk, &args);
-                        let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
+                        let locals = Vm::make_call_locals(&chunk, args.as_slice());
+                        let (ip, all_args) = super::Vm::call_prologue(&chunk, args.as_slice());
                         push_frame!(self.frames, {
                             chunk: chunk,
                             ip: ip,
@@ -1563,7 +1559,7 @@ impl Vm {
                 }
             }
             ref proxy if super::native_proxy::is_proxy(proxy) => {
-                if let Some(result) = self.construct_value(proxy, &args, &new_target) {
+                if let Some(result) = self.construct_value(proxy, args.as_slice(), &new_target) {
                     if let Some(frame) = self.frames.last_mut() {
                         frame.this_val = result.clone();
                     }
