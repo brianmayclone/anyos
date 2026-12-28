@@ -7,6 +7,7 @@
 extern id MTLCreateSystemDefaultDevice(void);
 typedef struct { NSUInteger width, height, depth; } Extent;
 typedef struct { NSUInteger x,y,z; Extent size; } Box;
+typedef struct { NSUInteger x,y,z; } Origin;
 @interface MTLTextureDescriptor : NSObject
 + (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m;
 @property NSUInteger usage, textureType, sampleCount, storageMode, depth, mipmapLevelCount;
@@ -31,6 +32,16 @@ typedef struct { NSUInteger size, align; } HeapSize;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o offset:(NSUInteger)b;
 - (NSUInteger)mipmapLevelCount;
 - (id)blitCommandEncoder;
+- (void)copyFromBuffer:(id)b sourceOffset:(NSUInteger)o sourceBytesPerRow:(NSUInteger)r
+   sourceBytesPerImage:(NSUInteger)i sourceSize:(Extent)s toTexture:(id)t
+      destinationSlice:(NSUInteger)l destinationLevel:(NSUInteger)v destinationOrigin:(Origin)p;
+- (void)copyFromTexture:(id)t sourceSlice:(NSUInteger)l sourceLevel:(NSUInteger)v
+           sourceOrigin:(Origin)p sourceSize:(Extent)s toTexture:(id)b
+       destinationSlice:(NSUInteger)k destinationLevel:(NSUInteger)w destinationOrigin:(Origin)q;
+- (void)copyFromTexture:(id)t sourceSlice:(NSUInteger)l sourceLevel:(NSUInteger)v
+           sourceOrigin:(Origin)p sourceSize:(Extent)s toBuffer:(id)b
+      destinationOffset:(NSUInteger)o destinationBytesPerRow:(NSUInteger)r
+destinationBytesPerImage:(NSUInteger)i;
 - (void)generateMipmapsForTexture:(id)t;
 - (void)setMipFilter:(NSUInteger)f;
 - (void)setMinFilter:(NSUInteger)f;
@@ -663,6 +674,87 @@ static int oddMips(M device, M queue, M library, unsigned format, const char *na
     return 0;
 }
 
+// Compare every voxel, including the two levels surrounding the write.
+static int partialBlits(M device, M queue, unsigned format, const char *name) {
+    unsigned bytes = stride(format);
+    const Extent srcSize = {7,5,6}, base = {12,10,8};
+    MTLTextureDescriptor *d = volumeDescriptor(format,srcSize);
+    d.usage = 1;
+    M src = [device newTextureWithDescriptor:d];
+    d = volumeDescriptor(format,base);
+    d.usage = 1;
+    d.mipmapLevelCount = 3;
+    M dst = [device newTextureWithDescriptor:d];
+    CHECK(src && dst && [dst mipmapLevelCount] == 3);
+
+    enum { InOffset = 64, InRow = 128, InPlane = InRow*5, InSize = InOffset+3*InPlane+64,
+           OutOffset = 96, OutRow = 160, OutPlane = OutRow*6, OutSize = OutOffset+3*OutPlane+64 };
+    uint8_t input[InSize], expected[OutSize];
+    memset(input,0x55,sizeof input);
+    memset(expected,0xa5,sizeof expected);
+    for (unsigned z = 0; z < 3; z++) for (unsigned y = 0; y < 3; y++)
+        for (unsigned x = 0; x < 4; x++)
+            pack(input+InOffset+z*InPlane+y*InRow+x*bytes,format,colorAt(x,y,z));
+    M upload = [device newBufferWithLength:InSize options:0];
+    M download = [device newBufferWithLength:OutSize options:0];
+    CHECK([upload contents] && [download contents]);
+    memcpy([upload contents],input,sizeof input);
+    memcpy([download contents],expected,sizeof expected);
+
+    // Every slice and level starts with a distinct pattern. The CPU
+    // reference maps destination coordinates back to the original input.
+    uint8_t reference[4][12*10*8*16], actual[12*10*8*16];
+    const Extent shapes[] = {srcSize,base,{6,5,4},{3,2,2}};
+    for (unsigned k = 0; k < 4; k++) {
+        Extent s = shapes[k];
+        unsigned row = s.width*bytes, plane = row*s.height;
+        for (unsigned z = 0; z < s.depth; z++) for (unsigned y = 0; y < s.height; y++)
+            for (unsigned x = 0; x < s.width; x++)
+                pack(reference[k]+z*plane+y*row+x*bytes,format,
+                     (Pixel){-8.0f-k,x/16.0f,y/16.0f,z/16.0f});
+        M texture = k ? dst : src;
+        [texture replaceRegion:(Box){0,0,0,s} mipmapLevel:k ? k-1 : 0 slice:0
+                     withBytes:reference[k] bytesPerRow:row bytesPerImage:plane];
+    }
+
+    M commands = [queue commandBuffer], enc = [commands blitCommandEncoder];
+    [enc copyFromBuffer:upload sourceOffset:InOffset sourceBytesPerRow:InRow sourceBytesPerImage:InPlane
+             sourceSize:(Extent){4,3,3} toTexture:src destinationSlice:0 destinationLevel:0
+      destinationOrigin:(Origin){1,1,2}];
+    [enc copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:(Origin){2,2,3}
+              sourceSize:(Extent){3,2,2} toTexture:dst destinationSlice:0 destinationLevel:1
+       destinationOrigin:(Origin){2,2,1}];
+    // Read a larger region than the copy, including unmodified neighbors.
+    [enc copyFromTexture:dst sourceSlice:0 sourceLevel:1 sourceOrigin:(Origin){2,1,1}
+              sourceSize:(Extent){4,3,3} toBuffer:download destinationOffset:OutOffset
+  destinationBytesPerRow:OutRow destinationBytesPerImage:OutPlane];
+    [enc endEncoding];
+    CHECK(complete(commands));
+
+    for (unsigned z = 0; z < 3; z++) for (unsigned y = 0; y < 3; y++)
+        for (unsigned x = 0; x < 4; x++) {
+            const uint8_t *voxel = input+InOffset+z*InPlane+y*InRow+x*bytes;
+            memcpy(reference[0]+((z+2)*35+(y+1)*7+x+1)*bytes,voxel,bytes);
+            if (x && y && z) memcpy(reference[2]+(z*30+(y+1)*6+x+1)*bytes,voxel,bytes);
+        }
+    for (unsigned z = 0; z < 3; z++) for (unsigned y = 0; y < 3; y++)
+        memcpy(expected+OutOffset+z*OutPlane+y*OutRow,
+               reference[2]+((z+1)*30+(y+1)*6+2)*bytes,4*bytes);
+    CHECK(!memcmp([upload contents],input,sizeof input));
+    CHECK(!memcmp([download contents],expected,sizeof expected));
+    for (unsigned k = 0; k < 4; k++) {
+        Extent s = shapes[k];
+        unsigned row = s.width*bytes, plane = row*s.height;
+        M texture = k ? dst : src;
+        memset(actual,0xff,sizeof actual);
+        [texture getBytes:actual bytesPerRow:row bytesPerImage:plane
+               fromRegion:(Box){0,0,0,s} mipmapLevel:k ? k-1 : 0 slice:0];
+        CHECK(!memcmp(actual,reference[k],s.depth*plane));
+    }
+    printf("PASS partial 3D blits %s 36 uploaded, 12 copied, 36 read from mip 1, neighbors and guards intact\n",name);
+    return 0;
+}
+
 static int cube(M device, M queue, M library, unsigned format, const char *name) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                   width:4 height:4 mipmapped:NO];
@@ -830,6 +922,8 @@ int main(void) {
         status |= cube(device,queue,lib,RGBA32F,"RGBA32Float");
         status |= oddMips(device,queue,lib,RGBA16F,"RGBA16Float");
         status |= oddMips(device,queue,lib,RGBA32F,"RGBA32Float");
+        status |= partialBlits(device,queue,RGBA16F,"RGBA16Float");
+        status |= partialBlits(device,queue,RGBA32F,"RGBA32Float");
         status |= render(device, queue, lib, 1);
         status |= render(device, queue, lib, 4);
         return status;

@@ -199,6 +199,20 @@ levels is 2⁻¹⁰ for half and 2⁻¹⁹ for float, with an additional 2⁻¹�
 sampling. Check row and plane padding, guards around readback and the
 shader result buffer, and the original coordinate buffer.
 
+The partial blit case uses one encoder and three copies per float format.
+
+1. Upload 4×3×3 voxels at (1,1,2) in a 7×5×6 texture. Buffer offset,
+   row pitch and plane pitch are 64, 128 and 640 bytes.
+2. Copy 3×2×2 voxels from (2,2,3) to (2,2,1) of mip 1 in a separate
+   12×10×8 texture. Mip 1 has dimensions 6×5×4.
+3. Read back 4×3×3 voxels at (2,1,1) from mip 1. Buffer offset, row pitch
+   and plane pitch are 96, 160 and 960 bytes.
+
+The CPU reconstructs the expected bytes from the original upload and
+per-level patterns. Compare both complete buffers, including padding and
+guards, the full source texture and all three destination mip levels.
+Only 12 of the 36 readback voxels should change.
+
 The placement test aliases a shared buffer with a 4×4×4 or 5×4×3 texture
 at the same nonzero offset. The CPU writes the buffer. A compute shader
 swaps channels in place and another samples the result. For each float
