@@ -720,7 +720,7 @@ The kernel shows the desktop through the `GpuDriver` trait:
 | Graphics card | PCI ID | Features |
 |--------|--------|----------|
 | **Bochs VGA** | 1234:1111 | VESA VBE, DISPI registers, page flipping (double buffer) |
-| **VMware SVGA II** | 15AD:0405 | FIFO command queue, 2D acceleration (rect fill/copy), hardware cursor, **3D via SVGA3D** |
+| **VMware SVGA II** | 15AD:0405 | FIFO command queue, 2D acceleration (rect fill/copy), hardware cursor. The [QEMU test](../tests/graphics/virgl.md) used software 3D. |
 | **VirtualBox VGA** | 80EE:BEEF | VirtualBox guest display adapter |
 | **VirtIO GPU** | 1AF4:1050 | VirtIO graphics device, **3D via virgl** (when `VIRTIO_GPU_F_VIRGL` negotiated) |
 | **Intel HD/UHD/Iris** | 8086:* (class 03:00) | Firmware-inherited framebuffer (UEFI GOP / VBE), Gen 5+ (HD 3000 through Xe) |
@@ -740,14 +740,14 @@ implementation before native compute operations become available. See the
 
 ### 3D graphics
 
-All 3D goes through one interface, which is Vulkan. OpenGL, Direct3D and Metal are
-translated to it. The [graphics interface](graphics-api.md) describes the path, the kernel
-calls and what works on which card.
+The [graphics interface](graphics-api.md) describes how OpenGL, Direct3D and
+Metal use Vulkan and which cards support it.
 
 Native programs use OpenGL through `libgl`. It takes the first way that works:
 
 1. `vulkan.drv`: OpenGL on Vulkan. This is the default with a graphics card.
-2. `svga3d.drv` or `virgl.drv`: older drivers for virtual graphics cards.
+2. A compatible virtual GPU driver such as `virgl.drv`. The legacy
+   [VMware plugin](libgl-api.md#vmware-svga-ii) lacks the required TGSI feature.
 3. The software rasterizer in `libgl`.
 
 These `.drv` files are shared libraries in `/System/Drivers/gpu/`, built from

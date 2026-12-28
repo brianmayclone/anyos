@@ -1,6 +1,6 @@
 # anyOS OpenGL Library (libgl) API Reference
 
-The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. When a compatible GPU is detected (VMware SVGA II or VirtIO GPU with virgl), libgl loads the appropriate userspace driver for hardware-accelerated 3D. Otherwise, it falls back to the built-in software rasterizer, producing an ARGB framebuffer that can be displayed on any anyOS surface (e.g. anyui Canvas).
+The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. For normal initialization, libgl tries Vulkan according to the graphics settings, then a compatible virtual GPU driver. If neither starts, the built-in software rasterizer produces an ARGB framebuffer for an anyOS surface such as an anyui Canvas.
 
 **Format:** ELF64 shared object (.so), loaded via `dl_open("/Libraries/libgl.so")`
 **Exports:** [list](../libs/libgl/exports.def)
@@ -194,7 +194,7 @@ libs/libgl/src/
   simd.rs                SSE-accelerated Vec4 (wraps __m128)
   fxaa.rs                FXAA post-processing
   drv_loader.rs          GPU driver HAL — ELF loader + drv_* symbol resolution
-  svga3d.rs              SVGA3D GPU command generation (legacy, superseded by svga3d.drv)
+  svga3d.rs              Legacy SVGA3D command generation (unused by the current loader)
   syscall.rs             Minimal syscalls (sbrk, exit, dll_load, gpu_query_type)
   compiler/
     mod.rs               Compile pipeline orchestration
@@ -205,7 +205,7 @@ libs/libgl/src/
     lower.rs             AST -> IR lowering (with running uniform offset)
     backend_sw.rs        IR interpreter (register file: [f32; 4] per register)
     backend_jit.rs       x86_64 SSE JIT compiler (IR -> native machine code)
-    backend_dx9.rs       IR -> DX9 SM 2.0 bytecode (SVGA3D)
+    backend_dx9.rs       Legacy IR -> DX9 SM 2.0 bytecode
   rasterizer/
     mod.rs               Pipeline orchestration, fast-path dispatch
     vertex.rs            Vertex attribute fetching from VBOs
@@ -294,7 +294,7 @@ Architecture:
 
 **SW Backend** (`compiler/backend_sw.rs`) — Interprets IR instructions against a register file. Fallback when JIT compilation fails. Executes per-vertex (vertex shader) and per-fragment (fragment shader). Uses polynomial math approximations from `rasterizer/math.rs`.
 
-**DX9 Backend** (`compiler/backend_dx9.rs`) — Translates IR to DX9 Shader Model 2.0 bytecode for SVGA3D GPU acceleration (Phase 2).
+**DX9 Backend** (`compiler/backend_dx9.rs`) — Translates IR to DX9 Shader Model 2.0 bytecode for SVGA3D. The current [shader path](../libs/libgl/src/shader.rs) selects SPIR-V or TGSI for driver rendering and never calls this translator.
 
 #### IR Opcodes (~35)
 
@@ -1148,42 +1148,31 @@ The following GLSL features are **not yet supported** and will be added in futur
 
 ## Hardware-Accelerated 3D (GPU Driver HAL)
 
-libgl supports hardware-accelerated 3D rendering via loadable userspace GPU drivers (`.drv` shared libraries). The driver is selected automatically at init based on the detected GPU hardware.
+During `gl_init`, the [loader](../libs/libgl/src/drv_loader.rs) tries these paths in order.
 
-```
-libgl.so
-  |-- Software Rasterizer (always available)
-  |   |-- JIT Backend (x86_64 SSE native code)
-  |   |-- SW Backend (IR interpreter fallback)
-  |   |-- Fast-Path Rasterizer (textured + vertex-lit)
-  |
-  |-- GPU Driver HAL (drv_loader.rs)
-        |-- gl_init() → SYS_GPU_QUERY_TYPE → "svga3d" / "virgl" / "none"
-        |-- dl_open("/System/Drivers/gpu/{type}.drv")
-        |-- Resolves 21 drv_* symbols via ELF hash table
-        |
-        |-- svga3d.drv (VMware SVGA II)
-        |     Translates drv_* → SVGA3D FIFO commands (cmd IDs 1040-1099)
-        |     Shader format: DX9 Shader Model 2.0 bytecode
-        |
-        |-- virgl.drv (VirtIO GPU)
-              Translates drv_* → Gallium3D/virgl command buffers
-              Shader format: TGSI tokens
-              Submitted via VIRTIO_GPU_CMD_SUBMIT_3D
+1. `libgpu::load_vulkan()` selects `vulkan.drv` if the [graphics settings](graphics-api.md#libgl-over-vulkan) and device allow it. This path uses SPIR-V.
+2. `libgpu::load()` queries the kernel for the renderer name and checks the corresponding plugin. For example, `virgl.drv` advertises `TGSI_GRAPHICS` and accepts TGSI shaders. The loader also requires hardware 3D, readback, resize and texture operations.
+3. If neither driver starts, libgl renders in software using its JIT or IR interpreter.
 
-  First, if a graphics card does the work (see graphics-api.md for the setting):
-        |-- vulkan.drv (Vulkan)
-              Shader format: SPIR-V, see graphics-api.md
-```
+### VMware SVGA II
+
+The [kernel driver](../kernel/src/drivers/gpu/vmware_svga.rs) reports
+`svga3d` only when the device advertises `SVGA_CAP_3D`. Even then,
+[libgpu](../libs/libgpu/src/lib.rs) checks the plugin separately.
+The [SVGA3D exports](../drivers/gpu/svga3d/exports.def) omit
+`drv_features_v1`, so the loader reads zero feature bits and
+`Adapter::graphics()` declines the plugin. The display can still use
+the FIFO and device cursor. The [QEMU comparison](../tests/graphics/virgl.md)
+recorded `hw=0` with `-vga vmware`. Native VMware 3D remains unverified.
 
 ### Driver API
 
-Each `.drv` exports `extern "C"` symbols covering lifecycle, resource management, shaders, render state, uniforms, drawing, and sync/present. `GpuDrv` in [`libs/libgpu`](../libs/libgpu/src/lib.rs) lists them.
+The application 3D interface uses `extern "C"` symbols covering lifecycle, resource management, shaders, render state, uniforms, drawing, and sync/present. `GpuDrv` in [`libs/libgpu`](../libs/libgpu/src/lib.rs) lists them.
 
 ### Driver Location
 
 Drivers are installed to `sysroot/System/Drivers/gpu/`:
-- `svga3d.drv` — VMware SVGA II 3D backend (`drivers/gpu/svga3d/`)
+- `svga3d.drv` — legacy VMware plugin, ineligible for the current libgl rendering path (`drivers/gpu/svga3d/`)
 - `virgl.drv` — VirtIO GPU virgl backend (`drivers/gpu/virgl/`)
 - `vulkan.drv` — Vulkan, used when a graphics card does the work (`drivers/gpu/vulkan/`), see [graphics-api.md](graphics-api.md#libgl-over-vulkan)
 
@@ -1200,6 +1189,6 @@ Drivers are installed to `sysroot/System/Drivers/gpu/`:
 
 ### QEMU Configuration
 
-- **VMware SVGA3D**: `-vga vmware` (default SVGA II, 3D supported)
+- **VMware SVGA II** — `-vga vmware` for the emulated display. The documented 3D test used software rendering.
 - **VirtIO GPU + virgl**: `-vga virtio -display gtk,gl=on`
 - **Software only**: `-vga std` (Bochs VGA, no .drv loaded)
