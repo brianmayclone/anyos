@@ -190,6 +190,7 @@ pub fn compile(
         )
     };
     inject_extern_crate_interfaces(&mut krate, &options.extern_crates, &mut interner, &loader);
+    crate::core_methods::add(&mut krate, options.crate_name.as_deref(), &mut interner);
 
     // 3. Lower to HIR
     let mut lower_ctx = LoweringContext::new(&mut interner);
@@ -222,6 +223,7 @@ pub fn compile(
         &hir,
         &resolve_result,
     );
+    let mut mir_bodies = crate::core_methods::remove_unused(mir_bodies, &interner);
 
     let call_target_errors = validate_mir_call_targets(&mir_bodies, &interner);
     if !call_target_errors.is_empty() {

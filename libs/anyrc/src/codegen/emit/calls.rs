@@ -53,7 +53,11 @@ impl CodeEmitter<'_> {
         let (ConstValue::FnItem(name), TyKind::FnDef(definition, _)) = (&constant.value, &constant.ty) else {
             return false;
         };
-        *definition != UNKNOWN_FN && self.own_functions.contains(name)
+        // The functions of the standard library for system calls are builtins
+        // everywhere, because they are made of machine instructions.
+        *definition != UNKNOWN_FN
+            && self.own_functions.contains(name)
+            && Self::raw_syscall_arg_count(self.interner.resolve(*name)).is_none()
     }
 
     /// Whether this function writes its result to memory of its caller.

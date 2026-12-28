@@ -18,6 +18,7 @@ pub mod borrowck;
 pub mod cfg;
 pub mod codegen;
 pub mod coerce;
+pub mod core_methods;
 pub mod diagnostics;
 pub mod driver;
 pub mod hir;
