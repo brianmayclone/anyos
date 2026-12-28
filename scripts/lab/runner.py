@@ -197,6 +197,7 @@ def run(job, output, started=None):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", test["name"]):
             raise SystemExit(f"{test['name']!r} is no name for a test")
         results.append(run_test(job, test, output / test["name"], started))
+        (output / test["name"] / "test.json").write_text(json.dumps(results[-1]) + "\n")
         if results[-1]["result"] == "restart needed":
             break
     # The file appears complete or not at all, lab.py waits for it.

@@ -1,6 +1,7 @@
 'use strict';
 // What an agent works on, as a picture. The first pattern that fits its name wins.
 const agentIcons = [
+  [/lab$/i, '<path d="M9.500 3v6.500L4 18.300A1.800 1.800 0 0 0 5.500 21h13a1.800 1.800 0 0 0 1.500-2.700L14.500 9.500V3M8 3h8M7 15.500h10"/>'],  // flask
   [/master/i, '<circle cx="12" cy="12" r="3.200"/><circle cx="12" cy="3.900" r="1.700"/><circle cx="19" cy="16" r="1.700"/><circle cx="5" cy="16" r="1.700"/><path d="M12 5.600v3.200M9.200 13.600l-2.700 1.500M14.800 13.600l2.700 1.500"/>'],  // the middle that connects the others
   [/arm64/i, '<rect x="5" y="5" width="14" height="14" rx="2.500"/><path d="M9 2.500V5M15 2.500V5M9 19v2.500M15 19v2.500M2.500 9H5M2.500 15H5M19 9h2.500M19 15h2.500"/><path d="M9 15.500 12 8.500l3 7M10 13.300h4"/>'],  // chip with an A
   [/web$|website/i, '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 2.6 4.2 5.6 4.2 9S15 18.400 12 21c-3-2.600-4.200-5.600-4.200-9S9 5.600 12 3Z"/>'],  // globe

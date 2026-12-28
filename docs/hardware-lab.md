@@ -55,6 +55,12 @@ python3 scripts/lab/lab.py status
 python3 scripts/lab/lab.py end skylake
 ```
 
+The page of the agents (`scripts/vm-live`) shows the same in its tab "Lab", with
+all runs and their pictures. The owner can end a computer there, but not order
+one. `lab.py state` gives out what it shows. Runs are kept in
+`~/.local/state/anyos-lab/runs`, a `title` in `job.json` names them.
+`~/.local/state/anyos-lab/guide.md` appears there as "What you have to do".
+
 - `adopt` first cancels the computer for the last day. The provider ends it then,
   even if the development computer stays off.
 - `~/.config/anyos-lab/limit.json`, such as `{"month": 25, "vat": 19}`, is the

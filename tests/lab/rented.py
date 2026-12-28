@@ -16,7 +16,9 @@ from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lab"))
+import book
 import runner
+import runs
 
 
 class Robot(BaseHTTPRequestHandler):
@@ -137,6 +139,28 @@ class Lab(unittest.TestCase):
         r = self.lab("run", str(folder / "job.json"), "--on", "skylake", "--output", self.work.name + "/out")
         self.assertIn("not on origin/main", r.stderr)
 
+    def test_state_for_the_page(self):
+        self.adopt()
+        before = json.loads(self.lab("state").stdout)
+        self.assertEqual([before["limit"], len(before["computers"]), before["runs"]], [25, 1, []])
+        computer = before["computers"][0]
+        self.assertFalse(computer["over"])
+        self.assertLess(computer["spent"], computer["most"])
+        self.assertLessEqual(before["most"], before["limit"])
+        self.assertNotIn("192.0.2.1", json.dumps(before))
+        # A run that fails early is kept with its reason.
+        folder = Path(self.work.name)
+        (folder / "manifest.json").write_text(json.dumps({"commit": "0" * 40}))
+        (folder / "job.json").write_text(json.dumps({"title": "Intel HD 530", "image": "a.img", "tests": [
+            {"name": "start", "expect": "x"}]}))
+        self.lab("run", str(folder / "job.json"), "--on", "skylake", "--output", self.work.name + "/out")
+        run = json.loads(self.lab("state").stdout)["runs"][0]
+        self.assertEqual([run["title"], run["on"], run["state"]], ["Intel HD 530", "skylake", "ended"])
+        self.assertEqual(run["tests"], [{"name": "start", "picture": False}])
+        self.assertIn("not on origin/main", run["trouble"])
+        self.lab("end", "skylake")
+        self.assertTrue(json.loads(self.lab("state").stdout)["computers"][0]["over"])
+
     def test_access_data_of_others(self):
         self.access(0o644)
         self.assertIn("chmod 600", self.adopt().stderr)
@@ -146,6 +170,36 @@ class Lab(unittest.TestCase):
         job = Path(self.work.name) / "job.json"
         job.write_text(json.dumps({"image": "a.img", "devices": ["0000:01:00.0"], "tests": [{"name": "a", "expect": "b"}]}))
         self.assertIn("never given", self.lab("run", str(job), "--output", self.work.name + "/out").stderr)
+
+
+class Runs(unittest.TestCase):
+    """The record of a run while it goes on, and after it was broken off"""
+
+    def test_progress(self):
+        with tempfile.TemporaryDirectory() as work:
+            work, old = Path(work), book.STATE
+            book.STATE = work / "state"
+            self.addCleanup(setattr, book, "STATE", old)
+            job = {"image": str(work / "a.img"), "tests": [{"name": "one"}, {"name": "two"}]}
+            (work / "out/two").mkdir(parents=True)
+            (work / "out/two/test.json").write_text('{"result": "PASS"}')  # of an earlier run
+            with self.assertRaises(KeyboardInterrupt), runs.recorded(job, work / "job.json", None, work / "out"):
+                (work / "out/one").mkdir()
+                (work / "out/one/test.json").write_text('{"name": "one", "result": "PASS", "seconds": 3}')
+                (work / "out/one/screen.png").write_bytes(b"picture")
+                now = runs.listed()[0]
+                self.assertEqual([now["state"], now["title"]], ["going", "job"])
+                self.assertEqual([t.get("result") for t in now["tests"]], ["PASS", None])
+                raise KeyboardInterrupt
+            now = runs.listed()[0]
+            self.assertEqual([now["state"], now["trouble"]], ["ended", "KeyboardInterrupt"])
+            self.assertTrue(now["tests"][0]["picture"])
+            # Nobody could write the end, for example after a power failure.
+            path = book.STATE / "runs" / now["id"] / "run.json"
+            kept = json.loads(path.read_text())
+            del kept["ended"], kept["results"]
+            path.write_text(json.dumps(kept))
+            self.assertEqual(runs.listed()[0]["state"], "broken off")
 
 
 class HandOver(unittest.TestCase):

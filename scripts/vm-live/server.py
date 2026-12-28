@@ -20,6 +20,7 @@ from vm_preview import runtime
 import answers
 import chat
 import releases
+import lab
 import remote
 import usage
 
@@ -90,13 +91,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
-            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/release.js", "/remote.js", "/chat.css"):
+            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/release.js", "/remote.js", "/lab.js", "/chat.css"):
                 payload = (HERE / path[1:]).read_bytes()
                 kind = ("text/javascript" if path.endswith("js") else "text/css") + "; charset=utf-8"
             elif path == "/api/chat":
                 payload, kind = json.dumps(self.chat_page()).encode(), "application/json"
             elif path == "/api/remote":
                 payload, kind = json.dumps(self.remote_page()).encode(), "application/json"
+            elif path == "/api/lab":
+                payload, kind = json.dumps(self.lab_page()).encode(), "application/json"
+            elif match := re.fullmatch(r"/lab/picture/([0-9]{8}-[0-9]{6}-[0-9]{6})/([0-9]{1,3})", path):
+                rooms = getattr(self.server, "lab", None)
+                payload, kind = rooms and rooms.picture(*match.groups()), "image/png"
+                if not payload:
+                    return self.send_error(404)
+                cache = "private, max-age=86400, immutable"
             elif match := re.fullmatch(r"/chat/picture/(" + ID + r")(/small)?", path):
                 talk = getattr(self.server, "chat", None)
                 found = talk and talk.picture(match[1], bool(match[2]))
@@ -166,6 +175,14 @@ class Handler(BaseHTTPRequestHandler):
             return dict(available=False, link=getattr(self.server, "chat_link", None))
         return dict(desk.state(bool(may and may["signed"])), available=True, answers=may, local=self.server.desk_local)
 
+    def lab_page(self):
+        rooms = getattr(self.server, "lab", None)
+        if not rooms:
+            return dict(available=False, running=False, link=getattr(self.server, "chat_link", None))
+        names = {session.id: session.name for session in list(self.server.chat.sessions.values())}
+        waits = any("Hardware Lab" in names.get(q["agent"], "") for q in self.open_questions())
+        return dict(rooms.state(), available=True, answers=self.may_answer(), question=waits)
+
     # ---- answers ----
 
     def open_questions(self):
@@ -220,6 +237,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path in ("/api/remote/ticket", "/api/remote/end", "/api/remote/drivers") and hasattr(self.server, "desk"):
                 self.need_pin()
                 self.server.desk.change(self.path.rpartition("/")[2], data)
+            elif self.path == "/api/lab/end" and hasattr(self.server, "lab"):
+                self.need_pin()
+                self.server.lab.end(data.get("name"))
             else:
                 return self.send_error(404)
             status, result = 200, dict(ok=True)
@@ -272,6 +292,7 @@ def main():
     parser.add_argument("--releases", metavar="SESSION", help="tmux session that gets the orders for releases, for --answers")
     parser.add_argument("--desk", type=int, metavar="PORT", help="Port of Remote Driver Assistance here, for --answers")
     parser.add_argument("--desk-local", action="store_true", help="Say that the desk uses a relay for tests on this computer")
+    parser.add_argument("--lab", metavar="DIR", help="scripts/lab, whose tool knows the rented test computers, for --answers")
     args = parser.parse_args()
     network = ipaddress.IPv4Network(args.allow)
     host = ipaddress.IPv4Address(args.bind)
@@ -288,7 +309,7 @@ def main():
         parser.error("The chat needs a loopback listener, behind a proxy that knows its visitors")
     if args.answers and not (args.chat and args.proxy_authority and args.terminals):
         parser.error("Answers need --chat, --terminals and a proxy that knows its visitors")
-    if (args.releases or args.desk) and not args.answers:
+    if (args.releases or args.desk or args.lab) and not args.answers:
         parser.error("Orders and visits need the PIN of --answers")
     if args.chat_link and not args.chat_link.startswith("https://"):
         parser.error("The link to the chat has to use HTTPS")
@@ -314,6 +335,8 @@ def main():
             if args.desk:
                 server.desk = remote.Desk(args.desk)
                 server.desk_local = args.desk_local
+            if args.lab:
+                server.lab = lab.Lab(args.lab)
         if args.chat:
             server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
             server.chat.start()

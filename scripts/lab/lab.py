@@ -4,7 +4,7 @@
     lab.py run JOB.json --output DIR              in a virtual machine on this computer
     lab.py adopt NAME --number N --days D --hour EUR [--setup EUR]
     lab.py run JOB.json --on NAME --output DIR [--end]
-    lab.py restart NAME | end NAME | status
+    lab.py restart NAME | end NAME | status | state
 
 A rented computer is ordered by a person. "adopt" cancels it at once for the day
 after which it is not needed, so it ends even if this computer stays off, and
@@ -26,6 +26,7 @@ sys.path[:0] = [str(HERE), str(ROOT / "tests/compat")]
 import book
 import hetzner
 import runner
+import runs
 
 FAR = os.environ.get("ANYOS_LAB_FAR", "/root/anyos-lab")
 OVMF = "/usr/share/OVMF/OVMF_CODE_4M.fd"
@@ -184,6 +185,20 @@ def status():
         print(f"{month}: {book.planned(pages, month) * vat():.2f} EUR at most, limit {book.limit()['month']:.2f} EUR")
 
 
+def state():
+    """Everything that the page of the agents shows, without addresses and numbers of computers"""
+    with book.opened() as pages:
+        now, rules = book.now(), book.limit()
+        month = now.isoformat()[:7]
+        spent = sum(book.cost(e, min(now, book.last_moment(e))) for e in pages["computers"] if e["begin"].startswith(month))
+        computers = [{"name": e["name"], "begin": e["begin"], "until": book.last_moment(e).isoformat(),
+                      "over": book.last_moment(e) <= now, "hour": e["hour"] * vat(),
+                      "spent": book.cost(e, min(now, book.last_moment(e))) * vat(),
+                      "most": book.cost(e, book.last_moment(e)) * vat()} for e in reversed(pages["computers"])]
+        return {"month": month, "limit": rules["month"], "spent": spent * vat(),
+                "most": book.planned(pages, month) * vat(), "computers": computers, "runs": runs.listed()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     orders = parser.add_subparsers(dest="order", required=True)
@@ -202,6 +217,7 @@ def main():
     for order in ("restart", "end"):
         orders.add_parser(order).add_argument("name")
     orders.add_parser("status")
+    orders.add_parser("state", help="the same and all runs as JSON")
     args = parser.parse_args()
     if args.order == "adopt":
         return adopt(args)
@@ -209,6 +225,8 @@ def main():
         return end(args.name)
     if args.order == "status":
         return status()
+    if args.order == "state":
+        return print(json.dumps(state()))
     if args.order == "restart":
         with book.opened() as pages:
             hetzner.restart(book.find(pages, args.name)["number"])
@@ -219,13 +237,14 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     try:
         job = load(args.job)
-        if args.on:
-            with book.opened() as pages:
-                entry = book.find(pages, args.on)
-            is_public(job["image"])
-            results = Far(entry).run(job, output)
-        else:
-            results = run_here(job, output)
+        with runs.recorded(job, args.job, args.on, output):
+            if args.on:
+                with book.opened() as pages:
+                    entry = book.find(pages, args.on)
+                is_public(job["image"])
+                results = Far(entry).run(job, output)
+            else:
+                results = run_here(job, output)
     finally:
         if args.end:
             end(args.on)
