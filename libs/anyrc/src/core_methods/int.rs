@@ -6,6 +6,12 @@ fn wrapping_mul(self, other: Own) -> Own { self * other }
 fn wrapping_div(self, other: Own) -> Own { self / other }
 fn wrapping_rem(self, other: Own) -> Own { self % other }
 fn wrapping_neg(self) -> Own { let zero: Own = 0; zero - self }
+fn checked_shl(self, by: u32) -> Option<Own> {
+    if by < WIDTH { Some(self << by) } else { None }
+}
+fn checked_shr(self, by: u32) -> Option<Own> {
+    if by < WIDTH { Some(self >> by) } else { None }
+}
 fn wrapping_shl(self, by: u32) -> Own { self << (by % WIDTH) }
 fn wrapping_shr(self, by: u32) -> Own { self >> (by % WIDTH) }
 unsafe fn unchecked_add(self, other: Own) -> Own { self + other }

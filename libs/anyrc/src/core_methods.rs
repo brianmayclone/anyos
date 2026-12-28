@@ -1,4 +1,4 @@
-//! The methods of numbers, characters, Option and Result, written in Rust and compiled along
+//! The methods of numbers, booleans, characters, Option and Result, written in Rust and compiled along
 //! with every package.
 //!
 //! The compiler has no separate standard library for them. Their text is added
@@ -14,6 +14,7 @@ const INT: &str = include_str!("core_methods/int.rs");
 const UNSIGNED: &str = include_str!("core_methods/unsigned.rs");
 const SIGNED: &str = include_str!("core_methods/signed.rs");
 const LETTER: &str = include_str!("core_methods/letter.rs");
+const BOOL: &str = include_str!("core_methods/bool.rs");
 const CHAR: &str = include_str!("core_methods/char.rs");
 const OPTION: &str = include_str!("core_methods/option.rs");
 const RESULT: &str = include_str!("core_methods/result.rs");
@@ -46,6 +47,7 @@ fn source(package: &str) -> String {
             text.push_str(&part);
         }
     }
+    text.push_str(&implementation("bool", &[BOOL]));
     text.push_str(&implementation("char", &[LETTER, CHAR]));
     text.push_str(OPTION);
     text.push_str(RESULT);

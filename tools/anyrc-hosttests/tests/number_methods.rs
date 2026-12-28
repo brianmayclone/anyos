@@ -7,6 +7,21 @@ common::runs! {
         #[no_mangle] pub extern "C" fn probe() -> u32 {
             (check(b'F', u8::is_ascii_hexdigit) && !check(b'g', u8::is_ascii_hexdigit)) as u32
         }"#;
+    checked_shifts = 1, r#"
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let a: u8 = 3; let b: i32 = -8; let c: u64 = 1;
+            (a.checked_shl(7) == Some(128u8) && a.checked_shl(8).is_none()
+             && b.checked_shr(2) == Some(-2i32) && b.checked_shr(32).is_none()
+             && c.checked_shl(0) == Some(1u64) && c.checked_shl(65).is_none()) as u32
+        }"#;
+    then_some = 1, r#"
+        static mut CALLS: u32 = 0;
+        fn evaluated() -> u32 { unsafe { CALLS += 1; } 7 }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let empty = false.then_some(evaluated());
+            let pair = true.then_some((2u32, 3u32)).unwrap();
+            (empty.is_none() && unsafe { CALLS == 1 } && pair.0 == 2 && pair.1 == 3) as u32
+        }"#;
     wrapping = 1, r#"
         #[no_mangle] pub extern "C" fn probe() -> u32 { let a: u8 = 250; let b: i8 = -128; (a.wrapping_add(10) == 4 && b.wrapping_neg() == -128 && a.wrapping_mul(2) == 244) as u32 }"#;
     absolute = 12350, r#"
