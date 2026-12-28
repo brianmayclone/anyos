@@ -52,6 +52,7 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     task::scheduler::spawn(task::cpu_monitor::start, 10, "cpu_monitor");
     task::scheduler::spawn(drivers::audio::mixer::worker, 105, "audio_mix");
     task::scheduler::spawn(drivers::usb::poll_thread, 50, "usb_poll");
+    task::scheduler::spawn(crate::net::worker::run, 110, "net_receive");
     // The installer runs from its disc.
     if !crate::boot::SETUP_MODE.load(Ordering::Relaxed) {
         task::scheduler::spawn(drivers::storage::optical::worker, 50, "optical");

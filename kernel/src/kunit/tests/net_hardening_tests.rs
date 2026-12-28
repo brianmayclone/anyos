@@ -18,6 +18,8 @@ pub static SUITE: TestSuite = TestSuite {
     name: "net::hardening",
     cases: &[
         TestCase { name: "config_changes_need_root", run: test_config_root },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "silent_adapters_are_asked", run: crate::net::worker::test },
         TestCase { name: "nic_switch_is_for_root_or_desktop_user", run: test_nic_switch },
         TestCase { name: "desktop_user_is_the_session_owner_only", run: test_desktop_user },
         TestCase { name: "visit_chooses_only_the_wireless_network", run: test_wifi_choice },

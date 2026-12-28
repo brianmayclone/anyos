@@ -35,7 +35,8 @@ fn neighbor_reply(frame: &[u8]) -> bool {
         || (matches!(frame.get(12..14), Some([0x86, 0xdd])) && frame.get(20) == Some(&58))
 }
 
-pub(crate) fn poll_primary_rx() {
+/// Returns whether an adapter had frames.
+pub(crate) fn poll_primary_rx() -> bool {
     let mut packets = {
         let mut rx = RX.lock();
         if !rx.active && rx.control_dispatches == 0 {
@@ -49,7 +50,7 @@ pub(crate) fn poll_primary_rx() {
             pending.extend(frames.drain(..).map(|frame| (Some(mac), frame)));
         });
         if first == rx.pending.len() {
-            return;
+            return false;
         }
         if rx.active {
             let control: Vec<_> = rx
@@ -63,7 +64,7 @@ pub(crate) fn poll_primary_rx() {
                 ethernet::handle_frame_at(&frame, at);
             }
             RX.lock().control_dispatches -= 1;
-            return;
+            return true;
         }
         rx.active = true;
         core::mem::take(&mut rx.pending)
@@ -79,7 +80,7 @@ pub(crate) fn poll_primary_rx() {
         if rx.pending.is_empty() {
             rx.active = false;
             rx.pending = packets;
-            return;
+            return true;
         }
         core::mem::swap(&mut packets, &mut rx.pending);
     }
