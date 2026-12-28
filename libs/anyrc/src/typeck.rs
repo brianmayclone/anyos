@@ -2017,6 +2017,11 @@ impl<'a> TypeChecker<'a> {
             HirExprKind::MethodCall(recv, method_name, type_args, args) => {
                 let recv_ty = self.check_expr(recv);
                 let method_str = self.interner.resolve(*method_name);
+                if let (TyKind::RawPtr(_, access), "cast", [target], []) =
+                    (self.shallow_resolve(recv_ty.clone()), method_str, type_args.as_slice(), args.as_slice())
+                {
+                    return TyKind::RawPtr(Box::new(self.hir_ty_to_ty(target)), access);
+                }
                 let defer_closure_args = matches!(
                     method_str,
                     "sort_by"

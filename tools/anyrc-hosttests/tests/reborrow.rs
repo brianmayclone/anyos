@@ -8,7 +8,14 @@ common::runs! {
             let mut x = MaybeUninit::<u8>::uninit();
             let p = &mut x;
             p.write(1u8);
-            unsafe { *(&x as *const MaybeUninit<u8> as *const u8) as u32 }
+            unsafe { *(p as *const MaybeUninit<u8> as *const u8) as u32 }
+        }"#;
+    raw_pointer_cast_preserves_address = 53, r#"
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut b = [0u8; 4];
+            let p = b.as_mut_ptr().cast::<[u8; 4]>();
+            unsafe { (*p)[2] = 53u8; }
+            b[2] as u32
         }"#;
     mutable_slot = 7, r#"
         use core::mem::MaybeUninit;
