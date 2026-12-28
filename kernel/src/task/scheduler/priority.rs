@@ -699,6 +699,14 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     sched.threads[idx].linux_identity.clone()
 }
 
+/// See `LinuxIdentity::for_administrator`.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_for_administrator(tid: u32) {
+    if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|sched| sched.thread_by_tid_mut(tid)) {
+        thread.linux_identity.set_for_administrator();
+    }
+}
+
 /// See `LinuxIdentity::desktop_session`.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn set_desktop_session(tid: u32, session: u32) {

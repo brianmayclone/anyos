@@ -902,6 +902,19 @@ pub fn set_thread_cwd(tid: u32, cwd: &str) {
     }
 }
 
+/// Whether a program works in a folder that `folder` selects, or is a Linux
+/// program that `file` selects.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn any_program_in(folder: impl Fn(&str) -> bool, file: impl Fn(&str) -> bool) -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().is_some_and(|sched| {
+        sched.threads.iter().filter(|t| t.state != ThreadState::Terminated).any(|t| {
+            let len = t.cwd.iter().position(|&b| b == 0).unwrap_or(t.cwd.len());
+            core::str::from_utf8(&t.cwd[..len]).is_ok_and(&folder) || t.linux_exe.as_deref().is_some_and(&file)
+        })
+    })
+}
+
 /// Get the current working directory for the running thread.
 pub fn current_thread_cwd(buf: &mut [u8]) -> usize {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);

@@ -12,8 +12,8 @@ const DENY_GROUPS: u32 = 4;
 /// UID/GID presented for unmapped namespace credentials, also exposed in
 /// procfs so applications can distinguish them from mapped identities.
 pub(crate) const OVERFLOW: u16 = 65534;
-/// Programs of root with `--user` run as this one, see bin/lxe/linux/user.c.
-pub(crate) const DESKTOP_USER: u16 = 1000;
+/// Programs of root with `--user` run as this one.
+pub(crate) use super::users::linux_admin::UID as DESKTOP_USER;
 pub const CAP_CHOWN: u64 = 1;
 pub const CAP_DAC_OVERRIDE: u64 = 1 << 1;
 pub const CAP_FOWNER: u64 = 1 << 3;
@@ -297,6 +297,8 @@ pub struct LinuxIdentity {
     desktop: u32,
     /// See `launch`. All that descend from a start have its number.
     launch: u64,
+    /// Started by the tools of LXE for root, see `users::linux_admin`.
+    administrator: bool,
 }
 
 impl LinuxIdentity {
@@ -326,7 +328,18 @@ impl LinuxIdentity {
             groups: None,
             desktop: 0,
             launch: 0,
+            administrator: false,
         }
+    }
+
+    /// Whether this program may become the user for programs of root.
+    pub(crate) fn for_administrator(&self) -> bool {
+        self.administrator && self.scope.is_none()
+    }
+
+    /// Only for the loader, before the program runs.
+    pub(crate) fn set_for_administrator(&mut self) {
+        self.administrator = true;
     }
 
     /// Programs of root run as an ordinary user. This is the sign-in of root
@@ -344,6 +357,7 @@ impl LinuxIdentity {
     /// For any identity that does not come from the start of the program.
     pub(crate) fn leave_desktop(&mut self) {
         self.desktop = 0;
+        self.administrator = false;
     }
 
     pub fn launch(&self) -> u64 {
@@ -445,6 +459,7 @@ impl LinuxIdentity {
             groups: self.groups.clone(),
             desktop: 0,
             launch: self.launch,
+            administrator: false,
         })
     }
 

@@ -43,6 +43,12 @@ pub(super) fn detach(address: u64) -> u64 {
     if sysv::detach(address) { 0 } else { linux_err(EINVAL) }
 }
 
+/// The user at the other end of a connection, or none if that is no Linux
+/// program on this computer.
+pub(super) fn user(connection: u32, local: bool) -> Option<u16> {
+    if local { socket::unix_user(connection) } else { crate::net::tcp::loopback_user(connection) }
+}
+
 /// Whether the program at the other end of a connection descends from the
 /// server. Everyone on this computer can connect over TCP.
 pub(super) fn is_own_program(connection: u32, local: bool) -> bool {

@@ -3,6 +3,9 @@
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
 pub(crate) mod adopt;
+mod give;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod give_test;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod adopt_test;
 mod dir_part;
@@ -486,6 +489,7 @@ pub struct ExFatFs {
     /// entries on lookup. The second keeps live pager extents allocated.
     unwritten: RefCell<BTreeMap<u32, u64>>,
     pinned_swap: BTreeSet<u32>,
+    giving: give::Giving,
     swap_barrier_pending: bool,
     /// The store of linked files has changed since it was last settled.
     links_dirty: bool,
@@ -930,6 +934,7 @@ impl ExFatFs {
         let mut fs = ExFatFs {
             unwritten: RefCell::new(BTreeMap::new()),
             pinned_swap: BTreeSet::new(),
+            giving: Default::default(),
             swap_barrier_pending: false,
             links_dirty: false,
             orphans: Vec::new(),
@@ -1796,6 +1801,7 @@ impl ExFatFs {
             return Err(FsError::PermissionDenied);
         }
         self.unwritten.get_mut().remove(&start);
+        self.giving.freed(start);
         self.free_when_forgotten(start, contiguous, data_length);
         self.metadata_dirty = true;
         Ok(())

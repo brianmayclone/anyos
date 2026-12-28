@@ -11,7 +11,7 @@ use core::sync::atomic::AtomicBool;
 #[derive(Clone, Copy)]
 pub(super) struct Peer {
     pub(super) pid: u32,
-    uid: u16,
+    pub(super) uid: u16,
     gid: u16,
 }
 
@@ -381,6 +381,9 @@ pub(in crate::syscall::linux) fn chown(path: &str, uid: u32, gid: u32) -> Option
     }
     let caller = handlers::sys_getuid();
     let group = handlers::sys_getgid();
+    if !process::may_use_admin(&[uid], true) || !process::may_use_admin(&[gid], false) {
+        return Some(linux_err(EPERM));
+    }
     let mut ids = socket.ownership.lock();
     let owner = if uid == u32::MAX { ids.0 } else { uid };
     let target = if gid == u32::MAX { ids.1 } else { gid };

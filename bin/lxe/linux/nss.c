@@ -13,6 +13,9 @@
 #include <sys/prctl.h>
 #include <unistd.h>
 
+// See user.c.
+enum { ADMINISTRATOR = 59999 };
+
 struct identity {
     uid_t uid;
     gid_t gid;
@@ -27,13 +30,12 @@ static int current(struct identity *id) {
         prctl(PR_GET_NO_NEW_PRIVS, 0L, 0L, 0L, 0L) != 1)
         return 0;
 
-    // Linux UID 1000 can also be the dropped root desktop. Only select
-    // between the two launcher-defined home names, never trust an arbitrary
-    // path or derive a UID, GID or supplementary membership from the environment.
+    // The user for programs of root has the home folder and the name of root's
+    // Linux programs. Never trust an arbitrary path or derive a UID, GID or
+    // supplementary membership from the environment.
     const char *home = secure_getenv("HOME");
     unsigned caller = id->uid;
-    if (caller == 1000 && id->gid == 1000 && home && !strcmp(home, "/home/lxe-0"))
-        caller = 0;
+    if (caller == ADMINISTRATOR) caller = 0;
     snprintf(id->user, sizeof(id->user), "lxe-%u", caller);
     snprintf(id->home, sizeof(id->home), "/home/%s", id->user);
     snprintf(id->group, sizeof(id->group), "lxe-%u", id->gid);

@@ -50,6 +50,7 @@ pub(crate) fn alloc_ephemeral_port(stack: &NetworkNamespace) -> u16 {
 /// Its accepting or connecting pthread can exit while another still uses it.
 pub(crate) fn own_by_descriptor(id: u32) {
     let process = crate::task::scheduler::process_leader_tid();
+    let user = crate::task::scheduler::current_thread_uid();
     let stack = &*namespace::current();
     let mut connections = stack.tcp.lock();
     if let Some(Some(tcb)) = connections
@@ -57,6 +58,9 @@ pub(crate) fn own_by_descriptor(id: u32) {
         .and_then(|table| table.get_mut(id as usize))
     {
         tcb.owner_tid = 0;
+        if tcb.stream.process == 0 {
+            tcb.stream.user = user;
+        }
         tcb.stream.process = process;
     }
 }
@@ -64,6 +68,15 @@ pub(crate) fn own_by_descriptor(id: u32) {
 /// The process at the other end of a connection of the calling thread, if
 /// that is a Linux program on this computer.
 pub(crate) fn loopback_peer(id: u32) -> Option<u32> {
+    loopback_program(id).map(|(process, _)| process)
+}
+
+/// The user who connected. The process can be gone or be another user by now.
+pub(crate) fn loopback_user(id: u32) -> Option<u16> {
+    loopback_program(id).map(|(_, user)| user)
+}
+
+fn loopback_program(id: u32) -> Option<(u32, u16)> {
     let caller = crate::task::scheduler::current_tid();
     let stack = &*namespace::current();
     let connections = stack.tcp.lock();
@@ -76,7 +89,7 @@ pub(crate) fn loopback_peer(id: u32) -> Option<u32> {
         !other.is_ipv6 && other.state == TcpState::Established
             && (other.local_ip, other.local_port) == (own.remote_ip, own.remote_port)
             && (other.remote_ip, other.remote_port) == (own.local_ip, own.local_port)
-    }).map(|other| other.stream.process).filter(|&process| process != 0)
+    }).map(|other| (other.stream.process, other.stream.user)).filter(|&(process, _)| process != 0)
 }
 
 /// Insert an IPv4 connection into the fast 4-tuple hash.

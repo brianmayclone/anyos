@@ -1,6 +1,10 @@
 //! Networking — config, ping, DHCP, DNS, ARP, and WiFi.
 
+#[cfg(target_arch = "x86_64")]
+mod linux_admin;
 mod transfer;
+#[cfg(target_arch = "x86_64")]
+pub use linux_admin::{lxe_before_rename, lxe_give_home, lxe_user, HOME_IN_USE};
 pub use transfer::{tcp_recv_wait, tcp_send_all, tcp_send_all_with, TRANSFER_PATIENCE_MS};
 
 use crate::raw::*;

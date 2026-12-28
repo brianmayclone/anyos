@@ -4,9 +4,14 @@
 //! Provides authentication via salted PBKDF2-HMAC-SHA256 password hashing.
 
 pub mod driver_visit;
+pub mod linux_admin;
+mod numbers;
 mod profile_digest;
 mod provision;
 pub mod windows_setup;
+pub use numbers::next_uid;
+#[cfg(feature = "kunit")]
+pub(crate) use numbers::{after as number_after, parse as parse_highest};
 pub use provision::secret as system_secret;
 pub use provision::{configure, disable, disabled_profile, domain, sync_rights};
 #[cfg(feature = "kunit")]
@@ -202,6 +207,7 @@ pub fn init() {
     }
     windows_setup::find_other_owner();
     driver_visit::find_other_owner();
+    linux_admin::find_other_owner();
 }
 
 /// Parse a passwd line: `username:password_record:uid:gid:fullname:homedir`
@@ -380,7 +386,8 @@ pub fn add_user(
     fullname: &str,
     homedir: &str,
 ) -> bool {
-    if windows_setup::reserved(username, uid, gid) || driver_visit::reserved(username, uid, gid) { return false; }
+    if windows_setup::reserved(username, uid, gid) || driver_visit::reserved(username, uid, gid)
+        || linux_admin::reserved(username, uid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
     let mut users = USERS.lock();
 
@@ -420,6 +427,10 @@ pub fn remove_user(uid: u16) -> bool {
     if uid == 0 {
         return false; // Cannot remove root
     }
+    let removable = USERS.lock().iter().any(|u| u.used && u.uid == uid && !u.hash_str().starts_with("!directory"));
+    if !removable || !numbers::retire(uid) {
+        return false;
+    }
     let mut users = USERS.lock();
     for user in users.iter_mut() {
         if user.used && user.uid == uid {
@@ -456,7 +467,8 @@ fn update_password_hash(username: &str, new_hash: &str) -> bool {
 
 /// Add a new group. Returns true on success.
 pub fn add_group(name: &str, gid: u16) -> bool {
-    if windows_setup::reserved(name, gid, gid) || driver_visit::reserved(name, gid, gid) { return false; }
+    if windows_setup::reserved(name, gid, gid) || driver_visit::reserved(name, gid, gid)
+        || linux_admin::reserved(name, gid, gid) { return false; }
     let Some(_guard) = provision::begin() else { return false; };
     let mut groups = GROUPS.lock();
     for group in groups.iter() {
@@ -590,7 +602,7 @@ pub fn get_username(uid: u16, buf: &mut [u8]) -> usize {
             return len;
         }
     }
-    for (own, name) in [(windows_setup::UID, windows_setup::NAME), (driver_visit::UID, driver_visit::NAME)] {
+    for (own, name) in [(windows_setup::UID, windows_setup::NAME), (driver_visit::UID, driver_visit::NAME), (linux_admin::UID, linux_admin::NAME)] {
         if uid == own {
             let len = name.len().min(buf.len());
             buf[..len].copy_from_slice(&name.as_bytes()[..len]);
@@ -598,18 +610,6 @@ pub fn get_username(uid: u16, buf: &mut [u8]) -> usize {
         }
     }
     0
-}
-
-/// Return the next available UID (starting from 1000).
-pub fn next_uid() -> u16 {
-    let users = USERS.lock();
-    let mut max_uid: u16 = 999;
-    for user in users.iter() {
-        if user.used && user.uid >= 1000 && user.uid > max_uid {
-            max_uid = user.uid;
-        }
-    }
-    max_uid.saturating_add(1)
 }
 
 /// Write the current user database to `/System/users/passwd`.

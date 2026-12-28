@@ -125,6 +125,10 @@ fn classify(path: &str) -> Option<u32> {
     if var.eq_ignore_ascii_case("Drivers") && parts.next().is_some_and(|d| d.eq_ignore_ascii_case("dev")) {
         return Some(OWN_DRIVERS);
     }
+    // The highest number that an account had
+    if var.eq_ignore_ascii_case("users") && parts.clone().next().is_some_and(|f| f.eq_ignore_ascii_case("highest-uid")) {
+        return Some(KERNEL_ONLY);
+    }
     if !var.eq_ignore_ascii_case("var") {
         return Some(SYSTEM_PARENT);
     }
@@ -582,7 +586,7 @@ mod tests {
     #[test]
     fn mixed_case_and_directory_boundaries() {
         assert_eq!(scope("/System/etc/PrINter.conf"), Some(SYSTEM_PARENT));
-        for p in ["/System/var/assist", "/system/VAR/Assist/visit", "/System/var/x/../assist/visit"] {
+        for p in ["/System/var/assist", "/System/users/Highest-UID", "/system/VAR/Assist/visit", "/System/var/x/../assist/visit"] {
             assert_eq!(scope(p), Some(KERNEL_ONLY), "{p}");
         }
         for p in [

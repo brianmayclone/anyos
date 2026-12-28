@@ -124,6 +124,15 @@ pub fn is_own_program(handle: u32) -> bool {
     net::lxe_is_own_program(handle & !LOCAL, is_local(handle))
 }
 
+/// Whether the client may see the windows and the input of this program: the
+/// program itself and others of its user. Programs of root run as a user of
+/// their own.
+pub fn is_same_user(handle: u32) -> bool {
+    let own = process::getuid();
+    is_own_program(handle) || net::lxe_user(handle & !LOCAL, is_local(handle))
+        .is_some_and(|user| user == own || own == 0 && user == liblxecore::homes::ADMINISTRATOR)
+}
+
 /// Shared memory of the client, with the client's own rights.
 pub fn segment(handle: u32, id: u32, read_only: bool) -> Option<Box<dyn Segment>> {
     let segment = LxeSegment::attach(handle & !LOCAL, is_local(handle), id, read_only).ok()?;

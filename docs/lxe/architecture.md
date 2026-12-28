@@ -130,6 +130,10 @@ copies. So LXE evens out the differences to a Linux disk itself.
 - **Windows:** each start of a program gets its own X11 server in `lxegui`. It draws
   the content into an anyOS window. Clipboard, menu bar symbols and scaling are in
   `bin/lxegui/src/x11/`.
+  Only programs of the same user may connect. Containers without root, such as
+  Bubblewrap, Flatpak and Podman, count as the user who started them, whatever number
+  they show inside. A program that runs in a container under a further mapped number
+  may connect only if the window host started it, directly or through other programs.
 - **Sound:** ALSA programs use a plug-in, PulseAudio programs talk to `lxe-sound`.
   Both send 48 kHz stereo to the mixer of anyOS. A recording waits until the user
   agrees.

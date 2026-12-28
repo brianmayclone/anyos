@@ -1,4 +1,5 @@
 use super::*;
+mod address;
 pub(super) mod unix;
 mod unix_dgram;
 mod blocking;
@@ -8,12 +9,17 @@ mod own;
 mod dual_stack;
 mod message;
 mod ipv4_errors;
+#[cfg(target_arch = "x86_64")]
+mod linux_admin;
 pub(super) mod proc_net;
 mod rights;
+use address::{read_sockaddr_in, sockaddr_in, write_sockaddr_in, read_sockaddr_in6, sockaddr_in6, write_sockaddr_in6, ipv4_mapped_v6};
 use blocking::Side;
 use message::Message;
 mod route;
 mod uevent;
+#[cfg(target_arch = "x86_64")]
+pub(super) use linux_admin::unix_user;
 pub(crate) use rights::Rights;
 use crate::ipc::anon_pipe;
 use crate::fs::fd_table::FdKind;
@@ -2459,90 +2465,6 @@ fn ensure_udp_bound(socket_id: u32) -> Result<u16, i32> {
     }
 }
 
-fn read_sockaddr_in(addr_ptr: u64, addr_len: u64) -> Result<(Ipv4Addr, u16), i32> {
-    let family = datagram::address_family(addr_ptr, addr_len)?;
-    if addr_len < 16 {
-        return Err(EINVAL);
-    }
-    if !handlers::helpers::is_user_range_accessible(addr_ptr, 16) {
-        return Err(EFAULT);
-    }
-    if family != AF_INET {
-        return Err(EAFNOSUPPORT);
-    }
-    let port = unsafe {
-        u16::from_be_bytes([
-            *((addr_ptr + 2) as *const u8),
-            *((addr_ptr + 3) as *const u8),
-        ])
-    };
-    let ip = unsafe {
-        Ipv4Addr([
-            *((addr_ptr + 4) as *const u8),
-            *((addr_ptr + 5) as *const u8),
-            *((addr_ptr + 6) as *const u8),
-            *((addr_ptr + 7) as *const u8),
-        ])
-    };
-    Ok((ip, port))
-}
-
-fn sockaddr_in(ip: Ipv4Addr, port: u16) -> [u8; 16] {
-    let mut addr = [0; 16];
-    addr[..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
-    addr[2..4].copy_from_slice(&port.to_be_bytes());
-    addr[4..8].copy_from_slice(&ip.0);
-    addr
-}
-
-fn write_sockaddr_in(addr_ptr: u64, addrlen_ptr: u64, ip: Ipv4Addr, port: u16) -> u64 {
-    copy_sockaddr(addr_ptr, addrlen_ptr, &sockaddr_in(ip, port)).map_or_else(linux_err, |_| 0)
-}
-
-fn read_sockaddr_in6(addr_ptr: u64, addr_len: u64) -> Result<(Ipv6Addr, u16), i32> {
-    let family = datagram::address_family(addr_ptr, addr_len)?;
-    if addr_len < 28 {
-        return Err(EINVAL);
-    }
-    if !handlers::helpers::is_user_range_accessible(addr_ptr, 28) {
-        return Err(EFAULT);
-    }
-    if family != AF_INET6 {
-        return Err(EAFNOSUPPORT);
-    }
-    let port = unsafe {
-        u16::from_be_bytes([
-            *((addr_ptr + 2) as *const u8),
-            *((addr_ptr + 3) as *const u8),
-        ])
-    };
-    let mut ip = [0u8; 16];
-    unsafe {
-        core::ptr::copy_nonoverlapping((addr_ptr + 8) as *const u8, ip.as_mut_ptr(), 16);
-    }
-    Ok((Ipv6Addr(ip), port))
-}
-
-fn sockaddr_in6(ip: Ipv6Addr, port: u16) -> [u8; 28] {
-    let mut addr = [0; 28];
-    addr[..2].copy_from_slice(&(AF_INET6 as u16).to_ne_bytes());
-    addr[2..4].copy_from_slice(&port.to_be_bytes());
-    addr[8..24].copy_from_slice(&ip.0);
-    addr
-}
-
-fn write_sockaddr_in6(addr_ptr: u64, addrlen_ptr: u64, ip: Ipv6Addr, port: u16) -> u64 {
-    copy_sockaddr(addr_ptr, addrlen_ptr, &sockaddr_in6(ip, port)).map_or_else(linux_err, |_| 0)
-}
-
-fn ipv4_mapped_v6(ip: Ipv4Addr) -> Ipv6Addr {
-    let mut out = [0u8; 16];
-    out[10] = 0xff;
-    out[11] = 0xff;
-    out[12..16].copy_from_slice(&ip.0);
-    Ipv6Addr(out)
-}
-
 fn socket_send_iov(fd: u32, msg: &Message, flags: u64, socket_kind: LinuxSocketKind) -> u64 {
     if msg.count == 0 {
         return 0;
@@ -2672,6 +2594,7 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         15 => return picture_memory::detach(ptr) as u32,
         16 => return wait_for_clients(fd, ptr, len) as u32,
         17 => return picture_memory::is_own_program(fd, ptr != 0) as u32,
+        18..=20 => return linux_admin::native(op, fd, ptr),
         _ => {}
     }
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };

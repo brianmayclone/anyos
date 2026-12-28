@@ -229,7 +229,7 @@ endif()
 
 # An update leaves /System/var alone. So the helpers of LXE also come in a
 # place that it replaces, and lxed takes them from there.
-set(LXE_HELPERS "${LXE_USER_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF})
+set(LXE_HELPERS "${LXE_USER_ELF}" ${LXE_TRAY_ELF} ${LXE_SESSION_ELF} ${LXE_SECRETS_ELF} ${LXE_SOUND_ELF} ${LXE_GRID_ELF} ${LXE_NSS_SO})
 if(LXE_SECRETS_ELF)
   list(APPEND LXE_HELPERS "${LXE_SECRETS_DIR}/org.freedesktop.secrets.service")
 endif()

@@ -1912,6 +1912,10 @@ pub(super) fn linux_setgroups(size: i32, list_ptr: u64) -> u64 {
             groups.push(gid);
         }
         groups.sort_unstable();
+        let wanted: Vec<u32> = groups.iter().map(|&gid| gid.into()).collect();
+        if !may_use_admin(&wanted, false) {
+            return linux_err(EPERM);
+        }
     }
     id.groups = Some(groups.into());
     scheduler::set_linux_identity(scheduler::current_tid(), id);
@@ -1935,6 +1939,9 @@ pub(super) fn linux_setres_id(real: u32, effective: u32, saved: u32, uid: bool) 
     if [real, effective, saved].iter().all(|v| *v == u32::MAX) { return 0; }
     let (old_real, old_effective, old_saved, _old_fs) = current_linux_ids(uid);
     let privileged = may_set_ids(uid);
+    if !may_use_admin(&[real, effective, saved], uid) {
+        return linux_err(EPERM);
+    }
     if !privileged {
         for value in [real, effective, saved] {
             if value != u32::MAX
@@ -1978,7 +1985,7 @@ pub(super) fn linux_setfs_id(id: u32, uid: bool) -> u64 {
     let (real, effective, saved, old) = current_linux_ids(uid);
     let shown = namespace::shown_id(old, uid) as u64;
     let Ok(id) = namespace::native_id(id, uid) else { return shown };
-    if id == u32::MAX || id == old {
+    if id == u32::MAX || id == old || !may_use_admin(&[id], uid) {
         return shown;
     }
     if may_set_ids(uid) || id == real || id == effective || id == saved || id == old {
@@ -2009,6 +2016,9 @@ pub(super) fn linux_set_root_or_current(id: u32, uid: bool) -> u64 {
         Err(errno) => return linux_err(errno),
     };
     let (real, effective, saved, _fs) = current_linux_ids(uid);
+    if !may_use_admin(&[id], uid) {
+        return linux_err(EPERM);
+    }
     if may_set_ids(uid) {
         return set_current_linux_ids(
             uid,
@@ -2024,6 +2034,13 @@ pub(super) fn linux_set_root_or_current(id: u32, uid: bool) -> u64 {
     } else {
         linux_err(EPERM)
     }
+}
+
+/// See `linux_admin::may_use`. `wanted` are native numbers.
+pub(super) fn may_use_admin(wanted: &[u32], uid: bool) -> bool {
+    let (real, effective, saved, _) = current_linux_ids(uid);
+    let program = crate::task::scheduler::current_linux_identity();
+    crate::task::users::linux_admin::may_use(wanted, &[real, effective, saved], &program)
 }
 
 fn linux_id_or_old(value: u32, old: u32) -> u16 {
