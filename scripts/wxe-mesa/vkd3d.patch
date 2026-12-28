@@ -89,7 +89,19 @@
          IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
          ID3D12DeviceFactory *factory,
          REFIID iid, void **device)
-@@ -739,6 +755,49 @@
+@@ -688,7 +704,11 @@
+ #endif
+
+     if (FAILED(hr = vkd3d_create_instance_global(&instance)))
++#ifdef _WIN32
++        goto out_release_adapter;
++#else
+         return hr;
++#endif
+
+     memset(&device_create_info, 0, sizeof(device_create_info));
+     device_create_info.minimum_feature_level = minimum_feature_level;
+@@ -739,6 +759,49 @@
      return hr;
  }
 

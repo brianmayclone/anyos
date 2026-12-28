@@ -58,6 +58,45 @@ loaded the 32-bit Vulkan DLL and logged an unresolved `WxeVenusAdapter`
 on both builds. They passed their Direct3D 11 checks. There was no
 PE32 Direct3D 12 test.
 
+## Explicit DXGI adapter lifetime
+
+The [PE32+ adapter probe](windows_d3d12_adapter.c) holds the first
+adapter from a fresh DXGI factory, releases the factory and passes that
+adapter to `D3D12CreateDevice` at feature level 11_0. It then releases the
+device and adapter. In WXE the factory does not own adapter references.
+Both final releases should therefore return zero. Run each case in a
+new process because the first device fixes the process-wide driver choice.
+
+```sh
+x86_64-w64-mingw32-gcc-posix -Os -s -static -Wall -Wextra -Werror \
+  tests/graphics/windows_d3d12_adapter.c -o adapter.exe
+```
+
+With the failing system card DLL described above, the first trial
+(`03832b7e81`) created a device on lavapipe and passed the window test.
+The adapter probe exited with 4. The device had zero references left
+and the adapter had two. Both unsuccessful card attempts acquired an
+adapter reference and returned on Vulkan instance failure before
+reaching `out_release_adapter`. The WXE path now uses that existing
+cleanup label on instance failure.
+
+With the same adapter probe and failing system DLL on the same VM base,
+the corrected core returned zero for both releases. The probe exited
+with 0. The independent window and capability probes also passed.
+The installed core had SHA-256
+`c8fad0e1b6efcd3f42fbf1401cc84f5c2c041bf4df638eb22a78fe55de0421bc`.
+
+Two further 0.6.7900 VMs ran the corrected core with the normal card
+DLL. The explicit adapter, window and capability probes passed on both
+Venus and standard VGA. The two Direct3D 12 processes loaded only the
+card ICD on Venus and also loaded lavapipe on VGA. The VGA log retained
+the adapter probe's PASS marker and exit status, but not the numeric
+reference line. The probe requires both counts to be zero before PASS.
+
+The DXGI matching warning was unchanged. Venus publishes a guest LUID
+for integrated and discrete GPUs. The CPU model exposes neither type,
+so the logical WXE adapter has no matching physical GPU identity.
+
 ## Build and test limits
 
 The trial reused the earlier provider build. All 17 files from the
