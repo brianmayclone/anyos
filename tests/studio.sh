@@ -16,6 +16,7 @@ libregex={path="../../libs/libregex"}
 [workspace]
 C
 sed 's/read_to_vec(file_path).ok()/read_to_vec(file_path)/' apps/anycode/src/logic/file_manager.rs > $T/src/file_manager.rs
+sed 's/user_dirs::private_temp()/Some(String::from("\/tmp\/user-1000"))/; s/{fs, user_dirs}/fs/' apps/anycode/src/logic/java_library.rs > $T/src/java_library.rs
 cat > $T/src/lib.rs <<C
 #![allow(dead_code)]
 extern crate alloc;
@@ -66,7 +67,7 @@ mod logic {
 #[path="../gradle.rs"] pub mod gradle;
 #[path="../../../../apps/anycode/src/logic/android.rs"] pub mod android;
 #[path="../../../../apps/anycode/src/logic/java_tests.rs"] pub mod java_tests;
-#[path="../../../../apps/anycode/src/logic/java_library.rs"] pub mod java_library;
+#[path="../java_library.rs"] pub mod java_library;
 #[path="../../../../apps/anycode/src/logic/mcp.rs"] pub mod mcp;
 #[path="../../../../apps/anycode/src/logic/app_project.rs"] pub mod app_project;
 #[path="../../../../apps/anycode/src/logic/kernel_project.rs"] pub mod kernel_project;

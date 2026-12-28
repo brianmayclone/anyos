@@ -556,19 +556,23 @@ fn open_handler(file: &str, mut doc: Document, path: Path, signal: &str, handler
 /// GTK itself shows the window, with its own look and behaviour.
 pub fn try_out(file: &str) {
     const TOOL: &str = "/usr/bin/gtk4-builder-tool";
-    const COPY: &str = "/tmp/studio-window.ui";
     let Some(surface) = surface(file) else { return };
     let linux = super::workspace::LINUX;
     if file_manager::stamp(&format!("{linux}{TOOL}")).is_none() {
         return crate::ui::workloads_dialog::offer(workloads::WINDOWS);
     }
+    // Only this user can change what is in the home folder.
+    if !super::linux_tool::home_ready() {
+        return say(t("The Linux environment could not be started."));
+    }
+    let copy = format!("{}/.studio-window.ui", super::linux_tool::user_home());
     let doc = surface.document();
-    if !file_manager::write_file(&format!("{linux}{COPY}"), doc.for_preview().as_bytes()) {
+    if !file_manager::write_file(&format!("{linux}{copy}"), doc.for_preview().as_bytes()) {
         return say(t("The file could not be saved"));
     }
     let id = doc.id(&surface.selected()[..1]).map(|id| format!(" --id={id}")).unwrap_or_default();
     let program = "/System/bin/lxegui";
-    let child = anyos_std::process::spawn(program, &format!("{program} {TOOL} preview{id} {COPY}"));
+    let child = anyos_std::process::spawn(program, &format!("{program} {TOOL} preview{id} {copy}"));
     if child == u32::MAX {
         return say(t("The window could not be opened"));
     }

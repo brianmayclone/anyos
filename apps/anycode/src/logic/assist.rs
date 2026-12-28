@@ -366,9 +366,10 @@ fn handle(kind: Kind, event: Event) {
         }
         Event::Answered(context, result) if context.path.starts_with("jdt:") => {
             let text = result.ok().and_then(|r| r.as_str().map(String::from)).filter(|t| !t.is_empty());
-            match text.and_then(|text| super::java_library::store(&context.path, &text)) {
-                Some(file) => open_at(&file, context.position),
-                None => s.status.set_analysis_status(t("Nothing found")),
+            match text.map_or(Ok(None), |text| super::java_library::store(&context.path, &text)) {
+                Ok(Some(file)) => open_at(&file, context.position),
+                Err(()) => s.status.set_analysis_status(t("There is no safe place for temporary files. Restart the computer.")),
+                Ok(None) => s.status.set_analysis_status(t("Nothing found")),
             }
         }
         Event::Answered(context, result) => {

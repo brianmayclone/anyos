@@ -5226,6 +5226,7 @@
   "Debugging {}": "{} wird debuggt",
   "Running {}": "{} läuft",
   "Servers of this program can only be reached from this computer.": "Server dieses Programms sind nur von diesem Computer aus erreichbar.",
+  "There is no safe place for temporary files. Restart the computer.": "Es gibt keinen sicheren Ort für temporäre Dateien. Starte den Computer neu.",
   "Starting the program": "Programm wird gestartet",
   "The program runs": "Das Programm läuft",
   "This is the outermost function": "Das ist die äußerste Funktion",
