@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**677 app and platform combinations** · 232 Linux · 83 Windows · 326 Android · 36 macOS
+**679 app and platform combinations** · 234 Linux · 83 Windows · 326 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -196,9 +196,11 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Wireshark 4.0.17](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [wxMaxima 22.12.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Opens and accepts formulas, but never answers. Maxima needs a system call that LXE does not have yet. |
 | [Xarchiver 0.5.4.20-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a TAR file and extracted text via Ctrl+E. The extracted file matched the original and the host reference byte for byte. |
+| xclock (x11-apps 7.7+9) | Linux · LXE | ✓ | ✓ | Both the analog hands and digital time advanced with `-update 1`. |
 | [Xfce Terminal 1.0.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
 | [Xfe 1.45-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed the only file with F2 and checked the directory from the shell. |
 | [xloadimage](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Displayed an image through X11. |
+| xlsfonts (x11-utils 7.7+5) | Linux · LXE | ✓ | ✓ | Listed the metrics of the fixed font with `-l -fn fixed`. |
 | [Xonotic 0.8.6](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ? | ✓ | Joined Stormkeep with three bots and moved using AMD VirGL. Audio disabled. |
 | [Xournal++ 1.1.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew with the pen, saved the note and exported it as PDF. |
 | [Xpdf 3.04+git20220601-1+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed PDF pages with Page Down and Page Up, then exited cleanly. |

@@ -1642,7 +1642,7 @@ impl State {
                     Ok(Some(error(seq, 7, 46, font).to_vec()))
                 }
             }
-            49 => Ok(Some(fonts::list(seq, b))),
+            49 | 50 => Ok(Some(fonts::list(self, seq, b))),
             // CreateGlyphCursor accepts any open core font. Xterm uses
             // glyphs from its text face when changing the input cursor.
             94 if b.len() == 32 => {
