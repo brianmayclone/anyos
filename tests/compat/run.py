@@ -1013,7 +1013,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "fixed answers instead of table addresses")
                 guest.passes(b"exited with status 32", "lxe run /opt/linux_wait_signal32",
                              "signals during waitpid on i386", expected_status=32)
-                errors = guest_diagnostics(data)
+                errors = guest_diagnostics(data, swap_error_lba)
                 # The next command hangs if a killed process kept a file system lock.
                 with guest.step("killed programs with a file system lock"):
                     for _ in range(4):
@@ -1045,7 +1045,12 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         proc.kill()
 
 
-def guest_diagnostics(data):
+def guest_diagnostics(data, swap_error_lba=None):
+    if swap_error_lba is not None:
+        # The write and the read that --swap-recovery lets fail, once each.
+        for command in (b"0x35", b"0x25"):
+            data = re.sub(rb"AHCI: command timeout(?= \(slot=\d+, cmd=%s, lba=%d,)" % (command, swap_error_lba),
+                          b"", bytes(data), count=1)
     # faults64.exe ends with a fault that nothing handles, on purpose.
     data = re.sub(rb'EXCEPTION:(?=(?:[^\n]*\n){1,30}[^\n]*Name: +"faults64\.exe")', b"", bytes(data))
     return [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
