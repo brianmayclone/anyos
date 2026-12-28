@@ -1397,33 +1397,12 @@ impl<'a> MirBuilder<'a> {
                                 if *expected_mut == Mutability::Immutable
                                     && *actual_mut == Mutability::Mut
                                 {
-                                    let local = match &place {
-                                        Place { local, projections } if projections.is_empty() => {
-                                            *local
-                                        }
-                                        _ => {
-                                            let tmp = self.alloc_temp(arg_ty.clone(), arg.span);
-                                            self.emit_assign(
-                                                Place::local(tmp),
-                                                Rvalue::Use(Operand::Copy(place)),
-                                                arg.span,
-                                            );
-                                            tmp
-                                        }
-                                    };
-                                    let deref_place = Place {
-                                        local,
-                                        projections: vec![Projection::Deref],
-                                    };
-                                    let ref_ty =
-                                        TyKind::Ref(expected_inner.clone(), Mutability::Immutable);
-                                    let tmp = self.alloc_temp(ref_ty, arg.span);
-                                    self.emit_assign(
-                                        Place::local(tmp),
-                                        Rvalue::Ref(BorrowKind::Shared, deref_place),
-                                        arg.span,
-                                    );
-                                    Operand::Copy(Place::local(tmp))
+                                    // Preserve the array type until add_lengths constructs
+                                    // both words of the shared slice reference.
+                                    let mut pointee = place;
+                                    pointee.projections.push(Projection::Deref);
+                                    let shared = TyKind::Ref(expected_inner.clone(), Mutability::Immutable);
+                                    self.address_of(pointee, shared, arg.span)
                                 } else {
                                     let local = match &place {
                                         Place { local, projections } if projections.is_empty() => {

@@ -88,6 +88,28 @@ common::runs! {
             let b = [1u8, 2u8, 9u8];
             last((&b[1..]).try_into().unwrap())
         }"#;
+    mutable_array_to_shared_slice = 11, r#"
+        fn length(s: &[u8]) -> u32 { s.len() as u32 }
+        fn forward(a: &mut [u8; 11]) -> u32 { length(a) }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut a = [0u8; 11];
+            forward(&mut a)
+        }"#;
+    inherited_buffer_write = 53, r#"
+        use core::mem::MaybeUninit;
+        trait Base { type Buffer; }
+        trait Writer: Base { fn put(self, b: &mut Self::Buffer); }
+        impl Base for u32 { type Buffer = [MaybeUninit<u8>; 4]; }
+        impl Writer for u32 {
+            fn put(self, b: &mut Self::Buffer) {
+                unsafe { b.get_unchecked_mut(2).write(self as u8); }
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut a = [MaybeUninit::<u8>::uninit(); 4];
+            53u32.put(&mut a);
+            unsafe { *(a.as_ptr() as *const u8).add(2) as u32 }
+        }"#;
     signed_decimal_text = 6, r#"
         use core::mem::MaybeUninit;
         struct Digits([u8; 10]);

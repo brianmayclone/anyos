@@ -543,7 +543,9 @@ impl<'a> TypeChecker<'a> {
                     }
                     _ => None,
                 };
-                return TyKind::Projection(Box::new(self_ty), trait_def_id, assoc_name);
+                return self.resolve_generic_assoc_binding(TyKind::Projection(
+                    Box::new(self_ty), trait_def_id, assoc_name,
+                ));
             }
 
             if let Some(&param_idx) = self.current_generic_params.get(&first_sym) {

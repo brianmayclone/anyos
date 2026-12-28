@@ -1,4 +1,4 @@
-"""Link itoa from crates.io and run a MaybeUninit byte-layout probe on anyOS."""
+"""Run itoa from crates.io and run a MaybeUninit byte-layout probe on anyOS."""
 from pathlib import Path
 
 from common_base import ROOT, overlay
@@ -22,6 +22,23 @@ fn main() {
 """
 
 
+DECIMAL = """
+fn show(n: i32) {
+    let mut buffer = itoa::Buffer::new();
+    let text = buffer.format(n);
+    let newline: [u8; 1] = [10];
+    anyos_std::fs::write(1, text.as_bytes().as_ptr(), text.len());
+    anyos_std::fs::write(1, &newline, 1);
+}
+
+fn main() {
+    show(-12345);
+    show(0);
+    show(i32::MIN);
+}
+"""
+
+
 def main():
     cli = parser()
     cli.add_argument("--base", type=Path, default=ROOT / "current")
@@ -34,7 +51,7 @@ def main():
     files = [(binary.resolve(strict=True), "/System/bin/ccargo")]
     for name, deps, source in [
         ("layout", "", LAYOUT),
-        ("t", 'itoa = "=1.0.19"', "fn main() {}\n"),
+        ("t", 'itoa = "=1.0.19"', DECIMAL),
     ]:
         manifest = (f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
                     f'[dependencies]\n{deps}\n')
@@ -49,7 +66,11 @@ def main():
         guest.command("cd /t && acargo fetch")
         out = guest.command("cd /t && acargo build")
         assert b"Compiling itoa v1.0.19" in out and b"Finished" in out, out[-1500:]
-        print("PASS link itoa")
+        out = guest.command("cd /t && acargo run --format elf")
+        lines = out.splitlines()
+        for value in (b"-12345", b"0", b"-2147483648"):
+            assert value in lines, (value, out[-1500:])
+        print("PASS itoa 1.0.19 signed decimal output")
         out = guest.command("cd /layout && acargo run --format elf")
         assert b"OK" in out.splitlines(), out[-1500:]
         print("PASS byte size, array size and stride")
