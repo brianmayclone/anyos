@@ -32,6 +32,9 @@ def stage(work, image, fixtures, mkimage):
     folder.mkdir(parents=True)
     for program in (*PROGRAMS, "wxe-factory.dll", "wxe-events.dll"):
         shutil.copyfile(fixtures / program, folder / program)
+    if "wxe-pickers.exe" in PROGRAMS:
+        (folder / "picker").mkdir()
+        (folder / "picker/input.txt").write_text("picker input")
     # Real PE32 and PE32+ files, used only to check architecture rejection.
     for cpu, machine in (("i686", "x86"), ("x86_64", "x64")):
         obj = work / (machine + ".obj")
@@ -70,6 +73,14 @@ def desktop(guest):
     time.sleep(1)
     for program in PROGRAMS:
         guest.enter("wxe " + program)
+        if program == "wxe-pickers.exe":
+            guest.wait(rb"first_present tid=\d+ win=\d+ size=784x494\b", 30)
+            time.sleep(.6)
+            guest.key("end")
+            guest.key("ret")
+            guest.wait(rb"first_present tid=\d+ win=\d+ size=784x534\b", 30)
+            time.sleep(.6)
+            guest.enter("output")
         expected = 0 if program in ZERO_EXIT else 42
         if program == "wxe-fiberescape.exe":
             expected = 0xe0123456
@@ -111,7 +122,10 @@ if __name__ == "__main__":
     parser.add_argument("--image", type=Path, default=build / "anyos.img")
     parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
     parser.add_argument("--log", type=Path, help="keeps the serial log here")
+    parser.add_argument("--file-dialogs", action="store_true", help="run only the interactive open and save probe")
     options = parser.parse_args()
+    if options.file_dialogs:
+        PROGRAMS = ("wxe-pickers.exe",)
     with tempfile.TemporaryDirectory(prefix="wxe-arm64-") as tmp:
         work = Path(tmp)
         stage(work, options.image, options.fixtures, build / "tools/mkimage")

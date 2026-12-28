@@ -164,6 +164,10 @@ IMPORTS = {
         "ntdll.dll": {"WxeDialogError", "WxeOpenFileNameW", "WxeSaveFileNameW", "memcpy"},
         "ucrtbase.dll": {"free", "malloc"},
     },
+    "wxe-pickers.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "comdlg32.dll": {"GetOpenFileNameW", "GetSaveFileNameW", "CommDlgExtendedError"},
+    },
     "wxe-dialog.exe": {
         "comdlg32.dll": set("""
             ChooseColorA ChooseColorW ChooseFontA ChooseFontW CommDlgExtendedError GetOpenFileNameA
