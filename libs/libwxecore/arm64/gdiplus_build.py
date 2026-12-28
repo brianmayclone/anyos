@@ -6,17 +6,20 @@ import routes
 
 def build(work, src, cc, run):
     manifest = routes.table(src)
-    # The in-memory renderer uses the same DC and bitmap handles as GDI32.
-    # Image streams, codecs and metafile playback need additional backends.
-    names = re.findall(r'^gdiplus\.dll!(Gdip\w+)=', manifest, re.M)
-    exports = sorted({name for name in names if not re.search(
-        r'Metafile|From(File|Stream|Resource)|SaveImage|GetImageEncoder', name)})
+    exports = sorted(set(re.findall(r'^gdiplus\.dll!(Gdip\w+)=', manifest, re.M)))
     win = src / 'win32'
     version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
     units = []
-    for path in [*sorted(win.glob('gdiplus*.c')), *sorted((win / 'gdiplus').glob('*.c'))]:
+    zlib = src.parent.parent / 'third_party/libgit2/deps/zlib'
+    codecs = [zlib / (name + '.c') for name in
+              ('inflate', 'inftrees', 'inffast', 'crc32', 'adler32', 'zutil', 'deflate', 'trees')]
+    for path in [win / 'stream.c', win / 'png.c', *codecs, *sorted(win.glob('gdiplus*.c')), *sorted((win / 'gdiplus').glob('*.c'))]:
         obj = work / ('plus-' + path.stem + '.bc')
-        run(*cc, '-emit-llvm', '-D__declspec(x)=', '-D__builtin_ia32_pause()=__asm__ volatile ("yield")',
+        options = ['-DZ_SOLO='] if path in codecs else []
+        if path.name == 'stream.c':
+            # Select the 64-bit LocalAlloc path in the shared stream implementation.
+            options.append('-D_M_X64=100')
+        run(*cc, *options, '-emit-llvm', '-D__declspec(x)=', '-D__builtin_ia32_pause()=__asm__ volatile ("yield")',
             '-I', win, path, '-o', obj)
         units.append(obj)
     run('llvm-link-' + version, *units, '-o', work / 'plus-all.bc')

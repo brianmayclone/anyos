@@ -65,7 +65,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
 | wxe-dialog.exe | Modal and modeless dialogs, resource IDs, ANSI and Unicode text, Enter and Escape |
-| wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text and shutdown |
+| wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text, BMP and PNG round trips and shutdown |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
 | wxe-window.exe | Class registration, class names, ancestry, control state, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
@@ -179,8 +179,10 @@ file. Interactive font editing remains untested.
 The GDI+ probe compares every pixel of a filled rectangle and a line,
 including the untouched row padding. Text rendering must put ink near
 the origin and leave the right side unchanged. The DLL shares GDI32
-handles and uses the in-memory renderer. Image codecs, file loading and
-metafile playback are outside this build.
+handles and uses the in-memory renderer. The probe enumerates both encoders,
+saves to temporary files, loads each image by signature and checks every
+ARGB pixel against the original. Metafile exports are present, but this
+probe does not verify playback.
 
 The math probe runs the numeric checks in windows_ucrt_numbers.h and
 the path checks in windows_ucrt_strings.h. It imports functions directly
@@ -254,8 +256,8 @@ also includes additional imports, so some missing counts have increased.
 | kernel32 | 769 | 323 |
 | kernelbase | 328 | 106 |
 | ntdll | 140 | 128 |
-| gdi32 | 156 | 146 |
-| gdiplus | 574 | 41 |
+| gdi32 | 156 | 143 |
+| gdiplus | 574 | 0 |
 | comdlg32 | 16 | 10 |
 | user32 | 539 | 464 |
 | msvcrt | 388 | 228 |
@@ -270,7 +272,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 3344 |
+| All manifest entries including unchanged DLLs | 5657 | 3300 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

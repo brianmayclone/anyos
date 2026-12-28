@@ -6,6 +6,7 @@ import subprocess
 EXPORTS = """
 GetDC GetWindowDC ReleaseDC FillRect FrameRect InvertRect GetSysColorBrush
 DrawTextA DrawTextW DrawTextExW wxe_dc_present wxe_gdi_destroy wxe_gdi_hooks
+CreateEnhMetaFileW GetEnhMetaFileW SetEnhMetaFileBits
 CloseEnhMetaFile CopyEnhMetaFileW DeleteEnhMetaFile GetEnhMetaFileBits GetEnhMetaFileHeader
 EnumFontFamiliesExW ExtSelectClipRgn GdiComment PolyPolygon SetPolyFillMode
 wxe_resource_bitmap wxe_checkbox_bitmap wxe_bitmap_pixels wxe_dc_begin wxe_dc_end wxe_dc_pixels wxe_dc_valid wxe_meta_extend

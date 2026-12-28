@@ -29,6 +29,36 @@ API int GdipDisposeImage(void *);
 #define CHECK(code, cond) do { if (!(cond)) ExitProcess(code); } while (0)
 enum { W = 96, H = 40, PITCH = W + 2, ARGB32 = 0x26200a };
 static U pixels[H][PITCH];
+API int GdipGetImageEncodersSize(U *, U *);
+API int GdipGetImageEncoders(U, U, void *);
+API int GdipSaveImageToFile(void *, const uint16_t *, const void *, const void *);
+API int GdipLoadImageFromFile(const uint16_t *, void **);
+API U GetTempPathW(U, uint16_t *);
+API U GetTempFileNameW(const uint16_t *, const uint16_t *, U, uint16_t *);
+API int DeleteFileW(const uint16_t *);
+
+static void roundtrip(void *image) {
+    static _Alignas(8) unsigned char codecs[1024];
+    uint16_t dir[260], name[260];
+    U count = 0, bytes = 0;
+    CHECK(119, !GdipGetImageEncodersSize(&count, &bytes) && count == 2 && bytes >= 104 * count && bytes <= sizeof codecs);
+    CHECK(120, !GdipGetImageEncoders(count, bytes, codecs));
+    U len = GetTempPathW(260, dir);
+    CHECK(121, len && len < 260);
+    for (U i = 0; i < count; ++i) {
+        void *loaded = 0;
+        U color = 0;
+        CHECK(122, GetTempFileNameW(dir, L"gdi", 0, name));
+        CHECK(123 + i * 5, !GdipSaveImageToFile(image, name, codecs + 104 * i, 0));
+        CHECK(124 + i * 5, !GdipLoadImageFromFile(name, &loaded) && loaded);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                CHECK(125 + i * 5, !GdipBitmapGetPixel(loaded, x, y, &color) && color == pixels[y][x]);
+        CHECK(126 + i * 5, !GdipDisposeImage(loaded));
+        CHECK(127 + i * 5, DeleteFileW(name));
+    }
+}
+
 
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
@@ -68,7 +98,9 @@ void mainCRTStartup(void) {
     CHECK(114, ink > 10);
     CHECK(115, !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));
     CHECK(116, !GdipDeletePen(pen) && !GdipDeleteBrush(brush));
-    CHECK(117, !GdipDeleteGraphics(g) && !GdipDisposeImage(image));
+    CHECK(117, !GdipDeleteGraphics(g));
+    roundtrip(image);
+    CHECK(118, !GdipDisposeImage(image));
     GdiplusShutdown(token);
     CHECK(118, GdipGetGenericFontFamilySansSerif(&family) == 18);
     ExitProcess(42);

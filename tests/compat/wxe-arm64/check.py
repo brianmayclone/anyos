@@ -181,18 +181,23 @@ IMPORTS = {
             SetDlgItemInt GetDlgItemInt CheckDlgButton IsDlgButtonChecked""".split()),
     },
     "wxe-gdiplus.exe": {
-        "kernel32.dll": {"ExitProcess"},
+        "kernel32.dll": {"ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
         "gdiplus.dll": set("""
+            GdipGetImageEncoders GdipGetImageEncodersSize GdipSaveImageToFile GdipLoadImageFromFile
             GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 GdipGetImageGraphicsContext
             GdipGraphicsClear GdipBitmapGetPixel GdipCreateSolidFill GdipCreatePen1 GdipFillRectangleI
             GdipDrawLineI GdipGetGenericFontFamilySansSerif GdipCreateFont GdipDrawString GdipDeleteFont
             GdipDeleteFontFamily GdipDeletePen GdipDeleteBrush GdipDeleteGraphics GdipDisposeImage""".split()),
     },
     "gdiplus.dll": {
-        "kernel32.dll": {"MultiByteToWideChar", "WideCharToMultiByte"},
+        "kernel32.dll": set("""
+            MultiByteToWideChar WideCharToMultiByte SetEndOfFile HeapAlloc GetProcessHeap SetFilePointerEx
+            GetFileSizeEx FindResourceW Sleep FlushFileBuffers SizeofResource GetLastError ReadFile
+            CloseHandle HeapFree CreateFileW HeapReAlloc WriteFile LoadResource""".split()),
         "ntdll.dll": {"memcmp", "memcpy", "memset"},
         "ucrtbase.dll": {"atan2", "cos", "free", "malloc", "pow", "sin", "sqrt"},
         "gdi32.dll": set("""
+            CreateEnhMetaFileW GetEnhMetaFileW SetEnhMetaFileBits
             CloseEnhMetaFile CombineRgn CopyEnhMetaFileW CreateCompatibleDC CreateDIBSection
             CreateFontIndirectW CreateRectRgn CreateSolidBrush DeleteDC DeleteEnhMetaFile DeleteObject
             DrawTextW EnumFontFamiliesExW ExtSelectClipRgn GdiComment GdiFlush GetCurrentObject GetDC
@@ -203,7 +208,7 @@ IMPORTS = {
     },
     "gdi32.dll": {
         "kernel32.dll": set("""
-            CloseHandle CreateFileW DeleteFileW WriteFile
+            CloseHandle CreateFileW DeleteFileW WriteFile GetFileSizeEx ReadFile
             GetCurrentThreadId GetProcessHeap HeapAlloc HeapFree MultiByteToWideChar
             SetLastError Sleep WideCharToMultiByte""".split()),
         "ntdll.dll": set("""
