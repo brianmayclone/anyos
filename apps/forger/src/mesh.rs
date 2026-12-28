@@ -497,8 +497,9 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
 
     let (dx, dy, dz) = FACE_DIRS[face];
     let neighbor = world.seen(wx + dx, wy + dy, wz + dz);
-    // Land sinks around a trunk and leaves the side of its foot open.
-    let bared = || id == block::WOOD_LOG && face >= 2 && crate::relief::Column::of(world, wx + dx, wz + dz).cell() == Some(wy);
+    // Land sinks around a trunk and leaves the side of its foot open, and a
+    // crown that lies on a slope.
+    let bared = || (id == block::WOOD_LOG && face >= 2 || block::is_leaves(id) && face != 0) && crate::relief::Column::of(world, wx + dx, wz + dz).cell() == Some(wy + dy);
     if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor) && !bared() || block::is_glass(id) && block::is_glass(neighbor)) {
         return None;
     }

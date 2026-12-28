@@ -1324,13 +1324,15 @@ fn bare_sandstone_is_ground_and_a_temple_is_not() {
         assert!(relief::Column::of(&scene, x, z).cell().is_some(), "{x}, {z}");
     }
     let (x0, z0) = scene.start;
-    let temple = (0..13 * 13).filter_map(|i| scene.site(x0 + (i % 13 - 6) * 192, z0 + (i / 13 - 6) * 192)).find(|s| s.kind == land::Kind::Temple).unwrap();
-    let [x, _, z] = temple.pos;
-    scene.ensure_chunks_around(x, z, 2);
-    for (dx, dz) in (-10..=10).flat_map(|i| (-10..=10).map(move |k| (i, k))) {
-        // Only the floors of the passage and below the shaft lie level with the land.
-        if !(dx * dx <= 1 && dz > 0 || (dx, dz) == (0, 0)) {
-            assert_eq!(relief::Column::of(&scene, x + dx, z + dz), relief::Column::Cut, "{dx}, {dz}");
+    let sites: Vec<_> = (0..13 * 13).filter_map(|i| scene.site(x0 + (i % 13 - 6) * 192, z0 + (i / 13 - 6) * 192)).filter(|s| s.kind != land::Kind::Village).collect();
+    let temples = || sites.iter().filter(|s| s.kind == land::Kind::Temple).take(5);
+    assert!(temples().count() == 5);
+    // Also where a slope reached above the steps before.
+    for (site, half) in temples().map(|s| (s, 10)).chain(sites.iter().filter(|s| s.kind == land::Kind::Tower).take(3).map(|s| (s, 3))) {
+        let [x, _, z] = site.pos;
+        scene.ensure_chunks_around(x, z, 2);
+        for (dx, dz) in (-half..=half).flat_map(|i| (-half..=half).map(move |k| (i, k))) {
+            assert_eq!(relief::Column::of(&scene, x + dx, z + dz), relief::Column::Cut, "{:?} at {x}, {z}: {dx}, {dz}", site.kind);
         }
     }
 }
@@ -1390,4 +1392,34 @@ fn leaves_cover_the_crowns_evenly() {
     assert!((14..40).contains(&left), "{left} of the first 54 on one crown");
     scene.chunks.insert((0, 0), world::Chunk::new());
     assert!(leaves(&scene, 0, 0).is_empty());
+}
+
+/// A cactus beside a steep slope is still a cactus, and no hole opens there.
+#[test]
+fn cacti_grow_on_steep_slopes() {
+    for at in [[116, 72, -482], [145, 70, -463]] {
+        let mut w = world::World::with_land(42, 3);
+        w.ensure_chunks_around(at[0], at[2], 3);
+        assert_eq!(w.get_block(at[0], at[1], at[2]), block::CACTUS);
+        assert!((1..=2).any(|up| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(i, k)| w.is_solid(at[0] + i, at[1] + up, at[2] + k))) , "no steep slope");
+        let m = mesh::build_chunk_mesh(&w, at[0] >> 4, at[2] >> 4);
+        // The block had four corners around its top, the plant has a dome.
+        let foot = [at[0] as f32, at[2] as f32];
+        let block = m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] > at[1] as f32 + 1.0 && [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].iter().any(|(i, k)| v[0] == foot[0] + i && v[2] == foot[1] + k) && v[6].abs() + v[8].abs() > 0.99 && v[9] == 0.0).count();
+        let around = holes(&w, at, 6000);
+        tell(&w, &around);
+        assert!(around.is_empty() && block == 0, "{} holes, {block} corners", around.len());
+    }
+}
+
+/// Twigs that lie on a slope are closed on the side of the ground, which sinks
+/// away there.
+#[test]
+fn crowns_on_the_ground_are_closed() {
+    let mut w = world::World::with_land(42, 3);
+    w.ensure_chunks_around(136, 76, 2);
+    assert_eq!([135, 136].map(|x| w.get_block(x, 76, 76)), [block::SNOW, block::NEEDLES]);
+    let m = mesh::build_chunk_mesh(&w, 8, 4);
+    let side = m.vertices.chunks_exact(3 * mesh::FLOATS_PER_VERTEX).filter(|t| t[9] > 0.4 && t.chunks_exact(mesh::FLOATS_PER_VERTEX).all(|v| (v[0] - 136.0).abs() < 0.4 && (75.6..77.4).contains(&v[1]) && (75.6..77.4).contains(&v[2]))).count();
+    assert_eq!(side, 2);
 }

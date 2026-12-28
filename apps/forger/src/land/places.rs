@@ -113,6 +113,14 @@ impl Plot<'_> {
         }
     }
 
+    /// Ground that belongs to a building and keeps its edges.
+    fn ground(&mut self, x: i32, z: i32) {
+        let (lx, lz) = (x - self.corner[0], z - self.corner[1]);
+        if (0..16).contains(&lx) && (0..16).contains(&lz) {
+            self.chunk.wall(lx as usize, lz as usize);
+        }
+    }
+
     fn get(&self, x: i32, y: i32, z: i32) -> block::Id {
         let (lx, lz) = (x - self.corner[0], z - self.corner[1]);
         if (0..16).contains(&lx) && (0..16).contains(&lz) { self.chunk.get(lx as usize, y as usize, lz as usize) } else { block::AIR }
@@ -344,6 +352,7 @@ fn tower(p: &mut Plot, site: &Site) {
             }
             let (px, pz) = (x + dx, z + dz);
             let wall = far > 9;
+            p.ground(px, pz);
             for y in h - 4..=h {
                 let id = p.worn(px, y, pz, block::COBBLESTONE, block::STONE);
                 p.put(px, y, pz, id);
@@ -386,6 +395,7 @@ fn temple(p: &mut Plot, site: &Site) {
         for dz in -R..=R {
             let (px, pz) = (x + dx, z + dz);
             let far = dx.abs().max(dz.abs());
+            p.ground(px, pz);
             for y in h - 5..=h {
                 p.put(px, y, pz, block::SANDSTONE);
             }

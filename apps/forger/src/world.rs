@@ -142,6 +142,12 @@ impl Chunk {
         }
     }
 
+    /// The same for a column that is known to be built, even where the land was
+    /// higher before.
+    pub fn wall(&mut self, x: usize, z: usize) {
+        self.natural[z * 16 + x] = BUILT;
+    }
+
     /// Look for loose sand on top of a column that has changed.
     fn heap(&mut self, x: usize, z: usize) {
         let i = z * 16 + x;
