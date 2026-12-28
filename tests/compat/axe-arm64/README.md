@@ -56,7 +56,8 @@ does not exercise DaVinci Resolve.
 On ARM64 Ubuntu, check an existing local directory of source archives.
 This runs CMake and Meson on two small, header-free C and C++ files.
 The check exits unsuccessfully if the musl headers are missing, even if
-the archive tests passed.
+the archive tests passed. With musl-dev present it also links a static
+clock_gettime probe against the local ARM64 startup object and libc.a.
 
 ```
 python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES"

@@ -21,7 +21,7 @@ from build_a64 import ENDLESS, cxx_library
 from build_mxe_mesa import (CLANG, CLANG_PATCH, DRM, LLVM, MESA, RUNTIMES, run,
                             stay_apart, tells_missing_code, unpack, whole)
 
-# Ubuntu resolute/universe, pool/universe/m/musl. Only the headers are needed.
+# Ubuntu resolute/universe, pool/universe/m/musl. Meson probes also need the static C runtime.
 MUSL = ("musl-dev_1.2.5-3build1_arm64.deb", 615204,
         "8436abdaef50769edf60aee735d6f191372edbdc7b8fbb0458b2dd1fc86df5cd")
 TRIPLE = "aarch64-unknown-linux-musl"
@@ -55,6 +55,8 @@ def host_tools(folder, work):
         env["PATH"] = f"{usr}/bin:{env['PATH']}"
         if (usr / "share/bison").is_dir():
             env["BISON_PKGDATADIR"] = str(usr / "share/bison")
+        if (usr / "bin/m4").is_file():
+            env["M4"] = str(usr / "bin/m4")
     if not shutil.which("meson"):
         python = work / "python"
         python.mkdir(exist_ok=True)
@@ -95,6 +97,13 @@ def flags(work):
     return c, cpp
 
 
+def probe_link(work):
+    # Meson links feature probes even for an archive-only build. Keep the
+    # compiler driver from selecting the host glibc startup and GCC runtime.
+    lib = work / "musl/usr/lib/aarch64-linux-musl"
+    return [f"--target={TRIPLE}", "-nostdlib", "-static", str(lib / "crt1.o"), f"-L{lib}", "-lc"]
+
+
 def configure(work, c, cpp):
     toolchain = work / "musl.cmake"
     toolchain.write_text(f"""set(CMAKE_SYSTEM_NAME Linux)
@@ -108,6 +117,7 @@ set(CMAKE_ASM_FLAGS_INIT "{' '.join(c)}")
 set(CMAKE_CXX_FLAGS_INIT "{' '.join(cpp)}")
 set(CMAKE_CXX_LINK_EXECUTABLE "<CMAKE_COMMAND> -E touch <TARGET>")
 """)
+    link = probe_link(work) if (work / "musl").is_dir() else []
     cross = work / "cross.ini"
     cross.write_text(f"""[binaries]
 c = '{CLANG}'
@@ -119,6 +129,8 @@ pkg-config = 'pkg-config'
 [built-in options]
 c_args = {c + ['-Wno-everything']}
 cpp_args = {cpp + ['-Wno-everything']}
+c_link_args = {link}
+cpp_link_args = {link}
 [host_machine]
 system = 'linux'
 cpu_family = 'aarch64'
@@ -203,8 +215,7 @@ def compiler(folder, work, env, toolchain):
         "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
         *(f"-DLLVM_{name}=OFF" for name in off), *(f"-DCLANG_{name}=OFF" for name in clang), env=env)
     static_libraries(build, out, env)
-    # Meson needs the target library list, but the compiler cannot link a
-    # runnable target llvm-config with just the musl headers.
+    # Supply the archive metadata directly without building a target llvm-config.
     config = out / "bin/llvm-config"
     config.parent.mkdir(exist_ok=True)
     config.write_text("""#!/bin/sh
@@ -295,6 +306,8 @@ def main():
     with nullcontext(stage) if args.output else tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         env = host_tools(folder, work)
+        if not problems:
+            run("dpkg-deb", "-x", folder / MUSL[0], work / "musl")
         c, cpp = flags(work)
         toolchain, cross = configure(work, c, cpp)
         if not (work / "smoke.ok").exists():
@@ -302,9 +315,12 @@ def main():
             (work / "smoke.ok").touch()
         if problems:
             raise SystemExit("\n".join(problems))
-        run("dpkg-deb", "-x", folder / MUSL[0], work / "musl")
         run(CLANG + "++", *cpp, "-std=c++20", "-fsyntax-only", "-xc++", "-",
             input="#include <vector>\n#include <linux/types.h>\n", text=True)
+        # Exercise the same static link used by the libdrm clock_gettime check.
+        run(CLANG, *c, "-x", "c", "-", "-x", "none", *probe_link(work), "-o", work / "clock-probe",
+            input="#include <time.h>\nint main(void) { struct timespec t; return clock_gettime(CLOCK_MONOTONIC, &t); }\n",
+            text=True, env=env)
         if args.output:
             build(folder, work, env, cpp, toolchain, cross, args.output.resolve())
 
