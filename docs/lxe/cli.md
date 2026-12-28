@@ -13,7 +13,7 @@ lxe init
 lxe repair
 lxe apps
 lxe gui <program> [args...]
-lxe run [--user] <linux-program> [args...]
+lxe run [--local-only] [--user] <linux-program> [args...]
 lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]
 lxe gui [--user] --virgl <absolute-linux-path> [args...]
 lxe gimp [--setup | --version | /absolute/path/to/image]
@@ -680,6 +680,12 @@ Scripts whose first line names their interpreter (`#!`) start as well.
 The spawned Linux process inherits Terminal stdin/stdout pipes. `lxe run`
 waits for the child and returns its exit status to the caller. Invalid
 arguments, failed launches and failed waits return 1.
+
+With `--local-only` the program and everything that it starts take only TCP
+connections of the same user on this computer. That fits tools that open a port
+without a password, for example debuggers. All addresses then become 127.0.0.1
+or ::1. Connections that the program opens itself are not restricted. If the
+rule cannot be set, the program does not start.
 
 ## Running Linux applications without root
 

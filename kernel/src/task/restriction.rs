@@ -145,6 +145,10 @@ pub struct Limits {
     pub loan: u64,
     /// The caller itself is not limited in this way, see `shown`
     pub lent: bool,
+    /// Listeners of this process take only connections of the same user on
+    /// this computer. No sandbox, so it is not part of `Restriction`. It is
+    /// never taken back.
+    pub local_only: bool,
 }
 
 /// A number for one call that a server may act for
@@ -154,10 +158,15 @@ pub fn new_loan() -> u64 {
 }
 
 impl Limits {
-    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0, lent: false };
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0, lent: false, local_only: false };
+
+    /// Other limits for this thread. Whoever listens only locally goes on so.
+    pub fn replace(&mut self, limits: Self) {
+        *self = Self { local_only: self.local_only || limits.local_only, ..limits };
+    }
 
     pub fn inherited(self) -> Self {
-        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0, lent: false }
+        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0, lent: false, local_only: self.local_only }
     }
 
     /// What a token of this thread says. A service that acts for an ordinary user

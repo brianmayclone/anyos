@@ -189,6 +189,8 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_GET_CRASH_INFO
         // Uptime (TSC-based ms) — always allowed
         | syscall::SYS_UPTIME_MS
+        // A program may always give up something
+        | syscall::SYS_LOCAL_ONLY
         // Waiting for memory that the program can read anyway
         | syscall::SYS_WORD
         // Display queries (read-only) — always allowed

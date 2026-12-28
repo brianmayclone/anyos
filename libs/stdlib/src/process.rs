@@ -832,6 +832,12 @@ pub fn get_capabilities() -> u32 {
     syscall0(SYS_GET_CAPABILITIES)
 }
 
+/// From now on this process and those that it starts take only connections of
+/// the same user on this computer when they listen. There is no way back.
+pub fn listen_only_locally() -> bool {
+    syscall1(SYS_LOCAL_ONLY, 1) == 1
+}
+
 /// Return the calling thread's user ID.
 pub fn getuid() -> u16 {
     syscall0(SYS_GETUID) as u16

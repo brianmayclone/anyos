@@ -40,6 +40,7 @@ pub(crate) fn connect_start_for_stream(
     };
     let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
+    let user = crate::task::scheduler::current_thread_uid();
 
     // Find a free slot and insert TCB
     let slot_id = {
@@ -56,6 +57,7 @@ pub(crate) fn connect_start_for_stream(
             if slot.is_none() {
                 let mut tcb = Tcb::new(local_ip, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
+                tcb.opener = Some(user);
                 tcb.stream.key = stream_key;
                 tcb.allow_only(own);
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
@@ -190,6 +192,7 @@ pub(crate) fn connect_start_v6_for_stream(
 
     let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
+    let user = crate::task::scheduler::current_thread_uid();
 
     let (slot_id, iss) = {
         let mut conns = stack.tcp.lock();
@@ -205,6 +208,7 @@ pub(crate) fn connect_start_v6_for_stream(
             if slot.is_none() {
                 let mut tcb = Tcb::new_v6(local_ip6, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
+                tcb.opener = Some(user);
                 tcb.stream.key = stream_key;
                 tcb.allow_only(own);
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
@@ -360,7 +364,7 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
 
 /// Passive open: listen on a local port. Returns listener socket ID or u32::MAX.
 pub fn listen(port: u16, backlog: u16) -> u32 {
-    listen_on(port, backlog, None, [true; 2])
+    listen_on(port, backlog, None, [true; 2], false)
 }
 
 /// Choose a port from the same sequence as outgoing connections and skip
@@ -379,7 +383,10 @@ pub(crate) fn listen_on(
     _backlog: u16,
     address: Option<crate::net::types::IpAddr>,
     families: [bool; 2],
+    local_only: bool,
 ) -> u32 {
+    let local_only = local_only || crate::task::scheduler::listens_only_locally();
+    let only_user = local_only.then(crate::task::scheduler::current_thread_uid);
     let stack = &*namespace::current();
     let cfg = stack.config();
     let tid = crate::task::scheduler::current_tid();
@@ -415,6 +422,7 @@ pub(crate) fn listen_on(
             tcb.state = TcpState::Listen;
             tcb.listen_addr = address;
             tcb.listen_families = families;
+            tcb.only_user = only_user;
             tcb.owner_tid = tid;
             tcb.launch = launch;
             *slot = Some(tcb);

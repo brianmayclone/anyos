@@ -1,0 +1,153 @@
+//! Programs that listen only for connections of the same user on this computer.
+use crate::kunit::{TestCase, TestContext, TestSuite};
+use crate::net::tcp::own::listener_for;
+use crate::net::tcp::tcb::{Tcb, TcpState};
+use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
+use crate::task::launch::Launch;
+use crate::task::linux_identity::{takes_connection, DESKTOP_USER};
+use crate::task::restriction::{Limits, Restriction, ADMINISTRATORS, FULL};
+use alloc::vec::Vec;
+
+pub static SUITE: TestSuite = TestSuite {
+    name: "net::local_only",
+    cases: &[
+        TestCase { name: "inherited", run: inherited },
+        TestCase { name: "never_taken_back", run: never_taken_back },
+        TestCase { name: "addresses", run: addresses },
+        TestCase { name: "same_user", run: same_user },
+        TestCase { name: "programs_of_root", run: programs_of_root },
+        TestCase { name: "ipv6", run: ipv6 },
+        TestCase { name: "user_and_program", run: user_and_program },
+        TestCase { name: "others_unchanged", run: others_unchanged },
+    ],
+};
+
+const PORT: u16 = 49183;
+const FROM: u16 = 50000;
+const LOOPBACK: Ipv4Addr = Ipv4Addr([127, 0, 0, 1]);
+const LAN: Ipv4Addr = Ipv4Addr([10, 0, 2, 15]);
+const OUTSIDE: Ipv4Addr = Ipv4Addr([10, 0, 2, 2]);
+
+fn listening(only_user: Option<u16>) -> Option<Tcb> {
+    let mut t = Tcb::new(LAN, PORT, Ipv4Addr::ZERO, 0);
+    t.state = TcpState::Listen;
+    t.only_user = only_user;
+    Some(t)
+}
+
+/// The side of a connection within this computer that opens it
+fn opening(from: Ipv4Addr, to: Ipv4Addr, opener: Option<u16>) -> Option<Tcb> {
+    let mut t = Tcb::new(from, FROM, to, PORT);
+    t.state = TcpState::SynSent;
+    t.opener = opener;
+    Some(t)
+}
+
+fn find(table: &[Option<Tcb>], from: Ipv4Addr, to: Ipv4Addr) -> Option<usize> {
+    listener_for(table, IpAddr::V4(to), PORT, IpAddr::V4(from), FROM)
+}
+
+fn inherited(ctx: &mut TestContext) {
+    let set = Limits { local_only: true, ..Limits::NONE };
+    ctx.expect_true(!Limits::NONE.local_only && !Limits::NONE.inherited().local_only, "nobody has it by itself");
+    ctx.expect_true(set.inherited().local_only, "a child has it");
+    ctx.expect_true(set.inherited().inherited().local_only, "and the child of a child");
+    ctx.expect_true(set.process.is_none() && set.current.is_none(), "it is no sandbox");
+}
+
+fn never_taken_back(ctx: &mut TestContext) {
+    let mut set = Limits { local_only: true, ..Limits::NONE };
+    set.replace(Limits::NONE);
+    ctx.expect_true(set.local_only, "other limits do not end it");
+    let sandbox = Restriction::new(ADMINISTRATORS, None, FULL);
+    set.replace(Limits { process: sandbox, ..Limits::NONE });
+    ctx.expect_true(set.local_only && set.process == sandbox, "a sandbox comes on top");
+    let mut free = Limits::NONE;
+    free.replace(set);
+    ctx.expect_true(free.local_only, "limits can bring it");
+}
+
+fn addresses(ctx: &mut TestContext) {
+    let table = Vec::from([listening(Some(1000)), opening(LOOPBACK, LOOPBACK, Some(1000)), opening(LAN, LAN, Some(1000))]);
+    ctx.expect_true(find(&table, LOOPBACK, LOOPBACK) == Some(0), "this computer reaches it");
+    ctx.expect_true(find(&table, LAN, LAN).is_none(), "not at the address in the network");
+    ctx.expect_true(find(&table, OUTSIDE, LAN).is_none(), "another computer does not");
+    ctx.expect_true(find(&table, OUTSIDE, LOOPBACK).is_none(), "also not with a wrong target");
+}
+
+fn same_user(ctx: &mut TestContext) {
+    for (opener, allowed, what) in [
+        (Some(1001), true, "the same user"),
+        (Some(1002), false, "another user"),
+        (Some(DESKTOP_USER), false, "Linux programs of root"),
+        (Some(0), false, "root is another user"),
+        (None, false, "an unknown user"),
+    ] {
+        let table = Vec::from([listening(Some(1001)), opening(LOOPBACK, LOOPBACK, opener)]);
+        ctx.expect_true(find(&table, LOOPBACK, LOOPBACK).is_some() == allowed, what);
+    }
+    let mut table = Vec::from([listening(Some(0))]);
+    ctx.expect_true(find(&table, LOOPBACK, LOOPBACK).is_none(), "nobody opens this connection");
+    table.push(opening(LOOPBACK, LOOPBACK, None));
+    ctx.expect_true(find(&table, LOOPBACK, LOOPBACK).is_none(), "unknown is not root");
+    // Another connection of the right user does not vouch for this one.
+    let mut other = opening(LOOPBACK, LOOPBACK, Some(0));
+    if let Some(t) = other.as_mut() {
+        t.local_port = FROM + 1;
+    }
+    table.push(other);
+    ctx.expect_true(find(&table, LOOPBACK, LOOPBACK).is_none(), "another port");
+}
+
+fn programs_of_root(ctx: &mut TestContext) {
+    ctx.expect_true(takes_connection(DESKTOP_USER, 0), "native programs of root reach its Linux programs");
+    ctx.expect_true(!takes_connection(0, DESKTOP_USER), "those do not reach what has the rights of root");
+    ctx.expect_true(takes_connection(0, 0) && !takes_connection(1001, 0), "root reaches itself, but no other account");
+    for (listener, opener, allowed) in [(DESKTOP_USER, 0, true), (0, DESKTOP_USER, false)] {
+        let table = Vec::from([listening(Some(listener)), opening(LOOPBACK, LOOPBACK, Some(opener))]);
+        ctx.expect_true(find(&table, LOOPBACK, LOOPBACK).is_some() == allowed, "the same in the connection table");
+    }
+}
+
+fn ipv6(ctx: &mut TestContext) {
+    let own = Ipv6Addr::LOOPBACK;
+    let lan = Ipv6Addr([0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    for (to, opener, allowed, what) in [
+        (own, Some(1000), true, "the same user"),
+        (own, Some(1001), false, "another user"),
+        (lan, Some(1000), false, "an address in the network"),
+    ] {
+        let mut t = Tcb::new_v6(to, FROM, to, PORT);
+        t.state = TcpState::SynSent;
+        t.opener = opener;
+        let table = Vec::from([listening(Some(1000)), Some(t)]);
+        let found = listener_for(&table, IpAddr::V6(to), PORT, IpAddr::V6(to), FROM);
+        ctx.expect_true(found.is_some() == allowed, what);
+    }
+}
+
+/// A listener that is only for its user, and a program that may reach only
+/// itself: neither rule replaces the other one.
+fn user_and_program(ctx: &mut TestContext) {
+    let program = Launch::new(7, 1000);
+    for (listener, opener, own, allowed, what) in [
+        (program, 1000, Some(program), true, "the same user and program"),
+        (program, 1001, Some(program), false, "the program, but another user"),
+        (Launch::new(8, 1000), 1000, Some(program), false, "the user, but another program"),
+        (Launch::new(8, 1000), 1000, None, true, "the user, and not confined"),
+        (program, 1001, None, false, "another user, and not confined"),
+    ] {
+        let mut table = Vec::from([listening(Some(1000)), opening(LOOPBACK, LOOPBACK, Some(opener))]);
+        if let [Some(server), Some(client)] = table.as_mut_slice() {
+            server.launch = listener;
+            client.allow_only(own);
+        }
+        ctx.expect_true(find(&table, LOOPBACK, LOOPBACK).is_some() == allowed, what);
+    }
+}
+
+fn others_unchanged(ctx: &mut TestContext) {
+    let table = Vec::from([listening(None)]);
+    ctx.expect_true(find(&table, OUTSIDE, LAN) == Some(0), "other computers reach an ordinary listener");
+    ctx.expect_true(find(&table, LOOPBACK, LOOPBACK) == Some(0), "and so does everybody here");
+}

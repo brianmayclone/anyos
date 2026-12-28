@@ -5225,6 +5225,7 @@
   "The debugger cannot start": "Der Debugger kann nicht starten",
   "Debugging {}": "{} wird debuggt",
   "Running {}": "{} läuft",
+  "Servers of this program can only be reached from this computer.": "Server dieses Programms sind nur von diesem Computer aus erreichbar.",
   "Starting the program": "Programm wird gestartet",
   "The program runs": "Das Programm läuft",
   "This is the outermost function": "Das ist die äußerste Funktion",

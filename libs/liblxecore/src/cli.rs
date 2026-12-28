@@ -240,7 +240,7 @@ fn usage() {
     println!("  lxe desktop-remove <claude-desktop | claude-code | chatgpt | code | slack-desktop>");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
-    println!("  lxe [--verbose] run [--user] <linux-elf> [args...]");
+    println!("  lxe [--verbose] run [--local-only] [--user] <linux-elf> [args...]");
     println!("  lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]");
     println!("  lxe gui [--user] --virgl <absolute-linux-path> [args...]");
     println!("      --user runs as a non-root Linux user with a separate home");
@@ -604,7 +604,15 @@ fn status(config: &LxeConfig) {
     }
 }
 
-fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
+fn run(config: &mut LxeConfig, mut args: &[&str]) -> Option<u32> {
+    if args.first() == Some(&"--local-only") {
+        // Without the rule the program would be open to others.
+        if !process::listen_only_locally() {
+            log_error!("lxe run --local-only: this system cannot do that");
+            return None;
+        }
+        args = &args[1..];
+    }
     if args.is_empty() {
         log_error!("lxe run: missing Linux ELF path");
         return None;

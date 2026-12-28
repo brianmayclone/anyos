@@ -33,6 +33,11 @@ mod arch {
 }
 mod task {
     pub use crate::launch;
+    pub mod linux_identity {
+        pub fn takes_connection(listener: u16, opener: u16) -> bool {
+            listener == opener
+        }
+    }
     pub mod scheduler {
         pub fn process_leader_tid() -> u32 {
             1

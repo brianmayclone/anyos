@@ -14,6 +14,14 @@ const DENY_GROUPS: u32 = 4;
 pub(crate) const OVERFLOW: u16 = 65534;
 /// Programs of root with `--user` run as this one.
 pub(crate) use super::users::linux_admin::UID as DESKTOP_USER;
+
+/// Whether a program of user `listener` that listens only for its own user
+/// takes a connection of user `opener`. Native programs of root reach the Linux
+/// programs of root. The other way round these would get at the rights of root
+/// that they have given away.
+pub(crate) fn takes_connection(listener: u16, opener: u16) -> bool {
+    listener == opener || (opener == 0 && listener == DESKTOP_USER)
+}
 pub const CAP_CHOWN: u64 = 1;
 pub const CAP_DAC_OVERRIDE: u64 = 1 << 1;
 pub const CAP_FOWNER: u64 = 1 << 3;

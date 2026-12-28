@@ -253,6 +253,10 @@ pub(crate) struct Tcb {
     pub listen_addr: Option<crate::net::types::IpAddr>,
     /// Whether a listener takes IPv4 and IPv6 connections.
     pub listen_families: [bool; 2],
+    /// The listener takes only connections of this user on this computer.
+    pub only_user: Option<u16>,
+    /// Who opened this connection. None if that was another computer.
+    pub opener: Option<u16>,
 
     // ── Blocking I/O ──
     pub waiting_tid: u32,
@@ -304,6 +308,8 @@ impl Tcb {
             own: None,
             listen_addr: None,
             listen_families: [true; 2],
+            only_user: None,
+            opener: None,
             waiting_tid: 0,
         }
     }
@@ -343,6 +349,7 @@ impl Tcb {
             && self.local_port == port
             && self.listen_families[matches!(address, crate::net::types::IpAddr::V6(_)) as usize]
             && self.listen_addr.is_none_or(|ip| ip == address)
+            && (self.only_user.is_none() || address.is_loopback())
     }
 
     /// Keep readiness and accept in sync. A peer may send data and a FIN

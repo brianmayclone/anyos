@@ -5102,6 +5102,7 @@
   "The debugger cannot start": "Le débogueur ne peut pas démarrer",
   "Debugging {}": "Débogage de {}",
   "Running {}": "Exécution de {}",
+  "Servers of this program can only be reached from this computer.": "Les serveurs de ce programme ne sont accessibles que depuis cet ordinateur.",
   "Starting the program": "Démarrage du programme",
   "The program runs": "Le programme s’exécute",
   "This is the outermost function": "C’est la fonction la plus externe",

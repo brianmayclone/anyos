@@ -384,8 +384,28 @@ pub(crate) fn current_process_identity() -> (u16, u16) {
 /// For a new process that has not started yet
 pub(crate) fn install_limits(tid: u32, limits: Limits) {
     if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
-        thread.limits = limits;
+        thread.limits.replace(limits);
     }
+}
+
+/// From now on this process and what it starts listen only for connections
+/// of the same user on this computer. There is no way back.
+pub(crate) fn listen_only_locally() {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    let Some(current) = sched.current_idx(get_cpu_id()) else { return };
+    let space = sched.threads[current].page_directory;
+    sched.threads[current].limits.local_only = true;
+    if space.is_some() {
+        for thread in sched.threads.iter_mut().filter(|t| t.page_directory == space) {
+            thread.limits.local_only = true;
+        }
+    }
+}
+
+pub(crate) fn listens_only_locally() -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits.local_only)).unwrap_or(false)
 }
 
 /// Tighten the limits of all threads in an address space.

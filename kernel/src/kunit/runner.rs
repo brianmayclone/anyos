@@ -35,6 +35,7 @@ static UNIT_SUITES: &[&TestSuite] = &[
     &super::tests::windows_setup_tests::SUITE,
     &super::tests::driver_visit_tests::SUITE,
     &super::tests::linux_admin_tests::SUITE,
+    &super::tests::local_only_tests::SUITE,
     #[cfg(feature = "visit-drivers")]
     &super::tests::visit_driver_tests::SUITE,
     #[cfg(target_arch = "x86_64")]

@@ -5014,6 +5014,7 @@
   "The debugger cannot start": "De Debugger cha nöd starte",
   "Debugging {}": "{} wird debuggt",
   "Running {}": "{} lauft",
+  "Servers of this program can only be reached from this computer.": "Server vo däm Programm sind nur vo däm Computer us erreichbar.",
   "Starting the program": "Programm wird gstartet",
   "The program runs": "S Programm lauft",
   "This is the outermost function": "Das isch die üsserscht Funktion",

@@ -314,9 +314,12 @@ impl Server {
         if kind == Kind::Extensions {
             command = format!("{command} {directory}");
         }
+        // The debuggers of these open ports that ask for no password. What they
+        // start is reached only by the same user on this computer as well.
+        let alone = if matches!(kind, Kind::Java | Kind::Extensions) { "--local-only " } else { "" };
         let tool = LinuxTool::start(
             kind.name(),
-            &format!("run --user /usr/bin/env -C {directory} {command}"),
+            &format!("run {alone}--user /usr/bin/env -C {directory} {command}"),
         )?;
         let client = Client::new(
             workspace::LINUX,

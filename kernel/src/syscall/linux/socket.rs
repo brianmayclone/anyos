@@ -178,6 +178,9 @@ struct LinuxSocketEntry {
     passcred: bool,
     exclusive_address: bool,
     v6only: bool,
+    /// Made by a process that listens only locally. It stays so when another
+    /// process gets the descriptor.
+    local_only: bool,
     stream_key: u64,
     tcp_options: stream::Options,
     datagram_options: datagram_options::Options,
@@ -199,6 +202,7 @@ impl LinuxSocketEntry {
         passcred: false,
         exclusive_address: false,
         v6only: false,
+        local_only: false,
         stream_key: 0,
         tcp_options: stream::Options::DEFAULT,
         datagram_options: datagram_options::Options::DEFAULT,
@@ -639,11 +643,21 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
         LinuxSocketState::TcpListener { .. } => return 0,
         _ => return linux_err(EINVAL),
     };
+    let local_only = entry.local_only || crate::task::scheduler::listens_only_locally();
+    let address = match address {
+        _ if !local_only || address.is_loopback() => address,
+        IpAddr::V4(Ipv4Addr::ZERO) => IpAddr::V4(Ipv4Addr([127, 0, 0, 1])),
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED) if entry.v6only => IpAddr::V6(Ipv6Addr::LOOPBACK),
+        // One listener for both families, which have no address in common.
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED) => address,
+        _ => return linux_err(EACCES),
+    };
     let listener_id = crate::net::tcp::connect::listen_on(
         local_port,
         backlog.min(16) as u16,
         (!address.is_unspecified()).then_some(address),
         dual_stack::families(address, entry.v6only),
+        local_only,
     );
     if listener_id == u32::MAX {
         return linux_err(EADDRINUSE);
@@ -2044,6 +2058,7 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
 fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: stream::Options) -> Option<u32> {
     let owner_uid = crate::task::scheduler::current_thread_linux_ids(true).3;
     let network = netns::pin_current();
+    let local_only = crate::task::scheduler::listens_only_locally();
     loop {
         let mut table = LINUX_SOCKETS.lock();
         let free = table.free;
@@ -2058,6 +2073,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 passcred: false,
                 exclusive_address: false,
                 v6only: false,
+                local_only,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
                 datagram_options: datagram_options::Options::DEFAULT,
