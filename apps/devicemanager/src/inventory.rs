@@ -14,6 +14,7 @@ pub struct Device {
     pub name: String,
     pub binding: Binding,
     pub eject: Option<u8>,
+    pub transport: Option<u8>,
     pub hardware: Option<model::Hardware>,
     /// All identifiers of a PCI device, for Windows packages
     pub board: Option<libinf::Hardware>,
@@ -33,6 +34,7 @@ impl Device {
             name: name.into(),
             binding,
             eject: None,
+            transport: None,
             hardware: None,
             board: None,
             properties: Vec::new(),
@@ -394,6 +396,7 @@ fn hardware(devices: &mut Vec<Device>) {
                     name,
                     Binding::Detected,
                 );
+                d.transport = Some(row[4]);
                 if row[1] != 0 && row[3] & 1 != 0 && matches!(row[4], 1..=4) {
                     d.eject = Some(row[1]);
                 }

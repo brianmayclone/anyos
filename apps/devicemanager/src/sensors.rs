@@ -35,13 +35,16 @@ impl FollowUp {
         self.ready = false;
         self.discard = self.worker.is_some();
         self.requested = devices.iter().any(|d| {
-            matches!(
-                d.hardware,
-                Some(Hardware::Pci {
-                    class: [1, 8, 2],
-                    ..
-                })
-            )
+            // VMD can hide the PCI function. Disk transport 7 is native
+            // NVMe, distinct from NVMe/TCP (6).
+            d.transport == Some(7)
+                || matches!(
+                    d.hardware,
+                    Some(Hardware::Pci {
+                        class: [1, 8, 2],
+                        ..
+                    })
+                )
         });
         self.stop_timer();
         if self.owner != 0 && (self.requested || self.discard) {
