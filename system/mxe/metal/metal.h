@@ -31,8 +31,10 @@ enum MXEMetalCall {
   MXE_METAL_COMPILED_FREE, /* (MXECompiled *) */
   MXE_METAL_TILES,         /* (commands, const MXEMetalState *, threads of a tile): a kernel over the targets of the open pass */
   MXE_METAL_FENCE,         /* (0, commands, opaque fence identity, update) outside rendering */
+  MXE_METAL_VOLUME,        /* (0, const MXEMetalTexture *, buffer or 0 for layout only, MXEMetalVolume *) */
 };
 
+typedef struct { uint64_t offset, bytes, row, alignment; } MXEMetalVolume;
 typedef struct { uint64_t bytes; void *contents; uint64_t address; } MXEMetalBuffer; /* the last two are answers; `contents` may bring memory of the program to share */
 typedef struct { uint32_t type, format, width, height, depth, mipmaps, samples, layers, usage, first_mipmap, first_layer; uint8_t swizzle[4]; } MXEMetalTexture; /* numbers as in Metal */
 typedef struct { uint32_t min, mag, mip, s, t, r, border, compare, anisotropy, unnormalized; float least, most; } MXEMetalSampler;

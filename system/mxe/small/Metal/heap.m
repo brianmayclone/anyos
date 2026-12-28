@@ -141,6 +141,25 @@ static NSUInteger pitch(MTLTextureDescriptor *d) {
   return [self _give:[_device newTextureWithDescriptor:d] size:s at:at];
 }
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)at {
+  if (d.textureType == 7) {
+    if ([self type] != Placement || [self storageMode] != 0 || d.storageMode != 0) return nil;
+    MTLSizeAndAlign requirement = [(MXEDevice *)_device heapTextureSizeAndAlignWithDescriptor:d];
+    NSUInteger s = requirement.size;
+    if (!s || at % requirement.align || ![self _reserve:s offset:&at]) return nil;
+    MXEBuffer *storage = [self _storage];
+    MXEMetalTexture m = MXETextureOf(d);
+    MXEMetalVolume layout = {at, s};
+    uint64_t image = storage ? CALL(VOLUME, 0, &m, storage->handle, &layout) : 0;
+    MXETexture *t = image ? [[MXETexture alloc] initWith:image device:_device] : nil;
+    if (t) {
+      t->made = m;
+      t->_options = d.resourceOptions;
+      t->_buffer = [storage retain];
+      t->_offset = at;
+      t->_row = layout.row;
+    }
+    return [self _give:t size:s at:at];
+  }
   NSUInteger row = pitch(d);
   if (!row || [self type] != Placement || [self storageMode] != d.storageMode) return nil;
   NSUInteger s = [(MXEDevice *)_device heapTextureSizeAndAlignWithDescriptor:d].size;
@@ -166,6 +185,13 @@ static NSUInteger pitch(MTLTextureDescriptor *d) {
   for (NSUInteger i = 0; i < sizeof factors/sizeof *factors; i++)
     if (__builtin_mul_overflow(n, factors[i], &n)) return (MTLSizeAndAlign){0, PAGE};
   if (d.mipmapLevelCount > 1 && __builtin_add_overflow(n, n/2, &n)) return (MTLSizeAndAlign){0, PAGE};
+  if (d.textureType == 7 && d.storageMode == 0 && d.mipmapLevelCount == 1) {
+    MXEMetalTexture m = MXETextureOf(d);
+    MXEMetalVolume layout = {0};
+    // Row padding on narrow volumes can span several additional pages.
+    if (CALL(VOLUME, 0, &m, 0, &layout))
+      return (MTLSizeAndAlign){up(MAX(layout.bytes, n)), MAX(layout.alignment, PAGE)};
+  }
   NSUInteger row = pitch(d);
   if (row && n < row * d.height) n = row * d.height;
   return (MTLSizeAndAlign){up(n), PAGE};

@@ -90,6 +90,63 @@ static VkImageCreateInfo row_by_row(const MXEMetalTexture &m, const Format &f, u
   VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; i.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT; i.imageType = VK_IMAGE_TYPE_2D; i.format = f.format; i.extent = {width, m.height, 1}; i.mipLevels = i.arrayLayers = 1; i.samples = VK_SAMPLE_COUNT_1_BIT; i.tiling = VK_IMAGE_TILING_LINEAR; i.initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED;
   i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (m.usage & Write || (m.usage & Target && storable(f, VK_IMAGE_TILING_LINEAR)) ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (m.usage & Target ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0); return i;
 }
+// A shared placement heap can expose the same bytes as a float 3D image.
+// Metal publishes only the row stride for a buffer-backed texture. Reject
+// drivers that insert hidden padding between planes rather than changing
+// the reported dimensions or aliasing a separate copy of the pixels.
+static uint64_t volume(const MXEMetalTexture &m, Buffer *storage, MXEMetalVolume &layout) {
+  Device *d = device();
+  if (d->lost || d->card || m.type != D3 || (m.format != 115 && m.format != 125) ||
+      !m.width || !m.height || !m.depth || m.width > 2048 || m.height > 2048 || m.depth > 2048 ||
+      m.mipmaps != 1 || m.layers != 1 || m.samples != 1 || !m.usage || (m.usage & ~(Read | Write))) return 0;
+  Format f = format(m.format);
+  if (uint64_t(m.width) * m.height * m.depth * f.block > (1ull << 30)) return 0;
+  VkImageCreateInfo i = row_by_row(m, f, m.width);
+  i.imageType = VK_IMAGE_TYPE_3D;
+  i.extent.depth = m.depth;
+  i.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
+  auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties>(
+      d->driver(d->instance, "vkGetPhysicalDeviceImageFormatProperties"));
+  VkImageFormatProperties limits;
+  if (!query || query(d->physical, i.format, i.imageType, i.tiling, i.usage, i.flags, &limits) != VK_SUCCESS ||
+      m.width > limits.maxExtent.width || m.height > limits.maxExtent.height ||
+      m.depth > limits.maxExtent.depth) return 0;
+
+  VkImage image = VK_NULL_HANDLE;
+  if (!d->good(d->CreateImage(d->device, &i, nullptr, &image))) return 0;
+  VkMemoryRequirements r;
+  d->GetImageMemoryRequirements(d->device, image, &r);
+  VkImageSubresource sub{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0};
+  VkSubresourceLayout l{};
+  d->GetImageSubresourceLayout(d->device, image, &sub, &l);
+  if (l.offset || l.rowPitch < uint64_t(m.width) * f.block || l.rowPitch > r.size / m.height ||
+      l.depthPitch != l.rowPitch * m.height || l.depthPitch > r.size / m.depth) {
+    d->DestroyImage(d->device, image, nullptr);
+    return 0;
+  }
+  layout.row = l.rowPitch;
+  if (!storage) {
+    layout.bytes = r.size;
+    layout.alignment = r.alignment;
+    d->DestroyImage(d->device, image, nullptr);
+    return 1;
+  }
+  if (layout.offset > storage->bytes || layout.bytes > storage->bytes - layout.offset ||
+      r.size > layout.bytes || (storage->start + layout.offset) % r.alignment ||
+      !(r.memoryTypeBits >> storage->kind & 1) || !clear_now(storage)) {
+    d->DestroyImage(d->device, image, nullptr);
+    return 0;
+  }
+  auto *t = new (std::nothrow) Texture;
+  if (!t) { d->DestroyImage(d->device, image, nullptr); return 0; }
+  t->image = image;
+  t->format = f;
+  t->made = m;
+  t->tiling = i.tiling;
+  if (!d->good(d->BindImageMemory(d->device, image, storage->memory, storage->start + layout.offset)) ||
+      !views(t) || !arrange(t, i.initialLayout)) { release(t); return 0; }
+  return uint64_t(t);
+}
 static uint64_t row_of(VkImage i) { Device *d = device(); VkImageSubresource s{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0}; VkSubresourceLayout l{}; d->GetImageSubresourceLayout(d->device, i, &s, &l); return l.rowPitch; }
 static Texture *inside(Buffer *b, const MXEMetalTexture &m, uint64_t offset, uint64_t row) {
   Device *d = device(); Format f = format(m.format); if (!d || d->lost || f.aspect != VK_IMAGE_ASPECT_COLOR_BIT || f.side != 1 || m.type != D2 || !m.width || !m.height || m.width > 16384 || m.height > 16384 || m.mipmaps != 1 || m.layers != 1 || m.samples > 1) return nullptr;
@@ -190,6 +247,11 @@ extern "C" uint64_t mxe_metal(uint64_t call, uint64_t a, uint64_t b, uint64_t c,
     case MXE_METAL_BUFFER: { auto *m = reinterpret_cast<MXEMetalBuffer *>(a); Buffer *x = buffer(m->bytes, m->contents, false, b == 2); if (x) { m->contents = x->contents; m->address = x->address; } return uint64_t(x); }
     case MXE_METAL_TEXTURE: return uint64_t(texture(*reinterpret_cast<const MXEMetalTexture *>(a)));
     case MXE_METAL_INSIDE: { auto *x = of<Buffer>(a, Kind::Buffer); return x && clear_now(x) ? uint64_t(inside(x, *reinterpret_cast<const MXEMetalTexture *>(b), c, e)) : 0; }
+    case MXE_METAL_VOLUME: {
+      auto *storage = of<Buffer>(c, Kind::Buffer);
+      if ((c && !storage) || !b || !e) return 0;
+      return volume(*reinterpret_cast<const MXEMetalTexture *>(b), storage, *reinterpret_cast<MXEMetalVolume *>(e));
+    }
     case MXE_METAL_ROWS: return rows(uint32_t(a));
     case MXE_METAL_VIEW: { auto *t = of<Texture>(a, Kind::Texture); return t ? uint64_t(view(t, *reinterpret_cast<const MXEMetalTexture *>(b))) : 0; }
     case MXE_METAL_SAMPLER: return uint64_t(sampler(*reinterpret_cast<const MXEMetalSampler *>(a)));
