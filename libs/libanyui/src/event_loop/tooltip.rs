@@ -2,8 +2,10 @@
 
 use alloc::vec::Vec;
 
-use crate::control::{ControlId, self};
+use crate::control;
+use crate::control::ControlId;
 use crate::event_loop::tree::find_top_window;
+use crate::state::AnyuiState;
 
 // A click or shortcut can hide a panel or replace the window surface
 // without another pointer move. Never carry its tooltip to the next page.
@@ -143,5 +145,22 @@ pub(crate) fn show_tooltip(st: &mut crate::AnyuiState, ctrl_id: ControlId) {
         // A new control is dirty from the start and would not ask for this.
         st.controls[ti].base_mut().dirty = true;
         st.needs_repaint = true;
+    }
+}
+
+/// Shows the note once the pointer has rested long enough.
+pub(crate) fn show_due_tooltip(st: &mut AnyuiState) {
+    const TOOLTIP_DELAY_MS: u32 = 500;
+    if let Some(pending_id) = st.tooltip_pending_id {
+        let now = crate::syscall::uptime_ms();
+        if now.wrapping_sub(st.tooltip_hover_start) >= TOOLTIP_DELAY_MS {
+            // Still hovering the same control?
+            if st.hovered == Some(pending_id) {
+                st.tooltip_pending_id = None;
+                show_tooltip(st, pending_id);
+            } else {
+                st.tooltip_pending_id = None;
+            }
+        }
     }
 }

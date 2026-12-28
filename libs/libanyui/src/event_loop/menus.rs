@@ -2,9 +2,11 @@
 
 use alloc::vec::Vec;
 
-use crate::{compositor, popup};
-use crate::control::{ControlId, ControlKind, self};
+use crate::{compositor, control, popup};
+use crate::control::{ControlId, ControlKind};
 use crate::event_loop::callbacks::{PendingCallback, fire_event_callback};
+use crate::event_loop::focus::cycle_focus;
+use crate::state::AnyuiState;
 
 /// Mouse and keyboard selections share the same action, including transient
 /// menus whose controls are destroyed when the popup closes.
@@ -252,5 +254,195 @@ pub(crate) fn dismiss_popup(st: &mut crate::AnyuiState) {
             st.controls.retain(|c| c.id() != popup.menu_id);
         }
         compositor::destroy_window(st.channel_id, popup.window_id, popup.shm_id);
+    }
+}
+
+/// Events of the open menu. It is a window of its own, so they are handled before
+/// the others: a click next to a menu closes it.
+pub(crate) fn menu_events(
+    st: &mut AnyuiState,
+    all_events: &mut [[u32; 5]],
+    pending_cbs: &mut Vec<PendingCallback>,
+) {
+    let popup_wid = st.popup.as_ref().map(|p| p.window_id);
+    if let Some(popup_window_id) = popup_wid {
+        for ev in all_events.iter_mut() {
+            // Handle events for the popup window
+            if ev[0] >= 0x3000 && ev[1] == popup_window_id {
+                match ev[0] {
+                    compositor::EVT_MOUSE_MOVE => pointer_in_menu(st, ev),
+                    compositor::EVT_MOUSE_DOWN => press_in_menu(st, ev),
+                    compositor::EVT_MOUSE_UP => release_in_menu(st, ev, pending_cbs),
+                    compositor::EVT_MOUSE_SCROLL => wheel_in_menu(st, ev),
+                    compositor::EVT_FOCUS_LOST => {
+                        // Another window gained focus → dismiss popup
+                        // But NOT for AutoComplete popups — they intentionally
+                        // keep focus on the main window's text field.
+                        let is_ac = st
+                            .popup
+                            .as_ref()
+                            .map(|p| p.owner_autocomplete.is_some())
+                            .unwrap_or(false);
+                        if !is_ac {
+                            dismiss_popup(st);
+                        }
+                    }
+                    // Alt+F4 while a list is open closes the list.
+                    compositor::EVT_WINDOW_CLOSE => dismiss_popup(st),
+                    compositor::EVT_KEY_DOWN => key_in_menu(st, ev, pending_cbs),
+                    _ => {}
+                }
+                // Mark event as consumed so per-window loop skips it
+                ev[0] = 0;
+            }
+        }
+
+        // Check if any MOUSE_DOWN for a non-popup window while popup is active → dismiss
+        if st.popup.is_some() {
+            for ev in all_events.iter_mut() {
+                if ev[0] == compositor::EVT_MOUSE_DOWN && ev[1] != popup_window_id {
+                    dismiss_popup(st);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The entry under the pointer is marked.
+fn pointer_in_menu(st: &mut AnyuiState, ev: &[u32; 5]) {
+    // Physical pixels from compositor — convert to logical
+    // so bounds checks align with the menu control's logical dimensions.
+    let mx = crate::theme::unscale_pointer(ev[2] as i32);
+    let my = crate::theme::unscale_pointer(ev[3] as i32);
+    // Extract popup data to release borrow before accessing controls
+    let popup_data = st.popup.as_ref().map(|p| (p.margin, p.menu_id));
+    if let Some((margin, menu_id)) = popup_data {
+        if let Some(idx) = control::find_idx(&st.controls, menu_id) {
+            // The popup has its own damage flag. Redraw it only when
+            // crossing rows, not for each pixel of mouse movement.
+            st.controls[idx].base_mut().dirty = false;
+            let mw = st.controls[idx].base().w;
+            let mh = st.controls[idx].base().h;
+            if mx >= margin
+                && my >= margin
+                && mx < margin + mw as i32
+                && my < margin + mh as i32
+            {
+                // Inside menu bounds → dispatch move
+                let local_x = mx - margin;
+                let local_y = my - margin;
+                st.controls[idx].handle_mouse_move(local_x, local_y);
+            } else {
+                // In margin area → de-highlight
+                st.controls[idx].handle_mouse_leave();
+            }
+            if let Some(ref mut p) = st.popup {
+                p.dirty |= st.controls[idx].base().dirty;
+            }
+        }
+    }
+}
+
+/// A button went down in the menu or in the shadow around it.
+fn press_in_menu(st: &mut AnyuiState, ev: &[u32; 5]) {
+    // Physical pixels from compositor — convert to logical.
+    let mx = crate::theme::unscale_pointer(ev[2] as i32);
+    let my = crate::theme::unscale_pointer(ev[3] as i32);
+    let popup_data = st.popup.as_ref().map(|p| (p.margin, p.menu_id));
+    if let Some((margin, menu_id)) = popup_data {
+        if let Some(idx) = control::find_idx(&st.controls, menu_id) {
+            let mw = st.controls[idx].base().w;
+            let mh = st.controls[idx].base().h;
+            if mx >= margin
+                && my >= margin
+                && mx < margin + mw as i32
+                && my < margin + mh as i32
+            {
+                st.pressed = Some(menu_id);
+                st.pressed_button = ev[4] & 0xFF;
+            } else {
+                // Click outside menu area in popup → dismiss
+                dismiss_popup(st);
+            }
+        }
+    }
+}
+
+/// The entry under the pointer is chosen.
+fn release_in_menu(
+    st: &mut AnyuiState,
+    ev: &[u32; 5],
+    pending_cbs: &mut Vec<PendingCallback>,
+) {
+    // Physical pixels from compositor — convert to logical.
+    let mx = crate::theme::unscale_pointer(ev[2] as i32);
+    let my = crate::theme::unscale_pointer(ev[3] as i32);
+    if let Some(menu_id) = st.pressed.take() {
+        let margin = st.popup.as_ref().map(|p| p.margin).unwrap_or(0);
+        if let Some(idx) = control::find_idx(&st.controls, menu_id) {
+            let (ax, ay) =
+                (st.controls[idx].base().x, st.controls[idx].base().y);
+            let local_x = mx - margin - ax;
+            let local_y = my - margin - ay;
+            let click_resp =
+                st.controls[idx].handle_click(local_x, local_y, 0x01);
+
+            if click_resp.fire_click {
+                accept_popup(st, idx, false, pending_cbs);
+            }
+        }
+    }
+}
+
+/// A long list is scrolled.
+fn wheel_in_menu(st: &mut AnyuiState, ev: &[u32; 5]) {
+    let menu_id = st.popup.as_ref().map(|p| p.menu_id);
+    if let Some(idx) =
+        menu_id.and_then(|id| control::find_idx(&st.controls, id))
+    {
+        st.controls[idx].handle_scroll(ev[2] as i32);
+        if let Some(ref mut p) = st.popup {
+            p.dirty = true;
+        }
+    }
+}
+
+/// Keys move the mark, choose an entry or close the menu.
+fn key_in_menu(
+    st: &mut AnyuiState,
+    ev: &[u32; 5],
+    pending_cbs: &mut Vec<PendingCallback>,
+) {
+    let keycode = ev[2];
+    if keycode == control::KEY_ESCAPE {
+        dismiss_popup(st);
+    } else if keycode == control::KEY_TAB {
+        // The list closes and the focus moves on from its control.
+        let window = st.popup.as_ref().and_then(|p| st.windows.get(p.owner_win_idx)).copied();
+        dismiss_popup(st);
+        if let Some(window) = window {
+            let reverse = (ev[4] | st.tracked_modifiers) & control::MOD_SHIFT != 0;
+            cycle_focus(st, window, pending_cbs, reverse);
+        }
+    } else {
+        let menu_id = st.popup.as_ref().map(|p| p.menu_id);
+        let owner_ac = st.popup.as_ref().and_then(|p| p.owner_autocomplete);
+        if owner_ac.is_none() {
+            if let Some(menu_id) = menu_id {
+                if let Some(idx) = control::find_idx(&st.controls, menu_id)
+                {
+                    let resp =
+                        st.controls[idx].handle_key_down(keycode, ev[3], 0);
+                    st.controls[idx].base_mut().mark_dirty();
+                    if let Some(ref mut popup) = st.popup {
+                        popup.dirty = true;
+                    }
+                    if resp.fire_click {
+                        accept_popup(st, idx, true, pending_cbs);
+                    }
+                }
+            }
+        }
     }
 }

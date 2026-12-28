@@ -3,7 +3,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::control::{Control, ControlId, self};
+use crate::control;
+use crate::control::{Control, ControlId};
 use crate::event_loop::callbacks::{PendingCallback, fire_event_callback};
 
 /// Walk up the ancestor chain of `id`, returning the nearest control that
@@ -257,5 +258,24 @@ fn drag_autoscroll(st: &mut crate::AnyuiState, mx: i32, my: i32) {
             break;
         }
         cur = if parent == 0 { None } else { Some(parent) };
+    }
+}
+
+/// Ends a finished drag after its callbacks had the chance to read the content.
+pub(crate) fn finish_drag() {
+    let st = crate::state();
+    if st.incoming_release_pending {
+        if let Some(inc) = st.incoming_drag.take() {
+            if inc.payload_addr != 0 {
+                crate::syscall::shm_unmap(inc.payload_shm_id);
+            }
+        }
+        st.incoming_release_pending = false;
+    }
+    if st.drag_release_pending {
+        // Source-side: release the bridge SHM (unmap + destroy).
+        crate::dnd_ipc::release_bridge(st);
+        st.drag = None;
+        st.drag_release_pending = false;
     }
 }

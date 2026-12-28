@@ -12,6 +12,21 @@ use crate::event_loop::pointer::{is_point_in_control, locked_viewport_wheel};
 use crate::event_loop::tooltip::dismiss_tooltip;
 use crate::state::AnyuiState;
 
+/// Content that was pushed on the touchpad keeps moving for a while.
+pub(crate) fn continue_scrolling(st: &mut AnyuiState, pending_cbs: &mut Vec<PendingCallback>) {
+    let now = crate::syscall::uptime_ms();
+    let mut moved_scrolls: Vec<ControlId> = Vec::new();
+    crate::controls::scroll_view::advance_kinetic_scrolls(
+        &mut st.controls,
+        now,
+        &mut moved_scrolls,
+    );
+    for id in moved_scrolls {
+        fire_event_callback(&st.controls, id, control::EVENT_SCROLL, pending_cbs);
+        fire_event_callback(&st.controls, id, control::EVENT_CHANGE, pending_cbs);
+    }
+}
+
 /// The pointer moved over the window, or outside of it with a button down.
 pub(crate) fn pointer_moved(
     st: &mut AnyuiState,

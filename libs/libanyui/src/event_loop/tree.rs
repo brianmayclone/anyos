@@ -3,7 +3,9 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::control::{Control, ControlId, ControlKind, self};
+use crate::{compositor, control};
+use crate::control::{Control, ControlId, ControlKind};
+use crate::state::AnyuiState;
 
 /// Walk up the parent chain to find the top-level window control.
 pub(crate) fn find_top_window(controls: &[Box<dyn control::Control>], id: ControlId) -> Option<ControlId> {
@@ -91,5 +93,20 @@ fn collect_descendants(controls: &[Box<dyn Control>], id: ControlId, out: &mut V
             out.push(child);
             collect_descendants(controls, child, out);
         }
+    }
+}
+
+/// Closes windows and removes their controls.
+pub(crate) fn close_windows(st: &mut AnyuiState, windows_to_close: &[ControlId]) {
+    let channel_id = st.channel_id;
+    for win_id in windows_to_close {
+        if let Some(wi) = st.windows.iter().position(|&w| w == *win_id) {
+            let cw = &st.comp_windows[wi];
+            compositor::destroy_window(channel_id, cw.window_id, cw.shm_id);
+            st.comp_windows.remove(wi);
+            st.windows.remove(wi);
+        }
+        clear_tracking_for(st, *win_id);
+        remove_subtree(&mut st.controls, *win_id);
     }
 }

@@ -6,11 +6,160 @@ use alloc::vec::Vec;
 use crate::{compositor, control};
 use crate::control::ControlId;
 use crate::event_loop::callbacks::{InputSample, PendingCallback, fire_event_callback};
+use crate::event_loop::drops::{
+    drag_ended, drag_entered, drag_feedback, drag_left, drag_over, dropped,
+};
 use crate::event_loop::focus::holds_focus;
+use crate::event_loop::keys::{key_pressed, key_released};
+use crate::event_loop::mouse::{button_pressed, button_released, pointer_moved, wheel_turned};
+use crate::event_loop::pointer::captured_pointer;
 use crate::state::AnyuiState;
 
+/// Hands the events to the windows they belong to, window by window.
+pub(crate) fn window_events(
+    st: &mut AnyuiState,
+    all_events: &[[u32; 5]],
+    pending_cbs: &mut Vec<PendingCallback>,
+    windows_to_close: &mut Vec<ControlId>,
+) {
+    let modal_blocks: Vec<bool> =
+        st.windows.iter().map(|&w| crate::modal::blocks(&st.modal_stack, st.owners_only, w)).collect();
+    let win_count = st.windows.len();
+    for wi in 0..win_count {
+        if wi >= st.windows.len() {
+            break;
+        }
+        let win_id = st.windows[wi];
+        let comp_window_id = st.comp_windows[wi].window_id;
+
+        // Modal event filtering: skip input events for non-modal windows.
+        // Allow EVT_WINDOW_CLOSE (0x3007) and EVT_FRAME_ACK (0x300B) through
+        // so that windows can still be closed and rendering continues.
+        if modal_blocks[wi] {
+            // Still process non-input events for this window
+            for ev in all_events.iter() {
+                if ev[0] == 0 {
+                    continue;
+                }
+                if ev[0] >= 0x3000 && ev[1] != comp_window_id {
+                    continue;
+                }
+                match ev[0] {
+                    compositor::EVT_FRAME_ACK => {
+                        if let Some(cw) = st.comp_windows.get_mut(wi) {
+                            cw.frame_presented = false;
+                        }
+                    }
+                    _ => {} // Discard all other events for blocked windows
+                }
+            }
+            continue;
+        }
+
+        // Process events that belong to this window
+        // Buffer layout: [event_type, window_id, arg1, arg2, arg3]
+        for ev in all_events.iter() {
+            // Skip consumed popup events
+            if ev[0] == 0 {
+                continue;
+            }
+            // Window-specific events (0x3000+): filter by window_id
+            if ev[0] >= 0x3000 && ev[1] != comp_window_id {
+                continue;
+            }
+            // Broadcast events (<0x1000): only process on first window
+            if ev[0] < 0x1000 && wi > 0 {
+                continue;
+            }
+            // Skip unknown range
+            if ev[0] >= 0x1000 && ev[0] < 0x3000 {
+                continue;
+            }
+
+            if ev[4] & compositor::POINTER_LOCKED != 0
+                && matches!(ev[0], compositor::EVT_MOUSE_MOVE | compositor::EVT_MOUSE_DOWN
+                    | compositor::EVT_MOUSE_UP | compositor::EVT_MOUSE_SCROLL)
+            {
+                if let Some(callback) = captured_pointer(&st.controls, win_id, ev) {
+                    pending_cbs.push(callback);
+                }
+                continue;
+            }
+
+            match ev[0] {
+                compositor::EVT_FOCUS_GAINED => focus_gained(st, win_id, pending_cbs),
+                compositor::EVT_FOCUS_LOST => focus_lost(st, win_id, pending_cbs),
+                compositor::EVT_WINDOW_CLOSE => {
+                    close_requested(st, win_id, pending_cbs, windows_to_close)
+                }
+
+                compositor::EVT_MOUSE_MOVE => {
+                    pointer_moved(st, win_id, comp_window_id, ev, pending_cbs)
+                }
+
+                compositor::EVT_MOUSE_DOWN => button_pressed(st, win_id, ev, pending_cbs),
+
+                compositor::EVT_MOUSE_UP => {
+                    button_released(st, wi, comp_window_id, ev, pending_cbs)
+                }
+
+                compositor::EVT_KEY_DOWN => key_pressed(st, wi, win_id, ev, pending_cbs),
+
+                compositor::EVT_KEY_UP => key_released(st, win_id, ev, pending_cbs),
+
+                compositor::EVT_MOUSE_SCROLL => wheel_turned(st, win_id, ev, pending_cbs),
+
+                compositor::EVT_RESIZE => resized(st, wi, win_id, ev, pending_cbs),
+
+                crate::title_actions::EVT_TITLE_ACTION => {
+                    title_action(st, win_id, ev, pending_cbs)
+                }
+
+                compositor::EVT_WINDOW_MOVED => moved(st, wi, ev),
+
+                compositor::EVT_WINDOW_MAXIMIZED => {
+                    let event = if ev[2] != 0 { control::EVENT_MAXIMIZED } else { control::EVENT_RESTORED };
+                    fire_event_callback(&st.controls, win_id, event, pending_cbs);
+                }
+
+                compositor::EVT_FULLSCREEN_ENTER => {
+                    fullscreen_entered(st, wi, win_id, comp_window_id, ev, pending_cbs)
+                }
+
+                compositor::EVT_FULLSCREEN_EXIT => {
+                    fullscreen_left(st, wi, win_id, pending_cbs)
+                }
+
+                compositor::EVT_FRAME_ACK => {
+                    // VSync callback: compositor has composited our frame to screen.
+                    // Clear back-pressure so we can present the next frame.
+                    if wi < st.comp_windows.len() {
+                        st.comp_windows[wi].frame_presented = false;
+                    }
+                }
+
+                compositor::EVT_MENU_ITEM => menu_item(st, win_id, ev, pending_cbs),
+
+                compositor::EVT_DRAG_ENTER => drag_entered(st, win_id, comp_window_id, ev),
+
+                compositor::EVT_DRAG_OVER => drag_over(st, win_id, ev, pending_cbs),
+
+                compositor::EVT_DRAG_LEAVE => drag_left(st, pending_cbs),
+
+                compositor::EVT_DROP => dropped(st, ev, pending_cbs),
+
+                compositor::EVT_DRAG_FEEDBACK => drag_feedback(st, comp_window_id, ev),
+
+                compositor::EVT_DRAG_END => drag_ended(st, comp_window_id, ev, pending_cbs),
+
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The window gets the keys now.
-pub(crate) fn focus_gained(
+fn focus_gained(
     st: &mut AnyuiState,
     win_id: ControlId,
     pending_cbs: &mut Vec<PendingCallback>,
@@ -22,7 +171,7 @@ pub(crate) fn focus_gained(
 }
 
 /// Another window gets the keys now.
-pub(crate) fn focus_lost(
+fn focus_lost(
     st: &mut AnyuiState,
     win_id: ControlId,
     pending_cbs: &mut Vec<PendingCallback>,
@@ -40,7 +189,7 @@ pub(crate) fn focus_lost(
 }
 
 /// The user closes the window.
-pub(crate) fn close_requested(
+fn close_requested(
     st: &mut AnyuiState,
     win_id: ControlId,
     pending_cbs: &mut Vec<PendingCallback>,
@@ -70,7 +219,7 @@ pub(crate) fn close_requested(
 }
 
 /// The window has a new size.
-pub(crate) fn resized(
+fn resized(
     st: &mut AnyuiState,
     wi: usize,
     win_id: ControlId,
@@ -110,7 +259,7 @@ pub(crate) fn resized(
 }
 
 /// A button in the title bar was pressed.
-pub(crate) fn title_action(
+fn title_action(
     st: &mut AnyuiState,
     win_id: ControlId,
     ev: &[u32; 5],
@@ -130,7 +279,7 @@ pub(crate) fn title_action(
 }
 
 /// The window is at a new place.
-pub(crate) fn moved(st: &mut AnyuiState, wi: usize, ev: &[u32; 5]) {
+fn moved(st: &mut AnyuiState, wi: usize, ev: &[u32; 5]) {
     // Compositor moved the window's frame (drag-end, "move
     // to other monitor" menubar button, maximize/restore,
     // tile, snap, …). Cache the new frame position on the
@@ -155,7 +304,7 @@ pub(crate) fn moved(st: &mut AnyuiState, wi: usize, ev: &[u32; 5]) {
 }
 
 /// The window fills the screen now.
-pub(crate) fn fullscreen_entered(
+fn fullscreen_entered(
     st: &mut AnyuiState,
     wi: usize,
     win_id: ControlId,
@@ -202,7 +351,7 @@ pub(crate) fn fullscreen_entered(
 }
 
 /// The window goes back to the size it had before.
-pub(crate) fn fullscreen_left(
+fn fullscreen_left(
     st: &mut AnyuiState,
     wi: usize,
     win_id: ControlId,
@@ -236,7 +385,7 @@ pub(crate) fn fullscreen_left(
 }
 
 /// An entry of the menu bar was chosen.
-pub(crate) fn menu_item(
+fn menu_item(
     st: &mut AnyuiState,
     win_id: ControlId,
     ev: &[u32; 5],
