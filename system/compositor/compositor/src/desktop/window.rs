@@ -2265,8 +2265,11 @@ impl Desktop {
 
     /// Apply work-area limits to auto-placed, decorated windows. Explicitly
     /// placed windows (including hidden tools) retain their requested size.
+    ///
+    /// A window without a wish opens on the screen where its program is used.
     fn initial_window_bounds(
         &self,
+        app_tid: u32,
         raw_x: u16,
         raw_y: u16,
         w: u32,
@@ -2284,7 +2287,21 @@ impl Desktop {
             return (centered.0, centered.1, None);
         }
         let resize = flags & WIN_FLAG_NOT_RESIZABLE == 0;
-        let placed = super::work_area::place(self.work_area(), centered, w, h, resize);
+        let used = self.windows.iter()
+            .find(|win| Some(win.id) == self.focused_window && win.owner_tid == app_tid)
+            .map(|win| self.compositor.output_at(win.x + win.content_width as i32 / 2, win.y))
+            .filter(|screen| !screen.primary);
+        let (area, centered) = match used {
+            Some(o) => {
+                let middle = |start: i32, room: u32, size: u32| start + (room as i32 - size as i32) / 2;
+                (
+                    Rect::new(o.virtual_x, o.virtual_y, o.fb_width, o.fb_height),
+                    (middle(o.virtual_x, o.fb_width, w), middle(o.virtual_y, o.fb_height, h)),
+                )
+            }
+            None => (self.work_area(), centered),
+        };
+        let placed = super::work_area::place(area, centered, w, h, resize);
         let size = (placed.width != w || placed.height != h).then_some((
             placed.width,
             placed.height.saturating_sub(if decorated { title_bar_height() } else { 0 }).max(1),
@@ -2348,7 +2365,7 @@ impl Desktop {
             content_h + title_bar_height()
         };
 
-        let (x, y, startup_resize) = self.initial_window_bounds(raw_x, raw_y, content_w, full_h, flags);
+        let (x, y, startup_resize) = self.initial_window_bounds(app_tid, raw_x, raw_y, content_w, full_h, flags);
 
         let layer_id = self.compositor.add_layer(x, y, content_w, full_h, false);
 
@@ -2533,7 +2550,7 @@ impl Desktop {
             content_h + title_bar_height()
         };
 
-        let (x, y, startup_resize) = self.initial_window_bounds(raw_x, raw_y, content_w, full_h, flags);
+        let (x, y, startup_resize) = self.initial_window_bounds(app_tid, raw_x, raw_y, content_w, full_h, flags);
 
         let layer_id = self
             .compositor
