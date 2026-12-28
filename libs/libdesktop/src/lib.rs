@@ -14,4 +14,5 @@ pub mod label;
 pub mod menu_icons;
 pub mod program_start;
 pub mod title_actions;
+pub mod uri_list;
 pub mod window_previews;
