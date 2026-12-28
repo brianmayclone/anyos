@@ -8,6 +8,7 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case tab-drop with --kernel for a drop inside one tabbed window.
 Use --case sort-input with --kernel for real table header clicks.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
 --kernel with --case amount-input to enter a valid and invalid amount.
@@ -180,10 +181,11 @@ def panel_input(guest):
     print("PASS guest alert, canceled open and file copy through open/save dialogs", flush=True)
 
 
-def window_input(guest):
+def window_input(guest, same_window=False):
     from mxe_native_arm64 import image
     image.sign_in(guest)
-    guest.enter("mxe run /probe window-input")
+    case = "tab-drop" if same_window else "window-input"
+    guest.enter("mxe run /probe " + case)
     guest.wait(b"windows ready", 40)
     time.sleep(.8)
 
@@ -203,9 +205,10 @@ def window_input(guest):
     # Relative to screen centre, the toolbar button is at (-270, -100).
     move(-90, -33, 3)
     click(b"toolbar clicked")
-    move(98, -1, 5)
+    # In a single window the tabs sit below the 40-point toolbar.
+    move(98, 7 if same_window else -1, 5)
     click(b"inbox opened")
-    move(-85, 26, 4)
+    move(-85, 16 if same_window else 26, 4)
     guest.send("mouse_button 1")
     try:
         time.sleep(.25)
@@ -216,16 +219,18 @@ def window_input(guest):
     finally:
         time.sleep(.3)
         guest.send("mouse_button 0")
-    guest.wait(b"source closed", 15)
-    print("PASS guest cross-window drop and source close", flush=True)
+    guest.wait(b"local drop complete" if same_window else b"source closed", 15)
     time.sleep(.6)
-    move(-54, -104, 1)
+    move(-54, -64 if same_window else -104, 1)
+    if same_window:
+        click(b"overview restored")
+        move(-90, -9, 4)
     guest.send("mouse_button 1")
     time.sleep(.2)
     guest.send("mouse_button 0")
-    if b"PASS window-input" not in guest.wait(guest.done, 20):
-        raise RuntimeError("destination tab did not switch after the source closed")
-    print("PASS guest destination tab after source close", flush=True)
+    if f"PASS {case}".encode() not in guest.wait(guest.done, 20):
+        raise RuntimeError(f"post-drop checks failed for {case}")
+    print(f"PASS guest {case} drop and tab switch", flush=True)
 
 
 def collection_input(guest):
@@ -299,7 +304,8 @@ def sort_input(guest):
     print("PASS guest header sorting, numeric order and tie breaking", flush=True)
 
 
-GUEST_CASES = {"sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
+GUEST_CASES = {"tab-drop": lambda guest: window_input(guest, same_window=True),
+               "sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}
 
 

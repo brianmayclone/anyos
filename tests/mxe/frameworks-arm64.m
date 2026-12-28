@@ -537,22 +537,23 @@ static int tables(void) {
 @end
 
 // The destination only accepts the source in this process. No general pasteboard.
-static int windowInput(void) {
+static int windowInput(BOOL sameWindow) {
     [NSApplication sharedApplication];
     NSRect frame = NSMakeRect(0, 0, 280, 240);
-    NSWindow *source = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+    NSRect sourceFrame = sameWindow ? NSMakeRect(0, 0, 600, 240) : frame;
+    NSWindow *source = [[NSWindow alloc] initWithContentRect:sourceFrame styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
-    NSWindow *destination = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+    NSWindow *destination = sameWindow ? source : [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
     source.releasedWhenClosed = destination.releasedWhenClosed = NO;
     source.title = @"Samples";
-    destination.title = @"Collection";
+    if (!sameWindow) destination.title = @"Collection";
     SampleSource *sample = [[SampleSource alloc] initWithFrame:NSMakeRect(0, 0, 280, 200)];
     [source.contentView addSubview:sample];
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"SampleTools"];
     toolbar.delegate = sample;
     source.toolbar = toolbar;
-    NSTabView *tabs = [[NSTabView alloc] initWithFrame:frame];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSOffsetRect(frame, sameWindow ? 320 : 0, 0)];
     NSTabViewItem *overview = [[NSTabViewItem alloc] initWithIdentifier:@"overview"];
     overview.label = @"Overview";
     overview.view = [[NSView alloc] initWithFrame:tabs.contentRect];
@@ -567,22 +568,25 @@ static int windowInput(void) {
     [destination.contentView addSubview:tabs];
     NSRect screen = NSScreen.mainScreen.frame;
     [source setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 300, NSMidY(screen) + 148)];
-    [destination setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) + 20, NSMidY(screen) + 148)];
-    [destination makeKeyAndOrderFront:nil];
+    if (!sameWindow) {
+        [destination setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) + 20, NSMidY(screen) + 148)];
+        [destination makeKeyAndOrderFront:nil];
+    }
     [source makeKeyAndOrderFront:nil];
-    [destination display];
+    if (!sameWindow) [destination display];
     [source display];
     if (!source.visible || !destination.visible || tabs.selectedTabViewItem != overview ||
-        source.windowNumber == destination.windowNumber || !toolbar.visible || target.window) return 160;
+        (source.windowNumber == destination.windowNumber) != sameWindow || !toolbar.visible || target.window) return 160;
     if (!awaitInput("windows ready", ^BOOL{ return sample.actions == 1; })) return 161;
     if (!awaitInput("toolbar clicked", ^BOOL{ return tabs.selectedTabViewItem == inbox && destination.keyWindow; })) return 162;
     if (target.window != destination || overview.view.window) return 163;
     if (!awaitInput("inbox opened", ^BOOL{ return sample.finished && target.drops == 1; })) return 164;
     if (sample.operation != NSDragOperationCopy || sample.actions != 1) return 165;
-    [source close];
-    if (source.visible || !destination.visible) return 166;
-    if (!awaitInput("source closed", ^BOOL{ return tabs.selectedTabViewItem == overview && destination.keyWindow; })) return 167;
+    if (!sameWindow) [source close];
+    if (source.visible != sameWindow || !destination.visible) return 166;
+    if (!awaitInput(sameWindow ? "local drop complete" : "source closed", ^BOOL{ return tabs.selectedTabViewItem == overview && destination.keyWindow; })) return 167;
     if (target.window || overview.view.window != destination) return 168;
+    if (sameWindow && !awaitInput("overview restored", ^BOOL{ return sample.actions == 2; })) return 169;
     [destination close];
     return 0;
 }
@@ -975,7 +979,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
         if (!strcmp(argv[1], "resize-input")) result = resizeInput();
         if (!strcmp(argv[1], "panel-input")) result = panelInput();
-        if (!strcmp(argv[1], "window-input")) result = windowInput();
+        if (!strcmp(argv[1], "window-input")) result = windowInput(NO);
+        if (!strcmp(argv[1], "tab-drop")) result = windowInput(YES);
         if (!strcmp(argv[1], "sort-input")) result = sortInput();
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
