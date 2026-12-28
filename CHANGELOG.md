@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- A new [Notepad++ test](docs/wxe/portable-apps.md#notepad-converter) verifies that the bundled Converter saves text as hexadecimal and converts it back after an application restart under WXE (#786).
+
 - The [Windows fullscreen test](docs/wxe/directx.md#fullscreen-mode-changes) now requests a display mode change when creating and resizing the swap chain (#2437).
 
 - A [Win64 file search test](docs/wxe/dlls.md#win64-search-errors) reproduces a missing `ENOENT` at the end of a search and when no file matches (#2562).

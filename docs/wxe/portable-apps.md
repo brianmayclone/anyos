@@ -8,7 +8,7 @@ separately from individual Windows API fixes.
 | --- | --- | --- |
 | [7-Zip Extra 26.06](https://www.7-zip.org/download.html) | The console program lists codecs and completes an LZMA2 archive round trip with [default threading](https://github.com/brianmayclone/anyos/issues/747) and `-mmt1`. A separate program verifies the Unicode filename and every byte. | The graphical file manager requires a separate test. |
 | [SumatraPDF 3.6.1](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | The viewer [renders a two-page file](https://github.com/brianmayclone/anyos/issues/767). [Page Down, Home and End](https://github.com/brianmayclone/anyos/issues/777) switch between pages with distinct text and graphics. The [toolbar zoom test](#repeat-the-sumatrapdf-test) passed in the anyOS 0.6.7900 VM. | Ctrl+Minus had no visible effect. Toolbar rendering is incomplete. [File watching](https://github.com/brianmayclone/anyos/issues/768) still needs verification. |
-| [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/releases) | The portable build creates `langs.xml`, initializes tabs, opens [modeless dialogs](https://github.com/brianmayclone/anyos/issues/48) and installs [thread-local hooks](https://github.com/brianmayclone/anyos/issues/785). | Startup stops at [NppConverter](https://github.com/brianmayclone/anyos/issues/786). With optional plugins omitted, the [toolbar](https://github.com/brianmayclone/anyos/issues/793) initializes and the [main window](https://github.com/brianmayclone/anyos/issues/797) shows the first document tab. [Editor layout and input](https://github.com/brianmayclone/anyos/issues/800) still need work. |
+| [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/releases) | The portable build creates `langs.xml`, initializes tabs, opens [modeless dialogs](https://github.com/brianmayclone/anyos/issues/48) and installs [thread-local hooks](https://github.com/brianmayclone/anyos/issues/785). The [bundled Converter](#notepad-converter) converted selected text to hex and back on anyOS 0.6.7900. | Earlier builds stopped at [NppConverter](https://github.com/brianmayclone/anyos/issues/786). The earlier [toolbar](https://github.com/brianmayclone/anyos/issues/793) and [main window](https://github.com/brianmayclone/anyos/issues/797) tests omitted optional plugins. [Editor layout and input](https://github.com/brianmayclone/anyos/issues/800) still need work. |
 | [WinMerge 2.16.60.2](https://winmerge.org/downloads/) | Compares two text files, copies a difference and saves. | [Folder comparison](#winmerge-folder-comparison) failed twice in the anyOS 0.6.7900 VM. Picture comparison is untested. |
 
 ## Shared guest setup
@@ -45,6 +45,29 @@ the fixture, creates a new archive, tests it and extracts it again. A
 The runner retains diagnostic logs under the build directory and removes
 the temporary disk after the run. Omit `--default-threads` to restrict
 compression to a single thread.
+
+## Notepad++ Converter
+
+The [test](../../tests/compat/windows_nppconverter.py) uses the complete
+[Notepad++ 8.9.9.1 portable x64 ZIP](https://notepad-plus-plus.org/downloads/v8.9.9.1/)
+on the 1024 × 768 compatibility desktop at 100% scale. On the host, it
+checks the archive SHA-256 and compares all 221 extracted files with
+their ZIP entries before creating the private overlay.
+
+```sh
+python3 tests/compat/windows_nppconverter.py /path/to/npp.8.9.9.1.portable.x64.zip
+```
+
+In the anyOS 0.6.7900 VM (`22acbee0c433`), the menu and toolbar appeared
+with the bundled plugins present. Selecting `ABC` and choosing **Plugins →
+Converter → ASCII -> HEX** produced `414243`. After Ctrl+S and Alt+F4,
+the native guest reader verified all six bytes and the file length.
+The test reopened the same file in a second Notepad++ process, selected
+all six characters and chose **HEX -> ASCII**. The saved file contained
+exactly three bytes, `ABC`. Both processes loaded `NppConverter.dll`
+and exited with status 0. Both used `-nosession` in the same running VM.
+The test covers the two menu commands, leaving the conversion panel
+and session restoration untested.
 
 ## WinMerge folder comparison
 
