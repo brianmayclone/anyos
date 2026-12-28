@@ -349,3 +349,16 @@ It needs no Internet. Two messages offer to save a copy.
 process and kills itself, after four seconds or when its window closes. After four seconds the
 report has to appear in the same window (`report shown`) and close with it. If the window closes
 earlier, the app has to end at once, without a new start.
+
+## Android files after an ISO upgrade
+
+On private VM disks, upgrade each previous installation and cold boot the
+result. Check the system version and compare the entire first line of
+`/System/share/axe/android.list` with `/System/var/lxe/rootfs/opt/axe/version`.
+Keep a distinct synthetic file in each of the test account's 2FAS and microG
+data folders and compare their contents after unpacking.
+
+Both upgrades from 0.5.7570 and 0.6.7867 to 0.6.7945 passed these checks.
+The files survived in the administrator's test account. The test did not
+exercise an app import or migrate real accounts. For interrupted unpacking
+and insufficient space, see [the separate recovery tests](../compat/axe_unpack.py).
