@@ -37,8 +37,9 @@ H SendMessageW(H,u32,H,H);
 
 typedef struct {
     H h, proc, front, user, instance, parent, id;
-    u32 serial, tid, style, ex, bytes;
+    u32 serial, tid, style, ex, bytes, atom;
     int erased, destroying, wide;
+    const u16 *class_name;
     unsigned char *extra;
     struct Subclass64 *subclasses;
     H subclass_order, subclass_cursor;
@@ -63,7 +64,19 @@ API H BeginPaint(H, void *);
 API int EndPaint(H, const void *);
 #include "../win32/erase64.h"
 
-u32 wxe_owner(H h) { return h ? WxeWindowOwner(h) : 0; }
+u32 wxe_owner(H h) {
+    if (!h) return 0;
+    u32 tid = WxeWindowOwner(h);
+    if (!tid) {
+        // Built-in child controls are owned by the desktop and have no
+        // registered procedure in the kernel window table.
+        enter();
+        Window64 *b = binding(h);
+        if (b && b->class_name) tid = b->tid;
+        leave();
+    }
+    return tid;
+}
 API u32 GetWindowThreadProcessId(H h, u32 *pid) {
     u32 tid = wxe_owner(h);
     if (pid) *pid = tid ? GetCurrentProcessId() : 0;
@@ -116,10 +129,33 @@ API int SetWindowLong##suffix(H h,int i,int p) { return (int)window_long(h,i,p,1
 LONG_API(A)
 LONG_API(W)
 
+#include "../win32/desktop_window.h"
+#define MESSAGE_ONLY (UINTPTR_MAX - 2)
+IMPORT u32 WxeWindowClassAtom(H, int);
+IMPORT int WxeIsWindowEnabled(H);
+API H GetDesktopWindow(void) { return DESKTOP_WINDOW; }
+static H child_parent(const Window64 *b) {
+    return (b->style & 0x40000000u) ? b->parent : 0;
+}
+// GetAncestor already holds the table lock for its local lookup.
+static u32 raw_owner(H h) { return WxeWindowOwner(h); }
+
+// Kernel removal precedes WM_DESTROY and WM_NCDESTROY. The class name
+// remains available until the final callback returns.
+u32 wxe_departing_atom(H h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 atom = b && b->destroying ? b->atom : 0;
+    leave();
+    return atom;
+}
+#include "window_queries.h"
+
 static int attach(H h, const H *cs, int wide) {
     u32 bytes;
     H icon;
     H proc = wxe_class_info(h, &bytes, &icon);
+    u32 atom = WxeWindowClassAtom(h, 1);
     if (!proc || bytes > 65535) return fail(1400);
     unsigned char *extra = bytes ? malloc(bytes) : NULL;
     if (bytes && !extra) return fail(8);
@@ -128,7 +164,7 @@ static int attach(H h, const H *cs, int wide) {
     Window64 *b = binding(0);
     if (!b) { leave(); free(extra); return fail(1158); }
     if (!++generation) ++generation;
-    *b = (Window64){.h=h, .proc=proc, .serial=generation, .tid=me(), .wide=wide,
+    *b = (Window64){.h=h, .proc=proc, .serial=generation, .atom=atom, .tid=me(), .wide=wide,
         .extra=extra, .bytes=bytes, .instance=cs[1], .id=cs[2], .parent=cs[3],
         .style=(u32)cs[6], .ex=(u32)cs[9]};
     leave();
@@ -138,6 +174,13 @@ static void detach(H h) {
     wxe_queue_destroy(h);
     wxe_gdi_destroy(h);
     enter();
+    // The host removes native descendants with their parent. Resolve all
+    // links before clearing any slots, including nested controls.
+    unsigned char removed[WINDOWS] = {0};
+    for (unsigned i = 0; i < WINDOWS; ++i)
+        if (windows[i].class_name && child_locked(h, windows[i].h)) removed[i] = 1;
+    for (unsigned i = 0; i < WINDOWS; ++i)
+        if (removed[i]) windows[i] = (Window64){0};
     Window64 *b = binding(h);
     if (b) {
         while (b->subclasses) unlink_subclass(&b->subclasses);
@@ -169,10 +212,24 @@ static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
     if (!h) return 0;
     H cs[10];
     WindowProc64 proc = (WindowProc64)WxeCreateProc(h, cs);
-    if (!proc) return h; // anyUI built-in control
+    if (!proc) {
+        const u16 *name = control_class(cls, wide);
+        if (!name || !(style & 0x40000000u)) return h;
+        enter();
+        Window64 *b = binding(0);
+        if (b) *b = (Window64){.h=h, .tid=me(), .wide=wide, .class_name=name,
+            .parent=parent, .style=style, .ex=ex, .id=menu, .instance=instance};
+        leave();
+        if (!b) { WxeDestroyWindow(h); return fail(1158); }
+        return h;
+    }
     if (!attach(h, cs, wide)) { WxeDestroyWindow(h); return 0; }
     int accepted = !!proc(h, 0x81, 0, (H)cs); // WM_NCCREATE
     if (!accepted || (u32)proc(h, 1, 0, (H)cs) == UINT32_MAX) {
+        enter();
+        Window64 *b = binding(h);
+        if (b) b->destroying = 1;
+        leave();
         if (WxeDestroyWindow(h)) {
             if (accepted) proc(h, 2, 0, 0);
             proc(h, 0x82, 0, 0);

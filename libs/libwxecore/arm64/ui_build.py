@@ -5,6 +5,7 @@ from gdi_build import build_gdi
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
+    'RelatedWindow': 'RELATED_WINDOW', 'IsWindowEnabled': 'IS_ENABLED',
     'ClipboardSequenceNumber': 'CLIPBOARD_SEQUENCE', 'ClipboardText': 'CLIPBOARD_TEXT',
     'RegisterClassA': 'REGISTER', 'RegisterClassW': 'REGISTER_W',
     'CreateWindowExA': 'CREATE_A', 'CreateWindowExW': 'CREATE_W',
@@ -19,6 +20,7 @@ UI = {
     'GetSysColor': 'SYSTEM_COLOR', 'DrawTextMask': 'DRAW_TEXT',
 }
 FORWARD = {
+    'GetForegroundWindow': 'GET_FOREGROUND', 'GetTopWindow': 'TOP_WINDOW',
     'UnregisterClassW': 'UNREGISTER_W', 'UnregisterClassA': 'UNREGISTER_A',
     'GetWindowRect': 'GET_WINDOW_RECT', 'GetSystemMetrics': 'METRICS',
     'GetParent': 'GET_PARENT', 'IsWindowVisible': 'IS_VISIBLE',
@@ -32,19 +34,20 @@ FORWARD = {
 }
 GDI = 'GetDC GetWindowDC ReleaseDC FillRect FrameRect InvertRect GetSysColorBrush DrawTextA DrawTextW DrawTextExW'
 SUBCLASS = 'SetWindowSubclass GetWindowSubclass RemoveWindowSubclass DefSubclassProc'
-CLASSES = 'RegisterClassExW RegisterClassExA RegisterClassW RegisterClassA'
+CLASSES = 'GetClassNameA GetClassNameW RegisterClassExW RegisterClassExA RegisterClassW RegisterClassA'
 
 
 def ui_services(repo):
     source = (repo / 'libs/libwxeui/src/lib.rs').read_text()
     ids = dict(re.findall(r'^pub const (\w+): u32 = (0x[\da-f]+);', source, re.M))
     numbers = {'Wxe' + k: int(ids[v], 16) for k, v in (UI | FORWARD).items()}
-    numbers.update(WxeKeyboardLayout=0x2a5, WxeWaitNews=0x333, WxeTell=0x334, WxeMapViewOfFile=0x26e,
+    numbers.update(WxePeers=0x317, WxeKeyboardLayout=0x2a5, WxeWaitNews=0x333, WxeTell=0x334, WxeMapViewOfFile=0x26e,
                    WxeUnmapViewOfFile=0x26f)
     return numbers
 
 
 def build_ui(work, src, cc, run, thunks, dll):
+    window_queries(work, src)
     exports = build_gdi(work, src, cc)
     dll('gdi32', 'gdi', exports, ['kernel32', 'ntdll'])
     # Select registration and class storage from the shared PE32+ unit.
@@ -60,7 +63,7 @@ def build_ui(work, src, cc, run, thunks, dll):
         work / 'wc.bc', '-o', work / 'class.bc')
     run(*cc, work / 'class.bc', '-o', work / 'class.obj')
     for unit in ('window', 'messages', 'controls'):
-        run(*cc, src / 'arm64' / (unit + '.c'), '-o', work / (unit + '.obj'))
+        run(*cc, '-I', work, src / 'arm64' / (unit + '.c'), '-o', work / (unit + '.obj'))
     thunks(work, 'ui-forward', FORWARD, prefix='Wxe')
     # Distinct internal names keep references from binding to the same DLL.
     def aliases(unit, names):
@@ -100,3 +103,35 @@ def build_layouts(work, src, cc, run, dll):
     for name, language in [('kbdus', 'Us'), ('kbdgr', 'German'), ('kbdsg', 'Swiss'),
                            ('kbdfr', 'French'), ('kbdpl1', 'Polish')]:
         dll(name, 'layout', 'KbdLayerDescriptor=WxeKeyboard' + language, ['user32', 'kernel32', 'ntdll'])
+
+
+def window_queries(work, src):
+    """Reuse the PE32+ class store and the window table owned by ARM64 USER32."""
+    shared = src / 'win32'
+
+    def part(file, first, after):
+        text = (shared / file).read_text()
+        start = text.index(first)
+        return text[start:text.index(after, start)]
+
+    # Only the read-only peer metadata query is needed for class and owner
+    # lookups. The kernel checks the caller and resolves the window handle.
+    messages = 'messages.c'
+    ancestor = part(messages, 'uintptr_t WIN(GetAncestor,', '// DragAcceptFiles')
+    ancestor = ancestor.replace('#ifdef _M_X64', '#ifdef _WIN64')
+    # No cross-process embedding on ARM64. Local WS_CHILD links live in
+    # Window64.parent throughout the lifetime of the window.
+    ancestor = ancestor.replace('    sync_container(hwnd);', '')
+    ancestor = ancestor.replace('window->style | (window->child_of ? 0x40000000u : 0)', 'window->style')
+    queries = [
+        part('controls64.h', 'enum { CONTROL_NAMES', '// Document windows of an MDI client'),
+        part('peers.h', 'typedef struct {', '// Requests to the thread'),
+        part('peers.h', 'DISPATCH_IMPORT uint64_t WxePeers', 'static int peer_submit('),
+        part('peers.h', 'static int peer_info(', 'static size_t text_bytes('),
+        part('window64.h', 'int WIN(IsIconic,', 'int WIN(IsWindow,'),
+        part('dialog64.h', 'int WIN(IsWindowEnabled,', 'int WIN(EnableWindow,'),
+        part('window_info64.h', 'DISPATCH_IMPORT uintptr_t WxeRelatedWindow', '// The most recently created'),
+        part(messages, 'static int child_locked(', '#ifdef _M_IX86\nu32 __stdcall GetForegroundWindow'),
+        ancestor,
+    ]
+    (work / 'window_queries.h').write_text('\n'.join(queries))

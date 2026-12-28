@@ -162,6 +162,7 @@ IMPORTS = {
             GlobalAlloc GlobalFree GlobalLock GlobalSize GlobalUnlock WideCharToMultiByte
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
         "ntdll.dll": set("""
+            WxePeers WxeRelatedWindow WxeIsWindowEnabled WxeGetForegroundWindow WxeGetTopWindow
             WxeKeyboardLayout WxeClipboardSequenceNumber WxeClipboardText WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
             WxeDestroyWindow WxeGetClientRect WxeGetCursorPos WxeGetDlgItem WxeGetDpiForSystem
             WxeGetDpiForWindow WxeGetFocus WxeGetParent WxeGetSysColor WxeGetSystemMetrics
@@ -171,7 +172,7 @@ IMPORTS = {
             WxeSetFocus WxeSetWindowTextA WxeSetWindowTextW WxeShowWindow WxeTell
             WxeTranslateMessage WxeTryMessage WxeUnregisterClassA WxeUnregisterClassW
             WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
-            WxeWindowProc memcpy memset""".split()),
+            WxeWindowProc memcmp memcpy memset""".split()),
         "ucrtbase.dll": {"free", "malloc"},
     },
     "comctl32.dll": {
@@ -182,6 +183,8 @@ IMPORTS = {
     "wxe-window.exe": {
         "ntdll.dll": {"WxeClipboardText"},
         "user32.dll": set("""
+            GetClassNameW GetClassNameA GetDesktopWindow IsWindowEnabled IsZoomed GetWindow
+            GetAncestor IsChild IsIconic GetForegroundWindow GetTopWindow
             OpenClipboard EmptyClipboard SetClipboardData CloseClipboard IsClipboardFormatAvailable
             BeginPaint CreateWindowExW DefSubclassProc DefWindowProcW DestroyWindow
             DispatchMessageW EndPaint FillRect GetMessageW GetWindowSubclass KillTimer
@@ -189,7 +192,7 @@ IMPORTS = {
             SetTimer SetWindowSubclass ShowWindow TranslateMessage UpdateWindow""".split()),
         "kernel32.dll": set("""
             CloseHandle CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
-            GlobalAlloc GlobalLock GlobalUnlock GetModuleHandleW WaitForSingleObject""".split()),
+            GlobalAlloc GlobalLock GlobalUnlock GetLastError GetModuleHandleW WaitForSingleObject""".split()),
         "gdi32.dll": {"CreateSolidBrush", "DeleteObject", "TextOutW"},
         "comctl32.dll": {"InitCommonControlsEx"},
     },
@@ -579,6 +582,8 @@ def check_services(path):
     services.update(WxeNamedPrincipal=0x310, WxeListDirectory=0x31a, WxeCreateFileW=0x106, WxeWriteConsoleW=0x210, WxeGetEnvironmentVariableW=0x221,
                     WxeSetEvent=0x271, WxeTlsAlloc=0x275, WxeWaitCondition=0x281, WxeReadFile=0x2b9,
                     WxeWriteFile=0x2ba, WxeEnvironmentBlock=0x2d9, WxeWaitWord=0x331, WxeWakeWord=0x332)
+    services.update(WxePeers=0x317, WxeRelatedWindow=0x162, WxeIsWindowEnabled=0x148,
+                    WxeGetForegroundWindow=0x163, WxeGetTopWindow=0x161)
     services.update(WxeRegisterClassW=0x11b, WxeCreateWindowExW=0x112, WxeCreateProc=0x11c,
                     WxeWindowProc=0x12d, WxeGetSurface=0x118, WxeSetDIBitsToDevice=0x115,
                     WxeKeyboardLayout=0x2a5, WxeClipboardSequenceNumber=0x174, WxeClipboardText=0x18c, WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,

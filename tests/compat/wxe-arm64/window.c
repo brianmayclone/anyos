@@ -165,6 +165,87 @@ static void clipboard(HANDLE hwnd) {
         if (native[i] != L"ARM\n64"[i]) ExitProcess(94);
 }
 
+IMPORT DWORD GetLastError(void);
+IMPORT int GetClassNameW(HANDLE, WCHAR *, int);
+IMPORT int GetClassNameA(HANDLE, char *, int);
+IMPORT HANDLE GetDesktopWindow(void);
+IMPORT int IsWindowEnabled(HANDLE);
+IMPORT int IsZoomed(HANDLE);
+IMPORT HANDLE GetWindow(HANDLE, DWORD);
+IMPORT HANDLE GetAncestor(HANDLE, DWORD);
+IMPORT int IsChild(HANDLE, HANDLE);
+IMPORT int IsIconic(HANDLE);
+IMPORT HANDLE GetForegroundWindow(void);
+IMPORT HANDLE GetTopWindow(HANDLE);
+
+static void class_name(HANDLE window, const WCHAR *expected, DWORD failure) {
+    WCHAR wide[32];
+    char ansi[32];
+    int length = 0;
+    while (expected[length]) ++length;
+    if (GetClassNameW(window, wide, 32) != length ||
+        GetClassNameA(window, ansi, 32) != length) ExitProcess(failure);
+    for (int i = 0; i <= length; ++i)
+        if (wide[i] != expected[i] || ansi[i] != expected[i]) ExitProcess(failure);
+    // Capacity includes the NUL. The first element beyond it stays intact.
+    wide[4] = 0x1234;
+    ansi[4] = '!';
+    if (GetClassNameW(window, wide, 4) != 3 || wide[3] || wide[4] != 0x1234 ||
+        GetClassNameA(window, ansi, 4) != 3 || ansi[3] || ansi[4] != '!') ExitProcess(failure + 1);
+    for (int i = 0; i < 3; ++i)
+        if (wide[i] != expected[i] || ansi[i] != expected[i]) ExitProcess(failure + 1);
+}
+
+static LRESULT child_proc(HANDLE h, DWORD m, WPARAM w, LPARAM l) {
+    // Destroying the child must not post WM_QUIT for its parent.
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void hierarchy(HANDLE window, const WNDCLASSEXW *wc) {
+    enum { GA_PARENT = 1, GA_ROOT = 2, GA_ROOTOWNER = 3, GW_OWNER = 4, GW_CHILD = 5 };
+    HANDLE desktop = GetDesktopWindow();
+    if (!desktop || desktop == window || GetDesktopWindow() != desktop) ExitProcess(100);
+    class_name(desktop, L"#32769", 101);
+    class_name(window, wc->name, 103);
+    if (!IsWindowEnabled(window) || IsZoomed(window) || IsIconic(window)) ExitProcess(105);
+    if (GetAncestor(window, GA_PARENT) != desktop || GetAncestor(window, GA_ROOT) != window ||
+        GetAncestor(window, GA_ROOTOWNER) != window || GetWindow(window, GW_OWNER))
+        ExitProcess(106);
+    if (GetAncestor(window, 4) || GetLastError() != 87) ExitProcess(107);
+    if (GetAncestor((HANDLE)-1, GA_ROOT) || GetLastError() != 1400) ExitProcess(123);
+    if (GetWindow(window, 7) || GetLastError() != 87) ExitProcess(108);
+
+    static WNDCLASSEXW child_class;
+    child_class.size = sizeof(child_class);
+    child_class.instance = wc->instance;
+    child_class.proc = child_proc;
+    child_class.name = L"WXEArm64Child";
+    if (!RegisterClassExW(&child_class)) ExitProcess(109);
+    // WS_CHILD | WS_DISABLED, deliberately hidden.
+    HANDLE child = CreateWindowExW(0, child_class.name, L"", 0x48000000, 4, 4, 20, 20,
+                                   window, (HANDLE)31, wc->instance, 0);
+    if (!child || child == window) ExitProcess(110);
+    class_name(child, child_class.name, 111);
+    if (IsWindowEnabled(child) || IsZoomed(child) || IsIconic(child)) ExitProcess(113);
+    if (!IsChild(window, child) || IsChild(child, window) || IsChild(window, window))
+        ExitProcess(114);
+    if (GetAncestor(child, GA_PARENT) != window || GetAncestor(child, GA_ROOT) != window ||
+        GetAncestor(child, GA_ROOTOWNER) != window) ExitProcess(115);
+    if (GetWindow(window, GW_CHILD) != child || GetTopWindow(window) != child ||
+        GetTopWindow(child)) ExitProcess(116);
+    // Focus can belong to another application. A disabled child cannot own it.
+    if (GetForegroundWindow() == child) ExitProcess(117);
+    if (!DestroyWindow(child) || GetWindow(window, GW_CHILD) || GetTopWindow(window) ||
+        IsChild(window, child)) ExitProcess(118);
+
+    HANDLE label = CreateWindowExW(0, L"STATIC", L"label", 0x40000000, 4, 4, 20, 20,
+                                   window, (HANDLE)32, wc->instance, 0);
+    if (!label || !IsChild(window, label) || GetAncestor(label, GA_ROOT) != window)
+        ExitProcess(119);
+    class_name(label, L"Static", 120);
+    if (!DestroyWindow(label) || IsChild(window, label)) ExitProcess(122);
+}
+
 void mainCRTStartup(void) {
     static WNDCLASSEXW wc;
     owner = GetCurrentThreadId();
@@ -176,6 +257,7 @@ void mainCRTStartup(void) {
     HANDLE hwnd = CreateWindowExW(0, wc.name, L"WXE ARM64", 0x00cf0000,
                                   60, 80, 320, 160, 0, 0, wc.instance, 0);
     if (!hwnd) ExitProcess(76);
+    hierarchy(hwnd, &wc);
     clipboard(hwnd);
     DWORD init[] = {8, 0x20};
     WPARAM ref = 0;
