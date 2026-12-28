@@ -1052,8 +1052,10 @@ static void discard(u32 tid, uintptr_t h) {
 }
 #ifdef _M_IX86
 static void power_release_window(uintptr_t);
+#include "device_notify.h"
 static void release_owner(Owner *owner) {
     power_release_window(owner->h);
+    device_release_window(owner->h);
     raw_destroy(owner->h);
     if (owner->resource_bitmap)
         wxe_delete_bitmap(owner->resource_bitmap);
@@ -2347,9 +2349,7 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
         return fail(87);
     if (!ensure_queue())
         return 0;
-#ifdef _M_X64
     device_poll();
-#endif
     if (__atomic_load_n(&wxe_view_observers, __ATOMIC_ACQUIRE))
         wxe_view_poll(me(), GetTickCount());
     int mail = 1;
@@ -2543,9 +2543,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             if (status != 258)
                 return status;
         }
-#ifdef _M_X64
         if ((mask & 0x40) && device_poll()) return n;
-#endif
         if ((mask & 0x40) && wxe_pump_activation()) return n;
         if ((mask & 0x40) && dispatch_sent()) // QS_SENDMESSAGE
             return n;

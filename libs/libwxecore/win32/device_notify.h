@@ -13,6 +13,29 @@ typedef struct {
     int wide, usb;
 } DeviceWatch;
 enum { DEVICE_WATCHES = 64 };
+#ifdef _M_X64
+#define WATCH_TOKEN ((uintptr_t)0x5744000000000000)
+#define WATCH_MASK ((uintptr_t)0xffffffffffff)
+static u32 watch_owner(uintptr_t h) {
+    Window64 *window = h ? binding(h) : NULL;
+    return window ? window->tid : 0;
+}
+static void watch_send(const DeviceWatch *watch, uintptr_t event, uintptr_t data) {
+    control_message(watch->window, 0x219, event, data, watch->wide);
+}
+#else
+#define WATCH_TOKEN ((uintptr_t)0x58000000)
+#define WATCH_MASK ((uintptr_t)0xffffff)
+int __stdcall SendMessageA(u32, u32, u32, u32);
+static u32 watch_owner(uintptr_t h) {
+    const Owner *window = h ? find_window(h) : NULL;
+    return window ? window->tid : 0;
+}
+static void watch_send(const DeviceWatch *watch, uintptr_t event, uintptr_t data) {
+    if (watch->wide) SendMessageW(watch->window, 0x219, event, data);
+    else SendMessageA(watch->window, 0x219, event, data);
+}
+#endif
 static DeviceWatch watches[DEVICE_WATCHES];
 static uintptr_t watch_generation;
 static u32 usb_watch_count;
@@ -30,15 +53,15 @@ static uintptr_t device_watch(uintptr_t h, const DeviceFilter *filter, u32 flags
     uint64_t cursor = usb ? usb_change(0, NULL) : 0;
     if (usb && !cursor) return fail(50);
     enter();
-    Window64 *window = h ? binding(h) : NULL;
-    if (!window) {
+    const u32 owner = watch_owner(h);
+    if (!owner) {
         leave();
         return fail(1400);
     }
     for (unsigned i = 0; i < DEVICE_WATCHES; ++i) {
         if (watches[i].token) continue;
-        uintptr_t token = 0x5744000000000000ull | (++watch_generation << 6) | i;
-        watches[i] = (DeviceWatch){token, h, cursor, window->tid, 0, wide, usb};
+        uintptr_t token = WATCH_TOKEN | ((++watch_generation << 6) & WATCH_MASK) | i;
+        watches[i] = (DeviceWatch){token, h, cursor, owner, 0, wide, usb};
         if (usb) __atomic_add_fetch(&usb_watch_count, 1, __ATOMIC_RELEASE);
         leave();
         return token;
@@ -78,7 +101,7 @@ static void device_release_window(uintptr_t h) {
 
 static void device_deliver(DeviceWatch watch, UsbChange change) {
     if (change.added == USB_TREE_CHANGED) {
-        control_message(watch.window, 0x219, 7, 0, watch.wide); // DBT_DEVNODES_CHANGED
+        watch_send(&watch, 7, 0); // DBT_DEVNODES_CHANGED
         return;
     }
     char path[sizeof USB_PATH];
@@ -92,7 +115,7 @@ static void device_deliver(DeviceWatch watch, UsbChange change) {
         for (unsigned i = 0; i < sizeof path; ++i) packet.name.w[i] = path[i];
     else
         __builtin_memcpy(packet.name.a, path, sizeof path);
-    control_message(watch.window, 0x219, change.added ? 0x8000 : 0x8004, (uintptr_t)&packet, watch.wide);
+    watch_send(&watch, change.added ? 0x8000 : 0x8004, (uintptr_t)&packet);
 }
 
 static int device_poll(void) {
