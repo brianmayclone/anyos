@@ -667,7 +667,17 @@ impl<'a> TypeChecker<'a> {
                     trait_def_id,
                     assoc_name,
                 )),
+            TyKind::Adt(id, args) => TyKind::Adt(id, self.resolve_all(args, depth)),
+            TyKind::FnDef(id, args) => TyKind::FnDef(id, self.resolve_all(args, depth)),
+            TyKind::FnPtr(params, result) => TyKind::FnPtr(
+                self.resolve_all(params, depth),
+                Box::new(self.resolve_ty_full_depth(*result, depth + 1)),
+            ),
             other => other,
         }
+    }
+
+    fn resolve_all(&self, types: Vec<TyKind>, depth: usize) -> Vec<TyKind> {
+        types.into_iter().map(|ty| self.resolve_ty_full_depth(ty, depth + 1)).collect()
     }
 }

@@ -1190,8 +1190,8 @@ impl<'a> MirBuilder<'a> {
                 if let Some(value) = self.lower_equality(*op, lhs, rhs, expr.span) {
                     return value;
                 }
-                let l = self.lower_expr(lhs);
-                let r = self.lower_expr(rhs);
+                let l = self.lower_number(lhs);
+                let r = self.lower_number(rhs);
                 let ty = self.get_expr_ty(expr);
                 let tmp = self.alloc_temp(ty, expr.span);
                 self.emit_assign(Place::local(tmp), Rvalue::BinaryOp(*op, l, r), expr.span);

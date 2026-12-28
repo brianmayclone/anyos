@@ -40,6 +40,20 @@ impl<'a> MirBuilder<'a> {
         Some(self.compared(BinOp::Eq, equal, self.const_usize(0), span))
     }
 
+    /// One side of an operator. `&5 + 1` calculates with the 5.
+    pub(super) fn lower_number(&mut self, expr: &HirExpr) -> Operand {
+        let mut ty = self.get_expr_ty(expr);
+        if !matches!(ty, TyKind::Ref(..)) {
+            return self.lower_expr(expr);
+        }
+        let mut place = self.lower_place(expr);
+        while let TyKind::Ref(of, _) = ty {
+            place.projections.push(Projection::Deref);
+            ty = *of;
+        }
+        Operand::Copy(place)
+    }
+
     fn compared(&mut self, op: BinOp, left: Operand, right: Operand, span: Span) -> Operand {
         let result = self.alloc_temp(TyKind::Bool, span);
         self.emit_assign(Place::local(result), Rvalue::BinaryOp(op, left, right), span);

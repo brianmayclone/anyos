@@ -2,7 +2,7 @@
 use crate::hir::*;
 use crate::intern::Symbol;
 use crate::prelude::*;
-use super::{AssocTypeImpl, ConstVal, TyKind, TypeChecker};
+use super::{AssocTypeImpl, ConstVal, TyKind, TypeChecker, UNKNOWN_FN};
 
 impl<'a> TypeChecker<'a> {
     pub(super) fn collect_qualified_type_names(&mut self, items: &[HirItem], prefix: &mut Vec<Symbol>) {
@@ -688,6 +688,15 @@ impl<'a> TypeChecker<'a> {
                                 }
                                 self.trait_impls
                                     .insert((self_ty_name, trait_def_id), impl_methods);
+                            }
+                            // `==` finds the comparison that the program wrote,
+                            // although the trait itself is not part of it.
+                            if self.resolve_trait_bound_def(trait_ref).is_none() {
+                                let methods = ib.items.iter().filter_map(|item| match &item.kind {
+                                    HirItemKind::Fn(f) => Some((f.name, f.def_id)),
+                                    _ => None,
+                                });
+                                self.trait_impls.entry((self_ty_name, UNKNOWN_FN)).or_default().extend(methods);
                             }
                             if self.resolve_trait_bound_def(trait_ref).is_none() {
                                 let trait_name = trait_ref
