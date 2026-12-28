@@ -112,7 +112,18 @@
 
 @implementation MXEEncoder
 - (id)initWithCommands:(MXECommandBuffer *)c { if ((self = [super init])) { c->_open = YES; _commands = [c retain]; _device = [c->_device retain]; } return self; } - (void)dealloc { [_commands release]; [super dealloc]; }
-- (void)endEncoding { } - (void)insertDebugSignpost:(NSString *)s { } - (void)pushDebugGroup:(NSString *)s { } - (void)popDebugGroup { } - (void)updateFence:(id)f { } - (void)waitForFence:(id)f { } - (void)useResource:(id)r usage:(NSUInteger)u { [_commands keep:r]; } - (void)useResources:(const id *)r count:(NSUInteger)n usage:(NSUInteger)u { for (NSUInteger i = 0; i < n; i++) [_commands keep:r[i]]; } - (void)useHeap:(id)h { } - (void)memoryBarrierWithScope:(NSUInteger)s { } - (void)memoryBarrierWithResources:(const id *)r count:(NSUInteger)n { }
+- (void)endEncoding { } - (void)insertDebugSignpost:(NSString *)s { } - (void)pushDebugGroup:(NSString *)s { } - (void)popDebugGroup { } - (void)updateFence:(id)f { } - (void)waitForFence:(id)f { } - (void)useResource:(id)r usage:(NSUInteger)u { [_commands keep:r]; } - (void)useResources:(const id *)r count:(NSUInteger)n usage:(NSUInteger)u { for (NSUInteger i = 0; i < n; i++) [_commands keep:r[i]]; }
+- (void)useHeap:(MXEHeap *)heap {
+  if (![heap isKindOfClass:[MXEHeap class]] || heap->_device != _device) return;
+  // Nested argument tables can reference resources with no direct binding.
+  // Keep the live views for address lookup and through command completion.
+  for (MXEMetalObject *resource in [heap _liveResources])
+    if (!resource->_aliasable) [_commands keep:resource];
+}
+- (void)useHeaps:(const id *)heaps count:(NSUInteger)n {
+  for (NSUInteger i = 0; heaps && i < n; i++) [self useHeap:heaps[i]];
+}
+- (void)memoryBarrierWithScope:(NSUInteger)s { } - (void)memoryBarrierWithResources:(const id *)r count:(NSUInteger)n { }
 @end
 
 // Heap views share one Vulkan buffer. The public offsets are view-relative.
@@ -182,6 +193,8 @@ BINDS(Vertex, 0) BINDS(Fragment, 1) BINDS(Tile, 2)
 - (void)setFrontFacingWinding:(NSUInteger)w { _state.winding = (uint32_t)w; } - (void)setCullMode:(NSUInteger)m { _state.cull = (uint32_t)m; } - (void)setDepthClipMode:(NSUInteger)m { _state.clamps = (uint32_t)m; } - (void)setTriangleFillMode:(NSUInteger)m { _state.lines = (uint32_t)m; } - (void)setDepthBias:(float)b slopeScale:(float)s clamp:(float)c { _state.bias = b; _state.slope = s; _state.bias_clamp = c; } - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a { float c[] = {r, g, b, a}; memcpy(_state.blend, c, sizeof c); }
 static void stencil(MXERenderEncoder *e) { MXEDepthState *s = e->_depth; e->_state.depth_compare = s ? s->compare : 7; e->_state.depth_write = s ? s->write : 0; e->_state.stencil_on = s ? s->tested : 0; if (s) { e->_state.front = s->front; e->_state.back = s->back; } e->_state.front.reference = e->_refs[0]; e->_state.back.reference = e->_refs[1]; }
 - (void)setDepthStencilState:(MXEDepthState *)s { [s retain]; [_depth release]; _depth = s; stencil(self); } - (void)setStencilReferenceValue:(uint32_t)v { _refs[0] = _refs[1] = v; stencil(self); } - (void)setStencilFrontReferenceValue:(uint32_t)f backReferenceValue:(uint32_t)b { _refs[0] = f; _refs[1] = b; stencil(self); } - (void)setVisibilityResultMode:(NSUInteger)m offset:(NSUInteger)o { } - (void)setColorStoreAction:(NSUInteger)a atIndex:(NSUInteger)i { } - (void)setDepthStoreAction:(NSUInteger)a { } - (void)setStencilStoreAction:(NSUInteger)a { } - (void)textureBarrier { }
+- (void)useHeap:(id)heap stages:(NSUInteger)stages { [self useHeap:heap]; }
+- (void)useHeaps:(const id *)heaps count:(NSUInteger)n stages:(NSUInteger)stages { [self useHeaps:heaps count:n]; }
 - (void)useResource:(id)r usage:(NSUInteger)u stages:(NSUInteger)s { [_commands keep:r]; } - (void)useResources:(const id *)r count:(NSUInteger)n usage:(NSUInteger)u stages:(NSUInteger)s { [self useResources:r count:n usage:u]; } - (void)memoryBarrierWithScope:(NSUInteger)s afterStages:(NSUInteger)a beforeStages:(NSUInteger)b { }
 static void draws(MXERenderEncoder *e, MXEMetalDraw d, id a, id b) { [e->_commands keep:a]; [e->_commands keep:b]; MXEMetalState scratch; CALL(DRAW, e->_commands->handle, MXEBoundState(e, &scratch), &d, 0); }
 - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)c baseInstance:(NSUInteger)b { draws(self, (MXEMetalDraw){(uint32_t)p, 0, (uint32_t)s, (uint32_t)n, (uint32_t)c, (uint32_t)b, 0, 0, {0, 0}, {0, 0}}, nil, nil); } - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n instanceCount:(NSUInteger)c { [self drawPrimitives:p vertexStart:s vertexCount:n instanceCount:c baseInstance:0]; } - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n { [self drawPrimitives:p vertexStart:s vertexCount:n instanceCount:1 baseInstance:0]; }

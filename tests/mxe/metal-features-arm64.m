@@ -16,7 +16,17 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 + (id)renderPassDescriptor;
 @property (readonly) NSArray *colorAttachments;
 @end
+typedef struct { NSUInteger size, align; } HeapSize;
+@interface MTLHeapDescriptor : NSObject
+@property NSUInteger type, size, storageMode;
+@end
 @protocol Metal <NSObject>
+- (HeapSize)heapBufferSizeAndAlignWithLength:(NSUInteger)n options:(NSUInteger)o;
+- (HeapSize)heapTextureSizeAndAlignWithDescriptor:(id)d;
+- (id)newHeapWithDescriptor:(id)d;
+- (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o offset:(NSUInteger)b;
+- (void)useHeap:(id)h;
+- (void)useHeaps:(const id __unsafe_unretained *)heaps count:(NSUInteger)n;
 - (id)newSamplerStateWithDescriptor:(id)d;
 - (void)setSupportArgumentBuffers:(BOOL)v;
 - (void)setSAddressMode:(NSUInteger)v;
@@ -575,6 +585,71 @@ static int checkPalette(id<Metal> device, id<Metal> library, id<Metal> queue) {
         for (unsigned i = 24; i < 28; i++) CHECK(((uint32_t *)[result contents])[i] == UINT32_MAX);
     }
     puts("PASS nested sampler and texture array, 1-3 active entries");
+    // A Tier 2 access pattern on CPU-encoded tables. The middle and leaf
+    // are not bound directly. Heap declarations must expose their resources.
+    HeapSize layout = [device heapBufferSizeAndAlignWithLength:128 options:0];
+    CHECK(layout.align && layout.size >= 128 && !(layout.size % layout.align));
+    MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
+    desc.storageMode = 0;
+    desc.type = 1;
+    desc.size = 4*layout.size;
+    id<Metal> buffers = [device newHeapWithDescriptor:desc];
+    id<Metal> guard = [buffers newBufferWithLength:128 options:0 offset:0];
+    table = [buffers newBufferWithLength:128 options:0 offset:layout.size];
+    middle = [buffers newBufferWithLength:128 options:0 offset:2*layout.size];
+    leaf = [buffers newBufferWithLength:128 options:0 offset:3*layout.size];
+    CHECK([guard contents] && [table contents] && [middle contents] && [leaf contents]);
+    memset([guard contents], 0x5a, 128);
+    [root setArgumentBuffer:table offset:64];
+    [root setBuffer:middle offset:32 atIndex:150];
+    [brush setArgumentBuffer:middle offset:32];
+    [brush setBuffer:leaf offset:16 atIndex:4];
+    [brush setSamplerState:sampler atIndex:0];
+    [colorsEncoder setArgumentBuffer:leaf offset:16];
+    uint32_t *entries = [brush constantDataAtIndex:2], *rotation = [colorsEncoder constantDataAtIndex:1];
+    CHECK(entries && rotation);
+    *entries = 3;
+    *rotation = 2;
+
+    desc.type = 0;
+    desc.size = 3*[device heapTextureSizeAndAlignWithDescriptor:d].size;
+    id<Metal> images = [device newHeapWithDescriptor:desc];
+    for (unsigned i = 0; i < 3; i++) {
+        textures[i] = [images newTextureWithDescriptor:d];
+        CHECK(textures[i]);
+        [textures[i] replaceRegion:(Box){0,0,0,{1,1,1}} mipmapLevel:0 withBytes:colors+i bytesPerRow:4];
+        [colorsEncoder setTexture:textures[i] atIndex:8+i];
+    }
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        memset([result contents], 0xff, 16*7);
+        id<Metal> commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+        [enc setComputePipelineState:pipeline];
+        if (!mode) {
+            [enc useResource:middle usage:1];
+            [enc useResource:leaf usage:1];
+            for (unsigned i = 0; i < 3; ++i) [enc useResource:textures[i] usage:1];
+        } else if (mode == 1) {
+            [enc useHeap:buffers];
+            [enc useHeap:images];
+        } else {
+            id __unsafe_unretained heaps[] = {images,buffers};
+            [enc useHeaps:heaps count:2];
+        }
+        [enc setBuffer:table offset:64 atIndex:0];
+        [enc setBuffer:result offset:0 atIndex:1];
+        [enc dispatchThreads:(GroupSize){6,1,1} threadsPerThreadgroup:(GroupSize){3,1,1}];
+        [enc endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        CHECK([commands status] == 4);
+        const float *out = [result contents];
+        for (unsigned i = 0; i < 6; ++i) for (unsigned c = 0; c < 4; ++c)
+            CHECK(out[4*i+c] == (float)(c == 3 || c == (i+2)%3));
+        for (unsigned i = 24; i < 28; i++) CHECK(((uint32_t *)[result contents])[i] == UINT32_MAX);
+        for (unsigned i = 0; i < 128; i++) CHECK(((uint8_t *)[guard contents])[i] == 0x5a);
+    }
+    puts("PASS heap argument tables, useResource, useHeap and useHeaps, 18 RGBA values and guards");
+
     return 0;
 }
 

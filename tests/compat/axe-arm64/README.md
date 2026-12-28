@@ -290,6 +290,12 @@ program. Stage the matching mxe-host and Metal framework together.
 * Follow a root pointer through a sampler table to a texture array in a
   separate buffer. Use one, two and three active elements with the same
   shader and verify the resulting colors.
+* Read three levels of argument buffers at nonzero placement heap offsets
+  and a texture array from another heap. Compare all 18 RGBA results and
+  guards across `useResource`, `useHeap` and `useHeaps`. Heap declarations
+  retain a snapshot of live, non-aliasable views. MXE resolves nested
+  texture and sampler entries at encoding time. This covers a subset of
+  Tier 2 patterns. The device continues to report Tier 1.
 * Dispatch eight groups of 32 threads. Exchange mirrored values through
   one dynamic threadgroup allocation and build an atomic histogram in a
   second one. Check 256 atomic return values without assuming any lane

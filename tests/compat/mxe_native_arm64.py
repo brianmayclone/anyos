@@ -172,7 +172,7 @@ def exercise(guest, args):
                      b"PASS GPU-generated indirect draws", b"PASS GPU-generated indirect dispatch",
                      b"PASS texture and sampler tables", b"PASS mixed and nested arguments",
                      b"PASS three-level arguments", b"PASS texture arrays", b"PASS nested sampler",
-                     b"PASS threadgroup memory and atomics"):
+                     b"PASS heap argument tables", b"PASS threadgroup memory and atomics"):
             match = re.search(name + rb"[^\r\n]+", out)
             if not match:
                 raise RuntimeError(f"missing Metal feature probe {name.decode()}")

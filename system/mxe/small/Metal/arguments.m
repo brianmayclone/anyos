@@ -186,7 +186,7 @@ NSData *MXEArgumentBindings(MXEFunction *f) {
 }
 
 // The shader sees GPU addresses. On the CPU match them only against buffers
-// retained by the command buffer (bindings or useResource:usage:). Never
+// retained by the command buffer (bindings, useResource or useHeap). Never
 // convert a shader address directly into an Objective-C or CPU pointer.
 static MXEMetalObject *resourceAt(MXECommandBuffer *commands, MXEBuffer *table, NSUInteger relative, Binding b) {
   for (NSUInteger i = 0; i < b.depth; i++) {
