@@ -558,3 +558,23 @@ Surf 0.6.8255 (c91166f155) on anyOS 0.6.7900 (22acbee0c433) showed
 cloning it and cloning the entire template all preserved the changes.
 This local regression test for 40c17612fd does not cover live YouTube
 search results or playback.
+
+## Media format confidence (#2166)
+
+Open [media-confidence.html](media-confidence.html) offline. Each row
+calls `canPlayType` on a video element. A dash shows an empty string.
+On anyOS 0.6.7900 (22acbee0c433), Surf 0.6.8255 gave the same answers
+at 5 and 9 seconds. Firefox 162.0.1 ran the same file on Linux.
+
+| Input | Surf | Firefox |
+| --- | --- | --- |
+| WebM or MP4 without codecs | maybe | maybe |
+| WebM with VP9 and Opus | probably | probably |
+| MP4 with AVC and AAC-LC | probably | probably |
+| MP4 with AV1 Main, 8 bit | empty | probably |
+| Malformed VP9 or AVC tag | empty | empty |
+| AVC with unknown AAC object type 99 | empty | empty |
+| AVC in WebM | empty | empty |
+
+Surf queries the installed video provider for AV1 availability. The
+result can differ between images. These rows test reported support only.
