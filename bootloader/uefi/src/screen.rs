@@ -151,19 +151,24 @@ impl Screen {
         self.row(titles, from, false);
         self.row(titles, to, true);
     }
+    /// Closer together if the screen is too low for all of them.
+    fn row_height(&self, rows: u32) -> u32 {
+        (self.height.saturating_sub(52 + 12 + 40) / rows.max(1)).clamp(CELL_H as u32, ROW)
+    }
     fn menu_area(&self, rows: u32) -> (u32, u32, u32, u32) {
-        let (w, h) = (CARD_W.min(self.width), 52 + rows * ROW + 12);
+        let (w, h) = (CARD_W.min(self.width), 52 + rows * self.row_height(rows) + 12);
         (self.width.saturating_sub(w) / 2, self.height.saturating_sub(h + 40) / 2, w, h)
     }
     fn row(&self, titles: &[&str], n: usize, selected: bool) {
+        let height = self.row_height(titles.len() as u32);
         let (x, y, w, _) = self.menu_area(titles.len() as u32);
-        let (x, y, w) = (x + 12, y + 52 + n as u32 * ROW, w - 24);
+        let (x, y, w) = (x + 12, y + 52 + n as u32 * height, w - 24);
         let back = if selected { ACCENT } else { CARD };
         // Straight first, it also removes the previous selection.
-        self.card(x, y, w, ROW, 0, CARD, CARD);
-        self.card(x, y, w, ROW, 7, back, CARD);
+        self.card(x, y, w, height, 0, CARD, CARD);
+        self.card(x, y, w, height, 7, back, CARD);
         let color = if selected { (255, 255, 255) } else { TEXT };
-        let top = y + (ROW - CELL_H as u32) / 2;
+        let top = y + (height - CELL_H as u32) / 2;
         let digits = [b'0' + (n as u8 + 1) / 10, b'0' + (n as u8 + 1) % 10];
         let number = core::str::from_utf8(&digits[(n < 9) as usize..]).unwrap_or("");
         let quiet = if selected { color } else { QUIET };
