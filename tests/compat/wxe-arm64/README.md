@@ -43,6 +43,8 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-fiber.exe | Repeated stack switches, stack bounds and fiber-local callbacks |
 | wxe-fiberseh.exe | Catch a software exception inside a fiber via the vcruntime140 SEH handler |
 | wxe-fiberescape.exe | Unwind to the stack root and exit with 0xe0123456 |
+| wxe-math.exe | Shared CRT math, floating-point status, private API-set imports and path components |
+| wxe-keymap.exe | Shared key mapping and key name tests (exit 0) |
 | wxe-crtthread.exe | Suspended CRT thread, return and explicit exit with FLS cleanup |
 | wxe-classes.exe | COM class registration, lookup, suspension, revocation and apartment teardown |
 | wxe-activate.exe | Register and instantiate a private in-process COM class |
@@ -129,12 +131,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 40 ARM64 programs on a temporary disk copy. It also
+The test stages 42 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 41 exit codes and the console marker. It runs
+The test checks all 43 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
@@ -146,6 +148,13 @@ The console event test runs the shared restricted-token cases. A child
 started by CreateProcessAsUserW with a LUA token must be denied access
 to an unrestricted console group and can signal its own restricted child.
 The runtime accepts only primary tokens for the current process identity.
+The math probe runs the numeric checks in windows_ucrt_numbers.h and
+the path checks in windows_ucrt_strings.h. It imports functions directly
+from the math and private API sets and checks FPSR flags after real ARM64
+divisions. The build uses the libm sources shipped with the nightly
+rust-src toolchain for the x87 elementary operations. Cargo runs offline.
+The private API set still lacks six exception and nonlocal jump imports.
+
 The class probe runs the classes() checks from windows_class_objects.c
 and adds revocation inside QueryInterface and nested STA teardown.
 The class table is private to the process. A factory is available only
@@ -211,11 +220,11 @@ also includes additional imports, so some missing counts have increased.
 | kernel32 | 769 | 324 |
 | kernelbase | 328 | 106 |
 | ntdll | 140 | 128 |
-| user32 | 539 | 507 |
-| msvcrt | 388 | 306 |
-| ucrtbase | 260 | 310 |
+| user32 | 539 | 505 |
+| msvcrt | 388 | 228 |
+| ucrtbase | 260 | 190 |
 | vcruntime140 | 15 | 12 |
-| api-ms-win-* | 764 | 314 |
+| api-ms-win-* | 764 | 154 |
 | advapi32 | 269 | 186 |
 | ole32 | 123 | 88 |
 | shlwapi | 115 | 87 |
@@ -224,7 +233,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 4298 |
+| All manifest entries including unchanged DLLs | 5657 | 3938 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

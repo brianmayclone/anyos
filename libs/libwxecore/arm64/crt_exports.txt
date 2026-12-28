@@ -37,9 +37,10 @@ __setusermatherr _matherr rand_s _time64 clock _gmtime64_s wcsftime _wcsicmp
 _stat64 _stat64i32 _wstat64 _wstat64i32 _unlink _wunlink remove _wremove
 _fstat64 _fstat64i32 _utime64 _futime64 _wutime64
 _assert _getcwd _wgetcwd _strdup _wcsdup wcscmp mbstowcs setlocale _wsetlocale
-frexp ldexp log2 _access _fullpath _mkdir mbstowcs_s wcscpy_s _getpid strtoimax strtoumax
+ldexp _access _fullpath _mkdir mbstowcs_s wcscpy_s _getpid strtoimax strtoumax
 terminate
 _getch _kbhit freopen_s freopen _wfreopen wcstombs_s wcstombs wcscpy strftime _chmod _wchmod
 _dup2 strncat _difftime64 _localtime64_s
 _rmdir _umask _waccess _wchdir _wmkdir _wrmdir wcschr _flushall wcscat wcsncpy _mktime64 rand srand _dup
 _execl _execlp _execv _execvp _spawnv _spawnvp _wspawnve _wspawnv _wexecv _wexecve _cwait
+_aligned_malloc _aligned_free _aligned_realloc _wdupenv_s _wmakepath_s _wsplitpath_s wcscat_s wcsrchr _chgsign _strnicmp_l

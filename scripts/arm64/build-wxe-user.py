@@ -21,6 +21,7 @@ import timer_build
 import inspect_build
 import fiber_build
 import crt_build
+import math_build
 import heap_build
 import console_build
 import extra_files_build
@@ -51,6 +52,7 @@ towlower towupper wcscoll wcscspn wcsncmp wcsnlen wcspbrk wcsspn wcsstr wcsxfrm
  wctype wmemcpy_s wmemmove_s strcpy_s strcat_s strncpy_s strncat_s
 wcsncpy_s wcsncat_s _wcslwr_s _wcsupr_s _strlwr_s strerror_s'''
 crt += ' ' + (arm / 'crt_exports.txt').read_text()
+crt += " " + math_build.exports(src)
 nt = memory + ''' RtlInitUnicodeString RtlCopyUnicodeString RtlIntegerToUnicodeString
 RtlCompareUnicodeString RtlEqualUnicodeString RtlPrefixUnicodeString RtlUpcaseUnicodeChar'''
 services = {name: int(route[3:], 16) for dll, name, route in manifest
@@ -126,7 +128,8 @@ def portable(work):
     version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
     units = []
     extra = crt_build.portable_crt(work, src)
-    for name in ['strings', 'portable_crt', 'locale', 'win32/crt_multibyte64', 'arm64/crt_fs',
+    math_build.sources(work, src, run)
+    for name in ['strings', 'aligned', 'portable_crt', 'math', 'math_hyperbolic', 'locale', 'win32/crt_multibyte64', 'arm64/crt_fs',
                  'win32/nt_string', 'win32/crt64', 'win32/crt_exec64', 'win32/msvcrt64',
                  'win32/crt_checked64', 'win32/strtod', 'arm64/crt',
                  'win32/format', 'win32/stdio', 'win32/crt_stream64',
@@ -140,9 +143,18 @@ def portable(work):
             options.append('-D_umask=legacy_umask')
         if name == 'strings':
             options.append('-D_fstat64i32=wxe_disk_stat64i32')
+            # Enable the shared bounded wide append also on ARM64.
+            source_text = (src / 'strings.c').read_text()
+            (work / 'strings.c').write_text(source_text.replace(
+                '#ifdef _M_IX86\nEXPORT int wcscat_s(', '#ifdef _M_ARM64\nEXPORT int wcscat_s('))
         if name == 'win32/msvcrt64':
             options += ['-D_wutime64=wxe_legacy_wutime64', '-D___lc_codepage_func=legacy_codepage']
         source = extra if name == 'portable_crt' else src / (name + '.c')
+        if name == 'strings':
+            source = work / 'strings.c'
+        if name in ('math', 'math_hyperbolic'):
+            source = work / (name + '.c')
+            options += ['-ffp-contract=off', '-fno-math-errno']
         if name == 'win32/stdio':
             source = crt_build.portable_stdio(work, src)
         run(*cc, '-emit-llvm', '-I', work, '-I', src / 'win32', '-Wno-tautological-constant-out-of-range-compare',
@@ -222,7 +234,8 @@ def build(work, out, runtime_only=False):
         # The WXE loader resolves process data imports only for msvcrt.
         exports = ' '.join(e for e in crt.split() if not e.endswith(',data') or
                            (name == 'msvcrt' and e not in ('_environ,data', '_wenviron,data')))
-        dll(name, 'ucrt', exports, ['ntdll', 'kernel32'])
+        exports += ' ' + math_build.aliases(manifest, crt)
+        dll(name, 'ucrt', exports, ['ntdll', 'kernel32', 'wxe_math'])
     runtime = memory + ' _CxxThrowException __CxxFrameHandler3 __CxxFrameHandler4 '
     thunks(work, 'vseh', ['__C_specific_handler'], local='V_')
     runtime += '__C_specific_handler=V___C_specific_handler '
@@ -273,6 +286,8 @@ def build_probes(work, images):
     (work / 'class_probe.h').write_text(classes[:classes.index('static void classes_root(void)')])
     probes['classes'] = ['ole32', 'kernel32']
     probes['activate'] = ['ole32', 'advapi32', 'kernel32']
+    math_build.probe(work, tests, run)
+    probes['math'] = ['math', 'private', 'ucrtbase', 'kernel32']
     probes['crtthread'] = ['ucrtbase', 'kernel32']
     probes['variant'] = ['oleaut32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
