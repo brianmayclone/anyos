@@ -61,6 +61,19 @@ The model provided no radio and no installed Windows driver.
 This covers a failed startup followed by a VM interruption. Physical power
 loss, disk failure and a Windows driver returning to service remain untested.
 
+### AX201 dialog test (#1898)
+
+Device Manager and kernel 0.6.7952 ran on a private overlay of anyOS
+0.6.7900 (22acbee0c433) with the synthetic AX201 described above.
+The test covered opening and dismissing the prompt, scheduling one test
+boot and cancelling it. Each cancellation restored the original selection.
+
+The review covered 36 German and 36 English screenshots in light and dark
+mode at 100%, 150% and 200% scaling. At 200% the smaller window shortened
+the search hint with an ellipsis. Both dialogs remained fully readable.
+These checks cover the interface and the saved request. They provide no
+evidence of radio operation or driver recovery on physical hardware.
+
 ## Intel Wi-Fi installer test
 
 Use an anyOS test ISO from revision ef82c4971 or later. Press Esc during
