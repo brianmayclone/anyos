@@ -238,19 +238,20 @@ pub extern "C" fn anyui_canvas_get_mouse(
     let st = state();
     if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
         if let Some(cv) = as_canvas_ref(ctrl) {
+            let input = cv.callback_input.unwrap_or_else(|| cv.pointer_sample());
             if !out_x.is_null() {
                 unsafe {
-                    *out_x = cv.last_mouse_x;
+                    *out_x = input.x;
                 }
             }
             if !out_y.is_null() {
                 unsafe {
-                    *out_y = cv.last_mouse_y;
+                    *out_y = input.y;
                 }
             }
             if !out_button.is_null() {
                 unsafe {
-                    *out_button = cv.mouse_button;
+                    *out_button = input.button;
                 }
             }
         }
@@ -267,7 +268,7 @@ pub extern "C" fn anyui_canvas_get_wheel(id: ControlId) -> i32 {
     let st = state();
     if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
         if let Some(cv) = as_canvas_ref(ctrl) {
-            return cv.last_wheel_dz;
+            return cv.callback_input.map_or(cv.last_wheel_dz, |input| input.wheel);
         }
     }
     0

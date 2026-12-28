@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Scrolling over a canvas with a wheel handler no longer sends an extra mouse press. Buffered mouse events keep their own coordinates, button state and wheel direction (#2568).
+
 - The [print service](tests/services/spoold.md) checks less often after two idle seconds and keeps short intervals for uploads and printing (#2532).
 
 - The [LXE service](tests/services/lxed.md) checks less often when idle and keeps its one-second maintenance schedule (#2532).

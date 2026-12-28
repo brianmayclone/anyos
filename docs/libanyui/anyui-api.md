@@ -913,9 +913,22 @@ fn get_mouse(&self) -> (i32, i32, u32)   // (x, y, button_state)
 fn on_click(&self, f: impl FnMut(&ClickEvent) + 'static)
 fn on_mouse_down(&self, f: impl FnMut(i32, i32, u32) + 'static)
 fn on_mouse_up(&self, f: impl FnMut(i32, i32, u32) + 'static)
+fn on_wheel(&self, f: impl FnMut(i32) + 'static)
+fn wheel_delta(id: u32) -> i32
 fn on_mouse_move(&self, f: impl FnMut(i32, i32) + 'static)  // Cursor movement
 fn on_draw(&self, f: impl FnMut(i32, i32, u32) + 'static)   // Drag events (requires set_interactive(true))
 ```
+
+With the pointer unlocked, `get_mouse()` reports the local coordinates
+and button state of each mouse press, release, move or wheel event during
+its callback, even when several events arrive together. With pointer lock,
+motion reports relative deltas and button events use the canvas center.
+
+A positive wheel delta means up and a negative delta means down.
+Registering `on_wheel` or a raw `EVENT_SCROLL` handler prevents an extra
+mouse press. For an unlocked pointer without a wheel handler, an
+unconsumed wheel event still produces a legacy mouse-down with button 2
+for down or 3 for up.
 
 ### DataGrid
 
@@ -2201,7 +2214,7 @@ End-to-end latency: **4-9ms** (vs 18-53ms with fixed timer).
 | Timeline | `on_shown_changed`, `on_pointed`, `on_selected` |
 | IconButton | `on_click` |
 | Tag | `on_click` |
-| Canvas | `on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_draw` |
+| Canvas | `on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_wheel`, `on_draw` |
 | DataGrid | `on_selection_changed`, `on_submit` |
 | TextEditor | `on_text_changed`, `on_key_down` |
 | TreeView | `on_selection_changed`, `on_node_clicked`, `on_enter` |

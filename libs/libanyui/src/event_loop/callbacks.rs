@@ -7,10 +7,12 @@ use alloc::vec::Vec;
 use crate::control;
 use crate::control::{Callback, Control, ControlId};
 use crate::state::AnyuiState;
+use crate::controls::canvas::{Canvas, PointerSample};
 
 pub(crate) enum InputSample {
     TitleAction(u32, u32),
     Key([u32; 3]),
+    Canvas(PointerSample),
     Pointer(i32, i32, u32),
     Wheel(i32),
 }
@@ -46,8 +48,16 @@ pub(crate) fn fire_event_callback(
 ) {
     if let Some(idx) = control::find_idx(controls, id) {
         if let Some(slot) = controls[idx].get_event_callback(event_type) {
+            let sample = match event_type {
+                control::EVENT_MOUSE_DOWN | control::EVENT_MOUSE_UP | control::EVENT_MOUSE_MOVE
+                | control::EVENT_CLICK | control::EVENT_DOUBLE_CLICK | control::EVENT_SCROLL => {
+                    control::cast_ref::<Canvas>(&controls[idx], control::ControlKind::Canvas)
+                        .map(|canvas| InputSample::Canvas(canvas.pointer_sample()))
+                }
+                _ => None,
+            };
             pending.push(PendingCallback {
-                sample: None,
+                sample,
                 id,
                 event_type,
                 cb: slot.cb,
@@ -98,23 +108,36 @@ pub(crate) fn run_callbacks(pending_cbs: Vec<PendingCallback>) {
                 st.last_modifiers = mods;
             }
             Some(sample) => {
-                let st = crate::state();
-                let Some(i) = control::find_idx(&st.controls, pcb.id) else { continue };
-                let Some(canvas) = control::cast_mut::<crate::controls::canvas::Canvas>(
-                    &mut st.controls[i], control::ControlKind::Canvas,
-                ) else { continue };
-                match sample {
+                let Some(canvas) = callback_canvas(crate::state(), pcb.id) else { continue };
+                let input = match sample {
+                    InputSample::Canvas(input) => input,
                     InputSample::Pointer(x, y, button) => {
                         canvas.last_mouse_x = x;
                         canvas.last_mouse_y = y;
                         canvas.mouse_button = button;
+                        canvas.pointer_sample()
                     }
-                    InputSample::Wheel(dz) => canvas.last_wheel_dz = dz,
+                    InputSample::Wheel(dz) => {
+                        canvas.last_wheel_dz = dz;
+                        canvas.pointer_sample()
+                    }
                     InputSample::Key(_) | InputSample::TitleAction(..) => unreachable!(),
+                };
+                let previous = canvas.callback_input.replace(input);
+                (pcb.cb)(pcb.id, pcb.event_type, pcb.userdata);
+                // The callback can dispatch nested events or remove its own canvas.
+                if let Some(canvas) = callback_canvas(crate::state(), pcb.id) {
+                    canvas.callback_input = previous;
                 }
+                continue;
             }
             None => {}
         }
         (pcb.cb)(pcb.id, pcb.event_type, pcb.userdata);
     }
+}
+
+fn callback_canvas(st: &mut AnyuiState, id: ControlId) -> Option<&mut Canvas> {
+    let i = control::find_idx(&st.controls, id)?;
+    control::cast_mut::<Canvas>(&mut st.controls[i], control::ControlKind::Canvas)
 }

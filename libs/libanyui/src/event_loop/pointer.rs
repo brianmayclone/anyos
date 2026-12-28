@@ -4,6 +4,7 @@
 use alloc::boxed::Box;
 
 use crate::compositor;
+use crate::state::AnyuiState;
 use crate::control::{Control, ControlId, self};
 use crate::event_loop::callbacks::{InputSample, PendingCallback};
 use crate::event_loop::focus::accepts_input;
@@ -47,26 +48,36 @@ pub(crate) fn captured_pointer(
 /// scrolling regions. Send only an explicitly subscribed wheel event here.
 /// A synthetic button press could also activate a control in the document.
 pub(crate) fn locked_viewport_wheel(
-    controls: &[Box<dyn Control>],
+    st: &mut AnyuiState,
     parent: usize,
     target: ControlId,
     dz: i32,
 ) -> Option<PendingCallback> {
     let view = control::cast_ref::<crate::controls::scroll_view::ScrollView>(
-        &controls[parent], control::ControlKind::ScrollView,
+        &st.controls[parent], control::ControlKind::ScrollView,
     )?;
     if view.vertical_bar_rect().is_some() {
         return None;
     }
-    let canvas = &controls[control::find_idx(controls, target)?];
-    if canvas.kind() != control::ControlKind::Canvas {
-        return None;
-    }
+    let idx = control::find_idx(&st.controls, target)?;
+    canvas_wheel(st, idx, dz)
+}
+
+/// A canvas may have moved or been replaced under a stationary pointer.
+pub(crate) fn canvas_wheel(st: &mut AnyuiState, idx: usize, dz: i32) -> Option<PendingCallback> {
+    let target = st.controls[idx].id();
+    let (ax, ay) = control::abs_position(&st.controls, target);
+    let canvas = control::cast_mut::<crate::controls::canvas::Canvas>(
+        &mut st.controls[idx], control::ControlKind::Canvas,
+    )?;
+    canvas.last_wheel_dz = dz;
     let slot = canvas.get_event_callback(control::EVENT_SCROLL)?;
+    canvas.last_mouse_x = st.last_mouse_x - ax;
+    canvas.last_mouse_y = st.last_mouse_y - ay;
     Some(PendingCallback {
         id: target,
         event_type: control::EVENT_SCROLL,
-        sample: Some(InputSample::Wheel(dz)),
+        sample: Some(InputSample::Canvas(canvas.pointer_sample())),
         cb: slot.cb,
         userdata: slot.userdata,
     })

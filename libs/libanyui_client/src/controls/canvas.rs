@@ -177,9 +177,8 @@ impl Canvas {
 
     /// Register a typed wheel-scroll handler. The closure receives the
     /// signed delta — positive = wheel up, negative = wheel down.
-    /// Backed by EVENT_SCROLL, which libanyui now fires on every scroll
-    /// against this canvas (in addition to the legacy synthesised
-    /// MOUSE_DOWN with button 2/3 for backwards compatibility).
+    /// Subscribing to EVENT_SCROLL replaces the legacy mouse-down
+    /// notification with button 2 or 3 for unconsumed wheel events.
     pub fn on_wheel(&self, mut f: impl FnMut(i32) + 'static) {
         let canvas_id = self.ctrl.id;
         let (thunk, ud) = events::register(move |_id, _| {

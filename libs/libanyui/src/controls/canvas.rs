@@ -10,7 +10,17 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec::Vec;
 
+#[derive(Clone, Copy)]
+pub(crate) struct PointerSample {
+    pub x: i32,
+    pub y: i32,
+    pub button: u32,
+    pub wheel: i32,
+}
+
 pub struct Canvas {
+    /// Input visible to the current callback, independent of later events.
+    pub(crate) callback_input: Option<PointerSample>,
     pub(crate) base: ControlBase,
     pub pixels: Vec<u32>,
     // Pixel coordinates are independent of logical positions and pointer
@@ -37,6 +47,15 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    pub(crate) fn pointer_sample(&self) -> PointerSample {
+        PointerSample {
+            x: self.last_mouse_x,
+            y: self.last_mouse_y,
+            button: self.mouse_button,
+            wheel: self.last_wheel_dz,
+        }
+    }
+
     pub fn new(base: ControlBase) -> Self {
         let mut canvas = Self {
             pixels: Vec::new(),
@@ -44,6 +63,7 @@ impl Canvas {
             pixel_height: 0,
             fixed_pixels: false,
             base,
+            callback_input: None,
             last_mouse_x: 0,
             last_mouse_y: 0,
             mouse_button: 0,
