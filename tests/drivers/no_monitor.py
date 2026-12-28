@@ -28,6 +28,13 @@ STEPS = (r"picture: no screen", r"\[OK\] Desktop on Intel graphics driver \(i915
 BAD = r"KERNEL PANIC|FATAL|No bootable option|driver stopped|Module: [^\n]*failed|stopped copying"
 
 
+def told_by_programs(disk):
+    """What the 3D tests wrote into their file, once they are done. Two of them say PASS or FAIL: buffers and all together."""
+    time.sleep(2)
+    found = re.search(rb"CLIENT /usr/bin/buffers [\s\S]{,20000}?CLIENT (PASS|FAIL) \d+\n[\s\S]{,20000}?CLIENT (PASS|FAIL) \d+\n", disk.read_bytes())
+    return found and found[0].decode(errors="replace")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--image", type=Path, required=True)
@@ -40,6 +47,8 @@ def main():
     p.add_argument("--plugged", action="store_true", help="a monitor from the start, only nobody at the keyboard")
     p.add_argument("--bios", action="store_true", help="start by BIOS, --image is made for that")
     p.add_argument("--nvme", action="store_true", help="the system is on an NVMe disk")
+    p.add_argument("--programs", action="store_true", help="wait for the 3D tests of direct.py --programs too and show what they wrote. "
+                   "The model draws nothing, so the picture is wrong there")
     p.add_argument("--limit", type=int, default=180)
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -58,6 +67,10 @@ def main():
     log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-screen-") as work, (args.output / "model.log").open("w") as told:
         sock = Path(work) / "gpu.sock"
+        # What the guest writes stays here, so results can be found in it.
+        disk = args.output.resolve() / "written.qcow2"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", args.image.resolve(), "-F",
+                        "qcow2" if args.image.suffix == ".qcow2" else "raw", disk], check=True)
         model = subprocess.Popen([sys.executable, ROOT / "tests/drivers/intel_gpu.py", "--socket", sock, "--id", args.id,
                                   "--picture", args.output / "screen.png", *monitor],
                                  stdout=told, stderr=told)
@@ -71,7 +84,7 @@ def main():
                        "-global", "q35-pcihost.pci-hole64-size=0", "-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0",
                        "-vga", "std" if args.firmware_picture else "none", "-nic", "none", "-serial", f"file:{log.resolve()}",
                        *([] if args.bios else ["-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}"]),
-                       "-drive", f"if=none,id=os,format={'qcow2' if args.image.suffix == '.qcow2' else 'raw'},snapshot=on,file={args.image.resolve()}", "-device", "nvme,drive=os,serial=test" if args.nvme else "ide-hd,drive=os,bus=ide.0",
+                       "-drive", f"if=none,id=os,format=qcow2,file={disk}", "-device", "nvme,drive=os,serial=test" if args.nvme else "ide-hd,drive=os,bus=ide.0",
                        "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
             attach = vm_preview.standalone_monitor(command)
             start, result = time.monotonic(), "timeout"
@@ -82,7 +95,7 @@ def main():
                     if re.search(BAD, text):
                         result = "FAIL"
                         break
-                    if all(re.search(s, text) for s in steps):
+                    if all(re.search(s, text) for s in steps) and (not args.programs or told_by_programs(disk)):
                         result = "PASS"
                         time.sleep(15)  # until the sign-in screen stands
                         break
@@ -102,6 +115,9 @@ def main():
         print("  ", seen[0] if seen else "missing: a picture on the screen")
         if not seen or int(seen[1]) < 1000:  # the test pattern has a few hundred
             result = "FAIL"
+    if args.programs:
+        print(told_by_programs(disk) or "missing: results of the 3D tests")
+    disk.unlink()
     print(f"{result}, {time.monotonic() - start:.0f} s")
     return result != "PASS"
 

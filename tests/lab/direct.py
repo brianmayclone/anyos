@@ -14,7 +14,8 @@ longer. The driver writes much more than usual into System/logs/system.log.
 With --programs ROOT, a directory from linux_root.py, the Linux programs of
 graphics.py run by themselves after the start: buffers of the card, then a picture
 drawn by Mesa's own driver. ROOT takes the place of the Linux programs of anyOS.
-They only test the driver, anyOS has no 3D of its own from that.
+They only test the driver, anyOS has no 3D of its own from that. Their results are in
+System/var/lxe/rootfs/graphics-test.log on the disk, the last line is CLIENT PASS or FAIL.
 
 These images are for tests and never for others: they skip the start menu.
 """
@@ -51,7 +52,7 @@ def add_programs(root, linux, driver):
     shutil.copytree(linux, rootfs, symlinks=True)
     linux_program(ROOT / "tests/drivers" / BUFFERS[driver], rootfs / "usr/bin/buffers")
     linux_program(ROOT / "tests/drivers/run_client.c", rootfs / "usr/bin/run-tests")
-    (rootfs / "commands").write_text("\n".join(["/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *PROGRAMS]) + "\n")
+    (rootfs / "commands").write_text("\n".join(["output /graphics-test.log", "/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *PROGRAMS]) + "\n")
     (root / "System/etc/svc/graphics-test").write_text("exec=/System/bin/lxe\nargs=/usr/bin/run-tests\nwants=logd,lxed\nafter=logd,lxed\n")
 
 
