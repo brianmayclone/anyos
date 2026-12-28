@@ -9,7 +9,7 @@ separately from individual Windows API fixes.
 | [7-Zip Extra 26.06](https://www.7-zip.org/download.html) | The console program lists codecs and completes an LZMA2 archive round trip with [default threading](https://github.com/brianmayclone/anyos/issues/747) and `-mmt1`. A separate program verifies the Unicode filename and every byte. | The graphical file manager requires a separate test. |
 | [SumatraPDF 3.6.1](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | The viewer [renders a two-page file](https://github.com/brianmayclone/anyos/issues/767). [Page Down, Home and End](https://github.com/brianmayclone/anyos/issues/777) switch between pages with distinct text and graphics. The [toolbar zoom test](#repeat-the-sumatrapdf-test) passed in the anyOS 0.6.7900 VM. | Ctrl+Minus had no visible effect. Toolbar rendering is incomplete. [File watching](https://github.com/brianmayclone/anyos/issues/768) still needs verification. |
 | [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/releases) | The portable build creates `langs.xml`, initializes tabs, opens [modeless dialogs](https://github.com/brianmayclone/anyos/issues/48) and installs [thread-local hooks](https://github.com/brianmayclone/anyos/issues/785). | Startup stops at [NppConverter](https://github.com/brianmayclone/anyos/issues/786). With optional plugins omitted, the [toolbar](https://github.com/brianmayclone/anyos/issues/793) initializes and the [main window](https://github.com/brianmayclone/anyos/issues/797) shows the first document tab. [Editor layout and input](https://github.com/brianmayclone/anyos/issues/800) still need work. |
-| [WinMerge 2.16.60.2](https://winmerge.org/downloads/) | Compares two text files, copies a difference and saves. | Folder and picture comparison are untested. |
+| [WinMerge 2.16.60.2](https://winmerge.org/downloads/) | Compares two text files, copies a difference and saves. | [Folder comparison](#winmerge-folder-comparison) failed twice in the anyOS 0.6.7900 VM. Picture comparison is untested. |
 
 ## Shared guest setup
 
@@ -45,6 +45,28 @@ the fixture, creates a new archive, tests it and extracts it again. A
 The runner retains diagnostic logs under the build directory and removes
 the temporary disk after the run. Omit `--default-threads` to restrict
 compression to a single thread.
+
+## WinMerge folder comparison
+
+For [#736](https://github.com/brianmayclone/anyos/issues/736), a private
+anyOS 0.6.7900 VM (`22acbee0c433`) used the complete portable x64
+WinMerge 2.16.60.2 ZIP extracted under `C:/wm`. Each folder contained
+only `sample.txt`. The left file contained `fresh` and the right file
+contained `old version`, both in ASCII without a trailing newline.
+
+After `wxe setup`, run these commands in the guest terminal. Close the
+first two windows with Alt+F4 before continuing.
+
+```sh
+wxe run /system/var/wxe/drive_c/wm/WinMergeU.exe
+wxe run /system/var/wxe/drive_c/wm/WinMergeU.exe c:/left/sample.txt c:/right/sample.txt
+wxe run /system/var/wxe/drive_c/wm/WinMergeU.exe c:/left c:/right
+```
+
+The first two runs exited with status 0. The file comparison displayed
+both strings and reported one difference. The folder command and its
+repeat both exited with status 139 before a change could be transferred.
+The earlier successful copy and save used the file comparison view.
 
 ## Repeat the SumatraPDF test
 
