@@ -128,6 +128,33 @@ Rehearse with the model of an HD Graphics 530 first (`--model SOCKET`, or
 `--without` for a computer without the card). The model skips 3D commands, so
 `programs` has to end with a wrong picture there.
 
+## USB, disks and network cards
+
+`tests/lab/platform.py` makes a job for each kind of device. `tests/lab/platform.c`
+runs in the guest instead of a desktop and writes lines with `LAB` to the serial log.
+
+```sh
+python3 tests/lab/platform.py --output build/lab-base --rehearse --url http://…     # here, with devices of QEMU
+python3 tests/lab/platform.py --output build/lab-base --usb 0000:00:14.0 --expect-usb 046d:c31c --nvme 0000:02:00.0 --disk-model SAMSUNG
+python3 scripts/lab/lab.py run build/lab-base/usb/job.json --on NAME --output build/lab/usb
+```
+
+| Job | What it does | Passed means |
+|---|---|---|
+| `usb` | three starts with the USB controller | it runs, and every device of `--expect-usb` is named |
+| `nvme`, `sata` | 192 MiB at the start, in the middle and at the end, then a new start | every sector has its own right contents, both times |
+| `lan` | link, five pings to the gateway, one file over HTTP | the file has the right checksum |
+
+- **A disk is only written to if its model is right and its first MiB is empty.**
+  Otherwise the test ends with `LAB REFUSED`, so a wrong address does not erase the
+  Linux of the computer. Names such as `nvme0n1` can change with every start of Linux.
+- `sata` needs the whole controller. It is left out if Linux starts from it.
+- `lan` takes the address of the computer, uses no DHCP, and ends with a restart. The
+  image then holds this address: it stays on the development computer.
+- The guest gets the detailed serial log with `-fw_cfg name=opt/org.anyos/verbose,string=1`.
+- The firmware of the computer has let go of a device before the guest gets it. Taking
+  it over from the firmware is only tested by a start on the computer itself.
+
 ## Money
 
 Usually a person orders the computer and then tells the lab about it:
