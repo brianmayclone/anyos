@@ -14,6 +14,7 @@ Use --case sort-input or outline-sort with --kernel for sorting and cell editing
 Use --case cell-typing with --kernel for a known failing libanyui DataGrid probe.
 Active cell text is private to the grid until submission. The test expects
 Undo and Redo to work before Enter, separately from model edits.
+Use --case field-lifetime for cancellation, focus, window close and release.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
 --kernel with --case amount-input to enter a valid and invalid amount.
 Use --case collection for a local fixed-grid test or --case collection-input with
@@ -270,6 +271,8 @@ def amount_input(guest):
     image.sign_in(guest)
     if b"PASS scroll-zoom" not in guest.command("mxe run /probe scroll-zoom", 60):
         raise RuntimeError("zoom geometry failed")
+    if b"PASS field-lifetime" not in guest.command("mxe run /probe field-lifetime", 60):
+        raise RuntimeError("field undo lifetime failed")
     guest.enter("mxe run /probe amount-input")
     guest.wait(b"amount ready", 40)
     time.sleep(.8)
@@ -277,6 +280,10 @@ def amount_input(guest):
     time.sleep(.2)
     guest.send("mouse_button 0")
     time.sleep(.3)
+    for key in ("ctrl-a", "9", "esc"):
+        guest.key(key)
+        time.sleep(.25)
+    guest.wait(b"amount cancelled", 15)
     for key in ("ctrl-a", "x", "ret", "ctrl-a", "4", "2", "3", "ctrl-y", "ctrl-y", "ctrl-shift-y", "ret"):
         guest.key(key)
         time.sleep(.25)
@@ -494,7 +501,7 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES + ("collection", "scroll-zoom", "amount") + SCROLL_PROBES + tuple(GUEST_CASES))
+    cli.add_argument("--case", choices=CASES + ("collection", "scroll-zoom", "amount", "field-lifetime") + SCROLL_PROBES + tuple(GUEST_CASES))
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
@@ -514,7 +521,7 @@ def main():
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
         if args.case in ("collection", "collection-input"):
             source = "collection-arm64.m"
-        if args.case in ("amount", "scroll-zoom", "amount-input"):
+        if args.case in ("amount", "scroll-zoom", "amount-input", "field-lifetime"):
             source = "zoom-field-arm64.m"
         build(root, work, program, cases, source=source)
         if args.case in GUEST_CASES:

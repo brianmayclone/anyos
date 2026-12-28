@@ -12,6 +12,12 @@
 - (void)controlTextDidChange:(NSNotification *)note {
     [self.changes addObject:self.field.stringValue];
 }
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    if ([self.field.objectValue isEqual:@12] && self.field.undoManager == self.field.window.undoManager) {
+        puts("amount cancelled");
+        fflush(stdout);
+    }
+}
 // Model-level undo covers committed values, not the field editor's partial input.
 - (void)applyAmount:(NSNumber *)next {
     NSNumber *before = self.amount;
@@ -115,6 +121,65 @@ static int amount(BOOL interactive) {
     return 0;
 }
 
+static void typeValue(NSTextField *field, NSString *value) {
+    FieldEvent change = {11, 0, {2}};
+    [field _used:&change text:value];
+}
+
+static int fieldLifetime(void) {
+    // Deliberately keep managers alive after their non-retained targets go away.
+    NSUndoManager *first, *second, *closing, *detached;
+    __weak NSTextField *released = nil;
+    @autoreleasepool {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSTextField *a = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 70, 300, 30)];
+        NSTextField *b = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 20, 300, 30)];
+        [window.contentView addSubview:a];
+        [window.contentView addSubview:b];
+        a.formatter = [NSNumberFormatter new];
+        a.objectValue = @12;
+        b.stringValue = @"seed";
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:a];
+        typeValue(a, @"x");
+        first = a.undoManager;
+        FieldEvent blur = {11, 0, {5}};
+        [a _used:&blur text:@"x"]; // rejected, still editable
+        [window makeFirstResponder:b];
+        typeValue(b, @"seed1");
+        second = b.undoManager;
+        if (first == second || first == window.undoManager || second == window.undoManager) return 201;
+        [second undo];
+        if (![a.stringValue isEqual:@"x"] || ![b.stringValue isEqual:@"seed"] || !first.canUndo) return 202;
+        [second redo];
+        [b _used:&blur text:@"seed1"];
+        if (second.canUndo || second.canRedo || b.undoManager != window.undoManager) return 203;
+        [window makeFirstResponder:a];
+        [a doCommandBySelector:@selector(cancelOperation:)];
+        if (![a.objectValue isEqual:@12] || ![b.stringValue isEqual:@"seed1"] ||
+            first.canUndo || first.canRedo || a.undoManager != window.undoManager) return 204;
+        typeValue(a, @"123");
+        closing = a.undoManager;
+        [window close];
+        if (closing.canUndo || closing.canRedo || a.undoManager != window.undoManager ||
+            ![a.stringValue isEqual:@"123"]) return 205;
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:a];
+        typeValue(a, @"124");
+        if (a.undoManager == closing || !a.undoManager.canUndo || window.undoManager.canUndo) return 206;
+        [window close];
+        NSTextField *orphan = [[NSTextField alloc] initWithFrame:NSZeroRect];
+        released = orphan;
+        typeValue(orphan, @"temp");
+        detached = orphan.undoManager;
+        if (!detached.canUndo) return 207;
+    }
+    if (released || detached.canUndo || detached.canRedo) return 208;
+    return 0;
+}
+
 static int zoom(void) {
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];
     NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
@@ -140,7 +205,8 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
         [NSApplication sharedApplication];
-        int result = !strcmp(argv[1], "scroll-zoom") ? zoom() : amount(!strcmp(argv[1], "amount-input"));
+        int result = !strcmp(argv[1], "field-lifetime") ? fieldLifetime() :
+                     !strcmp(argv[1], "scroll-zoom") ? zoom() : amount(!strcmp(argv[1], "amount-input"));
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }

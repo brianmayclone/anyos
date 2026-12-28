@@ -84,10 +84,18 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) { _state = e->v[1] != 0; [self sendAction:_action to:_target]; } }
 @end
 
-@interface NSTextField () { @public NSUndoManager *_fieldUndo; NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
+@interface NSTextField () { @public NSUndoManager *_fieldUndo; id _beforeEditing; NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
 @end
 @implementation NSTextField
-- (void)dealloc { [_fieldUndo release]; [_hint release]; [_colour release]; [_back release]; [super dealloc]; }
+// Undo actions do not retain their targets. A client may retain the manager
+// after this editing session ends, or even after the control is released.
+- (void)_endFieldUndo {
+  _editing = NO;
+  [_fieldUndo removeAllActionsWithTarget:self];
+  [_fieldUndo autorelease]; _fieldUndo = nil; // a change callback can close the window during undo
+  [_beforeEditing release]; _beforeEditing = nil;
+}
+- (void)dealloc { [self _endFieldUndo]; [_hint release]; [_colour release]; [_back release]; [super dealloc]; }
 + (id)labelWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; f->_fixed = f->_unselectable = f->_bare = f->_clear = YES; [f setStringValue:s]; [f sizeToFit]; return f; } + (id)labelWithAttributedString:(NSAttributedString *)s { NSTextField *f = [self labelWithString:[s string]]; [f setAttributedStringValue:s]; [f sizeToFit]; return f; } + (id)wrappingLabelWithString:(NSString *)s { NSTextField *f = [self labelWithString:s]; f->_wraps = YES; f->_unselectable = NO; return f; } + (id)textFieldWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; [f setStringValue:s]; [f sizeToFit]; return f; }
 - (NSString *)placeholderString { return _hint; } - (void)setPlaceholderString:(NSString *)s { [_hint autorelease]; _hint = [s copy]; control_text(self, TEXT_PLACEHOLDER, s); } - (NSColor *)textColor { return _colour ? _colour : [NSColor controlTextColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; [self _tone]; } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; }
 - (BOOL)isEditable { return !_fixed; } - (void)setEditable:(BOOL)y { [self _change:^{ _fixed = !y; }]; } - (BOOL)isSelectable { return !_unselectable; } - (void)setSelectable:(BOOL)y { _unselectable = !y; } - (BOOL)isBordered { return !_bare; } - (void)setBordered:(BOOL)y { [self _change:^{ _bare = !y; }]; } - (BOOL)isBezeled { return !_bare; } - (void)setBezeled:(BOOL)y { [self setBordered:y]; } - (BOOL)drawsBackground { return !_clear; } - (void)setDrawsBackground:(BOOL)y { _clear = !y; } VALUE(id, delegate, setDelegate, _delegate) VALUE(BOOL, allowsEditingTextAttributes, setAllowsEditingTextAttributes, _styled)
@@ -115,6 +123,21 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 // Keep incomplete edits (including invalid formatter input) separate from
 // committed model actions. The desktop reports one change per edit.
 - (NSUndoManager *)undoManager { return _fieldUndo ?: [super undoManager]; }
+- (void)cancelOperation:(id)sender {
+  if (!_fieldUndo) { [[self nextResponder] tryToPerform:_cmd with:sender]; return; }
+  id original = [[_beforeEditing retain] autorelease];
+  [self _endFieldUndo];
+  [self setObjectValue:original];
+  [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)];
+}
+- (void)keyDown:(NSEvent *)event {
+  if (_fieldUndo && [event keyCode] == 53) [self cancelOperation:self];
+  else [super keyDown:event];
+}
+- (void)_gone {
+  if (_editing && _window && _window->_closing) [self _endFieldUndo];
+  [super _gone];
+}
 - (void)_restoreFieldValue:(id)value {
   [_fieldUndo registerUndoWithTarget:self selector:@selector(_restoreFieldValue:) object:_value];
   [self setObjectValue:value];
@@ -136,6 +159,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
       if (!_editing) {
         _editing = YES;
         if (![self isKindOfClass:[NSSecureTextField class]]) {
+          _beforeEditing = [_value retain];
           _fieldUndo = [NSUndoManager new];
           [_fieldUndo setGroupsByEvent:NO];
           [_fieldUndo setLevelsOfUndo:100];
@@ -159,8 +183,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
         // An invalid edit stays available for correction. Do not send a
         // string to a target expecting the formatter's object type.
         if (formatted && ![_formatter getObjectValue:&parsed forString:_value errorDescription:NULL]) return;
-        _editing = NO;
-        [_fieldUndo autorelease]; _fieldUndo = nil;
+        [self _endFieldUndo];
         if (formatted) [self setObjectValue:parsed];
         [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)];
         [self _store];
