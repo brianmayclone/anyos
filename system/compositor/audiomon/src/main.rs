@@ -195,7 +195,7 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
         let mut device = plain(&r.device, 47);
         while s.text_width(0, 13, &device) > WIDTH - 36 && device.pop().is_some() {}
         s.text(18, y + 42 - s.line_height(0, 13) / 2, fg, 0, 13, &device);
-        let label = anyos_std::format!("{} · {} #{}", t("Virtual machine"), plain(&r.program, 12), r.tid);
+        let label = anyos_std::format!("{} · {} #{}", t("Virtual machine"), plain(&r.program, 18), r.tid);
         s.text(18, y + 60 - s.line_height(0, 12) / 2, dim, 0, 12, &label);
         action(&mut s, y + 76, 18, 112, t("Deny"), button, fg);
         action(&mut s, y + 76, 138, 134, t("Allow once"), 0xff156de1, 0xffffffff);
