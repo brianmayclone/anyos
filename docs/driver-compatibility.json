@@ -3538,7 +3538,7 @@
       "rtwlane711.sys"
     ],
     "present": true,
-    "tested": "vm",
+    "tested": "hardware",
     "stable": null,
     "scope": "Loads unmodified 64-bit WiFiCx and WDI drivers that the user supplies. Verified with the Realtek RTL8922AE driver on the physical card, passed through to a VM: scan, WPA2 on 5 GHz, DHCP, repeated downloads, reconnect. WDI drivers have only been started without their hardware. No WPA3, 6 GHz or power saving. The driver starts afresh after suspend to RAM, not run on a device yet.",
     "source": "drivers/nt/wdi.rs",
@@ -4792,9 +4792,9 @@
       "i8042"
     ],
     "present": true,
-    "tested": "vm",
+    "tested": "hardware",
     "stable": null,
-    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.",
+    "scope": "The built-in keyboard of a ThinkPad P15s Gen 1 works since 0.4.3186, the one of a Lenovo LOQ 16IRH8 did not work in 0.5.6919. Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",

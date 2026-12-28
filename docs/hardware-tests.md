@@ -14,4 +14,149 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 ✓ works · ◐ partly · ✗ fails · – anyOS has no driver · empty: not tried
 
-No test is listed yet.
+## Input
+
+| Device | Computer | Input | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- |
+| [Built-in keyboard](#loq-keyboard-0.5.6919) | Lenovo LOQ 16IRH8 | ✗ | Report | 2026-12-27 | 0.5.6919 |
+| [Built-in keyboard](#p15s-keyboard-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ | On the computer | 2026-12-21 | 0.4.3186 |
+| [Touchpad](#loq-touchpad-0.5.6919) | Lenovo LOQ 16IRH8 | ✗ | Report | 2026-12-27 | 0.5.6919 |
+
+<a id="loq-keyboard-0.5.6919"></a>
+### Built-in keyboard in Lenovo LOQ 16IRH8
+
+The keyboard does not type. Later versions contain a correction that has not been tried on this notebook.
+
+- **Owner** Computer of a volunteer
+- **Evidence** Somebody else tried it and told us
+- **Build** 0.5.6919, `cd4c086b6d`, tested on 2026-12-27
+- **Driver** [input.ps2](driver-compatibility.md#driver-input-ps2)
+
+<a id="p15s-keyboard-0.4.3186"></a>
+### Built-in keyboard in Lenovo ThinkPad P15s Gen 1
+
+Checked by hand on the notebook, with Enter and Escape in the installer. Touchpad and TrackPoint moved the pointer as well. How those two are connected was not determined.
+
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.4.3186, `ef0c1b130f`, tested on 2026-12-21
+- **Driver** [input.ps2](driver-compatibility.md#driver-input-ps2)
+
+<a id="loq-touchpad-0.5.6919"></a>
+### Touchpad in Lenovo LOQ 16IRH8
+
+The touchpad does not move the pointer. It is connected through I2C. Later versions contain a correction that has not been tried on this notebook.
+
+- **Owner** Computer of a volunteer
+- **Evidence** Somebody else tried it and told us
+- **Build** 0.5.6919, `cd4c086b6d`, tested on 2026-12-27
+- **Driver** [input.i2c_hid](driver-compatibility.md#driver-input-i2c_hid)
+
+## Network
+
+| Device | Computer | Driver starts | Network | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Intel Wi-Fi 6 AX201](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
+| [Realtek RTL8922AE](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
+
+<a id="p15s-ax201-0.4.4567"></a>
+### Intel Wi-Fi 6 AX201 in Lenovo ThinkPad P15s Gen 1
+
+Checked by hand on the notebook. With Intel's unmodified Windows driver the notebook connects to a protected network. Not tried: long use under load, sleep.
+
+- **Device ID** `8086:02F0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.4.4567, `bb7995b3ab`, tested on 2026-12-24
+- **Driver** [win.intel-ax201](driver-compatibility.md#driver-win-intel-ax201)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
+
+<a id="rtl8922ae-windows-0.4.3494"></a>
+### Realtek RTL8922AE in Desktop PC
+
+With Realtek's unmodified Windows driver the card finds networks, joins a WPA2 network on 5 GHz and downloads repeatedly. Not tried: WPA3, 6 GHz, sleep.
+
+- **Device ID** `10EC:8922` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.4.3494, `ddb30a1da5`, tested on 2026-12-22
+- **Driver** [wlan.windows-wificx](driver-compatibility.md#driver-wlan-windows-wificx)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-22: Driver starts ✓, Network ◐**
+
+With the driver of anyOS the card joins a WPA2 network on 5 GHz and carries traffic at the old, slow rates. On 2.4 GHz most packets were lost with a weak signal.
+
+- **Device ID** `10EC:8922` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.4.3417, `3e47dac226`, tested on 2026-12-22
+- **Driver** [net.rtl8922ae](driver-compatibility.md#driver-net-rtl8922ae)
+- **Test** [tests/drivers/wlan/vfio.c](../tests/drivers/wlan/vfio.c)
+
+</details>
+
+## Other
+
+| Device | Computer | Driver starts | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- |
+| [Realtek RTL8922A Bluetooth](#rtl8922a-bluetooth-0.4.3616) | Desktop PC | ✓ | Handed to a VM | 2026-12-22 | 0.4.3616 |
+
+<a id="rtl8922a-bluetooth-0.4.3616"></a>
+### Realtek RTL8922A Bluetooth in Desktop PC
+
+Realtek's unmodified Windows driver loads the firmware, and the adapter searches for devices. Not tried: pairing, sound.
+
+- **Device ID** `13D3:3617` (USB)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.4.3616, `cb84b91362`, tested on 2026-12-22
+- **Driver** [win.bt-realtek](driver-compatibility.md#driver-win-bt-realtek)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
+
+## Computer
+
+| Device | Computer | Start from USB stick | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- |
+| [Dell Precision 7520](#dell-7520-boot-usb-0.5.6919) | Dell Precision 7520 | ✗ | On the computer | 2026-12-28 | 0.5.6919 |
+| [Lenovo ThinkPad P15s Gen 1](#p15s-boot-usb-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ | On the computer | 2026-12-21 | 0.4.3186 |
+
+<a id="dell-7520-boot-usb-0.5.6919"></a>
+### Dell Precision 7520
+
+Checked by hand on the notebook. The installer still does not find its USB stick, with a USB 2 and a USB 3 stick at every port. Version 0.5.7385 talks to USB devices in a new way and has not been tried on this notebook.
+
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.6919, `cd4c086b6d`, tested on 2026-12-28
+
+<details><summary>Older tests: 2</summary>
+
+**2026-12-27: Start from USB stick ✗**
+
+Checked by hand on the notebook. The installer still does not find its USB stick. A device at a USB port does not answer correctly.
+
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.6893, `9b4e4d2087`, tested on 2026-12-27
+
+**2026-12-27: Start from USB stick ✗**
+
+Checked by hand on the notebook. The installer starts, but does not find the USB stick again that it started from.
+
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.6640, `864cb3e8d4`, tested on 2026-12-27
+
+</details>
+
+<a id="p15s-boot-usb-0.4.3186"></a>
+### Lenovo ThinkPad P15s Gen 1
+
+Checked by hand on the notebook. The installer starts from a USB stick and can be used.
+
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.4.3186, `ef0c1b130f`, tested on 2026-12-21

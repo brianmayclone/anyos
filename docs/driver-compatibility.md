@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 3 · VM 42 · Host 75 · Unknown 173
+Hardware 5 · VM 40 · Host 75 · Unknown 173
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1066,7 +1066,7 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 | [Intel Serial IO I2C drivers for further controllers](#driver-win-intel-i2c-more) | Windows | PCI | No | No | Unknown | unknown | Unknown |
 | [Intel Serial IO I2C touchpads](#driver-input-intel-lpss) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [Notebook special keys](#driver-input-notebook-keys) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
-| [PS/2 controller](#driver-input-ps2) | anyOS | PS2 | Yes | Yes | Yes | vm | Unknown |
+| [PS/2 controller](#driver-input-ps2) | anyOS | PS2 | Yes | Yes | Yes | hardware | Unknown |
 | [PS/2 mouse](#driver-input-mouse) | anyOS | PS2 | Yes | Yes | Yes | unknown | Unknown |
 | [PS/2 touchpads: Synaptics, ALPS, Elantech](#driver-free-pms) | anyOS | PS2 | No | No | Yes | unknown | Unknown |
 | [Precision touchpads and touch screens](#driver-free-imt) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
@@ -1287,7 +1287,7 @@ ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functio
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.
+The built-in keyboard of a ThinkPad P15s Gen 1 works since 0.4.3186, the one of a Lenovo LOQ 16IRH8 did not work in 0.5.6919. Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.
 
 - **Models** `i8042`
 - **License** MIT
@@ -1460,7 +1460,7 @@ Signed binary from virtio-win for virtual machines. The license text has to acco
 | [VMware vmxnet3 (vmxnet3.sys)](#driver-win-vmxnet3) | Windows | PCI | Yes | No | Unknown | vm | Unknown |
 | [VirtIO Network](#driver-net-virtio) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Windows NDIS 6 drivers](#driver-net-windows-ndis) | Windows | PCI | Yes | No | Unknown | vm | Unknown |
-| [Windows WiFiCx drivers](#driver-wlan-windows-wificx) | Windows | PCI | Yes | No | Unknown | vm | Unknown |
+| [Windows WiFiCx drivers](#driver-wlan-windows-wificx) | Windows | PCI | Yes | No | Unknown | hardware | Unknown |
 | [virtio network (netkvm.sys)](#driver-win-netkvm) | Windows | PCI | Yes | Yes | Yes | vm | Unknown |
 
 <a id="driver-net-pcnet"></a>
