@@ -150,7 +150,6 @@ size 2300 apps/surf/src/resources.rs
 size 2300 bin/agit/src/main.rs
 size 2000 bin/avm/src/vm.rs
 size 1700 bin/avm/src/vm/ide.rs
-size 2600 bin/awk/src/main.rs
 size 1600 bin/httpstress/src/main.rs
 size 2200 bin/kstress/src/main.rs
 size 3100 bin/lxegui/src/x11.rs
