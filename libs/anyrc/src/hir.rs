@@ -294,6 +294,17 @@ pub enum HirPattern {
     Path(HirId, HirPath),
 }
 
+impl HirPattern {
+    /// Both `..` and `name @ ..` cover the elements between the fixed ends.
+    pub(crate) fn is_slice_rest(&self) -> bool {
+        match self {
+            Self::Rest(_) => true,
+            Self::Ident(_, _, _, Some(sub), _) => matches!(**sub, Self::Rest(_)),
+            _ => false,
+        }
+    }
+}
+
 pub struct HirFieldPat {
     pub name: Symbol,
     pub pat: HirPattern,

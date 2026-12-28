@@ -381,13 +381,7 @@ impl<'a> MirBuilder<'a> {
 
     fn fit_elements(&mut self, pats: &[HirPattern], subject: Subject, fail: BlockId, names: &mut Names, span: Span) {
         let (TyKind::Slice(elem) | TyKind::Array(elem, _)) = subject.ty.clone() else { return };
-        // `..` and `name @ ..` stand for all elements that are left.
-        let is_rest = |pat: &HirPattern| match pat {
-            HirPattern::Rest(_) => true,
-            HirPattern::Ident(_, _, _, Some(sub), _) => matches!(**sub, HirPattern::Rest(_)),
-            _ => false,
-        };
-        let rest = pats.iter().position(is_rest);
+        let rest = pats.iter().position(HirPattern::is_slice_rest);
         let fixed = pats.len() - rest.is_some() as usize;
         let Some((start, len)) = self.parts_of_place(subject.place, &subject.ty, span) else { return };
         if let TyKind::Slice(_) = subject.ty {

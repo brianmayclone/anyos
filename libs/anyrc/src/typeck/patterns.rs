@@ -58,46 +58,31 @@ impl<'a> TypeChecker<'a> {
                 _ => {}
             },
             HirPattern::Slice(pats, _) => {
-                let non_rest = pats.iter().filter(|p| !matches!(p, HirPattern::Rest(_)));
-                match &resolved_ty {
-                    TyKind::Array(elem_ty, _) | TyKind::Slice(elem_ty) => {
-                        for p in non_rest {
-                            self.bind_pattern(p, elem_ty.as_ref().clone());
-                        }
-                    }
+                let sequence = match &resolved_ty {
                     TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => {
-                        match self.shallow_resolve(inner.as_ref().clone()) {
-                            TyKind::Array(elem_ty, _) | TyKind::Slice(elem_ty) => {
-                                for p in non_rest {
-                                    let wrapped = self.referenced_pattern_field_ty(
-                                        &resolved_ty,
-                                        p,
-                                        elem_ty.as_ref().clone(),
-                                    );
-                                    self.bind_pattern(p, wrapped);
-                                }
-                            }
-                            other if Self::is_deferred_ty(&other) => {
-                                let elem_ty = self.fresh_infer(InferKind::General);
-                                for p in non_rest {
-                                    let wrapped = self.referenced_pattern_field_ty(
-                                        &resolved_ty,
-                                        p,
-                                        elem_ty.clone(),
-                                    );
-                                    self.bind_pattern(p, wrapped);
-                                }
-                            }
-                            _ => {}
-                        }
+                        self.shallow_resolve(inner.as_ref().clone())
                     }
-                    other if Self::is_deferred_ty(other) => {
-                        let elem_ty = self.fresh_infer(InferKind::General);
-                        for p in non_rest {
-                            self.bind_pattern(p, elem_ty.clone());
-                        }
+                    other => other.clone(),
+                };
+                let elem = match sequence {
+                    TyKind::Array(elem, _) | TyKind::Slice(elem) => *elem,
+                    other if Self::is_deferred_ty(&other) => self.fresh_infer(InferKind::General),
+                    _ => return,
+                };
+                for p in pats {
+                    if matches!(p, HirPattern::Rest(_)) {
+                        continue;
                     }
-                    _ => {}
+                    let ty = if p.is_slice_rest() {
+                        let access = match &resolved_ty {
+                            TyKind::Ref(_, access) => *access,
+                            _ => crate::ast::Mutability::Immutable,
+                        };
+                        TyKind::Ref(Box::new(TyKind::Slice(Box::new(elem.clone()))), access)
+                    } else {
+                        self.referenced_pattern_field_ty(&resolved_ty, p, elem.clone())
+                    };
+                    self.bind_pattern(p, ty);
                 }
             }
             HirPattern::Wildcard(_) | HirPattern::Rest(_) => {}

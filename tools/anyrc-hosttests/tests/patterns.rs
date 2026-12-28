@@ -38,6 +38,13 @@ common::runs! {
     tuples = 35, r#"
         fn pick(p: (u32, bool, u32)) -> u32 { match p { (_, false, n) => n, (a, true, 0) => a, (first, ..) => first * 10 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { pick((1, false, 2)) + pick((3, true, 0)) + pick((3, true, 1)) }"#;
+    middle_slice = 20, r#"
+        fn middle(s: &[u32]) -> u32 {
+            match s { [_, part @ .., _] => part.len() as u32, _ => 99 }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            middle(&[1, 2, 3, 4]) * 10 + middle(&[5, 6])
+        }"#;
     elements = 1494, r#"
         fn pick(s: &[u32]) -> u32 { match s { [] => 4, [one] => *one, [first, .., last] => first * 10 + last } }
         fn left(s: &[u32]) -> u32 { match s { [_, rest @ ..] => rest.len() as u32, _ => 0 } }
