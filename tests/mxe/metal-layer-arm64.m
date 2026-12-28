@@ -12,6 +12,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 - (id)newCommandQueue;
 - (id)commandBuffer;
 - (id)renderCommandEncoderWithDescriptor:(id)desc;
+- (void)setFragmentBytes:(const void *)p length:(NSUInteger)size atIndex:(NSUInteger)index;
 - (void)setRenderPipelineState:(id)pipeline;
 - (void)drawPrimitives:(NSUInteger)type vertexStart:(NSUInteger)first vertexCount:(NSUInteger)n;
 - (void)endEncoding;
@@ -59,7 +60,7 @@ vertex Vertex corner(uint i [[vertex_id]]) {
     v.pixel = float2(480*x, 300*y);
     return v;
 }
-fragment float4 orbit(Vertex v [[stage_in]]) {
+fragment float4 orbit(Vertex v [[stage_in]], constant float &shift [[buffer(0)]]) {
     float2 p = v.pixel - float2(240,150);
     float h = p.y + .22f*p.x;
     float ring = p.x*p.x + 16*h*h;
@@ -67,7 +68,7 @@ fragment float4 orbit(Vertex v [[stage_in]]) {
     uint x = uint(v.pixel.x), y = uint(v.pixel.y);
     uint star = (x*1021u + y*7109u) ^ (x*y*17u);
     if ((star & 1023u) == 1u) c = float3(174,209,255);
-    float2 moon = v.pixel - float2(76,56);
+    float2 moon = v.pixel - float2(76+shift,56);
     if (dot(moon,moon) < 400) c = float3(236,245,255);
     bool planet = dot(p,p) < 95*95;
     if (planet) {
@@ -87,54 +88,124 @@ fragment float4 orbit(Vertex v [[stage_in]]) {
 }
 )";
 
-static int render(CAMetalLayer *layer) {
-    id<Metal> device = layer.device, drawable = [layer nextDrawable];
-    if (!device || !drawable) return 31;
-    NSError *error = nil;
-    id<Metal> library = [device newLibraryWithSource:shader options:nil error:&error];
-    MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
-    desc.vertexFunction = [library newFunctionWithName:@"corner"];
-    desc.fragmentFunction = [library newFunctionWithName:@"orbit"];
-    MTLRenderPipelineColorAttachmentDescriptor *format = desc.colorAttachments[0];
-    format.pixelFormat = layer.pixelFormat;
-    id state = library ? [device newRenderPipelineStateWithDescriptor:desc error:&error] : nil;
-    if (!state) {
-        fprintf(stderr, "Metal shader error %s\n", error.localizedDescription.UTF8String);
-        return 32;
-    }
+@interface Orbit : NSObject {
+    NSWindow *_window;
+    NSView *_view;
+    CAMetalLayer *_layer;
+    id<Metal> _queue;
+    id _pipeline;
+    NSUInteger _frame;
+    CFTimeInterval _start;
+    BOOL _drawing;
+}
+@property (readonly) BOOL done;
+@property (readonly) int error;
+@end
+
+enum { Frames = 48 };
+
+@implementation Orbit
+- (int)draw:(unsigned)shift {
+    id<Metal> drawable = [_layer nextDrawable];
+    if (!drawable) return 31;
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     MTLRenderPassAttachmentDescriptor *target = pass.colorAttachments[0];
     target.texture = [drawable texture];
     target.loadAction = 0;
     target.storeAction = Store;
-    id<Metal> queue = [device newCommandQueue], buffer = [queue commandBuffer];
+    id<Metal> buffer = [_queue commandBuffer];
     id<Metal> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return 33;
-    [encoder setRenderPipelineState:state];
+    [encoder setRenderPipelineState:_pipeline];
+    float offset = shift;
+    [encoder setFragmentBytes:&offset length:sizeof offset atIndex:0];
     [encoder drawPrimitives:TriangleStrip vertexStart:0 vertexCount:4];
     [encoder endEncoding];
     [buffer presentDrawable:drawable];
     [buffer commit];
     [buffer waitUntilCompleted];
     if ([buffer error]) return 34;
-    IOSurfaceRef surface = (__bridge IOSurfaceRef)layer.contents;
-    if (!surface || IOSurfaceGetWidth(surface) != Width || IOSurfaceGetHeight(surface) != Height) return 35;
+    IOSurfaceRef surface = (__bridge IOSurfaceRef)_layer.contents;
+    CGSize size = _layer.drawableSize;
+    if (!surface || IOSurfaceGetWidth(surface) != size.width || IOSurfaceGetHeight(surface) != size.height) return 35;
     const uint8_t *base = IOSurfaceGetBaseAddress(surface);
     size_t row = IOSurfaceGetBytesPerRow(surface);
-    const unsigned samples[][3] = {{76,56,0xecf5ff}, {240,150,0xff9b53},
+    const unsigned samples[][3] = {{76+shift,56,0xecf5ff}, {240,150,0xff9b53},
                                    {240,190,0x33dccc}, {240,210,0xf15955}};
     for (unsigned i = 0; i < sizeof samples / sizeof samples[0]; i++) {
         const unsigned *s = samples[i];
-        uint32_t rgb = ((const uint32_t *)(base + row*s[1]))[s[0]] & 0xffffff;
+        unsigned x = s[0]*size.width/Width, y = s[1]*size.height/Height;
+        uint32_t rgb = ((const uint32_t *)(base + row*y))[x] & 0xffffff;
         if (rgb != s[2]) {
-            fprintf(stderr, "Metal pixel %u,%u is %06x, expected %06x\n", s[0], s[1], rgb, s[2]);
+            fprintf(stderr, "Metal pixel %u,%u is %06x, expected %06x\n", x, y, rgb, s[2]);
             return 36;
         }
     }
+    [_window display];
     return 0;
 }
 
-int main(void) {
+- (int)prepare:(NSWindow *)window view:(NSView *)view {
+    _window = window;
+    _view = view;
+    _layer = (CAMetalLayer *)view.layer;
+    id<Metal> device = _layer.device;
+    if (!device) return 31;
+    NSError *error = nil;
+    id<Metal> library = [device newLibraryWithSource:shader options:nil error:&error];
+    MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+    desc.vertexFunction = [library newFunctionWithName:@"corner"];
+    desc.fragmentFunction = [library newFunctionWithName:@"orbit"];
+    MTLRenderPipelineColorAttachmentDescriptor *format = desc.colorAttachments[0];
+    format.pixelFormat = _layer.pixelFormat;
+    _pipeline = library ? [device newRenderPipelineStateWithDescriptor:desc error:&error] : nil;
+    if (!_pipeline) {
+        fprintf(stderr, "Metal shader error %s\n", error.localizedDescription.UTF8String);
+        return 32;
+    }
+    _queue = [device newCommandQueue];
+    return [self draw:0];  // Warm up the shader compiler before timing.
+}
+
+- (void)tick:(CADisplayLink *)link {
+    if (_drawing || _done) return;
+    _drawing = YES;
+    @autoreleasepool {
+        unsigned n = _frame % Frames;
+        if (_frame == Frames) {
+            NSSize smaller = NSMakeSize(384, 240);
+            [_window setContentSize:smaller];
+            [_view setFrameSize:smaller];
+            _layer.drawableSize = smaller;
+        }
+        // Keep the command queue and pipeline alive across the resize.
+        unsigned shift = 2 * (_frame < Frames ? n : Frames - 1 - n);
+        _error = [self draw:shift];
+        if (n == 0) _start = CACurrentMediaTime();  // Time the 47 completed frame intervals.
+        _frame++;
+        if (_error || _frame == 2*Frames) {
+            _done = YES;
+            [link invalidate];
+        }
+        if (!_error && (n == 1 || n == Frames - 1)) {
+            NSSize size = _window.contentView.bounds.size;
+            if (size.width != _layer.drawableSize.width || size.height != _layer.drawableSize.height) _error = 39;
+            if (n == 1) {
+                printf("MXE orbit drawing %ux%u\n", (unsigned)size.width, (unsigned)size.height);
+            } else {
+                double elapsed = CACurrentMediaTime() - _start;
+                if (elapsed <= 0) _error = 40;
+                printf("MXE orbit %ux%u frames=%u elapsed_us=%u\n", (unsigned)size.width,
+                       (unsigned)size.height, Frames, (unsigned)(elapsed*1000000));
+            }
+            fflush(stdout);
+        }
+    }
+    _drawing = NO;
+}
+@end
+
+int main(int argc, char **argv) {
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
         [app finishLaunching];
@@ -154,19 +225,28 @@ int main(void) {
         [window.contentView addSubview:view];
         [window center];
         [window makeKeyAndOrderFront:nil];
-        int result = render(layer);
+        Orbit *orbit = [Orbit new];
+        int result = [orbit prepare:window view:view];
         if (result) return result;
-        [window display];
         if (!window.visible) return 37;
         puts("MXE CAMetalLayer ready 480x300");
         fflush(stdout);
-        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:8.0];
-        while (window.visible && [end timeIntervalSinceNow] > 0) {
-            NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:end
-                                                inMode:NSDefaultRunLoopMode dequeue:YES];
-            if (!event) break;
-            [app sendEvent:event];
+        BOOL animate = argc == 2 && !strcmp(argv[1], "animate");
+        CADisplayLink *link = nil;
+        if (animate) {
+            link = [CADisplayLink displayLinkWithTarget:orbit selector:@selector(tick:)];
+            [link addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
         }
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:animate ? 120.0 : 8.0];
+        while (window.visible && !orbit.done && !orbit.error && [end timeIntervalSinceNow] > 0) {
+            NSDate *until = animate ? [NSDate dateWithTimeIntervalSinceNow:.02] : end;
+            NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny untilDate:until
+                                                inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event) [app sendEvent:event];
+        }
+        [link invalidate];
+        if (orbit.error) return orbit.error;
+        if (animate && !orbit.done) return 41;
         if (window.visible) [window close];
         if (window.visible) return 38;
         puts("MXE CAMetalLayer closed");

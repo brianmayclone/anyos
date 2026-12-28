@@ -153,3 +153,38 @@ The test locates the moon in a QEMU screen capture and compares 36,424
 foreground pixels with the expected colours. It allows up to 0.1% to
 differ at edges. The star field and gradient are excluded. This checks
 one software-rendered frame at the stock display scale.
+
+### Animation, resize and queue synchronization
+
+The same `--metal` examples build includes a moving moon and a separate
+resource test. On ARM64 Linux with the staged host and `MXE_ROOT` above, run
+
+```sh
+"$dest/bin/mxe-host" "$dest/tests/metal-layer-arm64" animate
+"$dest/bin/mxe-host" "$dest/tests/metal-events-arm64"
+```
+
+For the stock desktop, add either or both options to the guest test.
+
+```sh
+python3 -B tests/compat/mxe_native_arm64.py --metal-motion --metal-events \
+  --kernel "$KERNEL" --image build/arm64/mxe-metal.img --log build/arm64/motion.serial
+```
+
+`--metal-motion` uses CADisplayLink to submit 48 frames at 480×300 and
+another 48 after resizing the same AppKit window and drawable to 384×240.
+Two desktop captures at each size check the ring dimensions and the
+moon's direction of travel. After a warm-up draw, the guest times the
+47 intervals from the first to the last completed frame at each size
+with CACurrentMediaTime. FPS includes the synchronous command buffer
+wait, IOSurface readback and AppKit display. It measures this test on a
+software Vulkan driver. The display link is timer-driven and the test
+does not measure physical refresh or how many frames reached scanout.
+
+`--metal-events` checks automatic heap accounting, resource reuse and
+allocation failure at capacity. The reader queue is submitted first.
+An MTLSharedEvent from the CPU releases the writer, an MTLEvent orders
+the reader after the writer, and a listener reports completion through
+a shared handle. The test compares 4096 bytes after the two blits.
+The current heap accounts for independent allocations. This test covers
+same-process event handles and whole-command-buffer ordering only.
