@@ -212,6 +212,14 @@ impl VirtioMmioDevice {
         self.read_reg(VIRTIO_MMIO_VERSION)
     }
 
+    /// How many entries queue `queue_idx` gets: `wanted`, or fewer if the
+    /// device has less. Always a power of two; 0 if there is no such queue.
+    pub fn queue_size(&self, queue_idx: u16, wanted: u16) -> u16 {
+        self.write_reg(VIRTIO_MMIO_QUEUE_SEL, u32::from(queue_idx));
+        let max = self.read_reg(VIRTIO_MMIO_QUEUE_NUM_MAX).min(u32::from(wanted));
+        max.checked_ilog2().map_or(0, |bits| 1 << bits)
+    }
+
     /// Set up a virtqueue at the given index.
     ///
     /// Supports both VirtIO MMIO Version 1 (legacy) and Version 2 (modern).

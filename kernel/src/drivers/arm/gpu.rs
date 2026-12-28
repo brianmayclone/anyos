@@ -262,7 +262,8 @@ pub fn init(dev: &VirtioMmioDevice) {
     }
 
     // Allocate controlq (queue 0)
-    let controlq = match VirtQueue::new(0, DEFAULT_QUEUE_SIZE) {
+    let size = dev.queue_size(0, DEFAULT_QUEUE_SIZE);
+    let controlq = match VirtQueue::new(0, size) {
         Some(q) => q,
         None => {
             crate::serial_verbose_println!("  virtio-gpu: failed to allocate controlq");
@@ -271,12 +272,13 @@ pub fn init(dev: &VirtioMmioDevice) {
     };
 
     let (desc_phys, avail_phys, used_phys) = controlq.phys_addrs();
-    if !dev.setup_queue_raw(0, DEFAULT_QUEUE_SIZE, desc_phys, avail_phys, used_phys) {
+    if !dev.setup_queue_raw(0, size, desc_phys, avail_phys, used_phys) {
         crate::serial_verbose_println!("  virtio-gpu: failed to setup controlq");
         return;
     }
 
-    let cursorq = match VirtQueue::new(1, DEFAULT_QUEUE_SIZE) {
+    let size = dev.queue_size(1, DEFAULT_QUEUE_SIZE);
+    let cursorq = match VirtQueue::new(1, size) {
         Some(q) => q,
         None => {
             crate::serial_verbose_println!("  virtio-gpu: failed to allocate cursorq");
@@ -285,7 +287,7 @@ pub fn init(dev: &VirtioMmioDevice) {
     };
 
     let (desc_phys, avail_phys, used_phys) = cursorq.phys_addrs();
-    if !dev.setup_queue_raw(1, DEFAULT_QUEUE_SIZE, desc_phys, avail_phys, used_phys) {
+    if !dev.setup_queue_raw(1, size, desc_phys, avail_phys, used_phys) {
         crate::serial_verbose_println!("  virtio-gpu: failed to setup cursorq");
         return;
     }
