@@ -29,6 +29,13 @@ static void measure(H dc) {
     int one[4] = {0}, two[4] = {0};
     CHECK(DrawTextW(dc, L"One", 3, one, 0x400) && DrawTextW(dc, L"One\r\nTwo", 8, two, 0x400));
     CHECK(two[3] > one[3] && two[3] <= 3 * one[3]);
+    // Programs made with Lazarus measure in a rectangle of 10000 by 10000,
+    // also texts that are still empty.
+    int wide[4] = {0, 0, 10000, 10000}, none[4] = {5, 6, 10000, 10000};
+    CHECK(DrawTextW(dc, L"One", 3, wide, 0x460) == one[3] && wide[2] == one[2] && wide[3] == one[3]);
+    CHECK(DrawTextW(dc, L"", 0, none, 0x460) >= 8 && none[2] == 5 && none[3] > 6 && none[3] <= 70);
+    none[2] = none[3] = 10000;
+    CHECK(DrawTextW(dc, L"", -1, none, 0x440) >= 8 && none[2] == 5 && none[3] == 6);
 }
 
 void mainCRTStartup(void) {

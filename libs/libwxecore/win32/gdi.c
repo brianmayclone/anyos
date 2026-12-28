@@ -1495,7 +1495,8 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     TextMetrics m;
     if (!d || !metrics(dc, &m))
         return 0;
-    int width = 0, height = 0, shortened;
+    int width = 0, height = 0, shortened, empty = draw_nothing(s, n, r, flags, m.height);
+    if (empty) return empty;
     if (flags & DT_ELLIPSIS && ellipsis_draw(dc, s, n, r, flags, &shortened)) return shortened;
     u32 *pixels = (flags & 0x400) ? NULL : wxe_dc_pixels(dc, &width, &height);
     Rect mapped;

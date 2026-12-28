@@ -2947,6 +2947,8 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
   if (!(flags & 0x400)) RECORD(d, record_lines(d, s, n, r, flags));
   TextMetrics m;
   if (d && GetTextMetricsW(id, &m)) {
+    const int empty = draw_nothing(s, n, r, flags, m.height);
+    if (empty) return empty;
     // Drawing happens in device pixels. Measured sizes stay logical.
     int size = m.height - m.internal;
     const unsigned face = fixed_object(d->selected[FONT]) ? TEXT_FIXED : 0;

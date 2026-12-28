@@ -21,6 +21,19 @@ static u32 blend_text(u32 dst, u32 src, u32 coverage) {
     return color;
 }
 
+enum { TEXT_SIDE = 8192 };
+
+// A text without a character is as high as a line, and DT_CALCRECT leaves
+// nothing of the width. 0 if there are characters.
+static int draw_nothing(const u16 *s, int n, Rect *r, u32 flags, int height) {
+    if (!s || !r || n < -1 || n > 0 || (n && *s)) return 0;
+    if (flags & 0x400) {
+        r->right = r->left;
+        r->bottom = r->top + (flags & 0x20 ? height : 0);
+    }
+    return height;
+}
+
 static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags, int size,
                      u32 *pixels, int width, int height, int pitch, u32 fg, u32 bg, int opaque, Rect clip) {
     if (!s || !r || n < -1 || n > 4096 || !limited(r->left) || !limited(r->right) ||
@@ -36,7 +49,11 @@ static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags,
         }
     }
     int w = max_i(0, r->right - r->left), h = max_i(0, r->bottom - r->top);
-    if (!n || w > 8192 || h > 8192)
+    // Programs also pass 10000 for "as much as it takes". Where the text does
+    // not lean on the far edge, a shorter one gives the same.
+    if (flags & 0x400 || !(flags & 3)) w = min_i(w, TEXT_SIDE);
+    if (flags & 0x400 || !(flags & 12)) h = min_i(h, TEXT_SIDE);
+    if (!n || w > TEXT_SIDE || h > TEXT_SIDE)
         return 0;
     TextRequest req = {.flags = flags, .size = size, .width = w, .height = h};
     if (flags & 0x400) {
