@@ -305,6 +305,14 @@ saved a 13.10 s stereo AAC-LC recording with the simulated 1 kHz tone.
 On the stopped disk the marker was intact and the shortcut's launcher
 matched the system copy byte for byte.
 
+In another overlay we appended a second, conflicting
+`axe_package=com.example.other` line to the installed bundle's
+`Info.conf`. The Store showed one reinstall message. Its helper and
+a separate `axe launch com.dimowner.audiorecorder` both reported
+`AXE_ENTRY_INVALID` and exited with status 2. Neither attempt produced
+an app permission prompt or opened an app window. We did not attempt
+a reinstall with this conflicting entry.
+
 In a separate overlay we tested three symbolic links, one at a time.
 We replaced the app folder, then its `Info.conf`, each with a link to
 the saved original. For the third test we moved the folder out of
