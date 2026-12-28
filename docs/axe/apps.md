@@ -25,8 +25,8 @@ anyOS: the app drew its window and was still running after a tap and a change
 of the window size. It does not say that every function works. A **?** in this
 column means the host test was not run.
 
-**In anyOS** is a test by hand in a virtual machine as an ordinary user, with
-software graphics. Most apps were tested without a network, those that loaded
+**In anyOS** covers tests in a virtual machine with software graphics.
+Tests used a standard account unless the entry specifies an administrator account. Most apps were tested without a network, those that loaded
 something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
 tried. **✗** means that it did not get that far.
