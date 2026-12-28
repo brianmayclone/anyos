@@ -52,7 +52,7 @@ fn main() {
 }
 ''')
     env = dict(os.environ, ANYOS_VERSION=(repo / "VERSION").read_text().strip(),
-               RUSTFLAGS=f"-Awarnings -Clink-arg=-T{repo}/libs/stdlib/link.ld")
+               RUSTFLAGS=f"-Awarnings -Clink-arg=-T{repo}/libs/stdlib/link.ld --remap-path-prefix={Path.home()}=/build")
     target = "aarch64-anyos-user"
     subprocess.run(["cargo", "build", "--release", "--offline", "--target", target + ".json",
                     "-Zbuild-std=core,alloc", "-Zbuild-std-features=compiler-builtins-mem",
@@ -60,6 +60,8 @@ fn main() {
                    cwd=repo, env=env, check=True)
     tool = work / "scale"
     subprocess.run([anyelf, "bin", work / "build" / target / "release/mxe-dpi.elf", tool], check=True)
+    if os.fsencode(Path.home()) + b"/" in tool.read_bytes():
+        raise RuntimeError("local home path in guest scale helper")
     return tool
 
 

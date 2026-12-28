@@ -38,7 +38,7 @@ CASES = ("gcd", "session", "panel", "tables", "scroll-table", "split", "toolbar-
 def build(root, work, output, cases, *, source="frameworks-arm64.m"):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
-    flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
+    flags = [*builder.system, f"-ffile-prefix-map={Path.home()}=/build", "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
              "-fobjc-runtime=macosx-11", "-fobjc-arc", "-fblocks", "-fconstant-cfstrings"]
     frameworks = root / "System/Library/Frameworks"
     libs = [frameworks / f"{name}.framework" / name for name in ("AppKit", "Foundation", "CoreAudio", "AudioToolbox")]
