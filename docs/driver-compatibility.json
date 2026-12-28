@@ -4058,7 +4058,7 @@
       "QEMU NVMe"
     ],
     "present": true,
-    "tested": "vm",
+    "tested": "hardware",
     "stable": null,
     "scope": "PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/storage/nvme.rs",

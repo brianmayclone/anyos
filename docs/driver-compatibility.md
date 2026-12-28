@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 5 · VM 41 · Host 75 · Unknown 172
+Hardware 6 · VM 40 · Host 75 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2669,7 +2669,7 @@ Serial port. Free source that may be ported. Not part of anyOS yet.
 | [LSI SAS2 host adapters](#driver-free-mps) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [LSI SAS3 host adapters](#driver-free-mpr) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [LSI and Broadcom MegaRAID SAS 12 Gbit/s](#driver-free-mrsas) | anyOS | PCI | No | No | Yes | unknown | Unknown |
-| [NVM Express](#driver-storage-nvme) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
+| [NVM Express](#driver-storage-nvme) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
 | [NVMe](#driver-free-nvme) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [NVMe over TCP](#driver-storage-nvme-tcp) | anyOS | NETWORK | Yes | Yes | Yes | unknown | Unknown |
 | [Realtek PCIe card readers](#driver-free-rtsx) | anyOS | PCI | No | No | Yes | unknown | Unknown |
