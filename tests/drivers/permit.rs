@@ -119,6 +119,24 @@ fn the_interface_for_drivers_that_stay_is_the_recorded_one() {
     assert_eq!(found.join("\n"), RECORDED.trim_end());
 }
 
+/// The other side of the same agreement: how the kernel takes the arguments.
+/// The same rules count as for `RECORDED`.
+#[test]
+fn the_kernel_takes_what_the_header_promises() {
+    let code = [SERVICES, include_str!("../../kernel/src/drivers/module/device.rs")].concat();
+    let words = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut found = String::new();
+    for name in services() {
+        let begin = format!("extern \"C\" fn {name}(");
+        assert_eq!(words.matches(&begin).count(), 1, "{name}");
+        let rest = &words[words.find(&begin).unwrap() + begin.len() - 1..];
+        let end = rest.find(" {").unwrap();
+        found += &format!("{name}{}\n", rest[..end].replace("( ", "(").replace(", )", ")"));
+    }
+    assert_eq!(found, include_str!("interface-1.txt"), "see RECORDED in this file for what to do");
+    assert!(include_str!("permit.rs").contains(&format!("interface-{INTERFACE}.txt")), "a new version has a record of its own");
+}
+
 #[test]
 fn dangerous_devices_stay_closed() {
     for (class, subclass, what) in [(1, 6, "disks"), (1, 8, "NVMe"), (3, 0, "displays"), (6, 1, "bridges"), (0x0c, 3, "USB"),

@@ -3,42 +3,30 @@
 //! The kernel itself checks the signature of the developer. It counts for one
 //! file, one device, this kernel and this start of the visit. The driver is
 //! never written to the disk, so nothing loads it again after a crash.
-use super::{live, own, services, visit};
+use super::{live, own, services, signed, visit};
 use crate::{
-    crypto::{
-        bignum::BigUint,
-        rsa::{verify_pkcs1_v15, HashAlgorithm, RsaPublicKey},
-        sha256::sha256,
-    },
-    drivers::pci,
     sync::spinlock::Spinlock,
     task::scheduler,
 };
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
-#[path = "../../../../drivers/module/permit.rs"]
-mod permit;
-pub(super) use permit::service;
-use permit::{Permit, Purpose};
+use signed::{At, Permit, Purpose};
+#[cfg(feature = "kunit")]
+pub use signed::KEY;
+pub use signed::MOST;
 
-pub const KEY: usize = 384;
-/// Its private half is on the developer's computer only.
-const TRUSTED: &[u8; KEY] = include_bytes!("../../../../drivers/module/visit.modulus");
-/// Length of the permission, the permission, its signature, the driver
-pub const MOST: usize = 4 + permit::MOST + KEY + (8 << 20);
 /// For the drivers of a visit to start and to go again.
 const WAIT_MS: u32 = 10_000;
 /// More devices than a notebook has.
 const DRIVERS: usize = 32;
 
-type At = (u8, u8, u8);
-
 /// Made anew whenever a visit begins or goes on.
 static NUMBER: Spinlock<[u8; 16]> = Spinlock::new([0; 16]);
-/// Names of the drivers of this start and their devices, the newest last. Those
-/// that work stay loaded while the next one is tried.
-static TRIED: Spinlock<Vec<(String, At)>> = Spinlock::new(Vec::new());
+/// Name, device and checksum of the drivers of this start, the newest last.
+/// Those that work stay loaded while the next one is tried.
+type Tried = (String, At, [u8; 32]);
+static TRIED: Spinlock<Vec<Tried>> = Spinlock::new(Vec::new());
 /// Thread that loads one now.
 static LOADING: AtomicU32 = AtomicU32::new(0);
 
@@ -60,26 +48,9 @@ pub fn wanted() -> String {
     format!("{hex}\n{}", crate::boot::SOURCE)
 }
 
-fn signed(text: &[u8], signature: &[u8]) -> bool {
-    signature.len() == KEY && signature < &TRUSTED[..] && {
-        let key = RsaPublicKey { n: BigUint::from_be_bytes(TRUSTED), e: BigUint::from_be_bytes(&[1, 0, 1]) };
-        verify_pkcs1_v15(&key, signature, &sha256(text), HashAlgorithm::Sha256)
-    }
-}
-
-/// Every reason against it, before anything is mapped.
+/// Whether the permission counts here and now. Reads nothing from the disk.
 fn check(data: &[u8], number: &[u8; 16], kernel: &str) -> Result<(Permit, usize), &'static str> {
-    let (length, rest) = data.split_first_chunk::<4>().ok_or("incomplete")?;
-    let length = u32::from_le_bytes(*length) as usize;
-    if length > permit::MOST || rest.len() <= length + KEY {
-        return Err("incomplete");
-    }
-    let (text, rest) = rest.split_at(length);
-    let (signature, file) = rest.split_at(KEY);
-    if !signed(text, signature) {
-        return Err("the signature is not valid");
-    }
-    let permit = Permit::parse(text).ok_or("the permission cannot be read")?;
+    let (permit, file) = signed::open(data)?;
     let Purpose::Visit { number: visit, kernel: built } = &permit.purpose else {
         return Err("the permission is not for a visit");
     };
@@ -89,22 +60,7 @@ fn check(data: &[u8], number: &[u8; 16], kernel: &str) -> Result<(Permit, usize)
     if kernel.is_empty() || built != kernel {
         return Err("the permission is for another kernel");
     }
-    if permit.sum != sha256(file) {
-        return Err("the permission is for another driver");
-    }
-    Ok((permit, data.len() - file.len()))
-}
-
-fn device(permit: &Permit) -> Result<(), &'static str> {
-    let device = pci::devices().into_iter().find(|d| (d.bus, d.device, d.function) == permit.at);
-    let device = device.filter(|d| (d.vendor_id, d.device_id) == (permit.vendor, permit.device)).ok_or("the device is not there")?;
-    if !permit::device_class(device.class_code, device.subclass) {
-        return Err("no driver may be tried for this kind of device");
-    }
-    if live::occupied(&device) {
-        return Err("anyOS uses the device itself");
-    }
-    Ok(())
+    Ok((permit, file))
 }
 
 /// Only the program of the visit may ask. The start goes on in a thread.
@@ -124,12 +80,14 @@ pub fn load(data: &[u8]) -> Result<(), String> {
 fn load_checked(data: &[u8]) -> Result<(), String> {
     let number = *NUMBER.lock();
     let (permit, file) = check(data, &number, crate::boot::SOURCE)?;
-    let loaded: Vec<(String, At)> = tried().into_iter().filter(|(name, _)| live::outcome(name).is_some()).collect();
+    signed::withdrawn(&permit)?;
+    let loaded: Vec<Tried> = tried().into_iter().filter(|t| live::outcome(&t.0).is_some()).collect();
     // If the computer stops, it is clear which one it was.
-    if loaded.iter().any(|(name, _)| live::outcome(name).is_some_and(|o| o.0 == "starting")) {
+    if loaded.iter().any(|(name, ..)| live::outcome(name).is_some_and(|o| o.0 == "starting")) {
         return Err("another driver is still starting".into());
     }
-    if loaded.iter().any(|(_, at)| *at == permit.at) {
+    // Also one that stayed from an earlier visit, until the computer restarts.
+    if signed::user(permit.at).is_some() {
         return Err("another driver is loaded for this device".into());
     }
     if loaded.len() >= DRIVERS {
@@ -139,22 +97,16 @@ fn load_checked(data: &[u8]) -> Result<(), String> {
     if !live::valid(name) || live::outcome(name).is_some() || own::known(name) {
         return Err("a driver of this computer has the same name".into());
     }
-    device(&permit)?;
-    {
-        let mut visited = services::VISITED.lock();
-        visited.retain(|v| v.0 != permit.at && loaded.iter().any(|(_, at)| *at == v.0));
-        visited.push((permit.at, Default::default()));
-    }
+    signed::device(&permit)?;
+    signed::grant(name, permit.at);
     {
         let mut tried = TRIED.lock();
-        tried.retain(|(other, _)| other != name);
+        tried.retain(|(other, ..)| other != name);
         if tried.len() >= DRIVERS * 2 {
-            tried.retain(|(other, _)| loaded.iter().any(|(name, _)| name == other));
+            tried.retain(|(other, ..)| loaded.iter().any(|(name, ..)| name == other));
         }
-        tried.push((name.clone(), permit.at));
+        tried.push((name.clone(), permit.at, permit.sum));
     }
-    // The firmware may have left it on. The driver switches it on when its memory is ready.
-    pci::disable_bus_master(permit.at);
     // Nothing that is still in memory may be lost if it crashes.
     crate::fs::vfs::sync_all();
     let (bus, slot, function) = permit.at;
@@ -163,26 +115,26 @@ fn load_checked(data: &[u8]) -> Result<(), String> {
     if !same(&number) {
         return Err("the visit is over".into());
     }
-    if live::link_and_start(name, &data[file..], live::Origin::Visit) == 0 {
+    if live::link_and_start(name, &data[file..], live::Origin::Signed) == 0 {
         return Ok(());
     }
     let status = live::status_any(name).unwrap_or_default();
     Err(status.split_once('\n').map_or("", |s| s.1).into())
 }
 
-fn tried() -> Vec<(String, At)> {
+fn tried() -> Vec<Tried> {
     TRIED.lock().clone()
 }
-pub(super) fn device_of(name: &str) -> Option<At> {
-    TRIED.lock().iter().find(|t| t.0 == name).map(|t| t.1)
-}
-pub(super) fn holds(at: At) -> bool {
-    services::VISITED.lock().iter().any(|v| v.0 == at)
+/// This very driver runs for this device.
+#[cfg(feature = "kept-drivers")]
+pub(super) fn runs(permit: &Permit) -> bool {
+    let known = TRIED.lock().iter().any(|t| t.0 == permit.name && t.1 == permit.at && t.2 == permit.sum);
+    known && live::outcome(&permit.name).is_some_and(|o| o.0 == "running")
 }
 /// Name, state and details of every driver of this start, separated by tabs,
 /// a line each.
 pub fn status() -> String {
-    let line = |(name, _): (String, At)| {
+    let line = |(name, ..): Tried| {
         let status = live::status_any(&name).unwrap_or_default();
         let (state, why) = status.split_once('\n').unwrap_or(("", ""));
         format!("{name}\t{state}\t{}\n", why.replace(['\n', '\t'], " "))
@@ -191,12 +143,12 @@ pub fn status() -> String {
 }
 /// What one of them printed: milliseconds, tab, text.
 pub fn printed(name: &str, room: usize) -> String {
-    if tried().iter().any(|(n, _)| n == name) { own::printed(name, room) } else { String::new() }
+    if tried().iter().any(|(n, ..)| n == name) { own::printed(name, room) } else { String::new() }
 }
 
 /// Begins to unload one. False if it cannot go, `status` tells why later.
 pub fn unload(name: &str) -> bool {
-    tried().iter().any(|(n, _)| n == name) && live::unload_any(name) == 0
+    tried().iter().any(|(n, ..)| n == name) && live::unload_any(name) == 0
 }
 
 fn loading() -> bool {
@@ -211,7 +163,7 @@ pub(super) fn leave() -> bool {
     *NUMBER.lock() = [0; 16];
     for _ in 0..WAIT_MS / 10 {
         if !loading() {
-            let mut left: Vec<(String, &str)> = tried().into_iter().filter_map(|(name, _)| live::outcome(&name).map(|o| (name, o.0))).collect();
+            let mut left: Vec<(String, &str)> = tried().into_iter().filter_map(|(name, ..)| live::outcome(&name).map(|o| (name, o.0))).collect();
             if left.is_empty() {
                 return true;
             }

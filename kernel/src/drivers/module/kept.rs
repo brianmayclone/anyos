@@ -1,7 +1,7 @@
 //! Files that only the kernel writes and trusts. Files in anyOS may be changed
 //! by everyone unless their mode says otherwise, so these belong to root and
 //! nobody else can open them.
-use crate::fs::{file::{FileFlags, FileType}, vfs};
+use crate::fs::{file::{FileFlags, FileType}, vfs::{self, FsError}};
 use alloc::vec::Vec;
 
 /// Only the owner, root, may do anything.
@@ -12,11 +12,27 @@ fn protected(path: &str, kind: FileType) -> bool {
     plain && vfs::get_permissions(path).is_ok_and(|(uid, _, mode)| uid == 0 && mode & 0xff == 0)
 }
 
-pub fn read(folder: &str, path: &str) -> Option<Vec<u8>> {
-    if !protected(folder, FileType::Directory) || !protected(path, FileType::Regular) {
-        return None;
+/// It is there, but it cannot be read, or others could have changed it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unreadable;
+
+/// None if it does not exist. Who writes the file anew has to know the
+/// difference, or loses what is in it.
+pub fn find(folder: &str, path: &str) -> Result<Option<Vec<u8>>, Unreadable> {
+    // Also while it runs a call of a user who cannot enter the folder.
+    let _internal = vfs::enter::Internal::begin();
+    match vfs::lstat(path) {
+        Err(FsError::NotFound) => return Ok(None),
+        Err(_) => return Err(Unreadable),
+        Ok(_) => {}
     }
-    vfs::read_file_to_vec(path).ok()
+    if !protected(folder, FileType::Directory) || !protected(path, FileType::Regular) {
+        return Err(Unreadable);
+    }
+    vfs::read_file_to_vec(path).map(Some).map_err(|_| Unreadable)
+}
+pub fn read(folder: &str, path: &str) -> Option<Vec<u8>> {
+    find(folder, path).ok().flatten()
 }
 
 /// True once it is on the disk.

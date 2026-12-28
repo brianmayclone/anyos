@@ -98,6 +98,15 @@ if(ANYOS_VISIT_DRIVERS)
   endif()
   list(APPEND CARGO_FEATURES_LIST "visit-drivers")
 endif()
+# Drivers of a visit may stay on the computer they were signed for. Stable
+# versions may have this once it is finished.
+option(ANYOS_KEPT_DRIVERS "Signed drivers of a visit may stay after it" OFF)
+if(ANYOS_KEPT_DRIVERS)
+  if(NOT ANYOS_DRIVER_ASSISTANCE)
+    message(FATAL_ERROR "ANYOS_KEPT_DRIVERS needs ANYOS_DRIVER_ASSISTANCE")
+  endif()
+  list(APPEND CARGO_FEATURES_LIST "kept-drivers")
+endif()
 # Asks every PS/2 mouse at the start. Not tested on a real notebook yet, so it
 # is only for Testing versions. Without it the start is as it was before.
 option(ANYOS_PS2_SYNAPTICS "Read the fingers of Synaptics touchpads on PS/2" OFF)
@@ -196,7 +205,7 @@ add_custom_command(
     ${ANYOS_BUILD_STD_ARGS}
     ${CARGO_FEATURES_ARG}
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/assist/closed.py
-    ${CMAKE_BINARY_DIR}/kernel/x86_64-anyos/release/anyos_kernel.elf $<$<BOOL:${ANYOS_VISIT_DRIVERS}>:--open>
+    ${CMAKE_BINARY_DIR}/kernel/x86_64-anyos/release/anyos_kernel.elf $<$<BOOL:${ANYOS_VISIT_DRIVERS}>:--open> $<$<BOOL:${ANYOS_KEPT_DRIVERS}>:--kept>
   DEPENDS
     ${KERNEL_ASM_OBJECTS}
     ${AP_TRAMPOLINE_BIN}

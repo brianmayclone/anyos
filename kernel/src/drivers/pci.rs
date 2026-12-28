@@ -467,7 +467,7 @@ pub fn find_by_id(vendor_id: u16, device_id: u16) -> Option<PciDevice> {
 }
 
 /// Stop a device from reading and writing memory by itself.
-#[cfg(feature = "visit-drivers")]
+#[cfg(feature = "signed-drivers")]
 pub fn disable_bus_master((bus, device, function): (u8, u8, u8)) {
     if let Some(command) = config_access(bus, device, function, 4, 2, None) {
         config_access(bus, device, function, 4, 2, Some(command & !4));

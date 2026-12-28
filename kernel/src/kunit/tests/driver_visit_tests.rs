@@ -78,7 +78,11 @@ fn calls(ctx: &mut TestContext) {
 fn closed(ctx: &mut TestContext) {
     let call = |op| syscall::handlers::driver_visit::dispatch(op, 0, 0);
     ctx.expect_true(call(0) == 0, "no visit is open");
-    for op in 1..=12 {
+    for op in 1..=23 {
+        // Which kind of driver may be tried, and the list of kept drivers, are for all.
+        if matches!(op, 13 | 20) {
+            continue;
+        }
         ctx.expect_true(call(op) == 0, "nobody else begins, reads or ends one");
     }
 }

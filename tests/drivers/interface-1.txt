@@ -1,0 +1,35 @@
+ak_log(line: *const c_char)
+ak_log_from(module: *const c_char, line: *const c_char)
+ak_alloc(bytes: usize) -> *mut u8
+ak_free(p: *mut u8)
+ak_pages_alloc(pages: usize, flags: u32, out: *mut u64) -> i32
+ak_pages_free(pages: usize, flags: u32, list: *const u64)
+ak_ram(address: u64) -> *mut u8
+ak_physical(p: *const u8) -> u64
+ak_map_pages(list: *const u64, pages: usize, caching: i32) -> *mut u8
+ak_map_range(address: u64, bytes: u64, caching: i32) -> *mut u8
+ak_unmap(p: *mut u8, bytes: u64)
+ak_time_ns() -> u64
+ak_calendar_us() -> u64
+ak_spin_us(us: u32)
+ak_relax()
+ak_sleep_us(us: u64)
+ak_thread(entry: Entry, arg: *mut c_void) -> i32
+ak_thread_id() -> u32
+ak_cpu() -> u32
+ak_cpus() -> u32
+ak_cpu_hz() -> u64
+ak_semaphore_new(free: u32) -> *mut Semaphore
+ak_semaphore_free(s: *mut Semaphore)
+ak_down(s: *const Semaphore, timeout_us: u64) -> i32
+ak_try_down(s: *const Semaphore) -> i32
+ak_up(s: *const Semaphore)
+ak_pci_at(index: u32, out: *mut Pci) -> i32
+ak_pci_bars(p: *mut Pci)
+ak_pci_read(p: *const Pci, offset: u32, width: u32, out: *mut u32) -> i32
+ak_pci_write(p: *const Pci, offset: u32, width: u32, value: u32) -> i32
+ak_irq_open(p: *const Pci, handler: Entry, arg: *mut c_void) -> i32
+ak_irq_close(p: *const Pci, irq: i32)
+ak_interrupted() -> i32
+ak_random(p: *mut u8, bytes: usize)
+ak_power(p: *const Pci, suspend: Option<Suspend>, resume: Option<Resume>, context: *mut c_void) -> i32

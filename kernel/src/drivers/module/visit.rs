@@ -140,6 +140,9 @@ mod open {
                 remove();
                 #[cfg(feature = "visit-drivers")]
                 let gone = trying::leave();
+                // Without an answer none of them stays.
+                #[cfg(all(feature = "visit-drivers", feature = "kept-drivers"))]
+                super::super::stay::decline();
                 #[cfg(not(feature = "visit-drivers"))]
                 let gone = true;
                 LEAVING.store(if gone { GONE } else { STAYS }, Ordering::Release);

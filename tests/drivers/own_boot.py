@@ -3,7 +3,7 @@
 
 Every case has its own disk and a plan with one line for each start: iNAME
 installs /mods/NAME.mod, rNAME removes, l lists, pNAME shows what it printed, a signs in,
-o makes the list writable for everyone, sN waits N seconds and b restarts in an
+o makes the list writable for everyone, c takes that back, sN waits N seconds and b restarts in an
 orderly way. uWORD does it as an administrator that nobody asked, and xNAME
 installs from a program that is not driverctl. An
 expectation is a list of texts that the kernel log of a start has to contain,
@@ -57,7 +57,10 @@ CASES = {
         ("l", ["!" + STARTS, "list-good_blocked", "DONE"])],
     "open-list": [
         ("igood o b", ["installed-good", "opened", "restart"]),
-        ("l", ["!" + STARTS, "list-'", "DONE"])],
+        # It is not trusted, but it is not replaced by a new one either.
+        ("l ilater l c b", ["!" + STARTS, "cannot be read, none of its drivers loads", "list-'",
+                            "refused-The_list_of_installed_drivers_cannot_be_read", "list-'", "closed", "restart"]),
+        ("s2 l", [STARTS, "list-good_running", "DONE"])],
     "proof": [
         ("igood ihangs ifails b", ["installed-fails", "restart"]),
         ("a s63 l", [STARTS, "signed-in", "runs with its own drivers",

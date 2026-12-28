@@ -15,6 +15,11 @@ pub(crate) mod live;
 pub(crate) mod own;
 pub mod program;
 mod services;
+#[cfg(feature = "signed-drivers")]
+mod signed;
+#[cfg(feature = "kept-drivers")]
+pub(crate) mod stay;
+mod store;
 #[cfg(feature = "visit-drivers")]
 pub(crate) mod trying;
 pub(crate) mod visit;
@@ -54,7 +59,7 @@ pub fn start(params: &str) {
         return;
     }
     // A visit can begin at any time and may bring a driver.
-    let prepared = prepared || cfg!(feature = "visit-drivers") && window::prepare();
+    let prepared = prepared || cfg!(feature = "signed-drivers") && window::prepare();
     let mut names = shipped();
     // The start menu asks for the full driver of a card, for this start only.
     let chosen = params.split_whitespace().find_map(|p| match p {
@@ -81,7 +86,13 @@ pub fn start(params: &str) {
     if chosen.is_some() {
         services::display::STATE.store(services::display::WANTED, Ordering::SeqCst);
     }
-    let own = own::any();
+    let without = has("nodrivers");
+    let own = !without && own::any();
+    #[cfg(feature = "kept-drivers")]
+    if !without && stay::any() {
+        // In a thread, after those of anyOS.
+        stay::start();
+    }
     if names.is_empty() && !own {
         return;
     }
@@ -178,8 +189,8 @@ fn link(file: &[u8], origin: Origin, check: impl FnOnce(&Image) -> Result<(), St
     let lookup = match origin {
         Origin::Shipped => services::lookup,
         Origin::Own => services::lookup_own,
-        #[cfg(feature = "visit-drivers")]
-        Origin::Visit => services::lookup_visit,
+        #[cfg(feature = "signed-drivers")]
+        Origin::Signed => services::lookup_visit,
     };
     let image = module.link(bytes, base, &lookup).and_then(|()| {
         let text = |at: u64| {

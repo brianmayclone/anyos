@@ -116,6 +116,7 @@ static void run(char *word)
 	case 'p': own(PRINTED, name, 0); say("printed", reply); break;
 	case 'a': say(call(AUTHENTICATE, (long)"root", (long)"", 0) ? "stranger" : "signed-in", ""); break;
 	case 'o': call(CHMOD, (long)"/System/Drivers/dev/list", 0xfff, 0); say("opened", ""); break;
+	case 'c': call(CHMOD, (long)"/System/Drivers/dev/list", 0xf00, 0); say("closed", ""); break;
 	case 's':
 		for (; *name; name++)
 			code = code * 10 + *name - '0';
