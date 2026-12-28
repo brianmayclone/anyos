@@ -89,6 +89,30 @@ fn painted(css: &str, points: &[(usize, usize)]) -> Vec<u32> {
 }
 
 #[test]
+fn contents_are_cut_off_at_the_inner_edge_of_the_border() {
+    let colors = |css: &str, points: &[(usize, usize)]| {
+        let mut view = WebView::new_headless(100, 60);
+        view.set_html_no_js(&alloc::format!("<style>body{{margin:0;background:#fff}} #a{{width:80px;height:40px;box-sizing:border-box;{css}}}\
+            #b{{width:200px;height:200px;margin:-9px;background:#00f}}</style><div id=a><div id=b></div></div>"));
+        view.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 100 * 60];
+        view.snapshot_viewport_pixels(&mut pixels, 100, 60, 0);
+        points.iter().map(|(x, y)| pixels[y * 100 + x] & 0xffffff).collect::<Vec<u32>>()
+    };
+    let (red, blue, white) = (0xff0000, 0x0000ff, 0xffffff);
+    let at = [(2, 20), (40, 2), (77, 20), (40, 37), (40, 20), (90, 20), (40, 50)];
+    let inside = [red, red, red, red, blue, white, white];
+    for css in ["overflow:hidden", "overflow:clip", "contain:paint", "contain:strict", "contain:layout style paint"] {
+        assert_eq!(colors(&alloc::format!("border:4px solid red;{css}"), &at), inside, "{css}");
+    }
+    for css in ["contain:layout", "contain:paint;contain:none", "contain:strict;contain:size"] {
+        assert_eq!(colors(css, &[(90, 20)]), [blue], "{css}");
+    }
+    // The inner edge of a round border is round as well: 20 less 4 pixels.
+    assert_eq!(colors("border:4px solid red;border-radius:20px;overflow:hidden", &[(7, 7), (10, 10), (20, 5)]), [red, blue, blue]);
+}
+
+#[test]
 fn layered_backgrounds_and_masks_follow_their_shorthands() {
     let (red, blue, green, white) = (0xff0000, 0x0000ff, 0x008000, 0xffffff);
     for (css, points, colors) in [

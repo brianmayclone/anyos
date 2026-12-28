@@ -1134,7 +1134,12 @@ impl DisplayList {
             const FAR: i32 = 1 << 22;
             self.push_clip((abs_x, abs_y - FAR, draw_w, 2 * FAR), Default::default());
         } else if pushed_clip {
-            self.push_clip((abs_x, abs_y, draw_w, draw_h), radii);
+            // The padding box cuts off, with the inner edge of a round border
+            // (CSS Overflow 3, section 3; CSS Backgrounds 3, section 4.3).
+            let area = self.box_area_rect(abs_x, abs_y, bx, BackgroundClipVal::PaddingBox);
+            let area = (area.0, area.1, (area.2 + draw_w - bx.width).max(0), (area.3 + draw_h - bx.height).max(0));
+            let inner = if has_radius { self.background_clip_radii(bx, BackgroundClipVal::PaddingBox, draw_w, draw_h) } else { radii };
+            self.push_clip(area, inner);
         }
 
         let outer_bases = self.clip_bases;
