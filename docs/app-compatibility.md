@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**637 app and platform combinations** · 228 Linux · 65 Windows · 309 Android · 35 macOS
+**638 app and platform combinations** · 228 Linux · 66 Windows · 309 Android · 35 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -299,6 +299,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [HandBrakeCLI 1.12.0](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | The console program converted a short video with sound to MKV with x264 and reported no error. The new file was not played. |
 | [jq 1.8.2](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Extracted `[12, 30, 50]` from a local JSON file and exited successfully. |
 | [KeePassXC 2.8.0](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Portable program. Created a database, added two entries and saved. After two new starts the password opened it again with both. It warns that it cannot keep its window out of screenshots. Browser connection, automatic typing and security keys are untested. |
+| [Krita 6.0.5](wxe/everyday-apps.md) | Windows · WXE | ? | ✗ | Archive without an installer, unpacked with 7-Zip for Windows (4,730 files). Shows its start picture, loads its resources and its Python modules, then ends with an error before the main window. |
 | [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
 | [Microsoft .NET Framework 4.8](wxe/managed.md#net-framework-48) | Windows · WXE | ✓ | ✓ | The unmodified offline setup ran to its end without errors. Its C# compiler built small console programs, which ran as 32-bit and 64-bit processes. 64-bit WPF windows and HTTPS work too. One source file was refused with error CS1504, the cause is open. Windows Forms is untested. |
 | [Microsoft Excel 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script created a workbook with formulas and saved it. A template on the start page opens its preview and downloads ([the earlier crash](https://github.com/brianmayclone/anyos/issues/2325) is fixed), but Excel does not make a workbook from it without a license. With Internet access, 8 of 8 first starts in a fresh profile created a workbook; the longest ran for 5 minutes and saved it. ([A crash there](https://github.com/brianmayclone/anyos/issues/2331) is fixed.) Started with a file, Excel shows the workbook and closes without an error. After "Blank workbook" or "Browse" on its start page it [no longer reacts](https://github.com/brianmayclone/anyos/issues/2456) (28 December 2026). Typing needs a license. |
