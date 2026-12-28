@@ -6,7 +6,8 @@
               "socket":{"type":"unix","path":"/tmp/vmd.sock"}}'
 
 Use --smart increasing with nvme_pair.rs or --smart reject-first or late-first with
-nvme_recovery.rs. SMART completions take at least 50 ms. Without the option
+nvme_recovery.rs. With --smart reset-first, nvme_reset.rs reads sector zero
+on a private 128 MiB model disk to trigger a controller restart. SMART completions take at least 50 ms. Without the option
 the controller continues to reject Get Log Page immediately.
 
 The function is served over the vfio-user protocol. Its hidden bus has an empty
@@ -114,6 +115,11 @@ class Drive(Header):
                 self.registers[0x1C] = 1
                 log("drive enabled")
             else:
+                if self.smart == "reset-first" and self.pending and self.pending[3] is not None:
+                    address, expected = self.pending[3]
+                    if bytes(self.reach(address, 512)) != expected:
+                        raise RuntimeError("SMART buffer changed before halt")
+                    log("SMART buffer unchanged at halt", time.monotonic())
                 self.reset()
         return 0
 
@@ -122,6 +128,12 @@ class Drive(Header):
         while queue and queue[2] != tail:
             command = bytes(self.reach(queue[0] + queue[2] * 64, 64))
             queue[2] = (queue[2] + 1) % queue[1]
+            if (self.smart == "reset-first" and self.pending and number != 0
+                    and command[0] == 2 and struct.unpack_from("<Q", command, 40)[0] == 0
+                    and self.stats["smart"] == 1 and not self.stats["stalled"]):
+                self.stats["stalled"] += 1
+                log("Withholding first sector read during SMART", time.monotonic())
+                continue
             status, result = self.run(number, command)
             done = self.done[queue[3]]
             entry = struct.pack("<IIHHHH", result, 0, queue[2], number, struct.unpack_from("<H", command, 2)[0],
@@ -129,12 +141,14 @@ class Drive(Header):
             slot = done[0] + done[2] * 16
             if self.smart and number == 0 and command[0] == 2:
                 assert self.pending is None
-                late = self.smart == "late-first" and self.stats["smart"] == 1
+                delay = 0.05
+                if self.stats["smart"] == 1:
+                    delay = {"late-first": 14, "reset-first": 90}.get(self.smart, delay)
                 buffer = None
-                if late:
+                if delay > 1:
                     address = struct.unpack_from("<Q", command, 24)[0]
                     buffer = (address, bytes(self.reach(address, 512)))
-                self.pending = (time.monotonic() + (14 if late else 0.05), slot, entry, buffer)
+                self.pending = (time.monotonic() + delay, slot, entry, buffer)
             else:
                 self.reach(slot, 16)[:] = entry
             done[2] = (done[2] + 1) % done[1]
@@ -300,7 +314,7 @@ def main():
     p.add_argument("--bus", type=int, choices=(0, 128, 224), default=224)
     p.add_argument("--socket", required=True)
     p.add_argument("--disk", required=True)
-    p.add_argument("--smart", choices=("increasing", "reject-first", "late-first"))
+    p.add_argument("--smart", choices=("increasing", "reject-first", "late-first", "reset-first"))
     args = p.parse_args()
     if os.path.exists(args.socket):
         os.unlink(args.socket)
