@@ -90,7 +90,7 @@ hid.dll	1	24	-23	0
 httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
-iphlpapi.dll	15	15	0	3
+iphlpapi.dll	15	13	2	3
 kernel32.dll	769	330	439	327
 kernelbase.dll	328	114	214	0
 ktmw32.dll	3	3	0	1

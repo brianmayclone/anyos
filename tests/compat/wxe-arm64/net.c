@@ -117,7 +117,70 @@ static void loopback(int type) {
     if (port && !CloseHandle(port)) ExitProcess(59);
 }
 
+API unsigned WxeNetworkInfo(unsigned, void *);
+API unsigned GetAdaptersAddresses(unsigned, unsigned, void *, void *, unsigned *);
+API unsigned GetAdaptersInfo(void *, unsigned *);
+
+static void adapters(void) {
+    uintptr_t buf[256], legacy[88];
+    buf[0] = 123;
+    unsigned bytes = 0, size = sizeof legacy;
+    if (GetAdaptersAddresses(2, 0, NULL, buf, NULL) != 87 ||
+        GetAdaptersAddresses(1, 0, NULL, buf, &bytes) != 87 ||
+        GetAdaptersAddresses(2, 0, buf, buf, &bytes) != 87 ||
+        GetAdaptersAddresses(23, 0, NULL, buf, &bytes) != 232 ||
+        GetAdaptersAddresses(2, 0x80000000u, NULL, buf, &bytes) != 50) ExitProcess(80);
+
+    unsigned hardware = WxeNetworkInfo(5, NULL);
+    unsigned result = GetAdaptersAddresses(0, 0, NULL, NULL, &bytes);
+    if (result == 232) { // ERROR_NO_DATA on a guest without an adapter.
+        if (hardware) {
+            uint8_t configs[8 * 128];
+            unsigned count = WxeNetworkInfo(7, configs);
+            if (count > 8) ExitProcess(90);
+            for (unsigned i = 0; i < count; ++i)
+                if (configs[128 * i] != 2) ExitProcess(91);
+        }
+        if (bytes || GetAdaptersInfo(legacy, &size) != 232 || size ||
+            GetAdaptersAddresses(2, 0, NULL, buf, &bytes) != 232 || buf[0] != 123)
+            ExitProcess(81);
+        return;
+    }
+    if (hardware != 1 || result != 111 || bytes < 448 || bytes > sizeof buf) ExitProcess(82);
+    unsigned short_size = bytes - 1;
+    if (GetAdaptersAddresses(2, 0, NULL, buf, &short_size) != 111 ||
+        short_size != bytes || buf[0] != 123 ||
+        GetAdaptersAddresses(2, 0x90, NULL, buf, &bytes)) ExitProcess(83);
+    if (GetAdaptersInfo(legacy, &size) || size != sizeof legacy ||
+        (unsigned)buf[0] != 448 || !(buf[0] >> 32) || buf[1] ||
+        (unsigned)buf[11] != 6 || (unsigned)buf[13] < 1 || (unsigned)buf[13] > 2)
+        ExitProcess(84);
+    uint8_t live[24];
+    if (WxeNetworkInfo(0, live)) ExitProcess(88);
+    for (unsigned i = 0; i < 6; ++i)
+        if (((uint8_t *)buf)[80 + i] != live[16 + i]) ExitProcess(89);
+    uintptr_t base = (uintptr_t)buf, end = base + bytes;
+    const unsigned fields[] = {3, 6, 22, 26}; // unicast, DNS, prefix, gateway
+    for (unsigned i = 0; i < 4; ++i) {
+        uintptr_t ptr = buf[fields[i]];
+        if (!ptr) continue; // An attached interface may not have a lease.
+        if (ptr < base || ptr > end - 32 || (ptr & 7)) ExitProcess(85);
+        uintptr_t *node = (uintptr_t *)ptr;
+        if (node[1] || node[2] < base || node[2] > end - 16 || (unsigned)node[3] != 16 ||
+            ((Address *)node[2])->family != 2) ExitProcess(86);
+    }
+    if (live[0] || live[1] || live[2] || live[3]) {
+        if (!buf[3] || !buf[22]) ExitProcess(92);
+        const uint8_t *ip = (const uint8_t *)((uintptr_t *)buf[3])[2];
+        for (unsigned i = 0; i < 4; ++i)
+            if (ip[4 + i] != live[i]) ExitProcess(93);
+    }
+    if (GetAdaptersAddresses(2, 0x29, NULL, buf, &bytes) ||
+        buf[3] || buf[6] || buf[9] || buf[22] || buf[26]) ExitProcess(87);
+}
+
 void mainCRTStartup(void) {
+    adapters();
     uint64_t data[52];
     data[51] = UINT64_MAX;
     if (socket(2, 1, 0) != UINTPTR_MAX || WSAGetLastError() != 10093) ExitProcess(1);

@@ -287,6 +287,7 @@ IMPORTS = {
         "advapi32.dll": {"SystemFunction036", "CryptAcquireContextW", "CryptGenRandom", "CryptReleaseContext"},
         "kernel32.dll": {"ExitProcess"},
     },
+    "iphlpapi.dll": {"ntdll.dll": {"WxeNetworkInfo"}},
     "ws2_32.dll": {
         "kernel32.dll": set("""
             CloseHandle CreateEventW CreateThread FlsAlloc FlsFree FlsGetValue FlsSetValue
@@ -311,6 +312,8 @@ IMPORTS = {
         "ws2_32.dll": set("""WSAStartup WSACleanup socket bind listen accept send recv closesocket""".split()),
     },
     "wxe-net.exe": {
+        "ntdll.dll": {"WxeNetworkInfo"},
+        "iphlpapi.dll": {"GetAdaptersAddresses", "GetAdaptersInfo"},
         "ws2_32.dll": set("""
             WSACleanup WSAGetLastError WSAStartup WSARecv WSASend accept bind closesocket connect getsockname
             inet_addr listen recv recvfrom select send sendto socket""".split()),
