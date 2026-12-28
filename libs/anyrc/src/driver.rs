@@ -182,15 +182,16 @@ pub fn compile(
     }
     crate::cfg::strip_cfg(&mut krate, &cfg_ctx, &interner);
     let global_asm_objects = collect_global_asm_objects(&krate, &interner)?;
-    let (public_interface_source, public_interface) = {
+    let (public_interface_source, mut public_interface, own_items) = {
         let mut interface_lower_ctx = LoweringContext::new(&mut interner);
         let interface_hir = interface_lower_ctx.lower_crate(&krate);
         (
             build_public_interface_source(&interface_hir, &interner),
             build_public_interface(&interface_hir, &interner),
+            interface_hir.items.len(),
         )
     };
-    inject_extern_crate_interfaces(&mut krate, &options.extern_crates, &mut interner, &loader);
+    inject_extern_crate_interfaces(&mut krate, &options.extern_crates, &mut interner, &loader)?;
     crate::core_methods::add(&mut krate, options.crate_name.as_deref(), &mut interner);
 
     // 3. Lower to HIR
@@ -365,6 +366,9 @@ pub fn compile(
                     kind: crate::loader::ExportKind::Function,
                 });
             }
+            public_interface.private_layouts = crate::loader::private_layout::collect(
+                &hir.items[..own_items], &interner, &typeck_result.layouts,
+            );
             let meta = crate::loader::CrateMetadata {
                 name: crate_name.to_string(),
                 version: "0.1.0".to_string(),
@@ -1209,13 +1213,13 @@ fn inject_extern_crate_interfaces(
     extern_crates: &[ExternCrateSpec],
     interner: &mut Interner,
     loader: &dyn crate::loader::FileLoader,
-) {
+) -> Result<(), Vec<Diagnostic>> {
     for ext in extern_crates {
         let Some(rlib_data) = loader.read_file_bytes(&ext.rlib_path) else {
             continue;
         };
         let Some((_, meta)) = crate::loader::unpack_rlib(&rlib_data) else {
-            continue;
+            return Err(vec![link_diagnostic(format!("invalid metadata for {}, rebuild dependency", ext.name))]);
         };
         if meta.interface_source.trim().is_empty() {
             continue;
@@ -1226,8 +1230,15 @@ fn inject_extern_crate_interfaces(
         let wrapper_src = format!("mod {} {{\n{}\n}}", ext.name, interface_source);
         let mut parser = Parser::new(&wrapper_src, interner);
         let mut iface_krate = parser.parse_crate();
+        if let Some(crate::ast::Item::Mod(module)) = iface_krate.items.first_mut() {
+            if let Some(items) = &mut module.items {
+                crate::loader::private_layout::apply(items, interner, &meta.interface.private_layouts, "")
+                    .map_err(|message| vec![link_diagnostic(message)])?;
+            }
+        }
         krate.items.append(&mut iface_krate.items);
     }
+    Ok(())
 }
 
 fn relativize_extern_interface_source(source: &str, crate_name: &str) -> String {
@@ -1296,7 +1307,7 @@ fn build_public_interface(
 ) -> crate::loader::CrateInterface {
     let mut items = Vec::new();
     collect_interface_items(&mut items, &hir.items, interner, 0, false);
-    crate::loader::CrateInterface { items }
+    crate::loader::CrateInterface { items, ..Default::default() }
 }
 
 fn collect_interface_items(
