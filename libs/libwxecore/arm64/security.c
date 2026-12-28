@@ -3,6 +3,8 @@
 // native provisioning tools and all guest processes use the same path ABI.
 #include <stdint.h>
 #include <stddef.h>
+#include "../win32/administrator.h"
+extern void SetLastError(unsigned);
 
 typedef uintptr_t Handle;
 typedef uint16_t Unit;
@@ -71,6 +73,8 @@ static long resolve(Handle h, const Unit *name, unsigned access, int create, Key
         if (create) {
             spell(key->path + start + 2, spelling);
             if ((err = ensure(key->path, &fresh))) return err;
+            unspell(key->path + start + 2);
+            if (fresh) close_cursors(0, key->path, 0);
         }
         while (*name && *name != '\\') ++name;
         if (*name) ++name;
@@ -132,7 +136,10 @@ EXPORT long RegSetValueExW(Handle h, const Unit *name, unsigned reserved, unsign
     long err = value_path(&key, h, name, ACCESS_SET);
     if (err) return err;
     StoreCall call = {.op = STORE_PUT, .data = {(Handle)&type, (Handle)data}, .size = {4, bytes}};
-    return store_call(&call, key.path) == ~0u ? GetLastError() : 0;
+    if (store_call(&call, key.path) == ~0u) return GetLastError();
+    unspell(key.path + ROOT_UNITS);
+    close_cursors(0, key.path, 0);
+    return 0;
 }
 
 EXPORT long RegQueryValueExW(Handle h, const Unit *name, unsigned *reserved, unsigned *type,
@@ -167,7 +174,10 @@ EXPORT long RegDeleteValueW(Handle h, const Unit *name) {
     long err = value_path(&key, h, name, ACCESS_SET);
     if (err) return err;
     StoreCall call = {.op = STORE_REMOVE};
-    return store_call(&call, key.path) == ~0u ? GetLastError() : 0;
+    if (store_call(&call, key.path) == ~0u) return GetLastError();
+    unspell(key.path + ROOT_UNITS);
+    close_cursors(0, key.path, 0);
+    return 0;
 }
 EXPORT long RegDeleteKeyExW(Handle h, const Unit *name, unsigned view, unsigned reserved) {
     if (!name || !*name || reserved || (view & ~(VIEW_32 | VIEW_64))) return INVALID;
@@ -175,7 +185,10 @@ EXPORT long RegDeleteKeyExW(Handle h, const Unit *name, unsigned view, unsigned 
     long err = resolve(h, name, view, 0, &key, NULL);
     if (err) return err;
     StoreCall call = {.op = STORE_REMOVE};
-    return store_call(&call, key.path) == ~0u ? GetLastError() : 0;
+    if (store_call(&call, key.path) == ~0u) return GetLastError();
+    unspell(key.path + ROOT_UNITS);
+    close_cursors(0, key.path, 1);
+    return 0;
 }
 EXPORT long RegDeleteKeyW(Handle h, const Unit *name) { return RegDeleteKeyExW(h, name, 0, 0); }
 EXPORT long RegFlushKey(Handle h) {
@@ -219,4 +232,5 @@ static long get_value(Handle h, const Unit *name, unsigned flags, unsigned *type
 
 #define API(name, n) EXPORT
 #define OS extern
+#include "registry_lists.h"
 #include "security_values.h"

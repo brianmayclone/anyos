@@ -171,7 +171,7 @@ IMPORTS = {
             WxeRegisterClassA WxeRegisterClassW WxeScreenToClient WxeSendA WxeSendW
             WxeSetFocus WxeSetWindowTextA WxeSetWindowTextW WxeShowWindow WxeTell
             WxeTranslateMessage WxeTryMessage WxeUnregisterClassA WxeUnregisterClassW
-            WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
+            WxeSetWindowPos WxeWindowStyle WxeClientFrame WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
             WxeWindowProc memcmp memcpy memset""".split()),
         "ucrtbase.dll": {"free", "malloc"},
     },
@@ -185,6 +185,7 @@ IMPORTS = {
         "user32.dll": set("""
             GetClassNameW GetClassNameA GetDesktopWindow IsWindowEnabled IsZoomed GetWindow
             GetAncestor IsChild IsIconic GetForegroundWindow GetTopWindow
+            SetWindowPos MoveWindow GetClientRect GetWindowRect
             OpenClipboard EmptyClipboard SetClipboardData CloseClipboard IsClipboardFormatAvailable
             BeginPaint CreateWindowExW DefSubclassProc DefWindowProcW DestroyWindow
             DispatchMessageW EndPaint FillRect GetMessageW GetWindowSubclass KillTimer
@@ -305,6 +306,8 @@ IMPORTS = {
     "wxe-registry.exe": {
         "advapi32.dll": set("""
             CreateRestrictedToken IsTokenRestricted EqualSid GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW
+            RegEnumKeyExW RegEnumKeyExA RegQueryInfoKeyW RegQueryInfoKeyA RegEnumValueW
+            RegEnumValueA RegDeleteTreeW RegDeleteTreeA RegEnumKeyW RegEnumKeyA
             RegDeleteKeyW RegDeleteValueW RegGetValueW RegOpenKeyExW RegQueryValueExW
             RegSetValueExW""".split()),
         "kernel32.dll": {"CloseHandle", "ExitProcess", "GetLastError"},
@@ -359,6 +362,8 @@ IMPORTS = {
     },
     "combase.dll": {
         "ole32.dll": set("""
+            CoRegisterClassObject CoRevokeClassObject CoSuspendClassObjects CoResumeClassObjects
+            CoAddRefServerProcess CoReleaseServerProcess
             CLSIDFromString CoCreateGuid CoCreateInstance CoCreateInstanceEx CoGetClassObject CoDecrementMTAUsage CoGetApartmentType
             CoIncrementMTAUsage CoInitialize CoInitializeEx CoRegisterMessageFilter
             CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CoUninitialize GetErrorInfo
@@ -392,6 +397,8 @@ IMPORTS = {
             CloseHandle CreateDirectoryW CreateFileW GetLastError GetSystemTimeAsFileTime
             MultiByteToWideChar ReadFile SetEndOfFile SetFilePointer WriteFile
             GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
+            RegEnumKeyExW RegEnumKeyExA RegQueryInfoKeyW RegQueryInfoKeyA RegEnumValueW
+            RegEnumValueA RegDeleteTreeW RegDeleteTreeA RegEnumKeyW RegEnumKeyA
             RegCreateKeyExW RegCreateKeyW RegDeleteKeyA RegDeleteKeyExA RegDeleteKeyExW
             RegDeleteKeyW RegDeleteValueA RegDeleteValueW RegFlushKey RegGetValueA
             RegGetValueW RegOpenCurrentUser RegOpenKeyA RegOpenKeyExA RegOpenKeyExW
@@ -466,7 +473,7 @@ IMPORTS = {
             CreateStreamOnHGlobal FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId
             GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc
             RegOpenKeyExW RegCloseKey RegGetValueW LoadLibraryW FreeLibrary GetProcAddress""".split()),
-        "ntdll.dll": {"WxeCreateGuid"},
+        "ntdll.dll": {"WxeCreateGuid", "WxeRestrict"},
     },
     "shlwapi.dll": {
         "kernel32.dll": set("""
@@ -480,6 +487,13 @@ IMPORTS = {
             VariantClear VariantCopy VariantCopyInd VariantInit""".split()),
     },
     "wxe-factory.dll": {},
+    "wxe-classes.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "ole32.dll": set("""
+            CoInitializeEx CoUninitialize CoRegisterClassObject CoRevokeClassObject CoGetClassObject
+            CoSuspendClassObjects CoResumeClassObjects CoAddRefServerProcess CoReleaseServerProcess
+            CoCreateInstanceEx""".split()),
+    },
     "wxe-activate.exe": {
         "kernel32.dll": {"ExitProcess"},
         "advapi32.dll": {"RegCreateKeyExW", "RegSetValueExW", "RegCloseKey", "RegDeleteKeyW", "RegDeleteValueW"},

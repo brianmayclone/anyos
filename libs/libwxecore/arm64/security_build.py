@@ -33,9 +33,9 @@ def registry_support(src):
     close = section(registry, 'static long close_key(', '    close_cursors(h, NULL, 0);')
     return '\n'.join((
         section(registry, 'enum {\n    MISSING', '// UNICODE_STRING and OBJECT_ATTRIBUTES'),
-        handles, close, '    return 0;\n}',
+        handles, 'static void close_cursors(Handle, const Unit *, int);', close, '    close_cursors(h, NULL, 0); return 0;\n}',
         section(registry, 'static int equal(', '#include "registry_app.h"'),
-        section(registry, 'static int append(', 'static void unspell('),
+        section(registry, 'static int append(', 'static int directory('),
         section(registry, 'static void control_set(', '// Both views share'),
         section(registry, 'static int value_filter(', '// No path to a value'),
         section(store, 'enum { STORE_FIND', '// Whether a key of the volatile'),
@@ -150,9 +150,43 @@ def build_registry(work, src, cc, run):
     (temp / 'security_shared.h').write_text(registry_support(src))
     registry = (src / 'registry.c').read_text()
     api = (shared / 'registry_api.h').read_text()
+    (temp / 'registry_lists.h').write_text(registry_lists(src))
     (temp / 'security_values.h').write_text('\n'.join((
         section(api, 'long API(RegGetValueW,', 'long API(RegQueryInfoKeyW,'),
-        section(registry, 'OS int MultiByteToWideChar(', 'long API(RegDeleteTreeA,'),
-        section(registry, 'long API(RegSetValueExA,', '// Delegate legacy enumeration'),
+        section(registry, 'OS int MultiByteToWideChar(', 'long API(RegSetValueExA,'),
+        section(registry, 'long API(RegSetValueExA,', '#include "registry_hive.h"'),
     )))
-    run(*cc, '-I', temp, arm / 'security.c', '-o', work / 'security.obj')
+    run(*cc, '-I', temp, '-I', arm, arm / 'security.c', '-o', work / 'security.obj')
+
+
+def registry_lists(src):
+    """Use the shared inventory, cursor cache and tree walk on persistent hives."""
+    reg = (src / 'registry.c').read_text()
+    store = (src / 'registry_store.h').read_text()
+    api = (src / 'win32/registry_api.h').read_text()
+    walk = section(reg, 'static int remove_contents(Key *key, int tree, int keep, int can_set) {',
+                   'static long delete_subkey(')
+    # No volatile shadow or on-disk list files on this backend.
+    walk = walk.replace(section(walk, '            if (pick.shadow)', '            continue;'), '')
+    walk = walk.replace(section(walk, '        Unit list[MAX_PATH_UNITS];', '        if (!key_rmdir'), '')
+    walk = walk.replace(section(walk, "        if (key->path[n + 1] == 'T')", '        key->path[n] = 0;'), '')
+    walk = walk.replace('value_path(key, pick.name, ACCESS_SET)', 'append_value(key, pick.name)')
+    remove = section(reg, 'static long delete_subkey(', 'long API(RegDeleteKeyW,')
+    remove = remove.replace('    h = redirected(h);', '')
+    # Single key deletion already uses STORE_REMOVE directly on ARM64.
+    remove = remove.replace(section(remove, '        if (!tree) {', '        err = lookup(sub,'), '')
+    return '\n'.join((
+        'typedef struct FindData FindData;',
+        section(reg, 'struct FindData {', 'static int app_next('),
+        section(store, 'enum { LIST_KEYS', 'static int store_search('),
+        section(reg, 'typedef struct {\n    unsigned subkeys, longest_key', '#include "appv_registry.h"'),
+        section(reg, 'static int add_entry(', '// Start a pass'),
+        '#include "registry_scan.h"',
+        section(reg, 'static int scan(const Key *key,', 'static int inventory(const Key *key,'),
+        '#include "registry_inventory.h"',
+        section(reg, '// Programs list a key with index', '// Create a file for a value'),
+        section(api, '// A list is read entry by entry.', 'long API(RegEnumValueW,'),
+        '#include "registry_queries.h"',
+        section(reg, 'long API(RegQueryInfoKeyA,', 'static int value_filter('),
+        walk, remove, section(reg, 'long API(RegDeleteTreeW,', 'static int delete_value('),
+    )).replace('"pause"', '"yield"')

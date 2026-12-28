@@ -39,6 +39,8 @@ typedef struct {
     H h, proc, front, user, instance, parent, id;
     u32 serial, tid, style, ex, bytes, atom;
     int erased, destroying, wide;
+    u32 framed, framed_ex, caption, size_known, size_state, size_sent;
+    int told[4];
     const u16 *class_name;
     unsigned char *extra;
     struct Subclass64 *subclasses;
@@ -150,6 +152,20 @@ u32 wxe_departing_atom(H h) {
     return atom;
 }
 #include "window_queries.h"
+#include "../win32/sibling_order.h"
+IMPORT int WxeSetWindowPos(H,H,int,int,int,int,u32);
+IMPORT int WxeWindowStyle(H,uint64_t);
+IMPORT int WxeClientFrame(H,int,uint64_t,u32);
+int GetWindowRect(H,void *);
+int ClientToScreen(H,void *);
+int GetSystemMetrics(int);
+#define call_bound dispatch_subclass
+#include "window_position.h"
+#undef call_bound
+
+int wxe_size_reported(H h, u32 state, u32 size) {
+    return size_reported(h, state, size);
+}
 
 static int attach(H h, const H *cs, int wide) {
     u32 bytes;
@@ -166,7 +182,7 @@ static int attach(H h, const H *cs, int wide) {
     if (!++generation) ++generation;
     *b = (Window64){.h=h, .proc=proc, .serial=generation, .atom=atom, .tid=me(), .wide=wide,
         .extra=extra, .bytes=bytes, .instance=cs[1], .id=cs[2], .parent=cs[3],
-        .style=(u32)cs[6], .ex=(u32)cs[9]};
+        .style=(u32)cs[6], .ex=(u32)cs[9], .framed=(u32)cs[6], .framed_ex=(u32)cs[9]};
     leave();
     return 1;
 }
@@ -278,6 +294,7 @@ API int ShowWindow(H h, int cmd) {
 }
 API H DefWindowProcW(H h, u32 msg, H w, H l) {
     switch (msg) {
+    case 0x47: window_placed(h, l); break;
     case 0x81: return 1;
     case 0x84: return 1; // HTCLIENT
     case 0x10: DestroyWindow(h); break;

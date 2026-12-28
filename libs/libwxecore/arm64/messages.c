@@ -34,6 +34,7 @@ DISPATCH_IMPORT int WxeTryMessage(WinMessage *);
 DISPATCH_IMPORT int WxeTranslateMessage(const WinMessage *);
 DISPATCH_IMPORT void WxePostQuit(int);
 extern u32 wxe_owner(uintptr_t);
+extern int wxe_size_reported(uintptr_t, u32, u32);
 extern uintptr_t wxe_dispatch(uintptr_t, u32, uintptr_t, uintptr_t);
 
 static uintptr_t lock;
@@ -296,8 +297,11 @@ static int poll_native(void) {
     leave();
     WinMessage data = {0};
     int status = WxeTryMessage(&data);
+    int known_size = status == 1 && data.msg == 5 && data.h &&
+                     wxe_size_reported(data.h, (u32)data.w, (u32)data.l);
     enter();
     --reserved;
+    if (known_size) { leave(); return 1; }
     if (status != 1 && !(status == 0 && data.msg == WM_QUIT)) { leave(); return 0; }
     if (data.msg == WM_PAINT && painted(data.h)) { leave(); return 0; }
     data.ticks = GetTickCount();
