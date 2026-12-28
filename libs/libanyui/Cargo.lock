@@ -16,6 +16,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libconf_schema",
+ "libdesktop",
  "libimage_client",
  "libpixel",
  "libregex",
@@ -35,6 +36,13 @@ name = "libconf_schema"
 version = "0.1.0"
 dependencies = [
  "libconf",
+]
+
+[[package]]
+name = "libdesktop"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]

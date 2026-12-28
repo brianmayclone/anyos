@@ -1520,6 +1520,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf_schema",
+ "libdesktop",
  "libopen",
  "zeroize",
 ]
@@ -2022,6 +2023,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libdesktop",
  "libfont_client",
  "libimage_client",
  "libpixel",

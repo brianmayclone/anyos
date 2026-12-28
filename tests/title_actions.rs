@@ -1,6 +1,6 @@
 //! rustc --edition 2021 --test tests/title_actions.rs
 extern crate alloc;
-#[path = "../libs/libcompositor/src/title_actions.rs"]
+#[path = "../libs/libdesktop/src/title_actions.rs"]
 mod actions;
 #[path = "../system/compositor/compositor/src/desktop/title_layout.rs"]
 mod layout;

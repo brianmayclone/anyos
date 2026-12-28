@@ -9,6 +9,7 @@ anyos_std = { path = "../../../libs/stdlib" }
 libanyui_client = { path = "../../../libs/libanyui_client" }
 libopen = { path = "../../../libs/libopen", features = ["ui"] }
 libconf_schema = { path = "../../../libs/libconf_schema" }
+libdesktop = { path = "../../../libs/libdesktop" }
 
 [profile.dev]
 panic = "abort"

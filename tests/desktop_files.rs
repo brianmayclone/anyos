@@ -2,7 +2,7 @@
 extern crate alloc;
 #[path = "../system/daemons/desktopd/src/grid.rs"]
 mod grid;
-#[path = "../system/daemons/desktopd/src/label.rs"]
+#[path = "../libs/libdesktop/src/label.rs"]
 mod label;
 #[path = "../system/compositor/finder/src/transfers.rs"]
 mod transfers;

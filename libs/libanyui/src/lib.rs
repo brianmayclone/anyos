@@ -31,8 +31,7 @@
 
 extern crate alloc;
 
-#[path = "../../libcompositor/src/title_actions.rs"]
-mod title_actions;
+use libdesktop::title_actions;
 mod title_bar;
 
 /// Debug logging macro — writes to serial via SYS_WRITE(fd=1).

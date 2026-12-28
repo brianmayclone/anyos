@@ -32,8 +32,16 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libdesktop",
  "libimage_client",
  "libpixel",
+]
+
+[[package]]
+name = "libdesktop"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]

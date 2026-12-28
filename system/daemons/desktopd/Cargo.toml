@@ -9,6 +9,7 @@ libopen = { path = "../../../libs/libopen", features = ["ui"] }
 libconf_schema = { path = "../../../libs/libconf_schema" }
 libanyui_client = { path = "../../../libs/libanyui_client" }
 libimage_client = { path = "../../../libs/libimage_client" }
+libdesktop = { path = "../../../libs/libdesktop" }
 
 [profile.dev]
 panic = "abort"

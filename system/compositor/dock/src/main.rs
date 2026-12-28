@@ -22,8 +22,7 @@ mod fan_layout;
 mod framebuffer;
 mod grouping;
 mod identity;
-#[path = "../../../daemons/desktopd/src/label.rs"]
-mod label;
+use libdesktop::label;
 mod launcher;
 mod launcher_layout;
 mod motion;

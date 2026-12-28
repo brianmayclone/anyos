@@ -11,7 +11,7 @@
 /libs/libsyscall/
 /libs/libgpu_abi/
 /libs/libzip/
-/libs/libcompositor/src/title_actions.rs
+/libs/libdesktop/
 /libs/libpixel/
 /x86_64-anyos-user.json
 /VERSION

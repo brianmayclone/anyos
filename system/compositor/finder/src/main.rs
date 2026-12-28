@@ -106,9 +106,7 @@ mod columns;
 mod selection;
 mod copying;
 mod volumes;
-#[path = "../../../daemons/desktopd/src/label.rs"]
-#[allow(dead_code)]
-mod label;
+use libdesktop::label;
 mod unc;
 mod network;
 mod transfers;

@@ -121,7 +121,7 @@ command. The library sends longer UTF-8 titles in chunks, up to 256 bytes.
 ### Native title bar commands
 
 AnyUI exposes [title bar actions](libanyui/anyui-api.md#title-bar-actions).
-The [shared definition](../libs/libcompositor/src/title_actions.rs) contains
+The [shared definition](../libs/libdesktop/src/title_actions.rs) contains
 the record layout, maximum command count and generation checks.
 
 | Message | Words after the opcode |

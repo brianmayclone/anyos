@@ -8,8 +8,7 @@
 extern crate alloc;
 
 #[allow(dead_code)]
-#[path = "../../libcompositor/src/title_actions.rs"]
-mod title_actions;
+use libdesktop::title_actions;
 pub use title_actions::TitleAction;
 pub use anyos_std::dock;
 

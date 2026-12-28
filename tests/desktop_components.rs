@@ -37,7 +37,7 @@ mod tracking;
 mod grouping;
 #[path = "../system/compositor/dock/src/fan_layout.rs"]
 mod fan_layout;
-#[path = "../system/daemons/desktopd/src/label.rs"]
+#[path = "../libs/libdesktop/src/label.rs"]
 mod label;
 #[path = "../system/compositor/dock/src/caption.rs"]
 mod caption;

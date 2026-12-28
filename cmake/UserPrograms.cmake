@@ -364,8 +364,6 @@ file(GLOB_RECURSE _GPU_API CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libgpu/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libsyscall/src/*.rs"
 )
-# Shared by the compositor, anyUI client and anyUI shared library via #[path].
-set(_TITLE_ACTIONS "${CMAKE_SOURCE_DIR}/libs/libcompositor/src/title_actions.rs")
 # Programs reach libraries through each other. Naming them one by one left
 # 32 out, and images kept the old code. Cargo knows what it has to rebuild.
 file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
@@ -421,7 +419,7 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/build.rs"
 )
 
-list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} ${_TITLE_ACTIONS} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
+list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
 # The certificate tool embeds its CA bundle and compiles a defensive C adapter.
 list(APPEND _WS_RS
   "${CMAKE_SOURCE_DIR}/apps/anysonar/cert_validate.c"
@@ -869,7 +867,7 @@ add_gpu_driver(vulkan ${CMAKE_SOURCE_DIR}/drivers/gpu/vulkan)
 
 # Its search uses the regular expressions of libjs
 file(GLOB_RECURSE _REGEX_RS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp/*.rs")
-add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_TITLE_ACTIONS} ${_REGEX_RS}
+add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_REGEX_RS}
   ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
   ${CMAKE_SOURCE_DIR}/libs/libregex/src/lib.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp.rs
   ${CMAKE_SOURCE_DIR}/libs/libjs/src/text.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/units.rs)

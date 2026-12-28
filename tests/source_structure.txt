@@ -64,8 +64,6 @@ include kernel/src/memory/ops.rs -> libs/stdlib/src/mem/small.rs
 include kernel/src/syscall/linux/kvm/io.rs -> libs/libavm/src/x86_mmio.rs
 include kernel/src/task/users/provision.rs -> libs/stdlib/src/directory_profile.rs
 include libs/libanyui/src/dialogs.rs -> system/compositor/finder/src/volumes.rs
-include libs/libanyui/src/lib.rs -> libs/libcompositor/src/title_actions.rs
-include libs/libanyui_client/src/lib.rs -> libs/libcompositor/src/title_actions.rs
 include libs/libanyui_dnd_tests/src/lib.rs -> libs/libanyui/src/dnd.rs
 include libs/libassist/src/lib.rs -> drivers/module/permit.rs
 include libs/libdevices/src/drivers.rs -> kernel/src/drivers/kdrv/abi.rs
@@ -99,9 +97,6 @@ include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lower.
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/parser.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/types.rs
 include system/compositor/compositor/src/desktop/authorization.rs -> system/compositor/shared/src/marks.rs
-include system/compositor/compositor/src/ipc_protocol.rs -> libs/libcompositor/src/title_actions.rs
-include system/compositor/dock/src/main.rs -> system/daemons/desktopd/src/label.rs
-include system/compositor/finder/src/main.rs -> system/daemons/desktopd/src/label.rs
 include system/compositor/login/build.rs -> system/daemons/rdpd/build.rs
 include system/compositor/login/src/directory.rs -> libs/stdlib/src/directory_profile.rs
 include system/compositor/netmon/src/main.rs -> system/compositor/shared/src/marks.rs

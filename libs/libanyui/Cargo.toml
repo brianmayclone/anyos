@@ -13,5 +13,6 @@ libimage_client = { path = "../libimage_client" }
 libconf_schema = { path = "../libconf_schema" }
 libregex = { path = "../libregex" }
 libpixel = { path = "../libpixel" }
+libdesktop = { path = "../libdesktop" }
 
 [workspace]
