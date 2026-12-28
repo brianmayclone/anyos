@@ -1298,8 +1298,17 @@ anyOS uses two shared library formats. Both lie between 0x04000000 and 0x07FFFFF
 | **libcxx** | static | -- | -- | C++20 standard library |
 | **libcxxabi** | static | -- | -- | C++ ABI runtime (exception handling, RTTI) |
 
-Large parts such as `libwebview` and `libjs` are Rust crates that are built into the
-programs that use them. [Libraries and system calls](wiki/Libraries-and-system-calls.md)
+Most libraries are Rust crates that are built into the programs that use them. Some that
+several programs share:
+
+| Crate | Task | Used by |
+|---|---|---|
+| [`libopen`](../libs/libopen) | Finds the program for a file and starts it, see [File types](file-types.md) | Finder, desktop, Settings, `open` and others |
+| [`libdevices`](../libs/libdevices) | Devices of this computer and the driver packages for them. Finds, checks and stores packages, only the kernel runs them, see [Device Manager](device-manager.md) | Device Manager, System Update, Settings |
+| [`libinstall`](../libs/libinstall) | Installs an archive of `apkg` completely or not at all. After a power failure it puts the old files back | `apkg`, `init` |
+| [`libwebview`](../libs/libwebview), [`libjs`](../libs/libjs) | Web pages and JavaScript | Surf, anyMail, anyOS Studio |
+
+[Libraries and system calls](wiki/Libraries-and-system-calls.md)
 helps to choose.
 
 ### uisys.dlib
