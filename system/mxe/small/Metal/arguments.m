@@ -24,12 +24,26 @@ typedef struct { NSUInteger offset, size; NSUInteger kind; } Argument;
 @public
   Argument slots[SlotCount];
   NSUInteger length, alignment;
+  NSDictionary *children;
+  NSString *path;
   MXEBuffer *table;
   char *base;
 }
 @end
+static MXEArgumentEncoder *fromLayout(id device, NSArray *row);
 @implementation MXEArgumentEncoder
-- (void)dealloc { [table release]; [super dealloc]; }
+- (id)newArgumentEncoderForBufferAtIndex:(NSUInteger)i {
+  if (i >= SlotCount || slots[i].kind != Address) return nil;
+  if (!children) return nil;
+  NSString *key = [NSString stringWithFormat:@"%@.%lu", path, (unsigned long)i];
+  MXEArgumentEncoder *child = fromLayout(_device, [children objectForKey:key]);
+  if (child) {
+    child->children = [children retain];
+    child->path = [key copy];
+  }
+  return child;
+}
+- (void)dealloc { [children release]; [path release]; [table release]; [super dealloc]; }
 - (NSUInteger)encodedLength { return length; }
 - (NSUInteger)alignment { return alignment; }
 - (void)setArgumentBuffer:(MXEBuffer *)b offset:(NSUInteger)o {
@@ -81,12 +95,9 @@ typedef struct { NSUInteger offset, size; NSUInteger kind; } Argument;
   if (![args count]) return nil;
   MXEArgumentEncoder *e = [MXEArgumentEncoder new];
   e->_device = [self retain];
-  BOOL resources = NO, values = NO;
   for (MTLArgumentDescriptor *d in args) {
     NSUInteger kind = d.dataType == TextureType ? Image : d.dataType == SamplerType ? Sampler :
                       d.dataType == PointerType ? Address : Value;
-    if (kind >= Image) resources = YES; else values = YES;
-    if (resources && values) goto fail;
     NSUInteger n = kind != Value ? 8 : MXEDataSize(d.dataType);
     if (!n || !d.arrayLength || d.index >= SlotCount || d.arrayLength > SlotCount - d.index) goto fail;
     for (NSUInteger i = d.index; i < d.index + d.arrayLength; i++) {
@@ -108,12 +119,10 @@ fail:
 }
 @end
 
-@implementation MXEFunction (Arguments)
-- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index {
-  NSArray *row = [_arguments objectForKey:@(index)];
+static MXEArgumentEncoder *fromLayout(id device, NSArray *row) {
   if ([row count] < 8 || [row count] % 4) return nil;
   MXEArgumentEncoder *e = [MXEArgumentEncoder new];
-  e->_device = [_device retain];
+  e->_device = [device retain];
   e->length = [[row objectAtIndex:2] integerValue];
   e->alignment = [[row objectAtIndex:3] integerValue];
   if (!e->alignment || !e->length) goto fail;
@@ -127,6 +136,16 @@ fail:
   return e;
 fail:
   [e release]; return nil;
+}
+
+@implementation MXEFunction (Arguments)
+- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index {
+  MXEArgumentEncoder *e = fromLayout(_device, [_arguments objectForKey:@(index)]);
+  if (e && _children) {
+    e->children = [_children retain];
+    e->path = [[NSString stringWithFormat:@"%lu", (unsigned long)index] copy];
+  }
+  return e;
 }
 @end
 
@@ -161,9 +180,11 @@ MXEMetalState *MXEBoundState(MXEStateEncoder *e, MXEMetalState *scratch) {
       MXEBuffer *table = e->_args.buffers[stage][b.buffer];
       MXEMetalSlot slot = scratch->stages[stage].buffers[b.buffer];
       MXEMetalObject *resource = nil;
-      if (table && slot.object == table->handle && slot.offset <= table->_length &&
-          b.offset < table->_length - slot.offset)
-        resource = [table->_resources objectForKey:@(slot.offset + b.offset)];
+      if (table && slot.object == table->handle && slot.offset >= table->_heapOffset) {
+        NSUInteger relative = slot.offset - table->_heapOffset;
+        if (relative <= table->_length && b.offset < table->_length - relative)
+          resource = [table->_resources objectForKey:@(relative + b.offset)];
+      }
       // Different encoders may interpret the same bytes differently. Never
       // forward a texture handle as a sampler or a sampler as an image.
       if (![resource isKindOfClass:b.kind == Image ? [MXETexture class] : [MXESampler class]]) resource = nil;

@@ -58,6 +58,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     if (x.absent) continue;
     List l{c}; l.number(uint32_t(takes.size())); Type *t = type(c, x);
     switch (p.form) {
+    case Form::Table:
     case Form::Buffer: t = near; l.word("air.buffer"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word(p.writes ? "air.read_write" : "air.read"); l.type(p.type, x.name); break;
     case Form::Group: t = group; l.word("air.buffer"); if (p.place == 31) { l.word("air.imageblock_bytes"); l.number(uint32_t(p.bytes)); } l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word("air.read_write"); l.type(p.type, x.name); break;
     case Form::Texture: t = near; l.word("air.texture"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word("air." + x.what); l.type(p.type, x.name); break;
@@ -89,6 +90,10 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
   // Puts what one argument brings to its place in memory.
   auto fill = [&](const Parameter &p, Value *a) {
     if (p.form != Form::Pieces && p.pieces[0].absent) return;
+    if (p.form == Form::Table) {
+      b.CreateMemCpy(a, Align(1), f->getArg(n++), Align(1), p.bytes);
+      return;
+    }
     if (p.form == Form::Texture || p.form == Form::Buffer || p.form == Form::Group) { b.CreateStore(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy()), a); return; }
     if (p.form == Form::Sampler) { b.CreateStore(b.CreatePtrToInt(f->getArg(n++), b.getInt64Ty()), a); return; }
     for (const Piece &x : p.pieces) if (!x.absent) store(b, f->getArg(n++), b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, x.offset));
@@ -97,7 +102,10 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     const bool absent = p.form != Form::Pieces && p.form != Form::Bundle && p.pieces[0].absent;
     if (absent && (p.form == Form::Buffer || p.form == Form::Group)) { hands.push_back(ConstantPointerNull::get(b.getPtrTy())); continue; }
     if (p.form == Form::Buffer || p.form == Form::Group) { hands.push_back(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy())); continue; }
-    Value *a = room(p.bytes, p.align); hands.push_back(a); if (p.form == Form::Bundle || any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1));
+    auto *a = room(p.bytes, p.align); hands.push_back(a);
+    if (p.form == Form::Bundle && !p.arguments.empty())
+      a->setMetadata("mxe.resource_table", MDNode::get(c, {}));
+    if (p.form == Form::Bundle || any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1));
     p.leaves([&](const Parameter &x, uint64_t at) { fill(x, b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, at)); });
   }
   Value *r = nullptr; if (e.returns) hands.push_back(r = room(e.result_bytes, 16));

@@ -64,6 +64,25 @@ std::string argumentLayout(ASTContext &c, QualType type) {
   }
   return out;
 }
+// Keep pointer traversal bounded even for cyclic types. Each metadata row
+// names its parent by the full path of Metal IDs, so siblings may reuse IDs.
+void children(ASTContext &c, const CXXRecordDecl *r, const std::string &parent,
+              unsigned depth, std::vector<std::string> &rows) {
+  for (auto *f : r->fields()) {
+    // Limit expansion for wide, self-referential records. Leave capacity
+    // for every one of the parent's own 256 possible field IDs.
+    if (depth == 2 && rows.size() >= 768) return;
+    if (!f->getType()->isPointerType()) continue;
+    auto type = f->getType()->getPointeeType();
+    auto child = argumentLayout(c, type);
+    if (child.empty()) continue;
+    Piece field;
+    label(c, *f, field);
+    const auto &slot = field.words.front(); // already checked by the parent layout
+    rows.push_back((depth == 1 ? "child," : "nested,") + parent + "," + slot + "," + child);
+    if (depth < 2) children(c, type->getAsCXXRecordDecl(), parent + "." + slot, depth + 1, rows);
+  }
+}
 const CXXRecordDecl *metal(QualType t) {
   auto *r = t->getAsCXXRecordDecl(); if (!r) return nullptr; auto *n = dyn_cast<NamespaceDecl>(r->getDeclContext()); return n && n->getName() == "metal" ? r : nullptr;
 }
@@ -91,6 +110,14 @@ uint64_t several(ASTContext &c, QualType t, QualType &element) {
   auto *r = metal(t); if (!r || r->getName() != "array") return 0; auto *s = cast<ClassTemplateSpecializationDecl>(r); element = s->getTemplateArgs()[0].getAsType(); return s->getTemplateArgs()[1].getAsIntegral().getZExtValue();
 }
 bool resource(QualType t) { auto *r = metal(t); return r && (r->getName() == "sampler" || r->getName().starts_with("texture") || r->getName().starts_with("depth")); }
+
+// A field can declare one resource or a fixed array at consecutive IDs.
+// Each element still has its own physical binding.
+uint64_t tableResources(ASTContext &c, QualType type, QualType &element) {
+  if (resource(type)) { element = type; return 1; }
+  uint64_t count = several(c, type, element);
+  return count && resource(element) ? count : 0;
+}
 
 /// Which places of buffers, textures and samplers are taken. What has no number gets the next free one.
 struct Places {
@@ -138,43 +165,74 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
     a.place = given >= 0 ? given : places.next(places.buffers, 1);
     a.writes = !to.isConstQualified();
     a.arguments = argumentLayout(c, to);
-    // Vulkan binds images and samplers separately. For a table made entirely
-    // of such resources, use the existing aggregate wrapper with a free
-    // binding per field. Reflection maps each table offset to its binding.
     auto *r = to->getAsCXXRecordDecl();
+    // Vulkan supplies textures and samplers separately. For a mixed table,
+    // copy the ordinary fields from its buffer before inserting the resource
+    // bindings into the shader's private aggregate. Keep the original table
+    // immutable and limit the per-invocation temporary.
     if (t->isReferenceType() && to.isConstQualified() && a.arguments.empty() &&
         r && r->isCompleteDefinition() && r->isStandardLayout() && !r->isUnion() &&
-        !r->getNumBases() && !r->field_empty() &&
-        llvm::all_of(r->fields(), [](auto *f) { return resource(f->getType()); })) {
+        !r->getNumBases() && a.bytes <= 4096 &&
+        llvm::any_of(r->fields(), [&](auto *f) { QualType t; return tableResources(c, f->getType(), t); })) {
       const auto &layout = c.getASTRecordLayout(r);
       std::string row = std::to_string(a.bytes) + "," + std::to_string(a.align);
       std::vector<Parameter> fields;
       Places reserved = places;
-      bool seen[256] = {};
+      bool seen[256] = {}, mixed = false;
       for (auto *f : r->fields()) {
         Piece field;
         label(c, *f, field);
         unsigned id;
-        if (field.what != "id" || field.words.size() != 1 || c.getTypeSize(f->getType()) != 64 ||
-            StringRef(field.words[0]).getAsInteger(10, id) || id >= 256 || seen[id]) break;
-        seen[id] = true;
-        bool sampler = metal(f->getType())->getName() == "sampler";
-        Parameter part;
-        if (!argument(c, *f, f->getType(), where, reserved, part, error)) return false;
-        if (part.place < 0) { error = "no free resource binding for " + field.name; return false; }
-        part.offset = layout.getFieldOffset(f->getFieldIndex()) / 8;
-        row += "," + std::to_string(id) + "," + std::to_string(part.offset) +
-               ",8," + std::to_string(4 * part.place + (sampler ? 3 : 2));
-        fields.push_back(std::move(part));
+        if (f->isBitField() || field.what != "id" || field.words.size() != 1 ||
+            StringRef(field.words[0]).getAsInteger(10, id) || id >= 256 || seen[id]) {
+          error = "invalid argument table field " + field.name;
+          return false;
+        }
+        auto type = f->getType();
+        auto offset = layout.getFieldOffset(f->getFieldIndex()) / 8;
+        QualType element;
+        if (uint64_t count = tableResources(c, type, element)) {
+          auto step = c.getTypeSize(element) / 8;
+          if (count > 256 - id || step != 8 || c.getTypeSize(type) / 8 != step * count) {
+            error = "unsupported argument table array " + field.name;
+            return false;
+          }
+          for (unsigned k = 0; k < count; k++) {
+            if (seen[id + k]) { error = "overlapping argument IDs in " + field.name; return false; }
+            seen[id + k] = true;
+            Parameter part;
+            if (!argument(c, *f, element, where, reserved, part, error)) return false;
+            if (part.place < 0) { error = "no free resource binding for " + field.name; return false; }
+            part.offset = offset + step * k;
+            if (count > 1) part.pieces[0].name += "." + std::to_string(k);
+            unsigned kind = 4 * part.place + (part.form == Form::Sampler ? 3 : 2);
+            row += "," + std::to_string(id + k) + "," + std::to_string(part.offset) +
+                   ",8," + std::to_string(kind);
+            fields.push_back(std::move(part));
+          }
+        } else {
+          seen[id] = true;
+          if (!type->isPointerType() && !number(c, type, field)) {
+            error = "unsupported argument table field " + field.name;
+            return false;
+          }
+          mixed = true;
+          row += "," + std::to_string(id) + "," + std::to_string(offset) +
+                 "," + std::to_string(c.getTypeSize(type) / 8) + (type->isPointerType() ? ",1" : ",0");
+        }
       }
-      if (fields.size() == layout.getFieldCount()) {
-        a.form = Form::Bundle;
-        a.arguments = std::move(row);
-        a.members = std::move(fields);
-        places = std::move(reserved);
-        return true;
+      if (mixed) {
+        Parameter table = a;
+        table.form = Form::Table;
+        table.pieces = {w};
+        fields.insert(fields.begin(), std::move(table));
       }
+      a.form = Form::Bundle;
+      a.arguments = std::move(row);
+      a.members = std::move(fields);
+      places = std::move(reserved);
     }
+    if (!a.arguments.empty()) children(c, r, std::to_string(a.place), 1, a.children);
   }
   else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
   else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + where + " comes from"; return false; } a.form = Form::Value; }

@@ -94,8 +94,10 @@ extern "C" void mxe_msl_compile(const MXESource *s, MXECompiled *out) {
     text += x.text;
     functions += x.entry.stage + " " + x.entry.name + "\n";
     // A row without spaces is ignored by frameworks predating reflection.
-    for (const auto &a : x.entry.parameters)
+    for (const auto &a : x.entry.parameters) {
       if (!a.arguments.empty()) functions += "args," + std::to_string(a.place) + "," + a.arguments + "\n";
+      for (const auto &child : a.children) functions += child + "\n";
+    }
   }
   llvm::LLVMContext context; EmitLLVMOnlyAction make(&context); if (!run(make, text, *s, messages)) { out->messages = copy(messages); return; }
   std::unique_ptr<llvm::Module> m = make.takeModule(); if (!m) { out->messages = copy("error: the compiler made nothing"); return; }

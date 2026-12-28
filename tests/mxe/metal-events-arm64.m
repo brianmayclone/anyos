@@ -7,11 +7,25 @@
 extern id MTLCreateSystemDefaultDevice(void);
 typedef struct { NSUInteger size, align; } SizeAndAlign;
 @interface MTLHeapDescriptor : NSObject
-@property NSUInteger size, storageMode;
+@property NSUInteger size, storageMode, type;
+@end
+typedef struct { NSUInteger x,y,z,width,height,depth; } Box;
+@interface MTLTextureDescriptor : NSObject
++ (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m;
+@property NSUInteger usage;
 @end
 @interface MTLSharedEventListener : NSObject
 @end
 @protocol Metal
+- (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o offset:(NSUInteger)b;
+- (id)newTextureWithDescriptor:(id)d offset:(NSUInteger)b;
+- (SizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(id)d;
+- (void)replaceRegion:(Box)r mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)n;
+- (void)getBytes:(void *)p bytesPerRow:(NSUInteger)r fromRegion:(Box)g mipmapLevel:(NSUInteger)l;
+- (NSUInteger)heapOffset;
+- (void)makeAliasable;
+- (BOOL)isAliasable;
+- (uint64_t)gpuAddress;
 - (SizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)n options:(NSUInteger)options;
 - (id)newHeapWithDescriptor:(MTLHeapDescriptor *)desc;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)options;
@@ -49,12 +63,94 @@ static void copy(id<Metal> commands, id src, id dst) {
     [encoder endEncoding];
 }
 
+static int placement(id<Metal> device, SizeAndAlign block) {
+    MTLHeapDescriptor *d = [MTLHeapDescriptor new];
+    d.storageMode = 0;
+    d.type = 1;
+    d.size = 3 * block.size;
+    id<Metal> heap = [device newHeapWithDescriptor:d];
+    CHECK(heap);
+    CHECK(![heap newBufferWithLength:Bytes options:0 offset:d.size]);
+    CHECK(![heap newBufferWithLength:Bytes options:0 offset:1]);
+    CHECK(![heap newBufferWithLength:NSUIntegerMax options:0 offset:0]);
+    CHECK(![heap usedSize]);
+    id<Metal> guard = [heap newBufferWithLength:Bytes options:0 offset:0];
+    id<Metal> src = [heap newBufferWithLength:Bytes options:0 offset:block.size];
+    id<Metal> alias = [heap newBufferWithLength:Bytes options:0 offset:block.size];
+    id<Metal> dst = [heap newBufferWithLength:Bytes options:0 offset:2*block.size];
+    CHECK(guard && src && alias && dst && [heap usedSize] == d.size);
+    CHECK([src heapOffset] == block.size && [dst heapOffset] == 2*block.size);
+    CHECK([src gpuAddress] && [src gpuAddress] == [alias gpuAddress]);
+    memset([guard contents], 0x55, Bytes);
+    memset([src contents], 0xaa, Bytes);
+    memset([dst contents], 0x33, Bytes);
+    uint32_t *words = [alias contents];
+    CHECK(words[0] == 0xaaaaaaaa);
+    for (unsigned i = 0; i < Bytes/4; i++) words[i] = 0x11220000 + i;
+    CHECK(!memcmp([src contents], words, Bytes));
+    id<Metal> queue = [device newCommandQueue], cmd = [queue commandBuffer];
+    id<Metal> blit = [cmd blitCommandEncoder];
+    [blit copyFromBuffer:src sourceOffset:4 toBuffer:dst destinationOffset:8 size:Bytes-8];
+    [blit endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    CHECK([cmd status] == 4);
+    uint32_t *copied = [dst contents];
+    CHECK(copied[0] == 0x33333333 && copied[1] == 0x33333333);
+    CHECK(!memcmp(words+1, copied+2, Bytes-8));
+    for (unsigned i = 0; i < Bytes; i++) CHECK(((uint8_t *)[guard contents])[i] == 0x55);
+
+    // Releasing one view must keep pages covered by a partially overlapping
+    // view occupied, and free precisely the non-overlapping pages.
+    id<Metal> other = [device newHeapWithDescriptor:d];
+    id<Metal> overlap = [other newBufferWithLength:2*block.size options:0 offset:block.size];
+    @autoreleasepool {
+        id<Metal> first = [other newBufferWithLength:2*block.size options:0 offset:0];
+        CHECK(first && [other usedSize] == d.size);
+    }
+    CHECK([other usedSize] == 2*block.size && [overlap heap] == other);
+
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:16 height:16 mipmapped:NO];
+    td.usage = 3;
+    SizeAndAlign texture = [device heapTextureSizeAndAlignWithDescriptor:td];
+    d.size = texture.align + texture.size;
+    id<Metal> images = [device newHeapWithDescriptor:d];
+    id<Metal> image = [images newTextureWithDescriptor:td offset:texture.align];
+    id<Metal> view = [images newBufferWithLength:texture.size options:0 offset:texture.align];
+    CHECK(image && view && [image heapOffset] == texture.align);
+    uint32_t pixels[16];
+    for (unsigned i = 0; i < 16; ++i) pixels[i] = 0xffaac000 + i;
+    Box row = {0,0,0,16,1,1};
+    [image replaceRegion:row mipmapLevel:0 withBytes:pixels bytesPerRow:64];
+    CHECK(!memcmp([view contents], pixels, 64));
+    memset([view contents], 0x77, 64);
+    [image getBytes:pixels bytesPerRow:64 fromRegion:row mipmapLevel:0];
+    for (unsigned i = 0; i < 16; ++i) CHECK(pixels[i] == 0x77777777);
+    puts("PASS heap placement offsets, overlap, GPU blit and linear texture alias");
+
+    d.type = 0;
+    d.size = block.size;
+    id<Metal> automatic = [device newHeapWithDescriptor:d];
+    id<Metal> first = [automatic newBufferWithLength:Bytes options:0];
+    CHECK(first && ![first isAliasable]);
+    uint64_t address = [first gpuAddress];
+    [first makeAliasable];
+    CHECK([first isAliasable] && ![automatic usedSize]);
+    id<Metal> replacement = [automatic newBufferWithLength:Bytes options:0];
+    CHECK(replacement && [replacement gpuAddress] == address && [automatic usedSize] == block.size);
+    [first makeAliasable];
+    CHECK([automatic usedSize] == block.size);
+    puts("PASS automatic heap reuses marked allocation while first view is alive");
+    return 0;
+}
+
 int main(void) {
     @autoreleasepool {
         id<Metal> device = MTLCreateSystemDefaultDevice();
         CHECK(device);
         SizeAndAlign block = [device heapBufferSizeAndAlignWithLength:Bytes options:0];
         CHECK(block.size >= Bytes && block.align && !(block.size % block.align));
+        CHECK(!placement(device, block));
         MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
         desc.storageMode = 0;
         desc.size = 3 * block.size;

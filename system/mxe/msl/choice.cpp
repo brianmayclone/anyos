@@ -3,6 +3,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
@@ -23,6 +24,18 @@ std::map<int64_t, Value *> contents(const DataLayout &l, AllocaInst *a) {
   std::map<int64_t, Value *> all; SmallVector<Value *, 8> todo{a};
   while (!todo.empty()) for (User *u : todo.pop_back_val()->users()) {
     if (isa<GEPOperator>(u)) { todo.push_back(u); continue; } if (isa<LoadInst>(u)) continue;
+    // MXE's wrapper first zeroes or copies the argument table and then
+    // writes every resource slot explicitly. Ignore only that initialisation,
+    // never a later overwrite or an ordinary program's memory transfer.
+    if (auto *init = dyn_cast<MemIntrinsic>(u); init && a->getMetadata("mxe.resource_table") &&
+        init->getRawDest() == a && !init->isVolatile() &&
+        init->getParent() == &a->getFunction()->getEntryBlock()) {
+      for (Instruction &i : *init->getParent()) {
+        if (&i == init) break;
+        if (auto *s = dyn_cast<StoreInst>(&i); s && s->getPointerOperand()->stripInBoundsOffsets() == a) return {};
+      }
+      continue;
+    }
     auto *s = dyn_cast<StoreInst>(u); Place p; if (!s || s->getValueOperand() == a || s->getParent() != &a->getFunction()->getEntryBlock() || !follow(l, s->getPointerOperand(), p) || !p.moving.empty()) return {};
     if (!all.emplace(p.fixed.getSExtValue(), s->getValueOperand()).second) return {};
   }

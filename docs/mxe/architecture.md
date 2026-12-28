@@ -123,20 +123,43 @@ runs shaders as processor code by itself.
 | Compiled shaders to SPIR-V | [`metal/air.cpp`](../../system/mxe/metal/air.cpp) |
 | Shaders as text to compiled ones | [`msl`](../../system/mxe/msl) |
 
+Heap buffers are views into one Vulkan buffer per heap. CPU pointers,
+GPU addresses and encoder offsets include the placement offset. Reference
+counts on 64 KiB pages let intersecting views share memory and account
+for overlapping pages only once. Automatic buffers take the first free
+span and release it on destruction or `makeAliasable`.
+
+Placement textures use the linear buffer texture path for single-sample
+2D RGBA8/BGRA8 (including sRGB), RGBA16Float and RGBA32Float without
+mipmaps or arrays. Other placement formats and sparse heaps are unsupported.
+Automatic textures still allocate separately and count against heap capacity.
+Heap size is bounded by the device's maximum buffer length.
+
 An indirect command buffer (ICB) records compute dispatches or direct and
 indexed draws on the CPU. Execution expands the selected range into ordinary
 commands and restores the parent encoder's pipeline and resource bindings.
 
-Argument encoders describe flat tables from explicit descriptors or from
-MSL fields with explicit `[[id]]` attributes. One table may hold GPU buffer
-addresses and numeric values, or it may hold textures and samplers. For
-the latter, the compiler assigns separate Vulkan bindings. The framework
-tracks each resource by buffer and byte offset. Copying raw bytes therefore
-does not transfer resource bindings. Rebuild both mxe-host and the Metal
-framework for MSL reflection.
+Argument encoders accept descriptors and MSL fields with explicit `[[id]]`
+attributes. For constant tables mixing textures or samplers with GPU
+addresses and numbers, the shader wrapper copies up to 4096 bytes of table
+data into a private aggregate and fills in resources from separate Vulkan
+bindings. The framework tracks each texture and sampler by buffer and byte
+offset. Copying raw bytes therefore does not transfer their bindings.
 
-Remaining gaps include GPU-generated ICBs, nested and mixed resource tables,
-reflection in precompiled libraries, tessellation, texture buffers,
+A fixed-size top-level texture array occupies consecutive field IDs starting
+at the declared `[[id]]`. Each element needs a free Vulkan binding. The MSL
+compiler turns runtime indexing of the array into a choice between those
+bindings. The test covers `array<texture2d<float>, 3>` sampled in a compute
+shader. This path does not provide a runtime-sized descriptor array.
+
+For a pointer to a table of numeric fields and buffer addresses, the
+reflected parent encoder supplies child and grandchild encoders. Table paths
+keep sibling IDs distinct. The compiler limits expansion of wide pointer
+trees to 1024 nested layouts per argument. Rebuild both mxe-host and the
+Metal framework for these layouts.
+
+Remaining gaps include GPU-generated ICBs, textures and samplers inside
+child tables, reflection in precompiled libraries, tessellation, texture buffers,
 function constants in compiled libraries, tile functions for targets with several
 samples, and `MetalPerformanceShaders`.
 

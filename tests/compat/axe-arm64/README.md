@@ -181,13 +181,17 @@ wait, IOSurface readback and AppKit display. It measures this test on a
 software Vulkan driver. The display link is timer-driven and the test
 does not measure physical refresh or how many frames reached scanout.
 
-`--metal-events` checks automatic heap accounting, resource reuse and
-allocation failure at capacity. The reader queue is submitted first.
+`--metal-events` checks automatic heap accounting, address reuse after
+`makeAliasable` and allocation failure at capacity. The placement checks
+cover overlapping ranges, release accounting, a blit with nonzero offsets
+and bidirectional aliasing between a linear RGBA8 texture and a buffer.
+
+For the event check, the reader queue is submitted first.
 An MTLSharedEvent from the CPU releases the writer, an MTLEvent orders
 the reader after the writer, and a listener reports completion through
 a shared handle. The test compares 4096 bytes after the two blits.
-The current heap accounts for independent allocations. This test covers
-same-process event handles and whole-command-buffer ordering only.
+The event checks cover same-process handles and whole-command-buffer ordering.
+See the optional probes for the separate fence and barrier comparisons.
 
 ### Profiling drawing and checking indirect APIs
 
@@ -231,3 +235,14 @@ program. Stage the matching mxe-host and Metal framework together.
 * Bind a texture and sampler table with sparse IDs to compute and fragment
   shaders. The same coordinate must return green with clamp addressing and
   red with repeat addressing.
+* Combine a texture, a sampler, a scale factor and a pointer to a child
+  table in a single argument buffer. Verify a GPU result and an untouched
+  guard with nonzero parent, child and data offsets.
+* Traverse a root, child and grandchild at offsets 64, 128 and 192 in
+  the same buffer. Check 16 output values and the guard word.
+* Select among three RGB textures dynamically. Reverse the texture order
+  and change the table offset for the descriptor-based encoder. Verify
+  all channels of the six samples and the guard in each pass.
+
+For additional diagnostics on synchronization, heap placement and argument
+tables, see the [optional probes](../../mxe/probes/README.md).
