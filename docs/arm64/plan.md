@@ -165,6 +165,8 @@ Wine on ARM64 uses it through [the same Windows interface](https://github.com/An
 exact faults and code that changes itself. The existing projects have worked on this for years with a stream of corrections for single programs.
 For the opposite direction anyOS also uses an existing translator and has about 750 lines around it (`libs/liba64`). That worked well and is the model here.
 
+The [Steam translation proposal](steam.md) separates the Windows and Linux paths and defines tests for each guest architecture.
+
 ### How translated programs call our libraries
 
 As Windows does it, with [ARM64EC](https://learn.microsoft.com/windows/arm/arm64ec):

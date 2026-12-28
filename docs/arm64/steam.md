@@ -1,0 +1,186 @@
+# Steam and Intel games on ARM64
+
+Design for review, based on anyOS revision `44b57a8c1`. No translator has been
+integrated or tested here. The first decision is whether a small user-mode
+experiment with FEX is worth pursuing. The first deliverable would be a
+repository-owned Intel program printing a known result on ARM64. Running the
+Steam client and running a game are separate milestones.
+
+## Decision and prerequisites
+
+Use the [ARM64 plan](plan.md#4-windows-programs-for-x86-and-x64) as the
+starting point. Evaluate one instruction translator behind a proposed
+`libs/libx86run` interface, with two operating system adapters. Start with
+WXE x64, then PE32, then the separate LXE path. Native ARM64 applications
+stay on their current path. A Windows game launched by a Linux client would
+also need a launch and process integration layer. Defer that combination
+until each client can start a same-platform child.
+
+The plan lists FEX as MIT and Box64 as an alternative. There is no pinned
+FEX source tree here to inspect. Before implementing, answer these questions
+for a specific revision and keep the answers with the build recipe.
+
+1. Can the CPU core run as a library in an anyOS user process with our own
+   memory, thread, call and fault handlers? Inventory dependencies on Linux
+   signals, virtual memory, timers, executable mappings and host libraries.
+   Check the availability of both x86 modes and precise guest state on exit.
+2. Which licences cover the core, generated tables, submodules, build tools
+   and linked runtime libraries? Record each version, licence file, required
+   notices, redistribution conditions and any local patches. Review optional
+   components separately. Exclude GPL-only dependencies under the project
+   policy. Require review of any unresolved dependency before distribution.
+3. What host instructions and page sizes are required? Check the baseline
+   ARM64 CPU and the target hardware separately. Record unsupported features
+   and whether an existing anyOS user API supplies each host operation.
+
+No downloads are part of this design. Obtain specific approval for the file,
+source and size before acquiring any dependency, runtime, client or game.
+Keep third-party application files and user data outside the repository.
+If the core depends on unavailable host services, report the smallest
+missing interface for separate review before any kernel work. Keep the
+existing native rejection path usable if the experiment is disabled.
+
+## Execution boundary
+
+The [liba64 interface](../../libs/liba64/include/a64.h) provides a local
+precedent in the opposite direction. Reuse its separation of CPU state,
+callbacks and shared translations. Keep each guest process in a separate
+anyOS process. Keep one CPU state per guest thread and share the translation
+cache only inside that process. The adapter owns image loading, guest memory
+permissions, TLS, callbacks and mapping guest handles to host objects.
+
+| Proposed operation | Contract |
+| --- | --- |
+| Create a process | Select i386 or AMD64 and a fixed CPU feature profile. Reserve guest address ranges before loading native helpers. |
+| Start or resume a thread | Supply PC, stack, registers, flags, FS/GS bases, x87, SIMD and floating-point state. Preserve native ARM64 TLS separately. |
+| Run until an event | Return a typed event for a service call, callback return, fault, stop or unsupported instruction. Include the guest PC and the resume PC where they differ. |
+| Handle a fault | Reconstruct the state at the faulting guest instruction, including the failing address and access type. The adapter delivers a guest exception or signal. A translator failure remains a host error. |
+| Change a mapping | Update permissions and invalidate all code derived from changed pages, including overlapping blocks and aliases. |
+| Exit | Stop other threads, drain callbacks, release mappings and native handles, then report the guest exit status. |
+
+Begin with same-address guest mappings where feasible. Restrict guest memory
+operations to guest mappings and enforce their read, write and execute
+permissions. Do not expose host code addresses or native callback pointers
+as guest function pointers. Use typed guest entry points and preserve nested
+calls, including a callback that calls back into the same service. Keep
+translation metadata and native stacks outside guest allocations. The
+translation boundary itself is not a process sandbox.
+
+### Windows via WXE
+
+The [ARM64 loader](../../kernel/src/task/loader/windows/pe_arm64.rs) uses
+machine `0xaa64`. The [spawn test](../../tests/compat/wxe-arm64/spawn.c)
+expects error 216 for both Intel fixtures. Retain that test without the
+opt-in translator. Select the adapter by the PE machine and optional header
+together. Reject mismatches and unsupported mixed images before mapping.
+
+* **AMD64 PE32+.** Start with a small Intel image and a generated guest
+  import table for console output and exit. Exercise register and stack
+  arguments, shadow space, vector returns and callbacks. For wider coverage
+  evaluate translated AMD64 WXE DLLs first, then the plan's ARM64EC/ARM64X
+  route after proving mixed-call and unwind support. Ordinary ARM64 DLL
+  entry points cannot serve as x64 imports directly.
+* **i386 PE32.** Translate the application and the matching WXE 32-bit
+  DLLs. Adapt the [existing call gate](../../libs/libwxecore/win32/gate.asm)
+  at its service boundary. Preserve the [PE32 allocation policy](../wxe/pe32.md#address-space),
+  including large-address-aware images. Keep pointers, stack slots,
+  exception frames and COM vtables at guest width. Test cdecl, stdcall,
+  thiscall, stack cleanup, callbacks and pointer returns above 2 GiB.
+* **Both modes.** Construct guest PEB, TEB, TLS and loader lists, including
+  the correct FS or GS view. Exercise DLL attach and detach, delay imports,
+  structured exceptions and context restoration. Route each child by its own
+  image header. Keep inherited handles, working directory, environment,
+  pipe lifetimes and wait status consistent across changes of architecture.
+
+### Linux via LXE
+
+Follow the [LXE architecture](../lxe/architecture.md) and
+[ELF loader](../../kernel/src/task/loader/linux.rs). First use a static ELF
+with write and exit. Next load a guest-width interpreter and libraries in a
+separate Intel runtime tree. Supply the guest ELF class, `AT_PLATFORM`,
+`AT_HWCAP`, entry point, program headers and interpreter base. Keep the
+native ARM64 system and its libraries available to the translator.
+
+Decode x86-64 `syscall` and i386 `int 0x80` separately. Map syscall numbers,
+registers, return conventions and structures to LXE operations. Test the
+i386 time and pointer layouts, TLS descriptors, futexes, clone, signal
+frames, sigreturn, shared mappings, fork and exec. Map unimplemented calls
+to the documented LXE error. Reject unsupported entry mechanisms explicitly.
+Check the interpreter and every helper for architecture before execution.
+
+## Memory, threads and code generation
+
+* Start with x86 total store ordering for guest memory. Preserve load/load,
+  load/store and store/store ordering, store forwarding and the permitted
+  store/load relaxation. Include accesses made by native helpers to shared
+  guest data. Require atomic locked operations and correct fence semantics.
+  Check unaligned, overlapping, cache-line and page-crossing cases. A lock
+  private to the translator cannot serialize unrelated native accesses.
+* Run message passing, store buffering, locked compare/exchange and
+  producer/consumer tests against native Intel results. For message passing,
+  observing the ready flag must imply seeing the preceding data. For store
+  buffering, both reads may see the initial values without fences. Forbid
+  that outcome with a full fence between each store and its following load.
+  Run on four real ARM64 cores as well as in emulation.
+* Use 4 KiB guest pages initially. Check host page granularity before launch.
+  Reserve an independent low-address layout for Linux i386. Exercise null,
+  end-of-page and near-4-GiB addresses and 32-bit wraparound. Reject a host
+  mapping conflict instead of silently truncating a pointer.
+* Publish generated ARM64 code through a writable then executable transition
+  and the platform instruction-cache synchronization operation. On guest
+  code writes or remapping, invalidate affected blocks, stop stale incoming
+  branches and wait for executing threads to leave before reuse. Test a
+  guest JIT modifying code another thread has run. Defer disk caching.
+* Expose only tested CPUID and XSTATE combinations. Test x87 precision,
+  MXCSR rounding and exceptions, SSE register preservation and any advertised
+  AVX features. Record missing instructions and the first guest PC without
+  collecting user data.
+
+## Graphics path
+
+Use the [WXE DirectX records](../wxe/directx.md) and
+[LXE Vulkan notes](../lxe/vulkan.md) to choose tests. Those results describe
+other configurations. The [AXE ARM64 probe](../../tests/compat/axe-arm64/vulkan.py)
+builds an Android program with its own Vulkan loader. Reuse its
+[compute and triangle fixtures](../../tests/graphics/vulkan_probe) as an
+independent reference. The AXE loader cannot substitute for a Windows or
+Linux Vulkan interface.
+
+| Guest | First proposed path to an ARM64 Vulkan provider |
+| --- | --- |
+| Windows D3D11 | Matching Intel DXGI and DXVK binaries under translation, then a Vulkan bridge. Test x64 and PE32 independently. |
+| Windows D3D12 | After D3D11, evaluate the x64 vkd3d-proton path with a separate feature and queue check. Leave PE32 D3D12 out of scope. |
+| Linux Vulkan | Guest Vulkan loader and a guest-width ICD bridge to the native provider. Validate the Linux window system interface independently. |
+
+Keep resource creation, shader execution and command submission observable.
+Return guest thunks from procedure lookup. Convert dispatchable handles,
+64-bit non-dispatchable handles, pointer arrays, structure chains and
+callback data by the guest ABI. Track mapped buffer lifetimes and explicit
+flushes. Test creation, submission, fence completion and destruction before
+presentation. Start with a CPU renderer such as lavapipe. Compare readback
+pixels and compute output, then exercise resize and present on an anyOS
+window. Record software and hardware results separately. Frame timing must
+include translation, bridge overhead, rendering and presentation.
+
+## Acceptance sequence
+
+Each row requires a separate result for the indicated guest ABI. Record
+revision, CPU profile, core count, renderer, expected output, observed
+output, first failure and repeatability. Keep native ARM64 and Intel
+regression results alongside the translated runs.
+
+| Stage | Evidence required to proceed |
+| --- | --- |
+| 0. Review | Pin the candidate revision, inventory dependencies and licences, and resolve or explicitly defer missing host services. |
+| 1. CPU | Repository-owned x64 and i386 fixtures agree with Intel reference registers, flags, memory and fault PCs. A disabled translator still returns WXE error 216. |
+| 2. WXE | x64 then PE32 console output and exit, a worker thread, loader callbacks, a handled fault and a child of different bitness pass. |
+| 3. LXE | Static then dynamic ELF64 and ELF32 fixtures pass, including file I/O, signals, TLS, a futex wake and child exit. |
+| 4. Concurrency | No forbidden memory outcomes or stale translated blocks in repeated real-device tests. Record iteration counts and any timeouts. |
+| 5. Graphics | Compute data, triangle pixels and presentation pass. Repeat with [D3D11](../../tests/compat/windows_d3d11.h) and later [D3D12](../../tests/compat/windows_d3d12.c) on supported routes. |
+| 6. Application | A repository-owned sample opens a window, accepts input, plays audio, saves state, restarts and exits with all helpers stopped. |
+| 7. Steam | Only after separate approval, check installer, update, helper startup and interactive sign-in independently, following the [WXE Steam test](../wxe/steam.md). Stop at empty account fields. Track Linux client results separately. |
+| 8. Game | A separately approved, locally available title reaches gameplay, renders and accepts input, saves, reloads and exits. Record client dependency, frame times and memory growth. A menu alone does not pass. |
+
+Windows kernel drivers, copy protection and anti-cheat compatibility are
+outside this proposal. Stop at an unmet requirement and report it. No client,
+game, account or third-party binary is required for the initial review.
