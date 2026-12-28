@@ -385,6 +385,21 @@ process and kills itself, after four seconds or when its window closes. After fo
 report has to appear in the same window (`report shown`) and close with it. If the window closes
 earlier, the app has to end at once, without a new start.
 
+## Upgrades from public 0.4 installation media
+
+For 0.4.1426 the 148,258,816-byte public ISO matched both SHA256SUMS
+and the release asset digest. It booted from a BIOS CD and installed on
+a blank 24 GiB SATA disk. The installed system started from an MBR
+partition without a `/System/version` file. The 0.6.7945 installer
+recognized it and completed the upgrade on a private overlay.
+
+The BIOS cold boot reached the 0.6.7945 desktop. The serial login check
+timed out because its expected message was absent. We checked the
+stopped disks read-only instead. The synthetic 2FAS and microG files in
+the administrator account matched byte for byte before and after the
+upgrade. The installed Android version matched the full manifest header.
+We did not migrate real accounts or open either app.
+
 ## Android files after an ISO upgrade
 
 On private VM disks, upgrade each previous installation and cold boot the
