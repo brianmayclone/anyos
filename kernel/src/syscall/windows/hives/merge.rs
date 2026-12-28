@@ -41,6 +41,15 @@ fn rights(disk: &Disk, key: &str) -> Result<Option<Vec<u8>>, u32> {
         Err(e) => Err(e),
     }
 }
+/// Whether this is a service or something below one. The system starts these
+/// programs with rights over the machine, and it never did so with those that
+/// only 32-bit programs saw. If the key has rights of its own, or one above it,
+/// an ordinary user could have put another program there.
+fn is_service(below: &str) -> bool {
+    const SERVICES: &str = "\\KCurrentControlSet\\KServices\\";
+    below.get(..SERVICES.len()).is_some_and(|start| start.eq_ignore_ascii_case(SERVICES))
+}
+
 /// Makes the key together with its access list, so that no interruption leaves
 /// one that is open to more than before. Somebody else than an administrator
 /// may have written below a key with rights of its own. That does not get into
@@ -91,9 +100,15 @@ pub(super) fn steps(disk: &Disk, step: Step) -> Result<[u32; 2], u32> {
     if time(hive)?.is_none() {
         disk.change(0, || disk.commit(), |h| h.make(hive.as_bytes(), root))?;
     }
-    let mut open = vec![(String::new(), root)];
-    while let Some((below, time)) = open.pop() {
+    // The third part: whether this key or one above it has an access list.
+    let mut open = vec![(String::new(), root, false)];
+    while let Some((below, time, above)) = open.pop() {
         let (from, to) = (alloc::format!("{FROM}{below}"), alloc::format!("{TO}{below}"));
+        let listed = above || disk.read(|h| h.find(alloc::format!("{from}\\S").as_bytes())).is_ok();
+        if listed && is_service(&below) {
+            crate::serial_println!("wxe registry: 32-bit HKLM\\SYSTEM{} stays behind, others may have changed it", below);
+            continue;
+        }
         let new = match add(disk, &from, &to, time, step)? {
             Added::New => true,
             Added::There => false,
@@ -120,7 +135,7 @@ pub(super) fn steps(disk: &Disk, step: Step) -> Result<[u32; 2], u32> {
             let keys = disk.read(|h| h.keys(from.as_bytes(), &after, LIST))?;
             for key in &keys {
                 let (Ok(name), Found::Key { time, .. }) = (core::str::from_utf8(&key.name), key.found) else { continue };
-                open.push((alloc::format!("{below}\\{name}"), time));
+                open.push((alloc::format!("{below}\\{name}"), time, listed));
             }
             match keys.last() {
                 Some(last) if keys.len() == LIST => after = last.name.clone(),

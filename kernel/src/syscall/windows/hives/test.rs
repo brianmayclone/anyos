@@ -219,6 +219,36 @@ fn joins_again() -> Result<Vec<bool>, u32> {
     Ok(vec![stops > 5, same, listed])
 }
 
+/// A service that somebody else could have changed is not taken over.
+fn joins_services() -> Result<Vec<bool>, u32> {
+    let (disk, _) = Disk::open(&format!("{MOUNT}/services"), LIMIT)?;
+    for key in ["K800000023", OLD, "K800000026", NEW] {
+        make(&disk, key)?;
+    }
+    for key in ["", "\\KServices", "\\Kservices\\KPlain", "\\KServices\\KPlain\\KOpen", "\\KServices\\KListed", "\\KServices\\KListed\\KBelow", "\\KControl"] {
+        make(&disk, &format!("{OLD}\\KCurrentControlSet{key}"))?;
+    }
+    for value in ["KServices\\KPlain\\VImagePath", "KServices\\KPlain\\KOpen\\S", "KServices\\KListed\\S", "KServices\\KListed\\VImagePath", "KControl\\S"] {
+        put(&disk, &format!("{OLD}\\KCurrentControlSet\\{value}"), b"data")?;
+    }
+    merge(&disk)?;
+    let there = |disk: &Disk, name: &str| disk.read(|h| h.find(format!("{NEW}\\KCurrentControlSet\\{name}").as_bytes())).is_ok();
+    let plain = there(&disk, "KServices\\KPlain\\VImagePath") && there(&disk, "KControl\\S");
+    let own = !there(&disk, "KServices\\KListed") && !there(&disk, "KServices\\KPlain\\KOpen");
+    // The list of a key further up counts for all services.
+    drop(disk);
+    vfs::delete(&format!("{MOUNT}/services")).map_err(|_| 1u32)?;
+    let (disk, _) = Disk::open(&format!("{MOUNT}/above"), LIMIT)?;
+    for key in ["K800000023", OLD, "K800000023\\KSYSTEM\\KCurrentControlSet", "K800000023\\KSYSTEM\\KCurrentControlSet\\KServices",
+        "K800000023\\KSYSTEM\\KCurrentControlSet\\KServices\\KPlain"] {
+        make(&disk, key)?;
+    }
+    put(&disk, &format!("{OLD}\\KCurrentControlSet\\S"), b"data")?;
+    merge(&disk)?;
+    let above = there(&disk, "KServices") && !there(&disk, "KServices\\KPlain");
+    Ok(vec![plain, own, above])
+}
+
 /// Without room the registry stays usable, and the step succeeds later.
 fn joins_full() -> Result<Vec<bool>, u32> {
     let path = format!("{MOUNT}/tight");
@@ -524,5 +554,6 @@ pub(crate) fn test(ctx: &mut TestContext) {
     run("joins", &["nothing to join is no error", "it counts what it copies", "values of the other key stay", "keys, values and lists are there",
         "an open key gives nothing to one that is there", "the old keys stay", "it happens once"], joins);
     run("joins again", &["it was stopped at each change", "the next start gets the same result", "a key is never there without its list"], joins_again);
+    run("joins services", &["services with ordinary rights come along", "one with its own rights does not", "nor below a key with its own"], joins_services);
     run("joins on a full disk", &["a full disk refuses it", "both registries stay as they were", "with room it succeeds"], joins_full);
 }
