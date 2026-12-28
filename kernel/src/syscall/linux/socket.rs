@@ -4,6 +4,7 @@ mod unix_dgram;
 mod blocking;
 mod datagram;
 mod datagram_options;
+mod own;
 mod dual_stack;
 mod message;
 mod ipv4_errors;
@@ -76,8 +77,8 @@ const EADDRINUSE: i32 = 98;
 /// indefinitely because the same socket polls writable.
 /// All ways to a destination ask this or `datagram::has_route_v6`. Confined
 /// programs get no way to this computer: services that trust their own
-/// computer, such as displays of Linux programs, listen there. The one
-/// exception is the name service that this computer is set to use.
+/// computer, such as displays of Linux programs, listen there. The exceptions
+/// are the name service that this computer is set to use, and `own::listener`.
 fn udp_has_route(dst: Ipv4Addr, port: u16) -> bool {
     if crate::task::confinement::current().is_some() {
         let cfg = crate::net::namespace::current().config();
@@ -373,11 +374,11 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 _ => {}
             }
 
-            if !datagram::has_route_v6(remote_ip, remote_port) {
-                return linux_err(ENETUNREACH);
-            }
+            let own = if datagram::has_route_v6(remote_ip, remote_port) { None } else {
+                match own::listener(IpAddr::V6(remote_ip)) { None => return linux_err(ENETUNREACH), own => own }
+            };
             let tcp_id = crate::net::tcp::connect::connect_start_v6_for_stream(
-                remote_ip, remote_port, entry.stream_key,
+                remote_ip, remote_port, entry.stream_key, own,
             );
             let state = LinuxSocketState::TcpConnectingV6 { tcp_id, remote_ip: remote_ip.0, remote_port };
             blocking::connect_started(socket_id, &entry, fd_nonblock(fd), tcp_id, state)
@@ -438,10 +439,10 @@ fn connect_v4(fd: u32, socket_id: u32, entry: &LinuxSocketEntry, remote_ip: Ipv4
         _ => {}
     }
 
-    if !udp_has_route(remote_ip, remote_port) {
-        return linux_err(ENETUNREACH);
-    }
-    let tcp_id = crate::net::tcp::connect::connect_start_for_stream(remote_ip, remote_port, entry.stream_key);
+    let own = if udp_has_route(remote_ip, remote_port) { None } else {
+        match own::listener(IpAddr::V4(remote_ip)) { None => return linux_err(ENETUNREACH), own => own }
+    };
+    let tcp_id = crate::net::tcp::connect::connect_start_for_stream(remote_ip, remote_port, entry.stream_key, own);
     let state = LinuxSocketState::TcpConnecting { tcp_id, remote_ip: remote_ip.0, remote_port };
     blocking::connect_started(socket_id, entry, fd_nonblock(fd), tcp_id, state)
 }

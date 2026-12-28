@@ -1,7 +1,9 @@
 //! Rules of a macOS program that locks itself in.
 use crate::kunit::{TestCase, TestContext, TestSuite};
-use crate::net::types::{Ipv4Addr, Ipv6Addr, NetConfig};
-use crate::task::confinement::Confinement;
+use crate::net::tcp::{own, tcb::{ConnectFailure, Tcb, TcpState}};
+use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr, NetConfig};
+use crate::task::{confinement::Confinement, launch::Launch};
+use alloc::vec::Vec;
 
 pub static SUITE: TestSuite = TestSuite {
     name: "task::confinement",
@@ -12,6 +14,8 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "links", run: links },
         TestCase { name: "this_computer", run: this_computer },
         TestCase { name: "own_name_service", run: own_name_service },
+        TestCase { name: "own_listener", run: own_listener },
+        TestCase { name: "changed_listener", run: changed_listener },
         TestCase { name: "refused_rules", run: refused_rules },
     ],
 };
@@ -105,6 +109,55 @@ fn links(ctx: &mut TestContext) {
     for path in ["/data/out", "/data/deep/file", "/data/outside/file"] {
         ctx.expect_true(own.may_change(path, link), path);
     }
+}
+
+const HERE: Ipv4Addr = Ipv4Addr([127, 0, 0, 1]);
+const PROGRAM: Launch = Launch::new(7, 1000);
+const PORT: u16 = 8080;
+
+fn listening(launch: Launch, address: Option<IpAddr>) -> Vec<Option<Tcb>> {
+    let mut tcb = Tcb::new(HERE, PORT, Ipv4Addr([0; 4]), 0);
+    tcb.state = TcpState::Listen;
+    tcb.launch = launch;
+    tcb.listen_addr = address;
+    Vec::from([None, Some(tcb)])
+}
+
+/// A confined program reaches what it has started itself, and nothing says who
+/// else listens.
+fn own_listener(ctx: &mut TestContext) {
+    let table = listening(PROGRAM, None);
+    let v6 = IpAddr::V6(Ipv6Addr::LOOPBACK);
+    ctx.expect_true(own::may_connect(&table, Some(PROGRAM), IpAddr::V4(HERE), PORT), "own listener");
+    ctx.expect_true(own::may_connect(&table, Some(PROGRAM), v6, PORT), "own listener, IPv6");
+    ctx.expect_true(!own::may_connect(&table, Some(PROGRAM), IpAddr::V4(HERE), PORT + 1), "nobody listens");
+    ctx.expect_true(!own::may_connect(&table, Some(Launch::new(8, 1000)), IpAddr::V4(HERE), PORT), "another start");
+    ctx.expect_true(!own::may_connect(&table, Some(Launch::new(7, 1001)), IpAddr::V4(HERE), PORT), "another user");
+    ctx.expect_true(own::may_connect(&table, None, IpAddr::V4(HERE), PORT + 1), "a program that is not confined");
+    let table = listening(Launch::NONE, None);
+    ctx.expect_true(!own::may_connect(&table, Some(Launch::NONE), IpAddr::V4(HERE), PORT), "programs without a number");
+    let table = listening(PROGRAM, Some(IpAddr::V4(Ipv4Addr([10, 0, 0, 2]))));
+    ctx.expect_true(!own::may_connect(&table, Some(PROGRAM), IpAddr::V4(HERE), PORT), "own listener elsewhere");
+}
+
+/// The port can go to another program before the first segment arrives.
+fn changed_listener(ctx: &mut TestContext) {
+    let here = IpAddr::V4(HERE);
+    let arrives = |listener: Launch, allowed: Option<Launch>| {
+        let mut table = listening(listener, None);
+        let mut client = Tcb::new(HERE, 50000, HERE, PORT);
+        client.state = TcpState::SynSent;
+        client.allow_only(allowed);
+        table.push(Some(client));
+        own::listener_for(&table, here, PORT, here, 50000)
+    };
+    ctx.expect_true(arrives(PROGRAM, Some(PROGRAM)) == Some(1), "the same listener");
+    ctx.expect_true(arrives(Launch::new(8, 1000), Some(PROGRAM)).is_none(), "another program has the port now");
+    ctx.expect_true(arrives(Launch::new(8, 1000), None) == Some(1), "ordinary connections go on");
+    ctx.expect_true(own::listener_for(&[], here, PORT, here, 50000).is_none(), "nobody listens any more");
+    let mut client = Tcb::new(HERE, 50000, HERE, PORT);
+    client.allow_only(Some(PROGRAM));
+    ctx.expect_true(client.connect_failure == ConnectFailure::NetUnreachable, "the refusal tells nothing");
 }
 
 fn refused_rules(ctx: &mut TestContext) {

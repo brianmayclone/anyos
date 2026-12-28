@@ -7,7 +7,8 @@ use crate::net::namespace;
 use super::send::{send_segment, send_segment_v6, send_syn_segment, send_syn_segment_v6};
 use super::tcb::*;
 use super::util::{alloc_ephemeral_port, insert_slot_hash, remove_slot_hash};
-use crate::net::types::{Ipv4Addr, Ipv6Addr};
+use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
+use crate::task::launch::Launch;
 use core::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,15 +20,17 @@ pub enum ConnectStatus {
 
 /// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
 pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
-    connect_start_for_stream(remote_ip, remote_port, 0)
+    connect_start_for_stream(remote_ip, remote_port, 0, None)
 }
 
 /// Reserve the descriptor key before sending SYN. A local RST can arrive
 /// before connect returns, and the timer reclaims unowned closed sockets.
+/// With `own`, only a listener of that program will do, see `own::NOT_OWN`.
 pub(crate) fn connect_start_for_stream(
     remote_ip: Ipv4Addr,
     remote_port: u16,
     stream_key: u64,
+    own: Option<Launch>,
 ) -> u32 {
     let stack = &*namespace::current();
     let local_ip = if remote_ip.0[0] == 127 {
@@ -45,12 +48,16 @@ pub(crate) fn connect_start_for_stream(
             Some(t) => t,
             None => return u32::MAX,
         };
+        if !super::own::may_connect(table, own, IpAddr::V4(remote_ip), remote_port) {
+            return super::own::NOT_OWN;
+        }
         let mut found = None;
         for (i, slot) in table.iter_mut().enumerate() {
             if slot.is_none() {
                 let mut tcb = Tcb::new(local_ip, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
                 tcb.stream.key = stream_key;
+                tcb.allow_only(own);
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
                 tcb.owner_tid = tid;
@@ -154,15 +161,17 @@ pub(crate) fn connect_result(socket_id: u32, local_port: Option<u16>) -> Result<
 
 /// Start an IPv6 active open without blocking.
 pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
-    connect_start_v6_for_stream(remote_ip, remote_port, 0)
+    connect_start_v6_for_stream(remote_ip, remote_port, 0, None)
 }
 
 /// Reserve the descriptor key before sending SYN. A local RST can arrive
 /// before connect returns, and the timer reclaims unowned closed sockets.
+/// With `own`, only a listener of that program will do, see `own::NOT_OWN`.
 pub(crate) fn connect_start_v6_for_stream(
     remote_ip: Ipv6Addr,
     remote_port: u16,
     stream_key: u64,
+    own: Option<Launch>,
 ) -> u32 {
     let stack = &*namespace::current();
     let cfg = stack.config();
@@ -188,12 +197,16 @@ pub(crate) fn connect_start_v6_for_stream(
             Some(t) => t,
             None => return u32::MAX,
         };
+        if !super::own::may_connect(table, own, IpAddr::V6(remote_ip), remote_port) {
+            return super::own::NOT_OWN;
+        }
         let mut found = None;
         for (i, slot) in table.iter_mut().enumerate() {
             if slot.is_none() {
                 let mut tcb = Tcb::new_v6(local_ip6, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
                 tcb.stream.key = stream_key;
+                tcb.allow_only(own);
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                 tcb.owner_tid = tid;
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
@@ -370,6 +383,7 @@ pub(crate) fn listen_on(
     let stack = &*namespace::current();
     let cfg = stack.config();
     let tid = crate::task::scheduler::current_tid();
+    let launch = crate::task::scheduler::current_launch();
     let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
@@ -402,6 +416,7 @@ pub(crate) fn listen_on(
             tcb.listen_addr = address;
             tcb.listen_families = families;
             tcb.owner_tid = tid;
+            tcb.launch = launch;
             *slot = Some(tcb);
             found = Some(i);
             break;

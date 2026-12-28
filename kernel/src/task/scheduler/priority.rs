@@ -782,6 +782,15 @@ pub(crate) fn current_confinement() -> Option<alloc::sync::Arc<crate::task::conf
     sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.confined.clone()
 }
 
+pub(crate) fn current_launch() -> crate::task::launch::Launch {
+    use crate::task::launch::Launch;
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return Launch::NONE };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return Launch::NONE };
+    let thread = &sched.threads[idx];
+    Launch::new(thread.linux_identity.launch(), thread.uid)
+}
+
 /// Confines all threads of the calling process at once. False if it already
 /// is confined: rules are never replaced.
 pub(crate) fn confine_process(next: alloc::sync::Arc<crate::task::confinement::Confinement>) -> bool {

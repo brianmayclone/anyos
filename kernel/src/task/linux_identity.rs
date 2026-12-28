@@ -295,6 +295,8 @@ pub struct LinuxIdentity {
     pub groups: Option<Arc<[u16]>>,
     /// The sign-in that started this program, see `desktop_session`.
     desktop: u32,
+    /// See `launch`. All that descend from a start have its number.
+    launch: u64,
 }
 
 impl LinuxIdentity {
@@ -323,6 +325,7 @@ impl LinuxIdentity {
             dumpable: true,
             groups: None,
             desktop: 0,
+            launch: 0,
         }
     }
 
@@ -343,7 +346,12 @@ impl LinuxIdentity {
         self.desktop = 0;
     }
 
+    pub fn launch(&self) -> u64 {
+        self.launch
+    }
+
     pub fn init_fs(&mut self) {
+        if self.launch == 0 { self.launch = super::launch::next(); }
         self.root.get_or_insert_with(|| FsRoot::new(false));
         self.oom_adj.get_or_insert_with(|| Arc::new(AtomicI16::new(0)));
         if self.devices.is_none() { self.devices = super::device_groups::Membership::new(); }
@@ -436,6 +444,7 @@ impl LinuxIdentity {
             dumpable: self.dumpable,
             groups: self.groups.clone(),
             desktop: 0,
+            launch: self.launch,
         })
     }
 

@@ -7,6 +7,7 @@ pub mod abi;
 pub mod app_config;
 pub mod capabilities;
 pub mod confinement;
+pub mod launch;
 pub mod restriction;
 pub(crate) mod cleanup;
 pub mod context;

@@ -8,6 +8,8 @@ use std::sync::{
 };
 #[path = "../../kernel/src/net/checksum.rs"]
 pub mod checksum;
+#[path = "../../kernel/src/task/launch.rs"]
+pub mod launch;
 #[path = "../../kernel/src/net/tcp/sack.rs"]
 mod sack;
 #[path = "../../kernel/src/net/tcp/stream.rs"]
@@ -30,6 +32,7 @@ mod arch {
     }
 }
 mod task {
+    pub use crate::launch;
     pub mod scheduler {
         pub fn process_leader_tid() -> u32 {
             1

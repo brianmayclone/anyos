@@ -86,8 +86,8 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
                 // No exact match — check for a listening socket on this port
                 if seg.flags & SYN != 0 && seg.flags & ACK == 0 {
                     let listener_idx = {
-                        let local = crate::net::types::IpAddr::V4(seg.dst_ip);
-                        table.iter().position(|slot| slot.as_ref().is_some_and(|tcb| tcb.listens_on(local, seg.dst_port)))
+                        use crate::net::types::IpAddr::V4;
+                        super::own::listener_for(table, V4(seg.dst_ip), seg.dst_port, V4(seg.src_ip), seg.src_port)
                     };
 
                     if let Some(lid) = listener_idx {
@@ -633,8 +633,8 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
                 // Check for a listener (listeners work for both IPv4 and IPv6)
                 if seg.flags & SYN != 0 && seg.flags & ACK == 0 {
                     let listener_idx = {
-                        let local = crate::net::types::IpAddr::V6(dst_ip6);
-                        table.iter().position(|slot| slot.as_ref().is_some_and(|tcb| tcb.listens_on(local, seg.dst_port)))
+                        use crate::net::types::IpAddr::V6;
+                        super::own::listener_for(table, V6(dst_ip6), seg.dst_port, V6(src_ip6), seg.src_port)
                     };
 
                     if let Some(lid) = listener_idx {

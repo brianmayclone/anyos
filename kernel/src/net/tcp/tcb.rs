@@ -245,6 +245,10 @@ pub(crate) struct Tcb {
 
     // ── Ownership tracking ──
     pub owner_tid: u32,
+    /// The program that listens here.
+    pub launch: crate::task::launch::Launch,
+    /// The only program that this connection may reach, see `own`.
+    pub own: Option<crate::task::launch::Launch>,
     /// Optional bind address for listeners. Native wildcard sockets accept both families.
     pub listen_addr: Option<crate::net::types::IpAddr>,
     /// Whether a listener takes IPv4 and IPv6 connections.
@@ -296,6 +300,8 @@ impl Tcb {
             accepted: false,
             accept_epoch: [0; 2],
             owner_tid: 0,
+            launch: crate::task::launch::Launch::NONE,
+            own: None,
             listen_addr: None,
             listen_families: [true; 2],
             waiting_tid: 0,
@@ -314,6 +320,21 @@ impl Tcb {
         tcb.local_ip6 = local_ip6;
         tcb.remote_ip6 = remote_ip6;
         tcb
+    }
+
+    /// The connection may reach only this program, see `own`. When its listener
+    /// ends before the first segment arrives, that looks like any refusal.
+    pub(crate) fn allow_only(&mut self, own: Option<crate::task::launch::Launch>) {
+        if own.is_some() {
+            self.connect_failure = ConnectFailure::NetUnreachable;
+        }
+        self.own = own;
+    }
+
+    /// The local and the remote address.
+    pub(super) fn ends(&self) -> (crate::net::types::IpAddr, crate::net::types::IpAddr) {
+        use crate::net::types::IpAddr::{V4, V6};
+        if self.is_ipv6 { (V6(self.local_ip6), V6(self.remote_ip6)) } else { (V4(self.local_ip), V4(self.remote_ip)) }
     }
 
     /// Whether this listener takes a connection to a local address.
