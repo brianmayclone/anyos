@@ -2715,6 +2715,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "livedata"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "ln"
 version = "0.1.0"
 dependencies = [

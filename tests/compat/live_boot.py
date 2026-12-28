@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Start anyOS from the installer medium without installation (Linux/KVM, OVMF).
+
+memory: from a disc, changes are gone after the next start, full memory is
+        reported to programs, other disks stay as they are
+stick:  from a USB stick, changes are kept there and the ISO on it stays as it is
+file:   from a disc, changes are kept in a file that livedata made on a disk
+bios, bios-stick: the menu and the desktop without UEFI
+"""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run import Guest, check  # noqa: E402
+
+SIGNED_IN = rb"(?:authentication complete, uid=|identity switched to uid=|authenticated as \w+\(uid=)1000\b"
+FATAL = re.compile(rb"Thread Crash Report|KERNEL PANIC|\[FATAL\]")
+
+
+class Machine:
+    def __init__(self, args, work, name, disks, uefi=True, memory=2048):
+        self.log = work / f"{name}.serial"
+        monitor = work / f"{name}.sock"
+        command = ["qemu-system-x86_64", "-machine", "q35", "-enable-kvm", "-cpu", "host", "-smp", "4",
+                   "-m", str(memory), "-display", "none", "-vga", "std", "-net", "none", "-no-reboot",
+                   "-serial", f"file:{self.log}", "-monitor", f"unix:{monitor},server=on,wait=off",
+                   "-device", "ich9-ahci,id=ahci0", *disks]
+        if uefi:
+            command += ["-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}"]
+        self.uefi = uefi
+        self.work = work
+        self.name = name
+        self.process = subprocess.Popen(command, stdout=(work / f"{name}.qemu").open("wb"), stderr=subprocess.STDOUT)
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.settimeout(8)
+        for _ in range(150):
+            if monitor.exists():
+                break
+            check(self.process.poll() is None, "QEMU failed during startup")
+            time.sleep(.1)
+        self.socket.connect(str(monitor))
+        self.guest = Guest(self.process, self.socket, self.log, tcg=False)
+        # Keys that arrive twice cost more than typing slowly.
+        self.guest.delay = .16
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.socket.close()
+
+    def shot(self, what):
+        path = self.work / f"{self.name}-{what}"
+        self.guest.send(f'screendump "{path}.ppm"')
+        subprocess.run(["convert", f"{path}.ppm", f"{path}.png"], check=True)
+        Path(f"{path}.ppm").unlink()
+
+    def start(self, entry, changes):
+        """Choose an entry of the menu and wait for the desktop."""
+        guest = self.guest
+        guest.wait(rb"\[UEFI\] Media menu:" if self.uefi else rb"12345678")
+        time.sleep(1)
+        self.shot("menu")
+        # L starts the entry with the messages that the test waits for.
+        for key in ["down"] * entry + ["l"]:
+            guest.key(key)
+        guest.wait(rb"Live system started, changes: " + changes.encode())
+        try:
+            guest.wait(SIGNED_IN, 120)
+        except TimeoutError:
+            self.shot("not-signed-in")
+            raise
+        time.sleep(6)
+        self.shot("desktop")
+        guest.open_terminal()
+
+    def finish(self):
+        found = FATAL.search(self.log.read_bytes())
+        check(not found, f"{found and found[0]} in {self.log}")
+
+
+def disc(iso):
+    return ["-drive", f"id=cd,if=none,media=cdrom,readonly=on,format=raw,file={iso}",
+            "-device", "ide-cd,drive=cd,bus=ahci0.0,bootindex=1"]
+
+
+def usb(image):
+    return ["-drive", f"id=stick,if=none,format=qcow2,file={image}", "-device", "qemu-xhci",
+            "-device", "usb-storage,drive=stick,bootindex=1"]
+
+
+def disk(image, kind="raw"):
+    # The firmware keeps its own order of the devices on the disk (NvVars), so
+    # the place of the disk is given, behind the disc.
+    return ["-drive", f"id=hd,if=none,format={kind},file={image}",
+            "-device", "ide-hd,drive=hd,bus=ahci0.1,bootindex=2"]
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def overlay(base, kind, path, size=None):
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", str(base.resolve()), "-F", kind, str(path),
+                    *([size] if size else [])], check=True)
+    return path
+
+
+# The version of anyOS starts with it.
+VERSION = "0."
+EXISTING = "/System/etc/inputmon.conf"
+
+
+def as_root(guest, command, timeout=90, *, expected_status=None):
+    """Run a command with sudo. root has no password in the live system."""
+    typed = guest.enter
+
+    def enter(text):
+        typed(text)
+        guest.wait(rb"spawn: '/System/bin/sudo'")
+        time.sleep(1.5)
+        guest.key("ret")
+
+    guest.enter = enter
+    try:
+        return guest.command("sudo " + command, timeout, expected_status=expected_status)
+    finally:
+        del guest.enter
+
+
+def change(guest):
+    """Overwrite, create and delete, also in the system"""
+    check(b"live" in guest.command("whoami"), "not the live user")
+    # The system belongs to root here as well.
+    guest.command(f"cp /System/version {EXISTING}", expected_status=1)
+    guest.command("rm /System/bin/jp2a", expected_status=1)
+    guest.command("cp /System/version /Users/live/note")
+    as_root(guest, f"cp /System/version {EXISTING}")
+    as_root(guest, "mkdir /System/etc/live-test")
+    as_root(guest, "cp /System/bin/ls /System/etc/live-test/ls")
+    as_root(guest, "rm /System/bin/jp2a")
+    kept(guest)
+
+
+def kept(guest):
+    guest.command(f"grep {VERSION} /Users/live/note")
+    guest.command(f"grep {VERSION} {EXISTING}")
+    guest.command("/System/etc/live-test/ls /System/etc")
+    guest.command("ls /System/bin/jp2a", expected_status=2)
+
+
+def store_is_safe(guest):
+    """Nobody gets at the disk with the saved data, not even root"""
+    as_root(guest, "mkdir /tmp/other")
+    guest.command("mount -t fat 2 /tmp/other", expected_status=1)
+    for device in ("2", "/dev/sda2"):
+        as_root(guest, f"mount -t fat {device} /tmp/other", expected_status=1)
+    guest.command("ls /tmp/other/anyos-live.img", expected_status=2)
+    for device in ("/dev/sda", "/dev/sda2", "/dev/sdl"):
+        as_root(guest, f"dd if=/System/bin/ls of={device} bs=512 count=1", expected_status=1)
+    as_root(guest, "mkfs.exfat --device 2", expected_status=1)
+
+
+def memory(args, work):
+    other = work / "other.img"
+    with other.open("wb") as f:
+        f.truncate(256 << 20)
+        f.write(b"\x33" * 4096)
+    before = digest(other)
+    with Machine(args, work, "memory", disc(args.iso) + disk(other)) as vm:
+        vm.start(1, "memory")
+        change(vm.guest)
+        vm.guest.command("dd if=/dev/zero of=/Users/live/big bs=1M count=4000", 240, expected_status=1)
+        vm.guest.command("df")
+        vm.guest.command("rm /Users/live/big")
+        vm.guest.command("dd if=/dev/zero of=/Users/live/big bs=1M count=100", 120)
+        kept(vm.guest)
+        vm.finish()
+    check(digest(other) == before, "another disk was changed")
+
+
+def stick(args, work):
+    image = overlay(args.iso, "raw", work / "stick.qcow2", "8G")
+    with Machine(args, work, "stick-1", usb(image)) as vm:
+        vm.start(2, "saved")
+        change(vm.guest)
+        vm.guest.command("sync")
+        vm.finish()
+    with Machine(args, work, "stick-2", usb(image)) as vm:
+        vm.start(2, "saved")
+        kept(vm.guest)
+        vm.finish()
+    # Except for the partition table, the ISO on the stick is still the same.
+    size = args.iso.stat().st_size
+    raw = subprocess.run(["qemu-img", "map", "--output=json", str(image)], check=True, capture_output=True, text=True)
+    for part in json.loads(raw.stdout):
+        if part["depth"] == 0 and part["data"] and part["start"] < size:
+            check(part["start"] == 0 and part["length"] <= 65536, f"the ISO was changed at {part['start']}")
+
+
+def file(args, work):
+    image = overlay(args.image, "raw", work / "disk.qcow2")
+    with Machine(args, work, "file-1", disk(image, "qcow2")) as vm:
+        vm.guest.login(False)
+        vm.guest.command("livedata create / 300M", 120)
+        vm.guest.command("livedata create / 300M", expected_status=1)
+        vm.guest.command("sync")
+        vm.finish()
+    with Machine(args, work, "file-2", disc(args.iso) + disk(image, "qcow2")) as vm:
+        vm.start(2, "saved")
+        change(vm.guest)
+        store_is_safe(vm.guest)
+        vm.guest.command("sync")
+        vm.finish()
+    # Without saved data the disk is one like any other: not mounted, but root
+    # can do it.
+    with Machine(args, work, "file-memory", disc(args.iso) + disk(image, "qcow2")) as vm:
+        vm.start(1, "memory")
+        as_root(vm.guest, "mkdir /tmp/other")
+        as_root(vm.guest, "mount -t fat 2 /tmp/other")
+        as_root(vm.guest, "ls /tmp/other/anyos-live.img")
+        as_root(vm.guest, "umount /tmp/other")
+        vm.finish()
+    with Machine(args, work, "file-3", disc(args.iso) + disk(image, "qcow2")) as vm:
+        vm.start(2, "saved")
+        kept(vm.guest)
+        vm.finish()
+    # The installed system still works and has its file.
+    with Machine(args, work, "file-4", disk(image, "qcow2")) as vm:
+        vm.guest.login(True)
+        vm.guest.command("ls /anyos-live.img")
+        vm.finish()
+
+
+def bios(args, work):
+    with Machine(args, work, "bios", disc(args.iso), uefi=False) as vm:
+        vm.start(1, "memory")
+        change(vm.guest)
+        vm.finish()
+
+
+def bios_stick(args, work):
+    image = overlay(args.iso, "raw", work / "bios-stick.qcow2", "8G")
+    with Machine(args, work, "bios-stick", usb(image), uefi=False) as vm:
+        vm.start(2, "saved")
+        change(vm.guest)
+        vm.finish()
+
+
+CASES = {"memory": memory, "stick": stick, "file": file, "bios": bios, "bios-stick": bios_stick}
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--iso", type=Path, default=Path("build/anyos.iso"))
+    parser.add_argument("--image", type=Path, default=Path("build/anyos-uefi.img"), help="an installed anyOS")
+    parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--case", action="append", choices=CASES)
+    args = parser.parse_args()
+    folder = Path(tempfile.mkdtemp(prefix="live-", dir="build")).resolve()
+    print(folder)
+    for case in args.case or CASES:
+        CASES[case](args, folder)
+        print(f"{case} PASS", flush=True)

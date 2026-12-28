@@ -9038,5 +9038,13 @@
   "The card reader does not work without it.": "Il lettore di schede non funziona senza.",
   "The touchpad or mouse does not work without it.": "Il touchpad o il mouse non funziona senza.",
   "One device does not work without it.": "Un dispositivo non funziona senza.",
-  "See Device Manager.": "Vedi Gestione dispositivi."
+  "See Device Manager.": "Vedi Gestione dispositivi.",
+  "Restart to install anyOS?": "Riavviare per installare anyOS?",
+  "Choose “Install anyOS” when the computer starts.": "Scegli “Installa anyOS” all’avvio del computer.",
+  "Changes are lost when you turn off the computer.": "Le modifiche vanno perse allo spegnimento del computer.",
+  "No place for saved data was found.": "Nessuno spazio trovato per i dati salvati.",
+  "The saved data belongs to another version of anyOS.": "I dati salvati appartengono a un’altra versione di anyOS.",
+  "The place for saved data is too small.": "Lo spazio per i dati salvati è troppo piccolo.",
+  "The saved data cannot be read.": "Impossibile leggere i dati salvati.",
+  "anyOS without installation": "anyOS senza installazione"
 }

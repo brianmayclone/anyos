@@ -48,6 +48,8 @@ pub(crate) fn drives() -> Vec<Drive> {
     if atapi::is_present() {
         all.push(Drive::Ide);
     }
+    // Nobody may take the disc out that the live system runs from.
+    all.retain(|&drive| !super::live::needs(drive));
     all
 }
 

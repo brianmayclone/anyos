@@ -99,7 +99,7 @@ Stage 2 (0x8000)
 
 ## Boot Configuration (boot.cfg)
 
-The bootloader reads an INI-style configuration file from `/boot/boot.cfg` on the boot disk (HDD exFAT path). For CD-ROM/ISO boot, the configuration is loaded from a patched raw sector LBA using the legacy sector-based loading path. The file is loaded into memory at `0x30000` (max 8 KB).
+The bootloader reads an INI-style configuration file from `/boot/boot.cfg` on the boot disk (HDD exFAT path). On installer media `mkimage` puts `config/live-boot.cfg` and the font behind Stage 2, so both are in memory together with it. The file is loaded into memory at `0x30000` (max 8 KB).
 
 ### Global Options
 
@@ -325,6 +325,8 @@ system over there may start from it.
 
 ISO 9660 boot images use an El Torito no-emulation boot catalog. The Stage 1 MBR detects the CD-ROM boot and falls back to copying Stage 2 from the contiguous El Torito load image at `0x7E00`. From there, the normal Stage 2 flow applies.
 
+Media with a live system show a menu at once: install, try without installing, or start with saved data. The installer starts by itself after ten seconds. In the UEFI loader **Esc** opens the start options for the installer, and the letters above work as well. **L** starts the selected entry with all messages of the kernel and the programs on the serial port. See [live-system.md](live-system.md).
+
 QEMU flags: `ninja run-cdrom` or `ninja run-cdrom-std`
 
 ---
@@ -361,7 +363,7 @@ writes this record, see `kernel/src/boot_info/smbios.rs`.
 0x1000           E820 memory map entries
 0x2000           VESA VBE mode info block (256 bytes)
 0x2200           VBE controller info (512 bytes)
-0x9000           BootInfo structure
+0x9000           BootInfo structure, in a gap that Stage 2 leaves there
 0x10000-0x1FFFF  Temporary sector buffer for disk I/O
 0x20000-0x27FFF  Boot logo (52x52 RGB, max 8 KB)
 0x28000-0x29FFF  Boot font (95 glyphs x 16 bytes)
@@ -374,13 +376,13 @@ writes this record, see `kernel/src/boot_info/smbios.rs`.
 **HDD (exFAT):**
 ```
 Sector 0:        MBR (Stage 1)
-Sectors 1-63:    Stage 2 (~7.5 KB)
+Sectors 1-63:    Stage 2 (~9 KB)
 Sectors 64-127:  Reserved
 Sector 128+:     exFAT filesystem (kernel, boot assets, configuration)
 ```
 
 **ISO/CD-ROM (legacy raw-sector layout):**
-The ISO boot path does not use exFAT. Boot assets (logo, font, config) are embedded at fixed patched sector LBAs within the El Torito load image, as in previous releases.
+The ISO boot path does not use exFAT. The font and the configuration follow Stage 2 in the El Torito load image. Their fields at the start of Stage 2 contain offset and length in bytes instead of sectors.
 
 ---
 
@@ -408,4 +410,4 @@ bootloader/
     src/main.rs           UEFI kernel loader
 ```
 
-The boot configuration file is located at `sysroot/boot/boot.cfg` and is installed to `/boot/boot.cfg` on the HDD exFAT partition. For ISO/CD-ROM boot, the legacy raw-sector path is used instead.
+The boot configuration file is located at `sysroot/boot/boot.cfg` and is installed to `/boot/boot.cfg` on the HDD exFAT partition. Installer media have `config/live-boot.cfg` instead.

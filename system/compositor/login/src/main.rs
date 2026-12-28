@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use anyos_std::{i18n, println, process, sys, users};
+use anyos_std::{fs, i18n, println, process, sys, users};
 use libanyui_client as ui;
 use libconf_schema::{default_string, manifest, RegistryScope, ServiceSchema};
 use ui::{IconType, Widget};
@@ -189,6 +189,9 @@ fn main() -> u32 {
     match login_schema().register() {
         Ok(_) => println!("login: schema register OK"),
         Err(err) => println!("login: schema register FAILED: {:?}", err),
+    }
+    if !lock() && live_sign_in() {
+        return process::getuid() as u32;
     }
     if !ui::init() {
         return u32::MAX;
@@ -445,6 +448,18 @@ fn main() -> u32 {
         return if login_uid == u32::from(list_uid()) { UNLOCKED } else { 1 };
     }
     login_uid
+}
+
+/// The live system starts with its only user, who has no password. Whoever
+/// signs out gets the usual choice.
+fn live_sign_in() -> bool {
+    const DONE: &str = "/tmp/.live-signed-in";
+    let exists = |path| fs::stat(path, &mut [0; 7]) == 0;
+    if process::getuid() != 0 || !exists("/System/live") || exists(DONE) {
+        return false;
+    }
+    // Before the rights of root are gone
+    fs::write_bytes(DONE, b"").is_ok() && process::authenticate("live", "")
 }
 
 fn list_uid() -> u16 {

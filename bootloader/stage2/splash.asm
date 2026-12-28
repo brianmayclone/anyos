@@ -142,30 +142,42 @@ draw_logo:
 .src_rows_left: dd 0
 
 ; -----------------------------------------------------------------------------
+; start_timeout - The time of cfg_timeout begins now
+; -----------------------------------------------------------------------------
+start_timeout:
+    pushad
+    ; Get starting tick count via INT 1Ah
+    xor ah, ah
+    int 0x1A                            ; CX:DX = tick count
+    shl ecx, 16
+    mov cx, dx
+    movzx eax, word [cfg_timeout]
+    imul eax, 18
+    add eax, ecx
+    mov [timeout_end], eax
+    popad
+    ret
+
+; -----------------------------------------------------------------------------
+; timeout_over - Carry is set when the time has passed
+; -----------------------------------------------------------------------------
+timeout_over:
+    pushad
+    xor ah, ah
+    int 0x1A
+    shl ecx, 16
+    mov cx, dx
+    cmp ecx, [timeout_end]
+    popad                               ; keeps the flags
+    cmc                                 ; carry was set for "below"
+    ret
+
+; -----------------------------------------------------------------------------
 ; wait_for_input - Wait for timeout or Escape key
 ;   Returns: AL = 0 (timeout), AL = 0x1B (Escape pressed)
 ; -----------------------------------------------------------------------------
 wait_for_input:
-    push bx
-    push cx
-    push dx
-
-    ; Get starting tick count via INT 1Ah
-    xor ah, ah
-    int 0x1A                            ; CX:DX = tick count
-    mov bx, dx                          ; save low word of start ticks
-    mov [.start_hi], cx
-
-    ; Compute target = start + timeout * 18
-    movzx eax, word [cfg_timeout]
-    mov ecx, 18
-    mul ecx                             ; eax = timeout * 18
-    add bx, ax                          ; bx = low word of target (may wrap)
-    adc word [.start_hi], dx            ; handle carry into high word
-    ; .start_hi now = target high word, bx = target low word
-    mov [.target_lo], bx
-    mov ax, [.start_hi]
-    mov [.target_hi], ax
+    call start_timeout
 
 .wait_loop:
     ; Check keyboard (non-blocking)
@@ -180,32 +192,15 @@ wait_for_input:
     cmp ah, 0x01                        ; Escape scan code
     jne .wait_loop                      ; ignore other keys
     mov al, 0x1B                        ; return Escape
-    jmp .done
-
-.no_key:
-    ; Check ticks
-    xor ah, ah
-    int 0x1A                            ; CX:DX = current ticks
-
-    ; Compare CX:DX >= target_hi:target_lo
-    cmp cx, [.target_hi]
-    ja .timed_out
-    jb .wait_loop
-    cmp dx, [.target_lo]
-    jb .wait_loop
-
-.timed_out:
-    xor al, al                          ; return 0 (timeout)
-
-.done:
-    pop dx
-    pop cx
-    pop bx
     ret
 
-.start_hi:  dw 0
-.target_lo: dw 0
-.target_hi: dw 0
+.no_key:
+    call timeout_over
+    jnc .wait_loop
+    xor al, al                          ; return 0 (timeout)
+    ret
+
+timeout_end: dd 0
 
 ; =============================================================================
 ; Public data

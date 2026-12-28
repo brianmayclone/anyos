@@ -4,6 +4,7 @@
 //! each phase to a focused submodule.
 
 mod early;
+mod live;
 pub(crate) mod platform;
 pub(crate) use platform::{repeat_legacy_input, retry_acpi_keyboard};
 mod storage;

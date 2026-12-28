@@ -24,6 +24,7 @@
 #include "fat16_populate.c"
 #include "exfat.c"
 #include "gpt.c"
+#include "live.c"
 #include "iso9660.c"
 #include "uefi_image.c"
 #include "arm64_image.c"
@@ -762,7 +763,7 @@ static void usage(void) {
         "          [--image-size SIZE] [--reset]\n"
         "\n"
         "ISO mode:\n"
-        "  mkimage --iso --iso-users DIR [--iso-lxe TAR] --bootloader FILE --stage1 FILE --stage2 FILE --kernel FILE\n"
+        "  mkimage --iso --iso-users DIR [--iso-live DIR] [--iso-lxe TAR] --bootloader FILE --stage1 FILE --stage2 FILE --kernel FILE\n"
         "          --output FILE [--sysroot DIR]\n"
         "\n"
         "Options:\n"
@@ -833,6 +834,8 @@ static int parse_args(int argc, char **argv, Args *args) {
             args->mode = 1;
         } else if (strcmp(argv[i], "--iso-users") == 0 && i + 1 < argc) {
             args->iso_users = argv[++i];
+        } else if (strcmp(argv[i], "--iso-live") == 0 && i + 1 < argc) {
+            args->iso_live = argv[++i];
         } else if (strcmp(argv[i], "--iso-lxe") == 0 && i + 1 < argc) {
             args->iso_lxe = argv[++i];
         } else if (strcmp(argv[i], "--iso") == 0) {

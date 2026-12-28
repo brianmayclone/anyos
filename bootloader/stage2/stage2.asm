@@ -37,6 +37,8 @@ logo_lba:           dw 0        ; offset 12-13: logo LBA
 logo_sectors:       dw 0        ; offset 14-15: logo sector count
 font_lba:           dw 0        ; offset 16-17: font LBA
 font_sectors:       dw 0        ; offset 18-19: font sector count
+; On installer media boot.cfg and the font follow this loader. There the fields
+; tell where they start in it and how many bytes they have, see iso9660.c.
 
 ; exFAT runtime data (HDD boot path):
 FS_START_LBA        equ 128        ; exFAT volume starts at sector 128
@@ -125,35 +127,22 @@ stage2_entry:
     cmp byte [0x7C00 + 446 + 4], 0xEF
     jne .exfat_load
     mov byte [installer_media], 2
-    jmp .files_loaded
+    jmp .media_files
 
 .cdrom_boot:
     mov byte [installer_media], 1
-    ; CD-ROM: use existing raw-sector loading (patched LBAs)
-    mov ax, [logo_lba]
-    mov cx, [logo_sectors]
-    test cx, cx
-    jz .cd_skip_logo
-    SERIAL_OUT 'L'
-    mov edi, LOGO_LOAD_ADDR
-    call load_sectors
-.cd_skip_logo:
-    mov ax, [font_lba]
-    mov cx, [font_sectors]
-    test cx, cx
-    jz .cd_skip_font
-    SERIAL_OUT 'F'
-    mov edi, FONT_LOAD_ADDR
-    call load_sectors
-.cd_skip_font:
-    mov ax, [config_lba]
-    mov cx, [config_sectors]
-    test cx, cx
-    jz .cd_skip_config
-    SERIAL_OUT 'C'
+
+.media_files:
+    ; On installer media the configuration and the font are part of this
+    ; loader. The BIOS or stage 1 has read them already.
+    movzx esi, word [config_lba]
+    movzx ecx, word [config_sectors]
     mov edi, CONFIG_LOAD_ADDR
-    call load_sectors
-.cd_skip_config:
+    call copy_attached
+    movzx esi, word [font_lba]
+    movzx ecx, word [font_sectors]
+    mov edi, FONT_LOAD_ADDR
+    call copy_attached
     jmp .files_loaded
 
 .exfat_load:
@@ -244,6 +233,15 @@ stage2_entry:
     ; Step 8: If VESA ok, show splash and wait for input
     cmp byte [vesa_ok], 1
     jne .no_splash
+    ; Installer media ask right away what to start.
+    cmp byte [installer_media], 0
+    je .splash
+    cmp byte [cfg_count], 1
+    jbe .splash
+    mov byte [menu_timed], 1
+    call show_menu
+    jmp .execute
+.splash:
     SERIAL_OUT 'S'           ; show_splash
     call show_splash
     SERIAL_OUT 'W'           ; wait_for_input
@@ -279,9 +277,22 @@ stage2_entry:
     movzx bx, al               ; execute_entry expects BX = entry index
     call execute_entry
 
-    ; Tell the kernel which transport carries the installer filesystem.
+    ; Tell the kernel which transport carries the medium, after the
+    ; parameters of the entry.
     cmp byte [installer_media], 0
     je .params_ready
+    cld
+    mov di, BOOT_INFO_ADDR + 44
+    mov cx, 64 - (raw_iso_params_end - raw_iso_params) - (log_params_end - log_params)
+    xor al, al
+    repne scasb
+    dec di
+    cmp byte [menu_log], 0
+    je .transport
+    mov si, log_params
+    mov cx, log_params_end - log_params
+    rep movsb
+.transport:
     mov si, optical_params
     mov cx, optical_params_end - optical_params
     cmp byte [installer_media], 2
@@ -289,8 +300,6 @@ stage2_entry:
     mov si, raw_iso_params
     mov cx, raw_iso_params_end - raw_iso_params
 .copy_params:
-    mov di, BOOT_INFO_ADDR + 44
-    cld
     rep movsb
 .params_ready:
     SERIAL_OUT 'P'           ; Step 11: protected mode
@@ -303,10 +312,12 @@ stage2_entry:
 ; Data
 ; =============================================================================
 boot_drive:     db 0
-optical_params: db "setup iso_cd", 0
+optical_params: db " iso_cd", 0
 optical_params_end:
-raw_iso_params: db "setup iso_disk", 0
+raw_iso_params: db " iso_disk", 0
 raw_iso_params_end:
+log_params:     db " verbose"
+log_params_end:
 str_system:       db "System", 0
 str_krnl64:       db "krnl64", 0
 str_boot_dir:     db "boot", 0
@@ -339,6 +350,13 @@ print_string_16:
     jmp .loop
 .done:
     popa
+    ret
+
+; Copy ECX bytes at offset ESI of this loader to EDI
+copy_attached:
+    add esi, 0x8000
+    cld
+    a32 rep movsb
     ret
 
 ; =============================================================================
@@ -459,6 +477,12 @@ fill_boot_info:
 %include "memory_map.asm"
 %include "disk.asm"
 %include "vesa.asm"
+
+; BootInfo is filled while this loader still runs, at an address inside it.
+; Nothing else may be there.
+times BOOT_INFO_ADDR - 0x8000 - ($ - $$) db 0
+times 256 db 0
+
 %include "config.asm"
 %include "font.asm"
 %include "splash.asm"

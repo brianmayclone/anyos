@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include <time.h>
+#include <sys/stat.h>
 
 /* ── Constants ────────────────────────────────────────────────────────── */
 
@@ -103,6 +104,7 @@ typedef struct {
     const char *sysroot;
     const char *iso_lxe; /* Offline installer payload, never copied to /System */
     const char *iso_users; /* Isolated release account directory */
+    const char *iso_live; /* Everything of the live system, see live.c */
     int         image_size; /* MiB */
     int         fs_start;   /* sector */
     int         reset;      /* 1 = force full rebuild, 0 = incremental if possible */
@@ -160,6 +162,12 @@ typedef struct {
     uint8_t *fat_cache;     /* in-memory FAT */
     uint8_t *bitmap;        /* in-memory allocation bitmap */
     uint32_t bitmap_bytes;
+    /* Only for the volume of the live system, exfat_init clears them. */
+    uint32_t stored_clusters; /* how many the image has room for, 0 = all */
+    const char *home;         /* folder that belongs to home_id alone */
+    uint16_t home_id;
+    void (*placed)(void *arg, const struct stat *st, uint32_t cluster, size_t size);
+    void *placed_arg;
 } ExFat;
 
 /* ── Short name collision tracker ─────────────────────────────────────── */
@@ -223,6 +231,7 @@ typedef struct ExFatNode {
 /* ── exFAT functions (exfat.c) ────────────────────────────────────────── */
 
 /* Format + populate (full rebuild) */
+void     exfat_layout(ExFat *fs);
 void     exfat_init(ExFat *fs, uint8_t *image, uint32_t fs_start,
                     uint32_t fs_sectors, uint32_t spc);
 void     exfat_write_boot(ExFat *fs);
@@ -231,7 +240,7 @@ uint32_t exfat_find_dir(ExFat *fs, uint32_t parent, const char *name);
 uint32_t exfat_create_dir(ExFat *fs, uint32_t parent, const char *name,
                           uint16_t uid, uint16_t gid, uint16_t mode,
                           time_t mtime);
-void     exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
+uint32_t exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
                         const uint8_t *data, size_t size,
                         uint16_t uid, uint16_t gid, uint16_t mode,
                         time_t mtime);
@@ -284,6 +293,34 @@ void guid_basic_data(uint8_t *out);  /* Basic Data */
 void guid_random(uint8_t *out);      /* Random unique GUID */
 
 /* ── ISO 9660 functions (iso9660.c) ───────────────────────────────────── */
+
+/* ── Volume of the live system (live.c) ───────────────────────────────── */
+
+/* A file whose content is in the volume, so the ISO only refers to it */
+typedef struct {
+    uint64_t dev, ino;
+    size_t   size;
+    uint32_t disc;     /* ISO blocks from the start of the heap */
+    const uint8_t *data;
+} LiveFile;
+
+typedef struct {
+    uint8_t *image;
+    size_t   head_size;  /* boot region and the FAT as far as it is in use */
+    size_t   heap_start; /* in image */
+    size_t   heap_size;
+    uint32_t blocks, clusters;
+    LiveFile *files;
+    size_t   nfiles, cap;
+} LiveVolume;
+
+void live_build(LiveVolume *live, const char *tree);
+/* NULL if the volume does not have this content */
+const LiveFile *live_find(const LiveVolume *live, const struct stat *st,
+                          const uint8_t *data, size_t size);
+/* Fill one ISO block that tells the kernel where the volume is. */
+void live_describe(const LiveVolume *live, uint32_t head_lba, uint32_t heap_lba, uint8_t *out);
+void live_free(LiveVolume *live);
 
 uint8_t *iso_kernel(const char *path, size_t *size);
 void create_iso_image(const Args *args);

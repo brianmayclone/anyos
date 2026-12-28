@@ -130,6 +130,7 @@ Affected files:
 - `docs/stdlib-api.md` -- anyos_std library reference
 - `docs/architecture.md` -- System architecture overview
 - `docs/services.md` -- System services documentation
+- `docs/live-system.md` -- anyOS from the installer medium without installation: changes in memory, on the stick or in a file
 - `docs/packages.md` -- Signed packages (.anypkg): format, making, installing
 - `docs/remote-driver-assistance.md` -- Remote Driver Assistance: visits, security, relay, desk
 - `docs/hardware-lab.md` -- Tests on rented or own computers with real graphics cards (`scripts/lab`): run, limit of cost, end

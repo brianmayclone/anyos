@@ -15,6 +15,7 @@ show_menu:
     ; Initialize selected entry
     mov al, [cfg_default]
     mov [menu_selected], al
+    call start_timeout
 
 .redraw:
     ; 2a. Clear screen to black
@@ -33,8 +34,18 @@ show_menu:
     mov [logo_y], eax
 
     call draw_logo
+    jmp .logo_done
 
 .no_logo:
+    ; Leave a third of the screen free above the entries
+    movzx eax, word [0x2000 + 0x14]
+    xor edx, edx
+    mov ecx, 3
+    div ecx
+    mov [logo_y], eax
+    mov dword [logo_h], 0
+
+.logo_done:
     ; 2c. Calculate entry list Y = logo_y + logo_h + 32
     mov eax, [logo_y]
     mov ebx, [logo_h]
@@ -101,11 +112,26 @@ show_menu:
     movzx ecx, word [0x2000 + 0x14]    ; screen height
     sub ecx, 32
     mov esi, menu_footer_str
+    cmp byte [menu_timed], 0
+    je .footer_chosen
+    mov esi, menu_timed_str
+.footer_chosen:
     mov edx, MENU_FOOTER_COLOR
     call draw_string_centered
 
 .wait_key:
-    ; 3. Wait for keypress (blocking)
+    ; 3. Wait for keypress, until time is up if nobody has pressed one yet
+    cmp byte [menu_timed], 0
+    je .read_key
+    mov ah, 0x01
+    int 0x16
+    jnz .first_key
+    call timeout_over
+    jnc .wait_key
+    jmp .key_enter
+.first_key:
+    mov byte [menu_timed], 0
+.read_key:
     mov ah, 0x00
     int 0x16
     ; AH = scan code
@@ -116,6 +142,8 @@ show_menu:
     je .key_down
     cmp ah, 0x1C                        ; Enter
     je .key_enter
+    cmp ah, 0x26                        ; L
+    je .key_log
     jmp .wait_key                       ; ignore other keys
 
 .key_up:
@@ -132,6 +160,9 @@ show_menu:
     inc byte [menu_selected]
     jmp .redraw
 
+.key_log:
+    ; Start the entry with all messages on the serial port
+    mov byte [menu_log], 1
 .key_enter:
     mov al, [menu_selected]
     ret
@@ -181,3 +212,6 @@ draw_menu_bar:
 menu_selected:   db 0
 menu_entry_y:    dd 0
 menu_footer_str: db 'Up/Down Select   Enter Boot', 0
+menu_timed_str:  db 'Up/Down Select   Enter Boot   Starts by itself in a few seconds', 0
+menu_log:        db 0
+menu_timed:      db 0        ; 1 = the default entry starts after cfg_timeout

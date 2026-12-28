@@ -6700,5 +6700,13 @@
   "The card reader does not work without it.": "Ohni ihn gaht de Chartelääser nöd.",
   "The touchpad or mouse does not work without it.": "Ohni ihn gaht s Touchpad oder d Muus nöd.",
   "One device does not work without it.": "Ohni ihn gaht es Grät nöd.",
-  "See Device Manager.": "Meh im Grätemanager."
+  "See Device Manager.": "Meh im Grätemanager.",
+  "Restart to install anyOS?": "Zum Installiere vo anyOS neu starte?",
+  "Choose “Install anyOS” when the computer starts.": "Wähl bim Start vom Computer „anyOS installiere“.",
+  "Changes are lost when you turn off the computer.": "Änderige gönd verlore, wenn de Computer usgschaltet wird.",
+  "No place for saved data was found.": "Kei Platz für gspeichereti Date gfunde.",
+  "The saved data belongs to another version of anyOS.": "Die gspeicherete Date ghöred zunere andere Version vo anyOS.",
+  "The place for saved data is too small.": "De Platz für gspeichereti Date isch z chli.",
+  "The saved data cannot be read.": "Die gspeicherete Date lönd sich nöd läse.",
+  "anyOS without installation": "anyOS ohni Installation"
 }
