@@ -4,7 +4,6 @@
 #include "dispatcher.h"
 #define EXPORT __declspec(dllexport)
 DISPATCH_IMPORT int IsWindow(uintptr_t);
-int EnumDisplaySettingsW(const u16 *, u32, void *);
 
 static int fail(u32 error) {
     SetLastError(error);
@@ -30,21 +29,4 @@ EXPORT void mouse_event(u32 flags, u32 x, u32 y, u32 data, uintptr_t extra) { (v
 typedef struct { u32 flags; int enable; uintptr_t region; int maximized; } BlurBehind;
 EXPORT u32 DwmEnableBlurBehindWindow(uintptr_t window, const BlurBehind *blur) {
     return !blur ? 0x80070057u : !IsWindow(window) ? 0x80070006u : 0;
-}
-
-// Programs share the desktop, so its mode stays as it is. Asking for the
-// current mode or for the default one succeeds.
-typedef struct { u16 name[32], version, driver, size, extra; u32 fields, rest[24], width, height, more[10]; } Mode;
-_Static_assert(sizeof(Mode) == 220 && offsetof(Mode, width) == 172, "DEVMODEW");
-EXPORT int ChangeDisplaySettingsExW(const u16 *device, const Mode *mode, uintptr_t window, u32 flags, void *data) {
-    (void)window, (void)flags, (void)data;
-    Mode now = {.size = sizeof now};
-    if (!mode) return 0;
-    if (!EnumDisplaySettingsW(device, UINT32_MAX, &now)) return -5; // DISP_CHANGE_BADPARAM
-    int same = (!(mode->fields & 0x80000) || mode->width == now.width) &&
-               (!(mode->fields & 0x100000) || mode->height == now.height);
-    return same ? 0 : -2; // DISP_CHANGE_BADMODE
-}
-EXPORT int ChangeDisplaySettingsW(const Mode *mode, u32 flags) {
-    return ChangeDisplaySettingsExW(NULL, mode, 0, flags, NULL);
 }

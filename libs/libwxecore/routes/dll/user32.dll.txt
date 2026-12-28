@@ -24,3 +24,5 @@ IsHungAppWindow=forward:wxegdi.dll!IsHungAppWindow
 GetWindowDisplayAffinity=forward:wxegdi.dll!GetWindowDisplayAffinity
 SetWindowDisplayAffinity=forward:wxegdi.dll!SetWindowDisplayAffinity
 IsWindowArranged=forward:wxegdi.dll!IsWindowArranged
+ChangeDisplaySettingsA=forward:wxegdi.dll!ChangeDisplaySettingsA
+ChangeDisplaySettingsExA=forward:wxegdi.dll!ChangeDisplaySettingsExA
