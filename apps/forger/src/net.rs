@@ -1,6 +1,6 @@
 //! Playing together. One game decides, the others send wishes and show what
-//! it tells them. `protocol`, `server` and `client` only handle bytes, `link`
-//! and `lan` are the way to the network.
+//! it tells them. `protocol`, `server` and `client` only handle bytes, `wire`
+//! has the way to the network.
 
 /// Browsers let no page call other computers directly, so the menu does not
 /// offer it there.
@@ -26,24 +26,9 @@ pub mod protocol;
 pub mod telling;
 #[path = "net/server.rs"]
 pub mod server;
+// Tests of the rules alone go without connections.
 #[cfg(any(target_os = "none", feature = "native"))]
-#[path = "net/alone.rs"]
-pub mod alone;
+#[path = "net/wire.rs"]
+mod wire;
 #[cfg(any(target_os = "none", feature = "native"))]
-#[path = "net/gate.rs"]
-pub mod gate;
-#[cfg(any(target_os = "none", feature = "native"))]
-#[path = "net/inbox.rs"]
-pub mod inbox;
-#[cfg(any(target_os = "none", feature = "native"))]
-#[path = "net/keys.rs"]
-pub mod keys;
-#[cfg(any(target_os = "none", feature = "native"))]
-#[path = "net/lan.rs"]
-pub mod lan;
-#[cfg(any(target_os = "none", feature = "native"))]
-#[path = "net/link.rs"]
-pub mod link;
-#[cfg(any(target_os = "none", feature = "native"))]
-#[path = "net/visit.rs"]
-pub mod visit;
+pub use wire::*;
