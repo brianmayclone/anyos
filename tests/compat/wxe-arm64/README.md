@@ -157,8 +157,9 @@ The dialog test loads a DIALOGEX resource and checks WM_INITDIALOG
 parameters and EndDialog results with nonzero upper bits, text truncation,
 cross-encoding reads and keyboard routing. The shared dialog manager
 uses the ARM64 window table and message loop. It has no message filter
-hook chain. Application bitmap and icon controls in templates return
-ERROR_NOT_SUPPORTED before the dialog is created.
+hook chain. A second template loads SS_BITMAP and SS_ICON resources.
+The test checks dimensions, STM_GETIMAGE and STM_GETICON, rejects the
+wrong image type and verifies bitmap release when the dialog closes.
 
 The GDI+ probe compares every pixel of a filled rectangle and a line,
 including the untouched row padding. Text rendering must put ink near
@@ -240,7 +241,7 @@ also includes additional imports, so some missing counts have increased.
 | ntdll | 140 | 128 |
 | gdi32 | 156 | 146 |
 | gdiplus | 574 | 41 |
-| user32 | 539 | 481 |
+| user32 | 539 | 475 |
 | msvcrt | 388 | 228 |
 | ucrtbase | 260 | 190 |
 | vcruntime140 | 15 | 12 |
@@ -253,7 +254,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 3371 |
+| All manifest entries including unchanged DLLs | 5657 | 3365 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

@@ -144,11 +144,12 @@ IMPORTS = {
         "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},
     },
     "wxe-dialog.exe": {
+        "gdi32.dll": {"GetObjectW"},
         "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
         "user32.dll": set("""
             CreateDialogParamW CreateDialogParamA DialogBoxParamW DialogBoxParamA EndDialog
             IsDialogMessageW IsDialogMessageA GetDlgItemTextW GetDlgItemTextA SetDlgItemTextW
-            SetDlgItemTextA DestroyWindow""".split()),
+            SetDlgItemTextA SendDlgItemMessageW DestroyWindow""".split()),
     },
     "wxe-gdiplus.exe": {
         "kernel32.dll": {"ExitProcess"},
@@ -184,14 +185,14 @@ IMPORTS = {
     "user32.dll": {
         "gdi32.dll": set("""
             CreateFontIndirectW DeleteObject DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
-            GetWindowDC InvertRect ReleaseDC wxe_gdi_destroy wxe_gdi_hooks""".split()),
+            GetWindowDC InvertRect ReleaseDC CreateBitmap wxe_bitmap_pixels wxe_resource_bitmap wxe_checkbox_bitmap wxe_gdi_destroy wxe_gdi_hooks""".split()),
         "kernel32.dll": set("""
-            VirtualQuery AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
+            FindResourceW VirtualQuery AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
             GetCurrentThreadId GetProcessHeap GetTickCount HeapAlloc HeapFree
             GlobalAlloc GlobalFree GlobalLock GlobalSize GlobalUnlock WideCharToMultiByte
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
         "ntdll.dll": set("""
-            WxeFindResource WxeRawSize WxeGetKeyState WxeGetNextDlgTabItem WxeEnableWindow WxeWindowRelation
+            WxeControlPixels WxeFindResource WxeRawSize WxeGetKeyState WxeGetNextDlgTabItem WxeEnableWindow WxeWindowRelation
             WxePeers WxeRelatedWindow WxeIsWindowEnabled WxeGetForegroundWindow WxeGetTopWindow
             WxeKeyboardLayout WxeClipboardSequenceNumber WxeClipboardText WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
             WxeDestroyWindow WxeGetClientRect WxeGetCursorPos WxeGetDlgItem WxeGetDpiForSystem

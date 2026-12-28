@@ -5,6 +5,7 @@ import re
 from gdi_build import build_gdi
 import gdiplus_build
 import dialog_build
+from kernel_build import shared
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
@@ -78,8 +79,15 @@ def build_ui(work, src, cc, run, thunks, dll):
     def aliases(unit, names):
         thunks(work, unit, names.split(), local='UI_')
         return ' '.join(f'{name}=UI_{name}' for name in names.split())
-    dll('user32', 'class window messages ui-forward paint keyboard key_map',
-        ' '.join([CLASSES, keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
+    icons = 'LoadIconW LoadIconA LoadBitmapW LoadBitmapA DestroyIcon GetIconInfo'
+    zlib = ['../../third_party/libgit2/deps/zlib/' + name
+            for name in ('inflate', 'inftrees', 'inffast', 'crc32', 'adler32', 'zutil')]
+    source = (src / 'win32/icons.c').read_text().replace('"pause"', '"yield"')
+    (work / 'icon_source.c').write_text(source)
+    shared(work, src, [*cc, '-DZ_SOLO='], run, 'icons',
+           [str(work / 'icon_source'), 'win32/png', *zlib], icons.split() + ['wxe_present_icon'])
+    dll('user32', 'class icons window messages ui-forward paint keyboard key_map',
+        ' '.join([CLASSES, icons, keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
         ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     dll('comctl32', 'controls subclass', aliases('subclass', SUBCLASS),
         ['user32', 'kernel32'])
