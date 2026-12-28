@@ -16,9 +16,10 @@ stay on their current path. A Windows game launched by a Linux client would
 also need a launch and process integration layer. Defer that combination
 until each client can start a same-platform child.
 
-The plan lists FEX as MIT and Box64 as an alternative. There is no pinned
-FEX source tree here to inspect. Before implementing, answer these questions
-for a specific revision and keep the answers with the build recipe.
+The plan lists FEX as MIT and Box64 as an alternative. The local review
+uses FEX 2612.1 at `89de358992ff7d14a789010f320d067866d9697d` (see
+the local SHA256SUMS for component revisions). Keep answers to these
+questions with the build recipe.
 
 1. Can the CPU core run as a library in an anyOS user process with our own
    memory, thread, call and fault handlers? Inventory dependencies on Linux
@@ -41,8 +42,39 @@ runtime calls. Identify which dependencies the core can omit, which need
 an anyOS adapter and which would require new host services. Record the
 licence of each retained component, including code generators and their
 outputs. The existing plan's project-level licence entry cannot settle this.
-The local tree contains no FEXCore implementation, so neither the standalone
-link nor the availability of the following callbacks is established.
+
+### Local archive review
+
+The root CMake file enters both FEXCore and Source. In
+`FEXCore/Source/CMakeLists.txt`, the static library uses an object target
+and FEXCore_Base. Inspect fmt, xxHash, FEXHeaderUtils, CodeEmitter,
+cephes_128bit and unordered_dense first. Check conditional dependencies
+such as VIXL, Zydis, dl and atomic against the actual target configuration.
+A separate static target alone does not establish a standalone link.
+Neither the link nor the proposed callbacks have been verified.
+
+The following inventory records the top-level notices in the supplied
+archives. It does not cover every bundled file or determine which objects
+will enter a final binary.
+
+| Archive | Notice file | Observed notice |
+| --- | --- | --- |
+| FEX | LICENSE | MIT |
+| cpp-optparse, unordered_dense, Zydis | LICENSE in each | MIT |
+| fmt | LICENSE | MIT terms |
+| VIXL | LICENCE | Three-clause BSD terms |
+| jemalloc_glibc | COPYING | Two-clause BSD default with file-specific exceptions |
+| xxHash | LICENSE | BSD-2-Clause for the library |
+| range-v3 | LICENSE.txt | Boost Software License 1.0 |
+| rpmalloc | LICENSE | Permission to use, copy, modify and distribute (ISC wording) |
+| Vulkan-Headers | LICENSE.md | Apache-2.0 or MIT according to file |
+| drm-headers | Individual headers | Mixed notices, including MIT and GPL-2.0 variants with Linux-syscall-note |
+
+Keep drm-headers outside the candidate core until the include graph is
+known. Some headers have no SPDX tag in the first 4 KiB. Inspect their
+individual notices before considering inclusion. Check generated tables,
+nested dependencies, allocator selection and cephes_128bit separately.
+No redistribution decision has been made.
 
 No downloads are part of this design. Obtain specific approval for the file,
 source and size before acquiring any dependency, runtime, client or game.
