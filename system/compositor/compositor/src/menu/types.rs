@@ -44,13 +44,13 @@ pub(crate) fn color_menubar_highlight() -> u32 {
     }
 }
 
-/// Dropdown background — translucent surface behind menu items.
+/// Dropdown layers have no backdrop blur. Keep text underneath from showing through.
 #[inline(always)]
 pub(crate) fn color_dropdown_bg() -> u32 {
     if crate::desktop::theme::is_light() {
-        0xF0F0F0F5
+        0xFFF0F0F5
     } else {
-        0xF0303035
+        0xFF303035
     }
 }
 
