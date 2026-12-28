@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Windows programs can close their own console and open another without the old terminal ending the program (#2543).
+
 - **64-bit Windows programs can change the screen resolution.** WXE also supports raw keyboard input in more 32-bit games. The [game test report](docs/wxe/everyday-apps.md#steam-game-checks-on-28-december-2026) describes earlier runs of Battlefield Bad Company 2 and Slaps And Beans on development builds.
 
 - **Android updates resume after an interruption.** If the unpacked files have a version marker but lack the launcher, anyOS unpacks them again. If there is too little space for both versions, the old files stay in place and anyOS reports how much space to free.

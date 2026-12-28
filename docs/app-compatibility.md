@@ -275,7 +275,7 @@ run on physical hardware.
 
 ## Windows apps
 
-**WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md)
+**WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
 The [WXE message loop probes](wxe/waiting.md#tests) passed five runs each in 32 and 64 bits on an anyOS 0.6.7943 VM. These checks are separate from the app counts.
 
