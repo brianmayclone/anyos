@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**674 app and platform combinations** · 232 Linux · 81 Windows · 325 Android · 36 macOS
+**675 app and platform combinations** · 232 Linux · 81 Windows · 326 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -450,6 +450,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ✓ | Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
 | [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ✓ | ? | ARM64. Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
+| [OpenCalc 3.2.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store, typed 12 + 30 and got 42. Reopened with an empty input field. The Store confirmed removal and showed Get again. |
 | [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Recorded 10.6 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 455 increasing timestamps. A previous test also took a photo. |
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
 | [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Turned the pages of its quick start guide. |
