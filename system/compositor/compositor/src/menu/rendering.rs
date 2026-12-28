@@ -130,7 +130,8 @@ impl MenuBar {
             // Render each item
             let more = (dd.scroll > 0, dd.scroll + (h as i32) < dd.content);
             let edge = scale(16) as i32;
-            for (&i, &top) in dd.rows.iter().zip(&dd.items_y) {
+            let has_icons = dd.icons.iter().any(Option::is_some);
+            for ((&i, &top), icon) in dd.rows.iter().zip(&dd.items_y).zip(&dd.icons) {
                 let Some(item) = items.get(i) else {
                     break;
                 };
@@ -196,7 +197,7 @@ impl MenuBar {
                 }
 
                 // Item label
-                let text_x = scale(if self.system_menu_open { 16 } else { 28 }) as i32;
+                let icon_x = scale(if self.system_menu_open { 16 } else { 28 }) as i32;
                 let text_y = iy + anyos_std::ui::window::font_caption_y(
                     item.height(), FONT_ID, scaled_font_size(),
                 );
@@ -207,6 +208,20 @@ impl MenuBar {
                 } else {
                     color_menubar_text()
                 };
+                if let Some(mask) = icon {
+                    let side = scale(16) as i32;
+                    let top = iy + (item.height() as i32 - side) / 2;
+                    for (n, &pixel) in mask.iter().enumerate() {
+                        let x = icon_x + n as i32 % side;
+                        let y = top + n as i32 / side;
+                        if pixel >> 24 != 0 && (x as u32) < w && (y as u32) < h {
+                            let dst = &mut pixels[(y as u32 * w + x as u32) as usize];
+                            let src = (pixel & 0xff000000) | (text_color & 0xffffff);
+                            *dst = alpha_blend(src, *dst);
+                        }
+                    }
+                }
+                let text_x = icon_x + if has_icons { scale(24) as i32 } else { 0 };
                 anyos_std::ui::window::font_render_buf(
                     FONT_ID,
                     scaled_font_size(),
@@ -216,7 +231,7 @@ impl MenuBar {
                     text_x,
                     text_y,
                     text_color,
-                    item.text(),
+                    dd.shortened.get(&i).map_or_else(|| item.text(), |s| s.as_str()),
                 );
                 if item.is_submenu() {
                     let (x, y) = (w as i32 - scale(20) as i32, iy + item.height() as i32 / 2);

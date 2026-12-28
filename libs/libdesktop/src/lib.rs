@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub mod dock_icon;
 pub mod label;
+pub mod menu_icons;
 pub mod program_start;
 pub mod title_actions;
 pub mod window_previews;

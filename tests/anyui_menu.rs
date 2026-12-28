@@ -92,3 +92,73 @@ fn long_texts_end_at_a_whole_character() {
         assert!(def.menus.iter().any(|m| m.title.len() > 100 && text.starts_with(&m.title)));
     }
 }
+
+extern crate self as libdesktop;
+#[path = "../libs/libdesktop/src/menu_icons.rs"]
+pub mod menu_icons;
+
+#[test]
+fn old_and_named_menu_items_keep_their_commands() {
+    let long = "ü".repeat(80);
+    let mut bar = MenuBarBuilder::new().menu("Datei")
+        .item_with_keys(42, "Copy", "Ctrl+C", 4)
+        .item_with_icon(43, "Kopie erstellen\tStrg+D", 1, "copy")
+        .item_with_icon(44, "Copy", 0, "no-such-icon")
+        .item_with_icon(45, &long, 0, "search")
+        .item_with_icon(46, "Öffnen", 0, "../file")
+        .end_menu();
+    let data = bar.build();
+    let def = MenuBarDef::parse(data).unwrap();
+    let items = &def.menus[0].items;
+    assert_eq!(items[0].item_id, 42);
+    assert!(items[0].is_checked());
+    assert_eq!(items[0].keys(), Some("Ctrl+C"));
+    assert_eq!(items[1].item_id, 43);
+    assert!(items[1].is_disabled());
+    assert_eq!(items[1].text(), "Kopie erstellen");
+    assert_eq!(items[1].keys(), Some("Strg+D"));
+    assert_eq!(items[2].text(), "Copy");
+    assert_eq!(items[3].label, long);
+    assert_eq!(items[4].label, "Öffnen");
+    let mut reads = 0;
+    let masks = menu_icons::masks(items.iter().map(|i| i.caption()), |s| s, |name| {
+        reads += 1;
+        (name == "copy").then(|| vec![1])
+    });
+    assert_eq!(reads, 2);
+    assert!(masks[0].is_some() && masks[1].is_some() && masks[2].is_none());
+    assert!(MenuBarDef::parse(&data[..data.len()-4]).is_none());
+}
+
+#[test]
+fn command_names_require_a_whole_unambiguous_match() {
+    let name = |s| menu_icons::resolve(s, |key| match key {
+        "Open" => "Öffnen",
+        "Paste" | "Copy" => "Gleich",
+        _ => key,
+    });
+    assert_eq!(name("Öffnen…"), Some("folder-open"));
+    assert_eq!(name("Öffnen …"), Some("folder-open"));
+    assert_eq!(name("Öffnen mit"), None);
+    assert_eq!(name("Gleich"), None);
+    assert_eq!(name("@copy\x1fÖffnen"), Some("copy"));
+    assert_eq!(name("@../../x\x1fOpen"), None);
+    assert_eq!(name("1\x1fOpen"), None);
+}
+
+#[test]
+fn menus_bound_distinct_requests_and_cache_missing_symbols() {
+    let labels: Vec<_> = (0..256).map(|i| format!("@test-{i}\x1fOpen")).collect();
+    let mut reads = 0;
+    let icons = menu_icons::masks(
+        labels.iter().flat_map(|label| [label.as_str(); 2]),
+        |s| s,
+        |_| {
+            reads += 1;
+            None
+        },
+    );
+    assert_eq!(reads, 128);
+    assert_eq!(icons.len(), 512);
+    assert!(icons.iter().all(Option::is_none));
+}

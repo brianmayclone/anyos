@@ -146,6 +146,16 @@ impl MenuBuilder {
         self
     }
 
+    /// Name from ico.pak, independent of the language of the label.
+    /// The caption and its optional tab-separated shortcut take priority.
+    pub fn item_with_icon(self, item_id: u32, label: &str, flags: u32, icon: &str) -> Self {
+        if libdesktop::menu_icons::valid_name(icon) && label.len() + icon.len() + 2 <= LONGEST_TEXT {
+            self.item(item_id, &alloc::format!("@{icon}\x1f{label}"), flags)
+        } else {
+            self.item(item_id, label, flags)
+        }
+    }
+
     /// Item with the keys that do the same, such as "Ctrl+S". They are only
     /// shown. The program handles them itself, also F10, which otherwise
     /// opens the menu bar.

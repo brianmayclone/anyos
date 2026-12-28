@@ -102,6 +102,9 @@ pub struct ContextMenu {
     pointer_y: Option<i32>,
     /// Whether any item has an icon (detected on recompute_size).
     has_icons: bool,
+    natural_width: u32,
+    mask_side: u32,
+    masks: alloc::vec::Vec<Option<alloc::rc::Rc<[u32]>>>,
     typed: crate::type_ahead::TypeAhead,
     /// Cached icon pixels: Vec of (pixels, w, h) per item. Empty vec = no icon.
     icon_cache: alloc::vec::Vec<(alloc::vec::Vec<u32>, u32, u32)>,
@@ -117,6 +120,9 @@ impl ContextMenu {
             scroll: 0,
             pointer_y: None,
             has_icons: false,
+            natural_width: 0,
+            mask_side: 0,
+            masks: alloc::vec::Vec::new(),
             typed: Default::default(),
             icon_cache: alloc::vec::Vec::new(),
         };
@@ -142,7 +148,40 @@ impl ContextMenu {
         if icons.iter().any(|(pixels, _, _)| !pixels.is_empty()) {
             self.has_icons = true;
             self.icon_cache = icons;
-            self.text_base.base.w += ICON_SZ as u32 + 8;
+            self.natural_width += ICON_SZ as u32 + 8;
+        }
+    }
+
+    /// Lists of values share the popup control but their rows are not commands.
+    pub(crate) fn prepare_commands(&mut self, available: u32) {
+        self.load_commands();
+        self.text_base.base.w = self.natural_width.min(available);
+    }
+
+    fn load_commands(&mut self) {
+        let side = crate::theme::scale(ICON_SZ as u32);
+        if self.toolbar.is_some() || (self.mask_side == side && !self.masks.is_empty()) {
+            return;
+        }
+        let captions = self.text_base.text.split(|&b| b == b'|').map(|item| {
+            let (item, _) = strip_disabled_prefix(item);
+            let (path, _) = split_icon_label(item);
+            if is_divider(item) || (!path.is_empty() && !path.starts_with(b"@")) {
+                return "";
+            }
+            core::str::from_utf8(item).unwrap_or("")
+        });
+        self.mask_side = side;
+        self.masks = libdesktop::menu_icons::masks(captions, |key| {
+            core::str::from_utf8(crate::dialogs::tr(key)).unwrap_or(key)
+        }, |name| {
+            let mut pixels = alloc::vec![0; (side * side) as usize];
+            libimage_client::iconpack_render_cached(name, false, side, 0xffffffff, &mut pixels)
+                .ok().map(|_| pixels)
+        });
+        if !self.has_icons && self.masks.iter().any(Option::is_some) {
+            self.has_icons = true;
+            self.natural_width += ICON_SZ as u32 + 8;
         }
     }
 
@@ -150,6 +189,7 @@ impl ContextMenu {
     fn recompute_size(&mut self) {
         let fs = crate::draw::scale_font(FONT_SIZE);
         let items = self.text_base.text.split(|&b| b == b'|');
+        self.masks.clear();
         self.has_icons = false;
         self.icon_cache.clear();
         let mut max_w = 0u32;
@@ -168,7 +208,7 @@ impl ContextMenu {
                 total_h += ITEM_H;
                 // Load icon if path is present
                 // Filtered combo boxes encode their original index in this field.
-                if !icon_path.is_empty() && !icon_path.iter().all(u8::is_ascii_digit) {
+                if !icon_path.is_empty() && !icon_path.starts_with(b"@") && !icon_path.iter().all(u8::is_ascii_digit) {
                     self.has_icons = true;
                     if let Ok(path_str) = core::str::from_utf8(icon_path) {
                         let pixels =
@@ -189,6 +229,7 @@ impl ContextMenu {
         };
         self.text_base.base.w =
             (crate::theme::unscale_u32(max_w) + icon_extra + 2 * TEXT_PAD as u32).max(148);
+        self.natural_width = self.text_base.base.w;
         self.content = total_h.max(MENU_PAD * 2);
         self.scroll = 0;
         self.text_base.base.h = self.content as u32;
@@ -356,6 +397,7 @@ impl Control for ContextMenu {
         crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, tc.card_bg);
         crate::draw::draw_rounded_border(surface, x, y, w, h, corner, tc.card_border);
 
+        let mut tinted = alloc::vec::Vec::new();
         // Render each item
         let item_pad_x = crate::theme::scale_i32(MENU_PAD);
         let text_pad_x = crate::theme::scale_i32(TEXT_PAD);
@@ -412,8 +454,24 @@ impl Control for ContextMenu {
                     0
                 };
 
-                // Render icon if cached
-                if i < self.icon_cache.len() {
+                let text_color = if disabled {
+                    tc.text_disabled
+                } else if highlighted {
+                    super::chrome::contrast_text(tc.accent)
+                } else {
+                    tc.text
+                };
+                if let Some(Some(mask)) = self.masks.get(i) {
+                    let side = crate::theme::scale(ICON_SZ as u32);
+                    let top = iy + (item_h - side as i32) / 2;
+                    tinted.clear();
+                    tinted.extend(mask.iter().map(|p| {
+                        (p & 0xff000000) | (text_color & 0xffffff)
+                    }));
+                    crate::draw::blit_argb_scaled(
+                        surface, x + text_pad_x, top, side, side, self.mask_side, self.mask_side, &tinted,
+                    );
+                } else if i < self.icon_cache.len() {
                     let (ref pixels, iw, ih) = self.icon_cache[i];
                     if !pixels.is_empty() && iw > 0 && ih > 0 {
                         let icon_sz = crate::theme::scale(ICON_SZ as u32);
@@ -427,12 +485,16 @@ impl Control for ContextMenu {
 
                 // Item text (offset by icon width if icons are present)
                 if !label.is_empty() {
-                    let text_color = if disabled {
-                        tc.text_disabled
-                    } else if highlighted {
-                        super::chrome::contrast_text(tc.accent)
+                    let shortened;
+                    let label = if b.w < self.natural_width {
+                        let space = w.saturating_sub((text_pad_x * 2 + icon_offset) as u32);
+                        shortened = crate::dialogs::layout::shorten(
+                            core::str::from_utf8(label).unwrap_or(""), space,
+                            |s| crate::draw::text_size_at(s.as_bytes(), fs).0,
+                        );
+                        shortened.as_bytes()
                     } else {
-                        tc.text
+                        label
                     };
                     crate::draw::draw_text_sized(
                         surface,

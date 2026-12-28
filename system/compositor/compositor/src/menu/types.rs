@@ -138,6 +138,10 @@ pub struct MenuItem {
 
 impl MenuItem {
     pub fn text(&self) -> &str {
+        libdesktop::menu_icons::split(self.caption()).1
+    }
+
+    pub(crate) fn caption(&self) -> &str {
         self.label.split('\t').next().unwrap_or("")
     }
 
@@ -220,6 +224,10 @@ pub struct OpenDropdown {
     pub hover_idx: Option<usize>,
     /// The items of this level, and their top edges in the unscrolled content.
     pub(crate) rows: Vec<usize>,
+    /// White masks aligned with rows. Recolour on hover without reading the pack again.
+    pub(crate) icons: Vec<Option<alloc::rc::Rc<[u32]>>>,
+    /// Only captions wider than the screen need a separate display string.
+    pub(crate) shortened: alloc::collections::BTreeMap<usize, String>,
     pub(crate) items_y: Vec<i32>,
     /// Item that opened this submenu.
     pub(crate) opener: Option<usize>,
