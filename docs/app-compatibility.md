@@ -4,7 +4,7 @@
 
 **688 app and platform combinations** · 234 Linux · 83 Windows · 332 Android · 39 macOS
 
-Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
+Reviewed 29 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release. **The [Android](#android-apps) results do not apply to published versions.**
 
@@ -280,6 +280,12 @@ run on physical hardware.
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
 A [Win64 CRT probe](wxe/dlls.md#win64-search-errors) on anyOS 0.6.7900 with WXE `b8ed8eb7e944` found stale `errno` values for zero, one and two matches with `_wfindfirst64` and `_wfindnext64`. The narrow 64 and wide 64i32 controls passed (#2562).
+
+On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-errors) confirmed separate Win64 error values and correct search end codes. The overall runner failed on three PE32 UCRT lookups that also failed on 0.6.7900. In [28 separate checks](wxe/dlls.md#wxe-regression-checks-for-the-thread-local-error-change), two Direct3D probes failed on an image without the provider and one lock test exceeded its time limit. With the older graphics providers both graphics tests passed, but the PE32 lock test exceeded its limit. A repeat with identical inputs matched all 28 expected codes. A separate run matched 125 of 127 expected codes, with mismatches in PE32 child-window creation and PE32+ DirectWrite. In a three-test repeat with rebuilt executables, only PE32 child-window creation across threads still failed (error 1400, #1956). A separate comparison traced the old DirectWrite result to nine font callbacks where the test expected one. Updating only the family check restored the expected exit code 37 (#2516). The full repeat matched 126 of 127 expected codes and failed only on PE32 child-window creation (#1956).
+
+A [Win64 math and file search probe](wxe/dlls.md#math-errors-during-a-win64-file-search) reproduced another thread’s math error at the end of a search in all three runs on 0.6.7900 with WXE `b8ed8eb7e944`. All three runs on 0.6.8213 returned the expected end-of-search errors (#2562). The cause of the game dialog in #2561 remains unconfirmed.
+
+A [Win64 search handle probe](wxe/dlls.md#win64-search-handles-after-close) on 0.6.8213 returned 252 (#2574). All four functions reported normal search end correctly. Only `_wfindnext64` distinguished invalid handles from normal end through `errno`. All four distinguished them through the Windows error code.
 
 The [PE32 fullscreen test](wxe/directx.md#fullscreen-mode-changes) on anyOS 0.6.7941 exited with 78 when the mode-switch flag was absent. With the flag, PE32 and PE32+ both reached 800×600 and restored their respective 1920×1080 and 1024×768 desktops (#2437).
 

@@ -30,7 +30,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The [Windows fullscreen test](docs/wxe/directx.md#fullscreen-mode-changes) now requests a display mode change when creating and resizing the swap chain (#2437).
 
-- A [Win64 file search test](docs/wxe/dlls.md#win64-search-errors) reproduces a missing `ENOENT` at the end of a search and when no file matches (#2562).
+- A [Win64 search test](docs/wxe/dlls.md#win64-search-handles-after-close) found that three CRT wrappers still report `ENOENT` on invalid search handles (#2574).
+
+- [Win64 file searches](docs/wxe/dlls.md#two-threads-and-directory-search-errors) now set `ENOENT` when no file matches or a search ends. Each Win64 thread has its own `errno` (#2562). A [two-thread test](docs/wxe/dlls.md#math-errors-during-a-win64-file-search) checks that a math error in one thread leaves a file search in the other unaffected.
 
 - Device Manager can schedule or cancel [one i915 test boot](tests/graphics/i915-trial.md) on x86-64 with a single Intel display function 8086:9B41 at function 0. Only the model has been tested (#2555).
 

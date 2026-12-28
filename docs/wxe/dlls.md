@@ -617,6 +617,242 @@ the error value and match count, without checking the returned names.
 This isolated result does not establish the cause
 of the [intermittent game error](https://github.com/brianmayclone/anyos/issues/2561).
 
+### Two threads and directory search errors
+
+On 28 December 2026 two workers on the same offline 4 GiB guest
+(`22acbee0c433`, WXE `b8ed8eb7e944`) searched directories with 0, 1, 2,
+80 and 900 matching files. The main thread set `errno` to 79. The
+workers set it to 71 and 72 and set `LastError` to 701 and 702.
+In Win64 all three `_errno()` calls returned the same address. Both
+workers read 72 after synchronizing and the main thread also read 72.
+`_o___p__commode` pointed at this shared error value.
+
+The direct Win64 `_wfindfirst64` and `_wfindnext64` calls returned −1
+with the old `LastError` for no match, a missing directory, search end
+and an invalid handle. Win32 controls in both executable formats
+reported 2, 3, 18 and 6 respectively. Closing valid searches, freeing
+the buffer and calling `OutputDebugStringA` preserved the observed
+`LastError`. The PE32 UCRT exposed thread-local `errno`. It did not
+provide the three CRT search functions used by the Win64 test.
+
+On anyOS 0.6.8213 (`74d217130575`, kernel and WXE together, offline
+4 GiB VM without the Android runtime), both new Win64 workers started
+with zero and used separate error slots. The main thread retained 79.
+The private and standard CRT aliases agreed, with a separate shared
+`commode`. Successful searches preserved each worker's `errno`.
+
+| Direct Win64 CRT call returning −1 | errno | LastError |
+| --- | ---: | ---: |
+| First search without a match | 2 | 2 |
+| First search in a missing directory | 2 | 3 |
+| Next after 1, 2, 80 or 900 matches | 2 | 18 |
+| Next or close with an invalid handle | 22 | 6 |
+
+The [two-worker test](../../tests/compat/windows_ucrt_search_threads.c)
+also checks invalid stream, argument and lock calls. Build it with
+`bash tests/compat/build-pe-ucrt-search-threads.sh crtthread.exe`.
+Create `C:\enum\d0`, `d1`, `d2`, `d80` and `d900` under the same
+parent. Put the indicated number of files named `f000.dat`, `f001.dat`
+and so on in each. Leave `C:\enum\missing` absent. After `wxe setup`,
+run the executable with WXE. It returned 0, as did the earlier wide
+probe (previously 63), both search controls and the command-line and
+lead-byte probes. The narrow and wide 64i32 wrappers can still replace
+other errors with `ENOENT`.
+
+**Overall runner result on 0.6.8213: failed (exit 1).** All eight
+guest programs and their launchers returned 0. The runner also checked
+for unresolved functions. The PE32 diagnostic queried the UCRT exports
+`_wfindfirst64`, `_wfindnext64` and `_findclose` with `GetProcAddress`.
+All three were unavailable, so only the Win32 search controls ran in PE32.
+
+The same PE32 executable (SHA-256
+`182ef3e508c47d5351f097fd9039bed586da9433b88be1a422d592a69ae33891`)
+ran on 0.6.7900 (`22acbee0c433` with WXE `b8ed8eb7e944`) and
+0.6.8213 (`74d217130575`). Both logs contain the same three missing
+names and 32 identical PE32 result rows. The earlier runner recorded
+the lookups without failing the run. A separate offline check verified
+all 66 rows across both executable formats on 0.6.8213. No game
+restart was part of these tests.
+
+### Math errors during a Win64 file search
+
+This [two-thread probe](../../tests/compat/windows_ucrt_search_domain.c)
+uses an exact match for one file. Put a small file at
+`C:\enum\item.dat` in a disposable guest. Build with
+`bash tests/compat/build-pe-ucrt-search-domain.sh domain.exe`
+and run `wxe run /System/bin/domain.exe` after copying it there.
+
+The main thread finds the file and sets `errno` to 71 and
+the Windows last error to 701. A second thread calls the imported
+UCRT `sqrt(-1.0)` before and after the main thread reaches the end
+of the search. Each call must produce NaN and `EDOM` (33) in the
+worker. Two events order the calls and the observations. The main
+thread checks its own error values after each event and immediately
+after `_wfindnext64` returns −1.
+
+On 29 December 2026 the same PE32+ executable ran three times per
+offline 4 GiB guest with four virtual CPUs.
+
+| Guest and WXE | Error pointers | Main errno before / at end / after | LastError before / at end / after | Exit |
+| --- | --- | --- | --- | --- |
+| 0.6.7900 `22acbee0c433` with WXE `b8ed8eb7e944` | Shared | 33 / 33 / 33 | 701 / 701 / 701 | 33 three times |
+| 0.6.8213 `74d217130575` | Separate | 71 / 2 / 2 | 701 / 18 / 18 | 0 three times |
+
+Exit 33 requires the entire old sequence. Exit 0 requires the worker's
+math error to stay local and the exhausted search to set `ENOENT` and
+`ERROR_NO_MORE_FILES`. Both runs used the executable with SHA-256
+`85dc58ec08bd58a2a64889b4fa28f643772129b3c51aa7897650d09461deefcf`.
+
+The old sequence reproduces a way for a math error to survive a file
+search in another thread (#2562). The game dialog in #2561 is consistent
+with this sequence. The probe did not trace the game's threads or identify
+which library calls the game made.
+
+### Win64 search handles after close
+
+Build the [search handle probe](../../tests/compat/windows_ucrt_search_handles.c)
+with `bash tests/compat/build-pe-ucrt-search-handles.sh handles.exe`.
+Place a file at `C:\enum\item.dat` and run the executable with WXE.
+Each variant first searches for the exact name and advances once.
+The probe requires −1, `errno` 2 and Windows error 18 at normal end.
+It closes the handle, retries with the closed handle and then uses −2.
+Each invalid call must return −1 with Windows error 6.
+
+The low bit in each pair reports `errno` 2 on the closed handle and
+the high bit reports it on −2. A clear bit means 22. Other results,
+including failed controls, stop the test with 256 plus the source line.
+
+On 29 December 2026 the PE32+ probe returned **252** (`0xfc`) on
+anyOS 0.6.8213 (`74d217130575`, offline, 4 GiB). The runner required
+zero and failed. All four normal-end controls passed. All eight invalid
+calls reported Windows error 6, but the CRT results differed.
+
+| Function | Bits | errno after close | errno for −2 |
+| --- | --- | ---: | ---: |
+| `_wfindnext64` | 0–1 | 22 | 22 |
+| `_findnext64` | 2–3 | 2 | 2 |
+| `_wfindnext64i32` | 4–5 | 2 | 2 |
+| `_findnext64i32` | 6–7 | 2 | 2 |
+
+The narrow wrappers in [crt_files64.c](../../libs/libwxecore/win32/crt_files64.c)
+and the wide legacy wrapper in [find.c](../../libs/libwxecore/win32/find.c)
+set `errno` to 2 whenever the underlying wide search fails. Callers
+checking only that value cannot distinguish these invalid handles
+from a normal search end. This probe covers the Win64 CRT filesystem
+API set. It does not show that a game used an invalid handle.
+
+### WXE regression checks for the thread-local error change
+
+On 28 December 2026 the same 0.6.8213 image ran 28 PE32 and PE32+
+checks from `ed34e08671` with standard VGA. 25 returned the expected
+status. Both `full64` (63) and `swr64` (52) failed at
+`D3D11CreateDeviceAndSwapChain` after a library load reported error 126.
+The build omitted the optional Direct3D 11 and 12 providers because
+build tools were missing. Neither probe reached its display checks.
+
+`lock64` reached its final timing check and returned 50. It reported
+one late wait and a maximum of 90,788 µs. The log does not identify
+which wait was late. `lock32` reported zero late waits and a maximum
+of 19,588 µs. These failures have no established link to `errno`.
+
+For a separate comparison, the private overlay adds the eight missing
+DLLs and their three ID files from the AXE build. All eleven SHA-256
+digests match the files from the earlier `8631fdf9954d` guest.
+The eight other files in the WXE graphics directory match those already
+in `74d217130575`. The table distinguishes the supplied binaries from
+the source IDs computed by the staging scripts at that revision.
+
+| Provider | AXE overlay ID | Requested source ID |
+| --- | --- | --- |
+| D3D11 PE32+ | `dfbd0de12435b0675f401e77daf4f269` | `b1da8bf08fc17717ebf11f890a8a8d35` |
+| D3D11 PE32 | `fee2e92f347d1bea80e671a0813db756` | `73099a07d142716d3ee5d9101d0806fb` |
+| D3D12 PE32+ | `e87d535a19f2e614ef5b548ee5c01f40` | `b9f2ba207dbf353a39ffd8d78f06e38c` |
+
+This comparison cannot verify the newer graphics providers or a hardware renderer.
+
+On 29 December 2026 the repeat matched 27 of 28 expected results.
+Both `full64` and `swr64` loaded `wxe-d3d11.dll` and returned 0.
+The five reported fullscreen buffer sizes matched the client sizes.
+`lock64` reported a maximum wait of 38,043 µs and no late waits.
+`lock32` returned 50 with one late wait and a maximum of 216,475 µs.
+Neither run passed all 28 checks. The timing results alone do not
+identify a cause.
+
+A second run with the same AXE files matched all 28 expected results
+on 29 December. The input hashes, test order and expected codes were
+identical to the 27/28 run. Only the exit code of `lock32` changed,
+from 50 to 0. Neither lock test reported a late wait. The longest waits
+were 20,995 µs for PE32 and 21,006 µs for PE32+.
+
+On 28 December 2026 a separate run on the original 0.6.8213 image
+matched 125 of 127 expected exit codes. The suite includes expected
+nonzero codes. Both mismatches used executables built from `ed34e08671`.
+
+* `childt32.exe` returned 37 instead of 0. Creating a child window
+  owned by another thread failed with error 1400. The identical
+  executable also returned 37 on `22acbee0c433` and `f70c638795eb`.
+  The PE32+ counterpart returned 0.
+* `hello.exe` returned 732 instead of 37. The runtime test adds 500
+  to the Direct2D test result. Code 232 identifies the DirectWrite
+  group. The result does not identify a particular font or assertion.
+  The identical binary returned 37 on `f70c638795eb` in a shorter run.
+
+On 29 December 2026 a fresh overlay on the same image repeated only
+the three checks below. The executables were rebuilt from the
+`74d217130575` test sources. The other input files and the expected
+codes stayed the same.
+
+| Executable | Expected | Observed | Guest diagnostic |
+| --- | ---: | ---: | --- |
+| `childt32.exe` | 0 | 37 | Line 37, error 1400 |
+| `childt64.exe` | 0 | 0 | Child window created |
+| `hello.exe` | 37 | 37 | `WXE_OK` |
+
+The three-test run failed on PE32. The fresh runtime test passed
+the DirectWrite checks in this run. The original 127 results above
+remain unchanged.
+
+Both PE32 failures on 0.6.8213 show service `0x0112` returning error
+1400 immediately before the line 37 diagnostic. The worker calls
+`CreateWindowExW` with `WS_CHILD` and a parent on the main thread.
+The kernel's [window creation path](../../kernel/src/syscall/windows/ui.rs)
+excludes `WindowsI386` from allocating a separate host for a child on
+another thread. Without a host the worker gets error 1400. This branch
+is identical on `22acbee0c433`, `f70c638795eb` and `74d217130575`.
+The [probe build script](../../tests/compat/build-pe-child-thread.sh)
+also records this PE32 limitation (#1956). The failure occurs before
+the test can check destruction order.
+
+A separate five-launch comparison on the same guest isolated the
+old runtime test's failure to the first unfiltered
+`EnumFontFamiliesExW` call in `test_font_families`. The test at
+`ed34e08671` expected one callback. The call returned the expected
+value of 7 and invoked the callback nine times. The diagnostic exits
+with 3800 for a missing function, 3801 for a different return value
+and 4000 plus the callback count for an unexpected count.
+
+| Executable | Change | Exit | WXE_OK |
+| --- | --- | ---: | --- |
+| `hello.exe` | Original regression input | 732 | No |
+| `old.exe` | Same bytes under a second name | 732 | No |
+| `count.exe` | Old source with the diagnostic above | 4009 | No |
+| `family.exe` | Old source with only `test_font_families` from `74d217130575` | 37 | Yes |
+| `current.exe` | Full runtime test rebuilt from `74d217130575` | 37 | Yes |
+
+The updated test selects Inter by name and expects seven callbacks
+on the first call (#2516). The comparison runner failed on both copies
+of the original input. The diagnostic had no pass target. The two
+successful launches used the same guest binaries as the failed ones.
+
+On 29 December 2026 the full 127-test repeat on `74d217130575`
+matched **126 of 127** expected exit codes. The order and all expected
+codes stayed the same. Of 207 input files, only `childt32.exe`,
+`childt64.exe` and `hello.exe` changed. All input hashes matched the
+three-test repeat. Only the result of `hello.exe` changed from the
+original full run, from 732 to 37 with `WXE_OK`. The runner exited
+with status 1 because `childt32.exe` again returned 37 instead of 0.
+Service `0x0112` reported error 1400 before the line 37 diagnostic.
+
 ## Api-Set DLLs
 
 Modern Windows binaries import api-set DLL names rather than concrete DLLs.
