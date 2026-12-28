@@ -3,6 +3,55 @@
 use super::*;
 use crate::css::longhands;
 
+/// The declarations of a CSS rule. Those of an element are its attribute.
+pub(super) const RULE_TEXT: &str = "\0ruleText";
+const RULE_EDITED: &str = "\0ruleEdited";
+
+/// The text behind the declaration object that is `this`.
+pub(super) fn source(vm: &mut Vm) -> JsValue {
+    match vm.current_this.get_property(RULE_TEXT) {
+        text @ JsValue::String(_) => text,
+        _ => {
+            let id = this_node_id(vm);
+            super::super::live_attribute(vm, id, "style")
+        }
+    }
+}
+
+/// `style` of a CSS rule with these declarations.
+pub(in crate::js) fn of_rule(vm: &mut Vm, text: &str) -> JsValue {
+    let view = make_css_style_declaration(vm, -9999);
+    if let JsValue::Object(object) = &view {
+        let mut object = object.borrow_mut();
+        refresh_view(&mut object, text);
+        object.set_hidden(RULE_TEXT.into(), JsValue::String(text.into()));
+    }
+    view
+}
+
+pub(in crate::js) fn set_rule_text(vm: &mut Vm, style: JsValue, text: String) {
+    let previous = core::mem::replace(&mut vm.current_this, style);
+    set_text(vm, &[JsValue::String(text.into())]);
+    vm.current_this = previous;
+}
+
+/// The declarations if a script changed them.
+pub(in crate::js) fn edited_rule_text(style: &JsValue) -> Option<String> {
+    style.get_property(RULE_EDITED).to_boolean().then(|| style.get_property(RULE_TEXT).to_js_string())
+}
+
+pub(super) fn declare_in_rule(style: &mut JsObject, name: &str, text: &str) {
+    let Some(Property { value: JsValue::String(old), .. }) = style.properties.get(RULE_TEXT) else { return };
+    let new = crate::css::update_inline_style(old, name, text);
+    store_rule_text(style, new);
+}
+
+fn store_rule_text(style: &mut JsObject, text: String) {
+    style.set_hidden(RULE_TEXT.into(), JsValue::String(text.into()));
+    style.set_hidden(RULE_EDITED.into(), JsValue::Bool(true));
+    super::super::document::stylesheets::rule_edited();
+}
+
 pub(super) fn install(element: &mut JsObject) {
     element.properties.insert(
         "style".into(),
@@ -73,6 +122,18 @@ fn set_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !check_style_receiver(vm, true) {
         return JsValue::Undefined;
     }
+    if let JsValue::String(_) = vm.current_this.get_property(RULE_TEXT) {
+        let text = match args.first() {
+            Some(JsValue::Null) => String::new(),
+            _ => arg_string(vm, args, 0),
+        };
+        if let JsValue::Object(view) = vm.current_this.clone() {
+            let mut view = view.borrow_mut();
+            refresh_view(&mut view, &text);
+            store_rule_text(&mut view, crate::css::update_inline_style(&text, "", ""));
+        }
+        return JsValue::Undefined;
+    }
     let owner = make_element(vm, this_node_id(vm));
     let previous = core::mem::replace(&mut vm.current_this, owner);
     let result = set(vm, args);
@@ -86,8 +147,7 @@ fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         // A computed style has no text.
         return JsValue::String(String::new().into());
     }
-    let id = this_node_id(vm);
-    let css = match super::super::live_attribute(vm, id, "style") {
+    let css = match source(vm) {
         JsValue::String(s) => s,
         _ => String::new().into(),
     };
@@ -112,8 +172,7 @@ fn visit_names(vm: &mut Vm, mut visit: impl FnMut(&str)) {
     if !inline {
         return;
     }
-    let id = this_node_id(vm);
-    let JsValue::String(css) = super::super::live_attribute(vm, id, "style") else { return };
+    let JsValue::String(css) = source(vm) else { return };
     crate::css::visit_declarations(&css, |name, value| {
         if supported(name) && !value.is_empty() {
             visit(name);
@@ -150,7 +209,10 @@ pub(super) fn refresh(owner: &JsValue, source: &str) {
     let JsValue::Object(view) = cached(owner) else {
         return;
     };
-    let mut view = view.borrow_mut();
+    refresh_view(&mut view.borrow_mut(), source);
+}
+
+fn refresh_view(view: &mut JsObject, source: &str) {
     // Refresh without triggering individual SetStyleProperty writes.
     let hook = view.set_hook.take();
     for (name, property) in view.properties.iter_mut() {
@@ -168,7 +230,7 @@ pub(super) fn refresh(owner: &JsValue, source: &str) {
             let value = crate::css::strip_important(value).0;
             let full = longhands::with_leading_zeros(name, value);
             let value = full.as_deref().unwrap_or(value);
-            super::style_writes::follow(&mut view, name, value);
+            super::style_writes::follow(view, name, value);
             view.set(key, JsValue::String(value.into()));
         }
     });

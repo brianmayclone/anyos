@@ -4,6 +4,7 @@
 mod rules;
 mod switching;
 pub(in crate::js) use switching::style_disabled;
+pub(in crate::js) use rules::rule_edited;
 pub(in crate::js) use rules::{adopted_sheets_property, construct, populate_prototype, register_property};
 use crate::js::lists;
 use super::{element, get_bridge, native_fn, selector, JsValue, Property, Query, Vec, Vm};

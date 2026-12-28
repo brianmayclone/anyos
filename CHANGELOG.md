@@ -53,6 +53,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **`awk` understands programs with text in quotes, such as `awk '{ print $1, "km" }'`.** It read everything after the first quote as text. Programs can also come from a file with `-f`. `strings` and `dd` accept file names with spaces.
 - Surf: round corners look right in more places: quarter circles, tabs that are
   round only at the top, and pictures inside a frame with round corners.
+- Surf: websites that change their look with a script work better: style sheets
+  can be switched off, and single CSS rules can be changed.
 
 ## 0.5.7570 (2026-12-28)
 
