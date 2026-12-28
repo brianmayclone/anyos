@@ -25,6 +25,10 @@ API int EndDialog(H, H);
 API int IsDialogMessageW(H, const Message *);
 API int IsDialogMessageA(H, const Message *);
 API int DestroyWindow(H);
+API int SetDlgItemInt(H, int, U, int);
+API U GetDlgItemInt(H, int, int *, int);
+API int CheckDlgButton(H, int, U);
+API U IsDlgButtonChecked(H, int);
 API H SendDlgItemMessageW(H, int, U, H, H);
 API int GetObjectW(H, int, void *);
 API int SetDlgItemTextW(H, int, const uint16_t *);
@@ -59,6 +63,17 @@ static void modeless(H h, H param) {
         label[0] != 'H' || label[3] != 'l' || label[4] ||
         GetDlgItemTextW(h, 10, text, 6) != 5 || text[4] != 'o' || text[5])
         ExitProcess(36);
+
+    int valid = 1;
+    if (GetDlgItemInt(h, 10, &valid, 0) || valid) ExitProcess(49);
+    if (!SetDlgItemInt(h, 10, 0x80000000u, 1) ||
+        GetDlgItemInt(h, 10, &valid, 1) != 0x80000000u || !valid) ExitProcess(50);
+    if (!SetDlgItemInt(h, 10, 0xffffffffu, 0) ||
+        GetDlgItemInt(h, 10, &valid, 0) != 0xffffffffu || !valid) ExitProcess(51);
+    if (GetDlgItemInt(h, 10, &valid, 1) || valid) ExitProcess(52);
+    if (!CheckDlgButton(h, 13, 1) || IsDlgButtonChecked(h, 13) != 1 ||
+        CheckDlgButton(h, 13, 3) || !CheckDlgButton(h, 13, 0) ||
+        IsDlgButtonChecked(h, 13)) ExitProcess(53);
 
     static Message key;
     key.hwnd = h;

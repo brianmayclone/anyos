@@ -155,7 +155,8 @@ The runtime accepts only primary tokens for the current process identity.
 
 The dialog test loads a DIALOGEX resource and checks WM_INITDIALOG
 parameters and EndDialog results with nonzero upper bits, text truncation,
-cross-encoding reads and keyboard routing. The shared dialog manager
+cross-encoding reads, signed and unsigned limits, invalid numbers,
+checkbox state and keyboard routing. The shared dialog manager
 uses the ARM64 window table and message loop. It has no message filter
 hook chain. A second template loads SS_BITMAP and SS_ICON resources.
 The test checks dimensions, STM_GETIMAGE and STM_GETICON, rejects the
@@ -241,7 +242,7 @@ also includes additional imports, so some missing counts have increased.
 | ntdll | 140 | 128 |
 | gdi32 | 156 | 146 |
 | gdiplus | 574 | 41 |
-| user32 | 539 | 475 |
+| user32 | 539 | 471 |
 | msvcrt | 388 | 228 |
 | ucrtbase | 260 | 190 |
 | vcruntime140 | 15 | 12 |
@@ -254,7 +255,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 3365 |
+| All manifest entries including unchanged DLLs | 5657 | 3361 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

@@ -149,7 +149,8 @@ IMPORTS = {
         "user32.dll": set("""
             CreateDialogParamW CreateDialogParamA DialogBoxParamW DialogBoxParamA EndDialog
             IsDialogMessageW IsDialogMessageA GetDlgItemTextW GetDlgItemTextA SetDlgItemTextW
-            SetDlgItemTextA SendDlgItemMessageW DestroyWindow""".split()),
+            SetDlgItemTextA SendDlgItemMessageW DestroyWindow
+            SetDlgItemInt GetDlgItemInt CheckDlgButton IsDlgButtonChecked""".split()),
     },
     "wxe-gdiplus.exe": {
         "kernel32.dll": {"ExitProcess"},

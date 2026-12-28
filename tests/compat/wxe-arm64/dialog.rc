@@ -2,6 +2,7 @@
 77 DIALOGEX 0, 0, 140, 80
 STYLE 0x80000000
 BEGIN
+    CONTROL "Check", 13, "Button", 0x50000002, 10, 32, 80, 14
     LTEXT "Initial", 10, 10, 10, 80, 16
 END
 

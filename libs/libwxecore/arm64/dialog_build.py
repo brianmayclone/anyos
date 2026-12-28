@@ -31,6 +31,7 @@ def dialogs(work, src):
         'int TranslateMessage(const WinMessage *); H DispatchMessageW(const WinMessage *); H DispatchMessageA(const WinMessage *);',
         (win / 'dialog_template.h').read_text().replace('#ifdef _M_X64', '#ifdef _WIN64'),
         frame, enable,
-        section(dialog, 'uintptr_t WIN(SendDlgItemMessageW,', 'u32 WIN(IsDlgButtonChecked,'),
+        section(dialog, 'uintptr_t WIN(SendDlgItemMessageW,', '// The native bridge owns built-in widgets.'),
         keys, modeless,
+        section((win / 'dialog_items.h').read_text(), 'int WIN(SetDlgItemInt,', 'int WIN(CheckRadioButton,'),
     )))
