@@ -218,10 +218,12 @@ fn install_crontab(file: &str) {
 }
 
 fn edit_crontab() {
-    let uid = anyos_std::process::getuid();
-    let tmp_dir = "/tmp";
-    let tmp_path = format!("{}/crontab-{}.tmp", tmp_dir, uid);
-    let _ = anyos_std::fs::mkdir(tmp_dir);
+    // Whoever could change this file would choose what runs as this user.
+    let Some(folder) = anyos_std::user_dirs::private_temp() else {
+        anyos_std::println!("crontab: no protected folder for the draft in /tmp");
+        return;
+    };
+    let tmp_path = format!("{}/crontab-{}.tmp", folder, anyos_std::process::getpid());
 
     let content = format_user_crontab().unwrap_or_default();
     let _ = anyos_std::fs::write_bytes(&tmp_path, content.as_bytes());
