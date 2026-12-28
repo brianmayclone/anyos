@@ -45,6 +45,9 @@ pub(crate) fn window_events(
                     continue;
                 }
                 match ev[0] {
+                    compositor::EVT_WINDOW_CLOSE => {
+                        close_requested(st, win_id, pending_cbs, windows_to_close)
+                    }
                     compositor::EVT_FRAME_ACK => {
                         if let Some(cw) = st.comp_windows.get_mut(wi) {
                             cw.frame_presented = false;
@@ -195,6 +198,9 @@ fn close_requested(
     pending_cbs: &mut Vec<PendingCallback>,
     windows_to_close: &mut Vec<ControlId>,
 ) {
+    if windows_to_close.contains(&win_id) {
+        return;
+    }
     // A client handling close requests may need its complete
     // control tree while asking whether to save changes.
     if control::find_idx(&st.controls, win_id)

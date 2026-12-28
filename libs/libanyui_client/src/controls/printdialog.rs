@@ -80,6 +80,10 @@ impl PrintDialog {
         let caption = if title.is_empty() { String::from(name) } else { format!("{name}: {title}") };
         let flags = WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE | WIN_FLAG_NO_MAXIMIZE;
         let win = Window::new_with_flags(&caption, -1, -1, 460, if setup { 212 } else { 392 }, flags);
+        if win.id() == 0 {
+            done(None);
+            return;
+        }
         win.set_color(theme::colors().window_bg);
         if let Some(owner) = owner {
             win.set_modal(owner);
@@ -124,7 +128,7 @@ impl PrintDialog {
         let finish = {
             let timer = timer.clone();
             move |choice| {
-                // Destroying the window reports that it closes, so take this first.
+                // Release the borrow before tearing down windows or re-entering the client.
                 let Some(done) = done.borrow_mut().take() else { return };
                 if let Some(timer) = timer.borrow_mut().take() {
                     kill_timer(timer);

@@ -24,3 +24,26 @@ pub(crate) fn blocks(stack: &Vec<ModalEntry>, owners_only: bool, window: u32) ->
         _ => false,
     }
 }
+
+/// Detach the complete owner tree before any callback can open another
+/// dialog. Entries may have moved to new owners since they were created.
+pub(crate) fn closing(stack: &mut Vec<ModalEntry>, roots: &[u32]) -> Vec<u32> {
+    let mut closed = Vec::new();
+    for &id in roots {
+        if id != 0 && !closed.contains(&id) {
+            closed.push(id);
+        }
+    }
+    let mut next = 0;
+    while next < closed.len() {
+        let owner = closed[next];
+        for entry in stack.iter().filter(|entry| entry.owner_win_id == owner) {
+            if entry.modal_win_id != 0 && !closed.contains(&entry.modal_win_id) {
+                closed.push(entry.modal_win_id);
+            }
+        }
+        next += 1;
+    }
+    stack.retain(|entry| !closed.contains(&entry.owner_win_id) && !closed.contains(&entry.modal_win_id));
+    closed
+}

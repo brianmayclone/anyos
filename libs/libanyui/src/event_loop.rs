@@ -60,6 +60,14 @@ fn double_click_ms() -> u32 {
 
 const FRAME_ACK_TIMEOUT_MS: u32 = 100;
 
+/// A programmatic destroy does not notify the caller again. Detach all
+/// descendants before their close handlers can re-enter the library.
+pub(crate) fn destroy_window(id: ControlId) {
+    let mut pending = Vec::new();
+    close_windows(crate::state(), &[id], &mut pending);
+    run_callbacks(pending);
+}
+
 /// Run the event loop. Blocks until all windows are closed or quit is requested.
 /// Event-driven: blocks on `evt_chan_wait` until the compositor delivers an event
 /// or the next timer fires. VSync back-pressure uses a shorter timeout.
@@ -179,7 +187,7 @@ pub fn run_once() -> u32 {
 
     window_events(st, &all_events, &mut pending_cbs, &mut windows_to_close);
 
-    close_windows(st, &windows_to_close);
+    close_windows(st, &windows_to_close, &mut pending_cbs);
 
     let mut semantic_requests = alloc::vec::Vec::new();
     {
