@@ -154,6 +154,32 @@ foreground pixels with the expected colours. It allows up to 0.1% to
 differ at edges. The star field and gradient are excluded. This checks
 one software-rendered frame at the stock display scale.
 
+### Compute texture formats, multiple render targets and MSAA
+
+The `--metal` examples build includes `metal-formats-arm64`. Run it
+directly with the staged host or use the opt-in guest check.
+
+```sh
+"$dest/bin/mxe-host" "$dest/tests/metal-formats-arm64"
+python3 -B tests/compat/mxe_native_arm64.py --metal-formats --kernel "$KERNEL" \
+  --image build/arm64/mxe-metal.img --log build/arm64/formats.serial
+```
+
+For RGBA16Float, RGBA32Float and BGR10A2Unorm (94), dispatch a mirror
+and channel swap, then undo the swap in place. Compare 128 shader values
+and the raw texture bytes after each dispatch. This covers `read`, `write`
+and `read_write` on standalone 2D textures. If the driver only allows
+RGB10A2 storage writes, MXE uses a compatible view and swaps R and B in
+the shader. A second packed-format pass writes through a BGR10A2 view
+of an RGB10A2 texture and verifies the bytes on the underlying texture.
+The probe reports allocation of BGRA10_XR (552) separately.
+MXE currently lacks the extended-range encoding for that format.
+
+The render check writes RGBA16Float and RGBA32Float in one pass. It checks
+both targets at 1× and resolves both at 4×. The red values from sample IDs
+0 through 3 in the first target average to 0.625. Selecting any one sample
+would fail the byte comparison.
+
 ### Animation, resize and queue synchronization
 
 The same `--metal` examples build includes a moving moon and a separate

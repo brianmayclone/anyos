@@ -174,6 +174,16 @@ def exercise(guest, args):
             if not match:
                 raise RuntimeError(f"missing Metal feature probe {name.decode()}")
             print(match[0].decode(), flush=True)
+    if args.metal_formats:
+        out = guest.command("mxe run /System/mxe/tests/metal-formats-arm64", 180, expected_status=0)
+        for marker in (b"PASS compute RGBA16Float", b"PASS compute RGBA32Float",
+                       b"PASS compute BGR10A2Unorm", b"PASS compute BGR10A2View",
+                       b"PASS MRT 1x", b"PASS MRT 4x",
+                       b"BGRA10_XR format 552 available="):
+            match = re.search(marker + rb"[^\r\n]+", out)
+            if not match:
+                raise RuntimeError(f"missing Metal format probe {marker.decode()}")
+            print(match[0].decode(), flush=True)
     if args.metal_events:
         metal_events(guest)
     if args.metal:
@@ -209,6 +219,7 @@ def main():
     cli.add_argument("--metal-window", action="store_true", help="check the CAMetalLayer image on the desktop")
     cli.add_argument("--metal-motion", action="store_true", help="time CADisplayLink across a window resize")
     cli.add_argument("--metal-profile", action="store_true", help="compare full and cached Orbit drawing")
+    cli.add_argument("--metal-formats", action="store_true", help="verify compute texture formats, MRT and MSAA resolve")
     cli.add_argument("--metal-features", action="store_true", help="verify compute ICBs, indirect dispatch and argument encoders")
     cli.add_argument("--metal-events", action="store_true", help="test heap allocations and Metal event ordering")
     cli.add_argument("--screenshot", type=Path, help="save a PNG of the Metal window")
