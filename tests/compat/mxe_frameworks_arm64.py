@@ -3,8 +3,9 @@
 
 The session test serves one request on loopback. The panel test expects no
 display and verifies cancellation without interactive file selection.
-The full table suite runs locally with the system fonts. With --kernel,
-QEMU checks table window presentation and both native anyOS file dialogs.
+The table and pasteboard suites run locally with the system fonts. With
+--kernel, QEMU also drags text between split panes using the virtual mouse,
+checks table window presentation and exercises the native file dialogs.
 """
 import argparse
 import os
@@ -23,10 +24,11 @@ sys.path.insert(0, str(repo / "system/mxe"))
 import libraries
 
 
-CASES = ("gcd", "session", "panel", "tables", "table-suite")
+SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m"}
+CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", *SUITES)
 
 
-def build(root, work, output, suite):
+def build(root, work, output, cases):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
     flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
@@ -36,8 +38,7 @@ def build(root, work, output, suite):
     libs.append(root / "usr/lib/libobjc.A.dylib")
     with builder.pool:
         programs = [("frameworks-arm64.m", output)]
-        if suite:
-            programs.append(("table.m", work / "table-suite"))
+        programs.extend((SUITES[name], work / name) for name in cases if name in SUITES)
         for source, binary in programs:
             objects = builder.objects("probe", [repo / "tests/mxe" / source], flags)
             libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
@@ -48,7 +49,30 @@ def build(root, work, output, suite):
 def desktop(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
-    for name in ("gcd", "session", "tables"):
+    # The virtio mouse begins at screen centre. The window is centred too.
+    guest.enter("mxe run /probe drag")
+    guest.wait(rb"local drag ready", 40)
+    time.sleep(.5)
+    guest.send("mouse_move -110 0")
+    time.sleep(.3)
+    guest.send("mouse_button 1")
+    try:
+        time.sleep(.3)
+        guest.send("mouse_move 24 0")
+        guest.wait(rb"local drag began", 5)
+        for _ in range(10):
+            guest.send("mouse_move 18 0")
+            time.sleep(.1)
+        guest.wait(rb"local drag entered", 5)
+        time.sleep(.4)
+    finally:
+        guest.send("mouse_button 0")
+    if b"PASS drag" not in guest.wait(guest.done, 30):
+        raise RuntimeError("local drop did not finish")
+    print("PASS guest toolbar, split and local drag", flush=True)
+    time.sleep(.8)  # Return keyboard focus to Terminal before typing the next command.
+
+    for name in ("gcd", "session", "tables", "toolbar-close"):
         data = guest.command("mxe run /probe " + name, 120)
         if b"spawn: '/System/mxe/bin/mxe-host'" not in data or f"PASS {name}".encode() not in data:
             raise RuntimeError(f"missing guest result for {name}")
@@ -99,7 +123,7 @@ def main():
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
     cli.add_argument("--case", choices=CASES)
     base = Path("build/arm64")
-    cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables and file selections on a disposable disk")
+    cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
     cli.add_argument("--mkimage", type=Path, default=base / "tools/mkimage")
     args = cli.parse_args()
@@ -111,11 +135,11 @@ def main():
         work = Path(tmp)
         program = (args.emit or work / "probe-arm64").resolve()
         cases = [args.case] if args.case else CASES
-        build(root, work, program, "table-suite" in cases)
+        build(root, work, program, cases)
         failed = []
         for name in cases:
-            suite = name == "table-suite"
-            binary = work / "table-suite" if suite else program
+            suite = name in SUITES
+            binary = work / name if suite else program
             cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
                    "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
                    "--setenv", "MXE_ROOT", "/mxe", "--ro-bind", root, "/mxe",
@@ -128,7 +152,7 @@ def main():
             try:
                 result = subprocess.run(cmd, check=True, timeout=15, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE)
-                expected = rb"[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
+                expected = rb"(?:drag: )?[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
                 if not any(re.fullmatch(expected, line) for line in result.stdout.splitlines()):
                     raise RuntimeError(f"missing result for {name}: {result.stdout!r}")
                 print(f"PASS {name}", flush=True)
