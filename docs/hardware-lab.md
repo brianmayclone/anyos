@@ -121,6 +121,9 @@ one. `lab.py state` gives out what it shows. Runs are kept in
 `~/.local/state/anyos-lab/runs`, a `title` in `job.json` names them.
 `~/.local/state/anyos-lab/guide.md` appears there as "What you have to do".
 
+- A computer is ended exactly D days after it was ready, by `end` or the timer. The
+  provider only knows whole days, so the day that is fixed there is a net for the
+  case that this computer is off, and the limit counts up to that midnight.
 - `python3 scripts/lab/access.py` asks the person who pays for the access data and
   the limit, with `--link` on a page that works once in the own Tailscale network. It makes the SSH key and starts a timer of the user.
 - `adopt` tries to fix the last day at the provider. Hetzner's web service knows a
@@ -133,8 +136,7 @@ one. `lab.py state` gives out what it shows. Runs are kept in
   orders, one computer at a time, only with the processor that was named, without
   a price for the setup and within the limit. Only after the person who pays has
   said yes to this very computer. Hetzner needs "Ordering" allowed in the settings
-  of the web service. The check works with the real service, a real order was not
-  sent yet.
+  of the web service. The check and a real order worked on 2026-12-28.
 - The timer uses a copy of the tool in `~/.local/share/anyos-lab`, so it works
   while this folder is changed or gone. After a change of the tool run
   `access.py --timer`. If the timer fails, stands still or this computer was off

@@ -27,20 +27,21 @@ class Refused(SystemExit):
         self.status = status
 
 
-def ask(path, **fields):
-    """GET without fields, POST with them. Errors never show the access data."""
+def ask(path, method=None, **fields):
+    """GET without fields, POST with them, or the given method. Errors never show the access data."""
     secret = book.CONFIG / "hetzner.json"
     if not secret.exists():
         raise SystemExit(f"The access data are missing: {secret}")
     if secret.stat().st_mode & 0o077:
         raise SystemExit(f"Others can read {secret}, run: chmod 600 {secret}")
     access = json.loads(secret.read_text())
-    request = urllib.request.Request(ADDRESS + path, urllib.parse.urlencode(fields, doseq=True).encode() if fields else None)
+    request = urllib.request.Request(ADDRESS + path, urllib.parse.urlencode(fields, doseq=True).encode() if fields else None,
+                                     method=method)
     token = base64.b64encode(f"{access['user']}:{access['password']}".encode()).decode()
     request.add_header("Authorization", "Basic " + token)
     try:
         with urllib.request.urlopen(request, timeout=30) as answer:
-            return json.load(answer)
+            return json.loads(answer.read() or b"null")
     except urllib.error.HTTPError as error:
         try:
             reason = json.load(error)["error"]["code"]
@@ -93,15 +94,24 @@ def ordered(transaction):
 def cancel(number, day):
     """Cancel for a day or "now". False if the end on that day was not confirmed:
     Hetzner's help says that dedicated computers can only be cancelled at once,
-    the description of the web service knows a day."""
+    the description of the web service knows a day. A computer that already has a day
+    has to be taken back before it can end at once. If that fails, the day is set again."""
     path = f"/server/{int(number)}/cancellation"
     state = ask(path)["cancellation"]
     fields = {"cancellation_date": day}
     if state.get("reservation_possible"):
         fields["reserve_location"] = "false"
     if day == "now":
-        # The computer may be gone from the list afterwards, so nothing to ask.
-        ask(path, **fields)
+        planned = state["cancellation_date"] if state["cancelled"] else None
+        if planned:
+            ask(path, method="DELETE")
+        try:
+            # The computer may be gone from the list afterwards, so nothing to ask.
+            ask(path, **fields)
+        except SystemExit:
+            if planned:
+                ask(path, **fields | {"cancellation_date": planned})
+            raise
         return True
     try:
         ask(path, **fields)
@@ -110,6 +120,11 @@ def cancel(number, day):
         return False
     state = ask(path)["cancellation"]
     return bool(state["cancelled"]) and state["cancellation_date"] == day
+
+
+def ends(number):
+    """If the end of the computer is fixed for a day"""
+    return bool(ask(f"/server/{int(number)}/cancellation")["cancellation"]["cancelled"])
 
 
 def restart(number):

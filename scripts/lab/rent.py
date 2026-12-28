@@ -56,7 +56,8 @@ def arrived(entry):
         entry.update(ended=entry["begin"], refused=True)
     elif answer["status"] == "ready":
         entry.update(number=answer["server_number"], address=answer["server_ip"])
-        day = (book.now() + timedelta(days=entry["days"])).date().isoformat()
+        entry["until"] = (book.now() + timedelta(days=entry["days"])).isoformat()
+        day = entry["until"][:10]
         entry["latest"] = book.latest_end(day).isoformat()
         try:
             entry["provider_ends"] = hetzner.cancel(entry["number"], day)
@@ -68,9 +69,10 @@ def adopt(args):
     if args.days < 1 or args.days > 31:
         raise SystemExit("Between one day and 31 days")
     start = datetime.fromisoformat(args.since).astimezone(timezone.utc) if args.since else book.now()
-    day = (book.now() + timedelta(days=args.days)).date().isoformat()
+    until = (book.now() + timedelta(days=args.days)).isoformat()
+    day = until[:10]
     entry = {"name": args.name, "number": args.number, "begin": start.isoformat(), "hour": args.hour,
-             "setup": args.setup, "latest": book.latest_end(day).isoformat()}
+             "setup": args.setup, "until": until, "latest": book.latest_end(day).isoformat()}
     with book.opened() as pages:
         if any(e["name"] == args.name for e in pages["computers"]):
             raise SystemExit(f"The name {args.name} is in the book already")
@@ -102,14 +104,15 @@ def due():
 
 
 def end_late():
-    """End what is over its last day."""
+    """End what is over its time. The day that is fixed at the provider lasts until
+    midnight, so it is only the net below: we end the computer after exactly D days."""
     with book.opened() as pages:
         for entry in pages["computers"]:
             if entry["number"] is None and not entry.get("ended"):
                 arrived(entry)
-        late = [e for e in pages["computers"] if e["number"] and not e.get("ended") and datetime.fromisoformat(e["latest"]) <= book.now()]
+        late = [e for e in pages["computers"] if e["number"] and not e.get("ended") and over(e)]
         for entry in late:
-            if entry.get("provider_ends"):
+            if entry.get("provider_ends") and datetime.fromisoformat(entry["latest"]) <= book.now():
                 entry["ended"] = entry["latest"]
     failed = []
     for entry in late:
@@ -120,6 +123,10 @@ def end_late():
                 failed.append(f"{entry['name']}: {error}")
     if failed:
         raise SystemExit("; ".join(failed))
+
+
+def over(entry):
+    return datetime.fromisoformat(entry.get("until", entry["latest"])) <= book.now()
 
 
 def ready(pages, name):
@@ -154,7 +161,14 @@ def rescue(name):
 def end(name):
     with book.opened() as pages:
         entry = ready(pages, name)
-        hetzner.cancel(entry["number"], "now")
+        try:
+            hetzner.cancel(entry["number"], "now")
+        except SystemExit:
+            entry["provider_ends"] = False
+            book.save(pages)
+            entry["provider_ends"] = hetzner.ends(entry["number"])
+            book.save(pages)
+            raise
         entry["ended"] = book.now().isoformat()
         print(f"{name} is cancelled. It cost about {book.cost(entry, book.now()) * vat():.2f} EUR with VAT.")
 
@@ -167,7 +181,7 @@ def status():
     with book.opened() as pages:
         month = book.now().isoformat()[:7]
         for e in pages["computers"]:
-            state = "ended" if e.get("ended") else f"ends by {e['latest'][:16]} UTC"
+            state = "ended" if e.get("ended") else f"ends by {e.get('until', e['latest'])[:16]} UTC"
             state += ", over the limit" if e.get("blocked") else ""
             moment = min(book.now(), book.last_moment(e))
             print(f"{e['name']}: {state}, {book.cost(e, moment) * vat():.2f} EUR so far, "
@@ -183,7 +197,7 @@ def state():
         now, rules = book.now(), book.limit()
         month = now.isoformat()[:7]
         spent = sum(book.cost(e, min(now, book.last_moment(e))) for e in pages["computers"] if e["begin"].startswith(month))
-        computers = [{"name": e["name"], "begin": e["begin"], "until": book.last_moment(e).isoformat(),
+        computers = [{"name": e["name"], "begin": e["begin"], "until": e.get("ended") or e.get("until") or book.last_moment(e).isoformat(),
                       "over": bool(e.get("ended")) or (bool(e.get("provider_ends")) and book.last_moment(e) <= now),
                       "blocked": bool(e.get("blocked")), "waiting": e["number"] is None and not e.get("ended"),
                       "provider_ends": bool(e.get("provider_ends")), "hour": e["hour"] * vat(),

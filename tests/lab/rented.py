@@ -26,7 +26,7 @@ import runs
 
 
 class Robot(BaseHTTPRequestHandler):
-    calls, date, broken = [], None, False
+    calls, date, broken, stuck = [], None, False, False
     status, refuse = "in process", False
 
     def reply(self, value, code=200):
@@ -59,9 +59,19 @@ class Robot(BaseHTTPRequestHandler):
         else:
             self.reply({"error": {"code": "SERVER_NOT_FOUND"}}, 404)
 
+    def do_DELETE(self):
+        Robot.calls.append(("DELETE", self.path, None))
+        Robot.date = None
+        self.send_response(200)
+        self.end_headers()
+
     def do_POST(self):
         fields = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         Robot.calls.append(("POST", self.path, fields))
+        if self.path.endswith("/cancellation") and Robot.date not in (None, "now"):
+            return self.reply({"error": {"code": "CONFLICT"}}, 409)
+        if self.path.endswith("/cancellation") and Robot.stuck and fields["cancellation_date"] == ["now"]:
+            return self.reply({"error": {"code": "INTERNAL_ERROR"}}, 500)
         if self.path.endswith("/cancellation") and not Robot.broken:
             Robot.date = fields["cancellation_date"][0]
         if self.path == "/key":
@@ -78,7 +88,7 @@ class Robot(BaseHTTPRequestHandler):
 
 class Model(unittest.TestCase):
     def setUp(self):
-        Robot.calls, Robot.date, Robot.broken = [], None, False
+        Robot.calls, Robot.date, Robot.broken, Robot.stuck = [], None, False, False
         Robot.status, Robot.refuse = "in process", False
         self.server = HTTPServer(("127.0.0.1", 0), Robot)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -141,7 +151,7 @@ class Lab(Model):
         Robot.broken = False
         path = Path(self.work.name) / "state/book.json"
         kept = json.loads(path.read_text())
-        kept["computers"][0]["latest"] = (book.now() - timedelta(days=2)).isoformat()
+        kept["computers"][0]["until"] = kept["computers"][0]["latest"] = (book.now() - timedelta(days=2)).isoformat()
         kept["computers"][0]["begin"] = (book.now() - timedelta(days=5)).isoformat()
         path.write_text(json.dumps(kept))
         self.assertFalse(self.page()["over"])
@@ -149,6 +159,31 @@ class Lab(Model):
         self.assertEqual(self.lab("due").returncode, 0)
         self.assertEqual(Robot.date, "now")
         self.assertTrue(self.page()["over"])
+
+    def late(self):
+        """The three days are over, the day at the provider is not."""
+        path = Path(self.work.name) / "state/book.json"
+        kept = json.loads(path.read_text())
+        kept["computers"][0]["until"] = (book.now() - timedelta(minutes=1)).isoformat()
+        path.write_text(json.dumps(kept))
+
+    def test_ends_after_its_days_and_not_at_midnight(self):
+        self.adopt()
+        self.assertEqual(self.lab("due").returncode, 0)
+        self.assertNotEqual(Robot.date, "now")
+        self.late()
+        self.assertEqual(self.lab("due").returncode, 0)
+        self.assertEqual(Robot.date, "now")
+        self.assertTrue(self.page()["over"])
+
+    def test_day_stays_if_it_cannot_end_at_once(self):
+        self.adopt()
+        day, Robot.stuck = Robot.date, True
+        self.late()
+        self.assertIn("INTERNAL_ERROR", self.lab("due").stderr)
+        self.assertEqual(Robot.date, day)
+        self.assertTrue(self.page()["provider_ends"])
+        self.assertFalse(self.page()["over"])
 
     def test_rescue(self):
         self.adopt()
@@ -212,7 +247,7 @@ class Lab(Model):
         # The computer is late and the access data are gone.
         pages = Path(self.work.name) / "state/book.json"
         kept = json.loads(pages.read_text())
-        kept["computers"][0]["latest"] = early
+        kept["computers"][0]["until"] = kept["computers"][0]["latest"] = early
         pages.write_text(json.dumps(kept))
         (self.config / "hetzner.json").unlink()
         self.assertNotEqual(self.lab("due").returncode, 0)
