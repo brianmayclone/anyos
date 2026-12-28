@@ -8,7 +8,7 @@ typedef uintptr_t Handle;
 DISPATCH_IMPORT void SetLastError(u32);
 #define API __declspec(dllexport)
 #define UNUSED(x) ((void)(x))
-enum { NO_FILE = 2, BAD_HANDLE = 6, BAD_ARGUMENT = 87, NO_PRINTER = 1801 };
+enum { NO_FILE = 2, BAD_HANDLE = 6, NOT_SUPPORTED = 50, BAD_ARGUMENT = 87, NO_DRIVER = 1797, NO_PRINTER = 1801 };
 
 static int refuse(u32 error) {
     SetLastError(error);
@@ -94,6 +94,36 @@ API int AbortPrinter(Handle printer) { return UNUSED(printer), refuse(BAD_HANDLE
 API int WritePrinter(Handle printer, const void *data, u32 size, u32 *written) {
     UNUSED(printer); UNUSED(data); UNUSED(size);
     return no_handle(written);
+}
+
+// Sends a command to a port or its monitor. The result is in *status, too.
+API int XcvDataW(Handle port, const void *command, const void *in, u32 in_size, void *out, u32 out_size, u32 *needed,
+                 u32 *status) {
+    UNUSED(port); UNUSED(command); UNUSED(in); UNUSED(in_size); UNUSED(out); UNUSED(out_size);
+    if (status) *status = BAD_HANDLE;
+    return no_handle(needed);
+}
+
+// There is no print service that takes a new printer or driver.
+API Handle AddPrinterW(const void *server, u32 level, const void *printer) {
+    UNUSED(server); UNUSED(level);
+    return (Handle)refuse(printer ? NOT_SUPPORTED : BAD_ARGUMENT);
+}
+API int DeletePrinter(Handle printer) { return UNUSED(printer), refuse(BAD_HANDLE); }
+API int DeletePrinterDriverExW(const void *server, const void *system, const void *driver, u32 flags, u32 version) {
+    UNUSED(server); UNUSED(system); UNUSED(flags); UNUSED(version);
+    return refuse(driver ? NO_DRIVER : BAD_ARGUMENT);
+}
+// These two return an HRESULT.
+API u32 UploadPrinterDriverPackageW(const void *server, const void *file, const void *system, u32 flags, Handle window,
+                                    void *target, u32 *length) {
+    UNUSED(server); UNUSED(file); UNUSED(system); UNUSED(flags); UNUSED(window); UNUSED(target); UNUSED(length);
+    return 0x80070000u | NOT_SUPPORTED;
+}
+API u32 InstallPrinterDriverFromPackageW(const void *server, const void *file, const void *driver, const void *system,
+                                         u32 flags) {
+    UNUSED(server); UNUSED(file); UNUSED(driver); UNUSED(system); UNUSED(flags);
+    return 0x80070000u | NOT_SUPPORTED;
 }
 
 // Both report a failure as a negative number.

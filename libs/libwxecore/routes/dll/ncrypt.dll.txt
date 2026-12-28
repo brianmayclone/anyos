@@ -29,3 +29,4 @@ BCryptDestroyHash=forward:wxegdi.dll!BCryptDestroyHash
 BCryptHashData=forward:wxegdi.dll!BCryptHashData
 BCryptCreateHash=forward:wxegdi.dll!BCryptCreateHash
 BCryptFreeBuffer=forward:wxegdi.dll!BCryptFreeBuffer
+BCryptResolveProviders=forward:wxegdi.dll!BCryptResolveProviders

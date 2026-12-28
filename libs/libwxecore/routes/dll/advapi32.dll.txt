@@ -278,3 +278,4 @@ OpenTraceA=forward:wxegdi.dll!OpenTraceA
 OpenTraceW=forward:wxegdi.dll!OpenTraceW
 ProcessTrace=forward:wxegdi.dll!ProcessTrace
 CloseTrace=forward:wxegdi.dll!CloseTrace
+ConvertStringSecurityDescriptorToSecurityDescriptorA=forward:wxegdi.dll!ConvertStringSecurityDescriptorToSecurityDescriptorA

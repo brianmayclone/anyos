@@ -1409,6 +1409,14 @@ pub(crate) fn contract_library(name: &str) -> Option<&'static str> {
     api_set::host(name)
 }
 
+/// What a library of Windows itself needs and thus brings into each process.
+/// The generated libraries import nothing, but programs look for these with
+/// GetModuleHandle and do not load them.
+#[cfg(target_arch = "x86_64")]
+fn brought_by(name: &str) -> Option<&'static str> {
+    matches!(name, "advapi32.dll" | "ole32.dll" | "combase.dll" | "oleaut32.dll" | "ws2_32.dll").then_some("rpcrt4.dll")
+}
+
 /// Resolve an import of a dynamically loaded plugin from the generated
 /// System32 libraries. Stateful dependencies require the normal attach path.
 #[cfg(target_arch = "x86_64")]
@@ -1452,6 +1460,11 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
         return crate::syscall::windows::lookup_current_module_base(&name);
     }
     crate::task::scheduler::adjust_current_user_pages(pages as i32);
+    if let Some(other) = brought_by(&name) {
+        if crate::syscall::windows::lookup_current_module_base(other).is_none() {
+            let _ = load_system_leaf(pd, other);
+        }
+    }
     Some(base)
 }
 
@@ -1741,6 +1754,10 @@ fn ensure_wxe_module_loaded(
         module_info.image_base,
         mapped_pages
     );
+    if let Some(other) = brought_by(&ctx.modules[idx].name) {
+        // A file that is missing only makes this library look alone.
+        let _ = ensure_wxe_module_loaded(ctx, pd_phys, other);
+    }
     Ok(idx)
 }
 

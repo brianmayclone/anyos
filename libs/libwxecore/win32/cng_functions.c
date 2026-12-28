@@ -50,3 +50,10 @@ u32 WIN(BCryptEnumContextFunctions, 20) BCryptEnumContextFunctions(u32 table, co
     return 0;
 }
 void WIN(BCryptFreeBuffer, 4) BCryptFreeBuffer(void *buffer) { free(buffer); }
+// The providers are built in and have no registration that could be listed.
+u32 WIN(BCryptResolveProviders, 32)
+    BCryptResolveProviders(const u16 *context, u32 kind, const u16 *function, const u16 *provider, u32 mode,
+                           u32 flags, u32 *size, void **out) {
+    (void)context, (void)kind, (void)function, (void)provider, (void)mode, (void)flags, (void)out;
+    return size ? 0xc00000bbu : 0xc000000du;
+}

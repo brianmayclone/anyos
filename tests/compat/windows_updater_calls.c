@@ -30,6 +30,11 @@ API(int) IsSystemResumeAutomatic(void);
 API(int) AddFontResourceW(const u16 *);
 API(int) RemoveFontResourceW(const u16 *);
 
+API(H) GetModuleHandleW(const u16 *);
+API(H) LocalFree(H);
+API(int) ConvertStringSecurityDescriptorToSecurityDescriptorA(const char *, u32, void **, u32 *);
+API(int) ConvertStringSecurityDescriptorToSecurityDescriptorW(const u16 *, u32, void **, u32 *);
+
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 typedef struct { u16 *name, *display; u32 status[7]; } Service;
 static int same(const u16 *a, const u16 *b) {
@@ -37,6 +42,19 @@ static int same(const u16 *a, const u16 *b) {
     return *a == *b;
 }
 void __stdcall start(void) {
+    // advapi32.dll needs this library, so it is there without being asked for.
+    CHECK(GetModuleHandleW(L"rpcrt4.dll"));
+    {
+        void *a, *w;
+        u32 na = 0, nw = 0;
+        CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorA("D:(A;;GA;;;BA)(A;;GR;;;WD)", 1, &a, &na));
+        CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;BA)(A;;GR;;;WD)", 1, &w, &nw));
+        CHECK(na && na == nw);
+        for (u32 i = 0; i < na; ++i) CHECK(((unsigned char *)a)[i] == ((unsigned char *)w)[i]);
+        LocalFree(a);
+        LocalFree(w);
+        CHECK(!ConvertStringSecurityDescriptorToSecurityDescriptorA("no list", 1, &a, &na));
+    }
     static const u16 image[] = L"C:\\updater.exe !";
     H scm = OpenSCManagerW(0, 0, 0xf003f);
     CHECK(scm);

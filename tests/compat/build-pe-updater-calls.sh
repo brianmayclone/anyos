@@ -5,9 +5,10 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 k=(ExitProcess@4 GetLastError@0 GetVolumeNameForVolumeMountPointW@12 GetVolumePathNamesForVolumeNameW@16
-    WerRegisterMemoryBlock@8 WerUnregisterMemoryBlock@4 IsSystemResumeAutomatic@0)
+    WerRegisterMemoryBlock@8 WerUnregisterMemoryBlock@4 IsSystemResumeAutomatic@0 GetModuleHandleW@4 LocalFree@4)
 a=(OpenSCManagerW@12 CreateServiceW@52 OpenServiceW@12 DeleteService@4 CloseServiceHandle@4 EnumDependentServicesW@24
-    StartTraceW@12 ControlTraceW@20 EnableTraceEx@48 OpenTraceW@4 ProcessTrace@16 CloseTrace@8)
+    StartTraceW@12 ControlTraceW@20 EnableTraceEx@48 OpenTraceW@4 ProcessTrace@16 CloseTrace@8
+    ConvertStringSecurityDescriptorToSecurityDescriptorA@16 ConvertStringSecurityDescriptorToSecurityDescriptorW@16)
 g=(AddFontResourceW@4 RemoveFontResourceW@4)
 library() { # machine arch dll names...
     local machine=$1 arch=$2 dll=$3
