@@ -307,6 +307,102 @@ together. Reject mismatches and unsupported mixed images before mapping.
   image header. Keep inherited handles, working directory, environment,
   pipe lifetimes and wait status consistent across changes of architecture.
 
+### Stage 2a — AMD64 console program on ARM64
+
+Use a freestanding PE32+ CUI fixture with a custom entry point and three
+kernel32.dll imports. Request standard output with GetStdHandle(-11),
+write the three bytes `OK\n` synchronously, require BOOL success and a
+DWORD count of three, then call ExitProcess(42). Give failures distinct
+codes. Check captured bytes and child status separately. This isolates
+the Win64 API from CRT startup, printf, a GUI and guest exceptions.
+
+#### DLLs and build products
+
+The fixture imports only kernel32.dll. Follow the normal AMD64 route files
+under `libs/libwxecore/routes/dll`, including forwarded exports.
+
+| Operation | Path |
+| --- | --- |
+| GetStdHandle | kernel32 to kernelbase, then sign_extend_ecx_stub in src/wxedll.rs. The result is a sign-extended pseudo-handle. |
+| WriteFile | kernel32 to kernelbase to wxegdi!WxeDispatchWrite. In win32/pipes.c 58–61 the synchronous case calls kernel32!WxeWriteFile. |
+| ExitProcess | kernel32 to kernelbase to wxegdi!WxeDispatchExit. In win32/children.c 1372–1377 cleanup precedes kernel32!WxeExitProcess. |
+
+Those three DLLs describe the API path. The full runtime also needs the
+imports of the implementation DLLs. A local AMD64 wxegdi.dll inspected
+with `llvm-readobj --file-headers --coff-imports` listed kernel32, ntdll,
+ucrtbase, ole32, user32, gdi32, comdlg32, oleaut32, secur32 and
+api-ms-win-crt-locale-l1-1-0. Include the .dll suffix for each. Repeat
+on the selected build and walk imports and forwarders to closure with a
+visited set. The loader also tries riched20 when user32 is present.
+Record unresolved imports and fail the test on any executed fallback.
+The local import sample is not a minimal redistributable manifest.
+
+* In [build.rs](../../libs/libwxecore/build.rs), Clang targets
+  x86_64-pc-windows-msvc, NASM emits win64 objects, and lld-link builds
+  wxegdi.dll with /machine:x64, /dll, /noentry and /nodefaultlib.
+  Generated import libraries provide link-time names only.
+* [rootfs.rs](../../libs/libwxecore/src/rootfs.rs) embeds the linked image.
+  The non-AArch64 installation path builds kernel32 and kernelbase via
+  wxedll::build_profile_dll with DLL_ROUTES and UI_ROUTES. It prepares
+  ntdll and API sets separately. Generate the AMD64 set offline from this
+  profile and keep it in its own machine-specific tree. Preserve native
+  ARM64 System32 and resolve guest forwarded and delayed imports against
+  the guest tree, including dynamically loaded modules.
+
+#### Service boundary
+
+In [wxedll.rs](../../libs/libwxecore/src/wxedll.rs), append_syscall moves
+RCX into R10, puts the WXE number in EAX and emits x64 SYSCALL (0F 05).
+Handle that instruction as a guest service event. The number space is
+specific to anyOS WXE. Low NT services and private 0x02xx services both
+occur here. Validate each supported service and its arguments explicitly.
+
+* Synchronous WriteFile uses 0x02ba. R10 holds the handle, RDX the buffer,
+  R8D the length, R9 the writable DWORD count pointer and guest
+  [RSP + 40] the null OVERLAPPED pointer. The fifth argument follows
+  an eight-byte return address and 32 bytes of home space.
+  [overlapped.rs](../../kernel/src/syscall/windows/overlapped.rs) checks
+  the count pointer and reads argument five even for a synchronous call.
+  NtWriteFile (0x0005) instead takes nine arguments and an IO_STATUS_BLOCK
+  and returns NTSTATUS. Keep those contracts separate.
+* exit_process_stub selects NtTerminateProcess (0x0001), with the current
+  process pseudo-handle in R10 and status in EDX. A successful exit ends
+  the process. Include cleanup calls in the observed service trace.
+* Marshal approved events through the native WXE ABI. X8 selects the
+  service and X0–X7 hold arguments one through eight. For a synchronous
+  write, X4 must come from the checked guest stack slot. Preserve the
+  native stack and X18. Return the result to guest RAX, with guest
+  continuation state and last error synchronized. See the
+  [native ABI](../arm64-wxe-abi.md) and
+  [ARM64 dispatcher](../../kernel/src/syscall/windows/arm64.rs).
+
+#### Loader decisions to review
+
+1. The rejection occurs in [windows.rs](../../kernel/src/task/loader/windows.rs)
+   at inspect_pe_inner around lines 2063–2070, before first_thread.
+   The child launcher maps FOREIGN_PROGRAM to error 216. Keep this result
+   for disabled translation, unavailable runtime and unsupported PE32.
+   Select translated AMD64 only for machine 0x8664 with optional magic
+   0x20b and a validated supported image. Keep 0xaa64 native. Preserve
+   normal header, section, permission, relocation and subsystem checks.
+2. Carry the selected machine in the load context through dependent DLL
+   inspection and lookup. Keep separate guest and host loader state.
+   Reject mixed images and preserve the existing managed-image policy.
+   Guest import fallbacks must never execute ARM64 IMPORT_STUBS as x64.
+3. [pe_arm64.rs](../../kernel/src/task/loader/windows/pe_arm64.rs)
+   first_thread currently resolves native ntdll!WxeProcessStart and
+   WxeProcessExit and passes PEB, exit and initialization list on the
+   native stack. Preserve this for native launches. For translation,
+   enter a native user-space bootstrap with a checked descriptor for
+   the guest image, entry RVA, stack bounds, TEB, PEB and initialization
+   records. The native PC always names ARM64 code.
+4. Initialize guest GS to its TEB, set up Win64 home space and entry
+   RSP modulo 16 equal to 8, and run guest TLS callbacks and DLL startup
+   before the guest entry. Audit tls::install for host-specific records
+   before reusing its output. Keep guest addresses out of native callback
+   slots. Test missing runtime, malformed headers, wrong-machine DLLs,
+   redirected stdout and the native ARM64 control case alongside success.
+
 ### Linux via LXE
 
 Follow the [LXE architecture](../lxe/architecture.md) and
