@@ -598,6 +598,27 @@ A cold boot on a new overlay of the same disk, with unchanged programs,
 unpacked 670 MB in 39,134 ms. The Android version line and both test files
 matched. The cause of the original rejection remains open.
 
+#### Diagnostic runs during desktop startup
+
+Two private overlays of the 0.5.7570 upgrade to 0.6.7945 used the
+corrected service and an instrumented unpacker. Starting with 512 MiB
+free, we freed 1 GiB before reboot so extraction could start. At sign-in
+with 200% scaling, the unpacker started its workers as the desktop session
+started. After the first output bytes, it removed a second 1 GiB filler
+file. All four workers were still active when removal finished.
+
+After successful extraction, four readers checked all 23 archive lengths
+and checksums for 200 rounds in total while two writers ran concurrently.
+
+| Guest RAM | Filler removal | Archive checks passed | Writes | Retries |
+| --- | --- | --- | --- | --- |
+| 4 GiB | After Desktop launched | 4,600 / 4,600 | 7,410 | 0 |
+| 2 GiB | Between Dock and Desktop launch | 4,600 / 4,600 | 7,314 | 0 |
+
+An earlier 2 GiB boot restored 100% scaling and was excluded. These
+runs exercised an additional timing condition. In the original failure,
+file removal had already finished before extraction started.
+
 ### Additional public ISO upgrades (#2218)
 
 Each row uses the cold boot and file checks described above. The target
