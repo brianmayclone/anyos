@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+// ARM64 resource and message checks adapted from windows_modeless.c.
+#include <stdint.h>
+typedef uintptr_t H;
+typedef uint32_t U;
+typedef H (*Proc)(H, U, H, H);
+typedef struct {
+    H hwnd;
+    U message;
+    H w, l;
+    U time;
+    int x, y;
+    U reserved;
+} Message;
+_Static_assert(sizeof(Message) == 48, "MSG64 ABI");
+
+#define API __declspec(dllimport)
+API H GetModuleHandleA(const char *);
+API __declspec(noreturn) void ExitProcess(U);
+API H CreateDialogParamW(H, H, H, Proc, H);
+API H CreateDialogParamA(H, H, H, Proc, H);
+API H DialogBoxParamW(H, H, H, Proc, H);
+API H DialogBoxParamA(H, H, H, Proc, H);
+API int EndDialog(H, H);
+API int IsDialogMessageW(H, const Message *);
+API int IsDialogMessageA(H, const Message *);
+API int DestroyWindow(H);
+API int SetDlgItemTextW(H, int, const uint16_t *);
+API U GetDlgItemTextW(H, int, uint16_t *, int);
+API int SetDlgItemTextA(H, int, const char *);
+API U GetDlgItemTextA(H, int, char *, int);
+
+static H initialized, command;
+static H callback(H h, U msg, H w, H l) {
+    if (msg == 0x110) { // WM_INITDIALOG
+        initialized = l;
+        if (l & 1) {
+            if (!EndDialog(h, l)) ExitProcess(28);
+            return 1;
+        }
+    }
+    if (msg == 0x111) { // WM_COMMAND
+        command = w;
+        return 1;
+    }
+    return 0;
+}
+
+static void modeless(H h, H param) {
+    if (!h || initialized != param) ExitProcess(31);
+    uint16_t text[6];
+    char label[5];
+    if (!SetDlgItemTextW(h, 10, L"Test!") || GetDlgItemTextW(h, 10, text, 5) != 4 ||
+        text[0] != 'T' || text[3] != 't' || text[4] || SetDlgItemTextW(h, 999, L"bad"))
+        ExitProcess(34);
+    if (!SetDlgItemTextA(h, 10, "Hello") || GetDlgItemTextA(h, 10, label, 5) != 4 ||
+        label[0] != 'H' || label[3] != 'l' || label[4] ||
+        GetDlgItemTextW(h, 10, text, 6) != 5 || text[4] != 'o' || text[5])
+        ExitProcess(36);
+
+    static Message key;
+    key.hwnd = h;
+    key.message = 0x100;
+    key.w = 13;
+    command = 0;
+    if (!IsDialogMessageW(h, &key) || command != 1) ExitProcess(37);
+    key.w = 27;
+    if (!IsDialogMessageA(h, &key) || command != 2) ExitProcess(38);
+    key.message = 0x12; // WM_QUIT must reach the outer message loop.
+    if (IsDialogMessageW(h, &key) || IsDialogMessageA(h, &key)) ExitProcess(39);
+    if (!DestroyWindow(h)) ExitProcess(40);
+}
+
+void mainCRTStartup(void) {
+    H module = GetModuleHandleA(0);
+    if (!module || CreateDialogParamW(module, 99, 0, callback, 0) ||
+        DialogBoxParamA(module, (H)"absent", 0, callback, 0) != UINTPTR_MAX)
+        ExitProcess(30);
+    modeless(CreateDialogParamW(module, 77, 0, callback, 0x100000006ull), 0x100000006ull);
+    modeless(CreateDialogParamA(module, 77, 0, callback, 0x200000008ull), 0x200000008ull);
+    if (DialogBoxParamW(module, 77, 0, callback, 0x100000007ull) != 0x100000007ull ||
+        DialogBoxParamA(module, 77, 0, callback, 77) != 77)
+        ExitProcess(41);
+    ExitProcess(42);
+}

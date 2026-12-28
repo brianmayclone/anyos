@@ -4,9 +4,11 @@ import key_tables
 import re
 from gdi_build import build_gdi
 import gdiplus_build
+import dialog_build
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
+    'WindowRelation': 'WINDOW_RELATION', 'EnableWindow': 'ENABLE_WINDOW',
     'SetWindowPos': 'SET_POS', 'WindowStyle': 'WINDOW_STYLE', 'ClientFrame': 'CLIENT_FRAME',
     'RelatedWindow': 'RELATED_WINDOW', 'IsWindowEnabled': 'IS_ENABLED',
     'ClipboardSequenceNumber': 'CLIPBOARD_SEQUENCE', 'ClipboardText': 'CLIPBOARD_TEXT',
@@ -23,6 +25,7 @@ UI = {
     'GetSysColor': 'SYSTEM_COLOR', 'DrawTextMask': 'DRAW_TEXT',
 }
 FORWARD = {
+    'GetNextDlgTabItem': 'NEXT_DLG_TAB', 'GetKeyState': 'KEY_STATE',
     'GetForegroundWindow': 'GET_FOREGROUND', 'GetTopWindow': 'TOP_WINDOW',
     'UnregisterClassW': 'UNREGISTER_W', 'UnregisterClassA': 'UNREGISTER_A',
     'GetWindowRect': 'GET_WINDOW_RECT', 'GetSystemMetrics': 'METRICS',
@@ -51,6 +54,7 @@ def ui_services(repo):
 
 def build_ui(work, src, cc, run, thunks, dll):
     window_queries(work, src)
+    dialog_build.dialogs(work, src)
     exports = build_gdi(work, src, cc)
     dll('gdi32', 'gdi', exports, ['kernel32', 'ntdll'])
     plus = gdiplus_build.build(work, src, cc, run)

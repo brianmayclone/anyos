@@ -41,6 +41,8 @@ typedef struct {
     int erased, destroying, wide;
     u32 framed, framed_ex, caption, size_known, size_state, size_sent;
     int told[4];
+    H modal_result, dialog_font, font;
+    int dialog_unit, modal_state;
     const u16 *class_name;
     unsigned char *extra;
     struct Subclass64 *subclasses;
@@ -186,7 +188,9 @@ static int attach(H h, const H *cs, int wide) {
     leave();
     return 1;
 }
+IMPORT int DeleteObject(H);
 static void detach(H h) {
+    H font = 0;
     wxe_queue_destroy(h);
     wxe_gdi_destroy(h);
     enter();
@@ -200,10 +204,12 @@ static void detach(H h) {
     Window64 *b = binding(h);
     if (b) {
         while (b->subclasses) unlink_subclass(&b->subclasses);
+        font = b->dialog_font;
         free(b->extra);
         *b = (Window64){0};
     }
     leave();
+    if (font) DeleteObject(font);
 }
 
 H wxe_class_proc(H h, u32 m, H w, H l) {
@@ -213,10 +219,18 @@ H wxe_class_proc(H h, u32 m, H w, H l) {
     leave();
     return serial ? dispatch_subclass(h, serial, m, w, l) : 0;
 }
-H wxe_dispatch(H h, u32 msg, H w, H l) {
+H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
     if (!h || wxe_owner(h) != me()) return 0;
     WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
-    return proc ? proc(h, msg, w, l) : WxeSendW(h, msg, w, l);
+    if (proc) return proc(h, msg, w, l);
+    if (msg == 0x31) { // WM_GETFONT on native dialog controls
+        enter();
+        Window64 *b = binding(h);
+        H font = b ? b->font : 0;
+        leave();
+        if (font) return font;
+    }
+    return ansi ? WxeSendA(h, msg, w, l) : WxeSendW(h, msg, w, l);
 }
 
 static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
@@ -287,7 +301,7 @@ API int DestroyWindow(H h) {
 API int ShowWindow(H h, int cmd) {
     int was = WxeShowWindow(h, cmd);
     if (wxe_owner(h) == me()) {
-        wxe_dispatch(h, 0x18, !!cmd, 0);
+        wxe_dispatch(h, 0x18, !!cmd, 0, 0);
         if (cmd) InvalidateRect(h, NULL, 1);
     }
     return was;
@@ -347,7 +361,7 @@ API H BeginPaint(H h, void *data) {
     if (!ps->dc) return 0;
     if (!GetUpdateRect(h,&ps->rect,0)) GetClientRect(h,&ps->rect);
     ValidateRect(h,NULL);
-    if (wxe_take_erase(h)) ps->erase = !wxe_dispatch(h,0x14,ps->dc,0);
+    if (wxe_take_erase(h)) ps->erase = !wxe_dispatch(h,0x14,ps->dc,0,0);
     return ps->dc;
 }
 API int EndPaint(H h, const void *data) {
@@ -360,3 +374,5 @@ API int UpdateWindow(H h) {
     if (GetUpdateRect(h,NULL,0)) SendMessageW(h,15,0,0);
     return 1;
 }
+
+#include "dialog.h"
