@@ -39,7 +39,16 @@ static BOOL move(MXETexture *t, BOOL in, void *p, NSUInteger row, NSUInteger ima
 - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l slice:(NSUInteger)s withBytes:(const void *)p bytesPerRow:(NSUInteger)w bytesPerImage:(NSUInteger)i { if (!move(self, YES, (void *)p, w, i, r, l, s)) NSLog(@"MXE: a texture did not take its pixels"); } - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)w { [self replaceRegion:r mipmapLevel:l slice:0 withBytes:p bytesPerRow:w bytesPerImage:0]; }
 - (void)getBytes:(void *)p bytesPerRow:(NSUInteger)w bytesPerImage:(NSUInteger)i fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l slice:(NSUInteger)s { if (!move(self, NO, p, w, i, r, l, s)) NSLog(@"MXE: a texture did not hand out its pixels"); } - (void)getBytes:(void *)p bytesPerRow:(NSUInteger)w fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l { [self getBytes:p bytesPerRow:w bytesPerImage:0 fromRegion:r mipmapLevel:l slice:0]; }
 - (id)newTextureViewWithPixelFormat:(NSUInteger)f textureType:(NSUInteger)t levels:(NSRange)l slices:(NSRange)s swizzle:(MTLTextureSwizzleChannels)w {
-  BOOL cube = t == 5 || t == 6; MXEMetalTexture m = made; m.type = (uint32_t)t; m.format = (uint32_t)f; m.first_mipmap = (uint32_t)l.location; m.mipmaps = (uint32_t)l.length; m.first_layer = (uint32_t)s.location; m.layers = (uint32_t)(cube ? s.length / 6 : s.length); memcpy(m.swizzle, &w, 4); MXETexture *v = [[MXETexture alloc] initWith:CALL(VIEW, handle, &m, 0, 0) device:_device]; if (!v) return nil;
+  BOOL cube = t == 5 || t == 6; MXEMetalTexture m = made;
+  if (t == 7) {
+    // The host blits from the view's relative level zero, including for nested volumes.
+    if (made.type != 7 || l.location >= made.mipmaps || !l.length ||
+        l.length > made.mipmaps - l.location || s.location || s.length != 1) return nil;
+    m.width = MAX(1u, made.width >> l.location);
+    m.height = MAX(1u, made.height >> l.location);
+    m.depth = MAX(1u, made.depth >> l.location);
+  }
+  m.type = (uint32_t)t; m.format = (uint32_t)f; m.first_mipmap = (uint32_t)l.location; m.mipmaps = (uint32_t)l.length; m.first_layer = (uint32_t)s.location; m.layers = (uint32_t)(cube ? s.length / 6 : s.length); memcpy(m.swizzle, &w, 4); MXETexture *v = [[MXETexture alloc] initWith:CALL(VIEW, handle, &m, 0, 0) device:_device]; if (!v) return nil;
   v->made = m; v->made.first_mipmap = v->made.first_layer = 0; v->made.width = MAX(1u, made.width >> l.location); v->made.height = MAX(1u, made.height >> l.location); v->_parent = [self retain]; v->_level = l.location; v->_slice = s.location; v->_options = _options; return v; }
 - (id)newTextureViewWithPixelFormat:(NSUInteger)f textureType:(NSUInteger)t levels:(NSRange)l slices:(NSRange)s { return [self newTextureViewWithPixelFormat:f textureType:t levels:l slices:s swizzle:*(MTLTextureSwizzleChannels *)made.swizzle]; } - (id)newTextureViewWithPixelFormat:(NSUInteger)f { return [self newTextureViewWithPixelFormat:f textureType:made.type levels:NSMakeRange(0, made.mipmaps) slices:NSMakeRange(0, made.layers * (made.type == 5 || made.type == 6 ? 6 : 1))]; }
 @end
