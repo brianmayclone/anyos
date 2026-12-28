@@ -1,6 +1,43 @@
-//! Real images from `DMG_SAMPLES=FOLDER`. They are not in the repository.
+//! Synthetic bundles and optional real images from `DMG_SAMPLES=FOLDER`. They are not in the repository.
 use libdmg::{Error, Kind, Result, Source, Volume};
 use libmxecore::{apps, inspect, plan, signature::{self, Signature}, Entry};
+
+/// Older installations have an Info.conf without file types. Inspecting the
+/// bundle can recover them from Info.plist without touching the installed files.
+#[test]
+fn documents_of_an_older_installation() {
+    use libdmg::folder::{self, Item};
+
+    let old = b"name=Editor\nmxe_id=org.example.editor\nmxe_exec=Contents/MacOS/Editor\n";
+    let plist = br#"<plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>org.example.editor</string>
+        <key>CFBundleDocumentTypes</key><array><dict>
+          <key>CFBundleTypeRole</key><string>Editor</string>
+          <key>CFBundleTypeExtensions</key><array><string>drp</string></array>
+        </dict></array>
+    </dict></plist>"#;
+    // Only the Mach-O header is needed to identify the architecture.
+    let header = [0xfeed_facf, libmacho::CPU_X86_64, 3, 2, 0, 0, 0, 0].map(u32::to_le_bytes).concat();
+    let mut data = Vec::new();
+    let mut items = Vec::new();
+    for (path, bytes) in [
+        ("Editor.app/Info.conf", old.as_slice()),
+        ("Editor.app/Contents/Info.plist", plist.as_slice()),
+        ("Editor.app/Contents/MacOS/Editor", header.as_slice()),
+    ] {
+        data.extend_from_slice(bytes);
+        items.push(Item {
+            path: path.into(), kind: Kind::File, size: bytes.len() as u64,
+            executable: path.ends_with("/Editor"), target: String::new(),
+        });
+    }
+    let volume = folder::open(&items, Box::new(data)).unwrap();
+    let app = inspect(&volume, volume.find("Editor.app").unwrap()).unwrap();
+    assert_eq!(app.id, "org.example.editor");
+    assert_eq!(app.opens, ".drp");
+    let conf = volume.find("Editor.app/Info.conf").unwrap();
+    assert_eq!(volume.content(conf, 1024).unwrap(), old);
+}
 
 struct File(std::fs::File);
 impl Source for File {
