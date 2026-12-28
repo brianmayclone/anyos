@@ -5,6 +5,7 @@ typedef unsigned char GUID[16];
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned SHGetKnownFolderPath(const GUID, unsigned, void *, WCHAR **);
 IMPORT unsigned SHGetFolderPathW(void *, unsigned, void *, unsigned, WCHAR *);
+IMPORT unsigned SHGetFolderPathA(void *, unsigned, void *, unsigned, char *);
 IMPORT WCHAR **CommandLineToArgvW(const WCHAR *, int *);
 IMPORT void *LocalFree(void *);
 IMPORT void CoTaskMemFree(void *);
@@ -27,6 +28,12 @@ void mainCRTStartup(void) {
     first[0] = 'D';
     CoTaskMemFree(first);
     if (SHGetFolderPathW(0, 37, 0, 0, legacy) || !same(legacy, second)) ExitProcess(63);
+    char ansi[260];
+    if (SHGetFolderPathA(0, 37, 0, 0, ansi)) ExitProcess(67);
+    for (unsigned i = 0; i < 260; ++i) {
+        if (ansi[i] != second[i]) ExitProcess(68);
+        if (!ansi[i]) break;
+    }
     CoTaskMemFree(second);
     WCHAR *result = legacy;
     if (SHGetKnownFolderPath(unknown, 0, 0, &result) != 0x80070002 || result)
