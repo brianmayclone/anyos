@@ -93,6 +93,23 @@ static int panel(void) {
     return 0;
 }
 
+// Only run on the disposable desktop image with /picker/input.txt.
+static int picker(void) {
+    [NSApplication sharedApplication];
+    NSURL *folder = [NSURL fileURLWithPath:@"/picker"];
+    NSOpenPanel *open = NSOpenPanel.openPanel;
+    open.directoryURL = folder;
+    open.allowedFileTypes = @[@"txt"];
+    if ([open runModal] != NSModalResponseOK) return 41;
+    if (![open.URL.path isEqual:@"/picker/input.txt"]) return 42;
+    NSSavePanel *save = NSSavePanel.savePanel;
+    save.directoryURL = folder;
+    save.nameFieldStringValue = @"report.txt";
+    if ([save runModal] != NSModalResponseOK) return 43;
+    if (![save.URL.path isEqual:@"/picker/report.txt"]) return 44;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
@@ -100,6 +117,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "gcd")) result = gcd();
         if (!strcmp(argv[1], "session")) result = session();
         if (!strcmp(argv[1], "panel")) result = panel();
+        if (!strcmp(argv[1], "picker")) result = picker();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }
