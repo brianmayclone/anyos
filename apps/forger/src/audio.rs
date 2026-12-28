@@ -23,7 +23,7 @@ const PACE: f32 = 2.1;
 pub struct Sound {
     mixer: Mixer,
     ready: Vec<i16>,
-    random: Random,
+    pub random: Random,
     available: bool,
     look_again: u32,
     /// Where the ears are and what is right of them.
@@ -51,8 +51,13 @@ pub struct Sound {
     fire: f32,
     /// Part of the sky that is covered above the player.
     inside: f32,
+    /// How much rock gives sounds back, 0 to 1.
+    hall: f32,
     /// What a radiation counter would show here.
     pub rays: f32,
+    /// Where the ears were when crickets last heard steps, and when.
+    crept: V3,
+    moved: u32,
     then: u32,
     playing: bool,
 }
@@ -99,7 +104,10 @@ impl Sound {
             water: 0.0,
             fire: 0.0,
             inside: 0.0,
+            hall: 0.0,
             rays: 0.0,
+            crept: [0.0; 3],
+            moved: now,
             then: now,
             playing: false,
         }
@@ -108,7 +116,7 @@ impl Sound {
     /// Something close to the ears.
     pub fn near(&mut self, sound: &[Layer], volume: f32) {
         let speed = 1.0 + self.random.around(0.08);
-        self.mixer.play(sound, Place { volume, side: 0.0, speed });
+        self.play(sound, Place { volume, side: 0.0, speed });
     }
 
     /// Something in the world. `reach` is where it has half its volume.
@@ -121,7 +129,24 @@ impl Sound {
         }
         let side = dot(way, self.right) / far.max(1.0);
         let speed = 1.0 + self.random.around(0.1);
-        self.mixer.play(sound, Place { volume, side, speed });
+        self.play(sound, Place { volume, side, speed });
+    }
+
+    /// Halls and passages give everything back, later and duller.
+    fn play(&mut self, sound: &[Layer], place: Place) {
+        self.mixer.play(sound, place);
+        if self.hall < 0.15 {
+            return;
+        }
+        for (late, share, side) in [(0.13, 0.3, -0.5), (0.31, 0.17, 0.6), (0.58, 0.08, -0.2)] {
+            let volume = place.volume * share * self.hall;
+            if volume < 0.012 {
+                break;
+            }
+            let late = late * (0.55 + self.hall * 0.6);
+            let back: Vec<Layer> = sound.iter().map(|l| Layer { delay: l.delay + late, band: (l.band.0, l.band.1.min(2600.0)), attack: l.attack + 0.008, ..*l }).collect();
+            self.mixer.play(&back, Place { volume, side: (place.side * 0.4 + side).clamp(-1.0, 1.0), ..place });
+        }
     }
 
     pub fn explosion(&mut self, pos: V3) {
@@ -344,6 +369,8 @@ fn creatures(a: &mut Sound, s: &GameState, dt: f32) {
             Species::Spider if c.nature.rears => 0.9,
             Species::Spider if c.nature.angry => 5.0,
             Species::Spider => 60.0,
+            Species::Bat if c.roosts() => 90.0,
+            Species::Bat => 1.6,
             _ => 22.0,
         };
         if a.random.unit() < dt / pause {
@@ -496,16 +523,47 @@ fn sky(a: &mut Sound, s: &GameState, now: u32, dt: f32) {
     let dark = crate::rest::dark(crate::clock::hour(now));
     let calm = !s.settings.weather || w.fall < 0.15;
     let mild = !s.settings.weather || w.cold() < 0.3;
-    if calm && mild && a.inside < 0.7 && a.random.unit() < dt / if dark { 1.6 } else { 4.5 } {
-        let song = if dark { sounds::CRICKET } else { sounds::BIRDS[a.random.next() as usize % 3] };
-        let volume = (0.35 + a.random.unit() * 0.65) * (1.0 - a.inside);
-        let side = a.random.around(1.0);
-        let speed = 0.85 + a.random.unit() * 0.35;
-        a.mixer.play(song, Place { volume, side, speed });
+    if calm && mild && a.inside < 0.7 && a.random.unit() < dt / if dark { 0.7 } else { 4.5 } {
+        if dark {
+            cricket(a, s, now);
+        } else {
+            let song = sounds::BIRDS[a.random.next() as usize % 3];
+            let volume = (0.35 + a.random.unit() * 0.65) * (1.0 - a.inside);
+            let side = a.random.around(1.0);
+            let speed = 0.85 + a.random.unit() * 0.35;
+            a.mixer.play(song, Place { volume, side, speed });
+        }
+    }
+    if let Some((pos, _)) = s.renderer.movers.insects.hum(a.pos).filter(|_| a.random.unit() < dt * 2.6) {
+        a.at(sounds::HUM, pos, 0.3, 3.0);
+    }
+    let angry = s.sim.plants.bees.angry.iter().map(|b| crate::sim::middle(b.0)).find(|p| length(sub(*p, a.pos)) < 14.0);
+    if let Some(pos) = angry.filter(|_| a.random.unit() < dt * 1.6) {
+        a.at(sounds::SWARM, pos, 0.8, 6.0);
     }
     if a.fire > 0.05 && a.random.unit() < dt * 5.0 {
         let volume = a.fire * a.random.unit();
         a.near(sounds::CRACKLE, volume);
+    }
+}
+
+/// One cricket sings from its place in the grass. Those near somebody who
+/// walks are silent, and stay so for a while.
+fn cricket(a: &mut Sound, s: &GameState, now: u32) {
+    let (sin, cos) = sin_cos(a.random.unit() * core::f32::consts::TAU);
+    let far = 5.0 + a.random.unit() * 17.0;
+    // Everyone has a place of its own.
+    let [x, z] = [a.pos[0] + cos * far, a.pos[2] + sin * far].map(|v| (floor(v).div_euclid(4)) * 4 + 2);
+    let y = s.sim.world.top(x, z);
+    let pos = [x as f32, y as f32 + 1.0, z as f32];
+    let near = length(sub(pos, a.pos));
+    if length(sub(a.pos, a.crept)) > 1.5 {
+        (a.crept, a.moved) = (a.pos, now);
+    }
+    let hush = if now.wrapping_sub(a.moved) < 5000 { 9.0 } else { 3.5 };
+    if s.sim.world.get_block(x, y, z) == block::GRASS && near > hush {
+        let volume = (0.45 + a.random.unit() * 0.55) * (1.0 - a.inside);
+        a.at(sounds::CRICKET, pos, volume, 12.0);
     }
 }
 
@@ -530,7 +588,7 @@ fn look_around(a: &mut Sound, s: &GameState) {
             seen += 1;
             covered += (world.top(x + dx, z + dz) > y) as i32;
             for dy in -2..=2 {
-                if world.get_block(x + dx, y + dy, z + dz) == block::TORCH {
+                if matches!(world.get_block(x + dx, y + dy, z + dz), block::TORCH | block::LAVA) {
                     fire = fire.max(1.0 / (1.0 + (dx * dx + dy * dy + dz * dz) as f32 * 0.35));
                 }
             }
@@ -543,6 +601,14 @@ fn look_around(a: &mut Sound, s: &GameState) {
     // Hidden stone moves the needle a little, a core a lot.
     a.rays = (s.sim.reactors.rays(a.pos) + crate::sim::science::sense(world, a.pos) * 0.3).min(1.0);
     (a.water, a.fire, a.inside) = (water, fire, covered as f32 / seen as f32);
+    // Only rock answers, and only from some way off.
+    a.hall = if a.inside > 0.9 && crate::life::spider::buried(world, a.pos) {
+        let ways = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [1, 0, 1], [-1, 0, -1]];
+        let far = ways.map(|w| (1..20).find(|d| world.is_solid(x + w[0] * d, y + w[1] * d, z + w[2] * d)).unwrap_or(20));
+        (far.iter().sum::<i32>() as f32 / 56.0).min(1.0)
+    } else {
+        0.0
+    };
 }
 
 fn surroundings(a: &mut Sound, s: &GameState, loud: f32) {

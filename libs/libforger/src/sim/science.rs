@@ -67,7 +67,7 @@ pub fn reveal(world: &mut World, at: Cell) {
     }
     for side in SIDES {
         let [x, y, z] = step(at, side);
-        if world.get_block(x, y, z) == block::STONE && !world.modifications.contains_key(&(x, y, z)) && glows(world.seed, [x, y, z]) {
+        if matches!(world.get_block(x, y, z), block::STONE | block::LIMESTONE) && !world.modifications.contains_key(&(x, y, z)) && glows(world.seed, [x, y, z]) {
             world.set_block(x, y, z, block::PITCH);
         }
     }

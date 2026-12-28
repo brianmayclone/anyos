@@ -316,7 +316,9 @@ An endless land with villages, weather and seasons, drawn through libgl
   waits at the first one, the fourth stop is some twenty minutes away
 - The bag has a search (Tab or a click) on every page, which also finds recipes by
   what they need, and shows all, only what is there or can be made, or only the
-  rest. Names that are too long for their cell run through
+  rest. Names that are too long for their cell run through. Its edges can be pulled
+  to another size, which is kept. A recipe tells in brackets how many of the thing
+  are there already, and below the mouse what it takes and how much of that there is
 - Steam engines, carriages and goods wagons on rails, rafts, carts and ships
   with sails that pull with a turning wind
 - Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk
@@ -394,6 +396,20 @@ An endless land with villages, weather and seasons, drawn through libgl
   3D graphics card, can be switched off)
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
+- Flowers: fourteen kinds, each in its own country, for example edelweiss in high
+  mountains and irises at the shore. They can be picked, planted and multiplied with
+  fertilizer. Two of them make dye, dyes mix, and dye colours wool. Worlds from before
+  get flowers and nests by and by, never under or in something built
+- Bees: wild nests at oaks and beehives of planks and hay. They fill up to three
+  combs where flowers grow nearby and rest at night, in rain and in winter. A right
+  click takes honey, which heals, and wax for candles. Without a burning campfire
+  close by they sting. Wheat within ten blocks grows a quarter faster. They multiply:
+  in spring a full hive divides into a free one within 14 blocks, and an insect net
+  takes a swarm from a hive with two combs or more for a new one
+- Small insects: butterflies, dragonflies and midges over water, moths at lamps and
+  fireflies on summer nights, none in rain, storm or cold. Fish bite more often under
+  midges. A net catches fireflies, three of them and a glass make a lantern. Crickets
+  sing in the grass and fall silent when somebody comes near
 - Plants: soil turned with the pickaxe, wheat that wants water, light and warmth,
   bread from the campfire, saplings that become trees, grass and woods that
   spread by themselves
@@ -442,7 +458,7 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Commands: `/` opens a line that lists what fits while you type. Tab completes,
   the arrow keys up and down bring back earlier commands. `/time 7:30` (or
   `morning`, `noon`, `evening`, `night`), `/weather clear|cloudy|rain|storm`,
-  `/tp X Z`, `/tp X Y Z`, `/tp NAME`, `/tp start`, `/give THING [COUNT] [NAME]`
+  `/tp X Z`, `/tp X Y Z`, `/tp NAME`, `/tp start`, `/tp volcano`, `/erupt`, `/give THING [COUNT] [NAME]`
   with the names of things in your language, and the orders of a server. Alone
   and as the host of a game you may use all of them. Guests may only use `/who`
   and `/help`, until the owner trusts them: `/trust NAME`, on a server without a
@@ -452,6 +468,21 @@ An endless land with villages, weather and seasons, drawn through libgl
   away or ban each other
 - The campaign with several players: one story for all, told by the host or a
   server. Everybody has talks and races of their own, answers count for all
+- New worlds have volcanoes and, deep below them, lakes of lava. A volcano
+  wakes up by itself about every twenty minutes, or with `/erupt`:
+  it rumbles, fills its crater, throws glowing lumps and lets lava run down one
+  side. Lava flows slowly, burns whoever is in it, lights what can burn and
+  cools to basalt; water turns it to obsidian or basalt. Older worlds and the campaign keep
+  their land and have none
+- New worlds have caves of limestone that reach far and hang together: shafts,
+  crevices, dripstone, ice in the north, lakes that run dry when somebody digs
+  into them, flooded passages, crystals, old fireplaces with paintings, graves
+  and the bones of bears. Bats, olms and blind fish live there. In some hollows
+  the air is bad: torches go out, and the breath gets short. Limestone makes
+  bricks, guano feeds plants
+- Survival: whoever dies reads of what, and how often it has happened in this
+  world, and comes back with a click or Enter. Everybody in the game reads it in
+  the chat, in their own language. The number also stands above the health
 - Worlds are saved with everything that stands and moves in them
 
 Grown ground has slopes, not steps: hills, dunes and shores are smooth, rock

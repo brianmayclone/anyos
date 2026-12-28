@@ -216,13 +216,23 @@ fn the_story_and_what_guests_own_come_back() {
     snapshot.story = story::Story::unpack(&told);
     let mut things = inventory::Inventory::new();
     things.gain(block::COAL_ORE, 60);
-    snapshot.guests.push(net::server::Absent { name: "Runa".into(), pos: [1.0, 80.0, 2.0], counts: things.counts_snapshot(), home: Some([3, 80, 3]) });
+    snapshot.guests.push(net::server::Absent { name: "Runa".into(), pos: [1.0, 80.0, 2.0], counts: things.counts_snapshot(), home: Some([3, 80, 3]), deaths: 4, dead: true });
     assert!(save_world_snapshot(&snapshot));
     let back = load_world(&summary.id).unwrap();
     assert_eq!(back.story.map(|s| s.pack()), Some(told));
     let runa = &back.guests[0];
     assert_eq!((runa.name.as_str(), runa.pos, runa.home), ("Runa", [1.0, 80.0, 2.0], Some([3, 80, 3])));
     assert_eq!(runa.counts, things.counts_snapshot());
+    assert_eq!((runa.deaths, runa.dead), (4, true));
+    // Whoever leaves while dead reads of it again.
+    snapshot.player.vitals.deaths = 3;
+    snapshot.player.vitals.dead = Some(survival::Cause::Lava);
+    assert!(save_world_snapshot(&snapshot));
+    let vitals = load_world(&summary.id).unwrap().player.vitals;
+    assert_eq!((vitals.deaths, vitals.dead), (3, Some(survival::Cause::Lava)));
+    snapshot.player.vitals.rescue();
+    assert!(save_world_snapshot(&snapshot));
+    assert_eq!(load_world(&summary.id).unwrap().player.vitals.dead, None);
 }
 
 #[test]

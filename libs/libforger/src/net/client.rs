@@ -10,7 +10,9 @@ use crate::block;
 use crate::life::Creature;
 use crate::math::*;
 use crate::physics::bodies::{Body, Cube, Kind};
+use crate::sim::volcano::Awake;
 use crate::sim::Sim;
+use crate::survival::Cause;
 use crate::world::World;
 
 /// Seconds between two reports of the own place.
@@ -43,7 +45,11 @@ pub enum News {
     /// The world is known, begin to play here.
     Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Supplies([u16; block::KINDS]),
-    Strike { damage: f32, from: V3 },
+    Strike { damage: f32, from: V3, cause: Cause },
+    /// Somebody else has died.
+    Died { name: String, cause: Cause },
+    /// How often this player has died here before.
+    Deaths(u32),
     Teleport(V3),
     Hour(f32),
     Night { lies: bool, night: crate::rest::Night },
@@ -218,7 +224,9 @@ impl Client {
                 (ice.holes, ice.strains, ice.breaks) = (holes, strains, breaks);
                 ice.changes += 1;
             }
-            ToGuest::Strike { damage, from } => news.push(News::Strike { damage, from }),
+            ToGuest::Strike { damage, from, cause } => news.push(News::Strike { damage, from, cause }),
+            ToGuest::Died { name, cause } => news.push(News::Died { name, cause }),
+            ToGuest::Deaths(n) => news.push(News::Deaths(n)),
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
             ToGuest::Chat { from, text } => news.push(News::Said { from, text }),
             ToGuest::Ride { body, seat } => {
@@ -276,6 +284,10 @@ impl Client {
                 sim.archery.arrows = arrows;
                 sim.archery.draws.retain(|d| d.0 == own);
                 sim.archery.draws.extend(draws.into_iter().map(|(id, pull)| (id, crate::archery::held_for(pull as f32 / 255.0))));
+            }
+            ToGuest::Volcanoes(all) => {
+                let lines = &sim.world.lines;
+                sim.volcanoes.awake = all.into_iter().filter_map(|([x, z], age)| Some(Awake { of: lines.volcano(x, z)?, age })).collect();
             }
             ToGuest::Flames { fire, spits } => {
                 sim.fire.flames = fire.into_iter().map(|(c, size)| (c, crate::fire::Flame::shown(size as f32 / 255.0))).collect();
@@ -377,6 +389,7 @@ impl Client {
         sim.world.sparks.clear();
         sim.world.loosened.clear();
         sim.world.undermined.clear();
+        sim.world.stirred.clear();
         sim.weather.step(dt, true);
         sim.soak(&[], dt);
         self.beat -= dt;

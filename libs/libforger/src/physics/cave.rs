@@ -39,7 +39,7 @@ fn at(world: &World, [x, y, z]: Cell) -> block::Id {
 fn span(id: block::Id) -> Option<i32> {
     match id {
         block::GRASS | block::DIRT | block::CLAY | block::SNOW => Some(1),
-        block::STONE | block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::SANDSTONE => Some(2),
+        block::STONE | block::LIMESTONE | block::FLOWSTONE | block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::SANDSTONE | block::BASALT => Some(2),
         _ => None,
     }
 }
@@ -48,7 +48,7 @@ fn span(id: block::Id) -> Option<i32> {
 fn roof(world: &World, cell: Cell) -> Option<i32> {
     let [x, y, z] = cell;
     let below = [x, y - 1, z];
-    let dug = |c: Cell| world.modifications.get(&(c[0], c[1], c[2])).is_some_and(|&id| !block::is_solid(id) && id != block::WATER);
+    let dug = |c: Cell| world.modifications.get(&(c[0], c[1], c[2])).is_some_and(|&id| !block::is_solid(id) && !matches!(id, block::WATER | block::LAVA));
     if world.modifications.contains_key(&(x, y, z)) || !dug(below) {
         return None;
     }

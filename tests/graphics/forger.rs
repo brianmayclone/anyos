@@ -26,6 +26,16 @@ use inventory::{Inventory, MATERIALS};
 use survival::{Clock, Vitals};
 
 #[test]
+fn the_wheel_reaches_empty_slots_while_the_bag_is_open() {
+    let mut inv = Inventory::new();
+    inv.step_slot(-1);
+    assert_eq!(inv.selected_slot(), 8);
+    inv.step_slot(1);
+    inv.step_slot(1);
+    assert_eq!((inv.selected_slot(), inv.selected_block()), (1, None));
+}
+
+#[test]
 fn full_palette_rebind_and_wheel() {
     let mut inv = Inventory::new();
     for b in MATERIALS {
@@ -106,8 +116,13 @@ fn ground_fall_water_and_rescue() {
         }
     }
     assert!(v.health <= 0.0);
+    assert_eq!((v.deaths, v.dead), (1, Some(survival::Cause::Drowned)));
+    // Nobody dies twice, and nothing heals or hurts the dead.
+    v.hurt(50.0, survival::Cause::Wolf);
+    assert!((0..600).all(|_| !v.step(-40.0, true, false, false)));
+    assert_eq!((v.deaths, v.dead, v.health), (1, Some(survival::Cause::Drowned), 0.0));
     v.rescue();
-    assert_eq!(v.rescues, 1);
+    assert_eq!((v.deaths, v.dead), (1, None));
     assert_eq!(v.health, 100.0);
     assert_eq!(v.breath.air, diving::LUNGS);
     let mut free = Vitals::new(false);

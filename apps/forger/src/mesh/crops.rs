@@ -18,7 +18,7 @@ fn leaf(out: &mut Vec<f32>, points: &[(V3, [f32; 2], f32)], normal: V3) {
 }
 
 /// A strip that gets narrower from `a` to `b`.
-fn blade(out: &mut Vec<f32>, a: V3, b: V3, side: V3, wide: [f32; 2], light: [f32; 2], tile: block::Id) {
+pub(super) fn blade(out: &mut Vec<f32>, a: V3, b: V3, side: V3, wide: [f32; 2], light: [f32; 2], tile: block::Id) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);
     let normal = normalize(add([0.0, 1.0, 0.0], scale(sub(b, a), 0.4)));
     let at = |p: V3, k: f32| add(p, scale(side, k));
@@ -35,6 +35,7 @@ pub fn plant(out: &mut Vec<f32>, cell: [i32; 3], id: block::Id) {
         return wheat(out, cell, stage);
     }
     match id {
+        id if block::is_flower(id) => super::flowers::flower(out, cell, id, &|_, _| cell[1] as f32),
         block::FIELD | block::WET_FIELD => field(out, cell, id == block::WET_FIELD),
         block::SAPLING | block::YOUNG_OAK => oak(out, cell, id == block::YOUNG_OAK),
         _ => pine(out, cell, id == block::YOUNG_PINE),

@@ -116,7 +116,7 @@ pub fn think(
             super::dread::hold(c, world, wish)
         }
         // They have rules of their own.
-        Species::Spider => Wish::default(),
+        Species::Spider | Species::Bat | Species::Olm | Species::Blindfish => Wish::default(),
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, lore, litter, random, deeds, fights, dt),
     }
@@ -312,7 +312,7 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, nigh
         if c.mind.strike <= 0.0 {
             c.mind.strike = 1.6;
             c.mind.hits += 1;
-            deeds.push(Deed::Strike { person: who.id, damage: super::dread::blow(nights), from: c.pos });
+            deeds.push(Deed::Strike { person: who.id, damage: super::dread::blow(nights), from: c.pos, by: c.species });
         }
         return Wish { look: Some(to), ..Wish::default() };
     }

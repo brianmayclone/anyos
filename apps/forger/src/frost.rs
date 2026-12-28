@@ -3,7 +3,7 @@
 use crate::audio::sounds;
 use crate::math::{length, sub};
 use crate::state::GameState;
-use crate::survival::STEP;
+use crate::survival::{Cause, STEP};
 use crate::world::ice::Hole;
 use anyos_std::i18n::t;
 
@@ -31,7 +31,7 @@ pub fn step(s: &mut GameState, wet: bool) {
     let cold = s.sim.weather.cold();
     let icy = chills(cold, wet, s.vitals.breath.worn);
     if icy && s.vitals.survival {
-        s.vitals.health -= CHILL * STEP;
+        s.vitals.hurt(CHILL * STEP, Cause::Cold);
         s.vitals.recovering = s.vitals.recovering.max(2.0);
     }
     if icy && !core::mem::replace(&mut s.frost.chilled, true) {

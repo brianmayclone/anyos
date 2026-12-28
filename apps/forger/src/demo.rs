@@ -34,6 +34,8 @@ pub mod cave;
 #[cfg(feature = "scenes")]
 pub mod chapel;
 #[cfg(feature = "scenes")]
+pub mod karst;
+#[cfg(feature = "scenes")]
 pub mod checks;
 #[cfg(feature = "scenes")]
 pub mod chemistry;
@@ -63,6 +65,8 @@ pub mod flood;
 pub mod fog;
 #[cfg(feature = "scenes")]
 pub mod garden;
+#[cfg(feature = "scenes")]
+pub mod meadow;
 #[cfg(feature = "scenes")]
 pub mod glasshouse;
 #[cfg(feature = "scenes")]
@@ -129,6 +133,8 @@ pub mod tour;
 pub mod village;
 #[cfg(feature = "scenes")]
 pub mod way;
+#[cfg(feature = "scenes")]
+pub mod volcano;
 #[cfg(feature = "scenes")]
 pub mod wildfire;
 #[cfg(feature = "scenes")]

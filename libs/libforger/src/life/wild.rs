@@ -135,7 +135,7 @@ pub(super) fn beware(c: &mut Creature, world: &World, people: &[Person], steps: 
             if far < 1.4 {
                 if c.mind.strike <= 0.0 {
                     c.mind.strike = 1.4;
-                    deeds.push(Deed::Strike { person: who.id, damage: 16.0, from: c.pos });
+                    deeds.push(Deed::Strike { person: who.id, damage: 16.0, from: c.pos, by: c.species });
                 }
                 return Some(Wish { look: Some(sub(who.pos, c.pos)), ..Wish::default() });
             }
@@ -180,6 +180,7 @@ pub fn spoils(species: Species) -> &'static [(block::Id, u16)] {
         Species::Boar => &[(block::MEAT, 4), (block::HIDE, 1)],
         Species::Wolf => &[(block::HIDE, 2)],
         Species::Spider => &[(block::ROPE, 1)],
+        Species::Blindfish => &[(block::FISH, 1)],
         Species::Shaggy => &[(block::MEAT, 4), (block::HIDE, 2)],
         Species::Woolly => &[(block::MEAT, 2)],
         Species::Hen => &[(block::MEAT, 1), (block::FEATHER, 3)],

@@ -307,6 +307,7 @@ fn a_hostile_server_cannot_harm_a_guest() {
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
         ToGuest::Supplies([3; block::KINDS]).encode(),
         ToGuest::Flames { fire: vec![([1, 70, -3], 200)], spits: vec![([4, 70, -3], block::FISH, 90)] }.encode(),
+        ToGuest::Volcanoes(vec![([1200, -640], 61.5), ([-900, 40], 0.0)]).encode(),
         ToGuest::Labs {
             vessels: vec![([1, 80, 2], lab::Vessel { stuff: [(lab::Stuff::Acid, 2.0), (lab::Stuff::Water, 5.0)].into(), heat: 60.0, burner: 1, fizz: 0.5 })],
             acid: vec![[2, 80, 2]],
@@ -348,7 +349,9 @@ fn every_message_survives_the_way() {
         ToGuest::Edits(vec![([1, 80, -2], block::SAIL + 3), ([1, 81, -2], block::CHEST)]),
         ToGuest::Body { id: 2, pivot: [0.0; 3], tips: None, parts: vec![([0, 80, 0], block::SAIL + 1)] },
         ToGuest::Things(vec![Thing { key: 9, item: true, id: block::SAIL, pos: [5.0; 3], turn: [0; 6] }]),
-        ToGuest::Strike { damage: 4.0, from: [1.0; 3] },
+        ToGuest::Strike { damage: 4.0, from: [1.0; 3], cause: survival::Cause::Wolf },
+        ToGuest::Died { name: "Zoë".into(), cause: survival::Cause::Boar },
+        ToGuest::Deaths(70_000),
         ToGuest::Left(4),
         ToGuest::Ice { holes: vec![world::ice::Hole { at: [1.5, -7.0], wide: 1.25, cm: 2.0 }], strains: vec![world::ice::Strain { person: 2, at: [3.0, 4.0], by: 0.5 }], breaks: 3 },
         ToGuest::Word(life::learn::Word::Watched),
@@ -1065,6 +1068,38 @@ fn a_guest_who_was_struck_down_is_left_alone_for_a_while() {
     assert!(hits(&mut g, 8.0) > 0, "not for ever");
 }
 
+#[test]
+fn everybody_reads_who_has_died_and_the_dead_are_left_alone() {
+    let mut g = game(true);
+    let (a, b) = (g.join("Ada"), g.join("Bo"));
+    let died = |g: &Game, who: usize| g.guests[who].news.iter().filter(|n| matches!(n, News::Died { .. })).cloned().collect::<Vec<_>>();
+    let mortal = |g: &Game| g.server.people().map(|p| p.mortal).collect::<Vec<_>>();
+    for _ in 0..2 {
+        // The second one does not count, nobody dies twice.
+        g.guests[a].client.send(ToServer::Died(survival::Cause::Wolf));
+    }
+    g.run(5);
+    assert_eq!(died(&g, b), [News::Died { name: "Ada".into(), cause: survival::Cause::Wolf }]);
+    assert!(died(&g, a).is_empty(), "the own death is known already");
+    let told = g.server.news.iter().filter(|n| matches!(n, (name, net::server::Notice::Died(survival::Cause::Wolf)) if name == "Ada")).count();
+    assert_eq!((told, g.server.guests[0].deaths, mortal(&g)), (1, 1, vec![false, true]));
+    g.server.died(net::server::HOST, "Host", survival::Cause::Fall);
+    g.run(5);
+    assert_eq!((died(&g, a).len(), died(&g, b).len()), (1, 2));
+    // Whoever leaves while dead comes back at the first place.
+    g.server.guests[0].pos = [300.0, -20.0, 300.0];
+    g.guests[a].pos = [300.0, -20.0, 300.0];
+    let link = g.guests[a].link;
+    g.server.close(link);
+    let again = g.join("Ada");
+    let ada = g.server.find("Ada").unwrap();
+    assert_eq!((ada.deaths, ada.dead), (1, false));
+    let start: V3 = g.sim.world.spawn().into();
+    assert!(length(sub(ada.pos, start)) < 1.0, "{:?} is not {:?}", ada.pos, start);
+    assert!(g.guests[again].news.contains(&News::Deaths(1)));
+    assert_eq!(mortal(&g), [true, true]);
+}
+
 fn thing(name: &str) -> Option<block::Id> {
     ["Stein", "Alte Kiste"].iter().zip([block::STONE, block::BRICK]).find(|(n, _)| **n == name).map(|(_, id)| id)
 }
@@ -1083,12 +1118,12 @@ fn commands_are_understood() {
     assert_eq!(ok("give Stein"), Command::Give { id: block::STONE, count: 1, to: None });
     assert_eq!(ok("give Alte Kiste 5 Runa vom Berg"), Command::Give { id: block::BRICK, count: 5, to: Some("Runa vom Berg".into()) });
     assert_eq!(ok("ban Runa vom Berg"), Command::Order(O::Ban("Runa vom Berg".into())));
-    for text in ["help", "time 23:59", "time 0:07", "weather clear", "tp start", "tp Ada", "tp 1.5 80 -3", "tp 7 9", "give Stein 64", "give Stein 3 Ada B", "who", "trust Ada"] {
+    for text in ["help", "time 23:59", "time 0:07", "weather clear", "tp start", "tp volcano", "erupt", "tp Ada", "tp 1.5 80 -3", "tp 7 9", "give Stein 64", "give Stein 3 Ada B", "who", "trust Ada"] {
         // On the other side nobody knows the names of this language.
         assert_eq!(read(&ok(text).write(), &|_| None).unwrap(), ok(text), "{text}");
     }
     for text in ["", "fly", "time", "time 24", "time 7:60", "time -1", "time +7", "weather hot", "tp", "tp nan 3", "tp inf 0", "tp 1e9 0", "tp 0 300 0", "give", "give Gold", "give Stein 0",
-        "give Stein 1000", "give Stein -1", "give #65535", "give #0", "give Stein Ada", "kick", "stop now", "help me"] {
+        "give Stein 1000", "give Stein -1", "give #65535", "give #0", "give Stein Ada", "kick", "stop now", "help me", "erupt now"] {
         assert!(read(text, &thing).is_err(), "{text}");
     }
 }
@@ -1103,7 +1138,7 @@ fn every_command_has_a_rank() {
     for text in ["stop", "trust Ada", "distrust Ada"] {
         assert_eq!(rank(text), Rank::Owner);
     }
-    for text in ["time 7", "weather rain", "tp start", "give Stein", "say x", "save", "kick A", "ban A", "pardon A", "forget A"] {
+    for text in ["time 7", "weather rain", "tp start", "tp volcano", "erupt", "give Stein", "say x", "save", "kick A", "ban A", "pardon A", "forget A"] {
         assert_eq!(rank(text), Rank::Trusted, "{text}");
     }
     assert_eq!(fitting("").count(), LIST.len());
@@ -1181,6 +1216,30 @@ fn commands_do_what_they_say() {
     run(&mut g, ada, "weather rain");
     assert_eq!(g.sim.weather.kind, weather::Kind::Rain);
     assert_eq!(g.guests[b].sim.weather.kind, weather::Kind::Rain);
+}
+
+#[test]
+fn a_guest_goes_to_a_volcano_and_sees_it_erupt() {
+    use net::commands::*;
+    use sim::volcano::{Stage, RUMBLES};
+    let mut world = World::with_land(164, land::NEWEST);
+    world.ensure_chunks_around(0, 0, 3);
+    world.hosting = true;
+    let mut g = Game { server: Server::new(true, 600, Some("Host".into())), sim: Sim::new(world), guests: Vec::new(), hour: 9.0 };
+    let a = g.join("Ada");
+    let ada = g.server.guests[0].id;
+    for text in ["tp volcano", "erupt"] {
+        let host = Host { name: "Host", at: [5.5, 90.0, 5.5], lies: false };
+        carry_out(&read(text, &thing).unwrap(), ada, Some(host), &mut g.sim, Some(&mut g.server));
+        g.guests[a].pos = g.server.guests[0].pos;
+        g.run(5);
+    }
+    g.run(((RUMBLES + 3.0) / DT) as usize);
+    let (here, there) = (&g.sim.volcanoes.awake, &g.guests[a].sim.volcanoes.awake);
+    assert_eq!((here.len(), there.len()), (1, 1));
+    assert_eq!((here[0].stage(), there[0].stage()), (Stage::Erupts, Stage::Erupts));
+    assert_eq!(here[0].of.pos, there[0].of.pos);
+    assert!((here[0].age - there[0].age).abs() < 1.5);
 }
 
 #[test]

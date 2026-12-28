@@ -16,6 +16,8 @@ pub mod shell;
 pub mod plant;
 #[path = "sim/ring.rs"]
 pub mod ring;
+#[path = "sim/grotto.rs"]
+mod grotto;
 #[path = "sim/torches.rs"]
 pub mod torches;
 #[path = "sim/firebox.rs"]
@@ -28,6 +30,8 @@ mod traction;
 mod turbines;
 #[path = "sim/science.rs"]
 pub mod science;
+#[path = "sim/volcano.rs"]
+pub mod volcano;
 
 use crate::archery::{self, Archery};
 use crate::angling::{fish, Angling, News, Quarry};
@@ -36,9 +40,12 @@ use crate::circuit::{Circuit, AHEAD};
 use crate::world::cover::Cover;
 use crate::physics::{blast, cave, gale, overhead, rail, train::Rails};
 use crate::physics::craft::Refusal;
+use crate::survival::Cause;
 use crate::weather::Weather;
 use crate::fire::{self, Air, Fire};
 use crate::hearth::{self, Hearths};
+use crate::plants::bees::Bees;
+use crate::plants::swarm::{self, Mood};
 use crate::plants::{self, Climate, Plants};
 use crate::lab::{self, concrete::Casts, uses::{self, Uses}, Labs};
 use crate::life::learn::{lesson::aim, Act, Word};
@@ -58,6 +65,8 @@ pub struct Sim {
     pub rails: Rails,
     traction: traction::Traction,
     torches: torches::Torches,
+    /// Seconds until bad air is looked for again.
+    stuffy: f32,
     pub weather: Weather,
     pub roofs: cave::Roofs,
     pub gale: gale::Gale,
@@ -65,6 +74,7 @@ pub struct Sim {
     pub rough: bool,
     pub angling: Angling,
     pub fire: Fire,
+    pub volcanoes: volcano::Volcanoes,
     pub hearths: Hearths,
     pub archery: Archery,
     pub labs: Labs,
@@ -75,6 +85,8 @@ pub struct Sim {
     /// Where wolves have eaten meat, until somebody has looked.
     pub baited: Vec<V3>,
     pub plants: Plants,
+    /// Hour of the day, the host keeps it up to date.
+    pub hour: f32,
     /// Places players have heard of.
     pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
     pub machines: crate::machines::Machines,
@@ -95,10 +107,21 @@ pub struct Sim {
     scorch: f32,
 }
 
+/// What somebody dies of whom this creature strikes.
+fn killer(by: Species) -> Cause {
+    match by {
+        Species::Husk => Cause::Husk,
+        Species::Wolf => Cause::Wolf,
+        Species::Spider => Cause::Spider,
+        Species::Boar => Cause::Boar,
+        _ => Cause::Unknown,
+    }
+}
+
 /// What a step does to players.
 #[derive(Clone, Copy, Debug)]
 pub enum Effect {
-    Strike { person: u32, damage: f32, from: V3 },
+    Strike { person: u32, damage: f32, from: V3, cause: Cause },
     Give { person: u32, id: block::Id, count: u16 },
     /// A helper wants something from the supplies, see `Life::supply`.
     Ask { helper: u32, person: u32, id: block::Id, count: u16 },
@@ -158,11 +181,11 @@ pub fn pieces(world: &World, id: block::Id, at: Cell, by: V3) -> Option<Vec<(Cel
         block::WATER_WHEEL if !works::axle_rests(world, at) => return None,
         _ => {}
     }
-    if block::is_sapling(id) && !plants::holds(id, world.get_block(at[0], at[1] - 1, at[2])) {
+    if (block::is_sapling(id) || block::is_flower(id)) && !plants::holds(id, world.get_block(at[0], at[1] - 1, at[2])) {
         return None;
     }
     // Small parts lie on the ground, furniture stands on it.
-    if (block::is_slim(id) || matches!(id, block::DOOR | block::BED | block::CHAIR | block::POLE | block::CAMPFIRE)) && !floor(at) {
+    if (block::is_slim(id) || matches!(id, block::DOOR | block::BED | block::CHAIR | block::POLE | block::CAMPFIRE | block::HIVE)) && !floor(at) {
         return None;
     }
     out.insert(0, (at, one));
@@ -227,7 +250,8 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON | block::GANTRY_HEAD..=block::SUBSTATION_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
+        let volcanoes = volcano::Volcanoes::new(&world);
+        Self { world, volcanoes, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), stuffy: 0.0, hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), hour: 12.0, charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -263,7 +287,7 @@ impl Sim {
                 let below = (0.5..14.0).contains(&(edge[1] as f32 - p.pos[1]));
                 let new = !hit.iter().any(|e| matches!(e, Effect::Strike { person, .. } if *person == p.id));
                 if below && x * x + z * z < 1.7 && new {
-                    hit.push(Effect::Strike { person: p.id, damage: 4.0, from: middle(edge) });
+                    hit.push(Effect::Strike { person: p.id, damage: 4.0, from: middle(edge), cause: Cause::Snow });
                 }
             }
         }
@@ -328,7 +352,7 @@ impl Sim {
                 cave::Sign::Falls(cells) => {
                     for p in people {
                         if let Some(cell) = cells.iter().find(|c| cave::below(**c, p.pos)) {
-                            out.push(Effect::Strike { person: p.id, damage: 28.0, from: middle(*cell) });
+                            out.push(Effect::Strike { person: p.id, damage: 28.0, from: middle(*cell), cause: Cause::Roof });
                         }
                     }
                     let hit: Vec<(u32, V3)> = self.life.creatures.iter().filter_map(|c| cells.iter().find(|r| cave::below(**r, c.pos)).map(|r| (c.id, middle(*r)))).collect();
@@ -347,6 +371,7 @@ impl Sim {
     fn settle(&mut self) {
         for _ in 0..64 {
             let Some(cell) = self.world.loosened.pop() else { return };
+            self.unhook(cell);
             self.let_go(cell);
         }
     }
@@ -377,7 +402,10 @@ impl Sim {
                 block::WATER_WHEEL => !works::axle_rests(&self.world, cell),
                 block::DOOR | block::BED if whole(&self.world, cell).len() < 2 => true,
                 block::POLE | block::GANTRY => whole(&self.world, cell).len() < MAST as usize,
-                block::CHAIR | block::BED | block::CAMPFIRE => !self.world.is_solid(x, y - 1, z),
+                block::CHAIR | block::BED | block::CAMPFIRE | block::HIVE | block::CANDLE | block::LANTERN => !self.world.is_solid(x, y - 1, z),
+                // Nests hang on the trunk of a tree.
+                block::NEST => ![[1, 0], [-1, 0], [0, 1], [0, -1]].iter().any(|s| self.world.get_block(x + s[0], y, z + s[1]) == block::WOOD_LOG),
+                id if block::is_flower(id) => !plants::holds(id, self.world.get_block(x, y - 1, z)),
                 _ => false,
             };
             if falls {
@@ -413,8 +441,8 @@ impl Sim {
             self.dig([x, y + 1, z], by);
         }
         self.take_down(at);
-        if matches!(id, block::STONE | block::DIRT | block::GRASS | block::SAND | block::GRAVEL
-            | block::CLAY | block::COBBLESTONE | block::IRON_ORE | block::GOLD_ORE | block::COAL_ORE | block::DIAMOND_ORE) {
+        if matches!(id, block::STONE | block::LIMESTONE | block::DIRT | block::GRASS | block::SAND | block::GRAVEL
+            | block::CLAY | block::COBBLESTONE | block::IRON_ORE | block::GOLD_ORE | block::COAL_ORE | block::DIAMOND_ORE | block::BASALT) {
             self.world.catch_rain(at, 0.0);
         }
         self.harvest(at, id);
@@ -431,13 +459,51 @@ impl Sim {
         let more: &[(block::Id, u16)] = match id {
             block::LEAVES if luck < 0.14 => &[(block::SAPLING, 1)],
             block::NEEDLES if luck < 0.14 => &[(block::PINE_SAPLING, 1)],
+            // Bones are ground, gypsum is burnt.
+            block::BONES => &[(block::FERTILIZER, 1)],
+            block::CRYSTAL => &[(block::CEMENT, 1)],
             block::GRASS if luck < 0.2 => &[(block::WHEAT, 1)],
             id if block::wheat(id) == Some(block::RIPE) => if luck < 0.5 { &[(block::WHEAT, 2), (block::HAY, 1)] } else { &[(block::WHEAT, 2)] },
             _ => &[],
         };
+        if let Some(combs) = block::combs(id) {
+            // Bees of a hive stay together, so the hive can be moved.
+            self.plants.bees.rouse(&self.world, at);
+            let swarm = block::item(id) == block::HIVE;
+            self.pour_honey(at, combs);
+            (0..swarm as u8).for_each(|_| self.bodies.drop_item(block::SWARM, middle(at)));
+        }
         for &(id, n) in more {
             (0..n).for_each(|_| self.bodies.drop_item(id, middle(at)));
         }
+    }
+
+    /// What is in so many full combs.
+    fn pour_honey(&mut self, at: Cell, combs: u8) {
+        let to = add(middle(at), [0.0, 0.4, 0.0]);
+        (0..combs).for_each(|_| self.bodies.drop_item(block::HONEY, to));
+        (0..combs / 2).for_each(|_| self.bodies.drop_item(block::WAX, to));
+    }
+
+    /// What small insects feel now.
+    pub fn mood(&self) -> Mood {
+        Mood { hour: self.hour, season: self.weather.season, cold: self.weather.cold(), fall: self.weather.fall, wind: { let [x, z] = self.weather.wind(); length([x, 0.0, z]) } }
+    }
+
+    /// Swing a net: a swarm out of a home of bees, or fireflies.
+    fn net(&mut self, at: Cell) -> Option<bool> {
+        let above = add(middle(at), [0.0, 1.0, 0.0]);
+        if block::combs(self.world.get_block(at[0], at[1], at[2])).is_some() {
+            if self.plants.bees.catch(&mut self.world, at) {
+                self.bodies.drop_item(block::SWARM, above);
+            }
+            return Some(false);
+        }
+        let swarm = swarm::reached(&self.world, above, swarm::Kind::Fireflies, &self.mood())?;
+        if self.plants.catches(swarm.seed) {
+            self.bodies.drop_item(block::GLOWWORM, above);
+        }
+        Some(false)
     }
 
     pub fn put(&mut self, at: Cell, id: block::Id, by: V3) -> bool {
@@ -521,11 +587,17 @@ impl Sim {
         out.extend(blasts);
         out.append(&mut hits);
         self.burn(people, dt, &mut out);
+        self.melt(people, dt, &mut out);
         self.shoot(people, dt, &mut out);
-        self.react(people, dt, &mut out);
+        self.react(people, dark, dt, &mut out);
         self.angling.quarry.clear();
+        self.angling.hatch.clear();
         if !self.angling.lines.is_empty() {
             self.angling.quarry.extend(self.life.quarries().map(|c| Quarry { id: c.id, pos: c.pos, half: c.size().0, tall: c.size().1, stage: c.nature.stage }));
+            let mood = self.mood();
+            let floats = self.angling.lines.iter().map(|l| l.float);
+            let near: Vec<V3> = floats.filter_map(|f| Some(swarm::reached(&self.world, f, swarm::Kind::Midges, &mood)?.pos)).collect();
+            self.angling.hatch = near;
         }
         let told = self.angling.step(&self.world, people, dt);
         for (id, way) in core::mem::take(&mut self.angling.pulls) {
@@ -586,7 +658,7 @@ impl Sim {
         if self.dose <= 0.0 && !self.reactors.units.is_empty() {
             self.dose = 1.0;
             let harm = |pos: V3| self.reactors.rays(pos) * 5.0;
-            out.extend(people.iter().map(|p| (p, harm(p.pos) * if self.shielded.contains(&p.id) { crate::survival::LEAKS } else { 1.0 })).filter(|h| h.1 > 0.05).map(|(p, damage)| Effect::Strike { person: p.id, damage, from: p.pos }));
+            out.extend(people.iter().map(|p| (p, harm(p.pos) * if self.shielded.contains(&p.id) { crate::survival::LEAKS } else { 1.0 })).filter(|h| h.1 > 0.05).map(|(p, damage)| Effect::Strike { person: p.id, damage, from: p.pos, cause: Cause::Rays }));
             let hurt: Vec<(u32, f32, V3)> = self.life.creatures.iter().map(|c| (c.id, harm(c.pos), c.pos)).filter(|h| h.1 > 0.2).collect();
             for (id, damage, pos) in hurt {
                 out.extend(self.hit(id, damage, add(pos, [0.3, 0.0, 0.2])));
@@ -674,6 +746,7 @@ impl Sim {
     fn burn(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
         let air = Air { wind: self.weather.wind(), wet: self.weather.wet.max(self.weather.snow), fall: self.weather.fall };
         self.drench(dt);
+        self.smother(people, dt);
         for sign in self.hearths.step(&mut self.world, air, dt) {
             match sign {
                 hearth::Sign::Done(cell, id) => self.bodies.drop_item(id, add(middle(cell), [0.0, 0.5, 0.0])),
@@ -703,7 +776,7 @@ impl Sim {
         self.scorch = 0.5;
         let camps = |pos: V3| self.world.hearths.iter().any(|c| length(sub(pos, add(middle(*c), [0.0, -0.5, 0.0]))) < 0.55);
         let heat = |pos: V3| self.fire.heat(pos).max(camps(pos) as u8 as f32 * 0.6);
-        out.extend(people.iter().filter(|p| heat(p.pos) > 0.3).map(|p| Effect::Strike { person: p.id, damage: heat(p.pos) * 7.0, from: add(p.pos, [0.0, -0.5, 0.0]) }));
+        out.extend(people.iter().filter(|p| heat(p.pos) > 0.3).map(|p| Effect::Strike { person: p.id, damage: heat(p.pos) * 7.0, from: add(p.pos, [0.0, -0.5, 0.0]), cause: Cause::Fire }));
         let hurt: Vec<(u32, f32, V3)> = self.life.creatures.iter().map(|c| (c.id, heat(c.pos), c.pos)).filter(|c| c.1 > 0.3).collect();
         for (id, heat, pos) in hurt {
             out.extend(self.hit(id, heat * 7.0, add(pos, [0.4, -0.3, 0.1])));
@@ -711,13 +784,13 @@ impl Sim {
     }
 
     /// Flasks that boil over, acid on stone and young trees.
-    fn react(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
+    fn react(&mut self, people: &[Person], dark: bool, dt: f32, out: &mut Vec<Effect>) {
         for sign in self.labs.step(&self.world, dt) {
             let (lab::Sign::Spills(at, _) | lab::Sign::Lost(at)) = sign;
             let from = add(middle(at), [0.0, 0.8, 0.0]);
             self.bodies.chips(block::GLASS, from, 6, 2.0);
             if matches!(sign, lab::Sign::Spills(_, true)) {
-                out.extend(people.iter().filter(|p| length(sub(add(p.pos, [0.0, 0.8, 0.0]), from)) < 2.4).map(|p| Effect::Strike { person: p.id, damage: 14.0, from }));
+                out.extend(people.iter().filter(|p| length(sub(add(p.pos, [0.0, 0.8, 0.0]), from)) < 2.4).map(|p| Effect::Strike { person: p.id, damage: 14.0, from, cause: Cause::Flask }));
             }
         }
         for [x, y, z] in self.casts.step(&self.world, self.weather.cold(), dt) {
@@ -729,6 +802,11 @@ impl Sim {
         for plants::Sign::Withers(at) in self.plants.step(&mut self.world, climate, &places, stands, dt) {
             self.take_down(at);
         }
+        self.plants.bees.step(&mut self.world, climate, dark, &places, dt);
+        // Bees do not get through a suit or armour.
+        let bare: Vec<(u32, V3)> = people.iter().filter(|p| p.mortal && !self.shielded.contains(&p.id) && !self.armoured.contains(&p.id)).map(|p| (p.id, p.pos)).collect();
+        let stings = self.plants.bees.stings(&self.world, &bare, dt);
+        out.extend(stings.into_iter().map(|(person, from)| Effect::Strike { person, damage: 4.0, from, cause: Cause::Bees }));
         for uses::Sign::Eaten(at, left) in self.uses.step(&self.world, dt) {
             let [x, y, z] = at;
             let id = self.world.get_block(x, y, z);
@@ -778,6 +856,7 @@ impl Sim {
         }
         let to = middle(at);
         let out = self.fire.douse(to, fire::bucket::SPLASH);
+        self.chill(at);
         self.quenched = self.quenched.saturating_add(out as u16);
         self.hearths.douse(&mut self.world, to, fire::bucket::SPLASH);
         self.bodies.chips(block::WATER, add(to, [0.0, 0.6, 0.0]), if out > 0 { 24 } else { 14 }, 2.6);
@@ -796,7 +875,9 @@ impl Sim {
             block::FUEL_ROD => return self.reactors.load(&self.world, at).then_some(true),
             block::DROPS | block::IRON if block::item(self.world.get_block(x, y, z)) == block::HEART => return self.rings.load(&self.world, at, hand).then_some(true),
             block::ACID => return self.uses.acid(&self.world, at).then_some(true),
-            block::FERTILIZER => return self.plants.fertilize(&mut self.world, at).then_some(true),
+            block::FERTILIZER | block::GUANO => return self.plants.fertilize(&mut self.world, at).then_some(true),
+            block::NET => return self.net(at),
+            block::SWARM => return Bees::settle(&mut self.world, at).then_some(true),
             block::PICKAXE | block::WHEAT => return self.plants.work(&mut self.world, at, hand),
             _ => {}
         }
@@ -858,7 +939,7 @@ impl Sim {
             let mut any = false;
             for p in people.iter().filter(|p| hit(p.pos) && self.rails.riding(p.id).is_none()) {
                 any = true;
-                out.push(Effect::Strike { person: p.id, damage, from });
+                out.push(Effect::Strike { person: p.id, damage, from, cause: Cause::Train });
             }
             let near: Vec<u32> = self.life.creatures.iter().filter(|c| hit(c.pos)).map(|c| c.id).collect();
             for id in near {
@@ -903,6 +984,11 @@ impl Sim {
 
     /// Flip a switch, open a door or a gate, or light a charge.
     pub fn touch(&mut self, at: Cell) -> bool {
+        if block::combs(self.world.get_block(at[0], at[1], at[2])).is_some() {
+            let full = self.plants.bees.harvest(&mut self.world, at);
+            self.pour_honey(at, full.unwrap_or(0));
+            return full.is_some();
+        }
         if block::item(self.world.get_block(at[0], at[1], at[2])) == block::RAIL {
             return !self.rails.cells(&self.world).contains(&at) && rail::throw(&mut self.world, at);
         }
@@ -930,7 +1016,7 @@ impl Sim {
         self.bodies.collapse(&mut self.world, &mut self.flow, &gone, [0.0, 0.0, 1.0]);
         let hurt = |pos: V3| 95.0 * (1.0 - length(sub(add(pos, [0.0, 0.9, 0.0]), from)) / blast::FELT);
         for p in people.iter().filter(|p| hurt(p.pos) > 0.0) {
-            out.push(Effect::Strike { person: p.id, damage: hurt(p.pos), from });
+            out.push(Effect::Strike { person: p.id, damage: hurt(p.pos), from, cause: Cause::Blast });
         }
         let near: Vec<(u32, f32)> = self.life.creatures.iter().map(|c| (c.id, hurt(c.pos))).filter(|(_, d)| *d > 0.0).collect();
         for (id, damage) in near {
@@ -953,9 +1039,9 @@ impl Sim {
                     self.touch(at);
                 }
             }
-            Deed::Strike { person, damage, from } => {
+            Deed::Strike { person, damage, from, by } => {
                 let damage = damage * if self.armoured.contains(&person) { crate::survival::DENTS } else { 1.0 };
-                out.push(Effect::Strike { person, damage, from });
+                out.push(Effect::Strike { person, damage, from, cause: killer(by) });
             }
             Deed::Give { person, id, count } => out.push(Effect::Give { person, id, count }),
             Deed::Break(at) => self.dig(at, add(middle(at), [0.8, 0.0, 0.3])),

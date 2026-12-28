@@ -22,6 +22,8 @@ const REEL: f32 = 2.3;
 const LANDING: f32 = 2.8;
 /// Seconds a spider holds out at least.
 const WRESTLES: f32 = 4.0;
+/// How near midges have to be to help.
+const HATCH: f32 = 6.0;
 /// Height of still water in its block, as it is drawn.
 const SURFACE: f32 = 1.0;
 
@@ -117,6 +119,9 @@ pub struct Angling {
     pub shoal: Shoal,
     /// What walks about on land near the lines. The host fills it in.
     pub quarry: Vec<Quarry>,
+    /// Where midges dance over the water, fish come there. The host fills
+    /// it in.
+    pub hatch: Vec<V3>,
     /// Where lines pull something, and who is through with it: the spider,
     /// the person, and whether it was drawn all the way.
     pub pulls: Vec<(u32, V3)>,
@@ -150,7 +155,7 @@ pub fn surface(world: &World, p: V3) -> Option<f32> {
 
 impl Angling {
     pub fn new(seed: u32) -> Self {
-        Self { lines: Vec::new(), shoal: Shoal::new(seed), quarry: Vec::new(), pulls: Vec::new(), beaten: Vec::new(), random: Random(seed ^ 0xA461) }
+        Self { lines: Vec::new(), shoal: Shoal::new(seed), quarry: Vec::new(), hatch: Vec::new(), pulls: Vec::new(), beaten: Vec::new(), random: Random(seed ^ 0xA461) }
     }
 
     pub fn line(&self, person: u32) -> Option<&Line> {
@@ -274,7 +279,8 @@ impl Angling {
                     _ => {
                         l.fish = None;
                         // It takes a while until one looks this way.
-                        if l.since > 2.0 && self.random.unit() < dt * 0.35 {
+                        let hatch = self.hatch.iter().any(|h| length(sub(*h, l.float)) < HATCH);
+                        if l.since > 2.0 && self.random.unit() < dt * if hatch { 1.1 } else { 0.35 } {
                             l.fish = self.shoal.curious(bait);
                         }
                     }

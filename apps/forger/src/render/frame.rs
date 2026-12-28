@@ -6,7 +6,7 @@ use crate::clock::day_phase;
 use crate::mesh::Kind;
 use super::chunks::STRIDE;
 use super::matrix::{Mat4, look_matrix, mat4_identity, mat4_mul, perspective};
-use super::sun::{DIM, MIST, SunState, compute_sun_state, dive, lerp3, overcast, shroud, smoothstep};
+use super::sun::{DIM, GLARE, MIST, SunState, compute_sun_state, dive, lerp3, overcast, shroud, sink, smoothstep};
 use super::{Renderer, air, fall, far, ice, post, shade, shore, smoke, tint, traced};
 
 /// The same camera, weather and light for every pass over the main target.
@@ -97,6 +97,9 @@ impl Renderer {
         if self.under {
             dive(&mut sun);
         }
+        if self.molten {
+            sink(&mut sun);
+        }
 
         // Smooth fog distance
         let fog_speed = 0.02;
@@ -112,7 +115,7 @@ impl Renderer {
         // Air no light gets to does not shine.
         self.bright += (self.skies.at(eye) - self.bright) * 0.12;
         let fog_start = (fog_start / self.bright.max(0.04)).min(fog_end * 0.95).max(fog_start);
-        let (fog_start, fog_end) = if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
+        let (fog_start, fog_end) = if self.molten { (0.0, GLARE) } else if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
         (sun, [fog_start, fog_end])
     }
 
@@ -512,6 +515,7 @@ impl Renderer {
         self.smoke.draw(mvp, eye, right, up, air);
         let rockets = self.fireworks.sparks.iter().map(|s| smoke::Disc { pos: s.pos, wide: s.size, high: s.size, light: s.color, dense: s.glow() });
         self.smoke.also(rockets.collect(), mvp, eye, right, up, air);
+        self.smoke.also(self.movers.insects.discs(), mvp, eye, right, up, air);
         self.smoke.also(self.spray.discs(), mvp, eye, right, up, air);
         self.bubbles.draw(mvp, eye, right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
         if self.weather.fall > 0.01 {
@@ -583,7 +587,7 @@ impl Renderer {
         let w = &self.weather;
         let (reach, thick) = if self.wide { (self.horizon, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
         let (reach, thick) = (self.hidden(reach, MIST[1]), self.hidden(thick, 8.0));
-        let (reach, thick) = if self.under { (DIM, 3.0) } else { (reach, thick) };
+        let (reach, thick) = if self.molten { (GLARE, 5.0) } else if self.under { (DIM, 3.0) } else { (reach, thick) };
         let air = [thick * self.bright / (reach * reach), reach];
         gl::uniform2f(self.u_rich[5], air[0], air[1]);
         for (at, t) in self.u_rich[7..].iter().zip(w.tones()) {

@@ -153,9 +153,12 @@ pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: block::Id) 
     if block::is_plant(id) || block::is_field(id) {
         return super::crops::plant(out, cell, id);
     }
+    if block::is_grown(id) {
+        return super::caves::draw(out, world, cell, id);
+    }
     match item(id) {
         SAIL => super::rigging::moored(out, world, cell, id),
-        GANTRY | SUBSTATION | LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | SHED..=SHED_HUGE => super::furniture::piece(out, world, cell, id),
+        GANTRY | SUBSTATION | LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | SHED..=SHED_HUGE | HIVE | NEST | CANDLE | LANTERN => super::furniture::piece(out, world, cell, id),
         RAIL => track(out, cell, block::rail(id).unwrap_or(0)),
         CABLE => {
             let on = id == CABLE_ON;

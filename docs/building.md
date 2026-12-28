@@ -69,6 +69,16 @@ needed.
 | `scripts/build.sh --basic` | Quick build without the Android and macOS runtimes, Direct3D, AMD's graphics driver, the graphics service, the local AI model and the offline Debian base. Takes minutes instead of an hour. `scripts/setup_toolchain.sh --install --basic` installs its tools |
 | `scripts/build.sh --ip 192.168.188.50/24 --gw 192.168.188.1 --dns 8.8.8.8` | Image with a fixed IPv4 address instead of DHCP. `run.sh` then needs no `--ip`. The next build without `--ip` returns to DHCP |
 
+## Only the game Forger
+
+`scripts/build_forger.sh` builds Forger from this folder as a Linux program and
+starts it, without anyOS and without a virtual machine. `--build-only` does not
+start it, `--test-home` leaves your own worlds in `~/.forger` alone, `--scenes`
+adds the scenes for pictures and tests, such as `--showcase --volcano`. It needs
+Rust, a C compiler, `pkg-config` and `libasound2-dev`, and downloads the
+[connecting parts](https://github.com/brianmayclone/forger) to the folder next
+to anyOS if they are missing.
+
 ## Finished graphics parts
 
 LLVM, Mesa and the Direct3D providers take most of the time and change rarely.

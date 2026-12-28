@@ -57,6 +57,8 @@ mod trains;
 mod overall;
 #[path = "render/movers.rs"]
 pub mod movers;
+#[path = "render/insects.rs"]
+pub mod insects;
 #[path = "render/faces.rs"]
 mod faces;
 #[path = "render/sleepers.rs"]
@@ -87,6 +89,8 @@ mod froth;
 mod wildlife;
 #[path = "render/spider.rs"]
 mod spider;
+#[path = "render/dwellers.rs"]
+mod dwellers;
 #[path = "render/spray.rs"]
 pub mod spray;
 #[path = "render/fireworks.rs"]
@@ -241,6 +245,8 @@ pub struct Renderer {
     pub fog_distance: f32,
     /// The eye is below the surface of water.
     pub under: bool,
+    /// The eye is in lava.
+    pub molten: bool,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
     sea: crate::world::sea::Sea,

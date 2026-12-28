@@ -57,7 +57,7 @@ impl Stuff {
     pub fn of(id: block::Id) -> Option<Stuff> {
         Some(match id {
             block::IRON_ORE => Ore,
-            block::STONE | block::COBBLESTONE => Stone,
+            block::STONE | block::COBBLESTONE | block::LIMESTONE => Stone,
             block::SAND => Sand,
             block::MEAT => Fat,
             block::GOLD_ORE => GoldOre,

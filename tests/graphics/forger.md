@@ -440,6 +440,20 @@ trees and bare earth, and lets everything grow fourteen times as fast. The rules
 are in `forger_plants.rs`. Checked in anyOS over VirGL: 43 to 57 frames a second
 at 800x600. Not checked: sowing with the mouse, and a field seen by a guest.
 
+## Flowers, bees and insects
+
+`forger_insects.rs` checks the rules: where flowers and nests are, dyes, how bees gather,
+divide, sting and help wheat, when each insect flies, and what a net catches.
+`--showcase --land=6 --seed=42 --meadow` shows all flowers, hives and a nest,
+`--meadow=night` the fireflies and lanterns, and `--meadow=bare` the same place without
+flowers and insects, to compare.
+
+Checked in anyOS on 28 December 2026 over VirGL with Mesa on the processor: the pictures at
+noon and at night. Without a 3D card, on a busy host at 400x300, `--meadow` had 7 to 8
+frames a second and so had `--meadow=bare`; drawing the land near the eye took longer
+with the dense beds. Not checked: a shared graphics card, the sounds, the net and the
+honey with a mouse, and a guest.
+
 ## Tokamak
 
 `forger_tokamak.rs` checks the rules alone: cooling, lighting, the balance after the
@@ -511,6 +525,27 @@ water beside it ends it; charges go off; the number of burning cells is limited.
 A campfire eats one log after the other, turns to ashes, grills, and lights hay
 that stands beside it.
 
+## Death
+
+`forger.rs` checks that nobody dies twice and that the dead are not hurt or
+healed, `forger_net.rs` that all others read who has died of what, that creatures
+leave the dead alone and that a guest who left while dead comes back at the first
+place. `forger_saves.rs` checks that the number of deaths and a death that was not
+confirmed yet are saved. By hand: a saved world with `survival` and `y` 170 begins
+with a fall; the text, the line in the chat and the number have to appear, and
+Enter or a click leads back to the first place.
+
+## Volcanoes and lava
+
+`--showcase --volcano --hour=16` (requires `scenes`) flies to the nearest volcano
+and wakes it: rumbling, the eruption from above, the side on which lava runs down,
+the view from afar and a lake of lava below. On a slow machine the scene makes
+extra steps, so it stays with the clock.
+
+`forger_volcano` checks where volcanoes stand and what they are made of,
+`forger_lava` how lava flows, cools, burns and meets water, and a whole eruption.
+`forger_net.rs` checks that a guest goes to a volcano and sees it erupt.
+
 ## Hunting
 
 `--showcase --hunt` stands before a herd of deer and boars, draws the bow with the
@@ -536,6 +571,25 @@ off a large one.
 but not in the light, the warning, how far a blow throws one and that it grows where it lands, the arrow, moulting, the rod with small
 and large ones and a torn line, what a tame one does, bait, and armour. `forger_lab.rs`
 covers chitin and gel, `forger_net.rs` what a guest sees of a spider.
+
+## Caves in limestone
+
+Lands since version 7 have them; older lands and the campaign keep every block they had.
+`--showcase --karst` visits the kinds of finds one after the other, each for 24 seconds:
+a lake, a siphon, crystals, a fireplace with paintings, a grave, a den with bones and a
+hollow with bad air. `--karst=lake` (or `siphon`, `crystals`, `hearth`, `grave`, `den`,
+`gas`) stays with one. A renderer in software needs most of that time to build the walls;
+until then the sky is seen through them.
+
+`forger_karst.rs` checks without a window: that lands 0 to 4 are the same block for block,
+that chunks do not depend on the order they are made in, how much of the ground is hollow,
+that every kind of find exists and stays in its square, that no lake leaks and that a
+tapped one runs dry, torches in bad air, dripstone that falls with its ceiling, what lies
+in graves, bats, and olms and fish that stay in their lake. `gpu_shaders.rs` keeps the
+water shader below 64 KiB: with reflections only 16 bytes are left.
+
+In 512 x 512 blocks (seeds 42 and 77777) one system now reaches from side to side with 55
+to 62 % of all hollow space. In land 4 the largest had 3 to 5 %.
 
 ## Laboratory
 

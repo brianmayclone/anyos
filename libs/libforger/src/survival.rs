@@ -4,6 +4,10 @@ pub const STEP: f32 = 1.0 / 60.0;
 
 use crate::diving::Breath;
 
+#[path = "survival/cause.rs"]
+mod cause;
+pub use cause::Cause;
+
 #[derive(Default)]
 pub struct Clock {
     last_ms: Option<u32>,
@@ -63,11 +67,18 @@ pub struct Vitals {
     pub survival: bool,
     pub health: f32,
     pub breath: Breath,
+    /// What takes the breath is bad air, not water.
+    pub stuffy: bool,
     /// Wears a protective suit.
     pub suit: bool,
     /// Wears armour of chitin.
     pub armour: bool,
-    pub rescues: u32,
+    /// How often the player has died.
+    pub deaths: u32,
+    /// Set from the death until the player comes back.
+    pub dead: Option<Cause>,
+    /// What took health last.
+    hurt_by: Cause,
     pub recovering: f32,
     fall_start: Option<f32>,
 }
@@ -78,21 +89,33 @@ impl Vitals {
             survival,
             health: 100.0,
             breath: Breath::default(),
+            stuffy: false,
             suit: false,
             armour: false,
-            rescues: 0,
+            deaths: 0,
+            dead: None,
+            hurt_by: Cause::Unknown,
             recovering: 0.0,
             fall_start: None,
         }
     }
 
+    /// Take health away. What somebody dies of is what took the last of it.
+    pub fn hurt(&mut self, damage: f32, cause: Cause) {
+        if self.survival && self.dead.is_none() && self.health > 0.0 && damage > 0.0 {
+            self.health -= damage;
+            self.hurt_by = cause;
+        }
+    }
+
+    /// True in the step in which the player dies.
     pub fn step(&mut self, y: f32, grounded: bool, wet: bool, submerged: bool) -> bool {
-        if !self.survival {
+        if !self.survival || self.dead.is_some() {
             return false;
         }
         self.recovering = (self.recovering - STEP).max(0.0);
         if self.breath.step(submerged, STEP) {
-            self.health -= 12.0 * STEP;
+            self.hurt(12.0 * STEP, if self.stuffy { Cause::Air } else { Cause::Drowned });
         }
         if wet {
             self.fall_start = None;
@@ -100,17 +123,24 @@ impl Vitals {
             if let Some(top) = self.fall_start.take() {
                 let fall = (top - y - 3.5).max(0.0);
                 if fall > 0.0 {
-                    self.health -= fall * 8.0;
+                    self.hurt(fall * 8.0, Cause::Fall);
                     self.recovering = 5.0;
                 }
             }
-            if self.recovering == 0.0 {
+            if self.recovering == 0.0 && self.health > 0.0 {
                 self.health = (self.health + 1.5 * STEP).min(100.0);
             }
         } else {
             self.fall_start = Some(self.fall_start.unwrap_or(y).max(y));
         }
-        self.health <= 0.0 || y < -16.0
+        self.dead = match () {
+            _ if self.health <= 0.0 => Some(self.hurt_by),
+            _ if y < -16.0 => Some(Cause::Void),
+            _ => return false,
+        };
+        self.health = 0.0;
+        self.deaths = self.deaths.saturating_add(1);
+        true
     }
 
     /// Was put somewhere else, which is no fall.
@@ -139,10 +169,9 @@ impl Vitals {
         self.recovering = 0.0;
     }
 
+    /// Back to life.
     pub fn rescue(&mut self) {
-        let rescues = self.rescues.saturating_add(1);
-        *self = Self::new(true);
-        self.rescues = rescues;
+        *self = Self { deaths: self.deaths, ..Self::new(true) };
         self.recovering = 4.0;
     }
 }
@@ -156,6 +185,7 @@ pub fn food(id: crate::block::Id) -> Option<f32> {
         crate::block::GRILLED => Some(45.0),
         crate::block::MEAT => Some(8.0),
         crate::block::BREAD => Some(35.0),
+        crate::block::HONEY => Some(40.0),
         crate::block::ROAST => Some(60.0),
         // To wash wounds with.
         crate::block::SOAP => Some(25.0),

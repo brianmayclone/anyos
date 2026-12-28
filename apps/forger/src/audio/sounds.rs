@@ -64,15 +64,26 @@ const METAL: Material = Material {
     smash: &[t(Triangle, 610.0, 590.0, 0.28, 0.35), t(Sine, 1490.0, 1470.0, 0.22, 0.2), n(900.0, 6000.0, 0.09, 1.1)],
 };
 
+/// Lava that lands or meets water.
+const MOLTEN: Material = Material {
+    touch: &[n(1800.0, 8000.0, 0.3, 0.6).swell(0.04)],
+    smash: &[n(2000.0, 9500.0, 0.9, 1.1).swell(0.05), n(120.0, 700.0, 0.2, 1.4), n(1400.0, 6000.0, 0.6, 0.6).after(0.25).swell(0.1)],
+};
+
 pub fn material(id: block::Id) -> &'static Material {
     match block::item(id) {
         block::DIRT | block::CLAY | block::CONCRETE_WET => &EARTH,
         block::GRASS => &GRASS,
-        block::SAND | block::GRAVEL => &SAND,
-        block::SNOW | block::WOOL => &SNOW,
-        block::WATER_WHEEL | block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE | block::LADDER..=block::SHELF | block::POLE..=block::PADDOCK => &WOOD,
-        block::LEAVES | block::NEEDLES | block::CACTUS | block::HAY | block::SAPLING | block::PINE_SAPLING | block::WHEAT => &LEAVES,
-        block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LAMP => &GLASS,
+        block::LAVA => &MOLTEN,
+        block::SAND | block::GRAVEL | block::BONES => &SAND,
+        block::GUANO => &EARTH,
+        block::MOSS => &GRASS,
+        block::FERN | block::GLOWCAP => &LEAVES,
+        block::ICICLE | block::CAVE_ICE | block::CRYSTAL => &GLASS,
+        block::SNOW | block::WOOL | block::WOOLS..block::HIVE | block::DYES..block::WOOLS => &SNOW,
+        block::WATER_WHEEL | block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE | block::LADDER..=block::SHELF | block::POLE..=block::PADDOCK | block::HIVE | block::NET => &WOOD,
+        block::LEAVES | block::NEEDLES | block::CACTUS | block::HAY | block::SAPLING | block::PINE_SAPLING | block::WHEAT | block::FLOWERS..=block::TANSY | block::NEST => &LEAVES,
+        block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LAMP | block::LANTERN | block::HONEY | block::OBSIDIAN => &GLASS,
         block::RAIL..=block::HOPPER | block::IRON_ORE | block::CABLE..=block::SWITCH | block::GATE_AND..=block::GATE_NOT => &METAL,
         _ => &STONE,
     }
@@ -123,6 +134,8 @@ pub const THUNDER: &[Layer] = &[
     n(20.0, 170.0, 3.8, 5.0).after(0.5).swell(0.5),
     n(25.0, 220.0, 2.6, 2.6).after(1.7).swell(0.7),
 ];
+/// A volcano that works below the ground.
+pub const RUMBLE: &[Layer] = &[n(20.0, 140.0, 3.2, 5.0).swell(0.9), n(30.0, 260.0, 1.8, 2.2).after(0.8).swell(0.5), t(Sine, 38.0, 27.0, 2.6, 1.2).swell(0.8)];
 pub const CRACKLE: &[Layer] = &[n(1500.0, 7000.0, 0.018, 0.6), n(900.0, 5000.0, 0.012, 0.4).after(0.07)];
 /// A bird, higher or lower with the speed.
 pub const BIRDS: [&[Layer]; 3] = [
@@ -135,6 +148,11 @@ pub const CRICKET: &[Layer] = &[
     t(Sine, 4300.0, 4300.0, 0.05, 0.05).after(0.07).swell(0.015),
     t(Sine, 4300.0, 4300.0, 0.05, 0.05).after(0.14).swell(0.015),
 ];
+
+/// Bees at their home, bees that are angry, and a net through the air.
+pub const HUM: &[Layer] = &[t(Triangle, 228.0, 242.0, 0.7, 0.2).swell(0.25).trembling(23.0, 0.05).within(150.0, 1400.0), t(Square, 236.0, 224.0, 0.6, 0.05).swell(0.25).trembling(29.0, 0.06).within(200.0, 1800.0)];
+pub const SWARM: &[Layer] = &[t(Square, 262.0, 318.0, 1.3, 0.2).swell(0.2).trembling(31.0, 0.09).within(200.0, 2600.0), t(Triangle, 281.0, 345.0, 1.3, 0.25).swell(0.3).trembling(37.0, 0.09)];
+pub const SWISH: &[Layer] = &[n(500.0, 2600.0, 0.22, 0.5).swell(0.09)];
 
 const WOOLLY: &[Layer] = &[
     t(Triangle, 320.0, 235.0, 0.6, 0.5).swell(0.07).trembling(11.0, 0.07).within(180.0, 1500.0),
@@ -204,6 +222,16 @@ pub const SPIDER: &[Layer] = &[
     t(Square, 1900.0, 700.0, 0.02, 0.16).after(0.74).within(500.0, 4000.0),
 ];
 
+/// Chirps at the edge of what can be heard.
+const BAT: &[Layer] = &[
+    t(Sine, 7900.0, 5200.0, 0.022, 0.2),
+    t(Sine, 8300.0, 5400.0, 0.02, 0.18).after(0.07),
+    t(Sine, 7600.0, 5000.0, 0.024, 0.16).after(0.15),
+];
+/// A drop into a lake, and on stone.
+pub const DRIP: &[Layer] = &[t(Sine, 760.0, 1550.0, 0.06, 0.5), t(Sine, 1250.0, 2100.0, 0.05, 0.16).after(0.05), n(1800.0, 6000.0, 0.012, 0.25)];
+pub const DRIP_ON_STONE: &[Layer] = &[n(1500.0, 7000.0, 0.014, 0.6), t(Sine, 1900.0, 1300.0, 0.02, 0.22)];
+
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[
     t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),
@@ -225,6 +253,9 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Boar => BOAR,
         Species::Wolf => WOLF,
         Species::Spider => SPIDER,
+        Species::Bat => BAT,
+        // Nobody has ever heard them.
+        Species::Olm | Species::Blindfish => &[],
     }
 }
 

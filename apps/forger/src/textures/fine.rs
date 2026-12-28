@@ -4,12 +4,14 @@
 
 use alloc::vec::Vec;
 
-use super::{material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, STRAW, TEX_SIZE, TROUSERS, WOOL};
+use super::{caverns, material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, STRAW, TEX_SIZE, TROUSERS, WOOL};
 use crate::block;
 use crate::math::{sin_cos, sqrt};
 
+const PAINTINGS: block::Id = block::PAINTING + block::MOTIFS - 1;
+
 /// Colour from 0 to 255, height in parts of a tile times 256.
-type Point = ([f32; 3], f32);
+pub type Point = ([f32; 3], f32);
 
 fn floor(x: f32) -> i32 {
     let whole = x as i32;
@@ -28,7 +30,7 @@ fn chance(x: i32, y: i32, seed: u32) -> f32 {
     (hash(x, y, seed) >> 8) as f32 / 16_777_216.0
 }
 
-fn smooth(from: f32, to: f32, x: f32) -> f32 {
+pub fn smooth(from: f32, to: f32, x: f32) -> f32 {
     let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -39,7 +41,7 @@ fn turn(x: f32) -> f32 {
 }
 
 /// Soft noise from -1 to 1 with `fx` by `fy` waves on the tile.
-fn noise(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
+pub fn noise(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
     let (x, y) = (u * fx as f32, v * fy as f32);
     let (ix, iy) = (floor(x), floor(y));
     let ease = |t: f32| t * t * (3.0 - 2.0 * t);
@@ -50,7 +52,7 @@ fn noise(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
 }
 
 /// Four octaves of it.
-fn cloud(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
+pub fn cloud(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
     noise(u, v, fx, fy, seed) * 0.5
         + noise(u, v, fx * 2, fy * 2, seed + 1) * 0.26
         + noise(u, v, fx * 4, fy * 4, seed + 2) * 0.15
@@ -58,13 +60,13 @@ fn cloud(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
 }
 
 /// Thin lines where noise changes its sign, one on the line.
-fn crack(u: f32, v: f32, f: i32, seed: u32, width: f32) -> f32 {
+pub fn crack(u: f32, v: f32, f: i32, seed: u32, width: f32) -> f32 {
     let n = noise(u, v, f, f, seed) + 0.45 * noise(u, v, f * 3, f * 3, seed + 1) + 0.2 * noise(u, v, f * 8, f * 8, seed + 2);
     1.0 - smooth(0.0, width, n.abs())
 }
 
 /// Stones side by side: way to the gap in parts of a stone, and its number.
-fn stones(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32) {
+pub fn stones(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32) {
     let (x, y) = (u * fx as f32, v * fy as f32);
     let (ix, iy) = (floor(x), floor(y));
     let (mut first, mut second, mut number) = (9.0f32, 9.0f32, 0);
@@ -81,11 +83,11 @@ fn stones(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32) {
     (second - first, number)
 }
 
-fn tint(base: [f32; 3], light: f32) -> [f32; 3] {
+pub fn tint(base: [f32; 3], light: f32) -> [f32; 3] {
     base.map(|c| c + light)
 }
 
-fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+pub fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
 
@@ -226,6 +228,13 @@ fn end_grain(u: f32, v: f32) -> Point {
 fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
     Some(match id {
         block::STONE => rock(u, v),
+        block::LIMESTONE => caverns::limestone(u, v),
+        block::FLOWSTONE => caverns::sinter(u, v),
+        block::MOSS => caverns::moss(u, v),
+        block::GUANO => caverns::guano(u, v),
+        block::CAVE_ICE => caverns::ice(u, v),
+        block::CRYSTAL => caverns::crystal(u, v),
+        block::PAINTING..=PAINTINGS => caverns::painting(id, u, v),
         block::DIRT => soil(u, v),
         block::SAND => {
             let broad = cloud(u, v, 3, 3, 280);
@@ -254,6 +263,29 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
             let crust = tint([40.0, 36.0, 38.0], broad * 20.0 + noise(u, v, 80, 80, 399) * 6.0);
             let ember = blend(crust, [214.0, 62.0, 14.0], wide * (0.25 + 0.75 * hot));
             (blend(ember, [255.0, 190.0, 74.0], line * hot), broad * 4.0 - wide * 3.0)
+        }
+        block::LAVA => {
+            // Bright melt under plates of thin dark skin.
+            let broad = cloud(u, v, 3, 3, 700);
+            let seam = crack(u, v, 3, 704, 0.34);
+            let core = crack(u, v, 3, 704, 0.12);
+            let skin = blend([92.0, 18.0, 6.0], [190.0, 46.0, 8.0], smooth(-0.4, 0.5, broad));
+            let melt = blend(skin, [246.0, 108.0, 16.0], seam);
+            (tint(blend(melt, [255.0, 186.0, 62.0], core * 0.85), noise(u, v, 48, 48, 708) * 7.0), broad * 3.0 - seam * 2.0)
+        }
+        block::BASALT => {
+            // Dark and dense, with the small holes that gas has left.
+            let broad = cloud(u, v, 4, 4, 710);
+            let holes = smooth(0.45, 0.75, noise(u, v, 30, 30, 714)) + smooth(0.55, 0.8, noise(u, v, 54, 54, 715)) * 0.6;
+            let line = crack(u, v, 3, 716, 0.03);
+            (tint([62.0, 60.0, 65.0], broad * 20.0 + noise(u, v, 90, 90, 719) * 6.0 - holes * 20.0 - line * 16.0), broad * 4.0 - holes * 2.6 - line * 2.0)
+        }
+        block::OBSIDIAN => {
+            // Black glass, broken in shells whose edges catch the light.
+            let shell = noise(u, v, 5, 5, 720) + 0.5 * noise(u, v, 11, 11, 721);
+            let edge = 1.0 - smooth(0.0, 0.09, turn(shell * 2.5).min(1.0 - turn(shell * 2.5)));
+            let sheen = smooth(0.1, 0.7, cloud(u, v, 3, 4, 724));
+            (blend(blend([22.0, 18.0, 30.0], [58.0, 46.0, 82.0], sheen), [128.0, 116.0, 158.0], edge * 0.55), turn(shell * 2.5) * 3.0)
         }
         block::SANDBAG => {
             // Three rows of full sacks, each row set off by a third,
@@ -377,7 +409,7 @@ fn structure(id: block::Id, u: f32, v: f32) -> (f32, f32) {
             let strand = noise(u, v, 90, 9, 440) + 0.5 * noise(u, v, 50, 5, 441);
             (strand * 17.0, strand * 1.2)
         }
-        WOOL => (noise(u, v, 40, 40, 450) * 10.0 + grain * 6.0, noise(u, v, 40, 40, 450)),
+        id if id == WOOL || block::dyed(id).is_some() => (noise(u, v, 40, 40, 450) * 10.0 + grain * 6.0, noise(u, v, 40, 40, 450)),
         SKIN | METAL | HUSK | DARK => (grain * 2.5, 0.0),
         block::SANDSTONE | block::CACTUS => (grain * 9.0 + noise(u, v, 50, 50, 460) * 5.0, grain * 0.5),
         _ => (0.0, 0.0),
@@ -512,11 +544,11 @@ pub fn reduced(id: block::Id) -> Option<Vec<(Color, i16)>> {
 /// Fine grain that only shows at arm's length: strength in light and height.
 fn close(id: block::Id) -> [f32; 2] {
     match id {
-        block::STONE | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE | block::SLAG => [13.0, 0.75],
+        block::STONE | block::LIMESTONE | block::PAINTING..=PAINTINGS | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE | block::SLAG | block::BASALT => [13.0, 0.75],
         block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => [12.0, 0.6],
-        block::DIRT | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | block::SANDBAG | GRASS_BANK => [15.0, 0.8],
+        block::DIRT | block::GUANO | block::MOSS | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | block::SANDBAG | GRASS_BANK => [15.0, 0.8],
         block::WOOD_PLANKS | block::WOOD_LOG | CUT_LOG => [9.0, 0.4],
-        block::SNOW => [5.0, 0.35],
+        block::SNOW | block::FLOWSTONE | block::CAVE_ICE => [5.0, 0.35],
         _ => [0.0; 2],
     }
 }

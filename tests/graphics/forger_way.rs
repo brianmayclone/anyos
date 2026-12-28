@@ -56,7 +56,7 @@ mod world;
 use std::collections::BTreeMap;
 
 use block::*;
-use inventory::{Inventory, RECIPES};
+use inventory::{Inventory, Recipe, RECIPES};
 use lab::{Stuff, Vessel};
 use life::Person;
 use physics::Cell;
@@ -135,6 +135,11 @@ fn surface(id: Id) -> Option<f32> {
     })
 }
 
+/// This land is older than the limestone in caves.
+fn no_limestone(recipe: &Recipe) -> bool {
+    recipe.needs.iter().all(|n| n.0 != LIMESTONE)
+}
+
 /// What goes into the flask: materials, water, flame.
 type Batch = (&'static [(Id, u16)], u16, u8);
 
@@ -193,7 +198,7 @@ impl Way {
                 self.mine(id);
             } else if let Some(b) = batch(id) {
                 self.react(id, b, deep);
-            } else if let Some(i) = (0..RECIPES.len()).rev().find(|&i| RECIPES[i].product == id && RECIPES[i].is_known(known)) {
+            } else if let Some(i) = (0..RECIPES.len()).rev().find(|&i| RECIPES[i].product == id && RECIPES[i].is_known(known) && no_limestone(&RECIPES[i])) {
                 for _ in 0..40 {
                     if self.bag.can_craft(&RECIPES[i], true, known) {
                         break;

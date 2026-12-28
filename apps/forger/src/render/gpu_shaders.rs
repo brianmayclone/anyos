@@ -144,7 +144,7 @@ void main() {
     vec2 face = floor(vTexCoord * vec2(16.0, 8.0));
     vec2 flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
     // Each tile has a border of a tenth of its cell, see fine_tiles.
-    vec2 uv = (face + fract(flat) * 0.8 + 0.1) * vec2(0.0625, 0.2);
+    vec2 uv = (face + fract(flat) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
     vec3 right = vec3(1.0 - side.x, 0.0, side.x);
     vec3 down = vec3(0.0, side.y - 1.0, side.y);
     float rock = 0.0;
@@ -156,7 +156,7 @@ void main() {
     float bare = 0.0;
     if (vTexCoord.x < 0.0) {
         uv = vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0);
-        uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * vec2(0.0625, 0.2);
+        uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
         right = vec3(n.z, 0.0, -n.x);
         if (vSurface.y > 0.01 && vSurface.y < 0.085) {
             // Sloping land takes the tile from above, or from the side where it
@@ -185,13 +185,13 @@ void main() {
             // like the next.
             rock = face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 1.0 : 0.0;
             vec2 large = flat * 0.29 + bent;
-            uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1) * vec2(0.0625, 0.2);
+            uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             float stone = next.x < 1.5 && next.x > 0.5 && next.y < 0.5 ? 1.0 : 0.0;
-            beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1) * vec2(0.0625, 0.2);
-            ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1) * vec2(0.0625, 0.2);
+            beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
+            ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             // Sandstone lies in level layers, whichever way a slope looks.
             vec2 strata = vec2((vWorld.x + vWorld.z) * 0.7, bent * 0.16 - vWorld.y);
-            grit = (vec2(15.0, 1.0) + fract(strata) * 0.8 + 0.1) * vec2(0.0625, 0.2);
+            grit = (vec2(15.0, 1.0) + fract(strata) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             rock = mix(mix(rock, stone, share), 1.0 - sandy, bare);
             right = vec3(1.0 - side.x, 0.0, side.x);
             down = vec3(0.0, side.y - 1.0, side.y);
@@ -263,6 +263,8 @@ void main() {
 ", flood!(), "    vec3 eye = vWorld - uEye;
     float distance = length(eye);
     vec3 ray = eye / max(distance, 0.001);
+    // Where no sky is left the sun never comes, whatever the map has seen.
+    lit *= clamp(vSurface.x * 24.0, 0.0, 1.0);
     vec3 halfway = normalize(uSunDir - ray);
     float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * (1.0 + wet * 3.0);
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
@@ -308,7 +310,7 @@ void main() {
 /// The land with a layer per material instead of tiles in one picture: no
 /// borders, sharp up close and calm far away.
 pub fn layered() -> [alloc::string::String; 2] {
-    const CELL: &str = " * vec2(0.0625, 0.2);";
+    const CELL: &str = " * vec2(0.0625, 0.16666667);";
     let vs = VS_TERRAIN
         .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;")
         .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")

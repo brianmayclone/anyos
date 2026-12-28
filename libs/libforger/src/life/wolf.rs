@@ -56,7 +56,7 @@ pub(super) fn prowl(c: &mut Creature, world: &World, people: &[Person], others: 
         // Somebody who strikes from close by is bitten back.
         if let Some((who, _)) = nearest(people, c.pos, |p| p.mortal).filter(|n| n.1 < 1.9 && c.mind.strike <= 0.0) {
             c.mind.strike = 1.5;
-            deeds.push(Deed::Strike { person: who.id, damage: BITE, from: c.pos });
+            deeds.push(Deed::Strike { person: who.id, damage: BITE, from: c.pos, by: c.species });
         }
     }
     let from = scare(c, people).or_else(|| hit.then(|| nearest(people, c.pos, |_| true).map(|n| n.0.pos)).flatten());

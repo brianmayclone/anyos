@@ -97,6 +97,7 @@ pub struct GameState {
     pub night: crate::rest::Night,
     /// Last look at the rockets of a feast.
     pub feast: u32,
+    pub caverns: crate::caverns::Caverns,
     /// Fades from one after a blow.
     pub struck: f32,
     /// Until the next click of the reel.
@@ -104,6 +105,8 @@ pub struct GameState {
     pub hit_at: u32,
     /// Trembling of the picture, from one to zero.
     pub shake: f32,
+    /// Volcanoes that were awake a step ago.
+    pub eruptions: crate::eruption::Known,
     pub icons: crate::icons::Icons,
     /// None only while it listens.
     pub sound: Option<crate::audio::Sound>,
@@ -125,6 +128,8 @@ pub struct GameState {
     pub page: u8,
     /// What is searched for in it.
     pub seek: crate::ui::seek::Seek,
+    /// The edge of it that is pulled.
+    pub grip: Option<crate::ui::grip::Grip>,
     /// The laboratory, desk or panel somebody works at, instead of the
     /// backpack.
     pub lab: Option<[i32; 3]>,
@@ -149,6 +154,8 @@ pub struct GameState {
     pub inventory_key_down: bool,
     pub fly_key_down: bool,
     pub rescue_notice: u32,
+    /// When the player died, while `vitals.dead` is set.
+    pub died_at: u32,
     pub mouse_captured: bool,
     pub fullscreen: bool,
     /// A world is loaded, whatever menu lies over it.
@@ -225,10 +232,12 @@ impl GameState {
             abed: None,
             night: Default::default(),
             feast: 0,
+            caverns: Default::default(),
             struck: 0.0,
             rattle: 0.0,
             hit_at: 0,
             shake: 0.0,
+            eruptions: Vec::new(),
             icons,
             sound: Some(crate::audio::Sound::new()),
             demo: None,
@@ -243,6 +252,7 @@ impl GameState {
             home: None,
             page: 0,
             seek: Default::default(),
+            grip: None,
             lab: None,
             topic: 0,
             alarm: 0,
@@ -261,6 +271,7 @@ impl GameState {
             inventory_key_down: false,
             fly_key_down: false,
             rescue_notice: 0,
+            died_at: 0,
             mouse_captured: false,
             fullscreen: false,
             in_world: false,
@@ -382,6 +393,7 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.talk.clear();
     s.struck = 0.0;
     s.rescue_notice = 0;
+    s.died_at = anyos_std::sys::uptime_ms();
     s.mining_active = false;
     s.inventory_key_down = false;
     s.fly_key_down = false;

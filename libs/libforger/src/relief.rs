@@ -21,7 +21,7 @@ pub fn pours(id: block::Id) -> bool {
 fn grown(id: block::Id) -> bool {
     matches!(
         id,
-        block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::SANDSTONE | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE
+        block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::SANDSTONE | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::BASALT
     )
 }
 
@@ -63,6 +63,8 @@ impl Column {
             block::AIR if world.is_poured(x, z) => Self::Heap(y),
             // Pipes follow the ground, it does not make steps for them.
             block::AIR | block::PIPE => Self::Open(y),
+            // Flowers stand on the slope as it is.
+            id if block::is_flower(id) => Self::Open(y),
             block::WATER => Self::Wet(y),
             block::WOOD_LOG => Self::Rooted(y),
             block::CACTUS => Self::Held(y),

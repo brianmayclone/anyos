@@ -9,13 +9,17 @@ use crate::block;
 use crate::paint::{Painter, ACCENT};
 use crate::icons::{self, Icons};
 use seek::{Seek, Show};
-use table::{Table, CELL, RECIPE};
+use table::{Table, CELL, CORNER, RECIPE};
 use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 
 #[path = "ui/table.rs"]
 pub mod table;
 #[path = "ui/seek.rs"]
 pub mod seek;
+#[path = "ui/grip.rs"]
+pub mod grip;
+#[path = "ui/needs.rs"]
+mod needs;
 #[path = "ui/finale.rs"]
 pub mod finale;
 #[path = "ui/chosen.rs"]
@@ -32,6 +36,8 @@ pub mod chart;
 mod tale;
 #[path = "ui/deal.rs"]
 mod deal;
+#[path = "ui/death.rs"]
+pub mod death;
 #[path = "ui/place.rs"]
 pub mod place;
 #[path = "ui/lesson.rs"]
@@ -66,6 +72,8 @@ pub fn draw_hud(
     known: u32,
     page: u8,
     seek: &Seek,
+    size: [i32; 2],
+    grip: Option<grip::Grip>,
     goal: Option<&crate::goals::Goal>,
 ) {
     let cx = canvas_w as i32 / 2;
@@ -78,11 +86,14 @@ pub fn draw_hud(
         let y = canvas_h as i32 - 86;
         let x = cx - place::bar_width() / 2;
         bar(canvas, x, y, t("Health"), vitals.health / 100.0, 0xFFE8705A);
+        if vitals.deaths > 0 {
+            Painter::new(canvas).text_right(x + BAR_W, y - 14, 11, 0xFFD0D6DA, &tf("Deaths: {}", &[&vitals.deaths]));
+        }
         breath::draw(canvas, cx + place::bar_width() / 2 - BAR_W, y, &vitals.breath, submerged, anyos_std::sys::uptime_ms());
     }
     draw_hotbar(canvas, canvas_w, canvas_h, inventory, icons);
     if backpack {
-        draw_backpack(canvas, canvas_w, canvas_h, inventory, icons, bench, known, page, seek);
+        draw_backpack(canvas, canvas_w, canvas_h, inventory, icons, bench, known, page, seek, size, grip);
     } else {
         if let Some(goal) = goal {
             draw_goal(canvas, canvas_w as i32, goal);
@@ -137,8 +148,44 @@ const BAG_H: i32 = 640;
 const TAB_W: i32 = 124;
 const TAB_H: i32 = 28;
 
-fn table(w: u32, h: u32, page: u8) -> Table {
-    Table::new(w as i32, h as i32, page > 0, MATERIALS.len(), TAB_W * 3 + 36)
+pub fn table(w: u32, h: u32, page: u8, size: [i32; 2]) -> Table {
+    Table::new(w as i32, h as i32, page > 0, MATERIALS.len(), TAB_W * 3 + 36, size)
+}
+
+/// Whether the wheel moves the list below the mouse. Else it is free for the
+/// slots.
+pub fn rolls(s: &crate::state::GameState) -> bool {
+    let (x, y, _) = s.canvas.get_mouse();
+    let table = table(s.canvas_w, s.canvas_h, s.page, s.settings.bag);
+    table.holds(x, y) && table.bar(s.seek.shown().len()).is_some()
+}
+
+/// Catch an edge of the bag. False if there is none.
+pub fn catch(s: &mut crate::state::GameState, x: i32, y: i32) -> bool {
+    let table = table(s.canvas_w, s.canvas_h, s.page, s.settings.bag);
+    let edge = table.edge(x, y).filter(|_| !crate::touch::on());
+    s.grip = edge.map(|edge| grip::Grip::new(edge, [x, y], [table.wide, table.high], s.settings.bag));
+    s.grip.is_some()
+}
+
+/// The held edge follows the mouse until it is let go, then the size is kept.
+pub fn pull(s: &mut crate::state::GameState) {
+    let Some(grip) = s.grip else { return };
+    let (x, y, held) = s.canvas.get_mouse();
+    let open = s.backpack && s.lab.is_none();
+    if open {
+        let wish = grip.pull([x, y]);
+        let table = table(s.canvas_w, s.canvas_h, s.page, wish);
+        // Not more than the picture has room for, or the way back is long.
+        let shown = [table.wide, table.high];
+        s.settings.bag = [0, 1].map(|i| if grip.edge()[i] != 0 && wish != grip.wish() { shown[i] } else { wish[i] });
+    }
+    if held == 0 || !open {
+        s.grip = None;
+        if s.settings.bag != grip.wish() {
+            s.settings.keep_bag();
+        }
+    }
 }
 
 fn bag_origin(w: u32, h: u32) -> (i32, i32) {
@@ -198,8 +245,7 @@ fn seek_places(table: &Table, page: u8) -> [(i32, i32); 4] {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, seek: &mut Seek, bench: bool, known: u32, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
-    let table = table(w, h, *page);
+pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, seek: &mut Seek, bench: bool, known: u32, table: &Table, x: i32, y: i32) -> Option<usize> {
     let left = x - table.x - 18;
     seek.writes = false;
     if (12..12 + TAB_H).contains(&(y - table.y)) && (0..TAB_W * 3).contains(&left) {
@@ -208,7 +254,7 @@ pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, seek: &mut Seek
         return None;
     }
     if (SEEK.0..SEEK.0 + SEEK.1).contains(&(y - table.y)) {
-        match seek_places(&table, *page).iter().position(|(from, wide)| (*from..from + wide).contains(&x)) {
+        match seek_places(table, *page).iter().position(|(from, wide)| (*from..from + wide).contains(&x)) {
             Some(0) => seek.writes = true,
             Some(i) => seek.show = Show::ALL[i - 1],
             None => {}
@@ -260,12 +306,16 @@ fn draw_seek(p: &Painter, table: &Table, page: u8, seek: &Seek, age: u32) -> i32
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons, bench: bool, known: u32, page: u8, seek: &Seek) {
-    let table = table(w, h, page);
+fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons, bench: bool, known: u32, page: u8, seek: &Seek, size: [i32; 2], grip: Option<grip::Grip>) {
+    let table = table(w, h, page, size);
     let (ox, oy) = (table.x, table.y);
     let p = Painter::new(c);
     p.panel(ox, oy, table.wide, table.high, 14, 0xE8242B32, 0xF0171C21);
     p.frame(ox, oy, table.wide, table.high, 14, 1.0, 0x30FFFFFF);
+    let (mx, my, _) = c.get_mouse();
+    if !crate::touch::on() {
+        draw_edges(&p, &table, grip.map(|g| g.edge()).or_else(|| table.edge(mx, my)));
+    }
     p.fill(ox + 18, oy + 12, TAB_W * 3, TAB_H, 8, 0x40000000);
     for (i, name) in [t("Supplies"), t("Crafting"), t("Technology")].into_iter().enumerate() {
         let x = ox + 18 + i as i32 * TAB_W;
@@ -279,7 +329,7 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
     let close = t(crate::touch::say("E   Close"));
     let cw = libanyui_client::measure_text(close, 1, 12).0 as i32;
     c.draw_text(ox + table.wide - 18 - cw, oy + 19, 0xFFA8B0B8, 1, 12, close);
-    let slot = tf(crate::touch::say("1–9   Choose a slot     Click   Put material on slot {}"), &[&format!("{}", inventory.selected_slot() + 1)]);
+    let slot = tf(crate::touch::say("1–9, mouse wheel   Choose a slot     Click   Put material on slot {}"), &[&format!("{}", inventory.selected_slot() + 1)]);
     let note = match (page > 0, bench) {
         (false, _) => slot.as_str(),
         (_, true) => t("At the workbench"),
@@ -300,13 +350,17 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
     }
     if page > 0 {
         draw_recipes(&p, &table, inventory, icons, bench, known, page == 2, seek, age);
+        let below = table.at(mx, my, shown.len()).filter(|_| grip.is_none() && !crate::touch::on());
+        if let Some(recipe) = below.and_then(|i| on_page(page == 2).nth(shown[i])) {
+            needs::draw(&p, (mx, my), &RECIPES[recipe], inventory, icons);
+        }
         return;
     }
     let first = table.first(shown.len());
     for (i, id) in shown.iter().map(|&i| MATERIALS[i]).enumerate() {
         let Some((x, y)) = table.place(i, first) else { continue };
         let n = inventory.count(id);
-        let (w, h) = (CELL.0 - 4, CELL.1 - 3);
+        let (w, h) = (table.cell.0 - 4, CELL.1 - 3);
         p.fill(x, y, w, h, 7, if n > 0 { 0x20FFFFFF } else { 0x0CFFFFFF });
         if inventory.selected_block() == Some(id) {
             p.frame(x, y, w, h, 7, 2.0, ACCENT);
@@ -319,6 +373,24 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
     }
 }
 
+/// The corner to pull at, and in colour what the mouse would catch.
+fn draw_edges(p: &Painter, table: &Table, edge: Option<[i32; 2]>) {
+    let (x, y, w, h) = (table.x, table.y, table.wide, table.high);
+    let color = if edge.is_some_and(|e| e[0] != 0 && e[1] != 0) { ACCENT } else { 0x70FFFFFF };
+    for step in [5, 9] {
+        for i in 0..=step {
+            p.fill(x + w - 4 - i, y + h - 4 - step + i, 2, 1, 0, color);
+        }
+    }
+    let Some([side, down]) = edge else { return };
+    if side != 0 {
+        p.fill(if side < 0 { x } else { x + w - 2 }, y + CORNER, 2, h - 2 * CORNER, 1, ACCENT);
+    }
+    if down != 0 {
+        p.fill(x + CORNER, if down < 0 { y } else { y + h - 2 }, w - 2 * CORNER, 2, 1, ACCENT);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_recipes(p: &Painter, table: &Table, inventory: &Inventory, icons: &Icons, bench: bool, known: u32, technology: bool, seek: &Seek, age: u32) {
     let first = table.first(seek.shown().len());
@@ -326,10 +398,20 @@ fn draw_recipes(p: &Painter, table: &Table, inventory: &Inventory, icons: &Icons
     for (i, r) in seek.shown().iter().map(|&i| &RECIPES[recipes[i]]).enumerate() {
         let Some((x, y)) = table.place(i, first) else { continue };
         let ready = inventory.can_craft(r, bench, known);
-        p.fill(x, y, RECIPE.0 - 4, RECIPE.1 - 2, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
+        let room = table.cell.0 - 52;
+        p.fill(x, y, table.cell.0 - 4, RECIPE.1 - 2, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
         p.image(x + 3, y + (RECIPE.1 - 2 - icons::SIZE as i32) / 2, icons::SIZE, icons.get(r.product), !ready);
         let (bright, soft) = if ready { (0xFFFFFFFF, 0xFFD0D6DA) } else { (0xFF8C969E, 0xFF7C868E) };
-        p.running(x + 43, y + 5, RECIPE.0 - 52, 11, bright, &format!("{} {}", r.yield_count, t(block::name(r.product))), age);
+        // How many there are already stays in view behind a long name.
+        let name = format!("{} {}", r.yield_count, t(block::name(r.product)));
+        let have = match inventory.count(r.product) {
+            0 => alloc::string::String::new(),
+            n => format!("({})", n),
+        };
+        let beside = if have.is_empty() { 0 } else { crate::paint::width(&have, 11) + 5 };
+        p.running(x + 43, y + 5, room - beside, 11, bright, &name, age);
+        let end = crate::paint::width(&name, 11).min(room - beside);
+        p.canvas.draw_text(x + 43 + end + 5, y + 5, ACCENT, 1, 11, &have);
         let mut needs = alloc::string::String::new();
         for (id, count) in r.needs {
             let gap = if needs.is_empty() { "" } else { " + " };
@@ -338,7 +420,7 @@ fn draw_recipes(p: &Painter, table: &Table, inventory: &Inventory, icons: &Icons
         if let Some(topic) = r.topic.filter(|_| !r.is_known(known)) {
             needs = tf("Research first: {}", &[&t(crate::research::STUDIES[topic as usize].name)]).into();
         }
-        label(p, x + 43, y + 21, RECIPE.0 - 52, soft, &needs, age);
+        label(p, x + 43, y + 21, room, soft, &needs, age);
     }
 }
 

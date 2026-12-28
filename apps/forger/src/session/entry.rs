@@ -126,7 +126,9 @@ pub fn read(s: &mut GameState) {
                     s.inventory.receive(&counts);
                     crate::game::sync_selected_block(&s.inventory, &mut s.player);
                 }
-                News::Strike { damage, from } => strike(s, damage, from),
+                News::Strike { damage, from, cause } => strike(s, damage, from, cause),
+                News::Died { name, cause } => crate::death::tell(s, &name, cause),
+                News::Deaths(n) => s.vitals.deaths = n,
                 News::Teleport(to) => super::console::arrive(s, to),
                 News::Blast(pos) => shake(s, pos),
                 News::Hour(hour) => crate::clock::set_day(s.day_seconds, hour),

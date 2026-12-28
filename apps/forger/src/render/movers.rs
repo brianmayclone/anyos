@@ -44,6 +44,7 @@ pub struct Movers {
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
+    pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
     then: u32,
     /// Direction to the sun, and what the sky does to prints.
@@ -64,7 +65,7 @@ impl Movers {
 
     /// A box around `middle`. `sides` has a bit per side to draw.
     pub fn cuboid(&mut self, middle: V3, turn: &Turn, half: V3, id: block::Id, part: f32, sides: u8) {
-        let light = if id == block::TORCH || id == textures::FLAME || id == textures::GLOW { 5.0 } else { 0.95 };
+        let light = if id == block::TORCH || id == block::LAVA || id == textures::FLAME || id == textures::GLOW { 5.0 } else { 0.95 };
         for (i, (n, u, v, face)) in SIDES.into_iter().enumerate() {
             if sides >> i & 1 == 0 {
                 continue;
@@ -155,6 +156,7 @@ impl Movers {
         hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));
         self.ropes.step(world, creatures, &hands, now);
         self.ropes.draw(&mut self.vertices);
+        self.fly(now);
         for f in &angling.shoal.fish {
             self.fish(f);
         }

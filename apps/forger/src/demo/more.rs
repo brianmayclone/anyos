@@ -69,6 +69,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--ship") {
         s.demo = Some(demo::ride::ship(s));
     }
+    if has(opts, "--volcano") {
+        s.demo = Some(demo::volcano::volcano(s));
+    }
     if has(opts, "--ice") {
         s.demo = Some(demo::ice::ice(s));
     }
@@ -116,6 +119,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     }
     if has(opts, "--garden") {
         s.demo = Some(demo::garden::garden(s));
+    }
+    if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--meadow" | "--meadow=night" | "--meadow=bare")) {
+        s.demo = Some(demo::meadow::meadow(s, arg.ends_with("night"), arg.ends_with("bare")));
     }
     if has(opts, "--lab") {
         s.demo = Some(demo::chemistry::lab(s));
@@ -173,6 +179,10 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     }
     if has(opts, "--cave") {
         s.demo = Some(demo::cave::cave(s));
+    }
+    // --karst, or --karst=lake, siphon, crystals, hearth, grave, den, gas.
+    if let Some(only) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--karst")) {
+        s.demo = Some(demo::karst::karst(s, only.trim_start_matches('=')));
     }
     if has(opts, "--casting") {
         s.demo = Some(demo::casting::casting(s));

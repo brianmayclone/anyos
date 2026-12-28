@@ -21,6 +21,8 @@ pub mod guard;
 pub mod heap;
 #[path = "physics/hull.rs"]
 pub mod hull;
+#[path = "physics/lava.rs"]
+pub mod lava;
 #[path = "physics/layer.rs"]
 pub mod layer;
 #[path = "physics/mooring.rs"]

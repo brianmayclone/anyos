@@ -121,6 +121,8 @@ pub struct Chunk {
     /// Height of the land per column as it was reckoned, before trees, houses
     /// and rails. Reckoning it again is slow.
     pub ground: Option<[i16; 256]>,
+    /// Wild bees the land was made with.
+    pub nest: Option<[i32; 3]>,
 }
 
 impl Chunk {
@@ -132,6 +134,7 @@ impl Chunk {
             natural: [0; 256],
             poured: [0; 256],
             ground: None,
+            nest: None,
         }
     }
 
@@ -165,7 +168,7 @@ impl Chunk {
         let natural = self.natural[i] as usize;
         let intact = (1..CHUNK_Y).contains(&natural) && block::is_solid(self.get(x, natural, z));
         let lowest = if intact { natural + 1 } else { 1 };
-        let open = |id| matches!(id, block::AIR | block::WATER) || block::is_slim(id);
+        let open = |id| matches!(id, block::AIR | block::WATER | block::LAVA) || block::is_slim(id);
         self.poured[i] = (lowest..=self.max_y.min(CHUNK_Y - 2))
             .rev()
             .find(|&y| crate::relief::pours(self.get(x, y, z)) && open(self.get(x, y + 1, z)))
@@ -228,6 +231,8 @@ pub struct World {
     pub undermined: alloc::vec::Vec<[i32; 3]>,
     /// Cells beside furniture that no longer hold anything.
     pub loosened: alloc::vec::Vec<[i32; 3]>,
+    /// Changes in lava or beside it, see `physics/lava.rs`.
+    pub stirred: alloc::vec::Vec<[i32; 3]>,
     /// Heads of masts, and generators.
     pub poles: alloc::collections::BTreeSet<[i32; 3]>,
     /// Campfires in flames.
@@ -261,6 +266,8 @@ pub struct World {
     pub plants: alloc::collections::BTreeSet<[i32; 3]>,
     /// Concrete that has not set yet.
     pub casts: alloc::collections::BTreeSet<[i32; 3]>,
+    /// Hives and nests of bees.
+    pub hives: alloc::collections::BTreeSet<[i32; 3]>,
     /// How far rivers and lakes stand above their usual level.
     pub rise: f32,
     /// Waves on them.
@@ -281,6 +288,9 @@ pub struct World {
     /// Snow on the roofs.
     pub cover: cover::Cover,
 }
+
+/// Most changes beside lava that wait for somebody to look at them.
+const STIRRED: usize = 8192;
 
 /// From this share on a village has light.
 pub const ENOUGH: f32 = 0.6;
@@ -323,6 +333,7 @@ impl World {
             swinging: alloc::vec::Vec::new(),
             undermined: alloc::vec::Vec::new(),
             loosened: alloc::vec::Vec::new(),
+            stirred: alloc::vec::Vec::new(),
             poles: Default::default(),
             engines: Default::default(),
             machines: Default::default(),
@@ -343,6 +354,7 @@ impl World {
             hearths: Default::default(),
             plants: Default::default(),
             casts: Default::default(),
+            hives: Default::default(),
         }
     }
 
@@ -374,6 +386,7 @@ impl World {
     }
 
     /// Highest cell of a column that is not empty, zero outside the chunks.
+    /// Flowers do not count.
     #[inline]
     pub fn top(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunks.get(&(chunk_coord(x), chunk_coord(z))) else {
@@ -381,7 +394,10 @@ impl World {
         };
         (0..=chunk.max_y)
             .rev()
-            .find(|&y| chunk.get(local_coord(x), y, local_coord(z)) != block::AIR)
+            .find(|&y| {
+                let id = chunk.get(local_coord(x), y, local_coord(z));
+                id != block::AIR && !block::is_flower(id)
+            })
             .unwrap_or(0) as i32
     }
 
@@ -406,7 +422,7 @@ impl World {
                             continue;
                         }
                         let point = (x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5);
-                        if !matches!(id, block::WATER | block::WOOD_LOG | block::CACTUS) && !block::is_leaves(id) {
+                        if !matches!(id, block::WATER | block::LAVA | block::WOOD_LOG | block::CACTUS) && !block::is_leaves(id) {
                             return point;
                         }
                         fallback.get_or_insert(point);
@@ -427,7 +443,7 @@ impl World {
     pub fn can_place(&self, x: i32, y: i32, z: i32) -> bool {
         (0..CHUNK_Y as i32).contains(&y)
             && self.known(x, z)
-            && matches!(self.get_block(x, y, z), block::AIR | block::WATER)
+            && matches!(self.get_block(x, y, z), block::AIR | block::WATER | block::FLOWERS..=block::TANSY | block::LAVA)
     }
 
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: block::Id) {
@@ -459,9 +475,13 @@ impl World {
                 self.undermined.push([x, y, z]);
             }
             let sides = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-            if sides.iter().any(|s| block::is_furniture(self.get_block(x + s[0], y + s[1], z + s[2]))) {
+            if sides.iter().any(|s| block::is_furniture(self.get_block(x + s[0], y + s[1], z + s[2]))) || block::hangs(self.get_block(x, y - 1, z)) || block::is_flower(self.get_block(x, y + 1, z)) {
                 self.loosened.push([x, y, z]);
             }
+        }
+        let hot = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        if self.stirred.len() < STIRRED && (id == block::LAVA || hot.iter().any(|s| self.get_block(x + s[0], y + s[1], z + s[2]) == block::LAVA)) {
+            self.stirred.push([x, y, z]);
         }
         let cx = chunk_coord(x);
         let cz = chunk_coord(z);
@@ -560,6 +580,7 @@ impl World {
         if id == block::LAMP_ON { self.lamps.insert(cell) } else { self.lamps.remove(&cell) };
         if block::is_machine(id) { self.machines.insert(cell) } else { self.machines.remove(&cell) };
         if block::is_plant(id) || block::is_field(id) { self.plants.insert(cell) } else { self.plants.remove(&cell) };
+        if block::item(id) == block::HIVE || block::combs(id).is_some() { self.hives.insert(cell) } else { self.hives.remove(&cell) };
         if id == block::CONCRETE_WET { self.casts.insert(cell) } else { self.casts.remove(&cell) };
         if matches!(block::logs(id), Some(block::Logs::Burning(_))) { self.hearths.insert(cell) } else { self.hearths.remove(&cell) };
     }
@@ -624,6 +645,12 @@ impl World {
         }
     }
 
+    /// The flower that would grow at a place.
+    pub fn flower(&self, x: i32, z: i32) -> block::Id {
+        let region = if self.land == 0 { land::Region::Meadow } else { land::region(self.seed, x, z) };
+        land::flora::kind(self.seed, x, z, region, self.height(x, z))
+    }
+
     /// The village around a place, if there is one in its part of the map.
     pub fn village(&self, x: i32, z: i32) -> Option<land::Site> {
         if self.land == 0 { None } else { self.site(x, z).filter(|s| s.kind == land::Kind::Village) }
@@ -631,7 +658,7 @@ impl World {
 
     /// Whatever people built in this part of the map.
     pub fn site(&self, x: i32, z: i32) -> Option<land::Site> {
-        if self.land == 0 { None } else { land::near(self.lines.of, x, z) }
+        if self.land == 0 { None } else { self.lines.near(x, z) }
     }
 
     /// A chunk of the new land as nobody has touched it.
@@ -659,6 +686,11 @@ impl World {
             chunk.survey();
         }
         self.apply_changes(cx, cz);
+        if let Some(at) = self.chunks.get(&(cx, cz)).and_then(|c| c.nest) {
+            if block::combs(self.get_block(at[0], at[1], at[2])).is_some() {
+                self.hives.insert(at);
+            }
+        }
     }
 
     /// The land of the first versions. Worlds from then keep it, so this
