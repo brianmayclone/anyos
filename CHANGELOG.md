@@ -55,6 +55,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   round only at the top, and pictures inside a frame with round corners.
 - Surf: websites that change their look with a script work better: style sheets
   can be switched off, and single CSS rules can be changed.
+- **Setups made with older versions of Inno Setup start again**, for example those of Double Commander and PeaZip. They stopped with an "Application Error".
 
 ## 0.5.7570 (2026-12-28)
 

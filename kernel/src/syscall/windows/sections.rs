@@ -190,7 +190,7 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     let kind = security::Kind::Section;
     let access = kind.all();
     let name = match stack_arg(regs, 6).ok_or(87u32)? {
-        0 => None,
+        ptr if handles::nameless(ptr, wide) => None,
         ptr => {
             let name = handles::object_name(ptr, wide)?;
             // Reopening never reallocates the backing store or applies the

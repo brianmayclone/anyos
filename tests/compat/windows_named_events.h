@@ -30,6 +30,12 @@ static int test_named_events(void) {
 #endif
         CreateEventExA(NULL, "Global\\", 0, full) || GetLastError() != 123)
         return 2321;
+    // An empty name is no name: two objects, and nothing to open.
+    uintptr_t one = CreateEventExW(NULL, L"", 1, full), two = CreateEventExA(NULL, "", 1, full);
+    if (!one || !two || GetLastError() == 183 || !SetEvent(one) || WaitForSingleObject(two, 0) != 258 ||
+        WaitForSingleObject(one, 0) || !CloseHandle(one) || !CloseHandle(two) ||
+        OpenEventW(sync, 0, L"") || GetLastError() != 123)
+        return 2320;
 
     TestSecurityAttributes sa;
     sa.length = sizeof sa;
