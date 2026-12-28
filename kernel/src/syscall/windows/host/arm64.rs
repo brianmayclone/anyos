@@ -3,7 +3,8 @@
 //! or replace the memory of the translator by mistake. This is no security
 //! boundary, since the program can write there.
 
-use super::*;
+use super::super::*;
+use crate::task::scheduler;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 type Range = (u64, u64);
@@ -68,7 +69,7 @@ pub(in crate::syscall::windows) fn contains(entry: u64) -> bool {
 }
 
 /// Before a call of the translator itself: what it gives back is not kept.
-pub(super) fn forget(service: u32, x: &[u64; 31]) {
+pub(in crate::syscall::windows) fn forget(service: u32, x: &[u64; 31]) {
     if !matches!(service, WXE_NT_FREE_VIRTUAL_MEMORY | sections::UNMAP) || !present() {
         return;
     }
@@ -81,7 +82,7 @@ pub(super) fn forget(service: u32, x: &[u64; 31]) {
 }
 
 /// After a call of the translator itself: what it got is kept.
-pub(super) fn remember(service: u32, x: &[u64; 31], result: u64) {
+pub(in crate::syscall::windows) fn remember(service: u32, x: &[u64; 31], result: u64) {
     if !matches!(service, WXE_NT_ALLOCATE_VIRTUAL_MEMORY | sections::MAP | sections::MAP_AT) || !present() {
         return;
     }
@@ -103,7 +104,7 @@ pub(super) fn remember(service: u32, x: &[u64; 31], result: u64) {
 }
 
 /// Answer to an x64 program that wants to change memory of the translator.
-pub(super) fn refuse(service: u32, r10: u64, rdx: u64, r8: u64, r9: u64) -> Option<u64> {
+pub(in crate::syscall::windows) fn refuse(service: u32, r10: u64, rdx: u64, r8: u64, r9: u64) -> Option<u64> {
     let (base, size, answer) = match service {
         WXE_NT_ALLOCATE_VIRTUAL_MEMORY => (read_user_u64(rdx)?, read_user_u64(r9)?, STATUS_CONFLICTING_ADDRESSES),
         WXE_NT_FREE_VIRTUAL_MEMORY => (read_user_u64(rdx)?, read_user_u64(r8)?, STATUS_UNABLE_TO_FREE_VM),
