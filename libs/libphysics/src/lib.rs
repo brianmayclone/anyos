@@ -1,5 +1,8 @@
-#![no_std]
-#![no_main]
+//! Moves boxes, such as players, through a world of blocks. Programs of anyOS
+//! load it as libphysics.so, see libphysics_client. With `host` it is a usual
+//! library for tests and for games outside anyOS.
+#![cfg_attr(not(feature = "host"), no_std)]
+#![cfg_attr(not(feature = "host"), no_main)]
 
 extern crate alloc;
 
@@ -8,10 +11,13 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 mod aabb;
 mod body;
+#[cfg(all(test, feature = "host"))]
+mod tests;
 
 use aabb::AABB;
 use body::Body;
 
+#[cfg(not(feature = "host"))]
 libheap::dll_allocator!(libsyscall::sbrk, libsyscall::mmap, libsyscall::munmap);
 
 static mut BODIES: Vec<Body> = Vec::new();
@@ -228,6 +234,7 @@ pub extern "C" fn physics_step(dt: f32) {
     }
 }
 
+#[cfg(not(feature = "host"))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}

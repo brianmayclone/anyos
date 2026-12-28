@@ -12,8 +12,14 @@ path = "frame.rs"
 name = "script_http"
 path = "script_http.rs"
 
+[[test]]
+name = "web_page"
+path = "web_page.rs"
+
 [dependencies]
 libpublicsuffix = { path = "../../libs/libpublicsuffix" }
+libwebpage = { path = "../../libs/libwebpage", features = ["host"] }
+libwebwire = { path = "../../libs/libwebwire" }
 libwebview = { path = "../../libs/libwebview", features = ["host"] }
 libfont = { path = "../../libs/libfont", features = ["host"] }
 

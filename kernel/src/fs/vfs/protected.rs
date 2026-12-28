@@ -173,6 +173,12 @@ fn classify(path: &str) -> Option<u32> {
                 _ => return None,
             }
         }
+        // Android is unpacked here by the system. No Linux package brings it,
+        // so the approval for an installation does not cover it. Scripts of
+        // packages that root itself installs may still do everything.
+        if top.eq_ignore_ascii_case("opt") && parts.next().is_some_and(android) {
+            return Some(SYSTEM_PARENT);
+        }
         // Per-user files, volatile data and mount points are not system software.
         if [
             "tmp", "run", "dev", "sys", "proc", "home", "root", "mnt", "media",
@@ -264,6 +270,33 @@ fn cache_builder(path: &str) -> &'static [&'static str] {
     &[]
 }
 
+/// `axe` and its neighbours like `axe.new` while a new one is unpacked.
+fn android(name: &str) -> bool {
+    let name = name.as_bytes();
+    name.get(..3).is_some_and(|n| n.eq_ignore_ascii_case(b"axe")) && matches!(name.get(3), None | Some(b'.'))
+}
+
+/// The folders around Android. An approved installation makes and fills them,
+/// but it must not put others in their place: Android would move with them.
+fn around_android(path: &str) -> bool {
+    let path = super::path::normalize_path(path);
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let mut same = |name: &str| parts.next().map(|p| p.eq_ignore_ascii_case(name));
+    same("System") == Some(true)
+        && same("var") == Some(true)
+        && same("lxe") == Some(true)
+        && same("rootfs") != Some(false)
+        && same("opt") != Some(false)
+        && parts.next().is_none()
+}
+
+/// Before a name goes away or stands for something else: renaming on both
+/// sides, deleting, a new link and a volume on top.
+pub(super) fn replace(path: &str) -> Result<(), FsError> {
+    enforce(around_android(path).then_some(SYSTEM_PARENT), &[])?;
+    change(path)
+}
+
 /// What packages of Linux bring for all accounts. Folders with the data of
 /// accounts and of running programs do not belong to it.
 fn linux_base(path: &str) -> bool {
@@ -280,6 +313,9 @@ fn linux_base(path: &str) -> bool {
         return dir.is_none() || is(dir, &["db", "cache"]);
     }
     let (top, second) = (parts.next(), parts.next());
+    if is(top, &["opt"]) && second.is_some_and(android) {
+        return false;
+    }
     // Only `/run` itself. The folders in it belong to the running services.
     if is(top, &["run"]) {
         return second.is_none();
@@ -440,6 +476,7 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
 
 /// Nobody may cover a system folder with another volume, or uncover it.
 pub(super) fn mount(path: &str) -> Result<(), FsError> {
+    enforce(around_android(path).then_some(SYSTEM_PARENT), &[])?;
     enforce(scope(path).filter(|s| matches!(*s, SYSTEM_PARENT | APPLICATIONS | KERNEL_ONLY)), &[])
 }
 
@@ -558,6 +595,27 @@ mod tests {
         }
         for p in ["/System/Drivers/dev", "/system/drivers/DEV/list"] {
             assert_eq!(scope(p), Some(OWN_DRIVERS), "{p}");
+        }
+        for p in ["/System/var/lxe/rootfs/opt/axe", "/system/VAR/lxe/rootfs/Opt/AXE/tree/system/bin/linker64",
+            "/System/var/lxe/rootfs/opt/axe.new/version", "/System/var/lxe/rootfs/usr/../opt/axe.old"] {
+            assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
+            assert!(!linux_base(p), "{p}");
+        }
+        for p in ["/System/var/lxe", "/system/VAR/lxe/rootfs/", "/System/var/lxe/rootfs/Opt", "/System/var/lxe/rootfs/usr/../opt/."] {
+            assert!(around_android(p), "{p}");
+            // Making and filling them stays part of an installation.
+            assert_eq!(scope(p), Some(LINUX_RUNTIME), "{p}");
+        }
+        // exFAT keeps dots and spaces at the end, so these are other folders.
+        for p in ["/System/var", "/System/var/lxe/db", "/System/var/lxe/rootfs/usr", "/System/var/lxe/rootfs/opt/google",
+            "/System/var/lxe/rootfs/opt.", "/System/var/lxe/rootfs/opt ", "/System/var/lxe /rootfs/opt", "/mnt/System/var/lxe/rootfs/opt"] {
+            assert!(!around_android(p), "{p}");
+        }
+        assert_eq!(scope("/System/var/lxe/rootfs/opt/axe."), Some(SYSTEM_PARENT));
+        assert_eq!(scope("/System/var/lxe/rootfs/opt/axe "), Some(LINUX_RUNTIME));
+        for p in ["/System/var/lxe/rootfs/opt", "/System/var/lxe/rootfs/opt/axel/a", "/System/var/lxe/rootfs/opt/google"] {
+            assert_eq!(scope(p), Some(LINUX_RUNTIME), "{p}");
+            assert!(linux_base(p), "{p}");
         }
         for p in ["/System/var/certificates", "/system/var/Certificates/a", "/System/Drivers", "/System/Drivers/devices/a", "/System/Drivers/modules/dev"] {
             assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");

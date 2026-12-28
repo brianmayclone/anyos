@@ -45,7 +45,7 @@ of the provider.
 - While a guest has a device, a timer of the rented Linux restarts it if anything
   hangs. `host.log` next to `serial.log` has the messages of that Linux.
 - `lab.py setup NAME` installs Linux and QEMU from Hetzner's rescue system. It
-  erases the first disk. Not tried on a rented computer yet.
+  erases the first disk.
 - `--disk nvme1n1` puts Linux on that disk instead of the first one, so anyOS can
   have the first.
 - `lab.py firewall NAME` sets the provider's firewall: only the address of this
@@ -55,7 +55,7 @@ of the provider.
   works.
 - `lab.py restart NAME` is a hardware reset at the provider, it works while the
   computer hangs. `lab.py rescue NAME` does it into the rescue system, for a Linux
-  that does not start any more. Not tried on a rented computer yet.
+  that does not start any more.
 - Cards of the development computer are never handed over.
 
 ## Graphics drivers
@@ -137,6 +137,10 @@ ninja -C build stage1.bin stage2.bin image
 python3 tests/lab/direct.py --output build/lab-direct
 python3 tests/drivers/no_monitor.py --image build/lab-direct/anyos-bios.qcow2 --bios --output build/no-monitor
 ```
+
+The only account is root, without a password. Set one in the image before the
+computer is on a network. QEMU's BIOS cannot start from an NVMe disk, real ones
+can: `--nvme` only works with the image for UEFI.
 
 It starts with the driver, without asking. If no monitor is connected, the
 desktop gets a picture of 1920x1080 in memory: the card copies there as it does

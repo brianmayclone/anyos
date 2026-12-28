@@ -411,12 +411,13 @@ impl Ipv4Addr {
         self.0[0] >= 224 && self.0[0] <= 239
     }
 
-    /// Check if this is a broadcast address for the given subnet
+    /// Check if this is a broadcast address for the given subnet. A network of
+    /// one or two addresses has none (RFC 3021). Rented computers often have one.
     pub fn is_broadcast_for(&self, mask: Ipv4Addr) -> bool {
         let ip = self.to_u32();
         let m = mask.to_u32();
         // Broadcast: all host bits are 1
-        ip | m == 0xFFFFFFFF
+        m.count_ones() < 31 && ip | m == 0xFFFFFFFF
     }
 }
 

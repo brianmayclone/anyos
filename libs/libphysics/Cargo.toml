@@ -4,9 +4,13 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["staticlib", "lib"]
 
-[dependencies]
+[features]
+# For tests and programs outside anyOS, with their own memory.
+host = []
+
+[target.'cfg(target_os = "none")'.dependencies]
 libheap = { path = "../libheap" }
 libsyscall = { path = "../libsyscall" }
 

@@ -73,7 +73,8 @@ build/ci-tests/wasapi_capture
 python3 tests/compat/serial_log_test.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume -p libopen --lib -- --include-ignored
-cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm --features libmachine/host,libwasm/host
+cargo test --locked --target x86_64-unknown-linux-gnu -p libmachine -p libwasm -p libwebwire --features libmachine/host,libwasm/host
+cargo test --locked --target x86_64-unknown-linux-gnu --manifest-path libs/libphysics/Cargo.toml --target-dir build/ci-tests/libphysics --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libterminal --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libshellcommon --features host --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p anyos_std --features host --lib

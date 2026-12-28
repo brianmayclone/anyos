@@ -73,21 +73,35 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Intel I219-LM](#d3401-i219-0.5.7385) | Fujitsu D3401-H1, Core i7-6700 |  | ✗ | On the computer | 2026-12-28 | 0.5.7385 |
+| [Intel I219-LM](#d3401-i219-0.5.7497) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7497 |
 | [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
 | [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
 | [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
 
-<a id="d3401-i219-0.5.7385"></a>
+<a id="d3401-i219-0.5.7497"></a>
 ### Intel I219-LM in Fujitsu D3401-H1, Core i7-6700
 
-No link and no address, while Linux uses the same adapter with the same cable. The reason is not known yet.
+The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, at 108 MB/s, and at 63 MB/s after the power had been off. Not tried: many hours of use, sleep.
+
+- **Device ID** `8086:15B7` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7497, `df64ad9158`, tested on 2026-12-28
+- **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-28: Network ✗**
+
+No link and no address, while Linux uses the same adapter with the same cable. Same result with 0.5.7495, whose log names the reason: the firmware (Intel AMT) still uses the adapter, and the driver left it alone.
 
 - **Device ID** `8086:15B7` (PCI)
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7385, `a8395b7bfe`, tested on 2026-12-28
 - **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
+
+</details>
 
 <a id="p15s-ax201-0.4.4567"></a>
 ### Intel Wi-Fi 6 AX201, with a Windows driver in Lenovo ThinkPad P15s Gen 1
@@ -148,7 +162,7 @@ Realtek's unmodified Windows driver loads the firmware, and the adapter searches
 | Device | Computer | Start from USB stick | Start from disk | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Dell Precision 7520](#dell-7520-boot-usb-0.5.6919) | Dell Precision 7520 | ✗ |  | On the computer | 2026-12-28 | 0.5.6919 |
-| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7385) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7385 |
+| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7497) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7497 |
 | [Lenovo ThinkPad P15s Gen 1](#p15s-boot-usb-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ |  | On the computer | 2026-12-21 | 0.4.3186 |
 
 <a id="dell-7520-boot-usb-0.5.6919"></a>
@@ -180,14 +194,26 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 
 </details>
 
-<a id="d3401-boot-0.5.7385"></a>
+<a id="d3401-boot-0.5.7497"></a>
 ### Fujitsu D3401-H1, Core i7-6700
+
+Installed 0.5.7495 with the kernel of 0.5.7497, started with the old BIOS from the first SSD, also after the power had been off. Ran for eleven minutes, then we ended it. The computer has no screen, so the desktop was not seen.
+
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7497, `df64ad9158`, tested on 2026-12-28
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-28: Start from disk ✓**
 
 Installed with the installer in a virtual machine and copied to the first SSD, started with the old BIOS. Two starts, each ran for at least a minute by the system's own log. The computer has no screen, so the desktop was not seen.
 
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7385, `a8395b7bfe`, tested on 2026-12-28
+
+</details>
 
 <a id="p15s-boot-usb-0.4.3186"></a>
 ### Lenovo ThinkPad P15s Gen 1

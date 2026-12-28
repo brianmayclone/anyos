@@ -2,7 +2,7 @@
 //!
 //! Timers are checked once per frame in `run_once()`. When enough time has
 //! elapsed since a timer last fired, its callback is added to the pending
-//! callback list and invoked in Phase 3 (deferred invocation).
+//! callback list and invoked after all events of the round.
 //!
 //! # Usage (via client API)
 //! ```ignore

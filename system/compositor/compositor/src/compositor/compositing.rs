@@ -59,6 +59,10 @@ impl Compositor {
         for i in 0..self.layers.len() {
             if self.layers[i].dirty {
                 self.layers[i].dirty = false;
+                if i == 0 {
+                    // Every screen shows the wallpaper in its own size.
+                    self.damage_all_beside();
+                }
                 self.damage_above(i + 1, self.layers[i].damage_bounds());
             }
         }

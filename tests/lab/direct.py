@@ -6,7 +6,8 @@ keyboard and monitor, see "Direct start" in docs/hardware-lab.md.
     python3 tests/drivers/no_monitor.py --image DIR/anyos-bios.qcow2 --bios --output build/no-monitor
 
 DIR gets one image for computers that start by BIOS, one for UEFI, and a
-manifest. It is the system from build/sysroot with the usual sign-in. Left out:
+manifest. It is the system from build/sysroot with the accounts of a release: only
+root, without a password, so set one before the computer is on a network. Left out:
 Android, macOS, speech models and test programs, they only make the transfer
 longer. The driver writes much more than usual into System/logs/system.log.
 
@@ -23,7 +24,7 @@ import tempfile
 from graphics import ROOT, commit
 
 LEFT_OUT = ("System/axe", "System/mxe", "System/Library/Models", "System/var/lxe/rootfs/opt",
-            "System/Drivers/modules", "System/Drivers/firmware/amdgpu")
+            "System/Drivers/modules", "System/Drivers/firmware/amdgpu", "System/users", "Users")
 TITLES = {"i915": ("anyOS (Intel 3D driver test)", "bootlog gpu=i915"), "amdgpu": ("anyOS (AMD 3D driver test)", "bootlog gpu=amdgpu")}
 
 
@@ -56,6 +57,10 @@ def main():
         left_out = {build / "sysroot" / name for name in LEFT_OUT}
         shutil.copytree(build / "sysroot", root, symlinks=True, copy_function=os.link,
                         ignore=lambda folder, names: [n for n in names if Path(folder, n) in left_out])
+        (root / "System/users/perm").mkdir(parents=True)
+        (root / "Users/Shared").mkdir(parents=True)
+        subprocess.run(["cmake", f"-DUSERS_CONF={ROOT}/config/release-users.conf", f"-DCONFIG_DIR={ROOT}/config",
+                        f"-DSYSROOT_DIR={root}", "-P", ROOT / "config/provision_users.cmake"], check=True, capture_output=True)
         modules, settings = root / "System/Drivers/modules", root / "System/etc"
         modules.mkdir(parents=True)
         shutil.copy(module, modules)

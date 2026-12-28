@@ -273,7 +273,45 @@
     "results": {
       "network": "fails"
     },
-    "notes": "No link and no address, while Linux uses the same adapter with the same cable. The reason is not known yet.",
+    "notes": "No link and no address, while Linux uses the same adapter with the same cable. Same result with 0.5.7495, whose log names the reason: the firmware (Intel AMT) still uses the adapter, and the driver left it alone.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-boot-0.5.7497",
+    "device": "Fujitsu D3401-H1, Core i7-6700",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7497",
+    "commit": "df64ad9158e6fc20dcbf07f2918b2cde3a714e1f",
+    "results": {
+      "boot": "works"
+    },
+    "notes": "Installed 0.5.7495 with the kernel of 0.5.7497, started with the old BIOS from the first SSD, also after the power had been off. Ran for eleven minutes, then we ended it. The computer has no screen, so the desktop was not seen.",
+    "evidence": []
+  },
+  {
+    "id": "d3401-i219-0.5.7497",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7497",
+    "commit": "df64ad9158e6fc20dcbf07f2918b2cde3a714e1f",
+    "results": {
+      "network": "works"
+    },
+    "notes": "The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, at 108 MB/s, and at 63 MB/s after the power had been off. Not tried: many hours of use, sleep.",
     "evidence": []
   }
 ]

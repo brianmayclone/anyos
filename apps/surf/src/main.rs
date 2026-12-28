@@ -1523,6 +1523,17 @@ fn take_next_pending_script(tab_index: usize, async_scripts: bool) -> Option<(us
     Some((slot, tab.pending_scripts[slot].take()?))
 }
 
+/// Nothing is left to wait for in a document without script elements, but its
+/// `<body onload>` has not been told.
+fn loads_without_scripts(tab_index: usize) -> bool {
+    let st = state();
+    let tab = &mut st.tabs[tab_index];
+    st.config.js_enabled
+        && tab.pending_scripts.is_empty()
+        && tab.ready_for_script_execution()
+        && tab.webview.js_runtime().is_loading()
+}
+
 fn script_work_pending_for_tab(tab_index: usize) -> bool {
     let st = state();
     if tab_index >= st.tabs.len() {
@@ -1530,6 +1541,9 @@ fn script_work_pending_for_tab(tab_index: usize) -> bool {
     }
     if st.tabs[tab_index].js_worker_busy {
         return false;
+    }
+    if loads_without_scripts(tab_index) {
+        return true;
     }
     if st.tabs[tab_index].ready_for_script_execution()
         && tab_has_pending_script_kind(tab_index, false)
@@ -1618,6 +1632,9 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
                 ensure_anim_timer();
             }
         }
+        schedule_js_runtime_timer();
+    } else if loads_without_scripts(tab_index) {
+        st.tabs[tab_index].webview.js_runtime().queue_window_load();
         schedule_js_runtime_timer();
     }
     schedule_script_pump_for_tab(tab_index);
