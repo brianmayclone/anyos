@@ -74,6 +74,7 @@ mod secrets;
 mod services;
 pub(crate) mod sharing;
 mod small_heap;
+pub(crate) mod standard_streams;
 mod ui;
 
 /// The answer to a request against `restrict::RULE_FIXED_CODE`
@@ -2466,6 +2467,11 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
 
 const DELETE_ACCESS: u64 = 0x1_0000;
 
+/// bInheritHandle of the caller, where a pipe can be a standard stream.
+fn client_inherits(regs: &SyscallRegs) -> bool {
+    standard_streams::OBJECTS && security::attributes(regs.r9).is_ok_and(|(_, inherit)| inherit)
+}
+
 fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide: bool) -> u64 {
     let Some(name) = read_wxe_string(name_ptr, wide) else {
         return INVALID_HANDLE_VALUE;
@@ -2484,7 +2490,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     let desired_access = if temporary { desired_access | DELETE_ACCESS } else { desired_access };
     if named_pipe::local(&name) {
         let opened = pipe_files::open(&name, creation).unwrap_or_else(|| {
-            named_pipe::client(&name, desired_access as u32, creation, stack_arg(regs, 6).unwrap_or(0) as u32)
+            named_pipe::client(&name, desired_access as u32, creation, stack_arg(regs, 6).unwrap_or(0) as u32, client_inherits(regs))
         });
         return opened.unwrap_or_else(|error| {
             named_pipe::refused(&name, error);
@@ -3396,12 +3402,11 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
                 };
                 *dst = fd;
             }
-            let split = selected.partition_point(|h| *h < handles::BASE32);
-            let filtered = !selected.is_empty();
-            let Some(files) = scheduler::InheritedFiles::capture(fds, filtered.then_some(&selected[..split])) else {
+            let list = (!selected.is_empty()).then_some(&selected[..]);
+            let Some(inherited) = standard_streams::Inherited::capture(fds, list) else {
                 return 0;
             };
-            Some((files, filtered.then_some(&selected[split..])))
+            Some(inherited)
         };
         loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment,
             priority::of_child(mode, priority_boost(current_process_pd())),

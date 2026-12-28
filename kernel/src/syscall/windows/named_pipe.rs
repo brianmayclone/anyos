@@ -266,7 +266,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     Ok(handle)
 }
 
-pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u64, u32> {
+pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32, inherit: bool) -> Result<u64, u32> {
     let overlapped = flags & 0x4000_0000 != 0;
     if !super::super::syscall_capability_allowed(super::super::SYS_PIPE2) {
         return Err(5);
@@ -348,7 +348,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
     let (server, endpoint) = endpoint;
     server.changed();
     note("opens", &endpoint, access);
-    publish(endpoint, false)
+    publish(endpoint, inherit)
 }
 
 /// Name the first refused opens in the log. A client that polls for its server

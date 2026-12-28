@@ -619,6 +619,11 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
 }
 
 impl Handles {
+    /// Whether this table has the handle, in the numbering of the caller.
+    pub(super) fn has(&self, handle: u64) -> bool {
+        slot_index(base(), handle).and_then(|index| self.slots.get(index)).is_some_and(Option::is_some)
+    }
+
     /// Leaves only these rights in the handles to process `target` and its first thread.
     pub(super) fn narrow(&mut self, target: u32, process: u32, thread: u32) {
         for slot in self.slots.iter_mut().flatten() {

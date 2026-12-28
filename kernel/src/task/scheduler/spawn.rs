@@ -839,10 +839,19 @@ impl InheritedFiles {
         })
     }
 
+    /// Stands for a stream that is no descriptor. Its slot stays occupied.
+    pub(crate) const CONSOLE: u32 = u32::MAX;
+
     pub(crate) fn capture(streams: [u32; 3], selected: Option<&[u64]>) -> Option<Self> {
         Self::snapshot(|source| {
             let mut files = FdTable::new();
             for (dst, src) in streams.into_iter().enumerate() {
+                if src == Self::CONSOLE {
+                    if !files.alloc_at(dst as u32, FdKind::Tty) {
+                        return None;
+                    }
+                    continue;
+                }
                 if selected.is_some_and(|list| !list.contains(&(src as u64))) {
                     // A default console slot must not copy a redirected
                     // parent descriptor outside the explicit handle list.
