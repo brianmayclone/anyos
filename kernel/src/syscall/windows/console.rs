@@ -152,7 +152,19 @@ pub(super) fn own_pty(pd: u64) -> Option<u32> {
 
 /// FreeConsole. Whether the program had a console of its own.
 pub(super) fn close() -> u64 {
-    current_process_pd().is_some_and(cleanup) as u64
+    let Some(pd) = current_process_pd() else { return 0 };
+    {
+        let mut consoles = CONSOLES.lock();
+        let Some(console) = consoles.iter_mut().find(|c| c.pd == pd && c.pty != 0) else {
+            return 0;
+        };
+        // Keep the slot until we leave the old PTY. Otherwise a concurrent
+        // AllocConsole could join a new one and lose that membership too.
+        console.pty = 0;
+    }
+    // Closing the pipes makes Terminal send CLOSE to the remaining members.
+    pty::windows_leaves(leader());
+    cleanup(pd) as u64
 }
 
 pub(super) fn cleanup(pd: u64) -> bool {
