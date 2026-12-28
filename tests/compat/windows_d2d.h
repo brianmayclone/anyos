@@ -778,21 +778,41 @@ int test_d2d(int visible) {
         if (!ext_w || !ext_a || !indices || !background || !bk_mode ||
             background(canvas,0x3366aa) == ~0u || !bk_mode(canvas,1) ||
             !ext_w(canvas,0,0,2,whole,0,0,0) || pixel(canvas,159,127) != 0x3366aa) return 2466;
+        uintptr_t (*current_object)(uintptr_t,unsigned) = GetProcAddress(gdi,"GetCurrentObject");
+        unsigned (*get_text)(uintptr_t) = GetProcAddress(gdi,"GetTextColor");
+        unsigned (*get_align)(uintptr_t) = GetProcAddress(gdi,"GetTextAlign");
+        unsigned (*get_bg)(uintptr_t) = GetProcAddress(gdi,"GetBkColor");
+        int (*get_mode)(uintptr_t) = GetProcAddress(gdi,"GetBkMode");
+        if (!current_object || !get_text || !get_align || !get_bg || !get_mode) return 2470;
+        uintptr_t selected_font = current_object(canvas,6);
+        unsigned text_color = get_text(canvas), alignment = get_align(canvas);
+        if (!selected_font || text_color == ~0u || alignment == ~0u) return 2470;
         uint16_t ids[2];
         int advances[] = {50,0,30,0};
         if (indices(canvas,wide,2,ids,0) != 2 ||
             !ext_w(canvas,3,0,0x2014,clip,ids,2,advances) ||
             !ext_a(canvas,3,32,4,clip,ansi,2,advances) ||
             ext_w(canvas,0,0,4,NULL,wide,2,0)) return 2467;
-        unsigned second = 0;
+        if (!ext_w(canvas,100,0,4,clip,wide,2,0)) return 2469;
+        if (current_object(canvas,6) != selected_font || current_object(canvas,7) != sheet ||
+            get_text(canvas) != text_color || get_align(canvas) != alignment ||
+            get_bg(canvas) != 0x3366aa || get_mode(canvas) != 1) return 2471;
+        // Outside the old clip, draw each character at its explicit advance.
+        // Compare both extended runs with these independent TextOutW pixels.
+        if (!text_w(canvas,3,64,wide,1) || !text_w(canvas,53,64,wide+1,1)) return 2472;
+        unsigned first_ink = 0, second_ink = 0;
         for (int y = 0; y < 32; ++y)
-            for (int x = 0; x < 100; ++x) {
-                unsigned c = pixel(canvas,x,y);
-                if (c != pixel(canvas,x,y+32)) return 2468;
-                if (x >= 53 && c != 0x3366aa) ++second;
+            for (int x = 0; x < 160; ++x) {
+                unsigned reference = pixel(canvas,x,y+64);
+                if (reference == ~0u || pixel(canvas,x,y) != reference ||
+                    pixel(canvas,x,y+32) != reference) return 2473;
+                if (x >= 100 && reference != 0x3366aa) return 2474;
+                if (reference != 0x3366aa) {
+                    if (x < 53) ++first_ink;
+                    else ++second_ink;
+                }
             }
-        if (!second || !ext_w(canvas,100,0,4,clip,wide,2,0) ||
-            pixel(canvas,103,10) != 0x3366aa || !text_w(canvas,110,80,wide,2)) return 2469;
+        if (!first_ink || !second_ink) return 2475;
         int (*mode)(uintptr_t) = GetProcAddress(gdi, "GetGraphicsMode");
         int (*change)(uintptr_t,int) = GetProcAddress(gdi, "SetGraphicsMode");
         int (*get)(uintptr_t,float *) = GetProcAddress(gdi, "GetWorldTransform");
