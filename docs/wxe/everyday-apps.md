@@ -171,6 +171,19 @@ to New Boston with the shuttle and the balance from before departure.
 The game logged 31 warnings about `uuid` attributes in that session.
 Both launches ended with status 0.
 
+One later offline test reached departure and exited with status 0.
+On the second launch, Endless Sky displayed a file system error while
+iterating over directories. It reported a missing file or directory
+without identifying the path. The test stopped at the error dialog
+before the main menu. The WXE log records file opens but omits the
+search paths used by the C runtime in this run.
+
+The VM discarded its temporary writes on exit. An offline comparison
+of the unchanged starting disk against the extracted ZIP matched all
+120 directories under `C:\sky` (including the root) and all 7,418 files
+(422,084,282 bytes). This does not establish which entries the game saw
+at the time of the error. The cause remains unknown.
+
 #### Display updates during flight
 
 Two runs used the same saved pilot, WXE build, four virtual CPUs and
