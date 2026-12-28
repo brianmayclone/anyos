@@ -160,7 +160,9 @@ cancelling installation. It does not establish that the downloaded app runs.
    and Apple Silicon. Cancel. The damaged package should show an error.
 4. Choose **Show in Finder** and double-click each file. Check for the same
    results. On the disk image, choose **Install** and cancel the administrator
-   prompt. Check that the installer reports that nothing changed.
+   prompt. Check that the installer reports that nothing changed. The reason
+   should end with a single period, including in German at 100%, 150% and
+   200% display scale in both light and dark mode.
 
 ### Documents
 

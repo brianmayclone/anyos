@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The macOS installer no longer adds a second period when you cancel administrator approval.
+
 - The battery indicator reads the remaining charge when the firmware names a value in its reply.
 
 - Surf can open a second tab when you click a web button. The two pages can exchange messages and the new tab can close itself. A local test app received a redirect through the browser. Signing in to an account is still unverified.

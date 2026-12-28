@@ -127,7 +127,9 @@ fn sentence(reason: &str) -> String {
     if let Some(first) = text.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    text.push('.');
+    if !text.ends_with(['.', '!', '?', '…']) {
+        text.push('.');
+    }
     text
 }
 
