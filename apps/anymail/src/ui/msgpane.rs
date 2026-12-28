@@ -26,11 +26,34 @@ use crate::mail::rfc2822::EmailAddress;
 use crate::ui::style;
 
 const ATT_PANEL_H: u32 = 120;
+const ATT_GRID_Y: u32 = 34;
+// Include the horizontal scrollbar below two rows in a narrow pane.
+const ATT_GRID_H: u32 = ATT_PANEL_H - ATT_GRID_Y;
 /// Height of the collapsed strip: title row plus one row of tiles.
 const ATT_STRIP_H: u32 = 72;
+const ATT_ROW_H: u32 = 36;
+const ATT_LIST_MIN_H: u32 = 430;
+
+/// The header and the footer must reserve the same space for attachments.
+fn attachment_height(height: u32) -> u32 {
+    if height < ATT_STRIP_H + 58 + 54 {
+        ATT_ROW_H
+    } else if height >= ATT_LIST_MIN_H && expanded() {
+        ATT_PANEL_H
+    } else {
+        ATT_STRIP_H
+    }
+}
 
 /// Attachment panel expanded (list) or collapsed (tiles); shared by all panes.
 static mut ATT_EXPANDED: bool = false;
+
+struct HeaderLayout {
+    avatar: anyui::ImageView,
+    initial: anyui::Label,
+    subject: anyui::Label,
+    actions: Option<anyui::IconButton>,
+}
 
 struct Pane {
     panel: anyui::View,
@@ -39,13 +62,13 @@ struct Pane {
     last_size: (u32, u32),
     /// Controls of the current header contents (removed on the next `show`).
     hdr_items: Vec<anyui::Control>,
-    header_layout: Option<(anyui::Label, anyui::IconButton)>,
+    header_layout: Option<HeaderLayout>,
     body: anyui::TextEditor,
     att: anyui::View,
     att_grid: anyui::DataGrid,
     att_title: anyui::Label,
     tiles: Vec<anyui::Control>,
-    tile_sel: Vec<bool>,
+    file_choices: anyui::ContextMenu,
     // Copy of what is shown.
     raw: Vec<u8>,
     subject: String,
@@ -55,7 +78,7 @@ struct Pane {
     sender: String,
     plain_mode: bool,
     shown: bool,
-    att_buttons: bool,
+    att_menu: Option<anyui::IconButton>,
     /// Calendar invitation of the message (banner with Accept / Decline).
     invite: Option<Invite>,
     /// Signature / encryption notes of the message.
@@ -104,13 +127,12 @@ pub(crate) fn build() -> (anyui::View, usize) {
 
     let att_title = style::text("", 14, 8, 162, 13, colors.text, true);
     att.add(&att_title);
-    let grid = anyui::DataGrid::new(780, 90);
-    grid.set_position(10, 36);
-    grid.set_size(780, 76);
+    let grid = anyui::DataGrid::new(780, ATT_GRID_H);
+    grid.set_position(10, ATT_GRID_Y as i32);
     grid.set_columns(&[
-        anyui::ColumnDef::new(t("Attachment")).width(360),
-        anyui::ColumnDef::new(t("Type")).width(200),
-        anyui::ColumnDef::new(t("Size")).width(90).align(anyui::ALIGN_RIGHT),
+        anyui::ColumnDef::new(t("Attachment")).width(80).fill(),
+        anyui::ColumnDef::new(t("Type")).width(88),
+        anyui::ColumnDef::new(t("Size")).width(72).align(anyui::ALIGN_RIGHT),
     ]);
     grid.set_selection_mode(anyui::SELECTION_MULTI);
     grid.set_row_height(24);
@@ -145,7 +167,7 @@ pub(crate) fn build() -> (anyui::View, usize) {
         att_grid: grid.clone(),
         att_title,
         tiles: Vec::new(),
-        tile_sel: Vec::new(),
+        file_choices: anyui::ContextMenu::new(""),
         raw: Vec::new(),
         subject: String::new(),
         html: String::new(),
@@ -154,7 +176,7 @@ pub(crate) fn build() -> (anyui::View, usize) {
         sender: String::new(),
         plain_mode: false,
         shown: false,
-        att_buttons: false,
+        att_menu: None,
         invite: None,
         security: Vec::new(),
         unsub: Targets::default(),
@@ -165,6 +187,8 @@ pub(crate) fn build() -> (anyui::View, usize) {
     panes()[id] = Some(p);
     grid.on_submit(move |_| attachment_action(id, AttAction::Open));
     if let Some(p) = pane(id) {
+        p.att_title.set_context_menu(&p.file_choices);
+        p.file_choices.on_item_click(move |e| toggle_tile(id, e.index as usize));
         p.att_title.on_click(move |_| toggle_att(id));
     }
     (panel, id)
@@ -177,16 +201,29 @@ fn fit_header(id: usize, p: &mut Pane) {
     if width < 100 || height == 0 { return; }
     p.last_size = (width, height);
     let full = p.hdr.get_size().1;
-    let available = height.saturating_sub(if p.attachments.is_empty() { 0 } else { ATT_STRIP_H });
-    let visible = if available >= full + 84 { full } else { full.min(58) };
+    let footer = if p.attachments.is_empty() { 0 } else { attachment_height(height) };
+    let available = height.saturating_sub(footer);
+    let visible = if available >= full + 84 { full }
+        else if available < 106 { full.min(32) }
+        else { full.min(58) };
     // Leave room for the vertical scrollbar without creating a horizontal one.
     let inner = width.saturating_sub(if visible < full { 16 } else { 0 });
     p.hdr.set_size(inner, full);
     p.header_scroll.set_size(width, visible);
     html_view::set_header_height(id, visible);
-    if let Some((title, button)) = &p.header_layout {
-        button.set_position(inner.saturating_sub(44) as i32, 7);
-        title.set_size(inner.saturating_sub(125), 26);
+    if let Some(header) = &p.header_layout {
+        let compact = visible < 58;
+        let (x, y, side, left) = if compact { (12, 3, 26, 48) } else { (16, 12, 40, 70) };
+        header.avatar.set_position(x, y);
+        header.avatar.set_size(side, side);
+        header.initial.set_position(x, y);
+        header.initial.set_size(side, side);
+        header.subject.set_position(left, if compact { 3 } else { 10 });
+        let right = if header.actions.is_some() { 55 } else { 20 };
+        header.subject.set_size(inner.saturating_sub(left as u32 + right), 26);
+        if let Some(button) = &header.actions {
+            button.set_position(inner.saturating_sub(44) as i32, if compact { 1 } else { 7 });
+        }
     }
 }
 
@@ -466,6 +503,7 @@ fn build_header(
     }
     y += 24;
 
+    let mut action_button = None;
     if with_actions {
         let mut actions = format!("{}|{}|{}|-|{}|{}|@mail-forward\x1f{}|{}", t("Text view"), t("Copy text"),
             t("Export..."), t("Reply"), t("Reply All"), t("Forward"), t("Edit as New"));
@@ -480,7 +518,7 @@ fn build_header(
             _ => {}
         });
         let button = menu_button(&p.hdr, width.saturating_sub(44) as i32, 7, t("Message actions"), &menu);
-        p.header_layout = Some((sl, button.clone()));
+        action_button = Some(button.clone());
         items.push(anyui::Control::from_id(button.id()));
         items.push(anyui::Control::from_id(menu.id()));
         for n in p.security.clone() {
@@ -531,6 +569,9 @@ fn build_header(
     }
     y += 4;
     p.hdr.set_size(width, y as u32);
+    p.header_layout = Some(HeaderLayout {
+        avatar: av, initial: ini, subject: sl, actions: action_button,
+    });
     p.hdr_items = items;
     p.header_scroll.set_scroll_offsets(0, 0);
     fit_header(id, p);
@@ -618,7 +659,7 @@ fn set_attachments(id: usize) {
         html_view::set_footer_height(id, 0);
         return;
     }
-    p.tile_sel = alloc::vec![false; p.attachments.len()];
+    p.att_grid.set_selected_row(u32::MAX);
     let n = p.attachments.len();
     p.att_grid.set_row_count(n as u32);
     for (i, a) in p.attachments.iter().enumerate() {
@@ -626,7 +667,7 @@ fn set_attachments(id: usize) {
         p.att_grid.set_cell(i as u32, 1, &a.content_type);
         p.att_grid.set_cell(i as u32, 2, &anyos_std::i18n::size(a.size));
     }
-    if !p.att_buttons {
+    if p.att_menu.is_none() {
         add_att_buttons(id);
     }
     pane(id).unwrap().att.set_visible(true);
@@ -638,7 +679,13 @@ fn expanded() -> bool {
 }
 
 fn toggle_att(id: usize) {
+    let Some(p) = pane(id) else { return };
+    if p.panel.get_size().1 < ATT_LIST_MIN_H {
+        p.att_title.open_popup();
+        return;
+    }
     unsafe { *core::ptr::addr_of_mut!(ATT_EXPANDED) = !expanded() };
+    fit_header(id, p);
     update_att_layout(id);
 }
 
@@ -659,20 +706,36 @@ fn update_att_layout(id: usize) {
     let colors = crate::tc();
     // The list needs room; in a small pane the body would vanish.
     let (_, ph) = p.panel.get_size();
-    let open = expanded() && ph >= 430;
+    let h = attachment_height(ph);
+    let open = h == ATT_PANEL_H;
+    let compact = h == ATT_ROW_H;
     for c in p.tiles.drain(..) {
         c.remove();
     }
+    // Keep a single selection in the grid, even while the tiles are visible.
+    // Number the rows and keep menu delimiters out of attachment names.
+    let mut choices = String::new();
+    for (i, a) in p.attachments.iter().enumerate() {
+        if i != 0 { choices.push('|'); }
+        let mark = if p.att_grid.is_row_selected(i as u32) { "✓ " } else { "" };
+        choices.push_str(&format!("{}{}. {}", mark, i + 1, safe_name(&display_name(a, i))));
+    }
+    p.file_choices.set_text(&choices);
     let arrow = if open { "v" } else { ">" };
     p.att_title.set_text(&format!("{} {} ({})", arrow, t("Attachments"), p.attachments.len()));
     p.att_title.set_tooltip(t("Show or hide the attachment list"));
-    let h = if open { ATT_PANEL_H } else { ATT_STRIP_H };
+    let title_width = if compact { 105 } else { 162 };
+    p.att_title.set_size(title_width, 22);
+    if let Some(button) = &p.att_menu {
+        button.set_position(20 + title_width as i32, 3);
+    }
     let (w, _) = p.panel.get_size();
-    p.att_grid.set_size(w.saturating_sub(20), 76);
+    p.att_grid.set_size(w.saturating_sub(20), ATT_GRID_H);
     p.att.set_size(w.max(300), h);
     p.att_grid.set_visible(open);
     if !open {
-        let mut x = 14;
+        let mut x = if compact { 58 + title_width as i32 } else { 14 };
+        let y = if compact { 5 } else { 38 };
         for (i, a) in p.attachments.iter().enumerate() {
             let text = tile_text(a, i);
             let (tw, _) = anyui::measure_text(&text, 0, 12);
@@ -680,19 +743,21 @@ fn update_att_layout(id: usize) {
             let spare = w.saturating_sub(x as u32 + 10);
             if tw > spare || (i + 1 < p.attachments.len() && tw + 56 > spare) {
                 let more = style::text(&format!("+{}", p.attachments.len() - i),
-                    x, 40, spare, 13, colors.accent, true);
+                    x, y + 2, spare, 13, colors.accent, true);
                 more.set_tooltip(t("Show or hide the attachment list"));
-                more.on_click(move |_| toggle_att(id));
+                more.set_context_menu(&p.file_choices);
+                let popup = more.clone();
+                more.on_click(move |_| popup.open_popup());
                 p.att.add(&more);
                 p.tiles.push(anyui::Control::from_id(more.id()));
                 break;
             }
-            let sel = p.tile_sel.get(i).copied().unwrap_or(false);
+            let sel = p.att_grid.is_row_selected(i as u32);
             let (bg, fg) = if sel { (colors.accent, 0xffffffff) } else { (colors.control_bg, colors.text) };
             let shape = style::rounded(tw, 26, 8, bg);
-            shape.set_position(x, 38);
+            shape.set_position(x, y);
             p.att.add(&shape);
-            let label = style::text(&text, x, 38, tw, 12, fg, false);
+            let label = style::text(&text, x, y, tw, 12, fg, false);
             label.set_size(tw, 26);
             label.set_text_align(anyui::TEXT_ALIGN_CENTER);
             label.set_tooltip(t("Click to select or deselect"));
@@ -708,9 +773,9 @@ fn update_att_layout(id: usize) {
 
 fn toggle_tile(id: usize, i: usize) {
     let Some(p) = pane(id) else { return };
-    if let Some(s) = p.tile_sel.get_mut(i) {
-        *s = !*s;
-    }
+    if i >= p.attachments.len() { return; }
+    let row = i as u32;
+    p.att_grid.set_row_selected(row, !p.att_grid.is_row_selected(row));
     update_att_layout(id);
 }
 
@@ -743,8 +808,7 @@ fn add_att_buttons(id: usize) {
         };
         attachment_action(id, act);
     });
-    menu_button(&p.att, 182, 3, t("Attachment actions"), &menu);
-    p.att_buttons = true;
+    p.att_menu = Some(menu_button(&p.att, 182, 3, t("Attachment actions"), &menu));
 }
 
 fn display_name(a: &Attachment, i: usize) -> String {
@@ -768,23 +832,15 @@ fn safe_name(name: &str) -> String {
 /// Indices of the selected attachments (all if none is selected).
 fn selected(id: usize, fallback_all: bool) -> Vec<usize> {
     let Some(p) = pane(id) else { return Vec::new() };
-    if !expanded() {
-        let v: Vec<usize> = (0..p.attachments.len()).filter(|i| p.tile_sel.get(*i).copied().unwrap_or(false)).collect();
-        if !v.is_empty() {
-            return v;
-        }
-        return if fallback_all || p.attachments.len() == 1 { (0..p.attachments.len()).collect() } else { Vec::new() };
+    let rows = 0..p.attachments.len();
+    let picked: Vec<usize> = rows.clone()
+        .filter(|&i| p.att_grid.is_row_selected(i as u32))
+        .collect();
+    if picked.is_empty() && (fallback_all || p.attachments.len() == 1) {
+        rows.collect()
+    } else {
+        picked
     }
-    let mut v: Vec<usize> = (0..p.attachments.len()).filter(|i| p.att_grid.is_row_selected(*i as u32)).collect();
-    if v.is_empty() {
-        let sel = p.att_grid.selected_row();
-        if (sel as usize) < p.attachments.len() {
-            v.push(sel as usize);
-        } else if fallback_all {
-            v = (0..p.attachments.len()).collect();
-        }
-    }
-    v
 }
 
 /// File name that does not collide with `used`.
