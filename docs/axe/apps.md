@@ -6,14 +6,14 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-223 packages were tried, 74 of them games. The selection holds well-known apps
+233 packages were tried, 74 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 223 | 222 |
+| All | 233 | 232 |
 | Games | 74 | 74 |
-| Apps | 149 | 148 |
+| Apps | 159 | 158 |
 | Only with ARM64 code, translated | 45 | 45 |
 
 ## What the columns mean
@@ -148,6 +148,7 @@ tried. **✗** means that it did not get that far.
 | 40C3 Schedule | 2.0.1 | x86-64 | ✓ | **✓** Loaded the timetable of the congress and opened a talk. |
 | 4MyTravels | 1.1.4 | ARM64 | ✓ | **✓** Created a trip, it is in the list. |
 | Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
+| Agenda Tech | 1.6.0 | x86-64 | ✓ | **✓** Added an appointment, it was in the agenda. |
 | AgePony | 5.4.1 | x86-64 | ✓ | **?** Created a vault with a password. Nothing was encrypted with it. |
 | Agora | 2.4.1 | ARM64 | ✓ | **?** Went through the introduction to the chat. Asking a question needs a key of an AI service, which was not tried. |
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
@@ -168,14 +169,17 @@ tried. **✗** means that it did not get that far.
 | Calculator M3 | 1.9.0 | ARM64 | ✓ | **✓** Multiplied two numbers. In the small window of a low screen the keys leave no room for the result, a larger window shows it. |
 | Calendula | 3.0.0 | x86-64 | ✓ | **✗** Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
 | Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
+| Caravella | 2.7.1 | x86-64 | ✓ | **✓** Flutter. Created a group, added an expense of 12 euros and saw the new total. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | Cofi | 1.22.3 | x86-64 | ✓ | **✓** Started the timer of a coffee recipe, it went on to the next step by itself. |
+| Constanza | 1.2.1 | x86-64 | ✓ | **✓** Added a habit, it was in the list of today. |
 | CountAway | 1.3.0 | none | ✓ | **✓** Added an event, the list counts the days to it. |
 | Cryptomator | 3.2.0 | x86-64 | ✓ | **?** Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
 | Daylight | 1.9.0 | ARM64 | ✓ | **✓** Rated the day, the entry was still there after the second start. |
 | Denaro | 2.13.1 | x86-64 | ✓ | **✓** Added an account with a balance. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Dispensa | 0.1.25-fdroid | x86-64 | ✓ | **✓** Changed the number of a product in the pantry and saved it. |
+| Drift | 1.2.1 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
 | Drinkable | 1.61.0 | none | ✓ | **✓** Chose metric units and opened a recipe with picture and amounts. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✓** Went through the introduction and opened two web pages. |
@@ -195,6 +199,7 @@ tried. **✗** means that it did not get that far.
 | Fossify Documents | 1.3.0 | x86-64 | ✓ | **✓** Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
 | Fractal Forge | 1.2.2 | x86-64 | ✓ | **✓** Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
+| Freqcast | 3.24.0 | x86-64 | ✓ | **✓** Played an Internet radio station with sound. |
 | Ghost Commander | 1.64.2b6 | none | ✓ | **✓** Went through the folders of the app and created a new one, it was still there after the second start. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **✓** Created a project, opened it in the editor and added a 3D scene. |
@@ -254,15 +259,19 @@ tried. **✗** means that it did not get that far.
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **✓** Found the sheet in a photo, straightened and cut it out. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | PaperCraft | 0.14.4 | ARM64 | ✓ | **✓** Created a notebook, opened it after a new start and drew a line with the mouse. |
-| PeerTube | 3.1.0 | x86-64 | ✓ | **✓** Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026. |
+| PeerTube | 3.1.0 | x86-64 | ✓ | **✓** Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026 and was checked with software drawing only. |
 | PennyWise | 2.29.0 | ARM64 | ✓ | **✓** Booked an expense by hand, it was still there after the second start. It cannot read bank messages, AXE has no SMS. |
 | Photok | 3.12.0 | x86-64 | ✓ | **✓** Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
 | PilcrowMD | 1.1.7 | x86-64 | ✓ | **✓** Wrote a Markdown file, showed it formatted and saved it to the folder of the user. |
 | PipePipe | 5.7.1 | ARM64 | ✓ | **✓** Showed the suggestions and played a live stream. |
 | Plees Tracker | 26.8.3 | none | ✓ | **✓** Started and stopped a sleep, it appears in the list. |
+| Pocket Prose | 0.3 | x86-64 | ✓ | **✓** Chose a folder of anyOS and wrote a text, the file was in the folder afterwards. |
+| PriceGrab | 0.1.17 | x86-64 | ✓ | **✓** Compared two offers and got the cheaper one per kilogram. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
 | qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
 | RapidSplit | 4.2.4 | none | ✓ | **✓** Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
+| Remember | 1.32.0 | x86-64 | ✓ | **✓** Wrote a note, it was still there after the second start. |
+| Rowtine | 1.5.3 | x86-64 | ✓ | **✓** Chose a folder, followed the example instructions, ticked off a row and started the timer. |
 | ScoreHub | 1.22.0 | none | ✓ | **?** Listed its games and opened one. No game was scored. |
 | Scottish Tides | 0.1.10 | x86-64 | ✓ | **✓** Showed the tides of a harbour for the day. |
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |
@@ -292,5 +301,6 @@ tried. **✗** means that it did not get that far.
 | Word Hunter Pocket | 1.2.7 | ARM64 | ✓ | **✓** Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 | XFiles | 1.8.0 | x86-64 | ✓ | **✓** Created a folder, searched for a file and went through the storage. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |
+| Yumi Co. Radio | 1.1.2312 | x86-64 | ✓ | **✓** Played the station and changed the sound with the equalizer. Needs AXE from 28 December 2026, it crashed at random before. |
 | Z2Term | 1.2.144 | ARM64 | ✓ | **✓** Ran commands and pipes in the shell of Android, wrote a file and read it again. Its download of a Linux system was not tried. |
 | Zazen Meditation Timer | 3.2.5 | none | ✓ | **✓** Started a meditation, the bell was in the recorded sound. |

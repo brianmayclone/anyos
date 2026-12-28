@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**627 app and platform combinations** · 228 Linux · 65 Windows · 299 Android · 35 macOS
+**637 app and platform combinations** · 228 Linux · 65 Windows · 309 Android · 35 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -607,7 +607,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Minimal Primitives 0.5.24](axe/apps.md) | Android · AXE | ? | ✓ | 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
 | [Offline Currency Converter 0.8.4](axe/apps.md) | Android · AXE | ? | ✓ | Loaded current rates and converted 25 dollars into euros. |
 | [Open Keep 6.6.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |
-| [PeerTube 3.1.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026. |
+| [PeerTube 3.1.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026 and was checked with software drawing only. |
 | [RapidSplit 4.2.4](axe/apps.md) | Android · AXE | ? | ✓ | Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
 | [Simple Text Editor 1.31.5](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a text and saved it through the file dialog of anyOS. |
 | [XFiles 1.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a folder, searched for a file and went through the storage. |
@@ -646,6 +646,16 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [PipePipe 5.7.1](axe/apps.md) | Android · AXE | ? | ✓ | Showed the suggestions and played a live stream. |
 | [Thirukural Daily 1.3.1](axe/apps.md) | Android · AXE | ? | ✓ | Showed the verse of the day in Tamil script. |
 | [Zazen Meditation Timer 3.2.5](axe/apps.md) | Android · AXE | ? | ✓ | Started a meditation, the bell was in the recorded sound. |
+| [Agenda Tech 1.6.0](axe/apps.md) | Android · AXE | ? | ✓ | Added an appointment, it was in the agenda. |
+| [Caravella 2.7.1](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Created a group, added an expense of 12 euros and saw the new total. |
+| [Constanza 1.2.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a habit, it was in the list of today. |
+| [Drift 1.2.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a news feed over the network and read an entry. |
+| [Freqcast 3.24.0](axe/apps.md) | Android · AXE | ? | ✓ | Played an Internet radio station with sound. |
+| [Pocket Prose 0.3](axe/apps.md) | Android · AXE | ? | ✓ | Chose a folder of anyOS and wrote a text, the file was in the folder afterwards. |
+| [PriceGrab 0.1.17](axe/apps.md) | Android · AXE | ? | ✓ | Compared two offers and got the cheaper one per kilogram. |
+| [Remember 1.32.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |
+| [Rowtine 1.5.3](axe/apps.md) | Android · AXE | ? | ✓ | Chose a folder, followed the example instructions, ticked off a row and started the timer. |
+| [Yumi Co. Radio 1.1.2312](axe/apps.md) | Android · AXE | ? | ✓ | Played the station and changed the sound with the equalizer. Needs AXE from 28 December 2026, it crashed at random before. |
 
 ## macOS apps
 

@@ -222,5 +222,6 @@ there is none. `screens.cpp` describes one, so `HardwareRenderer` and `lockHardw
 Decoders and cameras make pictures with separate brightness and color (YV12 and `Y8Cb8Cr8_420`). Flutter
 gives them to Vulkan as images with an external format. `lavapipe-video.patch` tells the driver how
 these buffers are laid out (`native/buffers.cpp`) and which colors they mean, by the same rule as for all
-other videos. The test is `tests/axe/pictures`. Venus, the driver for a virtual graphics card, does
-not have this yet.
+other videos. The test is `tests/axe/pictures`. It passes with software drawing only. With Venus, the driver for
+a virtual graphics card, it already ends when it opens the device. Videos in Flutter apps may therefore stay
+black there, nobody has checked this yet.
