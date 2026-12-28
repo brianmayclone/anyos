@@ -80,6 +80,20 @@ Kernelbau mit `ANYOS_DRIVER_ASSISTANCE=ON` und `ANYOS_VISIT_DRIVERS=OFF`
 gelang ebenfalls. Einen aktiven Besuch prüfte nur das Entscheidungsmodell
 auf dem Entwicklungsrechner.
 
+## Gemeinsame Aktualisierung mit NVMe (#2551, #2555)
+
+Auf der Gastbasis `22acbee0c433` mit Kernel und Geräte-Manager 0.6.8196
+aus `1259bb8ddf` blieb die Vormerkung für das Intel-Modell `8086:9B41`
+an `01:00.0` nach dem Aktualisieren bestehen. Im selben Fenster zeigte
+die Suche nach „NVMe 0“ für die QEMU-Systemplatte (`1B36:0010` an
+`00:03.0`) zuerst und nach drei Aktualisierungen mit je 12 Sekunden
+Pause den festen Modellwert 49,9 °C. Nach dem Wechsel zurück zu
+„Intel UHD Graphics“ stand die Vormerkung weiterhin auf „Geplant“.
+Nach Absage und erneuter Aktualisierung meldete driverctl wieder
+`available`. Die Datei wechselte von 56 auf 0 Byte. Die Prüfung
+betrifft die Anzeige und die Auswahl im Gast bei 1024 × 768, Deutsch,
+hell, 100 %. Sie belegt keine Temperaturänderung und keinen i915-Start.
+
 ## Geräte-Manager 0.6.8101
 
 In derselben Modellkonfiguration bei 1024 × 768 und 100 % zeigte der
