@@ -195,6 +195,15 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The ARM64-only GdipAddPathString and GdipAddPathStringI exports trace
+closed polygon contours around the existing GDI bitmap glyphs at the
+requested size. They preserve holes but lack the original font splines
+and antialiased edge coverage. The probe compares both filled paths
+against thresholded DrawString output for “BO8” and checks a semicircle
+added with AddArc. A second comparison applies scale, quarter turn and
+translation to a pixel-width line, a rectangular path and a padded bitmap,
+then checks the reset transform and all row padding.
+
 The GraphicsPath probe fills a closed cubic Bézier and checks its
 analytic boundary with one pixel of tolerance. It matches pixel-center
 sampling and flattening tolerance before comparing every pixel of a

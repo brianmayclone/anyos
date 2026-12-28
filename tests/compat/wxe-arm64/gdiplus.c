@@ -446,6 +446,79 @@ static void winding(void *g) {
     CHECK(56, !GdipDeleteBrush(brush));
 }
 
+API int GdipAddPathArcI(void *, int, int, int, int, float, float);
+API int GdipAddPathString(void *, const uint16_t *, int, void *, int, float, const RectF *, void *);
+API int GdipAddPathStringI(void *, const uint16_t *, int, void *, int, float, const int *, void *);
+
+static void outlines(void *g, void *font, void *family, void *brush) {
+    const U white = 0xffffffff, red = 0xffff0000;
+    void *path;
+    CHECK(57, !GdipCreatePath(0, &path) && !GdipAddPathArcI(path, 32, 4, 32, 32, 0, 180));
+    CHECK(58, !GdipClosePathFigure(path) && !GdipGraphicsClear(g, white));
+    CHECK(59, !GdipFillPath(g, brush, path) && !GdipDeletePath(path));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            int r2 = (x-48)*(x-48) + (y-20)*(y-20);
+            if (y < 20 || r2 > 17*17) CHECK(60, pixels[y][x] == white);
+            else if (r2 < 15*15) CHECK(61, pixels[y][x] == red);
+        }
+    RectF box = {5, 3, 80, 32};
+    int rect[] = {5, 3, 80, 32};
+    static U mask[H][PITCH];
+    CHECK(62, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawString(g, L"BO8", 3, font, &box, 0, brush));
+    int ink = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            int inside = (pixels[y][x] & 0x800000) != 0;
+            ink += inside;
+            mask[y][x] = x >= W ? 0 : inside ? red : white;
+        }
+    CHECK(63, ink > 25);
+    for (int i = 0; i < 2; ++i) {
+        CHECK(64, !GdipCreatePath(i, &path) && !GdipGraphicsClear(g, white));
+        CHECK(65, GdipAddPathString(path, 0, 3, family, 0, 16, &box, 0) == 2);
+        if (i) CHECK(66, !GdipAddPathStringI(path, L"BO8", -1, family, 0, 16, rect, 0));
+        else CHECK(67, !GdipAddPathString(path, L"BO8", 3, family, 0, 16, &box, 0));
+        CHECK(68, !GdipFillPath(g, brush, path) && !GdipDeletePath(path));
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < PITCH; ++x) CHECK(69, pixels[y][x] == mask[y][x]);
+    }
+}
+
+API int GdipCreateMatrix(void **);
+API int GdipScaleMatrix(void *, float, float, int);
+API int GdipRotateMatrix(void *, float, int);
+API int GdipTranslateMatrix(void *, float, float, int);
+API int GdipSetWorldTransform(void *, void *);
+API int GdipResetWorldTransform(void *);
+API int GdipDeleteMatrix(void *);
+
+static void transformed(void *g, void *brush, void *pen) {
+    U src[2][4] = {{0xff102030,0xff405060,0xff708090,0},
+                   {0xff112233,0xff445566,0xff778899,0}};
+    void *m, *path, *image;
+    CHECK(70, !GdipCreateMatrix(&m) && !GdipScaleMatrix(m, 2, 2, 1));
+    CHECK(71, !GdipRotateMatrix(m, 90, 1) && !GdipTranslateMatrix(m, 80, 4, 1));
+    CHECK(72, !GdipGraphicsClear(g, 0xffffffff) && !GdipSetWorldTransform(g, m));
+    CHECK(73, !GdipDeleteMatrix(m) && !GdipDrawLineI(g, pen, 2, 3, 9, 3));
+    CHECK(74, !GdipCreatePath(0, &path) && !GdipAddPathRectangleI(path, 2, 8, 6, 4));
+    CHECK(75, !GdipFillPath(g, brush, path) && !GdipDeletePath(path));
+    CHECK(76, !GdipCreateBitmapFromScan0(3, 2, 16, ARGB32, *src, &image));
+    CHECK(77, !GdipSetInterpolationMode(g, 5) && !GdipDrawImageRectI(g, image, 3, 17, 3, 2));
+    CHECK(78, !GdipDisposeImage(image) && !GdipResetWorldTransform(g));
+    CHECK(79, !GdipFillRectangleI(g, brush, 1, 1, 1, 1));
+    // (x,y) -> (80-2y, 4+2x). A pixel-unit pen keeps its width.
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            U expected = x < W ? 0xffffffff : 0;
+            if (x == 74 && y >= 8 && y <= 22) expected = 0xff0000ff;
+            if (x >= 56 && x < 64 && y >= 8 && y < 20) expected = 0xffff0000;
+            if (x >= 42 && x < 46 && y >= 10 && y < 16) expected = src[(45-x)/2][(y-10)/2];
+            if (x == 1 && y == 1) expected = 0xffff0000;
+            CHECK(80, pixels[y][x] == expected);
+        }
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -471,6 +544,7 @@ void mainCRTStartup(void) {
 
     curved_clip(g, brush);
     winding(g);
+    transformed(g, brush, pen);
 
     // Like windows_gdip_text.c, allow different glyph outlines but require
     // red ink near the left edge and a clean area beyond the two glyphs.
@@ -485,6 +559,7 @@ void mainCRTStartup(void) {
             else CHECK(113, pixels[y][x] == (x < W ? 0xff000000u : 0));
         }
     CHECK(114, ink > 10);
+    outlines(g, font, family, brush);
     layout(g, font, brush);
     CHECK(115, !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));
     CHECK(116, !GdipDeletePen(pen) && !GdipDeleteBrush(brush));
