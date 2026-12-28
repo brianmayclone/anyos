@@ -9,7 +9,10 @@ use crate::net::server::{HOST, turned};
 use crate::physics::Cell;
 use crate::physics::craft::Refusal;
 use crate::state::GameState;
-use super::{Session, entry::refuse, finds::show_find, place, ride::board, ride::moor, say};
+use super::entry::refuse;
+use super::finds::show_find;
+use super::ride::{board, moor};
+use super::{Session, place, say};
 
 /// Why a machine stands still, or that it runs.
 fn inspect(s: &mut GameState, at: Cell, id: block::Id) -> bool {

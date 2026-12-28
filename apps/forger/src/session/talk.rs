@@ -13,7 +13,8 @@ use crate::net::protocol::ToServer;
 use crate::net::server::HOST;
 use crate::physics::layer::Halt;
 use crate::state::GameState;
-use super::{Session, finds::show_find, own, place};
+use super::finds::show_find;
+use super::{Session, own, place};
 
 pub fn say(s: &mut GameState, from: &str, text: &str) {
     let line = if from.is_empty() { String::from(text) } else { alloc::format!("{}: {}", from, text) };
