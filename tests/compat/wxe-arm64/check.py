@@ -30,6 +30,7 @@ RAW = {"WxeRawAlloc", "WxeRawFree", "WxeRawRealloc", "WxeRawSize"}
 KERNEL.update(RAW, {"RtlGetCurrentPeb", "NtDelayExecution", "NtQuerySystemTime",
                     "NtQueryPerformanceCounter", "NtAllocateVirtualMemory", "NtFreeVirtualMemory",
                     "NtProtectVirtualMemory"})
+KERNEL.update({"RtlLookupFunctionEntry", "RtlPcToFileHeader", "RtlUnwindEx", "WxeCreateGuid"})
 SERVICE_MAP = {}
 for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines():
     if line and not line.startswith("#"):
@@ -39,6 +40,8 @@ KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExcep
 KERNEL.update({"memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
 CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
     DeleteFileW GetFileAttributesExW GetFileInformationByHandle GetCurrentProcess
+    GetFullPathNameW GetCurrentProcessId GetFileAttributesA CreateDirectoryW GetCurrentDirectoryW
+    GetModuleHandleA GetProcAddress
     GetProcessTimes GetSystemTimeAsFileTime SetFileTime
     AcquireSRWLockExclusive CreateThread ExitThread CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
     FlsFree FlsGetValue FlsSetValue FlushFileBuffers GetCurrentThreadId GetEnvironmentVariableW
@@ -188,10 +191,12 @@ IMPORTS = {
     },
     "wxe-calls.exe": {"ntdll.dll": {"NtCreateFile", "NtWriteFile", "NtClose", "NtQuerySystemTime", "NtContinue",
                                     "NtRaiseException", "NtTerminateProcess"}},
+    "bcryptprimitives.dll": {"advapi32.dll": {"ProcessPrng"}},
     "bcrypt.dll": {
         "advapi32.dll": {"SystemFunction036"},
     },
     "wxe-pool.exe": {"kernel32.dll": set("""
+        CreateWaitableTimerExW SetWaitableTimer CancelWaitableTimer WaitForMultipleObjects GetLastError
         CreateEventW WaitForSingleObject SetEvent CloseHandle GetCurrentThreadId CreateThreadpoolWork
         SubmitThreadpoolWork WaitForThreadpoolWorkCallbacks CloseThreadpoolWork CreateThreadpoolTimer
         SetThreadpoolTimer IsThreadpoolTimerSet WaitForThreadpoolTimerCallbacks CloseThreadpoolTimer

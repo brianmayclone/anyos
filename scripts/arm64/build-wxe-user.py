@@ -16,6 +16,7 @@ import security_build
 import spawn_build
 import iocp_build
 import pool_build
+import timer_build
 import inspect_build
 import fiber_build
 import crt_build
@@ -130,12 +131,12 @@ def portable(work):
         options = [] if name == 'arm64/crt' else [
             '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=', '-DWXE_dllimport=',
             '-DWXE_noreturn=__attribute__((noreturn))', '-DWXE_noinline=__attribute__((noinline))']
+        if name == 'win32/crt64':
+            options.append('-D_set_new_handler=legacy_set_new_handler')
         if name == 'strings':
             options.append('-D_fstat64i32=wxe_disk_stat64i32')
         if name == 'win32/msvcrt64':
             options += ['-D_wutime64=wxe_legacy_wutime64', '-D___lc_codepage_func=legacy_codepage']
-        if name == 'locale':
-            options.append('-D___mb_cur_max_func=locale_mb_max')
         source = extra if name == 'portable_crt' else src / (name + '.c')
         run(*cc, '-emit-llvm', '-I', work, '-I', src / 'win32', '-Wno-tautological-constant-out-of-range-compare',
             *options, source, '-o', obj)
@@ -161,6 +162,7 @@ def build(work, out, runtime_only=False):
     extra_files_build.build(work, src, cc, run)
     spawn_build.build(work, src, cc, run)
     iocp_build.build(work, src, cc, run)
+    timer_build.build(work, src, cc, run)
     pool_build.build(work, src, cc, run)
     inspect_build.build(work, src, cc, run)
     fiber_build.build(work, src, cc, run)
@@ -190,8 +192,10 @@ def build(work, out, runtime_only=False):
     dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
         nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
-        ' '.join(KERNEL + forward), ['ntdll'])
+    rtl = ['RtlLookupFunctionEntry', 'RtlPcToFileHeader', 'RtlUnwindEx']
+    thunks(work, 'kernel_rtl', rtl, local='K_')
+    dll('kernel32', 'kernel32 kernel_rtl timer security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
+        ' '.join(KERNEL + forward + [f'{f}=K_{f}' for f in rtl]), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
     functions = re.findall(r'^  Name: (\S+)', table, re.M)

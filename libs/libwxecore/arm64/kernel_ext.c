@@ -48,15 +48,10 @@ void *malloc(uintptr_t size) { return HeapAlloc(GetProcessHeap(), 0, size); }
 void free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 
 IMPORT const uint8_t *RtlGetCurrentPeb(void);
+#include "version_arm.h"
 static int version(unsigned *out, unsigned base) {
     if (!out || (*out != base && *out != base + 8)) { SetLastError(87); return 0; }
-    const unsigned *v = (const unsigned *)(RtlGetCurrentPeb() + 0x118);
-    out[1] = v[0];
-    out[2] = v[1];
-    out[3] = v[2] & 65535;
-    out[4] = 2; // VER_PLATFORM_WIN32_NT
-    for (unsigned i = 5; i < *out / 4; ++i) out[i] = 0;
-    if (*out > base) out[base / 4 + 1] = 1u << 16;
+    fill_version(out, base);
     return 1;
 }
 EXPORT int GetVersionExW(unsigned *out) { return version(out, 276); }

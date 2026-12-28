@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 22 DLLs (including four fixtures) and 43 freestanding PE32+ tests.
+The first command builds 23 DLLs (including four fixtures) and 43 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -28,7 +28,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-child.exe | Child command line, current directory, environment, stdout |
 | wxe-spawn.exe | x86 and x64 rejection, inherited pipe, thread handles, context, priority, suspension, termination |
 | wxe-port.exe | Completion packets, timeout, FIFO order and overlapped disk I/O |
-| wxe-pool.exe | Work callback, timer, signalled wait and timeout |
+| wxe-pool.exe | Work callback, mixed event and timer waits, access checks and timeout |
 | wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
 | wxe-watch.exe | Directory additions, removal and cancellation via IOCP |
 | wxe-term.exe | Console handles, modes, titles, code page and screen state |
@@ -97,7 +97,7 @@ for masks and lacks the DirectWrite outline fallback above 256 px/em.
 ## Installed runtime
 
 The regular ARM64 image builder includes wxe, wxelaunch, wxeui, libanyui
-and 18 native runtime DLLs in /System/Library/WXE/arm64. The service
+and 19 native runtime DLLs in /System/Library/WXE/arm64. The service
 manager starts setup at boot. The launcher checks the installed files
 in drive C before spawning a program. Intel programs require translation.
 Neither an Intel runtime nor the probe executables are part of the image.
@@ -130,12 +130,12 @@ and do not establish full behavioral compatibility.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 379 |
-| kernelbase | 328 | 131 |
-| msvcrt | 388 | 362 |
-| ucrtbase | 260 | 237 |
+| kernel32 | 769 | 364 |
+| kernelbase | 328 | 124 |
+| msvcrt | 388 | 339 |
+| ucrtbase | 260 | 216 |
 | vcruntime140 | 15 | 10 |
-| api-ms-win-* | 764 | 377 |
+| api-ms-win-* | 764 | 347 |
 | advapi32 | 269 | 228 |
 | ole32 | 123 | 94 |
 | shlwapi | 115 | 64 |
@@ -143,7 +143,7 @@ and do not establish full behavioral compatibility.
 | bcrypt | 22 | 21 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4474 |
+| All manifest entries including unchanged DLLs | 5657 | 4375 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
@@ -174,9 +174,19 @@ local directory containing the ARM64 executables and their adjacent DLLs.
 Pass one or more of `bzip2 xmlwf xz brotli` after the directory to select
 individual cases. The image and kernel options match image.py.
 
-The test uses QEMU's max CPU because some ARM64 builds require LSE
+The test uses QEMU's max CPU because some ARM64 builds require ARMv8.1-A LSE
 atomics. It boots a disposable disk with networking disabled. Each
 compressor must write an archive and extract a separate output file that
 matches the original binary data byte for byte. The XML test checks that
 a well-formed file parses successfully. Executables, private DLLs and logs
 stay outside the source tree. No samples are installed in the base image.
+
+The optional cases `gh` and `dotnet` run version and runtime diagnostics.
+They require a kernel with the shared Windows user data page at
+`0x7ffe0000`. The default four cases work on earlier WXE kernels.
+
+Up to 64 waitable timers are available per process. Mixed waits need a
+spare event handle. Timer deadlines use the performance counter, with
+millisecond wait granularity. Named and inheritable timers, APC callbacks
+and wake requests are unsupported. Priority boost settings are stored for
+the current process and have no effect on the anyOS scheduler.

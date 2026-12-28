@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "child.h"
+#include "timer_api.h"
 // Native Windows ARM64 WXE process, thread and exception entry points.
 // Only ntdll issues SVC. WXE's private services return Win32 results and
 // set LastError in the calling thread's TEB on failure.
@@ -81,6 +82,7 @@ EXPORT HANDLE CreateThread(const void *security, SIZE_T stack, ThreadProc entry,
 
 EXPORT DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds) {
     // WXE 0x0274 accepts milliseconds including INFINITE, not NT intervals.
+    if (IS_WXE_TIMER(handle)) return wait_timer((uintptr_t)handle, milliseconds);
     if (FIRST(handle)) handle = (HANDLE)OWNER(handle);
     return WxeWaitForSingleObject(handle, milliseconds);
 }
@@ -102,6 +104,7 @@ int close_port(void *);
 void cancel_watches(SIZE_T);
 void end_pipe_requests(SIZE_T);
 EXPORT int CloseHandle(HANDLE handle) {
+    if (IS_WXE_TIMER(handle)) return close_timer((uintptr_t)handle);
     if (((SIZE_T)handle >> 24) == 0x5a00) return close_token(handle);
     if (((SIZE_T)handle >> 24) == 0x5300) return close_port(handle);
     if (FIRST(handle)) handle = (HANDLE)OWNER(handle);

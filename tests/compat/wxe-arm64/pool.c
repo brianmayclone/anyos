@@ -28,6 +28,29 @@ IMPORT void WaitForThreadpoolWaitCallbacks(Handle, int);
 IMPORT void CloseThreadpoolWait(Handle);
 IMPORT void SetEventWhenCallbackReturns(void *, Handle);
 IMPORT __declspec(noreturn) void ExitProcess(U32);
+IMPORT Handle CreateWaitableTimerExW(void *, const unsigned short *, U32, U32);
+IMPORT int SetWaitableTimer(Handle, const Time *, int, void *, void *, int);
+IMPORT int CancelWaitableTimer(Handle);
+IMPORT U32 WaitForMultipleObjects(U32, const Handle *, int, U32);
+IMPORT U32 GetLastError(void);
+
+static void timers(void) {
+    Time due = -50000; // 5 ms
+    Handle timer = CreateWaitableTimerExW(0, 0, 2, 0x100002);
+    Handle event = CreateEventW(0, 0, 0, 0);
+    Handle pair[] = {event, timer};
+    if (!timer || !event || !SetWaitableTimer(timer, &due, 0, 0, 0, 0)) ExitProcess(90);
+    if (WaitForMultipleObjects(2, pair, 0, 3000) != 1 || WaitForSingleObject(timer, 0) != 258)
+        ExitProcess(91);
+    if (!SetEvent(event) || !SetWaitableTimer(timer, &due, 0, 0, 0, 0) ||
+        WaitForMultipleObjects(2, pair, 1, 3000) || WaitForSingleObject(event, 0) != 258)
+        ExitProcess(92);
+    if (!CancelWaitableTimer(timer) || !CloseHandle(timer) || !CloseHandle(event)) ExitProcess(93);
+    Handle restricted = CreateWaitableTimerExW(0, 0, 0, 0x100000);
+    if (!restricted || SetWaitableTimer(restricted, &due, 0, 0, 0, 0) ||
+        GetLastError() != 5 || !CloseHandle(restricted)) ExitProcess(94);
+}
+
 
 static Handle done, target, work, timer, wait;
 static U32 primary;
@@ -54,6 +77,7 @@ static void notify(void *instance, void *context, Handle object, U32 status) {
 }
 
 void mainCRTStartup(void) {
+    timers();
     primary = GetCurrentThreadId();
     done = CreateEventW(0, 0, 0, 0);
     target = CreateEventW(0, 0, 0, 0);

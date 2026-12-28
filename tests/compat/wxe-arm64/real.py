@@ -25,6 +25,8 @@ DEPENDENCIES = {
     "xz": ("liblzma-5", "libintl-8", "libiconv-2"),
     "brotli": ("libbrotlienc", "libbrotlidec", "libbrotlicommon"),
 }
+DEFAULTS = tuple(DEPENDENCIES)
+DEPENDENCIES.update(gh=(), dotnet=())
 TEST = Path("System/var/wxe/drive_c/test")
 BUILD = Path("build/arm64")
 
@@ -35,6 +37,8 @@ def stage(work, args, prefix, payload, logs):
     for name in args.programs:
         for file in [name + ".exe", *(lib + ".dll" for lib in DEPENDENCIES[name])]:
             shutil.copyfile(args.samples / file, folder / file)
+        if name in ("gh", "dotnet"):
+            continue
         if name == "xmlwf":
             (folder / "good.xml").write_bytes(b'<?xml version="1.0"?><doc><item id="1">A &amp; B</item></doc>\n')
         else:
@@ -121,13 +125,21 @@ def exercise(guest, programs, prefix):
     def windows(command):
         print("wxe " + command, flush=True)
         guest.enter("wxe " + command)
-        guest.finish_windows(0, timeout=60)
+        out = guest.finish_windows(0, timeout=60)
         time.sleep(.65)
+        return out
 
     for name in programs:
         src = prefix + name[:2]
         dst = src + "out"
-        if name == "xmlwf":
+        if name == "gh":
+            if b"gh version " not in windows("gh.exe --version"):
+                raise RuntimeError("Missing version output")
+            print("PASS gh --version", flush=True)
+        elif name == "dotnet":
+            windows("dotnet.exe --info")
+            print("PASS dotnet --info", flush=True)
+        elif name == "xmlwf":
             windows("xmlwf.exe good.xml")
             print("PASS xmlwf valid XML", flush=True)
         elif name == "brotli":
@@ -188,7 +200,7 @@ def main():
     parser.add_argument("--kernel", type=Path, default=BUILD / "kernel.elf")
     parser.add_argument("--logs", type=Path, default=Path("/tmp"), help="parent of a fresh log directory")
     args = parser.parse_args()
-    args.programs = args.programs or list(DEPENDENCIES)
+    args.programs = args.programs or list(DEFAULTS)
     if len(set(args.programs)) != len(args.programs) or set(args.programs) - DEPENDENCIES.keys():
         parser.error("Choose distinct programs from " + ", ".join(DEPENDENCIES))
     repo = Path(__file__).resolve().parents[3]
@@ -204,7 +216,7 @@ def main():
         disk = stage(work, args, prefix, payload, logs)
         boot(work, args.kernel, logs, args.programs, prefix)
         for name in args.programs:
-            if name != "xmlwf":
+            if name in ("bzip2", "xz", "brotli"):
                 actual = read_file(disk, TEST / (prefix + name[:2] + "out"))
                 if actual != payload:
                     raise RuntimeError(f"{name} roundtrip mismatch ({len(actual)} bytes)")

@@ -83,6 +83,8 @@ int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3
     (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
     select('security-bcrypt', 'BCryptGenRandom', adapt('bcrypt.c'))
     dll('bcrypt', 'security-bcrypt', 'BCryptGenRandom', ['advapi32'])
+    thunks(work, 'prng', ['ProcessPrng'], local='Prng_')
+    dll('bcryptprimitives', 'prng', 'ProcessPrng=Prng_ProcessPrng', ['advapi32'])
 
 
 def build_registry(work, src, cc, run):

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "child.h"
+#include "timer_api.h"
 // Windows ARM64 kernel32 synchronization. All WXE services enter through
 // ntdll. The kernel owns named objects, waiting queues and TLS/FLS slots.
 #include <stdint.h>
@@ -115,10 +116,12 @@ EXPORT u32 WaitForMultipleObjects(u32 count, const Handle *handles, int all, u32
     extern Handle OpenThread(u32, int, u32);
     extern u32 GetThreadId(Handle);
     Handle native[64];
+    int timers = 0;
     u32 ready = 0, result = UINT32_MAX;
     for (; ready < count; ++ready) {
         Handle h = handles[ready];
         native[ready] = h;
+        timers |= IS_WXE_TIMER(h);
         if (!FIRST(h)) continue;
         Handle owner = (Handle)OWNER(h);
         if (!all) {
@@ -134,7 +137,8 @@ EXPORT u32 WaitForMultipleObjects(u32 count, const Handle *handles, int all, u32
         native[ready] = thread;
     }
     if (ready == count)
-        result = all ? WxeWaitAll(count, native, ms) : WxeWaitAny(count, native, ms);
+        result = timers ? wait_with_timers(count, native, all, ms)
+                        : all ? WxeWaitAll(count, native, ms) : WxeWaitAny(count, native, ms);
     u32 error = GetLastError();
     if (all) for (u32 i = 0; i < ready; ++i)
         if (FIRST(handles[i])) CloseHandle(native[i]);

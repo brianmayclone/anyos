@@ -21,11 +21,23 @@ def build(work, src, cc, run):
     formats = (win / 'processors.c').read_text()
     pieces = [
         names,
+        (src / "arm64/boost.h").read_text(),
+        section(process, 'IMPORT uintptr_t WxeCpuAffinity', '// anyOS exposes one flat').replace(
+            'IMPORT void GetSystemInfo', 'extern void GetSystemInfo'),
+        section(process, 'IMPORT unsigned CoCreateGuid', '// Win64 CRT state').replace(
+            'CoCreateGuid', 'WxeCreateGuid'),
         section(process, "static unsigned error_mode;", "// The generated DLL has private writable data"),
         section((src / "profile.c").read_text(), "typedef int (*CtrlHandler)",
                 "// Convert 100 ns performance-counter").replace("\"pause\"", "\"yield\""),
         '#define DISPATCH_IMPORT extern', '#define WIN(name, bytes) EXPORT',
         'typedef unsigned u32; typedef uint16_t u16;',
+        '#define BAD 0x80070057u',
+        section((win / 'wer.c').read_text(), 'static int process_known', 'u32 WIN(WerRegisterFile'),
+        section((win / 'wer.c').read_text(), 'static u32 report_flags;', '// A report handle').replace(
+            'static u32 report_flags;', 'static _Atomic(u32) report_flags;'),
+        'extern int TerminateProcess(uintptr_t, u32);',
+        section((win / 'processor64.c').read_text(), 'EXPORT void RaiseFailFastException',
+                'EXPORT uintptr_t CreateNamedPipeA'),
         files[files.index('#ifdef _M_IX86'):],
         section(nls, 'int CompareStringEx(', '// Requests belong').replace(
             'DISPATCH_IMPORT int WxeSystemTimes', 'IMPORT int WxeSystemTimes'),
