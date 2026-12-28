@@ -1890,7 +1890,6 @@ dependencies = [
  "libanyui_client",
  "libgpu",
  "libini_client",
- "libinstall",
  "libsvg_client",
  "libtls",
  "libvolume",

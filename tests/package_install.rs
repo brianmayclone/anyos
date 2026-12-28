@@ -12,8 +12,6 @@ mod gzip {
     pub fn is_gzip(_: &[u8]) -> bool { false }
     pub fn gzip_decompress(_: &[u8]) -> Option<Vec<u8>> { None }
 }
-#[path = "../libs/libinstall/src/model.rs"]
-mod model;
 #[path = "../libs/libinstall/src/package.rs"]
 mod package;
 #[path = "../libs/libinstall/src/transaction.rs"]

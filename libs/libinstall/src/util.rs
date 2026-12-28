@@ -47,32 +47,6 @@ pub fn path_exists(path: &str) -> bool {
     fs::stat(path, &mut stat) == 0
 }
 
-pub fn file_size(path: &str) -> Option<u64> {
-    let mut stat = [0u32; 7];
-    if fs::stat(path, &mut stat) != 0 {
-        return None;
-    }
-    Some(fs::full_size(path, stat[1]))
-}
-
-pub fn is_config_path(path: &str) -> bool {
-    path.ends_with(".json")
-        || path.ends_with(".conf")
-        || path.ends_with(".cfg")
-        || path.ends_with(".ini")
-        || path.ends_with(".env")
-        || path.contains("/System/etc/")
-        || path.ends_with("/boot.cfg")
-}
-
-pub fn is_kv_config_path(path: &str) -> bool {
-    path.ends_with(".conf")
-        || path.ends_with(".cfg")
-        || path.ends_with(".ini")
-        || path.ends_with(".env")
-        || path.ends_with("/boot.cfg")
-}
-
 pub fn is_boot_critical_path(path: &str) -> bool {
     path == "/System/krnl64"
         || path.starts_with("/boot/")
