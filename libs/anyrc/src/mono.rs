@@ -439,6 +439,7 @@ impl TypeckResult {
             generic_fn_defs: HashMap::new(),
             enum_variants: self.enum_variants.clone(),
             const_values: self.const_values.clone(),
+            path_consts: self.path_consts.clone(),
             static_defs: self.static_defs.clone(),
             closure_defs: self.closure_defs.clone(),
             trait_methods: self.trait_methods.clone(),

@@ -6,6 +6,9 @@ use crate::intern::{Interner, Symbol};
 use crate::prelude::*;
 use crate::resolve::ResolveResult;
 use anyos_std::collections::{HashMap, HashSet};
+use core::cell::RefCell;
+
+mod const_eval;
 
 /// Internal type representation
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -91,6 +94,8 @@ pub struct TypeckResult {
     pub enum_variants: HashMap<DefId, Vec<(Symbol, Vec<TyKind>)>>,
     /// Evaluated const values: DefId -> (value, type)
     pub const_values: HashMap<DefId, (ConstVal, TyKind)>,
+    /// Expressions that name a constant of a type, such as `Buffer::LEN`
+    pub path_consts: HashMap<HirId, (ConstVal, TyKind)>,
     /// Static definitions: DefId -> (name, type, initial_value, is_mut)
     pub static_defs: HashMap<DefId, (Symbol, TyKind, ConstVal, bool)>,
     /// Closure expression HirId -> synthetic DefId
@@ -217,6 +222,13 @@ pub struct TypeChecker<'a> {
 
     /// Evaluated const values
     const_values: HashMap<DefId, (ConstVal, TyKind)>,
+    /// Constants of types: `Buffer::LEN`, also those from traits.
+    assoc_const_values: HashMap<(TyKind, Symbol), (ConstVal, TyKind)>,
+    path_consts: HashMap<HirId, (ConstVal, TyKind)>,
+    /// Functions whose result differs from their only argument.
+    computing_fns: HashSet<DefId>,
+    /// Where the length of an array could not be worked out.
+    unknown_lengths: RefCell<Vec<Span>>,
     const_name_to_def: HashMap<Symbol, DefId>,
     qualified_const_names: HashMap<String, DefId>,
     /// Static definitions
@@ -306,6 +318,10 @@ impl<'a> TypeChecker<'a> {
             generic_fn_const_param_indices: HashMap::new(),
             adt_generic_counts: HashMap::new(),
             const_values: HashMap::new(),
+            assoc_const_values: HashMap::new(),
+            path_consts: HashMap::new(),
+            computing_fns: HashSet::new(),
+            unknown_lengths: RefCell::new(Vec::new()),
             const_name_to_def: HashMap::new(),
             qualified_const_names: HashMap::new(),
             static_defs: HashMap::new(),
@@ -745,9 +761,8 @@ impl<'a> TypeChecker<'a> {
         };
         let start = start
             .as_ref()
-            .map(|e| self.eval_const_usize(e))
-            .unwrap_or(0);
-        let end = end.as_ref().map(|e| self.eval_const_usize(e))?;
+            .map_or(Some(0), |e| self.eval_len(e))?;
+        let end = end.as_ref().and_then(|e| self.eval_len(e))?;
         Some(if *inclusive {
             end.saturating_sub(start).saturating_add(1)
         } else {
@@ -1097,7 +1112,7 @@ impl<'a> TypeChecker<'a> {
             self.collect_scoped_type_aliases_recursive(&krate.items, &mut Vec::new());
         }
         self.collect_qualified_const_names(&krate.items, &mut Vec::new());
-        self.collect_const_values(&krate.items);
+        self.collect_all_const_values(&krate.items);
 
         // Pass 1: collect signatures
         for item in &krate.items {
@@ -1108,6 +1123,7 @@ impl<'a> TypeChecker<'a> {
         for item in &krate.items {
             self.check_item(item);
         }
+        self.report_unknown_lengths();
 
         // Resolve all infer vars
         let mut expr_types = core::mem::take(&mut self.expr_types);
@@ -1138,6 +1154,7 @@ impl<'a> TypeChecker<'a> {
             generic_fn_defs: core::mem::take(&mut self.generic_fn_defs),
             enum_variants: core::mem::take(&mut self.enum_variant_fields),
             const_values: core::mem::take(&mut self.const_values),
+            path_consts: core::mem::take(&mut self.path_consts),
             static_defs: core::mem::take(&mut self.static_defs),
             closure_defs: core::mem::take(&mut self.closure_defs),
             trait_methods: core::mem::take(&mut self.trait_methods),
@@ -1246,32 +1263,6 @@ impl<'a> TypeChecker<'a> {
                         prefix.push(m.name);
                         self.collect_qualified_const_names(sub_items, prefix);
                         prefix.pop();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn collect_const_values(&mut self, items: &[HirItem]) {
-        for item in items {
-            match &item.kind {
-                HirItemKind::Const(c) => {
-                    if self.const_values.contains_key(&c.def_id) {
-                        continue;
-                    }
-                    let ty = self.hir_ty_to_ty(&c.ty);
-                    if let Some(val_expr) = &c.value {
-                        if let Some(cv) = self.eval_const_expr(val_expr) {
-                            self.const_values.insert(c.def_id, (cv, ty));
-                        }
-                    }
-                }
-                HirItemKind::Mod(m) => {
-                    if let Some(sub_items) = &m.items {
-                        self.current_module_path.push(m.name);
-                        self.collect_const_values(sub_items);
-                        self.current_module_path.pop();
                     }
                 }
                 _ => {}
@@ -2494,85 +2485,6 @@ impl<'a> TypeChecker<'a> {
         match index_ty {
             TyKind::Int(_) | TyKind::Uint(_) => {}
             other => self.unify(&TyKind::Uint(UintTy::Usize), other, span),
-        }
-    }
-
-    fn eval_const_expr(&self, expr: &HirExpr) -> Option<ConstVal> {
-        match &expr.kind {
-            HirExprKind::Lit(lit) => match lit {
-                Literal::Int(v) => Some(ConstVal::Int(*v as i128)),
-                Literal::Bool(v) => Some(ConstVal::Bool(*v)),
-                Literal::Char(v) => Some(ConstVal::Char(*v)),
-                _ => None,
-            },
-            // AtomicXxx::new(val) in const context → evaluate the inner value
-            HirExprKind::Call(_, args) if args.len() == 1 => self.eval_const_expr(&args[0]),
-            HirExprKind::Binary(op, lhs, rhs) => {
-                let l = match self.eval_const_expr(lhs)? {
-                    ConstVal::Int(v) => v,
-                    _ => return None,
-                };
-                let r = match self.eval_const_expr(rhs)? {
-                    ConstVal::Int(v) => v,
-                    _ => return None,
-                };
-                let result = match op {
-                    BinOp::Add => l.wrapping_add(r),
-                    BinOp::Sub => l.wrapping_sub(r),
-                    BinOp::Mul => l.wrapping_mul(r),
-                    BinOp::Div => {
-                        if r != 0 {
-                            l / r
-                        } else {
-                            return None;
-                        }
-                    }
-                    BinOp::Rem => {
-                        if r != 0 {
-                            l % r
-                        } else {
-                            return None;
-                        }
-                    }
-                    BinOp::BitAnd => l & r,
-                    BinOp::BitOr => l | r,
-                    BinOp::BitXor => l ^ r,
-                    BinOp::Shl => l.wrapping_shl(r as u32),
-                    BinOp::Shr => l.wrapping_shr(r as u32),
-                    _ => return None,
-                };
-                Some(ConstVal::Int(result))
-            }
-            HirExprKind::Unary(op, inner) => {
-                let v = match self.eval_const_expr(inner)? {
-                    ConstVal::Int(v) => v,
-                    ConstVal::Bool(b) => match op {
-                        crate::ast::UnOp::Not => return Some(ConstVal::Bool(!b)),
-                        _ => return None,
-                    },
-                    _ => return None,
-                };
-                match op {
-                    crate::ast::UnOp::Neg => Some(ConstVal::Int(-v)),
-                    crate::ast::UnOp::Not => Some(ConstVal::Int(!v)),
-                    _ => None,
-                }
-            }
-            // Resolve const references in const expressions (e.g., other const items)
-            HirExprKind::Path(_) | HirExprKind::QualifiedPath(_) => {
-                if let Some(&def_id) = self.resolve.resolutions.get(&expr.id) {
-                    if let Some((cv, _)) = self.const_values.get(&def_id) {
-                        return Some(cv.clone());
-                    }
-                }
-                if let HirExprKind::Path(path) = &expr.kind {
-                    if let Some((cv, _)) = self.resolve_const_value_by_path(path) {
-                        return Some(cv.clone());
-                    }
-                }
-                None
-            }
-            _ => None,
         }
     }
 
@@ -5137,7 +5049,7 @@ impl<'a> TypeChecker<'a> {
             HirExprKind::ArrayRepeat(val, count) => {
                 let vty = self.check_expr(val);
                 self.check_expr(count);
-                let n = self.eval_const_usize(count);
+                let n = self.array_len(count);
                 TyKind::Array(Box::new(vty), n)
             }
 
@@ -5217,6 +5129,14 @@ impl<'a> TypeChecker<'a> {
 
         if let Some(ty) = self.generic_param_assoc_const_type(path) {
             return ty;
+        }
+        if let [owner @ .., name] = path.segments.as_slice() {
+            if !owner.is_empty() {
+                let owner = self.path_segments_to_ty(owner);
+                if let Some(ty) = self.note_assoc_const(expr_id, &owner, name.ident) {
+                    return ty;
+                }
+            }
         }
 
         if let Some(&def_id) = self.resolve.resolutions.get(&expr_id) {
@@ -5322,6 +5242,12 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn infer_qualified_path_type(&mut self, qpath: &HirQualifiedPath, expr_id: HirId) -> TyKind {
+        if let Some(name) = qpath.path.segments.last() {
+            let owner = self.hir_ty_to_ty(&qpath.self_ty);
+            if let Some(ty) = self.note_assoc_const(expr_id, &owner, name.ident) {
+                return ty;
+            }
+        }
         if qpath.trait_path.is_none() {
             if let HirTy::Path(self_path) = qpath.self_ty.as_ref() {
                 if let (Some(base), Some(assoc)) =
@@ -8463,7 +8389,7 @@ impl<'a> TypeChecker<'a> {
         };
         let mut const_values = args.args.iter().filter_map(|arg| {
             if let HirGenericArg::Const(expr) = arg {
-                Some(self.eval_const_usize(expr))
+                Some(self.array_len(expr))
             } else {
                 None
             }
@@ -8497,7 +8423,7 @@ impl<'a> TypeChecker<'a> {
                 }
             }
             HirTy::Array(inner, len_expr, _) => {
-                let n = self.eval_const_usize(len_expr);
+                let n = self.array_len(len_expr);
                 TyKind::Array(Box::new(self.hir_ty_to_ty(inner)), n)
             }
             HirTy::Slice(inner, _) => TyKind::Slice(Box::new(self.hir_ty_to_ty(inner))),
@@ -8524,75 +8450,6 @@ impl<'a> TypeChecker<'a> {
             HirTy::MacroCall(_, _) => TyKind::Error,
             HirTy::Never(_) => TyKind::Never,
             HirTy::Infer(_) => TyKind::Error,
-        }
-    }
-
-    /// Evaluate a const expression to a usize (for array lengths).
-    fn eval_const_usize(&self, expr: &HirExpr) -> usize {
-        match &expr.kind {
-            HirExprKind::Lit(Literal::Int(n)) => *n as usize,
-            HirExprKind::Paren(inner) => self.eval_const_usize(inner),
-            HirExprKind::Cast(inner, _) => self.eval_const_usize(inner),
-            HirExprKind::Unary(crate::ast::UnOp::Neg, inner) => {
-                0usize.wrapping_sub(self.eval_const_usize(inner))
-            }
-            HirExprKind::Binary(op, lhs, rhs) => {
-                let l = self.eval_const_usize(lhs);
-                let r = self.eval_const_usize(rhs);
-                match op {
-                    BinOp::Add => l.wrapping_add(r),
-                    BinOp::Sub => l.wrapping_sub(r),
-                    BinOp::Mul => l.wrapping_mul(r),
-                    BinOp::Div => {
-                        if r == 0 {
-                            0
-                        } else {
-                            l / r
-                        }
-                    }
-                    BinOp::Rem => {
-                        if r == 0 {
-                            0
-                        } else {
-                            l % r
-                        }
-                    }
-                    BinOp::Shl => l.wrapping_shl(r as u32),
-                    BinOp::Shr => l.wrapping_shr(r as u32),
-                    BinOp::BitAnd => l & r,
-                    BinOp::BitOr => l | r,
-                    BinOp::BitXor => l ^ r,
-                    _ => 0,
-                }
-            }
-            HirExprKind::Path(path) => {
-                if path.segments.len() == 1 {
-                    if let Some(idx) = self
-                        .current_const_generic_params
-                        .get(&path.segments[0].ident)
-                    {
-                        return Self::const_param_len(*idx);
-                    }
-                }
-                if let Some(&def_id) = self.resolve.resolutions.get(&expr.id) {
-                    if let Some((ConstVal::Int(value), _)) = self.const_values.get(&def_id) {
-                        return *value as usize;
-                    }
-                }
-                match self.resolve_const_value_by_path(path) {
-                    Some((ConstVal::Int(value), _)) => *value as usize,
-                    _ => 0,
-                }
-            }
-            HirExprKind::QualifiedPath(_) => {
-                if let Some(&def_id) = self.resolve.resolutions.get(&expr.id) {
-                    if let Some((ConstVal::Int(value), _)) = self.const_values.get(&def_id) {
-                        return *value as usize;
-                    }
-                }
-                0
-            }
-            _ => 0,
         }
     }
 }

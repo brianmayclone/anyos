@@ -247,47 +247,14 @@ impl<'a> Resolver<'a> {
         }
         if self.primitives.iter().any(|&p| p == type_name_str) {
             let assoc_str = self.interner.resolve(assoc_name);
-            let is_assoc_const = matches!(
-                (type_name_str.as_str(), assoc_str),
-                ("u8", "MAX")
-                    | ("u16", "MAX")
-                    | ("u32", "MAX")
-                    | ("u64", "MAX")
-                    | ("u128", "MAX")
-                    | ("usize", "MAX")
-                    | ("i8", "MAX")
-                    | ("i16", "MAX")
-                    | ("i32", "MAX")
-                    | ("i64", "MAX")
-                    | ("i128", "MAX")
-                    | ("isize", "MAX")
-                    | ("i8", "MIN")
-                    | ("i16", "MIN")
-                    | ("i32", "MIN")
-                    | ("i64", "MIN")
-                    | ("i128", "MIN")
-                    | ("isize", "MIN")
-                    | ("u8", "MIN")
-                    | ("u16", "MIN")
-                    | ("u32", "MIN")
-                    | ("u64", "MIN")
-                    | ("u128", "MIN")
-                    | ("usize", "MIN")
-                    | ("f32", "MAX")
-                    | ("f32", "MIN")
-                    | ("f32", "MIN_POSITIVE")
-                    | ("f32", "INFINITY")
-                    | ("f32", "NEG_INFINITY")
-                    | ("f32", "NAN")
-                    | ("f32", "EPSILON")
-                    | ("f64", "MAX")
-                    | ("f64", "MIN")
-                    | ("f64", "MIN_POSITIVE")
-                    | ("f64", "INFINITY")
-                    | ("f64", "NEG_INFINITY")
-                    | ("f64", "NAN")
-                    | ("f64", "EPSILON")
-            );
+            let is_float = matches!(type_name_str.as_str(), "f32" | "f64");
+            let is_assoc_const = matches!(assoc_str, "MAX" | "MIN")
+                || (assoc_str == "BITS" && !is_float && !matches!(type_name_str.as_str(), "bool" | "char" | "str"))
+                || is_float
+                    && matches!(
+                        assoc_str,
+                        "MIN_POSITIVE" | "INFINITY" | "NEG_INFINITY" | "NAN" | "EPSILON"
+                    );
             let is_assoc_fn = matches!(
                 assoc_str,
                 "from"

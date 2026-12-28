@@ -3531,19 +3531,25 @@ impl<'a> MirBuilder<'a> {
     }
 
     fn lower_path(&mut self, path: &HirPath, expr: &HirExpr) -> Operand {
-        // Check if it resolves to a const
-        if let Some(&def_id) = self.resolve.resolutions.get(&expr.id) {
-            if let Some((cv, ty)) = self.typeck.const_values.get(&def_id) {
-                let val = match cv {
-                    crate::typeck::ConstVal::Int(v) => ConstValue::Int(*v),
-                    crate::typeck::ConstVal::Bool(v) => ConstValue::Bool(*v),
-                    crate::typeck::ConstVal::Char(v) => ConstValue::Char(*v),
-                };
-                return Operand::Constant(Constant {
-                    ty: ty.clone(),
-                    value: val,
-                });
-            }
+        // Check if it names a constant
+        let resolved = self.resolve.resolutions.get(&expr.id);
+        let constant = self
+            .typeck
+            .path_consts
+            .get(&expr.id)
+            .or_else(|| self.typeck.const_values.get(resolved?));
+        if let Some((cv, ty)) = constant {
+            let value = match cv {
+                crate::typeck::ConstVal::Int(v) => ConstValue::Int(*v),
+                crate::typeck::ConstVal::Bool(v) => ConstValue::Bool(*v),
+                crate::typeck::ConstVal::Char(v) => ConstValue::Char(*v),
+            };
+            return Operand::Constant(Constant {
+                ty: ty.clone(),
+                value,
+            });
+        }
+        if let Some(&def_id) = resolved {
             // Check if it resolves to a primitive associated constant (e.g. u32::MAX)
             if let Some(path_str) = self.resolve.intrinsic_fns.get(&def_id).cloned() {
                 if let Some((val, ty)) = Self::primitive_assoc_const_value(&path_str) {
