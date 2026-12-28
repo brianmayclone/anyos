@@ -12,7 +12,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import Guest
 
-PROGRAMS = ("wxe-console.exe", "wxe-window.exe")
+PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
+    "console", "window", "base", "files", "registry", "random", "net",
+    "ole", "combase", "shell", "paths", "version",
+))
 
 
 def stage(work, image, fixtures, mkimage):
@@ -42,8 +45,10 @@ def desktop(guest):
     guest.wait(rb"authentication complete, uid=1000\b|identity switched to uid=1000\b", 30)
     time.sleep(4)
     guest.open_terminal()
+    guest.enter("cd /System/var/wxe/drive_c/test")
+    time.sleep(1)
     for program in PROGRAMS:
-        guest.enter("wxe /System/var/wxe/drive_c/test/" + program)
+        guest.enter("wxe " + program)
         out = guest.finish_windows(42)
         if program == PROGRAMS[0] and b"wxe-console OK threads=4 rounds=100000" not in out:
             raise RuntimeError("Missing console output")
@@ -51,7 +56,7 @@ def desktop(guest):
 
 
 def check(work, kernel):
-    args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a72",
+    args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "max",
             "-m", "1G", "-smp", "4", "-kernel", kernel.resolve(), "-device", "virtio-gpu-device",
             "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device",
             "-drive", "if=none,id=d0,file=test.img,format=raw,snapshot=on",

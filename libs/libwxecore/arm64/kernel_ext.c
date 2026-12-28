@@ -64,3 +64,8 @@ EXPORT unsigned GetVersion(void) {
     const unsigned *v = (const unsigned *)(RtlGetCurrentPeb() + 0x118);
     return v[0] | (v[1] << 8) | (v[2] << 16);
 }
+
+EXPORT void *LocalFree(void *p) {
+    return !p || HeapFree(GetProcessHeap(), 0, p) ? 0 : p;
+}
+EXPORT void *GlobalFree(void *p) { return LocalFree(p); }

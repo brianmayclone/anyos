@@ -5,6 +5,8 @@ typedef unsigned char GUID[16];
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned SHGetKnownFolderPath(const GUID, unsigned, void *, WCHAR **);
 IMPORT unsigned SHGetFolderPathW(void *, unsigned, void *, unsigned, WCHAR *);
+IMPORT WCHAR **CommandLineToArgvW(const WCHAR *, int *);
+IMPORT void *LocalFree(void *);
 IMPORT void CoTaskMemFree(void *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 
@@ -29,5 +31,10 @@ void mainCRTStartup(void) {
     WCHAR *result = legacy;
     if (SHGetKnownFolderPath(unknown, 0, 0, &result) != 0x80070002 || result)
         ExitProcess(64);
+    int argc = 0;
+    WCHAR **argv = CommandLineToArgvW(L"tool \"two words\" end", &argc);
+    if (!argv || argc != 3 || !same(argv[1], L"two words") || !same(argv[2], L"end"))
+        ExitProcess(65);
+    if (LocalFree(argv)) ExitProcess(66);
     ExitProcess(42);
 }

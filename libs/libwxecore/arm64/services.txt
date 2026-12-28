@@ -140,3 +140,5 @@
 313 +SetFileInformationByHandle
 315 MapViewAt
 322 DesktopLanguage
+2a2 FindResource
+30e FindResourceLanguage

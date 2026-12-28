@@ -3,6 +3,10 @@
 typedef unsigned short WCHAR;
 typedef unsigned DWORD;
 #define IMPORT __declspec(dllimport)
+IMPORT void *FindResourceW(void *, const WCHAR *, const WCHAR *);
+IMPORT DWORD SizeofResource(void *, void *);
+IMPORT void *LoadResource(void *, void *);
+IMPORT const WCHAR *LockResource(void *);
 IMPORT DWORD GetModuleFileNameW(void *, WCHAR *, DWORD);
 IMPORT DWORD GetFileVersionInfoSizeW(const WCHAR *, DWORD *);
 IMPORT int GetFileVersionInfoW(const WCHAR *, DWORD, DWORD, void *);
@@ -29,5 +33,9 @@ void mainCRTStartup(void) {
         || !result || length != sizeof(expected) / sizeof(WCHAR)) ExitProcess(67);
     for (DWORD i = 0; i < length; i++)
         if (((const WCHAR *)result)[i] != expected[i]) ExitProcess(68);
+    void *resource = FindResourceW(0, (const WCHAR *)1, (const WCHAR *)16);
+    if (!resource || SizeofResource(0, resource) < 52) ExitProcess(69);
+    const WCHAR *words = LockResource(LoadResource(0, resource));
+    if (!words || words[1] != 52 || words[3] != 'V') ExitProcess(70);
     ExitProcess(42);
 }

@@ -3,7 +3,7 @@
 import re
 
 # Filesystem operations go through kernel32, including CreateDirectoryW.
-services = {}
+services = {'WxeCommandLineToArgvW': 0x233}
 
 
 def build(work, src, cc, run, thunks, dll):
@@ -43,9 +43,10 @@ def build(work, src, cc, run, thunks, dll):
     dll('shlwapi', 'shell-path shell-paths_ansi shell-clr_runtime shell-find shell-system64 shell-common',
         ' '.join((ansi, wide, filesystem, 'PathAppendA')), ['kernel32'])
     compile_unit('shell-folders', 'arm64/shell')
-    dll('shell32', 'shell-folders shell-common', '', ['kernel32', 'ole32'])
+    dll('shell32', 'shell-folders shell-common', '', ['kernel32', 'ole32', 'ntdll'])
     compile_unit('shell-version', 'win32/version')
-    dll('version', 'shell-version shell-common', '', ['kernel32'])
+    thunks(work, 'version_alias', ['VerLanguageNameW'], local='Version_')
+    dll('version', 'shell-version shell-common version_alias', 'VerLanguageNameW=Version_VerLanguageNameW', ['kernel32'])
 
 
 def resource(work, run):

@@ -4,6 +4,10 @@ import re
 import sys
 
 KERNEL = """
+FindResourceA FindResourceW FindResourceExA FindResourceExW LoadResource LockResource SizeofResource
+EnumResourceTypesA EnumResourceTypesW EnumResourceTypesExA EnumResourceTypesExW
+EnumResourceNamesA EnumResourceNamesW EnumResourceNamesExA EnumResourceNamesExW
+EnumResourceLanguagesA EnumResourceLanguagesW
 MapViewOfFileEx MapViewOfFileFromApp CreateFileMappingFromApp DeleteFileA
 SetCurrentDirectoryA SetEnvironmentVariableA GetFullPathNameA IsDBCSLeadByte IsDBCSLeadByteEx
 CompareStringOrdinal CompareStringW CompareStringA CompareStringEx lstrcmpW lstrcmpiW lstrcmpA lstrcmpiA
@@ -32,7 +36,7 @@ def shared(work, src, cc, run, unit, sources, exports):
     units = []
     for name in sources:
         obj = work / (unit + '-' + name.replace('/', '-') + '.bc')
-        run(*cc, '-emit-llvm', '-Wno-tautological-constant-out-of-range-compare', '-I', work, '-D__declspec(x)=WXE_##x',
+        run(*cc, '-emit-llvm', '-Wno-tautological-constant-out-of-range-compare', '-I', work, '-I', src / 'win32', '-D__declspec(x)=WXE_##x',
             '-DWXE_dllexport=', '-DWXE_dllimport=', '-DWXE_noreturn=__attribute__((noreturn))',
             '-DWXE_noinline=__attribute__((noinline))', src / (name + '.c'), '-o', obj)
         units.append(obj)
@@ -46,7 +50,9 @@ def shared(work, src, cc, run, unit, sources, exports):
 def kernel(work, src, cc, run):
     for name in ('nls', 'codepages'):
         run(sys.executable, '-B', src / 'win32' / (name + '.py'), work / (name + '.inc'))
-    shared(work, src, cc, run, 'common', ['kernel64', 'strings', 'win32/calendar',
+    resources = (src / 'win32/resource.c').read_text().replace('"pause"', '"yield"')
+    (work / 'resources.c').write_text(resources)
+    shared(work, src, cc, run, 'common', [str(work / 'resources'), 'kernel64', 'strings', 'win32/calendar',
                                          'win32/codepages', 'win32/nls'], KERNEL)
 
 

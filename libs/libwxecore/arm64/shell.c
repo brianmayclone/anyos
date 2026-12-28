@@ -18,3 +18,13 @@ static void *folder_alloc(uintptr_t heap, unsigned flags, size_t bytes) {
 #define EXPORT __declspec(dllexport)
 #define HeapAlloc folder_alloc
 #include "../shell_folders.h"
+
+__declspec(dllimport) Unit **WxeCommandLineToArgvW(const Unit *, int *);
+EXPORT Unit **CommandLineToArgvW(const Unit *line, int *count) {
+    if (!line || !count) {
+        extern void SetLastError(unsigned);
+        SetLastError(87);
+        return NULL;
+    }
+    return WxeCommandLineToArgvW(line, count);
+}

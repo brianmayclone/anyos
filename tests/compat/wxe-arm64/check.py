@@ -249,32 +249,12 @@ IMPORTS = {
     "shlwapi.dll": {
         "kernel32.dll": {"GetFileAttributesW", "MultiByteToWideChar", "WideCharToMultiByte"},
     },
-    "shell32.dll": {
-        "kernel32.dll": set("""
-            CreateDirectoryW GetFileAttributesW GetLastError GetProcessHeap""".split()),
-        "ole32.dll": {"CoTaskMemAlloc"},
-    },
-    "version.dll": {
-        "kernel32.dll": set("""
-            CloseHandle CreateFileW GetFileSizeEx GetLastError GetProcessHeap HeapAlloc
-            HeapFree MultiByteToWideChar ReadFile SetFilePointer SetLastError
-            WideCharToMultiByte""".split()),
-    },
     "wxe-paths.exe": {
         "shlwapi.dll": set("""
             PathAppendW PathCombineA PathCombineW PathFileExistsW PathFindExtensionW
             PathFindFileNameW PathIsDirectoryW PathIsRelativeW PathMatchSpecA PathMatchSpecW
             PathRemoveFileSpecW""".split()),
         "kernel32.dll": {"ExitProcess"},
-    },
-    "wxe-shell.exe": {
-        "shell32.dll": {"SHGetFolderPathW", "SHGetKnownFolderPath"},
-        "ole32.dll": {"CoTaskMemFree"},
-        "kernel32.dll": {"ExitProcess"},
-    },
-    "wxe-version.exe": {
-        "version.dll": {"GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW"},
-        "kernel32.dll": {"ExitProcess", "GetModuleFileNameW"},
     },
     "advapi32.dll": {
         "kernel32.dll": set("""
@@ -293,6 +273,29 @@ IMPORTS = {
             GetCurrentDirectoryA GetFileTime GetLogicalDriveStringsA GetLogicalDriveStringsW
             GetSystemDirectoryW GetTempFileNameW GetTempPathW GetWindowsDirectoryA MoveFileW
             ReadFile WriteFile""".split()),
+    },
+    "shell32.dll": {
+        "kernel32.dll": set("""
+            CreateDirectoryW GetFileAttributesW GetLastError GetProcessHeap SetLastError""".split()),
+        "ole32.dll": {"CoTaskMemAlloc"},
+        "ntdll.dll": {"WxeCommandLineToArgvW"},
+    },
+    "version.dll": {
+        "kernel32.dll": set("""
+            CloseHandle CreateFileW GetFileSizeEx GetLastError GetProcessHeap HeapAlloc
+            HeapFree MultiByteToWideChar ReadFile SetFilePointer SetLastError VerLanguageNameW
+            WideCharToMultiByte""".split()),
+    },
+    "wxe-shell.exe": {
+        "shell32.dll": {"CommandLineToArgvW", "SHGetFolderPathW", "SHGetKnownFolderPath"},
+        "ole32.dll": {"CoTaskMemFree"},
+        "kernel32.dll": {"ExitProcess", "LocalFree"},
+    },
+    "wxe-version.exe": {
+        "version.dll": {"GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW"},
+        "kernel32.dll": set("""
+            ExitProcess FindResourceW GetModuleFileNameW LoadResource LockResource
+            SizeofResource""".split()),
     },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
