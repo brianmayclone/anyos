@@ -11,4 +11,9 @@ impl Host {
     pub(in crate::syscall::windows) fn stack(&self, _: u64) -> Option<(u64, u64)> {
         None
     }
+
+    #[inline(always)]
+    pub(in crate::syscall::windows) fn code(&self, _: u64) -> bool {
+        false
+    }
 }

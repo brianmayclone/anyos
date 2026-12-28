@@ -31,6 +31,12 @@ impl Host {
     pub(in crate::syscall::windows) fn stack(&self, address: u64) -> Option<Range> {
         Self::holds(self.stack, address)
     }
+
+    /// Code of the loader itself. The translator runs only what a query shows
+    /// to be executable.
+    pub(in crate::syscall::windows) fn code(&self, page: u64) -> bool {
+        self.program.1 != 0 && crate::task::loader::is_windows_loader_code(page)
+    }
 }
 
 /// So programs for ARM64 never look for a translator before the first one runs.

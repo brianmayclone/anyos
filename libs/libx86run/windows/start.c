@@ -64,6 +64,7 @@ static int on_call(void *user, x86_thread *thread) {
     uint64_t answer = kernel(CALL_OF_PROGRAM, (uint64_t)given, 0, 0, 0, 0, 0);
     if (!(answer >> 31 & 1)) forget(given);
     s.reg[X86_RAX] = answer;
+    s.rip = given[RIP]; // elsewhere after a library call of ntdll
     s.reg[X86_RCX] = s.rip;
     s.reg[11] = s.eflags;
     x86_set_state(thread, &s);

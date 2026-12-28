@@ -16,6 +16,8 @@ mod managed;
 mod resources;
 mod tls;
 #[cfg(target_arch = "aarch64")]
+pub(crate) use tls::is_loader_code;
+#[cfg(target_arch = "aarch64")]
 mod translated;
 mod pe32;
 pub(crate) use pe32::{load_plugin32, plugin_dependency32};
@@ -142,6 +144,7 @@ struct WxeLoadedModule {
 
 struct WxeLoadContext {
     app_dir: String,
+    libraries: Libraries,
     /// Library directories of the App-V package of the program.
     package_dirs: Vec<String>,
     private: Vec<(String, String)>,
@@ -495,7 +498,7 @@ fn load_pe_image_into_pd(
         copy_section_to_user(data, pd_phys, info.image_base, &section)?;
     }
 
-    let stub_pages = install_import_stub_page(pd_phys)?;
+    let stub_pages = install_import_stub_page(pd_phys, info)?;
 
     let mut imports = WxeLoadContext {
         local_d3d11: environment.as_ref().is_some_and(|vars| {
@@ -504,6 +507,7 @@ fn load_pe_image_into_pd(
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
+        libraries: Libraries::of(info),
         package_dirs: Vec::new(),
         private: Vec::new(),
         init_order: Vec::new(),
@@ -514,11 +518,7 @@ fn load_pe_image_into_pd(
     imports.private = assembly::imports(&imports.app_dir, data, &info);
     // Windows maps ntdll even when only GetModuleHandle / GetProcAddress
     // are used to access it. Never take the process runtime from the app.
-    #[cfg(target_arch = "aarch64")]
-    let native = !info.amd64;
-    #[cfg(target_arch = "x86_64")]
-    let native = true;
-    if native && crate::fs::vfs::get_permissions(&wxe_system32_path("ntdll.dll")).is_ok() {
+    if crate::fs::vfs::get_permissions(&imports.libraries.path("ntdll.dll")).is_ok() {
         ensure_wxe_module_loaded(&mut imports, pd_phys, "ntdll.dll")?;
     }
     if info.import_rva != 0 && info.import_size != 0 {
@@ -650,7 +650,8 @@ fn install_wxe_process_block(
     )?;
     copy_to_user_pd(pd_phys, WXE_ARGUMENTS_BASE, &arguments.bytes);
 
-    let env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
+    let mut env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
+    name_own_processor(&mut env_entries, info);
     let variables = variables::Block::new(WXE_VARIABLES_BASE, &env_entries, 8)
         .ok_or("wxe: environment too large")?;
     let variable_pages = virtual_mem::map_pages_range_in_pd(
@@ -1017,7 +1018,7 @@ fn native_to_windows_image_path(path: &str) -> String {
         }
         out
     } else {
-        String::from(path)
+        Libraries::windows_path(path).unwrap_or_else(|| String::from(path))
     }
 }
 
@@ -1090,7 +1091,7 @@ fn put_block_u64(block: &mut [u8], addr: u64, value: u64) {
     }
 }
 
-fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
+fn install_import_stub_page(pd_phys: PhysAddr, info: &PeImageInfo) -> Result<u32, &'static str> {
     let pages = virtual_mem::map_pages_range_in_pd(
         pd_phys,
         VirtAddr::new(WXE_IMPORT_STUB_ADDR),
@@ -1098,7 +1099,7 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )?;
-    copy_to_user_pd(pd_phys, WXE_IMPORT_STUB_ADDR, &IMPORT_STUBS);
+    copy_to_user_pd(pd_phys, WXE_IMPORT_STUB_ADDR, import_stubs(info));
     Ok(pages)
 }
 
@@ -1244,7 +1245,7 @@ fn plugin_dependency(pd: PhysAddr, data: &[u8], info: &PeImageInfo) -> Result<Op
             && load_system_leaf(pd, &raw).is_none()
         {
             let name = normalize_dll_name(&raw);
-            return Ok(Some(contract_host(&name).map(String::from).unwrap_or(name)));
+            return Ok(Some(contract_host(&name, Libraries::of_process()).map(String::from).unwrap_or(name)));
         }
     }
     Err("wxe: unterminated plugin imports")
@@ -1298,7 +1299,7 @@ pub(crate) fn load_plugin(
     {
         return Err("wxe: plugin permission denied");
     }
-    let (mut data, mut info) = image::dll64(path)?;
+    let (mut data, mut info) = image::dll64(path, Libraries::of_process())?;
     if info.i386 {
         if resources::only(&data, &info) {
             return managed::place(pd, path, &data, info);
@@ -1365,10 +1366,10 @@ fn protect_pe_image(
 /// The library behind an API set contract that has no file in System32, or
 /// one that the caller may not read. Windows resolves a contract without any
 /// file, so a restricted token does not matter.
-pub(crate) fn contract_host(name: &str) -> Option<&'static str> {
+pub(crate) fn contract_host(name: &str, libraries: Libraries) -> Option<&'static str> {
     use crate::fs::{permissions, vfs};
     let host = api_set::host(name)?;
-    let path = wxe_system32_path(name);
+    let path = libraries.path(name);
     let hidden = match vfs::stat(&path) {
         Err(vfs::FsError::NotFound) => true,
         Err(_) => false,
@@ -1396,17 +1397,18 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     if crate::syscall::windows::application_d3d11(pd.as_u64(), &name) {
         return None;
     }
-    if let Some(host) = contract_host(&name) {
+    let libraries = Libraries::of_process();
+    if let Some(host) = contract_host(&name, libraries) {
         // Hosts are never contracts themselves, so this ends after one step.
         return crate::syscall::windows::lookup_current_module_base(host)
             .or_else(|| load_system_leaf(pd, host));
     }
-    let path = wxe_system32_path(&name);
+    let path = libraries.path(&name);
     let (uid, gid, mode) = crate::fs::vfs::get_permissions(&path).ok()?;
     if !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ) {
         return None;
     }
-    let (mut data, mut info) = image::dll64(&path).ok()?;
+    let (mut data, mut info) = image::dll64(&path, libraries).ok()?;
     if info.i386 || !info.is_dll || info.entry_rva != 0 || info.tls_rva != 0 || info.tls_size != 0
         || info.import_rva != 0 || info.import_size != 0 || info.image_base % PAGE_SIZE != 0
     {
@@ -1630,11 +1632,11 @@ fn ensure_wxe_module_loaded(
     // A caller can explicitly select a matching application-local D3D11
     // and DXGI pair. Never search the cwd or redirect other system imports.
     let local_provider = ctx.local_d3d11 && matches!(name.as_str(), "d3d11.dll" | "dxgi.dll");
-    let system = wxe_system32_path(&name);
+    let system = ctx.libraries.path(&name);
     let system_image = if local_provider {
         None
     } else {
-        match image::dll64(&system) {
+        match image::dll64(&system, ctx.libraries) {
             Ok(data) => Some(data),
             Err("wxe: imported DLL missing") => None,
             Err(error) => return Err(error),
@@ -1650,7 +1652,7 @@ fn ensure_wxe_module_loaded(
     });
     let (path, (mut data, mut info)) = if let Some(data) = system_image {
         (system, data)
-    } else if let Some(host) = contract_host(&name) {
+    } else if let Some(host) = contract_host(&name, ctx.libraries) {
         return ensure_wxe_module_loaded(ctx, pd_phys, host);
     } else {
         if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
@@ -1667,7 +1669,7 @@ fn ensure_wxe_module_loaded(
         ) {
             return Err("wxe: application DLL permission denied");
         }
-        let data = image::dll64(&local)?;
+        let data = image::dll64(&local, ctx.libraries)?;
         (local, data)
     };
     if info.i386 {
@@ -1722,7 +1724,7 @@ fn is_foreign(info: &PeImageInfo) -> bool {
 }
 
 pub(crate) fn foreign_library(path: &str) -> bool {
-    image::dll64(path).is_ok_and(|(_, info)| is_foreign(&info))
+    image::dll64(path, Libraries::of_process()).is_ok_and(|(_, info)| is_foreign(&info))
 }
 
 fn find_loaded_module(ctx: &WxeLoadContext, name: &str) -> Option<usize> {
@@ -2079,11 +2081,11 @@ fn inspect_pe_headers(
     if section_count as usize > MAX_PE_SECTIONS {
         return Err("wxe: too many PE sections");
     }
-    // Only as a program. Libraries for x64 have no place in an ARM64 process.
+    // Libraries have to fit to the program, see Libraries::fits.
     #[cfg(target_arch = "aarch64")]
-    let amd64 = machine == 0x8664 && allow_low_exe;
+    let amd64 = machine == 0x8664;
     #[cfg(target_arch = "aarch64")]
-    if matches!(machine, 0x14c | 0x8664) && !amd64 {
+    if machine == 0x14c {
         return Err(super::FOREIGN_PROGRAM);
     }
     #[cfg(target_arch = "x86_64")]

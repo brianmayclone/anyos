@@ -9,11 +9,11 @@ pub(super) const CALL: u32 = 0x2000;
 /// Once per process: X0 is where exceptions of the program continue.
 pub(super) const FAULT_ENTRY: u32 = 0x2001;
 
-/// RAX, R10, RDX, R8, R9, RSP and RIP as eight bytes each.
+/// RAX, R10, RDX, R8, R9, RSP and RIP as eight bytes each. The program goes on
+/// at RIP, which only the library calls of ntdll change.
 const REGISTERS: usize = 7;
 
 const CREATE_THREAD: u32 = 0x027a;
-const ERROR_BAD_EXE_FORMAT: u32 = 193;
 const STATUS_ACCESS_VIOLATION: u64 = 0xC000_0005;
 
 /// These replace or start a set of registers. For a program in the translator
@@ -24,7 +24,7 @@ fn own_way(service: u32, first: u64, second: u64) -> bool {
         // single thread may only stop where it holds no lock of the translator.
         threads::SUSPEND => matches!(second, 0 | 3 | 5 | 6),
         debugger::SERVICE => first == 5,
-        CONTINUE | RAISE_EXCEPTION | faults::SERVICE | CREATE_THREAD | library::FIRST..=library::LAST => true,
+        CONTINUE | RAISE_EXCEPTION | faults::SERVICE | CREATE_THREAD => true,
         _ => false,
     }
 }
@@ -43,10 +43,10 @@ pub(super) fn call(frame: &mut ExceptionFrame) -> u64 {
     if own_way(rax as u32, r10, rdx) {
         return library::STATUS_INVALID_SYSTEM_SERVICE;
     }
-    // The loader knows only libraries for ARM64, which have no place here.
-    if matches!(rax as u32, WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W) {
-        write_user_u32(last_error_address(), ERROR_BAD_EXE_FORMAT);
-        return 0;
+    if let library::FIRST..=library::LAST = rax as u32 {
+        let Some(entry) = library::entry() else { return library::STATUS_INVALID_SYSTEM_SERVICE };
+        let place = frame.x[0] + (REGISTERS as u64 - 1) * 8;
+        return if write_user_u64(place, entry) { rax & 0xFFFF_FFFF } else { STATUS_ACCESS_VIOLATION };
     }
     if let Some(answer) = host::refuse(rax as u32, r10, rdx, r8, r9) {
         return answer;

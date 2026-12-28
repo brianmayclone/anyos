@@ -3,7 +3,7 @@
 // callback before the entry point, and x87, SSE and atomic instructions.
 #include <stdint.h>
 
-enum { ALLOCATE = 9, FREE = 10, PROTECT = 11, QUERY = 0x228, UNMAP = 0x26f, DEBUG_TEXT = 0x2b2 };
+enum { ALLOCATE = 9, FREE = 10, PROTECT = 11, QUERY = 0x228, SYSTEM_INFO = 0x229, UNMAP = 0x26f, DEBUG_TEXT = 0x2b2 };
 enum { COMMIT = 0x3000, READ_WRITE = 4, EXECUTE_READ = 0x20, PAGE = 4096, ATTACH = 1, RELEASE = 0x8000, RESERVE = 0x2000 };
 #define SELF (~0ull)
 
@@ -79,6 +79,21 @@ static uint32_t large(void) {
     return call(FREE, SELF, (uint64_t)&base, (uint64_t)&size, RELEASE, 0, 0) ? 17 : 0;
 }
 
+// An x64 program sees an x64 processor, whatever runs it.
+static uint32_t processor(const uint8_t *peb) {
+    uint32_t info[12] = {0};
+    if (!call(SYSTEM_INFO, (uint64_t)info, 0, 0, 0, 0, 0) || info[0] != 9 || info[9] != 8664) return 18;
+    const uint16_t *entry = *(const uint16_t **)(*(const uint64_t *)(peb + 0x20) + 0x80);
+    static const char wanted[] = "PROCESSOR_ARCHITECTURE=AMD64";
+    for (; *entry; entry++) {
+        uint32_t same = 0;
+        while (same < sizeof wanted && entry[same] == (uint8_t)wanted[same]) same++;
+        if (same == sizeof wanted) return 0;
+        while (*entry) entry++;
+    }
+    return 19;
+}
+
 uint32_t start(void *peb) {
     uint64_t self, known;
     __asm__("mov %%gs:0x30, %0\n mov %%gs:0x60, %1" : "=r"(self), "=r"(known));
@@ -96,6 +111,7 @@ uint32_t start(void *peb) {
     if (made(78) != 78) return 6;
     uint32_t open = guarded((uint64_t)__builtin_return_address(0));
     if (!open) open = large();
+    if (!open) open = processor(peb);
     if (open) return open;
     call(DEBUG_TEXT, (uint64_t)"wxe-x64first: hello from x64", 0, 0, 0, 0, 0);
     return 42; // the start program ends the process with it

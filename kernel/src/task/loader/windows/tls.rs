@@ -257,13 +257,14 @@ pub(super) fn plugin(
         }
         module.starting = AtomicBool::new(true);
         finish_plugin(&mut code, base);
+        let (code, protection) = plugin_start(code);
         if code.len() > PAGE_SIZE as usize {
             return Err("wxe: plugin initialization too large");
         }
         let entry = template + 0x10_0000;
         pages += allocate(pd, entry, 1)?;
         copy_to_user_pd(pd, entry, &code);
-        protect_mapped_page_range(pd, entry, 1, start_protection())?;
+        protect_mapped_page_range(pd, entry, 1, protection)?;
         Ok((entry, pages))
     })().and_then(|mapped| {
         crate::syscall::windows::register_plugin(pd.as_u64(), module)?;

@@ -26,7 +26,9 @@ mod windows;
 pub(crate) use windows::{
     inspection_image as windows_inspection_image, inspection_layout as windows_inspection_layout, inspection_image_size as windows_inspection_image_size,
 };
-pub(crate) use windows::{contract_host, contract_library, foreign_library, load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32, plugin_dependency32 as windows_plugin_dependency32};
+pub(crate) use windows::{Libraries, contract_host, contract_library, foreign_library, load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32, plugin_dependency32 as windows_plugin_dependency32};
+#[cfg(target_arch = "aarch64")]
+pub(crate) use windows::is_loader_code as is_windows_loader_code;
 /// Processor of the 64-bit Windows programs that run here.
 pub(crate) const WINDOWS_MACHINE: u16 = windows::MACHINE;
 pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;

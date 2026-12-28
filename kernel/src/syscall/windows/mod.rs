@@ -5,6 +5,7 @@
 //! fails closed with Windows NTSTATUS values for everything else.
 
 use super::SyscallRegs;
+use crate::task::loader::Libraries;
 use crate::sync::spinlock::Spinlock;
 use alloc::{
     string::{String, ToString},
@@ -1474,14 +1475,15 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
 
 fn system_info(out: u64) -> u64 {
     let count = (crate::arch::hal::cpu_count() as u32).clamp(1, 64);
+    let (architecture, kind) = processor_numbers();
     let mut info = [0u8; 48];
-    info[0] = PROCESSOR.0;
+    info[0] = architecture;
     info[4..8].copy_from_slice(&(PAGE_SIZE as u32).to_le_bytes());
     info[8..16].copy_from_slice(&0x10000u64.to_le_bytes());
     info[16..24].copy_from_slice(&0x7fff_fffe_ffffu64.to_le_bytes());
     info[24..32].copy_from_slice(&(u64::MAX >> (64 - count)).to_le_bytes());
     info[32..36].copy_from_slice(&count.to_le_bytes());
-    info[36..40].copy_from_slice(&PROCESSOR.1.to_le_bytes());
+    info[36..40].copy_from_slice(&kind.to_le_bytes());
     info[40..44].copy_from_slice(&65536u32.to_le_bytes());
     crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, info.len()) as u64
 }
@@ -1890,6 +1892,9 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         if let Some((start, end)) = process.host.stack(page) {
             return Some((start, end, 4, 4, MEM_PRIVATE));
         }
+        if process.host.code(page) {
+            return Some((page, page + PAGE_SIZE, 0x20, 0x20, MEM_PRIVATE)); // PAGE_EXECUTE_READ
+        }
         let (low, high) = process.main_stack;
         let ((start, end), guard) = if (low..high).contains(&page) {
             ((low, high), process.main_guard.page())
@@ -2070,7 +2075,7 @@ fn unmapped_contract(name: &str) -> Option<&'static str> {
     if name.contains(['/', '\\', ':']) {
         return None;
     }
-    let host = crate::task::loader::contract_host(&normalize_module_name(name))?;
+    let host = crate::task::loader::contract_host(&normalize_module_name(name), Libraries::of_process())?;
     let pd = current_process_pd()?;
     WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.pe32_imports.is_none()).then_some(host)
 }
@@ -2275,12 +2280,12 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         if !path.starts_with("/System/var/wxe/drive_c/") {
             return None;
         }
-        path
+        Libraries::of_process().named(path)
     } else if bare && application_d3d11(pd, &dll) {
         if app_dir.is_empty() { return None; }
         alloc::format!("{app_dir}/{dll}")
     } else {
-        let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dll);
+        let system = Libraries::of_process().path(&dll);
         let packaged = if system_only { None } else { appv::instead_of_system(pd, &app_dir, &dll) };
         if let Some(packaged) = packaged {
             packaged
@@ -2382,7 +2387,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
                 if pending.len() >= 32 || pending.iter().any(|(name, _)| name == &dep) {
                     return None;
                 }
-                let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dep);
+                let system = Libraries::of_process().path(&dep);
                 let child = if application_d3d11(pd, &dep) {
                     if app_dir.is_empty() { return None; }
                     alloc::format!("{app_dir}/{dep}")
@@ -3649,7 +3654,8 @@ fn read_user_export_directory(module_base: u64) -> Option<UserExportDirectory> {
     let opt = coff + 20;
     // The directory count and the directories move with the optional header.
     let dirs = match (read_user_u16(coff)?, read_user_u16(opt)?) {
-        (crate::task::loader::WINDOWS_MACHINE, 0x20B) => opt + 112,
+        // On ARM64 also the libraries of a program for x64
+        (machine, 0x20B) if machine == 0x8664 || machine == crate::task::loader::WINDOWS_MACHINE => opt + 112,
         (0x014C, 0x10B) => opt + 96,
         _ => return None,
     };
@@ -3849,10 +3855,13 @@ fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
     read_user_u64(regs.rsp.checked_add(offset)?)
 }
 #[cfg(target_arch = "aarch64")]
-use arm64::{argument as stack_arg, PROCESSOR};
+use arm64::{argument as stack_arg, processor_numbers};
 #[cfg(target_arch = "x86_64")]
 /// PROCESSOR_ARCHITECTURE_AMD64 and PROCESSOR_AMD_X8664
-const PROCESSOR: (u8, u32) = (9, 8664);
+#[inline(always)]
+fn processor_numbers() -> (u8, u32) {
+    (9, 8664)
+}
 
 fn read_user_u16(ptr: u64) -> Option<u16> {
     let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, 2, 2)?;

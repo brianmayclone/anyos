@@ -7,8 +7,12 @@ use crate::task::scheduler;
 
 mod translated;
 
-/// PROCESSOR_ARCHITECTURE_ARM64. The old processor type is zero.
-pub(super) const PROCESSOR: (u8, u32) = (12, 0);
+/// Architecture and old processor type of the current program:
+/// PROCESSOR_ARCHITECTURE_AMD64 and PROCESSOR_AMD_X8664 under the translator,
+/// otherwise PROCESSOR_ARCHITECTURE_ARM64 and zero.
+pub(super) fn processor_numbers() -> (u8, u32) {
+    if host::present() { (9, 8664) } else { (12, 0) }
+}
 
 /// NtContinue and NtRaiseException. On x86-64 the runtime does both itself.
 const CONTINUE: u32 = 0x0013;

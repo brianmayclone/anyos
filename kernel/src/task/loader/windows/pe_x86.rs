@@ -27,6 +27,53 @@ static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
 
 const PROCESSOR_ARCHITECTURE: &str = "PROCESSOR_ARCHITECTURE=AMD64";
 
+#[inline(always)]
+fn import_stubs(_: &PeImageInfo) -> &'static [u8] {
+    &IMPORT_STUBS
+}
+
+/// The system libraries of a process. This processor has one set for x64.
+#[derive(Clone, Copy)]
+pub(crate) struct Libraries;
+
+impl Libraries {
+    #[inline(always)]
+    fn of(_: &PeImageInfo) -> Self {
+        Self
+    }
+
+    /// Those of the current process
+    #[inline(always)]
+    pub(crate) fn of_process() -> Self {
+        Self
+    }
+
+    #[inline(always)]
+    pub(crate) fn path(self, name: &str) -> String {
+        wxe_system32_path(name)
+    }
+
+    #[inline(always)]
+    fn fits(self, _: &PeImageInfo) -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    /// Where a file is that the program names with its whole path
+    #[inline(always)]
+    pub(crate) fn named(self, path: String) -> String {
+        path
+    }
+
+    #[inline(always)]
+    fn windows_path(_: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Every program of this function is one for x64, see wow64_environment.
+#[inline(always)]
+fn name_own_processor(_: &mut [String], _: &PeImageInfo) {}
+
 /// A start value for addresses, different at each start.
 #[inline(always)]
 fn seed() -> u64 {
