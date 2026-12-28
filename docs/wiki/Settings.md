@@ -24,6 +24,17 @@ something is.
 | Keyboard Shortcuts | Your own keys |
 | Power | Energy and battery |
 
+## Make text and controls larger
+
+1. Open **Display** and find the monitor you want to adjust.
+2. Under **Scale**, choose a larger percentage. Try **125 %** if you are
+   starting at **100 %**. You can leave **Resolution** unchanged.
+3. Click **Apply** below the monitor settings. This applies all pending
+   display changes together.
+4. Choose **Keep** within 10 seconds or **Revert** to go back immediately.
+   If you cannot see the confirmation window, let the countdown finish.
+   anyOS will try to restore the previous settings automatically.
+
 ## Choose which program opens a file
 
 Open **File Types** and find the filename extension, such as `.md` for Markdown.
