@@ -7,7 +7,8 @@
 //! `Contents` it gets the three files that anyOS expects of an application:
 //! `Info.conf`, `Icon.ico` and `Launch`. It is prepared in a hidden folder
 //! and appears under its name only when it is complete.
-use crate::{shared, unpacked};
+use crate::{private, shared, unpacked};
+use alloc::rc::Rc;
 use anyos_std::{authorization::Action, format, fs, println, process, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use libdmg::{archive, pkg::{self, Inside, Scratch}, udif, xar::Archive, Error, Kind, Source, Volume};
@@ -55,25 +56,31 @@ impl Progress {
 
 pub type Result<T> = core::result::Result<T, String>;
 
-struct Image {
-    fd: u32,
+/// Closed with its last user.
+struct Handle(u32);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        fs::close(self.0);
+    }
+}
+
+/// An open file. Whoever has checked it goes on with a clone, never with the
+/// path: there could be a different file by then.
+#[derive(Clone)]
+pub struct Image {
+    file: Rc<Handle>,
     len: u64,
 }
 
 impl Image {
-    fn open(path: &str) -> Result<Box<dyn Source>> {
+    pub fn open(path: &str) -> Result<Image> {
         let fd = fs::open(path, 0);
         if fd == u32::MAX {
             return Err(format!("{}: cannot open the file", path));
         }
         let len = fs::lseek64(fd, 0, fs::SEEK_END).unwrap_or(0);
-        Ok(Box::new(Image { fd, len }))
-    }
-}
-
-impl Drop for Image {
-    fn drop(&mut self) {
-        fs::close(self.fd);
+        Ok(Image { file: Rc::new(Handle(fd)), len })
     }
 }
 
@@ -85,12 +92,12 @@ impl Source for Image {
         if at.checked_add(buf.len() as u64).is_none_or(|end| end > self.len) {
             return Err(Error::Truncated);
         }
-        if fs::lseek64(self.fd, at as i64, fs::SEEK_SET) != Some(at) {
+        if fs::lseek64(self.file.0, at as i64, fs::SEEK_SET) != Some(at) {
             return Err(Error::Io);
         }
         let mut done = 0;
         while done < buf.len() {
-            match fs::read(self.fd, &mut buf[done..]) {
+            match fs::read(self.file.0, &mut buf[done..]) {
                 0 | u32::MAX => return Err(Error::Io),
                 n => done += n as usize,
             }
@@ -115,12 +122,13 @@ struct Unpacked {
 
 impl Unpacked {
     fn new() -> Result<Unpacked> {
-        let path = format!("/tmp/.mxe-package-{}", process::getpid());
+        // Not in `/tmp`, where others could change it after the check.
+        let path = format!("{}/package-{}", private::work(&crate::home()?)?, process::getpid());
         let fd = fs::open(&path, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
         if fd == u32::MAX {
             return Err("cannot create a temporary file".into());
         }
-        Ok(Unpacked { file: Image { fd, len: 0 }, path })
+        Ok(Unpacked { file: Image { file: Rc::new(Handle(fd)), len: 0 }, path })
     }
 }
 
@@ -141,11 +149,11 @@ impl Source for Unpacked {
 
 impl Scratch for Unpacked {
     fn append(&mut self, mut data: &[u8]) -> libdmg::Result<()> {
-        if fs::lseek64(self.file.fd, self.file.len as i64, fs::SEEK_SET) != Some(self.file.len) {
+        if fs::lseek64(self.file.file.0, self.file.len as i64, fs::SEEK_SET) != Some(self.file.len) {
             return Err(Error::Io);
         }
         while !data.is_empty() {
-            match fs::write(self.file.fd, data) {
+            match fs::write(self.file.file.0, data) {
                 0 | u32::MAX => return Err(Error::Unsupported("a package that needs more free space")),
                 n => {
                     data = &data[n as usize..];
@@ -196,25 +204,19 @@ fn package(source: Box<dyn Source>, progress: &Progress) -> Result<Contents> {
 }
 
 /// Finds the applications of an image or package.
-fn contents(path: &str, progress: &Progress) -> Result<Contents> {
-    if unpacked::is(path) {
-        let volume = unpacked::open(path, progress)?;
-        let apps = libmxecore::apps(&volume);
-        return Ok((volume, apps, Vec::new(), Rest::default()));
+fn contents(file: Image, progress: &Progress) -> Result<Contents> {
+    if Archive::is(&file) {
+        return package(Box::new(file), progress);
     }
-    let file = Image::open(path)?;
-    if Archive::is(&*file) {
-        return package(file, progress);
-    }
-    if archive::is(&*file) {
-        let volume = archive::open(&*file, Unpacked::new()?, &mut |_| progress.check().map_err(|_| Error::Io)).map_err(text)?;
+    if archive::is(&file) {
+        let volume = archive::open(&file, Unpacked::new()?, &mut |_| progress.check().map_err(|_| Error::Io)).map_err(text)?;
         let apps = libmxecore::apps(&volume);
         return if apps.is_empty() { Err("the archive contains no application".into()) } else { Ok((volume, apps, Vec::new(), Rest::default())) };
     }
-    if let udif::Opened::Image(image) = udif::Image::open(file).map_err(text)? {
+    if let udif::Opened::Image(image) = udif::Image::open(Box::new(file.clone())).map_err(text)? {
         image.verify().map_err(text)?;
     }
-    let volume = libdmg::open(Image::open(path)?).map_err(text)?;
+    let volume = libdmg::open(Box::new(file)).map_err(text)?;
     let apps = libmxecore::apps(&volume);
     if !apps.is_empty() {
         return Ok((volume, apps, Vec::new(), Rest::default()));
@@ -229,7 +231,20 @@ fn contents(path: &str, progress: &Progress) -> Result<Contents> {
 
 /// Checks the image before anything of it is used.
 pub fn load(path: &str, progress: &Progress) -> Result<Loaded> {
-    let (volume, nodes, shared, rest) = contents(path, progress)?;
+    if unpacked::is(path) {
+        let volume = unpacked::open(path, progress)?;
+        let apps = libmxecore::apps(&volume);
+        return inspect((volume, apps, Vec::new(), Rest::default()), progress);
+    }
+    load_open(Image::open(path)?, progress)
+}
+
+/// The same for a file that is open already.
+pub fn load_open(file: Image, progress: &Progress) -> Result<Loaded> {
+    inspect(contents(file, progress)?, progress)
+}
+
+fn inspect((volume, nodes, shared, rest): Contents, progress: &Progress) -> Result<Loaded> {
     let mut apps = Vec::new();
     for node in nodes {
         let named = |e| format!("{}: {}", volume.nodes[node].name, e);

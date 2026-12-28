@@ -16,6 +16,7 @@ mod handover;
 mod install;
 mod keys;
 mod microphone;
+mod private;
 mod secrets;
 mod shared;
 mod unpacked;
@@ -42,24 +43,12 @@ fn variable(name: &str) -> Option<String> {
 }
 
 /// The environment that a macOS shell would give to a program.
-fn environment() -> Vec<String> {
+fn environment() -> Result<Vec<String>, String> {
     let mut name = [0u8; 64];
     let len = process::getusername(process::getuid(), &mut name) as usize;
     let user = name.get(..len).and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("root").trim_end_matches('\0');
-    // The home folder of root is `/`. macOS programs need another one: settings of
-    // a user and those of all users would be the same files in `/Library`.
-    let home = variable("HOME").filter(|h| h != "/").unwrap_or_else(|| format!("/Users/{}", user));
-    if fs::stat(&home, &mut [0u32; 7]) != 0 {
-        fs::mkdir(&home);
-    }
-    // Every home folder of macOS has these. Many programs make only their own
-    // folder in them and give up when that fails.
-    for folder in ["Library", "Library/Application Support", "Library/Caches", "Library/Preferences", "Library/Logs"] {
-        let folder = format!("{}/{}", home, folder);
-        if fs::stat(&folder, &mut [0u32; 7]) != 0 {
-            fs::mkdir(&folder);
-        }
-    }
+    let home = private::home(variable("HOME"), user);
+    private::prepare(&home)?;
     let mut list = Vec::from([
         format!("HOME={}", home),
         format!("USER={}", user),
@@ -84,7 +73,7 @@ fn environment() -> Vec<String> {
         list.push(format!("TZ={}", rule));
         list.push(format!("MXE_ZONE={}", name));
     }
-    list
+    Ok(list)
 }
 
 fn run(words: &[&str]) -> u32 {
@@ -96,7 +85,13 @@ fn run(words: &[&str]) -> u32 {
         }
     }
     anyos_std::i18n::init(); // before the environment, which names the language
-    let mut env = environment();
+    let mut env = match environment() {
+        Ok(env) => env,
+        Err(message) => {
+            println!("mxe: {}", message);
+            return 126;
+        }
+    };
     let (listener, name) = desktop::listen().unzip();
     if let Some(name) = name {
         env.push(format!("MXE_DISPLAY={}", name));
@@ -154,8 +149,8 @@ fn launch(dir: &str, files: &str) -> ! {
 }
 
 /// The folder of the user.
-fn home() -> String {
-    environment().iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/").into()
+fn home() -> Result<String, String> {
+    Ok(environment()?.iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/").into())
 }
 
 /// Starts an installed application from the desktop, where nobody can read
@@ -163,7 +158,7 @@ fn home() -> String {
 fn start(app: &str, files: &[&str]) -> Result<u32, String> {
     let program = install::program(app)?;
     if let [file] = files {
-        if file.starts_with('/') && handover::offer(&home(), program.split("/Contents/").next().unwrap_or(app), file) {
+        if file.starts_with('/') && handover::offer(&home()?, program.split("/Contents/").next().unwrap_or(app), file) {
             return Ok(0);
         }
     }
