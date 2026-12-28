@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use anyos_std::ipc;
 use anyos_std::permissions;
 use anyos_std::process;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -20,6 +21,7 @@ use render::*;
 const LOCK_PIPE: &str = "_permdialog_lock";
 /// How long the question takes no answer after it appeared.
 const UNANSWERED_MS: u32 = 500;
+static ANSWERS: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     anyos_std::println!("[permdialog] start");
@@ -233,8 +235,7 @@ fn main() {
 
     // Somebody may be typing when the question appears. What they did not mean
     // for it is no answer.
-    let shown = anyos_std::sys::uptime_ms();
-    let early = move || anyos_std::sys::uptime_ms().wrapping_sub(shown) < UNANSWERED_MS;
+    let early = || !ANSWERS.load(Relaxed);
 
     // Deny — close lock and exit with code 1
     deny.on_click(move |_| {
@@ -274,8 +275,14 @@ fn main() {
         }
     });
 
-    // Enter refuses: a right is only given on purpose.
+    // Enter refuses: a right is only given on purpose. An early Tab does not
+    // count either.
     deny.focus();
+    ui::set_timer(UNANSWERED_MS, move || {
+        if !ANSWERS.swap(true, Relaxed) {
+            deny.focus();
+        }
+    });
 
     anyos_std::println!("[permdialog] entering event loop");
     ui::run();
