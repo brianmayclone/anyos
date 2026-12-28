@@ -17,13 +17,18 @@ pub const TICK_HZ: u32 = 1000;
 /// Initialize the generic timer.
 ///
 /// Reads the counter frequency from CNTFRQ_EL0 and programs the timer
-/// for periodic interrupts at TICK_HZ.
+/// for periodic interrupts at TICK_HZ. Each processor calls this.
 pub fn init() {
     let freq: u64;
     unsafe {
         core::arch::asm!("mrs {}, cntfrq_el0", out(reg) freq, options(nomem, nostack));
     }
     TIMER_FREQ.store(freq as u32, Ordering::Relaxed);
+
+    // Programs read the virtual counter and its frequency themselves, the Go
+    // runtime for example. EL0VCTEN alone: no timers, no physical counter.
+    // SAFETY: the register only controls what programs may use.
+    unsafe { core::arch::asm!("msr cntkctl_el1, {}", "isb", in(reg) 1u64 << 1, options(nomem, nostack)) };
 
     // Program timer for first tick
     let tval = freq / TICK_HZ as u64;

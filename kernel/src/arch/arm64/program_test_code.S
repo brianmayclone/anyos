@@ -1,7 +1,9 @@
 /* Programs of program_test.rs. They are copied into a page of a program, so
  * they only use addresses relative to the code. SP is 64 bytes of data for
  * each thread: counter in memory, counter in a register, number of a vector
- * register that changed. */
+ * register that changed or CLOCK_WRONG. */
+
+.equ CLOCK_WRONG, 99
 
 .section .rodata.program_test, "a"
 .balign 16
@@ -45,7 +47,18 @@
 .arch_extension simd
 program_test_code:
     mov     x19, sp
+    mov     x7, xzr
+    /* The clock of the processors never goes back, wherever the thread runs. */
 1:  COUNT
+    isb
+    mrs     x2, cntvct_el0
+    mrs     x3, cntfrq_el0
+    cmp     x2, x7
+    ccmp    x3, #0, #4, hs
+    mov     x7, x2
+    b.ne    1b
+    mov     x6, #CLOCK_WRONG
+    str     x6, [x19, #16]
     b       1b
 
 /* The same with vector registers. Every second thread also calls the kernel. */
