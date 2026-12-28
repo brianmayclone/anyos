@@ -46,8 +46,7 @@ of the provider.
 
 ## Money
 
-Nothing can be ordered with the tool. A person orders the computer and then
-tells the lab about it:
+Usually a person orders the computer and then tells the lab about it:
 
 ```sh
 python3 scripts/lab/lab.py adopt skylake --number 321 --days 3 --hour 0.1357
@@ -62,13 +61,18 @@ one. `lab.py state` gives out what it shows. Runs are kept in
 `~/.local/state/anyos-lab/guide.md` appears there as "What you have to do".
 
 - `python3 scripts/lab/access.py` asks the person who pays for the access data and
-  the limit, makes the SSH key and starts a timer of the user.
+  the limit, with `--link` on a page that works once in the own Tailscale network. It makes the SSH key and starts a timer of the user.
 - `adopt` tries to fix the last day at the provider. Hetzner's web service knows a
   day, but its help says that dedicated computers can only be cancelled at once.
   Not tried yet. If the day is not taken, `adopt` warns, and the timer ends the
   computer with `lab.py due`. That needs the development computer to run.
   Otherwise the person has to cancel at <https://robot.hetzner.com>. The price of
   a month is the most that Hetzner charges for each month.
+- `lab.py order` lets Hetzner check an order without sending it. With `--buy` it
+  orders, one computer at a time, only with the processor that was named, without
+  a price for the setup and within the limit. Only after the person who pays has
+  said yes to this very computer. Hetzner needs "Ordering" allowed in the settings
+  of the web service. Not tried with the real service yet.
 - A computer over the limit is in the book, but no test runs on it.
 - `~/.config/anyos-lab/limit.json`, such as `{"month": 25, "vat": 19}`, is the
   limit of a month. The latest possible end counts, not the planned one. Without

@@ -3,10 +3,13 @@
 
     lab.py run JOB.json --output DIR              in a virtual machine on this computer
     lab.py adopt NAME --number N --days D --hour EUR [--setup EUR]
+    lab.py order NAME --product ID --cpu TEXT --days D [--buy]
     lab.py run JOB.json --on NAME --output DIR [--end]
     lab.py restart NAME | end NAME | status | state | due
 
-A rented computer is ordered by a person. "adopt" writes its cost and its last
+"order" only lets Hetzner check the order. With --buy it costs money: only after
+the person who pays has said yes to this very computer. "due" notices when it is
+ready. For a computer that a person has ordered, "adopt" writes its cost and its last
 day into the book and tries to fix that day at the provider. If the provider
 only cancels at once, "due" does it, which a timer of access.py calls. docs/hardware-lab.md describes the whole way.
 """
@@ -139,6 +142,59 @@ class Far:
         return results
 
 
+def place(args):
+    """Check an offer against the limit and order it, one computer at a time."""
+    public = (book.CONFIG / "key.pub").read_text().strip()
+    with book.opened() as pages:
+        if any(not e.get("ended") for e in pages["computers"]):
+            raise SystemExit("There is a computer already, see: lab.py status")
+        found = hetzner.offer(args.product)
+        print(", ".join(found["text"]))
+        if args.cpu not in found["cpu"]:
+            raise SystemExit(f"Refused: this is an {found['cpu']}, not {args.cpu}")
+        if found["setup"]:
+            raise SystemExit(f"Refused: the setup costs {found['setup']:.2f} EUR without VAT")
+        start = book.now()
+        entry = {"name": args.name, "number": None, "begin": start.isoformat(), "days": args.days, "hour": found["hour"],
+                 "setup": 0, "latest": book.latest_end((start + timedelta(days=args.days)).date().isoformat()).isoformat()}
+        gross = book.check(pages, entry)
+        key = hetzner.fingerprint(public)
+        if args.buy:
+            # In the book first. If the answer gets lost, no second one is ordered.
+            entry["transaction"] = "unknown"
+            pages["computers"].append(entry)
+            book.save(pages)
+        try:
+            answer = hetzner.order(args.product, key, args.buy)
+        except SystemExit as error:
+            if args.buy and ": 4" in str(error):  # refused for certain
+                pages["computers"].remove(entry)
+                book.save(pages)
+            raise
+        if args.buy:
+            entry["transaction"] = answer["id"]
+    print(f"{'Ordered' if args.buy else 'Hetzner would take this order'}: {found['hour'] * vat():.4f} EUR an hour, "
+          f"{gross:.2f} EUR with VAT at most in {args.days} days")
+
+
+def arrived(entry):
+    """Fill in an ordered computer as soon as Hetzner has it ready."""
+    if entry["transaction"] == "unknown":
+        print(f"The answer to the order of {entry['name']} is missing. Look at https://robot.hetzner.com")
+        return
+    answer = hetzner.ordered(entry["transaction"])
+    if answer["status"] == "cancelled":
+        entry.update(ended=entry["begin"], refused=True)
+    elif answer["status"] == "ready":
+        entry.update(number=answer["server_number"], address=answer["server_ip"])
+        day = (book.now() + timedelta(days=entry["days"])).date().isoformat()
+        entry["latest"] = book.latest_end(day).isoformat()
+        try:
+            entry["provider_ends"] = hetzner.cancel(entry["number"], day)
+        except SystemExit as error:
+            print(error)  # The computer has to be in the book all the same.
+
+
 def adopt(args):
     if args.days < 1 or args.days > 31:
         raise SystemExit("Between one day and 31 days")
@@ -169,7 +225,10 @@ def adopt(args):
 def due():
     """End what is over its last day. Called by a timer."""
     with book.opened() as pages:
-        late = [e for e in pages["computers"] if not e.get("ended") and datetime.fromisoformat(e["latest"]) <= book.now()]
+        for entry in pages["computers"]:
+            if entry["number"] is None and not entry.get("ended"):
+                arrived(entry)
+        late = [e for e in pages["computers"] if e["number"] and not e.get("ended") and datetime.fromisoformat(e["latest"]) <= book.now()]
         for entry in late:
             if entry.get("provider_ends"):
                 entry["ended"] = entry["latest"]
@@ -178,9 +237,18 @@ def due():
             end(entry["name"])
 
 
+def ready(pages, name):
+    entry = book.find(pages, name)
+    if entry.get("transaction") and entry["number"] is None:
+        arrived(entry)
+        if entry["number"] is None:
+            raise SystemExit(f"{name} is ordered but not ready yet")
+    return entry
+
+
 def end(name):
     with book.opened() as pages:
-        entry = book.find(pages, name)
+        entry = ready(pages, name)
         hetzner.cancel(entry["number"], "now")
         entry["ended"] = book.now().isoformat()
         print(f"{name} is cancelled. It cost about {book.cost(entry, book.now()) * vat():.2f} EUR with VAT.")
@@ -210,7 +278,7 @@ def state():
         spent = sum(book.cost(e, min(now, book.last_moment(e))) for e in pages["computers"] if e["begin"].startswith(month))
         computers = [{"name": e["name"], "begin": e["begin"], "until": book.last_moment(e).isoformat(),
                       "over": bool(e.get("ended")) or (bool(e.get("provider_ends")) and book.last_moment(e) <= now),
-                      "blocked": bool(e.get("blocked")), "provider_ends": bool(e.get("provider_ends")), "hour": e["hour"] * vat(),
+                      "blocked": bool(e.get("blocked")), "waiting": "number" in e and e["number"] is None and not e.get("ended"), "provider_ends": bool(e.get("provider_ends")), "hour": e["hour"] * vat(),
                       "spent": book.cost(e, min(now, book.last_moment(e))) * vat(),
                       "most": book.cost(e, book.last_moment(e)) * vat()} for e in reversed(pages["computers"])]
         return {"month": month, "limit": rules["month"], "spent": spent * vat(),
@@ -225,6 +293,12 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--on", metavar="NAME", help="rented computer instead of this one")
     p.add_argument("--end", action="store_true", help="end the rented computer afterwards, whatever happens")
+    p = orders.add_parser("order")
+    p.add_argument("name")
+    p.add_argument("--product", type=int, required=True, help="number of the offer in the auction")
+    p.add_argument("--cpu", required=True, help="has to be part of the name of the processor")
+    p.add_argument("--days", type=int, required=True, choices=range(1, 32), metavar="D")
+    p.add_argument("--buy", action="store_true", help="really order, this costs money")
     p = orders.add_parser("adopt")
     p.add_argument("name")
     p.add_argument("--number", type=int, required=True, help="number of the computer at Hetzner")
@@ -238,6 +312,8 @@ def main():
     orders.add_parser("due", help="end computers that are over their last day")
     orders.add_parser("state", help="the same and all runs as JSON")
     args = parser.parse_args()
+    if args.order == "order":
+        return place(args)
     if args.order == "adopt":
         return adopt(args)
     if args.order == "end":
@@ -250,7 +326,7 @@ def main():
         return print(json.dumps(state()))
     if args.order == "restart":
         with book.opened() as pages:
-            hetzner.restart(book.find(pages, args.name)["number"])
+            hetzner.restart(ready(pages, args.name)["number"])
         return None
     if args.end and not args.on:
         parser.error("--end needs --on")
@@ -261,7 +337,7 @@ def main():
         with runs.recorded(job, args.job, args.on, output):
             if args.on:
                 with book.opened() as pages:
-                    entry = book.find(pages, args.on)
+                    entry = ready(pages, args.on)
                 if entry.get("blocked"):
                     raise SystemExit(f"{args.on} is over the limit of cost and only waits for its end")
                 is_public(job["image"])

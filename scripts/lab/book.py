@@ -67,9 +67,14 @@ def opened():
         path = STATE / "book.json"
         book = json.loads(path.read_text()) if path.exists() else {"computers": []}
         yield book
-        part = STATE / "book.part"
-        part.write_text(json.dumps(book, indent=1) + "\n")
-        part.replace(path)
+        save(book)
+
+
+def save(book):
+    """Only inside of opened()"""
+    part = STATE / "book.part"
+    part.write_text(json.dumps(book, indent=1) + "\n")
+    part.replace(STATE / "book.json")
 
 
 def find(book, name):

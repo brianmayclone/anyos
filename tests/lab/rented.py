@@ -12,8 +12,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
-from urllib.parse import parse_qs
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/lab"))
@@ -24,6 +27,7 @@ import runs
 
 class Robot(BaseHTTPRequestHandler):
     calls, date, broken = [], None, False
+    status, refuse = "in process", False
 
     def reply(self, value, code=200):
         body = json.dumps(value).encode()
@@ -43,6 +47,15 @@ class Robot(BaseHTTPRequestHandler):
             self.reply(self.state())
         elif self.path == "/reset/321":
             self.reply({"reset": {"type": ["sw", "hw", "man"]}})
+        elif self.path == "/order/server_market/product/77":
+            free = {"net": "0.0000"}
+            self.reply({"product": {"cpu": "Intel Core i7-6700", "description": ["2x SSD"], "price_hourly": "0.1330",
+                                    "price_setup": "0.0000", "orderable_addons": [{"id": "primary_ipv4", "prices": [
+                                        {"price": {"hourly_net": "0.0027"}, "price_setup": free}]}]}})
+        elif self.path == "/order/server_market/transaction/B1":
+            done = Robot.status == "ready"
+            self.reply({"transaction": {"status": Robot.status, "server_number": 321 if done else None,
+                                        "server_ip": "192.0.2.1" if done else None}})
         else:
             self.reply({"error": {"code": "SERVER_NOT_FOUND"}}, 404)
 
@@ -51,15 +64,22 @@ class Robot(BaseHTTPRequestHandler):
         Robot.calls.append(("POST", self.path, fields))
         if self.path.endswith("/cancellation") and not Robot.broken:
             Robot.date = fields["cancellation_date"][0]
+        if self.path == "/key":
+            return self.reply({"key": {"fingerprint": "15:28"}}, 201)
+        if self.path == "/order/server_market/transaction":
+            if Robot.refuse:
+                return self.reply({"error": {"code": "PRECONDITION_FAILED"}}, 412)
+            return self.reply({"transaction": {"id": "B1"}}, 201)
         self.reply(self.state())
 
     def log_message(self, *_):
         pass
 
 
-class Lab(unittest.TestCase):
+class Model(unittest.TestCase):
     def setUp(self):
         Robot.calls, Robot.date, Robot.broken = [], None, False
+        Robot.status, Robot.refuse = "in process", False
         self.server = HTTPServer(("127.0.0.1", 0), Robot)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.work = tempfile.TemporaryDirectory()
@@ -67,6 +87,7 @@ class Lab(unittest.TestCase):
         self.config.mkdir()
         self.access(0o600)
         self.limit(25)
+        (self.config / "key.pub").write_text("ssh-ed25519 AAAA anyos-lab")
 
     def tearDown(self):
         self.server.shutdown()
@@ -88,6 +109,8 @@ class Lab(unittest.TestCase):
         self.assertNotIn("secret-word", r.stdout + r.stderr)
         return r
 
+
+class Lab(Model):
     def adopt(self, *more, days="3"):
         return self.lab("adopt", "skylake", "--number", "321", "--days", days, "--hour", "0.1357", *more)
 
@@ -124,6 +147,41 @@ class Lab(unittest.TestCase):
         self.assertEqual(self.lab("due").returncode, 0)
         self.assertEqual(Robot.date, "now")
         self.assertTrue(self.page()["over"])
+
+    def order(self, *more, cpu="i7-6700"):
+        return self.lab("order", "skylake", "--product", "77", "--cpu", cpu, "--days", "3", *more)
+
+    def sent(self):
+        return [f for p, f in self.posts() if p == "/order/server_market/transaction"]
+
+    def test_order_is_only_checked_without_buy(self):
+        r = self.order()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([f.get("test") for f in self.sent()], [["true"]])
+        self.assertEqual(json.loads(self.lab("state").stdout)["computers"], [])
+        for refused in (self.order("--buy", cpu="i7-7700"), (self.limit(5), self.order("--buy"))[1]):
+            self.assertIn("Refused", refused.stderr)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_order(self):
+        r = self.order("--buy")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sent(), [{"product_id": ["77"], "authorized_key[]": ["15:28"], "addon[]": ["primary_ipv4"]}])
+        self.assertIn("already", self.order("--buy").stderr)
+        self.assertEqual(self.lab("due").returncode, 0)
+        self.assertTrue(self.page()["waiting"])
+        self.assertIn("not ready", self.lab("end", "skylake").stderr)
+        Robot.status = "ready"
+        self.assertEqual(self.lab("due").returncode, 0)
+        self.assertRegex(Robot.date, r"^\d{4}-\d\d-\d\d$", "its end is fixed as soon as it is there")
+        self.assertFalse(self.page()["waiting"])
+        self.assertEqual(self.lab("end", "skylake").returncode, 0)
+        self.assertEqual(Robot.date, "now")
+
+    def test_refused_order(self):
+        Robot.refuse = True
+        self.assertIn("412", self.order("--buy").stderr)
+        self.assertEqual(json.loads(self.lab("state").stdout)["computers"], [])
 
     def test_limit(self):
         r = self.adopt("--setup", "49")
@@ -195,6 +253,36 @@ class Lab(unittest.TestCase):
         job = Path(self.work.name) / "job.json"
         job.write_text(json.dumps({"image": "a.img", "devices": ["0000:01:00.0"], "tests": [{"name": "a", "expect": "b"}]}))
         self.assertIn("never given", self.lab("run", str(job), "--output", self.work.name + "/out").stderr)
+
+
+class Access(Model):
+    """The page for the access data, on this computer only"""
+
+    def test_link(self):
+        (self.config / "hetzner.json").unlink()
+        tools = Path(self.work.name) / "tools"
+        tools.mkdir()
+        (tools / "systemctl").write_text("#!/bin/sh\n")
+        (tools / "systemctl").chmod(0o755)
+        env = os.environ | {"ANYOS_LAB_CONFIG": str(self.config), "ANYOS_LAB_ADDRESS": "127.0.0.1",
+                            "ANYOS_LAB_ROBOT": f"http://127.0.0.1:{self.server.server_port}",
+                            "XDG_CONFIG_HOME": self.work.name + "/xdg", "PATH": f"{tools}:{os.environ['PATH']}"}
+        (self.config / "key").touch()
+        out = subprocess.run([sys.executable, ROOT / "scripts/lab/access.py", "--link"], env=env, capture_output=True,
+                             text=True, timeout=20)
+        address = out.stdout.split()[-1]
+        with self.assertRaises(HTTPError):
+            urlopen(address[:-1], timeout=10)
+        self.assertIn("type=\"password\"", urlopen(address, timeout=10).read().decode())
+        answer = urlopen(address, urlencode({"user": "#ws+a", "password": "secret-word", "month": "25"}).encode(), timeout=10)
+        text = answer.read().decode()
+        self.assertIn("Anmeldung klappt", text)
+        self.assertNotIn("secret-word", text)
+        self.assertEqual((self.config / "hetzner.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads((self.config / "hetzner.json").read_text())["password"], "secret-word")
+        time.sleep(.5)
+        with self.assertRaises(URLError):
+            urlopen(address, timeout=10)
 
 
 class Runs(unittest.TestCase):

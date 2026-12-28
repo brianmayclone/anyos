@@ -1,7 +1,7 @@
 """Dedicated computers of Hetzner through the Robot web service.
 
-This file can restart and cancel a computer. It cannot order one, on purpose:
-that stays with the person who pays. The access data lie in
+It can restart, cancel and order a computer. Hetzner takes orders only after the
+person who pays has allowed them in the settings of Robot. The access data lie in
 ~/.config/anyos-lab/hetzner.json as {"user": "...", "password": "..."}.
 https://robot.hetzner.com/doc/webservice/en.html
 """
@@ -25,7 +25,7 @@ def ask(path, **fields):
     if secret.stat().st_mode & 0o077:
         raise SystemExit(f"Others can read {secret}, run: chmod 600 {secret}")
     access = json.loads(secret.read_text())
-    request = urllib.request.Request(ADDRESS + path, urllib.parse.urlencode(fields).encode() if fields else None)
+    request = urllib.request.Request(ADDRESS + path, urllib.parse.urlencode(fields, doseq=True).encode() if fields else None)
     token = base64.b64encode(f"{access['user']}:{access['password']}".encode()).decode()
     request.add_header("Authorization", "Basic " + token)
     try:
@@ -43,6 +43,41 @@ def ask(path, **fields):
 
 def server(number):
     return ask(f"/server/{int(number)}")["server"]
+
+
+def offer(product):
+    """An offer of the auction with its prices without VAT, IPv4 included"""
+    found = ask(f"/order/server_market/product/{int(product)}")["product"]
+    address = next(a for a in found["orderable_addons"] if a["id"] == "primary_ipv4")["prices"]
+    if found["price_hourly"] is None or any(a["price"]["hourly_net"] is None for a in address):
+        raise SystemExit("This offer is not charged by the hour")
+    return {"cpu": found["cpu"], "text": found["description"],
+            "hour": float(found["price_hourly"]) + max(float(a["price"]["hourly_net"]) for a in address),
+            "setup": float(found["price_setup"]) + max(float(a["price_setup"]["net"]) for a in address)}
+
+
+def fingerprint(public):
+    """Of our key at Hetzner, which gets it now if it is not there"""
+    try:
+        for entry in ask("/key"):
+            if entry["key"]["data"].split()[:2] == public.split()[:2]:
+                return entry["key"]["fingerprint"]
+    except SystemExit as error:
+        if ": 404 " not in str(error):
+            raise
+    return ask("/key", name="anyos-lab", data=public)["key"]["fingerprint"]
+
+
+def order(product, key, buy):
+    """Send the order. Without `buy` Hetzner only checks it."""
+    fields = {"product_id": int(product), "authorized_key[]": key, "addon[]": "primary_ipv4"}
+    if not buy:
+        fields["test"] = "true"
+    return ask("/order/server_market/transaction", **fields)["transaction"]
+
+
+def ordered(transaction):
+    return ask(f"/order/server_market/transaction/{transaction}")["transaction"]
 
 
 def cancel(number, day):
