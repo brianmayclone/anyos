@@ -104,7 +104,9 @@ pub(crate) fn deliver(frame: &mut ExceptionFrame, syndrome: u64, address: u64) -
 /// lie on the stack of the program.
 fn dispatch(frame: &mut ExceptionFrame, record: &Record) -> Option<()> {
     let guard = current()?;
-    if guard.unhandled.swap(NOWHERE, Ordering::AcqRel) == frame.elr_el1 {
+    // The mark of a program in the translator is an instruction of that program.
+    // It stays for the report of the translator.
+    if !super::host::present() && guard.unhandled.swap(NOWHERE, Ordering::AcqRel) == frame.elr_el1 {
         return None;
     }
     let known = dispatcher()?;
