@@ -863,12 +863,15 @@ fn build_graphics() {
         "typelib_proxy",
         "typelib_record",
         "shlwapi64",
+        "indirect_string",
+        "keyboard_dll",
         "automation",
         "secur32",
         "locale",
         "ws2_32",
         "wldap32",
         "wave_out",
+        "multimedia_timers",
         "winmm",
         "msi",
     ] {
@@ -880,7 +883,7 @@ fn build_graphics() {
             | "embedded_opentype" | "font_embedding" | "crypt" | "cert_usage" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "msdelta" | "bcrypt" | "bcrypt_ecdsa" | "cng_functions"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check" | "property_keys" | "property_description"
             | "window_station"
-            | "toolhelp" | "display_driver" | "multimedia_tasks" | "video_capture" | "media_foundation" | "text_cache" | "paths_ansi" | "wave_out" | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser" | "ole_embed" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "msvcrt_names64" | "crt_files64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "crt_multibyte64" | "crt_exec64" | "crt_stream64" | "remote_thread64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gdi_drawing64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "persist_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_proxy" | "typelib_record" | "resource_write" | "placeholder" | "safer" | "file_rights" | "privileges" | "object_list" | "console_input" | "error_report" | "buffered_paint" | "dib_mirror" | "theme_queries" | "flat_scrollbars" | "session_windows" | "stock_icon_info" | "image_list_object" | "path_prepare" | "pe_resources" | "resource_update" | "edit_lines" | "text_extents64" | "ansi_dialogs64" | "serial_port64" | "file_changes" | "file_streams" => {
+            | "toolhelp" | "display_driver" | "multimedia_tasks" | "video_capture" | "media_foundation" | "text_cache" | "paths_ansi" | "wave_out" | "multimedia_timers" | "indirect_string" | "keyboard_dll" | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser" | "ole_embed" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "msvcrt_names64" | "crt_files64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "crt_multibyte64" | "crt_exec64" | "crt_stream64" | "remote_thread64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gdi_drawing64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "persist_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_proxy" | "typelib_record" | "resource_write" | "placeholder" | "safer" | "file_rights" | "privileges" | "object_list" | "console_input" | "error_report" | "buffered_paint" | "dib_mirror" | "theme_queries" | "flat_scrollbars" | "session_windows" | "stock_icon_info" | "image_list_object" | "path_prepare" | "pe_resources" | "resource_update" | "edit_lines" | "text_extents64" | "ansi_dialogs64" | "serial_port64" | "file_changes" | "file_streams" => {
                 format!("win32/{source}.c")
             }
             name if ["storage/", "winrt/", "gdiplus/", "metafile/"].iter().any(|dir| name.starts_with(dir)) => format!("win32/{source}.c"),
@@ -968,6 +971,7 @@ fn build_graphics() {
             println!("cargo:rerun-if-changed=win32/timer_period.h");
             println!("cargo:rerun-if-changed=win32/sound_mixer.h");
             dll.arg("wave_out.obj");
+            dll.args(["/export:timeSetEvent=wxegdi.timeSetEvent", "/export:timeKillEvent=wxegdi.timeKillEvent"]);
             // Both APIs expose the low 32 bits of monotonic milliseconds.
             dll.arg("/export:timeGetTime=kernel32.GetTickCount");
         }

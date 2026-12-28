@@ -134,6 +134,50 @@ uint32_t SHELL(SHGetFolderPathA, 20) SHGetFolderPathA(uintptr_t hwnd, uint32_t f
             break;
     return result;
 }
+// The folder below one of the known ones, for the settings of a program.
+uint32_t SHELL(SHGetFolderPathAndSubDirW, 24)
+SHGetFolderPathAndSubDirW(uintptr_t hwnd, uint32_t folder, uintptr_t token, uint32_t mode, const uint16_t *below,
+                          uint16_t *out) {
+    uint32_t result = SHGetFolderPathW(hwnd, folder, token, mode, out);
+    if (result || !below || !*below)
+        return result;
+    unsigned n = 0;
+    while (out[n])
+        ++n;
+    if (out[n - 1] != '\\')
+        out[n++] = '\\';
+    while (*below == '\\')
+        ++below;
+    do {
+        if (n == 260) {
+            out[0] = 0;
+            return 0x800700ce;
+        }
+    } while ((out[n++] = *below++));
+    if (!(folder & 0x4000) && !folder_exists(out, folder & 0x8000)) {
+        out[0] = 0;
+        return 0x80070003;
+    }
+    return 0;
+}
+uint32_t SHELL(SHGetFolderPathAndSubDirA, 24)
+SHGetFolderPathAndSubDirA(uintptr_t hwnd, uint32_t folder, uintptr_t token, uint32_t mode, const char *below,
+                          char *out) {
+    if (!out)
+        return 0x80070057;
+    uint16_t path[260], name[260];
+    unsigned n = 0;
+    for (; below && below[n] && n < 259; ++n)
+        name[n] = (uint8_t)below[n];
+    name[n] = 0;
+    if (below && below[n])
+        return 0x800700ce;
+    uint32_t result = SHGetFolderPathAndSubDirW(hwnd, folder, token, mode, name, path);
+    for (unsigned i = 0;; i++)
+        if (!(out[i] = (char)path[i]))
+            break;
+    return result;
+}
 int SHELL(SHGetSpecialFolderPathA, 16) SHGetSpecialFolderPathA(uintptr_t hwnd, char *out, uint32_t id, int create) {
     return SHGetFolderPathA(hwnd, id | (create ? 0x8000 : 0), 0, 0, out) == 0;
 }

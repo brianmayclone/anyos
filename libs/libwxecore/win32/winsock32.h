@@ -255,12 +255,19 @@ static int timeout_side(int level, int name) {
     return level == 0xffff && (name == 0x1006 || name == 0x1005) ? name == 0x1005 : -1;
 }
 
+// Switches may come as a single byte too, the documented BOOL is not needed.
+static int switch_value(const void *value, int len, int *out) {
+    if (!value || len < 1) return 0;
+    if (len < 4) *out = *(const uint8_t *)value;
+    else __builtin_memcpy(out, value, 4);
+    return 1;
+}
+
 int API getsockopt(Socket h, int level, int name, void *value, int *len);
 int API setsockopt(Socket h, int level, int name, const void *value, int len) {
     if (level == 0xffff && name == ~4) { // SO_EXCLUSIVEADDRUSE
-        if (!value || len < 4) return socket_error(WSAEFAULT);
         int enabled;
-        __builtin_memcpy(&enabled, value, 4);
+        if (!switch_value(value, len, &enabled)) return socket_error(WSAEFAULT);
         return socket_op(h, 26, 1, !!enabled, 0, 0);
     }
     // SO_UPDATE_ACCEPT_CONTEXT and SO_UPDATE_CONNECT_CONTEXT: a socket from
@@ -284,11 +291,24 @@ int API setsockopt(Socket h, int level, int name, const void *value, int len) {
     }
     unsigned option = socket_option(level, name, 1);
     if (!option) return socket_error(10042);
-    if (!value || len < 4) return socket_error(WSAEFAULT);
-    return socket_op(h, 21, level == TCP ? TCP : 1, option, (uintptr_t)value, 4);
+    int number;
+    if (!switch_value(value, len, &number) || (len < 4 && (name == 0x1001 || name == 0x1002)))
+        return socket_error(WSAEFAULT);
+    return socket_op(h, 21, level == TCP ? TCP : 1, option, (uintptr_t)&number, 4);
 }
 
 int API getsockopt(Socket h, int level, int name, void *value, int *len) {
+    if (level == 0xffff && name == 0x1008) { // SO_TYPE, GLib tells sockets from files with it
+        if (!value || !len || *len < 4) return socket_error(WSAEFAULT);
+        enter_endpoints();
+        const Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+        const int kind = h && h == s->handle ? s->kind : 0;
+        leave_endpoints();
+        if (!kind) return socket_error(10038);
+        __builtin_memcpy(value, &kind, 4);
+        *len = 4;
+        return 0;
+    }
     if (level == 0xffff && name == ~4) {
         if (!value || !len || *len < 4) return socket_error(WSAEFAULT);
         int enabled = socket_op(h, 26, 0, 0, 0, 0);

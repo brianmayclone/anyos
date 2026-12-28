@@ -82,6 +82,12 @@ winspool.drv
 ws2_32.dll
 wldap32.dll
 mpr.dll
+shfolder.dll
+kbdus.dll
+kbdgr.dll
+kbdsg.dll
+kbdfr.dll
+kbdpl1.dll
 sensapi.dll
 winmm.dll
 msi.dll
@@ -729,6 +735,7 @@ advapi32.dll!RegCreateKeyExW=forward:wxegdi.dll!RegCreateKeyExW
 advapi32.dll!RegQueryValueW=forward:wxegdi.dll!RegQueryValueW
 advapi32.dll!RegQueryValueA=forward:wxegdi.dll!RegQueryValueA
 advapi32.dll!RegQueryValueExW=forward:wxegdi.dll!RegQueryValueExW
+advapi32.dll!RegLoadMUIStringW=forward:wxegdi.dll!RegLoadMUIStringW
 advapi32.dll!RegQueryValueExA=forward:wxegdi.dll!RegQueryValueExA
 advapi32.dll!RegSetValueExA=forward:wxegdi.dll!RegSetValueExA
 advapi32.dll!RegSetValueExW=forward:wxegdi.dll!RegSetValueExW
@@ -2927,7 +2934,16 @@ shell32.dll!SetCurrentProcessExplicitAppUserModelID=forward:wxegdi.dll!SetCurren
 shell32.dll!SHGetFolderLocation=forward:wxegdi.dll!SHGetFolderLocation
 shell32.dll!SHGetSpecialFolderLocation=forward:wxegdi.dll!SHGetSpecialFolderLocation
 shell32.dll!SHGetFolderPathA=forward:wxegdi.dll!SHGetFolderPathA
+shfolder.dll!SHGetFolderPathA=forward:wxegdi.dll!SHGetFolderPathA
+shfolder.dll!SHGetFolderPathW=forward:wxegdi.dll!SHGetFolderPathW
+kbdus.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardUs
+kbdgr.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardGerman
+kbdsg.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardSwiss
+kbdfr.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardFrench
+kbdpl1.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardPolish
 shell32.dll!SHGetFolderPathW=forward:wxegdi.dll!SHGetFolderPathW
+shell32.dll!SHGetFolderPathAndSubDirW=forward:wxegdi.dll!SHGetFolderPathAndSubDirW
+shell32.dll!SHGetFolderPathAndSubDirA=forward:wxegdi.dll!SHGetFolderPathAndSubDirA
 shell32.dll!SHGetSpecialFolderPathA=forward:wxegdi.dll!SHGetSpecialFolderPathA
 shell32.dll!SHGetSpecialFolderPathW=forward:wxegdi.dll!SHGetSpecialFolderPathW
 shell32.dll!CommandLineToArgvW=win32:argv-w
@@ -5754,6 +5770,8 @@ kernel32.dll!CreateEventExW=forward:kernelbase.dll!CreateEventExW
 kernel32.dll!OpenEventA=forward:kernelbase.dll!OpenEventA
 kernel32.dll!OpenEventW=forward:kernelbase.dll!OpenEventW
 kernel32.dll!SetEvent=forward:kernelbase.dll!SetEvent
+kernelbase.dll!PulseEvent=forward:wxegdi.dll!PulseEvent
+kernel32.dll!PulseEvent=forward:wxegdi.dll!PulseEvent
 kernel32.dll!ResetEvent=forward:kernelbase.dll!ResetEvent
 kernel32.dll!DuplicateHandle=forward:kernelbase.dll!DuplicateHandle
 kernel32.dll!WaitForSingleObject=forward:kernelbase.dll!WaitForSingleObject
@@ -6314,6 +6332,7 @@ shlwapi.dll!StrDupA=forward:wxegdi.dll!StrDupA
 shlwapi.dll!StrToIntW=forward:wxegdi.dll!StrToIntW
 shlwapi.dll!StrToIntExA=forward:wxegdi.dll!StrToIntExA
 shlwapi.dll!StrRetToBufW=forward:wxegdi.dll!StrRetToBufW
+shlwapi.dll!SHLoadIndirectString=forward:wxegdi.dll!SHLoadIndirectString
 shlwapi.dll!PathRemoveBackslashW=forward:wxegdi.dll!PathRemoveBackslashW
 shlwapi.dll!PathRemoveBlanksW=forward:wxegdi.dll!PathRemoveBlanksW
 shlwapi.dll!PathIsFileSpecW=forward:wxegdi.dll!PathIsFileSpecW
@@ -7299,6 +7318,12 @@ const BASE_DLLS: &[&str] = &[
     "ws2_32.dll",
     "wldap32.dll",
     "mpr.dll",
+    "shfolder.dll",
+    "kbdus.dll",
+    "kbdgr.dll",
+    "kbdsg.dll",
+    "kbdfr.dll",
+    "kbdpl1.dll",
     "sensapi.dll",
     "winmm.dll",
     "msi.dll",
@@ -7416,6 +7441,12 @@ pub fn runtime_unchanged(config: &WxeConfig) -> bool {
     (runtime_files::unchanged(config, &files) || runtime_files::verify(config, &files)) && rest_ready(config)
 }
 
+/// Fonts of anyOS and their names on drive C, see dwrite_installed.h.
+const FONTS: [(&str, &str); 2] = [
+    ("/System/fonts/inter-regular.ttf", "Windows/Fonts/wxe-inter.ttf"),
+    ("/System/fonts/jetbrains-mono.ttf", "Windows/Fonts/wxe-mono.ttf"),
+];
+
 /// Everything that decides besides the content of these files.
 fn rest_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
@@ -7425,6 +7456,7 @@ fn rest_ready(config: &WxeConfig) -> bool {
         || !crate::environment::present(&config.drive_c)
         || !crate::typelib_registry::present(&config.drive_c)
         || !crate::time_zones::present(&config.drive_c)
+        || !crate::keyboard_layouts::present(&config.drive_c)
     {
         return false;
     }
@@ -7438,17 +7470,12 @@ fn rest_ready(config: &WxeConfig) -> bool {
                     && st[1] >= 512
             })
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
+        && FONTS.iter().all(|(font, name)| !path_exists(font) || path_exists(&join(&config.drive_c, name)))
         && (!path_exists(ICONS) || path_exists(&join(&config.drive_c, "Windows/WXEIcons")))
         && MENU_FOLDERS.iter().all(|dir| path_exists(&desktop_ini(config, dir)))
         && PROFILE_FOLDERS.iter().all(|dir| path_exists(&join(&config.drive_c, dir)))
         && path_exists(&join(&config.drive_c, "Users/Public/Desktop"))
         && path_exists(&join(&config.drive_c, "Users/Public/Documents"))
-/// Fonts of anyOS and their names on drive C, see dwrite_installed.h.
-const FONTS: [(&str, &str); 2] = [
-    ("/System/fonts/inter-regular.ttf", "Windows/Fonts/wxe-inter.ttf"),
-    ("/System/fonts/jetbrains-mono.ttf", "Windows/Fonts/wxe-mono.ttf"),
-];
-
         && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
@@ -7472,7 +7499,6 @@ const PROFILE_FOLDERS: &[&str] = &[
     "Users/Default/AppData/Roaming/Microsoft/Windows/Printer Shortcuts",
     "Users/Default/AppData/Local/Microsoft",
     "Users/Default/AppData/Local/Microsoft/Windows",
-        && FONTS.iter().all(|(font, name)| !path_exists(font) || path_exists(&join(&config.drive_c, name)))
     "Users/Default/AppData/Local/Microsoft/Windows/INetCache",
     "Users/Default/AppData/Local/Microsoft/Windows/INetCookies",
     "Users/Default/AppData/Local/Microsoft/Windows/History",
@@ -7850,6 +7876,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         && crate::environment::seed(&config.drive_c)
         && crate::typelib_registry::seed(&config.drive_c)
         && crate::time_zones::seed(&config.drive_c)
+        && crate::keyboard_layouts::seed(&config.drive_c)
 }
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.

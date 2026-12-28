@@ -85,9 +85,12 @@ static void exclusive_bind(void) {
     Handle server = socket(2, 1, 6), other = socket(2, 1, 6);
     Address addr = {2, 0, 0x0100007f, {0}};
     int len = sizeof(addr), on = 1, off = 0, v = -1, n = 4;
+    if (getsockopt(server, 0xffff, 0x1008, &v, &n) || v != 1 || n != 4) ExitProcess(109); // SO_TYPE
     if (getsockopt(server, 0xffff, ~4, &v, &n) || v || n != 4 ||
         setsockopt(server, 0xffff, ~4, &on, 4) ||
         getsockopt(server, 0xffff, ~4, &v, &n) || v != 1 ||
+        setsockopt(server, 0xffff, ~4, &off, 1) || getsockopt(server, 0xffff, ~4, &v, &n) || v ||
+        setsockopt(server, 0xffff, ~4, &on, 1) || getsockopt(server, 0xffff, ~4, &v, &n) || v != 1 ||
         setsockopt(server, 0xffff, 4, &on, 4) != -1 || WSAGetLastError() != 10022)
         ExitProcess(110);
     if (bind(server, &addr, len) || getsockname(server, &addr, &len) ||

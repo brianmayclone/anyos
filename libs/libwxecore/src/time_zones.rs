@@ -88,6 +88,9 @@ fn version(view: char) -> String {
     format!("80000002{view}/{VERSION}")
 }
 
+/// The zone the clock of WXE uses, see win32/calendar.c.
+const CURRENT: &str = "800000026/KSYSTEM/KCurrentControlSet/KControl/KTimeZoneInformation";
+
 fn list() -> String {
     format!("{}/KTime~0020Zones", version('6'))
 }
@@ -112,6 +115,22 @@ fn format_rule(bias: i32, rule: Rule) -> Vec<u8> {
         }
     }
     record
+}
+
+fn number(value: u32) -> Vec<u8> {
+    [4u32.to_le_bytes(), value.to_le_bytes()].concat()
+}
+
+/// The name of the key in the list comes last: with it the entry is complete.
+fn seed_current(drive: &str) -> bool {
+    let write = |name: &str, record: &[u8]| store::write(drive, &format!("{CURRENT}/V{name}"), record);
+    let never = [3u32.to_le_bytes().as_slice(), &[0; 16]].concat();
+    store::create(drive, CURRENT)
+        && ["Bias", "ActiveTimeBias", "StandardBias", "DaylightBias"].iter().all(|name| write(name, &number(0)))
+        && write("DynamicDaylightTimeDisabled", &number(1))
+        && ["StandardStart", "DaylightStart"].iter().all(|name| write(name, &never))
+        && ["StandardName", "DaylightName"].iter().all(|name| write(name, &text(UTC)))
+        && write("TimeZoneKeyName", &text("UTC"))
 }
 
 fn names(name: &str, bias: i32, places: &str) -> (String, String, String) {
@@ -139,6 +158,7 @@ fn component(name: &str) -> String {
 pub(crate) fn present(drive: &str) -> bool {
     let last = component(ZONES[ZONES.len() - 1].0);
     store::exists(drive, &format!("{}/{last}/VTZI", list()))
+        && store::exists(drive, &format!("{CURRENT}/VTimeZoneKeyName"))
 }
 
 /// Existing zones stay as they are. The rule is written last, so an
@@ -162,6 +182,7 @@ pub(crate) fn seed(drive: &str) -> bool {
                 && store::write(drive, &format!("{key}/VDlt"), &text(&daylight))
                 && store::write(drive, &format!("{key}/VTZI"), &format_rule(*bias, *rule))
         })
+        && seed_current(drive)
 }
 
 #[cfg(test)]
