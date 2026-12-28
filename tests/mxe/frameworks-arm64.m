@@ -354,10 +354,14 @@ static int panelInput(void) {
     return 0;
 }
 
-@interface PaneActions : NSObject
-@property NSInteger steps;
+@interface PaneActions : NSObject <NSSplitViewDelegate>
+@property NSInteger steps, constraints;
 @end
 @implementation PaneActions
+- (CGFloat)splitView:(NSSplitView *)split constrainMaxCoordinate:(CGFloat)limit ofSubviewAt:(NSInteger)index {
+    self.constraints++;
+    return MIN(limit, 220);
+}
 - (void)first:(id)sender { self.steps = self.steps == 0 ? 1 : -1; }
 - (void)second:(id)sender { self.steps = self.steps == 1 ? 2 : -1; }
 @end
@@ -387,6 +391,7 @@ static int paneInput(void) {
     [split adjustSubviews];
 
     PaneActions *actions = [PaneActions new];
+    split.delegate = actions;
     NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pane"];
     [bar addItemWithTitle:@"Pane" action:NULL keyEquivalent:@""].submenu = menu;
@@ -394,6 +399,8 @@ static int paneInput(void) {
     NSMenuItem *previous = [menu addItemWithTitle:@"Previous" action:@selector(second:) keyEquivalent:@"k"];
     previous.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     previous.target = actions;
+    menu.autoenablesItems = NO;
+    previous.enabled = NO;
     NSApp.mainMenu = bar;
 
     NSRect screen = NSScreen.mainScreen.frame;
@@ -404,12 +411,16 @@ static int paneInput(void) {
     if (!awaitInput("panes ready", ^BOOL{ return [outline isItemExpanded:root] && outline.numberOfRows == 5; })) return 140;
     if (!awaitInput("panes expanded", ^BOOL{ return outline.selectedRow == 1; })) return 141;
     if (![[outline itemAtRow:outline.selectedRow] isEqual:@"Granite"]) return 142;
-    if (!awaitInput("panes selected", ^BOOL{ return ![outline isItemExpanded:root] && outline.numberOfRows == 2; })) return 143;
+    if (!awaitInput("panes selected", ^BOOL{ return outline.selectedRow == 2; })) return 149;
+    id child = [outline itemAtRow:outline.selectedRow];
+    if (![child isEqual:@"Basalt"] || [outline parentForItem:child] != root) return 150;
+    if (!awaitInput("panes keyboard", ^BOOL{ return ![outline isItemExpanded:root] && outline.numberOfRows == 2; })) return 143;
     if (NSWidth(left.frame) != 177 || NSWidth(right.frame) != 177) return 144;
-    if (!awaitInput("panes collapsed", ^BOOL{ return NSWidth(left.frame) > 225; })) return 145;
+    if (!awaitInput("panes collapsed", ^BOOL{ return actions.constraints > 0 && NSWidth(left.frame) == 220; })) return 145;
     if (NSMinX(right.frame) != NSMaxX(left.frame) + split.dividerThickness ||
-        NSMaxX(right.frame) != NSWidth(split.bounds) || NSWidth(right.frame) >= 177) return 146;
+        NSMaxX(right.frame) != NSWidth(split.bounds) || NSWidth(right.frame) != 134) return 146;
     if (!awaitInput("panes resized", ^BOOL{ return actions.steps == 1; })) return 147;
+    previous.enabled = YES;
     if (!awaitInput("panes command", ^BOOL{ return actions.steps == 2; })) return 148;
     [window close];
     return 0;

@@ -98,6 +98,10 @@ def pane_input(guest):
         guest.send("mouse_button 0")
         guest.wait(b"panes " + marker, 15)
         print("PASS guest outline", marker.decode(), flush=True)
+        if marker == b"selected":
+            guest.key("down")
+            guest.wait(b"panes keyboard", 15)
+            print("PASS guest outline keyboard selection", flush=True)
         time.sleep(.3)
     guest.send("mouse_move 84 85")
     time.sleep(.2)
@@ -112,7 +116,11 @@ def pane_input(guest):
         time.sleep(.2)
         guest.send("mouse_button 0")
     guest.wait(b"panes resized", 15)
-    print("PASS guest split divider drag", flush=True)
+    print("PASS guest constrained split divider drag", flush=True)
+    time.sleep(.4)
+    # The shifted item is disabled until Command-K succeeds. Invoking
+    # either action out of order puts the probe into an error state.
+    guest.key("ctrl-shift-k")
     time.sleep(.4)
     guest.key("ctrl-k")
     guest.wait(b"panes command", 15)
