@@ -471,3 +471,29 @@ The second is a timing probe for 40 changes with one final snapshot.
 cargo test --release -p libwebview --features host --lib projected_reads_match_fully_painted_child_pixels
 cargo test --release -p libwebview --features host --lib projected_geometry_timing -- --ignored --nocapture
 ```
+
+## Wheel and button events (#2568)
+
+Open [wheel.html](wheel.html) locally in a fresh offline guest. Press
+Ctrl+L to focus the address bar. With the pointer over the third line,
+scroll down eight steps to line 16, then four more steps at the end.
+Over the button, scroll down twice and up once. Check the selection
+and address focus separately from the four counters. Click the button
+once with the primary mouse button.
+
+Both runs used Surf 0.6.8253 on anyOS 0.6.7900 (22acbee0c433) at
+1024 × 768. Only the guest libanyui changed. Counts are cumulative.
+
+| Guest library | Step | Down | Up | Document clicks | Button activations |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original | 12 wheel steps | 12 | 0 | 0 | 0 |
+| Original | 3 more over button | 15 | 0 | 0 | 0 |
+| Original | Primary click | 16 | 1 | 1 | 1 |
+| f57958debef8 | 12 wheel steps | 0 | 0 | 0 | 0 |
+| f57958debef8 | 3 more over button | 0 | 0 | 0 | 0 |
+| f57958debef8 | Primary click | 1 | 1 | 1 | 1 |
+
+The original library caused an unintended selection on line 13 after
+12 steps. With the updated library the address bar retained focus and
+no text on the page was selected. Neither run activated the button
+through scrolling.
