@@ -30,12 +30,12 @@ def check(root):
     assert version() == version() == "0.4.100"
     assert version("none") == "0.4.99"
     assert not run("git", "status", "--porcelain")
-    assert version("minor") == version() == "0.5.0"
+    assert version("minor") == version() == "0.5.101"
     commit()
-    assert version() == "0.5.0"
+    assert version() == "0.5.101"
     commit()
-    assert version() == "0.5.1"
-    assert version("major") == version() == "1.0.0"
+    assert version() == "0.5.102"
+    assert version("major") == version() == "1.0.103"
 
 
 if __name__ == "__main__":

@@ -125,7 +125,8 @@ compressed disk images. Each run also retains a downloadable artifact.
 GitHub. The patch number is the value in VERSION plus the count of commits
 since VERSION last changed. Rebuilding the same revision keeps its version.
 Use a full checkout. Source archives and shallow clones use VERSION alone.
-The major and minor options in the build scripts still change the base.
+The major and minor options in the build scripts change the first two numbers.
+The last one goes on: 0.5.7588 is followed by 0.6.7589, not by 0.6.0.
 Commit that change before preparing a release.
 
 ### Building a release on your own computer

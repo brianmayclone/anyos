@@ -14,7 +14,9 @@ def resolve(root, mode="patch"):
         raise ValueError("Invalid VERSION")
     major, minor, patch = map(int, base.split("."))
     if mode in ("major", "minor"):
-        base = f"{major + 1}.0.0" if mode == "major" else f"{major}.{minor + 1}.0"
+        # The last number never starts again: the commit of this change gets the next one.
+        following = int(resolve(root).rsplit(".", 1)[1]) + 1
+        base = f"{major + 1}.0.{following}" if mode == "major" else f"{major}.{minor + 1}.{following}"
         path.write_text(base + "\n", encoding="ascii")
         return base
     if mode == "none" or not (root / ".git").exists():
