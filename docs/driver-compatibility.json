@@ -6158,14 +6158,15 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). No system registration or radio operation verified. B85B is a table match only. B852 receive diagnostics are listed separately (#1867).",
+    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. B852 requires an explicit trial and B85B is excluded even when the vendor table matches. No system registration or radio operation verified. B852 receive diagnostics are listed separately (#1867).",
     "source": "third_party/rtw89/rtw8852be.c",
     "evidence": [
       "docs/realtek-wlan.md",
       "tests/drivers/realtek/sources.py",
       "tests/drivers/realtek/firmware.py",
       "tests/drivers/realtek/run.sh",
-      "tests/drivers/realtek/no_bar.c"
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/wifi_trial.rs"
     ],
     "basis": "anyos",
     "shipped": false,
@@ -6189,14 +6190,15 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). No system registration or radio operation verified.",
+    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. C852 requires an explicit trial. No system registration or radio operation verified.",
     "source": "third_party/rtw89/rtw8852ce.c",
     "evidence": [
       "docs/realtek-wlan.md",
       "tests/drivers/realtek/sources.py",
       "tests/drivers/realtek/firmware.py",
       "tests/drivers/realtek/run.sh",
-      "tests/drivers/realtek/no_bar.c"
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/wifi_trial.rs"
     ],
     "basis": "anyos",
     "shipped": false,
