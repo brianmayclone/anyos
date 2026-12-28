@@ -35,6 +35,26 @@ pub(crate) fn lpss_bar() -> Option<u64> {
 
 static INSTALLED_KIB: AtomicU64 = AtomicU64::new(0);
 
+/// Disk signature and partition table of the drive that the BIOS started. Zero
+/// with UEFI and with an older stage 2.
+#[cfg(target_arch = "x86_64")]
+static START_TABLE: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+#[cfg(target_arch = "x86_64")]
+const START_TABLE_AT: usize = 512 - 9 * 8;
+/// Where stage 2 leaves it, behind eight bytes that say so.
+#[cfg(target_arch = "x86_64")]
+const START_TABLE_KEPT: *const u64 = 0x2e00 as _;
+
+/// Whether this is the first sector of the drive that the BIOS started. The
+/// BIOS counts drives in its own order, so their number says nothing here.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn is_start_sector(sector: &[u8; 512]) -> bool {
+    sector[510..] == [0x55, 0xaa]
+        && sector[START_TABLE_AT..].chunks_exact(8).zip(&START_TABLE).all(|(bytes, kept)| {
+            u64::from_le_bytes(bytes.try_into().unwrap()) == kept.load(Ordering::Relaxed)
+        })
+}
+
 #[cfg(target_arch = "x86_64")]
 static SMBIOS_ADDRESS: AtomicU64 = AtomicU64::new(0);
 #[cfg(target_arch = "x86_64")]
@@ -70,6 +90,11 @@ pub(crate) unsafe fn capture_installed_memory(address: u64) {
         None
     };
     LPSS_BAR.store(lpss_address.unwrap_or(0), Ordering::Relaxed);
+    if info.validate() && info.boot_mode == 0 && START_TABLE_KEPT.read_volatile() == u64::from_le_bytes(*b"ANYOBOOT") {
+        for (i, kept) in START_TABLE.iter().enumerate() {
+            kept.store(START_TABLE_KEPT.add(1 + i).read_volatile(), Ordering::Relaxed);
+        }
+    }
     let mut location = None;
     // Firmware tables never share a page with memory the kernel may allocate.
     if info.validate() && info.boot_mode == 1 {

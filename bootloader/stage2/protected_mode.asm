@@ -15,6 +15,11 @@ PD_LOW_ADDR     equ 0x6000      ; PD for first 1 GiB (2 MiB pages, identity map)
 PDPT_HIGH_ADDR  equ 0x7000      ; PDPT for higher-half (PML4[511])
 PD_FB_ADDR      equ 0x3000      ; PD for 3-4 GiB range (framebuffer identity map)
 
+; Disk signature and partition table of the drive that was started, for the
+; kernel (START_TABLE in kernel/src/boot_info.rs). The page tables replace the
+; sector itself.
+START_TABLE_ADDR equ 0x2E00     ; "ANYOBOOT", then 72 bytes
+
 ; Page table entry flags
 PT_PRESENT      equ 0x01
 PT_RW           equ 0x02
@@ -102,6 +107,15 @@ pm_entry:
     mov gs, ax
     mov ss, ax
     mov esp, 0x00200000             ; Temporary stack at 2 MiB
+
+    ; --- Keep the partition table ---
+    mov dword [START_TABLE_ADDR], 'ANYO'
+    mov dword [START_TABLE_ADDR + 4], 'BOOT'
+    mov esi, 0x7C00 + 512 - 72
+    mov edi, START_TABLE_ADDR + 8
+    mov ecx, 72 / 4
+    cld
+    rep movsd
 
     ; --- Clear all page table pages (5 x 4 KiB = 20 KiB) ---
     ; Pages are contiguous: 0x3000 (PD_FB), 0x4000 (PML4), 0x5000 (PDPT_LOW),
