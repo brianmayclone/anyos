@@ -4,8 +4,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.6.7867 (2026-12-28)
+
+Focus: Optimize. More Windows programs, drivers, and corrections for security ([how releases follow each other](docs/releases.md)).
+
 - **The menus of translated Windows programs are complete.** In Notepad++ in German, for example, each menu had only its own title in it, and the commands stayed English. Ticks and greyed-out commands in submenus are shown too.
 - **The start menu offers the test of the AMD driver again** (*AMD 3D driver test*, computers with UEFI). The driver was in the last version, but its entry was missing. It counts for one start only. The driver has not run on a real AMD card yet, and programs of anyOS do not draw in 3D with it.
+- **Drivers for Intel (i915) and NVIDIA (nouveau) graphics are in the system, switched off.** The start menu offers a test of the Intel driver for one start (*Intel 3D driver test*). Nothing loads the NVIDIA driver yet: it has not run on a real card, and its firmware is not included.
 - **Notebooks save more energy on battery.** With the profile `Balanced`, newer Intel and AMD processors now raise their clock more carefully while the power adapter is disconnected. This is a first step: anyOS still uses clearly more energy than Windows or Linux when the computer has nothing to do.
 - vi no longer loses what is typed right after Escape, such as `:wq`.
 - **GIMP 3.2.8 for Windows can be installed and used.** It paints, and saves and opens its own XCF files. Export to PNG and JPEG does not work yet.
@@ -67,7 +72,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   round only at the top, and pictures inside a frame with round corners.
 - Surf: websites that change their look with a script work better: style sheets
   can be switched off, and single CSS rules can be changed.
-- **Setups made with older versions of Inno Setup start again**, for example those of Double Commander and PeaZip. They stopped with an "Application Error".
 - **Setups made with older versions of Inno Setup start again**, for example those of Double Commander and PeaZip. They had stopped with an "Application Error".
 - **Two reasons why Windows programs made with Lazarus crashed are gone.** Double Commander and PeaZip still do not open their main window.
 - **qBittorrent and Everything work.** The [list of programs](docs/app-compatibility.md) says what was tried.
@@ -76,6 +80,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   around one of the search results, and disabled arrows were black.
 - Surf: borders without a colour of their own have the colour of the text, for
   example on buttons. Lines and borders with depth have the right shades.
+- **Linux programs of the administrator run as a user of their own.** The first start after the update prepares their folder once, which can take a moment. If several people have accounts on your computer, please look through this folder once, including the hidden files, and remove what you do not recognize: `/System/var/lxe/rootfs/home/lxe-0`.
+- **Mac programs keep their settings apart from other accounts.** The folders with their settings, and what is being installed, are now closed to other accounts on the same computer. Restart the computer after the update. The first start of a Mac program may say that other accounts could open these folders. That only means that they were not closed before, not that somebody did it. If your computer has several accounts, administrators who used Mac programs should look through `/Users/root/Library` once and remove what they do not know. Files of other accounts are moved to `/Users/root/From other accounts` at the next start of a Mac program.
+- **The translated code of Mac programs for Apple silicon is sealed.** anyOS keeps it on the disk, so that the next start is faster, and now seals it with a key from the keyring of your account. Code that somebody changed is not used. The first start of each program after the update takes longer.
+- **Archives, packages and repositories are unpacked more strictly.** `tar`, `unzip`, `git`, `npm`, `acargo` and Backup & Restore refuse entries with invalid names, say which ones, and return an error. `npm install -g` no longer replaces commands of others.
 - **Apps whose name contains spaces or other special characters keep their passwords.** They move to a safer place when the app is started for the first time. If two installed apps have almost the same name, such as "My App" and "My_App", nobody can tell whose password it is. Then the app asks for it once more.
 - **anyOS Studio lets only you reach the debuggers for Java, Node.js and Python.** Servers in a program that you debug are now reachable only from your own computer.
 - **anyOS Studio keeps its temporary files where other accounts cannot change them.**
