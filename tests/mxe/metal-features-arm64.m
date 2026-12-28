@@ -85,6 +85,7 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)options;
 - (void *)contents;
 - (uint64_t)gpuAddress;
+- (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i;
 - (void)setBuffer:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index;
 - (void)useResource:(id)buffer usage:(NSUInteger)usage;
 - (void)setComputePipelineState:(id)pipeline;
@@ -104,6 +105,25 @@ vertex float4 column(uint i [[vertex_id]], constant uint &x [[buffer(0)]]) {
 }
 fragment float4 paint(constant uint &channel [[buffer(0)]]) {
     return float4(channel == 0 ? 1 : 0, channel == 1 ? 1 : 0, channel == 2 ? 1 : 0, 1);
+}
+kernel void histogram(device uint *out [[buffer(0)]], device atomic_uint *totals [[buffer(1)]],
+                      threadgroup uint *tile [[threadgroup(0)]],
+                      threadgroup atomic_uint *bins [[threadgroup(1)]],
+                      uint i [[thread_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
+    uint group = i / 32;
+    tile[lane] = (i * 13 + group * 7) % 17;
+    if (lane < 4) atomic_store_explicit(bins + lane, 0u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint value = tile[31-lane];
+    uint bucket = value % 4;
+    uint ticket = atomic_fetch_add_explicit(bins + bucket, 1u, memory_order_relaxed);
+    out[i] = (value << 16) | ticket;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane < 4) {
+        uint count = atomic_load_explicit(bins + lane, memory_order_relaxed);
+        out[256 + group*4 + lane] = count;
+        atomic_fetch_add_explicit(totals + lane, count, memory_order_relaxed);
+    }
 }
 struct Palette {
     array<texture2d<float>, 3> inks [[id(4)]];
@@ -277,6 +297,55 @@ static int checkNested(id<Metal> device, id<Metal> library, id<Metal> queue) {
     CHECK([commands status] == 4 && out[16] == UINT32_MAX);
     for (unsigned i = 0; i < 16; ++i) CHECK(out[i] == 5 + 7*(data[i+1]+11));
     puts("PASS three-level arguments, offset chain and 16 results plus guard");
+    return 0;
+}
+
+static int checkHistogram(id<Metal> device, id<Metal> library, id<Metal> queue) {
+    id<Metal> f = [library newFunctionWithName:@"histogram"];
+    NSError *error = nil;
+    id<Metal> pipeline = [device newComputePipelineStateWithFunction:f error:&error];
+    if (!pipeline) fprintf(stderr, "histogram error %s\n", error.localizedDescription.UTF8String);
+    CHECK(pipeline);
+    enum { Groups = 8, Lanes = 32, Bins = 4, Total = Groups * Lanes, End = Total + Groups * Bins };
+    id<Metal> result = [device newBufferWithLength:4*(End+1) options:0];
+    id<Metal> counts = [device newBufferWithLength:4*(Bins+1) options:0];
+    uint32_t *out = [result contents], *global = [counts contents];
+    CHECK(out && global);
+    memset(out, 0xff, 4*(End+1));
+    for (unsigned i = 0; i <= Bins; ++i) global[i] = 100+i;
+    id<Metal> commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:pipeline];
+    [enc setBuffer:result offset:0 atIndex:0];
+    [enc setBuffer:counts offset:0 atIndex:1];
+    [enc setThreadgroupMemoryLength:4*Lanes atIndex:0];
+    [enc setThreadgroupMemoryLength:4*Bins atIndex:1];
+    [enc dispatchThreads:(GroupSize){Total,1,1} threadsPerThreadgroup:(GroupSize){Lanes,1,1}];
+    [enc endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    CHECK([commands status] == 4 && out[End] == UINT32_MAX && global[Bins] == 100+Bins);
+    unsigned expected[Bins] = {};
+    for (unsigned g = 0; g < Groups; ++g) {
+        unsigned bins[Bins] = {}, tickets[Bins] = {};
+        for (unsigned i = 0; i < Lanes; ++i) {
+            unsigned mirrored = g*Lanes + Lanes-1-i;
+            unsigned value = (mirrored*13 + g*7) % 17, bin = value % Bins;
+            unsigned word = out[g*Lanes+i], ticket = word & 0xffff;
+            CHECK((word >> 16) == value && ticket < Lanes);
+            CHECK(!(tickets[bin] & (1u << ticket)));
+            tickets[bin] |= 1u << ticket;
+            ++bins[bin];
+        }
+        // The atomic order is unspecified. Check the set of old values,
+        // never the identity of the lane that received a given ticket.
+        for (unsigned i = 0; i < Bins; ++i) {
+            CHECK(tickets[i] == (1ull << bins[i])-1);
+            CHECK(out[Total+g*Bins+i] == bins[i]);
+            expected[i] += bins[i];
+        }
+    }
+    for (unsigned i = 0; i < Bins; ++i) CHECK(global[i] == expected[i]+100+i);
+    puts("PASS threadgroup memory and atomics, 256 tickets and four global sums");
     return 0;
 }
 
@@ -665,6 +734,7 @@ int main(void) {
         CHECK(!checkResources(device, library, queue));
         CHECK(!checkNested(device, library, queue));
         CHECK(!checkPalette(device, library, queue));
+        CHECK(!checkHistogram(device, library, queue));
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;
