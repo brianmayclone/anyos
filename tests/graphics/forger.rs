@@ -26,6 +26,16 @@ use inventory::{Inventory, MATERIALS};
 use survival::{Clock, Vitals};
 
 #[test]
+fn the_wheel_reaches_empty_slots_while_the_bag_is_open() {
+    let mut inv = Inventory::new();
+    inv.step_slot(-1);
+    assert_eq!(inv.selected_slot(), 8);
+    inv.step_slot(1);
+    inv.step_slot(1);
+    assert_eq!((inv.selected_slot(), inv.selected_block()), (1, None));
+}
+
+#[test]
 fn full_palette_rebind_and_wheel() {
     let mut inv = Inventory::new();
     for b in MATERIALS {

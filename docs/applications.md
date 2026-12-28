@@ -316,7 +316,9 @@ An endless land with villages, weather and seasons, drawn through libgl
   waits at the first one, the fourth stop is some twenty minutes away
 - The bag has a search (Tab or a click) on every page, which also finds recipes by
   what they need, and shows all, only what is there or can be made, or only the
-  rest. Names that are too long for their cell run through
+  rest. Names that are too long for their cell run through. Its edges can be pulled
+  to another size, which is kept. A recipe tells in brackets how many of the thing
+  are there already, and below the mouse what it takes and how much of that there is
 - Steam engines, carriages and goods wagons on rails, rafts, carts and ships
   with sails that pull with a turning wind
 - Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk

@@ -365,6 +365,11 @@ impl Inventory {
         self.selected_slot = slot.min(HOTBAR_SLOTS - 1);
     }
 
+    /// The slot beside, whether something is in it or not.
+    pub fn step_slot(&mut self, delta: i32) {
+        self.selected_slot = (self.selected_slot as i32 + delta).rem_euclid(HOTBAR_SLOTS as i32) as usize;
+    }
+
     pub fn select_next_filled(&mut self, delta: i32) {
         let dir = delta.signum();
         for step in 1..=HOTBAR_SLOTS {

@@ -17,7 +17,7 @@ const WORDS: [(&str, &str); 19] = [
     ("Esc closes this.", "The cross closes this."),
     ("Choose with the number keys. It cannot be taken back.", "Tap your choice. It cannot be taken back."),
     ("Right-click once more to hand over what you carry.", "Tap here once more to hand over what you carry."),
-    ("1–9   Choose a slot     Click   Put material on slot {}", "Tap something to put it on slot {}. Swipe for more."),
+    ("1–9, mouse wheel   Choose a slot     Click   Put material on slot {}", "Tap something to put it on slot {}. Swipe for more."),
     ("E   Close", ""),
     ("Search   Tab", "Search"),
     ("W S: drive, A D: switches, H: whistle, X: uncouple, V: look from outside, space: get off", "Push the stick to drive and to set the switches. The arrow up lets you get off."),

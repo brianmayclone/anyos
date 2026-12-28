@@ -112,6 +112,8 @@ pub struct GameSettings {
     pub updates: bool,
     /// Steps of the introduction that are over, one bit each.
     pub lessons: u8,
+    /// Width and height of the bag, zero where it fits by itself.
+    pub bag: [i32; 2],
     /// Name in games with others, empty for the name of the user.
     pub player_name: String,
 }
@@ -143,13 +145,16 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/tasks", true),
     default_bool("config/updates", true),
     default_int("config/lessons", 0),
+    default_int("config/bag_width", 0),
+    default_int("config/bag_height", 0),
     default_string("config/player_name", ""),
 ];
+const BAG: [&str; 2] = ["config/bag_width", "config/bag_height"];
 const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    11,
+    12,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -222,6 +227,7 @@ impl GameSettings {
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
             updates: schema().read_bool("config/updates").unwrap_or(true),
             lessons: schema().read_i64("config/lessons").unwrap_or(0) as u8,
+            bag: BAG.map(|path| schema().read_i64(path).unwrap_or(0).clamp(0, 16384) as i32),
             weather: schema().read_bool("config/weather").unwrap_or(true),
             player_name: Some(text("config/player_name")).filter(|n| !n.is_empty()).unwrap_or_else(first_name),
         }
@@ -292,6 +298,13 @@ impl GameSettings {
     pub fn keep_lessons(&mut self, done: u8) {
         self.lessons = done;
         let _ = schema().write_i64("config/lessons", done as i64);
+    }
+
+    /// Remember the size of the bag.
+    pub fn keep_bag(&self) {
+        for (path, size) in BAG.into_iter().zip(self.bag) {
+            let _ = schema().write_i64(path, size as i64);
+        }
     }
 
     /// Name others see.

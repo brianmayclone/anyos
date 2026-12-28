@@ -125,6 +125,8 @@ pub struct GameState {
     pub page: u8,
     /// What is searched for in it.
     pub seek: crate::ui::seek::Seek,
+    /// The edge of it that is pulled.
+    pub grip: Option<crate::ui::grip::Grip>,
     /// The laboratory, desk or panel somebody works at, instead of the
     /// backpack.
     pub lab: Option<[i32; 3]>,
@@ -243,6 +245,7 @@ impl GameState {
             home: None,
             page: 0,
             seek: Default::default(),
+            grip: None,
             lab: None,
             topic: 0,
             alarm: 0,
