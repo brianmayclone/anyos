@@ -1808,13 +1808,13 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-ax201"></a>
 ### Intel Wi-Fi 6 AX201
 
-Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).
+Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898). VM 0.6.7900 with kernel and Device Manager 0.6.7922, synthetic 8086:02F0 subsystem 8086:0074 rev 01: selected, cancelled, selected again, DMA busy, interrupted boot, no replay. No Windows package in this VM.
 
 - **Models** `AX201`, `QuZ HR2`, `8086:0074`, `Qu HR2`
 - **Device IDs** `8086:02F0`, `8086:06F0`, `8086:34F0`, `8086:3DF0`, `8086:4DF0`, `8086:43F0`, `8086:A0F0`
 - **License** MIT, firmware: Intel redistributable binary license
 - **Source** [drivers/network/iwl_wifi/scan.rs](../drivers/network/iwl_wifi/scan.rs)
-- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
+- **Evidence** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs), [tests/drivers/ax201.rs](../tests/drivers/ax201.rs), [tests/drivers/ax201_board.c](../tests/drivers/ax201_board.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [docs/intel-wlan.md](../docs/intel-wlan.md)
 
 <a id="driver-win-intel-ax201"></a>
 ### Intel Wi-Fi 6 AX201 driver
@@ -2583,12 +2583,12 @@ Host events, capability reporting and absolute pointer input. Suspend to RAM: no
 <a id="driver-power-battery"></a>
 ### ACPI battery
 
-Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook. Host model for #2521: a named charge failed on 0.6.7867 and tracks changing values with the fix. No battery life measurement.
+Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook. Host model for #2521: a named charge failed on 0.6.7867 and tracks changing values with the fix. VM 0.6.7900 with kernel 0.6.7922 read 2500 of 5000 mAh from a synthetic named charge at startup and after 60 seconds. No battery life measurement.
 
 - **Models** `PNP0C0A`, `PNP0C09`
 - **License** MIT
 - **Source** [kernel/src/arch/x86/acpi_pm/battery.rs](../kernel/src/arch/x86/acpi_pm/battery.rs)
-- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs), [tests/power/control.c](../tests/power/control.c), [tests/power/ec.rs](../tests/power/ec.rs), [tests/power/control.asl](../tests/power/control.asl)
+- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs), [tests/power/control.c](../tests/power/control.c), [tests/power/ec.rs](../tests/power/ec.rs), [tests/power/control.asl](../tests/power/control.asl), [tests/power/battery.asl](../tests/power/battery.asl)
 
 <a id="driver-power-fan"></a>
 ### ACPI fan

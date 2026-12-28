@@ -34,11 +34,32 @@ to the previous driver, even if the test stopped during startup.
 
 The kernel checks the PCI location, revision, device and subsystem again.
 Before starting a test it clears the request on disk and verifies the write.
-Missing hardware, a changed identity, a failed write or a boot with
-`nodrivers` leaves the test off. A failed Windows driver alone does not
+Missing hardware, a changed identity, failure to clear the request or a
+boot with `nodrivers` leaves the test off for that boot. If both saving a
+request and rolling it back fail, the next boot may still see a request.
+Check the selection again after a storage error. A failed Windows driver alone does not
 authorize a test. See [the device call](syscalls.md#one-wi-fi-test-boot-on-x86-64)
 and [the selection model](../tests/drivers/wifi_trial.rs). The model cannot
 verify radio operation, storage durability or an actual reboot.
+
+### Interrupted boot test (#1898)
+
+The 0.6.7922 kernel and Device Manager ran on a private exFAT overlay of
+0.6.7900 (22acbee0c433). The synthetic AX201 at 01:00.0 reported PCI
+8086:02f0, subsystem 8086:0074, revision 1, class 028000, a 16 KiB BAR,
+MAC revision 0x351 and RF ID 0x10a000. Other registers read as all ones.
+The model provided no radio and no installed Windows driver.
+
+1. Select the test, cancel it and select it again. The on-disk request
+   changed from 16 bytes to zero and back to 16. The normal start verified
+   API 77 without writing to the model's registers.
+2. Restart with the same disk. The kernel committed an empty request before
+   the model reported DMA busy. Stop the VM without a guest shutdown.
+3. Check that the request is still empty and restart again. The driver
+   staged 49 blocks without submission. The request remained empty.
+
+This covers a failed startup followed by a VM interruption. Physical power
+loss, disk failure and a Windows driver returning to service remain untested.
 
 ## Intel Wi-Fi installer test
 
