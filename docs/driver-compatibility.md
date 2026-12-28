@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 8 · VM 40 · Host 73 · Unknown 172
+Hardware 9 · VM 39 · Host 73 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2970,7 +2970,7 @@ Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by di
 | [USB-C connector inventory](#driver-usb-type-c) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
 | [USB4 DisplayPort tunnel programming](#driver-usb-usb4-displayport) | anyOS | USB4 | Yes | Yes | Yes | host | Unknown |
 | [USB4 control transport](#driver-usb-usb4-nhi) | anyOS | USB4 | Yes | Yes | Yes | host | Unknown |
-| [XHCI host controller](#driver-usb-xhci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
+| [XHCI host controller](#driver-usb-xhci) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
 
 <a id="driver-usb-acm"></a>
 ### CDC ACM serial
@@ -3178,7 +3178,7 @@ Control-ring model requiring an exclusively owned ring pair. No automatic hardwa
 <a id="driver-usb-xhci"></a>
 ### XHCI host controller
 
-USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.
+USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. On hardware: the controller of an Intel 100 Series chipset was taken over and started, without devices attached.
 
 - **Class codes** `0C:03:30`
 - **License** MIT

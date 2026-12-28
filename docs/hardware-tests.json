@@ -415,5 +415,47 @@
     "evidence": [
       "docs/hardware-lab.md"
     ]
+  },
+  {
+    "id": "d3401-a12f-0.5.7515",
+    "device": "Intel 100 Series USB 3.0 controller",
+    "kind": "usb",
+    "bus": "pci",
+    "hwid": "8086:A12F",
+    "driver": "usb.xhci",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "passthrough",
+    "date": "2026-12-28",
+    "version": "0.5.7515",
+    "commit": "f081428e1669287270b4c6ba73b9270deffa0e84",
+    "results": {
+      "start": "works"
+    },
+    "notes": "The controller was taken over from the firmware and started, three times in a row. No USB device was attached, so nothing is known about devices.",
+    "evidence": [
+      "tests/lab/platform.py"
+    ]
+  },
+  {
+    "id": "d3401-i219-0.5.7543",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "passthrough",
+    "date": "2026-12-28",
+    "version": "0.5.7543",
+    "commit": "6552ecfa63f1261ce98be45e144421e710209c00",
+    "results": {
+      "network": "works"
+    },
+    "notes": "A file of 7 MB arrived complete, on a network that consists of a single address. It took 6 seconds, about 1.2 MB/s, while the detailed log was written to the serial port of the virtual machine. The reason for the low speed is not proven. Started on the computer itself, 0.5.7497 loaded much faster.",
+    "evidence": [
+      "tests/lab/platform.py"
+    ]
   }
 ]

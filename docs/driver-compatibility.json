@@ -4329,9 +4329,9 @@
     ],
     "models": [],
     "present": true,
-    "tested": "vm",
+    "tested": "hardware",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.",
+    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. On hardware: the controller of an Intel 100 Series chipset was taken over and started, without devices attached.",
     "source": "drivers/usb/xhci.rs",
     "evidence": [
       "tests/drivers/usb_shy.py",

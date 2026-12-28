@@ -137,7 +137,18 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 - **Build** 0.5.7570, `977e95346c`, tested on 2026-12-28
 - **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
 
-<details><summary>Older tests: 2</summary>
+<details><summary>Older tests: 3</summary>
+
+**2026-12-28: Network ✓**
+
+A file of 7 MB arrived complete, on a network that consists of a single address. It took 6 seconds, about 1.2 MB/s, while the detailed log was written to the serial port of the virtual machine. The reason for the low speed is not proven. Started on the computer itself, 0.5.7497 loaded much faster.
+
+- **Device ID** `8086:15B7` (PCI)
+- **Owner** Rented computer
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.5.7543, `6552ecfa63`, tested on 2026-12-28
+- **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
+- **Test** [tests/lab/platform.py](../tests/lab/platform.py)
 
 **2026-12-28: Network ✓**
 
@@ -196,6 +207,24 @@ With Realtek's unmodified Windows driver the card finds networks, joins a WPA2 n
 - **Build** 0.4.3494, `ddb30a1da5`, tested on 2026-12-22
 - **Driver** [wlan.windows-wificx](driver-compatibility.md#driver-wlan-windows-wificx)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
+
+## USB
+
+| Device | Computer | Driver starts | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- |
+| [Intel 100 Series USB 3.0 controller](#d3401-a12f-0.5.7515) | Fujitsu D3401-H1, Core i7-6700 | ✓ | Handed to a VM | 2026-12-28 | 0.5.7515 |
+
+<a id="d3401-a12f-0.5.7515"></a>
+### Intel 100 Series USB 3.0 controller in Fujitsu D3401-H1, Core i7-6700
+
+The controller was taken over from the firmware and started, three times in a row. No USB device was attached, so nothing is known about devices.
+
+- **Device ID** `8086:A12F` (PCI)
+- **Owner** Rented computer
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.5.7515, `f081428e16`, tested on 2026-12-28
+- **Driver** [usb.xhci](driver-compatibility.md#driver-usb-xhci)
+- **Test** [tests/lab/platform.py](../tests/lab/platform.py)
 
 ## Other
 
