@@ -38,6 +38,9 @@ def stage(work, image, fixtures, mkimage):
     folder.mkdir(parents=True)
     for program in (*dict.fromkeys(PROGRAMS), "wxe-factory.dll", "wxe-events.dll", "wxe-attach.dll", "wxe-plugin.dll", "wxe-refuse.dll"):
         shutil.copyfile(fixtures / program, folder / program)
+    if "wxe-gdiplus.exe" in PROGRAMS:
+        root = Path(__file__).resolve().parents[3]
+        shutil.copyfile(root / "sysroot/System/fonts/jetbrains-mono.ttf", folder / "private.ttf")
     if "wxe-pickers.exe" in PROGRAMS:
         (folder / "picker").mkdir()
         (folder / "picker/input.txt").write_text("picker input")
