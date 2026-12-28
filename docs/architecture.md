@@ -256,7 +256,7 @@ WXE for Windows, AXE for Android and MXE for macOS.
 | **Start call** | `lxe_spawn` | `wxe_spawn` | apps: `lxe_spawn`; Orbit: `axe_activity` | `mxe_spawn` |
 | **Runtime, source** | Debian packages, own additions in [`bin/lxe/linux`](../bin/lxe/linux) | own DLLs, C files in `libs/libwxecore` | Android system files, own parts in [`bin/axe/runtime`](../bin/axe/runtime) | [`system/mxe`](../system/mxe): the host in `runtime`, the frameworks beside it |
 | **Runtime, in anyOS** | `/System/var/lxe/rootfs` | `/System/var/wxe/drive_c` | `/opt/axe` in the Linux tree; Orbit: `/System/axe` | `/System/mxe` |
-| **Guide** | [LXE](lxe/README.md) | [WXE](wxe/README.md) | [AXE](axe/README.md) | [MXE](mxe/README.md), [design](mxe/architecture.md) |
+| **Guide** | [LXE](lxe/README.md), [design](lxe/architecture.md) | [WXE](wxe/README.md) | [AXE](axe/README.md) | [MXE](mxe/README.md), [design](mxe/architecture.md) |
 
 LXE has a service as well, [`lxed`](../system/daemons/lxed). It makes sure that only one
 program at a time changes the Linux tree. AXE and MXE share
