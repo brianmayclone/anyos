@@ -133,6 +133,10 @@ impl CodeEmitter<'_> {
                 if sizes[index] > 8 && self.operand_address(&args[index], Reg::R10) {
                     self.copy_memory_bytes(Reg::RSP, offset, Reg::R10, 0, sizes[index]);
                 } else {
+                    if sizes[index] == 16 {
+                        self.load_second_part(&args[index], Reg::RAX);
+                        self.asm.mov_mr(Reg::RSP, offset + 8, Reg::RAX);
+                    }
                     self.load_operand(&args[index], Reg::RAX);
                     self.asm.mov_mr(Reg::RSP, offset, Reg::RAX);
                 }
@@ -147,7 +151,7 @@ impl CodeEmitter<'_> {
                 }
                 self.load_operand(&args[index], ARG_REGS[first]);
                 if count == 2 {
-                    self.asm.xor_rr(ARG_REGS[first + 1], ARG_REGS[first + 1]);
+                    self.load_second_part(&args[index], ARG_REGS[first + 1]);
                 }
             }
         }

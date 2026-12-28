@@ -25,6 +25,8 @@ pub struct CodeEmitter<'a> {
     block_labels: Vec<Label>,
     /// The functions of this program. They come before builtins of that name.
     own_functions: &'a HashSet<Symbol>,
+    /// Bytes of constants that still have to be stored behind the function.
+    literals: Vec<(Label, Vec<u8>)>,
 }
 
 impl<'a> CodeEmitter<'a> {
@@ -67,6 +69,7 @@ impl<'a> CodeEmitter<'a> {
             field_types,
             block_labels,
             own_functions,
+            literals: Vec::new(),
         };
 
         emitter.emit_prologue();
@@ -80,6 +83,7 @@ impl<'a> CodeEmitter<'a> {
             emitter.emit_terminator(&bb.terminator, interner);
         }
 
+        emitter.emit_literals();
         emitter.asm.resolve_fixups();
 
         let relocations = core::mem::take(&mut emitter.asm.relocations);
@@ -216,7 +220,7 @@ impl<'a> CodeEmitter<'a> {
                 }
                 Projection::Index(_) => {
                     ty = match ty {
-                        TyKind::Array(elem, _) => *elem,
+                        TyKind::Array(elem, _) | TyKind::Slice(elem) => *elem,
                         _ => TyKind::Error,
                     };
                 }
@@ -244,7 +248,7 @@ impl<'a> CodeEmitter<'a> {
                 }
                 Projection::Index(_) => {
                     ty = match ty {
-                        TyKind::Array(elem, _) => *elem,
+                        TyKind::Array(elem, _) | TyKind::Slice(elem) => *elem,
                         _ => TyKind::Error,
                     };
                 }
@@ -255,7 +259,7 @@ impl<'a> CodeEmitter<'a> {
 
     fn index_stride(&self, place: &Place, projection_index: usize) -> i32 {
         match self.projection_ty_before(place, projection_index) {
-            TyKind::Array(elem, _) => regalloc::ty_layout_size(&elem, self.struct_sizes).max(1),
+            TyKind::Array(elem, _) | TyKind::Slice(elem) => regalloc::ty_layout_size(&elem, self.struct_sizes).max(1),
             _ => 8,
         }
     }
@@ -373,6 +377,10 @@ impl<'a> CodeEmitter<'a> {
             }
         }
 
+        if size == 16 {
+            self.load_second_part(op, Reg::RAX);
+            self.asm.mov_mr(dst_base, dst_off + 8, Reg::RAX);
+        }
         self.load_operand(op, Reg::RAX);
         self.asm.mov_mr_sized(dst_base, dst_off, Reg::RAX, size);
     }
@@ -513,6 +521,8 @@ impl<'a> CodeEmitter<'a> {
                         self.asm.lea_rip_relative(dst, &name);
                     }
                 }
+                ConstValue::Str(text) => self.load_bytes_address(text.as_bytes(), dst),
+                ConstValue::Bytes(bytes) => self.load_bytes_address(bytes, dst),
                 _ => {
                     let val = const_to_i64(&c.value);
                     self.asm.mov_ri(dst, val);
@@ -771,6 +781,12 @@ impl<'a> CodeEmitter<'a> {
                         }
                     }
                 }
+                if let Rvalue::Use(value @ Operand::Constant(Constant { value: ConstValue::Str(_), .. })) = rvalue {
+                    // Both the address and the length
+                    self.emit_place_address(place, Reg::R10);
+                    self.store_operand_to_stack_offset(value, Reg::R10, 0, 16);
+                    return;
+                }
                 self.emit_rvalue(rvalue, Reg::RAX);
                 self.store_place(place, Reg::RAX);
             }
@@ -793,18 +809,18 @@ impl<'a> CodeEmitter<'a> {
             Rvalue::BinaryOp(op, lhs, rhs) => {
                 self.load_operand(lhs, Reg::RAX);
                 self.load_operand(rhs, Reg::RCX);
+                // Only the value on the left decides how to shift.
+                let signed = match op {
+                    BinOp::Shr => values::is_signed(&self.operand_ty(lhs)),
+                    _ => self.has_sign(lhs, rhs),
+                };
                 match op {
                     BinOp::Add => self.asm.add_rr(Reg::RAX, Reg::RCX),
                     BinOp::Sub => self.asm.sub_rr(Reg::RAX, Reg::RCX),
                     BinOp::Mul => self.asm.imul_rr(Reg::RAX, Reg::RCX),
-                    BinOp::Div => {
-                        self.asm.cqo();
-                        self.asm.idiv_r(Reg::RCX);
-                        // result in RAX
-                    }
+                    BinOp::Div => self.emit_division(signed),
                     BinOp::Rem => {
-                        self.asm.cqo();
-                        self.asm.idiv_r(Reg::RCX);
+                        self.emit_division(signed);
                         self.asm.mov_rr(Reg::RAX, Reg::RDX); // remainder
                     }
                     BinOp::BitAnd => self.asm.and_rr(Reg::RAX, Reg::RCX),
@@ -814,6 +830,7 @@ impl<'a> CodeEmitter<'a> {
                         // SHL r/m64, CL: REX.W D3 /4 — CL is low byte of RCX
                         self.asm.shl_cl(Reg::RAX);
                     }
+                    BinOp::Shr if signed => self.asm.sar_cl(Reg::RAX),
                     BinOp::Shr => {
                         self.asm.shr_cl(Reg::RAX);
                     }
@@ -828,7 +845,7 @@ impl<'a> CodeEmitter<'a> {
                             BinOp::Ge => CondCode::GreaterEqual,
                             _ => unreachable!(),
                         };
-                        self.asm.setcc(cc, Reg::RAX);
+                        self.asm.setcc(self.condition(cc, signed), Reg::RAX);
                         self.asm.movzx_r8_r64(Reg::RAX, Reg::RAX);
                     }
                     BinOp::And => {
@@ -4232,7 +4249,7 @@ fn const_to_i64(val: &ConstValue) -> i64 {
         ConstValue::Bool(b) => *b as i64,
         ConstValue::Char(c) => *c as i64,
         ConstValue::Float(f) => *f as i64,
-        ConstValue::Str(_) => 0,
+        ConstValue::Str(_) | ConstValue::Bytes(_) => 0,
         ConstValue::FnItem(_) => 0,
         ConstValue::MethodRef(_) => 0,
         ConstValue::StaticRef(_) => 0,

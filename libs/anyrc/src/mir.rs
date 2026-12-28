@@ -117,6 +117,8 @@ pub enum ConstValue {
     Bool(bool),
     Char(char),
     Str(String),
+    /// The address of these bytes
+    Bytes(Vec<u8>),
     FnItem(crate::intern::Symbol),
     /// Reference to a static variable by its symbol name
     StaticRef(crate::intern::Symbol),

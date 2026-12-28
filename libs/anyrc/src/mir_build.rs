@@ -462,6 +462,49 @@ impl<'a> MirBuilder<'a> {
             .unwrap_or(TyKind::Error)
     }
 
+    /// The values of all fields in the order of the type. Those that are not
+    /// given come from `base`.
+    fn fields_in_order(
+        &self,
+        ty: &TyKind,
+        given: Vec<(Symbol, Operand)>,
+        base: Option<Place>,
+    ) -> Vec<Operand> {
+        let known = match ty {
+            TyKind::Adt(definition, _) => self.typeck.struct_defs.get(definition),
+            _ => None,
+        };
+        let Some(known) = known else {
+            return given.into_iter().map(|(_, value)| value).collect();
+        };
+        let position = |name: &Symbol| known.iter().position(|(field, _)| field == name);
+        let Some(base) = base else {
+            let mut given = given;
+            given.sort_by_key(|(name, _)| position(name));
+            return given.into_iter().map(|(_, value)| value).collect();
+        };
+        let mut values: Vec<Operand> = (0..known.len())
+            .map(|index| {
+                let mut field = base.clone();
+                field.projections.push(Projection::Field(index));
+                Operand::Copy(field)
+            })
+            .collect();
+        for (name, value) in given {
+            if let Some(index) = position(&name) {
+                values[index] = value;
+            }
+        }
+        values
+    }
+
+    /// Whether this names a function with a body, and not the constructor of a type.
+    fn is_function(&self, callee: &HirExpr) -> bool {
+        let known = |definition: &DefId| self.typeck.fn_sigs.contains_key(definition);
+        matches!(self.get_expr_ty(callee), TyKind::FnDef(definition, _) if known(&definition))
+            || self.resolve.resolutions.get(&callee.id).is_some_and(known)
+    }
+
     fn enum_variant_constructor_info(
         &self,
         call_expr: &HirExpr,
@@ -1306,7 +1349,10 @@ impl<'a> MirBuilder<'a> {
                     || matches!(&callee.kind, HirExprKind::QualifiedPath(_))
                 {
                     if let TyKind::Adt(struct_def_id, substs) = self.get_expr_ty(expr) {
-                        if self.typeck.struct_defs.contains_key(&struct_def_id) {
+                        // An ordinary function can have the same result type.
+                        if self.typeck.struct_defs.contains_key(&struct_def_id)
+                            && !self.is_function(callee)
+                        {
                             let arg_ops: Vec<Operand> =
                                 args.iter().map(|a| self.lower_expr(a)).collect();
                             let ty = TyKind::Adt(struct_def_id, substs);
@@ -1825,9 +1871,11 @@ impl<'a> MirBuilder<'a> {
                 Operand::Copy(place)
             }
 
-            HirExprKind::Struct(path, fields, _base) => {
-                let field_ops: Vec<Operand> =
-                    fields.iter().map(|f| self.lower_expr(&f.value)).collect();
+            HirExprKind::Struct(path, fields, base) => {
+                let given: Vec<(Symbol, Operand)> =
+                    fields.iter().map(|f| (f.name, self.lower_expr(&f.value))).collect();
+                let base = base.as_ref().map(|base| self.lower_place(base));
+                let field_ops = self.fields_in_order(&self.get_expr_ty(expr), given, base);
                 // Find struct DefId from path
                 let def_id = if !path.segments.is_empty() {
                     // Try to resolve via the type checker's path
@@ -3560,7 +3608,7 @@ impl<'a> MirBuilder<'a> {
                 TyKind::Ref(Box::new(TyKind::Str), Mutability::Immutable),
                 ConstValue::Str(v.clone()),
             ),
-            Literal::ByteString(_) => (TyKind::Unit, ConstValue::Unit),
+            Literal::ByteString(bytes) => (self.get_expr_ty(expr), ConstValue::Bytes(bytes.clone())),
         };
         Operand::Constant(Constant { ty, value })
     }
