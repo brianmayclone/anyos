@@ -81,6 +81,9 @@ fn key_down(s: &mut GameState, ke: &KeyEvent) {
         s.settings.keep_lessons(s.lessons.done);
         return;
     }
+    if s.backpack && s.lab.is_none() && seek(s, ke) {
+        return;
+    }
     if ch == b'e' as u32 || ch == b'E' as u32 {
         if !s.inventory_key_down {
             s.inventory_key_down = true;
@@ -145,6 +148,39 @@ fn key_down(s: &mut GameState, ke: &KeyEvent) {
     }
 }
 
+/// Keys for the search in the bag. False if the key is for something else.
+fn seek(s: &mut GameState, ke: &KeyEvent) -> bool {
+    use libanyui_client::{KEY_BACKSPACE, KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+    let command = ke.ctrl() && !ke.altgr();
+    if ke.keycode == KEY_TAB {
+        s.seek.writes = !s.seek.writes;
+        return true;
+    }
+    if !s.seek.writes {
+        return false;
+    }
+    match ke.keycode {
+        // With fingers the cross sends this, and that shuts the bag at once.
+        KEY_ESCAPE if crate::touch::on() => return false,
+        KEY_ESCAPE => {
+            s.seek.text.clear();
+            s.seek.writes = false;
+        }
+        KEY_ENTER => s.seek.writes = false,
+        KEY_BACKSPACE => {
+            s.seek.text.pop();
+        }
+        _ if command && matches!(ke.char_code, 0x16 | 0x56 | 0x76) => pasteboard::paste().chars().for_each(|c| s.seek.write(c)),
+        _ if command || ke.char_code == 0 => {}
+        _ => {
+            if let Some(c) = char::from_u32(ke.char_code) {
+                s.seek.write(c);
+            }
+        }
+    }
+    true
+}
+
 fn key_up(s: &mut GameState, ke: &KeyEvent) {
     if s.app_mode != AppMode::InGame {
         return;
@@ -191,7 +227,7 @@ fn press(s: &mut GameState, x: i32, y: i32, button: u32) {
                 return;
             }
             let (bench, known) = (session::bench(s), theatre::known(s));
-            if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.page, bench, known, s.canvas_w, s.canvas_h, x, y) {
+            if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.page, &mut s.seek, bench, known, s.canvas_w, s.canvas_h, x, y) {
                 if let Some(client) = s.session.guest() {
                     client.send(net::protocol::ToServer::Craft(recipe as u8));
                 }

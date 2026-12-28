@@ -116,6 +116,49 @@ impl<'a> Painter<'a> {
         self.canvas.draw_text(x, y, color, 1, size, text);
     }
 
+    /// Text that keeps inside of `room` and runs through if it is longer. `age`
+    /// tells how long it has been there.
+    pub fn running(&self, x: i32, y: i32, room: i32, size: u16, color: u32, text: &str, age: u32) {
+        let (wide, high) = measure_text(text, 1, size);
+        let (wide, high) = (wide as i32, high as i32);
+        if wide <= room {
+            return self.canvas.draw_text(x, y, color, 1, size, text);
+        }
+        // The canvas cannot cut text off, so what lies beside is put back.
+        const RIM: i32 = 4;
+        let left = x - crate::ui::seek::glide(age, wide - room);
+        let sides = [(left - RIM, x), (x + room, left + wide + RIM)];
+        let kept = sides.map(|(from, to)| self.part(from, y - RIM, to, y + high + RIM));
+        self.canvas.draw_text(left, y, color, 1, size, text);
+        for ((from, to), old) in sides.into_iter().zip(kept) {
+            self.put_back(from, y - RIM, to, y + high + RIM, &old);
+        }
+    }
+
+    /// The rows of a part that lies inside of the picture, as places in it.
+    fn rows(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> impl Iterator<Item = (usize, usize)> {
+        let (w, x0, x1) = (self.w, x0.clamp(0, self.w), x1.clamp(0, self.w));
+        let rows = if x0 < x1 { y0.clamp(0, self.h)..y1.clamp(0, self.h) } else { 0..0 };
+        rows.map(move |y| ((y * w + x0) as usize, (x1 - x0) as usize))
+    }
+
+    fn part(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<u32> {
+        let mut out = Vec::new();
+        for (at, count) in self.rows(x0, y0, x1, y1) {
+            // SAFETY: `rows` only gives places inside of the canvas' pixels.
+            out.extend((at..at + count).map(|i| unsafe { *self.to.add(i) }));
+        }
+        out
+    }
+
+    fn put_back(&self, x0: i32, y0: i32, x1: i32, y1: i32, old: &[u32]) {
+        let places = self.rows(x0, y0, x1, y1).flat_map(|(at, count)| at..at + count);
+        for (i, &pixel) in places.zip(old) {
+            // SAFETY: as above.
+            unsafe { *self.to.add(i) = pixel };
+        }
+    }
+
     pub fn key_width(&self, name: &str) -> i32 {
         (width(name, 12) + 14).max(22)
     }

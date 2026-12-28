@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use anyos_std::i18n::{t, tf};
 
-use super::{bag_origin, fitted, hit, BAG_H, BAG_W};
+use super::{bag_origin, fitted, hit, label, BAG_H, BAG_W};
 use crate::block;
 use crate::icons::{self, Icons};
 use crate::inventory::Inventory;
@@ -71,8 +71,7 @@ pub fn draw(c: &libanyui_client::Canvas, w: u32, h: u32, v: &Vessel, inventory: 
         p.image(x + 5, y - 1, icons::SIZE, icons.get(id), n == 0);
         let count = format!("{}", n);
         c.draw_text(x + CELL.0 - 9 - crate::paint::width(&count, 11), y + 14, if n > 0 { 0xFFFFFFFF } else { 0xFF7C868E }, 1, 11, &count);
-        let (size, name) = fitted(t(block::name(id)), CELL.0 - 10);
-        c.draw_text(x + 4, y + 31, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, 1, size, &name);
+        label(&p, x + 4, y + 31, CELL.0 - 12, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, t(block::name(id)), now);
     }
     for (x, wide, words, deed) in buttons() {
         let on = deed == Deed::Burner(v.burner);

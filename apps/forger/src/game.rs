@@ -689,6 +689,8 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
         }
         let lesson = s.lessons.next().filter(|_| s.demo.is_none());
         let mining_block = s.mining_target.map(|target| block::item(target.block_id));
+        let (bench, known) = (crate::session::bench(s), crate::theatre::known(s));
+        crate::ui::follow(&mut s.seek, s.backpack && s.lab.is_none(), s.page, &s.inventory, bench, known);
         crate::ui::draw_hud(
             &s.canvas,
             s.canvas_w,
@@ -704,9 +706,10 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.rescue_notice > 0 && s.campaign.as_ref().is_none_or(|c| c.tale.is_none()),
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
-            crate::session::bench(s),
-            crate::theatre::known(s),
+            bench,
+            known,
             s.page,
+            &s.seek,
             s.goals.next().filter(|_| s.campaign.is_none() && s.vitals.survival && s.settings.tasks && lesson.is_none()),
         );
         if let Some((number, lesson)) = lesson.filter(|_| !s.backpack && s.sheet.is_none() && s.diary.is_none()) {

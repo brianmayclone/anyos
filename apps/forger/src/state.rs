@@ -123,6 +123,8 @@ pub struct GameState {
     pub home: Option<[i32; 3]>,
     /// Page of the backpack: supplies, crafting or technology.
     pub page: u8,
+    /// What is searched for in it.
+    pub seek: crate::ui::seek::Seek,
     /// The laboratory, desk or panel somebody works at, instead of the
     /// backpack.
     pub lab: Option<[i32; 3]>,
@@ -240,6 +242,7 @@ impl GameState {
             fps_begin: 0,
             home: None,
             page: 0,
+            seek: Default::default(),
             lab: None,
             topic: 0,
             alarm: 0,

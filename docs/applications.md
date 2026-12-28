@@ -309,6 +309,9 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Water rams that lift river water through pipes to fountains, also uphill
 - Railway lines between far villages with stations, tunnels and viaducts; a train
   waits at the first one, the fourth stop is some twenty minutes away
+- The bag has a search (Tab or a click) on every page, which also finds recipes by
+  what they need, and shows all, only what is there or can be made, or only the
+  rest. Names that are too long for their cell run through
 - Steam engines, carriages and goods wagons on rails, rafts, carts and ships
   with sails that pull with a turning wind
 - Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk

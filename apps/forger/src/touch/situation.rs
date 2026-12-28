@@ -38,7 +38,7 @@ pub fn situation(s: &GameState) -> u32 {
     let talks = s.campaign.as_ref().is_some_and(|c| c.tale.is_some());
     WORLD
         | flag(s.backpack, BAG)
-        | flag(s.chat.is_some(), WRITES)
+        | flag(s.chat.is_some() || s.backpack && s.lab.is_none() && s.seek.writes, WRITES)
         | flag(s.sheet.is_some() || s.diary.is_some() || talks || s.orders, READS)
         | flag(s.player.seat.is_some(), SEAT)
         | flag(session::engine(s).is_some(), ENGINE)
