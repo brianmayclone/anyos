@@ -247,7 +247,8 @@ fn consent(view: &ui::View) {
     if driver_visit::tries_drivers() {
         points.insert(6, ("power", t("If the screen stays black, switch it off and on again.", "Bleibt der Bildschirm schwarz, schalte ihn aus und wieder ein.")));
     }
-    let step = if points.len() > 6 { 26 } else { 30 };
+    // Eight points leave the buttons as much room as seven.
+    let step = if points.len() > 7 { 23 } else { 26 };
     for (icon, text) in points {
         let mark = ui::ImageView::new(20, 20);
         mark.set_position(EDGE, y + 1);
