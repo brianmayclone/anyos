@@ -5,9 +5,7 @@
 
 anyos_std::entry!(main);
 
-#[path = "../../shared/src/marks.rs"]
-#[allow(dead_code)]
-mod marks;
+use libpixel::marks;
 use libtraypanel as tray;
 use tray::Popup;
 

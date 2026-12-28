@@ -8,5 +8,6 @@
 pub mod color;
 pub mod coverage;
 pub mod dpi;
+pub mod marks;
 pub mod panel;
 pub mod sampling;

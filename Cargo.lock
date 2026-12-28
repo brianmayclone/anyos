@@ -599,6 +599,7 @@ dependencies = [
  "libcompositor_client",
  "libfont_client",
  "libkeyring",
+ "libpixel",
  "librender_client",
  "libtraypanel",
 ]
@@ -2975,6 +2976,7 @@ dependencies = [
  "libcompositor_client",
  "libfont_client",
  "libkeyring",
+ "libpixel",
  "librender_client",
  "libtraypanel",
 ]

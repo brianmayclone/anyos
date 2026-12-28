@@ -12,9 +12,7 @@ use anyos_std::{
     ui::window::{font_measure, font_render_buf},
 };
 
-#[path = "../../../shared/src/marks.rs"]
-#[allow(dead_code)]
-mod marks;
+use libpixel::marks;
 
 const W: u32 = 456;
 const H: u32 = 326;
