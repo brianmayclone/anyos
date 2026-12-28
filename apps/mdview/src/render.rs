@@ -26,13 +26,14 @@ const WRAP_WIDTH: usize = 110;
 
 // ── Markdown renderer ────────────────────────────────────────────────────────
 
-fn add_spacing(panel: &anyui::StackPanel, height: u32) {
+fn add_spacing(panel: &anyui::View, height: u32) {
     let spacer = anyui::Label::new("");
     spacer.set_size(10, height);
+    spacer.set_dock(anyui::DOCK_TOP);
     panel.add(&spacer);
 }
 
-fn add_heading(panel: &anyui::StackPanel, text: &str, level: usize) {
+fn add_heading(panel: &anyui::View, text: &str, level: usize) {
     let lvl = if level > 6 { 5 } else { level - 1 };
     let size = H_SIZES[lvl];
 
@@ -44,20 +45,22 @@ fn add_heading(panel: &anyui::StackPanel, text: &str, level: usize) {
     label.set_font_size(size);
     label.set_text_color(colors().text);
     label.set_padding(16, 2, 16, 2);
+    label.set_dock(anyui::DOCK_TOP);
     label.set_auto_size(true);
     panel.add(&label);
 
     // Underline for H1 and H2
     if level <= 2 {
         let div = anyui::Divider::new();
-        div.set_size(800, 1);
+        div.set_size(1, 1);
         div.set_color(colors().separator);
         div.set_margin(16, 4, 16, 4);
+        div.set_dock(anyui::DOCK_TOP);
         panel.add(&div);
     }
 }
 
-fn add_paragraph(panel: &anyui::StackPanel, text: &str) {
+fn add_paragraph(panel: &anyui::View, text: &str) {
     // Extract links before stripping inline markers
     let links = extract_links(text);
 
@@ -68,6 +71,7 @@ fn add_paragraph(panel: &anyui::StackPanel, text: &str) {
     label.set_font_size(14);
     label.set_text_color(colors().text);
     label.set_padding(16, 4, 16, 4);
+    label.set_dock(anyui::DOCK_TOP);
     label.set_auto_size(true);
     panel.add(&label);
 
@@ -91,11 +95,16 @@ fn add_paragraph(panel: &anyui::StackPanel, text: &str) {
         tag.on_click(move |_| {
             anyos_std::process::launch_app("/Applications/Surf.app", &anyos_std::format!("Surf {}", url));
         });
-        panel.add(&tag);
+        // Keep only the measured link clickable, not the whole row.
+        let row = anyui::View::new();
+        row.set_dock(anyui::DOCK_TOP);
+        row.set_auto_size(true);
+        row.add(&tag);
+        panel.add(&row);
     }
 }
 
-fn add_code_block(panel: &anyui::StackPanel, lines: &[&str]) {
+fn add_code_block(panel: &anyui::View, lines: &[&str]) {
     let code_text = {
         let mut s = String::new();
         for (i, line) in lines.iter().enumerate() {
@@ -111,12 +120,14 @@ fn add_code_block(panel: &anyui::StackPanel, lines: &[&str]) {
     container.set_color(colors().card_bg);
     container.set_margin(16, 4, 16, 4);
     container.set_padding(12, 8, 12, 8);
+    container.set_dock(anyui::DOCK_TOP);
     container.set_auto_size(true);
 
     let label = anyui::Label::new(&code_text);
     label.set_font(FONT_MONO);
     label.set_font_size(13);
     label.set_text_color(colors().text);
+    label.set_dock(anyui::DOCK_TOP);
     label.set_auto_size(true);
     container.add(&label);
 
@@ -124,7 +135,7 @@ fn add_code_block(panel: &anyui::StackPanel, lines: &[&str]) {
 }
 
 fn add_list_item(
-    panel: &anyui::StackPanel,
+    panel: &anyui::View,
     text: &str,
     ordered: bool,
     number: usize,
@@ -153,11 +164,12 @@ fn add_list_item(
     label.set_font_size(14);
     label.set_text_color(colors().text);
     label.set_padding(16, 1, 16, 1);
+    label.set_dock(anyui::DOCK_TOP);
     label.set_auto_size(true);
     panel.add(&label);
 }
 
-fn add_blockquote(panel: &anyui::StackPanel, text: &str, depth: usize) {
+fn add_blockquote(panel: &anyui::View, text: &str, depth: usize) {
     let stripped = strip_inline(text);
     // Build bar prefix: one │ per nesting level
     let mut prefix = String::from("  ");
@@ -173,29 +185,32 @@ fn add_blockquote(panel: &anyui::StackPanel, text: &str, depth: usize) {
     let left_margin = 16 + (depth.saturating_sub(1) * 8) as i32;
     container.set_margin(left_margin, 2, 16, 2);
     container.set_padding(8, 4, 8, 4);
+    container.set_dock(anyui::DOCK_TOP);
     container.set_auto_size(true);
 
     let label = anyui::Label::new(&wrapped);
     label.set_font(FONT_REGULAR);
     label.set_font_size(14);
     label.set_text_color(colors().text_secondary);
+    label.set_dock(anyui::DOCK_TOP);
     label.set_auto_size(true);
     container.add(&label);
 
     panel.add(&container);
 }
 
-fn add_horizontal_rule(panel: &anyui::StackPanel) {
+fn add_horizontal_rule(panel: &anyui::View) {
     add_spacing(panel, 6);
     let div = anyui::Divider::new();
-    div.set_size(800, 1);
+    div.set_size(1, 1);
     div.set_color(colors().separator);
     div.set_margin(16, 0, 16, 0);
+    div.set_dock(anyui::DOCK_TOP);
     panel.add(&div);
     add_spacing(panel, 6);
 }
 
-fn add_table(panel: &anyui::StackPanel, header: &[String], rows: &[Vec<String>]) {
+fn add_table(panel: &anyui::View, header: &[String], rows: &[Vec<String>]) {
     let num_cols = header.len();
     if num_cols == 0 {
         return;
@@ -267,19 +282,32 @@ fn add_table(panel: &anyui::StackPanel, header: &[String], rows: &[Vec<String>])
     container.set_color(colors().card_bg);
     container.set_margin(16, 4, 16, 4);
     container.set_padding(12, 8, 12, 8);
+    container.set_dock(anyui::DOCK_TOP);
     container.set_auto_size(true);
 
     let label = anyui::Label::new(table_text.trim_end());
     label.set_font(FONT_MONO);
     label.set_font_size(13);
     label.set_text_color(colors().text);
+    label.set_dock(anyui::DOCK_TOP);
     label.set_auto_size(true);
     container.add(&label);
 
     panel.add(&container);
 }
 
-pub(super) fn render_markdown(md: &str, panel: &anyui::StackPanel) {
+/// Dock rows to the top so layout measures text at the available width
+/// and repositions subsequent rows when a child changes height.
+pub(super) fn render_markdown(md: &str) -> anyui::View {
+    let panel = anyui::View::new();
+    panel.set_dock(anyui::DOCK_TOP);
+    panel.set_auto_size(true);
+    panel.set_padding(0, 8, 0, 8);
+    fill_preview(md, &panel);
+    panel
+}
+
+fn fill_preview(md: &str, panel: &anyui::View) {
     let lines: Vec<&str> = md.split('\n').collect();
     let total = lines.len();
     let mut i = 0;

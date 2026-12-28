@@ -10,7 +10,7 @@ use anyui::Widget;
 pub(super) struct OpenFile {
     path: String,
     content: String,
-    panel: anyui::StackPanel,
+    panel: anyui::View,
     source_editor: Option<anyui::TextEditor>,
     showing_source: bool,
     modified: bool,
@@ -66,16 +66,7 @@ pub(super) fn open_file(path: &str) {
         }
     }
 
-    // Create content panel
-    let panel = anyui::StackPanel::vertical();
-    panel.set_dock(anyui::DOCK_TOP);
-    panel.set_auto_size(true);
-    panel.set_padding(0, 8, 0, 8);
-
-    // Render markdown into the panel
-    render_markdown(&content, &panel);
-
-    // Add panel to scroll view
+    let panel = render_markdown(&content);
     s.scroll.add(&panel);
 
     // Track the file
@@ -179,12 +170,7 @@ fn rerender_active() {
     // Remove old rendered panel
     s.files[idx].panel.remove();
 
-    // Create new rendered panel
-    let panel = anyui::StackPanel::vertical();
-    panel.set_dock(anyui::DOCK_TOP);
-    panel.set_auto_size(true);
-    panel.set_padding(0, 8, 0, 8);
-    render_markdown(&s.files[idx].content, &panel);
+    let panel = render_markdown(&s.files[idx].content);
     s.scroll.add(&panel);
 
     s.files[idx].panel = panel;
