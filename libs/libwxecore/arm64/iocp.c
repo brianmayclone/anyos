@@ -130,3 +130,15 @@ int WIN(WriteFile, 20) WriteFile(DispatchHandle file, const void *data, u32 byte
 void end_pipe_requests(uintptr_t file) {
     if (named_pipe(file)) wxe_end_reads(file);
 }
+
+// The provider validates both the slot and the generation. Passing no
+// new mode bits only checks whether this is a live socket.
+int WIN(SetFileCompletionNotificationModes, 8)
+SetFileCompletionNotificationModes(DispatchHandle file, uint8_t modes) {
+    if (modes & ~3u) return fail(87);
+    if ((file >> 24) != 0x4e) return fail(50);
+    typedef u32 (*SetModes)(uintptr_t, u32);
+    SetModes set = (SetModes)socket_provider("WxeSocketCompletionModes");
+    u32 error = set ? set(file, modes) : 6;
+    return error ? fail(error) : 1;
+}

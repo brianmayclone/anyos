@@ -19,6 +19,7 @@ IMPORT uint64_t WxeSpawnChild(const void *, const void *, u32, const void *);
 IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 IMPORT int WxeTerminateChild(u32, u32);
 IMPORT u32 NtTerminateProcess(uintptr_t, u32);
+extern int SetFileCompletionNotificationModes(uintptr_t, uint8_t);
 #include "spawn_shared.h"
 
 __declspec(dllexport) int TerminateProcess(uintptr_t process, u32 code) {
@@ -106,5 +107,79 @@ __declspec(dllexport) int DuplicateHandle(uintptr_t src, uintptr_t object, uintp
     uintptr_t copy;
     if (!WxeNativeDuplicate(src, OWNER(object), dst, &copy, 0, 0, flags)) return 0;
     *out = FIRST_TAG | (copy & 0xffff);
+    return 1;
+}
+
+// Job membership and descendant accounting live in the kernel. Serialize
+// name lookup, handle reuse and last close in the calling process.
+IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
+#define DISPATCH_JOB UINT64_C(0x5c00000000)
+#define DISPATCH_ID_MASK 0xffffffu
+static unsigned job_lock;
+static void enter(void) {
+    while (__atomic_exchange_n(&job_lock, 1, __ATOMIC_ACQUIRE)) __asm__("yield");
+}
+static void leave(void) { __atomic_store_n(&job_lock, 0, __ATOMIC_RELEASE); }
+#include "job_shared.h"
+
+int WIN(SetInformationJobObject, 16)
+SetInformationJobObject(uintptr_t handle, u32 cls, const void *input, u32 size) {
+    enter();
+    Job *j = job_lookup(handle);
+    if (!j) return job_failure(6);
+    if (cls != 2 && cls != 9) return job_failure(50);
+    if (!input || size != (cls == 2 ? 64 : 144)) return job_failure(24);
+    const u32 *fields = input;
+    u32 flags = fields[4];
+    if ((flags & LIMIT_BREAKAWAY_OK) && !(flags & LIMIT_SILENT)) return job_failure(50);
+    if (flags & ~(LIMIT_ACTIVE | LIMIT_DIE | LIMIT_BREAKAWAY_OK | LIMIT_SILENT | KILL_ON_CLOSE))
+        return job_failure(50);
+    if ((flags & KILL_ON_CLOSE) && WxeTerminateChild(0, 0) != 2) return job_failure(50);
+    u32 most = flags & LIMIT_ACTIVE ? fields[10] : ~0u;
+    if (!WxeRestrict(JOB_MOST, j->id, most)) return job_failure(GetLastError());
+    if (((j->flags ^ flags) & LIMIT_SILENT) &&
+        !WxeRestrict(JOB_RELEASE, j->id, (flags & LIMIT_SILENT) != 0)) {
+        u32 error = GetLastError();
+        WxeRestrict(JOB_MOST, j->id, j->flags & LIMIT_ACTIVE ? j->most : ~0u);
+        return job_failure(error);
+    }
+    j->flags = flags;
+    j->most = flags & LIMIT_ACTIVE ? most : 0;
+    leave();
+    return 1;
+}
+
+extern uintptr_t OpenProcess(u32, int, u32);
+extern u32 GetCurrentProcessId(void);
+int WIN(AssignProcessToJobObject, 8)
+AssignProcessToJobObject(uintptr_t handle, uintptr_t process) {
+    enter();
+    Job *j = job_lookup(handle);
+    if (!j) return job_failure(6);
+    // The job service requires a real process handle even for the caller.
+    int self = process == UINTPTR_MAX;
+    if (self) {
+        process = OpenProcess(0x101, 0, GetCurrentProcessId());
+        if (!process) return job_failure(GetLastError());
+    }
+    int joined = WxeRestrict(JOB_JOIN, process, j->id) != 0;
+    u32 error = GetLastError();
+    if (self) CloseHandle(process);
+    if (!joined) return job_failure(error);
+    leave();
+    return 1;
+}
+
+int close_job(uintptr_t handle) {
+    enter();
+    Job *j = job_lookup(handle);
+    if (!j) return job_failure(6);
+    if (j->refs > 1) --j->refs;
+    else {
+        if ((j->flags & KILL_ON_CLOSE) && !terminate_members(j, 0)) return job_failure(5);
+        if (!WxeRestrict(JOB_CLOSE, j->id, 0)) return job_failure(GetLastError());
+        *j = (Job){0};
+    }
+    leave();
     return 1;
 }

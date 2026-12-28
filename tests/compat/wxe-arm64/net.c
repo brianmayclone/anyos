@@ -35,6 +35,10 @@ API int WSARecv(Socket, Buffer *, unsigned, unsigned *, unsigned *, Overlapped *
 API uintptr_t CreateIoCompletionPort(uintptr_t, uintptr_t, uintptr_t, unsigned);
 API int GetQueuedCompletionStatus(uintptr_t, unsigned *, uintptr_t *, Overlapped **, unsigned);
 API int CloseHandle(uintptr_t);
+API int GetHandleInformation(Socket, unsigned *);
+API int SetHandleInformation(Socket, unsigned, unsigned);
+API int SetFileCompletionNotificationModes(Socket, uint8_t);
+API unsigned GetLastError(void);
 
 static int readable(Socket s) {
     SocketSet set = {1, s};
@@ -75,6 +79,12 @@ static void loopback(int type) {
     Socket server = socket(2, type, 0);
     Socket client = socket(2, type, 0);
     if (server == UINTPTR_MAX || client == UINTPTR_MAX) ExitProcess(base);
+    unsigned flags = 1;
+    if (!SetHandleInformation(server, 1, 0) || !GetHandleInformation(server, &flags) || flags)
+        ExitProcess(60);
+    if (SetHandleInformation(server, 1, 1) || GetLastError() != 50) ExitProcess(61);
+    if (SetFileCompletionNotificationModes(server, 4) || GetLastError() != 87 ||
+        !SetFileCompletionNotificationModes(server, 2)) ExitProcess(62);
     Address here = {2, 0, inet_addr("127.0.0.1"), {0}};
     int len = sizeof here;
     if (here.ip != 0x0100007f || bind(server, &here, len)) ExitProcess(base + 1);
@@ -103,6 +113,7 @@ static void loopback(int type) {
         if (len != 16 || peer.family != 2 || !peer.port || peer.ip != here.ip) ExitProcess(36);
     }
     if (closesocket(client) || closesocket(server)) ExitProcess(base + 11);
+    if (SetHandleInformation(server, 1, 0) || GetLastError() != 6) ExitProcess(63);
     if (port && !CloseHandle(port)) ExitProcess(59);
 }
 

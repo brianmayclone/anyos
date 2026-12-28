@@ -8,7 +8,7 @@ services = dict(WxeInetCall=0x306, WxeLookupAddress=0x2a1,
 # Use the original ordinals for programs linked with an ordinal import lib.
 # The completion queue lives in kernel32 on ARM64.
 EXPORTS = """
-WxeBindCompletionPort WxeCancelSocket WSAStartup WSACleanup WSAGetLastError WSASetLastError
+WxeSocketCompletionModes WxeBindCompletionPort WxeCancelSocket WSAStartup WSACleanup WSAGetLastError WSASetLastError
 socket WSADuplicateSocketW WSASocketA WSASocketW bind listen accept connect WSAConnect
 recv recvfrom send sendto shutdown closesocket getpeername getsockname
 getsockopt setsockopt ioctlsocket WSAIoctl select __WSAFDIsSet

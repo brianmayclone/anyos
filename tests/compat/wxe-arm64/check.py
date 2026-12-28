@@ -38,7 +38,7 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
         number, name = line.split()
         SERVICE_MAP["Wxe" + name.lstrip("+")] = int(number, 16)
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
-KERNEL.update({"WxeLocalHostName", "memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
+KERNEL.update({"WxeLocalHostName", "memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal", "WxeRestrict"})
 CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
     DeleteFileW GetFileAttributesExW GetFileInformationByHandle GetCurrentProcess
     DuplicateHandle GetConsoleCP GetFileAttributesW PeekConsoleInputW ReadConsoleInputW
@@ -248,6 +248,7 @@ IMPORTS = {
     "wxe-child.exe": {"kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
         GetStdHandle WriteFile ExitProcess""".split())},
     "wxe-spawn.exe": {"kernel32.dll": set("""CreatePipe SetHandleInformation CreateProcessW CreateProcessA
+        CreateJobObjectW AssignProcessToJobObject SetInformationJobObject QueryInformationJobObject
         WaitForSingleObject GetExitCodeProcess OpenThread ResumeThread TerminateProcess
         GetLastError DuplicateHandle GetThreadPriority SetThreadPriority GetThreadContext SetThreadContext
         WaitForMultipleObjects GetThreadId GetExitCodeThread ReadFile CloseHandle ExitProcess""".split())},
@@ -293,7 +294,8 @@ IMPORTS = {
         "ws2_32.dll": set("""
             WSACleanup WSAGetLastError WSAStartup WSARecv WSASend accept bind closesocket connect getsockname
             inet_addr listen recv recvfrom select send sendto socket""".split()),
-        "kernel32.dll": {"ExitProcess", "CreateIoCompletionPort", "GetQueuedCompletionStatus", "CloseHandle"},
+        "kernel32.dll": {"ExitProcess", "CreateIoCompletionPort", "GetQueuedCompletionStatus", "CloseHandle",
+                         "GetHandleInformation", "SetHandleInformation", "SetFileCompletionNotificationModes", "GetLastError"},
     },
     "combase.dll": {
         "ole32.dll": set("""
