@@ -1,8 +1,10 @@
 //! Networking — config, ping, DHCP, DNS, ARP, and WiFi.
 
+mod connections;
 #[cfg(target_arch = "x86_64")]
 mod linux_admin;
 mod transfer;
+pub use connections::{program_listens, tcp_list, TcpConnInfo};
 #[cfg(target_arch = "x86_64")]
 pub use linux_admin::{lxe_before_rename, lxe_give_home, lxe_user, HOME_IN_USE};
 pub use transfer::{tcp_recv_wait, tcp_send_all, tcp_send_all_with, TRANSFER_PATIENCE_MS};
@@ -716,54 +718,6 @@ pub fn tcp_accept_nowait(listener_id: u32) -> (u32, [u8; 4], u16) {
     let ip = [result[4], result[5], result[6], result[7]];
     let port = u16::from_le_bytes([result[8], result[9]]);
     (sock_id, ip, port)
-}
-
-/// TCP connection info returned by `tcp_list()`.
-pub struct TcpConnInfo {
-    pub local_ip: [u8; 4],
-    pub local_port: u16,
-    pub remote_ip: [u8; 4],
-    pub remote_port: u16,
-    pub state: u8,
-    pub owner_tid: u8,
-    pub recv_buf_len: u16,
-}
-
-/// Whether a program with this name waits for connections at a port.
-pub fn program_listens(name: &str, port: u16) -> bool {
-    const LISTEN: u8 = 8;
-    let owners: alloc::vec::Vec<u8> =
-        tcp_list().iter().filter(|c| c.state == LISTEN && c.local_port == port).map(|c| c.owner_tid).collect();
-    if owners.is_empty() {
-        return false;
-    }
-    let threads = crate::sys::threads().unwrap_or_default();
-    threads.chunks_exact(crate::sys::THREAD_RECORD).any(|t| {
-        let end = t[8..31].iter().position(|&b| b == 0).unwrap_or(23);
-        // The list of connections only has the low byte of the thread.
-        t[5] <= 2 && &t[8..8 + end] == name.as_bytes() && owners.contains(&t[0])
-    })
-}
-
-/// List all active TCP connections/listeners. Returns a Vec of connection info.
-pub fn tcp_list() -> alloc::vec::Vec<TcpConnInfo> {
-    const MOST: usize = 256; // as many as the kernel has
-    let mut buf = alloc::vec![0u8; MOST * 16];
-    let count = syscall2(SYS_TCP_LIST, buf.as_mut_ptr() as u64, MOST as u64);
-    let mut result = alloc::vec::Vec::new();
-    for i in 0..count as usize {
-        let off = i * 16;
-        result.push(TcpConnInfo {
-            local_ip: [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]],
-            local_port: u16::from_be_bytes([buf[off + 4], buf[off + 5]]),
-            remote_ip: [buf[off + 6], buf[off + 7], buf[off + 8], buf[off + 9]],
-            remote_port: u16::from_be_bytes([buf[off + 10], buf[off + 11]]),
-            state: buf[off + 12],
-            owner_tid: buf[off + 13],
-            recv_buf_len: u16::from_le_bytes([buf[off + 14], buf[off + 15]]),
-        });
-    }
-    result
 }
 
 // =========================================================================
