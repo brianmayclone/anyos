@@ -49,6 +49,8 @@ typedef struct { NSUInteger x,y,z,width,height,depth; } Box;
 - (void)copyFromBuffer:(id)from sourceOffset:(NSUInteger)src toBuffer:(id)to
      destinationOffset:(NSUInteger)dst size:(NSUInteger)length;
 - (void)endEncoding;
+- (void)addScheduledHandler:(void (^)(id))block;
+- (void)addCompletedHandler:(void (^)(id))block;
 - (void)commit;
 - (void)waitUntilCompleted;
 - (NSUInteger)status;
@@ -61,6 +63,62 @@ static void copy(id<Metal> commands, id src, id dst) {
     id<Metal> encoder = [commands blitCommandEncoder];
     [encoder copyFromBuffer:src sourceOffset:0 toBuffer:dst destinationOffset:0 size:Bytes];
     [encoder endEncoding];
+}
+
+// Neither queue can finish if waits move ahead of earlier signals.
+// Two independent producers publish their buffers, then exchange them.
+static int exchange(id<Metal> device, BOOL reverse) {
+    id<Metal> queues[2], cmd[2], src[2], mid[2], dst[2], ready[2], done[2];
+    const uint64_t value = (1ull << 34) + 17;
+    __block unsigned scheduled = 0, completed = 0;
+    for (unsigned i = 0; i < 2; i++) {
+        queues[i] = [device newCommandQueue];
+        cmd[i] = [queues[i] commandBuffer];
+        src[i] = [device newBufferWithLength:Bytes options:0];
+        mid[i] = [device newBufferWithLength:Bytes options:0];
+        dst[i] = [device newBufferWithLength:Bytes options:0];
+        ready[i] = [device newSharedEvent];
+        done[i] = [device newSharedEvent];
+        CHECK(cmd[i] && [src[i] contents] && [mid[i] contents] && [dst[i] contents] && ready[i] && done[i]);
+        for (unsigned j = 0; j < Bytes/4; j++)
+            ((uint32_t *)[src[i] contents])[j] = (i ? 0x56430000u : 0x21340000u) + j;
+        memset([mid[i] contents], 0, Bytes);
+        memset([dst[i] contents], 0xff, Bytes);
+    }
+    [cmd[0] addScheduledHandler:^(id obj) { scheduled++; }];
+    [cmd[0] addCompletedHandler:^(id obj) { completed++; }];
+    for (unsigned i = 0; i < 2; i++) {
+        copy(cmd[i], src[i], mid[i]);
+        [cmd[i] encodeSignalEvent:ready[i] value:value];
+        [cmd[i] encodeWaitForEvent:ready[1-i] value:value];
+        copy(cmd[i], mid[1-i], dst[i]);
+        [cmd[i] encodeSignalEvent:done[i] value:value+1];
+    }
+    // A later buffer on the first queue must not overtake its paused wait.
+    id<Metal> tail = [queues[reverse] commandBuffer];
+    id<Metal> last = [device newBufferWithLength:Bytes options:0];
+    CHECK(tail && [last contents]);
+    copy(tail, dst[reverse], last);
+    [cmd[reverse] commit];
+    [tail commit];
+    [cmd[1-reverse] commit];
+    BOOL ok = [done[0] waitUntilSignaledValue:value+1 timeoutMS:10000] &&
+              [done[1] waitUntilSignaledValue:value+1 timeoutMS:10000];
+    if (!ok) {
+        // Release both waits before reporting the failure on older hosts.
+        [ready[0] setSignaledValue:value];
+        [ready[1] setSignaledValue:value];
+    }
+    CHECK(ok);
+    for (unsigned i = 0; i < 2; i++) {
+        [cmd[i] waitUntilCompleted];
+        CHECK([cmd[i] status] == 4 && [ready[i] signaledValue] == value);
+        CHECK(!memcmp([dst[i] contents], [src[1-i] contents], Bytes));
+    }
+    [tail waitUntilCompleted];
+    CHECK([tail status] == 4 && !memcmp([last contents], [src[1-reverse] contents], Bytes));
+    CHECK(scheduled == 1 && completed == 1);
+    return 0;
 }
 
 static int placement(id<Metal> device, SizeAndAlign block) {
@@ -209,6 +267,9 @@ int main(void) {
         CHECK(!dispatch_semaphore_wait(notified, dispatch_time(0, 5000000000ll)));
         CHECK(heard == base+2 && [alias signaledValue] == base+2);
         puts("PASS MTLSharedEvent timeout, 64-bit value, handle and listener");
+        CHECK(!exchange(device, NO));
+        CHECK(!exchange(device, YES));
+        puts("PASS reciprocal events between encoders, both commit orders, queue order and handlers");
     }
     return 0;
 }

@@ -1,5 +1,5 @@
 // Events: queues and the program wait for each other with a number that only grows.
-// Waiting happens before a whole command buffer, signalling after it.
+// Command buffers publish and observe these values between encoder submissions.
 #import "mtl.h"
 @implementation MTLSharedEventListener
 - (id)initWithDispatchQueue:(dispatch_queue_t)q { if ((self = [super init])) { _queue = q; if (q) dispatch_retain(q); else _queue = dispatch_queue_create("anyos.mxe.metal.event", NULL); } return self; } - (id)init { return [self initWithDispatchQueue:NULL]; }

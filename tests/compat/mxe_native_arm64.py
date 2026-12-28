@@ -144,10 +144,11 @@ def metal_motion(guest, mode="animate"):
 
 def metal_events(guest):
     out = guest.command("mxe run /System/mxe/tests/metal-events-arm64", 150)
-    for name in (b"heap placement offsets", b"automatic heap reuses", b"MTLHeap", b"MTLEvent", b"MTLSharedEvent"):
+    for name in (b"heap placement offsets", b"automatic heap reuses", b"MTLHeap", b"MTLEvent",
+                 b"MTLSharedEvent", b"reciprocal events between encoders"):
         if b"PASS " + name not in out:
             raise RuntimeError(f"missing {name.decode()} result")
-    print("PASS MTLHeap placement, aliasing, MTLEvent and MTLSharedEvent", flush=True)
+    print("PASS MTLHeap placement, aliasing, MTLEvent, MTLSharedEvent and reciprocal encoder events", flush=True)
 
 
 def exercise(guest, args):
@@ -166,13 +167,25 @@ def exercise(guest, args):
     if args.metal_features:
         out = guest.command("mxe run /System/mxe/tests/metal-features-arm64", 150)
         for name in (b"MTLIndirectCommandBuffer", b"MTLArgumentEncoder", b"PASS indirect dispatch",
-                     b"PASS argument encoders", b"PASS compute ICB", b"PASS render ICB",
+                     b"PASS argument encoders", b"PASS compute ICB groups", b"PASS render ICB",
+                     b"PASS compute ICB replay across a CPU event",
+                     b"PASS GPU-generated indirect draws", b"PASS GPU-generated indirect dispatch",
                      b"PASS texture and sampler tables", b"PASS mixed and nested arguments",
                      b"PASS three-level arguments", b"PASS texture arrays", b"PASS nested sampler",
                      b"PASS threadgroup memory and atomics"):
             match = re.search(name + rb"[^\r\n]+", out)
             if not match:
                 raise RuntimeError(f"missing Metal feature probe {name.decode()}")
+            print(match[0].decode(), flush=True)
+    if args.metal_formats:
+        out = guest.command("mxe run /System/mxe/tests/metal-formats-arm64", 180, expected_status=0)
+        for marker in (b"PASS compute RGBA16Float", b"PASS compute RGBA32Float",
+                       b"PASS compute BGR10A2Unorm", b"PASS compute BGR10A2View",
+                       b"PASS MRT 1x", b"PASS MRT 4x",
+                       b"BGRA10_XR format 552 available="):
+            match = re.search(marker + rb"[^\r\n]+", out)
+            if not match:
+                raise RuntimeError(f"missing Metal format probe {marker.decode()}")
             print(match[0].decode(), flush=True)
     if args.metal_events:
         metal_events(guest)
@@ -209,6 +222,7 @@ def main():
     cli.add_argument("--metal-window", action="store_true", help="check the CAMetalLayer image on the desktop")
     cli.add_argument("--metal-motion", action="store_true", help="time CADisplayLink across a window resize")
     cli.add_argument("--metal-profile", action="store_true", help="compare full and cached Orbit drawing")
+    cli.add_argument("--metal-formats", action="store_true", help="verify compute texture formats, MRT and MSAA resolve")
     cli.add_argument("--metal-features", action="store_true", help="verify compute ICBs, indirect dispatch and argument encoders")
     cli.add_argument("--metal-events", action="store_true", help="test heap allocations and Metal event ordering")
     cli.add_argument("--screenshot", type=Path, help="save a PNG of the Metal window")

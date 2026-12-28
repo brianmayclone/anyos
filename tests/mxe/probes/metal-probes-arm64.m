@@ -13,7 +13,7 @@ typedef struct { NSUInteger size, align; } SizeAndAlign;
 @property NSUInteger usage, resourceOptions, hazardTrackingMode;
 @end
 @interface MTLHeapDescriptor : NSObject
-@property NSUInteger type, size, storageMode;
+@property NSUInteger type, size, storageMode, hazardTrackingMode;
 @end
 @protocol Metal <NSObject>
 - (id)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e;
@@ -24,6 +24,14 @@ typedef struct { NSUInteger size, align; } SizeAndAlign;
 - (id)computeCommandEncoder;
 - (id)computeCommandEncoderWithDispatchType:(NSUInteger)t;
 - (NSUInteger)dispatchType;
+- (id)newSharedEvent;
+- (void)encodeSignalEvent:(id)e value:(uint64_t)v;
+- (void)encodeWaitForEvent:(id)e value:(uint64_t)v;
+- (void)setSignaledValue:(uint64_t)v;
+- (uint64_t)signaledValue;
+- (BOOL)waitUntilSignaledValue:(uint64_t)v timeoutMS:(uint64_t)ms;
+- (id)blitCommandEncoder;
+- (void)copyFromBuffer:(id)from sourceOffset:(NSUInteger)s toBuffer:(id)to destinationOffset:(NSUInteger)d size:(NSUInteger)n;
 - (id)newFence;
 - (void)updateFence:(id)f;
 - (void)waitForFence:(id)f;
@@ -161,6 +169,90 @@ static int synchronization(M device, M queue) {
                (unsigned long)hazards, errors[1] ? "incorrect" : errors[0] ? "difference" : "inconclusive");
         REQUIRE(!errors[1]);
     }
+    return 0;
+}
+
+static NSString *const handoffSource = @R"(
+#include <metal_stdlib>
+using namespace metal;
+kernel void fill(device uint *words [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    words[i] = 0x31a50000u + i * 7u;
+}
+)";
+
+// A CPU-released gate makes an intermediate signal observable. Always open
+// it after the bounded wait, even if the implementation batches all waits
+// at the beginning of a command buffer.
+static int handoff(M device, M queue) {
+    enum { Words = 256, Bytes = Words * 4, Untracked = 1 << 8 };
+    M lib = compile(device, handoffSource);
+    REQUIRE(lib);
+    M state = pipeline(device, [lib newFunctionWithName:@"fill"]);
+    REQUIRE(state);
+    SizeAndAlign block = [device heapBufferSizeAndAlignWithLength:Bytes options:Untracked];
+    REQUIRE(block.align && block.size >= Bytes);
+    NSUInteger stride = (block.size + block.align - 1) / block.align * block.align;
+    MTLHeapDescriptor *d = [MTLHeapDescriptor new];
+    d.type = 1;
+    d.storageMode = 0;
+    d.hazardTrackingMode = 1;
+    d.size = 3 * stride;
+    M heap = [device newHeapWithDescriptor:d];
+    M guard = [heap newBufferWithLength:Bytes options:Untracked offset:0];
+    M mid = [heap newBufferWithLength:Bytes options:Untracked offset:stride];
+    M dst = [heap newBufferWithLength:Bytes options:Untracked offset:2*stride];
+    REQUIRE([guard contents] && [mid contents] && [dst contents]);
+    REQUIRE([mid heapOffset] == stride && [dst heapOffset] == 2*stride);
+    memset([guard contents], 0x55, Bytes);
+    uint32_t expected[Words], untouched[Words];
+    for (unsigned i = 0; i < Words; ++i) expected[i] = 0x31a50000u + i*7u;
+    memset(untouched, 0x33, Bytes);
+
+    enum { WithFence, WithoutFence, Split, Inline };
+    for (unsigned mode = WithFence; mode <= Inline; mode++) {
+        memset([mid contents], 0xaa, Bytes);
+        memcpy([dst contents], untouched, Bytes);
+        M first = [queue commandBuffer], second = mode == Split ? [queue commandBuffer] : first;
+        M fence = [device newFence], ready = [device newSharedEvent], gate = [device newSharedEvent];
+        REQUIRE(first && second && fence && ready && gate);
+        M producer = [first computeCommandEncoder];
+        [producer setComputePipelineState:state];
+        [producer setBuffer:mid offset:0 atIndex:0];
+        [producer dispatchThreads:(Extent){Words,1,1} threadsPerThreadgroup:(Extent){32,1,1}];
+        if (mode == WithFence) [producer updateFence:fence];
+        [producer endEncoding];
+        if (mode >= Split) {
+            [first encodeSignalEvent:ready value:1];
+            [second encodeWaitForEvent:gate value:1];
+        }
+        M consumer = [second blitCommandEncoder];
+        if (mode == WithFence) [consumer waitForFence:fence];
+        [consumer copyFromBuffer:mid sourceOffset:0 toBuffer:dst destinationOffset:0 size:Bytes];
+        [consumer endEncoding];
+
+        [first commit];
+        if (mode == Split) [second commit];
+        if (mode >= Split) {
+            BOOL signaled = [ready waitUntilSignaledValue:1 timeoutMS:2000];
+            BOOL visible = signaled && !memcmp([mid contents], expected, Bytes);
+            BOOL blocked = signaled && !memcmp([dst contents], untouched, Bytes);
+            [gate setSignaledValue:1];
+            printf("HANDOFF event %s ready_before_gate=%d", mode == Split ? "split" : "inline", signaled);
+            if (signaled) printf(" producer_visible=%d consumer_blocked=%d\n", visible, blocked);
+            else puts(" timeout, intermediate bytes not inspected");
+            REQUIRE(signaled && visible && blocked);
+        }
+        [first waitUntilCompleted];
+        [second waitUntilCompleted];
+        REQUIRE([first status] == 4 && [second status] == 4);
+        if (mode >= Split) REQUIRE([ready signaledValue] == 1);
+        for (unsigned i = 0; i < Bytes; i++) REQUIRE(((uint8_t *)[guard contents])[i] == 0x55);
+        BOOL correct = !memcmp([mid contents], expected, Bytes) && !memcmp([dst contents], expected, Bytes);
+        if (mode <= WithoutFence)
+            printf("HANDOFF compute-blit fence=%d correct=%d guard=1\n", mode == WithFence, correct);
+        if (mode != WithoutFence) REQUIRE(correct);
+    }
+    puts("HANDOFF final 256 words and placement guard intact for synchronized cases");
     return 0;
 }
 
@@ -346,10 +438,11 @@ int main(int argc, char **argv) {
         BOOL ran = NO;
 #define PROBE(name, expression) if (all || !strcmp(selected, name)) { ran = YES; status |= (expression); fflush(stdout); }
         PROBE("sync", synchronization(device, queue))
+        PROBE("handoff", handoff(device, queue))
         PROBE("heap", heapProbe(device))
         PROBE("mixed", mixed(device, queue))
         PROBE("nested", nested(device, queue))
-        if (!ran) { fprintf(stderr, "expected sync, heap, mixed, nested or all\n"); return 2; }
+        if (!ran) { fprintf(stderr, "expected sync, handoff, heap, mixed, nested or all\n"); return 2; }
         return status;
     }
 }

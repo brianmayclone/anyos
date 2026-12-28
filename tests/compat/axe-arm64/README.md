@@ -154,6 +154,32 @@ foreground pixels with the expected colours. It allows up to 0.1% to
 differ at edges. The star field and gradient are excluded. This checks
 one software-rendered frame at the stock display scale.
 
+### Compute texture formats, multiple render targets and MSAA
+
+The `--metal` examples build includes `metal-formats-arm64`. Run it
+directly with the staged host or use the opt-in guest check.
+
+```sh
+"$dest/bin/mxe-host" "$dest/tests/metal-formats-arm64"
+python3 -B tests/compat/mxe_native_arm64.py --metal-formats --kernel "$KERNEL" \
+  --image build/arm64/mxe-metal.img --log build/arm64/formats.serial
+```
+
+For RGBA16Float, RGBA32Float and BGR10A2Unorm (94), dispatch a mirror
+and channel swap, then undo the swap in place. Compare 128 shader values
+and the raw texture bytes after each dispatch. This covers `read`, `write`
+and `read_write` on standalone 2D textures. If the driver only allows
+RGB10A2 storage writes, MXE uses a compatible view and swaps R and B in
+the shader. A second packed-format pass writes through a BGR10A2 view
+of an RGB10A2 texture and verifies the bytes on the underlying texture.
+The probe reports allocation of BGRA10_XR (552) separately.
+MXE currently lacks the extended-range encoding for that format.
+
+The render check writes RGBA16Float and RGBA32Float in one pass. It checks
+both targets at 1× and resolves both at 4×. The red values from sample IDs
+0 through 3 in the first target average to 0.625. Selecting any one sample
+would fail the byte comparison.
+
 ### Animation, resize and queue synchronization
 
 The same `--metal` examples build includes a moving moon and a separate
@@ -190,7 +216,11 @@ For the event check, the reader queue is submitted first.
 An MTLSharedEvent from the CPU releases the writer, an MTLEvent orders
 the reader after the writer, and a listener reports completion through
 a shared handle. The test compares 4096 bytes after the two blits.
-The event checks cover same-process handles and whole-command-buffer ordering.
+Two more command buffers each signal a shared event after producing data,
+wait for the other event, then copy the other queue's data. Test both commit
+orders, verify a following buffer cannot overtake the wait and count one
+scheduled and one completion callback on a buffer split into several Vulkan
+submissions. All handles are local to the same process.
 See the optional probes for the separate fence and barrier comparisons.
 
 ### Profiling drawing and checking indirect APIs
@@ -228,8 +258,22 @@ program. Stage the matching mxe-host and Metal framework together.
 * Dispatch four threadgroups through a normal indirect buffer at a nonzero
   offset. Verify all 64 results and a guard word, first with a manually
   encoded address table and then with descriptor and reflected encoders.
+* Produce ordinary indirect argument records in a compute encoder, then
+  consume them from subsequent compute and render encoders without CPU
+  readback. For a 3×2×2 indirect dispatch, verify all 48 invocations see
+  6×4×2 threads. Check a direct 5×3×1 grid with partial groups and an
+  indirect dispatch with zero groups along one axis against untouched
+  guard words. A direct grid reports its requested dimensions, while an
+  indirect grid uses Vulkan's group count and specialized group size.
+* Render two instances, an indexed draw with a negative base vertex and
+  an empty draw from three records in the same GPU-written buffer. Check
+  all 256 pixels, including the strip reserved for the zero-instance draw.
 * Replay compute ICBs with explicit and inherited bindings. Exercise both
   thread and threadgroup dispatch, range selection and command reset.
+  Replay one inherited ICB on either side of a shared event. After the
+  first 16 results become visible, update the input on the CPU and signal
+  the event to release the next encoder. Verify both sets of results and
+  the guard words.
 * Verify all 256 pixels of a render target containing a direct draw, an
   indexed draw, an inherited draw and an untouched clear strip.
 * Bind a texture and sampler table with sparse IDs to compute and fragment
