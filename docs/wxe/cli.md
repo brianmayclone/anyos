@@ -390,3 +390,29 @@ application support.
 
 It should not be required for the first console acceptance, but planning it now
 keeps WXE parallel to LXE's app surface.
+
+## Ctrl+C and closing the window
+
+Ctrl+C in a terminal goes to every Windows console program in it. Programs with
+windows are not part of the console. Started directly with `wxe run`, they end
+with Ctrl+C as before.
+
+- The handlers of `SetConsoleCtrlHandler` run in a thread of their own, the
+  latest first, until one returns TRUE. Without one the program ends with
+  0xC000013A. A read from the console ends without data
+  (`ERROR_OPERATION_ABORTED`).
+- `SetConsoleCtrlHandler(NULL, TRUE)` ignores Ctrl+C, and children inherit it.
+  Without `ENABLE_PROCESSED_INPUT` it is an ordinary key.
+- `GenerateConsoleCtrlEvent` reaches the programs of the same terminal and user,
+  or one group of them (`CREATE_NEW_PROCESS_GROUP`). Without a terminal it only
+  reaches the caller's own group and its children.
+  A program with limits, such as one with a restricted token, only reaches
+  programs with the same limits and otherwise gets `ERROR_ACCESS_DENIED`.
+- When the window, tab or pane closes, programs get CTRL_CLOSE_EVENT and up to
+  5 seconds.
+
+Unlike on Windows, a handler that has been busy for 5 seconds no longer protects
+its program from the next Ctrl+C. CTRL_LOGOFF_EVENT and CTRL_SHUTDOWN_EVENT are
+not sent.
+
+`tests/compat/build-pe-console-events.sh` builds the test for 32 and 64 bit.

@@ -526,8 +526,9 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
     const u32 detached = 8, new_console = 16; // DETACHED_PROCESS, CREATE_NEW_CONSOLE
+    const u32 new_group = 0x200; // CREATE_NEW_PROCESS_GROUP
     const u32 suspended = 4;
-    u32 allowed = 0x08000000u | PRIORITY_CLASSES | unicode_environment | detached | new_console | suspended;
+    u32 allowed = 0x08000000u | PRIORITY_CLASSES | unicode_environment | detached | new_console | new_group | suspended;
     const StartupAttributes *attributes = NULL;
 #ifdef _WIN64
     const u32 protected = 0x40000; // CREATE_PROTECTED_PROCESS
@@ -745,6 +746,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     mode |= 64; // the result also carries a kernel handle
 #endif
     if (flags & 4) mode |= 128; // CREATE_SUSPENDED
+    if (flags & 0x200) mode |= 0x40000; // CREATE_NEW_PROCESS_GROUP
 #ifdef _M_IX86
     u16 system[512];
     app = redirect_system(app, wide, system, 512);

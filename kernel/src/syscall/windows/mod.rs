@@ -21,6 +21,7 @@ mod atoms;
 pub(crate) mod background;
 mod codepage;
 pub(crate) mod console;
+pub(crate) mod console_events;
 mod trace;
 #[cfg(target_arch = "x86_64")]
 mod durations;
@@ -152,6 +153,7 @@ const WXE_PRIV_CONSOLE_OPEN: u32 = 0x0217;
 const WXE_PRIV_CONSOLE_CLOSE: u32 = 0x0218;
 const WXE_PRIV_CONSOLE_KEYS: u32 = 0x0219;
 const WXE_PRIV_CONSOLE_PROCESSES: u32 = 0x0328;
+const WXE_PRIV_CONSOLE_EVENTS: u32 = 0x032f;
 const WXE_PRIV_GET_STARTUP_INFO_W: u32 = 0x0220;
 const WXE_PRIV_GET_ENV_VAR_W: u32 = 0x0221;
 const WXE_PRIV_SET_ENV_VAR_W: u32 = 0x0222;
@@ -284,6 +286,7 @@ struct WxeProcessState {
     startup_show: Option<u8>,
     /// The first thread opens a console window before the program runs.
     new_console: Option<console::Streams>,
+    events: console_events::State,
     // Import indices belong to one process and reset on process creation.
     stub_counts: Vec<core::sync::atomic::AtomicU32>,
     nt_build: u32,
@@ -389,6 +392,7 @@ pub fn register_process(init: WxeProcessInit) {
         execution_temp,
         startup_show: None,
         new_console: None,
+        events: Default::default(),
         stub_counts,
         nt_build: init.nt_build,
         language: init.language,
@@ -549,6 +553,7 @@ fn detach_process(pd: u64) -> Remains {
     {
         services::cleanup(pd);
         console::cleanup(pd);
+        console_events::cleanup(pd);
         crate::task::jobs::cleanup(pd);
         debugger::process_ended(pd);
         handles::record_times(pd);
@@ -1335,6 +1340,7 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_CLOSE => return console::close(),
         WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
         WXE_PRIV_CONSOLE_PROCESSES => return console::processes(a1, a2 as u32),
+        WXE_PRIV_CONSOLE_EVENTS => return console_events::dispatch(a1 as u32, a2 as u32, a3 as u32),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
         WXE_PRIV_GET_ENV_VAR_W => return crt::wxe_get_env_var_w(a1, a2, a3),
         WXE_PRIV_SET_ENV_VAR_W => return crt::wxe_set_env_var_w(a1, a2),
@@ -3389,7 +3395,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
     // Bit 14 gives a console program a window of its own. Bit 15 leaves its
     // redirected standard streams as they are.
     // Bits 16 and 17 request the idle (1), below-normal (2) or normal (3) class.
-    if mode & !0x3ffff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
+    // Bit 18 begins a new process group.
+    if mode & !0x7ffff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
         || restrict::spawn_forbidden()
     {
         return 0;
@@ -3521,7 +3528,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: Option<(
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
             (mode & 512 != 0).then_some((mode >> 10 & 15) as u8),
             (mode & 0x4000 != 0).then_some(
-                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }), service)
+                if mode & 0x8000 != 0 { console::Streams::KeepRedirected } else { console::Streams::Replace }), service,
+            mode & 0x40000 != 0)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio, service);

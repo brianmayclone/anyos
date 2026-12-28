@@ -9,6 +9,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "callers", run: callers },
         TestCase { name: "kinds", run: kinds },
         TestCase { name: "names", run: names },
+        TestCase { name: "console events", run: console_events },
     ],
 };
 
@@ -59,4 +60,8 @@ fn names(ctx: &mut TestContext) {
     // open --choose takes 14 bytes, /….txt five, the terminator one.
     ctx.expect_true(command(&long(4096 - 20), false, true).is_some_and(|line| line.len() == 4095), "just fits");
     ctx.expect_true(command(&long(4096 - 19), false, true).is_none(), "never cut");
+}
+
+fn console_events(ctx: &mut TestContext) {
+    ctx.expect_true(crate::syscall::windows::console_events::checks::order(), "order, limits and hanging handlers");
 }

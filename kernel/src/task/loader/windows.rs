@@ -182,7 +182,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account, false)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -204,6 +204,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     new_console: Option<crate::syscall::windows::console::Streams>,
     // Runs as this account and not as the one of the creator.
     account: Option<(u16, u16)>,
+    // Begins a process group, see `console_events`.
+    new_group: bool,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -433,6 +435,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
     super::apply_spawn_stdio(tid, stdio);
+    crate::syscall::windows::console_events::begin(pd_phys.as_u64(), info.console, new_group);
     if let Some((files, _)) = inherited {
         files.install(tid);
     }

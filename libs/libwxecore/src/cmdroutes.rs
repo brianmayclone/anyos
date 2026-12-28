@@ -53,7 +53,7 @@ const IMPL: &[(&str, &str)] = &[
     ("GetConsoleOutputCP", "win32:console:output-cp"),
     ("GetConsoleCP", "win32:console:output-cp"),
     ("GetConsoleScreenBufferInfo", "win32:console:screen-info"),
-    ("SetConsoleCtrlHandler", "win32:console:ctrl-handler"),
+    ("SetConsoleCtrlHandler", "forward:wxegdi.dll!SetConsoleCtrlHandler"),
     ("GetConsoleWindow", "win32:console:window"),
     ("SetConsoleTextAttribute", "stub:one"),
     ("SetConsoleTitleW", "stub:one"),
