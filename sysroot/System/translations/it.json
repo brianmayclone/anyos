@@ -5127,6 +5127,7 @@
   "Go to Source": "Vai al codice",
   "Nothing is running": "Nessun processo in esecuzione",
   "Program and Arguments": "Programma e argomenti",
+  "The Makefile was adapted to this version of anyOS.": "Il Makefile è stato adattato a questa versione di anyOS.",
   "The path or the arguments are too long.": "Il percorso o gli argomenti sono troppo lunghi.",
   "Attach to Running Program...": "Collega a programma in esecuzione...",
   "Debug: Attach to Running Program...": "Debug: collega a programma in esecuzione...",

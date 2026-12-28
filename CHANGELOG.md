@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
+
 ## 0.5.7570 (2026-12-28)
 
 Focus: Stabilize. Network, USB and the start on real computers ([how releases follow each other](docs/releases.md)).

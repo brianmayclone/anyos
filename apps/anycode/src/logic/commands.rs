@@ -3308,6 +3308,11 @@ fn execute(task: &tasks::Task, keep_output: bool) {
     s.build_output_buffer.clear();
     s.debug.ended = None;
 
+    let app = s.current_project.as_ref().filter(|p| p.app.is_some());
+    if task.category == tasks::TaskCategory::Build && app.is_some_and(|p| app_project::renew(&p.root)) {
+        s.output.append_line(t("The Makefile was adapted to this version of anyOS."));
+        super::source_control::reload_changed_files();
+    }
     let msg = format!("$ {}", task.display_label);
     s.output.append_line(&msg);
     s.output.show_output();

@@ -1,0 +1,17 @@
+# What an app needs from this repository. Apps made with anyOS Studio load these
+# paths of the commit in /System/share/anyos/libraries.commit, and
+# scripts/with_source.py finds that commit with them. When libanyui_client or one
+# of the others needs a further library, add it in the same commit.
+/libs/app-libraries.txt
+/libs/*_client/
+/libs/stdlib/
+/libs/dynlink/
+/libs/libheap/
+/libs/libwifi/
+/libs/libsyscall/
+/libs/libgpu_abi/
+/libs/libzip/
+/libs/libcompositor/src/title_actions.rs
+/libs/libanyui/src/dpi.rs
+/x86_64-anyos-user.json
+/VERSION

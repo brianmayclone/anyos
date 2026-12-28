@@ -5024,6 +5024,7 @@
   "Go to Source": "Zum Quälltext",
   "Nothing is running": "Es lauft nüt",
   "Program and Arguments": "Programm und Argument",
+  "The Makefile was adapted to this version of anyOS.": "S Makefile isch a die Version vo anyOS aapasst worde.",
   "The path or the arguments are too long.": "Dr Pfad oder d Argument sind z lang.",
   "Attach to Running Program...": "A laufends Programm aahänke...",
   "Debug: Attach to Running Program...": "Debugge: A laufends Programm aahänke...",
