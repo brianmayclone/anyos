@@ -608,6 +608,48 @@ API int GdipCreateRegionRectI(const int *, void **);
 API int GdipCombineRegionRectI(void *, const int *, int);
 API int GdipSetClipRegion(void *, void *, int);
 API int GdipDeleteRegion(void *);
+API int GdipAddPathEllipseI(void *, int, int, int, int);
+API int GdipCreateRegionPath(void *, void **);
+API int GdipCloneRegion(void *, void **);
+API int GdipTranslateRegionI(void *, int, int);
+API int GdipFillRegion(void *, void *, void *);
+API int GdipIsVisiblePathPointI(void *, int, int, void *, int *);
+API int GdipIsVisibleRegionPointI(void *, int, int, void *, int *);
+API int GdipIsVisibleRegionPoint(void *, float, float, void *, int *);
+API int GdipIsVisibleRegionRectI(void *, int, int, int, int, void *, int *);
+API int GdipIsVisibleRegionRect(void *, float, float, float, float, void *, int *);
+API int GdipIsVisiblePointI(void *, int, int, int *);
+API int GdipIsVisibleRectI(void *, int, int, int, int, int *);
+
+static void path_region(void *g, void *brush) {
+    void *path, *region, *copy;
+    int hit;
+    // Alternate fill leaves the small central ellipse empty.
+    CHECK(317, !GdipCreatePath(0, &path) && !GdipAddPathEllipseI(path, 8, 4, 64, 32));
+    CHECK(318, !GdipAddPathEllipseI(path, 32, 12, 16, 16));
+    CHECK(319, !GdipIsVisiblePathPointI(path, 16, 20, g, &hit) && hit);
+    CHECK(320, !GdipIsVisiblePathPointI(path, 40, 20, g, &hit) && !hit);
+    CHECK(321, !GdipCreateRegionPath(path, &region) && !GdipDeletePath(path));
+    CHECK(322, !GdipCloneRegion(region, &copy) && !GdipTranslateRegionI(copy, 12, 0));
+    CHECK(323, !GdipIsVisibleRegionPointI(region, 16, 20, 0, &hit) && hit);
+    CHECK(324, !GdipIsVisibleRegionPointI(copy, 16, 20, g, &hit) && !hit);
+    CHECK(325, !GdipIsVisibleRegionPoint(region, 8.5f, 4.5f, g, &hit) && !hit);
+    CHECK(326, !GdipIsVisibleRegionRectI(region, 38, 18, 4, 4, g, &hit) && !hit);
+    CHECK(327, !GdipIsVisibleRegionRect(region, 3.5f, 18, 8, 4, 0, &hit) && hit);
+    CHECK(328, !GdipDeleteRegion(region) && !GdipGraphicsClear(g, 0xffffffff));
+    CHECK(329, !GdipFillRegion(g, brush, copy));
+    CHECK(330, pixels[20][28] == 0xffff0000 && pixels[20][52] == 0xffffffff);
+    CHECK(331, !GdipSetClipRegion(g, copy, 0) && !GdipDeleteRegion(copy));
+    CHECK(332, !GdipIsVisibleRectI(g, 16, 18, 8, 4, &hit) && hit);
+    CHECK(333, !GdipIsVisibleRectI(g, 50, 18, 4, 4, &hit) && !hit);
+    for (int y = 1; y < H; y += 3)
+        for (int x = 1; x < W; x += 3) {
+            CHECK(334, !GdipIsVisiblePointI(g, x, y, &hit));
+            CHECK(335, !!hit == (pixels[y][x] == 0xffff0000));
+        }
+    CHECK(336, !GdipResetClip(g));
+}
+
 API int GdipCreateImageAttributes(void **);
 API int GdipSetImageAttributesColorMatrix(void *, U, int, const float *, const float *, U);
 API int GdipDisposeImageAttributes(void *);
@@ -802,6 +844,7 @@ void mainCRTStartup(void) {
     curved_clip(g, brush);
     winding(g);
     transformed(g, brush, pen);
+    path_region(g, brush);
     region_colors(g, brush);
 
     // Like windows_gdip_text.c, allow different glyph outlines but require

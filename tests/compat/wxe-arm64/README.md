@@ -191,6 +191,11 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The path-region probe builds two nested ellipses with alternate fill.
+It deletes the path, translates a cloned region and checks points and
+rectangles inside the ring, in its hole and across its edge. After freeing
+the region, it compares clip visibility with the filled bitmap on a grid.
+
 The ARM64 virtual printer accepts `CreateDCW(L"WINSPOOL", L"anyOS EMF", 0, 0)`.
 StartDocW requires an explicit new output filename in DOCINFOW and no
 datatype or flags. StartPage records one A4 page at 96 dpi. Select drawing

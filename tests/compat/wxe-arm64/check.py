@@ -195,6 +195,9 @@ IMPORTS = {
             GdipGetCellDescent GdipGetLineSpacing
             GdipSaveImageToStream GdipLoadImageFromStream
             GdipCreateRegionRectI GdipCombineRegionRectI GdipSetClipRegion GdipDeleteRegion
+            GdipAddPathEllipseI GdipCreateRegionPath GdipCloneRegion GdipTranslateRegionI GdipFillRegion
+            GdipIsVisiblePathPointI GdipIsVisibleRegionPointI GdipIsVisibleRegionPoint
+            GdipIsVisibleRegionRectI GdipIsVisibleRegionRect GdipIsVisiblePointI GdipIsVisibleRectI
             GdipCreateImageAttributes GdipSetImageAttributesColorMatrix GdipDisposeImageAttributes
             GdipCreateMatrix GdipScaleMatrix GdipRotateMatrix GdipTranslateMatrix
             GdipSetWorldTransform GdipResetWorldTransform GdipDeleteMatrix
