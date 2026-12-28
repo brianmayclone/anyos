@@ -81,7 +81,7 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 <a id="d3401-i219-0.5.7497"></a>
 ### Intel I219-LM in Fujitsu D3401-H1, Core i7-6700
 
-The driver takes the adapter over from Intel AMT. Link, address from DHCP and answers to ping work: 260 of 260 pings answered over the internet, the slowest after 100 ms. Not tried: large downloads, speed, start after the power was off.
+The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, at 108 MB/s, and at 63 MB/s after the power had been off. Not tried: many hours of use, sleep.
 
 - **Device ID** `8086:15B7` (PCI)
 - **Owner** Rented computer
@@ -197,7 +197,7 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 <a id="d3401-boot-0.5.7497"></a>
 ### Fujitsu D3401-H1, Core i7-6700
 
-Installed 0.5.7495 with the kernel of 0.5.7497, started with the old BIOS from the first SSD. The computer has no screen, so the desktop was not seen.
+Installed 0.5.7495 with the kernel of 0.5.7497, started with the old BIOS from the first SSD, also after the power had been off. Ran for eleven minutes, then we ended it. The computer has no screen, so the desktop was not seen.
 
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result
