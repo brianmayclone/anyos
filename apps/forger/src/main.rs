@@ -132,9 +132,9 @@ fn main() {
         canvas_w,
         canvas_h
     );
-    let fps_log = opts.split_whitespace().any(|arg| arg == "--fps-log");
+    let fps_log = options::has(opts, "--fps-log");
     gl::gl_init(canvas_w, canvas_h);
-    if opts.split_whitespace().any(|arg| arg == "--software") {
+    if options::has(opts, "--software") {
         gl::set_hw_backend(false);
     }
     // apply_settings brings the picture to its size.
