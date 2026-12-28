@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from typing import NamedTuple
 
 from build_axe import acquire
 from build_axe_tree import NDK, keep, key, run
@@ -42,9 +43,24 @@ VENUS = (SHARED / "venus.patch", SHARED / "wake.patch", SHARED / "lost.patch", S
          RUNTIME / "pictures.patch", RUNTIME / "venus/pictures.patch")
 VENUS_FILES = (SHARED / "vn_renderer_lxe.c", *(RUNTIME / "venus" / name for name in (
     "vn_android_axe.c", "vn_pictures.c", "vn_pictures.h", "vn_unpack.c", "vn_unpack.h", "unpack_etc2.comp")))
-PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.2", "packaging==25.0")
+PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.3", "packaging==25.0")
 # Program and the Debian or Ubuntu package it comes from.
 TOOLS = {"m4": "m4", "bison": "bison", "flex": "flex", "glslangValidator": "glslang-tools"}
+
+
+class Processor(NamedTuple):
+    """What the tools call the processor that Android runs on."""
+    name: str
+    backend: str  # of LLVM
+    architecture: str  # for LLVM_TARGET_ARCH
+
+    @property
+    def triple(self):
+        return f"{self.name}-unknown-linux-android34"
+
+
+X86_64 = Processor("x86_64", "X86", "X86_64")
+ARM64 = Processor("aarch64", "AArch64", "AArch64")
 
 
 def unpack(archive, target, *folders):
@@ -82,14 +98,14 @@ def tools(work):
     return env
 
 
-def llvm(cache, toolchain, jobs, work, out):
+def llvm(cache, toolchain, jobs, work, out, cpu):
     source, build = work / "llvm", work / "llvm-build"
     unpack(acquire(cache, LLVM), source, "llvm", "cmake", "third-party")
     off = ("ENABLE_ZLIB", "ENABLE_ZSTD", "ENABLE_LIBXML2", "ENABLE_LIBEDIT", "ENABLE_RTTI", "ENABLE_ASSERTIONS",
            "INCLUDE_TESTS", "INCLUDE_EXAMPLES", "INCLUDE_BENCHMARKS", "INCLUDE_DOCS", "BUILD_TOOLS", "BUILD_UTILS")
     run("cmake", "-S", source / "llvm", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-        f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", f"-DCMAKE_INSTALL_PREFIX={out}", "-DLLVM_TARGETS_TO_BUILD=X86", "-DLLVM_TARGET_ARCH=X86_64",
-        "-DLLVM_HOST_TRIPLE=x86_64-unknown-linux-android34", "-DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-unknown-linux-android34",
+        f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", f"-DCMAKE_INSTALL_PREFIX={out}", f"-DLLVM_TARGETS_TO_BUILD={cpu.backend}", f"-DLLVM_TARGET_ARCH={cpu.architecture}",
+        f"-DLLVM_HOST_TRIPLE={cpu.triple}", f"-DLLVM_DEFAULT_TARGET_TRIPLE={cpu.triple}",
         # llvm-config has to run here, so it must not need Android's libraries.
         "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libstdc++",
         "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
@@ -101,7 +117,7 @@ def llvm(cache, toolchain, jobs, work, out):
     shutil.copyfile(source / "llvm/LICENSE.TXT", out / "LICENSE.TXT")
 
 
-def library(cache, ndk, toolchain, jobs, work, out):
+def library(cache, ndk, toolchain, jobs, work, out, cpu=X86_64):
     if os.getenv("ANYOS_AXE_OFFLINE") == "1":
         raise RuntimeError("offline AXE cache has no lavapipe build")
     env = tools(work)
@@ -113,8 +129,8 @@ def library(cache, ndk, toolchain, jobs, work, out):
     for file in VENUS_FILES:
         shutil.copy2(file, work / "venus/src/virtio/vulkan")
     # Apart, so that a change to the patch does not build it again.
-    name = "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2])
-    compiler = keep(cache, name, lambda work, out: llvm(cache, toolchain, jobs, work, out), name)
+    name = "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2], cpu.name)
+    compiler = keep(cache, name, lambda work, out: llvm(cache, toolchain, jobs, work, out, cpu), name)
     config = compiler / "bin/llvm-config"
     # Only what this build made, never a library of this computer.
     packages, finder = work / "pkgconfig", work / "pkg-config"
@@ -125,8 +141,8 @@ def library(cache, ndk, toolchain, jobs, work, out):
     flags = f"['-static-libstdc++', '-Wl,-Bsymbolic', '-Wl,--gc-sections', '-Wl,--exclude-libs,{hidden}']"
     cross = work / "cross.ini"
     cross.write_text(f"""[binaries]
-c = '{ndk}/x86_64-linux-android34-clang'
-cpp = '{ndk}/x86_64-linux-android34-clang++'
+c = '{ndk}/{cpu.name}-linux-android34-clang'
+cpp = '{ndk}/{cpu.name}-linux-android34-clang++'
 ar = '{ndk}/llvm-ar'
 strip = '{ndk}/llvm-strip'
 llvm-config = '{config}'
@@ -138,8 +154,8 @@ c_link_args = {flags}
 cpp_link_args = {flags}
 [host_machine]
 system = 'android'
-cpu_family = 'x86_64'
-cpu = 'x86_64'
+cpu_family = '{cpu.name}'
+cpu = '{cpu.name}'
 endian = 'little'
 """)
     quiet = dict(env=env, stdout=subprocess.DEVNULL)
@@ -176,9 +192,9 @@ endian = 'little'
     (licenses / "libdrm.txt").write_text(next(c for c in re.findall(r"/\*.*?\*/", text, re.S) if "Permission is" in c) + "\n")
 
 
-def name():
+def name(cpu=X86_64):
     """Of the cache entry: everything that decides about its content."""
-    return "lavapipe-" + key(Path(__file__), *PATCHES, *VENUS, *VENUS_FILES, NDK[2])
+    return "lavapipe-" + key(Path(__file__), *PATCHES, *VENUS, *VENUS_FILES, NDK[2], cpu.name)
 
 
 def main():

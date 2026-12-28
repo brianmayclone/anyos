@@ -17,6 +17,7 @@ import tempfile
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import build_axe_lavapipe as lavapipe
 import build_axe_tree as shared
 from build_axe import D8, acquire
 
@@ -67,14 +68,28 @@ def compiler(kept, work):
     (resources / "lib").mkdir(parents=True)
     (resources / "include").symlink_to(Path(found) / "include")
     (resources / "lib/linux").symlink_to(kept / NDK_ROOT / "lib/clang/18/lib/linux")
-    file = work / "bin/aarch64-linux-android34-clang++"
-    file.parent.mkdir()
-    file.write_text(f'''#!/bin/sh
-exec clang++ --target=aarch64-linux-android34 --sysroot="{kept / NDK_ROOT}/sysroot" -resource-dir "{resources}" \\
-  -stdlib=libc++ -fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind -L"{resources}/lib/linux/aarch64" "$@"
+    folder = work / "bin"
+    folder.mkdir()
+    for name, library in (("clang", ""), ("clang++", "-stdlib=libc++")):
+        file = folder / f"aarch64-linux-android34-{name}"
+        file.write_text(f'''#!/bin/sh
+exec {name} --target=aarch64-linux-android34 --sysroot="{kept / NDK_ROOT}/sysroot" -resource-dir "{resources}" \\
+  --start-no-unused-arguments {library} -fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind \\
+  -L"{resources}/lib/linux/aarch64" --end-no-unused-arguments "$@"
 ''')
-    file.chmod(0o755)
-    return file.parent
+        file.chmod(0o755)
+    for name in ("llvm-ar", "llvm-ranlib", "llvm-strip"):
+        found = shutil.which(name)
+        if not found:
+            raise SystemExit(f"AXE: {name} is missing, it comes with the package llvm")
+        (folder / name).symlink_to(found)
+    return folder
+
+
+def graphics(cache, kept, jobs, work, out):
+    print("AXE: building the graphics library", flush=True)
+    tools = compiler(kept, work)
+    lavapipe.library(cache, tools, shared.cmake_toolchain(tools, work, lavapipe.ARM64.name), jobs, work, out, lavapipe.ARM64)
 
 
 def main():
@@ -83,6 +98,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=os.getenv("ANYOS_AXE_CACHE", Path.home() / ".cache/anyos/axe"),
                         help="holds the verified downloads. ANYOS_AXE_OFFLINE=1 forbids further ones")
     parser.add_argument("--sample", action="store_true", help="add the clock of the system image as apps/clock.apk")
+    parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
     if os.uname().machine != "aarch64":
         raise SystemExit("AXE: this builds on an ARM64 computer only")
@@ -94,6 +110,7 @@ def main():
         lambda work, out: android(cache, work, out))
     kept = shared.keep(cache, "arm64-tools-" + shared.key(shared.NDK[2], JDK[2], inspect.getsource(tools)),
                        lambda work, out: tools(cache, work, out))
+    vulkan = shared.keep(cache, lavapipe.name(lavapipe.ARM64), lambda work, out: graphics(cache, kept, args.jobs, work, out))
     with tempfile.TemporaryDirectory(prefix="work-", dir=cache) as tmp:
         work = Path(tmp)
         print("AXE: building the host layer", flush=True)
@@ -102,10 +119,14 @@ def main():
         dest.mkdir(parents=True)
         for part in ("tree", "licenses"):
             shared.link(base / part, dest / part)
+        for driver in vulkan.glob("vulkan.*.so"):
+            shared.copy(driver, dest / "tree/vendor/lib64/hw" / driver.name)
+        for text in (vulkan / "licenses").iterdir():
+            shared.copy(text, dest / "licenses" / f"lavapipe-{text.name}")
         shared.link(work / "layer", dest)
     if args.sample:
         shared.copy(base / "sample.apk", dest / "apps/clock.apk")
-    (dest / "licenses/sources.tsv").write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, shared.NDK, D8, JDK)))
+    (dest / "licenses/sources.tsv").write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, shared.NDK, D8, JDK, *lavapipe.SOURCES)))
     print(f"AXE: {sum(1 for p in dest.rglob('*') if p.is_file())} files ready", flush=True)
 
 

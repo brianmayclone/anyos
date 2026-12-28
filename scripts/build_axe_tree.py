@@ -170,12 +170,12 @@ def link(src, dst):
     shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True, copy_function=one)
 
 
-def cmake_toolchain(ndk, work):
+def cmake_toolchain(ndk, work, cpu="x86_64"):
     """The file that makes CMake build for Android."""
     file = work / "android.cmake"
-    lines = ["set(CMAKE_SYSTEM_NAME Android)", "set(CMAKE_SYSTEM_VERSION 1)", "set(CMAKE_SYSTEM_PROCESSOR x86_64)",
-             f'set(CMAKE_C_COMPILER "{ndk}/x86_64-linux-android34-clang")',
-             f'set(CMAKE_CXX_COMPILER "{ndk}/x86_64-linux-android34-clang++")',
+    lines = ["set(CMAKE_SYSTEM_NAME Android)", "set(CMAKE_SYSTEM_VERSION 1)", f"set(CMAKE_SYSTEM_PROCESSOR {cpu})",
+             f'set(CMAKE_C_COMPILER "{ndk}/{cpu}-linux-android34-clang")',
+             f'set(CMAKE_CXX_COMPILER "{ndk}/{cpu}-linux-android34-clang++")',
              "set(CMAKE_ASM_COMPILER ${CMAKE_C_COMPILER})", "set(CMAKE_POSITION_INDEPENDENT_CODE ON)"]
     lines += [f'set(CMAKE_{tool.upper()} "{ndk}/llvm-{tool}")' for tool in ("ar", "ranlib", "strip")]
     file.write_text("\n".join(lines) + "\n")
