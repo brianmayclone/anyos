@@ -66,6 +66,8 @@ unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
     sys::signal::report_faults();
     #[cfg(target_arch = "aarch64")]
     arm64::require_processor();
+    // Native programs read the size of a page from variables.
+    sys::pages::tell();
     if DEBUG.load(Relaxed) {
         sys::signal::answer_looks();
         if let Some(seconds) = seconds {
