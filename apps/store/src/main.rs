@@ -4,8 +4,7 @@
 
 anyos_std::entry!(main);
 
-#[path = "../../../system/compositor/shared/src/program_start.rs"]
-mod program_start;
+use libdesktop::program_start;
 mod android;
 mod apkg;
 mod art;

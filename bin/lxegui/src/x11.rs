@@ -11,8 +11,7 @@ const ROOT: u32 = 1;
 const VISUAL: u32 = 3;
 static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 
-#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
-mod dock_icon;
+use libdesktop::dock_icon;
 mod background;
 mod buttons;
 mod clipboard;

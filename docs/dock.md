@@ -100,11 +100,11 @@ The change takes effect immediately and applies to the signed-in user.
 | [`starts.rs`](../system/compositor/dock/src/starts.rs) | Slots between the start of a program and its first window |
 | [`starting.rs`](../system/compositor/dock/src/starting.rs) | Hop, what was started, which slot shows it. No drawing |
 | [`pe.rs`](../system/compositor/dock/src/pe.rs) | Icon and name from a Windows program file |
-| [`program_start.rs`](../system/compositor/shared/src/program_start.rs) | Message about a start, used by all sides |
+| [`program_start.rs`](../libs/libdesktop/src/program_start.rs) | Message about a start, used by all sides |
 | [`grouping.rs`](../system/compositor/dock/src/grouping.rs) | When slots join and split, `GROUP_FROM` |
 | [`fan_layout.rs`](../system/compositor/dock/src/fan_layout.rs) | Places of the cards, arrow keys. No drawing |
 | [`fan.rs`](../system/compositor/dock/src/fan.rs) | Window, input, animation and drawing of the cards |
-| [`window_previews.rs`](../system/compositor/shared/src/window_previews.rs) | Exchange with the compositor, used by both sides |
+| [`window_previews.rs`](../libs/libdesktop/src/window_previews.rs) | Exchange with the compositor, used by both sides |
 | [`settings.rs`](../system/compositor/dock/src/settings.rs) | Settings, shared with the Settings app |
 
 The launcher is a slot with the path `/System/compositor/launcher`. It is never

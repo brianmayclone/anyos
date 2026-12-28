@@ -6,8 +6,7 @@ anyos_std::entry!(main);
 #[path = "../../shared/src/marks.rs"]
 #[allow(dead_code)]
 mod marks;
-#[path = "../../shared/src/tray.rs"]
-mod tray;
+use libtraypanel as tray;
 use tray::Popup;
 
 use anyos_std::{format, ipc, net, process, sys, ui::window, String, Vec};

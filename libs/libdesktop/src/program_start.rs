@@ -6,7 +6,6 @@ use anyos_std::{ipc, process};
 pub const STARTED: u32 = 8;
 const MAX_BYTES: usize = 1024;
 
-#[allow(dead_code)]
 pub struct Published(u32);
 
 impl Drop for Published {
@@ -16,7 +15,6 @@ impl Drop for Published {
 }
 
 /// `args` is the command line of the program, with its own name in front.
-#[allow(dead_code)]
 pub fn publish(tid: u32, path: &str, args: &str) -> Option<Published> {
     let bytes = path.len() + 1 + args.len();
     if matches!(tid, 0 | u32::MAX) || path.is_empty() || bytes > MAX_BYTES {
@@ -41,7 +39,6 @@ pub fn publish(tid: u32, path: &str, args: &str) -> Option<Published> {
 }
 
 /// Thread, path and command line.
-#[allow(dead_code)]
 pub fn receive([_, owner, shm, bytes, tid]: [u32; 5]) -> Option<(u32, String, String)> {
     if tid == 0 || !(2..=MAX_BYTES as u32).contains(&bytes) {
         return None;

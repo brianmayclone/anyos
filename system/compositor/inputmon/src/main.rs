@@ -3,8 +3,7 @@
 
 anyos_std::entry!(main);
 
-#[path = "../../shared/src/tray.rs"]
-mod tray;
+use libtraypanel as tray;
 mod power;
 mod power_policy;
 use tray::Popup;

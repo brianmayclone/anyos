@@ -3,8 +3,7 @@
 
 anyos_std::entry!(main);
 
-#[path = "../../shared/src/tray.rs"]
-mod tray;
+use libtraypanel as tray;
 use anyos_std::{
     audio::{self, CaptureSource, InputSource},
     i18n::t,

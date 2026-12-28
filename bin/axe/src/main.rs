@@ -1,8 +1,7 @@
 #![no_std]
 #![no_main]
 anyos_std::entry!(main);
-#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
-mod dock_icon;
+use libdesktop::dock_icon;
 mod ahead;
 mod apps;
 mod camera;

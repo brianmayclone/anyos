@@ -11,7 +11,6 @@ fn size(w: u32, h: u32) -> Option<u32> {
     ((1..=MAX_EDGE).contains(&w) && (1..=MAX_EDGE).contains(&h)).then(|| (w * h + 3) * 4)
 }
 
-#[allow(dead_code)]
 pub struct Published(u32);
 
 impl Drop for Published {
@@ -20,7 +19,6 @@ impl Drop for Published {
     }
 }
 
-#[allow(dead_code)]
 pub fn publish(w: u32, h: u32, argb_le: &[u8]) -> Option<Published> {
     let len = size(w, h)?;
     if argb_le.len() != len as usize - 12 {
@@ -47,7 +45,6 @@ pub fn publish(w: u32, h: u32, argb_le: &[u8]) -> Option<Published> {
     Some(lease)
 }
 
-#[allow(dead_code)]
 pub fn receive([_, tid, shm, w, h]: [u32; 5]) -> Option<alloc::vec::Vec<u32>> {
     let len = size(w, h)?;
     let addr = ipc::shm_map_transfer(shm, tid, len);

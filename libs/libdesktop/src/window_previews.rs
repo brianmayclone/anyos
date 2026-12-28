@@ -28,7 +28,6 @@ fn title_end(title: &str) -> usize {
 }
 
 /// Size of a picture inside the card, never larger than the window itself.
-#[allow(dead_code)]
 pub fn fit(sw: u32, sh: u32, w: u32, h: u32) -> (u32, u32) {
     if sw == 0 || sh == 0 { return (0, 0); }
     if sw <= w && sh <= h { return (sw, sh); }
@@ -42,7 +41,6 @@ pub fn fit(sw: u32, sh: u32, w: u32, h: u32) -> (u32, u32) {
 
 /// Average at most 4 x 4 samples per pixel. The cost depends on the picture
 /// and not on the window, as the desktop is locked meanwhile.
-#[allow(dead_code)]
 pub fn shrink(src: &[u32], sw: u32, sh: u32, dst: &mut [u32], w: u32, h: u32) {
     if (sw as usize).checked_mul(sh as usize).is_none_or(|n| src.len() < n) { return; }
     for y in 0..h {
@@ -64,7 +62,6 @@ pub fn shrink(src: &[u32], sw: u32, sh: u32, dst: &mut [u32], w: u32, h: u32) {
     }
 }
 
-#[allow(dead_code)]
 pub struct Preview {
     pub title: alloc::string::String,
     pub width: u32,
@@ -73,10 +70,8 @@ pub struct Preview {
 }
 
 /// A request in flight. Dropping it releases the region.
-#[allow(dead_code)]
 pub struct Request { shm: u32, map: *mut u32, owners: u32, w: u32, h: u32 }
 
-#[allow(dead_code)]
 impl Request {
     pub fn send(channel: u32, owners: &[u32], w: u32, h: u32) -> Option<Request> {
         let owners = &owners[..owners.len().min(MAX_OWNERS as usize)];
@@ -120,12 +115,10 @@ impl Drop for Request {
 }
 
 /// A window as the compositor sees it: title, width, height and pixels.
-#[allow(dead_code)]
 pub type Source<'a> = (&'a str, u32, u32, &'a [u32]);
 
 /// Fill a region of the Dock. The dimensions come from the command alone,
 /// so nothing the region holds can move a write out of it.
-#[allow(dead_code)]
 pub fn answer<'a>([_, dock, shm, owners, size]: [u32; 5], front: u32, window: impl Fn(u32) -> Option<Source<'a>>) {
     let (w, h) = (size >> 16, size & 0xffff);
     let Some(len) = words(owners, w, h) else { return };

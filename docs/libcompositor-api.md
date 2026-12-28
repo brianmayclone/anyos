@@ -149,7 +149,7 @@ pictures of application windows. The words after the opcode are the Dock's TID,
 the shared memory ID, the number of owners (1 to 64) and the largest picture as
 `width << 16 | height` in device pixels, up to 512 each.
 
-The [shared definition](../system/compositor/shared/src/window_previews.rs)
+The [shared definition](../libs/libdesktop/src/window_previews.rs)
 contains the record layout. The Dock creates the region and writes one owner TID
 per record. The compositor fills in the records, then sets the first word to 1.
 The second word names the owner of the front window. An unknown owner returns an

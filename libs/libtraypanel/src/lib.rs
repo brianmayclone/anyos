@@ -4,12 +4,14 @@
 //! Each window owns the scale used to allocate its buffer, even if a mode
 //! change arrives between an input event and the next paint.
 
+#![no_std]
+
 use core::marker::PhantomData;
 use core::ops::Deref;
 use libcompositor_client::{TrayClient, WindowHandle};
 use librender_client::Surface as Raster;
 
-#[path = "../../../../libs/libanyui/src/dpi.rs"]
+#[path = "../../libanyui/src/dpi.rs"]
 mod dpi;
 
 /// Status icons are drawn for a slot of 16 logical pixels, but with three times
@@ -18,7 +20,6 @@ pub const ICON_SCALE: u32 = 300;
 pub type Icon = [u32; 48 * 48];
 
 /// The 16 pixel version of a status icon, for notifications.
-#[allow(dead_code)]
 pub fn small_icon(icon: &Icon) -> [u32; 256] {
     core::array::from_fn(|i| {
         let (x, y) = (i % 16 * 3, i / 16 * 3);
@@ -130,7 +131,6 @@ pub struct Surface<'a> {
 }
 
 // Each panel uses a different subset of the drawing primitives.
-#[allow(dead_code)]
 impl<'a> Surface<'a> {
     pub fn icon(data: &'a mut Icon) -> Self {
         Self {

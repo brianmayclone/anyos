@@ -18,6 +18,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libconf_schema",
+ "libdesktop",
  "libimage_client",
  "libpeinfo",
 ]
@@ -51,6 +52,13 @@ name = "libconf_schema"
 version = "0.1.0"
 dependencies = [
  "libconf",
+]
+
+[[package]]
+name = "libdesktop"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]

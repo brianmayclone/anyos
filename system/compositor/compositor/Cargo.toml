@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 libgpu = { path = "../../../libs/libgpu" }
 anyos_std = { path = "../../../libs/stdlib" }
+libdesktop = { path = "../../../libs/libdesktop" }
 libami = { path = "../../../libs/libami" }
 libconf = { path = "../../../libs/libconf" }
 librender_client = { path = "../../../libs/librender_client" }
