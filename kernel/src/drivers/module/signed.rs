@@ -14,7 +14,7 @@ use alloc::{string::String, vec::Vec};
 
 #[path = "../../../../drivers/module/permit.rs"]
 mod permit;
-pub(super) use permit::{service, Permit, Purpose};
+pub(super) use permit::{hex, service, Permit, Purpose};
 #[cfg(feature = "kept-drivers")]
 pub(super) use permit::INTERFACE;
 
@@ -56,10 +56,6 @@ pub(super) fn open(data: &[u8]) -> Result<(Permit, usize), &'static str> {
         return Err("the permission is for another driver");
     }
     Ok((permit, data.len() - file.len()))
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| alloc::format!("{b:02x}")).collect()
 }
 
 /// Without the list nothing is withdrawn. One that cannot be read may have it.

@@ -61,7 +61,7 @@ pub struct Permit {
     pub sum: [u8; 32],
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn bytes<const N: usize>(text: &str) -> Option<[u8; N]> {

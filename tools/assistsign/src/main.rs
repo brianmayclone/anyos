@@ -18,8 +18,8 @@ use std::{
 
 use serde_json::{json, Value};
 
-use build::{hex, Builder};
-use rules::Wanted;
+use build::Builder;
+use rules::{hex, Wanted};
 
 const USAGE: &str = "assistsign --key FILE --project FOLDER --socket FILE --work FOLDER
 

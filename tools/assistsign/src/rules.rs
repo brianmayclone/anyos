@@ -7,6 +7,7 @@ use serde_json::Value;
 mod image;
 #[path = "../../../drivers/module/permit.rs"]
 mod permit;
+pub use permit::hex;
 use permit::{Permit, Purpose};
 
 /// Sources of one driver

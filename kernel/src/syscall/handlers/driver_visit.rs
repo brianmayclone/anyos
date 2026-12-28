@@ -19,7 +19,6 @@
 //! | 14 | configuration space of the PCI device whose bus, slot and function the data begin with | the program of the visit |
 //! | 15 | ACPI table: the data begin with its signature and number | the program of the visit |
 //! | 16 | the next start tests the graphics driver with this name | the program of the visit |
-//!
 //! | 17 | text: what a permission to stay has to name | the program of the visit |
 //! | 18 | a driver that runs may stay: permission, signature, file | the program of the visit |
 //! | 19 | the person agrees (length 1) or not (0) that those stay, 1 if that is kept | the program of the visit |
