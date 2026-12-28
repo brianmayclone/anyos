@@ -8,6 +8,8 @@ use libaxe::bundle::{self, List, Presence, State, HOME, LIST, PACKED, STATE, VER
 use libtls::crypto::sha256::sha256;
 use libzip::{tar::TarEntry, xz::XzStream};
 
+mod part;
+
 const FRESH: &str = "/System/var/lxe/rootfs/opt/axe.new";
 const OLD: &str = "/System/var/lxe/rootfs/opt/axe.old";
 /// Its lock keeps a second start out.
@@ -82,11 +84,32 @@ fn folders(path: &str, made: &mut Vec<String>) -> Option<()> {
 
 /// One archive. Its links are made last, so that no file goes through a link.
 fn archive(part: &bundle::Part) -> Option<Vec<(String, String)>> {
-    let packed = fs::read_to_vec(&format!("{PACKED}/{}", part.name)).ok()?;
-    if packed.len() as u64 != part.packed || sha256(&packed) != part.digest {
-        println!("AXE_UNPACK_DAMAGED {}", part.name);
-        return None;
-    }
+    use fs::Read;
+    let path = format!("{PACKED}/{}", part.name);
+    let packed = part::verified(
+        part.name,
+        part.packed,
+        part.digest,
+        |out, length| {
+            let mut file = match fs::File::open(&path) {
+                Ok(file) => file,
+                Err(error) => {
+                    println!("AXE_UNPACK_OPEN_ERROR {} {error:?}", part.name);
+                    return false;
+                }
+            };
+            let size = file.metadata().ok().map(|info| info[1]);
+            if let Err(error) = part::bounded(out, length, |buf| file.read(buf)) {
+                println!("AXE_UNPACK_READ_ERROR {} {error:?} size={size:?} offset={}", part.name, out.len());
+                return false;
+            }
+            if out.len() as u64 != part.packed {
+                println!("AXE_UNPACK_SIZE {} metadata={size:?} end={}", part.name, out.len());
+            }
+            true
+        },
+        sha256,
+    )?;
     let mut stream = XzStream::new(&packed, DICTIONARY)?;
     let (mut links, mut made) = (Vec::new(), Vec::new());
     let (mut bytes, mut entries) = (0u64, 0);

@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Android setup logs a failed archive check and reads that part once more. Setup continues only if the new copy has the expected length and checksum (#2558).
+
 - Surf on x86-64 now wakes when HTTPS data arrives instead of polling every 10 ms (#2523).
 
 - Paint opens the image passed at startup, including paths with spaces and umlauts (#2412).

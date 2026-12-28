@@ -20,7 +20,7 @@ PACKED = "/System/share/axe"
 BEFORE = "previous-runtime"
 AFTER = "updated-runtime"
 SAVED = "unchanged-user-file"
-CASES = ("directory", "tight", "incomplete", "staged", "space", "damaged")
+CASES = ("checksum", "overlong", "directory", "tight", "incomplete", "staged", "space", "damaged")
 
 
 def fixture(work, case):
@@ -42,6 +42,14 @@ def fixture(work, case):
     if case in ("damaged", "staged"):
         # A complete staging directory must be usable without decompressing again.
         (packed / body.split()[-1]).write_bytes(b"short")
+    if case == "overlong":
+        with (packed / body.split()[-1]).open("ab") as archive:
+            archive.write(bytes(256 * 1024))
+    if case == "checksum":
+        archive = packed / body.split()[-1]
+        data = bytearray(archive.read_bytes())
+        data[-1] ^= 1
+        archive.write_bytes(data)
     saved = work / "saved"
     saved.write_text(SAVED + "\n")
     previous = work / "previous"
@@ -87,6 +95,20 @@ def exercise(args, folder, case):
             if case in ("space", "tight"):
                 expect(OPT + "/axe.state", "room ")
                 expect(OPT + "/axe/enter", BEFORE)
+            elif case in ("checksum", "overlong"):
+                expect(OPT + "/axe.state", "failed 0")
+                expect(OPT + "/axe/enter", BEFORE)
+                log = guest.log.read_bytes()
+                check(log.count(b"AXE_UNPACK_RETRY ") == 1, "expected exactly one reread")
+                if case == "checksum":
+                    check(log.count(b"AXE_SAME_BUFFER ") == 2, "missing same-buffer checks")
+                else:
+                    sizes = re.findall(rb"AXE_UNPACK_DAMAGED [^\r\n]+expected=(\d+) received=(\d+)", log)
+                    check(len(sizes) == 2 and all(int(n) == int(want) + 1 for want, n in sizes),
+                          "both reads must stop at the first extra byte")
+                    check(b"AXE_SAME_BUFFER " not in log, "hashed an overlong part")
+                check(re.search(rb"AXE_UNPACK_RECHECK [^\r\n]+first_difference=None verified=false", log),
+                      "identical corrupt reads must be rejected")
             elif case == "damaged":
                 expect(OPT + "/axe.state", "failed 0")
                 expect(OPT + "/axe/saved", BEFORE)
@@ -118,7 +140,7 @@ def exercise(args, folder, case):
                 expect(OPT + "/axe/version", head)
                 guest.command("axe unpack")
                 expect(OPT + "/axe/enter", AFTER)
-            if case != "damaged":
+            if case not in ("damaged", "checksum"):
                 expect("/Users/Shared/axe-saved", SAVED)
         print("PASS", case, flush=True)
 
