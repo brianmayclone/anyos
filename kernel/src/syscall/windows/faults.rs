@@ -199,15 +199,20 @@ pub(crate) fn crashed() {
     }
 }
 
-/// End code of a crashed child of the calling process, once. The scheduler
+/// End code of a crashed child of the calling process. The scheduler
 /// takes a crashed thread from its parent at once, and PE32 programs have no
 /// handle of the process that would keep the code.
 pub(super) fn child_code(child: u32) -> Option<u32> {
     let (pid, _) = super::handles::current_identity()?;
-    let mut list = CRASHED.lock();
-    let code = list.0.iter().find(|c| c.child == child && c.parent == pid && child != 0)?.code;
-    list.retain_others(child);
-    Some(code)
+    CRASHED.lock().0.iter().find(|c| c.child == child && c.parent == pid && child != 0).map(|c| c.code)
+}
+
+/// The calling process knows how its child has ended.
+pub(super) fn forget_child(child: u32) {
+    let Some((pid, _)) = super::handles::current_identity() else { return };
+    for crash in CRASHED.lock().0.iter_mut().filter(|c| c.child == child && c.parent == pid) {
+        crash.child = 0;
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -1012,7 +1012,10 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             let state = crate::task::scheduler::poll_windows_child(a1 as u32, release)
                 .or_else(|| faults::child_code(a1 as u32).map(Some));
             return match state {
-                Some(Some(code)) if release || write_user_u32(a2, code) => 1,
+                Some(Some(code)) if release || write_user_u32(a2, code) => {
+                    faults::forget_child(a1 as u32);
+                    1
+                }
                 Some(None) if nr == 0x02db => {
                     let idle = WXE_PROCESSES.lock().iter().any(|p| {
                         p.identity.is_some_and(|(pid, _)| pid == a1 as u32) && p.ui.input_idle
@@ -2769,6 +2772,10 @@ fn nt_open_kind(path: &str, creation: u64, options: u64) -> Result<(u64, bool), 
     }
     // Missing names and refused paths get their status from the open itself.
     let Some(native) = dos_path_to_native(path) else { return Ok((creation, false)) };
+    // A restricted program does not learn what a closed path is.
+    if matches!(crate::fs::vfs::confined::read(&native), Err(crate::fs::vfs::FsError::PermissionDenied)) {
+        return Err(STATUS_ACCESS_DENIED);
+    }
     match crate::fs::vfs::stat(&native) {
         Ok(_) if creation == CREATE_NEW => Err(STATUS_OBJECT_NAME_COLLISION),
         Ok(found) => match found.file_type == crate::fs::file::FileType::Directory {
