@@ -34,6 +34,18 @@ impl<'a> Remappers<'a> {
         };
         Some(Self { intel, amd })
     }
+    /// Why drivers may not use physical addresses, for the log and the device list
+    pub(crate) fn obstacle(acpi: Option<&AcpiInfo>) -> &'static str {
+        let Some(acpi) = acpi else { return "the computer has no ACPI tables" };
+        if !acpi.dma_tables_complete {
+            return "an ACPI table cannot be read";
+        }
+        match (&acpi.dmar_registers, &acpi.ivrs) {
+            (Some(Err(why)), _) => why,
+            (_, Some(Err(why))) => why,
+            _ => "DMA remapping stays switched on",
+        }
+    }
     pub(crate) fn into_owned(self) -> Remappers<'static> {
         Remappers {
             intel: self.intel.map(|v| Cow::Owned(v.into_owned())),
@@ -44,7 +56,7 @@ impl<'a> Remappers<'a> {
         if let Some(registers) = &self.intel {
             if !crate::arch::x86::vtd::all_units_idle(registers, |base| {
                 let mapping = DeviceMapping::new(base, 4096)?;
-                Some(unsafe { ((mapping.base() + 0x1c) as *const u32).read_volatile() })
+                Some(crate::arch::x86::vtd::status(&mapping))
             }) {
                 return false;
             }

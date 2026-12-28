@@ -5,7 +5,24 @@ extern crate alloc;
 pub mod vtd_layout;
 mod arch {
     pub mod x86 {
-        pub use crate::vtd_layout as vtd;
+        pub mod vtd {
+            pub use crate::vtd_layout::*;
+            struct Page(u64);
+            impl Window for Page {
+                fn read(&self, offset: usize) -> u32 {
+                    unsafe { ((self.0 as usize + offset) as *const u32).read_volatile() }
+                }
+                fn write(&self, _: usize, _: u32) {
+                    panic!("only the start of the computer writes here")
+                }
+                fn wait(&self, ready: impl Fn() -> bool) -> bool {
+                    ready()
+                }
+            }
+            pub fn status(mapping: &super::pad_host::DeviceMapping) -> u32 {
+                crate::vtd_layout::status(&Page(mapping.base()))
+            }
+        }
         pub mod acpi {
             pub struct Unit {
                 pub registers: u64,
@@ -65,10 +82,13 @@ fn reconnect_rechecks_live_remapping_after_acpi_dropped() {
     let watch = Remappers::new(Some(&info)).unwrap().into_owned();
     drop(info);
     assert!(watch.idle());
-    for state in [1 << 31, 1 << 26, 1 << 25, 1, u64::MAX] {
+    for state in [1 << 31, 1 << 25, 1, u64::MAX] {
         STATUS.store(state, Ordering::SeqCst);
         assert!(!watch.idle());
     }
-    STATUS.store(0, Ordering::SeqCst);
-    assert!(watch.idle());
+    // The queue for commands alone changes nothing for devices.
+    for state in [1 << 26, 0] {
+        STATUS.store(state, Ordering::SeqCst);
+        assert!(watch.idle());
+    }
 }

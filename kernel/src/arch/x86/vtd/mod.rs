@@ -3,10 +3,10 @@
 //! the remapping hardware through DMAR. No device assignment to guests here.
 
 mod layout;
-pub(crate) use layout::{all_units_idle, enumerate_registers, parse, Access, Result, Unit};
+pub(crate) use layout::{all_units_idle, enumerate_registers, parse, Access, Result, Unit, LIVE};
 use layout::{Capabilities, Tables, BASE, PAGES};
 
-use super::{acpi::AcpiInfo, cpuid::cpuid, pit};
+use super::{acpi::AcpiInfo, cpuid::cpuid, pad_host::DeviceMapping, pit};
 use crate::boot_info::{BootInfo, E820_TYPE_RESERVED};
 use crate::drivers::pci::{self, PciDevice};
 use crate::memory::{address::PhysAddr, physical, physmap, virtual_mem, FRAME_SIZE};
@@ -54,7 +54,46 @@ pub(crate) fn e1000_request(boot: &BootInfo, acpi: Option<&AcpiInfo>) -> Request
     }))
 }
 
+/// The present status of the unit whose registers are mapped here
+pub(crate) fn status(mapping: &DeviceMapping) -> u32 {
+    layout::status(&Registers(mapping.base() as usize))
+}
+
+/// Firmware may leave a unit on that protected the computer while it started.
+/// Its tables describe nothing that the drivers here use, so it is switched
+/// off before the first of them. Later nobody but the owner may do that.
+pub(crate) fn take_from_firmware(acpi: Option<&AcpiInfo>) {
+    let Some(result) = acpi.and_then(|a| a.dmar_registers.as_ref()) else { return };
+    let registers = match result {
+        Ok(registers) => registers,
+        Err(why) => {
+            crate::serial_println!("[vt-d] table not usable: {}", why);
+            return;
+        }
+    };
+    for &base in registers {
+        let Some(mapping) = DeviceMapping::new(base, FRAME_SIZE) else {
+            crate::serial_println!("[vt-d] unit {:#x} lies in used memory", base);
+            continue;
+        };
+        let (before, after) = layout::release(&Registers(mapping.base() as usize));
+        crate::serial_println!("[vt-d] unit {:#x} status {:#x}, now {:#x}", base, before, after);
+    }
+}
+
 struct Registers(usize);
+
+impl layout::Window for Registers {
+    fn read(&self, offset: usize) -> u32 {
+        self.read32(offset)
+    }
+    fn write(&self, offset: usize, value: u32) {
+        self.write32(offset, value)
+    }
+    fn wait(&self, ready: impl Fn() -> bool) -> bool {
+        Registers::wait(self, ready)
+    }
+}
 
 impl Registers {
     fn read32(&self, off: usize) -> u32 {
