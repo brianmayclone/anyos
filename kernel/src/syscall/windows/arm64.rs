@@ -5,6 +5,7 @@ use super::*;
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::scheduler;
 
+pub(crate) mod host;
 mod translated;
 
 /// PROCESSOR_ARCHITECTURE_ARM64. The old processor type is zero.
@@ -41,10 +42,14 @@ fn service(frame: &mut ExceptionFrame) -> u64 {
         }
         _ => {}
     }
-    let mut regs = crate::syscall::linux::arm64::registers(frame.x[8] as u32 as u64, frame);
+    let number = frame.x[8] as u32;
+    host::forget(number, &frame.x);
+    let mut regs = crate::syscall::linux::arm64::registers(number as u64, frame);
     // The shared services expect the order of x86-64.
     (regs.r10, regs.rdx, regs.r8, regs.r9) = (first, second, third, fourth);
-    dispatch(&mut regs)
+    let result = dispatch(&mut regs);
+    host::remember(number, &frame.x, result);
+    result
 }
 
 /// Argument `n`, counted from one. The ninth is at SP. Calls from the
