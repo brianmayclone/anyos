@@ -22,12 +22,12 @@ def main():
         fixture.write_text(contents)
         files.append((fixture, f"/{name}/{path}"))
 
-    def project(name, deps, *, library=False, pinned=None):
+    def project(name, deps, *, library=False, pinned=None, source=None):
         put(name, "Cargo.toml",
             f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
             f'[dependencies]\n{deps}\n')
         if library:
-            put(name, "src/lib.rs", "pub fn value() -> u8 { 1 }\n")
+            put(name, "src/lib.rs", source or "pub fn value() -> u8 { 1 }\n")
         else:
             put(name, "src/main.rs", "fn main() {}\n")
         if pinned:
@@ -58,6 +58,14 @@ def main():
     project("leaf", "", library=True)
     project("loopback", 'loopback = { path = "." }', library=True)
 
+    for name, actual in [("inherited", "warm"), ("wrong", "alias")]:
+        project(name, 'alias = { workspace = true }\n[workspace.dependencies]\n'
+                'alias = { package = "warm", path = "local" }', library=True,
+                source="pub fn value() -> u8 { alias::value() }\n")
+        put(name, "local/Cargo.toml",
+            f'[package]\nname = "{actual}"\nversion = "0.1.0"\nedition = "2021"\n')
+        put(name, "local/src/lib.rs", "pub fn value() -> u8 { 2 }\n")
+
     overlay(args.base.resolve(strict=True), disk, files)
     with boot(args, disk, fresh=True, online=True, cpus=2) as guest:
         for name in ("cold", "warm"):
@@ -84,6 +92,13 @@ def main():
             out = guest.command(f"cd /{name} && acargo build")
             assert f"Compiling {actual} v0.1.0".encode() in out and b"Finished" in out, out[-1500:]
             print("PASS", name)
+
+        out = guest.command("cd /inherited && acargo build")
+        assert b"Compiling warm v0.1.0" in out and b"Finished" in out, out[-1500:]
+        out = guest.command("cd /wrong && acargo build", expected_status=1)
+        assert b"expected package `warm`" in out and b"found `alias`" in out, out[-1500:]
+        assert b"Compiling" not in out, out[-1500:]
+        print("PASS inherited package rename and wrong name")
 
         out = guest.command("cd /optional && acargo build")
         assert b"itoa" not in out and b"Finished" in out, out[-1500:]

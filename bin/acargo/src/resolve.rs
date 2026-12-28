@@ -339,6 +339,9 @@ fn apply_workspace_dependencies(manifest: &mut Manifest, manifest_dir: &str) {
         else {
             continue;
         };
+        if dep.package.is_none() {
+            dep.package = inherited.package.clone();
+        }
         if dep.path.is_none() {
             dep.path = inherited.path.clone();
         }
