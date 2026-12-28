@@ -246,7 +246,6 @@ size 2400 libs/libwxecore/win32/xml_dom.c
 size 1600 libs/stdlib/src/sys.rs
 size 1600 scripts/run.sh
 size 2300 system/compositor/compositor/src/desktop/input.rs
-size 3700 system/compositor/compositor/src/desktop/window.rs
 size 1800 system/compositor/dock/src/main.rs
 size 3500 system/compositor/finder/src/main.rs
 size 2000 system/daemons/confd/src/ipc.rs
