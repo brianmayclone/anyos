@@ -116,7 +116,8 @@ int WIN(GdipGetImageEncoders, 12) GdipGetImageEncoders(u32 count, u32 size, Code
     }
     return OK;
 }
-static int choose(const Bitmap *image, const u8 *clsid, const u32 *parameters, const Format **out) {
+static int choose(const Bitmap *image, const u8 *clsid, const u32 *parameters, const Format **out, u8 *quant) {
+    (void)quant;
     if (!gdip_active()) return UNINITIALIZED;
     if (!image || !clsid) return INVALID;
     const Format *f = NULL;
@@ -127,23 +128,36 @@ static int choose(const Bitmap *image, const u8 *clsid, const u32 *parameters, c
     if (!f) return 13; // UnknownImageFormat
     if (!image->pixels) return UNSUPPORTED; // a metafile
     *out = f;
+#ifdef WXE_JPEG
+    if (f->save == save_jpeg && parameters && *parameters) return jpeg_quality(parameters, quant);
+#endif
     return parameters && *parameters ? UNSUPPORTED : OK;
+}
+static int save_selected(const Format *f, void *stream, const Bitmap *image, u8 quant) {
+#ifdef WXE_JPEG
+    if (quant) return save_jpeg_quant(stream, image, quant);
+#else
+    (void)quant;
+#endif
+    return f->save(stream, image);
 }
 int WIN(GdipSaveImageToStream, 16)
     GdipSaveImageToStream(const Bitmap *image, void *stream, const u8 *clsid, const u32 *parameters) {
     const Format *f;
+    u8 quant = 0;
     if (!stream) return INVALID;
-    int status = choose(image, clsid, parameters, &f);
-    return status ? status : f->save(stream, image);
+    int status = choose(image, clsid, parameters, &f, &quant);
+    return status ? status : save_selected(f, stream, image, quant);
 }
 int WIN(GdipSaveImageToFile, 16)
     GdipSaveImageToFile(const Bitmap *image, const u16 *name, const u8 *clsid, const u32 *parameters) {
     const Format *f;
+    u8 quant = 0;
     if (!name || !*name) return INVALID;
-    int status = choose(image, clsid, parameters, &f);
+    int status = choose(image, clsid, parameters, &f, &quant);
     if (status) return status;
     Stream *stream;
     if (SHCreateStreamOnFileEx(name, 0x1011, 0x80, 1, NULL, &stream)) return FAILURE;
-    status = f->save(stream, image);
+    status = save_selected(f, stream, image, quant);
     return wxe_finish_image_file(stream, !status) ? FAILURE : status;
 }

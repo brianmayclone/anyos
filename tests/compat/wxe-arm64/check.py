@@ -181,7 +181,7 @@ IMPORTS = {
             SetDlgItemInt GetDlgItemInt CheckDlgButton IsDlgButtonChecked""".split()),
     },
     "wxe-gdiplus.exe": {
-        "kernel32.dll": {"CreateFileW", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
+        "kernel32.dll": {"CreateFileW", "ReadFile", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
         "gdi32.dll": set("""
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
