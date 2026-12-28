@@ -24,12 +24,18 @@ typedef struct { NSUInteger offset, size; NSUInteger kind; } Argument;
 @public
   Argument slots[SlotCount];
   NSUInteger length, alignment;
+  NSDictionary *children;
   MXEBuffer *table;
   char *base;
 }
 @end
+static MXEArgumentEncoder *fromLayout(id device, NSArray *row);
 @implementation MXEArgumentEncoder
-- (void)dealloc { [table release]; [super dealloc]; }
+- (id)newArgumentEncoderForBufferAtIndex:(NSUInteger)i {
+  if (i >= SlotCount || slots[i].kind != Address) return nil;
+  return fromLayout(_device, [children objectForKey:@(i)]);
+}
+- (void)dealloc { [children release]; [table release]; [super dealloc]; }
 - (NSUInteger)encodedLength { return length; }
 - (NSUInteger)alignment { return alignment; }
 - (void)setArgumentBuffer:(MXEBuffer *)b offset:(NSUInteger)o {
@@ -81,12 +87,9 @@ typedef struct { NSUInteger offset, size; NSUInteger kind; } Argument;
   if (![args count]) return nil;
   MXEArgumentEncoder *e = [MXEArgumentEncoder new];
   e->_device = [self retain];
-  BOOL resources = NO, values = NO;
   for (MTLArgumentDescriptor *d in args) {
     NSUInteger kind = d.dataType == TextureType ? Image : d.dataType == SamplerType ? Sampler :
                       d.dataType == PointerType ? Address : Value;
-    if (kind >= Image) resources = YES; else values = YES;
-    if (resources && values) goto fail;
     NSUInteger n = kind != Value ? 8 : MXEDataSize(d.dataType);
     if (!n || !d.arrayLength || d.index >= SlotCount || d.arrayLength > SlotCount - d.index) goto fail;
     for (NSUInteger i = d.index; i < d.index + d.arrayLength; i++) {
@@ -108,12 +111,10 @@ fail:
 }
 @end
 
-@implementation MXEFunction (Arguments)
-- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index {
-  NSArray *row = [_arguments objectForKey:@(index)];
+static MXEArgumentEncoder *fromLayout(id device, NSArray *row) {
   if ([row count] < 8 || [row count] % 4) return nil;
   MXEArgumentEncoder *e = [MXEArgumentEncoder new];
-  e->_device = [_device retain];
+  e->_device = [device retain];
   e->length = [[row objectAtIndex:2] integerValue];
   e->alignment = [[row objectAtIndex:3] integerValue];
   if (!e->alignment || !e->length) goto fail;
@@ -127,6 +128,13 @@ fail:
   return e;
 fail:
   [e release]; return nil;
+}
+
+@implementation MXEFunction (Arguments)
+- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index {
+  MXEArgumentEncoder *e = fromLayout(_device, [_arguments objectForKey:@(index)]);
+  if (e) e->children = [[_children objectForKey:@(index)] retain];
+  return e;
 }
 @end
 

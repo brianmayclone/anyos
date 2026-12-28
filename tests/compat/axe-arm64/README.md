@@ -231,3 +231,9 @@ program. Stage the matching mxe-host and Metal framework together.
 * Bind a texture and sampler table with sparse IDs to compute and fragment
   shaders. The same coordinate must return green with clamp addressing and
   red with repeat addressing.
+* Combine a texture, a sampler, a scale factor and a pointer to a child
+  table in a single argument buffer. Verify a GPU result and an untouched
+  guard with nonzero parent, child and data offsets.
+
+For additional diagnostics on synchronization, heap placement and argument
+tables, see the [optional probes](../../mxe/probes/README.md).

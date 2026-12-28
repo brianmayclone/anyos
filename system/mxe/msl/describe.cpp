@@ -138,41 +138,71 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
     a.place = given >= 0 ? given : places.next(places.buffers, 1);
     a.writes = !to.isConstQualified();
     a.arguments = argumentLayout(c, to);
-    // Vulkan binds images and samplers separately. For a table made entirely
-    // of such resources, use the existing aggregate wrapper with a free
-    // binding per field. Reflection maps each table offset to its binding.
     auto *r = to->getAsCXXRecordDecl();
+    // Vulkan supplies textures and samplers separately. For a mixed table,
+    // copy the ordinary fields from its buffer before inserting the resource
+    // bindings into the shader's private aggregate. Keep the original table
+    // immutable and limit the per-invocation temporary.
     if (t->isReferenceType() && to.isConstQualified() && a.arguments.empty() &&
         r && r->isCompleteDefinition() && r->isStandardLayout() && !r->isUnion() &&
-        !r->getNumBases() && !r->field_empty() &&
-        llvm::all_of(r->fields(), [](auto *f) { return resource(f->getType()); })) {
+        !r->getNumBases() && a.bytes <= 4096 &&
+        llvm::any_of(r->fields(), [](auto *f) { return resource(f->getType()); })) {
       const auto &layout = c.getASTRecordLayout(r);
       std::string row = std::to_string(a.bytes) + "," + std::to_string(a.align);
       std::vector<Parameter> fields;
       Places reserved = places;
-      bool seen[256] = {};
+      bool seen[256] = {}, mixed = false;
       for (auto *f : r->fields()) {
         Piece field;
         label(c, *f, field);
         unsigned id;
-        if (field.what != "id" || field.words.size() != 1 || c.getTypeSize(f->getType()) != 64 ||
-            StringRef(field.words[0]).getAsInteger(10, id) || id >= 256 || seen[id]) break;
+        if (f->isBitField() || field.what != "id" || field.words.size() != 1 ||
+            StringRef(field.words[0]).getAsInteger(10, id) || id >= 256 || seen[id]) {
+          error = "invalid argument table field " + field.name;
+          return false;
+        }
         seen[id] = true;
-        bool sampler = metal(f->getType())->getName() == "sampler";
-        Parameter part;
-        if (!argument(c, *f, f->getType(), where, reserved, part, error)) return false;
-        if (part.place < 0) { error = "no free resource binding for " + field.name; return false; }
-        part.offset = layout.getFieldOffset(f->getFieldIndex()) / 8;
-        row += "," + std::to_string(id) + "," + std::to_string(part.offset) +
-               ",8," + std::to_string(4 * part.place + (sampler ? 3 : 2));
-        fields.push_back(std::move(part));
+        auto type = f->getType();
+        auto offset = layout.getFieldOffset(f->getFieldIndex()) / 8;
+        unsigned kind;
+        if (resource(type)) {
+          Parameter part;
+          if (!argument(c, *f, type, where, reserved, part, error)) return false;
+          if (part.place < 0) { error = "no free resource binding for " + field.name; return false; }
+          part.offset = offset;
+          kind = 4 * part.place + (part.form == Form::Sampler ? 3 : 2);
+          fields.push_back(std::move(part));
+        } else {
+          if (!type->isPointerType() && !number(c, type, field)) {
+            error = "unsupported argument table field " + field.name;
+            return false;
+          }
+          kind = type->isPointerType() ? 1 : 0;
+          mixed = true;
+        }
+        row += "," + std::to_string(id) + "," + std::to_string(offset) +
+               "," + std::to_string(c.getTypeSize(type) / 8) + "," + std::to_string(kind);
       }
-      if (fields.size() == layout.getFieldCount()) {
-        a.form = Form::Bundle;
-        a.arguments = std::move(row);
-        a.members = std::move(fields);
-        places = std::move(reserved);
-        return true;
+      if (mixed) {
+        Parameter table = a;
+        table.form = Form::Table;
+        table.pieces = {w};
+        fields.insert(fields.begin(), std::move(table));
+      }
+      a.form = Form::Bundle;
+      a.arguments = std::move(row);
+      a.members = std::move(fields);
+      places = std::move(reserved);
+    }
+    // A child reached by an actual GPU address needs no extra bindings.
+    // Only reflect children made of numeric fields and buffer addresses.
+    if (!a.arguments.empty()) {
+      for (auto *f : r->fields()) if (f->getType()->isPointerType()) {
+        auto child = argumentLayout(c, f->getType()->getPointeeType());
+        if (child.empty()) continue;
+        Piece field;
+        label(c, *f, field);
+        a.children.push_back(field.words.front() + "," + child);
       }
     }
   }

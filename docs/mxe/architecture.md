@@ -127,16 +127,19 @@ An indirect command buffer (ICB) records compute dispatches or direct and
 indexed draws on the CPU. Execution expands the selected range into ordinary
 commands and restores the parent encoder's pipeline and resource bindings.
 
-Argument encoders describe flat tables from explicit descriptors or from
-MSL fields with explicit `[[id]]` attributes. One table may hold GPU buffer
-addresses and numeric values, or it may hold textures and samplers. For
-the latter, the compiler assigns separate Vulkan bindings. The framework
-tracks each resource by buffer and byte offset. Copying raw bytes therefore
-does not transfer resource bindings. Rebuild both mxe-host and the Metal
-framework for MSL reflection.
+Argument encoders accept descriptors and MSL fields with explicit `[[id]]`
+attributes. For constant tables mixing textures or samplers with GPU
+addresses and numbers, the shader wrapper copies up to 4096 bytes of table
+data into a private aggregate and fills in resources from separate Vulkan
+bindings. The framework tracks each texture and sampler by buffer and byte
+offset. Copying raw bytes therefore does not transfer their bindings.
 
-Remaining gaps include GPU-generated ICBs, nested and mixed resource tables,
-reflection in precompiled libraries, tessellation, texture buffers,
+For a pointer to a table of numeric fields and buffer addresses, the
+reflected parent encoder supplies a child encoder. Reflection stops after
+one level. Rebuild both mxe-host and the Metal framework for these layouts.
+
+Remaining gaps include GPU-generated ICBs, textures and samplers inside
+child tables, reflection in precompiled libraries, tessellation, texture buffers,
 function constants in compiled libraries, tile functions for targets with several
 samples, and `MetalPerformanceShaders`.
 

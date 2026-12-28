@@ -27,6 +27,7 @@ struct Parameter {
   std::vector<Piece> pixel;  ///< members of an imageblock that are colours of the targets
   uint64_t offset = 0; std::vector<Parameter> members;  ///< of a structure or an array with textures, samplers and buffers in it
   std::string arguments;  ///< compiler layout of explicitly indexed argument buffer fields
+  std::vector<std::string> children;  ///< one level of pointers to indexed tables
   template <class F> void leaves(F &&f, uint64_t at = 0) const { if (form != Form::Bundle) f(*this, at + offset); else for (const Parameter &m : members) m.leaves(f, at + offset); }
 };
 struct Entry {

@@ -49,6 +49,7 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
                   baseVertex:(NSInteger)v baseInstance:(NSUInteger)b;
 - (NSUInteger)argumentBuffersSupport;
 - (id)newArgumentEncoderWithArguments:(NSArray *)args;
+- (id)newArgumentEncoderForBufferAtIndex:(NSUInteger)index;
 - (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index;
 - (void)setIndex:(NSUInteger)index;
 - (void)setDataType:(NSUInteger)type;
@@ -116,6 +117,16 @@ struct Table {
     const device uint *values [[id(0)]];
     uint bias [[id(1)]];
 };
+struct Composite {
+    uint scale [[id(8)]];
+    texture2d<float> image [[id(3)]];
+    constant Table *child [[id(7)]];
+    sampler mode [[id(2)]];
+};
+kernel void combine(constant Composite &t [[buffer(2)]], device uint *out [[buffer(0)]]) {
+    uint red = uint(t.image.sample(t.mode, float2(1.25f, 0.5f), level(0)).r * 255.0f);
+    out[0] = red + t.scale * t.child->values[0] + t.child->bias;
+}
 kernel void lookup(constant Table &table [[buffer(0)]], device uint *result [[buffer(1)]],
                    uint i [[thread_position_in_grid]]) {
     result[i] = table.values[i] * 3 + table.bias;
@@ -269,6 +280,46 @@ static int checkResources(id<Metal> device, id<Metal> library, id<Metal> queue) 
     [frame getBytes:pixels bytesPerRow:16 fromRegion:(Box){0,0,0,{4,1,1}} mipmapLevel:0];
     CHECK(pixels[0] == colors[1] && pixels[1] == colors[0]);
     puts("PASS texture and sampler tables, compute+fragment, clamp green and repeat red");
+
+    // Reflection follows physical field offsets even with sparse, unordered
+    // IDs. Both the parent and child occupy the second element in an array.
+    function = [library newFunctionWithName:@"combine"];
+    pipeline = [device newComputePipelineStateWithFunction:function error:&error];
+    CHECK(pipeline);
+    id<Metal> parent = [function newArgumentEncoderWithBufferIndex:2];
+    id<Metal> child = [parent newArgumentEncoderForBufferAtIndex:7];
+    CHECK([parent encodedLength] == 32 && [child encodedLength] == 16);
+    CHECK(![parent newArgumentEncoderForBufferAtIndex:3] && ![child newArgumentEncoderForBufferAtIndex:0]);
+    id<Metal> outer = [device newBufferWithLength:64 options:0];
+    id<Metal> inner = [device newBufferWithLength:32 options:0];
+    CHECK(outer && inner);
+    [parent setArgumentBuffer:outer offset:32];
+    [child setArgumentBuffer:inner offset:16];
+    [parent setTexture:texture atIndex:3];
+    id<Metal> repeat = [device newSamplerStateWithDescriptor:config];
+    CHECK(repeat);
+    [parent setSamplerState:repeat atIndex:2];
+    [parent setBuffer:inner offset:16 atIndex:7];
+    [child setBuffer:cols offset:4 atIndex:0];
+    uint32_t *scale = [parent constantDataAtIndex:8], *bias = [child constantDataAtIndex:1];
+    CHECK(scale && bias);
+    *scale = 37; *bias = 12;
+    memset([result contents], 0xff, 32);
+    buffer = [queue commandBuffer];
+    enc = [buffer computeCommandEncoder];
+    [enc setComputePipelineState:pipeline];
+    [enc useResource:texture usage:1];
+    [enc useResource:inner usage:1];
+    [enc useResource:cols usage:1];
+    [enc setBuffer:outer offset:32 atIndex:2];
+    [enc setBuffer:result offset:0 atIndex:0];
+    [enc dispatchThreads:(GroupSize){1,1,1} threadsPerThreadgroup:(GroupSize){1,1,1}];
+    [enc endEncoding];
+    [buffer commit];
+    [buffer waitUntilCompleted];
+    uint32_t *combined = [result contents];
+    CHECK([buffer status] == 4 && combined[0] == 255 + 37 + 12 && combined[1] == UINT32_MAX);
+    puts("PASS mixed and nested arguments, texture + sampler + child + constants");
     return 0;
 }
 

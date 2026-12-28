@@ -91,7 +91,7 @@ extern id MXEFunctionConstant(NSString *line);
 @interface MXELibrary : MXEMetalObject { @public NSMutableDictionary *_functions; NSDictionary *_constants; NSString *_source; id _options; }
 - (id)initWithBytes:(NSData *)d device:(id)v error:(NSError **)e; - (id)initWithSource:(NSString *)s options:(id)o device:(id)v error:(NSError **)e;
 @end
-@interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; NSDictionary *_constants; NSMutableDictionary *_arguments; }
+@interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; NSDictionary *_constants; NSMutableDictionary *_arguments, *_children; }
 @end
 @interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; NSData *_bindings[2]; BOOL _indirect; NSUInteger tiles; }  // tiles: 0 not for them, 2 with a thread for each pixel
 @end

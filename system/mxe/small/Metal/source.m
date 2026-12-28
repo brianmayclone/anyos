@@ -23,6 +23,22 @@ static NSMutableDictionary *compiled(NSString *s, id o, NSDictionary *values, id
       }
       continue;
     }
+    if (last && [l hasPrefix:@"child,"]) {
+      NSArray *fields = [l componentsSeparatedByString:@","];
+      if ([fields count] >= 9) {
+        NSNumber *index = @([[fields objectAtIndex:1] integerValue]);
+        NSNumber *slot = @([[fields objectAtIndex:2] integerValue]);
+        if (!last->_children) last->_children = [NSMutableDictionary new];
+        NSMutableDictionary *children = [last->_children objectForKey:index];
+        if (!children) {
+          children = [NSMutableDictionary dictionary];
+          [last->_children setObject:children forKey:index];
+        }
+        // Drop the prefix so both row formats have length at element 2.
+        [children setObject:[fields subarrayWithRange:NSMakeRange(1, [fields count]-1)] forKey:slot];
+      }
+      continue;
+    }
     NSRange space = [l rangeOfString:@" "]; if (!space.length || [l hasPrefix:@"constant "]) continue; NSString *stage = [l substringToIndex:space.location], *name = [l substringFromIndex:space.location + 1];
     MXEFunction *f = [MXEFunction new]; f->_device = [device retain]; f->_name = [name copy]; f->_type = [stage isEqual:@"vertex"] ? 1 : [stage isEqual:@"fragment"] ? 2 : 3; f->_code = [code retain]; f->_constants = [found retain]; last = f; [functions setObject:f forKey:name]; [f release];
   }
