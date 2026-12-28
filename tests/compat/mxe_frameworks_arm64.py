@@ -17,6 +17,8 @@ Use --case sort-input or outline-sort with --kernel for sorting and cell editing
 Use --case cell-typing with --kernel for a known failing libanyui DataGrid probe.
 Active cell text is private to the grid until submission. The test expects
 Undo and Redo to work before Enter, separately from model edits.
+Use --case form-local for the default button cell or --kernel with --case
+form-cell or form-nested for Enter routing and nested keyboard navigation.
 Use --kernel with --case form-mouse, form-order or form-keys for form controls.
 Use --case tab-input with --kernel for focus traversal and formatter rejection.
 Use --case field-lifetime for cancellation, focus, window close and release.
@@ -281,8 +283,10 @@ def form_input(guest, mode):
                   ("block", "move click ctrl-a 7"), ("click", "click")),
         "order": (("order", "tab"), ("space", "spc"), ("next", "tab"),
                   ("back", "shift-tab"), ("skip", "shift-tab")),
+        "cell": (("own", "ctrl-a 4 2 ret"), ("cell", "ctrl-a 7 ret"), ("swap", "ctrl-a 8 ret")),
         "keys": (("default", "ctrl-a x ret ctrl-a 4 2 ret"), ("cancel", "esc")),
     }
+    steps["nested"] = steps["order"] + (("last", "shift-tab"), ("wrap", "tab"))
     for i, (marker, keys) in enumerate(steps[mode]):
         guest.wait(b"form " + marker.encode(), 40 if not i else 15)
         for key in keys.split():
@@ -518,6 +522,8 @@ def paste_windows(guest):
 GUEST_CASES = {"paste-windows": paste_windows,
                "field-sync": field_sync,
                "mixed-paste": mixed_paste,
+               "form-cell": lambda guest: form_input(guest, "cell"),
+               "form-nested": lambda guest: form_input(guest, "nested"),
                "form-mouse": lambda guest: form_input(guest, "mouse"),
                "form-order": lambda guest: form_input(guest, "order"),
                "form-keys": lambda guest: form_input(guest, "keys"),
@@ -629,7 +635,7 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES + ("collection", "scroll-zoom", "amount", "field-lifetime") + SCROLL_PROBES + tuple(GUEST_CASES))
+    cli.add_argument("--case", choices=CASES + ("collection", "scroll-zoom", "amount", "field-lifetime", "form-local") + SCROLL_PROBES + tuple(GUEST_CASES))
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
@@ -649,7 +655,7 @@ def main():
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
         if args.case in ("collection", "collection-input"):
             source = "collection-arm64.m"
-        if args.case in ("amount", "scroll-zoom", "amount-input", "field-lifetime", "tab-input", "form-mouse", "form-order", "form-keys"):
+        if args.case in ("amount", "scroll-zoom", "amount-input", "field-lifetime", "tab-input") or (args.case or "").startswith("form-"):
             source = "zoom-field-arm64.m"
         build(root, work, program, cases, source=source)
         if args.case in GUEST_CASES:

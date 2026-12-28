@@ -227,9 +227,10 @@ static int tabInput(void) {
 }
 
 @interface FormTarget : NSObject
-@property NSInteger saves, cancels;
+@property NSInteger saves, cancels, submissions;
 @end
 @implementation FormTarget
+- (void)submit:(id)sender { self.submissions++; }
 - (void)save:(id)sender { self.saves++; }
 - (void)cancel:(id)sender { self.cancels++; }
 @end
@@ -252,10 +253,29 @@ static int formInput(const char *mode) {
     NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:target action:@selector(cancel:)];
     save.frame = NSMakeRect(120, 35, 120, 30);
     cancel.frame = NSMakeRect(245, 35, 100, 30);
-    save.keyEquivalent = @"\r";
+    BOOL local = !strcmp(mode, "form-local");
+    BOOL cell = local || !strcmp(mode, "form-cell");
+    BOOL nested = !strcmp(mode, "form-nested");
+    if (!cell) save.keyEquivalent = @"\r";
     cancel.keyEquivalent = @"\033";
-    for (NSView *v in @[number, disabled, hidden, name, save, cancel]) [window.contentView addSubview:v];
-    if (!strcmp(mode, "form-order")) {
+    if (nested) {
+        NSView *upper = [[NSView alloc] initWithFrame:NSMakeRect(0, 100, 360, 140)];
+        NSView *lower = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 100)];
+        NSView *buttons = [[NSView alloc] initWithFrame:lower.bounds];
+        [window.contentView addSubview:upper];
+        [window.contentView addSubview:lower];
+        [lower addSubview:buttons];
+        for (NSView *v in @[number, name, disabled, hidden]) {
+            v.frame = NSOffsetRect(v.frame, 0, -100);
+            [upper addSubview:v];
+        }
+        [buttons addSubview:cancel];
+        [buttons addSubview:save];
+    } else {
+        for (NSView *v in @[number, disabled, hidden, name, save, cancel]) [window.contentView addSubview:v];
+    }
+    if (cell) window.defaultButtonCell = (NSButtonCell *)save.cell;
+    if (nested || !strcmp(mode, "form-order")) {
         number.nextKeyView = disabled;
         disabled.nextKeyView = hidden;
         hidden.nextKeyView = save;
@@ -280,12 +300,35 @@ static int formInput(const char *mode) {
             window.firstResponder != number || target.saves) return 224;
         if (!awaitField("form click", ^BOOL{ return target.saves == 1; }) ||
             window.firstResponder != save || ![number.objectValue isEqual:@7]) return 225;
-    } else if (!strcmp(mode, "form-order")) {
+    } else if (nested || !strcmp(mode, "form-order")) {
         if (!awaitField("form order", ^BOOL{ return window.firstResponder == save; })) return 226;
         if (!awaitField("form space", ^BOOL{ return target.saves == 1; })) return 227;
         if (!awaitField("form next", ^BOOL{ return window.firstResponder == name; })) return 228;
         if (!awaitField("form back", ^BOOL{ return window.firstResponder == save; })) return 229;
         if (!awaitField("form skip", ^BOOL{ return window.firstResponder == number; })) return 230;
+        if (nested) {
+            if (!awaitField("form last", ^BOOL{ return window.firstResponder == cancel; })) return 241;
+            if (!awaitField("form wrap", ^BOOL{ return window.firstResponder == number; })) return 242;
+        }
+    } else if (cell) {
+        if (window.defaultButtonCell != save.cell || ![save.keyEquivalent isEqual:@"\r"]) return 233;
+        number.target = target;
+        number.action = @selector(submit:);
+        if (local) submit(number, @"42");
+        else if (!awaitField("form own", ^BOOL{ return target.submissions == 1; })) return 234;
+        if (target.saves || target.submissions != 1 || ![number.objectValue isEqual:@42]) return 235;
+        number.action = NULL;
+        if (local) submit(number, @"7");
+        else if (!awaitField("form cell", ^BOOL{ return target.saves == 1; })) return 236;
+        if (target.saves != 1 || target.submissions != 1 || ![number.objectValue isEqual:@7]) return 237;
+        window.defaultButtonCell = (NSButtonCell *)cancel.cell;
+        if (save.keyEquivalent.length || ![cancel.keyEquivalent isEqual:@"\r"]) return 238;
+        if (local) submit(number, @"8");
+        else if (!awaitField("form swap", ^BOOL{ return target.cancels == 1; })) return 239;
+        window.defaultButtonCell = nil;
+        if (local) submit(number, @"8");
+        if (cancel.keyEquivalent.length || target.cancels != 1 || target.saves != 1 ||
+            target.submissions != 1 || ![number.objectValue isEqual:@8]) return 240;
     } else {
         if (!awaitField("form default", ^BOOL{ return target.saves == 1; }) ||
             ![number.objectValue isEqual:@42]) return 231;

@@ -82,26 +82,34 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (void)rightMouseDown:(NSEvent *)e { NSMenu *m = [self menuForEvent:e]; if (m) [NSMenu popUpContextMenu:m withEvent:e forView:self]; else [super rightMouseDown:e]; }
 - (NSString *)toolTip { return _toolTip; } - (void)setToolTip:(NSString *)t { if (t != _toolTip) { [_toolTip release]; _toolTip = [t copy]; } control_text(self, TEXT_TOOLTIP, t); }
 - (NSString *)identifier { return _identifier; } - (void)setIdentifier:(NSString *)t { if (t != _identifier) { [_identifier release]; _identifier = [t copy]; } }
-// The desktop handles Tab before delivering key events. Project an explicit
-// sibling loop onto its tab indices and leave visibility/enabled checks to it.
-static void queue_key_order(NSView *parent) {
-  if (!parent || parent->_orderKeys) return;
-  parent->_orderKeys = YES;
+// The desktop handles Tab before delivering key events. A key loop may
+// alternate between controls in different branches of the same view tree.
+static void queue_key_order(NSView *root) {
+  if (!root) return;
+  while (root->_superview) root = root->_superview;
+  if (root->_orderKeys) return;
+  root->_orderKeys = YES;
   redraw_later();
 }
-static void key_order(NSView *parent) {
-  parent->_orderKeys = NO;
-  NSArray *views = parent->_subviews;
-  NSView *start = nil;
-  for (NSView *v in views) {
-    if (!start && [v nextKeyView]) start = v;
-    control_set(v, SET_TAB_INDEX, 0);
-  }
-  NSView *v = start;
-  for (NSUInteger i = 1; i <= [views count] && [v superview] == parent; i++) {
-    control_set(v, SET_TAB_INDEX, i);
-    v = [v nextKeyView];
-    if (v == start) break;
+static void collect_keys(NSView *v, NSMutableArray *links) {
+  control_set(v, SET_TAB_INDEX, 0);
+  if ([v nextKeyView]) [links addObject:v];
+  for (NSView *child in v->_subviews) collect_keys(child, links);
+}
+static void key_order(NSView *root) {
+  root->_orderKeys = NO;
+  NSMutableArray *links = [NSMutableArray array];
+  collect_keys(root, links);
+  NSMutableSet *seen = [NSMutableSet set];
+  NSUInteger index = 1;
+  for (NSView *start in links) {
+    for (NSView *v = start; v && [v isDescendantOf:root] && ![seen containsObject:v]; v = [v nextKeyView]) {
+      [seen addObject:v];
+      // Containers keep the same parent rank so that their children can
+      // interleave. The desktop skips disabled and hidden controls.
+      if ([v isKindOfClass:[NSControl class]] || [v acceptsFirstResponder])
+        control_set(v, SET_TAB_INDEX, index++);
+    }
   }
 }
 - (NSView *)nextKeyView { return _nextKey; }
