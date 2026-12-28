@@ -30,7 +30,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - In anyMail, changing folders clears the previous selection and preview. Delete follows the marked messages. Mail menus group destructive actions at the bottom.
 
-- The [Windows compatibility list](docs/wxe/everyday-apps.md#slaps-and-beans-2) now covers **Slaps And Beans 2**. The preinstalled game reached the opening raft scene offline. Another launch showed only a corner of the menu.
+- The [Windows compatibility list](docs/wxe/everyday-apps.md#slaps-and-beans-2) now covers **Slaps And Beans 2**. In offline tests, players could switch characters on the beach and reopen the level selection after restarting the game. Another launch showed only a corner of the menu.
 
 - Linux users can start [Bubblewrap](https://github.com/brianmayclone/anyos/issues/2481) with an empty root (`--tmpfs /`). In a private user namespace, LXE can mount a temporary file system over an existing mount when there are no other mounts below it.
 

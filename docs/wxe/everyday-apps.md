@@ -115,8 +115,15 @@ disposable disk overlay at 1024 × 768.
   scene continued to animate, but the menu choices remained outside the
   visible area at 70, 105 and 145 seconds after launch.
 
-The opening sequence was still playing during the attack inputs. The
-test did not establish combat, saving, loading or a sustained frame rate.
+Two more Venus runs reached the truck beyond the beach. One displayed
+the text `Keyboard_Switch` in place of a key icon in the tutorial. In the
+other, the player marker moved from Bud to Terence and the computer took
+over Bud. After quitting and starting the game again on the same overlay,
+the main menu offered Story Mode. Enter opened the level selection with
+Village available. Both launches ended with exit code 0.
+
+These checks did not establish player-controlled combat, saving and
+loading a checkpoint or a sustained frame rate.
 Installation through Steam and cloud saves were outside this test.
 
 ## Retests
