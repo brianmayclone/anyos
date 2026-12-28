@@ -147,7 +147,6 @@ size 2000 apps/gldemo/src/main.rs
 size 1800 apps/mdview/src/main.rs
 size 2300 apps/surf/src/http.rs
 size 2300 apps/surf/src/resources.rs
-size 2300 bin/agit/src/main.rs
 size 2000 bin/avm/src/vm.rs
 size 1700 bin/avm/src/vm/ide.rs
 size 1600 bin/httpstress/src/main.rs
