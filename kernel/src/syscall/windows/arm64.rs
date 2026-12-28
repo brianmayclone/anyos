@@ -29,6 +29,7 @@ fn service(frame: &mut ExceptionFrame) -> u64 {
     match frame.x[8] as u32 {
         CONTINUE => return faults::resume(frame, first),
         translated::CALL => return translated::call(frame),
+        translated::FAULT_ENTRY => return faults::set_entry(frame.x[0]),
         RAISE_EXCEPTION => return faults::raise(frame, first, second, third as u32 != 0),
         // The runtime takes over with all registers of the call.
         library::FIRST..=library::LAST => {

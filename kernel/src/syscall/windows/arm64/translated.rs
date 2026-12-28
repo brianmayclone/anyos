@@ -6,6 +6,8 @@ use super::*;
 
 /// Outside of all numbers a program itself may call.
 pub(super) const CALL: u32 = 0x2000;
+/// Once per process: X0 is where exceptions of the program continue.
+pub(super) const FAULT_ENTRY: u32 = 0x2001;
 
 /// RAX, R10, RDX, R8, R9, RSP and RIP as eight bytes each.
 const REGISTERS: usize = 7;

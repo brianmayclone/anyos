@@ -94,6 +94,13 @@ die Register ersetzen oder Threads starten, lehnt er mit
 `STATUS_INVALID_SYSTEM_SERVICE` ab. Die Form gehört zum Aufruf, nicht zum
 Prozess: derselbe Thread darf auch native Dienste aufrufen.
 
+Der Dienst `0x2001` meldet für einen solchen Prozess einmal den Einstieg X0
+an, an dem Ausnahmen statt in ntdll weitergehen. TPIDR_EL0 zeigt dann in
+jedem Thread auf zwei Werte zu 64 Bit: das obere Ende eines eigenen Stapels
+für Ausnahmen und ob er belegt ist. Der Kernel setzt den zweiten Wert, der
+Einstieg löscht ihn, bevor er weitermacht. Kommt vorher eine weitere
+Ausnahme oder fehlt der Stapel, endet der Prozess mit einer Meldung.
+
 Beim normalen Rückweg bleibt der gesicherte Benutzerzustand bis auf X0
 erhalten. ELR_EL1 zeigt bereits hinter das SVC. Ein unbekannter Dienst
 liefert `STATUS_NOT_IMPLEMENTED` (`0xc0000002`) und wird niemals an eine

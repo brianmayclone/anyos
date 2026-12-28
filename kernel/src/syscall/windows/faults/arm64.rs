@@ -105,13 +105,15 @@ fn dispatch(frame: &mut ExceptionFrame, record: &Record) -> Option<()> {
     if guard.unhandled.swap(NOWHERE, Ordering::AcqRel) == frame.elr_el1 {
         return None;
     }
-    let entry = dispatcher()?;
+    let known = dispatcher()?;
+    let entry = known & !OWN_STACK;
     // The dispatcher itself failed.
     if frame.elr_el1 == entry {
         return None;
     }
     let context = Context::of(frame);
-    let base = frame.sp_el0.checked_sub((CONTEXT_SIZE + RECORD_SIZE) as u64)? & !15;
+    let top = if known & OWN_STACK != 0 { recovery_stack(frame.tpidr_el0)? } else { frame.sp_el0 };
+    let base = top.checked_sub((CONTEXT_SIZE + RECORD_SIZE) as u64)? & !15;
     let at_record = base + CONTEXT_SIZE as u64;
     if !helpers::copy_to_user_bytes(base, context.bytes(), CONTEXT_SIZE)
         || !helpers::copy_to_user_bytes(at_record, &record.0, RECORD_SIZE)
@@ -125,6 +127,44 @@ fn dispatch(frame: &mut ExceptionFrame, record: &Record) -> Option<()> {
     frame.elr_el1 = entry;
     Some(())
 }
+
+/// Marks an entry that a translator set. It gets a stack of its own, since the
+/// stack of the program says nothing about that of the ARM64 thread.
+const OWN_STACK: u64 = 1;
+
+/// TPIDR_EL0 of such a thread points to two values: the top of the stack for
+/// exceptions, and whether it is in use. The entry clears the second one
+/// before it goes on. An exception before that cannot be handled.
+fn recovery_stack(thread: u64) -> Option<u64> {
+    let (Some(top), Some(used)) = (super::read_user_u64(thread), super::read_user_u64(thread.wrapping_add(8))) else {
+        crate::serial_println!("wxe translator: T{} has no stack for exceptions", scheduler::current_tid());
+        return None;
+    };
+    if used != 0 {
+        crate::serial_println!("wxe translator: T{} failed while it handled an exception", scheduler::current_tid());
+        return None;
+    }
+    write_user_u64(thread + 8, 1).then_some(top)
+}
+
+/// The translator takes the place of the dispatcher in ntdll, once.
+pub(super) fn set_entry(entry: u64) -> u64 {
+    if entry % 4 != 0 || !helpers::is_valid_user_ptr(entry, 4) {
+        return u64::from(super::STATUS_INVALID_PARAMETER);
+    }
+    let Some(pd) = current_process_pd() else { return u64::from(super::STATUS_INVALID_HANDLE) };
+    let mut processes = WXE_PROCESSES.lock();
+    match processes.iter_mut().find(|p| p.pd == pd) {
+        Some(process) if process.exception_entry == 0 => {
+            process.exception_entry = entry | OWN_STACK;
+            0
+        }
+        _ => STATUS_ALREADY_SET,
+    }
+}
+
+/// STATUS_ALREADY_REGISTERED
+const STATUS_ALREADY_SET: u64 = 0xc000_0718;
 
 fn dispatcher() -> Option<u64> {
     let pd = current_process_pd()?;
