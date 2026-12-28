@@ -19,6 +19,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "ipv6", run: ipv6 },
         TestCase { name: "user_and_program", run: user_and_program },
         TestCase { name: "others_unchanged", run: others_unchanged },
+        TestCase { name: "shown_address", run: shown_address },
     ],
 };
 
@@ -150,4 +151,25 @@ fn others_unchanged(ctx: &mut TestContext) {
     let table = Vec::from([listening(None)]);
     ctx.expect_true(find(&table, OUTSIDE, LAN) == Some(0), "other computers reach an ordinary listener");
     ctx.expect_true(find(&table, LOOPBACK, LOOPBACK) == Some(0), "and so does everybody here");
+}
+
+fn shown_address(ctx: &mut TestContext) {
+    for (only_user, address, shown, what) in [
+        (Some(1000), None, LOOPBACK, "only this computer"),
+        (None, None, Ipv4Addr::ZERO, "all addresses"),
+        (None, Some(IpAddr::V4(LAN)), LAN, "one address"),
+        (None, Some(IpAddr::V6(Ipv6Addr::LOOPBACK)), LOOPBACK, "this computer with IPv6"),
+    ] {
+        let mut t = listening(only_user);
+        if let Some(t) = t.as_mut() {
+            t.listen_addr = address;
+        }
+        let ipv6 = match address {
+            Some(IpAddr::V6(address)) => Some((address, Ipv6Addr::UNSPECIFIED)),
+            _ => None,
+        };
+        ctx.expect_true(t.is_some_and(|t| t.shown_address() == shown && t.shown_ipv6() == ipv6), what);
+    }
+    let open = opening(LAN, OUTSIDE, None);
+    ctx.expect_true(open.is_some_and(|t| t.shown_address() == LAN), "a connection keeps its address");
 }

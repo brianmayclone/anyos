@@ -295,14 +295,14 @@ pub fn list_connections() -> Vec<TcpConnInfo> {
     for slot in table.iter() {
         if let Some(tcb) = slot {
             result.push(TcpConnInfo {
-                local_ip: tcb.local_ip,
+                local_ip: tcb.shown_address(),
                 local_port: tcb.local_port,
                 remote_ip: tcb.remote_ip,
                 remote_port: tcb.remote_port,
                 state: tcb.state,
                 owner_tid: tcb.owner_tid,
                 process: tcb.stream.process,
-                ipv6: tcb.is_ipv6.then_some((tcb.local_ip6, tcb.remote_ip6)),
+                ipv6: tcb.shown_ipv6(),
                 recv_buf_len: tcb.recv_buf.len(),
             });
         }

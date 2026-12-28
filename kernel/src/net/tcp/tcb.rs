@@ -352,6 +352,28 @@ impl Tcb {
             && (self.only_user.is_none() || address.is_loopback())
     }
 
+    /// The own address for lists of connections. A listener has the one at
+    /// which it can be reached.
+    pub(crate) fn shown_address(&self) -> Ipv4Addr {
+        use crate::net::types::IpAddr;
+        match self.listen_addr {
+            _ if self.state != TcpState::Listen => self.local_ip,
+            _ if self.only_user.is_some() => Ipv4Addr([127, 0, 0, 1]),
+            Some(IpAddr::V4(address)) => address,
+            Some(IpAddr::V6(address)) if address.is_loopback() => Ipv4Addr([127, 0, 0, 1]),
+            Some(IpAddr::V6(_)) => self.local_ip,
+            None => Ipv4Addr::ZERO,
+        }
+    }
+
+    /// The same for IPv6, the own address first. None for IPv4.
+    pub(crate) fn shown_ipv6(&self) -> Option<(Ipv6Addr, Ipv6Addr)> {
+        match self.listen_addr {
+            Some(crate::net::types::IpAddr::V6(address)) if self.state == TcpState::Listen => Some((address, Ipv6Addr::UNSPECIFIED)),
+            _ => self.is_ipv6.then_some((self.local_ip6, self.remote_ip6)),
+        }
+    }
+
     /// Keep readiness and accept in sync. A peer may send data and a FIN
     /// before the server accepts. Its bytes and EOF are still readable.
     pub(super) fn pending_accept(&self, listener: usize, ipv6: bool) -> bool {
