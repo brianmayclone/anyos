@@ -232,11 +232,10 @@ size 2100 libs/libgl/src/lib.rs
 size 1800 libs/libgl/src/thread_pool.rs
 size 2500 libs/libimage/src/webp/codec/vp8.rs
 size 2000 libs/libjs/src/native/compile.rs
-size 3300 libs/libjs/src/parser.rs
 size 2300 libs/libjs/src/value.rs
 size 2400 libs/libjs/src/vm/builtins.rs
 size 1800 libs/libjs/src/vm/call.rs
-size 6500 libs/libjs/src/vm/mod.rs
+size 4200 libs/libjs/src/vm/mod.rs
 size 2500 libs/libjs/src/vm/native_array.rs
 size 2000 libs/libjs/src/vm/native_object.rs
 size 2700 libs/liblxecore/src/package.rs
