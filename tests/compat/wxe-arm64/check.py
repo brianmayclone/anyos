@@ -181,13 +181,6 @@ IMPORTS = {
     },
     "wxe-calls.exe": {"ntdll.dll": {"NtCreateFile", "NtWriteFile", "NtClose", "NtQuerySystemTime", "NtContinue",
                                     "NtRaiseException", "NtTerminateProcess"}},
-    "wxe-base.exe": {
-        "api-ms-win-core-sysinfo-l1-1-0.dll": {"GetSystemTime"},
-        "kernelbase.dll": set("""
-            CloseHandle CompareStringW CreateFileMappingW ExitProcess FileTimeToSystemTime
-            GetDriveTypeW GetTempPathW GetVersionExW MapViewOfFile SystemTimeToFileTime
-            UnmapViewOfFile""".split()),
-    },
     "bcrypt.dll": {
         "advapi32.dll": {"SystemFunction036"},
     },
@@ -218,12 +211,6 @@ IMPORTS = {
             inet_addr listen recv recvfrom select send sendto socket""".split()),
         "kernel32.dll": {"ExitProcess"},
     },
-    "ole32.dll": {
-        "kernel32.dll": set("""
-            FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId GetProcessHeap
-            HeapAlloc HeapFree HeapReAlloc""".split()),
-        "ntdll.dll": {"WxeCreateGuid"},
-    },
     "combase.dll": {
         "ole32.dll": set("""
             CLSIDFromString CoCreateGuid CoDecrementMTAUsage CoGetApartmentType
@@ -234,20 +221,11 @@ IMPORTS = {
         "kernel32.dll": {"GetProcessHeap", "HeapAlloc", "HeapFree"},
         "ntdll.dll": {"memcpy"},
     },
-    "wxe-ole.exe": {
-        "ole32.dll": set("""
-            CLSIDFromString CoCreateGuid CoInitializeEx CoTaskMemFree CoTaskMemRealloc
-            CoUninitialize StringFromCLSID""".split()),
-        "kernel32.dll": {"ExitProcess"},
-    },
     "wxe-combase.exe": {
         "combase.dll": set("""
             CoGetApartmentType RoInitialize RoUninitialize WindowsCreateString
             WindowsDeleteString WindowsDuplicateString WindowsGetStringRawBuffer""".split()),
         "kernel32.dll": {"ExitProcess"},
-    },
-    "shlwapi.dll": {
-        "kernel32.dll": {"GetFileAttributesW", "MultiByteToWideChar", "WideCharToMultiByte"},
     },
     "wxe-paths.exe": {
         "shlwapi.dll": set("""
@@ -296,6 +274,32 @@ IMPORTS = {
         "kernel32.dll": set("""
             ExitProcess FindResourceW GetModuleFileNameW LoadResource LockResource
             SizeofResource""".split()),
+    },
+    "ole32.dll": {
+        "kernel32.dll": set("""
+            CreateStreamOnHGlobal FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId
+            GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc""".split()),
+        "ntdll.dll": {"WxeCreateGuid"},
+    },
+    "shlwapi.dll": {
+        "kernel32.dll": set("""
+            GetFileAttributesW MultiByteToWideChar SHCreateMemStream WideCharToMultiByte""".split()),
+    },
+    "wxe-ole.exe": {
+        "ole32.dll": set("""
+            CLSIDFromString CoCreateGuid CoInitializeEx CoTaskMemFree CoTaskMemRealloc
+            CoUninitialize CreateStreamOnHGlobal GetHGlobalFromStream StringFromCLSID""".split()),
+        "kernel32.dll": set("""
+            ExitProcess GlobalAlloc GlobalFree GlobalLock GlobalUnlock""".split()),
+    },
+    "wxe-base.exe": {
+        "api-ms-win-core-sysinfo-l1-1-0.dll": {"GetSystemTime"},
+        "kernelbase.dll": set("""
+            CloseHandle CompareStringW CreateFileMappingW ExitProcess FileTimeToSystemTime
+            GetCurrentProcessId GetCurrentThreadId GetCurrentThreadStackLimits GetDateFormatW
+            GetDriveTypeW GetExitCodeProcess GetProcessId GetTempPathW GetThreadId
+            GetVersionExW GlobalMemoryStatusEx MapViewOfFile SystemTimeToFileTime
+            UnmapViewOfFile""".split()),
     },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
@@ -379,6 +383,10 @@ def check_services(path):
                     WxeWindowProc=0x12d, WxeGetSurface=0x118, WxeSetDIBitsToDevice=0x115,
                     WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,
                     WxeTryMessage=0x14c, WxeWindowOwner=0x14d, WxeUpdateRegion=0x16e)
+    services.update(WxeCommandLineToArgvW=0x233, WxeCreateGuid=0x29d, WxeCurrentPrincipal=0x2aa,
+                    WxeRandomStrong=0x2af, WxeRegistryStore=0x336, WxeLocalUserName=0x2ab,
+                    WxeRestrict=0x31d, WxeProcessDetail=0x2dd, WxeInetCall=0x306,
+                    WxeLookupAddress=0x2a1, WxeNetworkInfo=0x2ae, WxeLocalHostName=0x2ac)
     for name, number in (SERVICE_MAP | services).items():
         expect(name, 0x52800008 | (number << 5), svc, ret)  # mov w8, #number
     # Forward W0 to W1 and load the full-width -1 / -2 pseudohandle in X0.

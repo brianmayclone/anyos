@@ -4,6 +4,14 @@ import re
 import sys
 
 KERNEL = """
+GetNumberFormatW GetNumberFormatEx GetCurrencyFormatW GetCurrencyFormatEx GetCalendarInfoEx
+IsValidLanguageGroup GetDateFormatW GetTimeFormatW GetDateFormatEx GetTimeFormatEx
+GetThreadDescription SetThreadDescription GetThreadPriorityBoost
+GetPhysicallyInstalledSystemMemory GlobalMemoryStatusEx GlobalMemoryStatus K32GetProcessMemoryInfo
+GetProcessWorkingSetSize GetProcessWorkingSetSizeEx SetProcessWorkingSetSize SetProcessWorkingSetSizeEx
+SetThreadStackGuarantee SetThreadAffinityMask SetProcessAffinityMask DiscardVirtualMemory
+LocalAlloc LocalReAlloc GlobalAlloc GlobalFree GlobalLock GlobalUnlock GlobalSize GlobalFlags
+GlobalHandle GlobalReAlloc CreateStreamOnHGlobal GetHGlobalFromStream SHCreateMemStream
 FindResourceA FindResourceW FindResourceExA FindResourceExW LoadResource LockResource SizeofResource
 EnumResourceTypesA EnumResourceTypesW EnumResourceTypesExA EnumResourceTypesExW
 EnumResourceNamesA EnumResourceNamesW EnumResourceNamesExA EnumResourceNamesExW
@@ -52,8 +60,19 @@ def kernel(work, src, cc, run):
         run(sys.executable, '-B', src / 'win32' / (name + '.py'), work / (name + '.inc'))
     resources = (src / 'win32/resource.c').read_text().replace('"pause"', '"yield"')
     (work / 'resources.c').write_text(resources)
+    # PE32+ layouts are shared for these helpers. Avoid changing the
+    # compiler's architecture macros in public headers or unrelated sources.
+    for file in ('nls', 'stream'):
+        text = (src / 'win32' / (file + '.c')).read_text()
+        (work / (file + '.c')).write_text(text.replace('#ifdef _M_X64', '#ifdef _WIN64'))
+    memory = (src / 'win32/memory_status.c').read_text()
+    # Stack bounds use X18 in kernel_ext.c. CPUID has no ARM64 equivalent.
+    (work / 'memory.c').write_text(memory[:memory.index('// StackBase')] +
+        memory[memory.index('#ifdef _M_IX86'):memory.index('int WIN(IsProcessorFeaturePresent,')] +
+        memory[memory.index('int __stdcall GetProcessAffinityMask('):])
     shared(work, src, cc, run, 'common', [str(work / 'resources'), 'kernel64', 'strings', 'win32/calendar',
-                                         'win32/codepages', 'win32/nls'], KERNEL)
+                                         'win32/codepages', str(work / 'nls'),
+                                         str(work / 'stream'), str(work / 'memory')], KERNEL)
 
 
 def contract_probe(work, run):

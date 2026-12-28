@@ -68,4 +68,34 @@ EXPORT unsigned GetVersion(void) {
 EXPORT void *LocalFree(void *p) {
     return !p || HeapFree(GetProcessHeap(), 0, p) ? 0 : p;
 }
-EXPORT void *GlobalFree(void *p) { return LocalFree(p); }
+
+IMPORT unsigned WxeObjectInfo(uintptr_t, unsigned);
+IMPORT unsigned WxeProcessQuery(uintptr_t, unsigned, void *);
+IMPORT uintptr_t WxeRawSize(const void *);
+EXPORT unsigned GetThreadId(uintptr_t h) { return WxeObjectInfo(h, 0); }
+EXPORT unsigned GetProcessIdOfThread(uintptr_t h) { return WxeObjectInfo(h, 1); }
+EXPORT unsigned GetProcessId(uintptr_t h) { return WxeProcessQuery(h, 0, 0); }
+EXPORT int GetExitCodeProcess(uintptr_t h, unsigned *out) {
+    if (!out) { SetLastError(87); return 0; }
+    if (h == UINTPTR_MAX) { *out = 259; return 1; }
+    return WxeProcessQuery(h, 2, out);
+}
+EXPORT int GetProcessHandleCount(uintptr_t h, unsigned *out) {
+    if (!out) { SetLastError(87); return 0; }
+    unsigned n = WxeObjectInfo(h, 2);
+    if (n) *out = n;
+    return n != 0;
+}
+int WxeCurrentProcessQuery(uintptr_t h) { return WxeProcessQuery(h, 1, 0); }
+uintptr_t WxeHeapSize(const void *p) { return WxeRawSize(p); }
+EXPORT uintptr_t LocalSize(const void *p) {
+    uintptr_t n = WxeRawSize(p);
+    if (!n) SetLastError(6);
+    return n;
+}
+EXPORT void GetCurrentThreadStackLimits(uintptr_t *low, uintptr_t *high) {
+    const uintptr_t *teb;
+    __asm__ volatile("mov %0, x18" : "=r"(teb));
+    *low = teb[0x1478 / 8];
+    *high = teb[1];
+}

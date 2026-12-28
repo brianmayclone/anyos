@@ -40,8 +40,9 @@ def build(work, src, cc, run, thunks, dll):
     helpers('find', filesystem)
     helpers("system64", "PathAppendA")
     compile_unit('shell-path', 'arm64/shell_paths')
-    dll('shlwapi', 'shell-path shell-paths_ansi shell-clr_runtime shell-find shell-system64 shell-common',
-        ' '.join((ansi, wide, filesystem, 'PathAppendA')), ['kernel32'])
+    thunks(work, 'stream_alias', ['SHCreateMemStream'], local='Shell_')
+    dll('shlwapi', 'stream_alias shell-path shell-paths_ansi shell-clr_runtime shell-find shell-system64 shell-common',
+        ' '.join((ansi, wide, filesystem, 'PathAppendA SHCreateMemStream=Shell_SHCreateMemStream,@12')), ['kernel32'])
     compile_unit('shell-folders', 'arm64/shell')
     dll('shell32', 'shell-folders shell-common', '', ['kernel32', 'ole32', 'ntdll'])
     compile_unit('shell-version', 'win32/version')

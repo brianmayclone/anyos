@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import Guest
 
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
-    "console", "window", "base", "files", "registry", "random", "net",
-    "ole", "combase", "shell", "paths", "version",
+    "console", "base", "files", "registry", "random", "net",
+    "ole", "combase", "shell", "paths", "version", "window",
 ))
 
 
@@ -49,7 +49,8 @@ def desktop(guest):
     time.sleep(1)
     for program in PROGRAMS:
         guest.enter("wxe " + program)
-        out = guest.finish_windows(42)
+        out = guest.finish_windows(42, timeout=30)
+        time.sleep(.6)
         if program == PROGRAMS[0] and b"wxe-console OK threads=4 rounds=100000" not in out:
             raise RuntimeError("Missing console output")
         print(f"PASS Terminal {program} exit 42", flush=True)

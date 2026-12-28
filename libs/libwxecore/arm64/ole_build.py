@@ -25,7 +25,11 @@ def build(work, src, cc, run, thunks, dll):
     unit = work / 'apartments.c'
     unit.write_text(apartment)
     shared(work, src, cc, run, 'ole_shared', ['strings', str(unit.with_suffix(''))], APARTMENT + GUID)
-    dll('ole32', 'ole ole_shared', ' '.join(APARTMENT + GUID), ['kernel32', 'ntdll', 'ucrtbase'])
+    streams = ['CreateStreamOnHGlobal', 'GetHGlobalFromStream']
+    thunks(work, 'streams', streams, local='Stream_')
+    dll('ole32', 'ole ole_shared streams',
+        ' '.join(APARTMENT + GUID + [f'{name}=Stream_{name}' for name in streams]),
+        ['kernel32', 'ntdll', 'ucrtbase'])
     aliases = APARTMENT + GUID + 'CoCreateGuid CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CLSIDFromString IIDFromString'.split()
     thunks(work, 'ole_aliases', aliases, local='Ole_')
     shared(work, src, cc, run, 'winrt', ['win32/winrt'], STRINGS)

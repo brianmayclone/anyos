@@ -142,3 +142,9 @@
 322 DesktopLanguage
 2a2 FindResource
 30e FindResourceLanguage
+2b0 MemoryStats
+2dd ProcessQuery
+2ef CpuAffinity
+304 +GetProcessTimes
+311 ObjectInfo
+319 StackGuard
