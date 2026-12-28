@@ -6,7 +6,7 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 exports=(CreateThread@24 SetEvent@4 CreateFileMappingW@24 CreateFileMappingA@24 OpenFileMappingA@12 OpenFileMappingW@12
-    VirtualQuery@12 VirtualAllocEx@20 VirtualAlloc@16 VirtualFree@12 MapViewOfFile@20 UnmapViewOfFile@4 GetLastError@0 CreateEventW@16 OpenEventW@12 CloseHandle@4
+    VirtualQuery@12 VirtualAllocEx@20 VirtualAlloc@16 VirtualFree@12 MapViewOfFile@20 UnmapViewOfFile@4 GetLastError@0 CreateEventW@16 CreateEventA@16 OpenEventW@12 CloseHandle@4
     GetCommandLineW@0 GetModuleFileNameW@12 CreateProcessW@40 WaitForSingleObject@8
     GetExitCodeProcess@8 ExitProcess@4)
 for bits in 32 64; do

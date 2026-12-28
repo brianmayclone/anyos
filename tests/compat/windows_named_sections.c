@@ -7,6 +7,7 @@ typedef uint32_t U;
 typedef uint16_t W;
 #define API __declspec(dllimport) __stdcall
 API H CreateFileMappingW(H, void *, U, U, U, const W *);
+API H CreateEventA(void *, int, int, const char *);
 API H CreateFileMappingA(H, void *, U, U, U, const char *);
 API H OpenFileMappingA(U, int, const char *);
 API H OpenFileMappingW(U, int, const W *);
@@ -119,6 +120,23 @@ static void mandatory_label(void) {
         ExitProcess(67);
 }
 
+// An empty name makes an object without a name, as programs made with Delphi do.
+static void nameless(void) {
+    H wide = CreateFileMappingW(~(H)0, NULL, 4, 0, 64, L""), narrow = CreateFileMappingA(~(H)0, NULL, 4, 0, 64, "");
+    if (!wide || !narrow || GetLastError() == 183) ExitProcess(85);
+    volatile U *first = MapViewOfFile(wide, 2, 0, 0, 0), *second = MapViewOfFile(narrow, 2, 0, 0, 0);
+    if (!first || !second) ExitProcess(86);
+    *first = 42;
+    if (*second || !UnmapViewOfFile(first) || !UnmapViewOfFile(second) || !CloseHandle(wide) || !CloseHandle(narrow))
+        ExitProcess(87);
+    if (OpenFileMappingA(4, 0, "") || GetLastError() != 123) ExitProcess(88);
+    wide = CreateEventW(NULL, 1, 1, L"");
+    narrow = CreateEventA(NULL, 1, 0, "");
+    if (!wide || !narrow || GetLastError() == 183 || WaitForSingleObject(wide, 0) ||
+        WaitForSingleObject(narrow, 0) != 258 || !CloseHandle(wide) || !CloseHandle(narrow))
+        ExitProcess(89);
+}
+
 void mainCRTStartup(void) {
     for (const W *arg = GetCommandLineW(); *arg; ++arg)
         if (*arg == ' ' && arg[1] == '#') child();
@@ -177,6 +195,7 @@ void mainCRTStartup(void) {
         VirtualFree(alloc, 0, 0x8000) || VirtualAlloc(alloc, 65536, 0x3000, 4) != alloc ||
         *alloc || !VirtualFree(alloc, 0, 0x8000)) ExitProcess(38);
     volatile U *shared = reserved_view();
+    nameless();
     if (OpenFileMappingA(4, 0, alias) || GetLastError() != 2) ExitProcess(1);
     H h = CreateFileMappingW(~(H)0, NULL, 4, 0, 64, name);
     if (!h || GetLastError() == 183) ExitProcess(2);
