@@ -13,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import Guest
 
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
-    "console", "child", "spawn", "port", "pipe", "pool", "base", "files",
+    "sharedpage", "console", "child", "spawn", "port", "pipe", "pool", "base", "files",
     "registry", "random", "net", "watch", "term", "heap", "fiber",
     "crtthread", "cxx", "fiberseh", "fiberescape", "activate", "variant",
-    "ole", "combase", "shell", "paths", "version", "window",
+    "ole", "combase", "shell", "paths", "version", "window", "sharedpage",
 ))
 
 
@@ -61,6 +61,10 @@ def desktop(guest):
         guest.enter("wxe " + program)
         expected = 0xe0123456 if "fiberescape" in program else 42
         out = guest.finish_windows(expected, timeout=30)
+        if program == "wxe-sharedpage.exe":
+            for line in out.splitlines():
+                if b"sharedpage ReadProcessMemory" in line:
+                    print(line.decode(errors="replace"), flush=True)
         time.sleep(.6)
         if program == "wxe-console.exe" and b"wxe-console OK threads=4 rounds=100000" not in out:
             raise RuntimeError("Missing console output")

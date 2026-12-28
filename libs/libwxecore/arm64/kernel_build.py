@@ -4,6 +4,8 @@ import re
 import sys
 
 KERNEL = """
+ReadProcessMemory WriteProcessMemory GetVolumeInformationA GetDiskFreeSpaceExA Process32First Process32Next
+FormatMessageA FormatMessageW Module32First Module32Next
 GetNumberFormatW GetNumberFormatEx GetCurrencyFormatW GetCurrencyFormatEx GetCalendarInfoEx
 IsValidLanguageGroup GetDateFormatW GetTimeFormatW GetDateFormatEx GetTimeFormatEx
 GetThreadDescription SetThreadDescription GetThreadPriorityBoost
@@ -65,13 +67,15 @@ def kernel(work, src, cc, run):
     for file in ('nls', 'stream'):
         text = (src / 'win32' / (file + '.c')).read_text()
         (work / (file + '.c')).write_text(text.replace('#ifdef _M_X64', '#ifdef _WIN64'))
+    shared(work, src, cc, run, 'version_check', [str(work / 'nls')], ['RtlVerifyVersionInfo'])
     memory = (src / 'win32/memory_status.c').read_text()
     # Stack bounds use X18 in kernel_ext.c. CPUID has no ARM64 equivalent.
     (work / 'memory.c').write_text(memory[:memory.index('// StackBase')] +
         memory[memory.index('#ifdef _M_IX86'):memory.index('int WIN(IsProcessorFeaturePresent,')] +
         memory[memory.index('int __stdcall GetProcessAffinityMask('):])
     shared(work, src, cc, run, 'common', [str(work / 'resources'), 'kernel64', 'strings', 'win32/calendar',
-                                         'win32/codepages', str(work / 'nls'),
+                                         'win32/system64', 'win32/remote64', 'win32/legacy_files64',
+                                         'win32/codepages', 'win32/toolhelp', 'win32/format', str(work / 'nls'),
                                          str(work / 'stream'), str(work / 'memory')], KERNEL)
 
 

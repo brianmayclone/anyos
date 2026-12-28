@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "child.h"
+#include "timer_api.h"
 // Native Windows ARM64 WXE process, thread and exception entry points.
 // Only ntdll issues SVC. WXE's private services return Win32 results and
 // set LastError in the calling thread's TEB on failure.
@@ -81,6 +82,7 @@ EXPORT HANDLE CreateThread(const void *security, SIZE_T stack, ThreadProc entry,
 
 EXPORT DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds) {
     // WXE 0x0274 accepts milliseconds including INFINITE, not NT intervals.
+    if (IS_WXE_TIMER(handle)) return wait_timer((uintptr_t)handle, milliseconds);
     if (FIRST(handle)) handle = (HANDLE)OWNER(handle);
     return WxeWaitForSingleObject(handle, milliseconds);
 }
@@ -102,6 +104,7 @@ int close_port(void *);
 void cancel_watches(SIZE_T);
 void end_pipe_requests(SIZE_T);
 EXPORT int CloseHandle(HANDLE handle) {
+    if (IS_WXE_TIMER(handle)) return close_timer((uintptr_t)handle);
     if (((SIZE_T)handle >> 24) == 0x5a00) return close_token(handle);
     if (((SIZE_T)handle >> 24) == 0x5300) return close_port(handle);
     if (FIRST(handle)) handle = (HANDLE)OWNER(handle);
@@ -163,4 +166,30 @@ EXPORT void RaiseException(U32 code, U32 flags, U32 count, const U64 *args) {
     for (U32 i = 0; i < 15; i++) r.info[i] = i < r.count ? args[i] : 0;
     RtlRaiseException(&r);
     __asm__ volatile("nop");
+}
+
+// WXE's termination service supports the current thread only.
+EXPORT int TerminateThread(HANDLE thread, DWORD code) {
+    extern DWORD GetThreadId(HANDLE);
+    if (thread == CURRENT_THREAD || GetThreadId(thread) == GetCurrentThreadId()) ExitThread(code);
+    if (GetThreadId(thread)) SetLastError(120);
+    return 0;
+}
+
+// anyOS does not page out committed memory. Verify the complete range
+// before reporting success, including ranges spanning multiple mappings.
+EXPORT int VirtualLock(void *address, U64 size) {
+    U64 at = (U64)address, end = at + size;
+    if (!at || end <= at) { SetLastError(87); return 0; }
+    while (at < end) {
+        U64 info[6];
+        if (VirtualQuery((void *)at, info, sizeof info) != sizeof info ||
+            (U32)info[4] != 0x1000 || (info[4] >> 32) & 0x101 ||
+            at < info[0] || at - info[0] >= info[3] || info[0] + info[3] <= at) {
+            SetLastError(998);
+            return 0;
+        }
+        at = info[0] + info[3];
+    }
+    return 1;
 }

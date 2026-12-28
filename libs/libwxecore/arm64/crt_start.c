@@ -93,7 +93,6 @@ char ***__p__environ(void) { return SLOT(0x820, char **); }
 W ***__p__wenviron(void) { return SLOT(0x828, W **); }
 char **__p__acmdln(void) { return SLOT(0x620, char *); }
 W **__p__wcmdln(void) { return SLOT(0x608, W *); }
-int ___mb_cur_max_func(void) { return *SLOT(0x628, int); }
 char **__p__pgmptr(void) { return *__p___argv(); }
 int _get_pgmptr(char **out) {
     if (!out || !__p__pgmptr()) return *_errno() = 22;
@@ -142,6 +141,26 @@ int _set_new_mode(int mode) {
     return old;
 }
 
+// The common PE32+ setter keeps its callback private. Share this slot
+// between the ARM64 setter and _callnewh, including calls from other threads.
+typedef int (*NewHandler)(size_t);
+static NewHandler new_handler;
+
+NewHandler _set_new_handler(NewHandler next) {
+    return __atomic_exchange_n(&new_handler, next, __ATOMIC_ACQ_REL);
+}
+
+int _callnewh(size_t size) {
+    NewHandler handler = __atomic_load_n(&new_handler, __ATOMIC_ACQUIRE);
+    return handler && handler(size);
+}
+
+// Use the same Unicode case table as the shared bounded comparison.
+int _wcsnicmp(const W *, const W *, size_t);
+int _wcsicmp(const W *a, const W *b) {
+    return _wcsnicmp(a, b, SIZE_MAX);
+}
+
 // WXE preserves unexpanded words for both CRTs, as for PE32.
 int __getmainargs(int *argc, char ***args, char ***env, int wildcards, const int *start) {
     (void)wildcards;
@@ -164,4 +183,15 @@ int __wgetmainargs(int *argc, W ***args, W ***env, int wildcards, const int *sta
     *env = _wenviron;
     if (start) _set_new_mode(*start);
     return 0;
+}
+
+// An API-set terminate import can occur without a linked vcruntime.
+// Avoid a circular import while honoring its per-thread handler if loaded.
+IMPORT uintptr_t GetModuleHandleA(const char *);
+IMPORT void (*GetProcAddress(uintptr_t, const char *))(void);
+__attribute__((noreturn)) void terminate(void) {
+    uintptr_t module = GetModuleHandleA("vcruntime140.dll");
+    Init fn = module ? GetProcAddress(module, "terminate") : NULL;
+    if (fn) fn();
+    ExitProcess(0x40000015u);
 }

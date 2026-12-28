@@ -5,6 +5,7 @@ from gdi_build import build_gdi
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
+    'ClipboardSequenceNumber': 'CLIPBOARD_SEQUENCE', 'ClipboardText': 'CLIPBOARD_TEXT',
     'RegisterClassA': 'REGISTER', 'RegisterClassW': 'REGISTER_W',
     'CreateWindowExA': 'CREATE_A', 'CreateWindowExW': 'CREATE_W',
     'CreateProc': 'CREATE_PROC', 'DestroyWindow': 'DESTROY',

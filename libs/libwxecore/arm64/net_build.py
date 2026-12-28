@@ -9,7 +9,7 @@ services = dict(WxeInetCall=0x306, WxeLookupAddress=0x2a1,
 # The completion queue lives in kernel32 on ARM64.
 EXPORTS = """
 WxeBindCompletionPort WxeCancelSocket WSAStartup WSACleanup WSAGetLastError WSASetLastError
-socket WSASocketA WSASocketW bind listen accept connect WSAConnect
+socket WSADuplicateSocketW WSASocketA WSASocketW bind listen accept connect WSAConnect
 recv recvfrom send sendto shutdown closesocket getpeername getsockname
 getsockopt setsockopt ioctlsocket WSAIoctl select __WSAFDIsSet
 WSASend WSASendTo WSARecv WSARecvFrom WSAGetOverlappedResult
@@ -19,7 +19,7 @@ WSALookupServiceBeginW WSALookupServiceNextW WSALookupServiceEnd
 htons htonl ntohs ntohl inet_addr inet_ntoa inet_ntop inet_pton
 InetNtopW InetPtonW WSAAddressToStringW WSAStringToAddressW
 getaddrinfo freeaddrinfo GetAddrInfoW FreeAddrInfoW
-getnameinfo gethostbyname gethostname GetHostNameW
+getnameinfo gethostbyaddr getservbyname getservbyport gethostbyname gethostname GetHostNameW
 """.split()
 
 

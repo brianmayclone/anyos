@@ -16,12 +16,15 @@ import security_build
 import spawn_build
 import iocp_build
 import pool_build
+import timer_build
 import inspect_build
 import fiber_build
+import crt_build
 import heap_build
 import console_build
 import extra_files_build
 import net_build
+import nt_files_build
 import ole_build
 import automation_build
 import shell_build
@@ -53,6 +56,7 @@ services = {name: int(route[3:], 16) for dll, name, route in manifest
             if dll == 'ntdll' and route.startswith('nt:0x')}
 services.update(security_build.services)
 services.update(net_build.services)
+services.update(nt_files_build.services)
 services.update(ole_build.services)
 services.update(shell_build.services)
 services.update(ui_services(repo))
@@ -119,7 +123,9 @@ def portable(work):
     # COFF linking so unrelated GUI, filesystem and x86 helpers stay out.
     version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
     units = []
-    for name in ['strings', 'win32/nt_string', 'win32/crt64', 'win32/msvcrt64',
+    extra = crt_build.portable_crt(work, src)
+    for name in ['strings', 'portable_crt', 'locale', 'win32/crt_multibyte64', 'arm64/crt_fs',
+                 'win32/nt_string', 'win32/crt64', 'win32/msvcrt64',
                  'win32/crt_checked64', 'win32/strtod', 'arm64/crt',
                  'win32/format', 'win32/stdio', 'win32/crt_stream64',
                  'arm64/crt_printf', 'arm64/crt_start']:
@@ -127,8 +133,18 @@ def portable(work):
         options = [] if name == 'arm64/crt' else [
             '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=', '-DWXE_dllimport=',
             '-DWXE_noreturn=__attribute__((noreturn))', '-DWXE_noinline=__attribute__((noinline))']
-        run(*cc, '-emit-llvm', '-I', work, '-Wno-tautological-constant-out-of-range-compare',
-            *options, src / (name + '.c'), '-o', obj)
+        if name == 'win32/crt64':
+            options.append('-D_set_new_handler=legacy_set_new_handler')
+            options.append('-D_umask=legacy_umask')
+        if name == 'strings':
+            options.append('-D_fstat64i32=wxe_disk_stat64i32')
+        if name == 'win32/msvcrt64':
+            options += ['-D_wutime64=wxe_legacy_wutime64', '-D___lc_codepage_func=legacy_codepage']
+        source = extra if name == 'portable_crt' else src / (name + '.c')
+        if name == 'win32/stdio':
+            source = crt_build.portable_stdio(work, src)
+        run(*cc, '-emit-llvm', '-I', work, '-I', src / 'win32', '-Wno-tautological-constant-out-of-range-compare',
+            *options, source, '-o', obj)
         units.append(obj)
     run('llvm-link-' + version, *units, '-o', work / 'all.bc')
 
@@ -146,11 +162,13 @@ def portable(work):
 def build(work, out, runtime_only=False):
     stubs(work)
     portable(work)
+    nt_files_build.build(work, src, cc, run)
     kernel(work, src, cc, run)
     security_build.build_registry(work, src, cc, run)
     extra_files_build.build(work, src, cc, run)
     spawn_build.build(work, src, cc, run)
     iocp_build.build(work, src, cc, run)
+    timer_build.build(work, src, cc, run)
     pool_build.build(work, src, cc, run)
     inspect_build.build(work, src, cc, run)
     fiber_build.build(work, src, cc, run)
@@ -177,11 +195,14 @@ def build(work, out, runtime_only=False):
             *('/export:' + e for e in exports.split()))
         images[name] = pe
 
-    dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
-        nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
+    dll('ntdll', 'ntdll nt_files version_check rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
+        nt + ' RtlVerifyVersionInfo wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
-        ' '.join(KERNEL + forward), ['ntdll'])
+    rtl = ['RtlCaptureContext', 'RtlRestoreContext', 'RtlVirtualUnwind',
+           'RtlLookupFunctionEntry', 'RtlPcToFileHeader', 'RtlUnwindEx']
+    thunks(work, 'kernel_rtl', rtl, local='K_')
+    dll('kernel32', 'kernel32 kernel_rtl timer security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
+        ' '.join(KERNEL + forward + [f'{f}=K_{f}' for f in rtl]), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
     functions = re.findall(r'^  Name: (\S+)', table, re.M)
@@ -225,6 +246,8 @@ def build_probes(work, images):
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
     probes['net'] = ['ws2_32', 'kernel32']
+    probes['loopback'] = ['ws2_32', 'kernel32']
+    probes['gitprobe'] = ['kernel32']
     obj = work / 'factory.obj'
     run(*cc, tests / 'factory.c', '-o', obj)
     factory = work / 'wxe-factory.dll'
@@ -261,18 +284,18 @@ def build_probes(work, images):
         run(*link, '/dll', '/entry:DllMain', '/out:' + str(pe), '/implib:' + str(pe.with_suffix('.lib')),
             obj, work / 'kernel32.lib', work / 'ntdll.lib')
         images[pe.stem] = pe
-    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'),
+    for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'), ('sharedpage', 'ntdll'),
                       ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
                       ('stdio', 'ucrtbase'), ('libraries', 'wxe-attach'), ('refused', 'wxe-refuse'),
                       ('traps', 'ntdll'), ('calls', 'ntdll'), ('context', 'ntdll'),
                       ('gdi', 'gdi32'), ('window', 'user32')]:
         obj = work / (test + '-test.obj')
-        flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'libraries', 'refused', 'traps') else []
+        flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'sharedpage', 'libraries', 'refused', 'traps') else []
         run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)
         exe = work / ('wxe-' + test + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
-            *([work / 'kernel32.lib'] if test in ('seh', 'console', 'stdio', 'libraries', 'refused', 'traps', 'context', 'gdi', 'window') else []),
-            *([work / 'gdi32.lib', work / 'comctl32.lib'] if test == 'window' else []))
+            *([work / 'kernel32.lib'] if test in ('seh', 'sharedpage', 'console', 'stdio', 'libraries', 'refused', 'traps', 'context', 'gdi', 'window') else []),
+            *([work / 'gdi32.lib', work / 'comctl32.lib', work / 'ntdll.lib'] if test == 'window' else []))
         images[exe.stem] = exe
 
     run(*cc, '-x', 'c', arm / 'cxxrt_type.h', '-o', work / 'cxxrt_type.obj')

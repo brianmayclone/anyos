@@ -229,3 +229,18 @@ EXPORT void *RtlVirtualUnwind(U32 type, U64 base, U64 pc, Function *fn, Context 
     if (data) *data = (void *)f.result.data;
     return f.result.handler ? (void *)(base + f.result.handler) : 0;
 }
+
+EXPORT U64 RtlPcToFileHeader(U64 pc, U64 *out) {
+    Image image;
+    U64 base = wxe_data_image(pc, &image) ? image.base : 0;
+    if (out) *out = base;
+    return base;
+}
+
+extern const U8 *RtlGetCurrentPeb(void);
+#include "version_arm.h"
+EXPORT U32 RtlGetVersion(U32 *out) {
+    if (!out || (*out != 276 && *out != 284)) return 0xc000000d;
+    fill_version(out, 276);
+    return 0;
+}

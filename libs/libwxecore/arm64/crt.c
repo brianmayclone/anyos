@@ -15,7 +15,6 @@ int *_errno(void) {
     return (int *)(teb + 0x1ff0);
 }
 
-int WxeDecimalPoint(const void *locale) { (void)locale; return '.'; }
 
 void *memmove(void *dst, const void *src, size_t n) {
     unsigned char *d = dst;
@@ -97,3 +96,53 @@ uintptr_t _beginthreadex(void *security, unsigned stack, ThreadProc entry, void 
 }
 
 __declspec(noreturn) void _endthreadex(unsigned status) { ExitThread(status); }
+
+__declspec(dllimport) unsigned GetCurrentProcessId(void);
+int _getpid(void) { return (int)GetCurrentProcessId(); }
+
+typedef union { uint64_t bits; double value; } Number;
+double frexp(double, int *);
+double ldexp(double x, int n) {
+    if (!x || !__builtin_isfinite(x)) return x;
+    // Keep the last multiplication as the only possible subnormal rounding.
+    if (n > 1023) {
+        x *= 0x1p1023;
+        n -= 1023;
+        if (n > 1023) {
+            x *= 0x1p1023;
+            n -= 1023;
+            if (n > 1023) n = 1023;
+        }
+    } else if (n < -1022) {
+        x *= 0x1p-969;
+        n += 969;
+        if (n < -1022) {
+            x *= 0x1p-969;
+            n += 969;
+            if (n < -1022) n = -1022;
+        }
+    }
+    double result = x * (Number){.bits = (uint64_t)(1023 + n) << 52}.value;
+    if (!result || __builtin_isinf(result)) *_errno() = 34;
+    return result;
+}
+
+double log2(double x) {
+    if (x == 0) { *_errno() = 34; return -__builtin_inf(); }
+    if (x < 0) { *_errno() = 33; return __builtin_nan(""); }
+    if (!__builtin_isfinite(x)) return x;
+    int e;
+    double m = frexp(x, &e);
+    if (m < 0x1.6a09e667f3bcdp-1) { m *= 2; --e; }
+    // log(m) = 2 atanh((m-1)/(m+1)), with |z| <= 0.172.
+    double z = (m - 1) / (m + 1), sum = 0;
+    for (int k = 23; k >= 1; k -= 2) sum = 1.0 / k + z * z * sum;
+    return e + 0x1.71547652b82fep+1 * z * sum;
+}
+
+long long strtoll(const char *, char **, int);
+long long strtoimax(const char *s, char **end, int base) { return strtoll(s, end, base); }
+int wcsncpy_s(uint16_t *, size_t, const uint16_t *, size_t);
+int wcscpy_s(uint16_t *out, size_t cap, const uint16_t *text) {
+    return wcsncpy_s(out, cap, text, SIZE_MAX - 1);
+}

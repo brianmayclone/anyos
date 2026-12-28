@@ -162,3 +162,4 @@
 219 ConsoleKeys
 328 ConsoleProcesses
 327 RawNext
+31c RemoteMemory

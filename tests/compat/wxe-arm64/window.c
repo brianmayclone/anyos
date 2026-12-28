@@ -138,6 +138,33 @@ static DWORD worker(void *hwnd) {
     return 42;
 }
 
+IMPORT int OpenClipboard(HANDLE);
+IMPORT int EmptyClipboard(void);
+IMPORT HANDLE SetClipboardData(DWORD, HANDLE);
+IMPORT int CloseClipboard(void);
+IMPORT int IsClipboardFormatAvailable(DWORD);
+IMPORT HANDLE GlobalAlloc(DWORD, WPARAM);
+IMPORT void *GlobalLock(HANDLE);
+IMPORT int GlobalUnlock(HANDLE);
+IMPORT DWORD WxeClipboardText(DWORD, WCHAR *, DWORD);
+
+// Read back through the compositor so a process-local copy cannot pass.
+static void clipboard(HANDLE hwnd) {
+    static const WCHAR text[] = L"ARM\r\n64";
+    HANDLE data = GlobalAlloc(2, sizeof(text));
+    WCHAR *dst = data ? GlobalLock(data) : 0;
+    if (!dst) ExitProcess(90);
+    for (DWORD i = 0; i < sizeof(text) / sizeof(WCHAR); ++i) dst[i] = text[i];
+    GlobalUnlock(data);
+    if (!OpenClipboard(hwnd) || !EmptyClipboard() ||
+        SetClipboardData(13, data) != data || !CloseClipboard()) ExitProcess(91);
+    if (!IsClipboardFormatAvailable(13) || !IsClipboardFormatAvailable(1)) ExitProcess(92);
+    WCHAR native[16];
+    if (WxeClipboardText(0, native, 16) != 6) ExitProcess(93);
+    for (DWORD i = 0; i < 6; ++i)
+        if (native[i] != L"ARM\n64"[i]) ExitProcess(94);
+}
+
 void mainCRTStartup(void) {
     static WNDCLASSEXW wc;
     owner = GetCurrentThreadId();
@@ -149,6 +176,7 @@ void mainCRTStartup(void) {
     HANDLE hwnd = CreateWindowExW(0, wc.name, L"WXE ARM64", 0x00cf0000,
                                   60, 80, 320, 160, 0, 0, wc.instance, 0);
     if (!hwnd) ExitProcess(76);
+    clipboard(hwnd);
     DWORD init[] = {8, 0x20};
     WPARAM ref = 0;
     if (!InitCommonControlsEx(init) || !SetWindowSubclass(hwnd, intercept, REQUEST, REQUEST + 1)

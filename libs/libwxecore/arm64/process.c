@@ -156,3 +156,27 @@ EXPORT void GetSystemInfo(U32 *info) {
     }
 }
 EXPORT void GetNativeSystemInfo(U32 *info) { GetSystemInfo(info); }
+
+// Prefer the processor features published by the kernel on this machine.
+EXPORT int IsProcessorFeaturePresent(U32 feature) {
+    if (feature >= 64) return 0;
+    // Older WXE kernels do not map KUSER_SHARED_DATA.
+    extern U64 VirtualQuery(const void *, void *, U64);
+    U64 region[6];
+    const volatile U8 *shared = (const volatile U8 *)0x7ffe0000;
+    if (VirtualQuery((const void *)shared, region, sizeof region) == sizeof region &&
+        (U32)region[4] == 0x1000 && (region[4] >> 32) == 2)
+        return shared[0x274 + feature] != 0;
+    switch (feature) {
+    case 12: // PF_NX_ENABLED
+    case 18: // PF_ARM_VFP_32_REGISTERS_AVAILABLE
+    case 19: // PF_ARM_NEON_INSTRUCTIONS_AVAILABLE
+    case 23: // PF_FASTFAIL_AVAILABLE
+    case 24: // PF_ARM_DIVIDE_INSTRUCTION_AVAILABLE
+    case 25: // PF_ARM_64BIT_LOADSTORE_ATOMIC
+    case 29: // PF_ARM_V8_INSTRUCTIONS_AVAILABLE
+        return 1;
+    default:
+        return 0;
+    }
+}

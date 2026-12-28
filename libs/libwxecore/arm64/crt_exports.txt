@@ -27,7 +27,18 @@ _initialize_onexit_table _register_onexit_function _execute_onexit_table
 _register_thread_local_exe_atexit_callback _crt_atexit atexit _onexit __dllonexit
 _cexit _c_exit exit _Exit abort
 signal raise _set_abort_behavior _set_error_mode _set_invalid_parameter_handler
-_set_new_handler _set_thread_local_invalid_parameter_handler _invalid_parameter_noinfo_noreturn
+_set_new_handler _callnewh _set_thread_local_invalid_parameter_handler _invalid_parameter_noinfo_noreturn
 __doserrno _wgetenv _wgetenv_s _filelength _filelengthi64 _commit _chsize_s
 
 _beginthreadex _endthreadex
+mbrtowc mbrlen wcrtomb iswctype strncpy strchr strrchr strstr
+_configthreadlocale localeconv _create_locale _free_locale _get_current_locale
+__setusermatherr _matherr rand_s _time64 clock _gmtime64_s wcsftime _wcsicmp
+_stat64 _stat64i32 _wstat64 _wstat64i32 _unlink _wunlink remove _wremove
+_fstat64 _fstat64i32 _utime64 _futime64 _wutime64
+_assert _getcwd _wgetcwd _strdup _wcsdup wcscmp mbstowcs setlocale _wsetlocale
+frexp ldexp log2 _access _fullpath _mkdir mbstowcs_s wcscpy_s _getpid strtoimax strtoumax
+terminate
+_getch _kbhit freopen_s freopen _wfreopen wcstombs_s wcstombs wcscpy strftime _chmod _wchmod
+_dup2 strncat _difftime64 _localtime64_s
+_rmdir _umask _waccess _wchdir _wmkdir _wrmdir wcschr _flushall wcscat wcsncpy _mktime64 rand srand _dup
