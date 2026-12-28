@@ -549,7 +549,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         // Sound: 48 kHz stereo S16_LE. No global stop or volume controls are
         // exposed to Linux clients. A recording waits for the user's consent
         // as it does for native programs.
-        #[cfg(target_arch = "x86_64")]
         0x4159_5043 => {
             use crate::{drivers::audio, task::{capabilities::CAP_AUDIO, scheduler}};
             if scheduler::current_thread_capabilities() & CAP_AUDIO == 0 {

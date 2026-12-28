@@ -163,6 +163,12 @@ pub(crate) fn exit(tid: u32) {
     }
 }
 
+/// Read or set how loud a USB microphone records: its kind and level.
+#[inline(always)]
+pub(super) fn usb_gain(set: Option<u8>) -> Option<(u8, u8)> {
+    crate::drivers::usb::xhci::microphone::gain(set)
+}
+
 pub(crate) fn control(cmd: u32, arg: u64, value: u32) -> u32 {
     run(cmd, arg, value).unwrap_or(u32::MAX)
 }

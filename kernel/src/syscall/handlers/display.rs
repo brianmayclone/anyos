@@ -387,7 +387,6 @@ pub fn sys_gpu_has_hw_cursor() -> u32 {
 /// SYS_AUDIO_WRITE: Write PCM data to audio output.
 /// arg1 = pointer to PCM data buffer, arg2 = length in bytes.
 /// Returns number of bytes written.
-#[cfg(target_arch = "x86_64")]
 pub fn sys_audio_write(buf_ptr: u64, buf_len: u32) -> u32 {
     if buf_ptr == 0 || buf_len == 0 {
         return 0;
@@ -398,11 +397,6 @@ pub fn sys_audio_write(buf_ptr: u64, buf_len: u32) -> u32 {
     let n = (buf_len as usize).min(MAX_PCM) & !3;
     let Some(pcm) = copy_user_bytes(buf_ptr, n, MAX_PCM) else { return 0; };
     crate::drivers::audio::mixer::write(&pcm) as u32
-}
-
-#[cfg(target_arch = "aarch64")]
-pub fn sys_audio_write(_buf_ptr: u64, _buf_len: u32) -> u32 {
-    0
 }
 
 /// SYS_AUDIO_CTL: Audio control operations.
@@ -418,7 +412,6 @@ pub fn sys_audio_write(_buf_ptr: u64, _buf_len: u32) -> u32 {
 ///   8 = set gain for process ID, arg3 = 0-100
 ///   9/10 = read/set selected input amplifier, arg2 = 0-100 on set.
 ///          Returns (source << 8) | actual level, or MAX if unsupported.
-#[cfg(target_arch = "x86_64")]
 pub fn sys_audio_ctl(cmd: u32, arg: u32, value: u32) -> u32 {
     match cmd {
         0 => {
@@ -452,17 +445,9 @@ pub fn sys_audio_ctl(cmd: u32, arg: u32, value: u32) -> u32 {
             let set = (cmd == 10).then_some(arg as u8);
             crate::drivers::audio::with_audio(|d| d.input_gain(set))
                 .flatten()
-                .or_else(|| crate::drivers::usb::xhci::microphone::gain(set))
+                .or_else(|| super::capture::usb_gain(set))
                 .map_or(u32::MAX, |(kind, level)| (kind as u32) << 8 | level as u32)
         }
-        _ => u32::MAX,
-    }
-}
-
-#[cfg(target_arch = "aarch64")]
-pub fn sys_audio_ctl(cmd: u32, _arg: u32, _value: u32) -> u32 {
-    match cmd {
-        4 => 0, // audio not available on ARM64 yet
         _ => u32::MAX,
     }
 }

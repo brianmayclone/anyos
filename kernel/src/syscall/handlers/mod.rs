@@ -4,7 +4,7 @@
 //! are re-exported so that `super::handlers::sys_*` continues to resolve
 //! unchanged from `syscall/mod.rs`.
 
-#[cfg(target_arch = "x86_64")]
+#[cfg_attr(target_arch = "aarch64", path = "capture/arm64.rs")]
 pub(crate) mod capture;
 mod debug;
 pub(crate) mod accounts;
