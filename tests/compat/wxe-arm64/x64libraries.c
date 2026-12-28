@@ -19,6 +19,8 @@ IMPORT int SetEnvironmentVariableW(const unsigned short *, const unsigned short 
 IMPORT void *GetModuleHandleW(const unsigned short *);
 IMPORT U32 GetModuleFileNameW(void *, unsigned short *, U32);
 IMPORT void *GetProcAddress(void *, const char *);
+IMPORT void *LoadLibraryW(const unsigned short *);
+IMPORT int FreeLibrary(void *);
 IMPORT void *GetProcessHeap(void);
 IMPORT void *HeapAlloc(void *, U32, U64);
 IMPORT int HeapFree(void *, U32, void *);
@@ -53,15 +55,41 @@ static int file(void) {
     return CloseHandle(f) && good && DeleteFileW(name) && GetFileAttributesW(name) == ~0u && GetLastError() == 2;
 }
 
+static int x64_image(const unsigned char *image) {
+    return *(const unsigned short *)(image + *(const U32 *)(image + 60) + 4) == 0x8664;
+}
+
 static int modules(void) {
     unsigned short path[260];
     void *system = GetModuleHandleW(L"kernel32.dll");
     if (!system || !GetModuleFileNameW(system, path, 260) || !same(path, L"C:\\Windows\\System32\\kernel32.dll")) return 0;
-    const unsigned char *image = system;
-    if (*(const unsigned short *)(image + *(const U32 *)(image + 60) + 4) != 0x8664) return 0;
+    if (!x64_image(system)) return 0;
     U32 (*last)(void) = (U32(*)(void))GetProcAddress(system, "GetLastError");
     SetLastError(1234);
     return last && last() == 1234 && !GetProcAddress(system, "NoSuchFunction");
+}
+
+static int later(void) {
+    void *own = LoadLibraryW(L"wxe-x64plugin.dll");
+    if (!own || own != GetModuleHandleW(L"wxe-x64plugin.dll")) return 20;
+    int (*attached)(void) = (int (*)(void))GetProcAddress(own, "library_attached");
+    int (*variable)(void) = (int (*)(void))GetProcAddress(own, "library_variable");
+    if (!attached || !variable) return 21;
+    if (attached() != 1 || variable() != 7) return 22;
+    if (LoadLibraryW(L"wxe-x64plugin.dll") != own || attached() != 1) return 23;
+    if (!FreeLibrary(own)) return 24;
+
+    static const unsigned short named[] = L"C:\\Windows\\System32\\winmm.dll";
+    unsigned short path[260];
+    void *system = LoadLibraryW(named);
+    if (!system || !x64_image(system)) return 25;
+    if (!GetModuleFileNameW(system, path, 260) || !same(path, named)) return 26;
+    if (!GetProcAddress(system, "timeGetTime")) return 27;
+
+    SetLastError(0);
+    if (LoadLibraryW(L"wxe-x64refuse.dll") || GetLastError() != 1114) return 28;
+    if (LoadLibraryW(L"wxe-arm64.dll") || LoadLibraryW(L"no-such.dll")) return 29;
+    return 0;
 }
 
 static int memory(void) {
@@ -89,6 +117,8 @@ void start(void) {
     if (!file()) ExitProcess(7);
     GetNativeSystemInfo(info);
     if ((info[0] & 0xffff) != 9) ExitProcess(8);
+    int failed = later();
+    if (failed) ExitProcess(failed);
     say("wxe-x64libraries: done\r\n");
     ExitProcess(43);
 }

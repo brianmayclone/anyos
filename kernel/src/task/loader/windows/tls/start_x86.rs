@@ -61,6 +61,12 @@ fn require_plugin_success(code: &mut Vec<u8>, base: u64) {
     ]);
 }
 
+/// What the runtime calls after it loaded a library, and its protection.
+#[inline(always)]
+fn plugin_start(code: Vec<u8>) -> (Vec<u8>, u64) {
+    (code, start_protection())
+}
+
 /// From now on, new threads call the library too: mov r10,base; mov edx,1.
 #[inline(always)]
 fn finish_plugin(code: &mut Vec<u8>, base: u64) {

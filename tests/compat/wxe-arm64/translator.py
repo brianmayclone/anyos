@@ -18,10 +18,10 @@ HERE = Path(__file__).resolve().parent
 PLACE = "add/System/Library/WXE/translator/x64start.exe"
 
 
-def link(work, output, source, *options):
+def link(work, output, source, *options, defines=()):
     obj = work / (source + ".obj")
     subprocess.run(["clang", "--target=x86_64-pc-windows-msvc", "-O2", "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-fno-builtin",
-                    "-fno-stack-protector", "-c", HERE / source, "-o", obj], check=True)
+                    "-fno-stack-protector", *defines, "-c", HERE / source, "-o", obj], check=True)
     subprocess.run(["lld-link", "/nologo", "/machine:x64", "/nodefaultlib", "/subsystem:console", "/timestamp:0",
                     f"/out:{work / output}", obj, *options], check=True)
     return work / output
@@ -34,6 +34,8 @@ def build(work):
     subprocess.run(["llvm-dlltool", "-m", "i386:x86-64", "-d", work / "kernel32.def", "-l", work / "kernel32.lib"], check=True)
     return (link(work, "wxe-x64first.exe", "x64first.c", "/entry:start"),
             link(work, "wxe-x64library.dll", "x64library.c", "/dll", "/entry:DllMain", f"/implib:{work / 'library.lib'}"),
+            link(work, "wxe-x64plugin.dll", "x64library.c", "/dll", "/entry:DllMain"),
+            link(work, "wxe-x64refuse.dll", "x64library.c", "/dll", "/entry:DllMain", defines=("-DREFUSE",)),
             link(work, "wxe-x64libraries.exe", "x64libraries.c", "/entry:start", work / "kernel32.lib", work / "library.lib"))
 
 
@@ -66,6 +68,7 @@ def run(options, host, expected, log):
         (work / PLACE).parent.mkdir(parents=True)
         shutil.copyfile(host, work / PLACE)
         if "wxe-x64libraries.exe" in expected:
+            shutil.copyfile(options.fixtures / "wxe-plugin.dll", test / "wxe-arm64.dll")
             shutil.copytree(options.libraries, work / "add/System/Library/WXE/amd64")
         (test / "managed.exe").write_bytes(without_code((test / "wxe-x64first.exe").read_bytes()))
         shutil.copyfile(options.image, work / "test.img")

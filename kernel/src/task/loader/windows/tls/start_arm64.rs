@@ -54,3 +54,49 @@ fn require_plugin_success(list: &mut Vec<u8>, _base: u64) {
 fn finish_plugin(list: &mut Vec<u8>, base: u64) {
     push_start(list, base, 0, START_END);
 }
+
+/// What the runtime calls after it loaded a library, and its protection. The
+/// runtime of a program for x64 is the one for x64, which calls machine code.
+fn plugin_start(list: Vec<u8>) -> (Vec<u8>, u64) {
+    if crate::syscall::windows::host::present() {
+        (amd64::code(&list), amd64::protection())
+    } else {
+        (list, start_protection())
+    }
+}
+
+/// Whether the loader put x86 code there: the stubs of missing imports, or what
+/// starts a library of the current process.
+pub(crate) fn is_loader_code(page: u64) -> bool {
+    let start = page.checked_sub(PLUGIN_TEMPLATE + 0x10_0000).is_some_and(|at| {
+        at % PLUGIN_STRIDE == 0 && at / PLUGIN_STRIDE < crate::syscall::windows::MAX_WXE_DYNAMIC_MODULES64 as u64
+    });
+    (page == WXE_IMPORT_STUB_ADDR || start) && virtual_mem::is_page_mapped(VirtAddr::new(page))
+}
+
+mod amd64 {
+    #![allow(dead_code)] // the start of a program walks the list
+    use super::{DLL_MAIN, PAGE_USER, START_END, START_RECORD, Vec};
+    include!("start_x86.rs");
+
+    pub(super) fn protection() -> u64 {
+        start_protection()
+    }
+
+    pub(super) fn code(list: &[u8]) -> Vec<u8> {
+        let mut code = begin_start();
+        for record in list.chunks_exact(START_RECORD) {
+            let word = |at: usize| record[at..at + 8].iter().rev().fold(0, |value, &byte| value << 8 | u64::from(byte));
+            let (base, function, kind) = (word(0), word(8), word(16));
+            if kind == START_END {
+                finish_plugin(&mut code, base);
+                break;
+            }
+            attach(&mut code, base, function);
+            if kind == DLL_MAIN {
+                require_plugin_success(&mut code, base);
+            }
+        }
+        code
+    }
+}

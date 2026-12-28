@@ -1892,6 +1892,9 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         if let Some((start, end)) = process.host.stack(page) {
             return Some((start, end, 4, 4, MEM_PRIVATE));
         }
+        if process.host.code(page) {
+            return Some((page, page + PAGE_SIZE, 0x20, 0x20, MEM_PRIVATE)); // PAGE_EXECUTE_READ
+        }
         let (low, high) = process.main_stack;
         let ((start, end), guard) = if (low..high).contains(&page) {
             ((low, high), process.main_guard.page())
@@ -2277,7 +2280,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         if !path.starts_with("/System/var/wxe/drive_c/") {
             return None;
         }
-        path
+        Libraries::of_process().named(path)
     } else if bare && application_d3d11(pd, &dll) {
         if app_dir.is_empty() { return None; }
         alloc::format!("{app_dir}/{dll}")

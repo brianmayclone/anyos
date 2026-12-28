@@ -58,6 +58,12 @@ impl Libraries {
         Ok(())
     }
 
+    /// Where a file is that the program names with its whole path
+    #[inline(always)]
+    pub(crate) fn named(self, path: String) -> String {
+        path
+    }
+
     #[inline(always)]
     fn windows_path(_: &str) -> Option<String> {
         None

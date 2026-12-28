@@ -72,6 +72,17 @@ impl Libraries {
         if info.amd64 == self.amd64 { Ok(()) } else { Err(super::FOREIGN_PROGRAM) }
     }
 
+    /// Where a file is that the program names with its whole path. What a setup
+    /// put into System32 itself stays there.
+    pub(crate) fn named(self, path: String) -> String {
+        const SYSTEM32: &str = "/system/var/wxe/drive_c/windows/system32/";
+        let lower = path.to_ascii_lowercase();
+        match lower.strip_prefix(SYSTEM32).filter(|name| self.amd64 && !name.contains('/')) {
+            Some(name) if crate::fs::vfs::stat(&self.path(name)).is_ok() => self.path(name),
+            _ => path,
+        }
+    }
+
     fn windows_path(path: &str) -> Option<String> {
         path.strip_prefix(AMD64_LIBRARIES).map(|name| alloc::format!("C:\\Windows\\System32\\{name}"))
     }

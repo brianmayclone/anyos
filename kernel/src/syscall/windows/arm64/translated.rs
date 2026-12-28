@@ -14,7 +14,6 @@ pub(super) const FAULT_ENTRY: u32 = 0x2001;
 const REGISTERS: usize = 7;
 
 const CREATE_THREAD: u32 = 0x027a;
-const ERROR_BAD_EXE_FORMAT: u32 = 193;
 const STATUS_ACCESS_VIOLATION: u64 = 0xC000_0005;
 
 /// These replace or start a set of registers. For a program in the translator
@@ -48,11 +47,6 @@ pub(super) fn call(frame: &mut ExceptionFrame) -> u64 {
         let Some(entry) = library::entry() else { return library::STATUS_INVALID_SYSTEM_SERVICE };
         let place = frame.x[0] + (REGISTERS as u64 - 1) * 8;
         return if write_user_u64(place, entry) { rax & 0xFFFF_FFFF } else { STATUS_ACCESS_VIOLATION };
-    }
-    // The initializers of a library that comes later need a list of their own.
-    if matches!(rax as u32, WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W) {
-        write_user_u32(last_error_address(), ERROR_BAD_EXE_FORMAT);
-        return 0;
     }
     if let Some(answer) = host::refuse(rax as u32, r10, rdx, r8, r9) {
         return answer;

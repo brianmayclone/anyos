@@ -18,7 +18,11 @@ const struct {
 int DllMain(void *module, unsigned reason, void *context) {
     (void)context;
     if (reason == 1 && module) attached++;
+#ifdef REFUSE
+    return 0;
+#else
     return 1;
+#endif
 }
 
 __declspec(dllexport) int library_attached(void) { return attached; }

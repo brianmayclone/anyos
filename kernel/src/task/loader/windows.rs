@@ -16,6 +16,8 @@ mod managed;
 mod resources;
 mod tls;
 #[cfg(target_arch = "aarch64")]
+pub(crate) use tls::is_loader_code;
+#[cfg(target_arch = "aarch64")]
 mod translated;
 mod pe32;
 pub(crate) use pe32::{load_plugin32, plugin_dependency32};
