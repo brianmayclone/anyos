@@ -7776,7 +7776,7 @@
   "The app is being installed.": "Die App wird installiert.",
   "Reading the file": "Datei wird gelesen",
   "Checking the signature": "Signatur wird geprüft",
-  "Preparing Android apps": "Android-Apps werden vorbereitet",
+  "Preparing Android apps": "Android wird eingerichtet",
   "Close the other Android apps to finish the update.": "Schließe die anderen Android-Apps, um das Update abzuschließen.",
   "This app needs to show web pages. anyOS cannot do that in Android apps yet.": "Diese App muss Webseiten anzeigen. Das kann anyOS in Android-Apps noch nicht.",
   "Android apps could not be prepared. Restart the computer and try again.": "Android-Apps konnten nicht vorbereitet werden. Starte den Computer neu und versuche es noch einmal.",
