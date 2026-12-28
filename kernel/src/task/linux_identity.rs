@@ -19,10 +19,6 @@ pub(crate) use super::users::linux_admin::UID as DESKTOP_USER;
 /// takes a connection of user `opener`. Native programs of root reach the Linux
 /// programs of root. The other way round these would get at the rights of root
 /// that they have given away.
-///
-/// TODO: once Linux programs of root have a number of their own
-/// (`linux_admin::UID`), use it here instead of DESKTOP_USER. Until then an
-/// account with the number 1000 counts as these programs.
 pub(crate) fn takes_connection(listener: u16, opener: u16) -> bool {
     listener == opener || (opener == 0 && listener == DESKTOP_USER)
 }
@@ -30,8 +26,6 @@ pub(crate) fn takes_connection(listener: u16, opener: u16) -> bool {
 /// Whether a Linux program of user `program` may have been started by `user`.
 /// The numbers alone do not tell the programs of root from an account with the
 /// number 1000, `started_by` does.
-///
-/// TODO: as above, `linux_admin::UID` instead of DESKTOP_USER.
 pub(crate) fn works_for(program: u32, user: u32) -> bool {
     program == user || (user == 0 && program == DESKTOP_USER as u32)
 }
