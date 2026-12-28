@@ -21,6 +21,8 @@ pub struct Wanted {
     pub vendor: u16,
     pub device: u16,
     pub sources: Vec<(String, String)>,
+    /// The driver shall stay on this computer after the visit.
+    pub stay: Option<[u8; 16]>,
 }
 
 /// Letters, digits, "-" and "_", and then .c or .h
@@ -33,9 +35,18 @@ impl Wanted {
     pub fn read(v: &Value) -> Result<Self, String> {
         let number = |v: &Value, most: u64| v.as_u64().filter(|&n| n <= most).ok_or("The device is not described");
         let text = |name: &str| v[name].as_str().ok_or(format!("{name} is missing"));
-        let hex = text("visit")?;
-        let visit: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()).collect();
-        let visit: [u8; 16] = visit.try_into().ok().filter(|_| hex.len() == 32).ok_or("The visit has no number")?;
+        let random = |hex: &str| -> Option<[u8; 16]> {
+            let bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()).collect();
+            bytes.try_into().ok().filter(|_| hex.len() == 32)
+        };
+        let visit = random(text("visit")?).ok_or("The visit has no number")?;
+        let stay = match &v["computer"] {
+            Value::Null => None,
+            _ if number(&v["interface"], u32::MAX as u64)? != permit::INTERFACE as u64 => {
+                return Err("The version of anyOS on that computer has other services for drivers".into());
+            }
+            computer => Some(computer.as_str().and_then(random).ok_or("The computer has no number")?),
+        };
         let kernel = text("kernel")?;
         // A commit, and a checksum if it was built from changed sources.
         let commit = kernel.split('+').next().unwrap_or("");
@@ -64,12 +75,22 @@ impl Wanted {
             return Err("There is no .c file".into());
         }
         let (vendor, device) = (number(&v["vendor"], 0xffff)? as u16, number(&v["device"], 0xffff)? as u16);
-        Ok(Self { visit, kernel: kernel.into(), name: name.into(), at, vendor, device, sources })
+        Ok(Self { visit, kernel: kernel.into(), name: name.into(), at, vendor, device, sources, stay })
     }
 
     /// The text to sign, if the kernel will understand it.
     pub fn permit(&self, sum: [u8; 32]) -> Result<String, String> {
-        let permit = Permit { purpose: Purpose::Visit { number: self.visit, kernel: self.kernel.clone() }, name: self.name.clone(), at: self.at, vendor: self.vendor, device: self.device, sum };
+        match self.stay {
+            Some(computer) => self.text(Purpose::Stay { computer, interface: permit::INTERFACE }, sum),
+            None => self.tried(sum),
+        }
+    }
+    /// The one with which it was tried in this visit.
+    pub fn tried(&self, sum: [u8; 32]) -> Result<String, String> {
+        self.text(Purpose::Visit { number: self.visit, kernel: self.kernel.clone() }, sum)
+    }
+    fn text(&self, purpose: Purpose, sum: [u8; 32]) -> Result<String, String> {
+        let permit = Permit { purpose, name: self.name.clone(), at: self.at, vendor: self.vendor, device: self.device, sum };
         let text = permit.text();
         (Permit::parse(text.as_bytes()) == Some(permit)).then_some(text).ok_or("The permission makes no sense".into())
     }

@@ -151,7 +151,7 @@ fn requests() -> Vec<Request> {
         Request::Graphics("i915".into()),
         Request::Results(vec![(Thing::Pci([0, 31, 6]), true), (Thing::Usb([0x138a, 0x97]), false), (Thing::Port(9), false), (Thing::Pointer, true)]),
         Request::Results(vec![]),
-        Request::Wifi(true),
+        Request::Wifi(true), Request::Computer, Request::Keep { permit: vec![1], signature: vec![2; 3], driver: vec![4; 5] },
         Request::Wifi(false),
         Request::End,
     ];
@@ -169,7 +169,7 @@ fn answers() -> Vec<Answer> {
         Answer::Status { state: "running".into(), why: "".into(), printed: "1".into() },
         Answer::Done,
         Answer::Refused("no".into()),
-        Answer::Wifi(Wireless::Never),
+        Answer::Wifi(Wireless::Never), Answer::Computer([5; 16], 1),
         Answer::Wifi(Wireless::NotNow),
         Answer::End,
     ]

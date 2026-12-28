@@ -17,6 +17,7 @@ anyos_std::entry!(main);
 
 mod drives;
 mod graphics;
+mod visit_drivers;
 mod grid;
 use libdesktop::label;
 mod jobs;
@@ -481,6 +482,7 @@ fn main() {
         wait -= 1;
         if wait == 0 {
             graphics::check();
+            visit_drivers::check();
             // They come back if the user deleted them.
             user_dirs::ensure();
             if !programs_read {

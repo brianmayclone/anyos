@@ -6636,5 +6636,12 @@
   "USB keyboard and mouse connected": "USB-Tastatur und -Muus aagschlosse",
   "USB keyboard connected": "USB-Tastatur aagschlosse",
   "USB mouse connected": "USB-Muus aagschlosse",
-  "No USB keyboard or mouse connected": "Kei USB-Tastatur oder -Muus aagschlosse"
+  "No USB keyboard or mouse connected": "Kei USB-Tastatur oder -Muus aagschlosse",
+  "A driver was switched off": "En Triiber isch abgschalte worde",
+  "The network adapter does not work without it.": "Ohni ihn gaht de Netzwerkadapter nöd.",
+  "Sound does not work without it.": "Ohni ihn gaht de Ton nöd.",
+  "The card reader does not work without it.": "Ohni ihn gaht de Chartelääser nöd.",
+  "The touchpad or mouse does not work without it.": "Ohni ihn gaht s Touchpad oder d Muus nöd.",
+  "One device does not work without it.": "Ohni ihn gaht es Grät nöd.",
+  "See Device Manager.": "Meh im Grätemanager."
 }

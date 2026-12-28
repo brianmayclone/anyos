@@ -365,52 +365,84 @@ of the firmware need services that visit drivers do not have yet.
 
 ### Drivers that work stay on the computer
 
-Decided, **not built yet**. A driver that was proved during a visit stays on
-that computer after it, also through updates of anyOS, until anyOS brings its
-own driver for the device.
+A driver that was proved during a visit can stay on that computer after it, also
+through updates, until anyOS brings its own driver for the device. Only in
+versions built with `ANYOS_KEPT_DRIVERS`, which is separate from trying drivers:
+the user decided on 28 December 2026 that stable versions may load drivers that
+stay, if they are signed for exactly this computer. Trying stays with Testing
+versions.
 
+- **The person decides.** The page with the results asks whether the new drivers
+  stay. The default is that none does. Without an answer, for example because the
+  power was cut, none loads, and the question comes again. If the visit ends in
+  any other way, they are gone.
+- **An administrator confirms it.** The kernel does not believe the program of the
+  visit. It writes the question itself, with the names and devices of the
+  drivers, and the desktop shows it as for every other driver
+  (`authorization::keep_drivers`). The answer counts once, and only for the
+  drivers that the question was about: if one is exchanged meanwhile, it asks again.
 - **A second permission.** The one for trying counts for one visit and one
-  kernel. A driver that works gets another one, to stay: for this computer (a
-  random number that the kernel makes and keeps, no serial number), this device
-  with its identifiers, this file.
-- **An interface that lasts.** Drivers of visits use only the services in
-  `drivers/module/permit.rs`. These get a version number of their own, and the
-  permission names it instead of the commit of the kernel. An update keeps that
-  version working. If it ever has to go, the desk rebuilds the kept drivers from
-  the repository first. A test compares the services with a recorded list, so
-  that nobody changes one by accident.
-- **Files.** Only the kernel writes them, in a folder of its own that updates
-  leave alone, with signature and permission. It checks both at every start.
-- **After a crash** in the code of a driver, that one is blocked at once. If the
-  computer stopped before the start had proved itself and nobody knows why, which
-  can also be a power cut, the start is counted on the disk. The second time in
-  a row blocks the driver that was added last, the next time all of them. A
-  start that proved itself sets the count back. A blocked driver never loads by
-  itself. An administrator can try it once more or remove it.
-- **After that** anyOS says once after the sign-in, in plain words, which device
-  does not work because of it. The start menu has a start without these drivers.
-- **Taking back.** An update can bring a list of checksums that are never loaded,
-  and another key.
-- **When anyOS has its own driver** for the device and it is proved, that one is
-  used and the kept file is removed. An unproved driver of anyOS does not
-  replace one that works.
-- **The person decides.** The page with the results asks which drivers stay. The
-  default is that none does. Later an administrator can remove them.
-- **The number of the computer** is made by the kernel when a driver stays for the
-  first time. Only the kernel can read the file. A new installation gets another
-  one, and older permissions then count for nothing.
+  kernel. The one for staying (`Purpose::Stay` in `drivers/module/permit.rs`)
+  names this computer, this device with its identifiers, this file, and the
+  version of the services for drivers. The signer builds the driver again and
+  signs it only if the same bytes were signed for trying in the same visit. The
+  kernel takes it only while exactly this driver runs for this device. The desk
+  asks for it (`keep_driver`) only for devices marked with `works`.
+- **The number of the computer** is random. The kernel makes it when a driver is
+  to stay for the first time, in `/System/var/assist/computer`. A new
+  installation gets another one, and older permissions then count for nothing.
+- **An interface that lasts.** These drivers use only the services in
+  `drivers/module/permit.rs`, whose version is `INTERFACE`. An update must keep
+  that version working: the services and what they do stay as they are, or
+  `INTERFACE` goes up and kept drivers no longer load. `tests/drivers/permit.rs`
+  runs before every push and fails if a declaration in the header, a structure or
+  the kernel's side of a service (`interface-1.txt`) differs from the recorded
+  one. A test cannot see that a service does something else with the same
+  arguments.
+- **Files** are in `/System/var/assist/drivers`, and only the kernel writes them.
+  Their names have a part of the checksum. A new version is a new file, and the
+  old one goes only after the list with the new one is on the disk. A list
+  that is there but cannot be read is never replaced: none of its drivers loads,
+  and changes are refused.
+  Updates never touch `/System/var`. `trying.py --case update` installs a real
+  update with another kernel and finds the drivers running after it.
+- **Every start checks again**: signature, number of the computer, version of the
+  services, checksum, device, kind of device, and the list of withdrawn drivers.
+  They load after the drivers of anyOS. If anyOS uses the device itself by now,
+  its own driver wins and the kept one stays unused. During another visit none
+  loads, so that a better one can be tried.
+- **After a crash.** The kernel cannot tell the next start which driver it was,
+  or whether the power was cut. So each start is counted on the disk before the
+  first of these drivers loads. If that is not possible, none loads. One
+  unexpected end is forgiven. The second in a row blocks the driver that was
+  added last, the third all. A start counts as proved one minute after somebody
+  signed in, or after ten minutes, and sets the count back. A driver that fails
+  to start is blocked, too.
+- **After that** a message says once per account which device does not work.
+  Device Manager shows the driver at its device. There an administrator can try
+  a blocked one again, or remove it. `driverctl list`, `retry` and `remove` do
+  the same.
+- **Start menu:** `anyOS (Without added drivers)` loads neither these nor those
+  installed for development.
+- **Taking back.** `/System/Drivers/revoked` has a checksum per line, of drivers
+  that are never loaded. An update can bring it. If this list is there but cannot
+  be read, none loads. The kernel can trust several
+  keys, so that a new one can come before the old one goes.
 - Drivers for disks stay excluded.
-- The code is `own.rs`, made more general, and not a second copy. For drivers of
-  the owner nothing changes. It has a build switch of its own, off until it is
-  finished and tested. The user decided on 28 December 2026 that stable versions
-  may then load such drivers, if they are signed for exactly this computer.
-  Trying new ones stays with Testing versions.
+
+`kernel/src/drivers/module/store.rs` has what drivers of the owner and these
+have in common, `stay.rs` the rest, `drivers/module/stay.rs` the rules for
+crashes.
 
 Drivers of visits are kept in a separate private repository, `anyos-drivers`.
 Its README has the structure. They are not published there and not part of
-anyOS. The desk puts them there with the state `kept`; the session cannot push.
-**Still open:** a page on which the developer chooses which of them are tested
-and taken into anyOS.
+anyOS.
+When a driver may stay, the desk puts its sources with a description into its
+checkout (`--drivers`) and commits them there with the state `kept`
+(`tools/assistdesk/src/shelf.rs`). It never pushes: the session wrote every line,
+so they are read first, also for anything about the tester. A driver that was
+judged already is not replaced. **Still open:** a page on which the developer
+chooses which of them are tested and taken into anyOS.
 
 ## The signer
 
@@ -601,7 +633,9 @@ Text for the first version that tries drivers. Only for versions built with
 > - The computer signs out and restarts by itself when needed. A driver that
 >   crashed is not loaded again by itself.
 > - The visit ends after 8 hours at the latest, and at any time with **End**.
->   Drivers that were tried are gone then.
+>   Drivers that were tried are gone then. At the end of a finished visit you can
+>   choose to keep those that work. They then load at every start, also after
+>   updates, and Device Manager can remove them.
 > - **If the screen stays black or nothing moves for several minutes,** hold the
 >   power button until the computer is off, and switch it on again. The visit
 >   goes on without that driver.

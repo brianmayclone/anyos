@@ -207,6 +207,14 @@ impl Work {
         (!open.is_empty()).then(|| format!("Still open: {}", open.join(", ")))
     }
 
+    /// What the device is and what showed that it works, if it does.
+    pub fn proof(&self, device: &str) -> Option<(String, String)> {
+        self.items.iter().filter(|i| i.device == device).find_map(|i| match &i.state {
+            State::Works(proof) => Some((i.about.clone(), proof.clone())),
+            _ => None,
+        })
+    }
+
     /// For the person at that computer, who gets no text from here.
     pub fn results(&self) -> Vec<(Thing, bool)> {
         let hex = |t: &str| u16::from_str_radix(t, 16).ok();
@@ -368,6 +376,13 @@ mod tests {
         };
         let expected = [(Thing::Pci([2, 0, 0]), true), (Thing::Usb([0x8087, 0x0a2b]), false), (Thing::Port(7), false), (Thing::Pointer, true)];
         assert_eq!(work.results(), expected);
+    }
+
+    #[test]
+    fn only_what_works_is_proved() {
+        let item = |device: &str, state| Item { device: device.into(), about: String::new(), why: Why::Unknown, state };
+        let work = Work { begun: true, items: vec![item("02:00.0", State::Works("a transfer".into())), item("03:00.0", State::Open), item("04:00.0", State::GivenUp("no".into()))] };
+        assert_eq!(["02:00.0", "03:00.0", "04:00.0", "05:00.0"].map(|d| work.proof(d).is_some()), [true, false, false, false]);
     }
 
     #[test]

@@ -1,12 +1,13 @@
 //! One small window that leads through the visit.
 use alloc::{format, rc::Rc, string::String};
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
+use anyos_std::driver_visit;
 use libassist::{message::Phase, power::Power, ticket::Ticket};
 use ui::{steps, theme, Icon, Widget};
 
 use crate::{
-    facts, relay,
+    drivers, facts, relay,
     state::{self, Step, Why},
     t, visit, wifi,
 };
@@ -76,7 +77,7 @@ pub fn open() {
         }
     });
     ui::set_timer(150, move || {
-        if state::own_session() && state::working() && anyos_std::driver_visit::restarts().is_none() {
+        if state::own_session() && state::working() && driver_visit::restarts().is_none() {
             // The time ran out, even if the network hangs.
             state::set(Step::Over(Why::There));
         }
@@ -221,7 +222,7 @@ fn show(page: &Shared) {
 
 fn consent(view: &ui::View) {
     let c = theme::colors();
-    let (what, danger) = if anyos_std::driver_visit::tries_drivers() {
+    let (what, danger) = if driver_visit::tries_drivers() {
         (
             t("Drivers for your devices are tried on this computer.", "Hier werden Treiber für deine Geräte ausprobiert."),
             t("It signs out, may crash and restarts. Save your work.", "Er meldet sich ab und kann abstürzen. Sichere deine Arbeit."),
@@ -242,7 +243,7 @@ fn consent(view: &ui::View) {
         ("logout", danger),
         ("clock", t("It holds for 8 hours, also after restarts. End it any time.", "Das gilt 8 Stunden, auch nach Neustarts. Beenden geht immer.")),
     ];
-    if anyos_std::driver_visit::tries_drivers() {
+    if driver_visit::tries_drivers() {
         points.insert(5, ("power", t("If the screen stays black, switch it off and on again.", "Bleibt der Bildschirm schwarz, schalte ihn aus und wieder ein.")));
     }
     let step = if points.len() > 6 { 26 } else { 30 };
@@ -388,8 +389,10 @@ fn sent_line(view: &ui::View) {
 
 /// What works now. It stays until somebody has read it.
 fn finished(view: &ui::View, all: &[(String, bool)]) {
-    const ROWS: usize = 6;
     let c = theme::colors();
+    let asks = drivers::offered();
+    // The question needs the place of a line.
+    let rows = if asks { 5 } else { 6 };
     let good = all.iter().filter(|r| r.1).count();
     let note = match (good, all.len()) {
         (_, 0) => t("There was nothing to do on this computer.", "An diesem Rechner war nichts zu tun."),
@@ -397,7 +400,7 @@ fn finished(view: &ui::View, all: &[(String, bool)]) {
         _ => t("This is the result.", "Das ist das Ergebnis."),
     };
     heading(view, t("Finished, thank you!", "Fertig, danke!"), note, 18);
-    let shown = if all.len() > ROWS { ROWS - 1 } else { all.len() };
+    let shown = if all.len() > rows { rows - 1 } else { all.len() };
     let mut y = 92;
     // What does not work yet is not left out.
     let (bad, works): (alloc::vec::Vec<_>, alloc::vec::Vec<_>) = all.iter().partition(|r| !r.1);
@@ -415,9 +418,55 @@ fn finished(view: &ui::View, all: &[(String, bool)]) {
         let more = format!("{} {}", all.len() - shown, t("more", "weitere"));
         steps::label(view, &more, EDGE + 32, y, WIDE - 32, 13, c.text_secondary);
     }
+    if asks {
+        let keep = ui::Checkbox::new(t("Keep the new drivers on this computer", "Neue Treiber auf diesem Rechner behalten"));
+        keep.set_position(EDGE, 240);
+        keep.set_size(WIDE, 24);
+        view.add(&keep);
+        let about = t("They load at every start, until anyOS brings its own.", "Sie laden bei jedem Start, bis anyOS eigene mitbringt.");
+        steps::label(view, about, EDGE + 28, 266, WIDE - 28, 13, c.text_secondary);
+        let wanted = Rc::new(Cell::new(false));
+        let w = wanted.clone();
+        keep.on_checked_changed(move |e| w.set(e.checked));
+        let failed = steps::label(view, "", EDGE, 314, WIDE - 126, 13, c.text_secondary);
+        let asking = Rc::new(Cell::new(false));
+        steps::button(view, t("Restart", "Neu starten"), 0, true, move |_| {
+            if asking.get() {
+                return;
+            }
+            if !wanted.get() {
+                driver_visit::decide(false);
+                return state::confirm();
+            }
+            asking.set(true);
+            // Only an administrator can agree, whatever this program says.
+            #[cfg(assist_test_radio)]
+            anyos_std::println!("ASSIST tries {} {:?} {}", driver_visit::decide(true), driver_visit::ask(), driver_visit::decide(true));
+            failed.set_text(t("Waiting for permission…", "Warten auf die Erlaubnis…"));
+            let (asking, timer) = (asking.clone(), Rc::new(Cell::new(0)));
+            let own = timer.clone();
+            timer.set(ui::set_timer(200, move || {
+                let answer = driver_visit::ask();
+                if answer == driver_visit::Answer::Waiting {
+                    return;
+                }
+                ui::kill_timer(own.get());
+                asking.set(false);
+                // On the disk before the visit ends, which forgets the question.
+                if answer == driver_visit::Answer::Allowed && driver_visit::decide(true) {
+                    anyos_std::println!("ASSIST keeps the drivers");
+                    return state::confirm();
+                }
+                if state::own_session() && !state::confirmed() {
+                    failed.set_text(t("They were not kept. Try again, or untick it.", "Nicht behalten. Nochmal versuchen oder abwählen."));
+                }
+            }));
+        });
+        return;
+    }
     let next = t("After the restart you can sign in as usual.", "Nach dem Neustart kannst du dich wie gewohnt anmelden.");
     steps::label(view, next, EDGE, 262, WIDE, 13, c.text_secondary);
-    if anyos_std::driver_visit::tries_drivers() {
+    if driver_visit::tries_drivers() {
         let drivers = t("Drivers that were tried are gone then.", "Ausprobierte Treiber sind danach wieder weg.");
         steps::label(view, drivers, EDGE, 282, WIDE, 13, c.text_secondary);
     }
@@ -425,8 +474,8 @@ fn finished(view: &ui::View, all: &[(String, bool)]) {
 }
 
 fn restart() {
-    anyos_std::driver_visit::end();
-    anyos_std::driver_visit::restart();
+    driver_visit::end();
+    driver_visit::restart();
 }
 
 fn over(view: &ui::View, why: Why) {

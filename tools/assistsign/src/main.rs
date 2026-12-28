@@ -71,12 +71,16 @@ impl Signer {
         let number = *count;
         let built = self.builder.build(&wanted)?;
         rules::services(&built.file)?;
+        // Only what was tried there, byte for byte.
+        if wanted.stay.is_some() && !self.builder.signed(&visit, &wanted.tried(built.sum)?) {
+            return Err("This driver was not tried in this start of the visit as it is now".into());
+        }
         let permit = wanted.permit(built.sum)?;
         // Kept before the signature exists, so that none is without its sources.
         self.builder.keep(&visit, number, &wanted, &permit).map_err(|e| format!("The sources could not be kept: {e}"))?;
         let signature = self.sign(permit.as_bytes())?;
         // Nobody has to listen.
-        let _ = writeln!(std::io::stdout(), "signed {} for {:04x}:{:04x}, visit {}, number {number}", wanted.name, wanted.vendor, wanted.device, &visit[..8]);
+        let _ = writeln!(std::io::stdout(), "signed {}{} for {:04x}:{:04x}, visit {}, number {number}", wanted.name, if wanted.stay.is_some() { " to stay" } else { "" }, wanted.vendor, wanted.device, &visit[..8]);
         Ok(json!({ "permit": permit, "signature": hex(&signature), "driver": hex(&built.file), "notes": built.notes }))
     }
 

@@ -18,7 +18,10 @@ public half is in that kernel. Build tools/assistdesk and tools/assistsign befor
 """
 from pathlib import Path
 import json
+import re
 import socket
+import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -72,6 +75,11 @@ DMA = """uint32_t command;
 # On the page for the wireless network, see `PRIMARY`
 NETWORKS = (440, 407)
 SECRET = (500, 453)
+# On the page with the results
+KEEP = (305, 530)
+CANCEL = (408, 503)  # in the question for an administrator
+# In the Device Manager: the device at 00:05.0, its two buttons, and the button of the question
+FIRST_EDU, RETRY, REMOVE, AGREE = (223, 602), (870, 236), (909, 236), (694, 440)
 CRASH = "*(volatile int *)0xdead000000000000 = 1;"
 
 
@@ -324,6 +332,186 @@ def done(guest, qmp, desk, folder):
     check(b"goes on" not in guest.log.read_bytes()[start:], "the visit goes on")
 
 
+def loads(name, log):
+    return re.search(rb"Module " + name + rb"-[0-9a-f]{8}: starting, stays from a visit", log)
+
+
+def keep(guest, qmp, desk, folder, tag):
+    """A driver stays after the visit if the person agrees. With an update, it
+    is there with the new kernel too. Otherwise the computer loses its power
+    several times, which blocks it, and an administrator tries and removes it."""
+    ticket, tool, edu = connect(guest, qmp, desk, folder, "keep")
+    text = DRIVER.replace("CRASH", "")
+
+    def tries(name, device):
+        check(tool("write_source", driver=name, file="driver.c", text=text) == "written", "not written")
+        check(tool("try_driver", driver=name, device=device).startswith("done"), f"{name} was refused")
+        until(f"{name} does not run", lambda: f"{name}\trunning" in tool("status"))
+
+    for name, device in zip(("stays", "other"), edu):
+        tries(name, device)
+    check("marked with `works`" in tool("keep_driver", driver="stays", device=edu[0]), "kept without a proof")
+    for line in [l for l in tool("work").splitlines() if "OPEN" in l]:
+        tool("decide", device=line.split(" | ")[0], state="works", text="As a test of the results.")
+    tool("write_source", driver="stays", file="driver.c", text=text + "\n/* changed */\nint changed;\n")
+    check("was not tried" in tool("keep_driver", driver="stays", device=edu[0]), "kept another driver")
+    tool("write_source", driver="stays", file="driver.c", text=text)
+    check("was not tried" in tool("keep_driver", driver="stays", device=edu[1]), "kept for another device")
+    for name, device in zip(("stays", "other"), edu):
+        check(tool("keep_driver", driver=name, device=device) == "done", f"{name} cannot stay")
+    check(tool("say", phase="finished") == "done", "not finished")
+    guest.wait(rb"ASSIST Finished", 20)
+    time.sleep(1)
+    guest.screenshot("question")
+
+    def after_cut():
+        start = len(guest.log.read_bytes())
+        cut(qmp)
+        starts(guest)
+        guest.wait_login_ready()
+        time.sleep(8)
+        return guest.log.read_bytes()[start:]
+
+    def sign_in():
+        for _ in range(3):
+            guest.key("ret")
+            try:
+                return guest.wait(rb"(?:authentication complete, uid=|identity switched to uid=|authenticated as \w+\(uid=)1000\b", 12)
+            except TimeoutError:
+                pass
+        check(False, "no sign-in")
+
+    # The person agrees, but no administrator does. The program cannot either.
+    with pointer(guest, qmp) as mouse:
+        mouse(KEEP, "left-down", "left-up", (804, 740))
+        time.sleep(1)
+        mouse(PRIMARY, "left-down", "left-up", (804, 740))
+        time.sleep(2)
+        guest.screenshot("administrator")
+        mouse(CANCEL, "left-down", "left-up", (804, 740))
+        time.sleep(2)
+        guest.screenshot("refused")
+    serial = guest.log.read_bytes()
+    # Builds with ASSIST_TEST_RADIO say yes by themselves.
+    tries = [t.strip() for t in re.findall(rb"ASSIST tries (.*)", serial)]
+    print("without an administrator:", tries, flush=True)
+    check(b"ASSIST keeps" not in serial and all(t == b"false Waiting false" for t in tries), "kept although nobody agreed")
+
+    # Without an answer nothing loads, and the question comes again.
+    start = len(guest.log.read_bytes())
+    cut(qmp)
+    until("does not go on", lambda: b"driver visit: goes on" in guest.log.read_bytes()[start:], 90)
+    until("not connected after the start", lambda: "no driver loaded" in tool("status"), 120)
+    time.sleep(8)
+    guest.screenshot("question-again")
+    check(b"stays from a visit" not in guest.log.read_bytes(), "it loaded without an answer")
+    start = len(guest.log.read_bytes())
+    with pointer(guest, qmp) as mouse:
+        mouse(KEEP, "left-down", "left-up", (804, 700))
+        time.sleep(1)
+        guest.screenshot("agreed")
+        mouse(PRIMARY, "left-down", "left-up", (804, 740))
+        time.sleep(2)
+        mouse(APPROVE, "left-down", "left-up")  # it restarts at once
+    until("the desk does not know the end", lambda: state_of(desk)["over"] == "ended there")
+    starts(guest)
+    guest.wait_login_ready()
+    time.sleep(8)
+    log = guest.log.read_bytes()[start:]
+    print(log.decode(errors="replace")[-6000:] if b"stays from a visit" not in log else "loaded", flush=True)
+    for name in (b"stays", b"other"):
+        check(loads(name, log), "it did not load")
+    check(log.count(b"the device answers") == 2, "they do not run")
+    if tag:
+        sign_in()
+        guest.open_terminal()
+        guest.enter("sudo sysupdate install-local /pkg " + tag)
+        time.sleep(2)
+        guest.key("ret")  # root has no password here
+        guest.wait(b"UPDATE DONE " + tag.encode(), 120)
+        log = after_cut()
+        check(log.count(b"starting, stays from a visit") == 2 and log.count(b"the device answers") == 2, "the update lost them")
+        sign_in()
+        guest.open_terminal()
+        guest.enter("cat /System/bin/updated")
+        guest.wait(b"this came with the update", 20)
+        guest.enter('"/Applications/Device Manager.app/Device Manager" &')
+        time.sleep(6)
+        with pointer(guest, qmp) as mouse:
+            mouse(FIRST_EDU, "left-down", "left-up", (804, 740))
+        time.sleep(1)
+        guest.screenshot("running")
+        return
+    # The first power cut is forgiven, the next one blocks the newest driver.
+    log = after_cut()
+    check(log.count(b"starting, stays from a visit") == 2, "blocked at once")
+    log = after_cut()
+    check(loads(b"stays", log) and not loads(b"other", log), "not the newest one alone")
+    sign_in()
+    guest.wait(rb"desktopd: drivers of a visit are off: other", 60)
+    time.sleep(1)
+    guest.screenshot("notice")
+    log = after_cut()
+    check(b"stays from a visit" not in log, "it loads after the third time")
+    sign_in()
+    guest.open_terminal()
+    guest.enter("driverctl list")
+    guest.enter('"/Applications/Device Manager.app/Device Manager" &')
+    time.sleep(6)
+    guest.screenshot("blocked")
+
+    def manager(button, picture):
+        """Presses a button of the device at 00:05.0 and lets an administrator agree."""
+        with pointer(guest, qmp) as mouse:
+            for place, name in ((FIRST_EDU, "device"), (button, "asked"), (AGREE, "permission"), (APPROVE, "agreed")):
+                mouse(place, "left-down", "left-up", (804, 740))
+                time.sleep(2)
+                guest.screenshot(f"{picture}-{name}")
+
+    manager(RETRY, "retry")
+    log = after_cut()
+    check(loads(b"stays", log) and not loads(b"other", log), "it does not load again")
+    sign_in()
+    guest.open_terminal()
+    guest.enter('"/Applications/Device Manager.app/Device Manager" &')
+    time.sleep(6)
+    manager(REMOVE, "remove")
+    guest.open_terminal()
+    guest.enter("driverctl list")
+    guest.wait(rb"other \(from a visit", 20)
+    log = after_cut()
+    check(b"stays from a visit" not in log, "it loads after it was removed")
+
+
+def release(image, folder, tag):
+    """Puts an update with another kernel onto the disk, and an updater that
+    trusts a key made for this test."""
+    folder.mkdir()
+    disk, root, new = folder / "disk.img", folder / "root", folder / "release/System/bin"
+    subprocess.run(["cp", "--sparse=always", image, disk], check=True)
+    key, tools, package = folder / "key.pem", root / "System/bin", root / "pkg"
+    tools.mkdir(parents=True)
+    new.mkdir(parents=True)
+    (new / "updated").write_text("this came with the update")
+    subprocess.run(["openssl", "genpkey", "-quiet", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072", "-out", key], check=True)
+    modulus = bytes.fromhex(subprocess.check_output(["openssl", "rsa", "-in", key, "-modulus", "-noout"], text=True).split("=")[1])
+    program, trusted = (SOURCE / "build/sysroot/System/bin/sysupdate").read_bytes(), (SOURCE / "bin/sysupdate/src/release.modulus").read_bytes()
+    check(program.count(trusted) == 1, "no key in the updater")
+    (tools / "sysupdate").write_bytes(program.replace(trusted, modulus))
+    sectors = json.loads(subprocess.check_output(["sfdisk", "--json", disk]))["partitiontable"]["partitions"]
+    esp = next(p["start"] for p in sectors if p["type"].upper().startswith("C12A7328"))
+    kernel = folder / "krnl64"
+    subprocess.run(["mcopy", "-i", f"{disk}@@{esp * 512}", "::/System/kernel.bin", kernel], check=True)
+    with kernel.open("ab") as out:
+        out.write(bytes(512))
+    subprocess.run([sys.executable, SOURCE / "scripts/pack_update.py", "--incomplete", folder / "release", kernel, package, tag], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out", package / "anyos-x86_64.sig", package / "anyos-x86_64.manifest"], check=True)
+    subprocess.run([SOURCE / "build/buildsystem/mkimage", "--uefi", "--bootloader", SOURCE / "build/bootx64.efi", "--kernel",
+                    SOURCE / "build/kernel/x86_64-anyos/release/anyos_kernel.elf", "--output", disk, "--image-size", "4096", "--sysroot", root],
+                   check=True, stdout=subprocess.DEVNULL)
+    return disk
+
+
 def over(guest, qmp, desk, folder, case, started, command):
     """A visit ends while a driver runs: it goes, and the sign-in follows."""
     ticket, tool, edu = connect(guest, qmp, desk, folder, case)
@@ -440,11 +628,14 @@ def exercise(guest, qmp, desk, folder):
 def main():
     cli = parser()
     cli.add_argument("--key", type=Path, required=True)
-    cli.add_argument("--case", choices=("main", "starting", "stays", "here", "time", "done", "faults", "power"), default="main")
+    cli.add_argument("--case", choices=("main", "starting", "stays", "here", "time", "done", "keep", "update", "faults", "power"), default="main")
     args = cli.parse_args()
     out = args.output = args.output.resolve()
     out.mkdir(parents=True)
     args.adjust_qemu = lambda cmd: [*(c for c in cmd if c != "-no-reboot"), "-device", "edu", "-device", "edu"]
+    tag = "1.0.99999" if args.case == "update" else None
+    if tag:
+        args.image = release(args.image, out / "update", tag)
     # The path of a socket has to be short.
     with tempfile.TemporaryDirectory(dir="/tmp") as short:
         signer, line = program(SIGNER, "--key", args.key, "--project", SOURCE, "--socket", Path(short) / "s", "--work", out / "signer")
@@ -464,6 +655,8 @@ def main():
                             faults(guest, qmp, desk, out / "desk")
                         elif args.case == "done":
                             done(guest, qmp, desk, out / "desk")
+                        elif args.case in ("keep", "update"):
+                            keep(guest, qmp, desk, out / "desk", tag)
                         elif args.case in ("here", "time"):
                             over(guest, qmp, desk, out / "desk", args.case, started, command)
                         else:

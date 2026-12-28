@@ -100,6 +100,12 @@ impl Builder {
         bytes.try_into().map_err(|_| "There is no checksum".into())
     }
 
+    /// Whether this permission was signed for the visit.
+    pub fn signed(&self, visit: &str, permit: &str) -> bool {
+        let folders = fs::read_dir(self.work.join("signed").join(visit)).into_iter().flatten().flatten();
+        folders.into_iter().any(|f| fs::read(f.path().join("permit")).is_ok_and(|text| text == permit.as_bytes()))
+    }
+
     pub fn keep(&self, visit: &str, number: u32, wanted: &Wanted, permit: &str) -> std::io::Result<()> {
         let place = self.work.join("signed").join(visit).join(format!("{number:03}-{}", wanted.name));
         folder(&place)?;

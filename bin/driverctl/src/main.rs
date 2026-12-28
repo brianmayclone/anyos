@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::{authorization::Action, format, fs, println, process, sys, String, Vec};
+use anyos_std::{authorization::Action, driver_visit, format, fs, println, process, sys, String, Vec};
 
 anyos_std::entry!(main);
 
@@ -12,11 +12,13 @@ const USAGE: &str = "driverctl - Install and load drivers under development
 
 Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl remove NAME        No longer start it
+       driverctl retry NAME         Load a driver of a visit again that was switched off
        driverctl list               Show the installed drivers
        driverctl log NAME           Show what a driver printed
 
 If the computer crashes with a new driver, the next start leaves it out.
-Text mode in the start menu starts without installed drivers.
+The entry \"Without added drivers\" in the start menu starts without them.
+The same is true for drivers that stayed after a visit of Remote Driver Assistance.
 
 Only in a virtual machine for driver development:
 
@@ -33,6 +35,7 @@ fn main() {
     let done = match args[..] {
         ["install", _, ..] => install(file),
         ["remove", name] => remove(name),
+        ["retry", name] => retry(name),
         ["list"] => list(),
         // The same for programs.
         ["states"] => sys::own_drivers().map(|list| anyos_std::print!("{}", list)).is_ok(),
@@ -123,6 +126,11 @@ fn approval(action: Action, name: &str) -> Option<anyos_std::authorization::Appr
 
 fn remove(name: &str) -> bool {
     let Some(_approval) = approval(Action::RemoveDriver, name) else { return false };
+    if stayed(name) {
+        let done = driver_visit::forget(name);
+        println!("{}", if done { "It is removed. If it runs, it stops with the next start of this computer." } else { "error: The driver was not removed." });
+        return done;
+    }
     match sys::remove_own_driver(name) {
         0 => {
             println!("{} is removed. If it runs, it stops with the next start of this computer.", name);
@@ -132,12 +140,33 @@ fn remove(name: &str) -> bool {
     }
 }
 
+/// Whether it is one of a visit.
+fn stayed(name: &str) -> bool {
+    driver_visit::stayed().lines().any(|l| l.split('\t').next() == Some(name))
+}
+fn retry(name: &str) -> bool {
+    if !stayed(name) {
+        println!("error: No driver of a visit has this name.");
+        return false;
+    }
+    let Some(_approval) = approval(Action::InstallDriver, name) else { return false };
+    let done = driver_visit::retry(name);
+    println!("{}", if done { "It loads with the next start of this computer." } else { "error: This driver is not switched off." });
+    done
+}
+
 fn list() -> bool {
+    for line in driver_visit::stayed().lines() {
+        let mut parts = line.split('\t');
+        let mut next = || parts.next().unwrap_or("");
+        let (name, device, state, why) = (next(), next(), next(), next());
+        println!("{} (from a visit, for {}): {}{}", name, device, state, after(why));
+    }
     let list = match sys::own_drivers() {
         Ok(list) => list,
         Err(code) => return fail("The drivers cannot be listed.", code),
     };
-    if list.is_empty() {
+    if list.is_empty() && driver_visit::stayed().is_empty() {
         println!("No drivers are installed.");
     }
     for line in list.lines() {

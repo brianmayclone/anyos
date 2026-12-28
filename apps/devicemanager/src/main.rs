@@ -4,6 +4,7 @@
 mod inventory;
 mod online;
 mod install;
+mod stayed;
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n;
@@ -63,6 +64,7 @@ struct Manager {
     searching: bool,
     driver: ui::IconButton,
     eject: ui::IconButton,
+    retry: ui::IconButton,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -121,6 +123,8 @@ impl Manager {
         let eject = action(t("Safely remove drive", "Laufwerk sicher entfernen"));
         win.add(&driver);
         win.add(&eject);
+        let retry = action(t("Try the driver again", "Treiber erneut versuchen"));
+        win.add(&retry);
         let summary = label(13, false);
         let picture = ui::ImageView::new(56, 56);
         let heading = label(21, true);
@@ -151,6 +155,7 @@ impl Manager {
             searching: false,
             driver,
             eject,
+            retry,
             report: String::new(),
             summary,
             picture,
@@ -169,7 +174,7 @@ impl Manager {
         let count = self
             .devices
             .iter()
-            .map(|d| d.properties.len() + 1)
+            .map(|d| d.properties.len() + 2)
             .max()
             .unwrap_or(0)
             .max(5);
@@ -202,6 +207,7 @@ impl Manager {
         place(&self.online, w - 93, 85, 32, 30);
         place(&self.driver, w - 54, 85, 32, 30);
         place(&self.eject, w - 54, 85, 32, 30);
+        place(&self.retry, w - 93, 85, 32, 30);
         place(&self.scroll, x, 146, right, h - 162);
     }
 
@@ -226,9 +232,10 @@ impl Manager {
         self.eject
             .set_system_icon("player-eject", ui::IconType::Outline, tc.text, 19);
         self.eject.set_visible(false);
+        self.retry.set_system_icon("rotate-clockwise", ui::IconType::Outline, tc.text, 19);
         self.driver.set_visible(false);
         self.driver.set_enabled(self.job.is_none() && !self.searching);
-        let mut show_online = false;
+        let (mut show_online, mut show_retry) = (false, false);
         self.online
             .set_system_icon("world", ui::IconType::Outline, tc.text, 19);
         self.caption.set_text_color(tc.text_secondary);
@@ -242,7 +249,9 @@ impl Manager {
                 self.eject.set_visible(!self.read_only && d.eject.is_some());
                 let target = d.hardware.filter(|hw| !self.read_only && hw.target().is_some());
                 if let Some(hw) = target {
-                    let remove = install::installed(hw, d.board.as_ref());
+                    let stayed = stayed::Stayed::of(hw);
+                    show_retry = stayed.as_ref().is_some_and(stayed::Stayed::blocked);
+                    let remove = stayed.is_some() || install::installed(hw, d.board.as_ref());
                     if !remove && install::possible(hw) {
                         show_online = true;
                         self.online.set_enabled(self.job.is_none());
@@ -296,6 +305,9 @@ impl Manager {
                     ),
                 };
                 fields.push((t("Status", "Status"), status.into()));
+                if let Some(driver) = d.hardware.and_then(stayed::Stayed::of) {
+                    fields.push((t("Added driver", "Zusatztreiber"), driver.about()));
+                }
                 fields.extend(d.properties.iter().cloned());
             }
             Some(Node::Group(group)) => {
@@ -337,7 +349,8 @@ impl Manager {
         }
         let (right, viewport_h) = self.scroll.get_size();
         self.online.set_visible(show_online);
-        let width = right - if show_online { 153 } else { 114 };
+        self.retry.set_visible(show_retry);
+        let width = right - if show_online || show_retry { 153 } else { 114 };
         self.heading.set_size(width, 31);
         self.caption.set_size(width, 24);
         if let Some(job) = &self.job {
@@ -562,7 +575,13 @@ fn main() {
     if !read_only {
         online::connect(&state);
         let s = state.clone();
-        driver.on_click(move |_| install::start(&s));
+        driver.on_click(move |_| {
+            if !stayed::remove(&s) {
+                install::start(&s);
+            }
+        });
+        let (s, retry) = (state.clone(), state.borrow().retry);
+        retry.on_click(move |_| stayed::retry(&s));
         install::connect(&state);
         let s = state.clone();
         eject.on_click(move |_| remove_disk(&s));

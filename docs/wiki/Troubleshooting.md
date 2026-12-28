@@ -18,6 +18,9 @@ If a Windows driver is the reason, anyOS leaves these drivers out once after two
 starts. Sign in then, and install the latest [update](Updates.md) or remove the driver
 in Device Manager.
 
+If you installed a driver of your own, or kept one after a visit of Remote Driver
+Assistance, choose **anyOS (Without added drivers)**.
+
 ## No Wi-Fi
 
 See [Wi-Fi is not available](Wi-Fi-and-drivers.md#wi-fi-is-not-available).

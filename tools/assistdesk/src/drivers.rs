@@ -28,6 +28,8 @@ pub struct Workshop {
     pub signer: PathBuf,
     /// Checkout of anyOS. All of it is public, but only tracked files count.
     pub project: PathBuf,
+    /// Checkout of `anyos-drivers`, if there is one
+    pub shelf: Option<PathBuf>,
     /// Where sources are kept until the visit is over and after it
     pub folder: PathBuf,
 }
@@ -77,13 +79,19 @@ impl Workshop {
         Ok("written".into())
     }
 
-    /// Builds and signs. Returns what the computer needs and what the compiler said.
-    pub fn sign(&self, id: &str, driver: &str, visit: [u8; 16], kernel: &str, device: &Device) -> Result<(Request, String), String> {
+    /// Builds and signs. Returns what the computer needs and what the compiler
+    /// said. With `stay`, the number of the computer and the version of its
+    /// services, the driver may stay after the visit.
+    pub fn sign(&self, id: &str, driver: &str, visit: [u8; 16], kernel: &str, device: &Device, stay: Option<([u8; 16], u32)>) -> Result<(Request, String), String> {
         let sources = self.read(id).remove(driver).ok_or("There is no driver with this name")?;
-        let asked = json!({
+        let mut asked = json!({
             "visit": crate::store::hex(&visit), "kernel": kernel, "name": driver, "at": device.at, "vendor": device.vendor,
             "device": device.device, "class": device.class, "sources": sources,
         });
+        if let Some((computer, interface)) = stay {
+            asked["computer"] = json!(crate::store::hex(&computer));
+            asked["interface"] = json!(interface);
+        }
         let away = |e: std::io::Error| format!("The signer does not answer: {e}");
         let mut stream = UnixStream::connect(&self.signer).map_err(away)?;
         stream.set_read_timeout(Some(Duration::from_secs(90))).map_err(away)?;
@@ -101,7 +109,9 @@ impl Workshop {
         let (Some(permit), Some(signature), Some(driver)) = (answer["permit"].as_str(), bytes("signature"), bytes("driver")) else {
             return Err("The signer said something else".into());
         };
-        Ok((Request::Load { permit: permit.into(), signature, driver }, answer["notes"].as_str().unwrap_or("").into()))
+        let permit = permit.into();
+        let request = if stay.is_some() { Request::Keep { permit, signature, driver } } else { Request::Load { permit, signature, driver } };
+        Ok((request, answer["notes"].as_str().unwrap_or("").into()))
     }
 
     /// The version of anyOS that the computer runs: one file, a folder, or the

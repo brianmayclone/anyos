@@ -71,8 +71,8 @@ impl Wireless {
 }
 
 /// What an app can do beyond the first published version, see `Answer::Hello`.
-/// 1: `Results` and `Wifi`
-pub const LEVEL: u8 = 1;
+/// 1: `Results` and `Wifi`, 2: `Computer` and `Keep`
+pub const LEVEL: u8 = 2;
 
 /// ACPI tables that may be read. Others can hold the product key of the
 /// computer (MSDM, SLIC) or its serial number.
@@ -100,6 +100,11 @@ pub enum Request {
     Results(Vec<(Thing, bool)>),
     /// True asks the person for a wireless network, false how that stands.
     Wifi(bool),
+    /// What a permission to stay has to name.
+    Computer,
+    /// A driver that runs may stay after the visit. The person is asked with
+    /// the results.
+    Keep { permit: Vec<u8>, signature: Vec<u8>, driver: Vec<u8> },
     End,
 }
 
@@ -138,6 +143,9 @@ pub enum Answer {
     /// It was not done, and why.
     Refused(String),
     Wifi(Wireless),
+    /// Random number of this installation, and version of its services for
+    /// drivers that stay.
+    Computer([u8; 16], u32),
     End,
 }
 
@@ -248,6 +256,8 @@ impl Request {
                 &mut w
             }
             Self::Wifi(ask) => w.raw(&[13, *ask as u8]),
+            Self::Computer => w.raw(&[14]),
+            Self::Keep { permit, signature, driver } => w.raw(&[15]).bytes(permit).bytes(signature).bytes(driver),
         };
         w.0
     }
@@ -292,6 +302,8 @@ impl Request {
                 Self::Results(all)
             }
             13 => Self::Wifi(r.flag()?),
+            14 => Self::Computer,
+            15 => Self::Keep { permit: r.bytes()?.into(), signature: r.bytes()?.into(), driver: r.bytes()?.into() },
             _ => return Err(Broken),
         };
         r.all(out)
@@ -334,6 +346,7 @@ impl Answer {
             Self::Refused(why) => w.raw(&[7]).bytes(why.as_bytes()),
             Self::End => w.raw(&[8]),
             Self::Wifi(state) => w.raw(&[9, *state as u8]),
+            Self::Computer(number, interface) => w.raw(&[10]).raw(number).raw(&interface.to_le_bytes()),
         };
         w.0
     }
@@ -371,6 +384,7 @@ impl Answer {
             7 => Self::Refused(r.text()?),
             8 => Self::End,
             9 => Self::Wifi(*Wireless::ALL.get(r.byte()? as usize).ok_or(Broken)?),
+            10 => Self::Computer(r.array()?, u32::from_le_bytes(r.array()?)),
             _ => return Err(Broken),
         };
         r.all(out)

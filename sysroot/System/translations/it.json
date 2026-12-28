@@ -8974,5 +8974,12 @@
   "USB keyboard and mouse connected": "Tastiera e mouse USB collegati",
   "USB keyboard connected": "Tastiera USB collegata",
   "USB mouse connected": "Mouse USB collegato",
-  "No USB keyboard or mouse connected": "Nessuna tastiera o mouse USB collegato"
+  "No USB keyboard or mouse connected": "Nessuna tastiera o mouse USB collegato",
+  "A driver was switched off": "Un driver è stato disattivato",
+  "The network adapter does not work without it.": "La scheda di rete non funziona senza.",
+  "Sound does not work without it.": "L'audio non funziona senza.",
+  "The card reader does not work without it.": "Il lettore di schede non funziona senza.",
+  "The touchpad or mouse does not work without it.": "Il touchpad o il mouse non funziona senza.",
+  "One device does not work without it.": "Un dispositivo non funziona senza.",
+  "See Device Manager.": "Vedi Gestione dispositivi."
 }

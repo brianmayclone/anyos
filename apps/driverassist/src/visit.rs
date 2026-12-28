@@ -314,5 +314,7 @@ fn answer(request: Request, about: &mut About) -> Option<Answer> {
         Request::Table(name, n) => driver_visit::table(name, n).map_or(refused("there is no such table"), Answer::Bytes),
         Request::Load { permit, signature, driver } => drivers::load(&permit, &signature, &driver),
         Request::Unload(name) => drivers::unload(&name),
+        Request::Computer => drivers::computer().map_or(refused("this version of anyOS keeps no drivers"), |(number, interface)| Answer::Computer(number, interface)),
+        Request::Keep { permit, signature, driver } => drivers::keep(&permit, &signature, &driver),
     })
 }

@@ -5,6 +5,7 @@ mod desk;
 mod drivers;
 mod net;
 mod session;
+mod shelf;
 mod store;
 mod tools;
 mod visit;
@@ -14,7 +15,7 @@ mod work;
 use std::{net::TcpListener, path::PathBuf};
 
 const USAGE: &str = "assistdesk --relay firebase --secret FILE --folder FOLDER [--port PORT] [--claude FILE] [--sessions FOLDER]
-           [--signer SOCKET --project FOLDER]
+           [--signer SOCKET --project FOLDER [--drivers FOLDER]]
 
   --relay    where messages pass through: firebase, or http://127.0.0.1:PORT for tests
   --secret   file with the secret of the desk at the relay
@@ -22,7 +23,8 @@ const USAGE: &str = "assistdesk --relay firebase --secret FILE --folder FOLDER [
   --claude   program for the sessions, without it none are started
   --sessions folder inside the project for them, otherwise in FOLDER
   --signer   socket of assistsign, without it no drivers are tried
-  --project  checkout of anyOS";
+  --project  checkout of anyOS
+  --drivers  checkout of anyos-drivers, for drivers that may stay after a visit";
 
 fn start() -> Result<(), String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -46,7 +48,7 @@ fn start() -> Result<(), String> {
         desk: address.clone(),
     });
     let workshop = match (option("--signer"), option("--project")) {
-        (Some(signer), Some(project)) => Some(drivers::Workshop { signer: signer.into(), project: project.into(), folder: folder.join("sources") }),
+        (Some(signer), Some(project)) => Some(drivers::Workshop { signer: signer.into(), project: project.into(), shelf: option("--drivers").map(PathBuf::from), folder: folder.join("sources") }),
         _ => None,
     };
     println!("{address}");
