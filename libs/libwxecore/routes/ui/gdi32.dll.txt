@@ -127,7 +127,6 @@ GetObjectA=forward:wxegdi.dll!GetObjectA
 GetObjectType=forward:wxegdi.dll!GetObjectType
 GetObjectW=forward:wxegdi.dll!GetObjectW
 GetStockObject=forward:wxegdi.dll!GetStockObject
-GdiEntry13=forward:wxegdi.dll!DdQueryDisplaySettingsUniqueness
 GetCurrentObject=forward:wxegdi.dll!GetCurrentObject
 SelectObject=forward:wxegdi.dll!SelectObject
 DeleteObject=forward:wxegdi.dll!DeleteObject
