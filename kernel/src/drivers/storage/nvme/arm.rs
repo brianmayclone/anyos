@@ -1,6 +1,7 @@
 //! Native ARM64 NVMe uses PCI DMA addresses equal to physical RAM addresses.
 //! Barriers order coherent DMA, they cannot clean or invalidate a cache.
 use super::*;
+use crate::drivers::pci::{pci_config_read32, pci_config_write32};
 use crate::drivers::pci::arm as pci_arm;
 
 /// One MSI-X table entry for all queues. `pci::arm` has set it up for good.
@@ -115,4 +116,16 @@ pub fn check_secondary() -> Option<bool> {
     Some(super::super::blockdev::find_device(disk, None)
         .is_some_and(|dev| dev.read_sectors(0, 1, &mut sector))
         && flush(disk))
+}
+
+pub(super) fn before_start() {}
+
+/// The controller slot is independent of the number of the disk. This
+/// controller is probed after the MMIO boot disk, which has number 0.
+pub(super) fn disk_number(_place: usize) -> Result<u8, &'static str> {
+    use crate::drivers::storage::{blockdev, has_io_override};
+    if crate::drivers::arm::blk::capacity() == 0 {
+        return Ok(0);
+    }
+    (1..12).find(|&id| blockdev::find_device(id, None).is_none() && !has_io_override(id)).ok_or("no unused disk number")
 }
