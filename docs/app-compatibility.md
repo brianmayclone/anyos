@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**687 app and platform combinations** · 234 Linux · 83 Windows · 332 Android · 38 macOS
+**688 app and platform combinations** · 234 Linux · 83 Windows · 332 Android · 39 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -759,6 +759,7 @@ A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmis
 | [Nextcloud 35.0.7](mxe/README.md) | macOS · MXE | ? | ? | Intel. The sign-in page opened. No server was connected, so syncing is untested. Its extension for the file manager needs Swift, which MXE does not have yet. |
 | [OBS Studio 33.0.3](https://github.com/brianmayclone/anyos/issues/2365) | macOS · MXE | ✓ | ✓ | ARM64 (translated) and Intel. Installed from the App Store (ARM64) and from both disk images in Finder. Recorded a color and the microphone, after a question of anyOS, for half a minute to MOV without a gap in the sound; the ARM64 version also recorded a video file with its sound. Video Player plays the result. Up to 6 percent of the pictures came late in a virtual machine without a graphics card, and 44 percent in one recording while the computer was overloaded. Text stays invisible, because the font Helvetica is not found. The screen, windows, the sound of other programs and cameras cannot be recorded yet. |
 | [pandoc 3.15](../tests/compat/mxe_pandoc.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Turned Markdown with a table and a formula into HTML, DOCX and EPUB. |
+| [Prism Launcher 12.0.0](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ? | Universal app, ARM64 selected in an offline anyOS 0.6.7900 VM. The extracted app opened the Quick Setup language page. At 1024 × 768 the bottom edges of the buttons and the right column heading were clipped. Stopped before making a selection. Installation, setup completion, sign-in and game launches were not tested. |
 | [QOwnNotes 26.12.11](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ✓ | ✓ | Universal program, used with its Intel half. Wrote a note, it was there after the next start. The keychain does not answer it yet, so it keeps passwords with its own encryption. Nextcloud and the browser extension are untested. |
 | [rclone 1.76.1](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✓ | ARM64 (translated), command line. Downloaded a file over HTTPS, refused a server with an expired certificate, copied a folder with blanks and umlauts in its name and compared both copies. Cloud storage and mounting are untested. |
 | [Rectangle 2.0.7](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✗ | Intel. Does not start: it needs the Swift runtime and SwiftUI, which MXE does not have yet. |
