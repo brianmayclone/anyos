@@ -19,13 +19,13 @@ test -r "$headers/directx/d3d12.h" && test -d "$headers/dxguids" || {
 }
 mkdir -p "$work"
 cd "$work"
-source_dir=mesa-25.0.7
+source_dir=mesa-25.1.9
 archive=$source_dir.tar.xz
 if [[ ! -e $archive ]]; then
     curl -fLSs "https://archive.mesa3d.org/$archive" -o "$archive.part"
     mv "$archive.part" "$archive"
 fi
-echo "592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6  $archive" | sha256sum -c -
+echo "412df33a1bb3c785ed698555a3972118a37c458e7accf6ae53f4bb87b3db454a  $archive" | sha256sum -c -
 if [[ ! -d $source_dir ]]; then
     tmp=$(mktemp -d ./unpack.XXXXXXXX)
     trap 'rm -rf "$tmp"' EXIT

@@ -30,6 +30,9 @@ fetch llvm-project-19.1.7.src.tar.xz 82401fea7b79d0078043f7598b835284d6650a75b93
     $github/llvm/llvm-project/releases/download/llvmorg-19.1.7/llvm-project-19.1.7.src.tar.xz
 fetch mesa-25.0.7.tar.xz 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6 \
     https://archive.mesa3d.org/mesa-25.0.7.tar.xz
+# The driver for the card is newer. Direct3D 12 needs maintenance6.
+fetch mesa-25.1.9.tar.xz 412df33a1bb3c785ed698555a3972118a37c458e7accf6ae53f4bb87b3db454a \
+    https://archive.mesa3d.org/mesa-25.1.9.tar.xz
 fetch directx-headers-1.614.1.tar.gz 344eb454c979ea68d8255d82c818bf7daf01f5109d26ac104f9911d18fae3b21 \
     $github/microsoft/DirectX-Headers/archive/refs/tags/v1.614.1.tar.gz
 fetch dxvk-2.7.1.tar.gz 4966be884da4a1ded7e38ee018caef5626bd06bbd0853715084b1a1644aaaf02 \
@@ -99,7 +102,7 @@ meson setup lavapipe mesa -Dc_args="-DANYOS_BUILD=$build" --cross-file=lavapipe.
 ninja -C lavapipe -j "$jobs" src/gallium/targets/lavapipe/vulkan_lvp.dll >/dev/null
 
 rm -rf venus && mkdir venus
-ln -s "$cache/mesa-25.0.7.tar.xz" venus/
+ln -s "$cache/mesa-25.1.9.tar.xz" venus/
 WXE_ARCH=x86_64 WXE_ONLY_A_CARD=1 DIRECTX_INCLUDE=$work/directx/include JOBS=$jobs bash "$here/build-venus.sh" venus >/dev/null
 
 unpack dxvk-2.7.1.tar.gz dxvk

@@ -1022,13 +1022,13 @@ FIFO display and device cursor. Guest checks used QEMU emulation. Native SVGA3D 
 <a id="driver-gpu-virtio"></a>
 ### VirtIO GPU
 
-VM display and pointer. VirGL used host GPUs on AMD Granite Ridge and GeForce RTX 5090. Separate libgl tests ran Forger and GL Demo over Vulkan. Software rendering remains available without GPU acceleration. AirSim Blocks 1.8.1 on WXE (7d95e555d8aa) selected Venus on the RTX 5090 with VirGL also available (#1990). Forger 1.0 on anyOS 0.5.7397 reported Venus version zero and used VirGL (#2303). The 0.6.7900 rain test used VirGL (#2537). Steam reports name VirGL for Age of Empires II HD and Back to the Future 1–5. Host models and VM runs do not establish direct GPU operation. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+VM display and pointer. VirGL used host GPUs on AMD Granite Ridge and GeForce RTX 5090. Separate libgl tests ran Forger and GL Demo over Vulkan. Software rendering remains available without GPU acceleration. AirSim Blocks 1.8.1 on WXE (7d95e555d8aa) selected Venus on the RTX 5090 with VirGL also available (#1990). Forger 1.0 on anyOS 0.5.7397 reported Venus version zero and used VirGL (#2303). The 0.6.7900 rain test used VirGL (#2537). Steam reports name VirGL for Age of Empires II HD and Back to the Future 1–5. On anyOS 0.6.7900 (22acbee0c433) the PE32+ Direct3D 12 window probe with vkd3d-proton 3.2.0 used Venus 25.1.9 in a software-backed VM and fell back to lavapipe with standard VGA (#2339, #2446). A separate Venus VM with a failing system card DLL also passed on lavapipe. DXGI adapter matching remained unresolved. PE32 checks covered Direct3D 11 only. Host models and VM runs do not establish direct GPU operation. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `VirtIO VGA`, `VirGL`, `VirtIO GPU PCI`, `Venus`
 - **Device IDs** `1AF4:1050`
 - **License** MIT
 - **Source** [kernel/src/drivers/gpu/virtio_gpu.rs](../kernel/src/drivers/gpu/virtio_gpu.rs)
-- **Evidence** [tests/graphics/game-renderers.md](../tests/graphics/game-renderers.md), [docs/graphics-api.md](../docs/graphics-api.md), [tests/graphics/virgl.md](../tests/graphics/virgl.md), [tests/graphics/display_modes.py](../tests/graphics/display_modes.py), [tests/graphics/shared_gpu.py](../tests/graphics/shared_gpu.py), [docs/lxe/vulkan.md](../docs/lxe/vulkan.md)
+- **Evidence** [tests/graphics/game-renderers.md](../tests/graphics/game-renderers.md), [tests/graphics/wxe-d3d12.md](../tests/graphics/wxe-d3d12.md), [docs/graphics-api.md](../docs/graphics-api.md), [tests/graphics/virgl.md](../tests/graphics/virgl.md), [tests/graphics/display_modes.py](../tests/graphics/display_modes.py), [tests/graphics/shared_gpu.py](../tests/graphics/shared_gpu.py), [docs/lxe/vulkan.md](../docs/lxe/vulkan.md)
 
 <a id="driver-gpu-vbox"></a>
 ### VirtualBox VGA

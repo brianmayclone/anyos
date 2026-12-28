@@ -14,7 +14,7 @@ cd "$1"
 work=$PWD
 
 # Versions and checksums are those of the 64-bit provider.
-eval "$(sed -n '/^fetch()/,/^}/p; /^unpack()/,/^}/p; /^github=/p; /^fetch /{N; /llvm/!p}' "$here/build-d3d11.sh")"
+eval "$(sed -n '/^fetch()/,/^}/p; /^unpack()/,/^}/p; /^github=/p; /^fetch /{N; /llvm\|mesa-25\.0\.7/!p}' "$here/build-d3d11.sh")"
 
 # windres starts the compiler under its short name, which a system with only
 # the -posix variant lacks.
@@ -26,7 +26,7 @@ export PATH=$work/bin:$PATH
 
 unpack directx-headers-1.614.1.tar.gz directx
 rm -rf venus && mkdir venus
-ln -s "$cache/mesa-25.0.7.tar.xz" venus/
+ln -s "$cache/mesa-25.1.9.tar.xz" venus/
 WXE_ARCH=i686 DIRECTX_INCLUDE=$work/directx/include JOBS=$jobs bash "$here/build-venus.sh" venus >/dev/null
 
 unpack dxvk-2.7.1.tar.gz dxvk
@@ -45,4 +45,4 @@ i686-w64-mingw32-strip -o provider/vulkan_32.dll venus/provider/libvulkan_virtio
 i686-w64-mingw32-strip -o provider/d3d11_32.dll d3d11/src/d3d11/d3d11.dll
 i686-w64-mingw32-strip -o provider/dxgi_32.dll d3d11/src/dxgi/dxgi.dll
 cp dxvk/LICENSE provider/dxvk.txt
-cp venus/mesa-25.0.7/docs/license.rst provider/mesa.rst
+cp venus/mesa-25.1.9/docs/license.rst provider/mesa.rst

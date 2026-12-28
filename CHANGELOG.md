@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- 64-bit Windows programs using [Direct3D 12](docs/wxe/directx.md#direct3d-12-for-pe32) can use Venus in a VM and fall back to CPU rendering. Matching a specific DXGI adapter remains unverified (#2339, #2446).
+
 - Windows programs can share large memory regions and use physical pages as needed. In a [4 GiB guest test](docs/wxe/section-pressure.md), the desktop stayed responsive when the program ran out of memory and terminated (#2542).
 
 - Opening the menu with Ctrl and the left mouse button no longer closes xterm in LXE.

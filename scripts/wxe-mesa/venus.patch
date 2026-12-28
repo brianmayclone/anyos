@@ -11,46 +11,31 @@
 
  #if defined(__cplusplus)
  extern "C" {
---- a/src/meson.build
-+++ b/src/meson.build
-@@ -69,7 +69,7 @@
- if with_any_intel
-   subdir('intel')
- endif
--if system_has_kms_drm or with_gallium_virgl
-+if system_has_kms_drm or with_gallium_virgl or with_virtio_vk
-   subdir('virtio')
- endif
- if with_gallium_radeonsi or with_amd_vk or with_gallium_r300 or with_gallium_r600
 --- a/src/virtio/vulkan/meson.build
 +++ b/src/virtio/vulkan/meson.build
-@@ -70,12 +70,10 @@
+@@ -72,7 +72,7 @@
    'vn_ring.c',
    'vn_renderer_internal.c',
    'vn_renderer_util.c',
--  'vn_renderer_virtgpu.c',
 -  'vn_renderer_vtest.c',
 +  'vn_renderer_wxe.c',
  )
 
  vn_deps = [
--  dep_libdrm,
-   dep_thread,
-   idep_mesautil,
-   idep_vulkan_util,
-@@ -92,9 +90,10 @@
+@@ -97,10 +97,11 @@
+   vn_deps += dep_libdrm
+ endif
 
- vn_libs = []
-
--if with_platform_wayland or with_platform_x11
-+if with_platform_wayland or with_platform_x11 or with_platform_windows
+-if with_platform_wayland or with_platform_x11 or \
++if with_platform_wayland or with_platform_x11 or with_platform_windows or \
+    (system_has_kms_drm and not with_platform_android)
    libvn_files += files('vn_wsi.c')
    vn_flags += '-DVN_USE_WSI_PLATFORM'
 +  vn_flags += '-DVK_USE_PLATFORM_WIN32_KHR'
  endif
 
  if with_platform_wayland
-@@ -113,6 +112,7 @@
+@@ -119,6 +120,7 @@
  libvulkan_virtio = shared_library(
    'vulkan_virtio',
    [libvn_files, vn_entrypoints, sha1_h],
@@ -60,7 +45,7 @@
    ],
 --- a/src/virtio/vulkan/vn_common.c
 +++ b/src/virtio/vulkan/vn_common.c
-@@ -65,6 +65,10 @@
+@@ -68,6 +68,10 @@
        parse_debug_string(os_get_option("VN_DEBUG"), vn_debug_options);
     vn_env.perf =
        parse_debug_string(os_get_option("VN_PERF"), vn_perf_options);
@@ -93,7 +78,7 @@
  #include "util/list.h"
  #include "util/macros.h"
  #include "util/os_time.h"
-@@ -555,7 +557,7 @@
+@@ -618,7 +620,7 @@
  #if DETECT_OS_ANDROID
     return gettid();
  #else
@@ -109,7 +94,7 @@
  /*
   * Copyright 2019 Google LLC
   * SPDX-License-Identifier: MIT
-@@ -270,7 +271,7 @@
+@@ -236,7 +237,7 @@
        app_exts->KHR_swapchain || app_exts->ANDROID_native_buffer ||
        app_exts->ANDROID_external_memory_android_hardware_buffer;
     if (has_wsi) {
@@ -118,7 +103,7 @@
           extra_exts[extra_count++] =
              VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME;
 
-@@ -281,7 +282,7 @@
+@@ -247,7 +248,7 @@
           }
        }
 
@@ -127,7 +112,7 @@
           extra_exts[extra_count++] =
              VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
        }
-@@ -312,7 +313,9 @@
+@@ -284,7 +285,9 @@
        }
     }
 
@@ -138,7 +123,7 @@
         app_exts->EXT_external_memory_dma_buf || has_wsi) {
        if (physical_dev->external_memory.renderer_handle_type ==
            VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
-@@ -328,7 +331,10 @@
+@@ -300,7 +303,10 @@
     }
 
     /* see vn_queue_submission_count_batch_semaphores */
@@ -150,7 +135,7 @@
        assert(physical_dev->renderer_sync_fd.semaphore_importable);
        extra_exts[extra_count++] = VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME;
     }
-@@ -658,9 +664,9 @@
+@@ -651,9 +657,9 @@
     int domain;
 
  #ifdef CLOCK_MONOTONIC_RAW
@@ -162,16 +147,16 @@
  #endif
 
     for (domain = 0; domain < timestampCount; domain++) {
-@@ -679,7 +685,7 @@
+@@ -672,7 +678,7 @@
           break;
        }
-       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT:
+       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR:
 -         pTimestamps[domain] = vk_clock_gettime(CLOCK_MONOTONIC);
 +         pTimestamps[domain] = os_time_get_nano();
           max_clock_period = MAX2(max_clock_period, 1);
           break;
  #ifdef CLOCK_MONOTONIC_RAW
-@@ -694,9 +700,9 @@
+@@ -687,9 +693,9 @@
     }
 
  #ifdef CLOCK_MONOTONIC_RAW
@@ -185,8 +170,8 @@
     *pMaxDeviation = vk_time_max_deviation(begin, end, max_clock_period);
 --- a/src/virtio/vulkan/vn_device_memory.c
 +++ b/src/virtio/vulkan/vn_device_memory.c
-@@ -350,6 +350,8 @@
-                                        (uintptr_t)mem, mem_type->heapIndex);
+@@ -353,6 +353,8 @@
+                                 mem_type->heapIndex);
  }
 
 +#include "wxe_memory.h"
@@ -194,7 +179,7 @@
  VkResult
  vn_AllocateMemory(VkDevice device,
                    const VkMemoryAllocateInfo *pAllocateInfo,
-@@ -358,6 +360,16 @@
+@@ -361,6 +363,16 @@
  {
     struct vn_device *dev = vn_device_from_handle(device);
 
@@ -211,30 +196,50 @@
     const VkImportMemoryFdInfoKHR *import_fd_info = NULL;
     const VkMemoryDedicatedAllocateInfo *dedicated_info = NULL;
     vk_foreach_struct_const(pnext, pAllocateInfo->pNext) {
-@@ -381,7 +393,11 @@
+@@ -384,7 +396,11 @@
     vn_object_set_id(mem, vn_get_next_obj_id(), VK_OBJECT_TYPE_DEVICE_MEMORY);
 
     VkResult result;
--   if (mem->base.base.ahardware_buffer) {
+-   if (mem->base.vk.ahardware_buffer) {
 +   const VkImportMemoryWin32HandleInfoKHR *win = vk_find_struct_const(
 +      pAllocateInfo->pNext, IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR);
 +   if (win) {
 +      result = wxe_import_allocation(dev, mem, pAllocateInfo, win);
-+   } else if (mem->base.base.ahardware_buffer) {
++   } else if (mem->base.vk.ahardware_buffer) {
        result = vn_android_device_import_ahb(dev, mem, dedicated_info);
     } else if (import_fd_info) {
        result = vn_device_memory_import_dma_buf(dev, mem, pAllocateInfo, false,
+--- a/src/virtio/vulkan/vn_icd.c
++++ b/src/virtio/vulkan/vn_icd.c
+@@ -12,9 +12,17 @@
+
+ #include "vn_instance.h"
+
++#ifdef ANYOS_ONLY_A_CARD
++bool wxe_card(void);
++#endif
++
+ PFN_vkVoidFunction
+ vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName)
+ {
++#ifdef ANYOS_ONLY_A_CARD
++   if (!instance && !wxe_card())
++      return NULL;
++#endif
+    return vn_GetInstanceProcAddr(instance, pName);
+ }
+
 --- a/src/virtio/vulkan/vn_instance.c
 +++ b/src/virtio/vulkan/vn_instance.c
-@@ -37,6 +37,7 @@
+@@ -39,6 +39,7 @@
  #ifdef VN_USE_WSI_PLATFORM
        .KHR_get_surface_capabilities2 = true,
        .KHR_surface = true,
 +      .KHR_win32_surface = true,
        .KHR_surface_protected_capabilities = true,
- #endif
- #ifdef VK_USE_PLATFORM_WAYLAND_KHR
-@@ -312,7 +313,7 @@
+       .EXT_surface_maintenance1 = true,
+       .EXT_swapchain_colorspace = true,
+@@ -325,7 +326,7 @@
     vn_cs_renderer_protocol_info_init(instance);
 
     vn_renderer_shmem_pool_init(instance->renderer, &instance->cs_shmem_pool,
@@ -243,17 +248,120 @@
 
     vn_renderer_shmem_pool_init(instance->renderer,
                                 &instance->reply_shmem_pool, 1u << 20);
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -1017,8 +1017,7 @@
+          VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+ #else  /* DETECT_OS_ANDROID */
+       physical_dev->external_memory.supported_handle_types =
+-         VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
+-         VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
++         VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+ #endif /* DETECT_OS_ANDROID */
+    }
+ }
+@@ -1112,6 +1111,10 @@
+
+    physical_dev->external_binary_semaphore_handles = 0;
+    physical_dev->external_timeline_semaphore_handles = 0;
++   if (physical_dev->instance->renderer->info.has_win32_binary &&
++       physical_dev->renderer_sync_fd.semaphore_importable)
++      physical_dev->external_binary_semaphore_handles =
++         VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+
+    if (physical_dev->instance->renderer->info.has_external_sync) {
+       physical_dev->external_binary_semaphore_handles =
+@@ -1155,9 +1158,12 @@
+        physical_dev->renderer_sync_fd.semaphore_exportable)
+       exts->KHR_external_semaphore_fd = true;
+
++   exts->KHR_external_semaphore_win32 =
++      physical_dev->external_binary_semaphore_handles &
++      VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+    const bool can_external_mem =
+       vn_physical_device_get_external_memory_support(physical_dev);
+-   if (can_external_mem) {
++   if (can_external_mem && physical_dev->instance->renderer->info.has_dma_buf_import) {
+ #if DETECT_OS_ANDROID
+       exts->ANDROID_external_memory_android_hardware_buffer = true;
+
+@@ -1175,19 +1181,13 @@
+           physical_dev->renderer_sync_fd.fence_exportable)
+          exts->ANDROID_native_buffer = true;
+ #else  /* DETECT_OS_ANDROID */
+-      exts->KHR_external_memory_fd = true;
+-      exts->EXT_external_memory_dma_buf = true;
++      exts->KHR_external_memory_win32 = true;
+ #endif /* DETECT_OS_ANDROID */
+    }
+
+ #ifdef VN_USE_WSI_PLATFORM
+-   if (can_external_mem &&
+-       physical_dev->renderer_sync_fd.semaphore_importable) {
+-      exts->KHR_incremental_present = true;
++   if (physical_dev->renderer_sync_fd.semaphore_importable) {
+       exts->KHR_swapchain = true;
+-      exts->KHR_swapchain_mutable_format = true;
+-      exts->EXT_hdr_metadata = true;
+-      exts->EXT_swapchain_maintenance1 = true;
+    }
+
+    /* VK_EXT_pci_bus_info is required by common wsi to decide whether native
+@@ -1381,7 +1381,9 @@
+       .EXT_legacy_vertex_attributes = true,
+       .EXT_line_rasterization = true,
+       .EXT_load_store_op_none = true,
+-      .EXT_memory_budget = VN_DEBUG(MEM_BUDGET),
++      /* Venus wire extension 238. The driver also intersects this
++       * table with the physical device renderer extensions. */
++      .EXT_memory_budget = vn_cs_renderer_protocol_has_extension(238),
+       .EXT_multi_draw = true,
+       .EXT_multisampled_render_to_single_sampled = true,
+       .EXT_mutable_descriptor_type = true,
+@@ -1943,6 +1945,32 @@
+       goto unlock;
+    }
+
++   /* Advertise a guest LUID only after the WXE DXGI implementation
++    * has accepted the same initialized physical device. */
++   typedef uint64_t (*register_fn)(unsigned, unsigned, unsigned,
++                                   const char *, uint64_t);
++   register_fn publish = (void *)GetProcAddress(GetModuleHandleA("user32.dll"),
++                                                "WxeVenusAdapter");
++   for (uint32_t i = 0; publish && i < count; ++i) {
++      struct vk_properties *props = &physical_devs[i].base.vk.properties;
++      if (props->deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
++          props->deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
++         continue;
++      VkPhysicalDeviceMemoryProperties *mem = &physical_devs[i].memory_properties;
++      uint64_t video = 0;
++      if (props->deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
++         for (uint32_t j = 0; j < mem->memoryHeapCount; ++j)
++            if (mem->memoryHeaps[j].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
++               video += mem->memoryHeaps[j].size;
++      }
++      uint64_t luid = publish(i, props->vendorID, props->deviceID,
++                              props->deviceName, video);
++      if (luid) {
++         memcpy(props->deviceLUID, &luid, sizeof(luid));
++         props->deviceNodeMask = 1;
++         props->deviceLUIDValid = true;
++      }
++   }
+    instance->physical_device.devices = physical_devs;
+    instance->physical_device.device_count = count;
+
 --- a/src/virtio/vulkan/vn_pipeline.c
 +++ b/src/virtio/vulkan/vn_pipeline.c
-@@ -451,8 +451,9 @@
+@@ -462,8 +462,9 @@
        return dev->primary_ring;
- 
+
     struct vn_ring *ring = vn_tls_get_ring(dev->instance);
 +   /* The kernel limits the rings of a program. The primary one has a lock. */
     if (!ring)
 -      return NULL;
 +      return dev->primary_ring;
- 
+
     if (ring != dev->primary_ring) {
        /* Ensure pipeline create and pipeline cache retrieval dependencies are
 --- a/src/virtio/vulkan/vn_queue.c
@@ -266,7 +374,7 @@
  #include "venus-protocol/vn_protocol_driver_event.h"
  #include "venus-protocol/vn_protocol_driver_fence.h"
  #include "venus-protocol/vn_protocol_driver_queue.h"
-@@ -1119,6 +1118,8 @@
+@@ -1117,6 +1116,8 @@
     return VK_SUCCESS;
  }
 
@@ -275,7 +383,7 @@
  VkResult
  vn_QueueSubmit(VkQueue queue,
                 uint32_t submitCount,
-@@ -1135,7 +1136,7 @@
+@@ -1133,7 +1134,7 @@
        .fence_handle = fence,
     };
 
@@ -284,7 +392,7 @@
  }
 
  VkResult
-@@ -1154,7 +1155,7 @@
+@@ -1152,7 +1153,7 @@
        .fence_handle = fence,
     };
 
@@ -293,7 +401,7 @@
  }
 
  static VkResult
-@@ -1326,23 +1327,11 @@
+@@ -1324,23 +1325,11 @@
     return VK_SUCCESS;
  }
 
@@ -320,7 +428,7 @@
     result = vn_queue_submission_prepare(&submit);
     if (result != VK_SUCCESS)
        return result;
-@@ -1373,6 +1362,25 @@
+@@ -1371,6 +1360,25 @@
  }
 
  VkResult
@@ -346,7 +454,7 @@
  vn_QueueWaitIdle(VkQueue _queue)
  {
     VN_TRACE_FUNC();
-@@ -2043,6 +2051,27 @@
+@@ -2041,6 +2049,27 @@
           goto out_payloads_fini;
     }
 
@@ -374,7 +482,7 @@
     VkSemaphore sem_handle = vn_semaphore_to_handle(sem);
     vn_async_vkCreateSemaphore(dev->primary_ring, device, pCreateInfo, NULL,
                                &sem_handle);
-@@ -2075,6 +2104,10 @@
+@@ -2073,6 +2102,10 @@
     if (!sem)
        return;
 
@@ -387,7 +495,7 @@
     if (sem->type == VK_SEMAPHORE_TYPE_TIMELINE)
 --- a/src/virtio/vulkan/vn_queue.h
 +++ b/src/virtio/vulkan/vn_queue.h
-@@ -89,6 +89,8 @@
+@@ -92,6 +92,8 @@
 
  struct vn_semaphore {
     struct vn_object_base base;
@@ -415,18 +523,41 @@
     bool has_implicit_fencing;
     bool has_guest_vram;
 
-@@ -233,11 +236,6 @@
+@@ -218,34 +221,17 @@
+    struct vn_renderer_sync_ops sync_ops;
+ };
+
+-#ifdef HAVE_LIBDRM
+ VkResult
+ vn_renderer_create_virtgpu(struct vn_instance *instance,
+                            const VkAllocationCallbacks *alloc,
+                            struct vn_renderer **renderer);
+-#endif
+-
+-VkResult
+-vn_renderer_create_vtest(struct vn_instance *instance,
+-                         const VkAllocationCallbacks *alloc,
+-                         struct vn_renderer **renderer);
+
+ static inline VkResult
+ vn_renderer_create(struct vn_instance *instance,
                     const VkAllocationCallbacks *alloc,
                     struct vn_renderer **renderer)
  {
+-#ifdef HAVE_LIBDRM
 -   if (VN_DEBUG(VTEST)) {
 -      VkResult result = vn_renderer_create_vtest(instance, alloc, renderer);
 -      if (result == VK_SUCCESS)
 -         return VK_SUCCESS;
 -   }
-
+-
     return vn_renderer_create_virtgpu(instance, alloc, renderer);
+-#else
+-   return vn_renderer_create_vtest(instance, alloc, renderer);
+-#endif
  }
+
+ static inline void
 --- a/src/virtio/vulkan/vn_ring.c
 +++ b/src/virtio/vulkan/vn_ring.c
 @@ -5,7 +5,6 @@
@@ -437,7 +568,23 @@
 
  #include "venus-protocol/vn_protocol_driver_transport.h"
 
-@@ -325,11 +324,6 @@
+@@ -96,11 +95,12 @@
+ static void
+ vn_ring_store_tail(struct vn_ring *ring)
+ {
+-   /* the renderer is expected to load the tail with memory_order_acquire,
+-    * forming a release-acquire ordering
++   /* The status is read next. With memory_order_release the processor may do
++    * that first and see a renderer at work, which then goes to sleep without
++    * having seen the new tail.
+     */
+    return atomic_store_explicit(ring->shared.tail, ring->cur,
+-                                memory_order_release);
++                                memory_order_seq_cst);
+ }
+
+ uint32_t
+@@ -325,11 +325,6 @@
      * VK_MESA_VENUS_PROTOCOL_SPEC_VERSION >= 2  */
     int prio = 0;
     bool ring_priority = false;
@@ -449,7 +596,7 @@
     const struct VkRingPriorityInfoMESA priority_info = {
        .sType = VK_STRUCTURE_TYPE_RING_PRIORITY_INFO_MESA,
        .priority = prio,
-@@ -358,8 +352,17 @@
+@@ -358,8 +353,17 @@
     struct vn_cs_encoder local_enc = VN_CS_ENCODER_INITIALIZER_LOCAL(
        create_ring_data, sizeof(create_ring_data));
     vn_encode_vkCreateRingMESA(&local_enc, 0, ring->id, &info);
@@ -469,7 +616,7 @@
 
     return ring;
  }
-@@ -454,19 +457,11 @@
+@@ -459,19 +463,11 @@
 
     *seqno = submit->seqno;
 
@@ -495,23 +642,37 @@
  static const struct vn_cs_encoder *
 --- a/src/virtio/vulkan/vn_wsi.c
 +++ b/src/virtio/vulkan/vn_wsi.c
-@@ -81,13 +81,13 @@
+@@ -75,27 +75,20 @@
+ VkResult
+ vn_wsi_init(struct vn_physical_device *physical_dev)
+ {
+-   /* TODO Drop the workaround for NVIDIA_PROPRIETARY once hw prime buffer
+-    * blit path works there.
+-    */
+-   const bool use_sw_device =
+-      physical_dev->renderer_driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+-
+    const VkAllocationCallbacks *alloc =
+       &physical_dev->instance->base.vk.alloc;
+    VkResult result = wsi_device_init(
        &physical_dev->wsi_device, vn_physical_device_to_handle(physical_dev),
        vn_wsi_proc_addr, alloc, -1, &physical_dev->instance->dri_options,
        &(struct wsi_device_options){
--         .sw_device = false,
+-         .sw_device = use_sw_device,
 +         .sw_device = true,
           .extra_xwayland_image = true,
        });
     if (result != VK_SUCCESS)
        return result;
 
--   physical_dev->wsi_device.supports_modifiers = true;
+    physical_dev->wsi_device.supports_scanout = false;
+-   physical_dev->wsi_device.supports_modifiers =
+-      physical_dev->base.vk.supported_extensions.EXT_image_drm_format_modifier;
 +   physical_dev->wsi_device.supports_modifiers = false;
-    physical_dev->base.base.wsi_device = &physical_dev->wsi_device;
+    physical_dev->base.vk.wsi_device = &physical_dev->wsi_device;
 
     return VK_SUCCESS;
-@@ -334,8 +334,15 @@
+@@ -313,8 +306,15 @@
     if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
        struct vn_semaphore *sem =
           vn_semaphore_from_handle(pAcquireInfo->semaphore);
@@ -529,104 +690,22 @@
 
        struct vn_fence *fence = vn_fence_from_handle(pAcquireInfo->fence);
        if (fence)
---- a/src/virtio/vulkan/vn_physical_device.c
-+++ b/src/virtio/vulkan/vn_physical_device.c
-@@ -787,8 +787,7 @@
-          VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
- #else  /* DETECT_OS_ANDROID */
-       physical_dev->external_memory.supported_handle_types =
--         VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
--         VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
-+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
- #endif /* DETECT_OS_ANDROID */
-    }
- }
-@@ -882,6 +881,10 @@
-
-    physical_dev->external_binary_semaphore_handles = 0;
-    physical_dev->external_timeline_semaphore_handles = 0;
-+   if (physical_dev->instance->renderer->info.has_win32_binary &&
-+       physical_dev->renderer_sync_fd.semaphore_importable)
-+      physical_dev->external_binary_semaphore_handles =
-+         VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
-
-    if (physical_dev->instance->renderer->info.has_external_sync) {
-       physical_dev->external_binary_semaphore_handles =
-@@ -925,9 +928,12 @@
-        physical_dev->renderer_sync_fd.semaphore_exportable)
-       exts->KHR_external_semaphore_fd = true;
-
-+   exts->KHR_external_semaphore_win32 =
-+      physical_dev->external_binary_semaphore_handles &
-+      VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
-    const bool can_external_mem =
-       vn_physical_device_get_external_memory_support(physical_dev);
--   if (can_external_mem) {
-+   if (can_external_mem && physical_dev->instance->renderer->info.has_dma_buf_import) {
- #if DETECT_OS_ANDROID
-       exts->ANDROID_external_memory_android_hardware_buffer = true;
-
-@@ -945,17 +951,13 @@
-           physical_dev->renderer_sync_fd.fence_exportable)
-          exts->ANDROID_native_buffer = true;
- #else  /* DETECT_OS_ANDROID */
--      exts->KHR_external_memory_fd = true;
--      exts->EXT_external_memory_dma_buf = true;
-+      exts->KHR_external_memory_win32 = true;
- #endif /* DETECT_OS_ANDROID */
-    }
-
- #ifdef VN_USE_WSI_PLATFORM
--   if (can_external_mem &&
--       physical_dev->renderer_sync_fd.semaphore_importable) {
--      exts->KHR_incremental_present = true;
-+   if (physical_dev->renderer_sync_fd.semaphore_importable) {
-       exts->KHR_swapchain = true;
--      exts->KHR_swapchain_mutable_format = true;
-    }
-
-    /* VK_EXT_pci_bus_info is required by common wsi to decide whether native
-@@ -1092,8 +1094,9 @@
-       .EXT_index_type_uint8 = true,
-       .EXT_line_rasterization = true,
-       .EXT_load_store_op_none = true,
--      /* TODO: re-enable after generic app compat issues are resolved */
--      .EXT_memory_budget = false,
-+      /* Venus wire extension 238. The driver also intersects this
-+       * table with the physical device renderer extensions. */
-+      .EXT_memory_budget = vn_cs_renderer_protocol_has_extension(238),
-       .EXT_multi_draw = true,
-       .EXT_mutable_descriptor_type = true,
-       .EXT_non_seamless_cube_map = true,
-@@ -1642,2 +1646,28 @@
-+   /* Advertise a guest LUID only after the WXE DXGI implementation
-+    * has accepted the same initialized physical device. */
-+   typedef uint64_t (*register_fn)(unsigned, unsigned, unsigned,
-+                                   const char *, uint64_t);
-+   register_fn publish = (void *)GetProcAddress(GetModuleHandleA("user32.dll"),
-+                                                "WxeVenusAdapter");
-+   for (uint32_t i = 0; publish && i < count; ++i) {
-+      struct vk_properties *props = &physical_devs[i].base.base.properties;
-+      if (props->deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
-+          props->deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
-+         continue;
-+      VkPhysicalDeviceMemoryProperties *mem = &physical_devs[i].memory_properties;
-+      uint64_t video = 0;
-+      if (props->deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
-+         for (uint32_t j = 0; j < mem->memoryHeapCount; ++j)
-+            if (mem->memoryHeaps[j].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-+               video += mem->memoryHeaps[j].size;
-+      }
-+      uint64_t luid = publish(i, props->vendorID, props->deviceID,
-+                              props->deviceName, video);
-+      if (luid) {
-+         memcpy(props->deviceLUID, &luid, sizeof(luid));
-+         props->deviceNodeMask = 1;
-+         props->deviceLUIDValid = true;
-+      }
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -1785,6 +1785,13 @@
+ wsi_select_host_memory_type(const struct wsi_device *wsi,
+                             uint32_t type_bits)
+ {
++   /* The processor reads these pictures. That is slow without its cache. */
++   const VkMemoryPropertyFlags cached =
++      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++   u_foreach_bit(t, type_bits) {
++      if ((wsi->memory_props.memoryTypes[t].propertyFlags & cached) == cached)
++         return t;
 +   }
-    instance->physical_device.devices = physical_devs;
-    instance->physical_device.device_count = count;
+    return wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                  0 /* deny_props */, type_bits);
+ }
 --- a/src/vulkan/wsi/wsi_common_win32.cpp
 +++ b/src/vulkan/wsi/wsi_common_win32.cpp
 @@ -532,7 +532,8 @@
@@ -658,57 +737,3 @@
        chain->status = VK_ERROR_MEMORY_MAP_FAILED;
 
     image->state = WSI_IMAGE_IDLE;
---- a/src/vulkan/wsi/wsi_common.c
-+++ b/src/vulkan/wsi/wsi_common.c
-@@ -1776,6 +1776,13 @@
- wsi_select_host_memory_type(const struct wsi_device *wsi,
-                             uint32_t type_bits)
- {
-+   /* The processor reads these pictures. That is slow without its cache. */
-+   const VkMemoryPropertyFlags cached =
-+      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-+   u_foreach_bit(t, type_bits) {
-+      if ((wsi->memory_props.memoryTypes[t].propertyFlags & cached) == cached)
-+         return t;
-+   }
-    return wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                  0 /* deny_props */, type_bits);
- }
---- a/src/virtio/vulkan/vn_icd.c
-+++ b/src/virtio/vulkan/vn_icd.c
-@@ -12,9 +12,17 @@
- 
- #include "vn_instance.h"
- 
-+#ifdef ANYOS_ONLY_A_CARD
-+bool wxe_card(void);
-+#endif
-+
- PFN_vkVoidFunction
- vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName)
- {
-+#ifdef ANYOS_ONLY_A_CARD
-+   if (!instance && !wxe_card())
-+      return NULL;
-+#endif
-    return vn_GetInstanceProcAddr(instance, pName);
- }
- 
---- a/src/virtio/vulkan/vn_ring.c
-+++ b/src/virtio/vulkan/vn_ring.c
-@@ -95,11 +95,12 @@
- static void
- vn_ring_store_tail(struct vn_ring *ring)
- {
--   /* the renderer is expected to load the tail with memory_order_acquire,
--    * forming a release-acquire ordering
-+   /* The status is read next. With memory_order_release the processor may do
-+    * that first and see a renderer at work, which then goes to sleep without
-+    * having seen the new tail.
-     */
-    return atomic_store_explicit(ring->shared.tail, ring->cur,
--                                memory_order_release);
-+                                memory_order_seq_cst);
- }
- 
- uint32_t

@@ -74,7 +74,7 @@ static VkResult wxe_submit(struct vn_queue_submission *submit,
     if (!shared)
         return execute(submit);
     struct vn_queue *queue = vn_queue_from_handle(submit->queue_handle);
-    struct vn_device *dev = (void *)queue->base.base.base.device;
+    struct vn_device *dev = (void *)queue->base.vk.base.device;
     // Process batches in submission order so a later batch can wait on
     // a signal from this same call. Keep the fence on the last batch.
     for (unsigned i = 0; i < submit->batch_count; i++) {
