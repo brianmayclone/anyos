@@ -135,12 +135,12 @@ if __name__ == "__main__":
     cases.add_argument("--clipboard", action="store_true", help="check three local clipboard formats and cross-process text")
     cases.add_argument("--file-dialogs", action="store_true", help="run only the interactive open and save probe")
     options = parser.parse_args()
-    if options.shared:
-        PROGRAMS = tuple(f"wxe-{name}.exe" for name in options.shared)
     if options.clipboard:
         PROGRAMS = ("wxe-clipwrite.exe", "wxe-clipread.exe")
     if options.file_dialogs:
         PROGRAMS = ("wxe-pickers.exe",)
+    if options.shared:
+        PROGRAMS = tuple(f"wxe-{name}.exe" for name in options.shared)
     with tempfile.TemporaryDirectory(prefix="wxe-arm64-") as tmp:
         work = Path(tmp)
         stage(work, options.image, options.fixtures, build / "tools/mkimage")
