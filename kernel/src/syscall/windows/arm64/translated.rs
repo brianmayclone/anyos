@@ -15,8 +15,14 @@ const STATUS_ACCESS_VIOLATION: u64 = 0xC000_0005;
 
 /// These replace or start a set of registers. For a program in the translator
 /// that is not the one of the ARM64 thread, so it needs a way of its own.
-fn own_way(service: u32) -> bool {
-    matches!(service, CONTINUE | RAISE_EXCEPTION | faults::SERVICE | CREATE_THREAD | library::FIRST..=library::LAST)
+fn own_way(service: u32, first: u64, second: u64) -> bool {
+    match service {
+        // A CONTEXT is one of the program, not of the ARM64 thread.
+        threads::SUSPEND => matches!(second, 5 | 6),
+        debugger::SERVICE => first == 5,
+        CONTINUE | RAISE_EXCEPTION | faults::SERVICE | CREATE_THREAD | library::FIRST..=library::LAST => true,
+        _ => false,
+    }
 }
 
 /// The values count no more than those of a program on x86-64, and the program
@@ -30,7 +36,7 @@ pub(super) fn call(frame: &mut ExceptionFrame) -> u64 {
         *value = bytes.iter().rev().fold(0, |value, &byte| value << 8 | byte as u64);
     }
     let [rax, r10, rdx, r8, r9, rsp, rip] = given;
-    if own_way(rax as u32) {
+    if own_way(rax as u32, r10, rdx) {
         return library::STATUS_INVALID_SYSTEM_SERVICE;
     }
     // Without a frame `argument` looks at the stack, like on x86-64.
