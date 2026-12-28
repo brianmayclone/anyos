@@ -1,0 +1,10 @@
+[package]
+name = "wxe-amd64-set"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libwxeui = { path = "../../libwxeui" }
+
+# Runs on the computer that builds, and belongs to no other package.
+[workspace]
