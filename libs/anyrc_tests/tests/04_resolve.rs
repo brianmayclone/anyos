@@ -463,6 +463,32 @@ fn resolve_float_primitive_assoc_items() {
 }
 
 #[test]
+fn import_enum_variant_in_block_and_nested_function() {
+    assert_resolves(r#"
+        mod device { pub enum State { Idle, Ready, Count(u32) } }
+        fn run() {
+            use device::State::{Ready, Count as Total};
+            fn inner() { let state = Ready; }
+            let state = Total(7);
+        }
+    "#);
+}
+
+#[test]
+fn imported_variant_must_belong_to_named_enum() {
+    assert_resolve_error(r#"
+        mod device {
+            pub enum State { Idle }
+            pub enum Other { Ready }
+        }
+        fn run() {
+            use device::State::Ready;
+            let state = Ready;
+        }
+    "#, "Ready");
+}
+
+#[test]
 fn resolve_extern_ordering_glob_variants() {
     assert_resolves(
         r#"

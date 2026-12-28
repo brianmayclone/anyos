@@ -1332,7 +1332,7 @@ impl<'a> TypeChecker<'a> {
                                 _ => (enum_def_id, Vec::new()),
                             };
                             let variant_name = if let HirExprKind::Path(path) = &callee.kind {
-                                path.segments.last().map(|segment| segment.ident)
+                                self.resolve.variant_name(callee.id, path)
                             } else {
                                 None
                             };

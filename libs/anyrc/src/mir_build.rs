@@ -553,7 +553,7 @@ impl<'a> MirBuilder<'a> {
         callee: &HirExpr,
         path: &HirPath,
     ) -> Option<(DefId, usize)> {
-        let variant_name = path.segments.last()?.ident;
+        let variant_name = self.resolve.variant_name(callee.id, path)?;
 
         if let Some(&variant_def_id) = self.resolve.resolutions.get(&callee.id) {
             if let Some(&enum_def_id) = self.resolve.variant_to_enum.get(&variant_def_id) {
@@ -3106,7 +3106,7 @@ impl<'a> MirBuilder<'a> {
                     }
 
                     if let Some(enum_def_id) = self.resolve.variant_to_enum.get(def_id).copied() {
-                        let variant_name = path.segments.last().unwrap().ident;
+                        let variant_name = self.resolve.variant_name(expr.id, path).unwrap();
                         if let Some(idx) = self
                             .typeck
                             .enum_variants
@@ -3279,7 +3279,7 @@ impl<'a> MirBuilder<'a> {
             return None;
         };
         let enum_def_id = *enum_def_id;
-        let variant_name = path.segments.last()?.ident;
+        let variant_name = self.resolve.variant_name(expr.id, path)?;
         let idx = self
             .typeck
             .enum_variants

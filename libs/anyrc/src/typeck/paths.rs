@@ -144,7 +144,7 @@ impl<'a> TypeChecker<'a> {
             // values of the enum type; tuple/struct variants remain callable
             // constructors and are handled by call/struct-literal paths.
             if let Some(&enum_def_id) = self.resolver_variant_to_enum.get(&def_id) {
-                let variant_name = path.segments.last().map(|segment| segment.ident);
+                let variant_name = self.resolve.variant_name(expr_id, path);
                 let is_unit_variant = variant_name
                     .and_then(|name| {
                         self.enum_variant_fields

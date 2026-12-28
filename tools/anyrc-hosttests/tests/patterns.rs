@@ -2,6 +2,19 @@
 mod common;
 
 common::runs! {
+    imported_variants = 17, r#"
+        mod device { pub enum State { Idle, Ready, Count(u32) } }
+        fn value(state: device::State) -> u32 {
+            match state {
+                device::State::Ready => 10,
+                device::State::Count(n) => n,
+                _ => 0,
+            }
+        }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            use device::State::{Ready as Active, Count as Total};
+            value(Active) + value(Total(7))
+        }"#;
     guard = 21, r#"
         fn kind(v: u32) -> u32 { match v { 0 => 0, n if n > 10 => 2, _ => 1 } }
         #[no_mangle] pub extern "C" fn probe() -> u32 { kind(11) * 10 + kind(3) + kind(0) }"#;
