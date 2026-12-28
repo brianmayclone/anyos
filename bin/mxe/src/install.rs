@@ -514,11 +514,15 @@ pub fn uninstall(app: &str) -> Result<()> {
     if fs::rename(&path, &stage) != 0 {
         return Err(format!("no permission to remove {}", path));
     }
-    libopen::registry::refresh(&path);
-    if !remove(&stage) {
+    let refreshed = libopen::registry::refresh(&path);
+    let removed = remove(&stage);
+    fs::sync();
+    if !removed {
         return Err(format!("some files could not be removed from {}", stage));
     }
-    fs::sync();
+    if !refreshed {
+        return Err(format!("removed {}, but could not update file associations", path));
+    }
     println!("Removed {}", path);
     Ok(())
 }

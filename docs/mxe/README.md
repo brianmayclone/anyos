@@ -185,6 +185,34 @@ write. A named pipe only says that there is something to look at. If the
 running application does not take it within three seconds, the second one starts
 normally.
 
+### Checking removal of file associations
+
+Use a disposable VM and two copies of the test bundle from the download
+check. Give them different names and bundle identifiers and declare
+`drp` in `CFBundleTypeExtensions` with role `Editor` in each bundle's
+`CFBundleDocumentTypes`. Use a standard account and the normal administrator
+prompt. Read the [program records](../file-types.md#records-in-confd) in
+`confd` directly. The chooser hides missing apps even if their records remain.
+
+1. Install both bundles with `mxe install`. Each should have its own
+   `app`, `name` and `opens` values, including `.drp`.
+2. Cancel the first removal at the administrator prompt. Check that both
+   bundles and all six values remain.
+3. Repeat the removal and approve it. Only the second bundle and its three
+   values should remain.
+4. In a test build, simulate a failed registry update by returning `false`
+   in place of the refresh call in `uninstall`. Remove the second bundle.
+   Its record should remain, the files should be gone, and the command
+   should report the failed update and exit with an error.
+5. In a host test, also simulate a cleanup failure, with and without a
+   failed refresh. The cleanup error must take precedence in both cases.
+
+In an anyOS 0.6.7900 VM (`22acbee0c433`) with updated MXE, cancelling
+kept both records. Removing the first bundle cleared only its record.
+With a simulated refresh failure, the second bundle disappeared but its
+record remained. The command reported the failure and exited with status 1
+([#2541](https://github.com/brianmayclone/anyos/issues/2541)).
+
 ### Signatures
 
 The window and `mxe info` name the developer from the certificate. MXE compares
