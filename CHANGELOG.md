@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **anyMail replies from the account that received the message.** In the combined inbox, two accounts could use the same message number. The preview and replies now follow the selected message, including in tabs and separate windows. The search count also includes matches in the message body.
+
 - A [host test](docs/mediatek-wlan.md) checks firmware files for MediaTek MT7921, MT7922 and MT7925 Wi-Fi adapters. It does not enable these adapters in anyOS.
 
 - **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
