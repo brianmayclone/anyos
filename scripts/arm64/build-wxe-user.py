@@ -307,6 +307,8 @@ def build_probes(work, images):
     # Shared Windows tests use start and exit with zero.
     for name, source, libs in [
         ('continue', 'continue_handler', ['kernel32']),
+        ('listing', 'handle_listing', ['kernel32']),
+        ('openopts', 'nt_open_options', ['kernel32', 'ntdll']),
         ('duplicate', 'duplicate_close', ['kernel32']),
     ]:
         obj = work / (name + '-probe.obj')

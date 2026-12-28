@@ -22,7 +22,7 @@ fn main() {
 }
 '''
 
-KERNEL = {"NtClose", "NtTerminateProcess", "NtTerminateThread", "WxeCreateThread",
+KERNEL = {"NtQueryDirectoryFile", "RtlNtStatusToDosError", "NtClose", "NtTerminateProcess", "NtTerminateThread", "WxeCreateThread",
           "WxeGetExitCodeThread", "WxeThreadExit", "WxeWaitForSingleObject",
           "RtlRaiseException", "RtlAddVectoredExceptionHandler", "RtlAddVectoredContinueHandler",
           "RtlRemoveVectoredExceptionHandler", "RtlRemoveVectoredContinueHandler", "WxeVirtualQuery"}
@@ -216,6 +216,14 @@ IMPORTS = {
         CancelIo CancelIoEx CloseHandle CreateDirectoryW CreateEventW CreateFileW CreateIoCompletionPort
         DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
         ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
+    "wxe-listing.exe": {"kernel32.dll": set("""
+        WriteFile CreateFileW CloseHandle CreateDirectoryW RemoveDirectoryW DeleteFileW CreatePipe
+        GetLastError GetFileInformationByHandleEx GetVolumeInformationByHandleW GetVolumeInformationW
+        ExitProcess""".split())},
+    "wxe-openopts.exe": {
+        "ntdll.dll": {"NtCreateFile", "NtOpenFile"},
+        "kernel32.dll": {"CloseHandle", "RemoveDirectoryW", "DeleteFileW", "GetFileAttributesW", "ExitProcess"},
+    },
     "wxe-duplicate.exe": {"kernel32.dll": set("""
         DuplicateHandle CreatePipe ReadFile CreateEventW SetEvent CloseHandle GetFileType
         GetLastError SetLastError ExitProcess""".split())},

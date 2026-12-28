@@ -30,7 +30,13 @@ static int fail(u32 error) { SetLastError(error); return 0; }
 // GetLongPathNameA uses paths_ansi.c's pointer-valued widen, while the
 // CLR wrappers use an equivalent boolean result for their MAX_PATH buffer.
 enum { CAP = 260 };
+typedef uint8_t u8;
+typedef struct { uintptr_t status, information; } IoStatus;
+__declspec(dllimport) u32 NtQueryDirectoryFile(uintptr_t, uintptr_t, void *, void *,
+    IoStatus *, void *, u32, u32, u8, const void *, u8);
+#define WxeFileInformation WxeGetFileInformationByHandleEx
 #include "extra_files_shared.h"
+#undef WxeFileInformation
 #include "../win32/drive_strings.h"
 
 EXPORT u32 GetLogicalDriveStringsW(u32 cap, u16 *out) { return drive_strings(cap, out, 1); }

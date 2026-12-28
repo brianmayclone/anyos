@@ -115,7 +115,7 @@
 2c9 +UnlockFileEx
 2d0 +GetDiskFreeSpaceA
 2d1 +GetDiskFreeSpaceW
-2d2 +GetFileInformationByHandleEx
+2d2 GetFileInformationByHandleEx
 2d3 +CreateHardLinkW
 2d4 +GetVolumeInformationW
 2d5 +SetFileAttributesA

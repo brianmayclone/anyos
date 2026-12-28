@@ -25,5 +25,9 @@ def build(work, src, cc, run):
         part('win32/attributes_ansi', 'int WIN(GetFileAttributesExA,', 'int __stdcall WaitNamedPipeW'),
         part('win32/paths_ansi', 'u32 WIN(GetLongPathNameA,', 'int WIN(PathRemoveFileSpecA,'),
     ]
+    # Keep directory enumeration in ntdll and route the other classes to
+    # the existing raw file information service.
+    directory = (src / 'win32/directory64.c').read_text()
+    shared.append(directory[directory.index('// The same lists'):])
     (work / 'extra_files_shared.h').write_text('\n'.join(shared))
     run(*cc, '-I', work, src / 'arm64/extra_files.c', '-o', work / 'extra_files.obj')

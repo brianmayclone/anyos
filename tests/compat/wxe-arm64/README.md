@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 33 DLLs (including five fixtures) and 54 freestanding PE32+ tests.
+The first command builds 33 DLLs (including five fixtures) and 56 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -32,6 +32,8 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
 | wxe-watch.exe | Directory additions, removal and cancellation via IOCP |
 | wxe-term.exe | Console handles, modes, titles, code page and screen state |
+| wxe-listing.exe | Directory enumeration and volume metadata by handle. Ends with 0 |
+| wxe-openopts.exe | File and directory type constraints for NtCreateFile and NtOpenFile. Ends with 0 |
 | wxe-duplicate.exe | DuplicateHandle without a target, pipe EOF and errors on closed handles. Ends with 0 |
 | wxe-continue.exe | Vectored handler order, separate lists, removal and batched completion port reads. Ends with 0 |
 | wxe-events.exe | Ctrl+C and Ctrl+Break: order of the handlers, process groups, restricted children, a handler set in DllMain, and one that hangs. Ends with 0 |
@@ -124,12 +126,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 35 ARM64 programs on a temporary disk copy. It also
+The test stages 37 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 36 exit codes and the console marker. It runs
+The test checks all 38 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
@@ -176,7 +178,7 @@ also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 331 |
+| kernel32 | 769 | 332 |
 | kernelbase | 328 | 114 |
 | ntdll | 140 | 128 |
 | user32 | 539 | 520 |
@@ -192,15 +194,15 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 4353 |
+| All manifest entries including unchanged DLLs | 5657 | 4354 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
 and 15 after for ws2_32. ARM64 exports 67 matching names plus InetPtonW.
 
 The link_scripts column counts local tests/compat/build-pe*.sh scripts
-mentioning the DLL or its import library, once per script. Across 505
-scripts the priority order by references was kernel32 (335), advapi32
+mentioning the DLL or its import library, once per script. Across 510
+scripts the priority order by references was kernel32 (340), advapi32
 (50), ole32 (24), shlwapi (10), ws2_32 (7), shell32 (7), bcrypt (3),
 version and combase (2 each). This sample approximates application use.
 KernelBase and API contracts follow the corresponding host implementations.

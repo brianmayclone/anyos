@@ -91,7 +91,7 @@ httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
 iphlpapi.dll	15	13	2	3
-kernel32.dll	769	331	438	335
+kernel32.dll	769	332	437	340
 kernelbase.dll	328	114	214	0
 ktmw32.dll	3	3	0	1
 mfplat.dll	0	3	-3	0
@@ -105,7 +105,7 @@ mswsock.dll	2	2	0	1
 ncrypt.dll	24	24	0	3
 netapi32.dll	24	24	0	1
 normaliz.dll	2	2	0	2
-ntdll.dll	140	128	12	16
+ntdll.dll	140	128	12	17
 ole32.dll	123	94	29	24
 oleacc.dll	6	6	0	0
 osppc.dll	4	4	0	0

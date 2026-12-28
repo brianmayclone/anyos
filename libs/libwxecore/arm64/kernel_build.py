@@ -5,7 +5,7 @@ import sys
 
 KERNEL = """
 GetComputerNameA GetComputerNameW GetComputerNameExW
-ReadProcessMemory WriteProcessMemory GetVolumeInformationA GetDiskFreeSpaceExA Process32First Process32Next
+ReadProcessMemory WriteProcessMemory GetVolumeInformationA GetVolumeInformationByHandleW GetDiskFreeSpaceExA Process32First Process32Next
 FormatMessageA FormatMessageW Module32First Module32Next
 GetNumberFormatW GetNumberFormatEx GetCurrencyFormatW GetCurrencyFormatEx GetCalendarInfoEx
 IsValidLanguageGroup GetDateFormatW GetTimeFormatW GetDateFormatEx GetTimeFormatEx
