@@ -98,3 +98,59 @@ In win32/children.c the exit path sets the shutdown flag, releases child
 state and calls wxe_registry_exit from registry_hive.h. With empty tables
 and no contention these scans issue no services. The final exit_process_stub
 expands the one-argument API into the two-argument termination service.
+
+## Expected AMD64 service traces for files and environment
+
+Use the same direct startup, register order (R10, RDX, R8, R9) and
+two-argument exit as above. Offsets below are bytes relative to guest
+RSP at the service. Neither fixture prints output. The parent assigns
+an unused absolute scratch path and sets the environment before launch.
+
+### File round trip
+
+Use an ordinary synchronous disk file, no directory watches and no
+overlapped operation. Supply a valid count pointer on every transfer.
+Make the second read a **positive-length** request at EOF.
+
+| Step | Service | Argument count and registers | Stack slots |
+| --- | --- | --- | --- |
+| CreateFileW | 0x0106 | 7. Path, GENERIC_WRITE, share 0, null security attributes | +40 CREATE_NEW (1), +48 FILE_ATTRIBUTE_NORMAL (128), +56 null template |
+| WriteFile | 0x02ba | 5. Handle, address of 41 00 42 (hex), 3, count pointer | +40 null |
+| CloseHandle | 0x0003 | 1. Write handle | None |
+| CreateFileW | 0x0106 | 7. Same path, GENERIC_READ, share 0, null security attributes | +40 OPEN_EXISTING (3), +48 128, +56 null template |
+| ReadFile | 0x02b9 | 5. Read handle, destination, 3, internal count pointer | +40 null |
+| ReadFile at EOF | 0x02b9 | 5. Same handle, destination, 1, internal count pointer | +40 null |
+| GetFileType inside WxeDispatchRead | 0x0290 | 1. Read handle. FILE_TYPE_DISK (1) keeps EOF successful with count zero. | None |
+| CloseHandle | 0x0003 | 1. Read handle | None |
+| DeleteFileW | 0x029a | 1. Same path | None |
+| ExitProcess | 0x0001 | 2. Current process (-1), status 0 | None |
+
+In kernel/src/syscall/windows/mod.rs, wxe_create_file reads slots five
+and six on this path. Creation is a DWORD even though the slot is eight
+bytes wide. The seventh argument is part of the call ABI and is unused
+here. In libs/libwxecore/win32/pipes.c, WxeDispatchRead passes a local
+count to WxeReadFile and copies it back on success. Its extra file-type
+query occurs only on a successful empty read with nonzero request size.
+For ordinary handles dispatcher.c routes WxeDispatchClose through
+dispatch_close (WxeCloseHandle). The generated stub converts NtClose
+status to a Boolean.
+
+### Environment lookup
+
+Use a fixed 32-unit UTF-16 destination. Do not query sizes first. Start
+a separate native ARM64 control process to check its architecture value.
+
+| Step | Service | Argument count and result | Stack slots |
+| --- | --- | --- | --- |
+| GetEnvironmentVariableW for PROBEKEY | 0x0221 | 3. Name, buffer, 32. Inherited ProbeKey=Grün yields 4 and a terminator. | None |
+| GetEnvironmentVariableW for a known absent name | 0x0221 | 3. Name, buffer, 32. Returns 0 and sets error 203. | None |
+| GetLastError immediately | Local | 0. Read 203 at guest GS + 0x68. | None |
+| GetEnvironmentVariableW for PROCESSOR_ARCHITECTURE | 0x0221 | 3. Name, buffer, 32. Expect 5 and AMD64. | None |
+| ExitProcess | 0x0001 | 2. Current process (-1), status 0 | None |
+
+The environment path in kernel/src/syscall/windows/crt.rs folds ASCII
+key case and counts UTF-16 units. A null buffer or insufficient capacity
+for a present value would return the required size including the
+terminator. The missing-key error distinguishes absence from an empty
+value. All numbers are source predictions from the AMD64 routes and
+src/wxedll.rs, pending a translated guest trace.
