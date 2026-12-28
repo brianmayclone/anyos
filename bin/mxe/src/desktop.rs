@@ -15,6 +15,7 @@ use core::cell::Cell;
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 
+use crate::code_key::Keys;
 use crate::handover::Inbox;
 use crate::microphone::{self, Microphone};
 use crate::secrets;
@@ -221,6 +222,7 @@ struct State {
 #[derive(Default)]
 struct Helpers {
     listener: Option<LxeStream>,
+    keys: Option<Keys>,
     program: String,
     running: Vec<u32>,
     count: u32,
@@ -230,6 +232,9 @@ const MAX_HELPERS: usize = 32;
 
 impl Helpers {
     fn welcome(&mut self) {
+        if let Some(keys) = &mut self.keys {
+            keys.tend();
+        }
         self.running.retain(|&tid| process::try_waitpid(tid) == process::STILL_RUNNING);
         let Some(Ok(Some(stream))) = self.listener.as_ref().map(|l| l.accept()) else { return };
         if self.running.len() >= MAX_HELPERS {
@@ -1196,11 +1201,11 @@ pub fn listen() -> Option<(LxeStream, String)> {
 }
 
 /// Serve the program until it ends. Returns its status.
-pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>, home: &str) -> u32 {
+pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>, keys: Option<Keys>, home: &str) -> u32 {
     if listener.is_none() {
         return process::waitpid(tid);
     }
-    let mut helpers = Helpers { listener, program: program.into(), running: Vec::new(), count: 0 };
+    let mut helpers = Helpers { listener, keys, program: program.into(), running: Vec::new(), count: 0 };
     // A program that replaces itself with `exec` loses its connection and opens
     // a new one. LibreOffice does that after its first start.
     loop {
@@ -1209,6 +1214,9 @@ pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>, home: &str) -
             let status = process::try_waitpid(tid);
             if status != process::STILL_RUNNING {
                 return status;
+            }
+            if let Some(keys) = &mut helpers.keys {
+                keys.tend();
             }
             if let Some(Ok(Some(stream))) = helpers.listener.as_ref().map(|l| l.accept()) {
                 break stream;
@@ -1239,7 +1247,7 @@ pub fn help(name: &str, program: &str) {
         }
         process::sleep(2);
     };
-    let helpers = Helpers { listener: None, program: String::new(), running: Vec::new(), count: 0 };
+    let helpers = Helpers { listener: None, keys: None, program: String::new(), running: Vec::new(), count: 0 };
     if connect(stream, helpers) {
         show(program, None, None);
     }

@@ -61,7 +61,7 @@ def main():
             failed.append(name)
     kept = texts.get(f"{PLACE}/kept.txt")
     check(kept is not None, "no list of the folder for the caches")
-    check(b".a64" not in kept, f"translated code in a file: {kept!r}")
+    check(b".a64" not in kept and b".code" not in kept, f"translated code in a file: {kept!r}")
     print("PASS translated code stays in memory", flush=True)
     check(not failed, f"failed: {', '.join(failed)}")
 

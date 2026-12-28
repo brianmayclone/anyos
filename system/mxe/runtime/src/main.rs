@@ -9,6 +9,7 @@
 
 mod heap;
 mod arm64;
+mod code_key;
 mod dyld;
 mod entry;
 mod gl;

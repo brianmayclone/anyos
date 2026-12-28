@@ -15,7 +15,9 @@ libtls = { path = "../../../libs/libtls", features = ["host"] }
 libdmg = { path = "../../../libs/libdmg", features = ["host"] }
 
 [features]
-# Translated code in a file, for measurements on the development computer. Never in an image.
+# Keeps translated code in a file for the next start. Without it in this line,
+# nothing is kept or read.
+default = ["keep-code"]
 keep-code = []
 
 [profile.dev]

@@ -70,10 +70,14 @@ The translator, `libs/liba64`, is shared with AXE
   SpiderMonkey offers WebAssembly only with this. Ports of the whole process
   and registers of threads that run are refused.
 - Translated code is shared by the threads and stays in memory until the program
-  ends. The next start translates again. For measurements, a host that is built
-  with the feature `keep-code` can keep it in a file. No image contains such a
-  host. Images of translated programs have the same addresses in each start, or
-  the kept code would not fit.
+  ends. For installed programs it also goes to a file in
+  `~/Library/Caches/org.anyos.mxe`, so the next start need not translate again.
+  Other programs of the user can write there. So the file is sealed with a key
+  from the anyOS keyring, which `mxe` gives only to the processes it has started
+  (`code_key.rs` on both sides). Every block is copied, checked and only then
+  used. A process that gives up its rights forgets the key before, and can still
+  use what it has opened. Images of translated programs have the same addresses
+  in each start, or the kept code would not fit.
 - Before a `fork`, all other threads leave translated code. The child would
   otherwise inherit locks of the translator that nobody releases.
 - Dates (`NSDate`) usually live in the pointer itself, as on macOS: one bit marks

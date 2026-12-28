@@ -8,6 +8,7 @@
 
 use anyos_std::{env, format, fs, println, process, String, Vec};
 
+mod code_key;
 mod crash;
 mod desktop;
 mod dock;
@@ -89,8 +90,13 @@ fn run(words: &[&str]) -> Result<u32, String> {
     anyos_std::i18n::init(); // before the environment, which names the language
     let mut env = environment()?;
     let (listener, name) = desktop::listen().unzip();
+    let mut keys = None;
     if let Some(name) = name {
         env.push(format!("MXE_DISPLAY={}", name));
+        if let Some((listener, name)) = code_key::Keys::listen(words[0]) {
+            keys = Some(listener);
+            env.push(format!("MXE_CODE={}", name));
+        }
     }
     let home: String = env.iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/").into();
     let report = crash::Report::of(words[0], &home);
@@ -103,7 +109,7 @@ fn run(words: &[&str]) -> Result<u32, String> {
         println!("mxe: cannot start {}", words[0]);
         return Ok(126);
     }
-    let status = desktop::serve(tid, words[0], listener, &home);
+    let status = desktop::serve(tid, words[0], listener, keys, &home);
     if let Some(report) = report {
         report.show(status);
     }
