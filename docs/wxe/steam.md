@@ -213,7 +213,7 @@ The earlier match, save and load results apply to the library launch.
 
 ## Back to the Future offline
 
-On 28 December 2026 we started three preinstalled episodes directly in
+On 28 December 2026 we started four preinstalled episodes directly in
 separate offline VMs. Each used anyOS 0.6.7941 with kernel and WXE from
 `6bd942b9b97b`, 4 GiB of RAM and a 1920×1080 display. Venus was configured
 on an RTX 5090. We could not verify the game renderer or frame rate.
@@ -234,6 +234,12 @@ on an RTX 5090. We could not verify the game renderer or frame rate.
   showed “Wrecked DeLorean”. Clicking it opened the vehicle view. Escape
   brought up the pause menu. This run recorded 184 one-second blocks with
   an audio signal. In a separate menu test, Alt+F4 returned status 1.
+- [Episode 4](https://github.com/brianmayclone/anyos/issues/1175) used Steam
+  app 94520, build 25498. We selected **New Game**, enabled goal alerts and
+  reached the waiting room. On a second visit, clicking the “Squawk Box”
+  opened a close-up. Escape opened the pause menu. The two VM runs recorded
+  212 and 157 one-second blocks with an audio signal. Steam also ran, so
+  the audio source and the game's own exit status remain unconfirmed.
 
 The earlier Steam tests remain the source for installation, saving, loading
 and frame rates in the compatibility list.
