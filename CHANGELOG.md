@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- After you free disk space and try opening an Android app again, anyOS shows setup progress while it waits to retry instead of repeating the old space warning (#2554).
+
 - The [32-bit Vulkan driver](tests/graphics/wxe-d3d12.md#pe32-adapter-lookup) no longer looks up a Windows adapter function available only to 64-bit programs (#2446, #2339).
 
 - New [clipboard probes](tests/compat/windows_clipboard_data.md) check text and file lists between Windows and anyOS, and bitmaps between Windows processes. Only text passed between processes (#2522).
