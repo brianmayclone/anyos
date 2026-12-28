@@ -167,7 +167,8 @@ def exercise(guest, args):
         out = guest.command("mxe run /System/mxe/tests/metal-features-arm64", 150)
         for name in (b"MTLIndirectCommandBuffer", b"MTLArgumentEncoder", b"PASS indirect dispatch",
                      b"PASS argument encoders", b"PASS compute ICB", b"PASS render ICB",
-                     b"PASS texture and sampler tables", b"PASS mixed and nested arguments"):
+                     b"PASS texture and sampler tables", b"PASS mixed and nested arguments",
+                     b"PASS three-level arguments"):
             match = re.search(name + rb"[^\r\n]+", out)
             if not match:
                 raise RuntimeError(f"missing Metal feature probe {name.decode()}")

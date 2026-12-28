@@ -25,6 +25,7 @@ typedef struct { NSUInteger offset, size; NSUInteger kind; } Argument;
   Argument slots[SlotCount];
   NSUInteger length, alignment;
   NSDictionary *children;
+  NSString *path;
   MXEBuffer *table;
   char *base;
 }
@@ -33,9 +34,16 @@ static MXEArgumentEncoder *fromLayout(id device, NSArray *row);
 @implementation MXEArgumentEncoder
 - (id)newArgumentEncoderForBufferAtIndex:(NSUInteger)i {
   if (i >= SlotCount || slots[i].kind != Address) return nil;
-  return fromLayout(_device, [children objectForKey:@(i)]);
+  if (!children) return nil;
+  NSString *key = [NSString stringWithFormat:@"%@.%lu", path, (unsigned long)i];
+  MXEArgumentEncoder *child = fromLayout(_device, [children objectForKey:key]);
+  if (child) {
+    child->children = [children retain];
+    child->path = [key copy];
+  }
+  return child;
 }
-- (void)dealloc { [children release]; [table release]; [super dealloc]; }
+- (void)dealloc { [children release]; [path release]; [table release]; [super dealloc]; }
 - (NSUInteger)encodedLength { return length; }
 - (NSUInteger)alignment { return alignment; }
 - (void)setArgumentBuffer:(MXEBuffer *)b offset:(NSUInteger)o {
@@ -133,7 +141,10 @@ fail:
 @implementation MXEFunction (Arguments)
 - (id)newArgumentEncoderWithBufferIndex:(NSUInteger)index {
   MXEArgumentEncoder *e = fromLayout(_device, [_arguments objectForKey:@(index)]);
-  if (e) e->children = [[_children objectForKey:@(index)] retain];
+  if (e && _children) {
+    e->children = [_children retain];
+    e->path = [[NSString stringWithFormat:@"%lu", (unsigned long)index] copy];
+  }
   return e;
 }
 @end

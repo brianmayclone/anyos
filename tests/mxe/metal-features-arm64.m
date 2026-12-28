@@ -117,6 +117,19 @@ struct Table {
     const device uint *values [[id(0)]];
     uint bias [[id(1)]];
 };
+struct Branch {
+    constant Table *leaf [[id(4)]];
+    uint scale [[id(0)]];
+};
+struct Root {
+    constant Branch *branch [[id(6)]];
+    uint addition [[id(4)]];
+};
+kernel void threeLevels(constant Root &root [[buffer(3)]], device uint *out [[buffer(0)]],
+                        uint i [[thread_position_in_grid]]) {
+    constant Table &leaf = *root.branch->leaf;
+    out[i] = root.addition + root.branch->scale * (leaf.values[i] + leaf.bias);
+}
 struct Composite {
     uint scale [[id(8)]];
     texture2d<float> image [[id(3)]];
@@ -196,6 +209,47 @@ static int checkRender(id<Metal> device, id<Metal> library, id<Metal> queue) {
     for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 32; ++x)
         CHECK((pixels[y][x] & 0xffffff) == expected[x/8]);
     puts("PASS render ICB direct+indexed, inherited draw and clear, 256 pixels");
+    return 0;
+}
+
+static int checkNested(id<Metal> device, id<Metal> library, id<Metal> queue) {
+    id<Metal> function = [library newFunctionWithName:@"threeLevels"];
+    NSError *error = nil;
+    id<Metal> state = [device newComputePipelineStateWithFunction:function error:&error];
+    CHECK(state);
+    id<Metal> root = [function newArgumentEncoderWithBufferIndex:3];
+    id<Metal> branch = [root newArgumentEncoderForBufferAtIndex:6];
+    id<Metal> leaf = [branch newArgumentEncoderForBufferAtIndex:4];
+    CHECK([root encodedLength] == 16 && [branch encodedLength] == 16 && [leaf encodedLength] == 16);
+    CHECK(![root newArgumentEncoderForBufferAtIndex:4] && ![leaf newArgumentEncoderForBufferAtIndex:0]);
+    id<Metal> tables = [device newBufferWithLength:256 options:0];
+    id<Metal> values = [device newBufferWithLength:68 options:0];
+    id<Metal> results = [device newBufferWithLength:68 options:0];
+    CHECK([tables contents] && [values contents] && [results contents]);
+    [root setArgumentBuffer:tables offset:64];
+    [branch setArgumentBuffer:tables offset:128];
+    [leaf setArgumentBuffer:tables offset:192];
+    [root setBuffer:tables offset:128 atIndex:6];
+    [branch setBuffer:tables offset:192 atIndex:4];
+    [leaf setBuffer:values offset:4 atIndex:0];
+    uint32_t *addition = [root constantDataAtIndex:4], *scale = [branch constantDataAtIndex:0];
+    uint32_t *bias = [leaf constantDataAtIndex:1];
+    CHECK(addition && scale && bias);
+    *addition = 5; *scale = 7; *bias = 11;
+    uint32_t *data = [values contents], *out = [results contents];
+    for (unsigned i = 0; i <= 16; ++i) { data[i] = 100+i; out[i] = UINT32_MAX; }
+    id<Metal> commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:state];
+    [enc setBuffer:tables offset:64 atIndex:3];
+    [enc setBuffer:results offset:0 atIndex:0];
+    [enc useResource:values usage:1];
+    [enc dispatchThreads:(GroupSize){16,1,1} threadsPerThreadgroup:(GroupSize){8,1,1}];
+    [enc endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    CHECK([commands status] == 4 && out[16] == UINT32_MAX);
+    for (unsigned i = 0; i < 16; ++i) CHECK(out[i] == 5 + 7*(data[i+1]+11));
+    puts("PASS three-level arguments, offset chain and 16 results plus guard");
     return 0;
 }
 
@@ -466,6 +520,7 @@ int main(void) {
         puts("PASS compute ICB groups+threads, range, reset and inheritance");
         CHECK(!checkRender(device, library, queue));
         CHECK(!checkResources(device, library, queue));
+        CHECK(!checkNested(device, library, queue));
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;

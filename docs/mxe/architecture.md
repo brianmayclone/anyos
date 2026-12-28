@@ -147,8 +147,10 @@ bindings. The framework tracks each texture and sampler by buffer and byte
 offset. Copying raw bytes therefore does not transfer their bindings.
 
 For a pointer to a table of numeric fields and buffer addresses, the
-reflected parent encoder supplies a child encoder. Reflection stops after
-one level. Rebuild both mxe-host and the Metal framework for these layouts.
+reflected parent encoder supplies child and grandchild encoders. Table paths
+keep sibling IDs distinct. The compiler limits expansion of wide pointer
+trees to 1024 nested layouts per argument. Rebuild both mxe-host and the
+Metal framework for these layouts.
 
 Remaining gaps include GPU-generated ICBs, textures and samplers inside
 child tables, reflection in precompiled libraries, tessellation, texture buffers,

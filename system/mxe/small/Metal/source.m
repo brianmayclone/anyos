@@ -23,19 +23,13 @@ static NSMutableDictionary *compiled(NSString *s, id o, NSDictionary *values, id
       }
       continue;
     }
-    if (last && [l hasPrefix:@"child,"]) {
+    if (last && ([l hasPrefix:@"child,"] || [l hasPrefix:@"nested,"])) {
       NSArray *fields = [l componentsSeparatedByString:@","];
       if ([fields count] >= 9) {
-        NSNumber *index = @([[fields objectAtIndex:1] integerValue]);
-        NSNumber *slot = @([[fields objectAtIndex:2] integerValue]);
+        NSString *path = [NSString stringWithFormat:@"%@.%@", [fields objectAtIndex:1], [fields objectAtIndex:2]];
         if (!last->_children) last->_children = [NSMutableDictionary new];
-        NSMutableDictionary *children = [last->_children objectForKey:index];
-        if (!children) {
-          children = [NSMutableDictionary dictionary];
-          [last->_children setObject:children forKey:index];
-        }
         // Drop the prefix so both row formats have length at element 2.
-        [children setObject:[fields subarrayWithRange:NSMakeRange(1, [fields count]-1)] forKey:slot];
+        [last->_children setObject:[fields subarrayWithRange:NSMakeRange(1, [fields count]-1)] forKey:path];
       }
       continue;
     }

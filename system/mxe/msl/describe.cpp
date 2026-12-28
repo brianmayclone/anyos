@@ -64,6 +64,25 @@ std::string argumentLayout(ASTContext &c, QualType type) {
   }
   return out;
 }
+// Keep pointer traversal bounded even for cyclic types. Each metadata row
+// names its parent by the full path of Metal IDs, so siblings may reuse IDs.
+void children(ASTContext &c, const CXXRecordDecl *r, const std::string &parent,
+              unsigned depth, std::vector<std::string> &rows) {
+  for (auto *f : r->fields()) {
+    // Limit expansion for wide, self-referential records. Leave capacity
+    // for every one of the parent's own 256 possible field IDs.
+    if (depth == 2 && rows.size() >= 768) return;
+    if (!f->getType()->isPointerType()) continue;
+    auto type = f->getType()->getPointeeType();
+    auto child = argumentLayout(c, type);
+    if (child.empty()) continue;
+    Piece field;
+    label(c, *f, field);
+    const auto &slot = field.words.front(); // already checked by the parent layout
+    rows.push_back((depth == 1 ? "child," : "nested,") + parent + "," + slot + "," + child);
+    if (depth < 2) children(c, type->getAsCXXRecordDecl(), parent + "." + slot, depth + 1, rows);
+  }
+}
 const CXXRecordDecl *metal(QualType t) {
   auto *r = t->getAsCXXRecordDecl(); if (!r) return nullptr; auto *n = dyn_cast<NamespaceDecl>(r->getDeclContext()); return n && n->getName() == "metal" ? r : nullptr;
 }
@@ -194,17 +213,7 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
       a.members = std::move(fields);
       places = std::move(reserved);
     }
-    // A child reached by an actual GPU address needs no extra bindings.
-    // Only reflect children made of numeric fields and buffer addresses.
-    if (!a.arguments.empty()) {
-      for (auto *f : r->fields()) if (f->getType()->isPointerType()) {
-        auto child = argumentLayout(c, f->getType()->getPointeeType());
-        if (child.empty()) continue;
-        Piece field;
-        label(c, *f, field);
-        a.children.push_back(field.words.front() + "," + child);
-      }
-    }
+    if (!a.arguments.empty()) children(c, r, std::to_string(a.place), 1, a.children);
   }
   else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
   else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + where + " comes from"; return false; } a.form = Form::Value; }

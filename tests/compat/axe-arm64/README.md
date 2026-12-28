@@ -238,6 +238,8 @@ program. Stage the matching mxe-host and Metal framework together.
 * Combine a texture, a sampler, a scale factor and a pointer to a child
   table in a single argument buffer. Verify a GPU result and an untouched
   guard with nonzero parent, child and data offsets.
+* Traverse a root, child and grandchild at offsets 64, 128 and 192 in
+  the same buffer. Check 16 output values and the guard word.
 
 For additional diagnostics on synchronization, heap placement and argument
 tables, see the [optional probes](../../mxe/probes/README.md).
