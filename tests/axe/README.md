@@ -653,6 +653,14 @@ that the desktop stayed at 200%. An earlier 2 GiB boot already reported
 The two runs exercised an additional timing condition. In the original failure,
 file removal had already finished before extraction started.
 
+We repeated the two diagnostic runs with 200% saved for the individual
+monitor as well. In both VMs the Dock reported a logical size of 512 × 384
+on a 1024 × 768 display. Desktop screenshots after sign-in confirmed the
+larger controls. All four unpack workers were active when the second 1 GiB
+file was removed. The 4 GiB VM completed 4,600 checks alongside 6,631 writes.
+The 2 GiB VM completed 4,600 checks alongside 6,736 writes. Neither run
+needed a second read.
+
 #### One fresh read after an archive failure (#2558)
 
 The following checks used AXE 0.6.8212 and lxed 0.6.7948 on the
