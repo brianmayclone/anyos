@@ -33,8 +33,9 @@ RELEASED = "linuxkpi: devices released"
 # Nothing works any more after these, so nobody has to wait for the card.
 STOPPED = r"KERNEL PANIC|driver stopped|Module: [^\n]*failed"
 COPIED = {"i915": r"copy engine: result 0, 0 of \d+ words wrong", "amdgpu": "linuxkpi: started"}
-NAMED = {"i915": r"Mesa Intel\(R\)", "amdgpu": "AMD"}
-BUFFERS = {"i915": "gpu_client.c", "amdgpu": "amd_client.c"}
+COPIED["nouveau"] = COPIED["i915"]
+NAMED = {"i915": r"Mesa Intel\(R\)", "amdgpu": "AMD", "nouveau": "NV(K|[0-9A-F]+)"}
+BUFFERS = {"i915": "gpu_client.c", "amdgpu": "amd_client.c", "nouveau": "nouveau_client.c"}
 LIMIT = "limit 90"
 PROGRAMS = ["/usr/bin/vulkaninfo --summary", "EGL_PLATFORM=surfaceless /usr/bin/gles"]
 

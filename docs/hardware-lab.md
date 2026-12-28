@@ -90,6 +90,22 @@ What is needed next when a job fails:
 | `CLIENT WRONG` | the line after it names the step |
 | `GLES picture: … wrong` | the same Mesa in a Linux guest, to tell the driver from the card |
 
+For an NVIDIA card (`--driver nouveau`) the firmware has to be named as well. It
+is fetched for the test and only loaded into memory:
+
+```sh
+scripts/build_drm_module.py --driver nouveau --output build/nouveau
+files=$(python3 tests/lab/nvidia_firmware.py --chip ad104 build/firmware | sed 's/^/--file /')
+python3 tests/lab/graphics.py --driver nouveau --module build/nouveau/nouveau.mod $files \
+    --root build/lab-root --device 0000:01:00.0 --output build/lab-nouveau
+```
+
+`--chip gp104` is the GTX 1080, which stays at the clocks it starts with. The Mesa
+of Debian 12 is probably too old for the 3D test of an RTX 40, so only `start` and
+`buffers` count there. A card that hangs may survive a reset of the computer,
+then only switching off its power helps. No NVIDIA card has run this test yet:
+rehearsed is only a computer without the card, where both jobs fail and end.
+
 **A guest is not the computer itself.** QEMU gives the guest the card, but not
 the memory that the firmware set aside for it: older versions show the address
 of the host, version 10 shows none. The driver therefore leaves this memory alone
