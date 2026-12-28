@@ -169,8 +169,9 @@ fn assert_ccargo_default_anyos_binary_is_flat(crate_path: &str, binary_name: &st
         .unwrap_or_else(|err| panic!("failed to read {}: {}", bin_path.display(), err));
     assert_ne!(&bin[0..4], &[0x7f, b'E', b'L', b'F']);
     assert_eq!(
-        bin[0], 0xe9,
-        "flat binary should start with entry trampoline"
+        &bin[..2],
+        &[0x50, 0xe8],
+        "flat binary should start with the native push and call"
     );
     println!("{crate_path} default flat binary ... ok");
 }

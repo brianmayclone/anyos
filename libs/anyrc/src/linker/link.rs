@@ -236,6 +236,12 @@ fn link_impl(
         // call main
         // mov rdi, rax  (exit code = return value of main)
         let start_offset = merged_code.len() as u64;
+        // The anyOS loader and flat entry both deliver rsp % 16 == 8.
+        // Align before CALL so main sees the SysV return-address slot.
+        if target_abi == TargetAbi::AnyOs {
+            merged_code.extend_from_slice(&[0x48, 0x83, 0xe4, 0xf0]); // and rsp, -16
+        }
+        let call_offset = merged_code.len() as u64;
         // CALL rel32 (placeholder, will be patched)
         merged_code.push(0xE8);
         merged_code.extend_from_slice(&[0, 0, 0, 0]); // rel32 placeholder
@@ -257,7 +263,7 @@ fn link_impl(
 
         // Add _start->main relocation
         pending_relocs.push((
-            start_offset + 1,
+            call_offset + 1,
             "main".to_string(),
             Some("_start".to_string()),
             2, /* R_X86_64_PC32 */
