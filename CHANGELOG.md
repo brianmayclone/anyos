@@ -90,6 +90,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
 - Rust programs built with `acargo` can use `checked_shl` and `checked_shr` on integers up to 64 bits, and `then_some` on booleans. Signed integers up to 64 bits also support `saturating_add_unsigned`, which caps the sum at the signed maximum.
 - Rust programs built with `acargo` can use `isqrt` on integers up to 64 bits. It rounds down. On x86-64, negative inputs terminate the program with SIGILL without calling a Rust panic handler.
+- Rust programs built with `acargo` can construct unit and tuple enum variants through named imports, including aliases such as `use State::Count as Total`.
 - **The Rust compiler reports unknown methods on integers, characters and booleans** even when the program ignores the result. It also recognises the remaining slice in patterns such as `[first, rest @ ..]`.
 
 ## 0.6.7867 (2026-12-28)

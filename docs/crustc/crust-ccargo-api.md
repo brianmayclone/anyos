@@ -334,6 +334,12 @@ launched the crash dialog. The first test timed out looking for a normal
 exit code. A repeat matched the thread ID and instruction address in the
 fault and crash report.
 
+Another guest program imported two variants inside a function with
+`use device::State::{Ready as Active, Count as Total}`. It constructed
+`Active` and `Total(7)` and verified that the two results added up to 17.
+The [probe](../../tools/anyrc-hosttests/tests/patterns.rs) used qualified
+names in the match arms. Aliases in patterns remain untested.
+
 The [host tests](../../tools/anyrc-hosttests/tests/number_methods.rs) also
 check unknown methods on signed integers, characters, booleans and a borrowed
 integer. The diagnostic covers receivers with a known integer, character or
