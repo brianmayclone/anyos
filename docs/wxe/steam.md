@@ -174,3 +174,21 @@ installation of a game work.
   `bash tests/compat/build-pe-destroy-tree.sh` builds the probe for that.
 - A game that ends while it draws must not stop the desktop. The kernel waits
   until nobody holds the graphics card before it ends threads.
+
+## Age of Empires II HD offline
+
+[Issue #2392](https://github.com/brianmayclone/anyos/issues/2392) covers the
+earlier successful launch through the Steam library. On 28 December 2026 we
+tested the preinstalled Steam build 3062235 (app 221380) without a network
+adapter. Each test used a fresh overlay on anyOS 0.6.7941 with kernel and WXE
+from `6bd942b9b97b`. The VM used a 1920×1080 display and Venus on an RTX 5090.
+
+- Starting `AoK HD.exe` alone showed a dialog asking for Steam.
+- With `-silent -offline -applaunch 221380`, Steam and its web helper ran.
+  The game executable did not appear in the trace within 150 seconds.
+- Starting the executable separately about a minute after requesting offline Steam
+  produced a game trace by 90 seconds. Steam reported no connection.
+
+Neither client test confirmed a game menu by 150 seconds. The tests captured
+no audio signal or Direct3D 9 frame rate. The game's renderer remains unknown.
+The earlier match, save and load results apply to the library launch.

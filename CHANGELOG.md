@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The [Age of Empires II HD test report](docs/wxe/steam.md#age-of-empires-ii-hd-offline) now distinguishes the earlier match launched from the Steam library from the offline tests that could not confirm a game menu.
+
 - The [Win64 Open dialog test](tests/compat/windows_apps.md) now checks the Text filter, selection of two files and stream access to the original single selection (#1219, #1243).
 
 - In testing builds with Synaptics PS/2 support enabled, a palm no longer triggers a tap or moves the pointer as the hand lifts (#2034).
