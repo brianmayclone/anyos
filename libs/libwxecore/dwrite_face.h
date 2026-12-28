@@ -102,10 +102,16 @@ static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_
     int em = wxe_font_height(font);
     if (em <= 0) return 0;
     unsigned limit = dw_glyph_count(NULL);
+    const int cell = wxe_fixed_width(dc);
     if (!characters && !ids && (first >= limit || count > limit - first)) return 0;
     for (unsigned i = 0; i < count; ++i) {
         unsigned id = characters ? dw_glyph_index(first + i) : ids ? ids[i] : first + i;
         if (id >= limit) return 0;
+        // Character and glyph runs share the selected font's cell advance.
+        if (cell) {
+            out[i] = (GdiABC){0, (unsigned)cell, 0};
+            continue;
+        }
         const DwGlyph *g = dw_glyphs + id;
         int left = glyph_pixels(g->left, em);
         int width = glyph_pixels(g->xmax - g->xmin, em);
@@ -116,11 +122,7 @@ static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_
 }
 __declspec(dllexport) int GetCharABCWidthsW(Handle dc, unsigned first, unsigned last, GdiABC *out) {
     if (last > 0xffff || first > last) return 0;
-    if (!glyph_widths(dc, first, last - first + 1, NULL, out, 1)) return 0;
-    // Outlines are of the system font. The three make up the advance.
-    const int cell = wxe_fixed_width(dc);
-    for (unsigned i = 0; cell && i <= last - first; ++i) out[i] = (GdiABC){0, (unsigned)cell, 0};
-    return 1;
+    return glyph_widths(dc, first, last - first + 1, NULL, out, 1);
 }
 __declspec(dllexport) int GetCharABCWidthsI(Handle dc, unsigned first, unsigned count,
                                             const uint16_t *ids, GdiABC *out) {

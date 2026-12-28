@@ -15,6 +15,9 @@ API(Handle) CreatePalette(const void *);
 API(Handle) SelectObject(Handle, Handle);
 API(Handle) CreateFontA(int, int, int, int, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, const char *);
 API(Handle) CreateFileW(const wchar_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
+API(int) GetCharWidthI(Handle, unsigned, unsigned, const uint16_t *, int *);
+API(int) GetCharABCWidthsI(Handle, unsigned, unsigned, const uint16_t *, int (*)[3]);
+API(int) GetTextExtentPointI(Handle, const uint16_t *, int, Point *);
 API(int) GetCharWidthA(Handle, unsigned, unsigned, int *);
 API(int) GetCharABCWidthsFloatA(Handle, unsigned, unsigned, Abc *);
 API(int) GetTextExtentExPointA(Handle, const char *, int, int, int *, int *, Point *);
@@ -42,6 +45,18 @@ void mainCRTStartup(void) {
     SelectObject(dc, bitmap);
     SelectObject(dc, CreateFontA(16, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 1, "Courier New"));
     CHECK(GetCharWidthA(dc, ' ', '~', width) && width['i' - ' '] > 0 && width['i' - ' '] == width['W' - ' ']);
+    // A glyph run must advance by the same cells as the original characters.
+    uint16_t ids[2];
+    int indexed[2], bounds[2][3];
+    CHECK(GetGlyphIndicesW(dc, L"iW", 2, ids, 1) == 2 && ids[0] != ids[1]);
+    CHECK(GetCharWidthI(dc, 0, 2, ids, indexed));
+    CHECK(indexed[0] == width['i' - ' '] && indexed[1] == indexed[0]);
+    CHECK(GetCharABCWidthsI(dc, 0, 2, ids, bounds));
+    for (int i = 0; i < 2; ++i)
+        CHECK(bounds[i][0] + bounds[i][1] + bounds[i][2] == indexed[i]);
+    CHECK(GetTextExtentPointI(dc, ids, 2, &part) && part.x == 2 * indexed[0]);
+    ids[1] = 0xffff;
+    CHECK(!GetCharABCWidthsI(dc, 0, 2, ids, bounds));
     CHECK(GetCharABCWidthsFloatA(dc, ' ', '~', abc));
     for (int i = 0; i < 95; ++i) {
         float sum = abc[i].left + abc[i].width + abc[i].right;
@@ -64,6 +79,10 @@ void mainCRTStartup(void) {
     CHECK(text[4] == 'o' && order[3] == 3 && !caret[0] && caret[1] == dx[0]);
     CHECK(GetGlyphIndicesW(dc, L"Hallo", 5, same, 0) == 5);
     for (int i = 0; i < 5; ++i) CHECK(glyphs[i] == same[i]);
+
+    CHECK(SelectObject(dc, CreateFontA(16, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, "Inter")));
+    CHECK(GetGlyphIndicesW(dc, L"iW", 2, ids, 1) == 2);
+    CHECK(GetCharWidthI(dc, 0, 2, ids, indexed) && indexed[0] > 0 && indexed[0] < indexed[1]);
 
     static const struct { uint16_t version, count; unsigned color[4]; } start = {0x300, 4, {1, 2, 3, 4}};
     static const unsigned change[] = {7, 8, 9};

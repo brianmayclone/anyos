@@ -8,7 +8,7 @@ declare -A names=(
     [kernel32]='CreateFileW CloseHandle GetLastError ExitProcess GetCommState SetCommBreak WaitNamedPipeA'
     [gdi32]='CreateCompatibleDC CreateCompatibleBitmap CreatePalette SelectObject CreateFontA GetCharWidthA GetCharABCWidthsFloatA
         GetTextExtentExPointA GetTextExtentPoint32A GetCharacterPlacementW GetGlyphIndicesW SetPaletteEntries GetPaletteEntries
-        UpdateColors'
+        GetCharWidthI GetCharABCWidthsI GetTextExtentPointI UpdateColors'
 )
 for dll in "${!names[@]}"; do
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS ${names[$dll]} >"$tmp/$dll.def"
