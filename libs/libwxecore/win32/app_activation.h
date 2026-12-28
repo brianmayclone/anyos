@@ -12,5 +12,7 @@ int app_entered(u32 slot, u32 tid);
 void app_left(u32 slot, u32 tid, u32 now);
 // Milliseconds until the thread counts as gone, 0 now, UINT32_MAX never.
 u32 app_rest(u32 slot, u32 tid, u32 now);
+// Is any thread about to leave? Needs no lock: the answer spares taking it.
+int app_leaving(void);
 // The time is over. 1 when the thread has gone to the background.
 int app_settle(u32 slot, u32 tid, int still_active);

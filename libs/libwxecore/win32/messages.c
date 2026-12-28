@@ -1557,26 +1557,28 @@ void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #ifdef _M_X64
 #include "app_activation.h"
 // Called with the queue lock held. All top-level windows of the thread hear it.
-static void tell_activation(int active) {
+static void tell_activation(int active, u32 other) {
     for (u32 i = 0; i < WINDOWS; ++i) {
         const Window64 *b = &bindings[i];
         if (!b->h || b->tid != me() || child_parent(b) || b->parent == MESSAGE_ONLY || !queue_room(3)) continue;
         queue[count++] = (Message){.tid = me(), .category = 0x108,
-                                   .data = {.h = b->h, .msg = 0x1c, .w = active, .ticks = GetTickCount()}};
+                                   .data = {.h = b->h, .msg = 0x1c, .w = active, .l = other, .ticks = GetTickCount()}};
     }
 }
 static void app_look(void) {
+    if (!app_leaving()) return;
     enter();
     u32 due = !app_rest(queue_slot(me()), me(), GetTickCount());
     leave();
     if (!due) return;
     uintptr_t front = GetForegroundWindow();
-    int mine = front && GetWindowThreadProcessId(front, NULL) == me();
+    u32 other = front ? GetWindowThreadProcessId(front, NULL) : 0;
     enter();
-    if (app_settle(queue_slot(me()), me(), mine)) tell_activation(0);
+    if (app_settle(queue_slot(me()), me(), other == me())) tell_activation(0, other);
     leave();
 }
 static u32 app_pause(u32 pause) {
+    if (!app_leaving()) return pause;
     enter();
     u32 rest = app_rest(queue_slot(me()), me(), GetTickCount());
     leave();
@@ -1779,7 +1781,7 @@ static int poll_native(uintptr_t painting, int mail) {
     u32 start = count;
 #ifdef _M_X64
     if (msg == 6 && !(u16)event[2]) app_left(slot, me(), GetTickCount());
-    else if (msg == 6 && app_entered(slot, me())) tell_activation(1);
+    else if (msg == 6 && app_entered(slot, me())) tell_activation(1, 0); // the thread before is not known
 #endif
     // The frame changes before the window does. Programs that paint their
     // own caption take its colors from this message.
@@ -2554,7 +2556,8 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             return 258;
         if (mask) report_input_idle();
         // Without a mask only the objects end the wait.
-        u32 waited = native ? n : 0, pause = app_pause(native && !(flags & 2) ? loop_pause() : NEWS_FOREIGN);
+        u32 waited = native ? n : 0, pause = native && !(flags & 2) ? loop_pause() : NEWS_FOREIGN;
+        if (mask) pause = app_pause(pause); // without one nobody looks for the change
         if (ms != UINT32_MAX) {
             u32 spent = GetTickCount() - start, rest = spent < ms ? ms - spent : 0;
             if (pause > rest) pause = rest;

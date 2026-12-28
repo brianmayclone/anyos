@@ -4,8 +4,8 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-kernel32=(ExitProcess Sleep GetCommandLineW GetModuleFileNameW CreateProcessW TerminateProcess)
-user32=(RegisterClassW CreateWindowExW DefWindowProcW PeekMessageW DispatchMessageW ShowWindow)
+kernel32=(ExitProcess Sleep GetCommandLineW GetModuleFileNameW CreateProcessW TerminateProcess CreateEventW GetCurrentThread GetThreadTimes)
+user32=(RegisterClassW CreateWindowExW DefWindowProcW PeekMessageW DispatchMessageW ShowWindow MsgWaitForMultipleObjectsEx)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32 user32; do
