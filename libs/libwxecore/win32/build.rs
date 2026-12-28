@@ -33,6 +33,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed={bear}/src");
     println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
     println!("cargo:rerun-if-changed=win32/bcrypt_ecdsa.h");
+    println!("cargo:rerun-if-changed=win32/cng_functions.c");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
     println!("cargo:rerun-if-changed=win32/http_cookies.h");
@@ -377,6 +378,7 @@ pub fn build() {
         "msdelta",
         "bcrypt",
         "bcrypt_ecdsa",
+        "cng_functions",
         "once",
         "rtl_bitmap",
         "apartment",
@@ -851,6 +853,7 @@ pub fn build() {
                 "msdelta32.obj",
                 "bcrypt32.obj",
                 "bcrypt_ecdsa32.obj",
+                "cng_functions32.obj",
                 "once32.obj",
                 "nt_string32.obj",
                 "nt_avl32.obj",
