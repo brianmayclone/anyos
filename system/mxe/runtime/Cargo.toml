@@ -14,6 +14,10 @@ libpdf = { path = "../../../libs/libpdf", features = ["host"] }
 libtls = { path = "../../../libs/libtls", features = ["host"] }
 libdmg = { path = "../../../libs/libdmg", features = ["host"] }
 
+[features]
+# Translated code in a file, for measurements on the development computer. Never in an image.
+keep-code = []
+
 [profile.dev]
 panic = "abort"
 opt-level = 1

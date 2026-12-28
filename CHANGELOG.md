@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
 - **FileZilla for Windows starts.** The portable version can filter files in a local folder.
 - **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
+- **Mac programs for Apple silicon are translated anew at each start for now**, so large ones take a second or two longer to start.
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.

@@ -194,10 +194,11 @@ const MOST: u64 = 2 << 30;
 /// Process and file, if this process may add to the file.
 static KEEPER: OnceLock<(u32, std::fs::File)> = OnceLock::new();
 
-/// Translated code is kept for the next start of the program. The file holds
-/// native code, so it has to belong to the user and nobody else may write it.
+/// Translated code stays in memory until the process ends. Only a host that was
+/// built with the feature `keep-code` has a file for the next start, and with
+/// `MXE_KEEP=0` it does without. No setting turns the file on in other hosts.
 pub fn keep(program: &str) {
-    if !open(program) {
+    if !(cfg!(feature = "keep-code") && open(program)) {
         unsafe { a64_cache_only_read(cache()) };
     }
 }
