@@ -192,6 +192,16 @@ pub static SUITE: TestSuite = TestSuite {
             name: "per_cpu_state_consistent",
             run: test_per_cpu_consistent,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_shared_data",
+            run: crate::syscall::windows::processor::test_page,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_shared_data_writers",
+            run: crate::syscall::windows::processor::test,
+        },
     ],
 };
 

@@ -42,7 +42,8 @@ fn access_locked(page: VirtAddr, offset: usize, data: &mut [u8], write: bool) ->
     if pte & (PAGE_PRESENT | PAGE_USER) != PAGE_PRESENT | PAGE_USER {
         return Access::Absent;
     }
-    if pte & (PAGE_HUGE | PTE_VRAM) != 0 {
+    let shared = crate::syscall::windows::shared_data::is_frame;
+    if pte & PAGE_HUGE != 0 || pte & PTE_VRAM != 0 && (write || !shared(pte & ADDR_MASK)) {
         return Access::Denied;
     }
     if write && pte & PAGE_WRITABLE == 0 {

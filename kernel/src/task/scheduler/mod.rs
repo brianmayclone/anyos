@@ -3499,6 +3499,11 @@ fn schedule_inner(source: ScheduleSource) -> bool {
 
             #[cfg(target_arch = "x86_64")]
             crate::arch::x86::power::quiet::busy(cpu_id);
+            #[cfg(target_arch = "x86_64")]
+            if outgoing_is_idle {
+                // Perhaps no timer ran while all processors were idle.
+                crate::syscall::windows::processor::refresh_shared_data();
+            }
             PER_CPU_HAS_THREAD[cpu_id].store(true, Ordering::Relaxed);
             PER_CPU_CURRENT_TID[cpu_id].store(next_tid, Ordering::Relaxed);
             PER_CPU_IS_USER[cpu_id]

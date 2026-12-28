@@ -52,6 +52,11 @@ mod remote;
 mod debugger;
 mod priority;
 #[cfg(target_arch = "x86_64")]
+#[path = "processor_x86.rs"]
+pub(crate) mod processor;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod shared_data;
+#[cfg(target_arch = "x86_64")]
 mod power;
 mod library;
 mod restrict;
@@ -443,6 +448,8 @@ pub fn register_process(init: WxeProcessInit) {
         accelerators: [None; 8],
         modules,
     });
+    #[cfg(target_arch = "x86_64")]
+    processor::set_programs(table.len());
     drop(table);
     drop(previous);
 }
@@ -561,7 +568,10 @@ fn detach_process(pd: u64) -> Remains {
     }
     let process = {
         let mut table = WXE_PROCESSES.lock();
-        table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i))
+        let ended = table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i));
+        #[cfg(target_arch = "x86_64")]
+        processor::set_programs(table.len());
+        ended
     };
     // After the removal nobody can address the windows of this process.
     ui::peers::finish_process(pd);
@@ -1615,9 +1625,9 @@ fn nt_delay_execution(_alertable: u64, delay_interval_ptr: u64) -> u32 {
 }
 
 fn filetime_now() -> u64 {
-    crate::time::wall_clock_unix_ms()
-        .saturating_add(UNIX_TO_WINDOWS_EPOCH_SECS * 1000)
-        .saturating_mul(WINDOWS_TICK_HZ / 1000)
+    // As exact as the time in shared_data.rs, or it would seem to go back.
+    crate::time::wall_clock_unix_ns() / (1_000_000_000 / WINDOWS_TICK_HZ)
+        + UNIX_TO_WINDOWS_EPOCH_SECS * WINDOWS_TICK_HZ
 }
 
 // PE32+ SystemBasicInformation. Expose the guest frame inventory, not
@@ -1934,7 +1944,7 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
             (start, end, initial, prot, if mapped { 0x40000 } else { MEM_PRIVATE })
         });
     #[cfg(target_arch = "x86_64")]
-    let region = region.or_else(|| sections::query_fixed(pd, page));
+    let region = region.or_else(|| shared_data::region(page).or_else(|| sections::query_fixed(pd, page)));
     // The PE loader maps the user stack eagerly, outside the private
     // reservation allocator. Use kernel-owned limits, never the writable
     // TEB fields. Exclude the guard and each worker's TLS/TEB storage.
@@ -2053,6 +2063,11 @@ fn nt_protect_virtual_memory(
     let new_protect = u64::from(page_protection(new_protect as u32));
     if restrict::code_blocked(new_protect as u32) {
         return STATUS_DYNAMIC_CODE_BLOCKED;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if shared_data::region(addr).is_some() {
+        write_user_u32(last_error_address(), 5); // the PE32+ stub only returns FALSE
+        return STATUS_ACCESS_DENIED;
     }
     // PE images have private frames.
     #[cfg(target_arch = "x86_64")]

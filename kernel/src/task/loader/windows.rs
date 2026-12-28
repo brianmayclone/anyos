@@ -280,7 +280,10 @@ pub(crate) fn load_and_run_with_args_x86_64(
     crate::memory::vma::init_process_in(pd_phys, mmap_start, low);
     let environment = environment.map(|vars| wow64_environment(vars, info.i386));
     let place = crate::syscall::windows::background::Place::of_child(account.is_some());
-    let loaded = if info.i386 {
+    // First, so that nothing else takes its fixed address.
+    let loaded = if let Err(why) = crate::syscall::windows::shared_data::show(pd_phys) {
+        Err(why)
+    } else if info.i386 {
         pe32::load(data, pd_phys, info, path, args, environment, place)
     } else {
         load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment, managed, place)
