@@ -77,7 +77,7 @@ pub fn real_path(path: &str) -> String {
         let folder = real.len();
         if part == ".." {
             // Only from links. The step goes back from where they led.
-            real.truncate(real.rfind('/').unwrap_or(0).max(vfs::volume_start(&real)));
+            real.truncate(real.rfind('/').unwrap_or(0).max(vfs::link_root(&real)));
             continue;
         }
         real.push('/');
@@ -88,8 +88,8 @@ pub fn real_path(path: &str) -> String {
         }
         let Ok(target) = vfs::readlink(&real) else { continue };
         links += 1;
-        // On another volume, an absolute one starts at the root of that volume.
-        real.truncate(if target.starts_with('/') { vfs::volume_start(&real) } else { folder });
+        // On another volume and among Linux programs, an absolute one starts at their own root.
+        real.truncate(if target.starts_with('/') { vfs::link_root(&real) } else { folder });
         left.extend(parts(&target));
     }
     if real.is_empty() { "/".into() } else { real }

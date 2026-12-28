@@ -31,8 +31,12 @@ pub(crate) fn name(path: &str) -> Result<String, FsError> {
     resolve(path, false)
 }
 
-/// How much of `path` names the volume, whose links cannot lead out of it.
-pub(crate) fn volume_start(path: &str) -> usize {
+/// How much of `path` names the root that absolute links there start at: that
+/// of the Linux programs, or of the volume. No link leads above it.
+pub(crate) fn link_root(path: &str) -> usize {
+    if below(path, LINUX) {
+        return LINUX.len();
+    }
     if !matches!(tmpfs::route(path), tmpfs::Route::Native) {
         return 0;
     }
@@ -181,4 +185,6 @@ pub(super) fn areas() -> bool {
         && area("/Users/a").is_none()
         && ["/dev/null", "/Volumes/a", "/proc", "/MNT/a"].iter().all(|place| elsewhere(place))
         && !elsewhere("/device/a")
+        && link_root("/System/var/lxe/rootfs/usr/bin/x") == LINUX.len()
+        && link_root("/System/var/lxe/rootfs2/x") == 0
 }
