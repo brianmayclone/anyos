@@ -10,7 +10,7 @@ pub mod windows_setup;
 pub use provision::secret as system_secret;
 pub use provision::{configure, disable, disabled_profile, domain, sync_rights};
 #[cfg(feature = "kunit")]
-pub(crate) use provision::claim_home;
+pub(crate) use provision::{claim_home, keep_apart};
 use crate::sync::spinlock::Spinlock;
 use alloc::string::String;
 use alloc::vec::Vec;
