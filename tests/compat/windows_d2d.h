@@ -39,6 +39,54 @@ static __declspec(noinline) int test_realized_background(D2Object *ctx, D2Object
     return !D2_DROP(fill);
 }
 
+// The 4x2 bitmap covers 2x1 DIPs. Each 2x2 block has a single color so
+// the result does not depend on tie breaking for nearest-neighbor sampling.
+static int test_image_dpi(D2Object *ctx, D2Object *tex, D2Object *read, D2Object *immediate) {
+    static const unsigned pixels[] = {
+        0xffff0000,0xffff0000,0xff0000ff,0xff0000ff,
+        0xffff0000,0xffff0000,0xff0000ff,0xff0000ff
+    };
+    static const struct {
+        unsigned format, alpha;
+        float xdpi, ydpi;
+        unsigned options, padding;
+        void *color_context;
+    } props = {87,1,192,192,0,0,NULL};
+    D2Object *image;
+    D2Size size = {4,2};
+    D2_FN(ctx,80,void,unsigned)(ctx,0);
+    D2_FN(ctx,51,void,float,float)(ctx,96,96);
+    if (D2_FN(ctx,57,unsigned,D2Size,const void *,unsigned,const void *,D2Object **)
+            (ctx,size,pixels,16,&props,&image)) return 0;
+    float x = 0, y = 0;
+    D2_FN(image,7,void,float *,float *)(image,&x,&y);
+    if (x != 192 || y != 192) return 0;
+    void (*draw)(D2Object *,D2Object *,const float *,const float *,unsigned,unsigned) =
+        D2_FN(ctx,83,void,D2Object *,const float *,const float *,unsigned,unsigned);
+    D2_BEGIN(ctx);
+    D2_FN(ctx,47,void,const float *)(ctx,(const float[]){0,1,0,1});
+    draw(ctx,image,NULL,NULL,0,0);
+    draw(ctx,image,(const float[]){1,2},(const float[]){1,0,2,1},0,0);
+    D2_DROP(image);
+    if (D2_END(ctx,NULL,NULL)) return 0;
+
+    D2_FN(immediate,47,void,D2Object *,D2Object *)(immediate,read,tex);
+    struct { unsigned *data; unsigned pitch, depth; } view;
+    if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
+            immediate,read,0,1,0,&view)) return 0;
+    int ok = view.data && view.pitch >= 12 && !(view.pitch & 3);
+    static const unsigned expected[] = {
+        0xffff0000,0xff0000ff,0xff00ff00,
+        0xff00ff00,0xff00ff00,0xff00ff00,
+        0xff00ff00,0xff0000ff,0xff00ff00
+    };
+    for (unsigned row = 0; ok && row < 3; ++row)
+        for (unsigned col = 0; col < 3; ++col)
+            if (view.data[row * (view.pitch / 4) + col] != expected[row * 3 + col]) ok = 0;
+    D2_FN(immediate,15,void,D2Object *,unsigned)(immediate,read,0);
+    return ok;
+}
+
 static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     static const unsigned surface_id[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
     static const unsigned context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
@@ -235,9 +283,6 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     D2_DROP(peer);
     D2_DROP(shared);
     if (D2_END(ctx,NULL,NULL) != 0x88990015) return 0;
-    D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
-    D2_DROP(surface);
-    if (D2_DROP(ctx)) return 0;
     desc[7] = 3;
     desc[8] = 0;
     desc[9] = 0x20000;
@@ -254,6 +299,10 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
         view.data[2 * (view.pitch / 4)] != 0xff403f80)
         return 0;
     D2_FN(immediate,15,void,D2Object *,unsigned)(immediate, read, 0);
+    if (!test_image_dpi(ctx,tex,read,immediate)) return 0;
+    D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
+    D2_DROP(surface);
+    if (D2_DROP(ctx)) return 0;
     D2_DROP(immediate);
     D2_DROP(read);
     D2_DROP(tex);
