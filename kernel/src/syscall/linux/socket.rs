@@ -8,12 +8,16 @@ mod own;
 mod dual_stack;
 mod message;
 mod ipv4_errors;
+#[cfg(target_arch = "x86_64")]
+mod linux_admin;
 pub(super) mod proc_net;
 mod rights;
 use blocking::Side;
 use message::Message;
 mod route;
 mod uevent;
+#[cfg(target_arch = "x86_64")]
+pub(super) use linux_admin::unix_user;
 pub(crate) use rights::Rights;
 use crate::ipc::anon_pipe;
 use crate::fs::fd_table::FdKind;
@@ -2672,33 +2676,7 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         15 => return picture_memory::detach(ptr) as u32,
         16 => return wait_for_clients(fd, ptr, len) as u32,
         17 => return picture_memory::is_own_program(fd, ptr != 0) as u32,
-        // Only lxed, when nobody can reach the folder, see linux_home.
-        19 => {
-            if !crate::task::scheduler::current_thread_is_root() {
-                return u32::MAX;
-            }
-            return match crate::fs::vfs::linux_home::give() {
-                Ok([folders, left]) => {
-                    if ptr != 0 {
-                        if !handlers::helpers::is_user_range_writable(ptr, 4) { return handlers::helpers::fs_err(crate::fs::vfs::FsError::InvalidPath); }
-                        unsafe { core::ptr::write_unaligned(ptr as *mut u32, folders) };
-                    }
-                    left.min(i32::MAX as u32)
-                }
-                Err(e) => handlers::helpers::fs_err(e),
-            };
-        }
-        20 => {
-            if !crate::task::scheduler::current_thread_is_root() {
-                return u32::MAX;
-            }
-            let Some(path) = handlers::helpers::read_user_str_safe(ptr) else { return linux_err(EFAULT) as u32 };
-            return match crate::fs::vfs::linux_home::before_rename(&alloc::string::String::from(path)) {
-                Ok(()) => 0,
-                Err(e) => handlers::helpers::fs_err(e),
-            };
-        }
-        18 => return picture_memory::user(fd, ptr != 0).map_or(u32::MAX, u32::from),
+        18..=20 => return linux_admin::native(op, fd, ptr),
         _ => {}
     }
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };
@@ -2772,15 +2750,6 @@ fn wait_for_clients(count: u32, ids: u64, ms: u64) -> u64 {
 pub(super) fn unix_peer(fd: u32) -> Option<u32> {
     match socket_entry(fd_socket_id(fd).ok()?)?.state {
         LinuxSocketState::UnixPair { peer, .. } => Some(peer.pid),
-        _ => None,
-    }
-}
-
-/// The user at the other end when it connected.
-#[cfg(target_arch = "x86_64")]
-pub(super) fn unix_user(fd: u32) -> Option<u16> {
-    match socket_entry(fd_socket_id(fd).ok()?)?.state {
-        LinuxSocketState::UnixPair { peer, .. } => Some(peer.uid),
         _ => None,
     }
 }

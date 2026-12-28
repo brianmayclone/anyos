@@ -102,7 +102,8 @@ chown 1000:1000 both damaged-file-1 outer-folder outer-folder/inner-folder . || 
 sync
 echo damaged is ready
 """
-SERVICE, LATER = "/System/etc/svc/lxed", "/System/lxed-service"
+# Started for the first time after the start of the computer, lxed begins the change.
+SERVICE, LATER = "/System/bin/lxed", "/System/bin/lxed-later"
 
 
 def entries(data, name):
@@ -235,6 +236,7 @@ def main():
         guest.enter(f"cd {LINUX}/home/lxe-0")  # part of the shell, no program ends
         time.sleep(3)
         guest.command(f"mv {LATER} {SERVICE}")
+        guest.command("svc start lxed")
         begin = time.monotonic()
         text = guest.command("lxe run --user /bin/true", 200, expected_status=1)
         check(b"a program still uses files in their folder" in text, "no message about the folder in use")
