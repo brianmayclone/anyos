@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**668 app and platform combinations** · 230 Linux · 77 Windows · 325 Android · 36 macOS
+**669 app and platform combinations** · 230 Linux · 78 Windows · 325 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -303,6 +303,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Crysis single-player demo](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✓ | ✓ | Its [setup program](https://github.com/brianmayclone/anyos/issues/2222) installs the game, the Visual C++ 2005 runtime and DirectX. It asks once whether to go on without a Windows Firewall entry. The installed game was started from its menu and the beginning of the first level played at 1920×1080 with mouse, keyboard and sound, mostly at 24 to 44 FPS on VirGL with an RTX 5090. |
 | [DB Browser for SQLite 3.13.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Portable program. Created a database with a table and saved it. SQLite on another computer read the table. A window with three warnings has to be closed at each start, and the lower part of the letters is cut off. |
 | [Double Commander 1.2.13](https://github.com/brianmayclone/anyos/issues/2510) | Windows · WXE | ✓ | ✗ | The 64-bit setup ran to its end. The program shows its start picture and then an error, because WXE does not have the folder "This PC" for programs yet. Checked on 28 December 2026. |
+| [Endless Sky 0.11.4](https://github.com/brianmayclone/anyos/issues/2538) | Windows · WXE | ? | ✗ | The x64 ZIP build exited with status 139 before the menu in an anyOS 0.6.7900 VM. WXE could not resolve `__p__acmdln`. |
 | [Everything 1.4.1.1032](https://github.com/brianmayclone/anyos/issues/2512) | Windows · WXE | ✓ | ✓ | The 64-bit setup installed the program silently (`/S`). It listed the 265 files and folders of `C:\Windows` and found the three with "kernel" in their names. The folder had to be written into its settings file, because OK in the options does not end. The search field is too low. Checked on 28 December 2026. |
 | [FileZilla 3.72.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Setup reached the license page. In the portable x64 ZIP, opened a local folder and verified one and then two matches with Quick Search. No server connection tested. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ✓ | ✓ | The desktop program shows system information, its menu and dialogs, and its CPU benchmark ran to the end. The free edition uploads its result and shows it only on a web page, which has not been seen in anyOS yet. The Visual C++ runtime has to be in System32. The GPU benchmark is unverified. |
