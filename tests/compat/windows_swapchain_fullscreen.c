@@ -12,7 +12,7 @@ static IDXGISwapChain *chain;
 static int resized;
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_SIZE && chain && LOWORD(l)) {
-        CHECK(SUCCEEDED(IDXGISwapChain_ResizeBuffers(chain, 0, 0, 0, DXGI_FORMAT_UNKNOWN, 0)));
+        CHECK(SUCCEEDED(IDXGISwapChain_ResizeBuffers(chain, 0, 0, 0, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH)));
         ++resized;
     }
     return DefWindowProcW(h, m, w, l);
@@ -59,7 +59,7 @@ int main(void) {
         pump();
         CHECK(GetWindowRect(window, &before));
         DXGI_SWAP_CHAIN_DESC d = {.BufferDesc = {.Width = w, .Height = h, .Format = DXGI_FORMAT_R8G8B8A8_UNORM}, .SampleDesc = {.Count = 1},
-                                  .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, .BufferCount = 1, .OutputWindow = window, .Windowed = !start};
+                                  .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, .BufferCount = 1, .OutputWindow = window, .Windowed = !start, .Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH};
         CHECK(SUCCEEDED(D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &d, &chain, &device, NULL, &context)));
         state(start);
         if (!start) {

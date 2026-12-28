@@ -256,6 +256,28 @@ requires the provider, the others run on both devices. `backdrop.exe` also
 leaves a picture for four seconds that has to be compared: green everywhere,
 red and an even mix of both in the lower half of the inner area.
 
+## Fullscreen mode changes
+
+Build the [swap-chain probe](../../tests/compat/windows_swapchain_fullscreen.c)
+with `bash tests/compat/build-pe-swapchain-fullscreen.sh full32.exe full64.exe`.
+It requests `DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH` at creation and keeps
+that flag when resizing the buffers from the window procedure. Without
+the flag, [DXVK 2.7.1](https://github.com/doitsujin/dxvk/blob/v2.7.1/src/dxgi/dxgi_swapchain.cpp#L744-L755)
+clears the requested dimensions before choosing the closest display mode.
+
+On 28 December 2026 the [PE32 test](https://github.com/brianmayclone/anyos/issues/2437)
+ran in an anyOS 0.6.7941 VM (`f70c638795eb`) with Venus configured on an
+RTX 5090. The original probe exited at line 78 at both 1024×768 and
+1920×1080. At 1920×1080, a diagnostic build without the flag requested
+800×600 and read back 1920×1080. This happened before and after the
+two corrected runs, so the combined test command reported failure.
+
+The corrected PE32 probe and its diagnostic build both exited with 0.
+The latter read back 800×600 when starting windowed and when starting
+fullscreen. Both runs checked that leaving fullscreen restored the
+original display mode and window rectangle. The probe did not identify
+the renderer or run a game.
+
 ## Input device identity
 
 On Win64, [HidD_GetHidGuid](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_gethidguid)

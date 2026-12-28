@@ -281,6 +281,8 @@ run on physical hardware.
 
 A [Win64 CRT probe](wxe/dlls.md#win64-search-errors) on anyOS 0.6.7900 with WXE `b8ed8eb7e944` found stale `errno` values for zero, one and two matches with `_wfindfirst64` and `_wfindnext64`. The narrow 64 and wide 64i32 controls passed (#2562).
 
+The [PE32 fullscreen test](wxe/directx.md#fullscreen-mode-changes) on anyOS 0.6.7941 exited with 78 when the mode-switch flag was absent. With the mode-switch flag it reached 800×600 and restored 1920×1080 (#2437).
+
 The [WXE message loop probes](wxe/waiting.md#tests) passed five runs each in 32 and 64 bits on an anyOS 0.6.7943 VM. These checks are separate from the app counts.
 
 In the [clipboard tests](../tests/compat/windows_clipboard_data.md#guest-results-on-28-december-2026) on anyOS 0.6.7900, text crossed process boundaries in both Windows widths. Other Windows processes could not retrieve file lists or bitmaps after the writer exited (#2522). Both widths read synthetic confidential text. The first PE32 job test stopped before the child started because CreateJobObjectW was missing. A PE32+ parent verified text restrictions for both child widths. The native client probe with `47d941d4f2` rejected a one-line buffer, preserved both URIs after an oversized write and transferred exactly 65536 bytes.
