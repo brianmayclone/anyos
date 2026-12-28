@@ -181,11 +181,13 @@ IMPORTS = {
             SetDlgItemInt GetDlgItemInt CheckDlgButton IsDlgButtonChecked""".split()),
     },
     "wxe-gdiplus.exe": {
-        "kernel32.dll": {"CreateFileW", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
+        "kernel32.dll": {"CreateFileW", "ReadFile", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
         "gdi32.dll": set("""
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
+            GdipMeasureString GdipCreateStringFormat GdipDeleteStringFormat GdipSetStringFormatAlign
+            GdipSetStringFormatLineAlign GdipSetStringFormatFlags GdipSetStringFormatTrimming
             GdipSetInterpolationMode GdipDrawImageRectRectI GdipDrawImagePointsI
             GdipImageRotateFlip GdipGetImageWidth GdipGetImageHeight
             GdipGetImageRawFormat GdipDrawImageRectI GdipRecordMetafileI GdipGetHemfFromMetafile GdipGetMetafileHeaderFromEmf

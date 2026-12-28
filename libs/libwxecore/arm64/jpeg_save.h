@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Baseline JFIF, 4:4:4, one fixed quantizer. Stream complete chunks to
+// Baseline JFIF, 4:4:4, one uniform quantizer per image. Stream complete chunks to
 // IStream without reserving another copy of the input bitmap.
 #pragma once
 
@@ -8,6 +8,7 @@ typedef struct {
     u8 bytes[1024];
     u32 used, bits, count;
     int status;
+    u8 quant;
 } JpegWriter;
 
 static void jpeg_flush(JpegWriter *w) {
@@ -45,7 +46,7 @@ static void jpeg_header(JpegWriter *w, int width, int height) {
     jpeg_word(w, 0xffdb);
     jpeg_word(w, 67);
     jpeg_byte(w, 0);
-    for (int i = 0; i < 64; ++i) jpeg_byte(w, JPEG_QUANT);
+    for (int i = 0; i < 64; ++i) jpeg_byte(w, w->quant);
     jpeg_word(w, 0xffc0);
     jpeg_word(w, 17);
     jpeg_byte(w, 8);
@@ -106,7 +107,7 @@ static void jpeg_block(JpegWriter *w, const int samples[64], int *previous) {
         int u = order[k] % 8, v = order[k] / 8;
         long long sum = 0;
         for (int y = 0; y < 8; ++y) sum += (long long)rows[y][u] * jpeg_basis[v][y];
-        const long long step = JPEG_QUANT * (1LL << 28);
+        const long long step = w->quant * (1LL << 28);
         int value = (int)((sum + (sum < 0 ? -step/2 : step/2)) / step);
         if (k == 0) {
             int dc = value;
@@ -124,9 +125,9 @@ static void jpeg_block(JpegWriter *w, const int samples[64], int *previous) {
     if (zeros) jpeg_bits(w, 0, 8);
 }
 
-static int save_jpeg(void *stream, const Bitmap *b) {
+static int save_jpeg_quant(void *stream, const Bitmap *b, u8 quant) {
     if (b->width < 1 || b->height < 1 || b->width > MAX_SIDE || b->height > MAX_SIDE) return INVALID;
-    JpegWriter w = {.stream = stream};
+    JpegWriter w = {.stream = stream, .quant = quant};
     jpeg_header(&w, b->width, b->height);
     int dc[3] = {0};
     for (int by = 0; by < b->height; by += 8)
@@ -149,4 +150,27 @@ static int save_jpeg(void *stream, const Bitmap *b) {
     jpeg_word(&w, 0xffd9);
     jpeg_flush(&w);
     return w.status;
+}
+
+static int save_jpeg(void *stream, const Bitmap *b) {
+    return save_jpeg_quant(stream, b, JPEG_QUANT);
+}
+
+// Win64 EncoderParameters aligns the first EncoderParameter at offset 8.
+static int jpeg_quality(const u32 *params, u8 *quant) {
+    static const u32 quality_guid[4] = {0x1d5be4b5, 0x452dfa4a, 0xb35ddd9c, 0xebe70551};
+    if (*params != 1) return UNSUPPORTED;
+    for (int i = 0; i < 4; ++i)
+        if (params[2+i] != quality_guid[i]) return UNSUPPORTED;
+    if (params[6] != 1 || params[7] != 4) return INVALID; // one ULONG
+    const u32 *value;
+    __builtin_memcpy(&value, params + 8, sizeof value);
+    if (!value) return INVALID;
+    u32 quality;
+    __builtin_memcpy(&quality, value, sizeof quality);
+    if (quality > 100) return INVALID;
+    // Inverse scaling below 50, linear above. Preserve step 6 at 75.
+    u32 step = quality < 50 ? 600 / (quality ? quality : 1) : (12 * (100 - quality) + 25) / 50;
+    *quant = step > 255 ? 255 : step ? step : 1;
+    return OK;
 }

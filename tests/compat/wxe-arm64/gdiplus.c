@@ -38,11 +38,12 @@ API U GetTempFileNameW(const uint16_t *, const uint16_t *, U, uint16_t *);
 API int DeleteFileW(const uint16_t *);
 
 API void *CreateFileW(const uint16_t *, U, U, void *, U, U, void *);
+API int ReadFile(void *, void *, U, U *, void *);
 API int WriteFile(void *, const void *, U, U *, void *);
 API int CloseHandle(void *);
 API int GdipGetImageRawFormat(void *, void *);
 
-static void check_jpeg(const unsigned char *data, U bytes, U expected, int base) {
+static void check_image(U raw, U width, const unsigned char *data, U bytes, U expected, int base) {
     uint16_t dir[260], name[260];
     U n = GetTempPathW(260, dir);
     CHECK(base, n && n < 260 && GetTempFileNameW(dir, L"jpg", 0, name));
@@ -58,9 +59,9 @@ static void check_jpeg(const unsigned char *data, U bytes, U expected, int base)
         return;
     }
     CHECK(base + 4, !status && image);
-    CHECK(base + 5, !GdipGetImageRawFormat(image, format) && format[0] == 0xb96b3cae);
-    for (int i = 0; i < 64; ++i)
-        CHECK(base + 6, !GdipBitmapGetPixel(image, i % 8, i / 8, &color) && color == expected);
+    CHECK(base + 5, !GdipGetImageRawFormat(image, format) && format[0] == 0xb96b3c00 + raw);
+    for (U i = 0; i < width * width; ++i)
+        CHECK(base + 6, !GdipBitmapGetPixel(image, i % width, i / width, &color) && color == expected);
     CHECK(base + 7, !GdipDisposeImage(image));
 }
 
@@ -83,9 +84,56 @@ static void jpeg(void) {
 #undef TABLES
 #undef ROW
     // Y=128, Cb=128, Cr=128 + 8*64/8. The second image has two gray scans.
-    check_jpeg(color, sizeof color, 0xffd95380, 155);
-    check_jpeg(progressive, sizeof progressive, 0xff808080, 163);
-    check_jpeg(color, 6, 0, 171);
+    check_image(0xae, 8, color, sizeof color, 0xffd95380, 155);
+    check_image(0xae, 8, progressive, sizeof progressive, 0xff808080, 163);
+    check_image(0xae, 8, color, 6, 0, 171);
+}
+
+static void other_formats(void) {
+    static const unsigned char gif[] = {
+        'G','I','F','8','9','a', 1,0,1,0,128,0,0, 17,34,51, 0,0,0,
+        44,0,0,0,0,1,0,1,0,0, 2,2,68,1,0,59
+    };
+    static const unsigned char tiff[] = {
+        'I','I',42,0,8,0,0,0, 6,0,
+        0,1,3,0,1,0,0,0,1,0,0,0,
+        1,1,3,0,1,0,0,0,1,0,0,0,
+        2,1,3,0,1,0,0,0,8,0,0,0,
+        6,1,3,0,1,0,0,0,1,0,0,0,
+        17,1,4,0,1,0,0,0,86,0,0,0,
+        23,1,4,0,1,0,0,0,1,0,0,0,
+        0,0,0,0, 119
+    };
+    check_image(0xb0, 1, gif, sizeof gif, 0xff112233, 201);
+    check_image(0xb1, 1, tiff, sizeof tiff, 0xff777777, 209);
+    check_image(0xb0, 1, gif, 6, 0, 217);
+    check_image(0xb1, 1, tiff, 8, 0, 222);
+}
+
+static void quality(void *image, const uint16_t *name, const void *codec) {
+    U value = 101;
+    struct {
+        U count, pad;
+        unsigned char guid[16];
+        U number, type;
+        U *data;
+    } params = {1, 0, {0xb5,0xe4,0x5b,0x1d,0x4a,0xfa,0x2d,0x45,
+                      0x9c,0xdd,0x5d,0xb3,0x51,0x05,0xe7,0xeb}, 1, 4, &value};
+    CHECK(227, GdipSaveImageToFile(image, name, codec, &params) == 2);
+    const U levels[] = {0, 50, 75, 100}, steps[] = {255, 12, 6, 1};
+    for (U i = 0; i < 4; ++i) {
+        value = levels[i];
+        CHECK(228, !GdipSaveImageToFile(image, name, codec, &params));
+        void *file = CreateFileW(name, 0x80000000, 0, 0, 3, 0x80, 0);
+        unsigned char header[89];
+        U n;
+        CHECK(229, file && file != (void *)-1);
+        CHECK(230, ReadFile(file, header, sizeof header, &n, 0) && n == sizeof header && CloseHandle(file));
+        CHECK(231, header[20] == 255 && header[21] == 219);
+        for (U j = 25; j < sizeof header; ++j) CHECK(232, header[j] == steps[i]);
+        void *loaded;
+        CHECK(233, !GdipLoadImageFromFile(name, &loaded) && !GdipDisposeImage(loaded));
+    }
 }
 
 static void roundtrip(void *image) {
@@ -118,6 +166,7 @@ static void roundtrip(void *image) {
                 }
             }
         CHECK(126 + i * 5, !GdipDisposeImage(loaded));
+        if (i == 1) quality(image, name, codecs + 104);
         CHECK(127 + i * 5, DeleteFileW(name));
     }
 }
@@ -222,6 +271,68 @@ static void geometry(void) {
     }
 }
 
+API int GdipMeasureString(void *, const uint16_t *, int, void *, const RectF *, void *, RectF *, int *, int *);
+API int GdipCreateStringFormat(int, uint16_t, void **);
+API int GdipDeleteStringFormat(void *);
+API int GdipSetStringFormatAlign(void *, int);
+API int GdipSetStringFormatLineAlign(void *, int);
+API int GdipSetStringFormatFlags(void *, int);
+API int GdipSetStringFormatTrimming(void *, int);
+
+static void layout(void *g, void *font, void *brush) {
+    void *fmt;
+    int fit, lines;
+    RectF page = {0, 0, W, H}, box, line;
+    CHECK(234, !GdipCreateStringFormat(0, 0, &fmt));
+    CHECK(235, !GdipMeasureString(g, L"Hi", -1, font, &page, fmt, &line, &fit, &lines)
+               && fit == 2 && lines == 1 && line.h > 0 && line.h*2 <= H);
+    RectF narrow = {0, 0, line.w + 2, H};
+    CHECK(236, !GdipMeasureString(g, L"Hi Hi", -1, font, &narrow, fmt, &box, &fit, &lines)
+               && fit == 5 && lines == 2 && box.h == 2*line.h);
+    CHECK(237, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawString(g, L"Hi Hi", -1, font, &narrow, fmt, brush));
+    int rows[2] = {0};
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            if (pixels[y][x] & 0xffffff) {
+                CHECK(238, x < narrow.w && y < box.h);
+                ++rows[y >= line.h];
+            }
+    CHECK(239, rows[0] > 10 && rows[0] == rows[1]);
+    narrow.h = line.h;
+    CHECK(240, !GdipMeasureString(g, L"Hi Hi", -1, font, &narrow, fmt, &box, &fit, &lines)
+               && fit >= 2 && fit < 5 && lines == 1);
+    for (int i = 2; i >= 0; --i) {
+        CHECK(241, !GdipSetStringFormatAlign(fmt, i) && !GdipSetStringFormatLineAlign(fmt, i));
+        CHECK(242, !GdipMeasureString(g, L"Hi", 2, font, &page, fmt, &box, &fit, &lines)
+                   && box.x == i*(W-line.w)/2 && box.y == i*(H-line.h)/2);
+        CHECK(243, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawString(g, L"Hi", 2, font, &page, fmt, brush));
+        int ink = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < PITCH; ++x) {
+                if (x >= W) CHECK(244, !pixels[y][x]);
+                else if (pixels[y][x] & 0xffffff) {
+                    CHECK(245, x >= box.x-1 && x < box.x+box.w+1 && y >= box.y-1 && y < box.y+box.h+1);
+                    ++ink;
+                }
+            }
+        CHECK(246, ink == rows[0]);
+    }
+    static U reference[H][PITCH];
+    CHECK(247, !GdipSetStringFormatFlags(fmt, 0x1000));
+    CHECK(248, !GdipMeasureString(g, L"WW...", -1, font, &page, fmt, &box, &fit, &lines));
+    page.w = box.w;
+    CHECK(249, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawString(g, L"WW...", -1, font, &page, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) reference[y][x] = pixels[y][x];
+    CHECK(250, !GdipSetStringFormatTrimming(fmt, 3) && !GdipGraphicsClear(g, 0xff000000));
+    CHECK(251, !GdipMeasureString(g, L"WWWWWWWW", -1, font, &page, fmt, &box, &fit, &lines)
+               && lines == 1 && box.w <= page.w);
+    CHECK(252, !GdipDrawString(g, L"WWWWWWWW", -1, font, &page, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(253, reference[y][x] == pixels[y][x]);
+    CHECK(254, !GdipDeleteStringFormat(fmt));
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -258,6 +369,7 @@ void mainCRTStartup(void) {
             else CHECK(113, pixels[y][x] == (x < W ? 0xff000000u : 0));
         }
     CHECK(114, ink > 10);
+    layout(g, font, brush);
     CHECK(115, !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));
     CHECK(116, !GdipDeletePen(pen) && !GdipDeleteBrush(brush));
     CHECK(117, !GdipDeleteGraphics(g));
@@ -266,6 +378,7 @@ void mainCRTStartup(void) {
     metafile();
     jpeg();
     geometry();
+    other_formats();
     GdiplusShutdown(token);
     CHECK(118, GdipGetGenericFontFamilySansSerif(&family) == 18);
     ExitProcess(42);

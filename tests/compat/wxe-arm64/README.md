@@ -195,6 +195,10 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The text probe measures a two-line wrap and a one-line height limit.
+It checks both rows of ink, near/center/far placement on both axes and
+the entire character-trimmed bitmap against an explicit “WW...” rendering.
+
 A padded 3×2 bitmap checks nearest-neighbor enlargement, scaled cropping,
 a quarter turn via three destination points and all eight RotateFlip modes.
 The probe compares pixel positions, dimensions and row padding.
@@ -205,8 +209,15 @@ a baseline YCbCr image and a progressive grayscale image by signature,
 checks the JPEG format GUID prefix and all 64 pixels of each, and rejects
 a truncated header. The adapter limits output to 16,777,216 pixels and
 scratch space to 128 MiB. The JPEG writer produces baseline JFIF with
-4:4:4 sampling and fixed quantization. It discards alpha. Custom encoder
-parameters such as quality are unsupported.
+4:4:4 sampling and discards alpha. EncoderQuality accepts one ULONG in
+the range 0–100. The uniform quantizer defaults to step 6 (quality 75).
+The test checks the quantization table and reloads files at 0, 50, 75
+and 100. It expects InvalidParameter for 101.
+
+The same libimage adapter decodes the first GIF frame and first TIFF
+page by signature. Single-pixel fixtures check the format GUID prefix
+and color. Short headers must fail. No animation, page selection or
+GIF/TIFF writing is included.
 
 The math probe runs the numeric checks in windows_ucrt_numbers.h and
 the path checks in windows_ucrt_strings.h. It imports functions directly

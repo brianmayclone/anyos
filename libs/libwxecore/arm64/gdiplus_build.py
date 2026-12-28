@@ -38,7 +38,8 @@ def jpeg(work, src, run):
     folder = work / 'jpeg'
     folder.mkdir(exist_ok=True)
     lib = src.parent / 'libimage/src'
-    for name in ('jpeg.rs', 'jpeg', 'jpeg_tables.rs', 'types.rs'):
+    for name in ('jpeg.rs', 'jpeg', 'jpeg_tables.rs', 'types.rs',
+                 'gif.rs', 'lzw.rs', 'tiff.rs', 'deflate.rs'):
         (folder / name).symlink_to((lib / name).resolve())
     (folder / 'lib.rs').write_bytes((src / 'arm64/jpeg.rs').read_bytes())
     manifest = folder / 'Cargo.toml'
