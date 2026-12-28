@@ -19,6 +19,7 @@ API(int) ChangeServiceConfig2W(H, u32, const void *);
 API(int) QueryServiceConfig2W(H, u32, void *, u32, u32 *);
 API(int) StartServiceW(H, u32, const u16 **);
 API(int) QueryServiceStatus(H, u32 *);
+API(int) ControlService(H, u32, u32 *);
 API(int) DeleteService(H);
 API(H) RegisterServiceCtrlHandlerW(const u16 *, void *);
 API(int) SetServiceStatus(H, const u32 *);
@@ -50,7 +51,8 @@ static u32 runs(int add) {
     CHECK(!RegSetValueExW(key, L"Runs", 0, 4, &n, 4) && !RegCloseKey(key));
     return n;
 }
-static void __stdcall control(u32 code) { (void)code; }
+static volatile int asked;
+static void __stdcall control(u32 code) { if (code == 1) asked = 1; }
 static void __stdcall service(u32 count, u16 **names) {
     H reporter = RegisterServiceCtrlHandlerW(names[0], control);
     u32 status[] = {16, 4, 0, 0, 0, 0, 0};
@@ -60,6 +62,11 @@ static void __stdcall service(u32 count, u16 **names) {
     Sleep(200);
     const u16 *n = names[0];
     while (*n) ++n;
+    if (n[-1] == 'S' || n[-1] == 's') { // runs until somebody stops it
+        status[2] = 1;
+        SetServiceStatus(reporter, status);
+        while (!asked) Sleep(50);
+    }
     if (n[-1] == 'C' || n[-1] == 'c') ExitProcess(5); // without a word
     status[1] = 1, status[3] = n[-1] == 'E' || n[-1] == 'e' ? 31 : 0;
     SetServiceStatus(reporter, status);
@@ -97,6 +104,7 @@ void __stdcall start(void) {
     if (sizeof(H) == 4) info[0] = 68;
     CHECK(CreateProcessW(0, watcher, 0, 0, 0, 0, 0, 0, info, made));
     H scm = OpenSCManagerW(0, 0, 0xf003f);
+    u32 status[7];
     CHECK(scm);
 
     // ---- the settings come back ----
@@ -144,6 +152,30 @@ void __stdcall start(void) {
     Sleep(3000);
     CHECK(runs(0) == 1);
     drop(calm);
+
+    // ---- stopped by hand stays stopped, and can be started by hand ----
+    H hand = make(scm, NAME(L"S"));
+    CHECK(ChangeServiceConfig2W(hand, 2, &one) && ChangeServiceConfig2W(hand, 4, &on));
+    for (u32 round = 1; round <= 2; ++round) {
+        CHECK(StartServiceW(hand, 0, 0) && comes(round, 10000));
+        u32 i = 0;
+        while (!ControlService(hand, 1, status) && ++i < 50) Sleep(100);
+        CHECK(i < 50);
+        Sleep(3000);
+        CHECK(runs(0) == round && QueryServiceStatus(hand, status) && status[1] == 1);
+    }
+    drop(hand);
+
+    // ---- one that always fails at once does not keep the computer busy ----
+    H busy = make(scm, NAME(L"B-C"));
+    static const Action always[] = {{1, 0}};
+    const Actions endless = {60, 0, 0, 1, always};
+    CHECK(ChangeServiceConfig2W(busy, 2, &endless) && StartServiceW(busy, 0, 0) && comes(3, 15000));
+    const u32 before = runs(0);
+    Sleep(5000);
+    const u32 more = runs(0) - before;
+    drop(busy);
+    CHECK(more >= 1 && more <= 11);
     CHECK(!RegDeleteKeyW(MACHINE, L"Software\\WxeRecovery"));
     ExitProcess(0);
 }

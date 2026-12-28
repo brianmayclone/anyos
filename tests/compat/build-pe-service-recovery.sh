@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 k=(ExitProcess@4 GetLastError@0 Sleep@4 GetTickCount@0 GetCommandLineW@0 CreateProcessW@40)
 a=(OpenSCManagerW@12 OpenServiceW@12 CreateServiceW@52 ChangeServiceConfig2W@12 QueryServiceConfig2W@20 StartServiceW@12
-    QueryServiceStatus@8 DeleteService@4 RegisterServiceCtrlHandlerW@8 SetServiceStatus@8 StartServiceCtrlDispatcherW@4
+    QueryServiceStatus@8 DeleteService@4 ControlService@12 RegisterServiceCtrlHandlerW@8 SetServiceStatus@8 StartServiceCtrlDispatcherW@4
     RegCreateKeyExW@36 RegQueryValueExW@24 RegSetValueExW@24 RegDeleteKeyW@8 RegCloseKey@4)
 library() { # machine arch dll names...
     local machine=$1 arch=$2 dll=$3
