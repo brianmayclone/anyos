@@ -1,0 +1,2259 @@
+--- a/art/libartservice/service/Android.bp
++++ b/art/libartservice/service/Android.bp
+@@ -81,14 +81,14 @@
+     libs: [
+         "androidx.annotation_annotation",
+         "auto_value_annotations",
+-        "sdk_module-lib_current_framework-permission-s",
++        "framework-permission-s.stubs.module_lib",
+         // TODO(b/256866172): Transitive dependency, for r8 only.
+         "framework-statsd.stubs.module_lib",
+         // TODO(b/256866172): Transitive dependency, for r8 only. This module
+         // always refers to the jar in prebuilts/sdk. We can't use
+         // "framework-connectivity.stubs.module_lib" here because it's not
+         // available on master-art.
+-        "sdk_module-lib_current_framework-connectivity",
++        "framework-connectivity.stubs.module_lib",
+     ],
+     static_libs: [
+         "art-statslog-art-java",
+--- a/build/make/core/config.mk
++++ b/build/make/core/config.mk
+@@ -1177,6 +1177,7 @@
+ TARGET_AVAILABLE_SDK_VERSIONS := $(patsubst %/test,test_%,$(TARGET_AVAILABLE_SDK_VERSIONS))
+ # module-lib and system-server are not supported in Make.
+ TARGET_AVAILABLE_SDK_VERSIONS := $(filter-out %/module-lib %/system-server,$(TARGET_AVAILABLE_SDK_VERSIONS))
++TARGET_AVAILABLE_SDK_VERSIONS := current core_current system_current test_current module_current system_server_current
+ TARGET_AVAIALBLE_SDK_VERSIONS := $(call numerically_sort,$(TARGET_AVAILABLE_SDK_VERSIONS))
+ 
+ TARGET_SDK_VERSIONS_WITHOUT_JAVA_1_9_SUPPORT := $(call numbers_less_than,30,$(TARGET_AVAILABLE_SDK_VERSIONS))
+--- a/build/make/core/definitions.mk
++++ b/build/make/core/definitions.mk
+@@ -2909,7 +2909,7 @@
+   mv $@.compressed $@;
+ endef
+ 
+-ifeq ($(HOST_OS),linux)
++ifeq ($(HOST_OS),no)  # AXE
+ # Runs appcompat and store logs in $(PRODUCT_OUT)/appcompat
+ define extract-package
+ $(AAPT2) dump resources $@ | awk -F ' |=' '/^Package/{print $$3; exit}' >> $(PRODUCT_OUT)/appcompat/$(PRIVATE_MODULE).log &&
+--- a/build/make/core/tasks/art-host-tests.mk
++++ b/build/make/core/tasks/art-host-tests.mk
+@@ -1,79 +1 @@
+-# Copyright (C) 2020 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-.PHONY: art-host-tests
+-
+-intermediates_dir := $(call intermediates-dir-for,PACKAGING,art-host-tests)
+-art_host_tests_zip := $(PRODUCT_OUT)/art-host-tests.zip
+-# Get the hostside libraries to be packaged in the test zip. Unlike
+-# device-tests.mk or general-tests.mk, the files are not copied to the
+-# testcases directory.
+-my_host_shared_lib_for_art_host_tests := $(foreach f,$(COMPATIBILITY.art-host-tests.HOST_SHARED_LIBRARY.FILES),$(strip \
+-    $(eval _cmf_tuple := $(subst :, ,$(f))) \
+-    $(eval _cmf_src := $(word 1,$(_cmf_tuple))) \
+-    $(_cmf_src)))
+-
+-# Create an artifact to include a list of test config files in art-host-tests.
+-art_host_tests_list_zip := $(PRODUCT_OUT)/art-host-tests_list.zip
+-# Create an artifact to include all test config files in art-host-tests.
+-art_host_tests_configs_zip := $(PRODUCT_OUT)/art-host-tests_configs.zip
+-# Create an artifact to include all shared library files in art-host-tests.
+-art_host_tests_host_shared_libs_zip := $(PRODUCT_OUT)/art-host-tests_host-shared-libs.zip
+-
+-$(art_host_tests_zip) : PRIVATE_HOST_SHARED_LIBS := $(my_host_shared_lib_for_art_host_tests)
+-$(art_host_tests_zip) : PRIVATE_art_host_tests_list_zip := $(art_host_tests_list_zip)
+-$(art_host_tests_zip) : PRIVATE_art_host_tests_configs_zip := $(art_host_tests_configs_zip)
+-$(art_host_tests_zip) : PRIVATE_art_host_tests_host_shared_libs_zip := $(art_host_tests_host_shared_libs_zip)
+-$(art_host_tests_zip) : .KATI_IMPLICIT_OUTPUTS := $(art_host_tests_list_zip) $(art_host_tests_configs_zip) $(art_host_tests_host_shared_libs_zip)
+-$(art_host_tests_zip) : PRIVATE_INTERMEDIATES_DIR := $(intermediates_dir)
+-$(art_host_tests_zip) : $(COMPATIBILITY.art-host-tests.FILES) $(my_host_shared_lib_for_art_host_tests) $(SOONG_ZIP)
+-	rm -rf $(PRIVATE_INTERMEDIATES_DIR)
+-	rm -f $@ $(PRIVATE_art_host_tests_list_zip)
+-	mkdir -p $(PRIVATE_INTERMEDIATES_DIR)
+-	echo $(sort $(COMPATIBILITY.art-host-tests.FILES)) | tr " " "\n" > $(PRIVATE_INTERMEDIATES_DIR)/list
+-	grep $(HOST_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/list > $(PRIVATE_INTERMEDIATES_DIR)/host.list || true
+-	$(hide) touch $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list
+-	$(hide) for shared_lib in $(PRIVATE_HOST_SHARED_LIBS); do \
+-	  echo $$shared_lib >> $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list; \
+-	done
+-	grep $(TARGET_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/list > $(PRIVATE_INTERMEDIATES_DIR)/target.list || true
+-	$(hide) $(SOONG_ZIP) -d -o $@ -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host.list \
+-	  -P target -C $(PRODUCT_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/target.list \
+-	  -P host/testcases -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list \
+-	  -sha256
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/host.list > $(PRIVATE_INTERMEDIATES_DIR)/host-test-configs.list || true
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/target.list > $(PRIVATE_INTERMEDIATES_DIR)/target-test-configs.list || true
+-	$(hide) $(SOONG_ZIP) -d -o $(PRIVATE_art_host_tests_configs_zip) \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host-test-configs.list \
+-	  -P target -C $(PRODUCT_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/target-test-configs.list
+-	grep $(HOST_OUT) $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list > $(PRIVATE_INTERMEDIATES_DIR)/host-shared-libs.list || true
+-	$(hide) $(SOONG_ZIP) -d -o $(PRIVATE_art_host_tests_host_shared_libs_zip) \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host-shared-libs.list
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/host.list | sed s%$(HOST_OUT)%host%g > $(PRIVATE_INTERMEDIATES_DIR)/art-host-tests_list
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/target.list | sed s%$(PRODUCT_OUT)%target%g >> $(PRIVATE_INTERMEDIATES_DIR)/art-host-tests_list
+-	$(hide) $(SOONG_ZIP) -d -o $(PRIVATE_art_host_tests_list_zip) -C $(PRIVATE_INTERMEDIATES_DIR) -f $(PRIVATE_INTERMEDIATES_DIR)/art-host-tests_list
+-
+-art-host-tests: $(art_host_tests_zip)
+-$(call dist-for-goals, art-host-tests, $(art_host_tests_zip) $(art_host_tests_list_zip) $(art_host_tests_configs_zip) $(art_host_tests_host_shared_libs_zip))
+-
+-$(call declare-1p-container,$(art_host_tests_zip),)
+-$(call declare-container-license-deps,$(art_host_tests_zip),$(COMPATIBILITY.art-host-tests.FILES) $(my_host_shared_lib_for_art_host_tests),$(PRODUCT_OUT)/:/)
+-
+-tests: art-host-tests
+-
+-intermediates_dir :=
+-art_host_tests_zip :=
+-art_host_tests_list_zip :=
+-art_host_tests_configs_zip :=
+-art_host_tests_host_shared_libs_zip :=
++# AXE: not built
+--- a/build/make/core/tasks/automotive-general-tests.mk
++++ b/build/make/core/tasks/automotive-general-tests.mk
+@@ -1,89 +1 @@
+-# Copyright (C) 2022 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-.PHONY: automotive-general-tests
+-
+-automotive_general_tests_tools := \
+-    $(HOST_OUT_JAVA_LIBRARIES)/cts-tradefed.jar \
+-    $(HOST_OUT_JAVA_LIBRARIES)/compatibility-host-util.jar \
+-    $(HOST_OUT_JAVA_LIBRARIES)/vts-tradefed.jar \
+-
+-intermediates_dir := $(call intermediates-dir-for,PACKAGING,automotive-general-tests)
+-automotive_general_tests_zip := $(PRODUCT_OUT)/automotive-general-tests.zip
+-# Create an artifact to include a list of test config files in automotive-general-tests.
+-automotive_general_tests_list_zip := $(PRODUCT_OUT)/automotive-general-tests_list.zip
+-
+-# Filter shared entries between automotive-general-tests and automotive-tests's HOST_SHARED_LIBRARY.FILES,
+-# to avoid warning about overriding commands.
+-my_host_shared_lib_for_automotive_general_tests := \
+-  $(foreach m,$(filter $(COMPATIBILITY.automotive-tests.HOST_SHARED_LIBRARY.FILES),\
+-	   $(COMPATIBILITY.automotive-general-tests.HOST_SHARED_LIBRARY.FILES)),$(call word-colon,2,$(m)))
+-my_automotive_general_tests_shared_lib_files := \
+-  $(filter-out $(COMPATIBILITY.automotive-tests.HOST_SHARED_LIBRARY.FILES),\
+-	 $(COMPATIBILITY.automotive-general-tests.HOST_SHARED_LIBRARY.FILES))
+-
+-my_host_shared_lib_for_automotive_general_tests += $(call copy-many-files,$(my_automotive_general_tests_shared_lib_files))
+-
+-# Create an artifact to include all test config files in automotive-general-tests.
+-automotive_general_tests_configs_zip := $(PRODUCT_OUT)/automotive-general-tests_configs.zip
+-# Create an artifact to include all shared librariy files in automotive-general-tests.
+-automotive_general_tests_host_shared_libs_zip := $(PRODUCT_OUT)/automotive-general-tests_host-shared-libs.zip
+-
+-$(automotive_general_tests_zip) : PRIVATE_automotive_general_tests_list_zip := $(automotive_general_tests_list_zip)
+-$(automotive_general_tests_zip) : .KATI_IMPLICIT_OUTPUTS := $(automotive_general_tests_list_zip) $(automotive_general_tests_configs_zip) $(automotive_general_tests_host_shared_libs_zip)
+-$(automotive_general_tests_zip) : PRIVATE_TOOLS := $(automotive_general_tests_tools)
+-$(automotive_general_tests_zip) : PRIVATE_INTERMEDIATES_DIR := $(intermediates_dir)
+-$(automotive_general_tests_zip) : PRIVATE_HOST_SHARED_LIBS := $(my_host_shared_lib_for_automotive_general_tests)
+-$(automotive_general_tests_zip) : PRIVATE_automotive_general_tests_configs_zip := $(automotive_general_tests_configs_zip)
+-$(automotive_general_tests_zip) : PRIVATE_general_host_shared_libs_zip := $(automotive_general_tests_host_shared_libs_zip)
+-$(automotive_general_tests_zip) : $(COMPATIBILITY.automotive-general-tests.FILES) $(automotive_general_tests_tools) $(my_host_shared_lib_for_automotive_general_tests) $(SOONG_ZIP)
+-	rm -rf $(PRIVATE_INTERMEDIATES_DIR)
+-	rm -f $@ $(PRIVATE_automotive_general_tests_list_zip)
+-	mkdir -p $(PRIVATE_INTERMEDIATES_DIR) $(PRIVATE_INTERMEDIATES_DIR)/tools
+-	echo $(sort $(COMPATIBILITY.automotive-general-tests.FILES)) | tr " " "\n" > $(PRIVATE_INTERMEDIATES_DIR)/list
+-	grep $(HOST_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/list > $(PRIVATE_INTERMEDIATES_DIR)/host.list || true
+-	grep $(TARGET_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/list > $(PRIVATE_INTERMEDIATES_DIR)/target.list || true
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/host.list > $(PRIVATE_INTERMEDIATES_DIR)/host-test-configs.list || true
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/target.list > $(PRIVATE_INTERMEDIATES_DIR)/target-test-configs.list || true
+-	$(hide) for shared_lib in $(PRIVATE_HOST_SHARED_LIBS); do \
+-	  echo $$shared_lib >> $(PRIVATE_INTERMEDIATES_DIR)/host.list; \
+-	  echo $$shared_lib >> $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list; \
+-	done
+-	grep $(HOST_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list > $(PRIVATE_INTERMEDIATES_DIR)/host-shared-libs.list || true
+-	cp -fp $(PRIVATE_TOOLS) $(PRIVATE_INTERMEDIATES_DIR)/tools/
+-	$(SOONG_ZIP) -d -o $@ \
+-	  -P host -C $(PRIVATE_INTERMEDIATES_DIR) -D $(PRIVATE_INTERMEDIATES_DIR)/tools \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host.list \
+-	  -P target -C $(PRODUCT_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/target.list
+-	$(SOONG_ZIP) -d -o $(PRIVATE_automotive_general_tests_configs_zip) \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host-test-configs.list \
+-	  -P target -C $(PRODUCT_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/target-test-configs.list
+-	$(SOONG_ZIP) -d -o $(PRIVATE_general_host_shared_libs_zip) \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host-shared-libs.list
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/host.list | sed s%$(HOST_OUT)%host%g > $(PRIVATE_INTERMEDIATES_DIR)/automotive-general-tests_list
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/target.list | sed s%$(PRODUCT_OUT)%target%g >> $(PRIVATE_INTERMEDIATES_DIR)/automotive-general-tests_list
+-	$(SOONG_ZIP) -d -o $(PRIVATE_automotive_general_tests_list_zip) -C $(PRIVATE_INTERMEDIATES_DIR) -f $(PRIVATE_INTERMEDIATES_DIR)/automotive-general-tests_list
+-
+-automotive-general-tests: $(automotive_general_tests_zip)
+-$(call dist-for-goals, automotive-general-tests, $(automotive_general_tests_zip) $(automotive_general_tests_list_zip) $(automotive_general_tests_configs_zip) $(automotive_general_tests_host_shared_libs_zip))
+-
+-$(call declare-1p-container,$(automotive_general_tests_zip),)
+-$(call declare-container-license-deps,$(automotive_general_tests_zip),$(COMPATIBILITY.automotive-general-tests.FILES) $(automotive_general_tests_tools) $(my_host_shared_lib_for_automotive_general_tests),$(PRODUCT_OUT)/:/)
+-
+-intermediates_dir :=
+-automotive_general_tests_tools :=
+-automotive_general_tests_zip :=
+-automotive_general_tests_list_zip :=
+-automotive_general_tests_configs_zip :=
+-automotive_general_tests_host_shared_libs_zip :=
++# AXE: not built
+--- a/build/make/core/tasks/automotive-tests.mk
++++ b/build/make/core/tasks/automotive-tests.mk
+@@ -1,61 +1 @@
+-# Copyright (C) 2022 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-
+-.PHONY: automotive-tests
+-
+-automotive-tests-zip := $(PRODUCT_OUT)/automotive-tests.zip
+-# Create an artifact to include a list of test config files in automotive-tests.
+-automotive-tests-list-zip := $(PRODUCT_OUT)/automotive-tests_list.zip
+-# Create an artifact to include all test config files in automotive-tests.
+-automotive-tests-configs-zip := $(PRODUCT_OUT)/automotive-tests_configs.zip
+-my_host_shared_lib_for_automotive_tests := $(call copy-many-files,$(COMPATIBILITY.automotive-tests.HOST_SHARED_LIBRARY.FILES))
+-automotive_tests_host_shared_libs_zip := $(PRODUCT_OUT)/automotive-tests_host-shared-libs.zip
+-
+-$(automotive-tests-zip) : .KATI_IMPLICIT_OUTPUTS := $(automotive-tests-list-zip) $(automotive-tests-configs-zip) $(automotive_tests_host_shared_libs_zip)
+-$(automotive-tests-zip) : PRIVATE_automotive_tests_list := $(PRODUCT_OUT)/automotive-tests_list
+-$(automotive-tests-zip) : PRIVATE_HOST_SHARED_LIBS := $(my_host_shared_lib_for_automotive_tests)
+-$(automotive-tests-zip) : PRIVATE_automotive_host_shared_libs_zip := $(automotive_tests_host_shared_libs_zip)
+-$(automotive-tests-zip) : $(COMPATIBILITY.automotive-tests.FILES) $(my_host_shared_lib_for_automotive_tests) $(SOONG_ZIP)
+-	rm -f $@-shared-libs.list
+-	echo $(sort $(COMPATIBILITY.automotive-tests.FILES)) | tr " " "\n" > $@.list
+-	grep $(HOST_OUT_TESTCASES) $@.list > $@-host.list || true
+-	grep -e .*\\.config$$ $@-host.list > $@-host-test-configs.list || true
+-	$(hide) for shared_lib in $(PRIVATE_HOST_SHARED_LIBS); do \
+-	  echo $$shared_lib >> $@-host.list; \
+-	  echo $$shared_lib >> $@-shared-libs.list; \
+-	done
+-	grep $(HOST_OUT_TESTCASES) $@-shared-libs.list > $@-host-shared-libs.list || true
+-	grep $(TARGET_OUT_TESTCASES) $@.list > $@-target.list || true
+-	grep -e .*\\.config$$ $@-target.list > $@-target-test-configs.list || true
+-	$(hide) $(SOONG_ZIP) -d -o $@ -P host -C $(HOST_OUT) -l $@-host.list -P target -C $(PRODUCT_OUT) -l $@-target.list
+-	$(hide) $(SOONG_ZIP) -d -o $(automotive-tests-configs-zip) \
+-	  -P host -C $(HOST_OUT) -l $@-host-test-configs.list \
+-	  -P target -C $(PRODUCT_OUT) -l $@-target-test-configs.list
+-	$(SOONG_ZIP) -d -o $(PRIVATE_automotive_host_shared_libs_zip) \
+-	  -P host -C $(HOST_OUT) -l $@-host-shared-libs.list
+-	rm -f $(PRIVATE_automotive_tests_list)
+-	$(hide) grep -e .*\\.config$$ $@-host.list | sed s%$(HOST_OUT)%host%g > $(PRIVATE_automotive_tests_list)
+-	$(hide) grep -e .*\\.config$$ $@-target.list | sed s%$(PRODUCT_OUT)%target%g >> $(PRIVATE_automotive_tests_list)
+-	$(hide) $(SOONG_ZIP) -d -o $(automotive-tests-list-zip) -C $(dir $@) -f $(PRIVATE_automotive_tests_list)
+-	rm -f $@.list $@-host.list $@-target.list $@-host-test-configs.list $@-target-test-configs.list \
+-	  $@-shared-libs.list $@-host-shared-libs.list $(PRIVATE_automotive_tests_list)
+-
+-automotive-tests: $(automotive-tests-zip)
+-$(call dist-for-goals, automotive-tests, $(automotive-tests-zip) $(automotive-tests-list-zip) $(automotive-tests-configs-zip) $(automotive_tests_host_shared_libs_zip))
+-
+-$(call declare-1p-container,$(automotive-tests-zip),)
+-$(call declare-container-license-deps,$(automotive-tests-zip),$(COMPATIBILITY.automotive-tests.FILES) $(my_host_shared_lib_for_automotive_tests),$(PRODUCT_OUT)/:/)
+-
+-tests: automotive-tests
++# AXE: not built
+--- a/build/make/core/tasks/catbox.mk
++++ b/build/make/core/tasks/catbox.mk
+@@ -1,24 +1 @@
+-# Copyright (C) 2021 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-test_suite_name := catbox
+-test_suite_tradefed := catbox-tradefed
+-test_suite_readme := test/catbox/tools/catbox-tradefed/README
+-test_suite_tools := $(HOST_OUT_JAVA_LIBRARIES)/catbox-report-lib.jar
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-.PHONY: catbox
+-catbox: $(compatibility_zip)
+-$(call dist-for-goals, catbox, $(compatibility_zip))
+\ Kein Zeilenumbruch am Dateiende.
++# AXE: not built
+--- a/build/make/core/tasks/csuite.mk
++++ b/build/make/core/tasks/csuite.mk
+@@ -1,23 +1 @@
+-# Copyright (C) 2019 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-test_suite_name := csuite
+-test_suite_tradefed := csuite-tradefed
+-test_suite_readme := test/app_compat/csuite/README.md
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-.PHONY: csuite
+-csuite: $(compatibility_zip)
+-$(call dist-for-goals, csuite, $(compatibility_zip))
++# AXE: not built
+--- a/build/make/core/tasks/cts.mk
++++ b/build/make/core/tasks/cts.mk
+@@ -1,245 +1 @@
+-# Copyright (C) 2015 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-test_suite_name := cts
+-test_suite_tradefed := cts-tradefed
+-test_suite_dynamic_config := cts/tools/cts-tradefed/DynamicConfig.xml
+-test_suite_readme := cts/tools/cts-tradefed/README
+-test_suite_tools := $(HOST_OUT_JAVA_LIBRARIES)/ats_console_deploy.jar \
+-  $(HOST_OUT_JAVA_LIBRARIES)/ats_olc_server_local_mode_deploy.jar
+-
+-$(call declare-1p-target,$(test_suite_dynamic_config),cts)
+-$(call declare-1p-target,$(test_suite_readme),cts)
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-.PHONY: cts
+-cts: $(compatibility_zip) $(compatibility_tests_list_zip)
+-$(call dist-for-goals, cts, $(compatibility_zip) $(compatibility_tests_list_zip))
+-
+-.PHONY: cts_v2
+-cts_v2: cts
+-
+-# platform version check (b/32056228)
+-# ============================================================
+-ifneq (,$(wildcard cts/))
+-  cts_platform_version_path := cts/tests/tests/os/assets/platform_versions.txt
+-  cts_platform_version_string := $(shell cat $(cts_platform_version_path))
+-  cts_platform_release_path := cts/tests/tests/os/assets/platform_releases.txt
+-  cts_platform_release_string := $(shell cat $(cts_platform_release_path))
+-
+-  ifneq (REL,$(PLATFORM_VERSION_CODENAME))
+-    ifeq (,$(findstring $(PLATFORM_VERSION),$(cts_platform_version_string)))
+-      define error_msg
+-        ============================================================
+-        Could not find version "$(PLATFORM_VERSION)" in CTS platform version file:
+-        $(cts_platform_version_path)
+-        Most likely PLATFORM_VERSION in build/core/version_defaults.mk
+-        has changed and a new version must be added to this CTS file.
+-        ============================================================
+-      endef
+-      $(error $(error_msg))
+-    endif
+-  endif
+-  ifeq (,$(findstring $(PLATFORM_VERSION_LAST_STABLE),$(cts_platform_release_string)))
+-    define error_msg
+-      ============================================================
+-      Could not find version "$(PLATFORM_VERSION_LAST_STABLE)" in CTS platform release file:
+-      $(cts_platform_release_path)
+-      Most likely PLATFORM_VERSION_LAST_STABLE in build/core/version_defaults.mk
+-      has changed and a new version must be added to this CTS file.
+-      ============================================================
+-    endef
+-    $(error $(error_msg))
+-  endif
+-endif
+-
+-# Creates a "cts-verifier" directory that will contain:
+-#
+-# 1. Out directory with a "android-cts-verifier" containing the CTS Verifier
+-#    and other binaries it needs.
+-#
+-# 2. Zipped version of the android-cts-verifier directory to be included with
+-#    the build distribution.
+-##
+-cts-dir := $(HOST_OUT)/cts-verifier
+-verifier-dir-name := android-cts-verifier
+-verifier-dir := $(cts-dir)/$(verifier-dir-name)
+-verifier-zip-name := $(verifier-dir-name).zip
+-verifier-zip := $(cts-dir)/$(verifier-zip-name)
+-
+-cts : $(verifier-zip)
+-$(verifier-zip): PRIVATE_DIR := $(cts-dir)
+-$(verifier-zip): $(SOONG_ANDROID_CTS_VERIFIER_ZIP)
+-	rm -rf $(PRIVATE_DIR)
+-	mkdir -p $(PRIVATE_DIR)
+-	unzip -q -d $(PRIVATE_DIR) $<
+-	$(copy-file-to-target)
+-
+-# For producing CTS coverage reports.
+-# Run "make cts-test-coverage" in the $ANDROID_BUILD_TOP directory.
+-
+-cts_api_coverage_exe := $(HOST_OUT_EXECUTABLES)/cts-api-coverage
+-dexdeps_exe := $(HOST_OUT_EXECUTABLES)/dexdeps
+-
+-coverage_out := $(HOST_OUT)/cts-api-coverage
+-
+-api_xml_description := $(TARGET_OUT_COMMON_INTERMEDIATES)/api.xml
+-
+-napi_text_description := cts/tools/cts-api-coverage/etc/ndk-api.xml
+-napi_xml_description := $(coverage_out)/ndk-api.xml
+-$(napi_xml_description) : $(napi_text_description) $(ACP)
+-		$(hide) echo "Preparing NDK API XML: $@"
+-		$(hide) mkdir -p $(dir $@)
+-		$(hide) $(ACP)  $< $@
+-
+-system_api_xml_description := $(TARGET_OUT_COMMON_INTERMEDIATES)/system-api.xml
+-
+-cts-test-coverage-report := $(coverage_out)/test-coverage.html
+-cts-system-api-coverage-report := $(coverage_out)/system-api-coverage.html
+-cts-system-api-xml-coverage-report := $(coverage_out)/system-api-coverage.xml
+-cts-verifier-coverage-report := $(coverage_out)/verifier-coverage.html
+-cts-combined-coverage-report := $(coverage_out)/combined-coverage.html
+-cts-combined-xml-coverage-report := $(coverage_out)/combined-coverage.xml
+-
+-cts_api_coverage_dependencies := $(cts_api_coverage_exe) $(dexdeps_exe) $(api_xml_description) $(napi_xml_description)
+-cts_system_api_coverage_dependencies := $(cts_api_coverage_exe) $(dexdeps_exe) $(system_api_xml_description)
+-
+-android_cts_zip := $(HOST_OUT)/cts/android-cts.zip
+-cts_verifier_apk := $(call intermediates-dir-for,APPS,CtsVerifier)/package.apk
+-
+-$(cts-test-coverage-report): PRIVATE_TEST_CASES := $(COMPATIBILITY_TESTCASES_OUT_cts)
+-$(cts-test-coverage-report): PRIVATE_CTS_API_COVERAGE_EXE := $(cts_api_coverage_exe)
+-$(cts-test-coverage-report): PRIVATE_DEXDEPS_EXE := $(dexdeps_exe)
+-$(cts-test-coverage-report): PRIVATE_API_XML_DESC := $(api_xml_description)
+-$(cts-test-coverage-report): PRIVATE_NAPI_XML_DESC := $(napi_xml_description)
+-$(cts-test-coverage-report) : $(android_cts_zip) $(cts_api_coverage_dependencies) | $(ACP)
+-	$(call generate-coverage-report-cts,"CTS Tests API-NDK Coverage Report",\
+-			$(PRIVATE_TEST_CASES),html)
+-
+-$(cts-system-api-coverage-report): PRIVATE_TEST_CASES := $(COMPATIBILITY_TESTCASES_OUT_cts)
+-$(cts-system-api-coverage-report): PRIVATE_CTS_API_COVERAGE_EXE := $(cts_api_coverage_exe)
+-$(cts-system-api-coverage-report): PRIVATE_DEXDEPS_EXE := $(dexdeps_exe)
+-$(cts-system-api-coverage-report): PRIVATE_API_XML_DESC := $(system_api_xml_description)
+-$(cts-system-api-coverage-report): PRIVATE_NAPI_XML_DESC := ""
+-$(cts-system-api-coverage-report) : $(android_cts_zip) $(cts_system_api_coverage_dependencies) | $(ACP)
+-	$(call generate-coverage-report-cts,"CTS System API Coverage Report",\
+-			$(PRIVATE_TEST_CASES),html)
+-
+-$(cts-system-api-xml-coverage-report): PRIVATE_TEST_CASES := $(COMPATIBILITY_TESTCASES_OUT_cts)
+-$(cts-system-api-xml-coverage-report): PRIVATE_CTS_API_COVERAGE_EXE := $(cts_api_coverage_exe)
+-$(cts-system-api-xml-coverage-report): PRIVATE_DEXDEPS_EXE := $(dexdeps_exe)
+-$(cts-system-api-xml-coverage-report): PRIVATE_API_XML_DESC := $(system_api_xml_description)
+-$(cts-system-api-xml-coverage-report): PRIVATE_NAPI_XML_DESC := ""
+-$(cts-system-api-xml-coverage-report) : $(android_cts_zip) $(cts_system_api_coverage_dependencies) | $(ACP)
+-	$(call generate-coverage-report-cts,"CTS System API Coverage Report - XML",\
+-			$(PRIVATE_TEST_CASES),xml)
+-
+-$(cts-verifier-coverage-report): PRIVATE_TEST_CASES := $(foreach c, $(cts_verifier_apk) $(verifier-dir), $(c))
+-$(cts-verifier-coverage-report): PRIVATE_CTS_API_COVERAGE_EXE := $(cts_api_coverage_exe)
+-$(cts-verifier-coverage-report): PRIVATE_DEXDEPS_EXE := $(dexdeps_exe)
+-$(cts-verifier-coverage-report): PRIVATE_API_XML_DESC := $(api_xml_description)
+-$(cts-verifier-coverage-report): PRIVATE_NAPI_XML_DESC := $(napi_xml_description)
+-$(cts-verifier-coverage-report) : $(cts_verifier_apk) $(verifier-zip) $(cts_api_coverage_dependencies) | $(ACP)
+-	$(call generate-coverage-report-cts,"CTS Verifier API Coverage Report",\
+-			$(PRIVATE_TEST_CASES),html)
+-
+-$(cts-combined-coverage-report): PRIVATE_TEST_CASES := $(foreach c, $(cts_verifier_apk) $(COMPATIBILITY_TESTCASES_OUT_cts) $(verifier-dir), $(c))
+-$(cts-combined-coverage-report): PRIVATE_CTS_API_COVERAGE_EXE := $(cts_api_coverage_exe)
+-$(cts-combined-coverage-report): PRIVATE_DEXDEPS_EXE := $(dexdeps_exe)
+-$(cts-combined-coverage-report): PRIVATE_API_XML_DESC := $(api_xml_description)
+-$(cts-combined-coverage-report): PRIVATE_NAPI_XML_DESC := $(napi_xml_description)
+-$(cts-combined-coverage-report) : $(android_cts_zip) $(cts_verifier_apk) $(verifier-zip) $(cts_api_coverage_dependencies) | $(ACP)
+-	$(call generate-coverage-report-cts,"CTS Combined API Coverage Report",\
+-			$(PRIVATE_TEST_CASES),html)
+-
+-$(cts-combined-xml-coverage-report): PRIVATE_TEST_CASES := $(foreach c, $(cts_verifier_apk) $(COMPATIBILITY_TESTCASES_OUT_cts) $(verifier-dir), $(c))
+-$(cts-combined-xml-coverage-report): PRIVATE_CTS_API_COVERAGE_EXE := $(cts_api_coverage_exe)
+-$(cts-combined-xml-coverage-report): PRIVATE_DEXDEPS_EXE := $(dexdeps_exe)
+-$(cts-combined-xml-coverage-report): PRIVATE_API_XML_DESC := $(api_xml_description)
+-$(cts-combined-xml-coverage-report): PRIVATE_NAPI_XML_DESC := $(napi_xml_description)
+-$(cts-combined-xml-coverage-report) : $(android_cts_zip) $(cts_verifier_apk) $(verifier-zip) $(cts_api_coverage_dependencies) | $(ACP)
+-	$(call generate-coverage-report-cts,"CTS Combined API Coverage Report - XML",\
+-			$(PRIVATE_TEST_CASES),xml)
+-
+-.PHONY: cts-test-coverage
+-cts-test-coverage : $(cts-test-coverage-report)
+-
+-.PHONY: cts-system-api-coverage
+-cts-system-api-coverage : $(cts-system-api-coverage-report)
+-
+-.PHONY: cts-system-api-xml-coverage
+-cts-system-api-xml-coverage : $(cts-system-api-xml-coverage-report)
+-
+-.PHONY: cts-verifier-coverage
+-cts-verifier-coverage : $(cts-verifier-coverage-report)
+-
+-.PHONY: cts-combined-coverage
+-cts-combined-coverage : $(cts-combined-coverage-report)
+-
+-.PHONY: cts-combined-xml-coverage
+-cts-combined-xml-coverage : $(cts-combined-xml-coverage-report)
+-
+-.PHONY: cts-coverage-report-all cts-api-coverage
+-cts-coverage-report-all: cts-test-coverage cts-verifier-coverage cts-combined-coverage cts-combined-xml-coverage
+-
+-# Put the test coverage report in the dist dir if "cts-api-coverage" is among the build goals.
+-$(call dist-for-goals, cts-api-coverage, $(cts-test-coverage-report):cts-test-coverage-report.html)
+-$(call dist-for-goals, cts-api-coverage, $(cts-system-api-coverage-report):cts-system-api-coverage-report.html)
+-$(call dist-for-goals, cts-api-coverage, $(cts-system-api-xml-coverage-report):cts-system-api-coverage-report.xml)
+-$(call dist-for-goals, cts-api-coverage, $(cts-verifier-coverage-report):cts-verifier-coverage-report.html)
+-$(call dist-for-goals, cts-api-coverage, $(cts-combined-coverage-report):cts-combined-coverage-report.html)
+-$(call dist-for-goals, cts-api-coverage, $(cts-combined-xml-coverage-report):cts-combined-coverage-report.xml)
+-
+-ALL_TARGETS.$(cts-test-coverage-report).META_LIC:=$(module_license_metadata)
+-ALL_TARGETS.$(cts-system-api-coverage-report).META_LIC:=$(module_license_metadata)
+-ALL_TARGETS.$(cts-system-api-xml-coverage-report).META_LIC:=$(module_license_metadata)
+-ALL_TARGETS.$(cts-verifier-coverage-report).META_LIC:=$(module_license_metadata)
+-ALL_TARGETS.$(cts-combined-coverage-report).META_LIC:=$(module_license_metadata)
+-ALL_TARGETS.$(cts-combined-xml-coverage-report).META_LIC:=$(module_license_metadata)
+-
+-# Arguments;
+-#  1 - Name of the report printed out on the screen
+-#  2 - List of apk files that will be scanned to generate the report
+-#  3 - Format of the report
+-define generate-coverage-report-cts
+-	$(hide) mkdir -p $(dir $@)
+-	$(hide) $(PRIVATE_CTS_API_COVERAGE_EXE) -j 8 -d $(PRIVATE_DEXDEPS_EXE) -a $(PRIVATE_API_XML_DESC) -n $(PRIVATE_NAPI_XML_DESC) -f $(3) -o $@ $(2)
+-	@ echo $(1): file://$$(cd $(dir $@); pwd)/$(notdir $@)
+-endef
+-
+-# Reset temp vars
+-cts_api_coverage_dependencies :=
+-cts_system_api_coverage_dependencies :=
+-cts-combined-coverage-report :=
+-cts-combined-xml-coverage-report :=
+-cts-verifier-coverage-report :=
+-cts-test-coverage-report :=
+-cts-system-api-coverage-report :=
+-cts-system-api-xml-coverage-report :=
+-api_xml_description :=
+-api_text_description :=
+-system_api_xml_description :=
+-napi_xml_description :=
+-napi_text_description :=
+-coverage_out :=
+-dexdeps_exe :=
+-cts_api_coverage_exe :=
+-cts_verifier_apk :=
+-android_cts_zip :=
+-cts-dir :=
+-verifier-dir-name :=
+-verifier-dir :=
+-verifier-zip-name :=
+-verifier-zip :=
++# AXE: not built
+--- a/build/make/core/tasks/cts_root.mk
++++ b/build/make/core/tasks/cts_root.mk
+@@ -1,25 +1 @@
+-# Copyright (C) 2021 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-ifneq ($(wildcard test/cts-root/README.md),)
+-test_suite_name := cts_root
+-test_suite_tradefed := cts-root-tradefed
+-test_suite_readme := test/cts-root/README.md
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-.PHONY: cts_root
+-cts_root: $(compatibility_zip)
+-$(call dist-for-goals, cts_root, $(compatibility_zip))
+-endif
++# AXE: not built
+--- a/build/make/core/tasks/device-tests.mk
++++ b/build/make/core/tasks/device-tests.mk
+@@ -1,61 +1 @@
+-# Copyright (C) 2017 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-
+-.PHONY: device-tests
+-
+-device-tests-zip := $(PRODUCT_OUT)/device-tests.zip
+-# Create an artifact to include a list of test config files in device-tests.
+-device-tests-list-zip := $(PRODUCT_OUT)/device-tests_list.zip
+-# Create an artifact to include all test config files in device-tests.
+-device-tests-configs-zip := $(PRODUCT_OUT)/device-tests_configs.zip
+-my_host_shared_lib_for_device_tests := $(call copy-many-files,$(COMPATIBILITY.device-tests.HOST_SHARED_LIBRARY.FILES))
+-device_tests_host_shared_libs_zip := $(PRODUCT_OUT)/device-tests_host-shared-libs.zip
+-
+-$(device-tests-zip) : .KATI_IMPLICIT_OUTPUTS := $(device-tests-list-zip) $(device-tests-configs-zip) $(device_tests_host_shared_libs_zip)
+-$(device-tests-zip) : PRIVATE_device_tests_list := $(PRODUCT_OUT)/device-tests_list
+-$(device-tests-zip) : PRIVATE_HOST_SHARED_LIBS := $(my_host_shared_lib_for_device_tests)
+-$(device-tests-zip) : PRIVATE_device_host_shared_libs_zip := $(device_tests_host_shared_libs_zip)
+-$(device-tests-zip) : $(COMPATIBILITY.device-tests.FILES) $(my_host_shared_lib_for_device_tests) $(SOONG_ZIP)
+-	rm -f $@-shared-libs.list
+-	echo $(sort $(COMPATIBILITY.device-tests.FILES)) | tr " " "\n" > $@.list
+-	grep $(HOST_OUT_TESTCASES) $@.list > $@-host.list || true
+-	grep -e .*\\.config$$ $@-host.list > $@-host-test-configs.list || true
+-	$(hide) for shared_lib in $(PRIVATE_HOST_SHARED_LIBS); do \
+-	  echo $$shared_lib >> $@-host.list; \
+-	  echo $$shared_lib >> $@-shared-libs.list; \
+-	done
+-	grep $(HOST_OUT_TESTCASES) $@-shared-libs.list > $@-host-shared-libs.list || true
+-	grep $(TARGET_OUT_TESTCASES) $@.list > $@-target.list || true
+-	grep -e .*\\.config$$ $@-target.list > $@-target-test-configs.list || true
+-	$(hide) $(SOONG_ZIP) -d -o $@ -P host -C $(HOST_OUT) -l $@-host.list -P target -C $(PRODUCT_OUT) -l $@-target.list -sha256
+-	$(hide) $(SOONG_ZIP) -d -o $(device-tests-configs-zip) \
+-	  -P host -C $(HOST_OUT) -l $@-host-test-configs.list \
+-	  -P target -C $(PRODUCT_OUT) -l $@-target-test-configs.list
+-	$(SOONG_ZIP) -d -o $(PRIVATE_device_host_shared_libs_zip) \
+-	  -P host -C $(HOST_OUT) -l $@-host-shared-libs.list
+-	rm -f $(PRIVATE_device_tests_list)
+-	$(hide) grep -e .*\\.config$$ $@-host.list | sed s%$(HOST_OUT)%host%g > $(PRIVATE_device_tests_list)
+-	$(hide) grep -e .*\\.config$$ $@-target.list | sed s%$(PRODUCT_OUT)%target%g >> $(PRIVATE_device_tests_list)
+-	$(hide) $(SOONG_ZIP) -d -o $(device-tests-list-zip) -C $(dir $@) -f $(PRIVATE_device_tests_list)
+-	rm -f $@.list $@-host.list $@-target.list $@-host-test-configs.list $@-target-test-configs.list \
+-	  $@-shared-libs.list $@-host-shared-libs.list $(PRIVATE_device_tests_list)
+-
+-device-tests: $(device-tests-zip)
+-$(call dist-for-goals, device-tests, $(device-tests-zip) $(device-tests-list-zip) $(device-tests-configs-zip) $(device_tests_host_shared_libs_zip))
+-
+-$(call declare-1p-container,$(device-tests-zip),)
+-$(call declare-container-license-deps,$(device-tests-zip),$(COMPATIBILITY.device-tests.FILES) $(my_host_shared_lib_for_device_tests),$(PRODUCT_OUT)/:/)
+-
+-tests: device-tests
++# AXE: not built
+--- a/build/make/core/tasks/dex_preopt_check.mk
++++ b/build/make/core/tasks/dex_preopt_check.mk
+@@ -1,19 +1 @@
+-# Checks that some critical dexpreopt output files are installed.
+-
+-# Inputs:
+-# DISABLE_DEXPREOPT_CHECK: True if the check should be disabled.
+-# PRODUCT_PACKAGES: The list of packages to be installed for the product.
+-# ALL_DEFAULT_INSTALLED_MODULES: The full list of modules going to be installed.
+-# DEXPREOPT_SYSTEMSERVER_ARTIFACTS: The list of compilation artifacts of system server jars, which
+-# 	is generated by Soong in dexpreopt_check.go.
+-
+-ifneq (true,$(DISABLE_DEXPREOPT_CHECK))
+-  # Skip the check if the system server is not installed for the product.
+-  ifneq (,$(filter services,$(PRODUCT_PACKAGES)))
+-    $(call maybe-print-list-and-error,\
+-      $(filter-out $(ALL_DEFAULT_INSTALLED_MODULES),$(DEXPREOPT_SYSTEMSERVER_ARTIFACTS)),\
+-      Missing compilation artifacts. Dexpreopting is not working for some system server jars. See \
+-      https://cs.android.com/android/platform/superproject/+/master:build/make/core/tasks/README.dex_preopt_check.md \
+-    )
+-  endif
+-endif
++# AXE: not built
+--- a/build/make/core/tasks/general-tests.mk
++++ b/build/make/core/tasks/general-tests.mk
+@@ -1,84 +1 @@
+-# Copyright (C) 2017 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-.PHONY: general-tests
+-
+-general_tests_tools := \
+-    $(HOST_OUT_JAVA_LIBRARIES)/cts-tradefed.jar \
+-    $(HOST_OUT_JAVA_LIBRARIES)/compatibility-host-util.jar \
+-    $(HOST_OUT_JAVA_LIBRARIES)/vts-tradefed.jar \
+-
+-intermediates_dir := $(call intermediates-dir-for,PACKAGING,general-tests)
+-general_tests_zip := $(PRODUCT_OUT)/general-tests.zip
+-# Create an artifact to include a list of test config files in general-tests.
+-general_tests_list_zip := $(PRODUCT_OUT)/general-tests_list.zip
+-
+-# Create an artifact to include all test config files in general-tests.
+-general_tests_configs_zip := $(PRODUCT_OUT)/general-tests_configs.zip
+-
+-# Copy kernel test modules to testcases directories
+-include $(BUILD_SYSTEM)/tasks/tools/vts-kernel-tests.mk
+-ltp_copy_pairs := \
+-  $(call target-native-copy-pairs,$(kernel_ltp_modules),$(kernel_ltp_host_out))
+-copy_ltp_tests := $(call copy-many-files,$(ltp_copy_pairs))
+-
+-# PHONY target to be used to build and test `vts_ltp_tests` without building full vts
+-.PHONY: vts_kernel_ltp_tests
+-vts_kernel_ltp_tests: $(copy_ltp_tests)
+-
+-general_tests_shared_libs_zip := $(PRODUCT_OUT)/general-tests_host-shared-libs.zip
+-
+-$(general_tests_zip) : $(general_tests_shared_libs_zip)
+-$(general_tests_zip) : $(copy_ltp_tests)
+-$(general_tests_zip) : PRIVATE_KERNEL_LTP_HOST_OUT := $(kernel_ltp_host_out)
+-$(general_tests_zip) : PRIVATE_general_tests_list_zip := $(general_tests_list_zip)
+-$(general_tests_zip) : .KATI_IMPLICIT_OUTPUTS := $(general_tests_list_zip) $(general_tests_configs_zip)
+-$(general_tests_zip) : PRIVATE_TOOLS := $(general_tests_tools)
+-$(general_tests_zip) : PRIVATE_INTERMEDIATES_DIR := $(intermediates_dir)
+-$(general_tests_zip) : PRIVATE_general_tests_configs_zip := $(general_tests_configs_zip)
+-$(general_tests_zip) : $(COMPATIBILITY.general-tests.FILES) $(general_tests_tools) $(SOONG_ZIP)
+-	rm -rf $(PRIVATE_INTERMEDIATES_DIR)
+-	rm -f $@ $(PRIVATE_general_tests_list_zip)
+-	mkdir -p $(PRIVATE_INTERMEDIATES_DIR) $(PRIVATE_INTERMEDIATES_DIR)/tools
+-	echo $(sort $(COMPATIBILITY.general-tests.FILES)) | tr " " "\n" > $(PRIVATE_INTERMEDIATES_DIR)/list
+-	find $(PRIVATE_KERNEL_LTP_HOST_OUT) >> $(PRIVATE_INTERMEDIATES_DIR)/list
+-	grep $(HOST_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/list > $(PRIVATE_INTERMEDIATES_DIR)/host.list || true
+-	grep $(TARGET_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/list > $(PRIVATE_INTERMEDIATES_DIR)/target.list || true
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/host.list > $(PRIVATE_INTERMEDIATES_DIR)/host-test-configs.list || true
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/target.list > $(PRIVATE_INTERMEDIATES_DIR)/target-test-configs.list || true
+-	cp -fp $(PRIVATE_TOOLS) $(PRIVATE_INTERMEDIATES_DIR)/tools/
+-	$(SOONG_ZIP) -d -o $@ \
+-	  -P host -C $(PRIVATE_INTERMEDIATES_DIR) -D $(PRIVATE_INTERMEDIATES_DIR)/tools \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host.list \
+-	  -P target -C $(PRODUCT_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/target.list \
+-	  -sha256
+-	$(SOONG_ZIP) -d -o $(PRIVATE_general_tests_configs_zip) \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host-test-configs.list \
+-	  -P target -C $(PRODUCT_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/target-test-configs.list
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/host.list | sed s%$(HOST_OUT)%host%g > $(PRIVATE_INTERMEDIATES_DIR)/general-tests_list
+-	grep -e .*\\.config$$ $(PRIVATE_INTERMEDIATES_DIR)/target.list | sed s%$(PRODUCT_OUT)%target%g >> $(PRIVATE_INTERMEDIATES_DIR)/general-tests_list
+-	$(SOONG_ZIP) -d -o $(PRIVATE_general_tests_list_zip) -C $(PRIVATE_INTERMEDIATES_DIR) -f $(PRIVATE_INTERMEDIATES_DIR)/general-tests_list
+-
+-general-tests: $(general_tests_zip)
+-$(call dist-for-goals, general-tests, $(general_tests_zip) $(general_tests_list_zip) $(general_tests_configs_zip) $(general_tests_shared_libs_zip))
+-
+-$(call declare-1p-container,$(general_tests_zip),)
+-$(call declare-container-license-deps,$(general_tests_zip),$(COMPATIBILITY.general-tests.FILES) $(general_tests_tools),$(PRODUCT_OUT)/:/)
+-
+-intermediates_dir :=
+-general_tests_tools :=
+-general_tests_zip :=
+-general_tests_list_zip :=
+-general_tests_configs_zip :=
+-general_tests_shared_libs_zip :=
++# AXE: not built
+--- a/build/make/core/tasks/general-tests-shared-libs.mk
++++ b/build/make/core/tasks/general-tests-shared-libs.mk
+@@ -1,52 +1 @@
+-# Copyright (C) 2024 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-.PHONY: general-tests-shared-libs
+-
+-intermediates_dir := $(call intermediates-dir-for,PACKAGING,general-tests-shared-libs)
+-
+-general_tests_shared_libs_zip := $(PRODUCT_OUT)/general-tests_host-shared-libs.zip
+-
+-# Filter shared entries between general-tests and device-tests's HOST_SHARED_LIBRARY.FILES,
+-# to avoid warning about overriding commands.
+-my_host_shared_lib_for_general_tests := \
+-  $(foreach m,$(filter $(COMPATIBILITY.device-tests.HOST_SHARED_LIBRARY.FILES),\
+-	   $(COMPATIBILITY.general-tests.HOST_SHARED_LIBRARY.FILES)),$(call word-colon,2,$(m)))
+-my_general_tests_shared_lib_files := \
+-  $(filter-out $(COMPATIBILITY.device-tests.HOST_SHARED_LIBRARY.FILES),\
+-	 $(COMPATIBILITY.general-tests.HOST_SHARED_LIBRARY.FILES))
+-
+-my_host_shared_lib_for_general_tests += $(call copy-many-files,$(my_general_tests_shared_lib_files))
+-
+-$(general_tests_shared_libs_zip) : PRIVATE_INTERMEDIATES_DIR := $(intermediates_dir)
+-$(general_tests_shared_libs_zip) : PRIVATE_HOST_SHARED_LIBS := $(my_host_shared_lib_for_general_tests)
+-$(general_tests_shared_libs_zip) : PRIVATE_general_host_shared_libs_zip := $(general_tests_shared_libs_zip)
+-$(general_tests_shared_libs_zip) : $(my_host_shared_lib_for_general_tests) $(SOONG_ZIP)
+-	rm -rf $(PRIVATE_INTERMEDIATES_DIR)
+-	mkdir -p $(PRIVATE_INTERMEDIATES_DIR) $(PRIVATE_INTERMEDIATES_DIR)/tools
+-	$(hide) for shared_lib in $(PRIVATE_HOST_SHARED_LIBS); do \
+-	  echo $$shared_lib >> $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list; \
+-	done
+-	grep $(HOST_OUT_TESTCASES) $(PRIVATE_INTERMEDIATES_DIR)/shared-libs.list > $(PRIVATE_INTERMEDIATES_DIR)/host-shared-libs.list || true
+-	$(SOONG_ZIP) -d -o $(PRIVATE_general_host_shared_libs_zip) \
+-	  -P host -C $(HOST_OUT) -l $(PRIVATE_INTERMEDIATES_DIR)/host-shared-libs.list
+-
+-general-tests-shared-libs: $(general_tests_shared_libs_zip)
+-$(call dist-for-goals, general-tests-shared-libs, $(general_tests_shared_libs_zip))
+-
+-$(call declare-1p-container,$(general_tests_shared_libs_zip),)
+-$(call declare-container-license-deps,$(general_tests_shared_libs_zip),$(my_host_shared_lib_for_general_tests),$(PRODUCT_OUT)/:/)
+-
+-intermediates_dir :=
+-general_tests_shared_libs_zip :=
++# AXE: not built
+--- a/build/make/core/tasks/host-unit-tests.mk
++++ b/build/make/core/tasks/host-unit-tests.mk
+@@ -1,53 +1 @@
+-# Copyright (C) 2020 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-# `host-unit-tests` shall only include hostside unittest that don't require a device to run. Tests
+-# included will be run as part of presubmit check.
+-# To add tests to the suite, do one of the following:
+-# * For test modules configured with Android.bp, set attribute `test_options: { unit_test: true }`
+-# * For test modules configured with mk, set `LOCAL_IS_UNIT_TEST := true`
+-.PHONY: host-unit-tests
+-
+-intermediates_dir := $(call intermediates-dir-for,PACKAGING,host-unit-tests)
+-host_unit_tests_zip := $(PRODUCT_OUT)/host-unit-tests.zip
+-# Get the hostside libraries to be packaged in the test zip. Unlike
+-# device-tests.mk or general-tests.mk, the files are not copied to the
+-# testcases directory.
+-my_host_shared_lib_for_host_unit_tests := $(foreach f,$(COMPATIBILITY.host-unit-tests.HOST_SHARED_LIBRARY.FILES),$(strip \
+-    $(eval _cmf_tuple := $(subst :, ,$(f))) \
+-    $(eval _cmf_src := $(word 1,$(_cmf_tuple))) \
+-    $(_cmf_src)))
+-
+-$(host_unit_tests_zip) : PRIVATE_HOST_SHARED_LIBS := $(my_host_shared_lib_for_host_unit_tests)
+-
+-$(host_unit_tests_zip) : $(COMPATIBILITY.host-unit-tests.FILES) $(my_host_shared_lib_for_host_unit_tests) $(SOONG_ZIP)
+-	echo $(sort $(COMPATIBILITY.host-unit-tests.FILES)) | tr " " "\n" > $@.list
+-	grep $(HOST_OUT_TESTCASES) $@.list > $@-host.list || true
+-	echo "" >> $@-host-libs.list
+-	$(hide) for shared_lib in $(PRIVATE_HOST_SHARED_LIBS); do \
+-	  echo $$shared_lib >> $@-host-libs.list; \
+-	done
+-	grep $(TARGET_OUT_TESTCASES) $@.list > $@-target.list || true
+-	$(hide) $(SOONG_ZIP) -d -o $@ -P host -C $(HOST_OUT) -l $@-host.list \
+-	  -P target -C $(PRODUCT_OUT) -l $@-target.list \
+-	  -P host/testcases -C $(HOST_OUT) -l $@-host-libs.list -sha256
+-	rm -f $@.list $@-host.list $@-target.list $@-host-libs.list
+-
+-host-unit-tests: $(host_unit_tests_zip)
+-$(call dist-for-goals, host-unit-tests, $(host_unit_tests_zip))
+-
+-$(call declare-1p-container,$(host_unit_tests_zip),)
+-$(call declare-container-license-deps,$(host_unit_tests_zip),$(COMPATIBILITY.host-unit-tests.FILES) $(my_host_shared_lib_for_host_unit_tests),$(PRODUCT_OUT)/:/)
+-
+-tests: host-unit-tests
++# AXE: not built
+--- a/build/make/core/tasks/mcts.mk
++++ b/build/make/core/tasks/mcts.mk
+@@ -1,32 +1 @@
+-# Copyright (C) 2023 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-ifneq ($(wildcard test/mts/README.md),)
+-
+-mcts_test_suites :=
+-mcts_test_suites += mcts
+-
+-$(foreach module, $(mts_modules), $(eval mcts_test_suites += mcts-$(module)))
+-
+-$(foreach suite, $(mcts_test_suites), \
+-	$(eval test_suite_name := $(suite)) \
+-	$(eval test_suite_tradefed := mts-tradefed) \
+-	$(eval test_suite_readme := test/mts/README.md) \
+-	$(eval include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk) \
+-	$(eval .PHONY: $(suite)) \
+-	$(eval $(suite): $(compatibility_zip)) \
+-	$(eval $(call dist-for-goals, $(suite), $(compatibility_zip))) \
+-)
+-
+-endif
++# AXE: not built
+--- a/build/make/core/tasks/mts.mk
++++ b/build/make/core/tasks/mts.mk
+@@ -1,32 +1 @@
+-# Copyright (C) 2019 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-ifneq ($(wildcard test/mts/README.md),)
+-
+-mts_test_suites :=
+-mts_test_suites += mts
+-
+-$(foreach module, $(mts_modules), $(eval mts_test_suites += mts-$(module)))
+-
+-$(foreach suite, $(mts_test_suites), \
+-	$(eval test_suite_name := $(suite)) \
+-	$(eval test_suite_tradefed := mts-tradefed) \
+-	$(eval test_suite_readme := test/mts/README.md) \
+-	$(eval include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk) \
+-	$(eval .PHONY: $(suite)) \
+-	$(eval $(suite): $(compatibility_zip)) \
+-	$(eval $(call dist-for-goals, $(suite), $(compatibility_zip))) \
+-)
+-
+-endif
++# AXE: not built
+--- a/build/make/core/tasks/sdk-addon.mk
++++ b/build/make/core/tasks/sdk-addon.mk
+@@ -1,151 +1 @@
+-# Copyright (C) 2009 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-.PHONY: sdk_addon
+-
+-# If they didn't define PRODUCT_SDK_ADDON_NAME, then we won't define
+-# any of these rules.
+-addon_name := $(PRODUCT_SDK_ADDON_NAME)
+-ifneq ($(addon_name),)
+-
+-addon_dir_leaf        := $(addon_name)-$(INTERNAL_SDK_HOST_OS_NAME)
+-addon_dir_img         := $(addon_dir_leaf)-img
+-intermediates         := $(HOST_OUT_INTERMEDIATES)/SDK_ADDON/$(addon_name)_intermediates
+-full_target           := $(HOST_OUT_SDK_ADDON)/$(addon_dir_leaf).zip
+-full_target_dist_name := $(addon_name)-FILE_NAME_TAG_PLACEHOLDER-$(INTERNAL_SDK_HOST_OS_NAME)
+-full_target_img       := $(HOST_OUT_SDK_ADDON)/$(addon_dir_img).zip
+-staging               := $(intermediates)
+-
+-sdk_addon_deps :=
+-files_to_copy :=
+-
+-define stub-addon-jar-file
+-$(subst .jar,_stub-addon.jar,$(1))
+-endef
+-
+-define stub-addon-jar
+-$(call stub-addon-jar-file,$(1)): $(1) | mkstubs
+-	$(info Stubbing addon jar using $(PRODUCT_SDK_ADDON_STUB_DEFS))
+-	$(hide) $(JAVA) -jar $(call module-installed-files,mkstubs) $(if $(hide),,--v) \
+-		"$$<" "$$@" @$(PRODUCT_SDK_ADDON_STUB_DEFS)
+-endef
+-
+-# Files that are built and then copied into the sdk-addon
+-ifneq ($(PRODUCT_SDK_ADDON_COPY_MODULES),)
+-$(foreach cf,$(PRODUCT_SDK_ADDON_COPY_MODULES), \
+-  $(eval _src := $(call module-stubs-files,$(call word-colon,1,$(cf)))) \
+-  $(eval $(call stub-addon-jar,$(_src))) \
+-  $(eval _src := $(call stub-addon-jar-file,$(_src))) \
+-  $(if $(_src),,$(eval $(error Unknown or unlinkable module: $(call word-colon,1,$(cf)). Requested by $(INTERNAL_PRODUCT)))) \
+-  $(eval _dest := $(call word-colon,2,$(cf))) \
+-  $(eval files_to_copy += $(addon_dir_leaf):$(_src):$(_dest)) \
+- )
+-endif
+-
+-# Files that are copied directly into the sdk-addon
+-ifneq ($(PRODUCT_SDK_ADDON_COPY_FILES),)
+-$(foreach cf,$(PRODUCT_SDK_ADDON_COPY_FILES), \
+-  $(eval _src  := $(call word-colon,1,$(cf))) \
+-  $(eval _dest := $(call word-colon,2,$(cf))) \
+-  $(if $(findstring images/,$(_dest)), $(eval _root := $(addon_dir_img)), $(eval _root := $(addon_dir_leaf))) \
+-  $(eval files_to_copy += $(_root):$(_src):$(_dest)) \
+- )
+-endif
+-
+-# Files copied in the system-image directory
+-files_to_copy += \
+-	$(addon_dir_img):$(INSTALLED_QEMU_SYSTEMIMAGE):images/$(TARGET_CPU_ABI)/system.img \
+-	$(addon_dir_img):$(INSTALLED_QEMU_VENDORIMAGE):images/$(TARGET_CPU_ABI)/vendor.img \
+-	$(addon_dir_img):$(INSTALLED_QEMU_RAMDISKIMAGE):images/$(TARGET_CPU_ABI)/ramdisk.img \
+-	$(addon_dir_img):$(PRODUCT_OUT)/system/build.prop:images/$(TARGET_CPU_ABI)/build.prop \
+-	$(addon_dir_img):device/generic/goldfish/data/etc/userdata.img:images/$(TARGET_CPU_ABI)/userdata.img \
+-	$(addon_dir_img):$(target_notice_file_txt):images/$(TARGET_CPU_ABI)/NOTICE.txt \
+-	$(addon_dir_img):$(PRODUCT_SDK_ADDON_SYS_IMG_SOURCE_PROP):images/source.properties
+-
+-
+-ifeq ($(BOARD_AVB_ENABLE),true)
+-files_to_copy += \
+-	$(addon_dir_img):$(QEMU_VERIFIED_BOOT_PARAMS):images/$(TARGET_CPU_ABI)/VerifiedBootParams.textproto
+-endif
+-
+-# Generate rules to copy the requested files
+-$(foreach cf,$(files_to_copy), \
+-  $(eval _root := $(call word-colon,1,$(cf))) \
+-  $(eval _src  := $(call word-colon,2,$(cf))) \
+-  $(eval _dest := $(call append-path,$(call append-path,$(staging),$(_root)),$(call word-colon,3,$(cf)))) \
+-  $(eval $(call copy-one-file,$(_src),$(_dest))) \
+-  $(eval sdk_addon_deps += $(_dest)) \
+- )
+-
+-# The system-image source.properties is a template that we directly expand in-place
+-addon_img_source_prop := $(call append-path,$(staging),$(addon_dir_img))/images/$(TARGET_CPU_ABI)/source.properties
+-sdk_addon_deps += $(addon_img_source_prop)
+-
+-$(addon_img_source_prop): $(PRODUCT_SDK_ADDON_SYS_IMG_SOURCE_PROP)
+-	@echo Generate $@
+-	$(hide) mkdir -p $(dir $@)
+-	$(hide) sed \
+-		-e 's/$${PLATFORM_VERSION}/$(PLATFORM_VERSION)/' \
+-		-e 's/$${PLATFORM_SDK_VERSION}/$(PLATFORM_SDK_VERSION)/' \
+-		-e 's/$${PLATFORM_VERSION_CODENAME}/$(subst REL,,$(PLATFORM_VERSION_CODENAME))/' \
+-		-e 's/$${TARGET_ARCH}/$(TARGET_ARCH)/' \
+-		-e 's/$${TARGET_CPU_ABI}/$(TARGET_CPU_ABI)/' \
+-		$< > $@ && sed -i -e '/^AndroidVersion.CodeName=\s*$$/d' $@
+-
+-
+-# We don't know about all of the docs files, so depend on the timestamps for
+-# them, and record the directories, and the packaging rule will just copy the
+-# whole thing.
+-doc_modules := $(PRODUCT_SDK_ADDON_DOC_MODULES)
+-sdk_addon_deps += $(foreach dm, $(doc_modules), $(call doc-timestamp-for, $(dm)))
+-$(full_target): PRIVATE_DOCS_DIRS := $(addprefix $(OUT_DOCS)/, $(doc_modules))
+-
+-$(full_target): PRIVATE_STAGING_DIR := $(call append-path,$(staging),$(addon_dir_leaf))
+-
+-$(full_target): $(sdk_addon_deps) | $(SOONG_ZIP)
+-	@echo Packaging SDK Addon: $@
+-	$(hide) mkdir -p $(PRIVATE_STAGING_DIR)/docs
+-	$(hide) for d in $(PRIVATE_DOCS_DIRS); do \
+-	    cp -R $$d $(PRIVATE_STAGING_DIR)/docs ;\
+-	  done
+-	$(hide) mkdir -p $(dir $@)
+-	$(hide) $(SOONG_ZIP) -o $@ -C $(dir $(PRIVATE_STAGING_DIR)) -D $(PRIVATE_STAGING_DIR)
+-
+-$(full_target_img): PRIVATE_STAGING_DIR := $(call append-path,$(staging),$(addon_dir_img))/images/$(TARGET_CPU_ABI)
+-$(full_target_img): $(full_target) $(addon_img_source_prop) | $(SOONG_ZIP)
+-	@echo Packaging SDK Addon System-Image: $@
+-	$(hide) mkdir -p $(dir $@)
+-	cp -R $(PRODUCT_OUT)/data $(PRIVATE_STAGING_DIR)/data
+-	$(hide) $(SOONG_ZIP) -o $@ -C $(dir $(PRIVATE_STAGING_DIR)) -D $(PRIVATE_STAGING_DIR)
+-
+-
+-sdk_addon: $(full_target) $(full_target_img)
+-
+-ifneq ($(sdk_repo_goal),)
+-# If we're building the sdk_repo, keep the name of the addon zip
+-# around so that development/build/tools/sdk_repo.mk can dist it
+-# at the appropriate location.
+-ADDON_SDK_ZIP        := $(full_target)
+-ADDON_SDK_IMG_ZIP    := $(full_target_img)
+-else
+-# When not building an sdk_repo, just dist the addon zip file
+-# as-is.
+-$(call dist-for-goals, sdk_addon, $(full_target):$(full_target_dist_name))
+-endif
+-
+-else # addon_name
+-ifneq ($(filter sdk_addon,$(MAKECMDGOALS)),)
+-$(error Trying to build sdk_addon, but product '$(INTERNAL_PRODUCT)' does not define one)
+-endif
+-endif # addon_name
++# AXE: not built
+--- a/build/make/core/tasks/sts-lite.mk
++++ b/build/make/core/tasks/sts-lite.mk
+@@ -1,41 +1 @@
+-# Copyright (C) 2022 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-ifneq ($(wildcard test/sts/README-sts-sdk.md),)
+-test_suite_name := sts-lite
+-test_suite_tradefed := sts-tradefed
+-test_suite_readme := test/sts/README-sts-sdk.md
+-sts_sdk_zip := $(HOST_OUT)/$(test_suite_name)/sts-sdk.zip
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-sts_sdk_samples := $(call intermediates-dir-for,ETC,sts-sdk-samples.zip)/sts-sdk-samples.zip
+-
+-$(sts_sdk_zip): STS_LITE_ZIP := $(compatibility_zip)
+-$(sts_sdk_zip): STS_SDK_SAMPLES := $(sts_sdk_samples)
+-$(sts_sdk_zip): $(MERGE_ZIPS) $(ZIP2ZIP) $(compatibility_zip) $(sts_sdk_samples)
+-	rm -f $@ $(STS_LITE_ZIP)_filtered
+-	$(ZIP2ZIP) -i $(STS_LITE_ZIP) -o $(STS_LITE_ZIP)_filtered \
+-		-x android-sts-lite/tools/sts-tradefed-tests.jar \
+-		'android-sts-lite/tools/*:sts-test/libs/' \
+-		'android-sts-lite/testcases/*:sts-test/utils/' \
+-		'android-sts-lite/jdk/**/*:sts-test/jdk/'
+-	$(MERGE_ZIPS) $@ $(STS_LITE_ZIP)_filtered $(STS_SDK_SAMPLES)
+-	rm -f $(STS_LITE_ZIP)_filtered
+-
+-.PHONY: sts-sdk
+-sts-sdk: $(sts_sdk_zip)
+-$(call dist-for-goals, sts-sdk, $(sts_sdk_zip))
+-
+-endif
++# AXE: not built
+--- a/build/make/core/tasks/sts.mk
++++ b/build/make/core/tasks/sts.mk
+@@ -1,25 +1 @@
+-# Copyright (C) 2016 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-ifneq ($(wildcard test/sts/README.md),)
+-test_suite_name := sts
+-test_suite_tradefed := sts-tradefed
+-test_suite_readme := test/sts/README.md
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-.PHONY: sts
+-sts: $(compatibility_zip)
+-$(call dist-for-goals, sts, $(compatibility_zip))
+-endif
++# AXE: not built
+--- a/build/make/core/tasks/test_mapping.mk
++++ b/build/make/core/tasks/test_mapping.mk
+@@ -1,40 +1 @@
+-# Copyright (C) 2017 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-# Create an artifact to include TEST_MAPPING files in source tree. Also include
+-# a file (out/disabled-presubmit-tests) containing the tests that should be
+-# skipped in presubmit check.
+-
+-.PHONY: test_mapping
+-
+-intermediates := $(call intermediates-dir-for,PACKAGING,test_mapping)
+-test_mappings_zip := $(intermediates)/test_mappings.zip
+-test_mapping_list := $(OUT_DIR)/.module_paths/TEST_MAPPING.list
+-$(test_mappings_zip) : PRIVATE_all_disabled_presubmit_tests := $(ALL_DISABLED_PRESUBMIT_TESTS)
+-$(test_mappings_zip) : PRIVATE_test_mapping_list := $(test_mapping_list)
+-
+-$(test_mappings_zip) : .KATI_DEPFILE := $(test_mappings_zip).d
+-$(test_mappings_zip) : $(test_mapping_list) $(SOONG_ZIP)
+-	@echo "Building artifact to include TEST_MAPPING files and tests to skip in presubmit check."
+-	rm -rf $@ $(dir $@)/disabled-presubmit-tests
+-	echo $(sort $(PRIVATE_all_disabled_presubmit_tests)) | tr " " "\n" > $(dir $@)/disabled-presubmit-tests
+-	$(SOONG_ZIP) -o $@ -C . -l $(PRIVATE_test_mapping_list) -C $(dir $@) -f $(dir $@)/disabled-presubmit-tests
+-	echo "$@ : " $$(cat $(PRIVATE_test_mapping_list)) > $@.d
+-	rm -f $(dir $@)/disabled-presubmit-tests
+-
+-test_mapping : $(test_mappings_zip)
+-
+-$(call dist-for-goals, dist_files test_mapping,$(test_mappings_zip))
+-
+-$(call declare-1p-target,$(test_mappings_zip),)
++# AXE: not built
+--- a/build/make/core/tasks/tradefed-tests-list.mk
++++ b/build/make/core/tasks/tradefed-tests-list.mk
+@@ -1,40 +1 @@
+-# Copyright (C) 2017 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-# List all TradeFed tests from COMPATIBILITY.tradefed_tests_dir
+-.PHONY: tradefed-tests-list
+-
+-tradefed_tests :=
+-$(foreach dir, $(COMPATIBILITY.tradefed_tests_dir), \
+-  $(eval tradefed_tests += $(shell find $(dir) -type f -name "*.xml")))
+-tradefed_tests_list_intermediates := $(call intermediates-dir-for,PACKAGING,tradefed_tests_list,HOST,COMMON)
+-tradefed_tests_list_zip := $(tradefed_tests_list_intermediates)/tradefed-tests_list.zip
+-all_tests :=
+-$(foreach test, $(tradefed_tests), \
+-  $(eval all_tests += $(word 2,$(subst /res/config/,$(space),$(test)))))
+-$(tradefed_tests_list_zip) : PRIVATE_tradefed_tests := $(subst .xml,,$(subst $(space),\n,$(sort $(all_tests))))
+-$(tradefed_tests_list_zip) : PRIVATE_tradefed_tests_list := $(tradefed_tests_list_intermediates)/tradefed-tests_list
+-
+-$(tradefed_tests_list_zip) : $(tradefed_tests) $(SOONG_ZIP)
+-	@echo "Package: $@"
+-	$(hide) rm -rf $(dir $@) && mkdir -p $(dir $@)
+-	$(hide) echo -e "$(PRIVATE_tradefed_tests)" > $(PRIVATE_tradefed_tests_list)
+-	$(hide) $(SOONG_ZIP) -d -o $@ -C $(dir $@) -f $(PRIVATE_tradefed_tests_list)
+-
+-tradefed-tests-list : $(tradefed_tests_list_zip)
+-$(call dist-for-goals, tradefed-tests-list, $(tradefed_tests_list_zip))
+-
+-$(call declare-1p-target,$(tradefed_tests_list_zip),)
+-
+-tests: tradefed-tests-list
++# AXE: not built
+--- a/build/make/core/tasks/vts-core-tests.mk
++++ b/build/make/core/tasks/vts-core-tests.mk
+@@ -1,34 +1 @@
+-# Copyright (C) 2019 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-test_suite_name := vts
+-test_suite_tradefed := vts-tradefed
+-test_suite_readme := test/vts/tools/vts-core-tradefed/README
+-
+-include $(BUILD_SYSTEM)/tasks/tools/vts-kernel-tests.mk
+-
+-ltp_copy_pairs := \
+-  $(call target-native-copy-pairs,$(kernel_ltp_modules),$(kernel_ltp_vts_out))
+-
+-copy_ltp_tests := $(call copy-many-files,$(ltp_copy_pairs))
+-
+-test_suite_extra_deps := $(copy_ltp_tests)
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-.PHONY: vts
+-vts: $(compatibility_zip) $(compatibility_tests_list_zip)
+-$(call dist-for-goals, vts, $(compatibility_zip) $(compatibility_tests_list_zip))
+-
+-tests: vts
++# AXE: not built
+--- a/build/make/core/tasks/wvts.mk
++++ b/build/make/core/tasks/wvts.mk
+@@ -1,30 +1 @@
+-# Copyright (C) 2022 The Android Open Source Project
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#      http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-# Widevine test suite for non-GMS partners: go/android-wvts
+-ifneq ($(wildcard test/wvts/tools/wvts-tradefed/README),)
+-test_suite_name := wvts
+-test_suite_tradefed := wvts-tradefed
+-test_suite_dynamic_config := test/wvts/tools/wvts-tradefed/DynamicConfig.xml
+-test_suite_readme := test/wvts/tools/wvts-tradefed/README
+-
+-$(call declare-1p-target,$(test_suite_dynamic_config),wvts)
+-$(call declare-1p-target,$(test_suite_readme),wvts)
+-
+-include $(BUILD_SYSTEM)/tasks/tools/compatibility.mk
+-
+-.PHONY: wvts
+-wvts: $(compatibility_zip) $(compatibility_tests_list_zip)
+-$(call dist-for-goals, wvts, $(compatibility_zip) $(compatibility_tests_list_zip))
+-endif
++# AXE: not built
+--- a/build/make/target/product/base_system.mk
++++ b/build/make/target/product/base_system.mk
+@@ -74,7 +74,6 @@
+     com.android.tethering \
+     $(RELEASE_PACKAGE_TZDATA_MODULE) \
+     com.android.uwb \
+-    com.android.virt \
+     com.android.wifi \
+     ContactsProvider \
+     content \
+--- a/build/make/target/product/default_art_config.mk
++++ b/build/make/target/product/default_art_config.mk
+@@ -86,7 +86,6 @@
+     com.android.tethering:framework-connectivity-t \
+     com.android.tethering:framework-tethering \
+     com.android.uwb:framework-uwb \
+-    com.android.virt:framework-virtualization \
+     com.android.wifi:framework-wifi \
+ 
+ # When we release crashrecovery module
+@@ -147,6 +146,7 @@
+ 
+ # List of jars on the platform that system_server loads dynamically using separate classloaders.
+ # Keep the list sorted library names.
++PRODUCT_APEX_SYSTEM_SERVER_JARS :=
+ PRODUCT_STANDALONE_SYSTEM_SERVER_JARS := \
+ 
+ # List of jars delivered via apex that system_server loads dynamically using separate classloaders.
+--- a/build/soong/android/config.go
++++ b/build/soong/android/config.go
+@@ -659,7 +659,6 @@
+ 		"framework-sdksandbox":              {},
+ 		"framework-tethering":               {},
+ 		"framework-uwb":                     {},
+-		"framework-virtualization":          {},
+ 		"framework-wifi":                    {},
+ 		"i18n.module.public.api":            {},
+ 	}
+--- a/build/soong/apex/apex.go
++++ b/build/soong/apex/apex.go
+@@ -853,7 +853,6 @@
+ 	commonVariation := ctx.Config().AndroidCommonTarget.Variations()
+ 	ctx.AddFarVariationDependencies(commonVariation, rroTag, a.properties.Rros...)
+ 	ctx.AddFarVariationDependencies(commonVariation, bcpfTag, a.properties.Bootclasspath_fragments...)
+-	ctx.AddFarVariationDependencies(commonVariation, sscpfTag, a.properties.Systemserverclasspath_fragments...)
+ 	ctx.AddFarVariationDependencies(commonVariation, javaLibTag, a.properties.Java_libs...)
+ 	ctx.AddFarVariationDependencies(commonVariation, fsTag, a.properties.Filesystems...)
+ 	ctx.AddFarVariationDependencies(commonVariation, compatConfigTag, a.properties.Compat_configs...)
+@@ -866,7 +865,6 @@
+ 	}
+ 
+ 	commonVariation := ctx.Config().AndroidCommonTarget.Variations()
+-	ctx.AddFarVariationDependencies(commonVariation, androidAppTag, a.overridableProperties.Apps...)
+ 	ctx.AddFarVariationDependencies(commonVariation, bpfTag, a.overridableProperties.Bpfs...)
+ 	if prebuilts := a.overridableProperties.Prebuilts; len(prebuilts) > 0 {
+ 		// For prebuilt_etc, use the first variant (64 on 64/32bit device, 32 on 32bit device)
+--- a/build/soong/apex/builder.go
++++ b/build/soong/apex/builder.go
+@@ -57,6 +57,10 @@
+ 		})
+ 	}
+ 	hostBinToolVariableWithPrebuilt("aapt2", "prebuilts/sdk/tools", "aapt2")
++	pctx.VariableFunc("axeFrameworkRes", func(ctx android.PackageVarContext) string {
++		// AXE: what prebuilts/sdk/current/public/android.jar is used for, made by this build
++		return filepath.Join(ctx.Config().SoongOutDir(), ".intermediates/frameworks/base/core/res/framework-res/android_common/package-res.apk")
++	})
+ 	pctx.HostBinToolVariable("avbtool", "avbtool")
+ 	pctx.HostBinToolVariable("e2fsdroid", "e2fsdroid")
+ 	pctx.HostBinToolVariable("merge_zips", "merge_zips")
+@@ -132,12 +136,12 @@
+ 			`${apexer} --force --manifest ${manifest} ` +
+ 			`--file_contexts ${file_contexts} ` +
+ 			`--canned_fs_config ${canned_fs_config} ` +
+-			`--include_build_info ` +
++			`--include_build_info --android_jar_path ${axeFrameworkRes} ` +
+ 			`--payload_type image ` +
+ 			`--key ${key} ${opt_flags} ${image_dir} ${out} `,
+ 		CommandDeps: []string{"${apexer}", "${avbtool}", "${e2fsdroid}", "${merge_zips}",
+ 			"${mke2fs}", "${resize2fs}", "${sefcontext_compile}", "${make_f2fs}", "${sload_f2fs}", "${make_erofs}",
+-			"${soong_zip}", "${zipalign}", "${aapt2}", "prebuilts/sdk/current/public/android.jar"},
++			"${soong_zip}", "${zipalign}", "${aapt2}", "${axeFrameworkRes}"},
+ 		Rspfile:        "${out}.copy_commands",
+ 		RspfileContent: "${copy_commands}",
+ 		Description:    "APEX ${image_dir} => ${out}",
+@@ -154,7 +158,7 @@
+ 			`${image_dir} ` +
+ 			`${out} ` +
+ 			`-- ` +
+-			`--include_build_info ` +
++			`--include_build_info --android_jar_path ${axeFrameworkRes} ` +
+ 			`--force ` +
+ 			`--payload_type image ` +
+ 			`--key ${key} ` +
+@@ -163,8 +167,7 @@
+ 			`${opt_flags} `,
+ 		CommandDeps: []string{"${apexer_with_DCLA_preprocessing}", "${apexer}", "${avbtool}", "${e2fsdroid}",
+ 			"${merge_zips}", "${mke2fs}", "${resize2fs}", "${sefcontext_compile}", "${make_f2fs}",
+-			"${sload_f2fs}", "${make_erofs}", "${soong_zip}", "${zipalign}", "${aapt2}",
+-			"prebuilts/sdk/current/public/android.jar"},
++			"${sload_f2fs}", "${make_erofs}", "${soong_zip}", "${zipalign}", "${aapt2}", "${axeFrameworkRes}"},
+ 		Rspfile:        "${out}.copy_commands",
+ 		RspfileContent: "${copy_commands}",
+ 		Description:    "APEX ${image_dir} => ${out}",
+@@ -183,7 +186,7 @@
+ 			`${image_dir} ` +
+ 			`${out} ` +
+ 			`-- ` +
+-			`--include_build_info ` +
++			`--include_build_info --android_jar_path ${axeFrameworkRes} ` +
+ 			`--force ` +
+ 			`--payload_type image ` +
+ 			`--key ${key} ` +
+@@ -191,8 +194,7 @@
+ 			`${opt_flags} `,
+ 		CommandDeps: []string{"${apexer_with_trim_preprocessing}", "${apexer}", "${avbtool}", "${e2fsdroid}",
+ 			"${merge_zips}", "${mke2fs}", "${resize2fs}", "${sefcontext_compile}", "${make_f2fs}",
+-			"${sload_f2fs}", "${make_erofs}", "${soong_zip}", "${zipalign}", "${aapt2}",
+-			"prebuilts/sdk/current/public/android.jar"},
++			"${sload_f2fs}", "${make_erofs}", "${soong_zip}", "${zipalign}", "${aapt2}", "${axeFrameworkRes}"},
+ 		Rspfile:        "${out}.copy_commands",
+ 		RspfileContent: "${copy_commands}",
+ 		Description:    "APEX ${image_dir} => ${out}",
+--- a/build/soong/java/droidstubs.go
++++ b/build/soong/java/droidstubs.go
+@@ -883,6 +883,7 @@
+ 	cmd := d.commonMetalavaStubCmd(ctx, rule, commonCmdParams)
+ 
+ 	d.everythingOptionalCmd(ctx, cmd, params.doApiLint, params.doCheckReleased)
++	cmd.FlagWithArg("--hide ", "DeprecationMismatch") // AXE: comments without the word, usually covered by the style check
+ 
+ 	if params.generateStubs {
+ 		rule.Command().
+@@ -1133,7 +1134,7 @@
+ 
+ 	// Add options for the other optional tasks: API-lint and check-released.
+ 	// We generate separate timestamp files for them.
+-	doApiLint := BoolDefault(d.properties.Check_api.Api_lint.Enabled, false)
++	doApiLint := false
+ 	doCheckReleased := apiCheckEnabled(ctx, d.properties.Check_api.Last_released, "last_released")
+ 
+ 	writeSdkValues := Bool(d.properties.Write_sdk_values)
+--- a/build/soong/java/lint.go
++++ b/build/soong/java/lint.go
+@@ -230,7 +230,7 @@
+ }
+ 
+ func (l *linter) enabled() bool {
+-	return BoolDefault(l.properties.Lint.Enabled, true)
++	return false
+ }
+ 
+ func (l *linter) deps(ctx android.BottomUpMutatorContext) {
+--- a/build/soong/java/ravenwood.go
++++ b/build/soong/java/ravenwood.go
+@@ -117,6 +117,11 @@
+ }
+ 
+ func (r *ravenwoodTest) GenerateAndroidBuildActions(ctx android.ModuleContext) {
++	if len(ctx.GetDirectDepsWithTag(ravenwoodRuntimeTag)) == 0 {
++		r.HideFromMake() // AXE: these tests are not built
++		r.SkipInstall()
++		return
++	}
+ 	r.forceOSType = ctx.Config().BuildOS
+ 	r.forceArchType = ctx.Config().BuildArch
+ 
+--- a/build/soong/java/sdk.go
++++ b/build/soong/java/sdk.go
+@@ -111,7 +111,7 @@
+ 		return sdkDep{}
+ 	}
+ 
+-	if sdkVersion.UsePrebuilt(ctx) {
++	if sdkVersion.UsePrebuilt(ctx) && android.ExistentPathForSource(ctx, "prebuilts/sdk/current/public/android.jar").Valid() {
+ 		dir := filepath.Join("prebuilts", "sdk", sdkVersion.ApiLevel.String(), sdkVersion.Kind.String())
+ 		jar := filepath.Join(dir, "android.jar")
+ 		// There's no aidl for other SDKs yet.
+--- a/build/soong/java/sdk_library.go
++++ b/build/soong/java/sdk_library.go
+@@ -1531,7 +1531,7 @@
+ 			missingApiModules = append(missingApiModules, m)
+ 		}
+ 	}
+-	if len(missingApiModules) != 0 && !module.sdkLibraryProperties.Unsafe_ignore_missing_latest_api {
++	if false && len(missingApiModules) != 0 { // AXE: prebuilts/sdk is not used
+ 		m := module.Name() + " is missing tracking files for previously released library versions.\n"
+ 		m += "You need to do one of the following:\n"
+ 		m += "- Add `unsafe_ignore_missing_latest_api: true` to your blueprint (to disable compat tracking)\n"
+@@ -2136,7 +2136,7 @@
+ }
+ 
+ func (module *SdkLibrary) compareAgainstLatestApi(apiScope *apiScope) bool {
+-	return !(apiScope.unstable || module.sdkLibraryProperties.Unsafe_ignore_missing_latest_api)
++	return false // AXE: prebuilts/sdk is not used
+ }
+ 
+ // Implements android.ApexModule
+--- a/external/libphonenumber/Android.bp
++++ b/external/libphonenumber/Android.bp
+@@ -80,7 +80,7 @@
+     srcs: ["geocoder/src/**/*.java"],
+     java_resource_dirs: ["geocoder/src"],
+ 
+-    sdk_version: "9",
++    sdk_version: "core_current",
+     java_version: "1.7",
+ }
+ 
+@@ -89,7 +89,7 @@
+     name: "libphonenumber-nogeocoder",
+     defaults: ["libphonenumber-unbundled-defaults"],
+ 
+-    sdk_version: "9",
++    sdk_version: "core_current",
+     java_version: "1.7",
+ }
+ 
+--- a/external/protobuf/Android.bp
++++ b/external/protobuf/Android.bp
+@@ -460,7 +460,7 @@
+     defaults: ["libprotobuf_errorprone_defaults"],
+     host_supported: true,
+ 
+-    sdk_version: "9",
++    sdk_version: "core_current",
+ 
+     srcs: [
+         "javanano/src/main/java/com/google/protobuf/nano/**/*.java",
+@@ -468,6 +468,7 @@
+ 
+     target: {
+         android: {
++            libs: ["android_module_lib_stubs_current_full.from-text"],
+             srcs: ["javanano/src/device/main/java/com/google/protobuf/nano/**/*.java"],
+         },
+     },
+--- a/external/skia/Android.bp
++++ b/external/skia/Android.bp
+@@ -1547,7 +1547,6 @@
+           "src/codec/SkJpegMultiPicture.cpp",
+           "src/codec/SkJpegSegmentScan.cpp",
+           "src/codec/SkJpegXmp.cpp",
+-          "src/codec/SkRawCodec.cpp",
+           "src/encode/SkJpegGainmapEncoder.cpp",
+           "src/gpu/AtlasTypes.cpp",
+           "src/gpu/Blend.cpp",
+@@ -1882,7 +1881,6 @@
+       },
+       host_linux: {
+         srcs: [
+-          "src/codec/SkRawCodec.cpp",
+           "src/ports/SkDebug_stdio.cpp",
+           "src/ports/SkOSFile_posix.cpp",
+           "src/ports/SkOSLibrary_posix.cpp",
+@@ -1896,7 +1894,6 @@
+       },
+       darwin: {
+         srcs: [
+-          "src/codec/SkRawCodec.cpp",
+           "src/ports/SkDebug_stdio.cpp",
+           "src/ports/SkImageGeneratorCG.cpp",
+           "src/ports/SkOSFile_posix.cpp",
+@@ -1972,7 +1969,6 @@
+     name: "skia_deps",
+     defaults: ["skia_renderengine_deps"],
+     shared_libs: [
+-        "libdng_sdk",
+         "libjpeg",
+         "libpiex",
+         "libexpat",
+--- a/external/skia/android/include/config/SkUserConfig.h
++++ b/external/skia/android/include/config/SkUserConfig.h
+@@ -36,7 +36,7 @@
+ #endif
+ 
+ #ifndef SK_CODEC_DECODES_RAW
+-#define SK_CODEC_DECODES_RAW
++#undef SK_CODEC_DECODES_RAW
+ #endif
+ 
+ #ifndef SK_CODEC_DECODES_WBMP
+--- a/external/skia/linux/include/config/SkUserConfig.h
++++ b/external/skia/linux/include/config/SkUserConfig.h
+@@ -28,7 +28,7 @@
+ #endif
+ 
+ #ifndef SK_CODEC_DECODES_RAW
+-#define SK_CODEC_DECODES_RAW
++#undef SK_CODEC_DECODES_RAW
+ #endif
+ 
+ #ifndef SK_CODEC_DECODES_WBMP
+--- a/frameworks/av/media/codec2/vndk/C2Store.cpp
++++ b/frameworks/av/media/codec2/vndk/C2Store.cpp
+@@ -36,4 +36,6 @@
+ #include <aidl/android/hardware/media/c2/IGraphicBufferAllocator.h>
+
++#include <cerrno>
++#include <sys/stat.h>
+ #include <dlfcn.h>
+ #include <unistd.h> // getpagesize
+@@ -1151,10 +1153,18 @@
+     auto emplace = [this](const char *libPath) {
++        // AXE removes optional codecs when it packs Android. Keep normal
++        // loader diagnostics for missing or broken libraries in every other case.
++        const std::string path = std::string("/apex/com.android.media.swcodec/lib64/") + libPath;
++        struct stat st;
++        if (lstat(path.c_str(), &st) < 0 && errno == ENOENT &&
++                lstat((path + ".disabled").c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
++            return;
++        }
+         mComponents.emplace(libPath, libPath);
+     };
+ 
+     // TODO: move this also into a .so so it can be updated
+-    emplace("libcodec2_soft_aacdec.so");
+-    emplace("libcodec2_soft_aacenc.so");
++    emplace("libcodec2_soft_axe_aac.so");
++    emplace("libcodec2_soft_axe_encaac.so");
+     emplace("libcodec2_soft_amrnbdec.so");
+     emplace("libcodec2_soft_amrnbenc.so");
+     emplace("libcodec2_soft_amrwbdec.so");
+--- a/frameworks/av/media/module/codecserviceregistrant/Android.bp
++++ b/frameworks/av/media/module/codecserviceregistrant/Android.bp
+@@ -12,8 +12,8 @@
+     runtime_libs: [
+         "libcodec2_soft_avcdec",
+         "libcodec2_soft_avcenc",
+-        "libcodec2_soft_aacdec",
+-        "libcodec2_soft_aacenc",
++        "libcodec2_soft_axe_aac",
++        "libcodec2_soft_axe_encaac",
+         "libcodec2_soft_amrnbdec",
+         "libcodec2_soft_amrnbenc",
+         "libcodec2_soft_amrwbdec",
+--- a/frameworks/base/Android.bp
++++ b/frameworks/base/Android.bp
+@@ -443,7 +443,6 @@
+     name: "framework-minus-apex-with-libs-defaults",
+     defaults: ["framework-minus-apex-defaults"],
+     libs: [
+-        "framework-virtualization.stubs.module_lib",
+         "framework-non-updatable-unbundled-impl-libs",
+     ],
+ }
+--- a/frameworks/base/api/Android.bp
++++ b/frameworks/base/api/Android.bp
+@@ -123,7 +123,6 @@
+         "framework-sdksandbox",
+         "framework-tethering",
+         "framework-uwb",
+-        "framework-virtualization",
+         "framework-wifi",
+         "i18n.module.public.api",
+     ],
+@@ -373,9 +372,7 @@
+ // so use the prebuilt module-lib stubs for modules that export module-lib stubs that the
+ // non-updatable part depends on.
+ non_updatable_api_deps_on_modules = [
+-    "sdk_module-lib_current_framework-tethering",
+-    "sdk_module-lib_current_framework-connectivity-t",
+-    "sdk_system_current_android",
++    "android_module_lib_stubs_current_full.from-text",
+ ]
+ 
+ // Defaults with module APIs in the classpath (mostly from prebuilts).
+--- a/frameworks/base/api/api.go
++++ b/frameworks/base/api/api.go
+@@ -29,7 +29,6 @@
+ const art = "art.module.public.api"
+ const conscrypt = "conscrypt.module.public.api"
+ const i18n = "i18n.module.public.api"
+-const virtualization = "framework-virtualization"
+ const location = "framework-location"
+ 
+ var core_libraries_modules = []string{art, conscrypt, i18n}
+@@ -42,7 +41,7 @@
+ // APIs.
+ // In addition, the modules in this list are allowed to contribute to test APIs
+ // stubs.
+-var non_updatable_modules = []string{virtualization, location}
++var non_updatable_modules = []string{location}
+ 
+ // The intention behind this soong plugin is to generate a number of "merged"
+ // API-related modules that would otherwise require a large amount of very
+--- a/frameworks/base/api/StubLibraries.bp
++++ b/frameworks/base/api/StubLibraries.bp
+@@ -1047,79 +1047,15 @@
+     ],
+ }
+ 
+-droidstubs {
+-    name: "api_versions_public",
+-    srcs: [":android_stubs_current_with_test_libs{.jar}"],
+-    generate_stubs: false,
+-    api_levels_annotations_enabled: true,
+-    api_levels_annotations_dirs: [
+-        "sdk-dir",
+-        "api-versions-jars-dir",
+-    ],
+-    api_levels_sdk_type: "public",
+-    extensions_info_file: ":sdk-extensions-info",
+-    visibility: ["//frameworks/base"],
+-}
++// left out here: api_versions_public
+ 
+-droidstubs {
+-    name: "api_versions_system",
+-    srcs: [":android_system_stubs_current_with_test_libs{.jar}"],
+-    generate_stubs: false,
+-    api_levels_annotations_enabled: true,
+-    api_levels_annotations_dirs: [
+-        "sdk-dir",
+-        "api-versions-jars-dir",
+-    ],
+-    api_levels_sdk_type: "system",
+-    extensions_info_file: ":sdk-extensions-info",
+-    dists: [
+-        // Make the api-versions.xml file for the system API available in the
+-        // sdk build target.
+-        {
+-            targets: ["sdk"],
+-            dest: "api-versions_system.xml",
+-            tag: ".api_versions.xml",
+-        },
+-    ],
+-}
++// left out here: api_versions_system
+ 
+ // This module can be built with:
+ // m out/soong/.intermediates/frameworks/base/api/api_versions_module_lib/android_common/metalava/api-versions.xml
+-droidstubs {
+-    name: "api_versions_module_lib",
+-    srcs: [":android_module_stubs_current_with_test_libs{.jar}"],
+-    generate_stubs: false,
+-    api_levels_annotations_enabled: true,
+-    // this only has the non-updatable portions of the module lib sdk,
+-    // which can reference classes from updatable apexes, so remove references to them
+-    // from this api_versions file.
+-    flags: ["--remove-missing-class-references-in-api-levels"],
+-    api_levels_annotations_dirs: [
+-        "sdk-dir",
+-        "api-versions-jars-dir",
+-    ],
+-    api_levels_sdk_type: "module-lib",
+-    // extensions_info_file is purposefully omitted, because this module should just be
+-    // the non-updatable portions of the sdk, and extension sdks are updatable.
+-}
++// left out here: api_versions_module_lib
+ 
+-droidstubs {
+-    name: "api_versions_system_server",
+-    srcs: [":android_system_server_stubs_current_with_test_libs{.jar}"],
+-    generate_stubs: false,
+-    api_levels_annotations_enabled: true,
+-    // this only has the non-updatable portions of the system server sdk,
+-    // which can reference classes from updatable apexes, so remove references to them
+-    // from this api_versions file.
+-    flags: ["--remove-missing-class-references-in-api-levels"],
+-    api_levels_annotations_dirs: [
+-        "sdk-dir",
+-        "api-versions-jars-dir",
+-    ],
+-    api_levels_sdk_type: "system-server",
+-    // extensions_info_file is purposefully omitted, because this module should just be
+-    // the non-updatable portions of the sdk, and extension sdks are updatable.
+-}
++// left out here: api_versions_system_server
+ 
+ /////////////////////////////////////////////////////////////////////
+ // hwbinder.stubs provides APIs required for building HIDL Java
+--- a/frameworks/base/boot/Android.bp
++++ b/frameworks/base/boot/Android.bp
+@@ -142,10 +142,6 @@
+             apex: "com.android.wifi",
+             module: "com.android.wifi-bootclasspath-fragment",
+         },
+-        {
+-            apex: "com.android.virt",
+-            module: "com.android.virt-bootclasspath-fragment",
+-        },
+     ],
+ 
+     soong_config_variables: {
+--- a/frameworks/base/core/api/Android.bp
++++ b/frameworks/base/core/api/Android.bp
+@@ -16,6 +16,7 @@
+     default_visibility: [
+         "//frameworks/base",
+         "//frameworks/base/api",
++        "//device/anyos/axe",
+     ],
+     // See: http://go/android-license-faq
+     // A large-scale-change added 'default_applicable_licenses' to import
+@@ -61,6 +62,7 @@
+     name: "non-updatable-module-lib-current.txt",
+     srcs: ["module-lib-current.txt"],
+     visibility: [
++        "//device/anyos/axe",
+         "//frameworks/base",
+         "//frameworks/base/api",
+         "//cts/tests/signature/api",
+@@ -71,6 +73,7 @@
+     name: "non-updatable-module-lib-removed.txt",
+     srcs: ["module-lib-removed.txt"],
+     visibility: [
++        "//device/anyos/axe",
+         "//frameworks/base",
+         "//frameworks/base/api",
+         "//cts/tests/signature/api",
+--- a/frameworks/base/core/java/android/app/SystemServiceRegistry.java
++++ b/frameworks/base/core/java/android/app/SystemServiceRegistry.java
+@@ -224,7 +224,6 @@
+ import android.service.persistentdata.IPersistentDataBlockService;
+ import android.service.persistentdata.PersistentDataBlockManager;
+ import android.service.vr.IVrManager;
+-import android.system.virtualmachine.VirtualizationFrameworkInitializer;
+ import android.telecom.TelecomManager;
+ import android.telephony.MmsManager;
+ import android.telephony.TelephonyFrameworkInitializer;
+@@ -1660,7 +1659,6 @@
+             NearbyFrameworkInitializer.registerServiceWrappers();
+             OnDevicePersonalizationFrameworkInitializer.registerServiceWrappers();
+             DeviceLockFrameworkInitializer.registerServiceWrappers();
+-            VirtualizationFrameworkInitializer.registerServiceWrappers();
+             // This code is executed on zygote during preload, where only read-only
+             // flags can be used. Do not use mutable flags.
+             if (android.permission.flags.Flags.enhancedConfirmationModeApisEnabled()) {
+--- a/frameworks/base/core/jni/Android.bp
++++ b/frameworks/base/core/jni/Android.bp
+@@ -398,7 +398,6 @@
+             static_libs: [
+                 "libandroidfw",
+                 "libbinary_parse",
+-                "libdng_sdk",
+                 "libft2",
+                 "libhostgraphics",
+                 "libhwui",
+--- a/frameworks/base/libs/WindowManager/Jetpack/Android.bp
++++ b/frameworks/base/libs/WindowManager/Jetpack/Android.bp
+@@ -22,11 +22,7 @@
+ }
+ 
+ // Sidecar
+-android_library_import {
+-    name: "window-sidecar",
+-    aars: ["window-sidecar-release.aar"],
+-    sdk_version: "current",
+-}
++// left out here: window-sidecar
+ 
+ java_library {
+     name: "androidx.window.sidecar",
+@@ -35,7 +31,7 @@
+         "src/androidx/window/util/**/*.java",
+         "src/androidx/window/common/**/*.java",
+     ],
+-    static_libs: ["window-sidecar"],
++    static_libs: ["axe-window-sidecar"],
+     installable: true,
+     sdk_version: "core_platform",
+     system_ext_specific: true,
+--- a/frameworks/base/proto/Android.bp
++++ b/frameworks/base/proto/Android.bp
+@@ -14,7 +14,7 @@
+         type: "nano",
+     },
+     srcs: ["src/**/*.proto"],
+-    sdk_version: "9",
++    sdk_version: "core_current",
+     // Pin java_version until jarjar is certified to support later versions. http://b/72703434
+     java_version: "1.8",
+     target: {
+--- a/frameworks/base/Ravenwood.bp
++++ b/frameworks/base/Ravenwood.bp
+@@ -190,42 +190,6 @@
+     visibility: ["//visibility:private"],
+ }
+ 
+-android_ravenwood_libgroup {
+-    name: "ravenwood-runtime",
+-    libs: [
+-        "100-framework-minus-apex.ravenwood",
+-        "200-kxml2-android",
+-        "all-updatable-modules-system-stubs",
+-        "android.test.mock.ravenwood",
+-        "ravenwood-helper-runtime",
+-        "hoststubgen-helper-runtime.ravenwood",
+-        "services.core.ravenwood-jarjar",
+-        "services.fakes.ravenwood-jarjar",
++// left out here: ravenwood-runtime
+ 
+-        // Provide runtime versions of utils linked in below
+-        "junit",
+-        "truth",
+-        "flag-junit",
+-        "ravenwood-framework",
+-        "ravenwood-junit-impl",
+-        "ravenwood-junit-impl-flag",
+-        "mockito-ravenwood-prebuilt",
+-        "inline-mockito-ravenwood-prebuilt",
+-    ],
+-    jni_libs: [
+-        "libandroid_runtime",
+-    ],
+-}
+-
+-android_ravenwood_libgroup {
+-    name: "ravenwood-utils",
+-    libs: [
+-        "junit",
+-        "truth",
+-        "flag-junit",
+-        "ravenwood-framework",
+-        "ravenwood-junit",
+-        "mockito-ravenwood-prebuilt",
+-        "inline-mockito-ravenwood-prebuilt",
+-    ],
+-}
++// left out here: ravenwood-utils
+--- a/frameworks/base/services/api/Android.bp
++++ b/frameworks/base/services/api/Android.bp
+@@ -25,7 +25,7 @@
+ filegroup {
+     name: "non-updatable-system-server-current.txt",
+     srcs: ["current.txt"],
+-    visibility: ["//frameworks/base/api"],
++    visibility: ["//frameworks/base/api", "//device/anyos/axe"],
+ }
+ 
+ filegroup {
+--- a/frameworks/base/services/core/Android.bp
++++ b/frameworks/base/services/core/Android.bp
+@@ -98,7 +98,7 @@
+         ":generate-protolog.json",
+         ":services.core.protolog.json",
+     ],
+-    cmd: "cp $(location :generate-protolog.json) $(out) && " +
++    cmd: "sed 's#/#\\\\/#g' $(location :generate-protolog.json) > $(out) && " +
+         "{ ! (diff $(out) $(location :services.core.protolog.json) | grep -q '^<') || " +
+         "{ echo -e '\\n\\n################################################################\\n#\\n" +
+         "#  ERROR: ProtoLog viewer config is stale.  To update it, run:\\n#\\n" +
+--- a/frameworks/base/tools/lint/global/integration_tests/Android.bp
++++ b/frameworks/base/tools/lint/global/integration_tests/Android.bp
+@@ -1,73 +1 @@
+-// Copyright (C) 2023 The Android Open Source Project
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-//      http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-
+-// Integration tests for @EnforcePermission linters.
+-// Each test defines its own java_library. The XML lint report from this
+-// java_library is wrapped under a Python library with a unique pkg_path (this
+-// is to avoid a name conflict for the report file). All the tests are
+-// referenced and executed by AndroidGlobalLintCheckerIntegrationTest.
+-
+-java_defaults {
+-    name: "AndroidGlobalLintIntegrationTestDefault",
+-    libs: [
+-        "framework-annotations-lib",
+-    ],
+-    lint: {
+-        // It is expected that lint returns an error when processing the
+-        // library. Silence it here, the lint output is verified in tests.py.
+-        suppress_exit_code: true,
+-    },
+-}
+-
+-java_library {
+-    name: "AndroidGlobalLintTestNoAidl",
+-    srcs: ["TestNoAidl/**/*.java"],
+-    defaults: ["AndroidGlobalLintIntegrationTestDefault"],
+-}
+-
+-python_library_host {
+-    name: "AndroidGlobalLintTestNoAidl_py",
+-    data: [":AndroidGlobalLintTestNoAidl{.lint}"],
+-    pkg_path: "no_aidl",
+-}
+-
+-java_library {
+-    name: "AndroidGlobalLintTestMissingAnnotation",
+-    srcs: [
+-        "TestMissingAnnotation/**/*.java",
+-        "TestMissingAnnotation/**/*.aidl",
+-    ],
+-    defaults: ["AndroidGlobalLintIntegrationTestDefault"],
+-}
+-
+-python_library_host {
+-    name: "AndroidGlobalLintTestMissingAnnotation_py",
+-    data: [":AndroidGlobalLintTestMissingAnnotation{.lint}"],
+-    pkg_path: "missing_annotation",
+-}
+-
+-python_test_host {
+-    name: "AndroidGlobalLintCheckerIntegrationTest",
+-    srcs: ["tests.py"],
+-    main: "tests.py",
+-    libs: [
+-        "AndroidGlobalLintTestNoAidl_py",
+-        "AndroidGlobalLintTestMissingAnnotation_py",
+-    ],
+-    version: {
+-        py3: {
+-            embedded_launcher: true,
+-        },
+-    },
+-}
++// AXE: not built
+--- a/frameworks/base/tools/protologtool/Android.bp
++++ b/frameworks/base/tools/protologtool/Android.bp
+@@ -16,7 +16,7 @@
+     static_libs: [
+         "javaparser",
+         "platformprotos",
+-        "jsonlib",
++        "gson",
+         "perfetto_trace-full",
+     ],
+ }
+--- a/frameworks/base/tools/protologtool/src/com/android/protolog/tool/LogParser.kt
++++ b/frameworks/base/tools/protologtool/src/com/android/protolog/tool/LogParser.kt
+@@ -20,7 +20,7 @@
+ import com.android.internal.protolog.ProtoLogMessage
+ import com.android.internal.protolog.common.InvalidFormatStringException
+ import com.android.internal.protolog.common.LogDataType
+-import com.android.json.stream.JsonReader
++import com.google.gson.stream.JsonReader
+ import java.io.BufferedReader
+ import java.io.InputStream
+ import java.io.InputStreamReader
+--- a/frameworks/base/tools/protologtool/src/com/android/protolog/tool/ViewerConfigJsonBuilder.kt
++++ b/frameworks/base/tools/protologtool/src/com/android/protolog/tool/ViewerConfigJsonBuilder.kt
+@@ -16,7 +16,7 @@
+ 
+ package com.android.protolog.tool
+ 
+-import com.android.json.stream.JsonWriter
++import com.google.gson.stream.JsonWriter
+ import com.android.protolog.tool.Constants.VERSION
+ import java.io.StringWriter
+ 
+--- a/frameworks/base/tools/protologtool/src/com/android/protolog/tool/ViewerConfigParser.kt
++++ b/frameworks/base/tools/protologtool/src/com/android/protolog/tool/ViewerConfigParser.kt
+@@ -16,7 +16,7 @@
+ 
+ package com.android.protolog.tool
+ 
+-import com.android.json.stream.JsonReader
++import com.google.gson.stream.JsonReader
+ 
+ open class ViewerConfigParser {
+     data class MessageEntry(
+--- a/libcore/JavaLibrary.bp
++++ b/libcore/JavaLibrary.bp
+@@ -264,6 +264,7 @@
+     // Visibility is deliberately restricted to a small set of build modules that
+     // the core library team control.
+     visibility: [
++        "//tools/metalava:__subpackages__",
+         "//art/test:__subpackages__",
+         "//build/make/tools/aconfig/fake_device_config",
+         "//external/apache-harmony:__subpackages__",
+--- a/packages/modules/Bluetooth/apex/Android.bp
++++ b/packages/modules/Bluetooth/apex/Android.bp
+@@ -22,7 +22,6 @@
+     systemserverclasspath_fragments: ["com.android.btservices-systemserverclasspath-fragment"],
+     compat_configs: [
+         "bluetooth-compat-config",
+-        "bluetoothapk-platform-compat-config",
+         "framework-bluetooth-compat-config",
+     ],
+     apps: ["Bluetooth"],
+@@ -30,9 +29,6 @@
+     multilib: {
+         first: {
+             // Extractor process runs only with the primary ABI.
+-            jni_libs: [
+-                "libbluetooth_jni",
+-            ],
+         },
+     },
+ 
+--- a/packages/modules/Connectivity/framework-t/Android.bp
++++ b/packages/modules/Connectivity/framework-t/Android.bp
+@@ -138,11 +138,11 @@
+     jarjar_rules: ":framework-connectivity-jarjar-rules",
+     stub_only_libs: [
+         // Use prebuilt framework-connectivity stubs to avoid circular dependencies
+-        "sdk_module-lib_current_framework-connectivity",
++        "android_module_lib_stubs_current_full.from-text",
+     ],
+     libs: [
+         "framework-location.stubs.module_lib",
+-        "sdk_module-lib_current_framework-connectivity",
++        "android_module_lib_stubs_current_full.from-text",
+     ],
+     permitted_packages: [
+         "android.app.usage",
+--- a/packages/modules/Profiling/framework/Android.bp
++++ b/packages/modules/Profiling/framework/Android.bp
+@@ -46,7 +46,7 @@
+     jarjar_rules: "jarjar-rules.txt",
+     installable: false,
+     min_sdk_version: "34",
+-    sdk_version: "system_34",
++    sdk_version: "core_current",
+     apex_available: [
+         "com.android.profiling",
+     ],
+--- a/packages/providers/MediaProvider/apex/Android.bp
++++ b/packages/providers/MediaProvider/apex/Android.bp
+@@ -24,7 +24,6 @@
+     defaults: ["com.android.mediaprovider-defaults"],
+     manifest: "apex_manifest.json",
+     apps: ["MediaProvider"],
+-    compat_configs: ["media-provider-platform-compat-config"],
+     jni_libs: [
+         "libpdfclient",
+     ],
+--- a/tools/metalava/Android.bp
++++ b/tools/metalava/Android.bp
+@@ -41,7 +41,9 @@
+         "stub-annotations/src/main/java/**/*.java",
+     ],
+     // Allow core_current to use stub-annotations.
+-    sdk_version: "28",
++    sdk_version: "none",
++    system_modules: "core-all-system-modules",
++    patch_module: "java.base",
+     target: {
+         host: {
+             dist: {
+--- a/tools/metalava/metalava-model-turbine/src/main/java/com/android/tools/metalava/model/turbine/TurbineCodebaseInitialiser.kt
++++ b/tools/metalava/metalava-model-turbine/src/main/java/com/android/tools/metalava/model/turbine/TurbineCodebaseInitialiser.kt
+@@ -146,7 +146,6 @@
+ 
+             bindingResult =
+                 Binder.bind(
+-                    log,
+                     ImmutableList.copyOf(units),
+                     ClassPathBinder.bindClasspath(classpath.map { it.toPath() }),
+                     procInfo,
+--- a/system/libartpalette/Android.bp
++++ b/system/libartpalette/Android.bp
+@@ -98,37 +98,7 @@
+ // It used to be in prebuilts/sdk/mainline, but this doesn't work for ART
+ // unbundled which also includes the prebuilts/sdk git repository. We need to find
+ // a better location for this SDK, see b/162706448.
+-sdk {
+-    name: "platform-mainline-sdk",
+-    host_supported: true,
+-    native_shared_libs: [
+-        "libartpalette-system",
+-    ],
+-    native_static_libs: [
+-        "libcap",
+-    ],
+-    target: {
+-        darwin: {
+-            enabled: false,
+-        },
+-        android: {
+-            native_shared_libs: [
+-                "heapprofd_client_api",
+-                "libbinder_ndk",
+-                "liblog",
+-            ],
+-            native_static_libs: [
+-                "libperfetto_client_experimental",
+-                "perfetto_trace_protos",
+-            ],
+-        },
+-        not_windows: {
+-            native_libs: [
+-                "liblog",
+-            ],
+-        }
+-    },
+-}
++// left out here: platform-mainline-sdk
+ 
+ module_exports {
+     name: "platform-mainline-test-exports",

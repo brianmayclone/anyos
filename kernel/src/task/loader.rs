@@ -21,7 +21,6 @@ mod flat;
 pub(crate) use flat::{is_program as is_flat_program, Parts};
 mod image;
 mod linux;
-pub(crate) use linux::spawn_android;
 mod macos;
 pub(crate) use macos::{spawn_mac, MXE_HOST};
 #[cfg(all(target_arch = "x86_64", feature = "kunit"))]

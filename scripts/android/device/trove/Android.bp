@@ -1,0 +1,20 @@
+// trove4j 1.0.20200330 (https://github.com/JetBrains/intellij-deps-trove4j), LGPL 2.1, from the sources that
+// Maven Central publishes. Needed by the tool metalava, nothing of it is part of the result.
+package {
+    default_applicable_licenses: ["axe-trove4j-license"],
+}
+
+license {
+    name: "axe-trove4j-license",
+    license_kinds: ["SPDX-license-identifier-LGPL-2.1"],
+    license_text: ["LICENSE"],
+}
+
+java_library_host {
+    name: "axe-trove4j",
+    srcs: ["gnu/**/*.java"],
+    visibility: ["//device/anyos/axe:__subpackages__"],
+    errorprone: {
+        enabled: false,
+    },
+}

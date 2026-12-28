@@ -7,6 +7,7 @@ use crate::camera::Camera;
 use crate::microphone::Microphone;
 use crate::nearby::{self, Nearby};
 use crate::running::Running;
+use libaxe::bundle::State as Unpacking;
 use anyos_std::{audio::Asker, i18n::t};
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, Box, String, Vec};
@@ -324,7 +325,7 @@ pub fn asker() -> Asker<'static> {
     unsafe { ASKER.load(Ordering::Acquire).as_ref() }.map_or(Asker::Myself, |text| Asker::Named(text))
 }
 
-/// Show an app until it ends. The package was verified by the caller. `icon`
+/// Show an app until it ends. Verify installed apps after acquiring the session lock. `icon`
 /// is an .ico file for the time until the app shows its own picture. The app
 /// starts with the document `file`, if there is one, or with the files after
 /// `--share `, which a character 31 separates, or with one of its notifications.
@@ -340,6 +341,10 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         println!("AXE_HANDED_OVER {}", package);
         return Ok(());
     };
+    let installed = (apk == "installed").then(|| running.installed()).transpose()?;
+    let title = installed.as_ref().map_or(title, |app| app.title.as_str());
+    let source = installed.as_ref().map(|app| format!("installed:{}", app.parts));
+    let apk = source.as_deref().unwrap_or(apk);
     let scale = ui::theme::get_scale_factor();
     let area = work_area(scale);
     let ((w, h), wide) = (shape(false, area), shape(true, area));
@@ -363,6 +368,20 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     window.add(&canvas);
     window.add(&picture);
     window.add(&label);
+
+    let ready = crate::apps::wait_until_ready(|state| {
+        label.set_text(&match state {
+            Unpacking::Unpacking(percent) => format!("{} {percent} %", t("Preparing Android apps")),
+            _ => t("Close the other Android apps to finish the update.").into(),
+        });
+        label.set_visible(true);
+        ui::run_once()
+    })?;
+    if !ready {
+        return Ok(()); // The user closed the window.
+    }
+    label.set_visible(false);
+    label.set_text(t("This is taking longer than usual."));
 
     let socket = format!("/tmp/axe-{}", process::getpid());
     let endpoint = format!("{ROOTFS}{socket}");
@@ -568,5 +587,9 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     if !a.failure.is_empty() {
         println!("AXE_FAILURE {}", a.failure);
     }
-    Err("The app ended because of an error.".into())
+    Err(if a.failure == message::NO_WEB_VIEW {
+        "This app needs to show web pages. anyOS cannot do that in Android apps yet."
+    } else {
+        "The app ended because of an error."
+    }.into())
 }

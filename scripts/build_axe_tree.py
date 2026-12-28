@@ -2,8 +2,8 @@
 """Build the Android 14 tree of AXE from pinned open-source inputs.
 
 Output: DEST/enter (launcher), DEST/tree (system files), DEST/licenses.
-Everything comes from the AOSP system image without Google apps, from
-Mesa, from microG and from bin/axe/runtime. Host tools never enter the output.
+Android itself is built from its free sources, see build_android.py. The rest
+comes from Mesa, from microG and from bin/axe/runtime.
 """
 import argparse
 import fcntl
@@ -12,24 +12,18 @@ import inspect
 import os
 from pathlib import Path
 import shutil
-import stat
-import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-from zipfile import ZipFile
 
-from build_axe import D8, JDK, SDK, acquire
+from build_axe import D8, JDK, acquire
 import prebuilt
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "bin/axe/runtime"
-NDK = ("android-ndk-r27c-linux.zip", "https://dl.google.com/android/repository/android-ndk-r27c-linux.zip",
-       "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc")
-SUPER = 2 << 20
-PARTITIONS = ("system", "system_ext", "product", "vendor")
+ORBIT = ROOT / "bin/axe/orbit"
 
 
 def run(*cmd, **kw):
@@ -48,89 +42,11 @@ def run(*cmd, **kw):
             raise
 
 
-def partitions(image):
-    """Extents of the logical partitions, as (offset, size) in the image."""
-    head = image.read(8 << 20)
-    base = next(i for i in range(SUPER, len(head), 512) if head[i:i + 4] == b"0PLA")
-    header = head[base:]
-    size = struct.unpack_from("<I", header, 8)[0]
-    (parts, count, step), (extents, _, width) = (struct.unpack_from("<III", header, 80 + 12 * i) for i in range(2))
-    found = {}
-    for i in range(count):
-        entry = header[size + parts + i * step:]
-        first, number = struct.unpack_from("<II", entry, 40)
-        if number != 1:
-            continue
-        sectors, _, start = struct.unpack_from("<QIQ", header, size + extents + first * width)
-        found[entry[:36].rstrip(b"\0").decode()] = (SUPER + start * 512, sectors * 512)
-    return found
-
-
 def dump(image, target):
     target.mkdir(parents=True, exist_ok=True)
     run("debugfs", "-R", f"rdump / {target}", image, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not any(target.iterdir()):
         raise RuntimeError(f"nothing extracted from {image.name}")
-
-
-def extract(sdk, work):
-    """Unpack the system image and its modules."""
-    root = work / "root"
-    with ZipFile(sdk) as archive:
-        with archive.open("x86_64/system.img") as src:
-            found = partitions(src)
-        for name in PARTITIONS:
-            offset, left = found[name]
-            image = work / f"{name}.ext4"
-            with archive.open("x86_64/system.img") as src, image.open("wb") as dst:
-                src.seek(offset)
-                while left:
-                    chunk = src.read(min(left, 1 << 20))
-                    if not chunk:
-                        raise RuntimeError("system image is truncated")
-                    dst.write(chunk)
-                    left -= len(chunk)
-            # The system partition holds the root directory itself.
-            dump(image, root if name == "system" else root / name)
-            image.unlink()
-    info = []
-    for apex in sorted((root / "system/apex").glob("*apex")):
-        name = "com.android.vndk.v34" if "vndk" in apex.name else apex.stem
-        info.append(name)
-        module = work / "module"
-        with ZipFile(apex) as archive:
-            if "original_apex" in archive.namelist():
-                archive.extract("original_apex", module)
-                with ZipFile(module / "original_apex") as inner:
-                    inner.extract("apex_payload.img", module)
-            else:
-                archive.extract("apex_payload.img", module)
-        dump(module / "apex_payload.img", root / "apex" / name)
-        shutil.rmtree(module)
-    lines = "".join(
-        f'<apex-info moduleName="{n}" modulePath="/system/apex/{n}.apex" preinstalledModulePath="/system/apex/{n}.apex" '
-        'versionCode="340000000" versionName="" isFactory="true" isActive="true" lastUpdateMillis="0" '
-        'provideSharedApexLibs="false"/>\n' for n in info)
-    (root / "apex/apex-info-list.xml").write_text(
-        f'<?xml version="1.0" encoding="utf-8"?>\n<apex-info-list>\n{lines}</apex-info-list>\n')
-    return root
-
-
-def unzip(archive, target, prefix):
-    """Extract a part of an archive with its links and execute bits."""
-    with ZipFile(archive) as z:
-        for item in z.infolist():
-            if not item.filename.startswith(prefix):
-                continue
-            mode = item.external_attr >> 16
-            if stat.S_ISLNK(mode):
-                path = target / item.filename
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.symlink_to(z.read(item).decode())
-            else:
-                path = Path(z.extract(item, target))
-                if mode and path.is_file():
-                    path.chmod(mode & 0o777)
 
 
 def key(*parts):
@@ -168,6 +84,12 @@ def link(src, dst):
         except OSError:
             shutil.copy2(a, b, follow_symlinks=False)
     shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True, copy_function=one)
+
+
+def toolkit(cache):
+    """The compiler, headers and libraries for Android, see build_android_kit.py."""
+    import build_android_kit as kit
+    return keep(cache, kit.name(), kit.build, kit.name())
 
 
 def cmake_toolchain(ndk, work):
@@ -252,7 +174,6 @@ def assemble(root, tree):
         copy(lib, tree / lib.relative_to(root))
     for name in ("audio_policy_volumes.xml", "default_volume_tables.xml"):
         copy(root / "vendor/etc" / name, tree / "vendor/etc" / name)
-    copy(root / "product/app/webview", tree / "product/app/webview")
     for part in ("product", "system_ext"):
         (tree / part).mkdir(exist_ok=True)
         for name in ("lib64", "overlay", "framework"):
@@ -294,40 +215,26 @@ def main():
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
     os.umask(0o022)  # The same rights in every checkout.
-    import build_a64  # which needs this module
+    import build_a64  # These need this module.
+    import build_android
+    import build_android_kit
     import axe_start_image
     import build_axe_lavapipe as lavapipe
     import build_axe_services as services
     args.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     cache, dest = args.cache.resolve(), args.destination.resolve()
-    prefix = "android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/"
 
-    def toolchain(work):
-        if not (work / prefix).is_dir():
-            unzip(acquire(cache, NDK), work, prefix)
-        return work / prefix / "bin"
+    def toolchain():
+        return toolkit(cache) / "bin"
 
     def graphics(work, out):
         print("AXE: building the graphics library", flush=True)
-        ndk = toolchain(work)
+        ndk = toolchain()
         lavapipe.library(cache, ndk, cmake_toolchain(ndk, work), args.jobs, work, out)
-
-    def android(work, out):
-        print("AXE: unpacking Android", flush=True)
-        sdk = acquire(cache, SDK)
-        root = extract(sdk, work)
-        assemble(root, out / "tree")
-        tidy(out / "tree")
-        licenses = out / "licenses"
-        licenses.mkdir()
-        for part in ("system", "product", "vendor"):
-            copy(root / part / "etc/NOTICE.xml.gz", licenses / f"android-{part}.xml.gz")
-        with ZipFile(sdk) as archive:
-            (licenses / "android.txt").write_bytes(archive.read("x86_64/NOTICE.txt"))
 
     def host(work, out):
         print("AXE: building the host layer", flush=True)
-        ndk, tree = toolchain(work), base / "tree"
+        ndk, tree = toolchain(), base / "tree"
         (out / "tree/system/lib64").mkdir(parents=True)
         (out / "tree/system/bin").mkdir()
         (out / "tree/system/framework").mkdir()
@@ -337,13 +244,17 @@ def main():
         bridge_library(ndk, a64, out / "tree/system/lib64/libaxebridge.so")
         translator(ndk, out / "tree/system/bin/axe-arm64")
         (out / "licenses").mkdir()
-        for text in (a64 / "licenses").iterdir():
-            shutil.copyfile(text, out / "licenses" / f"liba64-{text.name}")
+        for origin, folder in (("liba64", a64), ("tools", toolkit(cache))):
+            for text in (folder / "licenses").iterdir():
+                shutil.copyfile(text, out / "licenses" / f"{origin}-{text.name}")
         host_classes(cache, tree, work, out / "tree/system/framework/axe.jar")
         (out / "tree/linkerconfig/apex.libraries.config.txt").touch()
         (out / "tree/vendor/etc").mkdir(parents=True)
         for name in ("audio_policy_configuration.xml", "media_profiles_V1_0.xml"):
             shutil.copyfile(RUNTIME / name, out / "tree/vendor/etc" / name)
+        # A small game that comes with the system
+        run("sh", ORBIT / "build.sh", work / "orbit")
+        copy(work / "orbit/Orbit.apk", out / "tree/system/app/Orbit/Orbit.apk")
         for name in ("ld.config.txt", "environment"):
             shutil.copyfile(RUNTIME / name, out / "tree/linkerconfig" / name)
         run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall", *sorted((RUNTIME / "launcher").glob("*.c")), "-o", out / "enter")
@@ -354,9 +265,9 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         vulkan = keep(cache, lavapipe.name(), graphics, lavapipe.name())
         shared = keep(cache, services.name(), lambda work, out: services.build(cache, out))
-        base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble, tidy))), android)
-        sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())
-        layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, NDK[2], D8[2], JDK[2], *sources), host)
+        base = keep(cache, build_android.name(), lambda work, out: build_android.build(work, out, args.jobs), build_android.name())
+        sources = sorted(p for folder in (RUNTIME, ORBIT) for p in folder.rglob("*") if p.is_file())
+        layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, build_android_kit.name(), D8[2], JDK[2], *sources), host)
         for old in [*cache.glob("android-*"), *cache.glob("host-*")]:
             if old.is_dir() and time.time() - old.stat().st_mtime > 30 * 86400:
                 shutil.rmtree(old, ignore_errors=True)
@@ -374,7 +285,7 @@ def main():
                 copy(text, dest / "licenses" / f"lavapipe-{text.name}")
         listed.unlink(missing_ok=True)
         link(layer, dest)
-        listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK, *lavapipe.SOURCES, *services.SOURCES))
+        listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (D8, JDK, *lavapipe.SOURCES, *services.SOURCES))
                           + f"dynarmic\t{build_a64.DYNARMIC[1]}\t{build_a64.DYNARMIC[0]}\n"
                           + "\t".join((build_a64.BOOST[0], build_a64.BOOST[2], build_a64.BOOST[1])) + "\n" + mark)
     axe_start_image.check(dest / "tree/system/framework/x86_64")

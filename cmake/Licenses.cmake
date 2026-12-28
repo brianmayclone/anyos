@@ -41,7 +41,7 @@ set(ANYOS_LICENSES
 set(ANYOS_LICENSES_ELSEWHERE
   "libs/libwifi/LICENSE.wpa_core|the same text as in third_party/wpa_core"
   "libs/libwifi/PATENTS.wpa_core|the same text as in third_party/wpa_core"
-  "tests/axe/NOTICE.md|only for tests"
+  "scripts/android/device/trove/LICENSE|only used by the Android build tool metalava"
   "tests/drivers/mediatek/LICENSE|only used by the offline MT792x firmware tests"
   "third_party/clapack/COPYING|system/mxe/libraries.py installs it"
   "third_party/ffmpeg/COPYING.LGPLv2.1|cmake/Video.cmake installs it"

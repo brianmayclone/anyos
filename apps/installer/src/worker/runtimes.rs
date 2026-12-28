@@ -13,10 +13,6 @@ fn run(path: &str, args: &str) -> bool {
 }
 
 pub(super) fn prepare(start: u32) -> Result<(), &'static str> {
-    log_raw("Checking AXE");
-    if !run("/System/bin/axe", "axe prepare-install") {
-        return Err("Could not prepare Android applications.");
-    }
     log_raw("Preparing WXE");
     if !run("/System/bin/wxe", "wxe --prepare-install") {
         return Err("Could not prepare Windows applications.");

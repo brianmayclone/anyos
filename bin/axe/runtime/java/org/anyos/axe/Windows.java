@@ -8,6 +8,7 @@ import android.os.IBinder;
 import android.util.MergedConfiguration;
 import android.view.*;
 import android.window.ClientWindowFrames;
+import android.window.WindowContextInfo;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -221,7 +222,7 @@ final class Windows {
             state.set(insets());
             scale[0] = 1f;
             return WindowManagerGlobal.ADD_OKAY | WindowManagerGlobal.ADD_FLAG_IN_TOUCH_MODE
-                    | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE | WindowManagerGlobal.ADD_FLAG_USE_BLAST;
+                    | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE;
         }
         int addToDisplayWithoutInputChannel(IWindow c, WindowManager.LayoutParams a, int visibility, int display,
                 InsetsState state, Rect attached, float[] scale) {
@@ -285,8 +286,8 @@ final class Windows {
             refresh();
         }
         void finishDrawing(IWindow c, SurfaceControl.Transaction t, int seq) { if (t != null) t.apply(); }
-        void remove(IWindow c) {
-            Win w = find(c);
+        void remove(IBinder token) {
+            Win w = find(IWindow.Stub.asInterface(token));
             if (w == null) return;
             synchronized (Windows.class) {
                 windows.remove(w);
@@ -298,7 +299,7 @@ final class Windows {
             refresh();
             Drag.closed(w);
         }
-        IBinder performDrag(IWindow c, int flags, SurfaceControl shadow, int source, float x, float y, float dx, float dy,
+        IBinder performDrag(IWindow c, int flags, SurfaceControl shadow, int source, int device, int pointer, float x, float y, float dx, float dy,
                 android.content.ClipData data) {
             return Drag.start(flags, shadow, x, y, dx, dy, data);
         }
@@ -308,7 +309,8 @@ final class Windows {
         void dragRecipientExited(IWindow c) {}
         boolean cancelDraw(IWindow c) { return false; }
         boolean outOfMemory(IWindow c) { return false; }
-        boolean performHapticFeedback(int effect, boolean always) { return false; }
+        boolean performHapticFeedback(int effect, boolean always, boolean ime) { return false; }
+        void performHapticFeedbackAsync(int effect, boolean always, boolean ime) {}
     }
 
     /**
@@ -333,12 +335,18 @@ final class Windows {
     static final class Manager {
         private final IWindowSession local = Services.local(IWindowSession.class);
         IWindowSession openSession(IWindowSessionCallback c) { return local; }
-        boolean useBLAST() { return true; }
         boolean isInTouchMode(int display) { return true; }
         boolean hasNavigationBar(int display) { return false; }
         boolean getWindowInsets(int display, IBinder token, InsetsState out) { out.set(insets()); return false; }
-        Configuration attachWindowContextToDisplayArea(IBinder t, int type, int display, Bundle o) { return Display.configuration(); }
-        Configuration attachToDisplayContent(IBinder t, int display) { return Display.configuration(); }
+        WindowContextInfo attachWindowContextToDisplayArea(android.app.IApplicationThread a, IBinder t, int type, int display, Bundle o) {
+            return attachWindowContextToDisplayContent(a, t, display);
+        }
+        WindowContextInfo attachWindowContextToDisplayContent(android.app.IApplicationThread a, IBinder t, int display) {
+            return new WindowContextInfo(Display.configuration(), display);
+        }
+        WindowContextInfo attachWindowContextToWindowToken(android.app.IApplicationThread a, IBinder t, IBinder window) {
+            return attachWindowContextToDisplayContent(a, t, 0);
+        }
         void getInitialDisplaySize(int d, Point p) { p.set(Main.width, Main.height); }
         void getBaseDisplaySize(int d, Point p) { p.set(Main.width, Main.height); }
         int getInitialDisplayDensity(int d) { return Main.density; }

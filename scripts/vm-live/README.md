@@ -63,7 +63,7 @@ For a public test desktop with logs elsewhere, set a label on that test
 process only. Both the compatibility harness and standalone monitor use it.
 
 ```sh
-ANYOS_VM_PREVIEW_LABEL='AXE/Aegis' python3 tests/compat/axe_guest.py --aegis
+ANYOS_VM_PREVIEW_LABEL='AXE/Orbit' python3 tests/compat/axe_guest.py
 ```
 
 The label consists of a group and a run name separated by one slash.

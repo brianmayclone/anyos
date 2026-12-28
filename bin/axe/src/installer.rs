@@ -1,6 +1,7 @@
 //! Window that installs an APK opened in the Finder.
 extern crate alloc;
 use crate::apps::{self, Prepared};
+use crate::picture;
 use crate::running::Running;
 use crate::worker::{self, News, Order, Stage};
 use alloc::rc::Rc;
@@ -101,7 +102,7 @@ pub fn stopped(id: &str, reason: &str) {
     }
     let title = apps::find(id).map_or_else(|| String::from(t("Android App")), |app| app.title);
     let win = ui::Window::new_with_flags(&title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE);
-    let _dock = crate::dock_icon::publish(128, 128, &crate::play::icon_pixels(true));
+    let _dock = crate::dock_icon::publish(picture::SIDE, picture::SIDE, &picture::neutral());
     let v = ui::View::new();
     v.set_dock(ui::DOCK_FILL);
     let c = ui::theme::colors();

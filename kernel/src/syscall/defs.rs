@@ -392,10 +392,8 @@ pub const SYS_PROTECT_CODE: u32 = 636;
 
 // lxe - Linux Experience Extension
 pub const SYS_LXE_SPAWN: u32 = 710;
-pub const SYS_AXE_SPAWN: u32 = 715;
-pub const SYS_AXE_ACTIVITY: u32 = 716;
-pub const SYS_AXE_WINDOW: u32 = 717;
 pub const SYS_LXE_UNIX: u32 = 712;
+// 715 to 717 started Android programs in earlier versions. Do not use them again.
 
 // mxe - macOS Extensibility Experience
 pub const SYS_MXE_SPAWN: u32 = 727;

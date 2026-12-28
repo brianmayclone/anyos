@@ -177,6 +177,8 @@ fn acquire(
                 if retry_ms == 100 {
                     if preparing {
                         anyos_std::eprintln!("LXE prepares your Linux folder once. This can take a few minutes.");
+                    } else if response == "BUSY\tandroid" {
+                        anyos_std::eprintln!("Android is being unpacked. Waiting for it to finish.");
                     } else if response.contains("writer=") {
                         anyos_std::eprintln!("LXE is updating the Linux environment. Waiting for it to finish.");
                     } else {

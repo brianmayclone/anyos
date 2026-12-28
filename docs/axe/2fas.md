@@ -1,71 +1,47 @@
-# Test 2FAS Auth on AXE
+# 2FAS Auth on AXE
 
-**Use synthetic accounts only.** This experimental integration runs the
-[2FAS Auth 6.1.0 Android release](https://github.com/twofas/2fas-android/releases/tag/6.1.0)
-on the x86-64 AXE runtime. The Store downloads it directly from the
-publisher. The APK is distributed separately from the anyOS image and
-the F-Droid catalog. The launcher checks the pinned release digest and
-Android signer. The kernel checks the APK chunks before mapping native code.
+[2FAS Auth 6.1.0](https://github.com/twofas/2fas-android/releases/tag/6.1.0) shows the codes for
+signing in with a second factor. The Store downloads it from its publisher, because it is not in
+the F-Droid catalog. AXE checks the pinned digest and the publisher before it installs it.
 
-## Try the test profile
+AXE is in alpha testing. Keep the recovery codes of your accounts in another place too.
 
-1. Run `axe doctor` to check the installed runtime. Sign in with an ordinary
-   test account and open the Android section of App Store.
-2. Search for **2FAS Auth**, install the upstream package and choose **Open**.
-3. Complete onboarding without enabling cloud backup. Choose **+** and
-   **Enter the Secret Key manually**. Use only a public test fixture.
-4. Close the window normally. Wait for the AXE process to exit before
-   reopening the app. You can also run `axe open com.twofasapp` offline.
+## Try it
 
-Camera pairing, Google backup, hardware-backed keys, biometric authentication
-and recovery of personal accounts are outside the tested workflow.
+1. Search for **2FAS Auth** in the Android section of App Store, install it and choose **Open**.
+2. Go through the first pages. Choose **I'll take the risk, no backup**: the backup needs
+   Google Drive, which AXE does not have.
+3. Choose **Pair new service** and **Enter the Secret Key manually**.
 
-## What survives a restart
+For tests use a public secret, such as `GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ` from RFC 6238.
+The camera, the backup in Google Drive and unlocking by fingerprint were not tested.
 
-During a session the app uses a private RAM filesystem. On normal close,
-AXE waits for queued Android writes, checks two successive snapshots for
-agreement and sends application files and software keys over a dedicated
-pipe. The desktop host stages an AES-256-GCM encrypted profile before
-replacing the previous file. Its key is held by the anyOS keyring.
-The authentication data includes the user ID, package ID and APK digest.
+## Where the accounts are
 
-For a standard user the profile file is `~/.axe-store/AXEStore2.dat`.
-The RAM filesystem is limited to 8 MiB and 256 nodes. Caches and SQLite
-shared-memory indexes are excluded. The profile format has no migration
-support across APK digests or users. It offers no rollback protection.
-An interrupted session can lose all changes since the last clean close.
-Removing the app through the Store deletes its local profile.
+2FAS keeps its data like every other Android app, in a folder of its own that belongs to the user
+and that other apps cannot see. The keys of Android's key store are files in the same folder. There
+is no secure hardware behind them. Removing the app deletes everything.
 
-## Reproduce the checks
+## Accounts from the first versions of AXE
 
-Use a fresh 1024 × 768 English desktop with the stock German keyboard
-layout, QEMU with KVM, Pillow and an Internet connection for the first
-boot. Run from the repository root with a clean image containing AXE.
+The first versions of AXE kept the data of 2FAS in one sealed file, `~/.axe-store/AXEStore2.dat`,
+with its key in the keyring of anyOS. When 2FAS is opened for the first time after an update, AXE
+opens the file (`bin/axe/src/store_import.rs`) and the app takes over the keys and files
+(`Saved.java`). The sealed file and its key are deleted at the next start, once everything has
+arrived. A transfer that is cut off begins again. If the sealed file cannot be opened, 2FAS does
+not start and the file stays as it is.
+
+`tests/axe/saved/pack.py` makes such an archive from the data of a test run.
+
+## Test
 
 ```sh
-sh tests/axe/test_profile.sh
 python3 tests/compat/store_twofas.py --image build/anyos-uefi.img \
   --output build/axe/twofas-check --cold-restart
 ```
 
-The desktop test uses a disposable overlay and a public RFC 6238 fixture.
-It verifies the Store launch, pairing sheet, visible token row and
-authenticated restoration after reopening. The optional cold restart
-boots the same overlay again without external network access and checks
-the restored token row. The visual check detects rendered digits and does
-not compare their value. Screenshots stay in the selected output directory.
+The test installs 2FAS in a guest with network access, adds an invented account, opens the app
+again and looks for the line with the code, with `--cold-restart` also after a restart without a
+network. The pictures stay in the output folder.
 
 Track compatibility work in [issue #846](https://github.com/brianmayclone/anyos/issues/846).
-
-For offline error handling checks, supply a clean **raw** UEFI image and
-the official 6.1.0 APK. Install FATtools as described in the
-[compatibility VM guide](../compat-vms.md). The test verifies the APK hash
-and stages a private copy in a disposable overlay. It opens an empty profile
-as the guest administrator, tries a second writer, interrupts the Android
-process and blocks the staging path with a directory. Each failure must
-leave the previously saved profile usable.
-
-```sh
-python3 tests/compat/axe_profile_fault.py --image build/anyos-uefi.img \
-  --apk TwoFas-6.1.0-41.apk --output build/axe/twofas-faults
-```

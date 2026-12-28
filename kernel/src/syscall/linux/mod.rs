@@ -90,7 +90,6 @@ pub(crate) fn retain_proc_fd(file: u16, id: u32) -> bool {
     if file == kvm::FD { return kvm::retain(id); }
     #[cfg(target_arch = "x86_64")]
     if file == module_dev::FD { return crate::drivers::module::device::retain(id); }
-    if file == android::binder::FD { return android::binder::retain(id); }
     if file == mqueue::FD { return mqueue::retain(id); }
     if matches!(file, objects::UTS | objects::IPC) {
         objects::retain(file, id)
@@ -106,7 +105,6 @@ pub(crate) fn release_proc_fd(file: u16, id: u32) {
     if file == kvm::FD { return kvm::release(id); }
     #[cfg(target_arch = "x86_64")]
     if file == module_dev::FD { return crate::drivers::module::device::release(id); }
-    if file == android::binder::FD { return android::binder::release(id); }
     if file == mqueue::FD { return mqueue::release(id); }
     if matches!(file, objects::UTS | objects::IPC) {
         objects::release(file, id);
@@ -494,10 +492,8 @@ fn linux_u32_arg(value: u64) -> u32 {
     value as u32
 }
 
-mod android;
 mod names;
 pub(crate) use names::syscall_name;
-pub(super) use android::dispatch as dispatch_android;
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let args = [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9];

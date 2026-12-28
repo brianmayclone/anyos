@@ -16,6 +16,7 @@
 #include "stream.h"
 #include "textures.h"
 #include "transactions.h"
+#include "prepared.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -187,6 +188,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"front", "(I)V", (void *)host_front},
       {"network", "(I)V", (void *)host_network},
       {"mayRecord", "(Z)V", (void *)+[](JNIEnv *, jclass, jboolean yes) { axe_may_record(yes); }},
+      {"prepared", "()Z", (void *)+[](JNIEnv *, jclass) -> jboolean { return axe_prepared(); }},
       {"order", "([B)Z", (void *)host_order},
       {"ordered", "()[B", (void *)host_ordered},
       {"restart", "(ZII[B)V", (void *)host_restart}});

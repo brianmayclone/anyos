@@ -3,7 +3,7 @@
 
 build_a64.py OUTPUT [--ndk BIN | --musl]
 OUTPUT receives liba64.a, a64.h and the licenses. BIN is the bin folder of
-an Android NDK toolchain. With --musl the library is for static programs with
+the tools of build_android_kit.py. With --musl the library is for static programs with
 musl and contains its C++ library. Otherwise it is for this Linux host.
 """
 import argparse
@@ -161,7 +161,9 @@ def name(ndk=True, musl=False):
         files += [p for p in LLVM.rglob("*") if p.is_file()]
         files.append(ROOT / "system/mxe/libraries.py")
     command = [os.getenv("MXE_CLANG", "clang")] if musl else [os.getenv("CXX", "c++")]
-    compiler = "ndk" if ndk else subprocess.run([*command, "--version"], check=True, capture_output=True, text=True).stdout
+    if ndk:
+        import build_android_kit  # needs this module's neighbours
+    compiler = build_android_kit.name() if ndk else subprocess.run([*command, "--version"], check=True, capture_output=True, text=True).stdout
     return ("a64-musl-" if musl else "a64-") + key(Path(__file__), compiler, *sorted(files))
 
 

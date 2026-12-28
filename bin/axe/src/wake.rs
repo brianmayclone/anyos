@@ -14,7 +14,7 @@ const CLOSE_MS: u32 = 4_000;
 pub fn run(package: &str) -> Result<(), String> {
     // It runs, and gets its messages there.
     let Some(running) = Running::unseen(package) else { return Ok(()) };
-    let record = crate::apps::verified(package)?;
+    let record = running.installed()?;
     let _ = anyos_std::ui::window::compositor_channel();
     if !ui::init() {
         return Err("Display unavailable".into());
@@ -29,8 +29,9 @@ pub fn run(package: &str) -> Result<(), String> {
     fs::unlink(&endpoint);
     let listener = LxeStream::listen(&socket).map_err(|code| format!("Connection failed ({code})"))?;
     let args = format!(
-        "{BASE}/tree /home/axe-{}/{package} installed {socket} 420 800 160 {} +WAKE=1",
+        "{BASE}/tree /home/axe-{}/{package} installed:{} {socket} 420 800 160 {} +WAKE=1",
         process::getuid(),
+        record.parts,
         system(network())
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);

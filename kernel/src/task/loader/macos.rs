@@ -38,7 +38,7 @@ pub(crate) fn spawn_mac(
     argv.extend(args);
     #[cfg(target_arch = "x86_64")]
     return super::linux::load_and_run_with_args_x86_64(
-        MXE_HOST, &name, "", stdio, false, None, None, Some(MacStart { argv, envp }),
+        MXE_HOST, &name, "", stdio, Some(MacStart { argv, envp }),
     );
     #[cfg(not(target_arch = "x86_64"))]
     {

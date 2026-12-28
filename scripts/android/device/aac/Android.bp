@@ -1,0 +1,26 @@
+// AAC: two components for Android's list of codecs around FFmpeg, one plays and one records.
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_defaults {
+    name: "axe-aac",
+    defaults: [
+        "libcodec2_soft-defaults",
+        "libcodec2_soft_sanitize_all-defaults",
+    ],
+}
+
+cc_library_shared {
+    name: "libcodec2_soft_axe_aac",
+    defaults: ["axe-aac"],
+    srcs: ["Decoder.cpp"],
+    static_libs: ["libaxe_ffmpeg_aac_decoder"],
+}
+
+cc_library_shared {
+    name: "libcodec2_soft_axe_encaac",
+    defaults: ["axe-aac"],
+    srcs: ["Encoder.cpp"],
+    static_libs: ["libaxe_ffmpeg_aac_encoder"],
+}

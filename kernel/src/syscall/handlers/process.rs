@@ -1271,63 +1271,6 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
     }
 }
 
-/// Start a protected AXE runtime image. No native environment, PTY
-/// transformations or extra file descriptors are passed to an activity.
-pub fn sys_axe_spawn(path_ptr: u64, args_ptr: u64, input: u32, output: u32) -> u32 {
-    let Some(path) = read_user_str_safe(path_ptr) else { return u32::MAX };
-    let path = alloc::string::String::from(path);
-    let args = if args_ptr == 0 { "" } else {
-        let Some(args) = read_user_str_safe(args_ptr) else { return u32::MAX };
-        args
-    };
-    if args.len() > 256 || input == u32::MAX || output == u32::MAX || (input != 0 && input == output) {
-        return u32::MAX;
-    }
-    let (own, _held) = crate::task::loader::SpawnStdio::of_caller();
-    let stdio = crate::task::loader::SpawnStdio {
-        stdin_pipe: if input == 0 { own.stdin_pipe } else { input },
-        stdout_pipe: if output == 0 { own.stdout_pipe } else { output },
-        pty_id: if input == 0 && output == 0 { own.pty_id } else { 0 },
-        files: if output == 0 { own.files } else { [None; 2] },
-        errors_pty: if output == 0 { own.errors_pty } else { 0 },
-    };
-    crate::task::loader::spawn_android(&path, &alloc::string::String::from(args), stdio, None, None).unwrap_or(u32::MAX)
-}
-
-/// Start the fixed activity host. The request names a system package, never
-/// a host executable, writable mapping or arbitrary filesystem path.
-pub fn sys_axe_activity(package: u64, offset: u32, len: u32, input: u32, output: u32) -> u32 {
-    if input == output || [input, output].iter().any(|&p| p == 0 || p == u32::MAX) {
-        return u32::MAX;
-    }
-    let Some(name) = read_user_str_safe(package) else { return u32::MAX };
-    let name = alloc::string::String::from(name);
-    let streams = crate::task::loader::SpawnStdio {
-        stdin_pipe: input, stdout_pipe: output, ..crate::task::loader::SpawnStdio::NONE
-    };
-    crate::task::loader::spawn_android(
-        "/System/axe/system/bin/activity", "", streams, Some((&name, offset, len)), None,
-    ).unwrap_or(u32::MAX)
-}
-
-/// Only the system runtime can launch an Android framework window.
-/// Userspace selects a registered package by ID, never by executable path.
-pub fn sys_axe_window(input: u32, frames: u32, id: u64, notices: u64) -> u32 {
-    let Some(package) = read_user_str_safe(id).map(alloc::string::String::from) else {
-        return u32::MAX;
-    };
-    if !crate::task::abi::valid_android_package(&package) {
-        return u32::MAX;
-    }
-    let Some(files) = crate::task::scheduler::InheritedFiles::axe_window(input, frames, notices) else {
-        return u32::MAX;
-    };
-    crate::task::loader::spawn_android(
-        "/System/axe/system/bin/linker64", &alloc::format!("/system/bin/axe-runtime {}", package),
-        crate::task::loader::SpawnStdio::NONE, None, Some(files),
-    ).unwrap_or(u32::MAX)
-}
-
 /// Start a macOS program in the MXE host. Both blocks hold strings that end
 /// with NUL: the host's arguments (program first) and its environment.
 pub fn sys_mxe_spawn(args_ptr: u64, args_len: u64, env_ptr: u64, env_len: u64) -> u32 {

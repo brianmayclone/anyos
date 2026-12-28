@@ -2,8 +2,8 @@
 // mount, process and IPC namespace, the Android tree read-only, the app's
 // data as the only writable directory. Static, so it needs no libraries.
 //   enter TREE DATA APK SOCKET WIDTH HEIGHT DENSITY [NAME=VALUE...]
-// APK is a path, or "installed" or "staged" for the account's own copy of
-// the package named by DATA: anyOS passes at most 255 bytes of arguments.
+// APK is a path, or "installed:N" or "staged:N" for the account's copy of
+// the package named by DATA. N counts the checked APKs after the base.
 // With +COMPILE=... it does not start the app, but compiles it, see ahead.h.
 // SOCKET is the window's listening socket, or "-" to only report messages.
 #define _GNU_SOURCE
@@ -179,6 +179,23 @@ static void log_to_stderr(void) {
   _exit(0);
 }
 
+// Keep the count in step with MAX_APKS in apps.rs. It excludes the base.
+static int package_source(const char* source, const char** kind, int* parts) {
+  *parts = 0;
+  *kind = NULL;
+  if (!strncmp(source, "installed:", 10)) *kind = "apk";
+  else if (!strncmp(source, "staged:", 7)) *kind = "new";
+  else return *source == '/' || !strcmp(source, "-");
+  const char* count = strchr(source, ':') + 1;
+  if (!*count) return 0;
+  for (; *count; count++) {
+    if (*count < '0' || *count > '9') return 0;
+    *parts = 10 * *parts + (*count - '0');
+    if (*parts >= 200) return 0;
+  }
+  return 1;
+}
+
 int main(int argc, char** argv) {
   if (argc < 8) return 64;
   umask(0);  // Every mode below is meant literally.
@@ -191,9 +208,11 @@ int main(int argc, char** argv) {
   memcpy(user, data, end - data);
   user[end - data] = 0;
   static char own[512];
-  const char* kind = !strcmp(apk, "installed") ? "apk" : !strcmp(apk, "staged") ? "new" : NULL;
+  int parts = 0;
+  const char* kind = NULL;
+  if (!package_source(apk, &kind, &parts)) return 64;
   if (kind) {
-    snprintf(own, sizeof own, "%s/.apps%s.%s", user, end, kind);
+    if (snprintf(own, sizeof own, "%s/.apps%s.%s", user, end, kind) >= (int)sizeof own) return 64;
     apk = own;
   }
   // An administrator's app runs as somebody else, who has to pass through.
@@ -286,17 +305,18 @@ int main(int argc, char** argv) {
   if (symlink("/data/media/0", AT("/sdcard"))) die(path);
   file(AT("/app/base.apk"));
   attach(OLD(apk), path, MS_RDONLY | MS_NOSUID | MS_NODEV);
-  // Further parts of the app lie beside it, numbered from 1.
-  int parts = 0;
-  for (struct stat s; ; parts++) {
+  // Mount exactly the set selected during verification. A missing part is fatal.
+  for (int i = 1; i <= parts; i++) {
+    struct stat s;
     char name[32];
-    if (snprintf(from, sizeof from, "/oldroot%s.%d", apk, parts + 1) >= (int)sizeof from || lstat(from, &s)) break;
-    if (!S_ISREG(s.st_mode)) die(from);
-    snprintf(name, sizeof name, "/app/part%d.apk", parts + 1);
+    if (snprintf(from, sizeof from, "/oldroot%s.%d", apk, i) >= (int)sizeof from) return 64;
+    if (lstat(from, &s) || !S_ISREG(s.st_mode)) die(from);
+    snprintf(name, sizeof name, "/app/part%d.apk", i);
     file(AT(name));
     attach(from, path, MS_RDONLY | MS_NOSUID | MS_NODEV);
   }
-  const char* code = ahead_result("/oldroot", apk);
+  // An old compilation is not part of the verified APK set.
+  const char* code = kind ? NULL : ahead_result("/oldroot", apk);
   if (compile) {
     snprintf(from, sizeof from, "/oldroot%s.oat.new", apk);
     code = from;

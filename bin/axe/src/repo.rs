@@ -2,7 +2,7 @@
 //! digest, manifest package ID and expected signing certificate of each APK.
 extern crate alloc;
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
-use anyos_std::json::Value;
+use anyos_std::{i18n::t, json::Value};
 use libaxe::{Source, SOURCES, UPSTREAM};
 use libtls::crypto::sha256::sha256;
 use libzip::zip::ZipReader;
@@ -226,6 +226,18 @@ fn icon_of(id: &str, icons: &Value, source: &Source) -> Option<String> {
     languages.sort_unstable_by_key(|language| (*language != "en-US", *language != "en", *language));
     languages.iter().find_map(|language| icon_row(id, &icons[*language], source))
 }
+/// Apps that are of no use without web pages, which Android apps cannot show in
+/// anyOS yet. Found by starting them, see docs/axe/apps.md. The Store says so
+/// before anybody installs one.
+fn needs_web_pages(id: &str) -> bool {
+    include_str!("web_pages.txt").lines().any(|known| known == id)
+}
+fn about(id: &str, summary: &str) -> String {
+    if needs_web_pages(id) {
+        return format!("{} {summary}", t("Does not work yet: this app needs web pages."));
+    }
+    summary.into()
+}
 fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
     let meta = &doc["metadata"];
     let title = meta["name"]["en-US"].as_str().unwrap_or(id);
@@ -266,7 +278,7 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
         best[translated as usize] = Some(Package {
             id: id.into(),
             title: clean(title, 80),
-            summary: clean(summary, 180),
+            summary: clean(&about(id, summary), 240),
             version: clean(m["versionName"].as_str()?, 32),
             code: number,
             icon: icon_of(id, &meta["icon"], source),

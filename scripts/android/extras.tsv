@@ -1,0 +1,12 @@
+path	source	part	version	license
+annotation/src	platform/frameworks/support	annotation/annotation/src	4b44e717d29715b0b7c9700d763cdd8c9e513b32	Apache-2.0
+annotation-experimental/src	platform/frameworks/support	annotation/annotation-experimental/src	4b44e717d29715b0b7c9700d763cdd8c9e513b32	Apache-2.0
+window/core/java	platform/frameworks/support	window/extensions/core/core/src/main/java	e4e37da1fc9fea3d3bc68b22206b4a3b801e002a	Apache-2.0
+window/extensions/java	platform/frameworks/support	window/extensions/extensions/src/main/java	e4e37da1fc9fea3d3bc68b22206b4a3b801e002a	Apache-2.0
+window/sidecar/java	platform/frameworks/support	window/sidecar/sidecar/src/main/java	5c82cf22b080223fce389b7b1b0c12b12e87cb98	Apache-2.0
+vintf	platform/test/vts-testcase/hal	treble/vintf/libvts_vintf_test_common	refs/tags/android-14.0.0_r75	Apache-2.0
+audio	device/generic/goldfish	audio	refs/tags/android-14.0.0_r75	Apache-2.0
+debug	device/generic/goldfish	libdebug	refs/tags/android-14.0.0_r75	Apache-2.0
+clikt	https://github.com/ajalt/clikt/archive/69bf8471f20cb20d5ac9611f61dbcd84e88e23c1.tar.gz	clikt/src	-	Apache-2.0
+trove	https://repo1.maven.org/maven2/org/jetbrains/intellij/deps/trove4j/1.0.20200330/trove4j-1.0.20200330-sources.jar	.	2e0174e80b989eb5deafcfb77407c908a0abe1f67a80306f98aeca63246e5481	LGPL-2.1-or-later
+ffmpeg	third_party/ffmpeg/ffmpeg-8.1.4.tar.xz	files.txt	8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac	LGPL-2.1-or-later

@@ -43,18 +43,18 @@ final class Closing {
     private static void pause(Activities.Record r) {
         if (r.state != Activities.State.RESUMED) return;
         r.state = Activities.State.PAUSING;
-        Activities.run(r, PauseActivityItem.obtain(false, true, 0, false, false));
+        Activities.run(r, PauseActivityItem.obtain(r.token, false, true, 0, false, false));
     }
     private static void stop(Activities.Record r) {
         if (r.state != Activities.State.PAUSING) return;
         r.state = Activities.State.STOPPED;
-        Activities.run(r, StopActivityItem.obtain(0));
+        Activities.run(r, StopActivityItem.obtain(r.token, 0));
     }
     private static void destroy(Activities.Record r) {
         if (r.state == Activities.State.DESTROYED) return;
         r.finishing = true;
         r.state = Activities.State.DESTROYED;
-        Activities.run(r, DestroyActivityItem.obtain(true, 0));
+        Activities.run(r, DestroyActivityItem.obtain(r.token, true, 0));
     }
 
     /** Go on when the threads of the app have hardly worked for a while. */

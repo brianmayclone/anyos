@@ -1,5 +1,6 @@
 use crate::config::LxeConfig;
 use crate::daemon;
+use crate::deletion;
 use crate::package::{
     install_package, install_resolved_plan, package_installed, prepare_bootstrap_plan,
     InstallProgress, InstallProgressObserver,
@@ -272,7 +273,7 @@ pub fn delete_rootfs(
     }
     let _lease = daemon::acquire_write(config, "manager-delete")?;
     publish(sink, 10, 1, 3, "Preparing removal", &config.rootfs, 0, 0, 0);
-    delete_recursive(&config.rootfs);
+    let left = deletion::empty(&config.rootfs);
     publish(
         sink,
         80,
@@ -298,6 +299,9 @@ pub fn delete_rootfs(
     );
     daemon::sync_rootfs();
     fs::sync();
+    if left != 0 {
+        return Err(format!("{left} files of Linux could not be deleted."));
+    }
     publish(
         sink,
         100,
@@ -444,35 +448,4 @@ fn scan_tree(path: &str, files: &mut u32, dirs: &mut u32, bytes: &mut u64, depth
             *bytes = bytes.saturating_add(file_size(&child) as u64);
         }
     }
-}
-
-fn delete_recursive(path: &str) {
-    let mut dir_buf = [0u8; 64 * 96];
-    let count = fs::readdir(path, &mut dir_buf);
-    if count == u32::MAX {
-        let _ = fs::unlink(path);
-        return;
-    }
-    let max = (count as usize).min(dir_buf.len() / 64);
-    for idx in 0..max {
-        let off = idx * 64;
-        let entry_type = dir_buf[off];
-        let name_len = (dir_buf[off + 1] as usize).min(56);
-        if name_len == 0 {
-            continue;
-        }
-        let Ok(name) = core::str::from_utf8(&dir_buf[off + 8..off + 8 + name_len]) else {
-            continue;
-        };
-        if name == "." || name == ".." {
-            continue;
-        }
-        let child = format!("{}/{}", path, name);
-        if entry_type as u32 == FS_TYPE_DIRECTORY {
-            delete_recursive(&child);
-        } else {
-            let _ = fs::unlink(&child);
-        }
-    }
-    let _ = fs::unlink(path);
 }

@@ -7,6 +7,7 @@ import android.content.pm.*;
 import android.content.res.CompatibilityInfo;
 import android.os.*;
 import android.util.Log;
+import android.window.ActivityWindowInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -97,7 +98,7 @@ final class Activities {
             if (Packages.enabled(p.info) && p.info.processName.equals(Processes.name())) providers.add(p.info);
         providers.sort((a, b) -> Integer.compare(b.initOrder, a.initOrder));
         long now = SystemClock.elapsedRealtime();
-        thread.bindApplication(Processes.name(), Packages.code(), null, null,
+        thread.bindApplication(Processes.name(), Packages.code(), null, null, false,
                 ProviderInfoList.fromList(providers), null, null, null, null, null, 0, false, false,
                 false, false, Display.configuration(), CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO,
                 new HashMap<String, IBinder>(), new Bundle(), Build.SERIAL, null, null, Compat.disabled(Packages.app.targetSdkVersion), null,
@@ -106,9 +107,9 @@ final class Activities {
 
     static void run(Record r, ActivityLifecycleItem state, ClientTransactionItem... items) {
         try {
-            ClientTransaction t = ClientTransaction.obtain(thread, r.token);
-            for (ClientTransactionItem i : items) t.addCallback(i);
-            if (state != null) t.setLifecycleStateRequest(state);
+            ClientTransaction t = ClientTransaction.obtain(thread);
+            for (ClientTransactionItem i : items) t.addTransactionItem(i);
+            if (state != null) t.addTransactionItem(state);
             IApplicationThread to = r.process == null ? thread : Processes.existing(r.process);
             if (to != null) to.scheduleTransaction(t);
         } catch (RemoteException e) {
@@ -131,10 +132,10 @@ final class Activities {
         ArrayList<ResultInfo> results = r.results;
         r.results = null;
         r.config = Display.configuration();
-        run(r, ResumeActivityItem.obtain(true, false), LaunchActivityItem.obtain(r.intent, System.identityHashCode(r),
+        run(r, ResumeActivityItem.obtain(r.token, true, false), LaunchActivityItem.obtain(r.token, r.intent, System.identityHashCode(r),
                 r.info, r.config, new android.content.res.Configuration(), 0, Packages.app.packageName, null,
-                ActivityManager.PROCESS_STATE_TOP, r.saved, null, results, null, r.options, true, null,
-                r.assist, r.process == null ? controller : null, r.shareable, false, null));
+                ActivityManager.PROCESS_STATE_TOP, r.saved, null, results, null, r.options == null ? null : r.options.getSceneTransitionInfo(), true, null,
+                r.assist, r.process == null ? controller : null, r.shareable, false, null, new Binder(), new ActivityWindowInfo()));
     }
 
     /** Bring the top record to the foreground and stop the ones it covers. */
@@ -147,12 +148,12 @@ final class Activities {
             if (r.finishing) {
                 if (r.state != State.DESTROYED) {
                     r.state = State.DESTROYED;
-                    run(r, DestroyActivityItem.obtain(true, 0));
+                    run(r, DestroyActivityItem.obtain(r.token, true, 0));
                 }
                 stack.remove(r);
             } else if (r.state == State.RESUMED) {
                 r.state = State.PAUSING;
-                run(r, PauseActivityItem.obtain(false, true, 0, false, false));
+                run(r, PauseActivityItem.obtain(r.token, false, true, 0, false, false));
             }
         }
         if (top == null && Gate.here()) { Screen.hide(); return; }
@@ -171,10 +172,10 @@ final class Activities {
             android.content.res.Configuration now = Display.configuration();
             now.seq = configSeq;
             if (anew(top, now) != 0) items.add(relaunch(top, now));
-            if (top.results != null) items.add(ActivityResultItem.obtain(top.results));
+            if (top.results != null) items.add(ActivityResultItem.obtain(top.token, top.results));
             top.results = null;
             top.state = State.RESUMED;
-            run(top, ResumeActivityItem.obtain(true, false), items.toArray(new ClientTransactionItem[0]));
+            run(top, ResumeActivityItem.obtain(top.token, true, false), items.toArray(new ClientTransactionItem[0]));
         }
         if (focused) foremost(top);
         main.removeCallbacks(stopHidden);
@@ -188,7 +189,7 @@ final class Activities {
             if (top == null || transparent(top.info)) return;
             for (Record r : stack) if (r != top && r.state == State.PAUSING) {
                 r.state = State.STOPPED;
-                run(r, StopActivityItem.obtain(0));
+                run(r, StopActivityItem.obtain(r.token, 0));
             }
         }
     };
@@ -306,7 +307,7 @@ final class Activities {
         if (Processes.first()) {
             // The user is done with it. An error while it cleans up is no news.
             if (shown && (Closing.begun() || top() == null)) quit(0);
-            Host.send(Host.FAILED, text);
+            Host.send(Host.FAILED, Misc.WebViews.missed ? Host.NO_WEB_VIEW : text);
             return;
         }
         Bundle b = new Bundle();
@@ -384,9 +385,9 @@ final class Activities {
     private static Record foremost;
     private static void foremost(Record r) {
         if (r == foremost) return;
-        if (foremost != null && foremost.state != State.DESTROYED) run(foremost, null, TopResumedActivityChangeItem.obtain(false));
+        if (foremost != null && foremost.state != State.DESTROYED) run(foremost, null, TopResumedActivityChangeItem.obtain(foremost.token, false));
         foremost = r;
-        if (r != null) run(r, null, TopResumedActivityChangeItem.obtain(true));
+        if (r != null) run(r, null, TopResumedActivityChangeItem.obtain(r.token, true));
     }
 
     /** Changes that need a new start of the activity: another language or look that it does not handle itself. */
@@ -397,8 +398,8 @@ final class Activities {
     private static ClientTransactionItem relaunch(Record r, android.content.res.Configuration c) {
         int changes = anew(r, c);
         r.config = c;
-        return android.app.servertransaction.ActivityRelaunchItem.obtain(null, null, changes,
-                new android.util.MergedConfiguration(c, new android.content.res.Configuration()), false);
+        return android.app.servertransaction.ActivityRelaunchItem.obtain(r.token, null, null, changes,
+                new android.util.MergedConfiguration(c, new android.content.res.Configuration()), false, new ActivityWindowInfo());
     }
 
     /** The size of the window, the language or the look is another one. */
@@ -406,8 +407,8 @@ final class Activities {
         android.content.res.Configuration c = Display.configuration();
         c.seq = ++configSeq;
         try {
-            ClientTransaction t = ClientTransaction.obtain(thread, null);
-            t.addCallback(ConfigurationChangeItem.obtain(c, 0));
+            ClientTransaction t = ClientTransaction.obtain(thread);
+            t.addTransactionItem(ConfigurationChangeItem.obtain(c, 0));
             thread.scheduleTransaction(t);
             synchronized (Activities.class) {
                 for (Record r : stack) if (r.state != State.LAUNCHING && r.state != State.DESTROYED) {
@@ -415,9 +416,9 @@ final class Activities {
                     if (r == top()) Log.i("AXE", "resize handled=" + Integer.toHexString(handled));
                     if (anew(r, c) == 0) {
                         r.config = c;
-                        run(r, null, ActivityConfigurationChangeItem.obtain(new android.content.res.Configuration(c)));
+                        run(r, null, ActivityConfigurationChangeItem.obtain(r.token, new android.content.res.Configuration(c), new ActivityWindowInfo()));
                     } else if (r.state == State.RESUMED) {
-                        run(r, ResumeActivityItem.obtain(false, false), relaunch(r, c));
+                        run(r, ResumeActivityItem.obtain(r.token, false, false), relaunch(r, c));
                     }  // Others follow when they come to the front.
                 }
             }
@@ -465,7 +466,7 @@ final class Activities {
                     || ((flags & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0 && single))) {
                 for (int i = stack.indexOf(existing) + 1; i < stack.size(); i++) stack.get(i).finishing = true;
                 existing.intent = intent;
-                run(existing, null, NewIntentItem.obtain(referrers(intent), atTop));
+                run(existing, null, NewIntentItem.obtain(existing.token, referrers(intent), atTop));
                 main.post(Activities::settle);
                 return ActivityManager.START_DELIVERED_TO_TOP;
             }
@@ -475,7 +476,7 @@ final class Activities {
                 stack.remove(existing);
                 stack.add(existing);
                 existing.intent = intent;
-                run(existing, null, NewIntentItem.obtain(referrers(intent), false));
+                run(existing, null, NewIntentItem.obtain(existing.token, referrers(intent), false));
                 main.post(Activities::settle);
                 return ActivityManager.START_SUCCESS;
             }
@@ -829,7 +830,8 @@ final class Activities {
         boolean unbindService(IServiceConnection s) { return Components.unbind(s); }
         void publishService(IBinder t, Intent i, IBinder s) { Components.publish(t, i, s); }
         void unbindFinished(IBinder t, Intent i, boolean rebind) {}
-        void serviceDoneExecuting(IBinder t, int type, int start, int result) {}
+        void serviceDoneExecuting(IBinder t, int type, int start, int result, Intent i) {}
+        int checkPermissionForDevice(String p, int pid, int uid, int device) { return checkPermission(p, pid, uid); }
         void setServiceForeground(ComponentName n, IBinder t, int id, Notification note, int flags, int type) {
             if (note != null && id != 0) Notices.post(null, id, note, true);
         }
@@ -915,6 +917,7 @@ final class Activities {
         int getPackageProcessState(String p, String c) { return ActivityManager.PROCESS_STATE_TOP; }
         int getUidProcessState(int uid, String c) { return ActivityManager.PROCESS_STATE_TOP; }
         int checkUriPermission(android.net.Uri u, int pid, int uid, int mode, int user, IBinder t) { return 0; }
+        int checkContentUriPermissionFull(android.net.Uri u, int pid, int uid, int mode, int user) { return 0; }
         ParceledListSlice getUriPermissions(String p, boolean in, boolean own) { return ParceledListSlice.emptyList(); }
         IBinder getUriPermissionOwnerForActivity(IBinder t) { return new Binder(); }
         String getProviderMimeType(android.net.Uri u, int user) { return null; }

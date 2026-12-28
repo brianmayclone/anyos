@@ -1,7 +1,7 @@
 //! Linux non-real-time scheduling. Both ABIs use a single signed int
 //! for sched_param. The native scheduler owns the per-thread policy.
 use super::*;
-use crate::task::abi::{AbiPersonality, LINUX_MAX_USER_PRIORITY};
+use crate::task::abi::LINUX_MAX_USER_PRIORITY;
 use crate::task::scheduler::{self, LinuxSchedule, LinuxScheduleError};
 
 const OTHER: i32 = 0;
@@ -61,21 +61,16 @@ fn set_policy(tid: u32, policy: Option<i32>, priority: i32) -> u64 {
 }
 
 /// Nice values of Linux and macOS programs. 0 is the priority that they start
-/// with, the same as that of native programs, and nothing is above it. Android
-/// marks its foreground work with values below 0, so there 80 is the middle.
+/// with, the same as that of native programs, and nothing is above it.
 pub(super) fn native_priority(nice: i32) -> u8 {
-    if nice <= 0 && !android() {
+    if nice <= 0 {
         return LINUX_MAX_USER_PRIORITY;
     }
     (80 - nice).clamp(1, i32::from(LINUX_MAX_USER_PRIORITY)) as u8
 }
 
 fn nice(priority: u8) -> i32 {
-    (80 - i32::from(priority)).clamp(if android() { -20 } else { 0 }, 19)
-}
-
-pub(super) fn android() -> bool {
-    scheduler::current_thread_abi() == AbiPersonality::AndroidX86_64
+    (80 - i32::from(priority)).clamp(0, 19)
 }
 
 fn attributes(pid: i32) -> Result<(u32, i32), u64> {

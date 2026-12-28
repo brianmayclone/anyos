@@ -13,7 +13,7 @@ pub struct Source {
 
 pub const SOURCES: [Source; 1] = [Source {
     program: "/System/bin/axe",
-    needs: "/System/axe/system/lib64/libart.so",
+    needs: "/System/share/axe/android.list",
     update: "axe update",
     list: "axe refresh",
 }];

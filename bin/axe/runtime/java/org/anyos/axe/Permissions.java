@@ -92,7 +92,11 @@ final class Permissions {
         p.protectionLevel = dangerous(name) ? PermissionInfo.PROTECTION_DANGEROUS : PermissionInfo.PROTECTION_NORMAL;
         return p;
     }
-    int getPermissionFlags(String name, String permission, int user) { return 0; }
-    boolean shouldShowRequestPermissionRationale(String name, String permission, int user) { return false; }
-    boolean isPermissionRevokedByPolicy(String name, String permission, int user) { return false; }
+    int checkPermission(String name, String permission, String device, int user) {
+        return Packages.manager.checkPermission(permission, name, user);
+    }
+    int checkUidPermission(int uid, String permission, int device) { return Packages.manager.checkUidPermission(permission, uid); }
+    int getPermissionFlags(String name, String permission, String device, int user) { return 0; }
+    boolean shouldShowRequestPermissionRationale(String name, String permission, int device, int user) { return false; }
+    boolean isPermissionRevokedByPolicy(String name, String permission, int device, int user) { return false; }
 }

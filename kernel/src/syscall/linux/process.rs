@@ -1302,7 +1302,7 @@ pub(super) fn linux_setpriority(which: u64, who: i32, prio: i32) -> u64 {
             // Linux takes a value out of range as the nearest one in it.
             let wanted = scheduling::native_priority(prio.clamp(-20, 19));
             // Only an administrator raises a priority.
-            if !scheduling::android() && crate::task::scheduler::current_thread_uid() != 0
+            if crate::task::scheduler::current_thread_uid() != 0
                 && crate::task::scheduler::thread_priority(tid).is_some_and(|now| wanted > now.min(crate::task::abi::LINUX_MAX_USER_PRIORITY))
             {
                 return linux_err(EACCES);

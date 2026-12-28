@@ -242,6 +242,25 @@ final class Keystore {
         }
     }
 
+    /** An AES key for GCM that the app made under another key store, see Saved. */
+    static void adopt(String alias, long created, byte[] secret) {
+        KeyDescriptor d = new KeyDescriptor();
+        d.domain = Domain.APP;
+        d.alias = alias;
+        Entry e = Level.entry(d, new KeyParameter[] {
+                parameter(Tag.ALGORITHM, KeyParameterValue.algorithm(Algorithm.AES)),
+                parameter(Tag.KEY_SIZE, KeyParameterValue.integer(secret.length * 8)),
+                parameter(Tag.PURPOSE, KeyParameterValue.keyPurpose(KeyPurpose.ENCRYPT)),
+                parameter(Tag.PURPOSE, KeyParameterValue.keyPurpose(KeyPurpose.DECRYPT)),
+                parameter(Tag.BLOCK_MODE, KeyParameterValue.blockMode(BlockMode.GCM)),
+                parameter(Tag.PADDING, KeyParameterValue.paddingMode(PaddingMode.NONE)),
+                parameter(Tag.MIN_MAC_LENGTH, KeyParameterValue.integer(128)),
+                parameter(Tag.NO_AUTH_REQUIRED, KeyParameterValue.boolValue(true))}, KeyOrigin.GENERATED);
+        e.secret = secret;
+        e.time = created;
+        Level.store(e);
+    }
+
     static final class Level {
         void deleteKey(KeyDescriptor d) { remove(d); }
 
@@ -320,7 +339,7 @@ final class Keystore {
         }
         @SuppressWarnings("deprecation")
         private static byte[] certificate(KeyPair pair, KeyParameter[] list, boolean rsa) throws GeneralSecurityException {
-            com.android.org.bouncycastle.x509.X509V3CertificateGenerator g = new com.android.org.bouncycastle.x509.X509V3CertificateGenerator();
+            com.android.internal.org.bouncycastle.x509.X509V3CertificateGenerator g = new com.android.internal.org.bouncycastle.x509.X509V3CertificateGenerator();
             byte[] subject = blob(list, Tag.CERTIFICATE_SUBJECT), serial = blob(list, Tag.CERTIFICATE_SERIAL);
             javax.security.auth.x500.X500Principal name = subject == null
                     ? new javax.security.auth.x500.X500Principal("CN=fake") : new javax.security.auth.x500.X500Principal(subject);

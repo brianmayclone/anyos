@@ -208,9 +208,6 @@ pub(crate) fn dispatch_inner(
         SYS_LOCAL_ONLY => handlers::sys_local_only(arg1 as u32),
         SYS_TCP_LISTEN_LOCAL => handlers::sys_tcp_listen_local(arg1 as u32, arg2 as u32),
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
-        SYS_AXE_WINDOW => handlers::sys_axe_window(arg1 as u32, arg2 as u32, arg3, arg4),
-        SYS_AXE_ACTIVITY => handlers::sys_axe_activity(arg1, arg2 as u32, arg3 as u32, arg4 as u32, arg5 as u32),
-        SYS_AXE_SPAWN => handlers::sys_axe_spawn(arg1, arg2, arg3 as u32, arg4 as u32),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2, arg3 as u32),
         SYS_WXE_ADOPT => handlers::sys_wxe_adopt(arg1),
@@ -792,12 +789,6 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
         let abi = crate::task::scheduler::current_thread_abi();
-        if abi == crate::task::abi::AbiPersonality::AndroidX86_64 {
-            // No signal delivery follows here that could restart a call.
-            let result = linux::dispatch_android(regs);
-            let restart = [linux::ERESTARTSYS, linux::ERESTARTNOINTR].map(|e| -(e as i64) as u64);
-            return if restart.contains(&result) { -4i64 as u64 } else { result }; // EINTR
-        }
         if abi == crate::task::abi::AbiPersonality::MacX86_64 {
             let result = macos::dispatch(regs);
             return handlers::deliver_pending_signal_linux64(regs, result);

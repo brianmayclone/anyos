@@ -637,6 +637,10 @@ impl File {
             let mut buf = [0u8; PATH_MAX + 1];
             prepare_path(path, &mut buf);
             let raw = syscall3(SYS_OPEN, buf.as_ptr() as u64, flags as u64, 0);
+            // It may work the second time, for example when a lock got free.
+            if raw as i32 >= 0 {
+                return Ok(File { fd: raw as u32 });
+            }
             return Err(error::Error::from_errno(-(raw as i32) as u32));
         }
         Ok(File { fd })

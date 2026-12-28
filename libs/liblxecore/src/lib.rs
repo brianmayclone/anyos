@@ -67,6 +67,8 @@ mod package;
 mod apt_index;
 #[cfg(not(feature = "host"))]
 mod staging;
+#[cfg_attr(feature = "host", allow(dead_code))]
+mod deletion;
 #[cfg(not(feature = "host"))]
 mod rootfs;
 #[cfg(all(test, feature = "host"))]

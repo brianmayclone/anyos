@@ -1,7 +1,7 @@
 //! Only supported launch profiles have Finder entries. Keep the executable
 //! and metadata independent of both catalog strings and APK contents.
 use crate::session::Accepted;
-use super::{directory, info, read, Result, AEGIS, TWO_FAS};
+use super::{directory, info, read};
 use anyos_std::{format, fs, println, process, String, Vec};
 
 const LAUNCHER: &str = "/System/bin/axelaunch";
@@ -22,26 +22,6 @@ fn applications(store: &str) -> Option<String> {
 /// entry has no other rights. The user is asked at the first start. The camera
 /// and the microphone need consent for every recording as well.
 const RIGHTS: &str = "capabilities=filesystem,network,audio,camera,display,dll,event,thread,pipe,shm,process";
-
-fn metadata(id: &str) -> Option<(&'static str, String)> {
-    let (name, version) = match id {
-        TWO_FAS => ("2FAS Auth", "6.1.0"),
-        AEGIS => ("Aegis", "3.4.3"),
-        _ => {
-            let g = super::game::find(id)?;
-            (g.title, g.version)
-        }
-    };
-    Some((name,format!("id=org.anyos.axe.{id}\nname={name}\nexec=Launch\nversion={version}\n{RIGHTS}\naxe_package={id}\n")))
-}
-
-fn icon(id: &str) -> Vec<u8> {
-    ico(&if super::game::find(id).is_some() {
-        crate::play::game_icon()
-    } else {
-        crate::play::icon_pixels(true)
-    })
-}
 
 /// One 128 px, 32 bit bottom-up icon with a one-bit transparency mask.
 fn ico(pixels: &[u8]) -> Vec<u8> {
@@ -227,7 +207,7 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>,
         return Err(FAILED.into());
     }
     let entry = format!("{stage}/Launch");
-    let icon = pixels.map_or_else(|| ico(&crate::play::icon_pixels(true)), ico);
+    let icon = pixels.map_or_else(|| ico(&crate::picture::neutral()), ico);
     if fs::write_bytes(&entry, &launcher).is_ok()
         && fs::chmod(&entry, 0xF11) == 0
         && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
@@ -243,11 +223,6 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>,
     Err(FAILED.into())
 }
 
-fn owned(path: &str, meta: &str) -> bool {
-    info(path).is_some_and(|s| s[0] == 1 && s[2] & 1 == 0)
-        && read(&format!("{path}/Info.conf"), INFO).is_ok_and(|bytes| bytes == meta.as_bytes())
-}
-
 fn clear(path: &str) {
     for name in BUNDLE_FILES {
         let _ = fs::unlink(&format!("{path}/{name}"));
@@ -261,60 +236,4 @@ fn registered(entry: &str) {
     if entry.ends_with(".app") && !libopen::registry::refresh(entry) {
         println!("AXE_ENTRY_UNLISTED {}", entry);
     }
-}
-
-pub(super) fn remove(store: &str, id: &str) {
-    let (Some(dir), Some((name, meta))) = (applications(store), metadata(id)) else {
-        return;
-    };
-    if !info(&dir).is_some_and(|s| s[0] == 1 && s[2] & 1 == 0) {
-        return;
-    }
-    let path = format!("{dir}/{name}.app");
-    if !owned(&path, &meta) {
-        return;
-    }
-    let Ok(items) = fs::read_dir(&path) else {
-        return;
-    };
-    if items
-        .into_iter()
-        .any(|e| e.is_dir() || e.is_symlink || !BUNDLE_FILES.contains(&e.name.as_str()))
-    {
-        return;
-    }
-    clear(&path);
-}
-
-pub(super) fn publish(store: &str, id: &str) -> Result<()> {
-    let Some((name, meta)) = metadata(id) else {
-        return Ok(());
-    };
-    let dir = applications(store).ok_or("Application folder unavailable")?;
-    directory(&dir)?;
-    let path = format!("{dir}/{name}.app");
-    if info(&path).is_some() {
-        return if owned(&path, &meta) {
-            Ok(())
-        } else {
-            Err("Existing application preserved")
-        };
-    }
-    let launcher = read(LAUNCHER, 512 * 1024)?;
-    let stage = format!("{dir}/.axe-{}", process::getpid());
-    if launcher.is_empty() || info(&stage).is_some() || fs::mkdir(&stage) != 0 {
-        return Err("Cannot stage Finder application");
-    }
-    let entry = format!("{stage}/Launch");
-    let ready = fs::write_bytes(&entry, &launcher).is_ok()
-        && fs::chmod(&entry, 0xF11) == 0
-        && read(&entry, launcher.len()).is_ok_and(|bytes| bytes == launcher)
-        && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
-        && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon(id)).is_ok();
-    if ready && info(&path).is_none() && fs::rename(&stage, &path) == 0 {
-        anyos_std::println!("AXE_FINDER_PUBLISHED {}", id);
-        return Ok(());
-    }
-    clear(&stage);
-    Err("Cannot publish Finder application")
 }

@@ -1,40 +1,5 @@
-use libaxe::{executable, inspect, x86_64_shared_header, Sample};
+use libaxe::inspect;
 use libzip::zip::ZipWriter;
-
-#[test]
-fn executable_names() {
-    assert_eq!(
-        executable("app_process64").as_deref(),
-        Some("/System/axe/system/bin/app_process64")
-    );
-    for name in [
-        "",
-        "..",
-        ".app",
-        "/tmp/Orbit",
-        "a/b",
-        "a b",
-        "a\0b",
-        &"x".repeat(121),
-    ] {
-        assert_eq!(executable(name), None);
-    }
-}
-
-#[test]
-fn architecture_and_elf_type() {
-    let mut elf = [0; 64];
-    elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    elf[16..24].copy_from_slice(&[3, 0, 62, 0, 1, 0, 0, 0]);
-    elf[52] = 64;
-    assert!(x86_64_shared_header(&elf));
-    assert!(!x86_64_shared_header(&elf[..63]));
-    for (offset, value) in [(0, 0), (4, 1), (5, 2), (16, 2), (18, 183)] {
-        let mut bad = elf;
-        bad[offset] = value;
-        assert!(!x86_64_shared_header(&bad));
-    }
-}
 
 #[test]
 fn unsupported_or_ambiguous_manifests() {
@@ -71,26 +36,11 @@ fn bounded_manifest_inflation() {
 fn orbit_package() {
     let root = std::env::temp_dir().join(format!("axe-test-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/axe/build.sh");
-    assert!(std::process::Command::new(script)
-        .arg(&root)
-        .status()
-        .unwrap()
-        .success());
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/axe/orbit/build.sh");
+    assert!(std::process::Command::new(script).arg(&root).status().unwrap().success());
     let apk = std::fs::read(root.join("Orbit.apk")).unwrap();
-    let library = std::fs::read(root.join("liborbit.so")).unwrap();
     std::fs::remove_dir_all(root).unwrap();
-    let (offset, length) = Sample::Orbit.range(apk.clone()).unwrap();
-    assert_eq!(&apk[offset as usize..(offset + length) as usize], library);
-    let report = inspect(apk.clone()).unwrap();
+    let report = inspect(apk).unwrap();
     assert!(report.contains("org.anyos.axe.orbit"));
     assert!(report.contains("x86_64 listed"));
-    for i in [offset as usize - 1, offset as usize + 500] {
-        let mut bad = apk.clone();
-        bad[i] ^= 1;
-        assert!(Sample::Orbit.range(bad).is_none());
-    }
-    let mut w = ZipWriter::new();
-    w.add("lib/x86_64/liborbit.so", &library, true);
-    assert!(Sample::Orbit.range(w.finish()).is_none());
 }

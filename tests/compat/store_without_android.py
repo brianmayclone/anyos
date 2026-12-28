@@ -11,11 +11,13 @@ from run import check
 
 AEGIS = "com.beemdevelopment.aegis"
 OPT = "/System/var/lxe/rootfs/opt"
+PACKED = "/System/share/axe"
 
 
 def exercise(guest):
     guest.open_terminal()
-    guest.command(f"mkdir -p {OPT}/axe")
+    guest.command(f"mkdir -p {OPT}/axe {PACKED}")
+    guest.command(f"mv {PACKED} {PACKED}-away")
     guest.command(f"mv {OPT}/axe {OPT}/axe-away")
     guest.command("axe catalog", 240)
     out = guest.command(f"axe install {AEGIS}", 240, expected_status=1)

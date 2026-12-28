@@ -4,21 +4,22 @@
 
 ## Published versions
 
-**No Android apps can be installed in the published versions of anyOS, from 0.5.6893 on.**
-This concerns the ISO images and the updates. They do not contain the Android system
-files, whose licenses have to be settled first. Earlier versions could install only a few
-apps.
+The published versions from 0.5.6893 up to the present one cannot install Android apps. They
+contain only the game Orbit, because the Android system files of earlier versions were made by
+Google. AXE now has Android system files of its own, compiled from the free sources of Android 14.
+The next version brings them, see [the recipe](../../scripts/android/README.md).
 
-The game Orbit is included and does not need these files. The results for all other apps
-below come from images with the Android system files, which a local build contains by default.
+Compared with the earlier files, one thing is missing for now: **web pages inside apps**
+(WebView). About one app in ten needs them. The App Store says so before you install such an app,
+and the [list of apps](apps.md) names those that were tested. anyOS will show these pages with the
+engine of its own browser.
 
 ## Play Orbit
 
-Run `axe play` in
-Terminal. Click the orange planet to score. Bring the Store forward, then
-select Orbit in the Dock to return to the game. Closing the window ends
-the activity and its desktop host. The game works offline without LXE,
-a Google account or an Android virtual machine.
+Orbit is a small game that comes with anyOS. Run `axe play` in Terminal and click the orange
+planet. Every hit fills one of ten marks, and a miss takes one away. Orbit is an ordinary Android
+app without any knowledge of anyOS, see `bin/axe/orbit`. It needs neither a network connection
+nor an account.
 
 [![Orbit over the anyOS App Store](../../assets/screenshots/anyos-axe-orbit.png)](../../assets/screenshots/anyos-axe-orbit.png)
 
@@ -26,20 +27,19 @@ a Google account or an Android virtual machine.
 
 | Feature | Preview 1 |
 |---|---|
-| Bundled Orbit APK | Tested launch, moving frames, pointer input, score changes, focus, Dock restore and clean exit |
-| [Optional C++ NDK sample](../../tests/axe/README.md) | Tested red, green and blue frames and clean exit with the original sample source and AXE app glue |
-| Android 14 ART and Binder | AXE runs Android bytecode and selected framework services. The Binder test exchanges messages and read-only file descriptors between two processes. |
-| Aegis 3.4.3 | The signed F-Droid build opens an empty interactive vault. Session data disappears on exit. |
-| [2FAS Auth 6.1.0](2fas.md) | The upstream Android release supports onboarding, manual pairing with a synthetic account and an encrypted local test profile. |
+| Aegis 3.4.3 | The signed F-Droid build keeps an encrypted vault with accounts, also after a restart. |
+| [2FAS Auth 6.1.0](2fas.md) | Setup, adding an account by hand and its codes work. Accounts saved with the first versions of AXE are taken over. |
 | Unciv 5.0.6 | The signed F-Droid build runs offline with software graphics. Tested language selection, Quickstart, map and tutorial. Persistent saves were not tested. |
 | Feudal Tactics 1.5.5 | Tested the F-Droid tutorial, recruitment, conquest and a turn against the AI. |
 | Shattered Pixel Dungeon 4.0.3 | Tested the F-Droid introduction, warrior selection, movement and picking up a book. |
 | Local APK | Open a signed APK in Finder to inspect and install it for your account. Apps that consist of several APKs come as one `.apks`, `.apkm` or `.xapk` file: AXE checks that all parts have the same publisher and version and installs those for this processor. Encrypted packages and separate data files (OBB) are not supported. The separate `axe inspect FILE.apk` command reads metadata only. While it works, the window shows what it does. After the installation the app starts. Opening the same file again only starts the app. A damaged or incomplete file, an app that needs a newer Android, or missing Android support is explained in the window. |
 | Sound | Apps and games play sound through the anyOS mixer. Music goes on while the window is minimized and ends when it is closed. Equalizer, bass, reverb and loudness of an app work. Apps can record. anyOS asks at every recording, and the app hears silence until you allow it. Only the main process of an app can record. |
+| AAC | Apps play and record AAC, the sound of most videos, streams and voice messages, with FFmpeg. Recordings are always the ordinary kind, AAC-LC, also when an app asks for a kind for very low bit rates. The settings for the dynamic range have no effect. |
 | Camera | Apps can show the camera of the computer, take photos and record video. anyOS asks each time an app turns the camera on, and shows that it is on. Only the main process of an app can use it. |
 | Video | Apps show video that Android's software decoders play. |
 | Network | Apps use the network connection of anyOS and are told when it changes. |
-| Several processes | Apps can run activities and services in processes of their own, as the Godot editor and Firefox do. When such a process ends, the rest of the app stays open. Processes that an app declares as isolated, and the web pages that apps embed (WebView), see neither the app's data nor its other processes and have no network. 21 apps that contain WebView showed their start screen in anyOS, not all of them open a page there. The extra process of a page takes about 50 to 60 MB of memory (measured with three apps on Linux). |
+| Several processes | Apps can run activities and services in processes of their own, as the Godot editor and Firefox do. When such a process ends, the rest of the app stays open. Processes that an app declares as isolated see neither the app's data nor its other processes and have no network. |
+| Web pages in apps | Not yet. An app that needs them says so and ends, or leaves the place of the page empty. |
 | Start | The window shows the icon of an app until it has drawn something. A start that takes longer than 12 seconds says so. |
 | Preparing apps | After you install or update an app, anyOS checks and unpacks its program code once in the background, and again after an update of anyOS that changes the Android system. The app starts without repeating this work. It can be opened before that is done. The result takes little space (0.4 MB for 2FAS Auth) and goes away with the app. If it is missing, damaged or does not fit, the app starts as before. Apps installed with an earlier version are prepared after you sign in. |
 | Files | When an app asks for a file, or wants to save one, the anyOS file dialog opens. The app receives only the files that you choose, not their location. It may keep access to such a file, also after a restart. When it asks for a folder, it can read, change, create and delete everything in the folder that you choose, and nothing outside of it. It may keep this access until you uninstall it. System folders cannot be chosen. |
@@ -54,92 +54,45 @@ a Google account or an Android virtual machine.
 | Other Android apps | The Store can list and install verified packages. Whether an app works depends on what it needs. |
 | Google services | anyOS includes [microG](https://microg.org), a free replacement for a part of the Google Play services. It starts by itself when an app needs it, runs once for all apps of a user in a container of its own, and ends two minutes after the last app, unless you allowed messages. It is new here: apps can find it, send it requests and open its windows, such as its settings. Such a window belongs to microG and not to the app, which only gets the result and not what you type. Accounts are kept by microG: an app sees an account only after you chose it for this app, and never its password. The sign-in page opens, but no real account was tested. Signing in to a Google account does not work yet. Where an app shows Google Maps, it gets a map with streets, names and pins from OpenStreetMap. The map data comes from [OpenFreeMap](https://openfreemap.org), without a key or an account, and only when an app opens a map. OpenFreeMap then sees which area is shown and the Internet address of the computer. Push messages need a registration of the device at Google, without an account. So anyOS asks when an app wants messages for the first time, and nothing is sent before you allow it. **Allow** holds for all Android apps, **Don't Allow** only for the one that asked. From then on microG also runs after you sign in, so that messages arrive all the time. A closed app starts without a window for a message, can show notifications but no windows, and ends again after a few seconds. A click on such a notification opens the app. Settings > Software Update has a switch for all messages. It appears after the first question. Only a test app received messages so far. Checks whether a device is certified by Google fail, and anyOS does not try to get around them. Apps from the Google Play Store itself cannot be loaded. |
 
-**Use synthetic accounts only.** Open the Android section in App Store to
-download a package. AXE verifies the signed F-Droid catalog and its package
-metadata. The 2FAS release has a separate upstream source and signer pin.
-The [2FAS test guide](2fas.md) describes the limits of local storage.
-
-Run `axe doctor` to check the installed components. The Android userspace
-is prepared at boot. Launching a supported app starts its own process.
-Android framework coverage is partial.
-
-## Play the F-Droid games
-
-In App Store, choose **Android**, search for **Unciv** and install the
-supported F-Droid release. Open it from the Store or your Applications
-folder. Select English, confirm with **Pick language** and choose
-**Quickstart**. Click **Close** on the welcome tutorial to meet the
-leader of your civilization.
-
-For **Feudal Tactics**, choose **Play** and the tutorial. Select your
-kingdom to recruit a peasant, then tap an adjacent tile to claim it.
-For **Shattered Pixel Dungeon**, choose **Enter the Dungeon**, select
-the first hero and press **Warrior**. Continue into the sewers. Tap the
-red book to walk over and collect it.
-
-**Closing the window discards the game and settings for all three games.** Even an in-game
-save lasts only for this session. AXE runs the Android app locally with
-a single software-rendered GLES 2 surface. Multiplayer and online
-downloads have not been tested. Longer games have not been tested.
+Open the Android section in App Store to download a package. AXE verifies the signed catalog and
+the package before it installs it. 2FAS comes from its publisher and has an own pin, see
+[2FAS Auth](2fas.md). AXE is in alpha testing: keep a copy of everything that matters, such as the
+recovery codes of your accounts.
 
 ## F-Droid downloads
 
-The Store retains verified F-Droid APKs in the current user's
-`~/.axe-store/fdroid-cache`. The cache holds up to 24 packages and
-128 MiB. Packages above 64 MiB are not kept. Removing an app can leave
-its APK cached for reinstallation. This cache contains no account data. The separate 2FAS publisher release
-uses its own pinned download.
+The Store keeps verified F-Droid packages in `~/.axe-store/fdroid-cache`, up to 24 packages and
+128 MiB. Packages above 64 MiB are not kept. The packages contain no data of an account. An
+installation from this folder needs a signed index that is still valid, and the length, digest,
+publisher and name of the package are checked again. Use **Refresh** while online if the stored
+index has expired.
 
-On reinstall AXE requires a signed, unexpired index and checks the file
-length, SHA-256 digest, APK signer and package identity again. Refresh
-fetches the signed repository entry, downloads a changed index when needed
-and drops superseded APKs from the cache. Use **Refresh** while online
-if the cached index expires.
+## How an app runs
 
-Run the [Aegis desktop test](../../tests/compat/store_axe.py) with
-`--offline-reinstall` to install, remove, cold boot offline, reinstall
-from the cache and open an empty vault in a disposable overlay.
+AXE is an ordinary program of anyOS. It starts Android's own `app_process64` in a container of
+[LXE](../lxe/README.md), the environment for Linux programs. The kernel has no special way for Android:
+an app is a Linux process with own user, process, mount and message spaces, and sees only the
+Android system files, its package and its own data.
 
-## How a frame reaches the desktop
+`libaxe.so` and `axe.jar` take the place of the Android system server. They answer the questions
+of an app about packages, windows, input, sound and so on, and pass on to the desktop what anyOS
+has to decide. The app draws into memory that it shares with the window of AXE.
 
-For NativeActivity games the kernel starts a dedicated AXE process
-from the protected system tree.
-It checks the bounds and permissions of the host ELF and the stored
-x86-64 shared library inside the APK. The loader shares ELF and memory
-management code with LXE. AXE uses a separate syscall allowlist for
-standard streams, timing, memory and process operations. The linker can
-read runtime files directly under `/system/bin` and `/system/lib64`.
-
-The host calls `ANativeActivity_onCreate`. The game draws into an
-`ANativeWindow` buffer and receives input through an `AInputQueue`.
-The anyOS frontend presents frames in a compositor window and forwards
-input and lifecycle events. The bundled fixture is unsigned. The loader
-trusts the protected system image.
-
-For supported Java and Kotlin apps, the host renders Android views on a
-software canvas. Dedicated streams carry frames, desktop input and Android
-text toasts. 2FAS uses two additional private streams for its test profile.
+The Android system files are in the image as packed archives in `/System/share/axe`. At the
+first start of anyOS, and after an update that changes them, `lxed` runs `axe unpack`, which puts
+them into `/System/var/lxe/rootfs/opt/axe`. An app that is opened earlier waits for that.
 
 ## Build and test
 
-The default build includes the Android 14 runtime. The
-[staging script](../../scripts/build_axe.py) uses pinned source archives
-and host tools. Its first run needs Internet access, Python 3.11 or newer,
-curl and debugfs. Runtime files and [notices](../../tests/axe/NOTICE.md)
-are inventoried in `/System/axe/SHA256SUMS`. To omit the Android framework
-while keeping the native game, configure with `-DANYOS_AXE_RUNTIME=OFF`.
+The system files are Android 14 (AOSP, `android-14.0.0_r75`), compiled from the free sources for
+AXE. Compiling them takes hours, so a build of anyOS takes the finished part, see
+[prebuilt parts](../../scripts/prebuilt.py). [scripts/android](../../scripts/android/README.md)
+has everything to make it again: the list of the sources, the changes and the steps. Google's
+apps, services and finished system images are not part of it. Leave Android out of an image with
+`-DANYOS_AXE_RUNTIME=OFF`.
 
-On an x86-64 Linux build host with Clang, LLD, Python 3 and the x86-64
-system headers, the normal build generates the activity and Orbit offline.
-To build just the fixture, run `sh tests/axe/build.sh "$PWD/build/axe-runtime"`.
-The optional `--aosp` argument downloads Android 14 headers for a second
-build against upstream declarations.
-
-The [desktop test](../../tests/compat/axe_guest.py) uses a 1024 × 768
-anyOS desktop. Use `--colors` with the optional Colors APK to check the RGB cycle before starting Orbit. The optional bootstrap check requires the separate
-[bootstrap fixture](../../tests/compat/axe/bootstrap.c) installed as
-`/System/axe/system/bin/bootstrap`. The command `axe run NAME` starts
-a trusted test executable in that directory.
+The [desktop test](../../tests/compat/axe_guest.py) plays Orbit in a guest. The other tests are in
+[tests/axe](../../tests/axe/README.md).
 
 [Track AXE development in #699](https://github.com/brianmayclone/anyos/issues/699).
 [Issue #846](https://github.com/brianmayclone/anyos/issues/846) tracks

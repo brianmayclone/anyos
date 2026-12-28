@@ -1,4 +1,6 @@
-// Keeps the translation of the app's libraries for its next start.
+// Translated code stays in memory until the app ends. Only a bridge that was
+// built with AXE_KEEP_CODE keeps it in a file for the next start. That is for
+// measurements on the development computer, never for an image.
 #include "bridge.h"
 
 #include <cerrno>
@@ -19,7 +21,7 @@ namespace {
 // what the app does.
 constexpr char kFolder[] = "/data/.translated";
 constexpr char kCode[] = "/data/.translated/code", kNew[] = "/data/.translated/new", kPlaces[] = "/data/.translated/places";
-constexpr off_t kLimit = 256 << 20;
+[[maybe_unused]] constexpr off_t kLimit = 256 << 20;
 
 a64_cache* cache;
 u64 seed;
@@ -29,6 +31,7 @@ u64 mix(u64 a, u64 b) {
   return static_cast<u64>(r) ^ static_cast<u64>(r >> 64);
 }
 
+#ifdef AXE_KEEP_CODE
 // Decides where the libraries go. Different for every installed app.
 bool read_seed() {
   int fd = open(kPlaces, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -62,10 +65,17 @@ void* keep_saving(void* file) {
   close(fd);
   return nullptr;
 }
+#endif  // AXE_KEEP_CODE
 
 void open_cache() {
   cache = a64_cache_create();
   if (!cache) return;
+#ifndef AXE_KEEP_CODE
+  a64_cache_only_read(cache);
+  // Left by earlier versions. No other file is in this folder.
+  for (const char* path : {kCode, kNew, kPlaces}) unlink(path);
+  rmdir(kFolder);
+#else
   if ((mkdir(kFolder, 0700) && errno != EEXIST) || !read_seed()) return note("no folder for translations: %s", strerror(errno));
   // An update of the app has other code at the same places.
   struct stat s;
@@ -94,6 +104,7 @@ void open_cache() {
   if (!writer || pthread_create(&thread, nullptr, keep_saving, reinterpret_cast<void*>(static_cast<intptr_t>(fd)))) close(fd);
   else pthread_detach(thread);
   pthread_sigmask(SIG_SETMASK, &before, nullptr);
+#endif
 }
 
 void prepare() {

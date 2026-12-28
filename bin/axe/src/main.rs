@@ -11,121 +11,33 @@ mod keeper;
 mod microphone;
 mod library;
 mod nearby;
-mod play;
+mod picture;
 mod repo;
 mod running;
 mod services;
 mod session;
 mod signature;
 mod store;
+mod unpack;
 mod wake;
 mod worker;
-use anyos_std::{println, process};
+use anyos_std::{println, process, String};
 use core::sync::atomic::Ordering;
 
-fn run(path: &str, args: &str) -> ! {
-    let tid = process::axe_spawn(path, args);
-    if tid == 0 || tid == u32::MAX {
-        println!("axe: cannot start {}", path);
+/// Orbit is a part of the system and has no signature.
+fn orbit() {
+    const APK: &str = "/opt/axe/tree/system/app/Orbit/Orbit.apk";
+    finish(session::run("org.anyos.axe.orbit", "Orbit", APK, None, None).map_err(|message| {
+        installer::stopped("Orbit", &message);
+        message
+    }))
+}
+
+fn finish(result: Result<(), String>) {
+    if let Err(message) = result {
+        println!("AXE_FAILED {}", message);
         process::exit(1)
     }
-    process::exit(process::waitpid(tid));
-}
-
-// Exercise two independently linked Bionic processes. Bound the total wait
-// so a failed endpoint never leaves a test server running in the background.
-fn binder_test() -> ! {
-    let mut tids = [0u32; 2];
-    let mut failed = false;
-    for (i, name) in ["/system/bin/binder-server", "/system/bin/binder-client"]
-        .iter()
-        .enumerate()
-    {
-        let tid = process::axe_spawn("/System/axe/system/bin/linker64", name);
-        if tid == 0 || tid == u32::MAX {
-            failed = true;
-            break;
-        }
-        tids[i] = tid;
-    }
-    for _ in 0..500 {
-        if failed {
-            break;
-        }
-        for tid in &mut tids {
-            if *tid == 0 {
-                continue;
-            }
-            let status = process::try_waitpid(*tid);
-            if status != process::STILL_RUNNING {
-                *tid = 0;
-                failed |= status != 0;
-            }
-        }
-        if tids == [0, 0] {
-            process::exit(u32::from(failed));
-        }
-        process::sleep(20);
-    }
-    for tid in tids {
-        if tid != 0 {
-            process::kill(tid);
-        }
-    }
-    println!("axe: Binder test failed or timed out");
-    process::exit(1)
-}
-
-// Startup only reads small headers. APK signature checks belong to the Store.
-fn check_runtime(report: bool, prefix: &str) -> bool {
-    use anyos_std::fs::{File, Read};
-    let mut ok = true;
-    for path in libaxe::RUNTIME.into_iter().chain([
-        "/System/axe/system/bin/axe-runtime",
-        "/System/axe/system/lib64/libstdc++.so",
-        "/System/axe/system/lib64/libsoundpool.so",
-        "/System/axe/system/lib64/libbinder.so",
-        "/System/axe/system/lib64/libhwui.so",
-        "/System/axe/system/lib64/libframework-connectivity-tiramisu-jni.so",
-    ]) {
-        let ready = libaxe::probe(&anyos_std::format!("{}{}", prefix, path)) == Some(true);
-        if report || !ready {
-            println!(
-                "{}  {}",
-                path,
-                if ready {
-                    "ELF64 x86_64"
-                } else {
-                    "missing or invalid ELF"
-                }
-            );
-        }
-        ok &= ready;
-    }
-    for path in [
-        "/System/axe/system/framework/core-oj.jar",
-        "/System/axe/system/framework/core-libart.jar",
-        "/System/axe/system/framework/framework.jar",
-        "/System/axe/system/framework/framework-res.apk",
-    ] {
-        let mut header = [0; 4];
-        let ready = File::open(&anyos_std::format!("{}{}", prefix, path))
-            .and_then(|mut file| file.read(&mut header))
-            .is_ok_and(|n| n == 4 && header == *b"PK\x03\x04");
-        if report || !ready {
-            println!(
-                "{}  {}",
-                path,
-                if ready {
-                    "ZIP"
-                } else {
-                    "missing or invalid ZIP"
-                }
-            );
-        }
-        ok &= ready;
-    }
-    ok
 }
 
 fn main() {
@@ -150,6 +62,8 @@ fn main() {
         }
         [action @ ("catalog" | "catalog-cache" | "refresh" | "update")] => store_command(action, "", None),
         [action @ ("install" | "open" | "remove"), package] => store_command(action, package, None),
+        // Started by lxed
+        ["unpack"] => process::exit(unpack::run()),
         ["inspect", path] => match libaxe::inspect_file(path) {
             Ok(report) => println!(
                 "{}\nSignature unverified. No APK installation or launch.",
@@ -160,30 +74,25 @@ fn main() {
                 process::exit(1)
             }
         },
-        // A package below the runtime's own folder, for tests.
+        // A package in a folder of the Linux side, for tests. It is not in the
+        // runtime's own folder, which every update replaces.
         // "arm64" runs that code of an app which also has some for this processor.
         ["window", name, arm64 @ ..] if arm64.is_empty() || *arm64 == ["arm64"] => {
             session::ARM64.store(!arm64.is_empty(), Ordering::Relaxed);
-            if let Err(message) = session::run(name, "Android app", &anyos_std::format!("/opt/axe/apps/{name}.apk"), None, None) {
+            if let Err(message) = session::run(name, "Android app", &anyos_std::format!("/opt/apks/{name}.apk"), None, None) {
                 println!("AXE_FAILED {}", message);
                 installer::stopped(name, &message);
                 process::exit(1)
             }
         }
         ["services"] => {
-            if let Err(message) = services::show() {
-                println!("AXE_FAILED {}", message);
-                process::exit(1)
-            }
+            finish(services::show())
         }
         // For the desktop and for launchers of apps.
         ["keep"] => keeper::run(false),
         ["keep", "login"] => keeper::run(true),
         ["wake", id] if repo::valid_id(id) => {
-            if let Err(message) = wake::run(id) {
-                println!("AXE_FAILED {}", message);
-                process::exit(1)
-            }
+            finish(wake::run(id))
         }
         // In the background, after an installation and after signing in.
         ["compile"] => ahead::run(),
@@ -194,103 +103,10 @@ fn main() {
                 process::exit(1)
             }
         }
-        ["play"] => play::start(libaxe::Sample::Orbit),
-        ["sample"] => play::start(libaxe::Sample::Colors),
-        [action @ ("prepare" | "prepare-install")] => {
-            let prefix = if *action == "prepare-install" { "/mnt/target" } else { "" };
-            let path = |name: &str| anyos_std::format!("{}{}", prefix, name);
-            let apk = path(libaxe::ORBIT);
-            // Warm and validate the small stock host and packaged native
-            // library. The kernel repeats validation before every launch.
-            // Avoid large allocations even if the system APK is corrupt.
-            let mut info = [0; 7];
-            if libaxe::probe(&path(libaxe::ACTIVITY)) != Some(true)
-                || anyos_std::fs::stat(&apk, &mut info) != 0
-                || info[1] > 256 * 1024
-                || anyos_std::fs::read_to_vec(&apk).ok().and_then(|bytes| libaxe::Sample::Orbit.range(bytes)).is_none()
-            {
-                println!("axe: local NativeActivity runtime incomplete");
-                process::exit(1)
-            }
-            println!("AXE: local NativeActivity runtime prepared");
-            if anyos_std::fs::lstat("/System/axe/system/bin/axe-runtime", &mut info) == 0
-                || anyos_std::fs::lstat("/System/axe/SHA256SUMS", &mut info) == 0
-            {
-                if !check_runtime(false, prefix) {
-                    process::exit(1)
-                }
-                println!("AXE: local Android 14 ART runtime prepared");
-            }
-        }
-        ["doctor"] => {
-            println!("AXE alpha. Runtime ELF and ZIP headers only.");
-            if !check_runtime(true, "") {
-                process::exit(1)
-            }
-        }
-        ["aegis", "window"] => play::aegis(false),
-        ["aegis", "toast"] => play::aegis(true),
-        ["check-app", id @ ("com.twofasapp" | "org.fossify.math" | "com.fsck.k9" | "org.schabi.newpipe" | "com.unciv.app")] =>
-        {
-            let Some(window) = process::axe_window(id) else {
-                println!("axe: missing AXE system runtime");
-                process::exit(1)
-            };
-            let status = process::waitpid(window.tid);
-            if status == 0 {
-                println!("AXE {} application and launcher constructors passed", id);
-            } else {
-                println!("AXE {} compatibility probe returned {}", id, status);
-            }
-            process::exit(status)
-        }
-        ["window-check"] => {
-            for id in ["bad", "a..b", "a./b", "a.b c", "a.3"] {
-                if let Some(window) = process::axe_window(id) {
-                    process::kill(window.tid);
-                    println!("axe: malformed package accepted");
-                    process::exit(1)
-                }
-            }
-            let Some(window) = process::axe_window("org.anyos.axe.unregistered") else {
-                println!("axe: staged window runtime unavailable");
-                process::exit(1)
-            };
-            if process::waitpid(window.tid) != 64 {
-                println!("axe: unexpected runtime rejection status");
-                process::exit(1)
-            }
-            println!("AXE_WINDOW_VALIDATION_OK");
-        }
-        ["aegis"] => {
-            println!("AXE Aegis compatibility test (synthetic account only)");
-            run("/System/axe/system/bin/linker64", "/system/bin/aegis-probe")
-        }
-        ["java"] => run("/System/axe/system/bin/linker64", "/system/bin/art-probe"),
-        ["art"] => run(
-            "/System/axe/system/bin/linker64",
-            "/system/bin/dalvikvm64 -help",
-        ),
-        ["dex"] => run(
-            "/System/axe/system/bin/linker64",
-            "/system/bin/dexdump -c /system/framework/core-libart.jar",
-        ),
-        ["binder"] => binder_test(),
-        ["linker"] => run("/System/axe/system/bin/linker64", "--help"),
-        ["bionic"] => run(
-            "/System/axe/system/bin/linker64",
-            "/system/bin/bionic-probe",
-        ),
-        ["run", name] => {
-            let Some(path) = libaxe::executable(name) else {
-                println!("axe: invalid system executable name");
-                process::exit(2)
-            };
-            run(&path, "")
-        }
+        ["play"] => orbit(),
         _ => {
             println!(
-                "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | refresh | update | install ID | open ID | open-with ID /PATH | remove ID | check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
+                "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | refresh | update | install ID | open ID | open-with ID /PATH | remove ID | inspect FILE.apk | play"
             );
             process::exit(2)
         }

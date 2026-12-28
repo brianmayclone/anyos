@@ -62,7 +62,7 @@ final class Media {
         }
         ISessionController getController() { return controller; }
         IBinder getBinderForSetQueue() {
-            return new ParcelableListBinder<MediaSession.QueueItem>(l -> {
+            return new ParcelableListBinder<>(MediaSession.QueueItem.class, l -> {
                 queue = l;
                 tell(c -> c.onQueueChanged(l == null ? null : new ParceledListSlice<>(l)));
             });
@@ -139,7 +139,7 @@ final class Media {
                     .setConnectionState(android.media.MediaRoute2Info.CONNECTION_STATE_CONNECTED).build());
             return routes;
         }
-        android.media.RoutingSessionInfo getSystemSessionInfo() {
+        android.media.RoutingSessionInfo getSystemSessionInfoForPackage(String app) {
             return new android.media.RoutingSessionInfo.Builder("SYSTEM_SESSION", "").setProviderId(PROVIDER).setName(NAME)
                     .setSystemSession(true).addSelectedRoute(android.media.MediaRoute2Info.ROUTE_ID_DEVICE).build();
         }

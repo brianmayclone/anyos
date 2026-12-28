@@ -3,7 +3,7 @@ use alloc::string::String;
 
 use anyos_std::{ipc, process};
 
-use crate::state::RuntimeState;
+use crate::{android, state::RuntimeState};
 
 pub(crate) const PIPE_NAME: &str = "lxed";
 
@@ -77,6 +77,10 @@ fn dispatch(runtime: &mut RuntimeState, tid: u32, command: &str) -> String {
         "BEGIN_RUN" => runtime.begin_run(tid),
         "HOME" => {
             runtime.prepare_home(tid);
+            runtime.ok()
+        }
+        "ANDROID" => {
+            android::wanted(runtime.changing());
             runtime.ok()
         }
         "END_RUN" => runtime.end_run(tid),

@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod android;
 mod protocol;
 mod service;
 mod state;
@@ -64,6 +65,8 @@ fn main() {
         let _ = lifecycle.notify_ready();
         let _ = lifecycle.set_health("ready");
     }
+
+    android::start();
 
     // Dropping the handle would wait for the thread.
     let _cleaning = first_start.then(|| process::Thread::spawn_with_stack(clean_up, 1 << 20, "lxed-cleanup"));

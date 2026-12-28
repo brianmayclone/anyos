@@ -24,8 +24,7 @@ PARTS = (
         "org.freedesktop.secrets.service", "libasound_module_pcm_anyos.so")),
     "System/bin/graphics-service",
     "System/mxe/bin/mxe-host",
-    "System/axe/system/bin/activity",
-    "System/axe/system/app/Orbit/Orbit.apk",
+    "System/share/axe/android.list",
     "System/Drivers/modules/amdgpu.mod",
     "Libraries/libvulkan.so",
 )

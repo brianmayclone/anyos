@@ -234,7 +234,7 @@ The compositor starts `/System/init`, which does the following:
 3. Registers early system schemas such as `profile/power` and `kernel`.
 4. Applies early kernel-adjacent policy such as CPU power profile and swap.
 5. Launches `/System/bin/svc start-all --boot` and ends. The sign-in screen
-   follows at once. Preparing the parts for Windows and Android programs comes
+   follows at once. Preparing the parts for Windows programs comes
    after the services, because loading them takes longer than all of the above.
 
 The **service manager** (`svc start-all`) registers and reads service

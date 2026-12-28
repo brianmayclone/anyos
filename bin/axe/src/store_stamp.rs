@@ -1,13 +1,13 @@
 //! What the finished list of the App Store was made from. As long as this is
 //! the same, nobody has to read the large catalogs again.
-use super::{general, info, publish, read, signatures, Files, SOURCES, TWO_FAS};
+use super::{info, publish, read, signatures, Files, SOURCES};
 use crate::repo::hex;
 use anyos_std::{format, fs, String, Vec};
 use core::fmt::Write;
 use libtls::crypto::sha256::sha256;
 
 /// Everything besides the catalogs that decides about a row.
-const PROGRAMS: [&str; 3] = ["/System/bin/axe", "/System/axe/system/bin/axe-profiles", "/System/axe/system/bin/axe-runtime"];
+const PROGRAM: &str = "/System/bin/axe";
 
 fn path(dir: &str) -> String {
     format!("{dir}/catalog.stamp")
@@ -25,10 +25,7 @@ fn now(dir: &str) -> Option<String> {
     for name in ["catalog.tsv", "icons.tsv"] {
         let _ = writeln!(text, "{:?}", info(&format!("{dir}/{name}"))?);
     }
-    for name in PROGRAMS {
-        let _ = writeln!(text, "{:?}", info(name));
-    }
-    let _ = writeln!(text, "{} {}", crate::apps::ready(), general(dir, TWO_FAS));
+    let _ = writeln!(text, "{:?} {}", info(PROGRAM), crate::apps::available());
     for (id, app) in crate::apps::installed() {
         let _ = writeln!(text, "{} {} {}", id, app.code, app.signer);
     }

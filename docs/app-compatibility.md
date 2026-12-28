@@ -422,7 +422,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ✓ | The moving shapes appear, which is all the app is for. |
 | [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a move against the computer, which answered. |
-| [Counted 3.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ? | ARM64. Opened the first introduction page and closed. No expense was entered. |
+| [Counted 3.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — ARM64. Opened the first introduction page and closed. No expense was entered. |
 | [PySolFC 3.7.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Python 3.14. Opened a game of Klondike and turned cards of the stock. The first start unpacks the game and takes about 50 seconds, later ones about 15 seconds. |
 | [Termux 0.119.0-beta.3](axe/apps.md) | Android · AXE | ? | ✗ | The setup stops because two of its files differ only in letter case. |
 | [Thunderbird: Free Your Inbox 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to the page for a new account. |
@@ -437,7 +437,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |
 | [Element Classic 1.6.62](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and the sign-in page. No sign-in. |
 | [LibreOffice Viewer 26.2.7.3](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Showed a text document that was opened from Finder. |
-| [DuckDuckGo Privacy Browser 5.306.0](axe/apps.md) | Android · AXE | ? | ✓ | Went through the introduction and opened two web pages. |
+| [DuckDuckGo Privacy Browser 5.306.0](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Went through the introduction and opened two web pages. |
 | [Joplin 3.7.14](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, the list shows it. The first start takes about ten seconds. |
 | [Breezy Weather 6.2.3_freenet](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a place and showed its weather and the forecast, also after a restart. |
 | [Immich 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Flutter. Opened the settings. It needs an own server. |
@@ -523,7 +523,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
 | [Aegis Authenticator 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
-| [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a front and a back and learned it. |
+| [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Added a card with a front and a back and learned it. |
 | [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | [F-Droid 2.1.0-alpha1](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
@@ -539,7 +539,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Tomato 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Started a timer, which counted down. |
 | [Tower Collector 3.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened its empty start page. There are no mobile networks. |
 | [TrackerControl 2026.11.01](axe/apps.md) | Android · AXE | ? | ? | Opened the introduction. Nothing was protected. |
-| [Tuta Mail 373.261126.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page. No sign-in. |
+| [Tuta Mail 373.261126.0](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened the sign-in page. No sign-in. |
 | [Xtra 2.61.1](axe/apps.md) | Android · AXE | ? | ✓ | Opened a live stream from the internet with its chat. |
 | [Mahjong Solitaire 1.0.8](axe/apps.md) | Android · AXE | ? | ✓ | Took a first pair of tiles away. |
 | [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Removed pairs of tiles in the first level. |
@@ -551,7 +551,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Fossify Clock 1.6.0](axe/apps.md) | Android · AXE | ? | ✓ | A timer of four seconds ran out, and its notification appeared on the desktop. |
 | [Gramophone 1.1.2](axe/apps.md) | Android · AXE | ? | ✓ | Asked for the music of the user, listed the songs with their covers and played one of them. |
 | [Fossify Music Player 1.8.6](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.5.7397 VM (#2218, [#2535](https://github.com/brianmayclone/anyos/issues/2535)). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
-| [Diary 1.105](axe/README.md) | Android · AXE | ✓ | ? | Installed from the App Store, opened, removed and installed again. No entry was written. |
+| [Diary 1.105](axe/README.md) | Android · AXE | ✓ | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Installed from the App Store, opened, removed and installed again. No entry was written. |
 | [KC3ICT Ham Study 1.0.1](axe/README.md) | Android · AXE | ? | ? | Opened its page in a separate process and reacted to a click. No question was answered. |
 | [Link Clear 1.1.0](axe/README.md) | Android · AXE | ✓ | ? | Installed from an APK, opened and removed again. No link was cleaned. |
 | [uNote 1.9.1](axe/README.md) | Android · AXE | ✓ | ✓ | Installed from an APK, wrote a note, and found it again after the app was closed. |
@@ -629,17 +629,17 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Principia 2026.12.18](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Loaded a community level from the internet and moved the robot in the rain. |
 | [TacticMaster 1.0.46](axe/apps.md) | Android · AXE | ? | ✓ | Played the right first move of a chess puzzle, the computer answered. |
 | [Time Tracking 1.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Checked in for work, the day shows the time. |
-| [Word Hunter Pocket 1.2.7](axe/apps.md) | Android · AXE | ? | ✓ | Opened a German book and looked at a word in it. The first page takes about ten seconds. |
+| [Word Hunter Pocket 1.2.7](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 | [40C3 Schedule 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Loaded the timetable of the congress and opened a talk. |
 | [GrooveForge 4.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Played notes on the keyboard with the mouse, they were in the recorded sound. |
-| [King Pong 2.0.1](axe/apps.md) | Android · AXE | ? | ✗ | The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
+| [King Pong 2.0.1](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
 | [LibreCrate 0.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Set a password, added a PDF to the encrypted vault and showed it. |
 | [Linux Command Library 4.9.3](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a command and got the list of matches. |
-| [Minimal Primitives 0.5.24](axe/apps.md) | Android · AXE | ? | ✓ | 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
+| [Minimal Primitives 0.5.24](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
 | [Offline Currency Converter 0.8.4](axe/apps.md) | Android · AXE | ? | ✓ | Loaded current rates and converted 25 dollars into euros. |
-| [Open Keep 6.6.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |
+| [Open Keep 6.6.0](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Wrote a note, it was still there after the second start. |
 | [PeerTube 3.1.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Listed platforms and played a video with picture and sound. The picture needs AXE from 28 December 2026 and was checked with software drawing and with a virtual graphics card. |
-| [RapidSplit 4.2.4](axe/apps.md) | Android · AXE | ? | ✓ | Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
+| [RapidSplit 4.2.4](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
 | [Simple Text Editor 1.31.5](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a text and saved it through the file dialog of anyOS. |
 | [XFiles 1.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a folder, searched for a file and went through the storage. |
 | [Z2Term 1.2.144](axe/apps.md) | Android · AXE | ? | ✓ | Ran commands and pipes in the shell of Android, wrote a file and read it again. Its download of a Linux system was not tried. |
@@ -663,11 +663,11 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [CountAway 1.3.0](axe/apps.md) | Android · AXE | ? | ✓ | Added an event, the list counts the days to it. |
 | [Cubit 1.11.2](axe/apps.md) | Android · AXE | ? | ✓ | Played the first cube in 3D, free arrows left it and blocked ones bounced back. |
 | [Elite Memo Pro 1.3.0-alpha03](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note and saved it. |
-| [LimeLog 1.24.1](axe/apps.md) | Android · AXE | ? | ? | Opened as a guest up to the choice of the language. No training was recorded. |
+| [LimeLog 1.24.1](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened as a guest up to the choice of the language. No training was recorded. |
 | [Notes Tech 3.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it is saved and shown. |
 | [Twig 1.19.1](axe/apps.md) | Android · AXE | ? | ? | Showed the folders of the app memory. It is not clear if a new folder was made. |
 | [4MyTravels 1.1.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a trip, it is in the list. |
-| [Drinkable 1.61.0](axe/apps.md) | Android · AXE | ? | ✓ | Chose metric units and opened a recipe with picture and amounts. |
+| [Drinkable 1.61.0](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Chose metric units and opened a recipe with picture and amounts. |
 | [Episteme 1.0.62-oss](axe/apps.md) | Android · AXE | ? | ✓ | Opened a PDF from the folder of the user and showed its page. |
 | [Fence! 2.31](axe/apps.md) | Android · AXE | ? | ? | Showed its table for a round in a wide window. No result was entered. |
 | [FingerList 1.2.3](axe/apps.md) | Android · AXE | ? | ? | Asked for the address of a finger server. None was tried. |
@@ -685,14 +685,14 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Pocket Prose 0.3](axe/apps.md) | Android · AXE | ? | ✓ | Chose a folder of anyOS and wrote a text, the file was in the folder afterwards. |
 | [PriceGrab 0.1.17](axe/apps.md) | Android · AXE | ? | ✓ | Compared two offers and got the cheaper one per kilogram. |
 | [Remember 1.32.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it was still there after the second start. |
-| [Rowtine 1.5.3](axe/apps.md) | Android · AXE | ? | ✓ | Chose a folder, followed the example instructions, ticked off a row and started the timer. |
+| [Rowtine 1.5.3](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Chose a folder, followed the example instructions, ticked off a row and started the timer. |
 | [Yumi Co. Radio 1.1.2312](axe/apps.md) | Android · AXE | ? | ✓ | Played the station and changed the sound with the equalizer. Needs AXE from 28 December 2026, it crashed at random before. |
 | [BoxingClock 1.1.0](axe/apps.md) | Android · AXE | ? | ✓ | Started a workout, the countdown went over into the first round. The bell was not heard. |
 | [Caffeine Health 3.0.0](axe/apps.md) | Android · AXE | ? | ? | Finished the introduction and opened the overview. No drink was added yet. In a low window the first button is cut off. |
 | [Copypus 1.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Added an entry by hand, it was in the history. |
 | [Drink Water! 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Added a glass of water, the total and the list changed. |
 | [FluxNews 3.0.0](axe/apps.md) | Android · AXE | ? | ? | Asks for a Miniflux server first. None was available. |
-| [GeauxWeather 1.0.25](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a city and got its current weather and the curve of the day. |
+| [GeauxWeather 1.0.25](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Searched for a city and got its current weather and the curve of the day. |
 | [InterTune 0.13.7](axe/apps.md) | Android · AXE | ? | ? | Finished the introduction and loaded the start page with pictures. No song was played. |
 | [Life RPG 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Finished the introduction and added a task to the list. |
 | [MapFlip 1.5.6](axe/apps.md) | Android · AXE | ? | ✓ | Turned a link of Apple Maps into coordinates. |
@@ -700,9 +700,9 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Office Break 0.10.0](axe/apps.md) | Android · AXE | ? | ✓ | Chose the kind of breaks and started the timer. |
 | [S File Encryptor 3.2.1](axe/apps.md) | Android · AXE | ? | ? | Confirmed its notice and opened the main page. No file was encrypted. |
 | [SportWetter 0.9.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a city, it showed warnings and a rating for running. |
-| [SynSound 1.0.10](axe/apps.md) | Android · AXE | ? | ? | Opened the equalizer page. No sound was recorded or changed. |
+| [SynSound 1.0.10](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened the equalizer page. No sound was recorded or changed. |
 | [Transistor 4.3.11](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Saved a local live AAC station and played it again after restarting the app. Android’s decoder ran both times. The capture confirmed 440 Hz on the left and 880 Hz on the right. |
-| [TuneFriend 2.49](axe/apps.md) | Android · AXE | ? | ? | Asks for a music server first. None was available. |
+| [TuneFriend 2.49](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Asks for a music server first. None was available. |
 
 ## macOS apps
 

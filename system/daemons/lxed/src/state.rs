@@ -9,6 +9,7 @@ use liblxecore::{
     readiness,
 };
 
+use crate::android;
 use crate::threads::{account, is_thread_alive};
 
 pub(crate) struct RuntimeState {
@@ -18,6 +19,8 @@ pub(crate) struct RuntimeState {
     writer_tid: u32,
     /// Whether the writer needs the environment for itself.
     exclusive: bool,
+    /// Kept as long as `exclusive`
+    android: Option<android::Lock>,
     requests: u32,
     syncs: u32,
     /// Of the environment, without a change that is under way.
@@ -42,6 +45,7 @@ impl RuntimeState {
             active_processes: Vec::new(),
             writer_tid: 0,
             exclusive: false,
+            android: None,
             requests: 0,
             syncs: 0,
             installation,
@@ -78,18 +82,24 @@ impl RuntimeState {
     pub(crate) fn tick(&mut self) {
         self.cleanup_dead_leases();
         self.publish_installation();
+        android::tick(self.changing());
+    }
+
+    /// Whether somebody sets up or deletes the whole environment.
+    pub(crate) fn changing(&self) -> bool {
+        self.exclusive && self.writer_tid != 0
     }
 
     fn look_again(&mut self) {
         self.exclusive = false;
+        self.android = None;
         let before = Some(self.installation);
         self.installation = settle(before, readiness::look(&self.config, before));
         self.publish_installation();
     }
 
     pub(crate) fn publish_installation(&mut self) {
-        let changing = self.exclusive && self.writer_tid != 0;
-        let state = if changing { Installation::Changing } else { self.installation };
+        let state = if self.changing() { Installation::Changing } else { self.installation };
         if self.stored != Some(state) {
             self.stored = LxeConfig::store_installation(state).then_some(state);
         }
@@ -172,6 +182,12 @@ impl RuntimeState {
             .any(|process| process.owner_tid != tid)
         {
             return format!("BUSY\tactive_processes={}\n", self.active_processes.len());
+        }
+        if self.android.is_none() {
+            let Ok(lock) = android::lock(&self.config.rootfs) else {
+                return String::from("BUSY\tandroid\n");
+            };
+            self.android = lock;
         }
         self.writer_tid = tid;
         self.exclusive = true;

@@ -38,6 +38,7 @@ public final class Main {
             Traffic.install();
             Media.install();
             Keystore.install();
+            if (Processes.first()) Saved.take(Packages.info.applicationInfo);
             // Normally the zygote does this: all known file types.
             libcore.content.type.MimeMap.setDefaultSupplier(android.content.type.DefaultMimeMapFactory::create);
             if (System.getenv("AXE_DESCRIBE") != null) {
@@ -63,6 +64,7 @@ public final class Main {
             if (turned) Activities.shape(first);
             if (shown) Input.start(Activities::close);
             if (System.getenv("AXE_WATCH") != null) watch(Thread.currentThread());
+            if (Processes.first()) Log.i("AXE", Host.prepared() ? "AXE_PREPARED" : "AXE_NOT_PREPARED");
             Log.i("AXE", "AXE_BIND " + Processes.name() + " " + (System.nanoTime() - start) / 1000000 + " ms");
             ActivityThread.main(new String[] {"seq=1"});
         } catch (Throwable t) {
