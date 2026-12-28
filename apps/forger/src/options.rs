@@ -44,6 +44,18 @@ pub fn beside(opts: &str) -> bool {
     false
 }
 
+/// Keep the original showcase unless the requested scene needs a railway.
+fn showcase_land(opts: &str) -> u8 {
+    if let Some(land) = number(opts, "--land=") {
+        return land as u8;
+    }
+    #[cfg(feature = "scenes")]
+    if has(opts, "--line") || has(opts, "--portal") || has(opts, "--journey") {
+        return crate::land::NEWEST;
+    }
+    0
+}
+
 /// How the game begins, as soon as everything is loaded.
 pub fn begin(s: &mut GameState, opts: &str) {
     // --open=ID: go on with a saved world.
@@ -54,7 +66,7 @@ pub fn begin(s: &mut GameState, opts: &str) {
     if has(opts, "--showcase") {
         // Scenes are started from a console, where a letter may be lost.
         anyos_std::println!("forger: showcase with {}", opts);
-        state::load_runtime_world(s, save::fresh_world(number(opts, "--seed=").unwrap_or(164), number(opts, "--land=").unwrap_or(0) as u8, has(opts, "--tasks")));
+        state::load_runtime_world(s, save::fresh_world(number(opts, "--seed=").unwrap_or(164), showcase_land(opts), has(opts, "--tasks")));
         s.app_mode = AppMode::InGame;
         s.settings.shadows_enabled = true;
         // --rays: with traced light, if the card can.

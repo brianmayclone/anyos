@@ -16,7 +16,9 @@ pub fn line(s: &mut GameState) -> Demo {
         let p = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
         Stop { from: add(p, from), to: add(p, to) }
     };
-    stops.push(near(home, [19.0, 3.4, 8.5], [0.0, 1.4, -3.0]));
+    // Look down the cleared platform towards the engine. Across the tracks
+    // the water tank and nearby trees can hide the entire train.
+    stops.push(near(home, [14.5, 2.8, -3.0], [5.0, 0.1, 0.0]));
     stops.push(near(home, [-15.5, 1.3, -1.6], [0.0, 1.6, -0.6]));
     stops.push(near(home, [24.0, 13.0, 20.0], [0.0, 1.0, -16.0]));
     // Walk along the rails and look for the ground beside them.

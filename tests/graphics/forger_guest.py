@@ -54,6 +54,8 @@ def main():
     launch.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     launch.add_argument("--check-scene-order", action="store_true",
                         help="check that --prints sets up before --train and the train runs (requires scenes)")
+    launch.add_argument("--check-line", action="store_true",
+                        help="check the railway tour without an explicit land generator (requires scenes)")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
                      help="press keys, comma separated with an optional time in ms, then take a picture; "
                           "click and rclick are the buttons of the mouse, click:X:Y elsewhere, hold MS digs, wait MS waits")
@@ -61,9 +63,11 @@ def main():
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     cli.add_argument("--vulkan", action="store_true", help="offer Vulkan to the guest (Venus), needs --host-gpu")
     args = cli.parse_args()
+    if args.app and (args.check_line or args.check_scene_order):
+        cli.error("scene checks require Forger and cannot be combined with --app")
+    if args.check_line:
+        args.options = "--showcase --fps-log --line --hour=10"
     if args.check_scene_order:
-        if args.app:
-            cli.error("--check-scene-order requires Forger and cannot be combined with --app")
         # Setup order is fixed even when the arguments are reversed.
         args.options = "--showcase --fps-log --train --prints"
     if args.vulkan and not args.host_gpu:
@@ -181,8 +185,13 @@ def main():
                 rates = [int(f[0]) for f in found]
                 print(name, "median fps", median(rates), rates, "hw", found[-1][1].decode(),
                       found[-1][3].decode(), flush=True)
-            if args.check_scene_order:
+            if args.check_line or args.check_scene_order:
                 log = guest.log.read_bytes()[launch_offset:]
+            if args.check_line:
+                line = re.search(rb"forger: line from .*?, (\d+) trains, (\d+) views", log)
+                check(line and int(line[1]) > 0 and int(line[2]) >= 3,
+                      "the railway tour needs a station, a train and at least three views")
+            if args.check_scene_order:
                 prints = log.find(b"[forger/prints] walks at ")
                 check(prints >= 0, "missing --prints setup, check the scenes feature")
                 vehicles = log.find(b"forger: vehicle ")

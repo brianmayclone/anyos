@@ -414,8 +414,14 @@ water itself.
 ## Railway lines
 
 `--showcase --land=2 --seed=42 --line` shows the first station, a viaduct and a
-tunnel. `--journey` gets on the train that waits there and drives east; the log
-tells position, speed, steam and whether the land ahead is loaded.
+tunnel. The opening view looks along the platform at the locomotive.
+`--journey` gets on the waiting train and drives east. The log shows position,
+speed, steam and whether the land ahead is loaded.
+
+Without `--land`, the three railway scenes `--line`, `--portal` and `--journey`
+use the current world generator. An explicit land number still wins. Use
+`forger_guest.py --check-line --series 1 --seconds 3` with a scenes build to
+check that the default tour finds a train and at least three views.
 
 `--fresh` makes a world like the start page does and opens it.
 
