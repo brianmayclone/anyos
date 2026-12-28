@@ -1,6 +1,7 @@
 //! One file with keys on an exFAT volume in memory
 use super::disk::Disk;
 use super::import::import;
+use super::merge::merge;
 use super::{writer, Owner};
 use crate::fs::file::FileFlags;
 use crate::fs::exfat::links_test::{self, Random};
@@ -153,6 +154,45 @@ fn takes_over() -> Result<Vec<bool>, u32> {
     let other = disk.read(|h| h.find(b"K80000001-000003E8")) == Err(2);
     let stay = vfs::read_file_to_vec(&format!("{old}/800000026/KSoft/VName")).is_ok();
     Ok(vec![begins, !empty && count == [2, 3, 1], found, other, stay])
+}
+
+/// `HKLM\\SYSTEM` of 32-bit programs joins that of the others.
+fn joins() -> Result<Vec<bool>, u32> {
+    let path = format!("{MOUNT}/joined");
+    let (disk, _) = Disk::open(&path, LIMIT)?;
+    let nothing = merge(&disk)? == [0, 0];
+    const OLD: &str = "K800000023\\KSYSTEM";
+    const NEW: &str = "K800000026\\KSYSTEM";
+    for key in ["K800000023", OLD, "K800000023\\KSOFTWARE", "K800000026", NEW] {
+        make(&disk, key)?;
+    }
+    for (root, key) in [(OLD, "\\KBoth"), (OLD, "\\KOnly"), (OLD, "\\KOnly\\KBelow"), (OLD, "\\KOpen"), (OLD, "\\KOpen\\KIn"),
+        (NEW, "\\Kboth"), (NEW, "\\KOpen")] {
+        make(&disk, &format!("{root}{key}"))?;
+    }
+    for n in 0..200 {
+        make(&disk, &format!("{OLD}\\KMany{n:03}"))?;
+    }
+    let long = vec![7u8; 9000];
+    for (key, data) in [("KBoth\\Vsame", &b"32"[..]), ("KBoth\\Vmore", b"32"), ("KOnly\\S", b"list"), ("KOnly\\KBelow\\V", &long),
+        ("KOpen\\S", b"wide"), ("KOpen\\VEvil", b"32")] {
+        put(&disk, &format!("{OLD}\\{key}"), data)?;
+    }
+    put(&disk, &format!("{NEW}\\KBoth\\Vsame"), b"64")?;
+    let count = merge(&disk)?;
+    let new = |name: &str| get(&disk, &format!("{NEW}\\{name}"));
+    let kept = new("KBoth\\Vsame")? == b"64" && new("KBoth\\Vmore")? == b"32";
+    let copied = new("KOnly\\S")? == b"list" && new("KOnly\\KBelow\\V")? == long
+        && disk.read(|h| h.find(format!("{NEW}\\KMany199").as_bytes())).is_ok();
+    let closed = new("KOpen\\S") == Err(2) && new("KOpen\\VEvil") == Err(2) && new("KOpen\\KIn\\V").is_err()
+        && disk.read(|h| h.find(format!("{NEW}\\KOpen\\KIn").as_bytes())).is_err();
+    let stays = get(&disk, &format!("{OLD}\\KBoth\\Vsame"))? == b"32";
+    let again = merge(&disk)? == [0, 0] && !disk.merged();
+    disk.complete()?;
+    disk.set_merged()?;
+    drop(disk);
+    let marked = Disk::open(&path, LIMIT)?.0.merged();
+    Ok(vec![nothing, count == [202, 2], kept, copied, closed, stays, again && marked])
 }
 
 /// No way leads to the files but that of the kernel. Their own rights are open
@@ -406,4 +446,6 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "and is there when they are back", "a change keeps others from ending threads"], heads);
     run("takes over", &["an interrupted takeover begins again", "it counts what it takes", "keys, values and lists are there",
         "not those of others", "the old files stay"], takes_over);
+    run("joins", &["nothing to join is no error", "it counts what it copies", "values of the other key stay", "keys, values and lists are there",
+        "an open key gives nothing to one that is there", "the old keys stay", "it happens once"], joins);
 }

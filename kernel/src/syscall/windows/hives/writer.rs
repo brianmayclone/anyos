@@ -2,7 +2,7 @@
 //! disk, at the latest a second after the first one. All others only read.
 //! So the file rights of a program that waits do not matter, and it cannot
 //! end in the middle of the work.
-use super::{disk::{Disk, Quiet}, frames, import, Owner};
+use super::{disk::{Disk, Quiet}, frames, import, merge, Owner};
 use crate::arch::hal;
 use crate::sync::mutex::{Mutex, MutexGuard};
 use crate::task::scheduler;
@@ -257,6 +257,14 @@ fn open(owner: Owner) -> Result<Disk, u32> {
         if keys + values + left > 0 {
             let ms = u64::from(hal::timer_current_ticks().wrapping_sub(begin)) * 1000 / hal::timer_frequency_hz().max(1);
             crate::serial_println!("wxe registry: {} keys and {} values taken over in {} ms, {} stay behind", keys, values, ms, left);
+        }
+    }
+    if owner == Owner::Machine && !disk.merged() {
+        // Without this step programs still work, so the next start tries again.
+        match merge::merge(&disk).and_then(|count| disk.set_merged().map(|_| count)) {
+            Ok([0, 0]) => {}
+            Ok([keys, values]) => crate::serial_println!("wxe registry: {} keys and {} values of HKLM\\SYSTEM joined", keys, values),
+            Err(e) => crate::serial_println!("wxe registry: HKLM\\SYSTEM not joined, error {}", e),
         }
     }
     Ok(disk)

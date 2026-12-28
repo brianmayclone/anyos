@@ -17,6 +17,20 @@ collect there and reach the disk together, at the latest about a second later.
 Volatile keys stay in a volume in memory (`registry.rs` in the kernel), and
 application hives (`RegLoadAppKey`) in a section that their programs share.
 
+## Programs with 32 and 64 bits
+
+As on Windows, `HKLM\SOFTWARE` exists once for each kind. `HKLM\SYSTEM` and
+the list of time zones are the same for both (`shared_place` in `registry.c`).
+
+Earlier versions had a second `HKLM\SYSTEM` for 32-bit programs. On the first
+access after an update, the kernel (`hives/merge.rs`) copies what only that one
+has. Values that are already there win, and a key with its own access list gives
+nothing to one that exists. The former keys stay in the file, but nothing reads
+them. If the step is interrupted, it begins again.
+
+`tests/compat/windows_shared_system.c` checks this in both widths, and the
+KUnit suite `joins` the takeover.
+
 ## Memory
 
 At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64
