@@ -40,9 +40,9 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-activate.exe | Register and instantiate a private in-process COM class |
 | wxe-variant.exe | BSTR, VARIANT and SAFEARRAY ownership and copies |
 | wxe-base.exe | API set import, calendar, locale, mapping, module, process and thread queries |
-| wxe-files.exe | File operations, stream enumeration and compressed size |
+| wxe-files.exe | File operations, volume and device queries, machine name, version predicates and growable unwind tables |
 | wxe-registry.exe | Registry write and read |
-| wxe-random.exe | RNG, hashes, HMAC, PBKDF2 and AES-CBC decryption |
+| wxe-random.exe | CryptoAPI provider lifetime, RNG, hashes, HMAC, PBKDF2 and AES-CBC decryption |
 | wxe-loopback.exe | Only with the optional curl installation on a disposable disk |
 | wxe-net.exe | TCP and UDP over IPv4 loopback and overlapped TCP completions |
 | wxe-ole.exe | GUID creation and HGLOBAL stream |
@@ -120,8 +120,8 @@ wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
 The test also checks MEM_RESERVE on the remaining 15 pages through
-0x7ffeffff. It logs the result of ReadProcessMemory against a suspended
-wxe-child.exe without requiring remote access to succeed.
+0x7ffeffff. ReadProcessMemory must return all 64 feature bytes from a
+suspended wxe-child.exe and match the local copy.
 
 The window test replaces the guest clipboard with a short UTF-16 string.
 It checks both Unicode and ANSI availability and reads the native text
@@ -143,21 +143,22 @@ also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 346 |
-| kernelbase | 328 | 118 |
+| kernel32 | 769 | 342 |
+| kernelbase | 328 | 117 |
+| ntdll | 140 | 131 |
 | user32 | 539 | 532 |
 | msvcrt | 388 | 317 |
 | ucrtbase | 260 | 321 |
 | vcruntime140 | 15 | 12 |
 | api-ms-win-* | 764 | 336 |
-| advapi32 | 269 | 215 |
+| advapi32 | 269 | 211 |
 | ole32 | 123 | 94 |
 | shlwapi | 115 | 87 |
 | shell32 | 78 | 70 |
 | bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4445 |
+| All manifest entries including unchanged DLLs | 5657 | 4429 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
@@ -196,6 +197,7 @@ a well-formed file parses successfully. Executables, private DLLs and logs
 stay outside the source tree. No samples are installed in the base image.
 
 The optional cases `gh` and `dotnet` run version and runtime diagnostics.
+The gh case runs only `gh --version` without network access or login.
 The dotnet test stages only the launcher and expects the missing hostfxr
 diagnostic with exit code 0x80008083. It does not run managed code.
 Both cases require a kernel with the shared Windows user data page at
@@ -227,3 +229,27 @@ initializes a repository on the temporary disk, adds and commits a binary
 file, checks the log message and restores the file from HEAD. It verifies
 the restored bytes including NUL and Ctrl-Z without disabling ownership
 checks. The host repository and Git configuration are untouched.
+
+
+The optional `node` case runs `node --version` and
+`node -e "console.log(1234*5678)"` and checks the output and exit codes.
+It uses the Windows version reported by WXE. CryptoAPI random draws use
+the existing SystemFunction036 path to the kernel. The supported provider
+contexts are temporary and do not open persistent key containers.
+
+The NT device control entry point handles synchronous requests through
+the same service as DeviceIoControl. It rejects asynchronous requests
+and AFD polling. The file probe checks a regular file, a volume device
+query and the status for a missing reparse point. It also checks
+registration, growth and deletion of ARM64 function tables on a private
+executable page without executing that page.
+
+Two more private mappings exercise generated ARM64 code. The cache test
+writes a fixed return function and replaces it at the same address.
+Four worker threads check each version after FlushInstructionCache.
+The exception test registers a non-leaf frame in a growable table and
+raises an exception through it. The caller must handle the original code.
+Both tests switch writable pages to read-execute before calling them.
+FlushInstructionCache validates the local range and uses the processor's
+cache line sizes. A null address is a no-op. For other processes the
+function validates the handle and relies on kernel synchronization at write time.

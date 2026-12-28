@@ -196,7 +196,7 @@ def build(work, out, runtime_only=False):
         images[name] = pe
 
     dll('ntdll', 'ntdll nt_files version_check rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
-        nt + ' RtlVerifyVersionInfo wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
+        nt + ' RtlVerifyVersionInfo VerSetConditionMask wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
     rtl = ['RtlCaptureContext', 'RtlRestoreContext', 'RtlVirtualUnwind',
            'RtlLookupFunctionEntry', 'RtlPcToFileHeader', 'RtlUnwindEx']
@@ -234,7 +234,7 @@ def build_probes(work, images):
     tests = repo / 'tests/compat/wxe-arm64'
     contract_probe(work, run)
     probes = {'base': ['contract', 'kernelbase']}
-    probes['files'] = ['kernel32']
+    probes['files'] = ['ntdll', 'kernel32']
     probes['child'] = probes['spawn'] = ['kernel32']
     probes["port"] = ["kernel32"]
     probes["watch"] = ["kernel32"]
@@ -271,7 +271,8 @@ def build_probes(work, images):
         images[exe.stem] = exe
     for name, libs in probes.items():
         obj = work / (name + '-probe.obj')
-        run(*cc, tests / (name + '.c'), '-o', obj)
+        flags = ['-fms-extensions', '-fexceptions'] if name == 'files' else []
+        run(*cc, *flags, tests / (name + '.c'), '-o', obj)
         exe = work / ('wxe-' + name + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
             *(work / (lib + '.lib') for lib in libs),

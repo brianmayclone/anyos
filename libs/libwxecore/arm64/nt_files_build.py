@@ -30,15 +30,20 @@ def build(work, src, cc, run):
         section(files, 'DISPATCH_IMPORT int SetFileInformationByHandle', 'uintptr_t CreateIoCompletionPort'),
         section(files, 'static u32 file_status(', 'static u32 query_attributes('),
         setter,
+        files[files.index('DISPATCH_IMPORT int GetFileInformationByHandle'):],
         '#include "child.h"',
         'typedef u16 Unit; typedef struct { u16 length, capacity; const u16 *buffer; } NtKeyString;',
         '#define copy __builtin_memcpy',
         section(objects, 'static unsigned text_result(', 'unsigned NT_API(NtQueryObject'),
         section((win / 'find.c').read_text(), 'static const u16 volume_device[]', 'u32 WIN(QueryDosDeviceW'),
         OBJECT_QUERY,
+        DEVICE_CONTROL,
     )).replace('DISPATCH_IMPORT ', 'extern '))
     run(*cc, '-I', win, '-I', src / 'arm64', '-DSetEvent=WxeSetEvent',
         '-DSetFileInformationByHandle=WxeSetFileInformationByHandle',
+        '-DGetFileInformationByHandle=WxeGetFileInformationByHandle',
+        '-DGetFileType=WxeGetFileType', '-DGetFinalPathNameByHandleW=WxeGetFinalPathNameByHandleW',
+        '-DGetDiskFreeSpaceExW=WxeGetDiskFreeSpaceExW',
         '-DSetFilePointerEx=WxeSetFilePointerEx', unit, '-o', work / 'nt_files.obj')
 
 
@@ -92,3 +97,29 @@ NtQueryObject(uintptr_t h, u32 kind, void *out, u32 capacity, u32 *needed) {
     return text_result(out, capacity, needed, sizeof(NtKeyString), path);
 }
 '''
+
+# Use the same synchronous device path as kernel32!DeviceIoControl.
+# There is no AFD completion queue in ARM64 ntdll.
+DEVICE_CONTROL = r"""
+extern int WxeDeviceIoControl(uintptr_t, u32, const void *, u32, void *, u32, u32 *, void *);
+u32 WIN(NtDeviceIoControlFile, 40)
+NtDeviceIoControlFile(uintptr_t file, uintptr_t event, void *apc, uintptr_t context,
+                      uintptr_t *io, u32 code, const void *input, u32 length, void *out, u32 capacity) {
+    if (!io) return INVALID;
+    io[1] = 0;
+    if (event || apc || context || code == 0x12024) return io[0] = 0xc00000bb;
+    u32 done = 0;
+    int ok = WxeDeviceIoControl(file, code, input, length, out, capacity, &done, NULL);
+    u32 error = ok ? 0 : GetLastError();
+    io[1] = done;
+    switch (error) {
+    case 0: return io[0] = 0;
+    case 1: return io[0] = 0xc0000010;
+    case 122: return io[0] = 0xc0000023;
+    case 234: return io[0] = 0x80000005;
+    case 4390: return io[0] = 0xc0000275;
+    case 4392: return io[0] = 0xc0000278;
+    default: return io[0] = file_status(error);
+    }
+}
+"""

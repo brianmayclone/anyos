@@ -100,49 +100,97 @@ static int metadata(const Image *img, const Function *f) {
     return wxe_span(img, at, 4ULL * (words + codes + ((h >> 20) & 1)), 0);
 }
 
-static Image registered[TABLES];
+typedef struct { Image image; U32 capacity; U64 id; } Registration;
+static Registration registered[TABLES];
+static U64 next_id;
 static unsigned char busy;
 static void lock(void) {
     while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) __asm__ volatile("yield");
 }
 static void unlock(void) { __atomic_clear(&busy, __ATOMIC_RELEASE); }
 
-EXPORT U8 RtlAddFunctionTable(Function *fn, U32 count, U64 base) {
-    if (!base || (base & 3) || !count || count > 65536 || ((U64)fn & 3) ||
-        !access((U64)fn, count * sizeof(*fn), 0)) return 0;
-    Image image = {base, 0xffffffffu, fn, count};
-    if (base + image.size < base) return 0;
+// A JIT can register a code range before all its pages are committed.
+// Check the metadata now and require an executable PC at lookup time.
+static int valid_table(const Image *img, U32 start, int executable) {
+    if (img->count && !access((U64)img->table, img->count * sizeof(Function), 0)) return 0;
     U64 last = 0;
-    for (U32 i = 0; i < count; i++) {
-        Function f = fn[i];
-        if (f.begin < last || (f.begin & 3) || !metadata(&image, &f)) return 0;
-        U32 n = wxe_length((const U8 *)base, image.size, &f);
-        if (!n || !wxe_span(&image, base + f.begin, n, 1)) return 0;
+    for (U32 i = start; i < img->count; i++) {
+        Function f = img->table[i];
+        if (f.begin < last || (f.begin & 3) || !metadata(img, &f)) return 0;
+        U32 n = wxe_length((const U8 *)img->base, img->size, &f);
         last = (U64)f.begin + n;
+        if (!n || last > img->size) return 0;
+        if (executable && !wxe_span(img, img->base + f.begin, n, 1)) return 0;
     }
+    return 1;
+}
+
+static U32 add_table(U64 *id, Image image, U32 capacity) {
+    if (!image.base || (image.base & 3) || !image.table || ((U64)image.table & 3) ||
+        image.base + image.size < image.base || !valid_table(&image, 0, !id)) return 0xc000000d;
     lock();
     int index = -1;
     for (int i = 0; i < TABLES; i++) {
-        if (registered[i].table == fn) { unlock(); return 0; }
-        if (!registered[i].table) index = i;
+        if (registered[i].image.table == image.table) { unlock(); return 0xc000000d; }
+        if (!registered[i].image.table) index = i;
     }
-    if (index >= 0) registered[index] = image;
+    if (index >= 0) {
+        U64 key = id ? ++next_id : 0;
+        registered[index] = (Registration){image, capacity, key};
+        if (id) *id = key;
+    }
     unlock();
-    return index >= 0;
+    return index >= 0 ? 0 : 0xc0000017;
 }
 
-EXPORT U8 RtlDeleteFunctionTable(Function *fn) {
-    if (!fn) return 0;
+EXPORT U8 RtlAddFunctionTable(Function *fn, U32 count, U64 base) {
+    return count && count <= 65536 && !add_table(0, (Image){base, 0xffffffffu, fn, count}, count);
+}
+
+EXPORT U32 RtlAddGrowableFunctionTable(void **out, Function *fn, U32 count, U32 capacity,
+                                       U64 base, U64 end) {
+    if (!out || !capacity || capacity > (1u << 20) || count > capacity ||
+        end <= base || end - base < 4 || end - base > 0xffffffffu) return 0xc000000d;
+    U64 id;
+    U32 status = add_table(&id, (Image){base, (U32)(end - base), fn, count}, capacity);
+    if (!status) *out = (void *)id;
+    return status;
+}
+
+EXPORT void RtlGrowFunctionTable(void *handle, U32 count) {
+    if (!handle) return;
+    lock();
+    for (int i = 0; i < TABLES; ++i) {
+        Registration *r = registered + i;
+        if (r->id != (U64)handle) continue;
+        if (count > r->image.count && count <= r->capacity) {
+            Image grown = r->image;
+            grown.count = count;
+            // Only the appended suffix and its boundary can be new.
+            U32 start = r->image.count ? r->image.count - 1 : 0;
+            if (valid_table(&grown, start, 0)) r->image.count = count;
+        }
+        break;
+    }
+    unlock();
+}
+
+static U8 remove_table(Function *fn, U64 id) {
     lock();
     for (int i = 0; i < TABLES; i++) {
-        if (registered[i].table == fn) {
-            registered[i] = (Image){0};
+        if (registered[i].id == id && (id || registered[i].image.table == fn)) {
+            registered[i] = (Registration){0};
             unlock();
             return 1;
         }
     }
     unlock();
     return 0;
+}
+
+EXPORT U8 RtlDeleteFunctionTable(Function *fn) { return fn && remove_table(fn, 0); }
+EXPORT void RtlDeleteGrowableFunctionTable(void *handle) {
+    if (handle) remove_table(0, (U64)handle);
 }
 
 // A malformed record must never turn into the LR-only leaf fallback.
@@ -173,9 +221,9 @@ static int lookup(U64 pc, Frame *frame) {
         return wxe_image(pc, &frame->image) ? search(pc, frame) : -1;
     for (int i = 0; i < TABLES; i++) {
         lock();
-        Image img = registered[i];
+        Image img = registered[i].image;
         unlock();
-        if (!img.table || pc - img.base >= img.size) continue;
+        if (!img.count || pc - img.base >= img.size) continue;
         if (!access((U64)img.table, img.count * sizeof(Function), 0)) return -1;
         frame->image = img;
         int result = search(pc, frame);

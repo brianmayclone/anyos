@@ -263,7 +263,7 @@ IMPORTS = {
             BCryptCreateHash BCryptHashData BCryptFinishHash BCryptDestroyHash BCryptGetProperty
             BCryptHash BCryptDuplicateHash BCryptDeriveKeyPBKDF2 BCryptSetProperty
             BCryptGenerateSymmetricKey BCryptDecrypt BCryptDestroyKey""".split()),
-        "advapi32.dll": {"SystemFunction036"},
+        "advapi32.dll": {"SystemFunction036", "CryptAcquireContextW", "CryptGenRandom", "CryptReleaseContext"},
         "kernel32.dll": {"ExitProcess"},
     },
     "ws2_32.dll": {
@@ -278,7 +278,7 @@ IMPORTS = {
     "wxe-sharedpage.exe": {
         "ntdll.dll": {"__C_specific_handler"},
         "kernel32.dll": set("""ExitProcess VirtualQuery VirtualProtect VirtualFree WriteProcessMemory
-            CreateProcessW ReadProcessMemory GetLastError GetStdHandle WriteFile TerminateProcess
+            CreateProcessW ReadProcessMemory GetLastError TerminateProcess
             WaitForSingleObject CloseHandle GetTickCount64 GetSystemTimePreciseAsFileTime Sleep IsProcessorFeaturePresent""".split()),
     },
     "wxe-gitprobe.exe": {"kernel32.dll": set("""CreateDirectoryW SetEnvironmentVariableW
@@ -339,9 +339,13 @@ IMPORTS = {
             memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
     },
     "wxe-files.exe": {
+        "ntdll.dll": {"__C_specific_handler", "NtDeviceIoControlFile", "NtQueryVolumeInformationFile", "RtlGetNtVersionNumbers",
+                      "VerSetConditionMask", "RtlVerifyVersionInfo", "RtlLookupFunctionEntry",
+                      "RtlAddGrowableFunctionTable", "RtlGrowFunctionTable", "RtlDeleteGrowableFunctionTable"},
         "kernel32.dll": set("""
-            CloseHandle CompareFileTime CopyFileW CreateFileW DeleteFileW ExitProcess
-            FindClose FindFirstStreamW FindNextStreamW GetCompressedFileSizeW GetLastError
+            CloseHandle CompareFileTime CopyFileW CreateFileW DeleteFileW ExitProcess VirtualAlloc VirtualFree
+            VirtualProtect FlushInstructionCache CreateThread WaitForSingleObject GetExitCodeThread RaiseException
+            FindClose FindFirstStreamW FindNextStreamW GetCompressedFileSizeW GetLastError GetComputerNameExW
             GetCurrentDirectoryA GetFileTime GetLogicalDriveStringsA GetLogicalDriveStringsW
             GetSystemDirectoryW GetTempFileNameW GetTempPathW GetWindowsDirectoryA MoveFileW
             ReadFile WriteFile""".split()),

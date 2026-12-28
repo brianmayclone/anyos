@@ -178,18 +178,48 @@ EXPORT int TerminateThread(HANDLE thread, DWORD code) {
 
 // anyOS does not page out committed memory. Verify the complete range
 // before reporting success, including ranges spanning multiple mappings.
-EXPORT int VirtualLock(void *address, U64 size) {
+static int committed(const void *address, U64 size, int readable) {
     U64 at = (U64)address, end = at + size;
     if (!at || end <= at) { SetLastError(87); return 0; }
     while (at < end) {
         U64 info[6];
         if (VirtualQuery((void *)at, info, sizeof info) != sizeof info ||
             (U32)info[4] != 0x1000 || (info[4] >> 32) & 0x101 ||
+            (readable && !((info[4] >> 32) & 0xee)) ||
             at < info[0] || at - info[0] >= info[3] || info[0] + info[3] <= at) {
             SetLastError(998);
             return 0;
         }
         at = info[0] + info[3];
     }
+    return 1;
+}
+
+EXPORT int VirtualLock(void *address, U64 size) {
+    return committed(address, size, 0);
+}
+
+EXPORT int FlushInstructionCache(HANDLE process, const void *address, U64 size) {
+    extern DWORD GetProcessId(U64);
+    if (process != CURRENT_PROCESS) {
+        DWORD pid = process ? GetProcessId((U64)process) : 0;
+        if (!pid) { SetLastError(6); return 0; }
+        // The kernel synchronizes executable pages written by WriteProcessMemory.
+        if (pid != GetCurrentProcessId()) return 1;
+    }
+    // NULL is a successful no-op, not a whole-cache maintenance operation.
+    if (!address || !size) return 1;
+    U64 at = (U64)address, end = at + size;
+    if (end <= at || !committed(address, size, 1)) { SetLastError(998); return 0; }
+
+    U64 ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    U64 data = 4ULL << ((ctr >> 16) & 15), instruction = 4ULL << (ctr & 15);
+    for (U64 p = at & ~(data - 1); p < end; p += data)
+        __asm__ volatile("dc cvau, %0" :: "r"(p) : "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
+    for (U64 p = at & ~(instruction - 1); p < end; p += instruction)
+        __asm__ volatile("ic ivau, %0" :: "r"(p) : "memory");
+    __asm__ volatile("dsb ish; isb" ::: "memory");
     return 1;
 }

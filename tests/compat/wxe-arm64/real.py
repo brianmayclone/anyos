@@ -8,6 +8,7 @@ is executed on the host. Only serial, mkimage and failure screenshots survive.
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -28,7 +29,7 @@ DEPENDENCIES = {
 }
 DEFAULTS = tuple(DEPENDENCIES)
 DEPENDENCIES["git"] = ("libz-1", "libintl-8", "libpcre2-8-0", "libiconv-2", "libunwind")
-DEPENDENCIES.update(gh=(), dotnet=(), openssl=("libssl-4-arm64", "libcrypto-4-arm64"))
+DEPENDENCIES.update(gh=(), node=(), dotnet=(), openssl=("libssl-4-arm64", "libcrypto-4-arm64"))
 DEPENDENCIES["curl"] = (
     "libcurl-4", "libbrotlicommon", "libbrotlidec", "libiconv-2", "libidn2-0",
     "libintl-8", "libpsl-5", "libssh2-1", "libunistring-5", "libz-1", "libzstd",
@@ -49,7 +50,7 @@ def stage(work, args, prefix, payload, logs):
         if name == "curl":
             shutil.copyfile(args.fixtures / "wxe-loopback.exe", folder / "wxe-loopback.exe")
             continue
-        if name in ("gh", "dotnet"):
+        if name in ("gh", "node", "dotnet"):
             continue
         if name == "xmlwf":
             (folder / "good.xml").write_bytes(b'<?xml version="1.0"?><doc><item id="1">A &amp; B</item></doc>\n')
@@ -156,6 +157,14 @@ def exercise(guest, programs, prefix):
                 raise RuntimeError("Missing version output")
             windows(f"openssl.exe dgst -sha256 -binary -out digest.bin {src}")
             windows("openssl.exe speed -seconds 1 -bytes 1024 sha256")
+        elif name == "node":
+            if not re.search(rb"\bv\d+\.\d+\.\d+\b", windows("node.exe --version")):
+                raise RuntimeError("Missing Node.js version")
+            print("PASS node --version", flush=True)
+            out = windows('node.exe -e "console.log(1234*5678)"')
+            if not re.search(rb"(?<!\d)7006652(?!\d)", out):
+                raise RuntimeError("Missing Node.js calculation result")
+            print("PASS node -e calculation", flush=True)
         elif name == "gh":
             if b"gh version " not in windows("gh.exe --version"):
                 raise RuntimeError("Missing version output")
