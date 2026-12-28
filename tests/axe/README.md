@@ -548,6 +548,13 @@ This happened before the upgrade. A fresh UEFI installation on a
 Android unpacked in 31,333 ms. Both marker strings and the complete
 Android version header matched. We did not open either app.
 
+The public 0.4.2991 ISO matched SHA256SUMS and the release asset
+digest. We installed it on a blank 24 GiB UEFI/SATA guest disk and
+checked both synthetic markers before upgrading a private overlay.
+On the first cold boot of 0.6.7945, Android unpacked in 16,066 ms.
+Both markers and the full Android version header matched. This
+checked file retention only. Neither app was opened.
+
 ## Android files after an ISO upgrade
 
 On private VM disks, upgrade each previous installation and cold boot the
