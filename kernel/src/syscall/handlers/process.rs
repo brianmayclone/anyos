@@ -1137,7 +1137,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 && !live_cd
             {
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = config.id.as_deref().unwrap_or(name);
+                let app_id = &config.app_id(name);
 
                 use crate::task::capabilities::Decision;
                 let decision = crate::task::permissions::read_decision(uid, app_id);
@@ -1146,7 +1146,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 let can_ask = super::is_sessionhost(crate::task::scheduler::current_tid());
                 if decision.map_or(true, |d| can_ask && d.leaves_open(declared)) {
                     // Not asked about everything yet — store pending info and return PERM_NEEDED
-                    let app_name = config.name.as_deref().unwrap_or(name);
+                    let app_name = config.name.as_deref().unwrap_or(app_id);
                     // An earlier decision follows: what it grants and what was asked.
                     let caps_hex = match decision {
                         Some(Decision { granted, asked: Some(asked) }) => {
@@ -1173,7 +1173,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             {
                 // Only auto-granted caps — auto-create empty permission file
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = config.id.as_deref().unwrap_or(name);
+                let app_id = &config.app_id(name);
                 if crate::task::permissions::read_stored_perms(uid, app_id).is_none() {
                     crate::task::permissions::write_stored_perms(uid, app_id, 0, 0);
                 }

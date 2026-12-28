@@ -1226,15 +1226,7 @@ fn load_and_run_with_args_abi_stdio(
         };
 
         // Extract app_id for permission lookup (id field from Info.conf, or folder name)
-        bundle_app_id = if let Some(ref cfg) = config {
-            if let Some(ref id) = cfg.id {
-                Some(id.clone())
-            } else {
-                Some(alloc::string::String::from(name))
-            }
-        } else {
-            Some(alloc::string::String::from(name))
-        };
+        bundle_app_id = Some(config.as_ref().map_or_else(|| super::app_id::declared(name), |cfg| cfg.app_id(name)));
 
         resolved_path.as_str()
     } else {
@@ -1476,8 +1468,8 @@ fn load_and_run_with_args_abi_stdio(
     };
     let caps = if account.is_some() { crate::task::users::driver_visit::capabilities(caps) } else { caps };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
-    let immutable_app_id = bundle_app_id.as_deref().unwrap_or(name);
-    crate::task::scheduler::set_thread_app_id(tid, immutable_app_id);
+    let immutable_app_id = bundle_app_id.unwrap_or_else(|| super::app_id::declared(name));
+    crate::task::scheduler::set_thread_app_id(tid, &immutable_app_id);
     let image = crate::fs::vfs::system_image(load_path);
     crate::task::scheduler::set_system_image(tid, image);
 

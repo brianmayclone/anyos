@@ -5,6 +5,7 @@
 
 pub mod abi;
 pub mod app_config;
+pub mod app_id;
 pub mod capabilities;
 pub mod confinement;
 pub mod restriction;

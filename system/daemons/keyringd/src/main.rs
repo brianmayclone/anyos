@@ -148,7 +148,7 @@ fn identity(tid: u32) -> Option<Sender> {
 fn record_path(uid:u16,app:&str,name:&str)->String{let u=format!("{}/{}",ROOT,uid);let _=anyos_std::fs::mkdir(&u);let _=anyos_std::fs::chmod_unix(&u, 0o700);let a=format!("{}/{}",u,app);let _=anyos_std::fs::mkdir(&a);let _=anyos_std::fs::chmod_unix(&a, 0o700);record_name(uid,app,name)}
 /// Looking something up changes nothing on the disk.
 fn record_name(uid:u16,app:&str,name:&str)->String{format!("{}/{}/{}/{}",ROOT,uid,app,hex(name.as_bytes()))}
-fn safe(s:&str)->String{s.chars().map(|c|if c.is_ascii_alphanumeric()||c=='-'||c=='_' {c}else{'_'}).collect()}
+fn safe(s:&str)->String{s.chars().map(|c|if c.is_ascii_alphanumeric()||c=='-'||c=='_'||c=='~' {c}else{'_'}).collect()}
 fn valid_name(s:&str)->bool{!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-/".contains(&b))}
 fn valid_reply(t:u32,s:&str)->bool{s.starts_with(&format!("keyring-{}-",t))&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')}
 /// The kernel takes 64 KiB at once. A program asks one question after the other,

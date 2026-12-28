@@ -48,6 +48,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_decision_file,
         },
         TestCase {
+            name: "app_identifier",
+            run: crate::task::app_id::test,
+        },
+        TestCase {
             name: "cap_default_subset",
             run: test_cap_default,
         },
