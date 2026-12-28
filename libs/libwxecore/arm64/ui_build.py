@@ -75,7 +75,7 @@ def build_ui(work, src, cc, run, thunks, dll):
         '-internalize-public-api-list=' + ','.join(names.split()),
         work / 'wc.bc', '-o', work / 'class.bc')
     run(*cc, work / 'class.bc', '-o', work / 'class.obj')
-    for unit in ('window', 'messages', 'controls'):
+    for unit in ('window', 'messages', 'controls', 'list_box'):
         run(*cc, '-I', work, src / 'arm64' / (unit + '.c'), '-o', work / (unit + '.obj'))
     # InvalidateRect lives in this DLL. Keep the shared menu tree and
     # MENUITEMINFO implementation, using the ARM spin-loop instruction.
@@ -97,7 +97,7 @@ def build_ui(work, src, cc, run, thunks, dll):
     (work / 'icon_source.c').write_text(source)
     shared(work, src, [*cc, '-DZ_SOLO='], run, 'icons',
            [str(work / 'icon_source'), 'win32/png', *zlib], icons.split() + ['wxe_present_icon'])
-    dll('user32', 'class icons window window_text edit_lines menu messages ui-forward paint keyboard key_map',
+    dll('user32', 'class icons window list_box window_text edit_lines menu messages ui-forward paint keyboard key_map',
         ' '.join([CLASSES, icons, 'MessageBoxW', keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
         ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     common = ('ChooseColorA ChooseColorW ChooseFontA ChooseFontW CommDlgExtendedError '

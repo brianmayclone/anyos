@@ -380,6 +380,7 @@ typedef U32 U;
         ('gdipshapes', 'gdip_shapes', ['gdiplus', 'kernel32'], 'mainCRTStartup'),
         ('gdiptext', 'gdip_text', ['gdiplus', 'gdi32', 'kernel32'], 'mainCRTStartup'),
         ('gdipwindow', 'gdip_window', ['gdiplus', 'user32', 'gdi32', 'kernel32'], 'mainCRTStartup'),
+        ('measuretext', 'measure_text', ['user32', 'gdi32', 'kernel32'], 'mainCRTStartup'),
         ('focus', 'focus', ['user32', 'kernel32'], 'mainCRTStartup'),
         ('messagerect', 'message_rect', ['user32', 'kernel32'], 'mainCRTStartup'),
         ('messagelimit', 'message_limit', ['user32', 'kernel32'], 'mainCRTStartup'),

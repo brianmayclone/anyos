@@ -266,9 +266,19 @@ static int standalone_static(H h) {
     return yes;
 }
 #include "../win32/edit_lines.h"
+extern void wxe_register_list_box(void);
+extern H wxe_list_proc(void);
+extern H wxe_list_ansi(H, u32, H, H);
 H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
     if (!h || wxe_owner(h) != me()) return 0;
     WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
+    if (proc && ansi && msg >= 0x180 && msg <= 0x1a9) {
+        enter();
+        Window64 *b = binding(h);
+        int list = b && b->proc == wxe_list_proc() && !b->subclasses;
+        leave();
+        if (list) return wxe_list_ansi(h, msg, w, l);
+    }
     if (proc) return proc(h, msg, w, l);
     if (standalone_static(h)) return wxe_class_proc(h, msg, w, l);
     if (msg == 0xba || msg == 0xc1 || msg == 0xc4) {
@@ -300,6 +310,10 @@ H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
 static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
                 int width, int height, H parent, H menu, H instance, H param) {
     if (!wxe_queue_init()) return 0;
+    if (control_class(cls, wide) == control_names[3]) {
+        wxe_register_list_box();
+        if (cls == 0x83) cls = (H)wxe_control_name(3, wide);
+    }
     wxe_gdi_hooks(wxe_class_background, wxe_window_erased, IsWindow);
     H h = (wide ? WxeCreateWindowExW : WxeCreateWindowExA)
         (ex, cls, title, style, x, y, width, height, parent, menu, instance, param);

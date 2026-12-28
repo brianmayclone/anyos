@@ -25,7 +25,7 @@ SHARED = (
     "filetime", "fileidentity", "createfile2", "registryspeed", "pipehandle",
     "pipewait", "windowsize", "windowtext", "staticwindow", "menu", "accel", "editlines", "combo", "tabs", "loopwakes",
     "timerthread", "messagelimit", "focus", "messagerect",
-    "gdipquality", "gdipshapes", "gdiptext", "gdipwindow",
+    "gdipquality", "gdipshapes", "gdiptext", "gdipwindow", "measuretext",
 )
 
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (

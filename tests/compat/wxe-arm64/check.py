@@ -289,6 +289,11 @@ IMPORTS = {
         "kernel32.dll": set("""
             ExitProcess""".split()),
     },
+    "wxe-measuretext.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "gdi32.dll": {"CreateCompatibleDC"},
+        "user32.dll": set("CreateWindowExW DefWindowProcW DrawTextW GetDC RegisterClassW".split()),
+    },
     "wxe-focus.exe": {
         "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
         "user32.dll": set("""
@@ -449,6 +454,8 @@ IMPORTS = {
     },
     "user32.dll": {
         "gdi32.dll": set("""
+            BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateSolidBrush DeleteDC SelectObject
+            SetBkColor SetBkMode SetTextColor
             CreateFontIndirectW DeleteObject DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
             GetWindowDC InvertRect ReleaseDC CreateBitmap wxe_bitmap_pixels wxe_resource_bitmap wxe_checkbox_bitmap wxe_gdi_destroy wxe_gdi_hooks""".split()),
         "kernel32.dll": set("""
@@ -486,7 +493,7 @@ IMPORTS = {
             OpenClipboard EmptyClipboard SetClipboardData CloseClipboard IsClipboardFormatAvailable
             BeginPaint CreateWindowExW DefSubclassProc DefWindowProcW DestroyWindow
             DispatchMessageW EndPaint FillRect GetMessageW GetWindowSubclass KillTimer
-            PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageW
+            PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageA SendMessageW
             SetTimer SetWindowSubclass ShowWindow TranslateMessage UpdateWindow""".split()),
         "kernel32.dll": set("""
             CloseHandle CreateEventW SetEvent CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
