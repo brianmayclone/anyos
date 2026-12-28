@@ -2,6 +2,7 @@
 lab is asked as a program of its own, so a fault there does not stop the page.
 Nothing can be ordered here. Ending a rented computer and the access data need the PIN
 (answers.py)."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -59,9 +60,29 @@ class Lab:
     def guide(self):
         """What the owner has to do next, written by the session of the lab"""
         try:
-            return (self.home() / "guide.md").read_text()[:GUIDE]
+            text = (self.home() / "guide.md").read_text()[:GUIDE]
         except (OSError, ValueError):
             return ""
+        try:
+            return "" if self.seen().read_text() == self.mark(text) else text
+        except (OSError, ValueError):
+            return text
+
+    def close(self, text):
+        """Hide this guide on all devices, until the lab writes another one"""
+        if not text or text != self.guide():
+            raise Refused("The text has changed. Please read it again.")
+        part = self.seen().with_suffix(".part")
+        part.write_text(self.mark(text))
+        part.replace(self.seen())
+        self.asked = 0
+
+    def seen(self):
+        return self.home() / "guide.seen"
+
+    @staticmethod
+    def mark(text):
+        return hashlib.sha256(text.encode()).hexdigest()
 
     @staticmethod
     def home():

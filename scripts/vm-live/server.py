@@ -240,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/lab/end" and hasattr(self.server, "lab"):
                 self.need_pin()
                 self.server.lab.end(data.get("name"))
+            elif self.path == "/api/lab/close" and hasattr(self.server, "lab"):
+                self.server.lab.close(data.get("guide"))  # only hides a text, so no PIN
             elif self.path == "/api/lab/access" and hasattr(self.server, "lab"):
                 self.need_pin()
                 text = self.server.lab.access(data)

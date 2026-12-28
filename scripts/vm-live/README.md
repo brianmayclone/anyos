@@ -169,7 +169,8 @@ ordered here.
     --lab scripts/lab
 
 The page asks `lab.py state` in that folder, so a fault of the lab does not stop
-the page. `guide.md` in the state folder of the lab is shown as "What you have to do".
+the page. `guide.md` in the state folder of the lab is shown as "What you have to do". Closing it hides
+this text on all devices (`guide.seen`); another text shows up again. Warnings cannot be closed.
 
 ## Private HTTPS with Tailscale Serve
 

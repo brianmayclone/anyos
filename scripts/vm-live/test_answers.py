@@ -208,6 +208,21 @@ class Requests(unittest.TestCase):
         with self.assertRaises(lab.Refused):
             self.http.lab.access(body)
 
+    def test_a_closed_guide_stays_closed(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        guide = Path(folder.name) / "guide.md"
+        guide.write_text("Bitte überweisen.")
+        with mock.patch.dict("os.environ", ANYOS_LAB_STATE=folder.name):
+            self.http.lab = lab.Lab(folder.name)
+            self.assertEqual(self.post("lab/close", dict(guide="Etwas anderes"))[0], 409)
+            self.assertEqual(self.post("lab/close", {})[0], 409)
+            self.assertEqual(self.http.lab.guide(), "Bitte überweisen.")
+            self.assertEqual(self.post("lab/close", dict(guide="Bitte überweisen."))[0], 200)
+            self.assertEqual(lab.Lab(folder.name).guide(), "")  # also after a restart
+            guide.write_text("Bitte bestellen.")
+            self.assertEqual(self.http.lab.guide(), "Bitte bestellen.")
+
     def test_other_origins(self):
         for change in ({"Origin": "https://evil.test"}, {"Origin": None}, {"Host": "127.0.0.1"},
                        {"Content-Type": "text/plain"}, {"Tailscale-User-Login": None}):

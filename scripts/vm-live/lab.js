@@ -7,6 +7,7 @@ const labIcons = {
   FAIL:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
   going:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   warning:'<path d="M12 4 2.800 19.500h18.400Z"/><path d="M12 10v4.500M12 17v.010"/>',
+  shut:'<path d="m7 7 10 10M17 7 7 17"/>',
   none:'<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   computer:'<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.010M7 16.500h.010M11 7.500h6M11 16.500h6"/>'};
 function labIcon(name) {
@@ -101,7 +102,16 @@ function drawLab(data) {
     const box = make('details','panel guide'), body = make('div','text',markdown(data.guide));
     box.open = !data.computers.length || lab.open.has('guide');
     box.ontoggle = () => box.open ? lab.open.add('guide') : lab.open.delete('guide');
-    box.append(make('summary','',make('b','','What you have to do')),body);
+    const shut = act('shut','',async event => {
+      event.preventDefault();
+      shut.disabled = true;
+      try { await send('lab/close',{guide:data.guide}); box.remove(); }
+      catch (error) { shut.disabled = false; body.prepend(make('p','',error.message)); box.open = true; }
+      labChanged();
+    });
+    shut.ariaLabel = shut.title = 'Close until there is something new';
+    shut.append(labIcon('shut'));
+    box.append(make('summary','',make('b','','What you have to do'),shut),body);
     guide.push(box);
   }
   const part = (name,cards,none) => cards.length || none ? [make('h2','part',name),...(cards.length ? cards : [make('p','quiet none',none)])] : [];
@@ -134,7 +144,10 @@ async function pollLab() {
     say.hidden = data.running;
     $('#labbox').hidden = !data.running;
     const access = $('#labaccess');
-    if (data.running && access.hidden) { access.hidden = false; access.open = !data.access; }
+    if (data.running && access.hidden) {
+      access.hidden = false; access.open = !data.access;
+      if (data.access) $('#labbox').after(access);  // set up already, so out of the way
+    }
     else if (!data.running && !access.contains(document.activeElement)) access.hidden = true;
     if (!data.available) {
       say.textContent = 'The lab is only shown over Tailscale, because this address has no sign-in. ';

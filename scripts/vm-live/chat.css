@@ -274,3 +274,8 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 #lab .warnings svg{flex:none;width:26px;height:26px;color:#ffe08a}
 #lab .warnings ul{margin:0;padding:0;list-style:none;overflow-wrap:anywhere;align-self:center}
 #lab .warnings li+li{margin-top:8px}
+#lab .shut{order:2;flex:none;display:grid;place-items:center;width:40px;height:40px;margin:-8px -10px -8px 0;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+#lab .shut:hover{background:#2a2d37;color:#f5f6fb}
+#lab .shut svg{width:20px;height:20px}
+#lab .guide summary::after{order:1}
+#labbox+#labaccess{margin-top:28px}
