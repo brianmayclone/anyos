@@ -160,7 +160,6 @@ include tools/forger-textures/main.rs -> apps/forger/src/logo.rs
 include tools/forger-textures/main.rs -> apps/forger/src/textures.rs
 include tools/surf-host/src/main.rs -> apps/surf/src/http/cookie_date.rs
 size 2000 apps/anybench/src/main.rs
-size 4000 apps/anycode/src/logic/commands.rs
 size 2200 apps/anycode/src/logic/gdb.rs
 size 2000 apps/anycode/src/logic/lsp.rs
 size 1700 apps/anycode/src/ui/events.rs
