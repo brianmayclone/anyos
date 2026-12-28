@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
-// Test the Metal host ABI with precompiled AIR, no macOS SDK needed.
+// Test the Metal host ABI with AIR and optionally the local MSL compiler.
 #include "metal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
 
-// These probes use buffers owned by Metal and compiled shaders only.
-// No MXE process mappings, online MSL compiler or separate Venus ICD.
+// These probes use buffers owned by Metal.
+// No MXE process mappings or separate Venus ICD.
 extern "C" bool mi_is_in_heap_region(const void *) { abort(); }
 extern "C" bool mxe_memory_of_file(const void *, uint64_t) { abort(); }
 extern "C" bool mxe_memory_around(uintptr_t, uint64_t, uintptr_t *, uint64_t *) { abort(); }
+#ifndef TEST_MSL
 extern "C" void mxe_msl_compile(const MXESource *, MXECompiled *) { abort(); }
 extern "C" void mxe_msl_free(MXECompiled *) { abort(); }
+#endif
 extern "C" PFN_vkVoidFunction mxe_venus_proc(VkInstance, const char *) { return nullptr; }
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "Metal failure at %d: %s\n", __LINE__, #c); exit(__LINE__); } } while (0)
@@ -34,7 +36,7 @@ static uint64_t pipeline(const MXEMetalPipeline &spec) {
     return handle;
 }
 
-static void compute(const void *code, size_t bytes) {
+static void compute(const void *code, size_t bytes, const char *label) {
     MXEMetalPipeline spec{};
     spec.first = {code, bytes, "group_sum"};
     MXEMetalState state{};
@@ -52,7 +54,7 @@ static void compute(const void *code, size_t bytes) {
     for (unsigned i = 0; i < groups; ++i)
         CHECK(static_cast<uint32_t *>(buffer.contents)[i] == i * lanes * lanes + lanes * (lanes - 1) / 2);
     CHECK(call(MXE_METAL_FREE, output.object) && call(MXE_METAL_FREE, state.pipeline));
-    puts("PASS Metal AIR group sums");
+    puts(label);
 }
 
 static void render(const void *code, size_t bytes) {
@@ -118,6 +120,32 @@ int main(int argc, char **argv) {
     size_t bytes = fread(code, 1, sizeof code, f);
     CHECK(bytes && feof(f));
     fclose(f);
-    compute(code, bytes);
+    compute(code, bytes, "PASS Metal AIR group sums");
+#ifdef TEST_MSL
+    MXESource source{};
+    source.text = R"(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void group_sum(device uint *out [[buffer(0)]],
+                              threadgroup uint *scratch [[threadgroup(2)]],
+                              uint i [[thread_position_in_grid]],
+                              uint lane [[thread_index_in_threadgroup]],
+                              uint group [[threadgroup_position_in_grid]]) {
+            scratch[lane] = i;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (lane == 0) {
+                uint sum = 0;
+                for (uint j = 0; j < 32; ++j) sum += scratch[j];
+                out[group] = sum;
+            }
+        }
+    )";
+    MXECompiled library{};
+    CHECK(call(MXE_METAL_COMPILE, uintptr_t(&source), uintptr_t(&library)));
+    if (library.messages) fprintf(stderr, "%s\n", library.messages);
+    CHECK(library.code && library.bytes && library.functions && strstr(library.functions, "kernel group_sum"));
+    compute(library.code, library.bytes, "PASS Metal MSL group sums");
+    CHECK(call(MXE_METAL_COMPILED_FREE, uintptr_t(&library)));
+#endif
     render(code, bytes);
 }

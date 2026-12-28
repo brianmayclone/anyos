@@ -56,7 +56,8 @@ does not exercise DaVinci Resolve.
 On ARM64 Ubuntu, check an existing local directory of source archives.
 This runs CMake and Meson on two small, header-free C and C++ files.
 The check exits unsuccessfully if the musl headers are missing, even if
-the archive tests passed.
+the archive tests passed. With musl-dev present it also links a static
+clock_gettime probe against the local ARM64 startup object and libc.a.
 
 ```
 python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES"
@@ -71,6 +72,24 @@ host tool archives from `$SOURCES/deb` and `$SOURCES/pip` into temporary
 storage. It does not install or download packages.
 
 With all prerequisites present, add `--output build/arm64/mesa-musl`
-to request a full two-job build into a new directory. This is an
-experimental standalone build of the graphics libraries. Linking them
-into the ARM64 MXE host is still separate work.
+to request a full build into a new directory, with up to three Ninja jobs.
+The script checks the LLVM and Clang dependency graph for shared libraries
+before building the selected static archives. Intermediate files stay in
+`build/arm64/mesa-musl.work`. Repeating the same command after a compile
+failure lets Ninja reuse that work. Use a new output path if the sources,
+patches or toolchain change.
+
+Test the completed archive with the same AIR checks as the AXE probe.
+This uses the installed ARM64 GCC arithmetic builtins and the repository's
+LLVM unwinder. It builds and runs a static musl executable in a temporary
+directory on ARM64 Linux.
+
+```
+python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES" --test-metal build/arm64/mesa-musl
+```
+
+The test runs the precompiled AIR shaders on the CPU Vulkan driver. It
+also compiles a Metal Shading Language kernel with the local Clang
+libraries, dispatches it and checks the same 16 sums after a threadgroup
+barrier. Loading a Mach-O program through MXE and using a Venus device
+are separate tests.

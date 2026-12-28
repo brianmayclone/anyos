@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Prepare or build the ARM64 musl Mesa archive for MXE from local sources only."""
 import argparse
+from contextlib import nullcontext
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,11 +16,12 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "system/mxe")]
 import libraries
+from build_mxe_metal import PARTS
 from build_a64 import ENDLESS, cxx_library
 from build_mxe_mesa import (CLANG, CLANG_PATCH, DRM, LLVM, MESA, RUNTIMES, run,
                             stay_apart, tells_missing_code, unpack, whole)
 
-# Ubuntu resolute/universe, pool/universe/m/musl. Only the headers are needed.
+# Ubuntu resolute/universe, pool/universe/m/musl. Meson probes also need the static C runtime.
 MUSL = ("musl-dev_1.2.5-3build1_arm64.deb", 615204,
         "8436abdaef50769edf60aee735d6f191372edbdc7b8fbb0458b2dd1fc86df5cd")
 TRIPLE = "aarch64-unknown-linux-musl"
@@ -52,9 +55,11 @@ def host_tools(folder, work):
         env["PATH"] = f"{usr}/bin:{env['PATH']}"
         if (usr / "share/bison").is_dir():
             env["BISON_PKGDATADIR"] = str(usr / "share/bison")
+        if (usr / "bin/m4").is_file():
+            env["M4"] = str(usr / "bin/m4")
     if not shutil.which("meson"):
         python = work / "python"
-        python.mkdir()
+        python.mkdir(exist_ok=True)
         for wheel in sorted((folder / "pip").glob("*.whl")):
             if wheel.name.split("-")[0] in ("meson", "mako", "markupsafe", "packaging", "pyyaml"):
                 with ZipFile(wheel) as package:
@@ -72,21 +77,31 @@ def host_tools(folder, work):
 
 def flags(work):
     config = work / "config"
-    config.mkdir()
-    (config / "__config_site").write_text(libraries.SITE.replace("MUSL_LIBC 0", "MUSL_LIBC 1"))
-    shutil.copyfile(RUNTIMES / "libcxx/vendor/llvm/default_assertion_handler.in", config / "__assertion_handler")
+    config.mkdir(exist_ok=True)
+    site = libraries.SITE.replace("MUSL_LIBC 0", "MUSL_LIBC 1")
+    if not (config / "__config_site").exists() or (config / "__config_site").read_text() != site:
+        (config / "__config_site").write_text(site)
+    shutil.copy2(RUNTIMES / "libcxx/vendor/llvm/default_assertion_handler.in", config / "__assertion_handler")
     kernel = work / "kernel"
-    kernel.mkdir()
+    kernel.mkdir(exist_ok=True)
     for name in ("linux", "asm-generic", "aarch64-linux-gnu/asm"):
         path = Path("/usr/include") / name
         if not path.is_dir():
             raise SystemExit(f"missing {path}")
-        (kernel / path.name).symlink_to(path)
+        if not (kernel / path.name).is_symlink():
+            (kernel / path.name).symlink_to(path)
     c = [f"--target={TRIPLE}", "-nostdlibinc", "-isystem", str(work / "musl/usr/include/aarch64-linux-musl"),
          "-isystem", str(kernel)]
     cpp = [ENDLESS, "-nostdinc++", "-isystem", str(config), "-isystem", str(RUNTIMES / "libcxx/include"),
            "-isystem", str(RUNTIMES / "libcxxabi/include"), *c]
     return c, cpp
+
+
+def probe_link(work):
+    # Meson links feature probes even for an archive-only build. Keep the
+    # compiler driver from selecting the host glibc startup and GCC runtime.
+    lib = work / "musl/usr/lib/aarch64-linux-musl"
+    return [f"--target={TRIPLE}", "-nostdlib", "-static", str(lib / "crt1.o"), f"-L{lib}", "-lc"]
 
 
 def configure(work, c, cpp):
@@ -102,6 +117,7 @@ set(CMAKE_ASM_FLAGS_INIT "{' '.join(c)}")
 set(CMAKE_CXX_FLAGS_INIT "{' '.join(cpp)}")
 set(CMAKE_CXX_LINK_EXECUTABLE "<CMAKE_COMMAND> -E touch <TARGET>")
 """)
+    link = probe_link(work) if (work / "musl").is_dir() else []
     cross = work / "cross.ini"
     cross.write_text(f"""[binaries]
 c = '{CLANG}'
@@ -113,6 +129,8 @@ pkg-config = 'pkg-config'
 [built-in options]
 c_args = {c + ['-Wno-everything']}
 cpp_args = {cpp + ['-Wno-everything']}
+c_link_args = {link}
+cpp_link_args = {link}
 [host_machine]
 system = 'linux'
 cpu_family = 'aarch64'
@@ -128,7 +146,7 @@ pkg_config_libdir = '{work}/drm-out/lib/pkgconfig'
 def smoke(work, env, toolchain, cross):
     """Exercise both configurations without linking or requiring the missing libc."""
     sample = work / "sample"
-    sample.mkdir()
+    sample.mkdir(exist_ok=True)
     code = "#if !defined(__aarch64__) || !defined(__linux__) || defined(__ANDROID__)\n#error wrong target\n#endif\n"
     for name in ("a.c", "b.cpp"):
         (sample / name).write_text(code)
@@ -142,20 +160,51 @@ def smoke(work, env, toolchain, cross):
     print("PASS ARM64 C and C++ static archives with CMake and Meson", flush=True)
 
 
+def static_libraries(build, out, env):
+    """Select the JIT and MSL libraries and check their dependency closure before compiling."""
+    ninja = ["ninja", "-C", build]
+
+    def inspect(*args):
+        return subprocess.check_output([*ninja, "-t", *args], env=env, text=True)
+
+    # The LLVM aggregate also links libRemarks.so, which needs a dynamic CRT.
+    # Ask for archive outputs directly, including libLLVMRemarks.a via its users.
+    llvm = ("AArch64CodeGen", "AArch64AsmParser", "AArch64Disassembler", "Passes",
+            "IRReader", "BitReader", "BitWriter", "MCJIT", "OrcJIT", "ExecutionEngine")
+    available = {line.partition(":")[0] for line in inspect("targets", "all").splitlines()}
+    targets = [f"lib/libLLVM{name}.a" for name in llvm]
+    targets += [f"lib/libclang{name}.a" for name in PARTS if f"lib/libclang{name}.a" in available]
+    targets += ["install-llvm-headers", "install-clang-headers"]
+    graph = inspect("graph", *targets)
+    shared = re.findall(r'label="([^"]+\.so(?:\.[0-9.]+)?)"', graph)
+    if shared:
+        raise RuntimeError(f"shared LLVM dependencies: {shared}")
+    archives = sorted(set(re.findall(r'label="(lib/lib(?:LLVM|clang)\w+\.a)"', graph)))
+    if not set(targets[:-2]).issubset(archives) or "lib/libclangCodeGen.a" not in archives:
+        raise RuntimeError("incomplete LLVM or Clang archive graph")
+    print(f"Checked {len(archives)} static LLVM/Clang dependencies, no shared libraries", flush=True)
+    run(*ninja, "-j3", *targets, env=env)
+    (out / "lib").mkdir(parents=True, exist_ok=True)
+    for archive in archives:
+        shutil.copyfile(build / archive, out / archive)
+
+
+
 def compiler(folder, work, env, toolchain):
     src, build, out = work / "llvm", work / "llvm-build", work / "compiler"
-    unpack(folder / LLVM[0], src, "llvm", "cmake", "third-party", "clang")
-    run("patch", "-s", "-p1", "-d", src / "clang", "-i", CLANG_PATCH)
-    engine = src / "llvm/lib/ExecutionEngine/ExecutionEngine.cpp"
-    # As in build_mxe_mesa, the static host supplies symbols for shader calls.
-    opens = "if (sys::DynamicLibrary::LoadLibraryPermanently(nullptr, ErrorStr))\n    return nullptr;"
-    text = engine.read_text()
-    if text.count(opens) != 1:
-        raise RuntimeError("unexpected LLVM ExecutionEngine")
-    engine.write_text(text.replace(opens, ""))
+    if not src.exists():
+        unpack(folder / LLVM[0], src, "llvm", "cmake", "third-party", "clang")
+        run("patch", "-s", "-p1", "-d", src / "clang", "-i", CLANG_PATCH)
+        engine = src / "llvm/lib/ExecutionEngine/ExecutionEngine.cpp"
+        # As in build_mxe_mesa, the static host supplies symbols for shader calls.
+        opens = "if (sys::DynamicLibrary::LoadLibraryPermanently(nullptr, ErrorStr))\n    return nullptr;"
+        text = engine.read_text()
+        if text.count(opens) != 1:
+            raise RuntimeError("unexpected LLVM ExecutionEngine")
+        engine.write_text(text.replace(opens, ""))
     off = ("ENABLE_ZLIB", "ENABLE_ZSTD", "ENABLE_LIBXML2", "ENABLE_LIBEDIT", "ENABLE_RTTI", "ENABLE_ASSERTIONS",
            "ENABLE_BACKTRACES", "INCLUDE_TESTS", "INCLUDE_EXAMPLES", "INCLUDE_BENCHMARKS", "INCLUDE_DOCS",
-           "BUILD_TOOLS", "BUILD_UTILS", "TOOL_LTO_BUILD")
+           "BUILD_TOOLS", "BUILD_UTILS", "TOOL_LTO_BUILD", "TOOL_REMARKS_SHLIB_BUILD")
     clang = ("BUILD_TOOLS", "INCLUDE_TESTS", "INCLUDE_DOCS", "ENABLE_ARCMT", "ENABLE_STATIC_ANALYZER",
              "PLUGIN_SUPPORT", "TOOL_LIBCLANG_BUILD", "TOOL_CLANG_SHLIB_BUILD", "TOOL_C_INDEX_TEST_BUILD")
     run("cmake", "-S", src / "llvm", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -165,11 +214,8 @@ def compiler(folder, work, env, toolchain):
         "-DCMAKE_DISABLE_FIND_PACKAGE_Backtrace=ON", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
         "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
         *(f"-DLLVM_{name}=OFF" for name in off), *(f"-DCLANG_{name}=OFF" for name in clang), env=env)
-    run("ninja", "-C", build, "-j2", "llvm-libraries", "clang-libraries", env=env)
-    run("ninja", "-C", build, "-j2", "install-llvm-libraries", "install-llvm-headers",
-        "install-clang-libraries", "install-clang-headers", env=env)
-    # Meson needs the target library list, but the compiler cannot link a
-    # runnable target llvm-config with just the musl headers.
+    static_libraries(build, out, env)
+    # Supply the archive metadata directly without building a target llvm-config.
     config = out / "bin/llvm-config"
     config.parent.mkdir(exist_ok=True)
     config.write_text("""#!/bin/sh
@@ -192,11 +238,13 @@ def build(folder, work, env, cpp, toolchain, cross, out):
     if out.exists():
         raise SystemExit(f"output already exists: {out}")
     mesa, drm = work / "mesa", work / "drm"
-    unpack(folder / MESA[0], mesa)
-    unpack(folder / DRM[0], drm)
-    for name in ("osmesa", "lavapipe"):
-        stay_apart(mesa / f"src/gallium/targets/{name}/meson.build")
-    tells_missing_code(mesa / "src/gallium/auxiliary/gallivm/lp_bld_nir.c")
+    if not drm.exists():
+        unpack(folder / DRM[0], drm)
+    if not mesa.exists():
+        unpack(folder / MESA[0], mesa)
+        for name in ("osmesa", "lavapipe"):
+            stay_apart(mesa / f"src/gallium/targets/{name}/meson.build")
+        tells_missing_code(mesa / "src/gallium/auxiliary/gallivm/lp_bld_nir.c")
     llvm = compiler(folder, work, env, toolchain)
     common = ["--wrap-mode=nodownload", f"--cross-file={cross}", "--buildtype=release", "--default-library=static"]
     env["PKG_CONFIG_PATH"] = ""
@@ -215,13 +263,15 @@ def build(folder, work, env, cpp, toolchain, cross, out):
         "src/gallium/targets/lavapipe/libvulkan_lvp.a", env=env)
     sources = [RUNTIMES / f"libcxx/src/{s}.cpp" for s in libraries.CXX]
     sources += [RUNTIMES / f"libcxxabi/src/{s}.cpp" for s in libraries.ABI]
-    objects = cxx_library(CLANG + "++", cpp, sources, 2, work)
+    # The archive helper expects new scratch directories each time.
+    scratch = Path(tempfile.mkdtemp(prefix="archive-", dir=work))
+    objects = cxx_library(CLANG + "++", cpp, sources, 2, scratch)
     archives = [*sorted(dest.rglob("*.a")), work / "drm-out/lib/libdrm.a", *sorted(llvm.glob("lib/libLLVM*.a"))]
-    result = work / "result"
+    result = scratch / "result"
     result.mkdir()
     lines = [f"CREATE {result}/libmesa.a", *(f"ADDMOD {o}" for o in objects), *(f"ADDLIB {a}" for a in archives), "SAVE", "END"]
     run("ar", "-M", input="\n".join(lines) + "\n", text=True)
-    whole(result, work)
+    whole(result, scratch)
     for name in ("vulkan", "vk_video", "llvm", "llvm-c", "clang-c", "clang"):
         src = mesa if name in ("vulkan", "vk_video") else llvm
         shutil.copytree(src / "include" / name, result / "include" / name)
@@ -238,30 +288,79 @@ def build(folder, work, env, cpp, toolchain, cross, out):
     shutil.copytree(result, out)
 
 
+def test_metal(mesa, work, c, cpp, env):
+    """Run the AXE AIR checks and a source shader with the static ARM64 musl archive."""
+    source = ROOT / "system/mxe/metal"
+    objects = []
+    msl = source.parent / "msl"
+    header = (msl / "metal_stdlib.h").read_bytes()
+    (work / "metal_stdlib.inc").write_text(",".join(str(b if b < 128 else b - 256) for b in header) + ",\n")
+    for path in [*sorted(source.glob("*.cpp")), *sorted(msl.glob("*.cpp")), ROOT / "tests/compat/axe-arm64/metal.cpp"]:
+        obj = work / (path.name + ".o")
+        run(CLANG + "++", *cpp, "-std=c++20", "-fPIC", "-O2", "-DNDEBUG", "-ffunction-sections",
+            "-fdata-sections", "-fno-exceptions", "-fno-rtti", "-isystem", mesa / "include",
+            "-I", source, "-I", work, "-DTEST_MSL", "-c", path, "-o", obj, env=env)
+        objects.append(obj)
+
+    # The host libgcc_eh requires glibc's _dl_find_object. Build the matching
+    # native unwinder from the LLVM sources used by libmesa.a instead.
+    unwind = RUNTIMES / "libunwind"
+    for name in libraries.UNWIND:
+        obj = work / (name + ".o")
+        flags = [*cpp, "-std=c++20", "-fno-exceptions", "-fno-rtti"] if name.endswith(".cpp") else c
+        run(CLANG, *flags, "-O2", "-DNDEBUG", "-funwind-tables", "-D_LIBUNWIND_IS_NATIVE_ONLY",
+            "-I", unwind / "include", "-c", unwind / "src" / name, "-o", obj, env=env)
+        objects.append(obj)
+
+    lib = work / "musl/usr/lib/aarch64-linux-musl"
+    builtins = subprocess.check_output(["gcc", "-print-libgcc-file-name"], text=True, env=env).strip()
+    exe, shader = work / "metal-test", work / "shaders.bc"
+    run("llvm-as", ROOT / "tests/mxe/metal/shaders.ll", "-o", shader, env=env)
+    run("ld.lld", "--threads=3", "--gc-sections", "--eh-frame-hdr", "-z", "stack-size=8388608",
+        "-static", "-o", exe, lib / "crt1.o", *objects, *sorted((mesa / "clang").glob("libclang*.a")),
+        mesa / "libmesa.a", builtins, lib / "libc.a", env=env)
+    run(exe, shader, env=dict(env, LP_NUM_THREADS="2"), timeout=90)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path)
-    parser.add_argument("--output", type=Path, help="also build libmesa.a in a new directory")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--test-metal", type=Path, help="run the standalone AIR and MSL tests with an existing Mesa output")
+    mode.add_argument("--output", type=Path, help="also build libmesa.a in a new directory")
     args = parser.parse_args()
     folder = args.sources.resolve()
     problems = inputs(folder)
-    if problems and (args.output or len(problems) != 1 or not problems[0].startswith(f"missing {folder / MUSL[0]}")):
+    if problems and (args.output or args.test_metal or len(problems) != 1 or not problems[0].startswith(f"missing {folder / MUSL[0]}")):
         raise SystemExit("\n".join(problems))
     os.environ.update(CMAKE_BUILD_PARALLEL_LEVEL="2", ANYOS_PREBUILT="0", ANYOS_AXE_OFFLINE="1",
                       CARGO_NET_OFFLINE="true", PIP_NO_INDEX="1")
-    with tempfile.TemporaryDirectory() as tmp:
+    if args.output:
+        stage = args.output.resolve().with_name(args.output.name + ".work")
+        stage.mkdir(parents=True, exist_ok=True)
+        print("Keeping intermediate files in", stage, flush=True)
+    with nullcontext(stage) if args.output else tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         env = host_tools(folder, work)
+        if not problems:
+            run("dpkg-deb", "-x", folder / MUSL[0], work / "musl")
         c, cpp = flags(work)
         toolchain, cross = configure(work, c, cpp)
-        smoke(work, env, toolchain, cross)
+        if not (work / "smoke.ok").exists():
+            smoke(work, env, toolchain, cross)
+            (work / "smoke.ok").touch()
         if problems:
             raise SystemExit("\n".join(problems))
-        run("dpkg-deb", "-x", folder / MUSL[0], work / "musl")
         run(CLANG + "++", *cpp, "-std=c++20", "-fsyntax-only", "-xc++", "-",
             input="#include <vector>\n#include <linux/types.h>\n", text=True)
+        # Exercise the same static link used by the libdrm clock_gettime check.
+        run(CLANG, *c, "-x", "c", "-", "-x", "none", *probe_link(work), "-o", work / "clock-probe",
+            input="#include <time.h>\nint main(void) { struct timespec t; return clock_gettime(CLOCK_MONOTONIC, &t); }\n",
+            text=True, env=env)
         if args.output:
             build(folder, work, env, cpp, toolchain, cross, args.output.resolve())
+        elif args.test_metal:
+            test_metal(args.test_metal.resolve(), work, c, cpp, env)
 
 
 if __name__ == "__main__":
