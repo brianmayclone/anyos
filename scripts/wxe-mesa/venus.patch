@@ -318,10 +318,12 @@
        .EXT_multi_draw = true,
        .EXT_multisampled_render_to_single_sampled = true,
        .EXT_mutable_descriptor_type = true,
-@@ -1943,6 +1945,32 @@
+@@ -1943,6 +1945,35 @@
        goto unlock;
     }
 
++#ifdef _WIN64
++   /* Only the PE32+ DXGI implementation exports WxeVenusAdapter. */
 +   /* Advertise a guest LUID only after the WXE DXGI implementation
 +    * has accepted the same initialized physical device. */
 +   typedef uint64_t (*register_fn)(unsigned, unsigned, unsigned,
@@ -348,6 +350,7 @@
 +         props->deviceLUIDValid = true;
 +      }
 +   }
++#endif
     instance->physical_device.devices = physical_devs;
     instance->physical_device.device_count = count;
 

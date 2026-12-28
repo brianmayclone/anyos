@@ -58,6 +58,32 @@ loaded the 32-bit Vulkan DLL and logged an unresolved `WxeVenusAdapter`
 on both builds. They passed their Direct3D 11 checks. There was no
 PE32 Direct3D 12 test.
 
+### PE32 adapter lookup
+
+The [PE32 Venus bridge](../../libs/libwxecore/win32/venus32.c) provides
+renderer access. PE32 uses [DXVK for DXGI](../../libs/libwxecore/win32/d3d11_32.c).
+Only PE32+ exposes the WXE adapter registration function. The original
+Mesa patch looked it up before checking the Vulkan device type, so
+even CPU devices triggered the unresolved name on PE32. The updated
+patch guards just the registration block with `_WIN64`. Both builds
+still publish the Vulkan device list.
+
+For Mesa 25.1.9, the changed `vn_physical_device.c` was recompiled with
+i686 MinGW and linked with the existing objects. The stripped PE32 DLL
+had SHA-256 `9b50924f97afff84006e5451cd61b48d01aeba97e4f9eb87c241908b5248a8ec`.
+For x86-64, MinGW preprocessing of the same translation unit produced
+byte-identical output before and after the patch. The guest controls
+reused the existing PE32+ DLLs.
+
+Two fresh overlays of base `22acbee0c433` (anyOS 0.6.7900) repeated
+the PE32 shader and allocation probes and the PE32+ window and explicit
+adapter probes. All eight processes exited with zero. Both PE32 programs
+loaded `wxe-vulkan.dll` in each guest. Neither guest logged the earlier
+unresolved `WxeVenusAdapter` lookup. The PE32+ probes loaded only the
+card ICD on Venus and also loaded lavapipe on standard VGA. Both adapter
+probes recorded zero remaining device and adapter references. The DXGI
+matching warning persisted on PE32+.
+
 ## Explicit DXGI adapter lifetime
 
 The [PE32+ adapter probe](windows_d3d12_adapter.c) holds the first
