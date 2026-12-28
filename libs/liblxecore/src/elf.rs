@@ -71,6 +71,13 @@ pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str)
     }
 }
 
+/// Whether the file names its interpreter in the first line.
+pub(crate) fn is_script(path: &str, rootfs: &str) -> bool {
+    let path = resolve_rootfs_symlink_path(rootfs, path).unwrap_or_else(|| String::from(path));
+    let mut start = [0u8; 2];
+    fs::File::open(&path).is_ok_and(|file| read_at(&file, 0, &mut start).is_some()) && &start == b"#!"
+}
+
 // Diagnostic reads should not duplicate the loader's file-sized I/O or
 // allocation. Use one open handle, including for non-adjacent PT_INTERP.
 fn read_at(file: &fs::File, offset: u64, mut out: &mut [u8]) -> Option<()> {

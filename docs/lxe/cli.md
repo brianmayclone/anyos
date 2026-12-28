@@ -13,7 +13,7 @@ lxe init
 lxe repair
 lxe apps
 lxe gui <program> [args...]
-lxe run [--user] <linux-elf> [args...]
+lxe run [--user] <linux-program> [args...]
 lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]
 lxe gui [--user] --virgl <absolute-linux-path> [args...]
 lxe gimp [--setup | --version | /absolute/path/to/image]
@@ -674,6 +674,8 @@ Before spawning, the CLI diagnoses the ELF header:
 - warns for `ET_DYN` / PIE.
 - prints `PT_INTERP` and resolved interpreter path.
 - reports missing interpreter paths.
+
+Scripts whose first line names their interpreter (`#!`) start as well.
 
 The spawned Linux process inherits Terminal stdin/stdout pipes. `lxe run`
 waits for the child and returns its exit status to the caller. Invalid

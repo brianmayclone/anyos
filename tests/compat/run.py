@@ -802,6 +802,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 if not args.pressure:
                     out = guest.command("lxe run /sbin/ldconfig -p")
                     check(b"libs found in cache" in out and b"libc.so.6" in out, "ld.so.cache")
+                    out = guest.command("lxe run /usr/bin/ldd /bin/bash")  # A script
+                    check(b"libc.so.6" in out, "lxe run does not start a script")
                     out = guest.command("lxe run /bin/bash /opt/check.sh", 300)
                     check(b"LXE_OK" in out and b"exited with status" not in out, "Linux commands")
                     if b"NO_COMPILER" in out:

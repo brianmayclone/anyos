@@ -633,11 +633,29 @@ fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
         lease.release();
         return None;
     }
-    let path = resolve_run_path(&config.rootfs, program);
-    let child_args = join_args(params);
+    let mut path = resolve_run_path(&config.rootfs, program);
+    let mut child_args = join_args(params);
+    if let Some(script) = script_name(&config.rootfs, program, &path) {
+        child_args = alloc::format!("{script} {child_args}");
+        path = linux_path_in_rootfs(&config.rootfs, SCRIPT_LAUNCHER);
+    }
     let status = run_linux_process(config, "lxe run", &path, &child_args);
     lease.release();
     status
+}
+
+/// The kernel starts only ELF files for native programs. For a script, env
+/// makes the Linux call that reads its first line.
+const SCRIPT_LAUNCHER: &str = "/usr/bin/env";
+
+/// The Linux name of a script in the Linux folder. env would take a name with
+/// "=" for a variable.
+fn script_name(rootfs: &str, program: &str, path: &str) -> Option<String> {
+    let name = path.strip_prefix(rootfs).filter(|name| name.starts_with('/'))?;
+    if program.contains('=') || !crate::elf::is_script(path, rootfs) {
+        return None;
+    }
+    Some(if program.starts_with(rootfs) || !program.starts_with('/') { name.into() } else { program.into() })
 }
 
 /// Programs run settings from their home folder. lxed has just prepared it.
