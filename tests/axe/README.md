@@ -362,3 +362,9 @@ Both upgrades from 0.5.7570 and 0.6.7867 to 0.6.7945 passed these checks.
 The files survived in the administrator's test account. The test did not
 exercise an app import or migrate real accounts. For interrupted unpacking
 and insufficient space, see [the separate recovery tests](../compat/axe_unpack.py).
+
+A separate upgrade from 0.5.7570 to 0.6.7945 left 512 MiB free on the
+exFAT volume before the first start. AXE reported a shortfall of 291 MiB.
+After freeing 1 GiB, running `axe unpack` manually installed the expected
+version. Both test files matched before and after the retry. This run did
+not test automatic recovery.
