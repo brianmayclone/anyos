@@ -35,9 +35,11 @@ static mut ATT_EXPANDED: bool = false;
 struct Pane {
     panel: anyui::View,
     hdr: anyui::View,
+    header_scroll: anyui::ScrollView,
+    last_size: (u32, u32),
     /// Controls of the current header contents (removed on the next `show`).
     hdr_items: Vec<anyui::Control>,
-    header_layout: Option<(anyui::Label, anyui::IconButton, u32)>,
+    header_layout: Option<(anyui::Label, anyui::IconButton)>,
     body: anyui::TextEditor,
     att: anyui::View,
     att_grid: anyui::DataGrid,
@@ -83,10 +85,14 @@ pub(crate) fn build() -> (anyui::View, usize) {
     let panel = anyui::View::new();
 
     let hdr = anyui::View::new();
-    hdr.set_dock(anyui::DOCK_TOP);
+    let header_scroll = anyui::ScrollView::new();
+    header_scroll.set_dock(anyui::DOCK_TOP);
+    header_scroll.set_size(800, 96);
+    header_scroll.set_color(colors.card_bg);
     hdr.set_size(800, 96);
     hdr.set_color(colors.card_bg);
-    panel.add(&hdr);
+    header_scroll.add(&hdr);
+    panel.add(&header_scroll);
 
     // Attachment strip at the bottom (only shown when the message has some).
     let att = anyui::View::new();
@@ -130,6 +136,8 @@ pub(crate) fn build() -> (anyui::View, usize) {
     let p = Box::new(Pane {
         panel: panel.clone(),
         hdr,
+        header_scroll,
+        last_size: (0, 0),
         hdr_items: Vec::new(),
         header_layout: None,
         body,
@@ -162,16 +170,31 @@ pub(crate) fn build() -> (anyui::View, usize) {
     (panel, id)
 }
 
-/// Keep the action menu reachable after moving either splitter or resizing a window.
+/// Keep the subject and actions in view. Short panes scroll the remaining
+/// address rows independently so even the stacked layout has room for text.
+fn fit_header(id: usize, p: &mut Pane) {
+    let (width, height) = p.panel.get_size();
+    if width < 100 || height == 0 { return; }
+    p.last_size = (width, height);
+    let full = p.hdr.get_size().1;
+    let available = height.saturating_sub(if p.attachments.is_empty() { 0 } else { ATT_STRIP_H });
+    let visible = if available >= full + 84 { full } else { full.min(58) };
+    // Leave room for the vertical scrollbar without creating a horizontal one.
+    let inner = width.saturating_sub(if visible < full { 16 } else { 0 });
+    p.hdr.set_size(inner, full);
+    p.header_scroll.set_size(width, visible);
+    html_view::set_header_height(id, visible);
+    if let Some((title, button)) = &p.header_layout {
+        button.set_position(inner.saturating_sub(44) as i32, 7);
+        title.set_size(inner.saturating_sub(125), 26);
+    }
+}
+
 pub(crate) fn resize() {
     for id in 0..panes().len() {
         let Some(p) = pane(id) else { continue };
-        let Some((title, button, last)) = &mut p.header_layout else { continue };
-        let width = p.panel.get_size().0;
-        if width == *last || width < 100 { continue; }
-        *last = width;
-        button.set_position(width.saturating_sub(44) as i32, 7);
-        title.set_size(width.saturating_sub(125), 26);
+        if !p.shown || p.last_size == p.panel.get_size() { continue; }
+        fit_header(id, p);
         if !p.attachments.is_empty() { update_att_layout(id); }
     }
 }
@@ -198,6 +221,7 @@ pub(crate) fn clear(id: usize) {
         c.remove();
     }
     p.hdr.set_size(800, 0);
+    p.header_scroll.set_size(800, 0);
     p.att.set_visible(false);
     html_view::set_footer_height(id, 0);
     p.shown = false;
@@ -456,7 +480,7 @@ fn build_header(
             _ => {}
         });
         let button = menu_button(&p.hdr, width.saturating_sub(44) as i32, 7, t("Message actions"), &menu);
-        p.header_layout = Some((sl, button.clone(), width));
+        p.header_layout = Some((sl, button.clone()));
         items.push(anyui::Control::from_id(button.id()));
         items.push(anyui::Control::from_id(menu.id()));
         for n in p.security.clone() {
@@ -508,7 +532,8 @@ fn build_header(
     y += 4;
     p.hdr.set_size(width, y as u32);
     p.hdr_items = items;
-    html_view::set_header_height(id, y as u32);
+    p.header_scroll.set_scroll_offsets(0, 0);
+    fit_header(id, p);
 }
 
 fn header_action(id: usize, act: u8) {

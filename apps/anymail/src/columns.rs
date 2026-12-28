@@ -218,12 +218,14 @@ pub(crate) fn rebuild(grid: &anyui::DataGrid) {
     grid.set_columns(&column_defs());
 }
 
+pub(crate) const READING_ROW: u32 = 84;
+
 pub(crate) fn reading_layout(wide: bool) {
     let Some(grid) = (unsafe { (*core::ptr::addr_of!(GRID)).as_ref() }) else { return };
     if wide {
         prefs().logical.clear();
         grid.set_columns(&[anyui::ColumnDef::new(anyos_std::i18n::t("Messages")).width(284)]);
-        grid.set_row_height(84);
+        grid.set_row_height(READING_ROW);
         grid.set_header_height(0);
     } else {
         rebuild(grid);

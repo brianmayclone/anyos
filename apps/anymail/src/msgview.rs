@@ -143,10 +143,15 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
     root.add(&bar);
 
     let mut x = 10;
-    let mut add = |caption: &str, min: u32, mode: Option<ComposeMode>, action: u8| {
-        let w = style::pill_width(caption, min);
-        let pill = style::Pill::new(&bar, x, 6, w, 28, caption, style::Kind::Secondary);
-        pill.on_click(move |_| match (mode, action) {
+    let mut add = |caption: &str, icon: &str, mode: Option<ComposeMode>, action: u8| {
+        let button = anyui::IconButton::new("");
+        button.set_position(x, 4);
+        button.set_size(32, 32);
+        button.set_flat_style(true);
+        button.set_system_icon(icon, anyui::IconType::Outline, colors.text, 18);
+        button.set_tooltip(caption);
+        bar.add(&button);
+        button.on_click(move |_| match (mode, action) {
             (Some(m), _) => {
                 if let Some(e) = entry(key) {
                     crate::open_compose_from(m, &e.full);
@@ -168,11 +173,11 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
             }
             _ => {}
         });
-        x += w as i32 + 8;
+        x += 38;
     };
-    add(t("View Source"), 110, None, 1);
+    add(t("View Source"), "code", None, 1);
     if in_tab {
-        add(t("Open in Window"), 130, None, 2);
+        add(t("Open in Window"), "external-link", None, 2);
     }
 
     let (panel, html_id) = crate::ui::msgpane::build();

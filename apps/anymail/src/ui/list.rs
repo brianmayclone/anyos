@@ -465,12 +465,15 @@ pub(crate) fn refresh_grid() {
     let a = app();
     let colors = tc();
     let count = a.messages.len();
-    let folder = if a.current_folder.eq_ignore_ascii_case("inbox") || a.current_folder.is_empty() {
+    let folder = if a.current_account == usize::MAX && a.current_folder == "Unified Inbox" {
+        anyos_std::i18n::t("Unified Inbox")
+    } else if a.current_folder.eq_ignore_ascii_case("inbox") || a.current_folder.is_empty() {
         anyos_std::i18n::t("Inbox")
     } else {
         super::sidebar::folder_title(a.current_folder.rsplit('/').next().unwrap_or(""))
     };
     a.mailbox_title.set_text(folder);
+    a.mailbox_title.set_tooltip(folder);
     a.msg_grid.set_row_count(count as u32);
 
     if count == 0 {
