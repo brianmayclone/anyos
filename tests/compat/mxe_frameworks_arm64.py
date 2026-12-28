@@ -17,6 +17,7 @@ Use --case sort-input or outline-sort with --kernel for sorting and cell editing
 Use --case cell-typing with --kernel for a known failing libanyui DataGrid probe.
 Active cell text is private to the grid until submission. The test expects
 Undo and Redo to work before Enter, separately from model edits.
+Use --case tab-input with --kernel for focus traversal and formatter rejection.
 Use --case field-lifetime for cancellation, focus, window close and release.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
 --kernel with --case amount-input to enter a valid and invalid amount.
@@ -269,6 +270,25 @@ def collection_input(guest):
     print("PASS guest collection selection, context action and popover", flush=True)
 
 
+def tab_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe tab-input")
+    for marker, keys in (
+        (b"ready", "ctrl-a 4 2 tab"), (b"reverse", "ctrl-a a shift-tab"),
+        (b"invalid", "ctrl-a x"), (b"reject", "tab ctrl-a 7"), (b"corrected", "tab"),
+        (b"again", "shift-tab"), (b"invalid", "ctrl-a x"),
+        (b"reject", "shift-tab ctrl-a 7"), (b"corrected", "shift-tab"),
+    ):
+        guest.wait(b"tab " + marker, 40 if marker == b"ready" else 15)
+        for key in keys.split():
+            time.sleep(.35)
+            guest.key(key)
+    if b"PASS tab-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("field focus failed after correction")
+    print("PASS guest Tab, Shift+Tab, rejected field and correction", flush=True)
+
+
 def amount_input(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
@@ -468,6 +488,7 @@ def paste_windows(guest):
 GUEST_CASES = {"paste-windows": paste_windows,
                "field-sync": field_sync,
                "mixed-paste": mixed_paste,
+               "tab-input": tab_input,
                "field-paste": field_paste,
                "cell-typing": lambda guest: sort_input(guest, typing=True),
                "large-input": large_input,
@@ -595,7 +616,7 @@ def main():
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
         if args.case in ("collection", "collection-input"):
             source = "collection-arm64.m"
-        if args.case in ("amount", "scroll-zoom", "amount-input", "field-lifetime"):
+        if args.case in ("amount", "scroll-zoom", "amount-input", "field-lifetime", "tab-input"):
             source = "zoom-field-arm64.m"
         build(root, work, program, cases, source=source)
         if args.case in GUEST_CASES:

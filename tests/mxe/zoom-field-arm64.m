@@ -180,6 +180,52 @@ static int fieldLifetime(void) {
     return 0;
 }
 
+static BOOL awaitField(const char *marker, BOOL (^ready)(void)) {
+    puts(marker);
+    fflush(stdout);
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (!ready() && end.timeIntervalSinceNow > 0) {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate dateWithTimeIntervalSinceNow:.1] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+    return ready();
+}
+
+static int tabInput(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *number = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 70, 300, 30)];
+    NSTextField *name = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 20, 300, 30)];
+    [window.contentView addSubview:number];
+    [window.contentView addSubview:name];
+    number.formatter = [NSNumberFormatter new];
+    number.objectValue = @12;
+    name.stringValue = @"seed";
+    window.initialFirstResponder = number;
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (!awaitField("tab ready", ^BOOL{ return window.firstResponder == name; }) ||
+        ![number.objectValue isEqual:@42] || number.undoManager != window.undoManager) return 210;
+    if (!awaitField("tab reverse", ^BOOL{ return window.firstResponder == number; }) ||
+        ![name.stringValue isEqual:@"a"] || name.undoManager != window.undoManager) return 211;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass && !awaitField("tab again", ^BOOL{ return window.firstResponder == number; })) return 215;
+        if (!awaitField("tab invalid", ^BOOL{ return [number.stringValue isEqual:@"x"]; })) return 212;
+        NSUndoManager *editing = number.undoManager;
+        // The next character proves that desktop focus agrees with AppKit.
+        if (!awaitField("tab reject", ^BOOL{
+            return [number.stringValue isEqual:@"7"] || [name.stringValue isEqual:@"7"];
+        }) || window.firstResponder != number || ![name.stringValue isEqual:@"a"] ||
+            number.undoManager != editing || !editing.canUndo) return 213;
+        if (!awaitField("tab corrected", ^BOOL{ return window.firstResponder == name; }) ||
+            ![number.objectValue isEqual:@7] || editing.canUndo) return 214;
+    }
+    [window close];
+    return 0;
+}
+
 static int zoom(void) {
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];
     NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
@@ -205,7 +251,8 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
         [NSApplication sharedApplication];
-        int result = !strcmp(argv[1], "field-lifetime") ? fieldLifetime() :
+        int result = !strcmp(argv[1], "tab-input") ? tabInput() :
+                     !strcmp(argv[1], "field-lifetime") ? fieldLifetime() :
                      !strcmp(argv[1], "scroll-zoom") ? zoom() : amount(!strcmp(argv[1], "amount-input"));
         if (!result) printf("PASS %s\n", argv[1]);
         return result;

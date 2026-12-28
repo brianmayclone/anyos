@@ -84,13 +84,13 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) { _state = e->v[1] != 0; [self sendAction:_action to:_target]; } }
 @end
 
-@interface NSTextField () { @public NSUndoManager *_fieldUndo; id _beforeEditing; NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
+@interface NSTextField () { @public NSUndoManager *_fieldUndo; id _beforeEditing; NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _rejectedBlur, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
 @end
 @implementation NSTextField
 // Undo actions do not retain their targets. A client may retain the manager
 // after this editing session ends, or even after the control is released.
 - (void)_endFieldUndo {
-  _editing = NO;
+  _editing = _rejectedBlur = NO;
   [_fieldUndo removeAllActionsWithTarget:self];
   [_fieldUndo autorelease]; _fieldUndo = nil; // a change callback can close the window during undo
   [_beforeEditing release]; _beforeEditing = nil;
@@ -154,8 +154,20 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
   return YES;
 }
 - (void)_used:(const Event *)e text:(NSString *)t {
-  switch (e->v[0]) { case ACTION_FOCUS: if (_window && [_window firstResponder] != self) _window->_first = self; break;
+  switch (e->v[0]) {
+    case ACTION_FOCUS: {
+      NSResponder *old = [_window firstResponder];
+      if (!old || old == self) break;
+      // Tab queues blur then focus after the desktop has already switched.
+      // Return native focus if the previous field rejected that blur.
+      if ([old isKindOfClass:[NSTextField class]] && ((NSTextField *)old)->_rejectedBlur) {
+        ((NSTextField *)old)->_rejectedBlur = NO;
+        control_set((NSTextField *)old, SET_FOCUS, 1);
+      } else _window->_first = self;
+      break;
+    }
     case ACTION_CHANGE: {
+      _rejectedBlur = NO;
       if (!_editing) {
         _editing = YES;
         if (![self isKindOfClass:[NSSecureTextField class]]) {
@@ -182,7 +194,10 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
         BOOL formatted = _formatter && [_value isKindOfClass:[NSString class]];
         // An invalid edit stays available for correction. Do not send a
         // string to a target expecting the formatter's object type.
-        if (formatted && ![_formatter getObjectValue:&parsed forString:_value errorDescription:NULL]) return;
+        if (formatted && ![_formatter getObjectValue:&parsed forString:_value errorDescription:NULL]) {
+          _rejectedBlur = e->v[0] == ACTION_BLUR;
+          return;
+        }
         [self _endFieldUndo];
         if (formatted) [self setObjectValue:parsed];
         [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)];
