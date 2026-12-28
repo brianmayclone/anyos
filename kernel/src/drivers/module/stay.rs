@@ -98,7 +98,10 @@ pub(super) fn start() {
         // Nobody can answer the question of a visit that is over.
         decline();
         live::settle();
-        STAY.start(|_| false);
+        // That takes a while, and a visit may have begun meanwhile.
+        if !visiting() {
+            STAY.start(|_| false);
+        }
     }
     if !services::thread(later, &NOTHING) {
         crate::serial_println!("Module: no thread for drivers of a visit");
