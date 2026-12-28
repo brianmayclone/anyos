@@ -65,10 +65,13 @@ void *x86_thread_user(x86_thread *thread);
 void x86_get_state(x86_thread *thread, x86_state *state);
 void x86_set_state(x86_thread *thread, const x86_state *state);
 
+/* Not again for the same thread before it returned, so not from on_call. */
 void x86_run(x86_thread *thread, x86_event *event);
 
 /* From any host thread: x86_run soon returns with X86_STOP and an exact state,
- * now or, if the thread is not in the guest, when it comes back there. */
+ * now or, if the thread is not in the guest, when it comes back there.
+ * Whoever wants to end a thread has to stop it like this first. A thread that
+ * ends inside of the translator may hold a lock that others wait for. */
 void x86_stop(x86_thread *thread);
 
 /* Registers of the host at a fault. */
@@ -81,13 +84,20 @@ enum x86_fault_kind { X86_FAULT_ACCESS, X86_FAULT_ALIGNMENT, X86_FAULT_BREAK /* 
 enum x86_fault_result {
     X86_FOREIGN, /* the fault does not come from the guest */
     X86_RESUME,  /* go on with the changed registers */
+    X86_BROKEN,  /* the translator itself failed. The program cannot go on. */
 };
 /* For the fault handler of the caller, on the thread that failed. After
  * X86_RESUME it returns to the changed registers. An access that is only
  * misaligned has then been done. The error is that of an x86 page fault: 1 the
- * page is there, 2 a write, 4 from user mode, 16 no permission to execute. For any other fault x86_run returns, and
- * the state is the one before the instruction that failed. */
+ * page is there, 2 a write, 4 from user mode, 16 no permission to execute. For
+ * any other fault of the guest x86_run returns, and
+ * the state is the one before the instruction that failed.
+ * Translated code holds no lock of the translator, so this never waits for one
+ * of its own thread. */
 enum x86_fault_result x86_fault(x86_thread *thread, x86_host *host, enum x86_fault_kind kind, uint64_t address, uint32_t error);
+
+/* Where the code of the translator itself lies, for reports of a crash. */
+uint64_t x86_translator(uint64_t *size);
 
 /* Forget translations after the guest changed or unmapped code. */
 void x86_invalidate(x86_process *process, uint64_t start, uint64_t size);

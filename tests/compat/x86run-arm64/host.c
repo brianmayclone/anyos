@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include "tasks.h"
 #include "x86run.h"
+#include "marked.h"
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -22,6 +23,11 @@ static struct task *task = (struct task *)(uintptr_t)TASK;
 static int wide, failed, unaligned;
 static _Thread_local x86_thread *current;
 
+static int lost_marks, seen_marks;
+static void note_mark(void) {
+    lost_marks += !mark_kept();
+}
+
 static void check(const char *name, int good) {
     printf("%s %d bit: %s\n", good ? "PASS" : "FAIL", wide ? 64 : 32, name);
     failed |= !good;
@@ -29,18 +35,24 @@ static void check(const char *name, int good) {
 
 static int on_call(void *user, x86_thread *thread) {
     (void)user;
+    note_mark();
     x86_state s;
     x86_get_state(thread, &s);
     uint64_t a = s.reg[wide ? X86_RDI : X86_RBX];
-    if (s.reg[X86_RAX] == CALL_EXIT) return 1;
+    if (s.reg[X86_RAX] == CALL_EXIT) {
+        mark();
+        return 1;
+    }
     if (s.reg[X86_RAX] == CALL_FORGET) x86_invalidate(process, a, 16);
     s.reg[X86_RAX] = a + 3;
     x86_set_state(thread, &s);
+    mark();
     return 0;
 }
 
 static int executable(void *user, uint64_t address, uint64_t *start, uint64_t *size, int *writable) {
     (void)user;
+    note_mark();
     *start = BASE, *size = SPACE, *writable = 0;
     return address >= BASE && address < BASE + SPACE;
 }
@@ -61,7 +73,8 @@ static void on_fault(int number, siginfo_t *info, void *context) {
     int odd = number == SIGBUS && info->si_code == BUS_ADRALN;
     enum x86_fault_kind kind = odd ? X86_FAULT_ALIGNMENT : number == SIGTRAP ? X86_FAULT_BREAK : X86_FAULT_ACCESS;
     unaligned += odd;
-    if (!current || x86_fault(current, &h, kind, (uintptr_t)info->si_addr, 4 | writes(v) << 1) == X86_FOREIGN) {
+    lost_marks += m->regs[18] != MARK, seen_marks++;
+    if (!current || x86_fault(current, &h, kind, (uintptr_t)info->si_addr, 4 | writes(v) << 1) != X86_RESUME) {
         dprintf(2, "signal %d at %llx for address %p\n", number, m->pc, info->si_addr);
         _exit(3);
     }
@@ -85,7 +98,9 @@ static x86_event run(int test, u32 rounds) {
     if (test == SEGMENT) task->cells[2] = 4711;
     x86_event e;
     current = start(test, 0);
+    mark();
     x86_run(current, &e);
+    note_mark();
     return e;
 }
 
@@ -103,7 +118,9 @@ static double now(void) {
 static void *worker(void *data) {
     x86_event e;
     current = start(((int *)data)[0], ((int *)data)[1]);
+    mark();
     x86_run(current, &e);
+    note_mark();
     if (e.reason != X86_CALL) task->result += 1000000;
     end();
     return NULL;
@@ -181,7 +198,7 @@ static void disturbed(const char *name, int stop) {
     current = other.thread = start(CALCULATE, 0);
     other.stop = stop, other.end = 0;
     pthread_create(&thread, NULL, disturb, NULL);
-    for (x86_run(current, &e); e.reason == X86_STOP; x86_run(current, &e), stops++) {
+    for (mark(), x86_run(current, &e); e.reason == X86_STOP; mark(), x86_run(current, &e), stops++) {
         x86_get_state(current, &s);
         x86_set_state(current, &s);
     }
@@ -191,6 +208,47 @@ static void disturbed(const char *name, int stop) {
     check(name, e.reason == X86_CALL && task->result == native.result && task->memory == native.memory && task->real == native.real &&
                     (!stop || stops > 10));
     if (stop) printf("     %d stops, results %d %d %d\n", stops, task->result == native.result, task->memory == native.memory, task->real == native.real);
+}
+
+/* A thread that somebody wants to end is stopped first, and ends outside of
+ * the translator. Then it holds no lock, and the others go on. */
+static void *endless(void *result) {
+    x86_event e;
+    current = other.thread;
+    mark();
+    x86_run(current, &e);
+    note_mark();
+    *(int *)result = e.reason == X86_STOP;
+    return NULL;
+}
+
+static void ended(void) {
+    int good = 1;
+    for (int i = 0; i < 50; i++) {
+        int stopped = 0;
+        pthread_t thread;
+        memset(task, 0, sizeof *task);
+        task->rounds = 0xffffffff;
+        other.thread = start(CALCULATE, 1);
+        pthread_create(&thread, NULL, endless, &stopped);
+        usleep(i * 20);
+        x86_stop(other.thread);
+        pthread_join(thread, NULL);
+        x86_thread_destroy(other.thread);
+        good &= stopped;
+    }
+    run(CALLS, 1000), end();
+    check("threads end after a stop", good && task->result == 999 * 500 + 3000);
+}
+
+/* A fault in the translator itself is not one of the guest. */
+static void broken(void) {
+    current = start(CALLS, 0);
+    x86_host h = {.pc = x86_translator(NULL)};
+    int own = x86_fault(current, &h, X86_FAULT_ACCESS, 0, 4) == X86_BROKEN;
+    h.pc = (uintptr_t)broken;
+    check("faults of the translator and of the host", own && x86_fault(current, &h, X86_FAULT_ACCESS, 0, 4) == X86_FOREIGN);
+    end();
 }
 
 /* No memory may be writable and executable. */
@@ -220,7 +278,9 @@ static void faults(void) {
     int right = e.reason == X86_FAULT && e.address == HOLE && e.error == 4 && s.reg[X86_RCX] == 77;
     u32 *hole = mmap((void *)HOLE, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     *hole = 1000;
+    mark();
     x86_run(current, &e);
+    note_mark();
     check("access again after a fault", right && e.reason == X86_CALL && task->result == 1077);
     munmap(hole, 4096);
     end();
@@ -253,6 +313,7 @@ int main(int argc, char **argv) {
     sigaction(SIGTRAP, &action, NULL);
     int unordered = argc > 3 && !strcmp(argv[3], "unordered");
     x86_config config = {.wide = wide, .unordered = unordered, .on_call = on_call, .executable = executable};
+    if (x86_load(marked(x86_linux()))) return 70;
     process = x86_process_create(&config);
     if (!process) return 4;
     if (argc > 3 && !strcmp(argv[argc - 1], "time")) {
@@ -290,6 +351,10 @@ int main(int argc, char **argv) {
     if (!unordered) check("a stream of stores keeps the order", !task->result);
     printf("     %llu loads in the wrong order\n", task->result);
     check("no memory is writable and executable", separate());
+    ended();
+    broken();
+    check("X18 stays as it was", !lost_marks);
+    printf("     looked at in %d faults\n", seen_marks);
     x86_process_destroy(process);
     return failed;
 }

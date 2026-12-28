@@ -45,4 +45,5 @@ struct x86_thread {
     x86run::Guest::gdt_segment segments[32] {};
     x86_event event {};
     jmp_buf back;
+    bool runs = false;
 };

@@ -2,7 +2,8 @@
 """Build libx86run, the translator for x86 programs on ARM64, from pinned sources.
 
 build_x86run.py OUTPUT
-OUTPUT receives libx86run.a for this Linux host, x86run.h and the licenses.
+OUTPUT receives libx86run.a for Linux programs, the headers and the licenses.
+Its loader for other hosts is in libs/libx86run/loader.
 """
 import argparse
 import fcntl
@@ -14,6 +15,7 @@ import tarfile
 
 from build_axe import acquire
 from build_axe_tree import keep, key, link, run
+from x86run_block import LLVM, LLVM_SOURCE, MUSL, Block
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "libs/libx86run"
@@ -78,25 +80,30 @@ def library(cache, jobs, work, out):
     for spec, place, parts in SOURCES:
         unpack(acquire(cache, spec), source / place, parts)
     run("git", "-C", source, "apply", LIB / "fex.patch")
+    block = Block(work, acquire(cache, MUSL), acquire(cache, LLVM_SOURCE), jobs)
     clang = os.getenv("CC", "clang")
     run("cmake", "-S", LIB, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_C_COMPILER={clang}",
-        f"-DCMAKE_CXX_COMPILER={clang}++", f"-DFEX={source}", f"-DVERSION={VERSION}", stdout=subprocess.DEVNULL)
+        f"-DCMAKE_CXX_COMPILER={clang}++", f"-DFEX={source}", f"-DVERSION={VERSION}", *block.cmake(), stdout=subprocess.DEVNULL)
     run("ninja", "-C", build, f"-j{jobs}", "x86run", stdout=subprocess.DEVNULL)
-    # One archive, so that users need not know what is inside.
-    objects = sorted((build / "CMakeFiles").glob("*.dir/**/*.o"))
-    script = [f"CREATE {out}/libx86run.a", *(f"ADDMOD {o}" for o in objects)]
-    script += [f"ADDLIB {path}" for path in sorted(build.rglob("*.a"))] + ["SAVE", "END"]
-    run("ar", "-M", input="\n".join(script) + "\n", text=True)
-    shutil.copyfile(LIB / "include/x86run.h", out / "x86run.h")
+    block.link(sorted((build / "CMakeFiles").glob("*.dir/**/*.o")), sorted(build.rglob("*.a")), out / "x86run.elf")
+    loader = []
+    for part in ("block.S", "loader.c", "linux.c"):
+        loader.append(work / f"{part}.o")
+        run(clang, "-O2", "-fPIC", "-Wall", "-Wextra", "-Werror", "-I", LIB / "include", "-I", out, "-c", LIB / "loader" / part, "-o", loader[-1])
+    run("ar", "rcs", out / "libx86run.a", *loader)
+    for header in (LIB / "include").glob("*.h"):
+        shutil.copyfile(header, out / header.name)
     (out / "licenses").mkdir()
     for name, path in LICENSES.items():
         (out / "licenses" / name).write_text(notice(source / path), encoding="utf-8")
+    shutil.copyfile(LLVM / "LICENSE.TXT", out / "licenses/llvm.txt")
+    shutil.copyfile(block.license, out / "licenses/musl.txt")
 
 
 def build_x86run(cache, jobs=6):
     """The finished folder of the cache. Several checkouts share it."""
     compiler = subprocess.run([os.getenv("CC", "clang"), "--version"], check=True, capture_output=True, text=True).stdout
-    name = "x86run-" + key(Path(__file__), compiler, *sorted(p for p in LIB.rglob("*") if p.is_file()))
+    name = "x86run-" + key(Path(__file__), ROOT / "scripts/x86run_block.py", compiler, *sorted(p for p in LIB.rglob("*") if p.is_file()))
     with (cache / "x86run.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         return keep(cache, name, lambda work, out: library(cache, jobs, work, out))

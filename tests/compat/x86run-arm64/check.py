@@ -37,9 +37,10 @@ def build(work, library, out):
         run("ld.lld", "-m", emulation, "-T", work / "guest.ld", "-e", "_start", work / "guest.o", work / "parts.o", "-o", work / "guest.elf")
         run("llvm-objcopy", "-O", "binary", work / "guest.elf", out / f"guest{bits}.bin")
     # Position independent, since the guest has the usual place of programs.
-    run("clang", *WARNINGS, "-fPIE", "-I", library, "-c", HERE / "host.c", "-o", work / "host.o")
+    run("clang", *WARNINGS, "-fPIE", "-ffixed-x18", "-I", library, "-c", HERE / "host.c", "-o", work / "host.o")
+    run("clang", *WARNINGS, "-fPIE", "-ffixed-x18", "-I", library, "-c", HERE / "marked.c", "-o", work / "marked.o")
     run("clang", *WARNINGS, "-fPIE", "-c", HERE / "parts.c", "-o", work / "native.o")
-    run("clang++", "-static-pie", work / "host.o", work / "native.o", library / "libx86run.a", "-o", out / "host")
+    run("clang++", "-static-pie", work / "host.o", work / "marked.o", work / "native.o", library / "libx86run.a", "-o", out / "host")
 
 
 def on_linux(work, options):

@@ -5,6 +5,8 @@
 
 using namespace x86run;
 
+extern "C" const char __executable_start[], etext[];
+
 constexpr uint32_t STOP = 0xd4395fc0; // BRK 0xcafe at the start of a block
 
 static void rebuild(x86_thread *thread, const x86_host *host) {
@@ -18,9 +20,17 @@ static void rebuild(x86_thread *thread, const x86_host *host) {
     core.SetFlagsFromCompactedEFLAGS(thread->core, flags);
 }
 
+uint64_t x86_translator(uint64_t *size) {
+    if (size) *size = etext - __executable_start;
+    return reinterpret_cast<uint64_t>(__executable_start);
+}
+
 x86_fault_result x86_fault(x86_thread *thread, x86_host *host, x86_fault_kind kind, uint64_t address, uint32_t error) {
     auto &core = *thread->process->core;
-    if (!core.IsAddressInCodeBuffer(thread->core, host->pc)) return X86_FOREIGN;
+    if (!core.IsAddressInCodeBuffer(thread->core, host->pc)) {
+        uint64_t size, start = x86_translator(&size);
+        return host->pc - start < size ? X86_BROKEN : X86_FOREIGN;
+    }
     if (kind == X86_FAULT_ALIGNMENT) {
         namespace Arm = FEXCore::ArchHelpers::Arm64;
         if (auto step = Arm::HandleUnalignedAccess(thread->core, Arm::UnalignedHandlerType::HalfBarrier, host->pc, host->x)) {
