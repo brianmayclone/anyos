@@ -47,8 +47,9 @@ const fn entry(word: &'static str, rest: &'static str, does: &'static str, rank:
     Entry { word, rest, does, rank }
 }
 
-pub const LIST: [Entry; 16] = [
+pub const LIST: [Entry; 17] = [
     entry("time", "7:30 | morning | noon | evening | night", "Set the time of day", Rank::Trusted),
+    entry("season", "spring | summer | autumn | winter", "Change the season", Rank::Trusted),
     entry("weather", "clear | cloudy | rain | storm", "Change the weather", Rank::Trusted),
     entry("tp", "X Z | X Y Z | NAME | start | volcano", "Go to a place or a player", Rank::Trusted),
     entry("erupt", "", "Wake the nearest volcano", Rank::Trusted),
@@ -80,6 +81,7 @@ pub enum Goal {
 pub enum Command {
     Help,
     Time(f32),
+    Season(usize),
     Weather(Kind),
     Erupt,
     Go(Goal),
@@ -129,6 +131,14 @@ pub fn fitting_items(typed: &str, translate: impl Fn(&'static str) -> &'static s
 
 const SKY: [(&str, Kind); 4] = [("clear", Kind::Clear), ("cloudy", Kind::Cloudy), ("rain", Kind::Rain), ("storm", Kind::Storm)];
 const HOURS: [(&str, f32); 4] = [("morning", 7.0), ("noon", 12.0), ("evening", 18.0), ("night", 22.0)];
+pub const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
+
+fn season(text: &str) -> Option<usize> {
+    match text.as_bytes() {
+        [digit @ b'0'..=b'3'] => Some((digit - b'0') as usize),
+        _ => SEASONS.iter().position(|&name| name == text),
+    }
+}
 
 fn hour(text: &str) -> Option<f32> {
     if let Some((_, hour)) = HOURS.iter().find(|h| h.0 == text) {
@@ -195,6 +205,7 @@ pub fn read(text: &str, thing: &dyn Fn(&str) -> Option<block::Id>) -> Result<Com
     let command = match word {
         "help" => rest.is_empty().then_some(Command::Help),
         "time" => hour(rest).map(Command::Time),
+        "season" => season(rest).map(Command::Season),
         "weather" => SKY.iter().find(|s| s.0 == rest).map(|s| Command::Weather(s.1)),
         "erupt" => rest.is_empty().then_some(Command::Erupt),
         "tp" => goal(rest).map(Command::Go),
@@ -210,6 +221,7 @@ impl Command {
         match self {
             Self::Help => String::from("help"),
             Self::Time(hour) => format!("time {}", clock(*hour)),
+            Self::Season(index) => format!("season {}", SEASONS[*index]),
             Self::Weather(kind) => format!("weather {}", SKY[*kind as usize].0),
             Self::Erupt => String::from("erupt"),
             Self::Go(Goal::Start) => String::from("tp start"),
@@ -267,6 +279,13 @@ pub fn carry_out(command: &Command, who: u32, host: Option<Host>, sim: &mut Sim,
                 server.hurry();
             }
             (line("It is {} now.").name(clock(*hour)), Some(Deed::Hour(*hour)))
+        }
+        Command::Season(index) => {
+            sim.weather.change_season(*index);
+            if let Some(server) = server {
+                server.hurry();
+            }
+            (line("The season is now {}.").text(sim.weather.season_name()), None)
         }
         Command::Weather(kind) => {
             sim.weather.brew(*kind, STAYS + if *kind == Kind::Storm { APPROACH } else { 0.0 });

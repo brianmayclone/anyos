@@ -75,6 +75,13 @@ pub fn hints(s: &GameState) -> Vec<Hint> {
     let Some((word, rest)) = typed.split_once(' ') else { return all };
     all.iter_mut().for_each(|h| h.line.clear());
     match word {
+        "season" => {
+            for name in commands::SEASONS {
+                if name.starts_with(rest) {
+                    all.push(Hint { line: alloc::format!("/season {}", name), shown: String::from(name), does: "" });
+                }
+            }
+        }
         "give" => {
             for name in commands::fitting_items(rest, t, HINTS - all.len()) {
                 all.push(Hint { line: alloc::format!("/give {} ", name), shown: String::from(name), does: "" });
