@@ -278,20 +278,26 @@ impl Player {
         if let Some(lid) = self.lid {
             vy = vy.min(((lid - PLAYER_HEIGHT - y) / dt).max(-2.0));
         }
+        let mut rise_after_step = None;
         if let Some(ground) = ground {
             // Down a slope the feet stay on it.
             let holds = stood && vy <= 0.0 && y - ground < 0.3 && !flying && !swimming && !climbing;
             let lands = y + vy.min(0.0) * dt <= ground && vy <= 0.0 || y + vy * dt < ground;
             if holds || lands {
-                self.footed = vy <= 0.0 && !flying;
-                // The library adds its own pull before it moves.
-                vy = (ground - y) / dt + if flying { 0.0 } else { PULL * dt };
+                // Reaching the surface takes one step. Only the player's own
+                // upward motion can carry on after it, with gravity applied.
+                let pull = if flying { 0.0 } else { PULL * dt };
+                rise_after_step = Some((vy - pull).max(0.0));
+                self.footed = vy <= pull && !flying;
+                vy = (ground - y) / dt + pull;
             }
         }
         physics::set_velocity(self.body_id, vx, vy, vz);
         physics::step(dt);
-        if self.footed {
-            physics::set_velocity(self.body_id, vx, 0.0, vz);
+        if let Some(rise) = rise_after_step {
+            // Keep any collision response, including a ceiling stopping a jump.
+            let (vx, vy, vz) = physics::get_velocity(self.body_id);
+            physics::set_velocity(self.body_id, vx, vy.clamp(0.0, rise), vz);
         }
     }
 
