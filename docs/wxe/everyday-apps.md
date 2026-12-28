@@ -210,6 +210,15 @@ the pilot dismissed the navigation tutorial. The Left and Right keys
 turned the shuttle in opposite directions. Holding Up twice produced
 visible engine thrust each time. The game exited with status 0.
 
+In a separate snapshot, the pilot accepted a passenger after talking
+to James. **Player Info → Missions** showed **Passenger to New Greenland**
+before departure. After departure, quitting and restarting the game,
+the same entry appeared under **Your current missions** on New Boston.
+The initial load produced 42 warnings about `uuid` attributes and the
+new save produced 41 on reload. Both processes exited with status 0.
+This confirms that the assignment stayed on the list. Delivery, payment
+and the identity of the underlying mission object remain unverified.
+
 The [UUID conversion in Endless Sky 0.11.4](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/EsUuid.cpp#L75-L77)
 passes the text to [its UTF-8 helper](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/text/Utf8.cpp#L51-L63).
 For a 36-character UUID, the helper requests 36 output bytes and ignores
