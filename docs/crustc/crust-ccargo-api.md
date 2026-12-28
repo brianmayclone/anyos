@@ -359,6 +359,16 @@ integer. The diagnostic covers receivers with a known integer, character or
 boolean type. Floating-point methods and a full system library build remain
 outside this check. No physical hardware was tested.
 
+### Conditional callbacks on booleans
+
+On 28 December 2026, `acargo run --format elf` in the anyOS 0.6.7900
+x86-64 VM (22acbee0c433) ran the [lazy_then test](../../tools/anyrc-hosttests/tests/number_methods.rs)
+with `ccargo` 0.2.0 and `anyrc` 0.1.0 for #2498. A counter stayed at zero
+after `false.then(evaluated)` returned `None`. With `n = 5`,
+`true.then(|| (evaluated(), n))` returned `Some((7, 5))` and the counter
+reached one. The separate `false.then_some(evaluated())` test again
+confirmed one call and a result of `None`.
+
 ### CPUID across crates on x86-64
 
 On 28 December 2026, `acargo run --format elf` in the anyOS 0.6.7900 VM
