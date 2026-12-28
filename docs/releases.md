@@ -71,7 +71,7 @@ focus in the first line, for example "Focus: Stabilize".
 | 0.5.6640 (2026-12-27) | Optimize |
 | 0.5.6893 (2026-12-27) | Stabilize |
 | 0.5.6915 (2026-12-27) | Corrections, outside of the cycle |
-| 0.5.7338 (2026-12-28) | Extend |
+| 0.5.7339 (2026-12-28) | Extend |
 | Next release | Stabilize |
 
 The pattern was decided after 0.5.6640, so the first cycle does not start with
