@@ -159,6 +159,30 @@ to New Boston with the shuttle and the balance from before departure.
 The game logged 31 warnings about `uuid` attributes in that session.
 Both launches ended with status 0.
 
+#### Missing pilot save identifiers
+
+For [issue #2553](https://github.com/brianmayclone/anyos/issues/2553),
+a separate run used the same game, VM and WXE build. After the game
+exited with status 0, the save was inspected read-only before loading it.
+All 42 `uuid` lines in the 67,902-byte file contained
+36 zero bytes in place of a UUID string. The identifiers were already
+missing on disk.
+
+Loading that save in a temporary VM snapshot produced exactly 42 warnings
+about skipped `uuid` attributes. Each warning matched one of the 42 line
+numbers in the file. The menu showed the pilot, shuttle and 142,000
+credits, and **Enter Ship** reopened the conversation on New Boston.
+The original disk overlay had the same SHA-256 checksum before and after
+the test. This does not verify mission progress or saved references
+between objects.
+
+The [UUID conversion in Endless Sky 0.11.4](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/EsUuid.cpp#L75-L77)
+passes the text to [its UTF-8 helper](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/text/Utf8.cpp#L51-L63).
+For a 36-character UUID, the helper requests 36 output bytes and ignores
+the return value. With an input length of −1, [WideCharToMultiByte](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte)
+needs 37 bytes including the terminator. This could explain the empty
+values. The test did not trace the conversion inside the running game.
+
 ### 28 December 2026
 
 The checks of the seven programs linked here used anyOS 0.5.7397 (`8843abd6e97d`) offline
