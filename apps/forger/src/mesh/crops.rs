@@ -18,7 +18,7 @@ fn leaf(out: &mut Vec<f32>, points: &[(V3, [f32; 2], f32)], normal: V3) {
 }
 
 /// A strip that gets narrower from `a` to `b`.
-fn blade(out: &mut Vec<f32>, a: V3, b: V3, side: V3, wide: [f32; 2], light: [f32; 2], tile: block::Id) {
+pub(super) fn blade(out: &mut Vec<f32>, a: V3, b: V3, side: V3, wide: [f32; 2], light: [f32; 2], tile: block::Id) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);
     let normal = normalize(add([0.0, 1.0, 0.0], scale(sub(b, a), 0.4)));
     let at = |p: V3, k: f32| add(p, scale(side, k));

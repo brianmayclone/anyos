@@ -174,6 +174,10 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     if has(opts, "--cave") {
         s.demo = Some(demo::cave::cave(s));
     }
+    // --karst, or --karst=lake, siphon, crystals, hearth, grave, den, gas.
+    if let Some(only) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--karst")) {
+        s.demo = Some(demo::karst::karst(s, only.trim_start_matches('=')));
+    }
     if has(opts, "--casting") {
         s.demo = Some(demo::casting::casting(s));
     }

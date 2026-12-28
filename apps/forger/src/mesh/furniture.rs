@@ -833,6 +833,7 @@ pub fn shown(id: block::Id) -> Vec<f32> {
             }
         }
         WOOL | EGG | MILK | ROPE => goods(&mut out, id),
+        GLOWCAP => super::caves::glowcaps(&mut out, [0, 0, 0]),
         WATER_WHEEL => out = super::machines::wheel(),
         LIFT => {
             piece(&mut out, &world, [0, 0, 0], id);

@@ -43,6 +43,8 @@ pub mod trail;
 pub mod wolf;
 #[path = "life/wild.rs"]
 pub mod wild;
+#[path = "life/cave.rs"]
+pub mod cave;
 #[path = "life/spider.rs"]
 pub mod spider;
 
@@ -88,14 +90,19 @@ pub enum Species {
     Wolf = 9,
     /// Comes at night and lives in caves. Grows when it is struck.
     Spider = 10,
+    /// Hangs in caves by day and flies at night.
+    Bat = 20,
+    /// Pale and blind, they live in the lakes of caves.
+    Olm = 21,
+    Blindfish = 22,
 }
 
 impl Species {
     pub fn from_u8(v: u8) -> Option<Self> {
-        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy, Self::Deer, Self::Boar, Self::Wolf, Self::Spider].get(v as usize).copied()
+        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy, Self::Deer, Self::Boar, Self::Wolf, Self::Spider, Self::Bat, Self::Olm, Self::Blindfish].into_iter().find(|s| *s as u8 == v)
     }
     pub fn is_animal(self) -> bool {
-        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy | Self::Deer | Self::Boar | Self::Wolf | Self::Spider)
+        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy | Self::Deer | Self::Boar | Self::Wolf | Self::Spider) || self.is_adrift()
     }
     /// Half of the width, and the height.
     pub fn size(self) -> (f32, f32) {
@@ -111,6 +118,9 @@ impl Species {
             Self::Boar => (0.38, 0.95),
             Self::Wolf => (0.32, 0.95),
             Self::Spider => (0.42, 0.45),
+            Self::Bat => (0.16, 0.3),
+            Self::Olm => (0.14, 0.14),
+            Self::Blindfish => (0.12, 0.16),
         }
     }
     pub fn health(self) -> f32 {
@@ -126,6 +136,7 @@ impl Species {
             Self::Boar => 42.0,
             Self::Wolf => 32.0,
             Self::Spider => 40.0,
+            Self::Bat | Self::Olm | Self::Blindfish => 4.0,
         }
     }
     pub fn speed(self) -> f32 {
@@ -141,6 +152,9 @@ impl Species {
             Self::Boar => 2.9,
             Self::Wolf => 3.4,
             Self::Spider => 3.0,
+            Self::Bat => 5.2,
+            Self::Olm => 0.5,
+            Self::Blindfish => 1.1,
         }
     }
 }
@@ -299,6 +313,7 @@ impl Life {
             self.until_spawn = family::BEAT;
             self.spawn(world, people, dark);
             self.breed(world, people, dark);
+            self.haunt(world, people, dark);
             self.tend_villages(world, people, 1.5);
             self.families();
         }
@@ -318,6 +333,11 @@ impl Life {
             }
             if c.is_down() {
                 c.walk(world, Wish::default(), &[], dt);
+                c.pose(dt);
+                continue;
+            }
+            if c.species.is_adrift() {
+                c.drift(world, people, dark, &mut self.random, dt);
                 c.pose(dt);
                 continue;
             }
@@ -461,7 +481,7 @@ impl Life {
         if dark && !self.howled && wolf::cold(world, cell(add(who.pos, [0.0, 0.1, 0.0])), self.winter) && self.random.next() % 60 == 0 {
             self.howl(world, who);
         }
-        let animals = self.creatures.iter().filter(|c| c.is_animal() && c.species != Species::Spider && !c.farm.kept).count();
+        let animals = self.creatures.iter().filter(|c| c.is_animal() && c.species != Species::Spider && !c.species.is_adrift() && !c.farm.kept).count();
         let walkers = self.creatures.iter().filter(|c| c.species == Species::Husk).count();
         let species = if dark && walkers < dread::crowd(self.lore.nights) && people.iter().any(|p| p.mortal) {
             Species::Husk

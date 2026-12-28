@@ -180,6 +180,7 @@ pub fn spoils(species: Species) -> &'static [(block::Id, u16)] {
         Species::Boar => &[(block::MEAT, 4), (block::HIDE, 1)],
         Species::Wolf => &[(block::HIDE, 2)],
         Species::Spider => &[(block::ROPE, 1)],
+        Species::Blindfish => &[(block::FISH, 1)],
         Species::Shaggy => &[(block::MEAT, 4), (block::HIDE, 2)],
         Species::Woolly => &[(block::MEAT, 2)],
         Species::Hen => &[(block::MEAT, 1), (block::FEATHER, 3)],

@@ -375,11 +375,13 @@ pub struct Lines {
     legs: RefCell<BTreeMap<(i32, i32), Arc<Leg>>>,
     /// Places by square. To find the next station takes long.
     sites: RefCell<BTreeMap<(i32, i32), Option<Site>>>,
+    /// What the caves have to offer, by square.
+    pub(super) finds: super::karst::Memory,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default() }
     }
 
     /// The place whose ground reaches this column.

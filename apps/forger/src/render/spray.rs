@@ -21,16 +21,20 @@ struct Drop {
     size: f32,
     /// Mist hangs in the air.
     mist: bool,
+    /// Fell from a stone, and is heard where it lands.
+    drips: bool,
 }
 
 pub struct Spray {
     drops: Vec<Drop>,
     random: Random,
+    /// Where drops from the ceiling of a cave have landed.
+    pub landed: Vec<V3>,
 }
 
 impl Spray {
     pub fn new(seed: u32) -> Self {
-        Self { drops: Vec::new(), random: Random(seed | 1) }
+        Self { drops: Vec::new(), random: Random(seed | 1), landed: Vec::new() }
     }
 
     /// Water breaks up at a place. Where it meets fire, steam rises.
@@ -43,14 +47,28 @@ impl Spray {
             let mut vel = self.random.vector(force * if mist { 0.4 } else { 1.0 });
             vel[1] = vel[1].abs() * 0.9 + force * 0.25;
             let size = if mist { 0.1 + self.random.unit() * 0.12 } else { 0.012 + self.random.unit() * self.random.unit() * 0.04 };
-            self.drops.push(Drop { pos: add(at, self.random.vector(0.3)), vel, age: 0.0, size, mist });
+            self.drops.push(Drop { pos: add(at, self.random.vector(0.3)), vel, age: 0.0, size, mist, drips: false });
         }
         if amount >= HISSES {
             smoke.steam(at, 12);
         }
     }
 
+    /// From zero to one, for all that is decided by the way.
+    pub fn chance(&mut self) -> f32 {
+        self.random.unit()
+    }
+
+    /// One drop lets go.
+    pub fn drip(&mut self, at: V3) {
+        if self.drops.len() < MOST {
+            self.drops.push(Drop { pos: at, vel: [0.0; 3], age: 0.0, size: 0.022, mist: false, drips: true });
+        }
+    }
+
     pub fn step(&mut self, world: &World, dt: f32) {
+        self.landed.clear();
+        let landed = &mut self.landed;
         self.drops.retain_mut(|d| {
             d.age += dt;
             if d.mist {
@@ -62,7 +80,11 @@ impl Spray {
             d.pos = add(d.pos, scale(d.vel, dt));
             let [x, y, z] = cell(d.pos);
             let id = world.get_block(x, y, z);
-            d.age < if d.mist { 0.8 } else { 1.8 } && (d.mist || id != block::WATER && !block::is_solid(id))
+            let hits = id == block::WATER || block::is_solid(id);
+            if d.drips && hits {
+                landed.push(d.pos);
+            }
+            d.age < if d.mist { 0.8 } else { 1.8 } && (d.mist || !hits)
         });
     }
 

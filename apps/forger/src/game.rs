@@ -198,7 +198,8 @@ fn simulate(s: &mut crate::state::GameState) {
     let submerged = s
         .sim
         .world
-        .is_under([x, y, z]);
+        .is_under([x, y, z])
+        || s.sim.world.lines.stale([x, y, z].map(player::floor));
     if s.vitals.step(
         y - player::EYE_HEIGHT,
         rides || s.player.on_ground(),
@@ -393,6 +394,7 @@ fn show_feast(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         s.renderer.spray.burst(at, amount, force, &mut s.renderer.smoke);
     }
     s.renderer.spray.step(&s.sim.world, dt);
+    crate::caverns::step(s, dt);
     s.renderer.fireworks.step(feast.then_some(well), wind, dt);
     if let Some(sound) = &mut s.sound {
         for at in &s.renderer.fireworks.bangs {

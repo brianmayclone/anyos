@@ -21,7 +21,7 @@ fn tough(id: block::Id) -> f32 {
         block::BEDROCK => 1000.0,
         block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LEAVES | block::NEEDLES | block::CACTUS | block::SNOW => 0.15,
         block::CONCRETE => 3.2,
-        block::STONE | block::COBBLESTONE | block::BRICK => 1.5,
+        block::STONE | block::LIMESTONE | block::FLOWSTONE | block::COBBLESTONE | block::BRICK => 1.5,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 1.9,
         block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL => 0.9,
         _ => 0.6,

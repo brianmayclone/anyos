@@ -537,6 +537,25 @@ but not in the light, the warning, how far a blow throws one and that it grows w
 and large ones and a torn line, what a tame one does, bait, and armour. `forger_lab.rs`
 covers chitin and gel, `forger_net.rs` what a guest sees of a spider.
 
+## Caves in limestone
+
+Lands since version 7 have them; older lands and the campaign keep every block they had.
+`--showcase --karst` visits the kinds of finds one after the other, each for 24 seconds:
+a lake, a siphon, crystals, a fireplace with paintings, a grave, a den with bones and a
+hollow with bad air. `--karst=lake` (or `siphon`, `crystals`, `hearth`, `grave`, `den`,
+`gas`) stays with one. A renderer in software needs most of that time to build the walls;
+until then the sky is seen through them.
+
+`forger_karst.rs` checks without a window: that lands 0 to 4 are the same block for block,
+that chunks do not depend on the order they are made in, how much of the ground is hollow,
+that every kind of find exists and stays in its square, that no lake leaks and that a
+tapped one runs dry, torches in bad air, dripstone that falls with its ceiling, what lies
+in graves, bats, and olms and fish that stay in their lake. `gpu_shaders.rs` keeps the
+water shader below 64 KiB: with reflections only 16 bytes are left.
+
+In 512 x 512 blocks (seeds 42 and 77777) one system now reaches from side to side with 55
+to 62 % of all hollow space. In land 4 the largest had 3 to 5 %.
+
 ## Laboratory
 
 `--showcase --lab` shows three flasks in a wooden room, opens the page of the middle

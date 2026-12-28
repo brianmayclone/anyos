@@ -16,6 +16,8 @@ pub mod shell;
 pub mod plant;
 #[path = "sim/ring.rs"]
 pub mod ring;
+#[path = "sim/grotto.rs"]
+mod grotto;
 #[path = "sim/torches.rs"]
 pub mod torches;
 #[path = "sim/firebox.rs"]
@@ -58,6 +60,8 @@ pub struct Sim {
     pub rails: Rails,
     traction: traction::Traction,
     torches: torches::Torches,
+    /// Seconds until bad air is looked for again.
+    stuffy: f32,
     pub weather: Weather,
     pub roofs: cave::Roofs,
     pub gale: gale::Gale,
@@ -227,7 +231,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON | block::GANTRY_HEAD..=block::SUBSTATION_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), stuffy: 0.0, hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -347,6 +351,7 @@ impl Sim {
     fn settle(&mut self) {
         for _ in 0..64 {
             let Some(cell) = self.world.loosened.pop() else { return };
+            self.unhook(cell);
             self.let_go(cell);
         }
     }
@@ -413,7 +418,7 @@ impl Sim {
             self.dig([x, y + 1, z], by);
         }
         self.take_down(at);
-        if matches!(id, block::STONE | block::DIRT | block::GRASS | block::SAND | block::GRAVEL
+        if matches!(id, block::STONE | block::LIMESTONE | block::DIRT | block::GRASS | block::SAND | block::GRAVEL
             | block::CLAY | block::COBBLESTONE | block::IRON_ORE | block::GOLD_ORE | block::COAL_ORE | block::DIAMOND_ORE) {
             self.world.catch_rain(at, 0.0);
         }
@@ -431,6 +436,9 @@ impl Sim {
         let more: &[(block::Id, u16)] = match id {
             block::LEAVES if luck < 0.14 => &[(block::SAPLING, 1)],
             block::NEEDLES if luck < 0.14 => &[(block::PINE_SAPLING, 1)],
+            // Bones are ground, gypsum is burnt.
+            block::BONES => &[(block::FERTILIZER, 1)],
+            block::CRYSTAL => &[(block::CEMENT, 1)],
             block::GRASS if luck < 0.2 => &[(block::WHEAT, 1)],
             id if block::wheat(id) == Some(block::RIPE) => if luck < 0.5 { &[(block::WHEAT, 2), (block::HAY, 1)] } else { &[(block::WHEAT, 2)] },
             _ => &[],
@@ -674,6 +682,7 @@ impl Sim {
     fn burn(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
         let air = Air { wind: self.weather.wind(), wet: self.weather.wet.max(self.weather.snow), fall: self.weather.fall };
         self.drench(dt);
+        self.smother(people, dt);
         for sign in self.hearths.step(&mut self.world, air, dt) {
             match sign {
                 hearth::Sign::Done(cell, id) => self.bodies.drop_item(id, add(middle(cell), [0.0, 0.5, 0.0])),
@@ -796,7 +805,7 @@ impl Sim {
             block::FUEL_ROD => return self.reactors.load(&self.world, at).then_some(true),
             block::DROPS | block::IRON if block::item(self.world.get_block(x, y, z)) == block::HEART => return self.rings.load(&self.world, at, hand).then_some(true),
             block::ACID => return self.uses.acid(&self.world, at).then_some(true),
-            block::FERTILIZER => return self.plants.fertilize(&mut self.world, at).then_some(true),
+            block::FERTILIZER | block::GUANO => return self.plants.fertilize(&mut self.world, at).then_some(true),
             block::PICKAXE | block::WHEAT => return self.plants.work(&mut self.world, at, hand),
             _ => {}
         }

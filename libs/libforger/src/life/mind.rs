@@ -116,7 +116,7 @@ pub fn think(
             super::dread::hold(c, world, wish)
         }
         // They have rules of their own.
-        Species::Spider => Wish::default(),
+        Species::Spider | Species::Bat | Species::Olm | Species::Blindfish => Wish::default(),
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, lore, litter, random, deeds, fights, dt),
     }

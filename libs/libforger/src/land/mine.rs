@@ -127,7 +127,7 @@ fn fits(lines: &Lines, m: &Mine) -> bool {
         let wide = if a < END - 1 { 2 } else { HALF + 1 };
         [-wide, 0, wide].iter().all(|&b| {
             let [x, y, z] = m.at(a, b, m.floor(a));
-            (0..=PILE + 4).all(|up| !hollow(seed, x, y + up, z))
+            (0..=PILE + 4).all(|up| !hollow(lines.of, x, y + up, z))
         })
     })
 }

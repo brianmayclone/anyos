@@ -39,7 +39,7 @@ fn at(world: &World, [x, y, z]: Cell) -> block::Id {
 fn span(id: block::Id) -> Option<i32> {
     match id {
         block::GRASS | block::DIRT | block::CLAY | block::SNOW => Some(1),
-        block::STONE | block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::SANDSTONE => Some(2),
+        block::STONE | block::LIMESTONE | block::FLOWSTONE | block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::SANDSTONE => Some(2),
         _ => None,
     }
 }

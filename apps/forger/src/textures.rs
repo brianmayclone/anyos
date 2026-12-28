@@ -11,6 +11,8 @@ use alloc::vec::Vec;
 pub mod blocks;
 #[path = "textures/fine.rs"]
 mod fine;
+#[path = "textures/caverns.rs"]
+mod caverns;
 #[path = "textures/store.rs"]
 pub mod store;
 
@@ -71,7 +73,7 @@ const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [block::Id; 9] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS];
+const LATER: [block::Id; 19] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3];
 /// Gas that is hotter than the sun, seen through a window.
 pub const PLASMA: block::Id = STRAW + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
@@ -119,6 +121,11 @@ pub fn slot(id: block::Id) -> usize {
             block::TAP => block::COBBLESTONE,
             block::GENERATOR | block::BOILER => block::HOPPER,
             block::POLE => block::WOOD_LOG,
+            block::DRIPSTONE..=block::STALAGMITE => block::FLOWSTONE,
+            block::ICICLE => block::CAVE_ICE,
+            block::GLOWCAP => GLOW,
+            block::FERN => block::LEAVES,
+            block::BONES | block::CASCADE => WOOL,
             block::LADDER..=block::SHELF => block::WOOD_PLANKS,
             known if known < block::PAINTED => known,
             _ => DARK,
@@ -630,7 +637,7 @@ pub const FINE: usize = 256;
 pub const WIDE: usize = ATLAS_COLS * (FINE + FINE / 4);
 /// Large tiles need much memory, so there are only as many rows as needed.
 /// The shader of the land counts with the same number.
-pub const FINE_ROWS: usize = 5;
+pub const FINE_ROWS: usize = 6;
 pub const HIGH: usize = FINE_ROWS * (FINE + FINE / 4);
 
 /// All tiles in the large size, one after the other: place, colours, slopes.

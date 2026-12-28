@@ -20,8 +20,10 @@ impl Sim {
         let [x, y, z] = at;
         let set = block::set(self.world.get_block(x, y, z)).filter(|s| s.item == block::CHEST && !s.open)?;
         self.world.set_block(x, y, z, block::set_cell(block::Set { open: true, ..set }));
-        let kind = self.world.site(x, z).map_or(Kind::Tower, |s| s.kind);
-        let goods = hoard::goods(self.world.seed, at, kind);
+        let goods = match self.world.lines.find(x, z).filter(|f| f.cells.contains_key(&at)) {
+            Some(_) => hoard::buried(self.world.seed, at),
+            None => hoard::goods(self.world.seed, at, self.world.site(x, z).map_or(Kind::Tower, |s| s.kind)),
+        };
         let n = dice(self.world.seed ^ y as u32, x, z, 61);
         let chart = (n % 100 < CHARTS).then(|| self.show_way(person, at, n >> 8)).flatten();
         Some(Found { goods, chart })

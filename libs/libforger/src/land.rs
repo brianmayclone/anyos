@@ -30,6 +30,8 @@ pub mod shed;
 pub mod mine;
 #[path = "land/town.rs"]
 pub mod town;
+#[path = "land/karst.rs"]
+pub mod karst;
 #[path = "land/river.rs"]
 pub mod river;
 
@@ -45,7 +47,8 @@ pub use places::{houses, near, Kind, Site, SQUARE};
 /// same when newer ways follow. 0 is the land of the first worlds.
 /// 2 has railways, and villages far apart.
 /// 3 has chambers below the old towers, and chests.
-pub const NEWEST: u8 = 3;
+/// 7 has caves of limestone, see `land/karst.rs`.
+pub const NEWEST: u8 = 7;
 /// The land of the campaign: like 3, but somebody has taken up the rails, a
 /// viaduct is broken and a tunnel buried, and every stop nearby has a village.
 pub const STORY: u8 = 4;
@@ -256,11 +259,18 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
         for lx in 0..16 {
             let around = [at(lx - 1, lz), at(lx + 1, lz), at(lx, lz - 1), at(lx, lz + 1)];
             let steep = around.iter().map(|c| (c.height - at(lx, lz).height).abs()).max().unwrap_or(0);
-            ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), lines.bed(x0 + lx, z0 + lz), shallow, chunk, (lx as usize, lz as usize));
+            let (x, z, cell) = (x0 + lx, z0 + lz, (lx as usize, lz as usize));
+            ground(lines.of, x, z, at(lx, lz), steep, site.as_ref(), lines.bed(x, z), shallow, chunk, cell);
+            if lines.of.land >= karst::SINCE && !shallow {
+                karst::dress(seed, x, z, at(lx, lz), chunk, cell);
+            }
         }
     }
+    if lines.of.land >= karst::SINCE && !shallow {
+        karst::furnish(lines, x0, z0, chunk);
+    }
     chunk.ground = Some(core::array::from_fn(|i| at(i as i32 % 16, i as i32 / 16).height as i16));
-    plant(seed, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
+    plant(lines.of, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
         chunk.survey();
         places::build(lines.of.land, site, x0, z0, chunk);
@@ -269,8 +279,8 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
 }
 
-fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, shallow: bool, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
-    let h = c.height;
+fn ground(o: Origin, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, shallow: bool, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
+    let (h, seed) = (c.height, o.seed);
     let speck = unit(dice(seed, x, z, 1)) * 5.0;
     let patch = noise2d(x as f32 * 0.06, z as f32 * 0.06);
     let bare = c.rock > 0.3 && (steep >= 3 || h as f32 > 98.0 + speck + patch * 5.0);
@@ -301,7 +311,7 @@ fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>
     };
     let roof = bed.and_then(|b| b.firm()).map_or(roof, |y| roof.min(y));
     for y in if shallow { (h - 3).max(1) } else { 1 }..=h {
-        if !shallow && y > 5 && y <= roof && hollow(seed, x, y, z) {
+        if !shallow && y > 5 && y <= roof && hollow(o, x, y, z) {
             continue;
         }
         let id = if y == h {
@@ -320,8 +330,13 @@ fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>
     }
 }
 
+/// Whether there is a cave, in the way of each land.
+fn hollow(o: Origin, x: i32, y: i32, z: i32) -> bool {
+    if o.land >= karst::SINCE { karst::hollow(o.seed, x, y, z) } else { first_hollow(o.seed, x, y, z) }
+}
+
 /// Long tunnels where two fields are near zero, and halls deep down.
-fn hollow(seed: u32, x: i32, y: i32, z: i32) -> bool {
+fn first_hollow(seed: u32, x: i32, y: i32, z: i32) -> bool {
     let shift = (seed & 0xFFF) as f32 * 0.37;
     let (x, y, z) = (x as f32 + shift, y as f32, z as f32 - shift);
     let a = noise3d(x * 0.021, y * 0.034, z * 0.021);
@@ -373,13 +388,13 @@ fn spot(seed: u32, qx: i32, qz: i32) -> (i32, i32, u32) {
 }
 
 /// The tree of a square. `at` gives the columns of the land.
-fn tree(seed: u32, (x, z, n): (i32, i32, u32), at: &dyn Fn(i32, i32) -> Column, site: Option<&Site>) -> Option<Tree> {
+fn tree(o: Origin, (x, z, n): (i32, i32, u32), at: &dyn Fn(i32, i32) -> Column, site: Option<&Site>) -> Option<Tree> {
     let c = at(x, z);
     if unit(mix(n)) * 100.0 >= c.trees || c.height <= SEA_LEVEL + 1 || site.is_some_and(|s| s.reach(x, z) > 0.6) {
         return None;
     }
     // Neither over a hole nor on a cliff.
-    if hollow(seed, x, c.height, z) || hollow(seed, x, c.height - 1, z) {
+    if hollow(o, x, c.height, z) || hollow(o, x, c.height - 1, z) {
         return None;
     }
     if [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dz)| (at(x + dx, z + dz).height - c.height).abs() >= 3) {
@@ -396,16 +411,16 @@ fn tree(seed: u32, (x, z, n): (i32, i32, u32), at: &dyn Fn(i32, i32) -> Column, 
     Some(Tree { kind, root: [x, c.height + 1, z], tall })
 }
 
-fn plant(seed: u32, x0: i32, z0: i32, at: &dyn Fn(i32, i32) -> Column, site: Option<&Site>, chunk: &mut Chunk) {
+fn plant(o: Origin, x0: i32, z0: i32, at: &dyn Fn(i32, i32) -> Column, site: Option<&Site>, chunk: &mut Chunk) {
     let near = |v: i32| (-MARGIN..16 + MARGIN).contains(&v);
     let known = |x: i32, z: i32| at((x - x0).clamp(-MARGIN, 15 + MARGIN), (z - z0).clamp(-MARGIN, 15 + MARGIN));
     for qz in (z0 - MARGIN) >> 2..=(z0 + 15 + MARGIN) >> 2 {
         for qx in (x0 - MARGIN) >> 2..=(x0 + 15 + MARGIN) >> 2 {
-            let spot = spot(seed, qx, qz);
+            let spot = spot(o.seed, qx, qz);
             if !near(spot.0 - x0) || !near(spot.1 - z0) {
                 continue;
             }
-            let Some(tree) = tree(seed, spot, &known, site) else { continue };
+            let Some(tree) = tree(o, spot, &known, site) else { continue };
             let [x, y, z] = tree.root;
             let base = [x - x0, y, z - z0];
             match tree.kind {

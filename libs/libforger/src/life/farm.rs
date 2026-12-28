@@ -122,7 +122,7 @@ impl Creature {
         if self.species == Species::Spider {
             return self.comfort(hand);
         }
-        if !self.is_animal() || self.species == Species::Wolf || self.is_down() {
+        if !self.is_animal() || self.species == Species::Wolf || self.species.is_adrift() || self.is_down() {
             return None;
         }
         let tied = self.farm.tie != Tie::Free;

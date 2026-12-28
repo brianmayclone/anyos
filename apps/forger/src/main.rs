@@ -17,6 +17,7 @@ use libforger::{angling, archery, beacon, block, campaign, circuit, clock, divin
 
 mod audio;
 mod quiet;
+mod caverns;
 mod chase;
 mod credits;
 mod frost;

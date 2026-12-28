@@ -5,7 +5,7 @@ use crate::block;
 use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub static MATERIALS: [block::Id; 129] = [
+pub static MATERIALS: [block::Id; 134] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -97,6 +97,11 @@ pub static MATERIALS: [block::Id; 129] = [
     block::IRON,
     block::GOLD,
     block::FERTILIZER,
+    block::GUANO,
+    block::LIMESTONE,
+    block::FLOWSTONE,
+    block::MOSS,
+    block::GLOWCAP,
     block::SOAP,
     block::GEAR,
     block::SAPLING,
@@ -170,7 +175,7 @@ const fn after(topic: Topic, needs: &'static [(block::Id, u16)], product: block:
     Recipe { needs, product, yield_count, bench: true, topic: Some(topic) }
 }
 
-pub static RECIPES: [Recipe; 88] = [
+pub static RECIPES: [Recipe; 89] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -261,6 +266,7 @@ pub static RECIPES: [Recipe; 88] = [
     // Of what spiders leave behind.
     by_hand(&[(block::GEL, 1), (block::ROPE, 1)], block::BANDAGE, 2),
     at_bench(&[(block::CHITIN, 5), (block::HIDE, 2), (block::ROPE, 2)], block::ARMOUR, 1),
+    at_bench(&[(block::LIMESTONE, 2)], block::BRICK, 2),
 ];
 
 /// Recipes of one page: things of a house, or technology.

@@ -97,6 +97,7 @@ pub struct GameState {
     pub night: crate::rest::Night,
     /// Last look at the rockets of a feast.
     pub feast: u32,
+    pub caverns: crate::caverns::Caverns,
     /// Fades from one after a blow.
     pub struck: f32,
     /// Until the next click of the reel.
@@ -227,6 +228,7 @@ impl GameState {
             abed: None,
             night: Default::default(),
             feast: 0,
+            caverns: Default::default(),
             struck: 0.0,
             rattle: 0.0,
             hit_at: 0,

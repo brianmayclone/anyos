@@ -181,7 +181,7 @@ impl Icons {
                 if id >= PICKAXE && !is_collectible(id) {
                     return [0; SIZE * SIZE];
                 }
-                if id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id) {
+                if id >= PICKAXE && !matches!(id, CONCRETE_WET..=AMBER_GLASS | LIMESTONE..=GUANO) {
                     return model(atlas, &crate::mesh::furniture::shown(id));
                 }
                 core::array::from_fn(|i| {

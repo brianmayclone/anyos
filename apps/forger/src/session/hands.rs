@@ -138,8 +138,8 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
 fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     let camp = block::logs(id).is_some();
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
-    let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
-    let farms = hand == block::FERTILIZER && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
+    let special = hand == block::ACID && crate::lab::uses::dissolves(id) || matches!(hand, block::FERTILIZER | block::GUANO) && matches!(id, block::GRASS | block::DIRT);
+    let farms = matches!(hand, block::FERTILIZER | block::GUANO) && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
     let special = special || id == block::TORCH_OUT && matches!(hand, block::LIGHTER | block::TORCH) || matches!(hand, block::LIGHTER | block::TORCH) && id == block::BOILER || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON) || matches!(hand, block::DROPS | block::IRON) && block::item(id) == block::HEART;
     let sense = special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {

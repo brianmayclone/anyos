@@ -28,6 +28,19 @@ const SQUARE: i32 = super::places::SQUARE;
 /// Squares somebody looks around for the next place.
 const REACH: i32 = 12;
 
+/// What people of old gave the dead on their way, and hid behind the water.
+pub fn buried(seed: u32, at: Cell) -> Vec<(block::Id, u16)> {
+    draw(seed, at, &[
+        (block::GOLD, 4, 100),
+        (block::DIAMOND_ORE, 3, 55),
+        (block::HIDE, 4, 60),
+        (block::ARROW, 12, 50),
+        (block::SALT, 6, 45),
+        (block::BOW, 1, 30),
+        (block::AMBER_GLASS, 5, 35),
+    ])
+}
+
 /// Always the same for a chest.
 pub fn goods(seed: u32, at: Cell, kind: Kind) -> Vec<(block::Id, u16)> {
     // Material, most of it, and how often in a hundred.
@@ -52,6 +65,10 @@ pub fn goods(seed: u32, at: Cell, kind: Kind) -> Vec<(block::Id, u16)> {
             (block::GEAR, 1, 12),
         ],
     };
+    draw(seed, at, lists)
+}
+
+fn draw(seed: u32, at: Cell, lists: &[(block::Id, u16, u32)]) -> Vec<(block::Id, u16)> {
     let mut n = dice(seed ^ at[1] as u32, at[0], at[2], 60);
     let mut out = Vec::new();
     for &(id, most, often) in lists {

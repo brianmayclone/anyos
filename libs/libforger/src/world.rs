@@ -459,7 +459,7 @@ impl World {
                 self.undermined.push([x, y, z]);
             }
             let sides = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-            if sides.iter().any(|s| block::is_furniture(self.get_block(x + s[0], y + s[1], z + s[2]))) {
+            if sides.iter().any(|s| block::is_furniture(self.get_block(x + s[0], y + s[1], z + s[2]))) || block::hangs(self.get_block(x, y - 1, z)) {
                 self.loosened.push([x, y, z]);
             }
         }

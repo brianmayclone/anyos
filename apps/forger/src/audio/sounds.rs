@@ -68,7 +68,11 @@ pub fn material(id: block::Id) -> &'static Material {
     match block::item(id) {
         block::DIRT | block::CLAY | block::CONCRETE_WET => &EARTH,
         block::GRASS => &GRASS,
-        block::SAND | block::GRAVEL => &SAND,
+        block::SAND | block::GRAVEL | block::BONES => &SAND,
+        block::GUANO => &EARTH,
+        block::MOSS => &GRASS,
+        block::FERN | block::GLOWCAP => &LEAVES,
+        block::ICICLE | block::CAVE_ICE | block::CRYSTAL => &GLASS,
         block::SNOW | block::WOOL => &SNOW,
         block::WATER_WHEEL | block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE | block::LADDER..=block::SHELF | block::POLE..=block::PADDOCK => &WOOD,
         block::LEAVES | block::NEEDLES | block::CACTUS | block::HAY | block::SAPLING | block::PINE_SAPLING | block::WHEAT => &LEAVES,
@@ -204,6 +208,16 @@ pub const SPIDER: &[Layer] = &[
     t(Square, 1900.0, 700.0, 0.02, 0.16).after(0.74).within(500.0, 4000.0),
 ];
 
+/// Chirps at the edge of what can be heard.
+const BAT: &[Layer] = &[
+    t(Sine, 7900.0, 5200.0, 0.022, 0.2),
+    t(Sine, 8300.0, 5400.0, 0.02, 0.18).after(0.07),
+    t(Sine, 7600.0, 5000.0, 0.024, 0.16).after(0.15),
+];
+/// A drop into a lake, and on stone.
+pub const DRIP: &[Layer] = &[t(Sine, 760.0, 1550.0, 0.06, 0.5), t(Sine, 1250.0, 2100.0, 0.05, 0.16).after(0.05), n(1800.0, 6000.0, 0.012, 0.25)];
+pub const DRIP_ON_STONE: &[Layer] = &[n(1500.0, 7000.0, 0.014, 0.6), t(Sine, 1900.0, 1300.0, 0.02, 0.22)];
+
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[
     t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),
@@ -225,6 +239,9 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Boar => BOAR,
         Species::Wolf => WOLF,
         Species::Spider => SPIDER,
+        Species::Bat => BAT,
+        // Nobody has ever heard them.
+        Species::Olm | Species::Blindfish => &[],
     }
 }
 

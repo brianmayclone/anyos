@@ -52,9 +52,10 @@ const MAGIC: [u8; 8] = *b"FORGTEX2";
 
 /// Stands for the sources that paint: files of other sources are not used.
 const KEY: u64 = {
-    let sources: [&[u8]; 6] = [
+    let sources: [&[u8]; 7] = [
         include_bytes!("../textures.rs"),
         include_bytes!("fine.rs"),
+        include_bytes!("caverns.rs"),
         include_bytes!("blocks.rs"),
         include_bytes!("../../../../libs/libforger/src/block.rs"),
         include_bytes!("../../../../libs/libforger/src/math.rs"),

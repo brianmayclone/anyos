@@ -34,6 +34,8 @@ pub mod cave;
 #[cfg(feature = "scenes")]
 pub mod chapel;
 #[cfg(feature = "scenes")]
+pub mod karst;
+#[cfg(feature = "scenes")]
 pub mod checks;
 #[cfg(feature = "scenes")]
 pub mod chemistry;
