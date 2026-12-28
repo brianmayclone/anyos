@@ -38,7 +38,7 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
         number, name = line.split()
         SERVICE_MAP["Wxe" + name.lstrip("+")] = int(number, 16)
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
-KERNEL.update({"memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
+KERNEL.update({"WxeLocalHostName", "memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
 CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
     DeleteFileW GetFileAttributesExW GetFileInformationByHandle GetCurrentProcess
     DuplicateHandle GetConsoleCP GetFileAttributesW PeekConsoleInputW ReadConsoleInputW
@@ -324,9 +324,9 @@ IMPORTS = {
         "ntdll.dll": {"WxeLocalHostName", "WxeLocalUserName"},
     },
     "advapi32.dll": {
-        "secur32.dll": {"GetComputerNameW", "GetUserNameW"},
+        "secur32.dll": {"GetUserNameW"},
         "kernel32.dll": set("""
-            GetFileAttributesW WideCharToMultiByte
+            GetComputerNameW GetFileAttributesW WideCharToMultiByte
             CloseHandle CreateDirectoryW CreateFileW GetLastError GetSystemTimeAsFileTime
             MultiByteToWideChar ReadFile SetEndOfFile SetFilePointer WriteFile
             GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
