@@ -23,7 +23,7 @@ Clobbers: RCX (user RIP), R11 (user RFLAGS). `INT 0x80` serves 32-bit Linux prog
 - **Positive value**: Success with data (fd, tid, byte count, etc.)
 - **0xFFFFFFFF** (`u32::MAX`): Error / not found
 - **0xFFFFFFFE** (`u32::MAX - 1`): Special (e.g. `STILL_RUNNING` for `try_waitpid`)
-- **0xFFFFFFFD** (`u32::MAX - 2`): `PERM_NEEDED` — app requires user permission approval before spawning
+- **0xFFFFFFFD** (`u32::MAX - 2`): `PERM_NEEDED` when starting an app, `STOPPED` when checking a specific TID without blocking
 
 ---
 
@@ -34,17 +34,24 @@ Clobbers: RCX (user RIP), R11 (user RFLAGS). `INT 0x80` serves 32-bit Linux prog
 | 1 | `exit` | status | — | Terminate current process with exit code |
 | 6 | `getpid` | — | tid | Get current thread ID |
 | 7 | `yield` | — | 0 | Yield CPU time slice to scheduler |
-| 8 | `sleep` | ms | 0 | Sleep for N milliseconds (blocks thread) |
+| 8 | `sleep` | ms | 0 | Block the calling thread for the requested milliseconds, rounded down to timer ticks with a minimum of one tick. Zero returns immediately. |
 | 9 | `sbrk` | increment (i32) | old_brk | Grow/shrink process heap; returns previous break address |
 | 10 | `fork` | — | child_tid (parent) / 0 (child) | Fork current process. Child gets copy of address space, returns 0. Parent returns child TID |
 | 11 | `exec` | path_ptr, args_ptr | never returns / 0xFFFFFFFF | Replace current process image with new program. On failure returns error |
-| 12 | `waitpid` | tid, child_tid_ptr, options | exit_code | Block until process exits; returns its exit code. tid=0xFFFFFFFF: wait for any child (writes actual child TID to child_tid_ptr if non-zero). options bit 0 = WNOHANG (return immediately if no child exited) |
+| 12 | `waitpid` | tid, child_tid_ptr, options | exit code or status | Wait for a specific TID or use `0xFFFFFFFF` for any child. Only the latter writes the returned child TID to an optional `u32` buffer. Set bit 0 of `options` for a nonblocking check. |
 | 13 | `kill` | tid, sig | 0 or error | Send signal to thread. sig=0 or 9→SIGKILL (force-kill), 20→SIGTSTP (stop), 18→SIGCONT (continue), others→queued for delivery. Only root reaches programs of other users. A program may always stop what it started |
-| 29 | `try_waitpid` | tid | code, 0xFFFFFFFD, 0xFFFFFFFE, or 0xFFFFFFFF | Non-blocking: exit code if done, `STOPPED` (0xFFFFFFFD) if stopped by signal, `STILL_RUNNING` (0xFFFFFFFE) if alive, `NOT_FOUND` (0xFFFFFFFF) if invalid |
+| 29 | `try_waitpid` | tid | exit code or status | Check a specific TID without blocking. Reading an exit code consumes it. |
 | 247 | `getppid` | — | parent_tid | Get parent process/thread ID |
 | 713 | `task_limit` | operation, value | count, limit or status | Query or lower the caller's inherited task budget. |
 
-Operation 0 returns the current ceiling, or `u32::MAX` when unlimited.
+For a specific TID, nonblocking `waitpid` and `try_waitpid` return
+`0xFFFFFFFD` for a stopped thread, `0xFFFFFFFE` for a running thread and
+`0xFFFFFFFF` if the TID or exit status is unavailable. When checking for
+any child, nonblocking `waitpid` returns `0xFFFFFFFE` if children remain
+but none has exited, or `0xFFFFFFFF` if there are no children left to
+wait for. Neither result writes a child TID.
+
+For `task_limit`, operation 0 returns the current ceiling, or `u32::MAX` when unlimited.
 Operations 1 and 2 return the group's live task count and denied creations,
 both zero outside a group. Operation 3 enters a child group with the requested
 positive, strictly lower ceiling. It returns zero on success or `u32::MAX`
@@ -70,12 +77,12 @@ resources.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 27 | `spawn` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | tid or 0xFFFFFFFF | Spawn process from filesystem path with optional pipe I/O redirection |
-| 28 | `getargs` | buf_ptr, buf_size | bytes_written | Get the command line of the current process, up to 4095 bytes. A smaller buffer gets only its beginning. |
-| 314 | `detach` | child_tid | 0 or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller. With child_tid 0 the caller gets the processes that its Linux programs leave behind from now on. Those it already has go on without it if they have a session of their own. The result is the number of the others, which end with the caller |
-| 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | child TID or 0xFFFFFFFF | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
-| 728 | `spawn_redirected` | path_ptr, terminal_pipe, args_ptr, stdin_pipe, fd << 32 \| pipe | child TID or 0xFFFFFFFF | Start a child in a terminal. Its output 1 or 2 (`fd`), or both with 3, goes to `pipe` unchanged and is no terminal. Requires both CAP_PROCESS and CAP_PIPE |
-| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | child TID or 0xFFFFFFFF | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF and stdin_pipe 0, the rest is the terminal or the pipes of the caller. Requires both CAP_PROCESS and CAP_PIPE |
+| 27 | `spawn` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | TID or status | Start a program by path. Pass `0xFFFFFFFF` for `stdout_pipe` and 0 for `stdin_pipe` to inherit the caller’s streams. |
+| 28 | `getargs` | buf_ptr, buf_size | bytes written | Copy up to `buf_size` bytes of the calling thread’s command line without adding a NUL. An empty command line or a failed copy returns zero. |
+| 314 | `detach` | child_tid | 0, count or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller. With child_tid 0 the caller gets the processes that its Linux programs leave behind from now on. Those it already has go on without it if they have a session of their own. The result is the number of the others, which end with the caller |
+| 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | TID or status | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
+| 728 | `spawn_redirected` | path_ptr, terminal_pipe, args_ptr, stdin_pipe, fd << 32 \| pipe | TID or status | Start a child in a terminal. Its output 1 or 2 (`fd`), or both with 3, goes to `pipe` unchanged and is no terminal. Requires both CAP_PROCESS and CAP_PIPE |
+| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | TID or status | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF and stdin_pipe 0, the rest is the terminal or the pipes of the caller. Requires both CAP_PROCESS and CAP_PIPE |
 | 710 | `lxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawn a Linux x86_64 ELF through the LXE ABI layer |
 | 711 | `wxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawns a Windows x86_64 PE through WXE. Current tier supports PE32+ console image loading, WXE System32 DLL import mapping, fixed PEB/process parameters, name/ordinal export lookup, PE forwarders and first fd-backed console/file APIs; TLS callbacks still fail closed |
 | 738 | `local_only` | set | 0 or 1 | With `set` 1 the process and everything that it starts from then on listen only for TCP connections of the same user on this computer. That cannot be taken back, also not by `exec`, `fork` or another user ID. It is no sandbox and restricts nothing else. Listening at any other address of the computer fails with `EACCES` for Linux programs, and listening at all addresses becomes 127.0.0.1 or ::1. A UDP port takes datagrams of the same user on this computer and answers from where the process has sent something before. The answer is 1 if the rule holds for the caller |
@@ -83,6 +90,13 @@ resources.
 | 731 | `wxe_adopt` | counts_out (3 × u32) | 0 or error | Give files that older Windows installations closed for others to `windows-setup`: `Windows`, `Program Files`, `Program Files (x86)` and `ProgramData` on drive C:. Files with several names, symbolic links and the settings of users stay. Stores the number of changed files, of files with several names and of folders that could not be read. Root only. With 0 instead of the address anyone can ask how far the start of the system is with the libraries of Windows programs, this and the automatic services (0 not begun, 1 busy, 2 finished or its thread has ended), 3 says that the calling thread begins with it and 1 that it is finished (both root only), 2 asks whether Windows code takes the caller for an administrator (1 for root and `windows-setup`). |
 | 734 | `wxe_registry` | call_ptr | Number, or bit 31 with an error of Windows | Reads and changes the registry of Windows programs for native parts of WXE. The structure and operations are in `kernel/src/syscall/windows/hives/mod.rs`, see [Registry](wxe/registry.md). |
 | 727 | `mxe_spawn` | args_ptr, args_len, env_ptr, env_len | tid or 0xFFFFFFFF | Start a macOS program in `/System/mxe/bin/mxe-host` with the working directory and terminal or pipes of the caller. Both blocks hold NUL-terminated strings: program path and arguments (up to 64 KiB), NAME=VALUE entries (up to 32 KiB). Requires CAP_PROCESS |
+
+`spawn`, `spawn_streams`, `spawn_redirected` and `spawn_files` return
+`0xFFFFFFFF` on error. For an app bundle they can also return
+`0xFFFFFFFD` when a [permission dialog](#permission-flow) is needed.
+If a single-instance app is already running for the same user, the
+kernel requests focus and returns its existing TID. Its parent and
+streams stay unchanged.
 
 Numbers 715–717 are reserved. Earlier versions used them to start Android programs.
 AXE now starts its launcher through [`lxe_spawn`](architecture.md#from-the-double-click-to-the-first-instruction).
@@ -96,7 +110,7 @@ AXE now starts its launcher through [`lxe_spawn`](architecture.md#from-the-doubl
 | 725 | `cpu_affinity` | 0, writable u64 pointer or 1, mask low u32, mask high u32 | 0 or error | Read or replace the calling process CPU set. Bit 0 selects CPU 0. Reject empty sets and offline CPUs. |
 | 726 | `power` | op, value | value, 0 or error | Built-in display and sleep. 0 brightness in percent, 1 set it, 2 lid (0 none, 1 closed, 2 open), 3 sleep and 4 display dark (desktop or root only), 5/6 read and 7/8 replace the two settings words of `anyos_std::power::Policy` |
 | 736 | `driver_visit` | op, ptr, len | value, 0 on error | The visit of Remote Driver Assistance, only in versions built with `ANYOS_DRIVER_ASSISTANCE`, otherwise always 0. 0 answers 1 + restarts that are left (0 without a visit). 1 begins one with up to 4096 bytes of data (only the app, after `Action::DriverVisit`). 2 reads and 3 replaces the data, 5 restarts the computer (only the program of the visit). 4 ends it (that program, or the desktop before a sign-in); for the desktop it returns when the drivers of the visit are gone, and restarts the computer if one of them stays). 6 starts the program with the account `driver-visit` and answers its TID (only the desktop before a sign-in). Only the program of the visit: 7 text that a permission for a driver has to name, 8 tries a signed driver, 9 states of the drivers, 10 what one of them printed, 11 unloads one, 12 the developer is connected, so that restarts count anew. 14 reads the configuration space of the PCI device whose bus, slot and function the data begin with, 15 an ACPI table (signature and number), 16 lets the next start test the graphics driver with this name, once. 17 text that a permission to stay has to name, 18 offers a driver that runs to stay, 19 the answer of the person (length 1 keeps them, once an administrator has agreed), 23 asks an administrator for that (1 waiting, 2 allowed, 3 denied). For all: 20 the drivers that stayed (name, device, state, reason). Only `driverctl` once an administrator has agreed: 21 removes the one with this name, 22 lets a blocked one load again. 7 to 11 and 16 to 18 only with `ANYOS_VISIT_DRIVERS`, 13 answers 1 with it, 17 to 23 only with `ANYOS_KEPT_DRIVERS` |
-| 172 | `set_critical` | — | 0 | Mark thread as critical (won't be killed on process exit) |
+| 172 | `set_critical` | — | 0 or 0xFFFFFFFF | Mark the calling thread as critical. During stack pointer recovery the scheduler puts it back on the ready queue. This does not detach it from its process. |
 
 ## Memory Management
 
