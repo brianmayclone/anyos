@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 6 · VM 40 · Host 75 · Unknown 172
+Hardware 7 · VM 40 · Host 74 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1401,7 +1401,7 @@ Signed binary from virtio-win for virtual machines. The license text has to acco
 | [Intel Gigabit Ethernet](#driver-net-e1000) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Intel Gigabit Ethernet MT](#driver-net-e1000mt) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
 | [Intel I225 and I226](#driver-free-igc) | anyOS | PCI | No | No | Yes | unknown | Unknown |
-| [Intel PCH Ethernet](#driver-net-i219) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
+| [Intel PCH Ethernet](#driver-net-i219) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
 | [Intel PCI WLAN inventory](#driver-net-intel-inventory) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
 | [Intel PCIe Ethernet](#driver-net-igc) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [Intel PRO/1000 and I217 to I219](#driver-free-em) | anyOS | PCI | No | No | Yes | unknown | Unknown |

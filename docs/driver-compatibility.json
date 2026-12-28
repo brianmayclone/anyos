@@ -2876,7 +2876,7 @@
       "I219"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "hardware",
     "stable": null,
     "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
     "source": "drivers/network/i219/mod.rs",
