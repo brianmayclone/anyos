@@ -1570,9 +1570,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Display and mouse pointer in a VM. With virglrenderer on the host, OpenGL runs on the graphics card of the host, checked on AMD Granite Ridge and a GeForce RTX 5090. With Venus, Vulkan programs run too, checked on the RTX 5090. Programs with libgl then draw through Vulkan, checked with Forger and GL Demo. Without these host features 3D is computed by the processor. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "VM display and pointer. VirGL used host GPUs on AMD Granite Ridge and GeForce RTX 5090. Separate libgl tests ran Forger and GL Demo over Vulkan. Software rendering remains available without GPU acceleration. AirSim Blocks 1.8.1 on WXE (7d95e555d8aa) selected Venus on the RTX 5090 with VirGL also available (#1990). Forger 1.0 on anyOS 0.5.7397 reported Venus version zero and used VirGL (#2303). The 0.6.7900 rain test used VirGL (#2537). Steam reports name VirGL for Age of Empires II HD and Back to the Future 1–5. Host models and VM runs do not establish direct GPU operation. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/gpu/virtio_gpu.rs",
     "evidence": [
+      "tests/graphics/game-renderers.md",
+      "docs/graphics-api.md",
       "tests/graphics/virgl.md",
       "tests/graphics/display_modes.py",
       "tests/graphics/shared_gpu.py",
