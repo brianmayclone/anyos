@@ -185,6 +185,12 @@ static int put_item(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 
     Entry *release = NULL;
     if (replace) {
         Entry *old = *p;
+        // Without MF_POPUP the item keeps its submenu. Programs translate the
+        // titles in their menu bar this way.
+        if (!(flags & 0x10)) e->submenu = old->submenu;
+        e->checked = old->checked;
+        e->unchecked = old->unchecked;
+        e->data = old->data;
         if (old->submenu && old->submenu != e->submenu) {
             Menu *child = &menus[old->submenu & 255];
             child->parent = 0;
