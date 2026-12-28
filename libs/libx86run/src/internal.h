@@ -46,4 +46,8 @@ struct x86_thread {
     x86_event event {};
     jmp_buf back;
     bool runs = false;
+    // An access at an odd address that the fault handler does in pieces.
+    jmp_buf piece;
+    bool pieces = false;
+    uint64_t missing = 0; // where it failed
 };

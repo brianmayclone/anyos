@@ -45,6 +45,27 @@ static void stream(struct task *t, int writer) {
 
 static u32 (*volatile changed)(void);
 
+/* One access to memory that the program must not touch. */
+static void wrong(struct task *t) {
+    void *hole = (void *)(long)t->hole, *from = t->cells, *to = t->cells + 4096;
+    long count = 4096;
+    u32 value = 1;
+    switch (t->rounds) {
+    case JUMP: ((void (*)(void))hole)(); break;
+    case LOAD: __asm__ volatile("mov (%1), %0" : "=r"(value) : "r"(hole)); break;
+    case STORE: __asm__ volatile("mov %0, (%1)" :: "r"(value), "r"(hole)); break;
+    case LOAD80: __asm__ volatile("fldt (%1); fstpl %0" : "=m"(t->real) : "r"(hole)); break;
+    case STORE80: __asm__ volatile("fld1; fstpt (%0)" :: "r"(hole) : "memory"); break;
+    case COPY_FROM: from = hole; __asm__ volatile("rep movsb" : "+S"(from), "+D"(to), "+c"(count) :: "memory"); break;
+    case COPY_TO: to = hole; __asm__ volatile("rep movsb" : "+S"(from), "+D"(to), "+c"(count) :: "memory"); break;
+    case FILL: to = hole; __asm__ volatile("rep stosb" : "+D"(to), "+c"(count) : "a"(0) : "memory"); break;
+    case SAVE: __asm__ volatile("fxsave (%0)" :: "r"(hole) : "memory"); break;
+    case LOAD16: __asm__ volatile("movaps (%0), %%xmm0" :: "r"(hole) : "xmm0"); break;
+    case ACROSS: __asm__ volatile("lock; addl $1, (%0)" :: "r"((u8 *)hole - 2) : "memory"); break;
+    case LOCKED: __asm__ volatile("lock; cmpxchg8b (%0)" :: "r"(hole) : "eax", "edx", "memory"); break;
+    }
+}
+
 #ifdef __i386__
 __attribute__((regparm(3)))
 #endif
@@ -95,6 +116,7 @@ _start(struct task *t, int test) {
     case COUNT:
         for (u32 i = 0; i < t->rounds; i++) __asm__ volatile("lock; incl %0" : "+m"(t->cells[0]));
         break;
+    case WRONG: wrong(t); break;
     default: part(t, test - PART); break;
     }
     call(CALL_EXIT, 0);

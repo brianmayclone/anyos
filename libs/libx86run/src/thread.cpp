@@ -18,6 +18,14 @@ void x86run::leave(x86_thread *thread) {
 void x86run::trapped(FEXCore::Context::Context *, FEXCore::Core::CpuStateFrame *frame) {
     auto *thread = static_cast<x86_thread *>(frame->Thread->FrontendPtr);
     const auto &fault = frame->SynchronousFaultData;
+    if (fault.TrapNo == 14) {
+        // Code that may not run. Only the end of the instruction may be missing.
+        const uint64_t rip = frame->State.rip;
+        const auto range = thread->process->calls.QueryGuestExecutableRange(thread->core, rip);
+        const uint64_t end = range.Base + range.Size;
+        thread->event = {.reason = X86_FAULT, .trap = 14, .error = 0x14, .address = range.Size && end - rip < 15 ? end : rip, .host_pc = 0};
+        leave(thread);
+    }
     thread->event = {.reason = X86_TRAP, .trap = fault.TrapNo, .error = fault.err_code, .address = 0, .host_pc = 0};
     leave(thread);
 }

@@ -19,6 +19,7 @@
 enum { BASE = 0x10000000, SPACE = 4 << 20, TASK = BASE + (1 << 20), STACKS = BASE + (3 << 20), STACK = 1 << 16, HOLE = 0x20000000 };
 
 static x86_process *process;
+static uint8_t *const space_end = (uint8_t *)BASE + SPACE;
 static struct task *task = (struct task *)(uintptr_t)TASK;
 static int wide, failed, unaligned;
 static _Thread_local x86_thread *current;
@@ -210,6 +211,50 @@ static void disturbed(const char *name, int stop) {
     if (stop) printf("     %d stops, results %d %d %d\n", stops, task->result == native.result, task->memory == native.memory, task->real == native.real);
 }
 
+/* Faults of the program stay its own, also where the translator reads or
+ * writes for it. */
+static void wrong_access(int what, int access, uint64_t address, uint64_t expected, uint32_t error) {
+    static const char *const names[] = {"jump", "load", "store", "80 bit load", "80 bit store", "copy from", "copy to", "fill", "fxsave", "16 byte load", "cmpxchg8b", "locked across pages"};
+    memset(task, 0, sizeof *task);
+    task->rounds = what, task->hole = address;
+    uint32_t *before = mmap((void *)(uintptr_t)(HOLE - 4096), 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (access >= 0) mmap((void *)(uintptr_t)HOLE, 4096, access, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    x86_event e;
+    x86_state s;
+    current = start(WRONG, 0);
+    mark();
+    x86_run(current, &e);
+    note_mark();
+    x86_get_state(current, &s);
+    int same = !before[1023];
+    munmap(before, 8192);
+    /* A copy may fail at any place of the page, but tells how far it came. */
+    int copies = what >= COPY_FROM && what <= FILL;
+    int place = copies ? e.address >= expected && e.address < expected + 4096 && s.reg[X86_RCX] == 4096 - (s.reg[what == COPY_FROM ? X86_RSI : X86_RDI] - HOLE)
+                       : e.address >= expected && e.address < expected + (what == SAVE ? 512 : 16);
+    int good = same && e.reason == X86_FAULT && e.trap == 14 && place && (e.error & ~1u) == error && (what != JUMP || s.rip == address);
+    char name[80];
+    snprintf(name, sizeof name, "%s, %s page", names[what], access < 0 ? "no" : access == PROT_NONE ? "closed" : "read-only");
+    check(name, good);
+    if (!good) printf("     reason %d trap %d error %x address %llx rip %llx count %llx\n", e.reason, e.trap, e.error,
+        (unsigned long long)e.address, (unsigned long long)s.rip, (unsigned long long)s.reg[X86_RCX]);
+    end();
+}
+
+static void wrong_accesses(void) {
+    for (int what = JUMP; what < WRONGS; what++) {
+        int writes = what == STORE || what == STORE80 || what == COPY_TO || what == FILL || what == SAVE || what >= LOCKED;
+        uint32_t error = what == JUMP ? 0x14 : writes ? 6 : 4;
+        wrong_access(what, -1, HOLE, HOLE, error);
+        wrong_access(what, PROT_NONE, HOLE, HOLE, error);
+        if (writes) wrong_access(what, PROT_READ, HOLE, HOLE, error);
+    }
+    /* mov $x, %eax begins on the last page that may be executed. */
+    uint8_t *last = space_end - 2;
+    last[0] = 0xb8, last[1] = 1;
+    wrong_access(JUMP, -1, (uintptr_t)last, (uintptr_t)space_end, 0x14);
+}
+
 /* A thread that somebody wants to end is stopped first, and ends outside of
  * the translator. Then it holds no lock, and the others go on. */
 static void *endless(void *result) {
@@ -351,6 +396,7 @@ int main(int argc, char **argv) {
     if (!unordered) check("a stream of stores keeps the order", !task->result);
     printf("     %llu loads in the wrong order\n", task->result);
     check("no memory is writable and executable", separate());
+    wrong_accesses();
     ended();
     broken();
     check("X18 stays as it was", !lost_marks);
