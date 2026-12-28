@@ -130,6 +130,49 @@ class Typing(unittest.TestCase):
                 answers.reply(kind, text, "?")
 
 
+class Managers(unittest.TestCase):
+    """The leading manager gets a note, the second one if that does not work."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root, self.typed = Path(folder.name), []
+        self.team, _ = answers.the_team()
+        self.post = self.team.Team(self.root / "state", self.root / "list")
+        (self.root / "list").write_text("x\ty\tz\tanyOS Master\t1\n")
+        self.post.change(self.team.SECOND, dict(thread="m", folder="/"))
+        change = mock.patch.object(answers, "the_team", lambda: (self.team, self.post))
+        change.start()
+        self.addCleanup(change.stop)
+
+    def type_in(self, terminal, text):
+        self.typed.append((terminal, text))
+
+    def busy(self, terminal, text):
+        raise answers.Refused("The session shows a dialog.")
+
+    def test_the_leading_one(self):
+        self.assertEqual(answers.to_manager("claude-x", "/clear\nbitte", self.type_in), self.team.LEAD)
+        self.assertEqual(self.typed, [("claude-x", "Nachricht von der Agentenseite: /clear bitte ")])
+        self.assertEqual(self.post.take(self.team.SECOND), [])
+
+    def test_the_second_one(self):
+        self.assertEqual(answers.to_manager("claude-x", "Hallo", self.busy), self.team.SECOND)
+        message, = self.post.take(self.team.SECOND)
+        self.assertTrue(message["owner"] and message["text"].endswith("Hallo"))
+        self.team.write(self.post.state / "lead.json", dict(name=self.team.SECOND))
+        self.assertEqual(answers.manager(), (self.team.SECOND, True))
+        self.assertEqual(answers.to_manager("claude-x", "Hallo", self.type_in), self.team.SECOND)
+        self.assertEqual(self.typed, [])
+
+    def test_nobody(self):
+        self.post.change(self.team.SECOND, None)
+        with self.assertRaisesRegex(answers.Refused, "dialog"):
+            answers.to_manager("claude-x", "Hallo", self.busy)
+        for text in (" \n", "x" * 3001):
+            with self.assertRaises(answers.Refused):
+                answers.to_manager("claude-x", text, self.type_in)
+
+
 class Requests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -176,6 +219,15 @@ class Requests(unittest.TestCase):
                 "claude-x", "Antwort auf deine Rückfrage „Darf ich Version 0.1.4 veröffentlichen?“: Ja.")
             self.assertEqual(self.post("answer", body, cookie)[0], 409)  # only once
             self.assertEqual(deliver.call_count, 1)
+
+    def test_a_note_needs_the_pin(self):
+        with mock.patch.object(answers, "to_manager", return_value="anyOS Master") as send:
+            self.http.releases, self.http.release_terminal = None, "claude-x"
+            self.assertEqual(self.post("note", dict(text="Hallo"))[0], 409)
+            cookie = self.post("sign-in", dict(pin="246810"))[1]
+            self.assertEqual(self.post("note", dict(text="Hallo"), cookie)[0], 200)
+            self.assertEqual(self.post("note", dict(text="Hallo"), cookie, Origin="https://elsewhere")[0], 403)
+        send.assert_called_once_with("claude-x", "Hallo")
 
     def test_a_failure_keeps_the_question(self):
         cookie = self.post("sign-in", dict(pin="246810"))[1]

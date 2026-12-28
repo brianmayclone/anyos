@@ -202,3 +202,10 @@ Open the reported HTTPS URL from a permitted tailnet device. Everyone with
 access to this endpoint can view published desktops. Restrict access using
 tailnet policy. Keep the listener on loopback and avoid public forwarding.
 To stop just this endpoint, run `tailscale serve --https=8446 off`.
+
+## Messages to the managers
+
+The round button writes to the session that leads the agents (`--releases`), typed or spoken. If its terminal takes no
+text, or the second manager leads at the moment, that one gets the message through the post of `scripts/team`. Like every
+answer it needs the PIN. *Speak* uses the dictation of the browser, which may send the sound to the maker of the browser
+(Apple or Google). Only the text reaches this server, after *Send*. An unsent text stays in the browser.

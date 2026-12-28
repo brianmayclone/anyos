@@ -44,6 +44,17 @@ class Tests(unittest.TestCase):
         self.carrier = team.Carrier(self.team, lambda: self.codex, lambda: self.time)
         self.carrier.quiet = 1e12
 
+    def test_a_lead_gets_through_the_hourly_limit(self):
+        self.carrier.service = self.codex
+        self.carrier.sent["t"] = [self.time] * (team.HOURLY + 1)
+        self.team.send("anyOS GPU", "Codex Tests", "chatter")
+        self.carrier.deliver("Codex Tests", "t")
+        self.assertEqual(self.codex.told, [])
+        self.team.send(team.LEAD, "Codex Tests", "stop")
+        self.carrier.deliver("Codex Tests", "t")
+        self.assertIn("stop", self.codex.told[0][1])
+        self.assertIn("chatter", self.codex.told[0][1])
+
     def test_post_reaches_both_kinds(self):
         self.assertEqual(self.team.send("Codex Tests", "gpu", "hello"), "anyOS GPU")
         self.assertIn("hello", team.shown(self.team.take("anyOS GPU")))

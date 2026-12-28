@@ -62,6 +62,8 @@ class Overview(unittest.TestCase):
                     release.set()
                     wait_until("document.querySelectorAll('#grid img').length === 10")
                     key = "0" * 20
+                    # A machine that still runs keeps its card without a picture.
+                    (root / (key + ".json")).touch()
                     (root / (key + ".png")).unlink()
                     wait_until("!machines.get('0'.repeat(20)).vm.frame")
                     self.assertTrue(page.evaluate("machines.get('0'.repeat(20)).screen.firstElementChild.complete"))

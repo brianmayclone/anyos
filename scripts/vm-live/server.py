@@ -99,11 +99,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 payload, kind = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
-            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/release.js", "/remote.js", "/lab.js", "/chat.css"):
+            elif path in ("/chat.js", "/icons.js", "/awake.js", "/asks.js", "/release.js", "/remote.js", "/lab.js", "/talk.js", "/chat.css"):
                 payload = (HERE / path[1:]).read_bytes()
                 kind = ("text/javascript" if path.endswith("js") else "text/css") + "; charset=utf-8"
             elif path == "/api/chat":
                 payload, kind = json.dumps(self.chat_page()).encode(), "application/json"
+            elif path == "/api/managers":
+                payload, kind = json.dumps(self.managers()).encode(), "application/json"
             elif path == "/api/remote":
                 payload, kind = json.dumps(self.remote_page()).encode(), "application/json"
             elif path == "/api/lab":
@@ -188,6 +190,13 @@ class Handler(BaseHTTPRequestHandler):
                     questions=self.open_questions(), answers=self.may_answer(),
                     releases=self.server.releases.state() if hasattr(self.server, "releases") else None)
 
+    def managers(self):
+        """Who gets a message of the owner now."""
+        if not hasattr(self.server, "releases"):
+            return dict(available=False)
+        name, away = answers.manager()
+        return dict(available=True, name=name, away=away, answers=self.may_answer())
+
     def remote_page(self):
         desk, may = getattr(self.server, "desk", None), self.may_answer()
         if not desk:
@@ -234,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
         proxy = self.server.proxy
         if not lock or not proxy or [h.lower() for h in hosts] != [proxy] or not self.visitor() \
                 or self.headers.get("Origin", "").lower() != "https://" + proxy \
-                or self.headers.get("Content-Type") != "application/json" or not size.isdecimal() or int(size) > 8192:
+                or self.headers.get("Content-Type") != "application/json" or not size.isdecimal() or int(size) > 16384:
             return self.send_error(403)
         cookie = text = None
         try:
@@ -245,6 +254,10 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path in ("/api/answer", "/api/dismiss"):
                 self.need_pin()
                 self.answer(data, dismiss=self.path == "/api/dismiss")
+            elif self.path == "/api/note" and hasattr(self.server, "releases"):
+                self.need_pin()
+                with self.server.answering:
+                    text = answers.to_manager(self.server.release_terminal, str(data.get("text", "")))
             elif self.path in ("/api/release", "/api/release/withdraw") and hasattr(self.server, "releases"):
                 self.need_pin()
                 send = lambda text: answers.deliver(self.server.release_terminal, text)

@@ -166,13 +166,44 @@ def deliver(name, text, run=tmux, pause=time.sleep):
     run("send-keys", "-t", place, "Enter")
 
 
-def to_codex(thread, text):
-    """Through the post of the team, whose service wakes the session"""
+def the_team():
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "team"))
     import team
-    post = team.Team()
+    return team, team.Team()
+
+
+def to_codex(thread, text):
+    """Through the post of the team, whose service wakes the session"""
+    _, post = the_team()
     name = next((name for name, member in post.codex().items() if member["thread"] == thread), None)
     if not name:
         raise Refused("This session does not belong to the team. Please answer in the ChatGPT app.")
     post.send("the page", name, text, owner=True)
+
+
+def manager():
+    """The name of the leading manager, and whether that is only the second one."""
+    team, post = the_team()
+    name = post.lead()
+    return name, name != team.LEAD
+
+
+def to_manager(terminal, text, type_in=deliver):
+    """To the manager who leads. If its terminal takes no text, the second one gets it. Returns the name."""
+    text = one_line(text, 3000)
+    if not text:
+        raise Refused("Write a message first.")
+    text = f"Nachricht von der Agentenseite: {text}"  # never starts with a command of the terminal
+    team, post = the_team()
+    why = None
+    if post.lead() == team.LEAD:
+        try:
+            type_in(terminal, text + " ")  # the space closes a suggestion for the last word
+            return team.LEAD
+        except Refused as problem:
+            why = problem
+    if team.SECOND not in post.codex():
+        raise why or Refused("No manager can be reached at the moment.")
+    post.send("the page", team.SECOND, text, owner=True)
+    return team.SECOND

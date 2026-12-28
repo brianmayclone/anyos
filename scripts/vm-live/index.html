@@ -85,6 +85,7 @@ body:has(dialog[open]){overflow:hidden}
  <symbol id="assist" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.500" y="13" width="4.500" height="7" rx="1.800"/><rect x="17" y="13" width="4.500" height="7" rx="1.800"/><path d="M19.500 20c0 1.200-1.500 1.800-4 1.800H13"/></symbol>
  <symbol id="flask" viewBox="0 0 24 24"><path d="M9.500 3v6.500L4 18.300A1.800 1.800 0 0 0 5.500 21h13a1.800 1.800 0 0 0 1.500-2.700L14.500 9.500V3M8 3h8M7 15.500h10"/></symbol>
  <symbol id="ship" viewBox="0 0 24 24"><path d="M12 15.500V3.500M7.500 8 12 3.500 16.500 8"/><path d="M4 14.500V18a2.500 2.500 0 0 0 2.500 2.500h11A2.500 2.500 0 0 0 20 18v-3.500"/></symbol>
+ <symbol id="pen" viewBox="0 0 24 24"><path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 0l.5.5a2.100 2.100 0 0 1 0 3L8.500 19 4 20ZM14.500 6l3.500 3.500"/></symbol>
  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
 </svg>
 <header><div class="wrap row">
@@ -163,6 +164,17 @@ body:has(dialog[open]){overflow:hidden}
    <label id="focus">Focus<select name="focus"><option>Extend</option><option>Stabilize</option><option>Optimize</option></select><small></small></label>
    <label>Note, if you like<textarea name="note" rows="2" maxlength="500"></textarea></label>
    <button class="go">Order</button>
+  </form>
+  <p class="why" role="status"></p>
+ </div>
+</dialog>
+<button id="say" type="button" aria-label="Write to the managers" title="Write to the managers" hidden><svg aria-hidden="true"><use href="#pen"/></svg></button>
+<dialog id="talk-box" aria-labelledby="talkname">
+ <div class="sheet">
+  <div class="row"><div><h2 id="talkname">Message to the managers</h2><p id="talk-to"></p></div><button id="talkshut" class="gone" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M7 17 17 7"/></svg></button></div>
+  <form>
+   <textarea rows="6" maxlength="3000" aria-label="Your message" placeholder="What should happen?"></textarea>
+   <div class="ends"><button id="mic" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></svg><span>Speak</span></button><button class="go" disabled>Send</button></div>
   </form>
   <p class="why" role="status"></p>
  </div>
@@ -579,5 +591,6 @@ poll();
 <script src="lab.js"></script>
 <script src="chat.js"></script>
 <script src="awake.js"></script>
+<script src="talk.js"></script>
 </body>
 </html>
