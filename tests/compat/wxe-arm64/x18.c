@@ -19,9 +19,9 @@ static QWORD x18(void) {
     return value;
 }
 
-// An unknown service, called with a wrong X18. The kernel must repair it.
-static DWORD call_without_x18(void) {
-    register QWORD number __asm__("x8") = 0xfff;
+// A service called with a wrong X18. The kernel must repair it.
+static DWORD call_without_x18(QWORD service) {
+    register QWORD number __asm__("x8") = service;
     register QWORD result __asm__("x0") = 0;
     __asm__ volatile("mov x18, #0x1234\nsvc #0" : "+r"(result) : "r"(number) : "memory");
     return (DWORD)result;
@@ -34,8 +34,13 @@ static DWORD worker(void *main_thread) {
         // Long enough for several timer interrupts.
         for (int i = 0; i < 400000; i++)
             if (x18() != own) return 62;
-        if (call_without_x18() != 0xc0000002) return 63;
-        if (x18() != own) return 64;
+        // Unknown, left to the runtime, and NtContinue without a context.
+        static const struct { DWORD number, status; } calls[] = {
+            {0xfff, 0xc0000002}, {0x1fff, 0xc000001c}, {0x13, 0xc0000005}};
+        for (int i = 0; i < 3; i++) {
+            if (call_without_x18(calls[i].number) != calls[i].status) return 63;
+            if (x18() != own) return 64;
+        }
         // Sleeping threads often continue on another processor.
         WaitForSingleObject(*(HANDLE *)main_thread, 1);
         if (x18() != own || *(QWORD *)(own + 0x30) != own) return 65;
