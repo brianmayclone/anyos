@@ -139,6 +139,7 @@ static void check_open(H owner) {
                                   0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b};
     if ((*d)->results(d, (void **)&array) || !array) ExitProcess(21);
     (*selected)->release(selected);
+    if ((*d)->set_options(d, flags | 0x240)) ExitProcess(38); // FORCEFILESYSTEM | ALLOWMULTISELECT
     check_several(d, owner);
     (*d)->release(d);
     if ((*array)->query(array, array_iid, (void **)&again) || again != array ||
