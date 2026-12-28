@@ -22,3 +22,4 @@ EvtGetObjectArrayProperty=forward:wxegdi.dll!EvtGetObjectArrayProperty
 EvtGetObjectArraySize=forward:wxegdi.dll!EvtGetObjectArraySize
 EvtOpenEventMetadataEnum=forward:wxegdi.dll!EvtOpenEventMetadataEnum
 EvtNextEventMetadata=forward:wxegdi.dll!EvtNextEventMetadata
+EvtExportLog=forward:wxegdi.dll!EvtExportLog

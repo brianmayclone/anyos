@@ -26,10 +26,18 @@ const HOSTS: &[(&str, &str)] = &[
     ("shell", "shell32.dll"),
 ];
 
+/// The same for `ext-ms-win-<family>-lN-N-N`: contracts that not every edition
+/// of Windows has. A program expects an unknown one to be missing.
+const EXTENSION_HOSTS: &[(&str, &str)] = &[("uiacore", "uiautomationcore.dll")];
+
 /// The host of a normalized contract name (lower case, with `.dll`). Unknown
 /// families and names without a level stay missing, as on Windows.
 pub(crate) fn host(name: &str) -> Option<&'static str> {
-    let contract = name.strip_prefix("api-ms-win-")?.strip_suffix(".dll")?;
+    let name = name.strip_suffix(".dll")?;
+    let (hosts, contract) = match name.strip_prefix("api-ms-win-") {
+        Some(contract) => (HOSTS, contract),
+        None => (EXTENSION_HOSTS, name.strip_prefix("ext-ms-win-")?),
+    };
     let (family, level) = contract.rsplit_once("-l")?;
     let mut parts = level.split('-');
     let mut number = || {
@@ -43,7 +51,7 @@ pub(crate) fn host(name: &str) -> Option<&'static str> {
     if !known || parts.next().is_some() {
         return None;
     }
-    HOSTS.iter().find(|(prefix, _)| {
+    hosts.iter().find(|(prefix, _)| {
         family.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
     }).map(|&(_, host)| host)
 }

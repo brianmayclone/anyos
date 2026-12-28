@@ -738,6 +738,22 @@ and `CreateRestrictedToken` can remove it from a token. A new process has it aga
 
 Services of the machine and the programs that they start have no desktop, as in session 0 of Windows. `CreateWindow` succeeds and messages work, but the window is neither on the screen nor in the dock and never gets the keyboard. `MessageBox` fails with error 1459. The system log has its text as one line. `MB_SERVICE_NOTIFICATION` makes no difference yet. File dialogs and tray symbols fail, too. An approved installation has the same account as a service and still shows its windows. Test: `tests/compat/windows_accounts.c`. `ProcessIdToSessionId` and `TokenSessionId` report 0 for them. Every other program of the signed-in user or of root has the session of the desktop, which `WTSGetActiveConsoleSessionId` names.
 
+**A service that fails is started again if it asks for that.** `ChangeServiceConfig2W`
+stores the recovery settings in the key of the service, as Windows does:
+
+1. The kernel notes when the process of a running service ends without the
+   status `SERVICE_STOPPED`, or stops with an error (`syscall/windows/services.rs`).
+2. `services.exe` fetches these notes with function 10 of service `0x02c2`. It
+   counts the failures and picks the action. The last one in the list stands for
+   all further failures, and the count starts again after the reset period.
+3. It starts the service after the delay, or runs the failure command. It never
+   restarts the computer.
+
+A service that reports its own end is only restarted with
+`SERVICE_CONFIG_FAILURE_ACTIONS_FLAG`. `services.exe` starts with the system and
+only if a service starts automatically. Without one, or before the next start
+of the system after the first such service was installed, nobody restarts anything.
+
 Not implemented: `WRITE_RESTRICTED`, and limits for messages and the clipboard without a job. `SetSecurityInfo` changes the access list of services
 only, for PE32 and PE32+. For other objects it reports `ERROR_NOT_SUPPORTED`, as does
 `AddConditionalAce`. `MiniDumpWriteDump` writes no dump. PE32

@@ -120,6 +120,9 @@ EXPORT uintptr_t ReOpenFile(uintptr_t file, u32 access, u32 share, u32 flags) {
     return UINTPTR_MAX;
 }
 
+int IsSystemResumeAutomatic(void);
+EXPORT int IsSystemResumeAutomatic(void) { return 0; } // only a person wakes the computer
+
 // Processes and processors
 
 int Process32FirstW(uintptr_t, void *);

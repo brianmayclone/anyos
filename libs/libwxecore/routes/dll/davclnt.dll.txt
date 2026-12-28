@@ -1,0 +1,8 @@
+DavRegisterAuthCallback=forward:wxegdi.dll!DavRegisterAuthCallback
+DavUnregisterAuthCallback=forward:wxegdi.dll!DavUnregisterAuthCallback
+DavInvalidateCache=forward:wxegdi.dll!DavInvalidateCache
+DavCancelConnectionsToServer=forward:wxegdi.dll!DavCancelConnectionsToServer
+DavGetTheLockOwnerOfTheFile=forward:wxegdi.dll!DavGetTheLockOwnerOfTheFile
+DavGetUNCFromHTTPPath=forward:wxegdi.dll!DavGetUNCFromHTTPPath
+DavFlushFile=forward:wxegdi.dll!DavFlushFile
+DavGetExtendedError=forward:wxegdi.dll!DavGetExtendedError

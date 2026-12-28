@@ -581,6 +581,16 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
     return status;
 }
 // The same with a declared type of the data. OneDrive's setup calls it.
+// WinVerifyTrust() knows its actions, programs cannot add one of their own.
+int WIN(WintrustAddActionID, 12) WintrustAddActionID(const void *action, u32 flags, const void *provider) {
+    (void)flags;
+    SetLastError(action && provider ? 50 : 87);
+    return 0;
+}
+int WIN(WintrustRemoveActionID, 4) WintrustRemoveActionID(const void *action) {
+    SetLastError(action ? 2 : 87);
+    return 0;
+}
 u32 WIN(WinVerifyTrustEx, 12) WinVerifyTrustEx(uintptr_t window, const void *action, Trust *data) {
     return WinVerifyTrust(window, action, data);
 }

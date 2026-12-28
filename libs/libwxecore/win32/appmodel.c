@@ -26,6 +26,20 @@ int WIN(GetPackagesByPackageFamily, 20)
     return err;
 }
 
+// Of what the filters can name, only main packages are ever registered. Parts
+// such as resources, optional packages and bundles are not.
+int WIN(FindPackagesByPackageFamily, 28) FindPackagesByPackageFamily(const u16 *family, u32 filters, u32 *count, u16 **names,
+                                                                     u32 *units, u16 *buffer, u32 *properties) {
+    enum { HEAD = 0x10, DIRECT = 0x20, RESOURCE = 0x40, BUNDLE = 0x80, OPTIONAL_ = 0x20000 };
+    if (!package_family_split(family) || !count || !units || (*count && !names) || (*units && !buffer) ||
+        !(filters & (HEAD | DIRECT | RESOURCE | BUNDLE | OPTIONAL_)))
+        return INVALID;
+    if (!(filters & HEAD)) return *count = *units = 0;
+    int err = GetPackagesByPackageFamily(family, count, names, units, buffer);
+    for (u32 i = 0; !err && properties && i < *count; ++i) properties[i] = 0;
+    return err;
+}
+
 static int give(u32 *len, u16 *out, const u16 *value) {
     u32 available = *len, need = package_length(value) + 1;
     *len = need;

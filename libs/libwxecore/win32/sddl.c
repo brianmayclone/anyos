@@ -269,6 +269,22 @@ int WIN(ConvertStringSecurityDescriptorToSecurityDescriptorW, 16)
     return 1;
 }
 
+// The language of these texts is ASCII.
+int WIN(ConvertStringSecurityDescriptorToSecurityDescriptorA, 16)
+    ConvertStringSecurityDescriptorToSecurityDescriptorA(const char *text, u32 revision, void **out, u32 *size) {
+    u32 units = 0;
+    while (text && text[units]) ++units;
+    u16 *wide = text ? sddl_alloc((units + 1) * 2) : NULL;
+    if (text && !wide)
+        return fail(NO_MEMORY);
+    for (u32 i = 0; wide && i <= units; ++i)
+        wide[i] = (u8)text[i];
+    int done = ConvertStringSecurityDescriptorToSecurityDescriptorW(wide, revision, out, size);
+    if (wide)
+        sddl_free(wide);
+    return done;
+}
+
 int WIN(ConvertStringSidToSidW, 8) ConvertStringSidToSidW(const u16 *text, void **out) {
     if (!out)
         return fail(INVALID_PARAMETER);

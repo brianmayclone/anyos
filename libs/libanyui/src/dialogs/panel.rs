@@ -4,16 +4,20 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::fs::DirEntry;
 
+use super::types::Types;
+
 const FILES: u32 = 1;
 const FOLDERS: u32 = 2;
 const MANY: u32 = 4;
 const SAVE: u32 = 8;
 const HIDDEN: u32 = 16;
 const PACKAGES: u32 = 32;
+const COMPLETE: u32 = 64;
 
 /// Fields of the text a program sends, separated by 0x1F: flags, folder to
 /// begin in, file name, title, label of the button, extensions with commas,
-/// the folder that the program calls drive C.
+/// the folder that the program calls drive C, file types to choose from (see
+/// `Types`, they count instead of the extensions), the number of the first one.
 #[derive(Default)]
 pub(crate) struct Panel {
     pub flags: u32,
@@ -23,6 +27,7 @@ pub(crate) struct Panel {
     pub action: String,
     pub kinds: Vec<String>,
     pub drive: String,
+    pub types: Types,
     /// The user has seen that this file exists.
     pub replace: String,
     pub found: Vec<String>,
@@ -36,6 +41,7 @@ impl Panel {
         let mut panel = Self { flags, folder: next(), name: next(), title: next(), action: next(), ..Self::default() };
         panel.kinds = next().split(',').filter(|k| !k.is_empty()).map(String::from).collect();
         panel.drive = next();
+        panel.types = Types::parse(&next(), &next());
         Some(panel)
     }
 
@@ -60,6 +66,9 @@ impl Panel {
     }
 
     fn matches(&self, name: &str) -> bool {
+        if let Some(chosen) = self.types.current() {
+            return chosen.matches(name);
+        }
         self.kinds.is_empty()
             || self.kinds.iter().any(|kind| {
                 let (n, k) = (name.as_bytes(), kind.as_bytes());
@@ -87,6 +96,9 @@ impl Panel {
 
     /// The name with an extension that the program can write.
     pub fn complete(&self, name: &str) -> String {
+        if self.types.current().is_some() {
+            return if self.has(COMPLETE) { self.types.complete(name) } else { name.into() };
+        }
         let mut name = String::from(name);
         if !self.matches(&name) {
             name.push('.');
@@ -113,5 +125,9 @@ mod tests {
         assert!(p.shows("x", false) && p.complete("x") == "x" && !p.is_package("A.app"));
         assert!(p.drive.is_empty() && Panel::parse("9\x1F\x1F\x1F\x1F\x1F\x1F/w").unwrap().drive == "/w");
         assert!(Panel::parse("").is_none());
+        let typed = |flags| Panel::parse(&[flags, "\x1F\x1F\x1F\x1F\x1F\x1F\x1FA\x1Da\x1EB\x1Db\x1F2"].concat()).unwrap();
+        let p = typed("73");
+        assert!(p.shows("x.b", false) && !p.shows("x.a", false) && p.shows("x", true));
+        assert_eq!((&*p.complete("x"), &*p.complete("x.a"), &*typed("9").complete("x")), ("x.b", "x.a", "x"));
     }
 }

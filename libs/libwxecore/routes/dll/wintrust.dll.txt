@@ -13,3 +13,5 @@ CryptCATAdminEnumCatalogFromHash=forward:wxegdi.dll!CryptCATAdminEnumCatalogFrom
 WTHelperProvDataFromStateData=forward:wxegdi.dll!WTHelperProvDataFromStateData
 WTHelperGetProvSignerFromChain=forward:wxegdi.dll!WTHelperGetProvSignerFromChain
 WTHelperGetProvCertFromChain=forward:wxegdi.dll!WTHelperGetProvCertFromChain
+WintrustAddActionID=forward:wxegdi.dll!WintrustAddActionID
+WintrustRemoveActionID=forward:wxegdi.dll!WintrustRemoveActionID

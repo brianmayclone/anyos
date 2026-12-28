@@ -397,7 +397,7 @@ static int test_dw_factory2(D2Object *f) {
 
     static void *methods[] = {0, 0, 0, dw_run_text, 0, 0, dw_run_locale};
     D2Object source = {methods};
-    static const unsigned latin[] = {'a', 'z', 'A', 'Z'}, reversed[] = {9, 1}, all[] = {0, 0x10ffff};
+    static const unsigned latin[] = {'a', 'z', 'A', 'Z'}, reversed[] = {'z', 'a'}, all[] = {0, 0x10ffff};
     static const uint16_t *const names[] = {L"No such family", L"Inter"};
 #define DW_MAP(b, r, n, locale, base, scale) D2_FN(b, 3, unsigned, const void *, unsigned, const void *, \
         unsigned, D2Object *, const uint16_t *, const uint16_t *, float)(b, r, n, names, 2, NULL, locale, base, scale)
@@ -407,7 +407,8 @@ static int test_dw_factory2(D2Object *f) {
     unsigned n;
     float scale;
     if (D2_FN(f, 27, unsigned, D2Object **)(f, &builder) ||
-        DW_MAP(builder, reversed, 1, NULL, NULL, 1.f) != 0x80070057 ||
+        // A range that ends before it starts is accepted and covers nothing.
+        DW_MAP(builder, reversed, 1, NULL, NULL, 5.f) ||
         DW_MAP(builder, all, 1, L"de", NULL, 3.f) || DW_MAP(builder, all, 1, NULL, L"Other", 4.f) ||
         DW_MAP(builder, latin, 2, L"ja", NULL, 2.f) ||
         D2_FN(builder, 5, unsigned, D2Object **)(builder, &fallback) ||

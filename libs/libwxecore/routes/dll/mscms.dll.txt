@@ -1,0 +1,5 @@
+OpenColorProfileW=forward:wxegdi.dll!OpenColorProfileW
+CloseColorProfile=forward:wxegdi.dll!CloseColorProfile
+CreateColorTransformW=forward:wxegdi.dll!CreateColorTransformW
+TranslateColors=forward:wxegdi.dll!TranslateColors
+GetStandardColorSpaceProfileW=forward:wxegdi.dll!GetStandardColorSpaceProfileW

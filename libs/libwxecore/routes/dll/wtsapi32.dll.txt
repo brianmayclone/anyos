@@ -8,3 +8,4 @@ WTSRegisterSessionNotification=anyui:session:register
 WTSUnRegisterSessionNotification=anyui:session:unregister
 WTSRegisterSessionNotificationEx=anyui:session:register-ex
 WTSUnRegisterSessionNotificationEx=anyui:session:unregister-ex
+WTSSendMessageW=forward:wxegdi.dll!WTSSendMessageW

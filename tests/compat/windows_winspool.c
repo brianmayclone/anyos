@@ -19,6 +19,10 @@ IMPORT int DeviceCapabilitiesW(const u16 *, const u16 *, u16, void *, const void
 IMPORT int DocumentPropertiesW(u64, u64, const u16 *, void *, const void *, u32);
 IMPORT int IsValidDevmodeW(const void *, u64);
 IMPORT u32 StartDocPrinterW(u64, u32, const void *);
+IMPORT int XcvDataW(u64, const u16 *, const void *, u32, void *, u32, u32 *, u32 *);
+IMPORT u64 AddPrinterW(const u16 *, u32, const void *);
+IMPORT int DeletePrinter(u64);
+IMPORT int DeletePrinterDriverExW(const u16 *, const u16 *, const u16 *, u32, u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 
 void mainCRTStartup(void) {
@@ -49,5 +53,10 @@ void mainCRTStartup(void) {
     mode[35] = 8; // private data beyond the buffer
     CHECK(15, !IsValidDevmodeW(mode, sizeof mode));
     CHECK(16, !IsValidDevmodeW(0, 220));
+    u32 status = 0;
+    CHECK(17, !XcvDataW(0, L"MonitorUI", 0, 0, 0, 0, &needed, &status) && GetLastError() == 6);
+    CHECK(18, !AddPrinterW(0, 2, 0) && GetLastError());
+    CHECK(19, !DeletePrinter(0) && GetLastError() == 6);
+    CHECK(20, !DeletePrinterDriverExW(0, 0, missing, 0, 0) && GetLastError() == 1797);
     ExitProcess(0);
 }

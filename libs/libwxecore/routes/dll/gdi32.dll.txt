@@ -35,3 +35,7 @@ UnrealizeObject=forward:wxegdi.dll!UnrealizeObject
 AddFontMemResourceEx=forward:wxegdi.dll!AddFontMemResourceEx
 RemoveFontMemResourceEx=forward:wxegdi.dll!RemoveFontMemResourceEx
 GetICMProfileW=forward:wxegdi.dll!GetICMProfileW
+AddFontResourceA=forward:wxegdi.dll!AddFontResourceA
+AddFontResourceW=forward:wxegdi.dll!AddFontResourceW
+RemoveFontResourceA=forward:wxegdi.dll!RemoveFontResourceA
+RemoveFontResourceW=forward:wxegdi.dll!RemoveFontResourceW

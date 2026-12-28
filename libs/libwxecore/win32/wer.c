@@ -26,6 +26,10 @@ u32 WIN(WerRegisterAdditionalProcess, 8) WerRegisterAdditionalProcess(u32 proces
     return process ? 0 : BAD;
 }
 u32 WIN(WerUnregisterAdditionalProcess, 4) WerUnregisterAdditionalProcess(u32 process) { return process ? 0 : BAD; }
+u32 WIN(WerRegisterMemoryBlock, 8) WerRegisterMemoryBlock(const void *block, u32 size) {
+    return block && size ? 0 : BAD;
+}
+u32 WIN(WerUnregisterMemoryBlock, 4) WerUnregisterMemoryBlock(const void *block) { return block ? 0 : BAD; }
 static u32 report_flags;
 u32 WIN(WerSetFlags, 4) WerSetFlags(u32 flags) {
     report_flags = flags;

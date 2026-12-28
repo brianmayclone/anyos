@@ -31,6 +31,17 @@ msdelta.dll
 rstrtmgr.dll
 wtsapi32.dll
 wer.dll
+wscapi.dll
+ntdsapi.dll
+davclnt.dll
+srpapi.dll
+virtdisk.dll
+ninput.dll
+mfsensorgroup.dll
+mscms.dll
+credui.dll
+msdmo.dll
+hlink.dll
 crypt32.dll
 wintrust.dll
 api-ms-win-core-fibers-l1-1-1.dll
@@ -329,6 +340,17 @@ const BASE_DLLS: &[&str] = &[
     "rstrtmgr.dll",
     "wtsapi32.dll",
     "wer.dll",
+    "wscapi.dll",
+    "ntdsapi.dll",
+    "davclnt.dll",
+    "srpapi.dll",
+    "virtdisk.dll",
+    "ninput.dll",
+    "mfsensorgroup.dll",
+    "mscms.dll",
+    "credui.dll",
+    "msdmo.dll",
+    "hlink.dll",
     "crypt32.dll",
     "wintrust.dll",
     "api-ms-win-core-path-l1-1-0.dll",

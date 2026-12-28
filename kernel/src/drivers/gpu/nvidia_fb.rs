@@ -125,7 +125,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
 
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     if init_and_register(pci) {
-        super::create_hal_driver("NVIDIA GeForce")
+        super::create_hal_driver("NVIDIA firmware display")
     } else {
         None
     }

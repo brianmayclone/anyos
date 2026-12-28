@@ -5,6 +5,7 @@
 // returns and runs in that thread's next alertable wait.
 #include "runtime.h"
 extern u32 __stdcall GetLastError(void);
+extern u32 __stdcall GetTickCount(void);
 extern u32 __stdcall GetCurrentThreadId(void);
 extern u32 __stdcall GetThreadId(u32);
 extern u32 __stdcall GetProcessHeap(void);

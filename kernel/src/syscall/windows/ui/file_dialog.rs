@@ -38,19 +38,22 @@ fn first_folder(initial: &str, wish: u64) -> String {
         .unwrap_or_default()
 }
 
-fn patterns(mut addr: u64) -> Option<Vec<String>> {
-    let mut list = Vec::new();
+/// The labels and the patterns of the file types.
+fn patterns(mut addr: u64) -> Option<(Vec<String>, Vec<String>)> {
+    let (mut labels, mut list) = (Vec::new(), Vec::new());
     let mut room = TYPES;
     if addr == 0 {
-        return Some(list);
+        return Some((labels, list));
     }
     // Each entry is a display string and a wildcard pattern, both terminated.
     for _ in 0..=256 {
         let label = files::terminated(addr, 1024, true)?;
         if label.len() == 2 {
-            return Some(list);
+            return Some((labels, list));
         }
         addr = addr.checked_add(label.len() as u64)?;
+        let units: Vec<u16> = label.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+        labels.push(String::from_utf16_lossy(&units));
         // An editor names the endings of all its languages in one type.
         room = room.checked_sub(label.len() / 2)?;
         let pattern = read_user_utf16_z(addr, room.min(8 * MAX_WXE_STRING))?;
@@ -96,8 +99,9 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     } else {
         String::new()
     };
-    let filters = patterns(addr(24)).ok_or(INIT)?;
-    let extension = filename::extension_of(&filters, word(44), &extension);
+    let (labels, filters) = patterns(addr(24)).ok_or(INIT)?;
+    // 0 is a type of the user, which anyOS does not have.
+    let first_type = word(44).max(1);
     surface
         .dialog_result
         .store(DIALOG_PENDING, Ordering::Relaxed);
@@ -110,15 +114,21 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
     let several = !save && !folders && flags & (ALLOW_MULTISELECT | EXPLORER) == ALLOW_MULTISELECT | EXPLORER;
     let kind = if folders { DIALOG_FOLDERS } else { DIALOG_FILES }
         | if several { DIALOG_MANY } else { 0 }
+        | if save && !extension.is_empty() { DIALOG_COMPLETE } else { 0 }
         | if flags & FORCE_SHOW_HIDDEN != 0 { DIALOG_HIDDEN } else { 0 };
     // A folder to begin in may itself be the choice, and has no name here.
     let folder = first_folder(&initial, addr(80));
-    let kinds = if save { String::new() } else { filename::extensions(&filters) };
+    let types = if folders { String::new() } else { filename::types(&labels, &filters) };
     let mut wishes = kind.to_string();
-    for field in [&*folder, if folders { "" } else { name }, &*title, "", &*kinds, WXE_DRIVE_C_ROOT] {
+    for field in [&*folder, if folders { "" } else { name }, &*title, "", "", WXE_DRIVE_C_ROOT] {
         wishes.push(DIALOG_FIELD);
         wishes.extend(field.chars().map(|c| if c.is_control() { ' ' } else { c }));
     }
+    // The types contain separators of their own.
+    wishes.push(DIALOG_FIELD);
+    wishes.push_str(&types);
+    wishes.push(DIALOG_FIELD);
+    wishes.push_str(&first_type.to_string());
     if surface.command.op.load(Ordering::Acquire) != 0 {
         return Err(INIT);
     }
@@ -130,18 +140,21 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
         Some(1) => (),
         _ => return Err(INIT),
     }
-    let mut buf = alloc::vec![0; if several { ANSWER } else { 256 }];
+    let mut buf = alloc::vec![0; if several { ANSWER } else { 1024 }];
     let answer = surface.command.read_text(&mut buf).ok_or(INVALID_NAME)?;
+    let (answer, chosen_type) = answer.split_once(DIALOG_FIELD).unwrap_or((answer, ""));
+    let chosen_type = chosen_type.parse::<u32>().ok().filter(|n| (1..=filters.len() as u32).contains(n));
     if several && answer.contains(DIALOG_NEXT) {
-        return give_several(answer, ptr, file, capacity);
+        return give_several(answer, ptr, file, capacity, chosen_type);
     }
+    let extension = filename::extension_of(&filters, chosen_type.unwrap_or(first_type), &extension);
     let chosen = answer;
     let path =
         filename::selected_path(chosen, if save { &extension } else { "" }).ok_or(INVALID_NAME)?;
     if dos_path_to_native(&path).as_ref() != Some(&path) {
         return Err(INVALID_NAME);
     }
-    let matching = filename::select_filter(&path, &filters, word(44));
+    let matching = chosen_type.or_else(|| filename::select_filter(&path, &filters, word(44)));
     // The RichEdit stream backend currently writes plain text only. Never
     // return a rich-text destination that the application might truncate.
     if save
@@ -213,7 +226,7 @@ pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Re
 }
 
 /// Writes the folder and the names of several files, see `filename::many`.
-fn give_several(answer: &str, ptr: u64, file: u64, capacity: usize) -> Result<bool, u32> {
+fn give_several(answer: &str, ptr: u64, file: u64, capacity: usize, chosen_type: Option<u32>) -> Result<bool, u32> {
     let mut paths = Vec::new();
     for path in answer.split(DIALOG_NEXT) {
         let path = filename::selected_path(path, "").ok_or(INVALID_NAME)?;
@@ -229,6 +242,8 @@ fn give_several(answer: &str, ptr: u64, file: u64, capacity: usize) -> Result<bo
         let required = (bytes.len() / 2).min(0xffff) as u16;
         return Err(if helpers::copy_to_user_bytes(file, &required.to_le_bytes(), 2) { TOO_SMALL } else { INIT });
     }
-    let written = helpers::copy_to_user_bytes(file, &bytes, bytes.len()) && write_user_u32(ptr + 100, first as u32);
+    let written = helpers::copy_to_user_bytes(file, &bytes, bytes.len())
+        && write_user_u32(ptr + 100, first as u32)
+        && chosen_type.is_none_or(|n| write_user_u32(ptr + 44, n));
     if written { Ok(true) } else { Err(INIT) }
 }

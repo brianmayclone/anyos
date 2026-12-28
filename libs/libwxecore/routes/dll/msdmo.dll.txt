@@ -1,0 +1,2 @@
+MoInitMediaType=forward:wxegdi.dll!MoInitMediaType
+MoFreeMediaType=forward:wxegdi.dll!MoFreeMediaType

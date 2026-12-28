@@ -200,7 +200,7 @@ pub extern "C" fn anyui_save_file(
 /// the length of the answer, which is cut off if the buffer is too small.
 #[no_mangle]
 pub extern "C" fn anyui_file_panel(owner: ControlId, wishes: *const u8, len: u32, result: *mut u8, size: u32) -> u32 {
-    if wishes.is_null() || result.is_null() || len > 65536 {
+    if wishes.is_null() || result.is_null() || len > 1 << 18 {
         return 0;
     }
     let wishes = unsafe { core::slice::from_raw_parts(wishes, len as usize) };

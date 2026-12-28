@@ -18,3 +18,5 @@ PathAddExtensionW=forward:wxegdi.dll!PathAddExtensionW
 StrRChrW=forward:wxegdi.dll!StrRChrW
 StrCmpW=forward:wxegdi.dll!StrCmpW
 StrCmpNW=forward:wxegdi.dll!StrCmpNW
+AssocCreate=forward:wxegdi.dll!AssocCreate
+PathParseIconLocationW=forward:wxegdi.dll!PathParseIconLocationW

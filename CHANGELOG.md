@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.
+- **Device Manager shows the real name of NVIDIA graphics cards**, from the GeForce GTX 950 to the RTX 50 series, and the size of their memory where the driver can read it. The first sign-in shows the name, too. Almost all of them were just called "NVIDIA GeForce".
 - **More 32-bit Windows games and programs start**, among them those with SDL 2. Copying pictures, icons and mouse pointers was missing for them.
 - **anySonar keeps one list of favorites for all of its target fields**, up to 72. Each field offers those it can use, and earlier favorites are taken over. The subnet calculator, the certificate check, the LAN speed test and the search for network drives have favorites and a history as well. Closing the window no longer empties the saved inputs.
 - **The installer works completely without a mouse or touchpad.** Alt and the underlined letter open a menu, such as Alt+T for `Tools`. The arrow keys and Enter choose an entry, and Escape closes the page or window it opened. F10 still opens the menu bar in every program.
@@ -27,6 +28,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf: websites keep their larger data when you close Surf.** What a page
   stores in its database (IndexedDB) used to be gone with the page. Deleting
   the website data in the settings deletes it as well.
+- **File dialogs of Windows programs offer the file types of the program.** You choose under `File type` in which format a file is saved, and the name gets the right ending. Windows programs that open several files at once can do so.
+- **More Windows programs find the functions they need**, among them those for links, embedded objects, web addresses and stored properties. 32-bit programs can use five more system libraries.
+- **A Windows service that crashes starts again** if its settings ask for that, after the pause they name. After the first installation of such a service this works from the next restart of anyOS.
+- **`wxe schtasks` in the Terminal understands Windows paths with a backslash.**
 
 ## 0.5.7570 (2026-12-28)
 

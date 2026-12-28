@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Build with build-pe-placement.sh output.exe --open. Stage "original text"
-// in /Desktop/zzx.txt, cancel the first dialog and select zzx.txt in the next.
+// in /Desktop/zzx.txt and two more .txt files beside it. Cancel the first
+// dialog. In the next one choose the file type "Text", then open zzx.txt. In
+// the last one, which begins with "Text", select two files and open them.
 typedef uint16_t W;
 typedef unsigned char B;
 API U CoInitializeEx(void *, U);
@@ -44,7 +46,16 @@ typedef struct {
     U (*attributes)(void *, U, U, U *);
     U (*count)(void *, U *);
     U (*at)(void *, U, void **);
+    U (*walk)(void *, void **);
 } ItemArray;
+typedef struct {
+    void *unknown[2];
+    U (*release)(void *);
+    U (*next)(void *, U, void **, U *);
+    U (*skip)(void *, U);
+    U (*reset)(void *);
+    U (*clone)(void *, void **);
+} ItemWalk;
 typedef struct {
     void *unknown[2];
     U (*release)(void *);
@@ -57,6 +68,37 @@ typedef struct {
     U (*release)(void *);
     U (*read)(void *, void *, U, U *);
 } ItemStream;
+// Two files at once, all in the same folder.
+static void check_several(OpenDialog **d, H owner) {
+    ItemArray **array;
+    ItemWalk **walk, **copy;
+    Item **item, **two[3];
+    W *names[2];
+    U n, index;
+    if ((*d)->show(d, owner)) ExitProcess(30);
+    // One item is no answer for several files.
+    if (!(*d)->result(d, (void **)&item) || item) ExitProcess(31);
+    if ((*d)->index(d, &index) || index != 2 || (*d)->results(d, (void **)&array) || (*array)->count(array, &n) || n != 2 ||
+        (*array)->attributes(array, 1, 0x40000000, &n) || n != 0x40000000) ExitProcess(32);
+    if ((*array)->walk(array, (void **)&walk) || (*walk)->next(walk, 3, (void **)two, &n) != 1 || n != 2) ExitProcess(33);
+    if ((*walk)->reset(walk) || (*walk)->skip(walk, 1) || (*walk)->clone(walk, (void **)&copy) ||
+        (*copy)->next(copy, 1, (void **)&item, 0) || item != two[1] || (*copy)->skip(copy, 1) != 1) ExitProcess(34);
+    (*item)->release(item);
+    (*copy)->release(copy);
+    (*walk)->release(walk);
+    for (U i = 0; i < 2; ++i) {
+        if ((*two[i])->name(two[i], 0x80058000, &names[i])) ExitProcess(35);
+        H f = CreateFileW(names[i], 0x80000000, 1, 0, 3, 0, 0);
+        if (f == (H)-1 || !CloseHandle(f)) ExitProcess(36);
+        (*two[i])->release(two[i]);
+    }
+    U same = 1;
+    for (n = 0; names[0][n] || names[1][n]; ++n)
+        if (names[0][n] != names[1][n]) { same = 0; break; }
+    if (same || (*array)->release(array)) ExitProcess(37);
+    CoTaskMemFree(names[0]);
+    CoTaskMemFree(names[1]);
+}
 static void check_open(H owner) {
     static const B cls[] = {0x9c,0x5a,0x1c,0xdc,0x8a,0xe8,0xde,0x4d,
                             0xa5,0xa1,0x60,0xf8,0x2a,0x20,0xae,0xf7};
@@ -84,7 +126,7 @@ static void check_open(H owner) {
         (*controls)->query(controls, unknown, (void **)&base) || base != d ||
         (*base)->release(base) != 2 || (*controls)->release(controls) != 1)
         ExitProcess(27);
-    if ((*d)->options(d, &flags) || !(*d)->set_options(d, flags | 0x200) ||
+    if ((*d)->options(d, &flags) || (*d)->set_options(d, flags | 0x240) ||
         (*d)->set_options(d, flags | 0x40) || (*d)->types(d, 2, types) ||
         (*d)->set_index(d, 1)) ExitProcess(13);
     if ((*d)->show(d, owner) != 0x800704c7 ||
@@ -96,6 +138,7 @@ static void check_open(H owner) {
                                   0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b};
     if ((*d)->results(d, (void **)&array) || !array) ExitProcess(21);
     (*selected)->release(selected);
+    check_several(d, owner);
     (*d)->release(d);
     if ((*array)->query(array, array_iid, (void **)&again) || again != array ||
         (*again)->release(again) != 1 || (*array)->count(array, &index) || index != 1 ||

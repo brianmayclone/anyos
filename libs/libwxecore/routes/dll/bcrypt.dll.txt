@@ -22,3 +22,4 @@ BCryptGenRandom=forward:wxegdi.dll!BCryptGenRandom
 BCryptGetFipsAlgorithmMode=forward:wxegdi.dll!BCryptGetFipsAlgorithmMode
 BCryptEnumContextFunctions=forward:wxegdi.dll!BCryptEnumContextFunctions
 BCryptFreeBuffer=forward:wxegdi.dll!BCryptFreeBuffer
+BCryptResolveProviders=forward:wxegdi.dll!BCryptResolveProviders

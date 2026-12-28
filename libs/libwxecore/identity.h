@@ -151,6 +151,21 @@ u8 WIN(GetUserNameExW, 12) GetUserNameExW(int format, u16 *out, u32 *size) {
         return identity_error(1332);
     return identity_name(out, size, 1, 1);
 }
+u8 WIN(GetUserNameExA, 12) GetUserNameExA(int format, char *out, u32 *size) {
+    u16 wide[514];
+    u32 units = 514;
+    if (!size) return identity_error(87);
+    if (!GetUserNameExW(format, wide, &units)) return 0;
+    int bytes = WideCharToMultiByte(0, 0, wide, -1, NULL, 0, NULL, NULL);
+    if (!bytes) return 0;
+    if (!out || *size < (u32)bytes) {
+        *size = (u32)bytes;
+        return identity_error(234);
+    }
+    if (!WideCharToMultiByte(0, 0, wide, -1, out, bytes, NULL, NULL)) return 0;
+    *size = (u32)bytes - 1;
+    return 1;
+}
 u8 WIN(GetComputerObjectNameW, 12) GetComputerObjectNameW(int format, u16 *out, u32 *size) {
     (void)out;
     if (!size || format < 1 || format > 14 || format == 4 || format == 5 || format == 11)

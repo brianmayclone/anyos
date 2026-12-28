@@ -6,6 +6,9 @@ mod automation_abi;
 #[allow(dead_code)]
 #[path = "../../libs/libwxecore/src/sltg.rs"]
 mod sltg;
+#[allow(dead_code)]
+#[path = "../../libs/libwxecore/src/msft.rs"]
+mod msft;
 use automation_abi::encode;
 use sltg::{Method, Param, TypeInfo};
 

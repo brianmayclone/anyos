@@ -21,8 +21,12 @@ fn main() {
         tasks::session(false);
         return;
     }
+    // From a shell of anyOS, and from schtasks.exe with the quoting of Windows
     if raw.split_ascii_whitespace().next() == Some("schtasks") {
-        process::exit(tasks::command(raw["schtasks".len()..].trim()));
+        process::exit(tasks::command(Ok(anyos_std::args::tokenize(&raw["schtasks".len()..]))));
+    }
+    if let Some(line) = raw.strip_prefix("--schtasks ") {
+        process::exit(tasks::command(tasks::words(line)));
     }
     // Finder passes the entire absolute pathname after argv[0]. Do not
     // split filenames containing spaces into Windows command arguments.

@@ -4,6 +4,9 @@
 mod dialog_layout;
 #[path = "../libs/libanyui/src/dialogs/typed.rs"]
 mod dialog_typed;
+#[path = "../libs/libanyui/src/dialogs/types.rs"]
+#[allow(dead_code)]
+mod dialog_types;
 
 extern crate alloc;
 #[path = "../libs/libanyui/src/modal.rs"]

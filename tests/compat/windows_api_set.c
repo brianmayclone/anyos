@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// API set contracts without a file of their own resolve to their host.
+// API set and extension contracts without a file of their own resolve to their host.
 #include <stddef.h>
 #include <stdint.h>
 #define API(type) __declspec(dllimport) type
@@ -26,5 +26,10 @@ void mainCRTStartup(void) {
     if (GetProcAddress(file, "NoSuchFunction") || GetLastError() != 127) ExitProcess(7);
     if (LoadLibraryA("api-ms-win-nosuchfamily-l1-1-0.dll") || GetLastError() != 126) ExitProcess(8);
     if (LoadLibraryA("api-ms-win-core-file.dll")) ExitProcess(9);
+    // Extension contracts: programs find out from a missing one what is not there.
+    H access = LoadLibraryA("ext-ms-win-uiacore-l1-1-1.dll");
+    if (!access || access != LoadLibraryA("uiautomationcore.dll") || !GetProcAddress(access, "UiaClientsAreListening"))
+        ExitProcess(10);
+    if (LoadLibraryA("ext-ms-win-nosuchfamily-l1-1-0.dll") || GetLastError() != 126) ExitProcess(11);
     ExitProcess(0);
 }

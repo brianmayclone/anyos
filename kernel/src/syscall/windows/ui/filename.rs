@@ -75,9 +75,8 @@ pub fn wide_bytes(s: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The extensions of all filters, separated by commas. The dialog has no list
-/// of filters, so it shows everything if one of them does or is not just an
-/// extension.
+/// The extensions of all these filters, separated by commas. Empty, which shows
+/// everything, if one of them does or is not just an extension.
 pub fn extensions(filters: &[String]) -> String {
     let mut all: Vec<&str> = Vec::new();
     for pattern in filters.iter().flat_map(|f| f.split(';')).map(str::trim).filter(|p| !p.is_empty()) {
@@ -91,6 +90,19 @@ pub fn extensions(filters: &[String]) -> String {
         }
     }
     all.join(",")
+}
+
+/// The filters as the dialog takes them, see `DIALOG_FIELD` in libwxeui.
+pub fn types(labels: &[String], filters: &[String]) -> String {
+    let mut text = String::new();
+    for (label, filter) in labels.iter().zip(filters) {
+        let label = if label.trim().is_empty() { filter } else { label };
+        text.extend(label.chars().map(|c| if c.is_control() { ' ' } else { c }));
+        text.push('\x1d');
+        text.push_str(&extensions(core::slice::from_ref(filter)));
+        text.push('\x1e');
+    }
+    text
 }
 
 /// Several files as OFN_EXPLORER programs read them: the folder, each name and
@@ -128,6 +140,13 @@ mod tests {
         assert_eq!(extensions(&list(&["read*.txt"])), "");
         assert_eq!(extensions(&list(&["*.htm?"])), "");
         assert_eq!(extensions(&[]), "");
+    }
+
+    #[test]
+    fn types_of_the_dialog() {
+        let labels = list(&["Text\t(*.txt)", " ", "All"]);
+        assert_eq!(types(&labels, &list(&["*.txt;*.log", "*.a", "*.*"])), "Text (*.txt)\x1dtxt,log\x1e*.a\x1da\x1eAll\x1d\x1e");
+        assert_eq!(types(&[], &[]), "");
     }
 
     #[test]

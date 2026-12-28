@@ -12,7 +12,7 @@ use crate::syscall::handlers::helpers;
 use crate::task::{abi::AbiPersonality, scheduler};
 use crate::sync::spinlock::Spinlock;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 pub(super) const SERVICE: u32 = 0x0319;
 
@@ -42,6 +42,9 @@ pub(super) struct StackGuard {
     unhandled: AtomicU64,
     /// Code of the last exception, the end code of a process that crashes.
     code: AtomicU32,
+    /// The program did not get the last exception, so `code` ends it. An
+    /// exception that a handler has dealt with says nothing about a later end.
+    fatal: AtomicBool,
 }
 
 impl StackGuard {
@@ -52,6 +55,7 @@ impl StackGuard {
             guarantee: AtomicU32::new(0),
             unhandled: AtomicU64::new(NOWHERE),
             code: AtomicU32::new(0),
+            fatal: AtomicBool::new(false),
         })
     }
 
@@ -177,6 +181,9 @@ pub(crate) fn deliver(frame: &mut InterruptFrame, vector: u64, address: u64) -> 
     // stack may have to be paged in.
     crate::arch::hal::enable_interrupts();
     let done = prepare(frame, vector, address).is_some();
+    if let Some(guard) = current() {
+        guard.fatal.store(!done, Ordering::Release);
+    }
     crate::arch::hal::disable_interrupts();
     scheduler::stop_retired_user_thread();
     done
@@ -184,7 +191,7 @@ pub(crate) fn deliver(frame: &mut InterruptFrame, vector: u64, address: u64) -> 
 
 /// The current thread ends its process with an exception that nobody handled.
 pub(crate) fn crashed() {
-    if let Some(guard) = current() {
+    if let Some(guard) = current().filter(|g| g.fatal.load(Ordering::Acquire)) {
         match guard.code.load(Ordering::Acquire) {
             0 => {}
             code => {
@@ -266,8 +273,11 @@ fn prepare(frame: &mut InterruptFrame, vector: u64, address: u64) -> Option<()> 
         current()?.code.store(code, Ordering::Release);
         return None;
     }
-    let (mut code, back, count, args) = describe(vector, frame.err_code, address)?;
     let guard = current()?;
+    let Some((mut code, back, count, args)) = describe(vector, frame.err_code, address) else {
+        guard.code.store(0, Ordering::Release);
+        return None;
+    };
     let ip = frame.rip.wrapping_sub(back);
     if guard.unhandled.swap(NOWHERE, Ordering::AcqRel) == ip {
         return None;

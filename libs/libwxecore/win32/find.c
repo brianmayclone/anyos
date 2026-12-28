@@ -379,6 +379,31 @@ int WIN(GetVolumePathNameW, 12) GetVolumePathNameW(const u16 *path, u16 *out, u3
     return !error;
 }
 
+// Drives have no volume names of the form \\?\Volume{GUID}\ here, so there is
+// none to tell and none that could be found.
+int WIN(GetVolumeNameForVolumeMountPointW, 12)
+    GetVolumeNameForVolumeMountPointW(const u16 *root, u16 *out, u32 cap) {
+    u32 n = 0;
+    while (root && n < PATH_CAP && root[n]) ++n;
+    if (out && cap) *out = 0;
+    SetLastError(!out || !cap ? 87 : !n || root[n - 1] != '\\' ? 123 : 50);
+    return 0;
+}
+int WIN(GetVolumePathNamesForVolumeNameW, 16)
+    GetVolumePathNamesForVolumeNameW(const u16 *volume, u16 *out, u32 cap, u32 *needed) {
+    (void)volume;
+    if (out && cap) *out = 0;
+    if (needed) *needed = 0;
+    SetLastError(2);
+    return 0;
+}
+
+// Volumes have no short names here, and Windows says the same of such volumes.
+int WIN(SetFileShortNameW, 8) SetFileShortNameW(uintptr_t file, const u16 *name) {
+    SetLastError(!file || file == (uintptr_t)-1 ? 6 : !name ? 87 : 50);
+    return 0;
+}
+
 // The return value and the file-part offset are measured in ACP bytes.
 // Do not modify either caller output for a sizing query or short buffer.
 u32 WIN(SearchPathA, 24) SearchPathA(const char *list, const char *name, const char *ext,
@@ -621,6 +646,8 @@ u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 c
 }
 
 #ifndef _M_IX86
+#include "path_cch.h"
+
 // Return a pointer into the caller's string. Relative paths have no root.
 long WIN(PathCchSkipRoot, 8) PathCchSkipRoot(const u16 *path, const u16 **end) {
     const long invalid = (long)0x80070057u;
@@ -660,7 +687,8 @@ long WIN(PathCchSkipRoot, 8) PathCchSkipRoot(const u16 *path, const u16 **end) {
 
 // Lexical only. Do not query the filesystem, expand relative paths against
 // the current directory or treat forward slashes as Win32 separators.
-static long canonical_path(u16 *out, size_t capacity, const u16 *in, u16 *path, size_t limit) {
+// `keep_dots` leaves dots at the end of the path alone.
+long wxe_canonical_path(u16 *out, size_t capacity, const u16 *in, u16 *path, size_t limit, int keep_dots) {
     if (!out || !capacity || capacity > 32768 || !in)
         return 0x80070057u;
     size_t n = 0, root = 0;
@@ -712,7 +740,7 @@ static long canonical_path(u16 *out, size_t capacity, const u16 *in, u16 *path, 
         if (n > root) path[n++] = '\\';
         for (size_t i = 0; i < len; ++i) path[n++] = part[i];
     }
-    while (n > root && path[n - 1] == '.' && (n < 2 || path[n - 2] != '*')) --n;
+    while (!keep_dots && n > root && path[n - 1] == '.' && (n < 2 || path[n - 2] != '*')) --n;
     if (!n || (n == 2 && path[1] == ':')) path[n++] = '\\';
     if (capacity <= n) {
         out[0] = 0;
@@ -728,7 +756,7 @@ too_long:
 
 long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity, const u16 *in) {
     u16 path[260];
-    return canonical_path(out, capacity, in, path, 260);
+    return wxe_canonical_path(out, capacity, in, path, 260, 0);
 }
 
 long WIN(PathCchCombineEx, 20) PathCchCombineEx(u16 *out, size_t cap, const u16 *base,
@@ -760,7 +788,7 @@ long WIN(PathCchCombineEx, 20) PathCchCombineEx(u16 *out, size_t cap, const u16 
     for (size_t i = 0; i < a; ++i) buf[i] = base[i];
     if (slash) buf[a++] = '\\';
     for (size_t i = 0; i <= b; ++i) buf[a + i] = more[i];
-    long result = canonical_path(out, cap, buf, buf + chars, flags ? 32768 : 260);
+    long result = wxe_canonical_path(out, cap, buf, buf + chars, flags ? 32768 : 260, 0);
     HeapFree(heap, 0, buf);
     return result;
 }

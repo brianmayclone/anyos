@@ -25,11 +25,24 @@ pub struct FilePanel<'a> {
     /// For Windows programs: the folder that is drive C, so that the user can
     /// type `C:\folder\name`.
     pub drive: &'a str,
+    /// File types to choose from, instead of `kinds`: a label and extensions
+    /// separated by commas, none of them for "All files".
+    pub types: &'a [(&'a str, &'a str)],
+    /// The type to begin with, from 1.
+    pub first_type: usize,
+    /// A name without an extension gets that of the chosen type.
+    pub complete: bool,
 }
 
 impl FilePanel<'_> {
     /// Waits for the user. No paths after "Cancel".
     pub fn run(&self) -> Vec<String> {
+        self.run_with_type().0
+    }
+
+    /// Like `run`, with the number of the file type that the user chose. It is
+    /// 0 without `types`.
+    pub fn run_with_type(&self) -> (Vec<String>, usize) {
         let Some(show) = lib().file_panel else {
             // An older anyUI knows one file or one folder.
             let path = match (self.save, self.files) {
@@ -37,19 +50,24 @@ impl FilePanel<'_> {
                 (_, true) => FileDialog::file_with_title(self.title, None),
                 _ => FileDialog::open_folder(),
             };
-            return path.into_iter().collect();
+            return (path.into_iter().collect(), 0);
         };
-        let flags = [self.files, self.folders, self.many, self.save, self.hidden, self.packages];
+        let flags = [self.files, self.folders, self.many, self.save, self.hidden, self.packages, self.complete];
         let flags = flags.iter().enumerate().fold(0, |all, (bit, on)| all | (*on as u32) << bit);
-        let wishes = alloc::format!(
-            "{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}",
+        let mut wishes = alloc::format!(
+            "{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F",
             flags, self.folder, self.name, self.title, self.action, self.kinds, self.drive
         );
+        for (label, extensions) in self.types {
+            wishes.extend([*label, "\x1D", *extensions, "\x1E"]);
+        }
+        wishes.push_str(&alloc::format!("\x1F{}", self.first_type));
         let mut buf = alloc::vec![0; if self.many { 1 << 18 } else { 1024 }];
         let n = show(self.owner, wishes.as_ptr(), wishes.len() as u32, buf.as_mut_ptr(), buf.len() as u32) as usize;
         // Rather nothing than a part of what was chosen.
         let text = buf.get(..n).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
-        text.split('\x1E').filter(|p| !p.is_empty()).map(String::from).collect()
+        let (paths, chosen) = text.split_once('\x1F').unwrap_or((text, ""));
+        (paths.split('\x1E').filter(|p| !p.is_empty()).map(String::from).collect(), chosen.parse().unwrap_or(0))
     }
 
     /// Closes the dialog that is open, for example from a timer.

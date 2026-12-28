@@ -99,6 +99,17 @@ EnumCalendarInfoW(int(API *each)(const u16 *), u32 locale, u32 calendar, u32 typ
     each(text);
     return 1;
 }
+int API WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+int WIN(EnumCalendarInfoA, 16) EnumCalendarInfoA(int(API *each)(const char *), u32 locale, u32 calendar, u32 type) {
+    u16 text[256];
+    char narrow[512];
+    if (!each) return fail(87);
+    if (!calendar_text(locale, ONE_CALENDAR(calendar), type, text, 256) ||
+        !WideCharToMultiByte(0, 0, text, -1, narrow, sizeof narrow, 0, 0))
+        return 0;
+    each(narrow);
+    return 1;
+}
 int WIN(EnumTimeFormatsW, 12) EnumTimeFormatsW(int(API *each)(const u16 *), u32 locale, u32 flags) {
     u16 format[80];
     if (!each) return fail(87);

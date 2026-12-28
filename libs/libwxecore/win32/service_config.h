@@ -134,11 +134,14 @@ QueryServiceObjectSecurity(Handle h, u32 info, void *out, u32 cap, u32 *need) {
 }
 
 long __stdcall RegDeleteValueW(Handle, const u16 *);
+#include "service_recovery.h"
 int WIN(ChangeServiceConfig2W, 12)
 ChangeServiceConfig2W(Handle h, u32 level, const void *input) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, CHANGE_CONFIG, name))
         return 0;
+    if (level >= FAILURE_ACTIONS && level <= FAILURE_FLAG)
+        return change_recovery(h, name, level, input);
     if (level != DESCRIPTION)
         return fail(UNSUPPORTED);
     if (!input || !*(const u16 *const *)input)
@@ -158,6 +161,8 @@ QueryServiceConfig2W(Handle h, u32 level, u16 **out, u32 cap, u32 *need) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, QUERY_CONFIG, name))
         return 0;
+    if (level >= FAILURE_ACTIONS && level <= FAILURE_FLAG)
+        return query_recovery(name, level, out, cap, need);
     if (level != DESCRIPTION)
         return fail(UNSUPPORTED);
     if (!need)

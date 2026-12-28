@@ -1,0 +1,3 @@
+WscGetSecurityProviderHealth=forward:wxegdi.dll!WscGetSecurityProviderHealth
+WscRegisterForChanges=forward:wxegdi.dll!WscRegisterForChanges
+WscUnRegisterChanges=forward:wxegdi.dll!WscUnRegisterChanges

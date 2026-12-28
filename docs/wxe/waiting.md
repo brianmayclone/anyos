@@ -56,7 +56,8 @@ or answered tells the other thread, and so do a timer that another thread sets
 and a repaint that it asks for. A message loop sleeps until the next timer of
 its thread, at most 10 ms, because a new color scheme, a USB device or a pointer
 that has left the window do not tell. With handles that are no objects of the
-kernel, or in an alertable wait, it still looks once a millisecond.
+kernel, such as timers and consoles, it still looks once a millisecond. A call
+that another thread queues for an alertable wait (`QueueUserAPC`) tells as well.
 
 COM calls use the same number (`context_call.h`, `remote.h`,
 `win32/sta_proxy.h`). The apartment of an object is the number of its thread, so

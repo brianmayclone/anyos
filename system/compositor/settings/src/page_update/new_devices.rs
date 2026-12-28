@@ -83,6 +83,10 @@ fn start() -> bool {
                 old: None,
                 new: None,
             }));
+            // Better than "Display adapters", until a driver package says more
+            if (t.id[0], t.class[0]) == (0x10de, 3) {
+                item.name = libdevices::nvidia::name(t.id[1]).map(Into::into);
+            }
             item.state = if t.graphics_stopped { State::Stopped } else { State::Looking };
             item
         })
@@ -238,7 +242,7 @@ fn changed() {
         match found(item) {
             Some(i) => {
                 item.state = i.state;
-                item.name = i.name.clone();
+                item.name = i.name.clone().or_else(|| item.name.take());
             }
             // Without a catalog nobody knows whether there is a driver.
             None if s.stage == Stage::Installing && q.error.is_some() => item.state = State::Failed,

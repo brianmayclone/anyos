@@ -9,3 +9,5 @@ RegisterGPNotification=forward:wxegdi.dll!RegisterGPNotification
 UnregisterGPNotification=forward:wxegdi.dll!UnregisterGPNotification
 EnterCriticalPolicySection=forward:wxegdi.dll!EnterCriticalPolicySection
 LeaveCriticalPolicySection=forward:wxegdi.dll!LeaveCriticalPolicySection
+CreateAppContainerProfile=forward:wxegdi.dll!CreateAppContainerProfile
+DeleteAppContainerProfile=forward:wxegdi.dll!DeleteAppContainerProfile

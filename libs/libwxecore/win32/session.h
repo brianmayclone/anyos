@@ -56,6 +56,17 @@ void WIN(WTSFreeMemory, 4) WTSFreeMemory(void *memory) {
         sid_free(memory);
 }
 
+// A service cannot open a window on the desktop yet.
+int WIN(WTSSendMessageW, 40)
+WTSSendMessageW(uintptr_t server, u32 session, const u16 *title, u32 title_bytes, const u16 *text, u32 text_bytes,
+                u32 style, u32 seconds, u32 *answer, int wait) {
+    (void)server, (void)session, (void)title, (void)title_bytes, (void)text, (void)text_bytes;
+    (void)style, (void)seconds, (void)wait;
+    if (answer) *answer = 0;
+    SetLastError(50);
+    return 0;
+}
+
 int WIN(WTSEnumerateSessionsW, 20)
 WTSEnumerateSessionsW(uintptr_t server, u32 reserved, u32 version, SessionInfo **out, u32 *count) {
     static const u16 names[] = L"Services\0Console";

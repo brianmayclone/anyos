@@ -6,6 +6,7 @@
 mod browser;
 mod panel;
 mod typed;
+mod types;
 #[path = "../../../system/compositor/finder/src/volumes.rs"]
 #[allow(dead_code)]
 mod volumes;
@@ -997,6 +998,25 @@ extern "C" fn dialog_list_changed(_id: u32, _event_type: u32, _userdata: u64) {
     refresh_dialog_state(true);
 }
 
+/// Another file type: the list shows its files, a name gets its extension.
+extern "C" fn dialog_type_changed(list: u32, _event_type: u32, _userdata: u64) {
+    let Some(p) = panel() else { return };
+    let chosen = crate::anyui_get_state(list) as usize;
+    if chosen == p.types.chosen || chosen >= p.types.list.len() {
+        return;
+    }
+    p.types.chosen = chosen;
+    let field = unsafe { DIALOG_NAME_FIELD_ID };
+    if let Some(ctrl) = state().controls.iter().find(|c| field != 0 && c.id() == field) {
+        let name = String::from_utf8_lossy(ctrl.text()).into_owned();
+        if let Some(name) = p.types.renamed(&name) {
+            set_control_text(field, name.as_bytes(), None);
+        }
+    }
+    show_folder();
+    refresh_dialog_state(false);
+}
+
 extern "C" fn dialog_name_changed(_id: u32, _event_type: u32, _userdata: u64) {
     refresh_dialog_state(false);
 }
@@ -1325,7 +1345,10 @@ fn run_file_dialog(
     } else {
         (12, 34, 12, 32)
     };
-    let footer_h = 2 * pad + 2 + action_h + if create || save { row_h + gap } else { 0 };
+    // One type needs no choice.
+    let types = panel().filter(|p| p.types.list.len() > 1).map(|p| (p.types.labels(), p.types.chosen));
+    let rows = u32::from(create || save) + u32::from(types.is_some());
+    let footer_h = 2 * pad + 2 + action_h + rows * (row_h + gap);
     let footer = child(win, ControlKind::View, DockStyle::Bottom, footer_h, &[]);
     anyui_set_color(footer, tc.toolbar_bg);
     anyui_set_padding(footer, 16, pad as i32, 16, pad as i32 + 2);
@@ -1355,6 +1378,16 @@ fn run_file_dialog(
     } else {
         0
     };
+    if let Some((labels, chosen)) = types {
+        let row = child(footer, ControlKind::View, DockStyle::Top, row_h, &[]);
+        anyui_set_margin(row, 0, 0, 0, gap as i32);
+        let label = child(row, ControlKind::Label, DockStyle::Left, 82, tr("File type"));
+        crate::anyui_set_text_color(label, tc.text_secondary);
+        anyui_set_padding(label, 0, (row_h as i32 - 16) / 2, 0, 0);
+        let list = child(row, ControlKind::DropDown, DockStyle::Fill, 0, labels.as_bytes());
+        crate::anyui_set_state(list, chosen as u32);
+        crate::anyui_on_change(list, dialog_type_changed, 0);
+    }
     let wide = core::str::from_utf8(action).map_or(0, |a| browser::measure(a, 14) + 32);
     let confirm = child(footer, ControlKind::Button, DockStyle::Right, wide.clamp(94, 200), action);
     anyui_set_color(confirm, tc.accent);
@@ -1465,6 +1498,8 @@ pub fn file_with_title(
 }
 
 /// The paths the user has chosen, separated by 0x1E. Empty after "Cancel".
+/// If the program offered file types, 0x1F and the number of the chosen one
+/// follow.
 pub fn file_panel(owner: ControlId, wishes: &str) -> String {
     let Some(p) = panel::Panel::parse(wishes).filter(|_| unsafe { DIALOG_CARD_ID } == 0) else {
         return String::new();
@@ -1478,12 +1513,17 @@ pub fn file_panel(owner: ControlId, wishes: &str) -> String {
     let title = p.title.clone();
     unsafe { PANEL = Some(p) };
     let len = run_file_dialog(kind, begin.as_bytes(), title.as_bytes(), Some(owner).filter(|id| *id != 0));
-    let found = unsafe { (*core::ptr::addr_of_mut!(PANEL)).take() }.map(|p| p.found).unwrap_or_default();
-    match len {
-        0 => String::new(),
+    let answered = unsafe { (*core::ptr::addr_of_mut!(PANEL)).take() }.unwrap_or_default();
+    let found = answered.found;
+    let mut answer = match len {
+        0 => return String::new(),
         _ if !found.is_empty() => found.join("\x1E"),
         _ => String::from_utf8_lossy(unsafe { &DIALOG_RESULT[..len] }).into_owned(),
+    };
+    if !answered.types.list.is_empty() {
+        answer.push_str(&format!("\x1F{}", answered.types.chosen + 1));
     }
+    answer
 }
 
 /// Close the open file dialog without an answer.

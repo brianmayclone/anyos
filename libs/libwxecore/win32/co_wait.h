@@ -19,9 +19,9 @@ u32 WIN(CoWaitForMultipleHandles, 20)
     int apt, qualifier;
     int sta = !CoGetApartmentType(&apt, &qualifier) && (apt == 0 || apt == 3);
     u32 start = GetTickCount();
-    // The kernel cannot wait for all of them, for APCs or for things that are
-    // no objects of its own, and for messages at once.
-    int native = !(flags & 3);
+    // The kernel cannot wait for all of them or for things that are no objects
+    // of its own, and for messages at once. An APC is news for its thread.
+    int native = !(flags & 1);
     for (u32 i = 0; i < n; ++i) native &= (u32)(handles[i] >> 24) == 0x52;
     for (;;) {
         u32 seen = news_number();

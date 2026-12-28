@@ -443,21 +443,26 @@ impl Controls {
             let mut fields = wishes.split(DIALOG_FIELD);
             let flags = fields.next().and_then(|f| f.parse().ok()).unwrap_or(DIALOG_FILES);
             let mut next = || fields.next().unwrap_or("");
-            let paths = ui::FilePanel {
+            let (folder, name, title, action, kinds, drive) = (next(), next(), next(), next(), next(), next());
+            let types: Vec<_> = next().split(DIALOG_NEXT).filter_map(|t| t.split_once(DIALOG_LABEL)).collect();
+            let (paths, chosen) = ui::FilePanel {
                 files: flags & DIALOG_FILES != 0,
                 folders: flags & DIALOG_FOLDERS != 0,
                 many: flags & DIALOG_MANY != 0,
                 hidden: flags & DIALOG_HIDDEN != 0,
                 save: op == SAVE_FILE_W,
-                folder: next(),
-                name: next(),
-                title: next(),
-                action: next(),
-                kinds: next(),
-                drive: next(),
+                complete: flags & DIALOG_COMPLETE != 0,
+                folder,
+                name,
+                title,
+                action,
+                kinds,
+                drive,
+                types: &types,
+                first_type: next().parse().unwrap_or(1),
                 ..Default::default()
             }
-            .run();
+            .run_with_type();
             let mut answer = String::new();
             for path in &paths {
                 if !answer.is_empty() {
@@ -465,7 +470,10 @@ impl Controls {
                 }
                 answer.push_str(path);
             }
-            let ok = !answer.is_empty() && cmd.set_text(&answer);
+            let ok = !answer.is_empty() && {
+                answer.push_str(&anyos_std::format!("{DIALOG_FIELD}{chosen}"));
+                cmd.set_text(&answer)
+            };
             cmd.set_args(&[self.children.iter().any(|ch| ch.kind == RICHEDIT) as u32]);
             surface.dialog_result.store(ok as u32, Ordering::Release);
             return;

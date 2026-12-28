@@ -92,7 +92,8 @@ static Hr dw_add_mapping(DwRules *b, const DwSpan *spans, unsigned count, const 
     if (!spans || !count || !names || !named || count > 0x10000 || named > 0x10000 ||
         !(scale >= 0) || !__builtin_isfinite(scale)) return BAD_ARG;
     size_t text = dw_units(locale) + dw_units(base) + 2;
-    for (unsigned i = 0; i < count; i++) if (spans[i].first > spans[i].last) return BAD_ARG;
+    // A range whose end lies before its start covers nothing and is no error:
+    // Office passes 1E030 to 1D08F among its Cyrillic ranges.
     for (unsigned i = 0; i < named; i++) {
         if (!names[i]) return BAD_ARG;
         text += dw_units(names[i]) + 1;

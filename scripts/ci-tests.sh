@@ -14,7 +14,7 @@ for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.r
             drivers/storage/ide/prd.rs tests/drivers/{ps2,ps2_led,aml_pci,lpss,xhci_legacy,xhci_switch,ehci,usb_sockets,notebook,intel_wlan,quz_mac,pci_missing,amd_pad}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             tests/graphics/{service,lxe_venus,venus_aperture,venus_queue,virgl_commands,routing,gpu_contexts,gpu_shaders,gpu_subimages,gpu_surface}.rs \
             tests/graphics/{gl_framebuffer,gl_targets,gl_shadow_size,shader_execution,shader_jit,spirv_shaders,nvidia_encode,nvidia_gp108,video_clock,motion,glassy_native,png_gray}.rs \
-            tests/drivers/{atheros,displayport,elf_module,hda_pci,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,permit,platform,realtek}.rs \
+            tests/drivers/{atheros,displayport,elf_module,hda_pci,hda_route,i219,i2c_sleep,intel_aux,intel_cavs,intel_pmt,iwl_reconnect,mouse_queue,nvidia_names,permit,platform,realtek}.rs \
             tests/drivers/{rts522a,smsc95xx,synaptics,synaptics_xhci,trial,uas,usb4_dp,usb4_nhi,usb_classes,visit}.rs \
             tests/power/ec.rs tests/fat_volume.rs tests/permdialog.rs tests/windows_{program_check,file_types}.rs tests/security/protected_paths.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs tests/avm_profile.rs kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs \
@@ -90,6 +90,7 @@ python3 tests/axe/start_image.py
 python3 tests/build_rules.py
 python3 tests/source_structure.py
 python3 tests/private_data.py
+python3 tests/wxe_dll_lists.py
 python3 tests/assist/closed.py
 python3 tests/place_dll.py
 python3 tests/build_wiki.py
