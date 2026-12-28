@@ -121,13 +121,26 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Intel I219-LM](#d3401-i219-0.5.7570) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7570 |
+| [Intel I219-LM](#d3401-i219-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
 | [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
 | [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
 | [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
 
-<a id="d3401-i219-0.5.7570"></a>
+<a id="d3401-i219-0.5.7796"></a>
 ### Intel I219-LM in Fujitsu D3401-H1, Core i7-6700
+
+A 1 GB download matched its checksum on all three starts, including a cold start. One run included ten idle minutes. Long use and suspend remain untested (#1966).
+
+- **Device ID** `8086:15B7` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+- **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+<details><summary>Older tests: 4</summary>
+
+**2026-12-28: Network ✓**
 
 60 of 60 pings answered over the internet after ten quiet minutes, the slowest after 47 ms. 1 GiB loaded over HTTPS with the right checksum in all three starts, at about 107 MB/s twice and at 63 MB/s with the detailed log. The network delivers many packets out of order, which does not slow it down. Not tried: many hours of use, sleep.
 
@@ -136,8 +149,6 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7570, `977e95346c`, tested on 2026-12-28
 - **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
-
-<details><summary>Older tests: 3</summary>
 
 **2026-12-28: Network ✓**
 
@@ -212,10 +223,23 @@ With Realtek's unmodified Windows driver the card finds networks, joins a WPA2 n
 
 | Device | Computer | Driver starts | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- |
-| [Intel 100 Series USB 3.0 controller](#d3401-a12f-0.5.7515) | Fujitsu D3401-H1, Core i7-6700 | ✓ | Handed to a VM | 2026-12-28 | 0.5.7515 |
+| [Intel 100 Series USB 3.0 controller](#d3401-a12f-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
 
-<a id="d3401-a12f-0.5.7515"></a>
+<a id="d3401-a12f-0.5.7796"></a>
 ### Intel 100 Series USB 3.0 controller in Fujitsu D3401-H1, Core i7-6700
+
+The detailed boot log shows the BIOS handoff, reset and start of the 22-port controller. No USB device was attached. Device transfers and sleep remain untested (#1966).
+
+- **Device ID** `8086:A12F` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+- **Driver** [usb.xhci](driver-compatibility.md#driver-usb-xhci)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-28: Driver starts ✓**
 
 The controller was taken over from the firmware and started, three times in a row. No USB device was attached, so nothing is known about devices.
 
@@ -226,11 +250,25 @@ The controller was taken over from the firmware and started, three times in a ro
 - **Driver** [usb.xhci](driver-compatibility.md#driver-usb-xhci)
 - **Test** [tests/lab/platform.py](../tests/lab/platform.py)
 
+</details>
+
 ## Other
 
 | Device | Computer | Driver starts | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- |
+| [Intel 100 Series temperature sensor](#d3401-a131-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 | – | On the computer | 2026-12-28 | 0.5.7796 |
 | [Realtek RTL8922A Bluetooth, with a Windows driver](#rtl8922a-bluetooth-0.4.3616) | Desktop PC | ✓ | Handed to a VM | 2026-12-22 | 0.4.3616 |
+
+<a id="d3401-a131-0.5.7796"></a>
+### Intel 100 Series temperature sensor in Fujitsu D3401-H1, Core i7-6700
+
+PCI discovery found this temperature sensor. Device Manager showed no driver on the physical machine over VNC. No temperature reading was tested (#1966).
+
+- **Device ID** `8086:A131` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
 
 <a id="rtl8922a-bluetooth-0.4.3616"></a>
 ### Realtek RTL8922A Bluetooth, with a Windows driver in Desktop PC

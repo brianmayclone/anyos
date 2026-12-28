@@ -476,5 +476,68 @@
     "evidence": [
       "tests/lab/platform.py"
     ]
+  },
+  {
+    "id": "d3401-a12f-0.5.7796",
+    "device": "Intel 100 Series USB 3.0 controller",
+    "kind": "usb",
+    "bus": "pci",
+    "hwid": "8086:A12F",
+    "driver": "usb.xhci",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "start": "works"
+    },
+    "notes": "The detailed boot log shows the BIOS handoff, reset and start of the 22-port controller. No USB device was attached. Device transfers and sleep remain untested (#1966).",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
+    "id": "d3401-i219-0.5.7796",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "network": "works"
+    },
+    "notes": "A 1 GB download matched its checksum on all three starts, including a cold start. One run included ten idle minutes. Long use and suspend remain untested (#1966).",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
+    "id": "d3401-a131-0.5.7796",
+    "device": "Intel 100 Series temperature sensor",
+    "kind": "other",
+    "bus": "pci",
+    "hwid": "8086:A131",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "start": "no driver"
+    },
+    "notes": "PCI discovery found this temperature sensor. Device Manager showed no driver on the physical machine over VNC. No temperature reading was tested (#1966).",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
   }
 ]

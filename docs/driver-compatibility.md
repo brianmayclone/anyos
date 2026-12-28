@@ -1763,13 +1763,13 @@ Wired network adapter. Free source that may be ported. Not part of anyOS yet. an
 <a id="driver-net-i219"></a>
 ### Intel PCH Ethernet
 
-Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.
+Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only.
 
 - **Models** `82579`, `I217`, `I218`, `I219`
 - **Device IDs** `8086:1502`, `8086:1503`, `8086:153A`, `8086:153B`, `8086:155A`, `8086:1559`, `8086:15A0`, `8086:15A1`, `8086:15A2`, `8086:15A3`, `8086:156F`, `8086:1570`, `8086:15B7`, `8086:15B8`, `8086:15B9`, `8086:15D7`, `8086:15D8`, `8086:15E3`, `8086:15D6`, `8086:0D53`, `8086:0D55`, `8086:15BD`, `8086:15BE`, `8086:15BB`, `8086:15BC`, `8086:15DF`, `8086:15E0`, `8086:15E1`, `8086:15E2`, `8086:0D4E`, `8086:0D4F`, `8086:0D4C`, `8086:0D4D`, `8086:15FB`, `8086:15FC`, `8086:15F9`, `8086:15FA`, `8086:15F4`, `8086:15F5`, `8086:1A1E`, `8086:1A1F`, `8086:1A1C`, `8086:1A1D`, `8086:550C`, `8086:550D`, `8086:0DC7`, `8086:0DC8`, `8086:0DC5`, `8086:0DC6`, `8086:550A`, `8086:550B`, `8086:550E`, `8086:550F`, `8086:5510`, `8086:5511`, `8086:57A0`, `8086:57A1`, `8086:57B3`, `8086:57B4`, `8086:57B5`, `8086:57B6`, `8086:57B7`, `8086:57B8`, `8086:57B9`, `8086:57BA`
 - **License** MIT
 - **Source** [drivers/network/i219/mod.rs](../drivers/network/i219/mod.rs)
-- **Evidence** [tests/drivers/i219.rs](../tests/drivers/i219.rs)
+- **Evidence** [tests/drivers/i219.rs](../tests/drivers/i219.rs), [docs/hardware-tests.json](../docs/hardware-tests.json)
 
 <a id="driver-net-intel-inventory"></a>
 ### Intel PCI WLAN inventory
@@ -2775,14 +2775,14 @@ RAID controller. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-storage-nvme"></a>
 ### NVM Express
 
-PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM.
+PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM. Samsung PM9A1 (144D:A80A) booted directly on 0.5.7385. With PCI passthrough on 0.5.7515, 192 MiB matched after restart. Sleep on hardware remains untested (#1966).
 
 - **Models** `NVMe`, `VirtualBox NVMe`, `QEMU NVMe`
 - **Device IDs** `80EE:4E56`
 - **Class codes** `01:08:02`
 - **License** MIT
 - **Source** [kernel/src/drivers/storage/nvme.rs](../kernel/src/drivers/storage/nvme.rs)
-- **Evidence** [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [docs/hardware-tests.json](../docs/hardware-tests.json)
 
 <a id="driver-free-nvme"></a>
 ### NVMe
@@ -3178,12 +3178,12 @@ Control-ring model requiring an exclusively owned ring pair. No automatic hardwa
 <a id="driver-usb-xhci"></a>
 ### XHCI host controller
 
-USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. On hardware: the controller of an Intel 100 Series chipset was taken over and started, without devices attached.
+USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. Intel 8086:A12F started with PCI passthrough on 0.5.7515 and directly on 0.5.7796. No USB device was attached in either test (#1966).
 
 - **Class codes** `0C:03:30`
 - **License** MIT
 - **Source** [drivers/usb/xhci.rs](../drivers/usb/xhci.rs)
-- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/xhci_switch.rs](../tests/drivers/xhci_switch.rs)
+- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/xhci_switch.rs](../tests/drivers/xhci_switch.rs), [docs/hardware-tests.json](../docs/hardware-tests.json)
 
 ## Virtualization
 

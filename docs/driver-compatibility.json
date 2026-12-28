@@ -2878,10 +2878,11 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
+    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only.",
     "source": "drivers/network/i219/mod.rs",
     "evidence": [
-      "tests/drivers/i219.rs"
+      "tests/drivers/i219.rs",
+      "docs/hardware-tests.json"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4064,10 +4065,11 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM.",
+    "scope": "PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM. Samsung PM9A1 (144D:A80A) booted directly on 0.5.7385. With PCI passthrough on 0.5.7515, 192 MiB matched after restart. Sleep on hardware remains untested (#1966).",
     "source": "kernel/src/drivers/storage/nvme.rs",
     "evidence": [
-      "tests/power/README.md"
+      "tests/power/README.md",
+      "docs/hardware-tests.json"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4335,14 +4337,15 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. On hardware: the controller of an Intel 100 Series chipset was taken over and started, without devices attached.",
+    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. Intel 8086:A12F started with PCI passthrough on 0.5.7515 and directly on 0.5.7796. No USB device was attached in either test (#1966).",
     "source": "drivers/usb/xhci.rs",
     "evidence": [
       "tests/drivers/usb_shy.py",
       "tests/drivers/xhci_legacy.rs",
       "tests/power/README.md",
       "tests/drivers/fat_sticks.py",
-      "tests/drivers/xhci_switch.rs"
+      "tests/drivers/xhci_switch.rs",
+      "docs/hardware-tests.json"
     ],
     "basis": "anyos",
     "shipped": true,
