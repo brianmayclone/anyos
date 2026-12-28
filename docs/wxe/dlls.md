@@ -734,12 +734,25 @@ calls reported Windows error 6, but the CRT results differed.
 | `_wfindnext64i32` | 4–5 | 2 | 2 |
 | `_findnext64i32` | 6–7 | 2 | 2 |
 
-The narrow wrappers in [crt_files64.c](../../libs/libwxecore/win32/crt_files64.c)
-and the wide legacy wrapper in [find.c](../../libs/libwxecore/win32/find.c)
-set `errno` to 2 whenever the underlying wide search fails. Callers
-checking only that value cannot distinguish these invalid handles
-from a normal search end. This probe covers the Win64 CRT filesystem
-API set. It does not show that a game used an invalid handle.
+On that build the narrow wrappers in
+[crt_files64.c](../../libs/libwxecore/win32/crt_files64.c) and the wide
+legacy wrapper in [find.c](../../libs/libwxecore/win32/find.c) set
+`errno` to 2 on every failure of the underlying wide search.
+
+For #2574 a fresh offline overlay kept the same kernel and replaced
+only WXE with build 0.6.8224. The three wrappers now return −1 without
+overwriting the error from `_wfindnext64`. The identical probe
+(SHA-256 `3e1676c99afbf68f71e95e08cb2efab20b5c5a24c434ecd34b9346c38a9463eb`)
+returned **0**. All four functions reported `errno` 22 and Windows
+error 6 for both invalid handles. All four still reported 2 and 18
+at the normal end of a search.
+
+All nine Win64 programs returned 0 in that guest. The other eight
+covered two-thread searches, CRT aliases, math errors, three search
+variants, command lines and lead bytes. The change relies on the
+kernel and WXE search error handling from #2562. It leaves the
+find-first wrappers and PE32 unchanged. The test does not establish
+that a game used an invalid handle.
 
 ### WXE regression checks for the thread-local error change
 

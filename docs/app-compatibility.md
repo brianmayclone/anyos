@@ -285,7 +285,7 @@ On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-
 
 A [Win64 math and file search probe](wxe/dlls.md#math-errors-during-a-win64-file-search) reproduced another thread’s math error at the end of a search in all three runs on 0.6.7900 with WXE `b8ed8eb7e944`. All three runs on 0.6.8213 returned the expected end-of-search errors (#2562). The cause of the game dialog in #2561 remains unconfirmed.
 
-A [Win64 search handle probe](wxe/dlls.md#win64-search-handles-after-close) on 0.6.8213 returned 252 (#2574). All four functions reported normal search end correctly. Only `_wfindnext64` distinguished invalid handles from normal end through `errno`. All four distinguished them through the Windows error code.
+A [Win64 search handle probe](wxe/dlls.md#win64-search-handles-after-close) on 0.6.8213 returned 252 (#2574). All four functions reported normal search end correctly. Only `_wfindnext64` distinguished invalid handles from normal end through `errno`. All four distinguished them through the Windows error code. With WXE 0.6.8224 on the same kernel, the identical probe returned 0. All four Win64 functions distinguished both invalid handles from normal search end through both error codes (#2574).
 
 The [PE32 fullscreen test](wxe/directx.md#fullscreen-mode-changes) on anyOS 0.6.7941 exited with 78 when the mode-switch flag was absent. With the flag, PE32 and PE32+ both reached 800×600 and restored their respective 1920×1080 and 1024×768 desktops (#2437).
 
