@@ -210,6 +210,10 @@ fn cleanup_in(stack: &NetworkNamespace, tid: u32) {
                 .unwrap_or(false);
 
             if is_owned {
+                let now = crate::arch::hal::timer_current_ticks();
+                if table[i].as_mut().is_some_and(|tcb| super::stream::leave(tcb, now)) {
+                    continue;
+                }
                 if let Some(tcb) = &table[i] {
                     match tcb.state {
                         TcpState::Established

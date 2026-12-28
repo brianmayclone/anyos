@@ -1,12 +1,13 @@
 //! Buffered stream writes. The queue retains the transmitted prefix for
 //! retransmission and the unsent suffix for Nagle coalescing / flow control.
-//! Legacy synchronous callers use only the transmitted prefix.
+//! Native programs and the kernel itself use it through `send::send`.
 use crate::net::namespace::{self, NetworkNamespace};
 use super::{
     send::{send_segment, send_segment_v6},
     tcb::*,
 };
 use crate::arch::hal::timer_current_ticks;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Options {
@@ -65,6 +66,9 @@ pub(crate) enum SendError {
     Closed,
     NoMemory,
 }
+
+/// How long the other side may take nothing at all.
+pub(crate) const PATIENCE_MS: u64 = 120_000;
 
 fn connected(t: &Tcb) -> bool {
     matches!(t.state, TcpState::Established | TcpState::CloseWait) && !t.reset_received
@@ -312,6 +316,68 @@ pub(crate) fn configure(id: u32, key: u64, options: Options) -> bool {
     true
 }
 
+/// The key of a native connection. It becomes a buffered stream with its
+/// first data and keeps its owner.
+pub(super) fn adopt(id: u32) -> Option<u64> {
+    let stack = &*namespace::current();
+    let mut connections = stack.tcp.lock();
+    let t = connections.as_mut()?.get_mut(id as usize)?.as_mut().filter(|t| connected(t))?;
+    Some(adopt_in(t, timer_current_ticks()))
+}
+
+fn adopt_in(t: &mut Tcb, now: u32) -> u64 {
+    // Linux sockets count from one.
+    static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
+    if t.stream.key == 0 {
+        t.stream.key = NEXT.fetch_add(1, Ordering::Relaxed);
+        t.stream.options.no_delay = true;
+        peer_activity(t, now);
+    }
+    t.stream.key
+}
+
+/// Nobody uses the connection any more, but the other side does not have
+/// everything yet. Returns true if the timer sees to the rest.
+pub(super) fn leave(t: &mut Tcb, now: u32) -> bool {
+    let rest = match t.state {
+        TcpState::Established | TcpState::CloseWait => !t.send_buf.is_empty(),
+        TcpState::FinWait1 | TcpState::LastAck => true,
+        _ => false,
+    };
+    if t.stream.key == 0 || t.reset_received || !rest {
+        return false;
+    }
+    t.stream.closing = true;
+    t.owner_tid = 0;
+    t.detached_at = Some(now);
+    // Nobody reads any more either.
+    t.recv_buf = Default::default();
+    t.ooo_buf = Default::default();
+    true
+}
+
+/// Whether a connection that was left can be forgotten, because nobody
+/// confirms its end.
+pub(super) fn forgotten(t: &mut Tcb, now: u32) -> bool {
+    if t.detached_at.is_none() {
+        return false;
+    }
+    match t.state {
+        TcpState::Established | TcpState::CloseWait => {}
+        TcpState::FinWait1 | TcpState::LastAck => {
+            if t.retransmit_count >= MAX_RETRANSMITS
+                && now.wrapping_sub(t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5)
+            {
+                return true;
+            }
+        }
+        _ => return false,
+    }
+    // The time for the end of the other side only starts after ours.
+    t.detached_at = Some(now);
+    false
+}
+
 /// Values that change with new input and with the end of a full send buffer.
 /// An edge-triggered poller sees by them that a buffer was drained and filled
 /// again between two waits. Read them before the readiness itself.
@@ -383,6 +449,72 @@ pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<u
     }
 }
 
+/// KUnit hook: who is left to the timer: a connection with a rest, one
+/// without, one that never sent, one that was reset, one whose end is on its way.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_leave() -> [bool; 5] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let case = |state: TcpState, sent: bool, queued: usize, reset: bool| {
+        let mut t = Tcb::new(ip, 61001, ip, 443);
+        t.state = state;
+        t.owner_tid = 7;
+        if sent {
+            adopt_in(&mut t, 0);
+        }
+        t.send_buf.resize(queued, 0);
+        t.reset_received = reset;
+        let left = leave(&mut t, 5);
+        left && t.stream.closing && t.owner_tid == 0 && t.detached_at == Some(5)
+    };
+    use TcpState::{Established, FinWait1};
+    [
+        case(Established, true, 100, false),
+        case(Established, true, 0, false),
+        case(Established, false, 0, false),
+        case(Established, true, 100, true),
+        case(FinWait1, true, 0, false),
+    ]
+}
+
+/// KUnit hook: what the timer does with a connection that was left: the rest
+/// moves, nobody takes it for too long, the end is repeated, nobody confirms it.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_left_expiry() -> [bool; 4] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let mut t = Tcb::new(ip, 61001, ip, 443);
+    t.state = TcpState::Established;
+    adopt_in(&mut t, 0);
+    t.send_buf.resize(100, 0);
+    leave(&mut t, 0);
+    let expires = |t: &mut Tcb, now: u32| !forgotten(t, now) && maintenance(t, now, 1000) == Maintenance::Expire;
+    let end = PATIENCE_MS as u32;
+    let early = expires(&mut t, end - 1);
+    let late = expires(&mut t, end);
+    t.state = TcpState::FinWait1;
+    t.send_buf.clear();
+    t.retransmit_count = MAX_RETRANSMITS;
+    t.last_send_tick = end;
+    let wait = RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5);
+    [early, late, forgotten(&mut t, end + wait - 1), forgotten(&mut t, end + wait)]
+}
+
+/// KUnit hook: repetitions counted after an answer: with a closed window, with
+/// an open one, and without an answer.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_closed_window() -> [u32; 3] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let mut t = Tcb::new(ip, 61001, ip, 443);
+    t.retransmit_count = MAX_RETRANSMITS;
+    t.snd_wnd = 0;
+    let silent = t.retransmit_count;
+    peer_activity(&mut t, 1);
+    let closed = t.retransmit_count;
+    t.retransmit_count = MAX_RETRANSMITS;
+    t.snd_wnd = 1000;
+    peer_activity(&mut t, 2);
+    [closed, t.retransmit_count, silent]
+}
+
 fn loopback(t: &Tcb) -> bool {
     !t.is_ipv6 && t.remote_ip.0[0] == 127
 }
@@ -446,6 +578,36 @@ fn next_len(t: &Tcb, now: u32) -> usize {
         return 0;
     }
     n
+}
+
+/// The other side names a new window without taking anything. If it was closed,
+/// it threw our probe away: send that byte again with the data behind it at
+/// once instead of waiting for the next repetition.
+pub(super) fn window_opens(t: &mut Tcb, window: u32) {
+    if t.stream.key != 0 && t.snd_wnd == 0 && window != 0 && in_flight(t) == 1 {
+        t.snd_nxt = t.snd_una;
+        t.stream.short_end = None;
+        super::sack::restart(t);
+    }
+    t.snd_wnd = window;
+}
+
+/// KUnit hook: what is sent next after the window opens: with only the probe
+/// on its way, with data on its way, and if it was open before.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_window_opens() -> [(usize, usize); 3] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    [(0, 1), (0, 1460), (500, 1)].map(|(window, flight)| {
+        let mut t = Tcb::new(ip, 61001, ip, 443);
+        t.state = TcpState::Established;
+        adopt_in(&mut t, 0);
+        t.learn_mss(Some(1460));
+        t.send_buf.resize(10_000, 0);
+        t.snd_wnd = window;
+        t.snd_nxt = t.snd_una.wrapping_add(flight);
+        window_opens(&mut t, 60_000);
+        (in_flight(&t), next_len(&t, 0))
+    })
 }
 
 /// Only the sent prefix can be acknowledged. Keep any unsent tail.
@@ -619,6 +781,10 @@ fn elapsed_ms(now: u32, since: u32, hz: u64) -> u64 {
 pub(super) fn peer_activity(t: &mut Tcb, now: u32) {
     t.stream.last_input = now;
     t.stream.probes = 0;
+    // It answers, but has no room. Go on asking, however long that takes.
+    if t.snd_wnd == 0 {
+        t.retransmit_count = t.retransmit_count.min(MAX_RETRANSMITS - 2);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -636,6 +802,10 @@ pub(super) fn maintenance(t: &Tcb, now: u32, hz: u64) -> Maintenance {
     if !t.send_buf.is_empty() {
         let age = elapsed_ms(now, t.stream.last_progress, hz);
         if deadline != 0 && age >= deadline {
+            return Maintenance::Expire;
+        }
+        // Nobody waits for this rest any more, and nobody takes it.
+        if t.detached_at.is_some() && age >= PATIENCE_MS {
             return Maintenance::Expire;
         }
         // Once normal retransmission attempts are exhausted, a buffered

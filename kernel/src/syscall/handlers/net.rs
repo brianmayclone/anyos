@@ -761,7 +761,8 @@ pub fn sys_tcp_connect(params_ptr: u64) -> u32 {
 
 /// sys_tcp_send - Send data on TCP connection.
 /// arg1=socket_id, arg2=buf_ptr, arg3=len
-/// Returns bytes sent or u32::MAX on error.
+/// Returns the bytes that were accepted, or u32::MAX on error. Waits for a slow
+/// receiver, but not until it has everything.
 pub fn sys_tcp_send(socket_id: u32, buf_ptr: u64, len: u32) -> u32 {
     if buf_ptr == 0 || len == 0 {
         return 0;
@@ -775,7 +776,8 @@ pub fn sys_tcp_send(socket_id: u32, buf_ptr: u64, len: u32) -> u32 {
         return 0;
     }
     let buf = unsafe { core::slice::from_raw_parts(buf_ptr as usize as *const u8, len as usize) };
-    let result = crate::net::tcp::send(socket_id, buf, 1000); // 10s timeout
+    let patience = crate::net::tcp::stream::PATIENCE_MS * crate::arch::hal::timer_frequency_hz() / 1000;
+    let result = crate::net::tcp::send(socket_id, buf, patience as u32);
     if result != u32::MAX && result > 0 {
         crate::task::scheduler::record_net_tx(result as u64);
     }

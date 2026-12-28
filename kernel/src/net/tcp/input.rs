@@ -465,7 +465,7 @@ fn handle_data_ack(tcb: &mut Tcb, seg: &TcpSegment) {
         {
             // Pure window updates can reopen a full receive buffer without
             // advancing the ACK. They must not count towards fast retransmit.
-            tcb.snd_wnd = (seg.window as u32) << tcb.snd_wnd_shift;
+            super::stream::window_opens(tcb, (seg.window as u32) << tcb.snd_wnd_shift);
             tcb.dup_ack_count = 0;
         } else if seg.ack == tcb.snd_una
             && seg.payload.is_empty()
