@@ -162,6 +162,11 @@ fn roots_and_powers_of_vectors_keep_all_components() {
 fn rich_programs_translate_and_fit_one_submission() {
     let sky = forger::FS_SKY.replace(rich::SKY_END, rich::SKY_LINEAR);
     let water = forger::FS_REFLECT.replace(rich::WATER_HAZE, rich::WATER_AIR).replace(rich::WATER_END, rich::WATER_LINEAR);
+    // The water with a mirror image has a place in it for every point.
+    let place = |s: &str| s.replace("varying float vBed;\n", "varying float vBed;\nvarying vec3 vPlace;\n").replace("    vSurface = place;\n", "    vSurface = place;\n    vPlace = (uMVP * vec4(place, 1.0)).xyw;\n");
+    let mirrored_vs = place(forger::VS_WATER);
+    let mirrored = forger::FS_MIRRORED.replace("varying float vBed;\n", "varying float vBed;\nvarying vec3 vPlace;\nuniform sampler2D uMirror;\nuniform vec3 uAcross;\n").replace(rich::WATER_HAZE, rich::WATER_AIR).replace(rich::WATER_END, rich::WATER_LINEAR);
+    assert!(mirrored_vs.contains("vPlace = ") && mirrored.contains("uniform sampler2D uMirror") && mirrored.contains(rich::WATER_LINEAR));
     let plain = forger::FS_WATER.replace(rich::WATER_HAZE, rich::WATER_AIR).replace(rich::WATER_END, rich::WATER_LINEAR);
     assert!(sky.contains(rich::SKY_LINEAR));
     assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains(rich::WATER_LINEAR));
@@ -178,6 +183,8 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("tint", rich::VS_TINT, rich::FS_TINT),
         ("sky", forger::VS_SKY, &sky),
         ("reflection", forger::VS_WATER, &water),
+        ("mirrored", &mirrored_vs, &mirrored),
+        ("mirror", forger::VS_MIRROR, forger::FS_MIRROR),
         ("water", forger::VS_WATER, &plain),
         ("occlusion", rich::VS_SCREEN, rich::FS_OCCLUSION),
         ("bright", rich::VS_SCREEN, rich::FS_BRIGHT),

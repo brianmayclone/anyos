@@ -21,6 +21,8 @@ mod detail;
 mod glow;
 #[path = "../../apps/forger/src/render/surface.rs"]
 mod surface;
+#[path = "../../apps/forger/src/render/plane.rs"]
+mod plane;
 #[path = "../../apps/forger/src/render/skies.rs"]
 mod skies;
 #[path = "../../apps/forger/src/textures.rs"]
@@ -1422,4 +1424,44 @@ fn crowns_on_the_ground_are_closed() {
     let m = mesh::build_chunk_mesh(&w, 8, 4);
     let side = m.vertices.chunks_exact(3 * mesh::FLOATS_PER_VERTEX).filter(|t| t[9] > 0.4 && t.chunks_exact(mesh::FLOATS_PER_VERTEX).all(|v| (v[0] - 136.0).abs() < 0.4 && (75.6..77.4).contains(&v[1]) && (75.6..77.4).contains(&v[2]))).count();
     assert_eq!(side, 2);
+}
+
+/// Looking down at a lake: what stands on its shore is seen upside down just
+/// where a ray from the water meets it, and the ground of the lake never is.
+#[test]
+fn a_level_mirror_shows_the_shore_and_not_the_ground_of_the_lake() {
+    // From (0, 12, 0) to the north, 20 degrees down, field of view 70 degrees.
+    let (sp, cp) = (0.342f32, 0.9397f32);
+    let (tan, aspect, near, far) = (0.7002f32, 1.6f32, 0.1f32, 1000.0f32);
+    let see = |p: [f32; 3]| {
+        let [x, y, z] = [p[0], p[1] - 12.0, p[2]];
+        let (up, ahead) = (y * cp - z * sp, -y * sp - z * cp);
+        [x / tan / aspect, up / tan, (ahead * (far + near) - 2.0 * far * near) / (far - near), ahead]
+    };
+    let mut mvp = [0.0f32; 16];
+    let zero = see([0.0; 3]);
+    for (i, p) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().enumerate() {
+        (0..4).for_each(|r| mvp[i * 4 + r] = see(p)[r] - zero[r]);
+    }
+    mvp[12..].copy_from_slice(&zero);
+    let level = 8.9;
+    let m = plane::below(&mvp, level, sp + cp * tan).unwrap();
+    let drawn = |p: [f32; 3]| [0, 1, 2, 3].map(|r| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+    let mut seen = 0;
+    for i in 0..4000 {
+        let p = [(i * 37 % 81) as f32 - 40.0, 2.0 + (i * 13 % 300) as f32 * 0.1, -1.0 - (i * 7 % 109) as f32];
+        let [x, y, z, w] = drawn(p);
+        let (want, inside) = (see([p[0], 2.0 * level - p[1], p[2]]), w > 0.0 && x.abs() < w && y.abs() < w);
+        assert!((x - want[0]).abs() < 0.01 && (y - want[1]).abs() < 0.01 && (w - want[3]).abs() < 0.01);
+        if inside {
+            assert_eq!(z >= -w && z <= w * 1.0001, p[1] > level - 0.04, "{p:?}: {z} of {w}");
+            seen += (p[1] > level) as i32;
+        }
+    }
+    assert!(seen > 200, "{seen}");
+    // Two points on one ray: the nearer one covers the other.
+    let from = [0.0, 2.0 * level - 12.0, 0.0f32];
+    let at = |t: f32| { let [_, _, z, w] = drawn([1.0 * t, from[1] + 6.0 * t, -8.0 * t]); z / w };
+    assert!((11..90).all(|t| at(t as f32 * 0.1) < at(t as f32 * 0.1 + 0.1)));
+    assert!(plane::below(&mvp, level, -0.2).is_none());
 }

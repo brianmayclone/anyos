@@ -35,6 +35,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
 - **Changes in the Web Manager take effect when they are saved.** Until now a disabled or deleted site stayed reachable until you chose "Reload".
 - **The VNC server ends lost connections at once** instead of trying to use them for a long time.
+- **Forger:** lakes and rivers mirror the real trees, houses and shores around them, also those on the far side, instead of rough blocks. This needs a graphics card with 3D; with ray tracing the water stays as it was.
 
 ## 0.5.7339 (2026-12-28)
 

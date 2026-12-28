@@ -538,6 +538,16 @@ level ground and on a slope.
 them for the chunks around the eye and draws a part of them that grows with
 nearness. They throw no shadow. `--bare` leaves them out, to compare what they cost.
 
+## Water as a mirror
+
+`render/mirror.rs` draws the land and everything that moves once more upside
+down, at half the size and up to 112 blocks away. `render/plane.rs` turns the
+view over at the height of the nearest water in view and lays the near plane
+into it, so the ground of the lake is cut off without a test per pixel. Water
+at another height mirrors only the sky. Without a graphics card and with ray
+tracing the older way in `FS_REFLECT` is used. To look at it:
+`--fishing --land=3 --seed=42 --hour=10` and `--pond`.
+
 ## Learning helpers and night walkers
 
 `tests/graphics/forger_learn.rs` checks the rules of `life/learn`: a building
