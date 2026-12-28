@@ -275,6 +275,10 @@ Verified working configurations during development:
   (`libs/libanyui/src/screens.rs`). Menu bar and Dock take room on the primary
   screen only.
 
+The graphics card draws the pointer. A new shape always reaches the primary
+screen first. `place_cursor_on_its_output` in `desktop/cursors.rs` then moves it
+to the screen the pointer is on and hides it on the others.
+
 ## Phase status
 
 The phases mirror the layered diagram — each phase produces something

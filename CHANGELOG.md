@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The system log now also contains what the kernel printed before the log service started.
 
 - **A second screen shows everything at once.** Typed text, the blinking text cursor and other changes in a window on the second screen appeared only when something changed on the first one. The second screen now also draws only what changed instead of the whole picture.
+- **The mouse pointer changes its shape on the second screen, too**, for example at the edge of a window. The new shape went to the first screen.
 - **Menus, lists and dialogs open on the screen of their window.** With two screens they opened on the first one.
 - **The menu of text fields speaks your language.** Cut, Copy, Paste and Select All were always in English.
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
