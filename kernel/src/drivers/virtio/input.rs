@@ -636,17 +636,17 @@ fn read_abs_info(vdev: &VirtioDevice, axis_code: u16) -> Option<(i32, i32)> {
         return None;
     }
     unsafe {
-        core::ptr::write_volatile((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_ABS_INFO);
-        core::ptr::write_volatile((vdev.device_cfg + 1) as *mut u8, axis_code as u8);
-        let _ = core::ptr::read_volatile((vdev.device_cfg + 2) as *const u8);
-        let size = core::ptr::read_volatile((vdev.device_cfg + 2) as *const u8);
+        crate::arch::hal::device::write_register((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_ABS_INFO);
+        crate::arch::hal::device::write_register((vdev.device_cfg + 1) as *mut u8, axis_code as u8);
+        let _ = crate::arch::hal::device::read_register((vdev.device_cfg + 2) as *const u8);
+        let size = crate::arch::hal::device::read_register((vdev.device_cfg + 2) as *const u8);
         if size < 8 {
-            core::ptr::write_volatile((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_UNSET);
+            crate::arch::hal::device::write_register((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_UNSET);
             return None;
         }
-        let min = core::ptr::read_volatile((vdev.device_cfg + 8) as *const u32) as i32;
-        let max = core::ptr::read_volatile((vdev.device_cfg + 12) as *const u32) as i32;
-        core::ptr::write_volatile((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_UNSET);
+        let min = crate::arch::hal::device::read_register((vdev.device_cfg + 8) as *const u32) as i32;
+        let max = crate::arch::hal::device::read_register((vdev.device_cfg + 12) as *const u32) as i32;
+        crate::arch::hal::device::write_register((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_UNSET);
         Some((min, max))
     }
 }
@@ -656,17 +656,17 @@ fn read_input_cfg_bitmap(vdev: &VirtioDevice, sel: u8, subsel: u8) -> ([u8; 128]
         return ([0u8; 128], 0);
     }
     unsafe {
-        core::ptr::write_volatile((vdev.device_cfg) as *mut u8, sel);
-        core::ptr::write_volatile((vdev.device_cfg + 1) as *mut u8, subsel);
+        crate::arch::hal::device::write_register((vdev.device_cfg) as *mut u8, sel);
+        crate::arch::hal::device::write_register((vdev.device_cfg + 1) as *mut u8, subsel);
         // Brief settling: spec doesn't strictly require it, but be safe.
-        let _ = core::ptr::read_volatile((vdev.device_cfg + 2) as *const u8);
-        let size = core::ptr::read_volatile((vdev.device_cfg + 2) as *const u8);
+        let _ = crate::arch::hal::device::read_register((vdev.device_cfg + 2) as *const u8);
+        let size = crate::arch::hal::device::read_register((vdev.device_cfg + 2) as *const u8);
         let mut out = [0u8; 128];
         for i in 0..(size as usize).min(128) {
-            out[i] = core::ptr::read_volatile((vdev.device_cfg + 8 + i as u64) as *const u8);
+            out[i] = crate::arch::hal::device::read_register((vdev.device_cfg + 8 + i as u64) as *const u8);
         }
         // Reset selector so it doesn't persist for future probes.
-        core::ptr::write_volatile((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_UNSET);
+        crate::arch::hal::device::write_register((vdev.device_cfg) as *mut u8, VIRTIO_INPUT_CFG_UNSET);
         (out, size)
     }
 }

@@ -530,7 +530,7 @@ impl VirtioGpu {
         if self.device.device_cfg == 0 {
             return None;
         }
-        let count = unsafe { core::ptr::read_volatile((self.device.device_cfg + 12) as *const u32) };
+        let count = unsafe { crate::arch::hal::device::read_register((self.device.device_cfg + 12) as *const u32) };
         let payload = unsafe { self.resp_buf_ptr().add(24) };
         // Limit initialization time even if a device reports an invalid count.
         for index in 0..count.min(64) {
@@ -2892,12 +2892,12 @@ impl GpuDriver for VirtioGpu {
         // ISR instead, but polling is correct (the spec only requires
         // events_read to be sticky until events_clear is written).
         if self.device.device_cfg != 0 {
-            let events = unsafe { core::ptr::read_volatile(self.device.device_cfg as *const u32) };
+            let events = unsafe { crate::arch::hal::device::read_register(self.device.device_cfg as *const u32) };
             const VIRTIO_GPU_EVENT_DISPLAY: u32 = 1 << 0;
             if events & VIRTIO_GPU_EVENT_DISPLAY != 0 {
                 // Ack the bit (write same value to events_clear at +4).
                 unsafe {
-                    core::ptr::write_volatile(
+                    crate::arch::hal::device::write_register(
                         (self.device.device_cfg + 4) as *mut u32,
                         VIRTIO_GPU_EVENT_DISPLAY,
                     );
@@ -3100,7 +3100,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     // num_capsets u32 @ 12). Clamp to MAX_OUTPUTS — the spec already caps
     // it at 16 but defending against a misbehaving host is cheap.
     let num_scanouts_advertised = if device.device_cfg != 0 {
-        let n = unsafe { core::ptr::read_volatile((device.device_cfg + 8) as *const u32) };
+        let n = unsafe { crate::arch::hal::device::read_register((device.device_cfg + 8) as *const u32) };
         n.clamp(1, super::output::MAX_OUTPUTS as u32)
     } else {
         1

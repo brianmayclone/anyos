@@ -578,7 +578,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
     // 4. Read max_nr_ports from device config (offset 4 in multiport mode).
     let max_nr_ports: u32 = if multiport && vdev.device_cfg != 0 {
         // u32 at device_cfg+4 (cols+rows are u16 each in front).
-        unsafe { core::ptr::read_volatile((vdev.device_cfg + 4) as *const u32) }
+        unsafe { crate::arch::hal::device::read_register((vdev.device_cfg + 4) as *const u32) }
     } else {
         1
     };

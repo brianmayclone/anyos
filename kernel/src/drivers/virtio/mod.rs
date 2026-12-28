@@ -333,26 +333,26 @@ pub fn map_bar(pci: &PciDevice, bar_idx: u8) -> u64 {
 /// Read a u8 from MMIO at the given virtual address.
 #[inline(always)]
 pub fn mmio_read8(addr: u64) -> u8 {
-    unsafe { core::ptr::read_volatile(addr as *const u8) }
+    unsafe { crate::arch::hal::device::read_register(addr as *const u8) }
 }
 
 /// Read a u16 from MMIO at the given virtual address.
 #[inline(always)]
 pub fn mmio_read16(addr: u64) -> u16 {
-    unsafe { core::ptr::read_volatile(addr as *const u16) }
+    unsafe { crate::arch::hal::device::read_register(addr as *const u16) }
 }
 
 /// Read a u32 from MMIO at the given virtual address.
 #[inline(always)]
 pub fn mmio_read32(addr: u64) -> u32 {
-    unsafe { core::ptr::read_volatile(addr as *const u32) }
+    unsafe { crate::arch::hal::device::read_register(addr as *const u32) }
 }
 
 /// Write a u8 to MMIO at the given virtual address.
 #[inline(always)]
 pub fn mmio_write8(addr: u64, val: u8) {
     unsafe {
-        core::ptr::write_volatile(addr as *mut u8, val);
+        crate::arch::hal::device::write_register(addr as *mut u8, val);
     }
 }
 
@@ -360,7 +360,7 @@ pub fn mmio_write8(addr: u64, val: u8) {
 #[inline(always)]
 pub fn mmio_write16(addr: u64, val: u16) {
     unsafe {
-        core::ptr::write_volatile(addr as *mut u16, val);
+        crate::arch::hal::device::write_register(addr as *mut u16, val);
     }
 }
 
@@ -368,7 +368,7 @@ pub fn mmio_write16(addr: u64, val: u16) {
 #[inline(always)]
 pub fn mmio_write32(addr: u64, val: u32) {
     unsafe {
-        core::ptr::write_volatile(addr as *mut u32, val);
+        crate::arch::hal::device::write_register(addr as *mut u32, val);
     }
 }
 
