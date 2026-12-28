@@ -212,6 +212,66 @@ static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
     return done();
 }
 
+@interface SortSource : NSObject <NSTableViewDataSource>
+@property (copy) NSArray<NSDictionary *> *rows;
+@property (copy) NSArray<NSSortDescriptor *> *previous;
+@property NSInteger changes;
+@end
+@implementation SortSource
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return self.rows.count; }
+- (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return self.rows[row][column.identifier];
+}
+- (void)tableView:(NSTableView *)table sortDescriptorsDidChange:(NSArray *)old {
+    self.previous = old;
+    self.rows = [self.rows sortedArrayUsingDescriptors:table.sortDescriptors];
+    [table reloadData];
+    self.changes++;
+}
+@end
+
+static int sortInput(void) {
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, 320, 180);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    SortSource *source = [SortSource new];
+    source.rows = @[@{@"Name":@"C", @"Count":@2}, @{@"Name":@"A", @"Count":@10},
+                    @{@"Name":@"B", @"Count":@2}];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:frame];
+    for (NSString *key in @[@"Name", @"Count"]) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:key];
+        column.title = key;
+        column.width = 160;
+        column.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:key ascending:YES];
+        [table addTableColumn:column];
+    }
+    table.dataSource = source;
+    [window.contentView addSubview:table];
+    [table reloadData];
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 160, NSMidY(screen) + 118)];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (!awaitInput("sort ready", ^BOOL{ return source.changes == 1; })) return 200;
+    if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"B",@"C"]] || source.previous.count ||
+        !table.sortDescriptors.firstObject.ascending) return 201;
+    if (!awaitInput("sort ascending", ^BOOL{ return source.changes == 2; })) return 202;
+    if (![[source.rows valueForKey:@"Name"] isEqual:@[@"C",@"B",@"A"]] ||
+        !source.previous.firstObject.ascending || table.sortDescriptors.firstObject.ascending) return 203;
+    if (!awaitInput("sort descending", ^BOOL{ return source.changes == 3; })) return 204;
+    // Numeric 2 precedes 10, with descending names breaking the tie.
+    if (![[source.rows valueForKey:@"Name"] isEqual:@[@"C",@"B",@"A"]] ||
+        ![[table.sortDescriptors valueForKey:@"key"] isEqual:@[@"Count", @"Name"]] ||
+        !table.sortDescriptors.firstObject.ascending || table.sortDescriptors.lastObject.ascending) return 205;
+    if (!awaitInput("sort numeric", ^BOOL{ return source.changes == 4; })) return 206;
+    if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"C",@"B"]] ||
+        table.sortDescriptors.firstObject.ascending || table.sortDescriptors.count != 2) return 207;
+    [window close];
+    return 0;
+}
+
 @interface ResizeObserver : NSObject <NSWindowDelegate>
 @property NSUInteger count;
 @end
@@ -905,6 +965,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "resize-input")) result = resizeInput();
         if (!strcmp(argv[1], "panel-input")) result = panelInput();
         if (!strcmp(argv[1], "window-input")) result = windowInput();
+        if (!strcmp(argv[1], "sort-input")) result = sortInput();
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);

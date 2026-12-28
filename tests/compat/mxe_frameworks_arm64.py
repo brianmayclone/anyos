@@ -8,6 +8,9 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case sort-input with --kernel for real table header clicks.
+Use --case scroll-zoom or amount for geometry and formatter checks. Use
+--kernel with --case amount-input to enter a valid and invalid amount.
 Use --case collection for a local fixed-grid test or --case collection-input with
 --kernel to exercise its context menu and popover in the guest.
 Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
@@ -38,7 +41,7 @@ CASES = ("gcd", "session", "panel", "tables", "scroll-table", "split", "toolbar-
 def build(root, work, output, cases, *, source="frameworks-arm64.m"):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
-    flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
+    flags = [*builder.system, f"-ffile-prefix-map={Path.home()}=/build", "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
              "-fobjc-runtime=macosx-11", "-fobjc-arc", "-fblocks", "-fconstant-cfstrings"]
     frameworks = root / "System/Library/Frameworks"
     libs = [frameworks / f"{name}.framework" / name for name in ("AppKit", "Foundation", "CoreAudio", "AudioToolbox")]
@@ -245,7 +248,50 @@ def collection_input(guest):
     print("PASS guest collection selection, context action and popover", flush=True)
 
 
-GUEST_CASES = {"collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
+def amount_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    if b"PASS scroll-zoom" not in guest.command("mxe run /probe scroll-zoom", 60):
+        raise RuntimeError("zoom geometry failed")
+    guest.enter("mxe run /probe amount-input")
+    guest.wait(b"amount ready", 40)
+    time.sleep(.8)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    time.sleep(.3)
+    for key in ("x", "ret", "ctrl-a", "4", "2", "ret"):
+        guest.key(key)
+        time.sleep(.25)
+    if b"PASS amount-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("formatted numeric field did not submit exactly once")
+    print("PASS guest zoom geometry and numeric text field", flush=True)
+
+
+def sort_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe sort-input")
+    guest.wait(b"sort ready", 40)
+    time.sleep(.8)
+    guest.send("mouse_move -80 -76")
+    for step in (b"ascending", b"descending", b"numeric", None):
+        if step == b"numeric":
+            guest.send("mouse_move 80 0")
+            time.sleep(.2)
+            guest.send("mouse_move 80 0")
+        time.sleep(.5)
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        if step:
+            guest.wait(b"sort " + step, 15)
+    if b"PASS sort-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("table sorting did not retain the secondary descriptor")
+    print("PASS guest header sorting, numeric order and tie breaking", flush=True)
+
+
+GUEST_CASES = {"sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}
 
 
@@ -319,12 +365,14 @@ def desktop(guest):
     print("PASS guest picker", flush=True)
 
 
-def guest_test(work, program, args, run=desktop, *, wav=False):
+def guest_test(work, program, args, run=desktop, *, wav=False, resolution=None, scale_tool=None):
     from mxe_native_arm64 import image
     root = work / "add"
     (root / "picker").mkdir(parents=True)
     (root / "picker/input.txt").write_text("input")
     shutil.copyfile(program, root / "probe")
+    if scale_tool:
+        shutil.copyfile(scale_tool, root / "scale")
     if args.host:
         folder = root / "System/mxe/bin"
         folder.mkdir(parents=True)
@@ -337,7 +385,7 @@ def guest_test(work, program, args, run=desktop, *, wav=False):
     subprocess.run([args.mkimage.resolve(), "--arm64", "--image-size", str(size),
                     "--sysroot", "add", "--output", disk.name], cwd=work, check=True,
                    stdout=subprocess.DEVNULL)
-    image.check(work, args.kernel, run, cpu="max", memory="2G", wav=wav)
+    image.check(work, args.kernel, run, cpu="max", memory="2G", wav=wav, resolution=resolution)
 
 
 def main():
@@ -345,7 +393,7 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES + ("collection",) + SCROLL_PROBES + tuple(GUEST_CASES))
+    cli.add_argument("--case", choices=CASES + ("collection", "scroll-zoom", "amount") + SCROLL_PROBES + tuple(GUEST_CASES))
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
@@ -365,6 +413,8 @@ def main():
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
         if args.case in ("collection", "collection-input"):
             source = "collection-arm64.m"
+        if args.case in ("amount", "scroll-zoom", "amount-input"):
+            source = "zoom-field-arm64.m"
         build(root, work, program, cases, source=source)
         if args.case in GUEST_CASES:
             guest_test(work, program, args, GUEST_CASES[args.case])

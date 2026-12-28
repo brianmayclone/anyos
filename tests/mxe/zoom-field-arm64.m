@@ -1,0 +1,98 @@
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+#include <string.h>
+
+@interface AmountTarget : NSObject
+@property NSInteger calls;
+@end
+@implementation AmountTarget
+- (void)accept:(id)sender { self.calls++; }
+@end
+
+// Locally feed the same change and submission events as the desktop.
+typedef struct { int32_t kind; uint32_t window; int32_t v[6]; } FieldEvent;
+@interface NSTextField (TestDesktop)
+- (void)_used:(const FieldEvent *)event text:(NSString *)text;
+@end
+
+static void submit(NSTextField *field, NSString *value) {
+    FieldEvent event = {11, 0, {2}};
+    [field _used:&event text:value];
+    event.v[0] = 3;
+    [field _used:&event text:value];
+}
+
+static int amount(BOOL interactive) {
+    char *end = NULL;
+    if (strtod_l("1.5x", &end, NULL) != 1.5 || !end || *end != 'x' ||
+        strtof_l("2.25", NULL, NULL) != 2.25f || strtold_l("-3.5", NULL, NULL) != -3.5L) return 189;
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 100)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 32, 280, 36)];
+    NSNumberFormatter *formatter = [NSNumberFormatter new];
+    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US"];
+    formatter.numberStyle = NSNumberFormatterDecimalStyle;
+    formatter.minimumFractionDigits = formatter.maximumFractionDigits = 2;
+    field.formatter = formatter;
+    AmountTarget *target = [AmountTarget new];
+    field.target = target;
+    field.action = @selector(accept:);
+    field.objectValue = @12;
+    if (![field.stringValue isEqual:@"12.00"]) return 190;
+    field.stringValue = @"";
+    [window.contentView addSubview:field];
+    window.initialFirstResponder = field;
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 160, NSMidY(screen) + 78)];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (interactive) {
+        puts("amount ready");
+        fflush(stdout);
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:15];
+        while (!target.calls && end.timeIntervalSinceNow > 0) {
+            NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                untilDate:[NSDate dateWithTimeIntervalSinceNow:.1] inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event) [NSApp sendEvent:event];
+        }
+    } else {
+        submit(field, @"bad");
+        if (target.calls) return 191;
+        submit(field, @"42");
+    }
+    if (target.calls != 1 || ![field.objectValue isEqual:@42] || ![field.stringValue isEqual:@"42.00"]) return 192;
+    [window close];
+    return 0;
+}
+
+static int zoom(void) {
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];
+    NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
+    scroll.documentView = page;
+    if (![scroll respondsToSelector:@selector(setMagnification:centeredAtPoint:)]) return 193;
+    scroll.allowsMagnification = YES;
+    scroll.minMagnification = .5;
+    scroll.maxMagnification = 3;
+    [scroll setMagnification:2 centeredAtPoint:NSMakePoint(200, 150)];
+    if (!NSEqualRects(scroll.documentVisibleRect, NSMakeRect(140, 120, 120, 60))) return 194;
+    scroll.magnification = 10;
+    if (scroll.magnification != 3 || NSWidth(scroll.documentVisibleRect) != 80) return 195;
+    [scroll magnifyToFitRect:NSMakeRect(40, 50, 240, 120)];
+    if (!NSEqualRects(scroll.documentVisibleRect, NSMakeRect(40, 50, 240, 120))) return 196;
+    scroll.magnification = .1;
+    if (scroll.magnification != .5 || NSWidth(scroll.documentVisibleRect) != 480) return 197;
+    scroll.magnification = 1;
+    if (!NSEqualRects(page.frame, NSMakeRect(0, 0, 600, 400))) return 198;
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc != 2) return 2;
+        [NSApplication sharedApplication];
+        int result = !strcmp(argv[1], "scroll-zoom") ? zoom() : amount(!strcmp(argv[1], "amount-input"));
+        if (!result) printf("PASS %s\n", argv[1]);
+        return result;
+    }
+}

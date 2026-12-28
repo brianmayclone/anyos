@@ -106,6 +106,10 @@ pub fn formatted(name: &str) -> Option<usize> {
         }};
     }
     Some(match name {
+        // CoreFoundation passes NULL for the C locale. glibc's _l
+        // functions require a real locale even for decimal conversions.
+        "strtod_l" | "strtold_l" => locale::strtod_l as *const () as usize,
+        "strtof_l" => locale::strtof_l as *const () as usize,
         "fcntl" => integer!("x2", fs::fcntl),
         "ioctl" => integer!("x2", tty::ioctl),
         "open" => integer!("w2", fs::open),

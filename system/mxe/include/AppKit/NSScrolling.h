@@ -11,5 +11,9 @@
 @end
 @interface NSScrollView (NSScrollerLook)
 @property NSInteger scrollerKnobStyle;
+@property BOOL allowsMagnification;
+@property CGFloat magnification, minMagnification, maxMagnification;
+- (void)setMagnification:(CGFloat)value centeredAtPoint:(NSPoint)point;
+- (void)magnifyToFitRect:(NSRect)rect;
 - (void)reflectScrolledClipView:(nonnull NSClipView *)c;
 @end

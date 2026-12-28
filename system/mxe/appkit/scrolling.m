@@ -1,5 +1,5 @@
 // Views that ask to become visible, and what scroll views only remember.
-#import "kit.h"
+#import "view.h"
 
 // The nearest distance that brings a part into sight.
 static CGFloat needed(CGFloat from, CGFloat length, CGFloat at, CGFloat room) {
@@ -51,6 +51,56 @@ static CGFloat needed(CGFloat from, CGFloat length, CGFloat at, CGFloat room) {
 }
 @end
 @implementation NSScrollView (NSScrollerLook)
+// Fixed-size document canvases retain their drawing coordinates while their
+// desktop frame changes size. A native grid or text area scrolls internally.
+NUMBERED(BOOL, allowsMagnification, setAllowsMagnification, numberWithBool, boolValue, NO)
+- (CGFloat)magnification {
+  NSView *page = [self documentView];
+  CGFloat width = NSWidth([page bounds]);
+  return width > 0 ? NSWidth([page frame]) / width : 1;
+}
+- (CGFloat)minMagnification {
+  NSNumber *n = objc_getAssociatedObject(self, @selector(minMagnification));
+  return n ? [n doubleValue] : .25;
+}
+- (CGFloat)maxMagnification {
+  NSNumber *n = objc_getAssociatedObject(self, @selector(maxMagnification));
+  return n ? [n doubleValue] : 4;
+}
+- (void)setMinMagnification:(CGFloat)value {
+  if (!isfinite(value) || value <= 0 || value > [self maxMagnification]) return;
+  objc_setAssociatedObject(self, @selector(minMagnification), @(value), OBJC_ASSOCIATION_RETAIN);
+  if ([self magnification] < value) [self setMagnification:value];
+}
+- (void)setMaxMagnification:(CGFloat)value {
+  if (!isfinite(value) || value < [self minMagnification]) return;
+  objc_setAssociatedObject(self, @selector(maxMagnification), @(value), OBJC_ASSOCIATION_RETAIN);
+  if ([self magnification] > value) [self setMagnification:value];
+}
+- (void)setMagnification:(CGFloat)value {
+  NSRect seen = [self documentVisibleRect];
+  [self setMagnification:value centeredAtPoint:NSMakePoint(NSMidX(seen), NSMidY(seen))];
+}
+- (void)setMagnification:(CGFloat)value centeredAtPoint:(NSPoint)point {
+  NSView *page = [self documentView];
+  if (!page || !isfinite(value) || [page _scrollsItself]) return;
+  CGFloat scale = fmax([self minMagnification], fmin(value, [self maxMagnification]));
+  NSRect bounds = [page bounds];
+  if (NSIsEmptyRect(bounds)) return;
+  [page setFrameSize:NSMakeSize(NSWidth(bounds) * scale, NSHeight(bounds) * scale)];
+  [page setBounds:bounds];
+  NSClipView *clip = [self contentView];
+  NSPoint center = [page convertPoint:point toView:clip];
+  [clip scrollToPoint:NSMakePoint(center.x - NSWidth([clip bounds]) / 2, center.y - NSHeight([clip bounds]) / 2)];
+  [self reflectScrolledClipView:clip];
+}
+- (void)magnifyToFitRect:(NSRect)rect {
+  if (NSIsEmptyRect(rect)) return;
+  NSSize size = [self contentSize];
+  [self setMagnification:fmin(size.width / NSWidth(rect), size.height / NSHeight(rect))
+         centeredAtPoint:NSMakePoint(NSMidX(rect), NSMidY(rect))];
+}
+
 - (void)reflectScrolledClipView:(NSClipView *)c {
   if (c != [self contentView]) return;
   [self verticalScroller];
