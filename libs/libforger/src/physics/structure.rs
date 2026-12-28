@@ -19,7 +19,7 @@ pub type Group = Vec<(Cell, block::Id)>;
 pub(super) fn strength(id: block::Id) -> u8 {
     match block::item(id) {
         block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TABLE | block::SHELF | block::DOOR => 8,
-        block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 6,
+        block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK | block::BASALT | block::OBSIDIAN => 6,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 7,
         block::CONCRETE => 10,
         id if block::is_glass(id) => 3,

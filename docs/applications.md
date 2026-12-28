@@ -444,7 +444,7 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Commands: `/` opens a line that lists what fits while you type. Tab completes,
   the arrow keys up and down bring back earlier commands. `/time 7:30` (or
   `morning`, `noon`, `evening`, `night`), `/weather clear|cloudy|rain|storm`,
-  `/tp X Z`, `/tp X Y Z`, `/tp NAME`, `/tp start`, `/give THING [COUNT] [NAME]`
+  `/tp X Z`, `/tp X Y Z`, `/tp NAME`, `/tp start`, `/tp volcano`, `/erupt`, `/give THING [COUNT] [NAME]`
   with the names of things in your language, and the orders of a server. Alone
   and as the host of a game you may use all of them. Guests may only use `/who`
   and `/help`, until the owner trusts them: `/trust NAME`, on a server without a
@@ -454,10 +454,15 @@ An endless land with villages, weather and seasons, drawn through libgl
   away or ban each other
 - The campaign with several players: one story for all, told by the host or a
   server. Everybody has talks and races of their own, answers count for all
+- New worlds have volcanoes and, deep below them, lakes of lava. A volcano
+  wakes up by itself about every twenty minutes, or with `/erupt`:
+  it rumbles, fills its crater, throws glowing lumps and lets lava run down one
+  side. Lava flows slowly, burns whoever is in it, lights what can burn and
+  cools to basalt; water turns it to obsidian or basalt. Older worlds and the campaign keep
+  their land and have none
 - Survival: whoever dies reads of what, and how often it has happened in this
   world, and comes back with a click or Enter. Everybody in the game reads it in
   the chat, in their own language. The number also stands above the health
-
 - Worlds are saved with everything that stands and moves in them
 
 Grown ground has slopes, not steps: hills, dunes and shores are smooth, rock

@@ -32,6 +32,8 @@ pub mod mine;
 pub mod town;
 #[path = "land/river.rs"]
 pub mod river;
+#[path = "land/volcano.rs"]
+pub mod volcano;
 
 use crate::block;
 use crate::math::sin_cos;
@@ -45,7 +47,8 @@ pub use places::{houses, near, Kind, Site, SQUARE};
 /// same when newer ways follow. 0 is the land of the first worlds.
 /// 2 has railways, and villages far apart.
 /// 3 has chambers below the old towers, and chests.
-pub const NEWEST: u8 = 3;
+/// 5 has volcanoes, and lava in deep caves.
+pub const NEWEST: u8 = 5;
 /// The land of the campaign: like 3, but somebody has taken up the rails, a
 /// viaduct is broken and a tunnel buried, and every stop nearby has a village.
 pub const STORY: u8 = 4;
@@ -96,6 +99,8 @@ pub struct Column {
     trees: f32,
     /// How far the column belongs to the mountains.
     rock: f32,
+    /// The same for a volcano.
+    fire: f32,
 }
 
 pub fn mix(mut x: u32) -> u32 {
@@ -174,7 +179,7 @@ fn wild(seed: u32, wx: i32, wz: i32) -> Column {
         Region::Mountains => 30.0 * (1.0 - smooth(86.0, 104.0, height)),
         Region::North => 12.0 + smooth(-0.3, 0.3, rain) * 40.0,
     };
-    Column { height: (height + 0.5).clamp(36.0, 168.0) as i32, region, trees, rock }
+    Column { height: (height + 0.5).clamp(36.0, 168.0) as i32, region, trees, rock, fire: 0.0 }
 }
 
 /// The ground of a column. `site` is the one of `near` for this place, and
@@ -197,7 +202,23 @@ pub fn column(seed: u32, x: i32, z: i32, site: Option<&Site>, bed: Option<Bed>) 
 
 impl Lines {
     pub fn height(&self, x: i32, z: i32) -> i32 {
-        column(self.of.seed, x, z, self.near(x, z).as_ref(), self.bed(x, z)).height
+        self.column(x, z, self.near(x, z).as_ref()).height
+    }
+
+    /// The ground with everything people and mountains of fire did to it.
+    /// They keep away from each other.
+    fn column(&self, x: i32, z: i32, site: Option<&Site>) -> Column {
+        let mut c = column(self.of.seed, x, z, site, self.bed(x, z));
+        if let Some(volcano) = self.volcano(x, z) {
+            volcano.shape(x, z, &mut c);
+        }
+        c
+    }
+
+    /// The ground without villages, for whoever looks for a place.
+    #[allow(dead_code)] // Tests and tours ask it.
+    pub fn open(&self, x: i32, z: i32) -> Column {
+        self.column(x, z, None)
     }
 }
 
@@ -248,7 +269,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     let columns: alloc::vec::Vec<Column> = (0..WIDE * WIDE)
         .map(|i| {
             let (x, z) = (x0 - MARGIN + i % WIDE, z0 - MARGIN + i / WIDE);
-            column(seed, x, z, site.as_ref(), lines.bed(x, z))
+            lines.column(x, z, site.as_ref())
         })
         .collect();
     let at = |lx: i32, lz: i32| &columns[((lz + MARGIN) * WIDE + lx + MARGIN) as usize];
@@ -256,7 +277,13 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
         for lx in 0..16 {
             let around = [at(lx - 1, lz), at(lx + 1, lz), at(lx, lz - 1), at(lx, lz + 1)];
             let steep = around.iter().map(|c| (c.height - at(lx, lz).height).abs()).max().unwrap_or(0);
-            ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), lines.bed(x0 + lx, z0 + lz), shallow, chunk, (lx as usize, lz as usize));
+            let (x, z, cell) = (x0 + lx, z0 + lz, (lx as usize, lz as usize));
+            let volcano = lines.volcano(x, z);
+            let caves = Caves { roof: if volcano.is_some_and(|v| v.tight(x, z)) { 0 } else { i32::MAX }, lava: lines.of.land >= volcano::SINCE };
+            ground(seed, x, z, at(lx, lz), steep, site.as_ref(), lines.bed(x, z), shallow, caves, chunk, cell);
+            if let Some(volcano) = volcano {
+                volcano.melt(x, z, at(lx, lz).height, shallow, chunk, cell);
+            }
         }
     }
     chunk.ground = Some(core::array::from_fn(|i| at(i as i32 % 16, i as i32 / 16).height as i16));
@@ -269,13 +296,22 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
 }
 
-fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, shallow: bool, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
+/// How high caves may reach in a column, and whether lava stands in them.
+#[derive(Clone, Copy)]
+struct Caves {
+    roof: i32,
+    lava: bool,
+}
+
+fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, shallow: bool, caves: Caves, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
     let h = c.height;
     let speck = unit(dice(seed, x, z, 1)) * 5.0;
     let patch = noise2d(x as f32 * 0.06, z as f32 * 0.06);
     let bare = c.rock > 0.3 && (steep >= 3 || h as f32 > 98.0 + speck + patch * 5.0);
     // What lies on top, below it and how deep.
-    let (top, under, depth) = if h <= SEA_LEVEL + 1 && c.rock < 0.8 {
+    let (top, under, depth) = if let Some(ash) = volcano::slope(c.fire, speck * 0.2, patch) {
+        ash
+    } else if h <= SEA_LEVEL + 1 && c.rock < 0.8 {
         // River beds and shores.
         if patch > 0.55 && h < SEA_LEVEL - 1 { (block::CLAY, block::CLAY, 3) } else if c.region == Region::North || patch < -0.5 { (block::GRAVEL, block::GRAVEL, 3) } else { (block::SAND, block::SAND, 4) }
     } else if c.rock > 0.3 && h as f32 > 116.0 + speck + patch * 4.0 && steep < 5 {
@@ -299,9 +335,12 @@ fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>
         _ if dry => h,
         _ => h - 6,
     };
-    let roof = bed.and_then(|b| b.firm()).map_or(roof, |y| roof.min(y));
+    let roof = bed.and_then(|b| b.firm()).map_or(roof, |y| roof.min(y)).min(caves.roof);
     for y in if shallow { (h - 3).max(1) } else { 1 }..=h {
         if !shallow && y > 5 && y <= roof && hollow(seed, x, y, z) {
+            if caves.lava && y <= volcano::LAKE {
+                chunk.set(lx, y as usize, lz, block::LAVA);
+            }
             continue;
         }
         let id = if y == h {
@@ -434,10 +473,13 @@ impl Map {
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
-        column(self.lines.of.seed, x, z, self.near(x, z).as_ref(), self.lines.bed(x, z))
+        self.lines.column(x, z, self.near(x, z).as_ref())
     }
 
     pub fn outlook(&self, x: i32, z: i32) -> Outlook {
+        if let Some(volcano) = self.lines.volcano(x, z).filter(|v| v.far(x, z) < volcano::RIM as f32) {
+            return Outlook { height: volcano.rests() as f32 + 1.0, ground: GLOW, kind: 0.0 };
+        }
         outlook(self.lines.of.seed, x, z, &|x, z| self.column(x, z))
     }
 }
@@ -502,6 +544,7 @@ fn cactus(chunk: &mut Chunk, [x, y, z]: [i32; 3], tall: i32) {
 }
 
 const WATER: [f32; 3] = [0.02, 0.11, 0.14];
+const GLOW: [f32; 3] = [0.95, 0.24, 0.04];
 /// Height of a closed wood over the ground, in the outlook.
 pub const CROWNS: f32 = 5.5;
 
@@ -524,6 +567,7 @@ fn outlook(seed: u32, x: i32, z: i32, column: &dyn Fn(i32, i32) -> Column) -> Ou
     let n = dice(seed, x, z, 20);
     let stone = [0.125, 0.132, 0.148];
     let (ground, wooded) = match c.region {
+        _ if c.fire + unit(mix(n)) * 0.2 > 0.35 => ([0.035, 0.033, 0.036], false),
         _ if h <= SEA_LEVEL as f32 + 1.0 && c.rock < 0.8 => ([0.50, 0.37, 0.19], false),
         _ if c.rock > 0.3 && h > 118.0 && slope < 6 => ([0.58, 0.62, 0.69], false),
         _ if c.rock > 0.3 && (slope >= 5 || h > 100.0) => (stone, false),

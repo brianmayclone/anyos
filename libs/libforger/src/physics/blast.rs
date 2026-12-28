@@ -17,11 +17,11 @@ pub const FELT: f32 = 9.0;
 fn tough(id: block::Id) -> f32 {
     match block::item(id) {
         block::AIR | block::TORCH | block::CABLE => 0.0,
-        block::WATER => 1.4,
-        block::BEDROCK => 1000.0,
+        block::WATER | block::LAVA => 1.4,
+        block::BEDROCK | block::OBSIDIAN => 1000.0,
         block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LEAVES | block::NEEDLES | block::CACTUS | block::SNOW => 0.15,
         block::CONCRETE => 3.2,
-        block::STONE | block::COBBLESTONE | block::BRICK => 1.5,
+        block::STONE | block::COBBLESTONE | block::BRICK | block::BASALT => 1.5,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 1.9,
         block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL => 0.9,
         _ => 0.6,
@@ -45,7 +45,7 @@ pub fn explode(world: &mut World, bodies: &mut Bodies, at: Cell) -> (Vec<Cell>, 
                 let cell = step(at, [dx, dy, dz]);
                 let [x, y, z] = cell;
                 let id = world.get_block(x, y, z);
-                if matches!(id, block::AIR | block::WATER) || cell == at {
+                if matches!(id, block::AIR | block::WATER | block::LAVA) || cell == at {
                     continue;
                 }
                 let way = sub(middle(cell), from);

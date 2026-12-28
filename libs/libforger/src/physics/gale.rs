@@ -66,7 +66,7 @@ fn open(world: &World, cell: Cell, lee: Cell) -> bool {
 /// Blocks a thin wall reaches away from what braces it. Heavy walls resist.
 fn slender(id: block::Id) -> f32 {
     match block::item(id) {
-        block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 14.0,
+        block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK | block::BASALT | block::OBSIDIAN => 14.0,
         block::CONCRETE => 20.0,
         block::WOOD_LOG => 13.0,
         block::WOOD_PLANKS => 9.0,

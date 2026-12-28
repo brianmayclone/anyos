@@ -167,6 +167,26 @@ impl Smoke {
         }
     }
 
+    /// Dark clouds over a crater, and glowing drops while it spits.
+    pub fn eruption(&mut self, mouth: V3, force: f32, spits: bool, wind: [f32; 2]) {
+        let part = self.passed * force;
+        if self.random.unit() < part * 13.0 {
+            let from = add(mouth, [self.random.around(4.0), 0.0, self.random.around(4.0)]);
+            let up = 16.0 + 70.0 * force * self.random.unit();
+            self.puff(from, [wind[0], up, wind[1]], 15.0, 2.2 + force * 1.6, 2.4 + force * 1.4, 0.2, 0.3 + 0.35 * force);
+        }
+        if !spits {
+            return;
+        }
+        for _ in 0..2 {
+            if self.random.unit() < part * 38.0 && self.tongues.len() < TONGUES {
+                let vel = [self.random.around(7.0), 9.0 + 17.0 * self.random.unit(), self.random.around(7.0)];
+                let from = add(mouth, [self.random.around(3.0), 0.0, self.random.around(3.0)]);
+                self.tongues.push(Puff { pos: from, vel, age: 0.0, life: 0.7 + self.random.unit() * 0.8, size: 0.25 + self.random.unit() * 0.7, grows: 0.0, light: HOT, dense: 0.85 });
+            }
+        }
+    }
+
     /// A cloud of steam at once.
     pub fn steam(&mut self, at: V3, puffs: usize) {
         for _ in 0..puffs {

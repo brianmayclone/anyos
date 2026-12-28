@@ -307,6 +307,7 @@ fn a_hostile_server_cannot_harm_a_guest() {
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
         ToGuest::Supplies([3; block::KINDS]).encode(),
         ToGuest::Flames { fire: vec![([1, 70, -3], 200)], spits: vec![([4, 70, -3], block::FISH, 90)] }.encode(),
+        ToGuest::Volcanoes(vec![([1200, -640], 61.5), ([-900, 40], 0.0)]).encode(),
         ToGuest::Labs {
             vessels: vec![([1, 80, 2], lab::Vessel { stuff: [(lab::Stuff::Acid, 2.0), (lab::Stuff::Water, 5.0)].into(), heat: 60.0, burner: 1, fizz: 0.5 })],
             acid: vec![[2, 80, 2]],
@@ -1117,12 +1118,12 @@ fn commands_are_understood() {
     assert_eq!(ok("give Stein"), Command::Give { id: block::STONE, count: 1, to: None });
     assert_eq!(ok("give Alte Kiste 5 Runa vom Berg"), Command::Give { id: block::BRICK, count: 5, to: Some("Runa vom Berg".into()) });
     assert_eq!(ok("ban Runa vom Berg"), Command::Order(O::Ban("Runa vom Berg".into())));
-    for text in ["help", "time 23:59", "time 0:07", "weather clear", "tp start", "tp Ada", "tp 1.5 80 -3", "tp 7 9", "give Stein 64", "give Stein 3 Ada B", "who", "trust Ada"] {
+    for text in ["help", "time 23:59", "time 0:07", "weather clear", "tp start", "tp volcano", "erupt", "tp Ada", "tp 1.5 80 -3", "tp 7 9", "give Stein 64", "give Stein 3 Ada B", "who", "trust Ada"] {
         // On the other side nobody knows the names of this language.
         assert_eq!(read(&ok(text).write(), &|_| None).unwrap(), ok(text), "{text}");
     }
     for text in ["", "fly", "time", "time 24", "time 7:60", "time -1", "time +7", "weather hot", "tp", "tp nan 3", "tp inf 0", "tp 1e9 0", "tp 0 300 0", "give", "give Gold", "give Stein 0",
-        "give Stein 1000", "give Stein -1", "give #65535", "give #0", "give Stein Ada", "kick", "stop now", "help me"] {
+        "give Stein 1000", "give Stein -1", "give #65535", "give #0", "give Stein Ada", "kick", "stop now", "help me", "erupt now"] {
         assert!(read(text, &thing).is_err(), "{text}");
     }
 }
@@ -1137,7 +1138,7 @@ fn every_command_has_a_rank() {
     for text in ["stop", "trust Ada", "distrust Ada"] {
         assert_eq!(rank(text), Rank::Owner);
     }
-    for text in ["time 7", "weather rain", "tp start", "give Stein", "say x", "save", "kick A", "ban A", "pardon A", "forget A"] {
+    for text in ["time 7", "weather rain", "tp start", "tp volcano", "erupt", "give Stein", "say x", "save", "kick A", "ban A", "pardon A", "forget A"] {
         assert_eq!(rank(text), Rank::Trusted, "{text}");
     }
     assert_eq!(fitting("").count(), LIST.len());
@@ -1215,6 +1216,30 @@ fn commands_do_what_they_say() {
     run(&mut g, ada, "weather rain");
     assert_eq!(g.sim.weather.kind, weather::Kind::Rain);
     assert_eq!(g.guests[b].sim.weather.kind, weather::Kind::Rain);
+}
+
+#[test]
+fn a_guest_goes_to_a_volcano_and_sees_it_erupt() {
+    use net::commands::*;
+    use sim::volcano::{Stage, RUMBLES};
+    let mut world = World::with_land(164, land::NEWEST);
+    world.ensure_chunks_around(0, 0, 3);
+    world.hosting = true;
+    let mut g = Game { server: Server::new(true, 600, Some("Host".into())), sim: Sim::new(world), guests: Vec::new(), hour: 9.0 };
+    let a = g.join("Ada");
+    let ada = g.server.guests[0].id;
+    for text in ["tp volcano", "erupt"] {
+        let host = Host { name: "Host", at: [5.5, 90.0, 5.5], lies: false };
+        carry_out(&read(text, &thing).unwrap(), ada, Some(host), &mut g.sim, Some(&mut g.server));
+        g.guests[a].pos = g.server.guests[0].pos;
+        g.run(5);
+    }
+    g.run(((RUMBLES + 3.0) / DT) as usize);
+    let (here, there) = (&g.sim.volcanoes.awake, &g.guests[a].sim.volcanoes.awake);
+    assert_eq!((here.len(), there.len()), (1, 1));
+    assert_eq!((here[0].stage(), there[0].stage()), (Stage::Erupts, Stage::Erupts));
+    assert_eq!(here[0].of.pos, there[0].of.pos);
+    assert!((here[0].age - there[0].age).abs() < 1.5);
 }
 
 #[test]

@@ -104,6 +104,8 @@ pub struct GameState {
     pub hit_at: u32,
     /// Trembling of the picture, from one to zero.
     pub shake: f32,
+    /// Volcanoes that were awake a step ago.
+    pub eruptions: crate::eruption::Known,
     pub icons: crate::icons::Icons,
     /// None only while it listens.
     pub sound: Option<crate::audio::Sound>,
@@ -233,6 +235,7 @@ impl GameState {
             rattle: 0.0,
             hit_at: 0,
             shake: 0.0,
+            eruptions: Vec::new(),
             icons,
             sound: Some(crate::audio::Sound::new()),
             demo: None,

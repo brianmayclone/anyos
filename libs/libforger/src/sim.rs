@@ -28,6 +28,8 @@ mod traction;
 mod turbines;
 #[path = "sim/science.rs"]
 pub mod science;
+#[path = "sim/volcano.rs"]
+pub mod volcano;
 
 use crate::archery::{self, Archery};
 use crate::angling::{fish, Angling, News, Quarry};
@@ -66,6 +68,7 @@ pub struct Sim {
     pub rough: bool,
     pub angling: Angling,
     pub fire: Fire,
+    pub volcanoes: volcano::Volcanoes,
     pub hearths: Hearths,
     pub archery: Archery,
     pub labs: Labs,
@@ -239,7 +242,8 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON | block::GANTRY_HEAD..=block::SUBSTATION_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
+        let volcanoes = volcano::Volcanoes::new(&world);
+        Self { world, volcanoes, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), armoured: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), traction: Default::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -426,7 +430,7 @@ impl Sim {
         }
         self.take_down(at);
         if matches!(id, block::STONE | block::DIRT | block::GRASS | block::SAND | block::GRAVEL
-            | block::CLAY | block::COBBLESTONE | block::IRON_ORE | block::GOLD_ORE | block::COAL_ORE | block::DIAMOND_ORE) {
+            | block::CLAY | block::COBBLESTONE | block::IRON_ORE | block::GOLD_ORE | block::COAL_ORE | block::DIAMOND_ORE | block::BASALT) {
             self.world.catch_rain(at, 0.0);
         }
         self.harvest(at, id);
@@ -533,6 +537,7 @@ impl Sim {
         out.extend(blasts);
         out.append(&mut hits);
         self.burn(people, dt, &mut out);
+        self.melt(people, dt, &mut out);
         self.shoot(people, dt, &mut out);
         self.react(people, dt, &mut out);
         self.angling.quarry.clear();
@@ -790,6 +795,7 @@ impl Sim {
         }
         let to = middle(at);
         let out = self.fire.douse(to, fire::bucket::SPLASH);
+        self.chill(at);
         self.quenched = self.quenched.saturating_add(out as u16);
         self.hearths.douse(&mut self.world, to, fire::bucket::SPLASH);
         self.bodies.chips(block::WATER, add(to, [0.0, 0.6, 0.0]), if out > 0 { 24 } else { 14 }, 2.6);

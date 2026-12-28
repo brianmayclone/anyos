@@ -15,7 +15,7 @@ use crate::physics::craft::Refusal;
 use crate::physics::train::Use;
 use crate::physics::Cell;
 use crate::rest::{self, Night, Vigil};
-use crate::sim::{middle, Effect, Sim};
+use crate::sim::{middle, volcano::SEEN, Effect, Sim};
 use crate::survival::{self, Cause};
 use crate::world::World;
 
@@ -84,6 +84,8 @@ pub struct Guest {
     board: Option<Board>,
     /// The research as the guest knows it.
     research: Option<crate::research::Research>,
+    /// Whether the guest sees a volcano smoke.
+    smoke: bool,
 }
 
 /// What guests want from the story. The server only looks whether they may.
@@ -262,6 +264,7 @@ impl Server {
             supplies: None,
             board: None,
             research: None,
+            smoke: false,
         });
         true
     }
@@ -1030,6 +1033,12 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     out.extend(ToGuest::Plants(sim.reactors.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, u.clone())).collect()).encode());
     out.extend(ToGuest::Boilers(sim.boilers.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, *u)).collect()).encode());
     out.extend(ToGuest::Rings(sim.rings.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, u.clone())).collect()).encode());
+    let awake = sim.volcanoes.awake.iter().filter(|a| a.of.far(floor(guest.pos[0]), floor(guest.pos[2])) < SEEN).take(16);
+    let awake: Vec<_> = awake.map(|a| ([a.of.pos[0], a.of.pos[2]], a.age)).collect();
+    if !awake.is_empty() || guest.smoke {
+        guest.smoke = !awake.is_empty();
+        out.extend(ToGuest::Volcanoes(awake).encode());
+    }
     let flames = ToGuest::Flames {
         fire: sim.fire.flames.iter().filter(|(c, _)| by(c)).map(|(c, f)| (*c, (f.size() * 255.0) as u8)).collect(),
         spits: sim.hearths.spits.iter().filter(|(c, _)| by(c)).take(64).map(|(c, (id, done))| (*c, *id, (done.min(1.0) * 255.0) as u8)).collect(),

@@ -21,6 +21,8 @@ use crate::world::World;
 pub const MOST: u16 = 999;
 /// Nobody is sent further out than this.
 const FAR: f32 = 100_000.0;
+/// Blocks within which a volcano is looked for.
+const SEARCH: f32 = 4000.0;
 /// Seconds the weather stays that somebody asked for.
 const STAYS: f32 = 300.0;
 
@@ -45,10 +47,11 @@ const fn entry(word: &'static str, rest: &'static str, does: &'static str, rank:
     Entry { word, rest, does, rank }
 }
 
-pub const LIST: [Entry; 15] = [
+pub const LIST: [Entry; 16] = [
     entry("time", "7:30 | morning | noon | evening | night", "Set the time of day", Rank::Trusted),
     entry("weather", "clear | cloudy | rain | storm", "Change the weather", Rank::Trusted),
-    entry("tp", "X Z | X Y Z | NAME | start", "Go to a place or a player", Rank::Trusted),
+    entry("tp", "X Z | X Y Z | NAME | start | volcano", "Go to a place or a player", Rank::Trusted),
+    entry("erupt", "", "Wake the nearest volcano", Rank::Trusted),
     entry("give", "THING [COUNT] [NAME]", "Get things, or give them to a player", Rank::Trusted),
     entry("who", "", "Who is here", Rank::Anybody),
     entry("say", "TEXT", "Write to everybody", Rank::Trusted),
@@ -69,6 +72,8 @@ pub enum Goal {
     Spot { x: f32, y: Option<f32>, z: f32 },
     Player(String),
     Start,
+    /// Beside the nearest one.
+    Volcano,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -76,6 +81,7 @@ pub enum Command {
     Help,
     Time(f32),
     Weather(Kind),
+    Erupt,
     Go(Goal),
     Give { id: block::Id, count: u16, to: Option<String> },
     Order(Order),
@@ -110,6 +116,9 @@ fn name(text: &str) -> Option<String> {
 fn goal(rest: &str) -> Option<Goal> {
     if rest == "start" {
         return Some(Goal::Start);
+    }
+    if rest == "volcano" {
+        return Some(Goal::Volcano);
     }
     let numbers: Option<Vec<f32>> = rest.split_whitespace().map(|w| w.parse().ok()).collect();
     let near = |v: f32| v.is_finite() && v.abs() <= FAR;
@@ -153,6 +162,7 @@ pub fn read(text: &str, thing: &dyn Fn(&str) -> Option<block::Id>) -> Result<Com
         "help" => rest.is_empty().then_some(Command::Help),
         "time" => hour(rest).map(Command::Time),
         "weather" => SKY.iter().find(|s| s.0 == rest).map(|s| Command::Weather(s.1)),
+        "erupt" => rest.is_empty().then_some(Command::Erupt),
         "tp" => goal(rest).map(Command::Go),
         "give" => give(rest, thing),
         _ => orders::read(text).map(Command::Order),
@@ -167,7 +177,9 @@ impl Command {
             Self::Help => String::from("help"),
             Self::Time(hour) => format!("time {}", clock(*hour)),
             Self::Weather(kind) => format!("weather {}", SKY[*kind as usize].0),
+            Self::Erupt => String::from("erupt"),
             Self::Go(Goal::Start) => String::from("tp start"),
+            Self::Go(Goal::Volcano) => String::from("tp volcano"),
             Self::Go(Goal::Player(name)) => format!("tp {}", name),
             Self::Go(Goal::Spot { x, y: Some(y), z }) => format!("tp {} {} {}", x, y, z),
             Self::Go(Goal::Spot { x, y: None, z }) => format!("tp {} {}", x, z),
@@ -229,6 +241,12 @@ pub fn carry_out(command: &Command, who: u32, host: Option<Host>, sim: &mut Sim,
             }
             (line(if *kind == Kind::Storm { "A storm is coming up." } else { "The weather is changing." }), None)
         }
+        Command::Erupt => {
+            let guest = server.as_ref().and_then(|s| s.guests.iter().find(|g| g.id == who)).map(|g| g.pos);
+            let Some(at) = guest.or_else(|| host.as_ref().map(|h| h.at)) else { return nobody() };
+            let woken = sim.volcanoes.call(&sim.world, at).is_some();
+            (line(if woken { "The volcano wakes up." } else { "There is no volcano nearby." }), None)
+        }
         Command::Go(goal) => {
             if sim.riding(who).is_some() {
                 return (line("Get off first."), None);
@@ -241,6 +259,12 @@ pub fn carry_out(command: &Command, who: u32, host: Option<Host>, sim: &mut Sim,
                 Goal::Start => {
                     sim.world.load_start();
                     sim.world.spawn().into()
+                }
+                Goal::Volcano => {
+                    let guest = server.as_ref().and_then(|s| s.guests.iter().find(|g| g.id == who)).map(|g| g.pos);
+                    let Some(at) = guest.or_else(|| host.as_ref().map(|h| h.at)) else { return nobody() };
+                    let Some(v) = crate::sim::volcano::around(&sim.world, at, SEARCH).first().copied() else { return (line("There is no volcano nearby."), None) };
+                    sim.lookout(&v)
                 }
                 Goal::Player(name) => {
                     let guest = server.as_ref().and_then(|s| s.find(name)).map(|g| g.pos);

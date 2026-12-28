@@ -45,6 +45,8 @@ pub struct Player {
     pub ascend: bool,
     /// Fins on the feet.
     pub fins: bool,
+    /// In lava, which is far thicker than water.
+    pub sticks: bool,
     pub look_left: bool,
     pub look_right: bool,
     pub look_up: bool,
@@ -82,6 +84,7 @@ impl Player {
             descend: false,
             ascend: false,
             fins: false,
+            sticks: false,
             look_left: false,
             look_right: false,
             look_up: false,
@@ -112,6 +115,7 @@ impl Player {
             descend: false,
             ascend: false,
             fins: false,
+            sticks: false,
             look_left: false,
             look_right: false,
             look_up: false,
@@ -203,6 +207,8 @@ impl Player {
             FLY_SPEED * if fast { gait::RUSHES } else { 1.0 }
         } else if swimming && self.fins {
             WALK_SPEED * 1.05
+        } else if swimming && self.sticks {
+            WALK_SPEED * 0.3
         } else if swimming || climbing {
             WALK_SPEED * 0.68
         } else if self.descend {
@@ -227,6 +233,8 @@ impl Player {
                 v -= FLY_SPEED;
             }
             v
+        } else if swimming && self.sticks {
+            if self.jump || self.ascend { 2.4 } else { -0.7 }
         } else if swimming {
             if self.jump || self.ascend {
                 4.0

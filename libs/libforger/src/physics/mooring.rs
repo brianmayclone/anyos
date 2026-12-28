@@ -67,7 +67,7 @@ fn floating(world: &World, helm: Cell) -> Option<(Group, f32)> {
     let loaded = || {
         own.iter().map(|&c| step(c, [0, 1, 0])).any(|c| {
             let id = world.get_block(c[0], c[1], c[2]);
-            !matches!(id, block::AIR | block::WATER) && !own.contains(&c)
+            !matches!(id, block::AIR | block::WATER | block::LAVA) && !own.contains(&c)
         })
     };
     let floats = buoyancy(&parts)?;

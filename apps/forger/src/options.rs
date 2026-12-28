@@ -50,7 +50,7 @@ fn showcase_land(opts: &str) -> u8 {
         return land as u8;
     }
     #[cfg(feature = "scenes")]
-    if has(opts, "--line") || has(opts, "--portal") || has(opts, "--journey") {
+    if has(opts, "--line") || has(opts, "--volcano") || has(opts, "--portal") || has(opts, "--journey") {
         return crate::land::NEWEST;
     }
     0

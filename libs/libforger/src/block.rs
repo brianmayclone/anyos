@@ -240,6 +240,12 @@ pub const CHITIN: Id = SHED + 3;
 pub const GEL: Id = SHED + 4;
 pub const BANDAGE: Id = SHED + 5;
 pub const ARMOUR: Id = SHED + 6;
+/// Molten rock. It stands in deep caves and in volcanoes, see
+/// `physics/lava.rs`, and becomes one of the two stones below.
+pub const LAVA: Id = ARMOUR + 1;
+pub const BASALT: Id = LAVA + 1;
+/// Lava of a lake that met water. No blast and no lava gets through it soon.
+pub const OBSIDIAN: Id = LAVA + 2;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -280,7 +286,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = ARMOUR as usize + 1;
+pub const KINDS: usize = OBSIDIAN as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -390,6 +396,9 @@ pub fn name(id: Id) -> &'static str {
         GEL => return "Wound gel",
         BANDAGE => return "Bandage",
         ARMOUR => return "Chitin armour",
+        LAVA => return "Lava",
+        BASALT => return "Basalt",
+        OBSIDIAN => return "Obsidian",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -506,7 +515,7 @@ pub fn yields(id: Id) -> bool {
 /// Things with a shape of their own when they lie around, no small blocks.
 #[inline]
 pub fn is_thing(id: Id) -> bool {
-    id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id)
+    id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id) && !(LAVA..=OBSIDIAN).contains(&id)
 }
 
 /// Things with a shape of their own that stand in a room.
@@ -625,7 +634,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE)
+        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LAVA..=OBSIDIAN)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
@@ -734,7 +743,7 @@ pub static BLOCK_NAMES: [&str; BLOCK_COUNT] = [
 #[inline]
 pub fn is_solid(id: Id) -> bool {
     match item(id) {
-        AIR | WATER | LADDER | BED | CHAIR | CAMPFIRE | WATER_WHEEL => false,
+        AIR | WATER | LAVA | LADDER | BED | CHAIR | CAMPFIRE | WATER_WHEEL => false,
         DOOR | PADDOCK => !set(id).is_some_and(|s| s.open),
         _ => !is_slim(id),
     }
@@ -747,7 +756,7 @@ pub fn is_transparent(id: Id) -> bool {
 
 #[inline]
 pub fn is_light_source(id: Id) -> bool {
-    matches!(id, TORCH | LAMP_ON | MELT | BOILER_ON | CAMPS..ASHES)
+    matches!(id, TORCH | LAMP_ON | MELT | LAVA | BOILER_ON | CAMPS..ASHES)
 }
 
 #[inline]
@@ -761,13 +770,13 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR | BASALT | OBSIDIAN) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 #[inline]
 pub fn is_breakable(id: Id) -> bool {
     // A closed chest is opened first.
-    known(id) && !matches!(id, AIR | WATER | BEDROCK | MELT | JOURNAL | CHEST..CHESTS_OPEN)
+    known(id) && !matches!(id, AIR | WATER | LAVA | BEDROCK | MELT | JOURNAL | CHEST..CHESTS_OPEN)
 }
 
 #[inline]
@@ -778,7 +787,7 @@ pub fn material_kind(id: Id) -> MaterialKind {
         BATTERY => MaterialKind::Stone,
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
-        WATER => MaterialKind::Liquid,
+        WATER | LAVA => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT | SHED..=SHED_HUGE => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET | SANDBAG => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL => MaterialKind::Wood,
@@ -794,6 +803,9 @@ pub fn break_time_seconds(id: Id, tool: ToolKind) -> Option<f32> {
         return None;
     }
     let time = match (material_kind(id), tool) {
+        // Hard as glass.
+        (_, ToolKind::Pick) if id == OBSIDIAN => 2.6,
+        (_, ToolKind::Hand) if id == OBSIDIAN => 9.0,
         (MaterialKind::Stone | MaterialKind::Metal, ToolKind::Pick) => 0.5,
         (MaterialKind::Dirt, ToolKind::Pick) => 0.4,
         (MaterialKind::Fragile, _) => 0.18,
@@ -855,6 +867,9 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         JOURNAL => (0.52, 0.38, 0.24),
         SLAG => (0.80, 0.34, 0.12),
         SANDBAG => (0.62, 0.53, 0.37),
+        LAVA => (0.95, 0.38, 0.08),
+        BASALT => (0.20, 0.19, 0.20),
+        OBSIDIAN => (0.10, 0.08, 0.14),
         BUCKET => (0.55, 0.40, 0.25),
         BUCKET_FULL => (0.25, 0.50, 0.70),
         HOPPER | GENERATOR | BOILER | GANTRY | SUBSTATION | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),

@@ -20,6 +20,7 @@ mod quiet;
 mod chase;
 mod credits;
 mod death;
+mod eruption;
 mod frost;
 mod files;
 mod saver;

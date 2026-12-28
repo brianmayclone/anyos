@@ -196,7 +196,9 @@ fn simulate(s: &mut crate::state::GameState) {
     }
     s.player.floor = floor.or(hull.floor.map(|f| f.0)).or_else(|| s.sim.world.ice_floor([x, y, z]).filter(|_| !rides));
     s.player.lid = s.sim.world.ice_lid([x, y, z]).filter(|_| !rides);
-    s.player.update(&s.sim.world, STEP, wet, climbs);
+    s.player.sticks = !rides && s.sim.in_lava([x, y + 0.3, z]);
+    let swims = wet || s.player.sticks;
+    s.player.update(&s.sim.world, STEP, swims, climbs);
     crate::frost::step(s, wet);
     let (x, y, z) = s.player.position();
     let deck = s.sim.bodies.moored.below([x, y, z]).filter(|_| !rides);
@@ -209,7 +211,7 @@ fn simulate(s: &mut crate::state::GameState) {
     if s.vitals.step(
         y - player::EYE_HEIGHT,
         rides || s.player.on_ground(),
-        wet || climbs,
+        swims || climbs,
         submerged,
     ) {
         crate::death::begin(s, s.vitals.dead.unwrap_or_default());
@@ -256,6 +258,7 @@ fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
         for _ in 0..steps {
             simulate(s);
             crate::session::step(s);
+            crate::eruption::feel(s, STEP);
             crate::session::follow(s);
             crate::session::look_at_goals(s);
             crate::session::heed_alarm(s);
@@ -375,6 +378,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
     show_fires(s, [x, y, z], wind, now);
+    crate::eruption::show(s, wind);
     show_feast(s, [x, y, z], wind, now);
     show_breath(s, &others, now);
 }
@@ -601,6 +605,7 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
     s.renderer.under = s.sim.world.is_under(eye);
+    s.renderer.molten = s.sim.world.get_block(player::floor(eye[0]), player::floor(eye[1]), player::floor(eye[2])) == block::LAVA;
     // Another way of drawing: waves and distant shadows come with the card.
     if s.sim.world.sea.fine != s.renderer.shows_waves() {
         s.sim.world.sea.fine = s.renderer.shows_waves();

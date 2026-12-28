@@ -521,6 +521,17 @@ confirmed yet are saved. By hand: a saved world with `survival` and `y` 170 begi
 with a fall; the text, the line in the chat and the number have to appear, and
 Enter or a click leads back to the first place.
 
+## Volcanoes and lava
+
+`--showcase --volcano --hour=16` (requires `scenes`) flies to the nearest volcano
+and wakes it: rumbling, the eruption from above, the side on which lava runs down,
+the view from afar and a lake of lava below. On a slow machine the scene makes
+extra steps, so it stays with the clock.
+
+`forger_volcano` checks where volcanoes stand and what they are made of,
+`forger_lava` how lava flows, cools, burns and meets water, and a whole eruption.
+`forger_net.rs` checks that a guest goes to a volcano and sees it erupt.
+
 ## Hunting
 
 `--showcase --hunt` stands before a herd of deer and boars, draws the bow with the

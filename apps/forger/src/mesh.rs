@@ -213,6 +213,10 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if id == block::SLAG && !block::is_solid(world.seen(wx, wy + 1, wz)) && (wx + wz) % 2 == 0 {
                     torches.push([wx as f32 + 0.5, wy as f32 + 1.1, wz as f32 + 0.5]);
                 }
+                // A lake of it shines from a few places.
+                if id == block::LAVA && wx % 4 == 0 && wz % 4 == 0 && world.seen(wx, wy + 1, wz) == block::AIR {
+                    torches.push([wx as f32 + 0.5, wy as f32 + 1.4, wz as f32 + 0.5]);
+                }
                 if block::fuel(id).is_some_and(|n| n > 0) {
                     torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
                 }
@@ -688,6 +692,8 @@ fn emit_quad(
         2.5
     } else if cell.block_id == block::SLAG {
         2.0
+    } else if cell.block_id == block::LAVA {
+        2.8
     } else {
         FACE_LIGHT[cell.face] * cell.sky()
     };

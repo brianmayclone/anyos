@@ -15,7 +15,7 @@ const EFFORT: usize = 900;
 /// Whether somebody of `tall` cells can stand here.
 pub fn stands(world: &World, at: Cell, tall: i32) -> bool {
     let [x, y, z] = at;
-    on_floor(world, at) && (0..tall).all(|h| !world.is_solid(x, y + h, z))
+    on_floor(world, at) && world.get_block(x, y, z) != block::LAVA && (0..tall).all(|h| !world.is_solid(x, y + h, z))
 }
 
 fn on_floor(world: &World, [x, y, z]: Cell) -> bool {

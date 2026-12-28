@@ -198,7 +198,7 @@ const LAND_1: [u32; 3] = [100400750, 2532587467, 2773023546];
 
 #[test]
 fn the_height_kept_with_a_chunk_is_the_one_of_the_land() {
-    for land in 0..=land::STORY {
+    for land in 0..=land::NEWEST {
         let mut w = World::with_land(42, land);
         let (x0, z0) = w.start;
         let paper = World::with_land(42, land);

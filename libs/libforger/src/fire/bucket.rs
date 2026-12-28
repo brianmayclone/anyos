@@ -30,7 +30,7 @@ fn at(world: &World, p: V3) -> block::Id {
 /// The first water an empty bucket meets.
 pub fn scoops(world: &World, eye: V3, look: V3) -> Option<Cell> {
     let points = (1..=(ARM * 10.0) as i32).map(|i| add(eye, scale(look, i as f32 * 0.1)));
-    let first = points.map(|p| (p, at(world, p))).find(|(_, id)| *id == WATER || is_solid(*id))?;
+    let first = points.map(|p| (p, at(world, p))).find(|(_, id)| matches!(*id, WATER | LAVA) || is_solid(*id))?;
     (first.1 == WATER).then(|| cell(first.0))
 }
 
@@ -41,7 +41,7 @@ pub fn lands(world: &World, eye: V3, look: V3) -> Cell {
     for _ in 0..45 {
         let next = add(p, scale(v, STEP));
         let id = at(world, next);
-        if id == WATER || is_solid(id) {
+        if matches!(id, WATER | LAVA) || is_solid(id) {
             return cell(next);
         }
         p = next;

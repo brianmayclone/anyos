@@ -225,6 +225,9 @@ pub enum ToGuest {
     Arrows { arrows: Vec<Arrow>, draws: Vec<(u32, u8)> },
     /// Cells on fire with the size of the flames, and food on the spits.
     Flames { fire: Vec<(Cell, u8)>, spits: Vec<(Cell, block::Id, u8)> },
+    /// Volcanoes that are awake, by a column of theirs, and for how many
+    /// seconds.
+    Volcanoes(Vec<([i32; 2], f32)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -744,6 +747,14 @@ impl ToGuest {
                 });
                 o.done()
             }
+            Self::Volcanoes(all) => {
+                let mut o = Out::new(42);
+                o.u16(all.len() as u16);
+                all.iter().for_each(|([x, z], age)| {
+                    o.cell([*x, 0, *z]).f32(*age);
+                });
+                o.done()
+            }
             Self::Flames { fire, spits } => {
                 let mut o = Out::new(25);
                 o.u16(fire.len() as u16);
@@ -813,7 +824,7 @@ impl ToGuest {
                 Self::Welcome {
                     id: r.u32()?,
                     seed: r.u32()?,
-                    land: r.u8()?.min(crate::land::STORY),
+                    land: r.u8()?.min(crate::land::NEWEST),
                     survival: r.flag()?,
                     spawn: r.place()?,
                     day_seconds: r.u32()?.clamp(60, 86400),
@@ -967,6 +978,10 @@ impl ToGuest {
                 }).filter(|l| l.len() <= crate::archery::MOST)?,
                 draws: r.list(5, |r| Some((r.u32()?, r.u8()?))).filter(|l| l.len() <= 32)?,
             },
+            42 => Self::Volcanoes(r.list(14, |r| {
+                let [x, _, z] = r.cell()?;
+                Some(([x, z], r.f32().filter(|age| (0.0..1000.0).contains(age))?))
+            }).filter(|l| l.len() <= 16)?),
             25 => Self::Flames {
                 fire: r.list(11, |r| Some((r.cell()?, r.u8()?))).filter(|l| l.len() <= crate::fire::MOST)?,
                 spits: r.list(13, |r| Some((r.cell()?, r.id().filter(|&id| crate::hearth::roasted(id).is_some())?, r.u8()?))).filter(|l| l.len() <= 64)?,
