@@ -48,6 +48,10 @@ shows the way from the double click to the first instruction. In short: `lxe` or
 kernel maps the program and its dynamic linker, builds the first stack and marks the process as
 `LinuxX86_64` or `LinuxI386`. Children of the process keep this mark.
 
+`lxe` waits for the program and passes on its exit status. Output of the program goes to
+the standard output, messages of `lxe` about problems to the error output, so that a pipe
+gets only what the program prints.
+
 ## How a call travels
 
 1. The program executes `syscall`. 32-bit programs use `int 0x80` and enter through

@@ -474,6 +474,8 @@ class Guest:
     def linux_status(self):
         out = self.command("lxe run /opt/missing_test+y", expected_status=1)
         check(b"failed to start" in out and b"missing_test+y" in out, "missing ELF launch")
+        out = self.command("lxe run /opt/missing_test+y 2>/tmp/lxe-errors", expected_status=1)
+        check(b"failed to start" not in out and b"cannot read" not in out, "lxe writes errors to the output")
         # The exec replacement in exitgroup.c exits with 70 + EXEC.
         out = self.command("lxe run /opt/exitgroup replaced", expected_status=75)
         check(b"exited with status 75" in out, "Linux child status")

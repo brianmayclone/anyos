@@ -26,21 +26,23 @@ macro_rules! log_ok {
     };
 }
 
+// Warnings and errors go to the error output, so that a pipe gets only what
+// the program prints.
 macro_rules! log_warn {
     ($($arg:tt)*) => {
-        println!("[WARN]\t{}", alloc::format!($($arg)*))
+        anyos_std::eprintln!("[WARN]\t{}", alloc::format!($($arg)*))
     };
 }
 
 macro_rules! log_error {
     ($($arg:tt)*) => {
-        println!("[ERROR]\t{}", alloc::format!($($arg)*))
+        anyos_std::eprintln!("[ERROR]\t{}", alloc::format!($($arg)*))
     };
 }
 
 macro_rules! log_fatal {
     ($($arg:tt)*) => {
-        println!("[FATAL]\t{}", alloc::format!($($arg)*))
+        anyos_std::eprintln!("[FATAL]\t{}", alloc::format!($($arg)*))
     };
 }
 

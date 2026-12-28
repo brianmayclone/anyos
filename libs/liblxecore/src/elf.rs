@@ -5,7 +5,7 @@ use crate::rootfs::{
     resolve_rootfs_symlink_path, rootfs_for_path,
 };
 use alloc::string::String;
-use anyos_std::{fs, println};
+use anyos_std::fs;
 
 const EI_CLASS: usize = 4;
 const ELFCLASS32: u8 = 1;
@@ -30,19 +30,19 @@ pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str)
     let file = match fs::File::open(&read_path) {
         Ok(file) => file,
         Err(_) => {
-            println!("[ERROR]\t{}: cannot read '{}'", label, path);
+            anyos_std::eprintln!("[ERROR]\t{}: cannot read '{}'", label, path);
             return;
         }
     };
     let Some(info) = inspect_elf(&file) else {
-        println!(
+        anyos_std::eprintln!(
             "[ERROR]\t{}: '{}' is not a supported little-endian x86 ELF binary",
             label, path
         );
         return;
     };
     if info.entry == 0 {
-        println!(
+        anyos_std::eprintln!(
             "[WARN]\t{}: ELF entry point is 0; loader may reject this binary",
             label
         );
@@ -53,8 +53,8 @@ pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str)
         let final_path =
             resolve_rootfs_symlink_path(&rootfs, &resolved).unwrap_or_else(|| resolved.clone());
         if !(path_exists_no_follow(&resolved) || path_exists(&final_path)) {
-            println!("[ERROR]\t{}: missing PT_INTERP {}", label, interp);
-            println!("[ERROR]\t{}: expected interpreter at {}", label, resolved);
+            anyos_std::eprintln!("[ERROR]\t{}: missing PT_INTERP {}", label, interp);
+            anyos_std::eprintln!("[ERROR]\t{}: expected interpreter at {}", label, resolved);
             print_path_probe(label, &resolved);
             print_path_probe(
                 label,

@@ -81,7 +81,11 @@ macro_rules! println {
 fn log_bootstrap_line(message: &str) {
     let action = strip_log_prefix(message);
     let level = classify_log_level(&action);
-    anyos_std::println!("[{}]\t{}", level, action);
+    if level == "OK" {
+        anyos_std::println!("[OK]\t{}", action);
+    } else {
+        anyos_std::eprintln!("[{}]\t{}", level, action);
+    }
 }
 
 fn strip_log_prefix(message: &str) -> String {
@@ -699,7 +703,7 @@ impl InstallProgress<'_> {
         );
         self.finish();
         // Bypass the keyword classifier so the Store gets one ERROR prefix.
-        anyos_std::println!("[ERROR]\tlxe apt: {}", reason);
+        anyos_std::eprintln!("[ERROR]\tlxe apt: {}", reason);
         self.space_error = Some(reason);
         true
     }

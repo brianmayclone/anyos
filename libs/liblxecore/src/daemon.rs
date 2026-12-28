@@ -87,7 +87,7 @@ pub(crate) fn approve(action: Action) -> Result<Approval, String> {
     };
     action.request_for(subject).map_err(|error| {
         if crate::package::REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
-            anyos_std::println!("[ERROR] {}", error);
+            anyos_std::eprintln!("[ERROR] {}", error);
             process::exit(APPROVAL_FAILED);
         }
         String::from(error)
@@ -172,9 +172,9 @@ fn acquire(
                 }
                 if retry_ms == 100 {
                     if response.contains("writer=") {
-                        anyos_std::println!("LXE is updating the Linux environment. Waiting for it to finish.");
+                        anyos_std::eprintln!("LXE is updating the Linux environment. Waiting for it to finish.");
                     } else {
-                        anyos_std::println!("LXE is in use. Close Linux apps to continue.");
+                        anyos_std::eprintln!("LXE is in use. Close Linux apps to continue.");
                     }
                 }
             }
