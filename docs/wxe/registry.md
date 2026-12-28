@@ -52,11 +52,12 @@ and delete through the old handle to return `ERROR_KEY_DELETED` (1018)
 and the new handle to retain the DWORD value 42.
 
 On anyOS 0.6.7900 (`22acbee0c433`), both PE32 and PE32+ failed this test.
-Before recreation the old handle returned 1018 on query. After recreation
-it read 42. Setting the value to 7 and deleting it through the old handle
-both returned success. The final query through the new handle returned
-`ERROR_FILE_NOT_FOUND` (2). The test did not read back the intermediate
-write before deletion. This case is separate from restart persistence.
+The original key held 11. After deletion the old handle returned 1018 on
+query. Once the key was recreated, the old handle read the new value 42.
+Writing 7 through the old handle succeeded. The new handle then read 7
+as a four-byte DWORD. Deleting the value through the old handle also
+succeeded. The new handle then returned `ERROR_FILE_NOT_FOUND` (2).
+This case is separate from restart persistence.
 
 ## Memory
 
