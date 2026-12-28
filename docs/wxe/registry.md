@@ -59,6 +59,23 @@ as a four-byte DWORD. Deleting the value through the old handle also
 succeeded. The new handle then returned `ERROR_FILE_NOT_FOUND` (2).
 This case is separate from restart persistence.
 
+### Enumerating after replacement by a second process
+
+Build both [shared registry probes](../../tests/compat/build-pe-registry-shared.sh).
+In an isolated VM, put them on drive C as `rs64.exe` and `rs32.exe`.
+Run each with its own path as the argument, prefixed with `@`, for
+example `wxe run /system/var/wxe/drive_c/rs64.exe @c:/rs64.exe`.
+The [probe](../../tests/compat/windows_registry_shared.c) uses
+`HKCU\Software\WxeShared\Cursor`. The parent key remains after the test.
+Use a fresh overlay after an interrupted run.
+
+On the same 0.6.7900 baseline, the parent listed A and B. A child of the
+same architecture deleted the key, recreated it with C and D and exited
+with status 0. Both PE32 and PE32+ parents returned 1001. This means
+that repeating index 1 on the old handle returned B, then restarting at
+index 0 on that handle returned C. A fresh handle listed C and D.
+The test requires error 1018 for both calls on the old handle.
+
 ## Memory
 
 At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64

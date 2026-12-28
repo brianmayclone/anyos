@@ -3,6 +3,8 @@
 // must always see a whole value: one type, one size, one text. The first one
 // also hears of changes that another program makes, and of its own.
 // usage: windows_registry_shared.exe OTHER.exe   Exit code 0 if all is right.
+// For #57 pass @OTHER.exe instead, using a path without spaces.
+// The second process replaces a key while the first holds an enumeration cursor.
 #include <stdint.h>
 #define API(type) __declspec(dllimport) type __stdcall
 typedef uint32_t U;
@@ -155,11 +157,59 @@ static void times(uintptr_t h) {
     CHECK(!RegCloseKey(parent) && listed == after);
 }
 
+static uintptr_t make_pair(uintptr_t parent, const W *first, const W *second) {
+    uintptr_t key, child;
+    U made;
+    CHECK(!RegCreateKeyExW(parent, L"Cursor", 0, 0, 0, 0xf003f, 0, &key, &made) && made == 1);
+    CHECK(!RegCreateKeyExW(key, first, 0, 0, 0, 0xf003f, 0, &child, 0) && !RegCloseKey(child));
+    CHECK(!RegCreateKeyExW(key, second, 0, 0, 0, 0xf003f, 0, &child, 0) && !RegCloseKey(child));
+    return key;
+}
+
+static long item(uintptr_t key, U index, W *name) {
+    U n = 16;
+    return RegEnumKeyExW(key, index, name, &n, 0, 0, 0, 0);
+}
+
+static void cursor(uintptr_t parent, const W *program) {
+    W name[16], repeat[16], restart[16];
+    uintptr_t old = make_pair(parent, L"A", L"B");
+    CHECK(!item(old, 0, name) && name[0] == 'A' && !name[1]);
+    CHECK(!item(old, 1, name) && name[0] == 'B' && !name[1]);
+    uintptr_t thread, process = start(program, 'c', &thread);
+    U code;
+    CHECK(!WaitForSingleObject(process, 20000) && GetExitCodeProcess(process, &code) && !code);
+    CloseHandle(process), CloseHandle(thread);
+
+    long again = item(old, 1, repeat);
+    long first = item(old, 0, restart);
+    CHECK(!RegCloseKey(old));
+    uintptr_t fresh;
+    CHECK(!RegOpenKeyExW(parent, L"Cursor", 0, 0x20019, &fresh));
+    CHECK(!item(fresh, 0, name) && name[0] == 'C' && !name[1]);
+    CHECK(!item(fresh, 1, name) && name[0] == 'D' && !name[1]);
+    CHECK(!RegCloseKey(fresh) && !RegDeleteTreeW(parent, L"Cursor"));
+    // Distinguish a cached old name followed by a name from the replacement.
+    if (!again && repeat[0] == 'B' && !repeat[1] && !first && restart[0] == 'C' && !restart[1])
+        ExitProcess(1001);
+    CHECK(again == 1018 && first == 1018);
+}
+
 void mainCRTStartup(void) {
     uintptr_t h;
     CHECK(!RegCreateKeyExW(user, folder, 0, 0, 0, 0xf003f, 0, &h, 0));
     W *p = GetCommandLineW(), *last = p;
     for (; *p; ++p) if (*p == ' ' && p[1] && p[1] != ' ') last = p + 1;
+    if (last[0] == 'c' && !last[1]) {
+        CHECK(!RegDeleteTreeW(h, L"Cursor"));
+        CHECK(!RegCloseKey(make_pair(h, L"C", L"D")));
+        ExitProcess(0);
+    }
+    if (last[0] == '@' && last[1]) {
+        cursor(h, last + 1);
+        CHECK(!RegCloseKey(h));
+        ExitProcess(0);
+    }
     if (last[0] == 'r' && !last[1]) reader(h);
     if (last[0] >= '0' && last[0] < '0' + STEPS && !last[1]) {
         change(h, last[0] - '0');
