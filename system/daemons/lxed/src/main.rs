@@ -74,16 +74,26 @@ fn main() {
     let _moving = moving.then(|| process::Thread::spawn_with_stack(finish_move, 1 << 20, "lxed-home"));
 
     let mut buf = [0u8; 1024];
-    let mut rounds = 0u32;
+    let mut last_tick = anyos_std::sys::uptime_ms();
+    let mut idle_since = last_tick;
     loop {
         if handle_requests(&mut runtime, pipe_id, &mut buf) {
             details.publish(&mut lifecycle, &runtime);
+            idle_since = anyos_std::sys::uptime_ms();
         }
-        rounds = (rounds + 1) % 40;
-        if rounds == 0 {
+        let now = anyos_std::sys::uptime_ms();
+        if now.wrapping_sub(last_tick) >= 1000 {
+            last_tick = now;
             runtime.tick();
         }
-        process::sleep(25);
+        let now = anyos_std::sys::uptime_ms();
+        if runtime.active_runs_len() != 0 || runtime.active_processes_len() != 0
+            || runtime.writer_tid() != 0
+        {
+            idle_since = now;
+        }
+        let remaining = 1000u32.saturating_sub(now.wrapping_sub(last_tick));
+        process::sleep(idle_delay(now.wrapping_sub(idle_since)).min(remaining.max(1)));
     }
 }
 
@@ -93,4 +103,13 @@ fn finish_move() {
 
 fn clean_up() {
     liblxecore::runtime::delete_last_run(&liblxecore::config::LxeConfig::load());
+}
+
+fn idle_delay(quiet_ms: u32) -> u32 {
+    match quiet_ms {
+        0..=1999 => 25,
+        2000..=2249 => 50,
+        2250..=2499 => 100,
+        _ => 150,
+    }
 }

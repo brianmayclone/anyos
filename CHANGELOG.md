@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The [LXE service](tests/services/lxed.md) checks less often when idle and keeps its one-second maintenance schedule (#2532).
+
 - The keyring service [checks less often](tests/services/keyringd.md) after two seconds without requests. It resumes checking every 2 ms after handling a request (#2532).
 
 - If the configuration service starts late, the desktop checks the saved display scale once more before login (#2565).
