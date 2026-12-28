@@ -329,9 +329,13 @@ def sort_input(guest, tree=False):
     guest.key("ret")
     time.sleep(.45)
     guest.enter("oak")
+    guest.wait(b"row undo", 15)
+    guest.key("ctrl-y")
+    guest.wait(b"row redo", 15)
+    guest.key("ctrl-shift-y")
     if f"PASS {case}".encode() not in guest.wait(guest.done, 20):
         raise RuntimeError(f"cell edit failed after sorting in {case}")
-    print(f"PASS guest {case} keyboard selection and cell editing", flush=True)
+    print(f"PASS guest {case} keyboard selection, cell editing, undo and redo", flush=True)
 
 
 def paste_windows(guest):

@@ -266,7 +266,18 @@ static int largeInput(void) {
     return self.rows[row][column.identifier];
 }
 - (void)tableView:(NSTableView *)table setObjectValue:(id)value forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
-    self.rows[row][column.identifier] = value;
+    [self changeItem:self.rows[row] key:column.identifier value:value in:table];
+}
+// Keep model identity across reordering. A row number alone would edit the
+// wrong record if the user sorted the table before choosing Undo.
+- (void)changeItem:(NSMutableDictionary *)item key:(NSString *)key value:(id)value in:(NSTableView *)table {
+    id before = item[key];
+    __weak NSTableView *weakTable = table;
+    [table.undoManager registerUndoWithTarget:self handler:^(SortSource *source) {
+        [source changeItem:item key:key value:before in:weakTable];
+        [weakTable reloadData];
+    }];
+    item[key] = value;
     self.edits++;
 }
 - (NSInteger)outlineView:(NSOutlineView *)outline numberOfChildrenOfItem:(id)item {
@@ -281,8 +292,7 @@ static int largeInput(void) {
     return item[column.identifier];
 }
 - (void)outlineView:(NSOutlineView *)outline setObjectValue:(id)value forTableColumn:(NSTableColumn *)column byItem:(id)item {
-    item[column.identifier] = value;
-    self.edits++;
+    [self changeItem:item key:column.identifier value:value in:outline];
 }
 - (void)outlineView:(NSOutlineView *)outline sortDescriptorsDidChange:(NSArray *)old {
     [self tableView:outline sortDescriptorsDidChange:old];
@@ -301,6 +311,12 @@ static int sortInput(BOOL tree) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [bar addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit;
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    NSApp.mainMenu = bar;
     SortSource *source = [SortSource new];
     source.rows = @[@{@"Name":@"C", @"Count":@2}.mutableCopy, @{@"Name":@"A", @"Count":@10}.mutableCopy,
                     @{@"Name":@"B", @"Count":@2}.mutableCopy];
@@ -346,6 +362,11 @@ static int sortInput(BOOL tree) {
     if (!awaitInput("row keyboard", ^BOOL{ return source.edits == 1; })) return 211;
     if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"oak",@"B"]] ||
         ![source.rows[1][@"Count"] isEqual:@2]) return 212;
+    if (!awaitInput("row undo", ^BOOL{ return source.edits == 2; }) ||
+        ![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"C",@"B"]] || !window.undoManager.canRedo) return 225;
+    if (!awaitInput("row redo", ^BOOL{ return source.edits == 3; }) ||
+        ![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"oak",@"B"]]) return 226;
+    [window.undoManager removeAllActionsWithTarget:source];
     [window close];
     return 0;
 }
