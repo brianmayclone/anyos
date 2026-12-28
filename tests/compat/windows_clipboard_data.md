@@ -118,3 +118,13 @@ returned 20, and a restricted text write left the native file list intact.
 The restricted file writer also left the control text intact. File reads
 returned 20 even without restrictions, so this run cannot establish
 enforcement for file lists. It used the original guest kernel and WXE.
+
+### Mixed formats in a single selection
+
+Prepare native `ptext` and verify native `gtext`. Run Windows `pfilestext`
+(files first), then repeat from preparation with `ptextfiles` (text first).
+Each writer offers both formats in one open/close cycle, then reopens the
+clipboard and checks both local values. After it exits, require native
+`gfiles` to return 0 and `gtext` to return 21. In separate processes of
+each Windows width, require `gfiles` to return 0 and `gtext` to return 20.
+Repeat with each writer width. The desktop holds only one format.

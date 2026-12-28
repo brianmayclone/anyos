@@ -42,19 +42,28 @@ static const Drop drop = {20, 0, 0, 0, 1, FIRST SECOND};
 static const Drop sorted = {20, 0, 0, 0, 1, SECOND FIRST};
 static const W text[] = L"clip2522-control";
 
+// The caller opens and empties the clipboard once per selection.
+static U offer(U format, const void *payload, U size) {
+    H mem = GlobalAlloc(GMEM_MOVEABLE, size);
+    uint8_t *dst = mem ? GlobalLock(mem) : 0;
+    if (!dst) {
+        if (mem) GlobalFree(mem);
+        return 10;
+    }
+    for (U i = 0; i < size; i++) dst[i] = ((const uint8_t *)payload)[i];
+    GlobalUnlock(mem);
+    if (SetClipboardData(format, mem) == mem) return 0;
+    GlobalFree(mem);
+    return 12;
+}
+
 static U transfer(H window, U format, const void *payload, U size, int write) {
     const uint8_t *expected = payload;
     if (write) {
-        H mem = GlobalAlloc(GMEM_MOVEABLE, size);
-        uint8_t *dst = mem ? GlobalLock(mem) : 0;
-        if (!dst) return 10;
-        for (U i = 0; i < size; i++) dst[i] = expected[i];
-        GlobalUnlock(mem);
         if (!OpenClipboard(window)) return 11;
-        int sent = EmptyClipboard() && SetClipboardData(format, mem) == mem;
-        int closed = CloseClipboard();
-        if (!sent) { GlobalFree(mem); return 12; }
-        if (!closed) return 13;
+        U error = EmptyClipboard() ? offer(format, payload, size) : 12;
+        if (!CloseClipboard()) return 13;
+        if (error) return error;
     }
     if (!IsClipboardFormatAvailable(format)) return 20;
     if (!OpenClipboard(window)) return 21;
@@ -72,6 +81,20 @@ static U transfer(H window, U format, const void *payload, U size, int write) {
         }
     }
     return CloseClipboard() ? result : 26;
+}
+
+// Both local formats must remain readable after publishing one desktop item.
+static U mixed(H window, int files_first) {
+    if (!OpenClipboard(window)) return 11;
+    U error = EmptyClipboard() ? 0 : 12;
+    for (int i = 0; !error && i < 2; ++i) {
+        if (i != files_first) error = offer(CF_HDROP, &drop, 20 + sizeof(drop.paths));
+        else error = offer(CF_UNICODETEXT, text, sizeof text);
+    }
+    if (!CloseClipboard()) return 13;
+    if (!error) error = transfer(window, CF_UNICODETEXT, text, sizeof text, 0);
+    if (!error) error = transfer(window, CF_HDROP, &drop, 20 + sizeof(drop.paths), 0);
+    return error;
 }
 
 static int equals(const W *a, const W *b) {
@@ -140,6 +163,8 @@ void entry(void) {
                             0, 0, GetModuleHandleW(0), 0);
     if (!win) ExitProcess(2);
     U code = 1;
+    if (write && equals(mode, L"filestext")) code = mixed(win, 1);
+    if (write && equals(mode, L"textfiles")) code = mixed(win, 0);
     if (equals(mode, L"dib")) code = transfer(win, CF_DIB, dib, sizeof dib, write);
     if (equals(mode, L"files")) code = transfer(win, CF_HDROP, &drop, 20 + sizeof(drop.paths), write);
     if (!write && equals(mode, L"finder")) code = transfer(win, CF_HDROP, &sorted, 20 + sizeof(sorted.paths), 0);
