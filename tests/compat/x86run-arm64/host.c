@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -19,6 +20,7 @@
 enum { BASE = 0x10000000, SPACE = 4 << 20, TASK = BASE + (1 << 20), STACKS = BASE + (3 << 20), STACK = 1 << 16, HOLE = 0x20000000 };
 
 static x86_process *process;
+static x86_config config;
 static uint8_t *const space_end = (uint8_t *)BASE + SPACE;
 static struct task *task = (struct task *)(uintptr_t)TASK;
 static int wide, failed, unaligned;
@@ -286,6 +288,53 @@ static void ended(void) {
     check("threads end after a stop", good && task->result == 999 * 500 + 3000);
 }
 
+/* Faults of one thread while another one takes the code away. */
+static void faults_disturbed(void) {
+    memset(task, 0, sizeof *task);
+    task->rounds = 3000;
+    pthread_t thread;
+    x86_event e;
+    current = start(ODD, 0);
+    other.stop = other.end = 0;
+    pthread_create(&thread, NULL, disturb, NULL);
+    mark();
+    x86_run(current, &e);
+    note_mark();
+    __atomic_store_n(&other.end, 1, __ATOMIC_RELEASE);
+    pthread_join(thread, NULL);
+    end();
+    check("faults while code is forgotten", e.reason == X86_CALL && task->result == 3000);
+}
+
+/* Without memory the translator says so and ends the program, wherever it
+ * needed some. */
+static void no_memory(void) {
+    int ended = 0, told = 0, tries = 0;
+    for (int times = 0; times < 4000; times = times * 2 + 1, tries++) {
+        int text[2], status = 0;
+        char line[200] = "";
+        if (pipe(text)) break;
+        pid_t child = fork();
+        if (!child) {
+            dup2(text[1], 2);
+            mark_memory(times);
+            x86_process *own = x86_process_create(&config);
+            process = own;
+            run(CALLS, 10);
+            _exit(own ? 9 : 8);
+        }
+        close(text[1]);
+        for (size_t size = 0, got; (got = read(text[0], line + size, sizeof line - 1 - size)) > 0 && got < sizeof line;) size += got;
+        close(text[0]);
+        waitpid(child, &status, 0);
+        int enough = WIFEXITED(status) && WEXITSTATUS(status) == 9;
+        ended += enough || !WIFEXITED(status) || WEXITSTATUS(status) != 8;
+        told += enough || strstr(line, "x86run: no memory") != NULL;
+        if (!enough && !strstr(line, "x86run: no memory")) printf("     %d times: status %x, %s\n", times, status, line);
+    }
+    check("no memory left", ended == tries && told == tries);
+}
+
 /* A fault in the translator itself is not one of the guest. */
 static void broken(void) {
     current = start(CALLS, 0);
@@ -357,7 +406,7 @@ int main(int argc, char **argv) {
     sigaction(SIGBUS, &action, NULL);
     sigaction(SIGTRAP, &action, NULL);
     int unordered = argc > 3 && !strcmp(argv[3], "unordered");
-    x86_config config = {.wide = wide, .unordered = unordered, .on_call = on_call, .executable = executable};
+    config = (x86_config) {.wide = wide, .unordered = unordered, .on_call = on_call, .executable = executable};
     if (x86_load(marked(x86_linux()))) return 70;
     process = x86_process_create(&config);
     if (!process) return 4;
@@ -397,8 +446,10 @@ int main(int argc, char **argv) {
     printf("     %llu loads in the wrong order\n", task->result);
     check("no memory is writable and executable", separate());
     wrong_accesses();
+    faults_disturbed();
     ended();
     broken();
+    no_memory();
     check("X18 stays as it was", !lost_marks);
     printf("     looked at in %d faults\n", seen_marks);
     x86_process_destroy(process);
