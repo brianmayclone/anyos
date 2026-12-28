@@ -99,3 +99,22 @@ A second fresh guest with the same versions showed Google's cookie
 notice after submitting a search for `rust`. No results were visible.
 Scrolling the Maps and YouTube notices revealed the buttons to reject
 all, accept all or see more options. No option was selected.
+
+## CSS effect completion in local frames, 2026-12-28
+
+For [#2524](https://github.com/brianmayclone/anyos/issues/2524), a local
+page used a 700 ms timer to start a 350 ms CSS animation and a 350 ms
+opacity transition. Each completion handler filled its own circle and
+added “end” to its label. We opened the same page directly, in a frame
+on the same origin and in a frame on another port. Each run used a fresh
+overlay of anyOS 0.6.7900 (`22acbee0c433`, QEMU, 4 GiB, 1024 × 768).
+
+| Surf bundle | Direct page after 6 seconds | Both frames after 6 seconds |
+| --- | --- | --- |
+| 0.6.7874 | All three circles filled | Only the timer finished. Both CSS circles remained empty. |
+| 0.6.7938 | All three circles filled | All three circles filled. Both CSS end labels appeared. |
+
+Light and dark desktops gave the same results. The host regression also
+checked that the parent stopped scheduling work after the effects ended.
+This comparison used only local pages. Whether the public widget's ring
+had the same cause remains open.

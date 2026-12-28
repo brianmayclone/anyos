@@ -543,17 +543,27 @@ impl LiveFrame {
     }
 
     pub(in crate::js) fn has_pending_js_work(&self) -> bool {
-        self.has_outgoing_messages() || self.page.has_pending_js_work()
+        self.has_outgoing_messages() || self.page.has_pending_js_work() || self.page.has_active_effects()
     }
 
     pub(in crate::js) fn next_timer_delay_ms(&self) -> Option<u64> {
         if self.has_outgoing_messages() || self.page.js_runtime.has_pending_microtasks() {
             return Some(0);
         }
-        self.page.js_runtime.next_timer_delay_ms()
+        let delay = self.page.js_runtime.next_timer_delay_ms();
+        if self.page.has_active_effects() {
+            Some(delay.unwrap_or(u64::MAX).min(u64::from(FRAME_MS)))
+        } else {
+            delay
+        }
     }
 
     pub(in crate::js) fn run_timers(&mut self, delta_ms: u64, max_callbacks: usize) {
+        // Headless frames have no UI tick. Advance existing effects before
+        // callbacks so a new effect cannot inherit a long timer's elapsed time.
+        if self.page.has_active_effects() {
+            self.dirty |= self.page.tick_visual_only(delta_ms);
+        }
         self.dirty |= self.page.run_timers_with_budget(delta_ms, max_callbacks);
         if self.page.take_late() {
             self.layout_pending = true;
@@ -1191,6 +1201,37 @@ mod tests {
         "#,
         )]);
         Box::new(page)
+    }
+
+    #[test]
+    fn child_effects_finish_after_the_last_timer_and_stop_waking_the_parent() {
+        let (mut page, id) = parent();
+        let url = "https://site.test/a/input.html";
+        let mut frame = WebView::new_headless(320, 180);
+        frame.set_url(url);
+        frame.set_html(r#"<style>
+            @keyframes pulse { from {opacity:.4} to {opacity:1} }
+            .on #a {animation:pulse 100ms}
+            #b {opacity:.5;transition:opacity 100ms}
+            .on #b {opacity:1}
+            </style><body><div id=a>A</div><div id=b>B</div><script>
+            document.title = 'ready';
+            document.addEventListener('animationend', () => document.title += 'A');
+            document.addEventListener('transitionend', () => document.title += 'T');
+            setTimeout(() => document.body.className = 'on', 700);
+            </script>"#);
+        assert!(page.attach_child_frame(id, "input.html", url, Box::new(frame)));
+        page.run_timers(700);
+        assert_eq!(page.js_runtime.live_frames[&id].page.get_title().as_deref(), Some("ready"));
+        for _ in 0..12 {
+            let Some(delay) = page.next_js_task_delay_ms() else { break };
+            assert!(delay <= 16);
+            page.run_timers(16);
+        }
+        let title = page.js_runtime.live_frames[&id].page.get_title();
+        assert!(matches!(title.as_deref(), Some("readyAT" | "readyTA")), "{title:?}");
+        assert_eq!(page.next_js_task_delay_ms(), None);
+        assert!(!page.has_pending_js_work());
     }
 
     #[test]

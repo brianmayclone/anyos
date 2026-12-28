@@ -2344,7 +2344,11 @@ impl WebView {
         self.pending_tiles
             || self.mouse_gone.is_some()
             || !self.smooth_scrolls.is_empty()
-            || !self.js_runtime.active_animations.is_empty()
+            || self.has_active_effects()
+    }
+
+    fn has_active_effects(&self) -> bool {
+        !self.js_runtime.active_animations.is_empty()
             || !self.js_runtime.active_transitions.is_empty()
             || !self.js_runtime.active_style_animations.is_empty()
     }
@@ -2920,10 +2924,7 @@ impl WebView {
         }
 
         // ── 2. CSS animations & transitions ──────────────────────────────────────
-        if !self.js_runtime.active_animations.is_empty()
-            || !self.js_runtime.active_transitions.is_empty()
-            || !self.js_runtime.active_style_animations.is_empty()
-        {
+        if self.has_active_effects() {
             if !self.js_runtime.active_style_animations.is_empty() {
                 let style_anim_mutations = self.js_runtime.advance_style_animations(delta_ms);
                 if style_anim_mutations > 0 {
