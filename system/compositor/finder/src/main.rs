@@ -2808,6 +2808,8 @@ fn main() {
     let tc = ui::theme::colors();
 
     // Load sidebar locations from config
+    // The sidebar shows only folders that exist.
+    user_dirs::ensure();
     let locations = load_locations();
     SHOW_HIDDEN.store(finder_schema().read_bool("config/show_hidden").unwrap_or(false), Ordering::Relaxed);
 
@@ -3072,7 +3074,6 @@ fn main() {
     });
 
     // ── Initial load ─────────────────────────────────────────────────────
-    user_dirs::ensure();
     rebuild_sidebar();
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = process::args(&mut args_buf);

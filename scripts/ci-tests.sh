@@ -78,6 +78,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host 
 cargo test --locked --target x86_64-unknown-linux-gnu -p libwxeui --lib
 python3 tests/anycode_git_sign_in.py
 python3 tests/prebuilt.py
+python3 tests/build_rules.py
 python3 tests/assist/closed.py
 python3 tests/place_dll.py
 python3 tests/build_wiki.py

@@ -16,6 +16,8 @@ cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DANYOS_AXE_RUNTIME=OFF -D
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
 # A missing tool only makes CMake leave a part out. Releases need them all.
 python3 scripts/pack_update.py --check build/sysroot
+# A folder that was built before can hold programs older than their sources.
+python3 scripts/check_built.py build
 python3 tests/compat/ntfs_resize_bridge.py build/sysroot/System/libexec/ntfsresize-bridge
 font_header=$(find build/user-target -path '*/libwxecore*/out/font.h' -print -quit)
 test -s "$font_header"

@@ -196,6 +196,7 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/x86_64-anyos.json
     ${KERNEL_RS_SOURCES}
     ${KERNEL_SOURCE_STAMP}
+  DEPFILE ${CMAKE_BINARY_DIR}/kernel/x86_64-anyos/release/anyos_kernel.d
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building kernel with Cargo (x86_64)"
 )
@@ -248,6 +249,7 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/aarch64-anyos.json
     ${KERNEL_RS_SOURCES}
     ${KERNEL_SOURCE_STAMP}
+  DEPFILE ${CMAKE_BINARY_DIR}/kernel/aarch64-anyos/release/anyos_kernel.d
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building kernel with Cargo (AArch64)"
 )

@@ -340,23 +340,12 @@ set(SELFHOST_SYSROOT_DEPS
 # Shared target directory for all user-space Rust programs.
 set(USER_TARGET_DIR "${CMAKE_BINARY_DIR}/user-target")
 
-# Standard library dependencies (used by DLLs/shared libs that still build individually)
+# Standard library dependencies (used by DLLs/shared libs that still build individually).
+# What else a program is made of stands in the list that cargo writes, see DEPFILE.
+file(GLOB_RECURSE STDLIB_RS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/libs/stdlib/src/*.rs)
 set(STDLIB_DEPS
   ${CMAKE_SOURCE_DIR}/libs/stdlib/Cargo.toml
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/lib.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/raw.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/dll.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/process.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/fs.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/sys.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/net.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/ipc.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/io.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/heap.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/anim.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/icons.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/ui/mod.rs
-  ${CMAKE_SOURCE_DIR}/libs/stdlib/src/ui/window.rs
+  ${STDLIB_RS}
   ${CMAKE_SOURCE_DIR}/libs/stdlib/link.ld
   ${CMAKE_SOURCE_DIR}/libs/libheap/Cargo.toml
   ${CMAKE_SOURCE_DIR}/libs/libheap/src/lib.rs
@@ -667,6 +656,7 @@ function(add_dll NAME SRC_DIR)
       ${_DLL_RS}
       ${SRC_DIR}/link.ld
       ${USER_TARGET_JSON}
+    DEPFILE "${DLL_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/${NAME}.d"
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building DLL: ${NAME}"
   )
@@ -699,6 +689,7 @@ function(add_driver NAME SRC_DIR DISPLAY_NAME CATEGORY)
       ${SRC_DIR}/Cargo.toml
       ${_DRV_RS}
       ${KERNEL_TARGET_JSON}
+    DEPFILE "${CMAKE_BINARY_DIR}/drivers/${NAME}/${KERNEL_TARGET_TRIPLE}/release/${NAME}.d"
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building driver: ${DISPLAY_NAME}"
   )
@@ -737,6 +728,7 @@ add_dll(libcompositor ${CMAKE_SOURCE_DIR}/libs/libcompositor)
 set(SHLIB_TARGET_DIR "${CMAKE_BINARY_DIR}/shlib-target")
 function(add_shared_lib NAME SRC_DIR)
   set(LIB_A "${SHLIB_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/lib${NAME}.a")
+  set(LIB_D "${SHLIB_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/lib${NAME}.d")
   set(LIB_SO "${CMAKE_BINARY_DIR}/shlib/${NAME}.so")
   file(GLOB_RECURSE _SL_RS CONFIGURE_DEPENDS "${SRC_DIR}/src/*.rs")
   if(NAME STREQUAL "libgl")
@@ -756,6 +748,7 @@ function(add_shared_lib NAME SRC_DIR)
       ${_SL_RS}
       ${ARGN}
       ${USER_TARGET_JSON}
+    DEPFILE ${LIB_D}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building shared library: ${NAME} (Cargo)"
   )
@@ -781,6 +774,7 @@ endfunction()
 
 function(add_shared_lib_from_manifest NAME MANIFEST_DIR EXPORTS_DIR SOURCE_DIR)
   set(LIB_A "${SHLIB_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/lib${NAME}.a")
+  set(LIB_D "${SHLIB_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/lib${NAME}.d")
   set(LIB_SO "${CMAKE_BINARY_DIR}/shlib/${NAME}.so")
   file(GLOB_RECURSE _SL_RS CONFIGURE_DEPENDS "${SOURCE_DIR}/src/*.rs")
   add_custom_command(
@@ -796,6 +790,7 @@ function(add_shared_lib_from_manifest NAME MANIFEST_DIR EXPORTS_DIR SOURCE_DIR)
       ${SOURCE_DIR}/Cargo.toml
       ${_SL_RS}
       ${USER_TARGET_JSON}
+    DEPFILE ${LIB_D}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building shared library: ${NAME} (Cargo)"
   )
@@ -821,6 +816,7 @@ endfunction()
 set(DRV_TARGET_DIR "${CMAKE_BINARY_DIR}/drv-target")
 function(add_gpu_driver NAME SRC_DIR)
   set(LIB_A "${DRV_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/lib${NAME}.a")
+  set(LIB_D "${DRV_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/lib${NAME}.d")
   set(DRV_FILE "${CMAKE_BINARY_DIR}/drivers/${NAME}.drv")
   file(GLOB_RECURSE _DRV_RS CONFIGURE_DEPENDS "${SRC_DIR}/src/*.rs")
   # Step 1: Cargo -> static archive (.a)
@@ -837,6 +833,7 @@ function(add_gpu_driver NAME SRC_DIR)
       ${_GPU_API}
       ${_DRV_RS}
       ${USER_TARGET_JSON}
+    DEPFILE ${LIB_D}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building GPU driver: ${NAME} (Cargo)"
   )
@@ -957,6 +954,7 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
       ${_LIBZIP_RS}
       ${_LIBTLS_RS}
       ${USER_TARGET_JSON}
+    DEPFILE "${SHLIB_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/liblibhttp.d"
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building shared library: libhttp (Cargo + libtls)"
   )
@@ -1522,6 +1520,7 @@ add_custom_command(
     ${DISPLAYD_SRC_DIR}/src/protocol.rs
     ${DISPLAYD_SRC_DIR}/src/schema.rs
     ${STDLIB_DEPS}
+  DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/displayd.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: displayd"
 )
@@ -1554,6 +1553,7 @@ add_custom_command(
     ${FONTD_SRC_DIR}/src/loader.rs
     ${FONTD_SRC_DIR}/src/protocol.rs
     ${STDLIB_DEPS}
+  DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/fontd.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: fontd"
 )
@@ -1584,6 +1584,7 @@ add_custom_command(
     ${SESSIONHOST_SRC_DIR}/build.rs
     ${SESSIONHOST_RS}
     ${STDLIB_DEPS}
+  DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/sessionhost.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: sessionhost"
 )
@@ -1620,6 +1621,7 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
     ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/transfers.rs
     ${STDLIB_DEPS}
+  DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/desktopd.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: desktopd"
 )
@@ -1649,6 +1651,7 @@ add_custom_command(
     ${CRASHDIALOG_SRC_DIR}/build.rs
     ${CRASHDIALOG_SRC_DIR}/src/main.rs
     ${STDLIB_DEPS}
+  DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/crashdialog.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: crashdialog"
 )
@@ -1705,6 +1708,7 @@ add_custom_command(
     ${DOCK_SRC_DIR}/build.rs
     ${DOCK_RS}
     ${STDLIB_DEPS}
+  DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/dock.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: dock"
 )
