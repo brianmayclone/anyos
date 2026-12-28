@@ -191,6 +191,12 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The matrix probe scales and translates linear and path-gradient brushes,
+then verifies their colors after deleting the source matrix. It compares
+translated DrawString pixels with the original for both bitmap and private
+fonts. On ARM64 a nonidentity world matrix sends bitmap glyphs through
+the outline renderer so the world transform is applied once.
+
 The path-gradient probe moves the center off axis, interpolates distinct
 surround colors on a rectangle, checks equal focus scales and samples a
 three-stop preset at the center and both horizontal half distances.

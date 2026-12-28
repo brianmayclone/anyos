@@ -600,6 +600,48 @@ API int GdipTranslateMatrix(void *, float, float, int);
 API int GdipSetWorldTransform(void *, void *);
 API int GdipResetWorldTransform(void *);
 API int GdipDeleteMatrix(void *);
+API int GdipSetLineTransform(void *, const void *);
+API int GdipSetPathGradientTransform(void *, const void *);
+
+static void brush_matrix(void *g) {
+    const U red = 0xffff0000, blue = 0xff0000ff;
+    RectF box = {0, 0, 24, 16};
+    void *m, *line, *path, *radial;
+    CHECK(384, !GdipCreateMatrix(&m) && !GdipScaleMatrix(m, 2, 1, 1) && !GdipTranslateMatrix(m, 12, 4, 1));
+    CHECK(385, !GdipCreateLineBrushFromRect(&box, red, blue, 0, 0, &line) && !GdipSetLineTransform(line, m));
+    CHECK(386, !GdipCreatePath(0, &path) && !GdipAddPathRectangleI(path, 0, 0, 24, 16));
+    CHECK(387, !GdipCreatePathGradientFromPath(path, &radial) && !GdipDeletePath(path));
+    CHECK(388, !GdipSetPathGradientCenterColor(radial, red) && !GdipSetPathGradientTransform(radial, m));
+    CHECK(389, !GdipDeleteMatrix(m) && !GdipFillRectangleI(g, line, 12, 4, 48, 16));
+    for (int x = 12; x < 60; ++x) {
+        int fade = ((x-12)*255 + 24)/48;
+        CHECK(390, near_channel(pixels[12][x], 16, 255-fade) && near_channel(pixels[12][x], 0, fade));
+    }
+    CHECK(391, !GdipFillRectangleI(g, radial, 12, 4, 48, 16) && pixels[12][36] == red);
+    CHECK(392, near_channel(pixels[12][48], 8, 128) && near_channel(pixels[8][36], 0, 128));
+    CHECK(393, !GdipDeleteBrush(line) && !GdipDeleteBrush(radial));
+}
+
+static void text_matrix(void *g, void *font, void *brush) {
+    RectF box = {2, 1, 60, 26};
+    static U mask[H][PITCH];
+    void *m;
+    const U white = 0xffffffff;
+    CHECK(394, !GdipGraphicsClear(g, white) && !GdipDrawString(g, L"BO8", 3, font, &box, 0, brush));
+    int ink = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            mask[y][x] = pixels[y][x];
+            ink += mask[y][x] != white;
+        }
+    CHECK(395, ink && !GdipCreateMatrix(&m) && !GdipTranslateMatrix(m, 21, 8, 1));
+    CHECK(396, !GdipSetWorldTransform(g, m) && !GdipDeleteMatrix(m));
+    CHECK(397, !GdipGraphicsClear(g, white) && !GdipDrawString(g, L"BO8", 3, font, &box, 0, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            CHECK(398, pixels[y][x] == (x < 21 || y < 8 ? white : mask[y-8][x-21]));
+    CHECK(399, !GdipResetWorldTransform(g));
+}
 
 static void transformed(void *g, void *brush, void *pen) {
     U src[2][4] = {{0xff102030,0xff405060,0xff708090,0},
@@ -904,6 +946,7 @@ static void private_fonts(void) {
     CHECK(284, ink > 100 && !GdipGraphicsClear(g, 0xffffffff) && !GdipFillPath(g, brush, path));
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < PITCH; ++x) CHECK(285, mask[y][x] == pixels[y][x]);
+    text_matrix(g, small, brush);
     private_wrap(g, small, brush);
     CHECK(302, !GdipDeleteFont(small));
     CHECK(286, !GdipDeletePath(path) && !GdipDeleteBrush(brush) && !GdipDeleteGraphics(g) && !GdipDisposeImage(image));
@@ -953,6 +996,8 @@ void mainCRTStartup(void) {
             else CHECK(113, pixels[y][x] == (x < W ? 0xff000000u : 0));
         }
     CHECK(114, ink > 10);
+    brush_matrix(g);
+    text_matrix(g, font, brush);
     outlines(g, font, family, brush);
     layout(g, font, brush);
     CHECK(115, !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));
