@@ -5,14 +5,7 @@
 use anyos_std::{fs, println, process, sys};
 anyos_std::entry!(main);
 
-#[path = "../../apps/devicemanager/src/drivers.rs"]
-mod drivers;
-#[path = "../../apps/devicemanager/src/model.rs"]
-mod model;
-
-fn t(en: &'static str, _: &'static str) -> &'static str {
-    en
-}
+use libdevices::{drivers, model};
 
 static RESULT: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
 fn activate() {

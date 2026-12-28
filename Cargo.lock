@@ -1200,9 +1200,9 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libdevices",
  "libgpu",
  "libinf",
- "libtls",
 ]
 
 [[package]]
@@ -2107,6 +2107,15 @@ name = "libdesktop"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+]
+
+[[package]]
+name = "libdevices"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libinf",
+ "libtls",
 ]
 
 [[package]]
@@ -3587,6 +3596,7 @@ dependencies = [
  "libanyui_client",
  "libaxe",
  "libconf_schema",
+ "libdevices",
  "libdisplay_client",
  "libimage_client",
  "libkeyring",
@@ -3893,6 +3903,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libcab",
+ "libdevices",
  "libhttp_client",
  "libinf",
  "libtls",

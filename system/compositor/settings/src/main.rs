@@ -36,15 +36,13 @@ mod single_window;
 #[allow(dead_code)]
 #[path = "../../../../apps/devicemanager/src/icons.rs"]
 mod icons;
-#[allow(dead_code)]
-#[path = "../../../../apps/devicemanager/src/model.rs"]
-mod model;
 #[path = "../../../daemons/rdpd/src/config.rs"]
 mod rdp_config;
 mod types;
 mod zone_map;
 mod zone_picker;
 
+use libdevices::model;
 use types::*;
 
 anyos_std::entry!(main);

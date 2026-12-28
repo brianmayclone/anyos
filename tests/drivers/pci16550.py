@@ -27,7 +27,8 @@ def main():
     out = args.output = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     disk = out / "driver.qcow2"
-    tool = build_probe(out, base / "buildsystem/anyelf", Path(__file__).with_suffix(".rs"), "uartcheck")
+    tool = build_probe(out, base / "buildsystem/anyelf", Path(__file__).with_suffix(".rs"), "uartcheck",
+                       ["libdevices"])
     build = out / "build"
     subprocess.run(["bash", ROOT / "drivers/serial/pci16550/build.sh", build, "local" if args.folder else args.version], check=True)
     pkg = out / "test-catalog"

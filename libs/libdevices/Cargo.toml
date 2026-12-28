@@ -1,0 +1,10 @@
+[package]
+name = "libdevices"
+version = "0.1.0"
+edition = "2021"
+description = "Devices of this computer and the driver packages for them. See docs/device-manager.md"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libinf = { path = "../libinf" }
+libtls = { path = "../libtls" }
