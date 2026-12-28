@@ -207,10 +207,12 @@ the region, it compares clip visibility with the filled bitmap on a grid.
 The ARM64 virtual printer accepts `CreateDCW(L"WINSPOOL", L"anyOS EMF", 0, 0)`.
 StartDocW requires an explicit new output filename in DOCINFOW and no
 datatype or flags. StartPage records one A4 page at 96 dpi. Select drawing
-objects after StartPage. EndPage seals the EMF in memory and EndDoc writes
-it with CREATE_NEW. The probe checks invalid transitions, abort, an occupied
-filename and playback of the saved rectangle into a DIB. Multiple pages,
-physical devices, DEVMODE options and spooling are unsupported.
+objects after StartPage. EndPage seals each EMF in memory. EndDoc reserves
+up to 64 new files with CREATE_NEW before writing. Page one uses the given
+name and subsequent pages append .2.emf, .3.emf and so on. The probe checks
+invalid transitions, abort, collision on page two, rollback of the first
+file and playback of both pages into a DIB. Physical devices, DEVMODE
+options and spooling are unsupported.
 
 The ARM64-only GdipAddPathString and GdipAddPathStringI exports trace
 closed polygon contours around the existing GDI bitmap glyphs at the

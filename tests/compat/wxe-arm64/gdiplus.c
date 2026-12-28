@@ -259,12 +259,35 @@ static void print_page(void *target, U *dst, const int *frame) {
     void *brush = CreateSolidBrush(0xff), *old = SelectObject(dc, brush);
     CHECK(311, brush && old && Rectangle(dc, 100, 100, 700, 1000));
     CHECK(312, SelectObject(dc, old) == brush && DeleteObject(brush));
-    CHECK(313, EndPage(dc) > 0 && StartPage(dc) < 0 && EndDoc(dc) > 0 && DeleteDC(dc));
+    CHECK(313, EndPage(dc) > 0 && StartPage(dc) > 0 && EndDoc(dc) < 0);
+    uint16_t second[260];
+    unsigned len = 0;
+    while (name[len]) ++len;
+    CHECK(371, len + 6 < 260);
+    for (unsigned i = 0; i < len; ++i) second[i] = name[i];
+    for (unsigned i = 0; i <= 6; ++i) second[len+i] = L".2.emf"[i];
+    brush = CreateSolidBrush(0xff00);
+    old = SelectObject(dc, brush);
+    CHECK(372, brush && old && Rectangle(dc, 100, 100, 700, 1000));
+    CHECK(373, SelectObject(dc, old) == brush && DeleteObject(brush));
+    CHECK(374, EndPage(dc) > 0 && EndDoc(dc) > 0);
     void *emf = GetEnhMetaFileW(name);
     CHECK(314, emf && DeleteFileW(name));
     for (int i = 0; i < W * H; ++i) dst[i] = 0xffffff;
     CHECK(315, PlayEnhMetaFile(target, emf, frame) && DeleteEnhMetaFile(emf));
     CHECK(316, (dst[H / 2 * W + W / 2] & 0xffffff) == 0xff0000 && dst[0] == 0xffffff);
+    // Page two still exists. A collision there must leave its green
+    // rectangle intact and roll back the new empty first file.
+    CHECK(375, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && EndPage(dc) > 0);
+    CHECK(376, StartPage(dc) > 0 && EndPage(dc) > 0 && EndDoc(dc) < 0);
+    CHECK(377, !DeleteFileW(name));
+    emf = GetEnhMetaFileW(second);
+    CHECK(378, emf && DeleteFileW(second));
+    CHECK(379, PlayEnhMetaFile(target, emf, frame) && DeleteEnhMetaFile(emf));
+    CHECK(380, (dst[H / 2 * W + W / 2] & 0xffffff) == 0x00ff00);
+    CHECK(381, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && EndPage(dc) > 0);
+    CHECK(382, StartPage(dc) > 0 && AbortDoc(dc) > 0 && DeleteDC(dc));
+    CHECK(383, !DeleteFileW(name) && !DeleteFileW(second));
 }
 
 
