@@ -509,7 +509,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     );
     obj.properties.insert(
         String::from("body"),
-        Property::accessor(Some(native_fn("get body", doc_get_body)), None),
+        Property::accessor(Some(native_fn("get body", body::get)), Some(native_fn("set body", body::set))),
     );
     obj.properties.insert(
         String::from("head"),
@@ -651,16 +651,6 @@ fn doc_get_document_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Null
 }
 
-fn doc_get_body(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        if let Some(body_id) = dom.find_body() {
-            return element::make_element(vm, body_id as i64);
-        }
-    }
-    JsValue::Null
-}
-
 fn title_element(vm: &mut Vm, head: &JsValue) -> Option<JsValue> {
     let children = element::read_all_child_ids(vm, element::extract_node_id_pub(head));
     children.into_iter().find(|&id| super::read_tag_name(vm, id).eq_ignore_ascii_case("title"))
@@ -708,12 +698,13 @@ fn doc_get_head(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn doc_get_active_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let active = super::element::components::retarget_focus(vm, None);
-    if active.is_null() { doc_get_body(vm, &[]) } else { active }
+    if active.is_null() { body::get(vm, &[]) } else { active }
 }
 
 pub(super) mod stylesheets;
 pub(super) mod query;
 pub(super) mod named;
+mod body;
 use query::Query;
 
 // Resolve the first connected base against the document URL. Keep a relative
