@@ -6,6 +6,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, process, sys};
 use libconf::RegistryScope;
 use libconf::{ConfClient, ConfError, ConfTarget, ConfValue, NodeKind};
+pub use schedule::words;
 use schedule::Result;
 
 const JOBS: &str = "jobs/wxe/tasks";
@@ -158,8 +159,8 @@ fn show(task: &Value) {
     );
 }
 
-fn execute(raw: &str) -> Result<()> {
-    let args = schedule::words(raw)?;
+fn execute(args: Result<Vec<String>>) -> Result<()> {
+    let args = args?;
     let op = args
         .first()
         .ok_or("Expected /Create, /Query, /Change, /Run or /Delete")?
@@ -302,8 +303,8 @@ fn execute(raw: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn command(raw: &str) -> u32 {
-    match execute(raw) {
+pub fn command(args: Result<Vec<String>>) -> u32 {
+    match execute(args) {
         Ok(()) => 0,
         Err(msg) => {
             anyos_std::println!("schtasks: {}", msg);

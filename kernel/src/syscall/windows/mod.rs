@@ -3376,8 +3376,8 @@ pub(crate) fn normalize_module_name(name: &str) -> String {
 // scheduling and command parsing in the calling user's WXE process.
 fn scheduled_task_command(tail: u64) -> u64 {
     let Some(line) = read_user_utf16_z(tail, 256) else { return 87 };
-    let args = alloc::format!("wxe schtasks {}", line);
-    if args.len() > 255 || line.contains(['\r', '\n']) {
+    let args = alloc::format!("wxe --schtasks {}", line);
+    if line.contains(['\r', '\n']) {
         return 87;
     }
     run_tool(&args)

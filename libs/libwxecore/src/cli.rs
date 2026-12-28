@@ -894,10 +894,13 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> Option<u32> {
 }
 
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
-    let result = inspect_file(native_path);
-    let Ok(pe) = result else {
-        log_error!("wxe run: invalid or unsupported PE header");
-        return None;
+    let pe = match inspect_file(native_path) {
+        Ok(pe) => pe,
+        Err(problem) => {
+            let found = crate::rootfs::path_exists(native_path);
+            log_error!("wxe run: {}: {}", native_path, if found { problem } else { "there is no such file" });
+            return None;
+        }
     };
     if !pe.launchable_tier0() {
         log_error!(
