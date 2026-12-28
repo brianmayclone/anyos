@@ -16,6 +16,7 @@
 #include <jni.h>
 #include <link.h>
 #include <memory>
+#include <malloc.h>
 #include <pthread.h>
 #include <string_view>
 #include <sys/epoll.h>
@@ -577,6 +578,16 @@ const std::unordered_map<std::string_view, Special> table = {
   {"mprotect", [](Thread& t) { t.x(0, protect(t.x(0), t.x(1), t.x(2))); }},
   {"munmap", [](Thread& t) { t.x(0, unmap(t.x(0), t.x(1))); }},
 
+  // A handler may bring new code, and translating it takes memory, too. It must
+  // not begin while this thread is inside of the allocator.
+  {"malloc", [](Thread& t) { const SignalsWait wait; t.x(0, n(malloc(t.x(0)))); }},
+  {"calloc", [](Thread& t) { const SignalsWait wait; t.x(0, n(calloc(t.x(0), t.x(1)))); }},
+  {"realloc", [](Thread& t) { const SignalsWait wait; t.x(0, n(realloc(p<void>(t.x(0)), t.x(1)))); }},
+  {"free", [](Thread& t) { const SignalsWait wait; free(p<void>(t.x(0))); }},
+  {"memalign", [](Thread& t) { const SignalsWait wait; t.x(0, n(memalign(t.x(0), t.x(1)))); }},
+  {"aligned_alloc", [](Thread& t) { const SignalsWait wait; t.x(0, n(aligned_alloc(t.x(0), t.x(1)))); }},
+  {"posix_memalign", [](Thread& t) { const SignalsWait wait; t.x(0, posix_memalign(p<void*>(t.x(0)), t.x(1), t.x(2))); }},
+
   {"sigaction", [](Thread& t) { t.x(0, set_action(t.x(0), p<struct sigaction>(t.x(1)), p<struct sigaction>(t.x(2)))); }},
   {"sigaction64", [](Thread& t) { t.x(0, set_action(t.x(0), p<struct sigaction>(t.x(1)), p<struct sigaction>(t.x(2)))); }},
   {"signal", [](Thread& t) {
@@ -779,17 +790,16 @@ void take_context(Thread& t, const GuestContext* c) {
 bool has_handler(int s) { return handlers[s].sa_handler != SIG_DFL && handlers[s].sa_handler != SIG_IGN; }
 }  // namespace
 
-// The kernel blocks signals only while the native handler runs. One that is
-// answered later has to do that itself, or handlers pile up on their stack.
-void block_for_handler(GuestContext* c, int s, const struct sigaction& action) {
-  const u64 mask = blocked_by(s, action);
-  syscall(SYS_rt_sigprocmask, SIG_BLOCK, &mask, &c->mask, sizeof mask);
+// No other signal may come while registers are saved or taken back: its handler
+// would use the same place of the stack, and what it changes would be lost.
+u64 block_all() {
+  const u64 all = without_faults(~u64{0});
+  u64 before = 0;
+  syscall(SYS_rt_sigprocmask, SIG_SETMASK, &all, &before, sizeof all);
+  return before;
 }
 
-void unblock_after_handler(const GuestContext* c) {
-  const u64 mask = without_faults(c->mask);
-  syscall(SYS_rt_sigprocmask, SIG_SETMASK, &mask, nullptr, sizeof mask);
-}
+void set_blocked(u64 mask) { syscall(SYS_rt_sigprocmask, SIG_SETMASK, &mask, nullptr, sizeof mask); }
 
 // While the thread is in a native function, or later, between two blocks and
 // without info.
@@ -799,12 +809,18 @@ void deliver_signal(Thread& t, int s, void* info) {
   if (action.sa_flags & SA_RESETHAND) handlers[s].sa_handler = SIG_DFL;
   siginfo_t made{};
   made.si_signo = s;
+  // The kernel blocks signals only while the native handler runs. One that is
+  // answered later has to do that itself, or handlers pile up on their stack.
+  const u64 before = block_all();
   GuestContext* c = put_context(t, action, info ? *static_cast<siginfo_t*>(info) : made);
-  if (!info) block_for_handler(c, s, action);
+  if (!info) c->mask = before;
+  set_blocked(info ? before : before | blocked_by(s, action));
   const u64 args[] = {static_cast<u64>(s), t.x(A64_SP), n(c)};
   call_guest(n(p<void>(reinterpret_cast<u64>(action.sa_sigaction))), args, 3);
+  block_all();
+  const u64 after = without_faults(c->mask);
   take_context(t, c);
-  if (!info) unblock_after_handler(c);
+  if (!info) set_blocked(after);  // else the kernel does it
 }
 
 bool handles_fault(int s) { return has_handler(s); }
@@ -814,22 +830,26 @@ void enter_fault_handler(Thread& t) {
   const struct sigaction action = handlers[s];
   if (action.sa_flags & SA_RESETHAND) handlers[s].sa_handler = SIG_DFL;
   const auto& info = *reinterpret_cast<const siginfo_t*>(t.fault_info);
+  const u64 before = block_all();
   GuestContext* c = put_context(t, action, info);
   c->fault_address = n(info.si_addr);
-  block_for_handler(c, s, action);
+  c->mask = before;
   t.in_fault = !(action.sa_flags & SA_NODEFER);
   t.x(0, s);
   t.x(1, t.x(A64_SP));
   t.x(2, n(c));
   t.x(30, signal_return);
   t.x(A64_PC, reinterpret_cast<u64>(action.sa_sigaction));
+  set_blocked(before | blocked_by(s, action));
 }
 
 void leave_fault_handler(Thread& t) {
+  block_all();
   t.in_fault = false;
   const auto* c = p<GuestContext>(t.x(A64_SP) + sizeof(siginfo_t));
+  const u64 after = without_faults(c->mask);
   take_context(t, c);
-  unblock_after_handler(c);
+  set_blocked(after);
 }
 
 bool processor_register(Thread& t, u32 instruction) {

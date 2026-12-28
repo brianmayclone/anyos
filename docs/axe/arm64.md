@@ -190,6 +190,8 @@ They needed the following additions:
   A signal that arrives in translated code waits for the end of the block. The
   signals its handler wants blocked are then blocked by the bridge, or handlers
   would pile up until the signal stack is full.
+  Signals also wait while the thread holds a lock of the bridge or is in `malloc`,
+  because the handler may need both, and while its registers are saved or taken back.
 - The child of `vfork` shares the memory of its parent, and with it the registers of
   the translated code. `vfork` is therefore a `fork`. Python uses it to start programs.
 - Apps may bring ARM64 programs and start them as processes. `libaxe.so` notices this
