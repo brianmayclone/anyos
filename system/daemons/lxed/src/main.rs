@@ -23,6 +23,9 @@ fn main() {
         return;
     }
 
+    // Whoever starts lxed can be in a folder that lxed waits for.
+    anyos_std::fs::chdir("/");
+
     let mut lifecycle = ServiceLifecycle::connect("lxed").ok();
     if let Some(lifecycle) = lifecycle.as_mut() {
         let _ = lifecycle.notify_starting();
