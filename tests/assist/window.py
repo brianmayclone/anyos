@@ -197,8 +197,9 @@ def exercise(guest, socket, desk, folder, crash):
 
 
 @contextmanager
-def developer(folder, firebase=None, more=()):
-    """The desk and a relay for it. Returns the address of the desk."""
+def developer(folder, firebase=None, more=(), started=None):
+    """The desk and a relay for it. Returns the address of the desk. The last
+    process in `started` is the desk, others that are added end with it."""
     folder.mkdir()
     secret, address = firebase or folder / "secret", "firebase"
     if not firebase:
@@ -207,7 +208,7 @@ def developer(folder, firebase=None, more=()):
     claude = folder / "claude"  # only so that there is a key for its tools
     claude.write_text("#!/bin/sh\nexec sleep 600\n")
     claude.chmod(0o700)
-    started = []
+    started = [] if started is None else started
     try:
         if not firebase:
             relay, _ = program("python3", SOURCE / "tests/assist/relay.py", "--port", 8894, "--secret", "desk")

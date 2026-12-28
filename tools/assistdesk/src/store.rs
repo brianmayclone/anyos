@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use libassist::end::valid_run;
 use serde_json::{json, Value};
 
 use crate::work::Work;
@@ -41,6 +42,8 @@ pub struct Saved {
     pub own: [u8; 32],
     /// Key of the other side and the place of the visit.
     pub paired: Option<([u8; 32], [u8; 16])>,
+    /// The newest connection.
+    pub run: Option<String>,
     /// Why it is over.
     pub over: Option<String>,
     /// The developer allowed the session to try drivers there.
@@ -53,7 +56,7 @@ impl Saved {
         json!({
             "id": self.id, "ticket": self.ticket, "note": self.note, "made": self.made, "until": self.until,
             "begun": self.begun, "wrong": self.wrong, "own": hex(&self.own), "over": self.over, "drivers": self.drivers, "work": self.work.json(),
-            "theirs": self.paired.map(|p| hex(&p.0)), "place": self.paired.map(|p| hex(&p.1)),
+            "theirs": self.paired.map(|p| hex(&p.0)), "place": self.paired.map(|p| hex(&p.1)), "run": self.run,
         })
     }
     fn parse(v: &Value) -> Option<Self> {
@@ -72,6 +75,7 @@ impl Saved {
             wrong: v["wrong"].as_u64()? as u32,
             own: unhex(v["own"].as_str()?)?,
             paired,
+            run: text("run").filter(|r| valid_run(r)),
             over: text("over"),
             drivers: v["drivers"] == true,
             work: Work::parse(&v["work"]),

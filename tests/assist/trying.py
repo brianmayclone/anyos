@@ -5,7 +5,9 @@ computer, which starts again by itself without it.
 
 --case starting ends the visit while a driver still starts, --case stays with a
 driver that does not go. Nobody can sign in before the first is unloaded, and
-with the second not before a restart. --case power cuts the power while a driver
+with the second not before a restart. --case here ends it with the button in the
+window, --case time with a ticket that runs out. --case faults has drivers that
+report an error, hang, and crash after their start or while they go. --case power cuts the power while a driver
 runs, and tests a driver for graphics in one start.
 
 --image as for window.py with the test relay, for --case power also with a file
@@ -63,6 +65,9 @@ DMA = """uint32_t command;
 	if (command & 4)
 		return -5;
 	ak_pci_write(&card, 4, 2, command | 4);"""
+
+
+CRASH = "*(volatile int *)0xdead000000000000 = 1;"
 
 
 def until(what, done, seconds=40):
@@ -169,6 +174,102 @@ def power(guest, qmp, desk, folder):
     check(b"goes on" not in guest.log.read_bytes()[start:], "the visit goes on")
 
 
+def state_of(desk):
+    with urllib.request.urlopen(desk + "/api/state", timeout=10) as answer:
+        return json.load(answer)["visits"][0]
+
+
+def faults(guest, qmp, desk, folder):
+    """None of these drivers may end the visit or keep the next one away."""
+    ticket, tool, edu = connect(guest, qmp, desk, folder, "faults")
+
+    def write(name, text):
+        check(tool("write_source", driver=name, file="driver.c", text=text) == "written", "not written")
+
+    def wait(name, wanted):
+        until(f"{name} is not {wanted}", lambda: f"{name}\t{wanted}" in tool("status"))
+
+    def again(name, start):
+        until("does not go on", lambda: b"driver visit: goes on, 4 more restarts" in guest.log.read_bytes()[start:], 120)
+        until("not connected again", lambda: (v := state_of(desk))["connected"] and v["crashed"] == name
+              and "no driver loaded" in tool("status"), 120)
+
+    good = DRIVER.replace("CRASH", "")
+    # An error is told, and the corrected driver has the same name.
+    write("error", DRIVER.replace("CRASH", "ak_unmap((void *)regs, 4096); return -5;"))
+    check(tool("try_driver", driver="error", device=edu[0]).startswith("done"), "the driver was refused")
+    until("no error", lambda: "error\tfailed" in tool("status") or "error\tunloaded" in tool("status"))
+    check("-5" in tool("status"), "the error is not told")
+    tool("unload", driver="error")
+    write("error", good)
+    check(tool("try_driver", driver="error", device=edu[0]).startswith("done"), "the corrected driver was refused")
+    wait("error", "running")
+
+    # After its start, in a thread of its own
+    late = good.replace("int anyos_module_init", f"static void late(void *arg)\n{{\n\t(void)arg;\n\tak_sleep_us(4000000);\n\t{CRASH}\n}}\nint anyos_module_init", 1)
+    write("late", late.replace("\treturn 0;", "\tak_thread(late, 0);\n\treturn 0;", 1))
+    start = len(guest.log.read_bytes())
+    check(tool("try_driver", driver="late", device=edu[1]).startswith("done"), "the driver was refused")
+    again("late", start)
+
+    # While it goes
+    write("leaving", good.replace("\tak_unmap((void *)regs, 4096);\n\treturn 0;", f"\t{CRASH}\n\treturn 0;"))
+    check(tool("try_driver", driver="leaving", device=edu[0]).startswith("done"), "the driver was refused")
+    wait("leaving", "running")
+    start = len(guest.log.read_bytes())
+    tool("unload", driver="leaving")
+    again("leaving", start)
+
+    # It never comes back from its start. The developer restarts the computer.
+    write("hanging", DRIVER.replace("CRASH", 'for (;;) __asm__ volatile("pause");'))
+    check(tool("try_driver", driver="hanging", device=edu[0]).startswith("done"), "the driver was refused")
+    wait("hanging", "starting")
+    check("still starting" in tool("try_driver", driver="error", device=edu[1]), "another driver beside it")
+    tool("unload", driver="hanging")
+    start = len(guest.log.read_bytes())
+    check(tool("restart") == "done", "no restart")
+    again(None, start)
+    check(tool("try_driver", driver="error", device=edu[0]).startswith("done"), "no driver after all that")
+    wait("error", "running")
+
+
+def over(guest, qmp, desk, folder, case, started, command):
+    """A visit ends while a driver runs: it goes, and the sign-in follows."""
+    ticket, tool, edu = connect(guest, qmp, desk, folder, case)
+    check(tool("write_source", driver=case, file="driver.c", text=DRIVER.replace("CRASH", "")) == "written", "not written")
+    check(tool("try_driver", driver=case, device=edu[0]).startswith("done"), "the driver was refused")
+    until("not running", lambda: f"{case}\trunning" in tool("status"))
+    if case == "here":
+        with pointer(guest, qmp) as mouse:
+            mouse(PRIMARY, "left-down", "left-up")
+        guest.wait(rb"driver visit: over", 40)
+        until("the desk does not know the end", lambda: state_of(desk)["over"] == "ended there")
+    else:
+        # The desk starts again with a ticket that has half a minute left.
+        started[-1].kill()
+        started[-1].wait()
+        file = folder / "tickets" / f"{ticket['id']}.json"
+        saved = json.loads(file.read_text())
+        saved["until"] = int(time.time() * 1000) + 30_000
+        file.write_text(json.dumps(saved))
+        process, desk = program(*command)
+        started.append(process)
+        until("not connected again", lambda: state_of(desk)["connected"], 25)
+        check(b"driver visit: over" not in guest.log.read_bytes(), "over too early")
+        guest.wait(rb"driver visit: over", 60)
+        until("the desk does not know why", lambda: state_of(desk)["over"] == "time")
+    log = guest.log.read_bytes()
+    check(f"Module {case}: unloaded".encode() in log, "the driver is still there")
+    check(b"a driver stays" not in log, "it did not go")
+    guest.key("alt-f4")
+    guest.wait_login_ready()
+    start = len(guest.log.read_bytes())
+    cut(qmp)
+    starts(guest)
+    guest.wait_login_ready()
+    check(b"goes on" not in guest.log.read_bytes()[start:], "the visit goes on")
+
+
 def ending(guest, qmp, desk, folder, case):
     ticket, tool, edu = connect(guest, qmp, desk, folder, case)
     text = DRIVER.replace("CRASH", "ak_sleep_us(5000000);" if case == "starting" else "")
@@ -224,7 +325,7 @@ def exercise(guest, qmp, desk, folder):
     disk = next(line.split()[0] for line in devices.splitlines() if " 0106" in line)
     check("kind of device" in tool("try_driver", driver="first", device=disk), "a driver for a disk")
 
-    write("crashing", "*(volatile int *)0xdead000000000000 = 1;")
+    write("crashing", CRASH)
     tool("try_driver", driver="crashing", device=edu[0])
     guest.wait(rb"driver visit: the computer stopped and starts again", 30)
     time.sleep(3)
@@ -248,7 +349,7 @@ def exercise(guest, qmp, desk, folder):
 def main():
     cli = parser()
     cli.add_argument("--key", type=Path, required=True)
-    cli.add_argument("--case", choices=("main", "starting", "stays", "power"), default="main")
+    cli.add_argument("--case", choices=("main", "starting", "stays", "here", "time", "faults", "power"), default="main")
     args = cli.parse_args()
     out = args.output = args.output.resolve()
     out.mkdir(parents=True)
@@ -258,7 +359,9 @@ def main():
         signer, line = program(SIGNER, "--key", args.key, "--project", SOURCE, "--socket", Path(short) / "s", "--work", out / "signer")
         try:
             check(line == "ready", "no signer")
-            with developer(out / "desk", more=("--signer", Path(short) / "s", "--project", SOURCE)) as desk:
+            more, started = ("--signer", Path(short) / "s", "--project", SOURCE), []
+            with developer(out / "desk", more=more, started=started) as desk:
+                command = started[-1].args
                 qmp = str(out / "qmp")
                 with boot(args, args.image, qmp=qmp, online=True, standard_user=True, fresh=True) as guest:
                     try:
@@ -266,6 +369,10 @@ def main():
                             exercise(guest, qmp, desk, out / "desk")
                         elif args.case == "power":
                             power(guest, qmp, desk, out / "desk")
+                        elif args.case == "faults":
+                            faults(guest, qmp, desk, out / "desk")
+                        elif args.case in ("here", "time"):
+                            over(guest, qmp, desk, out / "desk", args.case, started, command)
                         else:
                             ending(guest, qmp, desk, out / "desk", args.case)
                     except Exception:
