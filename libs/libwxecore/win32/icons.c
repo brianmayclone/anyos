@@ -903,6 +903,23 @@ static int display_icon(uintptr_t window, uintptr_t handle) {
     release(i);
     return ok;
 }
+// The first icon in the file of the program, for main windows without one.
+// The Dock would show a general picture otherwise.
+typedef int(__stdcall *EachName)(uintptr_t, const u16 *, const u16 *, intptr_t);
+DISPATCH_IMPORT int __stdcall EnumResourceNamesW(uintptr_t, const u16 *, EachName, intptr_t);
+DISPATCH_IMPORT uintptr_t __stdcall GetModuleHandleW(const u16 *);
+static int __stdcall first_icon(uintptr_t module, const u16 *type, const u16 *name, intptr_t found) {
+    (void)type;
+    *(uintptr_t *)found = LoadIconW(module, name);
+    return 0;
+}
+static uintptr_t program_icon(void) {
+    const u32 error = GetLastError(); // creating a window does not report this search
+    uintptr_t icon = 0;
+    EnumResourceNamesW(GetModuleHandleW(NULL), (const u16 *)14, first_icon, (intptr_t)&icon);
+    SetLastError(error);
+    return icon;
+}
 // A task belongs to the native window host. It need not have an HICON.
 #ifndef _M_IX86
 DISPATCH_IMPORT int WxeWindowProgress(uintptr_t, u32, u32);
@@ -918,10 +935,14 @@ u32 wxe_task_progress(uintptr_t hwnd, int state, unsigned value) {
 }
 
 #ifndef _M_IX86
-void wxe_bind_icon(uintptr_t window, uintptr_t icon) {
+int wxe_show_icon(uintptr_t window, uintptr_t icon) {
     // Message-only helpers cannot replace the top-level surface artwork.
-    if (icon && WxeWindowClassAtom(window, 0))
-        display_icon(window, icon);
+    return WxeWindowClassAtom(window, 0) && display_icon(window, icon);
+}
+// The icon that a new window shows, 0 for none.
+uintptr_t wxe_bind_icon(uintptr_t window, uintptr_t icon, int main_window) {
+    if (!icon && main_window && WxeWindowClassAtom(window, 0)) icon = program_icon();
+    return icon && wxe_show_icon(window, icon) ? icon : 0;
 }
 DISPATCH_IMPORT int WxeControlPixels(uintptr_t, u32, u32, const u32 *);
 // Static controls show a copy of the image. The size is reported for controls that adapt to it.
@@ -952,7 +973,11 @@ void wxe_static_icon(u32 child, u32 instance, u32 id) {
     if (handle) wxe_image_message(child, 0x172, handle, 1, 1);
 }
 static u32 owner, class_icon, window_icons[2];
+u32 __stdcall GetWindow(u32, u32);
+u32 __stdcall GetWindowLongW(u32, int);
 void bind_class_icon(u32 window, u32 icon) {
+    // No owner, not WS_EX_TOOLWINDOW.
+    if (!icon && !GetWindow(window, 4) && !(GetWindowLongW(window, -20) & 0x80)) icon = program_icon();
     owner = window;
     window_icons[0] = window_icons[1] = 0;
     class_icon = icon && display_icon(window, icon) ? icon : 0;
