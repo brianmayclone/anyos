@@ -6,15 +6,15 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-212 packages were tried, 74 of them games. The selection holds well-known apps
+223 packages were tried, 74 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 212 | 211 |
+| All | 223 | 222 |
 | Games | 74 | 74 |
-| Apps | 138 | 137 |
-| Only with ARM64 code, translated | 40 | 40 |
+| Apps | 149 | 148 |
+| Only with ARM64 code, translated | 45 | 45 |
 
 ## What the columns mean
 
@@ -146,6 +146,7 @@ tried. **✗** means that it did not get that far.
 | Name | Version | Native code | Starts on the Linux host | In anyOS |
 |---|---|---|---|---|
 | 40C3 Schedule | 2.0.1 | x86-64 | ✓ | **✓** Loaded the timetable of the congress and opened a talk. |
+| 4MyTravels | 1.1.4 | ARM64 | ✓ | **✓** Created a trip, it is in the list. |
 | Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
 | AgePony | 5.4.1 | x86-64 | ✓ | **?** Created a vault with a password. Nothing was encrypted with it. |
 | Agora | 2.4.1 | ARM64 | ✓ | **?** Went through the introduction to the chat. Asking a question needs a key of an AI service, which was not tried. |
@@ -175,15 +176,19 @@ tried. **✗** means that it did not get that far.
 | Denaro | 2.13.1 | x86-64 | ✓ | **✓** Added an account with a balance. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Dispensa | 0.1.25-fdroid | x86-64 | ✓ | **✓** Changed the number of a product in the pantry and saved it. |
+| Drinkable | 1.61.0 | none | ✓ | **✓** Chose metric units and opened a recipe with picture and amounts. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✓** Went through the introduction and opened two web pages. |
 | Easy Diary | 1.4.363.202612220 | x86-64 | ✓ | **✓** Wrote an entry, it was still there after the second start. |
 | Element Classic | 1.6.62 | x86-64 | ✓ | **?** Opened the start page and the sign-in page. No sign-in. |
 | Element X - Secure Chat & Call | 26.12.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | Elite Memo Pro | 1.3.0-alpha03 | x86-64 | ✓ | **✓** Wrote a note and saved it. |
+| Episteme | 1.0.62-oss | ARM64 | ✓ | **✓** Opened a PDF from the folder of the user and showed its page. |
 | F-Droid | 2.1.0-alpha1 | x86-64 | ✓ | **?** Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | FairEmail | 1.2344 | x86-64 | ✓ | **?** Opened the welcome page. No account was added. |
+| Fence! | 2.31 | none | ✓ | **?** Showed its table for a round in a wide window. No result was entered. |
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
+| FingerList | 1.2.3 | none | ✓ | **?** Asked for the address of a finger server. None was tried. |
 | Flex | 2.2.54 | ARM64 | ✓ | **✓** Flutter. Added a training set, it was still there after the second start. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **✓** Entered an event with a title, the month shows it. |
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
@@ -203,7 +208,9 @@ tried. **✗** means that it did not get that far.
 | Jami | 20261208-01 | x86-64 | ✓ | **?** Opened the page to create an account. No account was created. |
 | Jellyfin | 2.7.3 | x86-64 | ✓ | **?** Opened the search for servers. It needs an own server. |
 | Joplin | 3.7.14 | x86-64 | ✓ | **✓** Wrote a note, the list shows it. The first start takes about ten seconds. |
+| Jotdown | 3.7.0-FOSS | none | ✓ | **✓** Added a PDF from the folder of the user, it is on the shelf with its first page. |
 | Just (Video) Player | 0.217 | ARM64 | ✓ | **✓** Played a film with sound that was opened from Finder. The position is set by dragging, a click on the bar does nothing. |
+| Just Delete Me | 3.6 | ARM64 | ✓ | **?** Showed its list of websites. No link was opened. |
 | K-9 Mail | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to adding an account. No account was added. |
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
 | KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
@@ -226,6 +233,7 @@ tried. **✗** means that it did not get that far.
 | MeteoCompare | 1.28.0 | x86-64 | ✓ | **✓** Searched a town and compared the forecasts of nine weather models. |
 | Money Manager Ex | 5.6.3-release | x86-64 | ✓ | **✓** Created a database and an account and booked an expense, the balance was right after the second start. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
+| MPx Player | 2.8.24 | ARM64 | ✓ | **?** Opened and asked for the videos of the user. Nothing was played. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
 | MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | Myne | 5.2.0 | x86-64 | ✓ | **✓** Downloaded a book from its catalog and opened it in the built-in reader. |
@@ -250,6 +258,7 @@ tried. **✗** means that it did not get that far.
 | PennyWise | 2.29.0 | ARM64 | ✓ | **✓** Booked an expense by hand, it was still there after the second start. It cannot read bank messages, AXE has no SMS. |
 | Photok | 3.12.0 | x86-64 | ✓ | **✓** Created a safe with a test password, unlocked it after the second start, imported a picture and showed it. |
 | PilcrowMD | 1.1.7 | x86-64 | ✓ | **✓** Wrote a Markdown file, showed it formatted and saved it to the folder of the user. |
+| PipePipe | 5.7.1 | ARM64 | ✓ | **✓** Showed the suggestions and played a live stream. |
 | Plees Tracker | 26.8.3 | none | ✓ | **✓** Started and stopped a sleep, it appears in the list. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
 | qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
@@ -264,6 +273,7 @@ tried. **✗** means that it did not get that far.
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
 | Thenfold | 0.0.16-alpha.2 | none | ✓ | **✓** Wrote a diary entry, it was still there after the second start. |
+| Thirukural Daily | 1.3.1 | none | ✓ | **✓** Showed the verse of the day in Tamil script. |
 | Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to the page for a new account. |
 | Time Tracking | 1.7.0 | ARM64 | ✓ | **✓** Checked in for work, the day shows the time. |
 | Tomato | 2.0.1 | x86-64 | ✓ | **✓** Started a timer, which counted down. |
@@ -283,3 +293,4 @@ tried. **✗** means that it did not get that far.
 | XFiles | 1.8.0 | x86-64 | ✓ | **✓** Created a folder, searched for a file and went through the storage. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |
 | Z2Term | 1.2.144 | ARM64 | ✓ | **✓** Ran commands and pipes in the shell of Android, wrote a file and read it again. Its download of a Linux system was not tried. |
+| Zazen Meditation Timer | 3.2.5 | none | ✓ | **✓** Started a meditation, the bell was in the recorded sound. |

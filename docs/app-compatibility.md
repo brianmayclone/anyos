@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**602 app and platform combinations** · 216 Linux · 63 Windows · 288 Android · 35 macOS
+**613 app and platform combinations** · 216 Linux · 63 Windows · 299 Android · 35 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -621,6 +621,17 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [LimeLog 1.24.1](axe/apps.md) | Android · AXE | ? | ? | Opened as a guest up to the choice of the language. No training was recorded. |
 | [Notes Tech 3.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, it is saved and shown. |
 | [Twig 1.19.1](axe/apps.md) | Android · AXE | ? | ? | Showed the folders of the app memory. It is not clear if a new folder was made. |
+| [4MyTravels 1.1.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a trip, it is in the list. |
+| [Drinkable 1.61.0](axe/apps.md) | Android · AXE | ? | ✓ | Chose metric units and opened a recipe with picture and amounts. |
+| [Episteme 1.0.62-oss](axe/apps.md) | Android · AXE | ? | ✓ | Opened a PDF from the folder of the user and showed its page. |
+| [Fence! 2.31](axe/apps.md) | Android · AXE | ? | ? | Showed its table for a round in a wide window. No result was entered. |
+| [FingerList 1.2.3](axe/apps.md) | Android · AXE | ? | ? | Asked for the address of a finger server. None was tried. |
+| [Jotdown 3.7.0-FOSS](axe/apps.md) | Android · AXE | ? | ✓ | Added a PDF from the folder of the user, it is on the shelf with its first page. |
+| [Just Delete Me 3.6](axe/apps.md) | Android · AXE | ? | ? | Showed its list of websites. No link was opened. |
+| [MPx Player 2.8.24](axe/apps.md) | Android · AXE | ? | ? | Opened and asked for the videos of the user. Nothing was played. |
+| [PipePipe 5.7.1](axe/apps.md) | Android · AXE | ? | ✓ | Showed the suggestions and played a live stream. |
+| [Thirukural Daily 1.3.1](axe/apps.md) | Android · AXE | ? | ✓ | Showed the verse of the day in Tamil script. |
+| [Zazen Meditation Timer 3.2.5](axe/apps.md) | Android · AXE | ? | ✓ | Started a meditation, the bell was in the recorded sound. |
 
 ## macOS apps
 
