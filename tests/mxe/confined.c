@@ -270,6 +270,9 @@ int main(int argc, char **argv) {
   if (argc != 2 || strlen(argv[1]) > 400) return 2;
   strcpy(dir, argv[1]); signal(SIGPIPE, SIG_IGN);
   CHECK(mkdir(dir, 0755) == 0); CHECK(realpath(argv[1], dir));
+  /* Rules that are not known are not applied, and nobody is told otherwise. */
+  char *none = 0; const char *others[] = {"HOME_DIR", "/nowhere", "OTHER", "1", 0};
+  CHECK(sandbox_init_with_parameters("(version 1)(deny default)", 0, others, &none) == 0 && !none); CHECK(sandbox_check(getpid(), 0, 0) == 0); CHECK(put(in("free"), "free"));
   CHECK(!mkdir(in("app"), 0755) && !mkdir(in("profile"), 0755) && !mkdir(in("profile/extensions"), 0755) && !mkdir(in("empty"), 0755));
   CHECK(put(in("app/data"), "data") && put(in("profile/secret"), "secret") && put(in("profile/extensionsX"), "secret") && put(in("profile/extensions/one"), "one"));
   CHECK(!symlink("../profile/secret", in("app/link")) && !symlink("../profile", in("app/folder")) && !mkfifo(in("pipe"), 0600));

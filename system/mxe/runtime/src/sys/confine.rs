@@ -112,7 +112,14 @@ pub unsafe extern "C" fn sandbox_init_with_parameters(rules_text: *const c_char,
     }
     let known = ["APP_PATH", "PLUGIN_PATH"].iter().any(|n| parameters.get(n).is_some()) || (parameters.get("BUNDLE_PATH").is_some() && parameters.get("BROWSER_PID").is_some());
     if !known {
-        crate::debug!("sandbox: unknown rules are not applied");
+        // macOS would apply them. An error would end programs that work, so
+        // the program goes on, but nobody should take it for protected. Not in
+        // the report: that one is shown when a program fails.
+        let names: Vec<_> = parameters.0.iter().map(|p| p.0.as_str()).collect();
+        eprintln!(
+            "mxe: sandbox: these rules are not known and NOT applied, the process keeps its rights (parameters: {})",
+            if names.is_empty() { "none".into() } else { names.join(", ") }
+        );
         return 0;
     }
     let rules = rules(&parameters);
