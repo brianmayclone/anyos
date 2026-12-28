@@ -312,7 +312,7 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, nigh
         if c.mind.strike <= 0.0 {
             c.mind.strike = 1.6;
             c.mind.hits += 1;
-            deeds.push(Deed::Strike { person: who.id, damage: super::dread::blow(nights), from: c.pos });
+            deeds.push(Deed::Strike { person: who.id, damage: super::dread::blow(nights), from: c.pos, by: c.species });
         }
         return Wish { look: Some(to), ..Wish::default() };
     }

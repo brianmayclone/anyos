@@ -145,6 +145,7 @@ pub fn run(options: &str) -> bool {
             match what {
                 Notice::Joined => anyos_std::println!("forger: {} joined", who),
                 Notice::Left => anyos_std::println!("forger: {} left", who),
+                Notice::Died(cause) => anyos_std::println!("forger: {} has died: {}", who, cause.words()),
                 // Talk is private, and it could fill the log.
                 Notice::Said(_) => {}
             }
@@ -267,9 +268,9 @@ fn settings() -> Option<Rules> {
 pub fn everybody(server: &Server) -> alloc::vec::Vec<Absent> {
     let mut all = server.absent.clone();
     for g in &server.guests {
-        if let Some(name) = &g.name {
-            all.retain(|a| a.name != *name);
-            all.push(Absent { name: String::from(name.as_str()), pos: g.pos, counts: g.inventory.counts_snapshot(), home: g.home });
+        if let Some(kept) = g.kept() {
+            all.retain(|a| a.name != kept.name);
+            all.push(kept);
         }
     }
     all

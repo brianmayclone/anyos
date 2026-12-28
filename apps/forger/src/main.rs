@@ -19,6 +19,7 @@ mod audio;
 mod quiet;
 mod chase;
 mod credits;
+mod death;
 mod frost;
 mod files;
 mod saver;

@@ -454,6 +454,10 @@ An endless land with villages, weather and seasons, drawn through libgl
   away or ban each other
 - The campaign with several players: one story for all, told by the host or a
   server. Everybody has talks and races of their own, answers count for all
+- Survival: whoever dies reads of what, and how often it has happened in this
+  world, and comes back with a click or Enter. Everybody in the game reads it in
+  the chat, in their own language. The number also stands above the health
+
 - Worlds are saved with everything that stands and moves in them
 
 Grown ground has slopes, not steps: hills, dunes and shores are smooth, rock

@@ -69,6 +69,17 @@ fn key_down(s: &mut GameState, ke: &KeyEvent) {
     if !s.backpack && typed(s, ke.keycode, ch) {
         return;
     }
+    if s.vitals.dead.is_some() {
+        match ke.keycode {
+            libanyui_client::KEY_ENTER => crate::death::end(s),
+            libanyui_client::KEY_ESCAPE => {
+                release_mouse(s);
+                menu::pause(s);
+            }
+            _ => {}
+        }
+        return;
+    }
     if ke.keycode == keys::F1 {
         s.backpack = false;
         s.lab = None;
@@ -220,6 +231,13 @@ fn press(s: &mut GameState, x: i32, y: i32, button: u32) {
         }
         return;
     }
+    if s.vitals.dead.is_some() {
+        if crate::death::ready(s) {
+            crate::death::end(s);
+            capture_mouse(s);
+        }
+        return;
+    }
     if s.backpack {
         if button == 1 {
             if s.lab.is_some() {
@@ -271,6 +289,8 @@ fn let_go(s: &mut GameState, button: u32) {
 fn wheel(s: &mut GameState, dz: i32) {
     if s.app_mode != AppMode::InGame {
         s.menu.wheel(-dz.signum());
+    } else if s.vitals.dead.is_some() {
+        // There is nothing to choose.
     } else if s.backpack && s.lab.is_none() && ui::rolls(s) {
         ui::table::roll(-dz.signum());
     } else if s.backpack {
@@ -349,6 +369,14 @@ pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
             }
         }
         return true;
+    }
+    if s.vitals.dead.is_some() {
+        // Only words to the others are left.
+        let writes = s.session.online() && (ch == 't' as u32 || ch == 'T' as u32);
+        if writes {
+            console::write(s, "");
+        }
+        return writes;
     }
     if s.diary.is_some() {
         match key {

@@ -160,6 +160,13 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
 
 fn simulate(s: &mut crate::state::GameState) {
     s.sim.world.swing(STEP);
+    if s.vitals.dead.is_some() {
+        // Nobody presses a key in a scene.
+        if s.demo.is_some() {
+            crate::death::end(s);
+        }
+        return;
+    }
     crate::session::ride(s);
     crate::slumber::step(s);
     let rides = s.player.seat.is_some();
@@ -205,19 +212,7 @@ fn simulate(s: &mut crate::state::GameState) {
         wet || climbs,
         submerged,
     ) {
-        s.sim.world.load_start();
-        let (x, y, z) = crate::session::home(s);
-        libphysics_client::physics_init(crate::state::world_query);
-        s.player = player::Player::new(x, y, z);
-        sync_selected_block(&s.inventory, &mut s.player);
-        if let Some(client) = s.session.guest() {
-            client.send(crate::net::protocol::ToServer::Rescue);
-        }
-        s.sim.life.spare(crate::net::server::HOST);
-        s.vitals.rescue();
-        s.rescue_notice = 180;
-        s.mining_active = false;
-        reset_mining(s);
+        crate::death::begin(s, s.vitals.dead.unwrap_or_default());
     }
     s.rescue_notice = s.rescue_notice.saturating_sub(1);
 }
@@ -681,6 +676,12 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
     // Nothing else is shown over the end of the story.
     if let Some(end) = s.campaign.as_ref().and_then(|c| c.sun.finale.as_ref()).filter(|_| draw_hud) {
         return crate::ui::finale::draw(&crate::paint::Painter::new(&s.canvas), s.canvas_w as i32, s.canvas_h as i32, end);
+    }
+    if let Some(cause) = s.vitals.dead.filter(|_| draw_hud) {
+        let p = crate::paint::Painter::new(&s.canvas);
+        crate::ui::death::shade(&p);
+        crate::ui::draw_company(s);
+        return crate::ui::death::draw(&p, cause, s.vitals.deaths, crate::death::ready(s));
     }
     if draw_hud {
         crate::ui::draw_company(s);

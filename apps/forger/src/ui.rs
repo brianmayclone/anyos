@@ -36,6 +36,8 @@ pub mod chart;
 mod tale;
 #[path = "ui/deal.rs"]
 mod deal;
+#[path = "ui/death.rs"]
+pub mod death;
 #[path = "ui/place.rs"]
 pub mod place;
 #[path = "ui/lesson.rs"]
@@ -84,6 +86,9 @@ pub fn draw_hud(
         let y = canvas_h as i32 - 86;
         let x = cx - place::bar_width() / 2;
         bar(canvas, x, y, t("Health"), vitals.health / 100.0, 0xFFE8705A);
+        if vitals.deaths > 0 {
+            Painter::new(canvas).text_right(x + BAR_W, y - 14, 11, 0xFFD0D6DA, &tf("Deaths: {}", &[&vitals.deaths]));
+        }
         breath::draw(canvas, cx + place::bar_width() / 2 - BAR_W, y, &vitals.breath, submerged, anyos_std::sys::uptime_ms());
     }
     draw_hotbar(canvas, canvas_w, canvas_h, inventory, icons);

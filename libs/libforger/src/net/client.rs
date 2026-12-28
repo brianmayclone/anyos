@@ -11,6 +11,7 @@ use crate::life::Creature;
 use crate::math::*;
 use crate::physics::bodies::{Body, Cube, Kind};
 use crate::sim::Sim;
+use crate::survival::Cause;
 use crate::world::World;
 
 /// Seconds between two reports of the own place.
@@ -43,7 +44,11 @@ pub enum News {
     /// The world is known, begin to play here.
     Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Supplies([u16; block::KINDS]),
-    Strike { damage: f32, from: V3 },
+    Strike { damage: f32, from: V3, cause: Cause },
+    /// Somebody else has died.
+    Died { name: String, cause: Cause },
+    /// How often this player has died here before.
+    Deaths(u32),
     Teleport(V3),
     Hour(f32),
     Night { lies: bool, night: crate::rest::Night },
@@ -218,7 +223,9 @@ impl Client {
                 (ice.holes, ice.strains, ice.breaks) = (holes, strains, breaks);
                 ice.changes += 1;
             }
-            ToGuest::Strike { damage, from } => news.push(News::Strike { damage, from }),
+            ToGuest::Strike { damage, from, cause } => news.push(News::Strike { damage, from, cause }),
+            ToGuest::Died { name, cause } => news.push(News::Died { name, cause }),
+            ToGuest::Deaths(n) => news.push(News::Deaths(n)),
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
             ToGuest::Chat { from, text } => news.push(News::Said { from, text }),
             ToGuest::Ride { body, seat } => {

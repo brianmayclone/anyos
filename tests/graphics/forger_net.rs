@@ -348,7 +348,9 @@ fn every_message_survives_the_way() {
         ToGuest::Edits(vec![([1, 80, -2], block::SAIL + 3), ([1, 81, -2], block::CHEST)]),
         ToGuest::Body { id: 2, pivot: [0.0; 3], tips: None, parts: vec![([0, 80, 0], block::SAIL + 1)] },
         ToGuest::Things(vec![Thing { key: 9, item: true, id: block::SAIL, pos: [5.0; 3], turn: [0; 6] }]),
-        ToGuest::Strike { damage: 4.0, from: [1.0; 3] },
+        ToGuest::Strike { damage: 4.0, from: [1.0; 3], cause: survival::Cause::Wolf },
+        ToGuest::Died { name: "Zoë".into(), cause: survival::Cause::Boar },
+        ToGuest::Deaths(70_000),
         ToGuest::Left(4),
         ToGuest::Ice { holes: vec![world::ice::Hole { at: [1.5, -7.0], wide: 1.25, cm: 2.0 }], strains: vec![world::ice::Strain { person: 2, at: [3.0, 4.0], by: 0.5 }], breaks: 3 },
         ToGuest::Word(life::learn::Word::Watched),
@@ -1063,6 +1065,38 @@ fn a_guest_who_was_struck_down_is_left_alone_for_a_while() {
     assert_eq!(hits(&mut g, 12.0), 0);
     hits(&mut g, 8.0);
     assert!(hits(&mut g, 8.0) > 0, "not for ever");
+}
+
+#[test]
+fn everybody_reads_who_has_died_and_the_dead_are_left_alone() {
+    let mut g = game(true);
+    let (a, b) = (g.join("Ada"), g.join("Bo"));
+    let died = |g: &Game, who: usize| g.guests[who].news.iter().filter(|n| matches!(n, News::Died { .. })).cloned().collect::<Vec<_>>();
+    let mortal = |g: &Game| g.server.people().map(|p| p.mortal).collect::<Vec<_>>();
+    for _ in 0..2 {
+        // The second one does not count, nobody dies twice.
+        g.guests[a].client.send(ToServer::Died(survival::Cause::Wolf));
+    }
+    g.run(5);
+    assert_eq!(died(&g, b), [News::Died { name: "Ada".into(), cause: survival::Cause::Wolf }]);
+    assert!(died(&g, a).is_empty(), "the own death is known already");
+    let told = g.server.news.iter().filter(|n| matches!(n, (name, net::server::Notice::Died(survival::Cause::Wolf)) if name == "Ada")).count();
+    assert_eq!((told, g.server.guests[0].deaths, mortal(&g)), (1, 1, vec![false, true]));
+    g.server.died(net::server::HOST, "Host", survival::Cause::Fall);
+    g.run(5);
+    assert_eq!((died(&g, a).len(), died(&g, b).len()), (1, 2));
+    // Whoever leaves while dead comes back at the first place.
+    g.server.guests[0].pos = [300.0, -20.0, 300.0];
+    g.guests[a].pos = [300.0, -20.0, 300.0];
+    let link = g.guests[a].link;
+    g.server.close(link);
+    let again = g.join("Ada");
+    let ada = g.server.find("Ada").unwrap();
+    assert_eq!((ada.deaths, ada.dead), (1, false));
+    let start: V3 = g.sim.world.spawn().into();
+    assert!(length(sub(ada.pos, start)) < 1.0, "{:?} is not {:?}", ada.pos, start);
+    assert!(g.guests[again].news.contains(&News::Deaths(1)));
+    assert_eq!(mortal(&g), [true, true]);
 }
 
 fn thing(name: &str) -> Option<block::Id> {

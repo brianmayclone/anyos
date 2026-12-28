@@ -16,7 +16,7 @@ use crate::physics::train::Use;
 use crate::physics::Cell;
 use crate::rest::{self, Night, Vigil};
 use crate::sim::{middle, Effect, Sim};
-use crate::survival;
+use crate::survival::{self, Cause};
 use crate::world::World;
 
 /// Guests in a game, unless the server has other rules.
@@ -56,6 +56,9 @@ pub struct Guest {
     pub gear: crate::survival::Outfit,
     /// The bed to come back to after an accident.
     pub home: Option<Cell>,
+    /// How often they have died, and whether they are dead just now.
+    pub deaths: u32,
+    pub dead: bool,
     /// The shared night as the guest knows it.
     night: (bool, Night),
     /// The name proven at the gate, if there is one.
@@ -101,6 +104,7 @@ pub enum Notice {
     Joined,
     Left,
     Said(String),
+    Died(Cause),
 }
 
 /// Things of a guest who left, for the case of a return.
@@ -110,6 +114,9 @@ pub struct Absent {
     pub pos: V3,
     pub counts: [u16; block::KINDS],
     pub home: Option<Cell>,
+    pub deaths: u32,
+    /// Left before coming back to life.
+    pub dead: bool,
 }
 
 pub struct Server {
@@ -155,6 +162,19 @@ pub struct Member<'a> {
 /// Number of the player at the hosting machine.
 pub const HOST: u32 = 1;
 
+/// Where a guest comes back to life: the own bed, else the first place.
+fn wakes(home: &mut Option<Cell>, world: &mut World) -> V3 {
+    if let Some([x, y, z]) = *home {
+        world.ensure_chunks_around(x, z, 2);
+        if block::item(world.get_block(x, y, z)) == block::BED {
+            return [x as f32 + 0.5, y as f32 + 0.1, z as f32 + 0.5];
+        }
+        *home = None;
+    }
+    world.load_start();
+    world.spawn().into()
+}
+
 fn weather(sim: &Sim) -> ToGuest {
     let w = &sim.weather;
     ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow, stage: w.stage }
@@ -169,6 +189,11 @@ impl Guest {
     /// The name proven at the gate.
     pub fn proven(&self) -> Option<&str> {
         self.called.as_deref()
+    }
+
+    /// What is kept of somebody who is known by name.
+    pub fn kept(&self) -> Option<Absent> {
+        Some(Absent { name: self.name.clone()?, pos: self.pos, counts: self.inventory.counts_snapshot(), home: self.home, deaths: self.deaths, dead: self.dead })
     }
 }
 
@@ -218,6 +243,8 @@ impl Server {
             hand: block::AIR,
             gear: Default::default(),
             home: None,
+            deaths: 0,
+            dead: false,
             night: Default::default(),
             called: None,
             frames: Frames::default(),
@@ -282,9 +309,10 @@ impl Server {
     pub fn close(&mut self, link: usize) {
         let Some(at) = self.guests.iter().position(|g| g.link == link) else { return };
         let guest = self.guests.swap_remove(at);
-        let Some(name) = guest.name else { return };
+        let Some(kept) = guest.kept() else { return };
+        let name = kept.name.clone();
         self.absent.retain(|a| a.name != name);
-        self.absent.push(Absent { name: name.clone(), pos: guest.pos, counts: guest.inventory.counts_snapshot(), home: guest.home });
+        self.absent.push(kept);
         self.tell(&ToGuest::Left(guest.id), 0);
         self.news.push((name, Notice::Left));
     }
@@ -353,7 +381,7 @@ impl Server {
             pos: g.pos,
             ahead: turned(g.yaw),
             hand: if g.inventory.count(g.hand) > 0 { g.hand } else { block::AIR },
-            mortal: self.survival,
+            mortal: self.survival && !g.dead,
         })
     }
 
@@ -366,6 +394,11 @@ impl Server {
 
     pub fn say(&mut self, from: &str, text: &str) {
         self.tell(&ToGuest::Chat { from: String::from(from), text: String::from(text) }, 0);
+    }
+
+    /// Everybody but the dead one reads who has died, and of what.
+    pub fn died(&mut self, who: u32, name: &str, cause: Cause) {
+        self.tell(&ToGuest::Died { name: String::from(name), cause }, who);
     }
 
     /// Bytes from a connection.
@@ -494,19 +527,21 @@ impl Server {
                 let (id, pos) = (guest.id, guest.pos);
                 sim.life.call_helper(id, pos);
             }
+            ToServer::Died(cause) => {
+                if self.survival && !guest.dead {
+                    guest.dead = true;
+                    guest.deaths = guest.deaths.saturating_add(1);
+                    let (id, name) = (guest.id, guest.name.clone().unwrap_or_default());
+                    sim.leave(id);
+                    self.vigil.up(id);
+                    self.died(id, &name, cause);
+                    self.news.push((name, Notice::Died(cause)));
+                }
+            }
             ToServer::Rescue => {
                 sim.life.spare(guest.id);
-                guest.pos = match guest.home.filter(|_| guest.home.is_some_and(|[x, y, z]| {
-                    sim.world.ensure_chunks_around(x, z, 2);
-                    block::item(sim.world.get_block(x, y, z)) == block::BED
-                })) {
-                    Some([x, y, z]) => [x as f32 + 0.5, y as f32 + 0.1, z as f32 + 0.5],
-                    None => {
-                        guest.home = None;
-                        sim.world.load_start();
-                        sim.world.spawn().into()
-                    }
-                };
+                guest.dead = false;
+                guest.pos = wakes(&mut guest.home, &mut sim.world);
                 guest.shown = guest.pos;
                 guest.out.extend(ToGuest::Teleport(guest.pos).encode());
             }
@@ -754,8 +789,9 @@ impl Server {
         let guest = &mut self.guests[at];
         match self.absent.iter().find(|a| a.name == name) {
             Some(old) => {
-                pos = old.pos;
                 guest.home = old.home;
+                guest.deaths = old.deaths;
+                pos = if old.dead { wakes(&mut guest.home, &mut sim.world) } else { old.pos };
                 guest.inventory.receive(&old.counts);
             }
             None if !self.survival => {
@@ -793,6 +829,9 @@ impl Server {
             if let Some(name) = &other.name {
                 out.extend(ToGuest::Joined { id: other.id, name: name.clone() }.encode());
             }
+        }
+        if self.guests[at].deaths > 0 {
+            out.extend(ToGuest::Deaths(self.guests[at].deaths).encode());
         }
         out.extend(weather(sim).encode());
         out.extend(ice(sim).encode());
@@ -855,11 +894,13 @@ impl Server {
                 continue;
             }
             let inventory = &mut guest.inventory;
-            sim.bodies.collect(guest.pos, dt, |id| inventory.add_block(id));
+            if !guest.dead {
+                sim.bodies.collect(guest.pos, dt, |id| inventory.add_block(id));
+            }
             for effect in effects {
                 match *effect {
-                    Effect::Strike { person, damage, from } if person == guest.id => {
-                        guest.out.extend(ToGuest::Strike { damage, from }.encode());
+                    Effect::Strike { person, damage, from, cause } if person == guest.id => {
+                        guest.out.extend(ToGuest::Strike { damage, from, cause }.encode());
                     }
                     Effect::Give { person, id, count } if person == guest.id => {
                         for _ in 0..count {
@@ -880,7 +921,7 @@ impl Server {
                         guest.out.extend(ToGuest::Angled(news).encode());
                     }
                     Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(guest.pos, [0.0, 0.9, 0.0]))) < 1.4 => {
-                        guest.out.extend(ToGuest::Strike { damage: hit.speed * 1.5, from: hit.pos }.encode());
+                        guest.out.extend(ToGuest::Strike { damage: hit.speed * 1.5, from: hit.pos, cause: Cause::Debris }.encode());
                     }
                     _ => {}
                 }

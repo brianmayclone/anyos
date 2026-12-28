@@ -36,6 +36,7 @@ use crate::circuit::{Circuit, AHEAD};
 use crate::world::cover::Cover;
 use crate::physics::{blast, cave, gale, overhead, rail, train::Rails};
 use crate::physics::craft::Refusal;
+use crate::survival::Cause;
 use crate::weather::Weather;
 use crate::fire::{self, Air, Fire};
 use crate::hearth::{self, Hearths};
@@ -95,10 +96,21 @@ pub struct Sim {
     scorch: f32,
 }
 
+/// What somebody dies of whom this creature strikes.
+fn killer(by: Species) -> Cause {
+    match by {
+        Species::Husk => Cause::Husk,
+        Species::Wolf => Cause::Wolf,
+        Species::Spider => Cause::Spider,
+        Species::Boar => Cause::Boar,
+        _ => Cause::Unknown,
+    }
+}
+
 /// What a step does to players.
 #[derive(Clone, Copy, Debug)]
 pub enum Effect {
-    Strike { person: u32, damage: f32, from: V3 },
+    Strike { person: u32, damage: f32, from: V3, cause: Cause },
     Give { person: u32, id: block::Id, count: u16 },
     /// A helper wants something from the supplies, see `Life::supply`.
     Ask { helper: u32, person: u32, id: block::Id, count: u16 },
@@ -263,7 +275,7 @@ impl Sim {
                 let below = (0.5..14.0).contains(&(edge[1] as f32 - p.pos[1]));
                 let new = !hit.iter().any(|e| matches!(e, Effect::Strike { person, .. } if *person == p.id));
                 if below && x * x + z * z < 1.7 && new {
-                    hit.push(Effect::Strike { person: p.id, damage: 4.0, from: middle(edge) });
+                    hit.push(Effect::Strike { person: p.id, damage: 4.0, from: middle(edge), cause: Cause::Snow });
                 }
             }
         }
@@ -328,7 +340,7 @@ impl Sim {
                 cave::Sign::Falls(cells) => {
                     for p in people {
                         if let Some(cell) = cells.iter().find(|c| cave::below(**c, p.pos)) {
-                            out.push(Effect::Strike { person: p.id, damage: 28.0, from: middle(*cell) });
+                            out.push(Effect::Strike { person: p.id, damage: 28.0, from: middle(*cell), cause: Cause::Roof });
                         }
                     }
                     let hit: Vec<(u32, V3)> = self.life.creatures.iter().filter_map(|c| cells.iter().find(|r| cave::below(**r, c.pos)).map(|r| (c.id, middle(*r)))).collect();
@@ -586,7 +598,7 @@ impl Sim {
         if self.dose <= 0.0 && !self.reactors.units.is_empty() {
             self.dose = 1.0;
             let harm = |pos: V3| self.reactors.rays(pos) * 5.0;
-            out.extend(people.iter().map(|p| (p, harm(p.pos) * if self.shielded.contains(&p.id) { crate::survival::LEAKS } else { 1.0 })).filter(|h| h.1 > 0.05).map(|(p, damage)| Effect::Strike { person: p.id, damage, from: p.pos }));
+            out.extend(people.iter().map(|p| (p, harm(p.pos) * if self.shielded.contains(&p.id) { crate::survival::LEAKS } else { 1.0 })).filter(|h| h.1 > 0.05).map(|(p, damage)| Effect::Strike { person: p.id, damage, from: p.pos, cause: Cause::Rays }));
             let hurt: Vec<(u32, f32, V3)> = self.life.creatures.iter().map(|c| (c.id, harm(c.pos), c.pos)).filter(|h| h.1 > 0.2).collect();
             for (id, damage, pos) in hurt {
                 out.extend(self.hit(id, damage, add(pos, [0.3, 0.0, 0.2])));
@@ -703,7 +715,7 @@ impl Sim {
         self.scorch = 0.5;
         let camps = |pos: V3| self.world.hearths.iter().any(|c| length(sub(pos, add(middle(*c), [0.0, -0.5, 0.0]))) < 0.55);
         let heat = |pos: V3| self.fire.heat(pos).max(camps(pos) as u8 as f32 * 0.6);
-        out.extend(people.iter().filter(|p| heat(p.pos) > 0.3).map(|p| Effect::Strike { person: p.id, damage: heat(p.pos) * 7.0, from: add(p.pos, [0.0, -0.5, 0.0]) }));
+        out.extend(people.iter().filter(|p| heat(p.pos) > 0.3).map(|p| Effect::Strike { person: p.id, damage: heat(p.pos) * 7.0, from: add(p.pos, [0.0, -0.5, 0.0]), cause: Cause::Fire }));
         let hurt: Vec<(u32, f32, V3)> = self.life.creatures.iter().map(|c| (c.id, heat(c.pos), c.pos)).filter(|c| c.1 > 0.3).collect();
         for (id, heat, pos) in hurt {
             out.extend(self.hit(id, heat * 7.0, add(pos, [0.4, -0.3, 0.1])));
@@ -717,7 +729,7 @@ impl Sim {
             let from = add(middle(at), [0.0, 0.8, 0.0]);
             self.bodies.chips(block::GLASS, from, 6, 2.0);
             if matches!(sign, lab::Sign::Spills(_, true)) {
-                out.extend(people.iter().filter(|p| length(sub(add(p.pos, [0.0, 0.8, 0.0]), from)) < 2.4).map(|p| Effect::Strike { person: p.id, damage: 14.0, from }));
+                out.extend(people.iter().filter(|p| length(sub(add(p.pos, [0.0, 0.8, 0.0]), from)) < 2.4).map(|p| Effect::Strike { person: p.id, damage: 14.0, from, cause: Cause::Flask }));
             }
         }
         for [x, y, z] in self.casts.step(&self.world, self.weather.cold(), dt) {
@@ -858,7 +870,7 @@ impl Sim {
             let mut any = false;
             for p in people.iter().filter(|p| hit(p.pos) && self.rails.riding(p.id).is_none()) {
                 any = true;
-                out.push(Effect::Strike { person: p.id, damage, from });
+                out.push(Effect::Strike { person: p.id, damage, from, cause: Cause::Train });
             }
             let near: Vec<u32> = self.life.creatures.iter().filter(|c| hit(c.pos)).map(|c| c.id).collect();
             for id in near {
@@ -930,7 +942,7 @@ impl Sim {
         self.bodies.collapse(&mut self.world, &mut self.flow, &gone, [0.0, 0.0, 1.0]);
         let hurt = |pos: V3| 95.0 * (1.0 - length(sub(add(pos, [0.0, 0.9, 0.0]), from)) / blast::FELT);
         for p in people.iter().filter(|p| hurt(p.pos) > 0.0) {
-            out.push(Effect::Strike { person: p.id, damage: hurt(p.pos), from });
+            out.push(Effect::Strike { person: p.id, damage: hurt(p.pos), from, cause: Cause::Blast });
         }
         let near: Vec<(u32, f32)> = self.life.creatures.iter().map(|c| (c.id, hurt(c.pos))).filter(|(_, d)| *d > 0.0).collect();
         for (id, damage) in near {
@@ -953,9 +965,9 @@ impl Sim {
                     self.touch(at);
                 }
             }
-            Deed::Strike { person, damage, from } => {
+            Deed::Strike { person, damage, from, by } => {
                 let damage = damage * if self.armoured.contains(&person) { crate::survival::DENTS } else { 1.0 };
-                out.push(Effect::Strike { person, damage, from });
+                out.push(Effect::Strike { person, damage, from, cause: killer(by) });
             }
             Deed::Give { person, id, count } => out.push(Effect::Give { person, id, count }),
             Deed::Break(at) => self.dig(at, add(middle(at), [0.8, 0.0, 0.3])),

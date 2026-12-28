@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::telling::{Board, Cue};
 use crate::rest::Night;
-use crate::survival::Outfit;
+use crate::survival::{Cause, Outfit};
 use crate::angling::{fish, News as Bite, State};
 use crate::archery::{Arrow, Held};
 use crate::block;
@@ -34,7 +34,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 39;
+pub const VERSION: u16 = 40;
 /// TCP for the game, UDP to find it in the local network.
 pub use super::rules::PORT;
 /// Longest frame a guest may send.
@@ -61,6 +61,8 @@ pub enum ToServer {
     Chat(String),
     /// A command without its slash, see `commands`.
     Command(String),
+    /// The player has died, and comes back with `Rescue`.
+    Died(Cause),
     /// Back to the starting point after an accident.
     Rescue,
     /// Flip a switch or light a charge.
@@ -174,7 +176,11 @@ pub enum ToGuest {
     Poses(Vec<Pose>),
     Burst { id: block::Id, pos: V3, count: u8 },
     Supplies([u16; block::KINDS]),
-    Strike { damage: f32, from: V3 },
+    Strike { damage: f32, from: V3, cause: Cause },
+    /// Somebody else has died.
+    Died { name: String, cause: Cause },
+    /// How often this guest has died here before.
+    Deaths(u32),
     Teleport(V3),
     Chat { from: String, text: String },
     /// Time of the day, sent now and then.
@@ -404,6 +410,7 @@ impl ToServer {
             Self::Chat(text) => Out::new(9).text(text, CHAT).done(),
             Self::Command(text) => Out::new(41).text(text, CHAT).done(),
             Self::Rescue => Out::new(10).done(),
+            Self::Died(cause) => Out::new(42).u8(*cause as u8).done(),
             Self::Touch(c) => Out::new(11).cell(*c).done(),
             Self::Talk(id) => Out::new(12).u32(*id).done(),
             Self::Board(c) => Out::new(13).cell(*c).done(),
@@ -464,6 +471,7 @@ impl ToServer {
             9 => Self::Chat(r.text(CHAT)?),
             41 => Self::Command(r.text(CHAT)?),
             10 => Self::Rescue,
+            42 => Self::Died(Cause::from_u8(r.u8()?)?),
             11 => Self::Touch(r.cell()?),
             12 => Self::Talk(r.u32()?),
             13 => Self::Board(r.cell()?),
@@ -597,7 +605,9 @@ impl ToGuest {
                 }
                 o.done()
             }
-            Self::Strike { damage, from } => Out::new(13).f32(*damage).v3(*from).done(),
+            Self::Strike { damage, from, cause } => Out::new(13).f32(*damage).v3(*from).u8(*cause as u8).done(),
+            Self::Died { name, cause } => Out::new(43).text(name, NAME).u8(*cause as u8).done(),
+            Self::Deaths(n) => Out::new(44).u32(*n).done(),
             Self::Teleport(pos) => Out::new(14).v3(*pos).done(),
             Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
             Self::Ice { holes, strains, breaks } => {
@@ -849,7 +859,9 @@ impl ToGuest {
                 }
                 Self::Supplies(counts)
             }
-            13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()? },
+            13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()?, cause: Cause::from_u8(r.u8()?)? },
+            43 => Self::Died { name: r.text(NAME)?, cause: Cause::from_u8(r.u8()?)? },
+            44 => Self::Deaths(r.u32()?),
             14 => Self::Teleport(r.place()?),
             15 => Self::Chat { from: r.text(NAME)?, text: r.text(CHAT)? },
             37 => Self::Story(Board::read(&mut r)?),

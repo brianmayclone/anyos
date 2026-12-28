@@ -135,7 +135,7 @@ pub(super) fn beware(c: &mut Creature, world: &World, people: &[Person], steps: 
             if far < 1.4 {
                 if c.mind.strike <= 0.0 {
                     c.mind.strike = 1.4;
-                    deeds.push(Deed::Strike { person: who.id, damage: 16.0, from: c.pos });
+                    deeds.push(Deed::Strike { person: who.id, damage: 16.0, from: c.pos, by: c.species });
                 }
                 return Some(Wish { look: Some(sub(who.pos, c.pos)), ..Wish::default() });
             }
