@@ -6,8 +6,10 @@ display and verifies cancellation without interactive file selection.
 The table and pasteboard suites run locally with the system fonts. With
 --kernel, QEMU also drags text between split panes using the virtual mouse,
 checks table window presentation and exercises the native file dialogs.
-Use --kernel with --case editor-input or --case pane-input for separate guest
-keyboard and mouse tests of editing, outline disclosure, split panes and shortcuts.
+Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
+window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case collection for a local fixed-grid test or --case collection-input with
+--kernel to exercise its context menu and popover in the guest.
 Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
 """
 import argparse
@@ -27,7 +29,8 @@ sys.path.insert(0, str(repo / "system/mxe"))
 import libraries
 
 
-SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m", "editor-suite": "editor.m"}
+SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m", "editor-suite": "editor.m",
+          "layout-suite": "layout.m"}
 SCROLL_PROBES = ("scroll-wheel", "scroll-sizes")
 CASES = ("gcd", "session", "panel", "tables", "scroll-table", "split", "toolbar-close", "document", "doc-window", "text-clipboard", "text-undo", "audio", *SUITES)
 
@@ -117,7 +120,133 @@ def pane_input(guest):
     print("PASS guest Command-K and Shift-Command-K", flush=True)
 
 
-GUEST_CASES = {"editor-input": editor_input, "pane-input": pane_input}
+def resize_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe resize-input")
+    guest.wait(b"resize ready", 40)
+    time.sleep(.8)
+    # From the centre to two pixels inside the lower-right resize corner.
+    for _ in range(2):
+        guest.send("mouse_move 89 59")
+        time.sleep(.3)
+    guest.send("mouse_button 1")
+    try:
+        for _ in range(4):
+            time.sleep(.25)
+            guest.send("mouse_move 20 15")
+    finally:
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+    result = guest.wait(guest.done, 25)
+    if b"PASS resize-input" not in result or b"resize complete" not in result:
+        raise RuntimeError("guest resize did not update constraints")
+    print("PASS guest window resize and Auto Layout", flush=True)
+
+
+def panel_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe panel-input")
+    for marker, key in ((b"guest alert ready", "esc"), (b"guest alert canceled", "ret")):
+        guest.wait(marker, 40)
+        time.sleep(.8)
+        guest.key(key)
+    opened = rb"first_present tid=\d+ win=\d+ size=784x494\b"
+    guest.wait(opened, 30)
+    time.sleep(.7)
+    guest.key("esc")
+    guest.wait(b"guest open canceled", 30)
+    guest.wait(opened, 30)
+    time.sleep(.7)
+    guest.key("end")
+    guest.key("ret")
+    guest.wait(rb"first_present tid=\d+ win=\d+ size=784x534\b", 30)
+    time.sleep(.7)
+    guest.key("ret")
+    if b"PASS panel-input" not in guest.wait(guest.done, 30):
+        raise RuntimeError("guest panel file copy failed")
+    print("PASS guest alert, canceled open and file copy through open/save dialogs", flush=True)
+
+
+def window_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe window-input")
+    guest.wait(b"windows ready", 40)
+    time.sleep(.8)
+
+    def move(dx, dy, steps):
+        for _ in range(steps):
+            guest.send(f"mouse_move {dx} {dy}")
+            time.sleep(.14)
+
+    def click(marker):
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        guest.wait(marker, 16)
+        print("PASS guest", marker.decode(), flush=True)
+        time.sleep(.4)
+
+    # Relative to screen centre, the toolbar button is at (-270, -100).
+    move(-90, -33, 3)
+    click(b"toolbar clicked")
+    move(98, -1, 5)
+    click(b"inbox opened")
+    move(-85, 26, 4)
+    guest.send("mouse_button 1")
+    try:
+        time.sleep(.25)
+        move(24, 0, 1)
+        guest.wait(b"local drag began", 5)
+        move(24, 0, 10)
+        guest.wait(b"local drag entered", 5)
+    finally:
+        time.sleep(.3)
+        guest.send("mouse_button 0")
+    guest.wait(b"source closed", 15)
+    print("PASS guest cross-window drop and source close", flush=True)
+    time.sleep(.6)
+    move(-54, -104, 1)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    if b"PASS window-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("destination tab did not switch after the source closed")
+    print("PASS guest destination tab after source close", flush=True)
+
+
+def collection_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe collection-input")
+    guest.wait(b"collection ready", 40)
+    time.sleep(.8)
+    guest.send("mouse_move 0 -80")
+    time.sleep(.3)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    guest.wait(b"collection selected", 15)
+    time.sleep(.4)
+    guest.send("mouse_move 0 90")
+    time.sleep(.3)
+    guest.send("mouse_button 2")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    guest.wait(b"context opened", 15)
+    time.sleep(.8)
+    guest.key("down")
+    guest.key("ret")
+    guest.wait(rb"first_present tid=\d+ win=\d+ size=160x90\b", 15)
+    if b"PASS collection-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("collection context menu or popover failed")
+    print("PASS guest collection selection, context action and popover", flush=True)
+
+
+GUEST_CASES = {"collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
+               "resize-input": resize_input, "panel-input": panel_input}
 
 
 def desktop(guest):
@@ -216,7 +345,7 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES + SCROLL_PROBES + tuple(GUEST_CASES))
+    cli.add_argument("--case", choices=CASES + ("collection",) + SCROLL_PROBES + tuple(GUEST_CASES))
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
@@ -234,6 +363,8 @@ def main():
         program = (args.emit or work / "probe-arm64").resolve()
         cases = [args.case] if args.case else CASES
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
+        if args.case in ("collection", "collection-input"):
+            source = "collection-arm64.m"
         build(root, work, program, cases, source=source)
         if args.case in GUEST_CASES:
             guest_test(work, program, args, GUEST_CASES[args.case])
@@ -254,7 +385,7 @@ def main():
             try:
                 result = subprocess.run(cmd, check=True, timeout=15, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE)
-                expected = rb"(?:(?:drag|undo|editor): )?[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
+                expected = rb"(?:(?:drag|undo|editor|layout): )?[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
                 if not any(re.fullmatch(expected, line) for line in result.stdout.splitlines()):
                     raise RuntimeError(f"missing result for {name}: {result.stdout!r}")
                 print(f"PASS {name}", flush=True)
