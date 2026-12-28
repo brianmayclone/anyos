@@ -8,6 +8,9 @@
 #ifndef _M_IX86
 int wxe_read_image(void *, u8 **, u32 *);
 int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
+#ifdef WXE_JPEG
+int wxe_jpeg(const u8 *, u32, u32, u32 *, u32 *, u32 **);
+#endif
 u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
 int wxe_dc_valid(uintptr_t, const u32 *, u32, u32);
 int GdiFlush(void);
@@ -112,9 +115,21 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
     if (status)
         return status;
     int bmp = size >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
+    int opaque = bmp;
+#ifdef WXE_JPEG
+    int jpeg = size >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8;
+    if (jpeg) status = wxe_jpeg(bytes, size, MAX_SIDE, &width, &height, &pixels);
+    else
+#endif
     status = (bmp ? bmp_decode : wxe_png)(bytes, size, MAX_SIDE, &width, &height, &pixels);
     Bitmap about = {0};
     gp_image_about(bytes, size, &about);
+#ifdef WXE_JPEG
+    if (jpeg) {
+        about.raw = 0xae; // ImageFormatJPEG
+        opaque = 1;
+    }
+#endif
     free(bytes);
     if (status)
         return status;
@@ -123,7 +138,7 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
         free(pixels);
         return NO_MEMORY;
     }
-    *b = (Bitmap){.width = width, .height = height, .pitch = width, .pixels = pixels, .owns = 1, .rgb = bmp,
+    *b = (Bitmap){.width = width, .height = height, .pitch = width, .pixels = pixels, .owns = 1, .rgb = opaque,
                   .dpi_x = about.dpi_x, .dpi_y = about.dpi_y, .raw = about.raw};
     *out = b;
     return OK;

@@ -37,6 +37,57 @@ API U GetTempPathW(U, uint16_t *);
 API U GetTempFileNameW(const uint16_t *, const uint16_t *, U, uint16_t *);
 API int DeleteFileW(const uint16_t *);
 
+API void *CreateFileW(const uint16_t *, U, U, void *, U, U, void *);
+API int WriteFile(void *, const void *, U, U *, void *);
+API int CloseHandle(void *);
+API int GdipGetImageRawFormat(void *, void *);
+
+static void check_jpeg(const unsigned char *data, U bytes, U expected, int base) {
+    uint16_t dir[260], name[260];
+    U n = GetTempPathW(260, dir);
+    CHECK(base, n && n < 260 && GetTempFileNameW(dir, L"jpg", 0, name));
+    void *file = CreateFileW(name, 0x40000000, 0, 0, 3, 0x80, 0);
+    CHECK(base + 1, file && file != (void *)-1);
+    CHECK(base + 2, WriteFile(file, data, bytes, &n, 0) && n == bytes && CloseHandle(file));
+    void *image = 0;
+    U format[4] = {0}, color = 0;
+    int status = GdipLoadImageFromFile(name, &image);
+    CHECK(base + 3, DeleteFileW(name));
+    if (!expected) {
+        CHECK(base + 4, status == 13 && !image);
+        return;
+    }
+    CHECK(base + 4, !status && image);
+    CHECK(base + 5, !GdipGetImageRawFormat(image, format) && format[0] == 0xb96b3cae);
+    for (int i = 0; i < 64; ++i)
+        CHECK(base + 6, !GdipBitmapGetPixel(image, i % 8, i / 8, &color) && color == expected);
+    CHECK(base + 7, !GdipDisposeImage(image));
+}
+
+static void jpeg(void) {
+    // One 8x8 block per component. DC codes 00 and 01 select categories
+    // zero and four. The single AC code 0 marks the end of the block.
+#define ROW 64,1,1,1,1,1,1,1
+#define TABLES 0xff,0xd8, 0xff,0xdb,0,67,0, ROW,ROW,ROW,ROW,ROW,ROW,ROW,ROW, \
+    0xff,0xc4,0,39, 0, 0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,4, \
+    16, 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0
+    static const unsigned char color[] = {
+        TABLES, 0xff,0xc0,0,17,8,0,8,0,8,3, 1,0x11,0, 2,0x11,0, 3,0x11,0,
+        0xff,0xda,0,12,3, 1,0,2,0,3,0, 0,63,0, 0x01,0x87, 0xff,0xd9
+    };
+    static const unsigned char progressive[] = {
+        TABLES, 0xff,0xc2,0,11,8,0,8,0,8,1,1,0x11,0,
+        0xff,0xda,0,8,1,1,0,0,0,0,0x3f,
+        0xff,0xda,0,8,1,1,0,1,63,0,0x7f, 0xff,0xd9
+    };
+#undef TABLES
+#undef ROW
+    // Y=128, Cb=128, Cr=128 + 8*64/8. The second image has two gray scans.
+    check_jpeg(color, sizeof color, 0xffd95380, 155);
+    check_jpeg(progressive, sizeof progressive, 0xff808080, 163);
+    check_jpeg(color, 6, 0, 171);
+}
+
 static void roundtrip(void *image) {
     static _Alignas(8) unsigned char codecs[1024];
     uint16_t dir[260], name[260];
@@ -154,6 +205,7 @@ void mainCRTStartup(void) {
     roundtrip(image);
     CHECK(133, !GdipDisposeImage(image));
     metafile();
+    jpeg();
     GdiplusShutdown(token);
     CHECK(118, GdipGetGenericFontFamilySansSerif(&family) == 18);
     ExitProcess(42);

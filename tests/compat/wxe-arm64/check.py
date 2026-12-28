@@ -181,12 +181,12 @@ IMPORTS = {
             SetDlgItemInt GetDlgItemInt CheckDlgButton IsDlgButtonChecked""".split()),
     },
     "wxe-gdiplus.exe": {
-        "kernel32.dll": {"ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
+        "kernel32.dll": {"CreateFileW", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
         "gdi32.dll": set("""
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
-            GdipDrawImageRectI GdipRecordMetafileI GdipGetHemfFromMetafile GdipGetMetafileHeaderFromEmf
+            GdipGetImageRawFormat GdipDrawImageRectI GdipRecordMetafileI GdipGetHemfFromMetafile GdipGetMetafileHeaderFromEmf
             GdipGetImageEncoders GdipGetImageEncodersSize GdipSaveImageToFile GdipLoadImageFromFile
             GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 GdipGetImageGraphicsContext
             GdipGraphicsClear GdipBitmapGetPixel GdipCreateSolidFill GdipCreatePen1 GdipFillRectangleI
@@ -199,7 +199,7 @@ IMPORTS = {
             GetFileSizeEx FindResourceW Sleep FlushFileBuffers SizeofResource GetLastError ReadFile
             CloseHandle HeapFree CreateFileW HeapReAlloc WriteFile LoadResource""".split()),
         "ntdll.dll": {"memcmp", "memcpy", "memset"},
-        "ucrtbase.dll": {"atan2", "cos", "free", "malloc", "pow", "sin", "sqrt"},
+        "ucrtbase.dll": {"atan2", "cos", "calloc", "free", "malloc", "pow", "sin", "sqrt"},
         "gdi32.dll": set("""
             CreateEnhMetaFileW GetEnhMetaFileW SetEnhMetaFileBits
             CloseEnhMetaFile CombineRgn CopyEnhMetaFileW CreateCompatibleDC CreateDIBSection

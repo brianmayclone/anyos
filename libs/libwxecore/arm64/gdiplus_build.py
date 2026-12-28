@@ -5,6 +5,7 @@ import routes
 
 
 def build(work, src, cc, run):
+    jpeg(work, src, run)
     manifest = routes.table(src)
     exports = sorted(set(re.findall(r'^gdiplus\.dll!(Gdip\w+)=', manifest, re.M)))
     win = src / 'win32'
@@ -16,6 +17,8 @@ def build(work, src, cc, run):
     for path in [win / 'stream.c', win / 'png.c', *codecs, *sorted(win.glob('gdiplus*.c')), *sorted((win / 'gdiplus').glob('*.c'))]:
         obj = work / ('plus-' + path.stem + '.bc')
         options = ['-DZ_SOLO='] if path in codecs else []
+        if path.name == 'gdiplus.c':
+            options.append('-DWXE_JPEG')
         if path.name == 'image_draw.c':
             options.append('-DWXE_EMFPLUS_PLAYBACK')
         if path.name == 'stream.c':
@@ -29,3 +32,32 @@ def build(work, src, cc, run):
         '-internalize-public-api-list=' + ','.join(exports), work / 'plus-all.bc', '-o', work / 'plus.bc')
     run(*cc, work / 'plus.bc', '-o', work / 'gdiplus.obj')
     return ' '.join(exports)
+
+
+def jpeg(work, src, run):
+    folder = work / 'jpeg'
+    folder.mkdir(exist_ok=True)
+    lib = src.parent / 'libimage/src'
+    for name in ('jpeg.rs', 'jpeg', 'jpeg_tables.rs', 'types.rs'):
+        (folder / name).symlink_to((lib / name).resolve())
+    (folder / 'lib.rs').write_bytes((src / 'arm64/jpeg.rs').read_bytes())
+    manifest = folder / 'Cargo.toml'
+    manifest.write_text("""[package]
+name = "wxe_jpeg"
+version = "0.1.0"
+edition = "2021"
+[features]
+host = []
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+[workspace]
+""")
+    target = 'aarch64-pc-windows-msvc'
+    run('cargo', 'build', '--offline', '--quiet', '-j1', '--manifest-path', manifest,
+        '--target-dir', folder, '--target', target, '-Zbuild-std=core,alloc', '--release')
+    (folder / target / 'release/wxe_jpeg.lib').replace(work / 'wxe_jpeg.lib')
