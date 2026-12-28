@@ -45,7 +45,12 @@ impl Device {
     fn start(&mut self) -> bus::Result<()> {
         let (rx, tx) = self.rings.bases();
         self.mac = match self.chip {
-            Chip::Gigabit(c) => c.start(&mut self.regs, rx, tx, BUFFER as u16),
+            Chip::Gigabit(c) => c.start(&mut self.regs, rx, tx, BUFFER as u16).map(|(mac, late)| {
+                if late != Default::default() {
+                    crate::serial_println!("[WARN] Realtek RTL8168: the chip was slow to start: {:?}", late);
+                }
+                mac
+            }),
             Chip::Multigig(c) => c.start(&mut self.regs, rx, tx, BUFFER as u16),
         }?;
         Ok(())

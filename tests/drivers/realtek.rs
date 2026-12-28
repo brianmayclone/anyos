@@ -122,6 +122,8 @@ struct Model {
     writes: Vec<(Space, u32, u32)>,
     multigig: bool,
     reset_works: bool,
+    /// The window to the network side never answers.
+    eri_works: bool,
 }
 
 impl Model {
@@ -132,6 +134,7 @@ impl Model {
             writes: Vec::new(),
             multigig,
             reset_works: true,
+            eri_works: true,
         };
         m.put(0x40, 4, version | 1 << 11);
         for (i, b) in ADDRESS.into_iter().enumerate() {
@@ -203,6 +206,9 @@ impl Model {
             (0x64, 4, true) => return self.put(at, 4, value),
             (0x74, 4, false) => {
                 assert_eq!(value & 0xf000, 0xf000, "all four bytes");
+                if !self.eri_works {
+                    return self.put(at, 4, value & !(1 << 31));
+                }
                 let key = value & 0xfff;
                 if value >> 31 == 1 {
                     let v = self.get(0x70, 4);
@@ -339,7 +345,7 @@ fn gigabit_opens_the_gate_of_newer_chips() {
     ] {
         let mut m = Model::new(version, false);
         let chip = gigabit::Chip::identify(m.read32(0x40));
-        assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok(ADDRESS));
+        assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok((ADDRESS, Default::default())));
         assert_eq!(m.read32(0xf0) & 1 << 19 == 0, gate, "{version:x}");
         assert_eq!(m.read32(0x44), 0xe70e | early);
         assert_eq!((m.read8(0x37), m.read16(0x3c), m.read16(0x3e)), (0x0c, 0x8023, 0));
@@ -388,6 +394,20 @@ fn gigabit_is_taken_from_the_firmware() {
 }
 
 #[test]
+fn a_slow_chip_starts_and_tells() {
+    let start = |m: &mut Model| gigabit::Chip::identify(m.read32(0x40)).start(m, RX, TX, 2048).unwrap().1;
+    let mut m = Model::new(0x5410_0000, false);
+    m.regs[0xd3] = 0;
+    assert_eq!(start(&mut m), gigabit::Late { lists: 2, settings: 0 });
+    assert_eq!(m.read8(0x37), 0x0c);
+    let mut m = Model::new(0x5410_0000, false);
+    m.eri_works = false;
+    let late = start(&mut m);
+    assert!(late.lists == 0 && late.settings > 5, "{late:?}");
+    assert_eq!(m.read8(0x37), 0x0c);
+}
+
+#[test]
 fn a_working_link_is_left_alone() {
     let mut m = Model::new(0x5400_0000, false);
     m.behind.insert((Space::Port, 0), 0x1140);
@@ -416,7 +436,7 @@ fn a_dead_chip_or_a_missing_address_is_an_error() {
         if multi {
             multigig::Chip::identify(0x6410_0000).unwrap().start(m, RX, TX, 2048)
         } else {
-            gigabit::Chip::identify(0x5400_0000).start(m, RX, TX, 2048)
+            gigabit::Chip::identify(0x5400_0000).start(m, RX, TX, 2048).map(|(mac, _)| mac)
         }
     };
     for multi in [false, true] {
