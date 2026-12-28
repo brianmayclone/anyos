@@ -1079,4 +1079,27 @@ mod tests {
         db.get_mut("!CustomAction").unwrap()[4] = 0x81;
         assert!(early_for(&db, &Default::default(), |_| Some(true)).is_none());
     }
+
+    #[test]
+    #[ignore = "WXE_TEST_STORAGES_MSI must point to a package"]
+    fn steps_of_a_package() {
+        use std::os::unix::fs::FileExt;
+        let file = std::fs::File::open(std::env::var("WXE_TEST_STORAGES_MSI").unwrap()).unwrap();
+        let size = file.metadata().unwrap().len() as usize;
+        let db = super::super::compound::decode_metadata(size, |at, out: &mut [u8]| file.read_exact_at(out, at as u64).ok()).unwrap();
+        let pool = strings(&db).unwrap();
+        let options = super::super::options::Options::default();
+        std::println!("installshield {:?}", super::super::installshield::validate(&db, &pool).is_some());
+        std::println!("source {:?}", super::super::properties::reads_source(&db, &pool));
+        std::println!("index {:?}", index(&db, &pool, db.get("!CustomAction").unwrap()).is_some());
+        std::println!("steps {:?}", ordered_steps(&db, &pool).is_some());
+        std::println!("early {:?}", early_for(&db, &options, |_| Some(true)));
+        std::println!("late {:?}", before_files(&db, &options, &[], |_| Some(true)));
+        std::println!("after {:?}", after_commit(&db));
+        for step in ordered_steps(&db, &pool).unwrap_or_default() {
+            std::println!("{} {} {:?} first={:?} given={:?}", step.order, step.name, step.condition,
+                super::super::sequence::first_condition(&db, &pool, step.condition),
+                super::super::sequence::given_condition(&db, &pool, &options, step.condition));
+        }
+    }
 }
