@@ -28,6 +28,7 @@ mod saver;
 mod game;
 mod input;
 mod options;
+mod outside;
 mod hearth;
 mod gait;
 mod goals;
@@ -95,7 +96,14 @@ use world::World;
 
 
 
+/// What the rules get from anyOS.
+static ANYOS: outside::Outside = outside::Outside {
+    uptime: anyos_std::sys::uptime_ms,
+    note: |line| anyos_std::println!("{}", line),
+};
+
 fn main() {
+    outside::set(&ANYOS);
     let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let opts = anyos_std::process::args(&mut args);
     if options::beside(opts) {

@@ -238,7 +238,7 @@ pub struct Seen {
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), express: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), coast: Default::default(), whose: 0, apart: Vec::new(), round: 0, board: None, pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), express: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), coast: Default::default(), whose: 0, apart: Vec::new(), round: 0, board: None, pinned: None, then: crate::outside::uptime() }
     }
 
     /// Put the part of this player in place.

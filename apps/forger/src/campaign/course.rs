@@ -12,7 +12,7 @@ use crate::life::village::NAMES;
 pub fn tale(s: &mut Stage, who: Speaker, task: Option<&'static Task>) {
     let from = place(s);
     if let Some(c) = s.campaign {
-        c.tale = Some(Tale { who, task, since: anyos_std::sys::uptime_ms(), from });
+        c.tale = Some(Tale { who, task, since: crate::outside::uptime(), from });
     }
 }
 
@@ -109,7 +109,7 @@ pub fn tick(s: &mut Stage) {
             c.joined = far;
         }
     }
-    let now = anyos_std::sys::uptime_ms();
+    let now = crate::outside::uptime();
     let dt = now.wrapping_sub(core::mem::replace(&mut c.then, now)).min(2000) as f32 / 1000.0;
     // What looks around a player looks around one after the other.
     c.round = c.round.wrapping_add(1);
@@ -151,7 +151,7 @@ type Tick = fn(&mut Stage, f32);
 fn own(s: &mut Stage, dt: f32) {
     let pos = place(s);
     let Some(c) = &mut *s.campaign else { return };
-    if c.tale.as_ref().is_some_and(|t| anyos_std::sys::uptime_ms().wrapping_sub(t.since) > LASTS || length(sub(t.from, pos)) > NEAR) {
+    if c.tale.as_ref().is_some_and(|t| crate::outside::uptime().wrapping_sub(t.since) > LASTS || length(sub(t.from, pos)) > NEAR) {
         c.tale = None;
     }
     survey::tick(s);

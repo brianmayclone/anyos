@@ -63,6 +63,8 @@ mod beacon;
 mod story;
 #[path = "../../apps/forger/src/campaign.rs"]
 mod campaign;
+#[path = "../../apps/forger/src/outside.rs"]
+mod outside;
 
 #[path = "../../apps/forger/src/save.rs"]
 mod save;
@@ -77,11 +79,6 @@ pub mod hashmap;
 
 /// The system, with a disk in memory.
 pub use std::println;
-pub mod sys {
-    pub fn uptime_ms() -> u32 {
-        1000
-    }
-}
 pub mod env {
     pub fn get(_: &str, buf: &mut [u8]) -> u32 {
         buf[..5].copy_from_slice(b"/home");
