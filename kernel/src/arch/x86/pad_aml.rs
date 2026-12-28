@@ -1,5 +1,6 @@
 //! One shared AML namespace load for HID-over-I2C, USB4 and battery discovery.
 use crate::drivers::input::i2c_hid::gpio;
+use alloc::vec::Vec;
 
 #[derive(Clone)]
 pub(crate) enum Interrupt {
@@ -22,7 +23,7 @@ pub(crate) struct Device {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct PadInfo {
     regions: [[u64; 2]; 5],
     hz: u32,
@@ -44,7 +45,7 @@ struct PadInfo {
 extern "C" {
     fn anyos_request_power();
     fn anyos_keyboard_result() -> u8;
-    fn anyos_firmware_discover(out: *mut PadInfo, found: *mut u8, usb4: *mut u8) -> u32;
+    fn anyos_firmware_discover(out: *mut PadInfo, capacity: u32, found: *mut u32, usb4: *mut u8) -> u32;
 }
 
 #[no_mangle]
@@ -70,16 +71,20 @@ pub(crate) extern "C" fn firmware_worker() {
     crate::task::scheduler::exit_current(0);
 }
 
-pub(crate) fn discover() -> Result<Option<Device>, u32> {
+/// All input devices at I2C controllers
+pub(crate) fn discover() -> Result<Vec<Device>, u32> {
     scan(true)
 }
 
-fn scan(pad: bool) -> Result<Option<Device>, u32> {
+/// As in discover.c
+const MAX_DEVICES: usize = 8;
+
+fn scan(pad: bool) -> Result<Vec<Device>, u32> {
     if super::acpi_pm::rsdp_phys().is_none() {
         return Err(u32::MAX);
     }
-    let mut info = PadInfo::default();
-    let mut found = 0;
+    let mut info = alloc::vec![PadInfo::default(); MAX_DEVICES];
+    let mut found = 0u32;
     let mut offer = 0xff;
     let power = super::acpi_pm::has_power_methods() || super::acpi_pm::events::wanted();
     let status = unsafe {
@@ -87,7 +92,8 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
             anyos_request_power();
         }
         anyos_firmware_discover(
-            if pad { &mut info } else { core::ptr::null_mut() },
+            if pad { info.as_mut_ptr() } else { core::ptr::null_mut() },
+            if pad { MAX_DEVICES as u32 } else { 0 },
             &mut found,
             if has_usb4() { &mut offer } else { core::ptr::null_mut() },
         )
@@ -118,9 +124,11 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
     if status != 0 {
         return Err(status);
     }
-    if found == 0 {
-        return Ok(None);
-    }
+    info.truncate(found as usize);
+    Ok(info.into_iter().map(device).collect())
+}
+
+fn device(info: PadInfo) -> Device {
     let interrupt = if info.poll != 0 {
         Interrupt::Poll
     } else if info.gpio != 0 {
@@ -135,7 +143,7 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
     } else {
         Interrupt::Direct(info.gsi)
     };
-    Ok(Some(Device {
+    Device {
         arbitrated: info.arbitrated != 0,
         amd_base: (info.amd_base != 0).then_some(info.amd_base),
         slot: info.slot,
@@ -144,5 +152,5 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
         descriptor: info.descriptor,
         hz: info.hz,
         interrupt,
-    }))
+    }
 }

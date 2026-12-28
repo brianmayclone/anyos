@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Two emulated I2C controllers: a touchpad with an interrupt next to a device
+that never answers, and a second touchpad that has to be polled.
+
+    iasl -p DIR/pads tests/drivers/i2c_several_pads.asl
+    i2c_several.py --disk IMAGE --aml DIR/pads.aml --log LOG
+
+It proves nothing about real hardware. See i2c_pad.py for the emulation."""
+import argparse
+import json
+from contextlib import ExitStack
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'compat'))
+from common_base import check_baseline
+from run import Guest, check, guest_diagnostics
+from serial_log import serial_log
+from vm_process import vm_process
+
+PORTS = (18391, 18392)
+
+
+def corner(guest, name):
+    """The pixels where the arrow is when it is in the corner of the screen"""
+    path = guest.log.with_name(f'{guest.log.stem}-{name}.ppm')
+    time.sleep(.6)
+    guest.send(f'screendump "{path}"')
+    header, _, pixels = path.read_bytes().partition(b'\n255\n')
+    path.unlink()
+    width = int(header.split()[1])
+    return b''.join(pixels[3 * width * y:3 * (width * y + 12)] for y in range(16))
+
+
+def order(port, *lines):
+    with socket.create_connection(('127.0.0.1', port)) as s:
+        for line in lines:
+            s.sendall(line.encode() + b'\n')
+            time.sleep(.5)
+
+
+def stop(model):
+    model.terminate()
+    try:
+        model.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        model.kill()
+        model.wait()
+
+
+def run(args, work, stack):
+    log = args.log.absolute()
+    log.write_text('')
+    with args.disk.open('rb') as image:
+        fmt = 'qcow2' if image.read(4) == b'QFI\xfb' else 'raw'
+    check_baseline(args.disk, fmt)
+    devices = []
+    for i, port in enumerate(PORTS):
+        path = work / f'pad{i}'
+        out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
+        model = subprocess.Popen(
+            [sys.executable, HERE / 'i2c_pad.py', '--socket', path, '--control', str(port)],
+            stdout=out,
+        )
+        stack.callback(stop, model)
+        for address, end in ((f'{15 + i}.0', ''), (f'{5 + i}.0', '.line')):
+            devices += ['-device', json.dumps({
+                'driver': 'vfio-user-pci', 'addr': address,
+                'socket': {'type': 'unix', 'path': f'{path}{end}'},
+            })]
+    monitor = work / 'monitor'
+    serial = stack.enter_context(serial_log(log))
+    cmd = [
+        args.qemu, '-machine', 'q35', '-enable-kvm', '-cpu', 'host', '-smp', '2', '-m', '2048',
+        '-display', 'none', '-vga', 'std', '-no-reboot', '-nic', 'none',
+        '-drive', f'if=pflash,readonly=on,format=raw,file={args.firmware}',
+        '-drive', f'if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}',
+        '-device', 'ide-hd,drive=os,bus=ide.0,bootindex=1',
+        '-acpitable', f'file={args.aml}',
+        '-audiodev', 'none,id=audio', '-device', 'intel-hda,addr=8.0',
+        '-device', 'hda-duplex,audiodev=audio',
+        '-serial', serial, '-monitor', f'unix:{monitor},server=on,wait=off', *devices,
+    ]
+    for _ in range(100):
+        if all((work / f'pad{i}.line').exists() for i in range(2)):
+            break
+        time.sleep(.1)
+    check(all((work / f'pad{i}.line').exists() for i in range(2)), 'models unavailable')
+    proc = stack.enter_context(vm_process(cmd))
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        for _ in range(100):
+            if monitor.exists() or proc.poll() is not None:
+                break
+            time.sleep(.1)
+        sock.connect(str(monitor))
+        guest = Guest(proc, sock, log, False)
+        guest.wait(rb'\[UEFI\] Framebuffer:')
+        # QEMU sends the interrupt of a passed device to the old controller
+        # until its route is off.
+        guest.send('o /4 0xcf8 0x8000f868')
+        guest.send('o /1 0xcfd 0x80')
+        guest.offset = 0
+        guest.login(False)
+        check(b'[OK] Intel HDA initialized' in log.read_bytes(), 'HDA did not start')
+        found = log.read_bytes().count(b'I2C-HID touchpad initialized')
+        check(found == 2, f'{found} of 2 touchpads work')
+        print('PASS both touchpads next to a silent device', flush=True)
+        away = ('touch 500 500', 'move 2000 2000', 'lift')
+        back = ('touch 3900 3900', 'move -3600 -3600', 'lift') * 4
+        order(PORTS[0], *back)
+        home = corner(guest, 'home')
+        for i, port in enumerate(PORTS):
+            order(port, *away)
+            check(corner(guest, 'away') != home, f'touchpad {i} does not move the pointer')
+            order(port, *back)
+            check(corner(guest, 'back') == home, f'touchpad {i} does not move the pointer back')
+        print('PASS each of them moves the pointer', flush=True)
+        check(b'panic' not in log.read_bytes().lower(), 'panic')
+    errors = guest_diagnostics(log.read_bytes())
+    check(not errors, str(errors))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--disk', type=Path, required=True)
+    parser.add_argument('--aml', type=Path, required=True)
+    parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--qemu', default='qemu-system-x86_64')
+    parser.add_argument('--firmware', default='/usr/share/OVMF/OVMF_CODE_4M.fd')
+    with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+        run(parser.parse_args(), Path(directory), stack)

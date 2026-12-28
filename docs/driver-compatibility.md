@@ -1088,7 +1088,7 @@ Interrupt lines of touchpads, lids and buttons. Free source that may be ported. 
 <a id="driver-input-amd-pad"></a>
 ### AMD I2C touchpad arbitration
 
-Companion controller for shared I2C access. Requires matching platform and ACPI resources. No general PSP service. Suspend to RAM: implemented, not run on a device yet.
+Companion controller for shared I2C access. Requires matching platform and ACPI resources. Concurrent controllers share one arbiter. Host fixtures cover mailbox ownership and failed releases. Multiple AMD controllers have not been tested together. No general PSP service. Suspend to RAM: implemented, not run on a device yet.
 
 - **Models** `AMD PSP`, `Cezanne`, `DesignWare`
 - **Device IDs** `1022:15DF`, `1022:1649`, `1022:15C7`, `1022:17E0`
@@ -1189,12 +1189,12 @@ Notebook input. Reference for the anyOS driver. Free source that may be ported. 
 <a id="driver-input-i2c_hid"></a>
 ### HID over I²C
 
-The touchpad of a Lenovo LOQ 16IRH8 works with the changes of 2026-12-28, as reported by the volunteer who made them on that notebook; it did not work in 0.5.6919. All else is checked in a VM or on the host. Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. If the interrupt pin belongs to a pin controller without a pin table here (for example Skylake, Ice Lake, Tiger Lake-H or Alder Lake-S), the touchpad is asked at intervals instead: checked in a VM, not on such a notebook. Suspend to RAM: implemented, not run on a device yet.
+The touchpad of a Lenovo LOQ 16IRH8 works with the changes of 2026-12-28, as reported by the volunteer who made them on that notebook; it did not work in 0.5.6919. All else is checked in a VM or on the host. Selected ACPI HID descriptors and supported I²C controllers. Host AML tests cover two buses, failed power and descriptor methods, an unsupported dependency, duplicate addresses and nine distinct targets with output capacities 0, 1, 7, 8 and 9. Discovery retains up to eight distinct candidates (#22, #1858). Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. If the interrupt pin belongs to a pin controller without a pin table here (for example Skylake, Ice Lake, Tiger Lake-H or Alder Lake-S), the touchpad is asked at intervals instead: checked in a VM, not on such a notebook. Suspend to RAM: implemented, not run on a device yet.
 
 - **Models** `PNP0C50`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/i2c_hid.rs](../kernel/src/drivers/input/i2c_hid.rs)
-- **Evidence** [tests/drivers/i2c_pad.py](../tests/drivers/i2c_pad.py), [tests/drivers/lpss.rs](../tests/drivers/lpss.rs), [kernel/src/drivers/pci_ecam.rs](../kernel/src/drivers/pci_ecam.rs), [tests/drivers/aml_pci.rs](../tests/drivers/aml_pci.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_poll.asl](../tests/drivers/touchpad_poll.asl), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/drivers/touchpad_dynamic_ssdt.asl](../tests/drivers/touchpad_dynamic_ssdt.asl)
+- **Evidence** [tests/drivers/i2c_pad.py](../tests/drivers/i2c_pad.py), [tests/drivers/i2c_limit.asl](../tests/drivers/i2c_limit.asl), [tests/drivers/i2c_several_ssdt.asl](../tests/drivers/i2c_several_ssdt.asl), [tests/drivers/lpss.rs](../tests/drivers/lpss.rs), [kernel/src/drivers/pci_ecam.rs](../kernel/src/drivers/pci_ecam.rs), [tests/drivers/aml_pci.rs](../tests/drivers/aml_pci.rs), [tests/drivers/touchpad_aml.c](../tests/drivers/touchpad_aml.c), [tests/drivers/touchpad_poll.asl](../tests/drivers/touchpad_poll.asl), [tests/drivers/touchpad_dynamic_dsdt.asl](../tests/drivers/touchpad_dynamic_dsdt.asl), [tests/drivers/touchpad_dynamic_ssdt.asl](../tests/drivers/touchpad_dynamic_ssdt.asl)
 
 <a id="driver-free-bytgpio"></a>
 ### Intel Bay Trail GPIO controller

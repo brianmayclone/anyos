@@ -210,9 +210,9 @@ int main(int argc, char **argv)
     checksum(&fadt, sizeof fadt, 9);
     ec[0x21] = 1;
 
-    uacpi_bool found;
+    uacpi_u32 found;
     anyos_request_power();
-    assert(anyos_firmware_discover(NULL, &found, NULL) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
     assert(!(pm[4] & 1)); /* looking alone takes nothing over */
     assert(anyos_power_init(read_ec, write_ec));
     assert(anyos_events_start() == 1);

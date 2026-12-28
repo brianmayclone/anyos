@@ -34,9 +34,9 @@ int main(int argc, char **argv)
     assert(argc == 2);
     dsdt_len = load_table(argv[1], dsdt);
     tables(0, 0);
-    uacpi_bool found;
+    uacpi_u32 found;
     anyos_request_power();
-    assert(anyos_firmware_discover(NULL, &found, NULL) == UACPI_STATUS_OK);
+    assert(anyos_firmware_discover(NULL, 0, &found, NULL) == UACPI_STATUS_OK);
     assert(anyos_power_init(read_byte, write_byte));
     struct power_pack packs[8];
     uint32_t ac;

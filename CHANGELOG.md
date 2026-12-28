@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **I²C touchpads** can now start on more than one controller. A device that fails to answer no longer prevents another touchpad from starting (#22, #1858).
+
 - Windows programs can close their own console and open another without the old terminal ending the program (#2543).
 
 - **64-bit Windows programs can change the screen resolution.** WXE also supports raw keyboard input in more 32-bit games. The [game test report](docs/wxe/everyday-apps.md#steam-game-checks-on-28-december-2026) describes earlier runs of Battlefield Bad Company 2 and Slaps And Beans on development builds.

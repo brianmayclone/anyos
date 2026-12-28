@@ -1,9 +1,155 @@
-//! PCI controller access and address assignment.
-use super::{designware, is_available, lpss, sleep, window, FIRMWARE_BAR};
-use crate::arch::x86::{pad_host::DeviceMapping, pit};
-use crate::drivers::{hal, pci};
-use alloc::vec::Vec;
-use core::sync::atomic::Ordering;
+//! The I2C controllers that input devices hang on.
+//!
+//! Each device has its own worker. Those at the same controller share it here:
+//! the first one opens it, and it is given back when the last one is done.
+use super::{amd_pad, amd_platform, designware, lpss, sleep, window, FIRMWARE_BAR};
+use crate::arch::x86::{pad_aml, pad_host::DeviceMapping, pit};
+use crate::drivers::{hal, nt::spb, pci};
+use crate::sync::mutex::Mutex;
+use alloc::{boxed::Box, sync::Arc, vec::Vec};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Pci(u8, u8),
+    /// Not a PCI device, registers at this address
+    Fixed(u32),
+}
+
+// All arbitrated controllers use the same firmware mailbox. Share both
+// the transaction lock and the failure state after an uncertain release.
+type Arbiter = Arc<Mutex<amd_pad::Arbiter<amd_platform::Port>>>;
+
+struct Bus {
+    place: Place,
+    /// None if a driver from Windows has the controller
+    own: Option<Mutex<Controller>>,
+    arbiter: Option<Arbiter>,
+    pci: Option<pci::PciDevice>,
+    bound: AtomicBool,
+}
+
+static OPEN: Mutex<Vec<Arc<Bus>>> = Mutex::new(Vec::new());
+/// Settings of the firmware, for the time after a sleep
+static REMEMBERED: Mutex<Vec<(Place, designware::Snapshot)>> = Mutex::new(Vec::new());
+
+/// One device's share of a controller
+pub(super) struct Use(Option<Arc<Bus>>);
+
+impl Use {
+    /// `gone` tells to stop waiting for a driver from Windows.
+    pub(super) fn open(t: &pad_aml::Device, gone: impl Fn() -> bool) -> Option<Self> {
+        let place = t.amd_base.map_or(Place::Pci(t.slot, t.function), Place::Fixed);
+        if let Place::Pci(slot, function) = place {
+            if windows(slot, function) {
+                let at = (0, slot, function);
+                // Drivers start one after another, so this may take a while.
+                for _ in 0..300 {
+                    if spb::ready(at) || gone() {
+                        break;
+                    }
+                    sleep(100);
+                }
+                if !spb::ready(at) {
+                    crate::serial_println!("I2C-HID: the Windows driver of the controller offers no bus");
+                    return None;
+                }
+                crate::serial_println!("I2C-HID: using the bus of the Windows driver");
+                let bus = Bus { place, own: None, arbiter: None, pci: None, bound: AtomicBool::new(false) };
+                return Some(Self(Some(Arc::new(bus))));
+            }
+        }
+        let mut open = OPEN.lock();
+        if let Some(bus) = open.iter().find(|b| b.place == place) {
+            return (t.arbitrated == bus.arbiter.is_some()).then(|| Self(Some(bus.clone())));
+        }
+        let (mut controller, pci) = match place {
+            Place::Fixed(base) => {
+                if !super::anyos_pad_amd_platform() {
+                    return None;
+                }
+                (Controller(DeviceMapping::new(u64::from(base), 4096)?, None, None), None)
+            }
+            Place::Pci(slot, function) => {
+                let Some(pci) = unclaimed_controller(slot, function) else {
+                    crate::serial_verbose_println!("I2C-HID: LPSS controller no longer unclaimed");
+                    return None;
+                };
+                (controller(&pci)?, Some(pci))
+            }
+        };
+        restore(place, &mut controller);
+        let arbiter = if t.arbitrated {
+            t.amd_base?;
+            Some(match open.iter().find_map(|b| b.arbiter.as_ref()) {
+                Some(shared) => shared.clone(),
+                None => Arc::new(Mutex::new(amd_platform::Port::open()?)),
+            })
+        } else {
+            None
+        };
+        let own = Some(Mutex::new(controller));
+        let bus = Arc::new(Bus { place, own, arbiter, pci, bound: AtomicBool::new(false) });
+        open.push(bus.clone());
+        Some(Self(Some(bus)))
+    }
+
+    pub(super) fn transfer(&self, address: u8, hz: u32, tx: &[u8], rx: &mut [u8]) -> Option<()> {
+        let bus = self.0.as_ref()?;
+        let Some(own) = bus.own.as_ref() else {
+            let Place::Pci(slot, function) = bus.place else { return None };
+            return spb::transfer((0, slot, function), address, hz, tx, rx).then_some(());
+        };
+        let mut controller = own.lock();
+        let mut op = || designware::transfer(&mut *controller, address, hz, tx, rx);
+        match &bus.arbiter {
+            Some(port) => port.lock().transfer(op),
+            None => op(),
+        }
+        .then_some(())
+    }
+
+    /// A device works, so the controller shows up as taken.
+    pub(super) fn works(&self) {
+        let Some(bus) = self.0.as_ref() else { return };
+        if let Some(pci) = bus.pci.as_ref().filter(|_| !bus.bound.swap(true, Ordering::AcqRel)) {
+            hal::register_pci_binding(Box::new(HidBusDriver), pci.clone());
+        }
+    }
+}
+
+impl Drop for Use {
+    fn drop(&mut self) {
+        let Some(bus) = self.0.take() else { return };
+        // Until the controller is given back nobody else may open it.
+        let mut open = OPEN.lock();
+        let last = Arc::strong_count(&bus) == 2;
+        if let Some(index) = open.iter().position(|b| last && Arc::ptr_eq(b, &bus)) {
+            drop(open.swap_remove(index));
+            if let Some(pci) = bus.pci.as_ref().filter(|_| bus.bound.load(Ordering::Acquire)) {
+                hal::unregister_pci_binding(pci);
+            }
+        }
+        drop(bus);
+    }
+}
+
+fn restore(place: Place, controller: &mut Controller) {
+    let mut known = REMEMBERED.lock();
+    match known.iter().find(|(p, _)| *p == place) {
+        Some((_, snapshot)) => {
+            if !designware::revive(controller, snapshot) {
+                crate::serial_println!("I2C-HID: controller settings are not back yet");
+            }
+        }
+        None => {
+            let lpss = matches!(place, Place::Pci(..));
+            if let Some(snapshot) = designware::remember(controller, lpss) {
+                known.push((place, snapshot));
+            }
+        }
+    }
+}
 
 /// The controller belongs to a driver from Windows, which may still start.
 pub(super) fn windows(slot: u8, function: u8) -> bool {
@@ -29,7 +175,7 @@ pub(super) fn unclaimed_controller(slot: u8, function: u8) -> Option<pci::PciDev
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PciConfig { slot: u8, function: u8 }
+struct PciConfig { slot: u8, function: u8 }
 
 impl lpss::Config for PciConfig {
     fn read(&self, offset: u8) -> u32 {
@@ -45,8 +191,8 @@ impl lpss::Config for PciConfig {
     fn wait_ms(&self, ms: u32) { sleep(ms); }
 }
 
-pub(super) struct Controller(pub(super) DeviceMapping, #[allow(dead_code)] pub(super) Option<lpss::Lease<PciConfig>>,
-    pub(super) Option<designware::LpssState>);
+struct Controller(DeviceMapping, #[allow(dead_code)] Option<lpss::Lease<PciConfig>>,
+    Option<designware::LpssState>);
 
 impl Drop for Controller {
     fn drop(&mut self) {
@@ -167,7 +313,7 @@ fn wake_core(controller: &mut Controller, id: u32) -> Result<(), &'static str> {
     if controller.read(0xfc) == 0x4457_0140 { Ok(()) } else { Err("wrong device type") }
 }
 
-pub(super) fn controller(p: &pci::PciDevice) -> Option<Controller> {
+fn controller(p: &pci::PciDevice) -> Option<Controller> {
     if !designware::intel_i2c(p.vendor_id, p.device_id) {
         return None;
     }
@@ -210,10 +356,10 @@ pub(super) fn controller(p: &pci::PciDevice) -> Option<Controller> {
     Some(controller)
 }
 
-/// The worker owns the controller exclusively. Input arrives via the existing
-/// pointer event path; exposing unrestricted bus transactions here would
-/// interfere with HID command and report handling.
-pub(super) struct HidBusDriver;
+/// The workers own the controller. Input arrives via the existing pointer
+/// event path; exposing unrestricted bus transactions here would interfere
+/// with HID command and report handling.
+struct HidBusDriver;
 
 impl hal::Driver for HidBusDriver {
     fn name(&self) -> &str {
@@ -223,7 +369,7 @@ impl hal::Driver for HidBusDriver {
         hal::DriverType::Bus
     }
     fn init(&mut self) -> Result<(), hal::DriverError> {
-        if is_available() {
+        if super::is_available() {
             Ok(())
         } else {
             Err(hal::DriverError::NotInitialized)

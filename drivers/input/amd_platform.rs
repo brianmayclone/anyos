@@ -1,4 +1,4 @@
-//! Native register access for a single firmware-described AMD HID worker.
+//! Native register access for firmware-described AMD HID devices.
 use super::{amd_pad, gpio, sleep};
 use crate::arch::x86::pad_host::DeviceMapping;
 use crate::drivers::{hal, pci};
@@ -50,6 +50,11 @@ struct Mailbox {
     words: *mut u32,
     outstanding: bool,
 }
+
+// SAFETY: the mailbox owns its frame in the permanent kernel physical map.
+// Moving the owner does not move the DMA buffer. Only an exclusive borrow
+// accesses the words and Drop retains a frame still owned by firmware.
+unsafe impl Send for Mailbox {}
 
 impl Mailbox {
     fn new() -> Option<Self> {
