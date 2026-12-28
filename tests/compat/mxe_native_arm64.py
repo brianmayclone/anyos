@@ -144,10 +144,10 @@ def metal_motion(guest, mode="animate"):
 
 def metal_events(guest):
     out = guest.command("mxe run /System/mxe/tests/metal-events-arm64", 150)
-    for name in (b"MTLHeap", b"MTLEvent", b"MTLSharedEvent"):
+    for name in (b"heap placement offsets", b"automatic heap reuses", b"MTLHeap", b"MTLEvent", b"MTLSharedEvent"):
         if b"PASS " + name not in out:
             raise RuntimeError(f"missing {name.decode()} result")
-    print("PASS MTLHeap, MTLEvent and MTLSharedEvent", flush=True)
+    print("PASS MTLHeap placement, aliasing, MTLEvent and MTLSharedEvent", flush=True)
 
 
 def exercise(guest, args):
