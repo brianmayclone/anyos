@@ -1676,6 +1676,9 @@ fn enable_irqs_before_user_entry() {}
 #[cfg(target_arch = "aarch64")]
 unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64, first: u64, platform: u64) -> ! {
     let kernel_stack = crate::task::scheduler::kernel_stack_top();
+    // Set before the thread started, or none. The register may still hold the
+    // value of the program that this one replaces.
+    let read_only_pointer = crate::task::scheduler::current_thread_user_gs_base();
     core::arch::asm!(
         // Nothing may come between here and `eret`, which unmasks again.
         "msr daifset, #0xf",
@@ -1683,6 +1686,7 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64, first: u6
         // Set the return address (ELR_EL1) and user stack (SP_EL0)
         "msr elr_el1, {entry}",
         "msr sp_el0, {sp}",
+        "msr tpidrro_el0, {read_only}",
         // SPSR_EL1 = 0x0: EL0t (AArch64, EL0, SP_EL0), all DAIF unmasked
         "msr spsr_el1, xzr",
         // Ensure the updated exception return state is visible to `eret`.
@@ -1719,11 +1723,11 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64, first: u6
         "mov x28, #0",
         "mov x29, #0",
         "msr tpidr_el0, xzr",
-        "msr tpidrro_el0, xzr",
         "eret",
         entry = in(reg) entry,
         sp = in(reg) user_stack,
         kernel = in(reg) kernel_stack,
+        read_only = in(reg) read_only_pointer,
         in("x30") user_lr,
         in("x21") first,
         in("x22") platform,
