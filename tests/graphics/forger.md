@@ -1,5 +1,33 @@
 # Forger and GL Demo
 
+## Guest checks on 28 December 2026
+
+[Forger #2303](https://github.com/brianmayclone/anyos/issues/2303) · Native app
+1.0 (crate 0.1.0), x86-64 anyOS kernel 0.5.7397, VM image `8843abd6e97d`.
+The guest ran the supplied binary and textures. These runs did not test an
+installer or a physical device. Extra scenes require the `scenes` feature.
+
+- `b18f036c41` ran the train after the footprint setup with `--train --prints`.
+- `1c63c983a8` reopened a legacy world with 2,500 edits and kept a backup.
+  It rejected a truncated file and a newer format without changing either.
+  The separate save and reload check matched the original world state.
+- With `91f45bdbe6`, the CPU path drew the showcase. On VirGL the default
+  `--line` had no railway, and trees obscured the locomotive with
+  `--land=2 --seed=42`. With `a041de39ce` both starts showed the locomotive
+  and carriages. An explicit choice of land still takes precedence.
+- `c54ed45818` drew the water wheel with `--land=3 --works`, a freezing lake
+  with `--ice` and a pond with and without `--stage=100`. The river rose
+  beside the fixed pond. The renderer selects one land reflection per frame.
+  A second run offered Vulkan but reported Venus instance version zero and
+  used VirGL. QEMU reported a control command error (0x10c, 0x1200) and
+  stayed alive after shutdown until stopped manually. Vulkan reflections
+  and the well remain unverified.
+- After integration on `fb6117d000`, build `5dadba275e` passed eight VirGL
+  checks on the same guest image. The standard build drew a fresh world.
+  With scenes enabled, the train followed the footprint setup, the railway
+  tour started with a visible train and seven views, the three save files
+  gave the same results, and the river, ice and two pond views rendered.
+
 ## Host checks
 
 Run these standalone tests from the repository root. They use the actual GLSL parser, lowering pass, software interpreter, TGSI emitter and game rules.

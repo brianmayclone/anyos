@@ -452,7 +452,10 @@ for notes come from the program (`outside.rs`). `apps/forger` is the program
 around it: drawing, sound, menus, input, saving and the network connection. The game, its
 server and the versions for other systems all use this one core.
 
-The checks and their results are in `tests/graphics/forger.md`.
+[Guest checks and limits](../tests/graphics/forger.md#guest-checks-on-28-december-2026)
+for Forger 1.0 on anyOS 0.5.7397 cover train scenes, saved worlds and water
+reflections in an x86-64 VM. The Vulkan path remains unverified in this run
+([#2303](https://github.com/brianmayclone/anyos/issues/2303)).
 
 ---
 
