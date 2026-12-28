@@ -2,12 +2,10 @@
 use alloc::format;
 use anyos_std::i18n::t;
 use libanyui_client as ui;
+use libconf_schema::dock as preferences;
 use ui::Widget;
 
 use crate::layout;
-
-#[path = "../../dock/src/settings.rs"]
-mod preferences;
 
 fn notify_dock(saved: bool) {
     if !saved {

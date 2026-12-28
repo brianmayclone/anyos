@@ -1,5 +1,5 @@
 //! Dock settings: size, magnification, position.
-use libconf_schema::{default_bool, default_int, manifest, RegistryScope, ServiceSchema};
+use crate::{default_bool, default_int, manifest, RegistryScope, ServiceSchema};
 
 /// Dock position constants.
 pub const POS_BOTTOM: u32 = 0;
@@ -55,7 +55,7 @@ impl DockSettings {
     }
 }
 
-const DOCK_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
+const DOCK_SETTINGS_DEFAULTS: &[crate::DefaultEntry<'static>] = &[
     default_int("config/icon_size", 48),
     default_bool("config/magnification", true),
     default_int("config/mag_size", 80),
@@ -64,8 +64,8 @@ const DOCK_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/group_instances", true),
     default_bool("config/launcher", true),
 ];
-const DOCK_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
-const DOCK_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
+const DOCK_SETTINGS_MIGRATIONS: &[crate::MigrationStep<'static>] = &[];
+const DOCK_SETTINGS_MANIFEST: crate::RegistryManifest<'static> = manifest(
     "profile/dock_settings",
     RegistryScope::User,
     1,

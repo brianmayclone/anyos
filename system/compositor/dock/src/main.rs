@@ -32,7 +32,7 @@ mod raster;
 use libpixel::sampling;
 mod render;
 mod replaced;
-mod settings;
+use libconf_schema::dock as settings;
 mod starting;
 mod starts;
 mod theme;
