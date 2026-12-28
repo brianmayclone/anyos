@@ -10,7 +10,7 @@ use place::{bar_width, lesson, slot, slot_at};
 fn the_whole_introduction_reacts() {
     for w in [500, 800, 1280] {
         for lines in 1..=5 {
-            let p = lesson(w, lines);
+            let p = lesson(w, lines, None);
             // The last row has the words that one is to tap.
             let last = 14 + 92 + lines as i32 * 18 - 1;
             assert!(p.contains(w / 2, 14) && p.contains(w / 2, last), "{w} with {lines} lines");
@@ -18,6 +18,14 @@ fn the_whole_introduction_reacts() {
             assert!(!p.contains(p.x - 1, 50) && !p.contains(p.x + p.w, 50));
         }
     }
+}
+
+#[test]
+fn the_introduction_keeps_clear_of_the_buttons() {
+    let buttons = Some((200, 88));
+    assert_eq!(lesson(500, 2, buttons).y, 88);
+    assert_eq!(lesson(1000, 2, buttons).y, 14, "there is room beside them");
+    assert_eq!(lesson(500, 2, None).y, 14);
 }
 
 #[test]

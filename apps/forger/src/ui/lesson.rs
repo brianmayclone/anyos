@@ -16,13 +16,13 @@ fn lines(lesson: &Lesson) -> Vec<String> {
 /// Whether this place of the picture belongs to the step.
 #[cfg(target_family = "wasm")]
 pub fn inside(w: u32, lesson: &Lesson, x: i32, y: i32) -> bool {
-    place::lesson(w as i32, lines(lesson).len()).contains(x, y)
+    place::lesson(w as i32, lines(lesson).len(), crate::touch::buttons()).contains(x, y)
 }
 
 pub fn draw(canvas: &libanyui_client::Canvas, number: usize, lesson: &Lesson) {
     let p = Painter::new(canvas);
     let lines = lines(lesson);
-    let Place { x, y, h, .. } = place::lesson(p.w, lines.len());
+    let Place { x, y, h, .. } = place::lesson(p.w, lines.len(), crate::touch::buttons());
     p.panel(x, y, WIDE, h, 12, 0xD8242B32, 0xE4171C21);
     p.frame(x, y, WIDE, h, 12, 1.0, 0x30FFFFFF);
     p.text(x + 18, y + 14, 17, TEXT, t(lesson.name));

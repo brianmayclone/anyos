@@ -58,6 +58,12 @@ pub fn messages(wide: i32) -> (i32, i32) {
     (stick, (wide - stick - 108).clamp(140, 420))
 }
 
+/// How far the buttons of the page reach from the left and from above, on the
+/// smallest phones that play.
+pub fn buttons() -> Option<(i32, i32)> {
+    on().then_some((200, 88))
+}
+
 /// Rows of a list to choose from, where they were drawn last: x, y, width and
 /// height.
 static ROWS: [[AtomicI32; 4]; 9] = [const { [const { AtomicI32::new(0) }; 4] }; 9];

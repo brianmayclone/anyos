@@ -49,7 +49,10 @@ pub fn slot_at(w: i32, h: i32, x: i32, y: i32) -> Option<usize> {
     })
 }
 
-/// The introduction with so many lines of text.
-pub fn lesson(w: i32, lines: usize) -> Place {
-    Place { x: (w - WIDE) / 2, y: 14, w: WIDE, h: 92 + lines as i32 * LINE }
+/// The introduction with so many lines of text. `buttons`: how far the page
+/// has its own from the left and from above, if there are any.
+pub fn lesson(w: i32, lines: usize, buttons: Option<(i32, i32)>) -> Place {
+    let x = (w - WIDE) / 2;
+    let y = buttons.filter(|(right, _)| x < *right).map_or(14, |(_, below)| below);
+    Place { x, y, w: WIDE, h: 92 + lines as i32 * LINE }
 }

@@ -14,6 +14,10 @@ pub const fn messages(_wide: i32) -> (i32, i32) {
     (14, 0)
 }
 
+pub const fn buttons() -> Option<(i32, i32)> {
+    None
+}
+
 pub fn row(_number: usize, _place: [i32; 4]) {}
 
 pub fn spared(chosen: &GameSettings) -> GameSettings {
