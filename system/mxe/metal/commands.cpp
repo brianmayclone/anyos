@@ -9,12 +9,15 @@
 namespace metal {
 struct Commands : Object {
   Commands() : Object(Kind::Commands) {}
+  std::vector<std::pair<uint64_t, VkEvent>> marks;
   VkCommandPool pool = 0; VkCommandBuffer buffer = 0; VkFence fence = 0; std::vector<VkDescriptorPool> sets; std::vector<Buffer *> memory; uint64_t used = 0; bool drawing = false, sent = false, broken = false; uint32_t width = 0, height = 0; VkImageView targets[8]{}; MXEMetalPass pass{}; bool tiles = false; std::vector<Buffer *> fresh; Beside beside;  // the open pass; a kernel gets its targets
 };
 static const uint64_t CHUNK = 1 << 20;
 
 static void release(Commands *c) {
-  Device *d = device(); if (c->sent && !d->lost) d->WaitForFences(d->device, 1, &c->fence, VK_TRUE, UINT64_MAX); for (Buffer *b : c->memory) release(b); for (auto p : c->sets) d->DestroyDescriptorPool(d->device, p, nullptr); if (c->fence) d->DestroyFence(d->device, c->fence, nullptr); if (c->pool) d->DestroyCommandPool(d->device, c->pool, nullptr); delete c;
+  Device *d = device(); if (c->sent && !d->lost) d->WaitForFences(d->device, 1, &c->fence, VK_TRUE, UINT64_MAX); for (Buffer *b : c->memory) release(b); for (auto p : c->sets) d->DestroyDescriptorPool(d->device, p, nullptr); if (c->fence) d->DestroyFence(d->device, c->fence, nullptr); if (c->pool) d->DestroyCommandPool(d->device, c->pool, nullptr);
+  for (const auto &mark : c->marks) d->DestroyEvent(d->device, mark.second, nullptr);
+  delete c;
 }
 static Commands *commands() {
   Device *d = device(); if (d->lost) return nullptr; auto *c = new (std::nothrow) Commands; if (!c) return nullptr; VkCommandPoolCreateInfo p{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; p.queueFamilyIndex = d->family; VkFenceCreateInfo f{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; VkCommandBufferBeginInfo b{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; b.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -65,6 +68,34 @@ static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const 
 
 /// Textures beside a buffer that a stage uses, or only those that it writes to.
 template <class T> static void used(const Stage &s, const MXEMetalStage &g, bool written, T use) { for (const Place &p : s.places) if ((p.what == 'i' || (p.what == 't' && !written)) && p.index < 128) if (Texture *t = beside(of<Texture>(g.textures[p.index], Kind::Texture))) use(t); }
+
+// A Metal fence names the last update seen while encoding. Give each
+// update its own Vulkan event so later updates cannot change an earlier
+// wait. The Metal command buffer retains the opaque identity throughout.
+static bool encoder_fence(Commands *c, uint64_t key, bool update) {
+  Device *d = device();
+  if (!key || c->drawing || d->lost) return false;
+  constexpr VkPipelineStageFlags stages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+  if (update) {
+    VkEventCreateInfo info{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    VkEvent mark = VK_NULL_HANDLE;
+    if (!d->good(d->CreateEvent(d->device, &info, nullptr, &mark))) return false;
+    c->marks.emplace_back(key, mark);
+    d->CmdSetEvent(c->buffer, mark, stages);
+    return true;
+  }
+  for (auto it = c->marks.rbegin(); it != c->marks.rend(); ++it) {
+    if (it->first != key) continue;
+    VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
+                           VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    d->CmdWaitEvents(c->buffer, 1, &it->second, stages, stages, 1, &memory, 0, nullptr, 0, nullptr);
+    return true;
+  }
+  // An earlier segment or submission has no local event. Preserve the
+  // existing queue-wide dependency and never wait for an unrecorded set.
+  barrier(c->buffer);
+  return true;
+}
 
 static bool dispatch(Commands *c, const MXEMetalState &m, const MXEMetalDispatch &k) {
   Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || !p->kernel || c->drawing || !k.group[0] || !k.group[1] || !k.group[2] || uint64_t(k.group[0]) * k.group[1] * k.group[2] > 1024) return false; auto *in = of<Buffer>(k.indirect.object, Kind::Buffer); note(c, k.indirect);
@@ -169,7 +200,9 @@ uint64_t metal_commands(uint64_t call, uint64_t a, uint64_t b, uint64_t c, uint6
     case MXE_METAL_COMMANDS: return uint64_t(commands());
     case MXE_METAL_FREE: if (auto *p = of<Pipeline>(a, Kind::Pipeline)) release(p); else if (auto *x = of<Commands>(a, Kind::Commands)) release(x); return 1;
   }
-  auto *x = of<Commands>(a, Kind::Commands); if (!x) return 0; if (call == MXE_METAL_WAIT) return wait(x, b); if (x->sent) return 0; bool ok = false;
+  // The new call leaves a zero so older hosts ignore it without marking
+  // the command buffer broken. Their existing implicit barriers still apply.
+  auto *x = of<Commands>(call == MXE_METAL_FENCE ? b : a, Kind::Commands); if (!x) return 0; if (call == MXE_METAL_WAIT) return wait(x, b); if (x->sent) return 0; bool ok = false;
   switch (call) {
     case MXE_METAL_BYTES: { auto &s = *reinterpret_cast<MXEMetalSlot *>(e); ok = c && c <= 1 << 28 && take(x, c, s); if (ok && b) memcpy(contents(s), reinterpret_cast<const void *>(b), c); break; }
     case MXE_METAL_PASS: ok = pass(x, *reinterpret_cast<const MXEMetalPass *>(b)); break;
@@ -178,6 +211,7 @@ uint64_t metal_commands(uint64_t call, uint64_t a, uint64_t b, uint64_t c, uint6
     case MXE_METAL_DISPATCH: ok = dispatch(x, *reinterpret_cast<const MXEMetalState *>(b), *reinterpret_cast<const MXEMetalDispatch *>(c)); break;
     case MXE_METAL_TILES: ok = tiles(x, *reinterpret_cast<const MXEMetalState *>(b), reinterpret_cast<const uint32_t *>(c)); break;
     case MXE_METAL_COPY: ok = copy(x, *reinterpret_cast<const MXEMetalCopy *>(b)); break;
+    case MXE_METAL_FENCE: ok = encoder_fence(x, c, e != 0); break;
     case MXE_METAL_COMMIT: ok = commit(x); break;
   }
   if (!ok) x->broken = true; return ok;  // the program learns of it when the commands are done

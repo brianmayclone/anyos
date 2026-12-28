@@ -15,7 +15,7 @@ namespace metal {
   F(CreateBuffer) F(DestroyBuffer) F(GetBufferMemoryRequirements) F(AllocateMemory) F(FreeMemory) F(BindBufferMemory) F(MapMemory) F(GetBufferDeviceAddress) \
   F(CreateImage) F(DestroyImage) F(GetImageMemoryRequirements) F(GetImageSubresourceLayout) F(BindImageMemory) F(CreateImageView) F(DestroyImageView) F(CreateSampler) F(DestroySampler) \
   F(CreateCommandPool) F(DestroyCommandPool) F(AllocateCommandBuffers) F(BeginCommandBuffer) F(EndCommandBuffer) F(QueueSubmit) F(QueueWaitIdle) F(CreateFence) F(DestroyFence) F(WaitForFences) \
-  F(CmdPipelineBarrier) F(CmdCopyBufferToImage) F(CmdCopyImageToBuffer) F(CmdCopyBuffer) F(CmdCopyImage) F(CmdFillBuffer) F(CmdBlitImage) \
+  F(CreateEvent) F(DestroyEvent) F(CmdSetEvent) F(CmdWaitEvents) F(CmdPipelineBarrier) F(CmdCopyBufferToImage) F(CmdCopyImageToBuffer) F(CmdCopyBuffer) F(CmdCopyImage) F(CmdFillBuffer) F(CmdBlitImage) \
   F(CreateShaderModule) F(DestroyShaderModule) F(CreateDescriptorSetLayout) F(DestroyDescriptorSetLayout) F(CreatePipelineLayout) F(DestroyPipelineLayout) F(CreateComputePipelines) F(CreateGraphicsPipelines) F(DestroyPipeline) \
   F(CreateDescriptorPool) F(DestroyDescriptorPool) F(AllocateDescriptorSets) F(UpdateDescriptorSets) F(CmdBindDescriptorSets) F(CmdPushConstants) F(CmdBindPipeline) \
   F(CmdDispatch) F(CmdDispatchIndirect) F(CmdDraw) F(CmdDrawIndexed) F(CmdDrawIndirect) F(CmdDrawIndexedIndirect) F(CmdBindIndexBuffer) F(CmdBindVertexBuffers) F(CmdBeginRendering) F(CmdEndRendering) \

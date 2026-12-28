@@ -112,7 +112,14 @@
 
 @implementation MXEEncoder
 - (id)initWithCommands:(MXECommandBuffer *)c { if ((self = [super init])) { c->_open = YES; _commands = [c retain]; _device = [c->_device retain]; } return self; } - (void)dealloc { [_commands release]; [super dealloc]; }
-- (void)endEncoding { } - (void)insertDebugSignpost:(NSString *)s { } - (void)pushDebugGroup:(NSString *)s { } - (void)popDebugGroup { } - (void)updateFence:(id)f { } - (void)waitForFence:(id)f { } - (void)useResource:(id)r usage:(NSUInteger)u { [_commands keep:r]; } - (void)useResources:(const id *)r count:(NSUInteger)n usage:(NSUInteger)u { for (NSUInteger i = 0; i < n; i++) [_commands keep:r[i]]; }
+- (void)endEncoding { } - (void)insertDebugSignpost:(NSString *)s { } - (void)pushDebugGroup:(NSString *)s { } - (void)popDebugGroup { }
+- (void)updateFence:(id)f {
+  if (f) { [_commands keep:f]; CALL(FENCE, 0, _commands->handle, f, 1); }
+}
+- (void)waitForFence:(id)f {
+  if (f) { [_commands keep:f]; CALL(FENCE, 0, _commands->handle, f, 0); }
+}
+- (void)useResource:(id)r usage:(NSUInteger)u { [_commands keep:r]; } - (void)useResources:(const id *)r count:(NSUInteger)n usage:(NSUInteger)u { for (NSUInteger i = 0; i < n; i++) [_commands keep:r[i]]; }
 - (void)useHeap:(MXEHeap *)heap {
   if (![heap isKindOfClass:[MXEHeap class]] || heap->_device != _device) return;
   // Nested argument tables can reference resources with no direct binding.

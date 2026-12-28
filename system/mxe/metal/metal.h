@@ -30,6 +30,7 @@ enum MXEMetalCall {
   MXE_METAL_COMPILE,       /* (const MXESource *, MXECompiled *) */
   MXE_METAL_COMPILED_FREE, /* (MXECompiled *) */
   MXE_METAL_TILES,         /* (commands, const MXEMetalState *, threads of a tile): a kernel over the targets of the open pass */
+  MXE_METAL_FENCE,         /* (0, commands, opaque fence identity, update) outside rendering */
 };
 
 typedef struct { uint64_t bytes; void *contents; uint64_t address; } MXEMetalBuffer; /* the last two are answers; `contents` may bring memory of the program to share */
