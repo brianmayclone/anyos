@@ -100,16 +100,7 @@ impl<'a> CodeEmitter<'a> {
 
     /// The type of a place after some of its steps.
     fn projection_ty_before(&self, place: &Place, steps: usize) -> TyKind {
-        let mut ty = self.body.locals[place.local.0].ty.clone();
-        for step in &place.projections[..steps] {
-            ty = match (step, ty) {
-                (Projection::Deref, TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _)) => *inner,
-                (Projection::Field(index), ty) => self.layouts.field_type(&ty, *index),
-                (Projection::Index(_), TyKind::Array(elem, _) | TyKind::Slice(elem)) => *elem,
-                _ => TyKind::Error,
-            };
-        }
-        ty
+        self.layouts.place_type(&self.body.locals[place.local.0].ty, &place.projections[..steps])
     }
 
     fn projection_value_ty(&self, place: &Place) -> TyKind {
@@ -229,6 +220,13 @@ impl<'a> CodeEmitter<'a> {
                 self.copy_stack_bytes(dst_base, dst_off, src_slot, size);
                 return;
             }
+        }
+
+        if let (Operand::Copy(p) | Operand::Move(p), 9..) = (op, size) {
+            self.emit_place_address(p, Reg::RAX);
+            self.asm.mov_rr(Reg::R11, Reg::RAX);
+            self.copy_memory_bytes(dst_base, dst_off, Reg::R11, 0, size);
+            return;
         }
 
         if size == 16 {
@@ -640,6 +638,14 @@ impl<'a> CodeEmitter<'a> {
                     self.emit_place_address(place, Reg::R10);
                     self.store_operand_to_stack_offset(value, Reg::R10, 0, 16);
                     return;
+                }
+                if let Rvalue::Use(value @ (Operand::Copy(_) | Operand::Move(_))) | Rvalue::Cast(value, _) = rvalue {
+                    let size = self.layouts.size(&self.projection_value_ty(place));
+                    if size > 8 && self.layouts.size(&self.operand_ty(value)) == size {
+                        self.emit_place_address(place, Reg::R10);
+                        self.store_operand_to_stack_offset(value, Reg::R10, 0, size);
+                        return;
+                    }
                 }
                 self.emit_rvalue(rvalue, Reg::RAX);
                 self.store_place(place, Reg::RAX);

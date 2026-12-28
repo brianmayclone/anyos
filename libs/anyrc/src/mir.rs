@@ -142,7 +142,7 @@ impl Place {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Projection {
     Field(usize),
     Index(Local),

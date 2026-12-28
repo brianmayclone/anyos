@@ -1,4 +1,5 @@
 mod instance;
+mod slices;
 
 use crate::prelude::*;
 use anyos_std::collections::HashMap;
@@ -437,6 +438,9 @@ impl<'a> MirBuilder<'a> {
             span: Span::dummy(),
             no_mangle: func.no_mangle,
         });
+        for body in &mut result {
+            slices::add_lengths(body, typeck);
+        }
         result
     }
 
@@ -1835,33 +1839,31 @@ impl<'a> MirBuilder<'a> {
 
             HirExprKind::Ref(inner, mutability) => {
                 let place = self.lower_place(inner);
+                let ty = self.get_expr_ty(expr);
+                if place.projections.last() == Some(&Projection::Deref) {
+                    return self.address_of(place, ty, expr.span);
+                }
                 let borrow_kind = match mutability {
                     Mutability::Immutable => BorrowKind::Shared,
                     Mutability::Mut => BorrowKind::Mutable,
                 };
-                let ty = self.get_expr_ty(expr);
                 let tmp = self.alloc_temp(ty, expr.span);
-                self.emit_assign(
-                    Place::local(tmp),
-                    Rvalue::Ref(borrow_kind, place),
-                    expr.span,
-                );
+                self.emit_assign(Place::local(tmp), Rvalue::Ref(borrow_kind, place), expr.span);
                 Operand::Copy(Place::local(tmp))
             }
 
             HirExprKind::RawRef(inner, mutability) => {
                 let place = self.lower_place(inner);
+                let ty = self.get_expr_ty(expr);
+                if place.projections.last() == Some(&Projection::Deref) {
+                    return self.address_of(place, ty, expr.span);
+                }
                 let borrow_kind = match mutability {
                     Mutability::Immutable => BorrowKind::Shared,
                     Mutability::Mut => BorrowKind::Mutable,
                 };
-                let ty = self.get_expr_ty(expr);
                 let tmp = self.alloc_temp(ty, expr.span);
-                self.emit_assign(
-                    Place::local(tmp),
-                    Rvalue::Ref(borrow_kind, place),
-                    expr.span,
-                );
+                self.emit_assign(Place::local(tmp), Rvalue::Ref(borrow_kind, place), expr.span);
                 Operand::Copy(Place::local(tmp))
             }
 
@@ -1958,27 +1960,8 @@ impl<'a> MirBuilder<'a> {
                 }
             }
 
-            HirExprKind::Index(base, idx) => {
-                let idx_op = self.lower_expr(idx);
-                let idx_ty = self.get_expr_ty(idx);
-                let idx_tmp = self.alloc_temp(idx_ty, expr.span);
-                self.emit_assign(Place::local(idx_tmp), Rvalue::Use(idx_op), expr.span);
-
-                // Try to get a direct place for the base to avoid copying the whole array
-                let base_place = self.try_lower_to_place(base);
-                if let Some(mut place) = base_place {
-                    place.projections.push(Projection::Index(idx_tmp));
-                    Operand::Copy(place)
-                } else {
-                    let base_op = self.lower_expr(base);
-                    let base_ty = self.get_expr_ty(base);
-                    let base_tmp = self.alloc_temp(base_ty, expr.span);
-                    self.emit_assign(Place::local(base_tmp), Rvalue::Use(base_op), expr.span);
-                    Operand::Copy(Place {
-                        local: base_tmp,
-                        projections: vec![Projection::Index(idx_tmp)],
-                    })
-                }
+            HirExprKind::Index(base, index) => {
+                Operand::Copy(self.index_place(base, index, expr.span))
             }
 
             HirExprKind::Cast(inner, _ty) => {
@@ -2088,22 +2071,8 @@ impl<'a> MirBuilder<'a> {
                     }
                 }
 
-                if method_str == "len" && args.is_empty() {
-                    if let TyKind::Array(_, n) = &inner_ty {
-                        let ty = self.get_expr_ty(expr);
-                        let tmp = self.alloc_temp(ty, expr.span);
-                        self.emit_assign(
-                            Place::local(tmp),
-                            Rvalue::Use(Operand::Constant(Constant {
-                                ty: TyKind::Uint(crate::typeck::UintTy::Usize),
-                                value: ConstValue::Uint(*n as u128),
-                            })),
-                            expr.span,
-                        );
-                        // Still need to evaluate receiver for side effects
-                        let _ = self.lower_expr(recv);
-                        return Operand::Copy(Place::local(tmp));
-                    }
+                if let Some(value) = self.lower_slice_method(expr, recv, &method_str, args) {
+                    return value;
                 }
 
                 // Handle dyn Trait virtual dispatch
@@ -3572,15 +3541,7 @@ impl<'a> MirBuilder<'a> {
                 place.projections.push(Projection::Field(idx));
                 place
             }
-            HirExprKind::Index(base, idx) => {
-                let mut place = self.lower_place(base);
-                let idx_op = self.lower_expr(idx);
-                let idx_ty = self.get_expr_ty(idx);
-                let idx_tmp = self.alloc_temp(idx_ty, expr.span);
-                self.emit_assign(Place::local(idx_tmp), Rvalue::Use(idx_op), expr.span);
-                place.projections.push(Projection::Index(idx_tmp));
-                place
-            }
+            HirExprKind::Index(base, index) => self.index_place(base, index, expr.span),
             _ => {
                 // Expression isn't directly a place, lower and put into temp
                 let op = self.lower_expr(expr);
@@ -3785,6 +3746,15 @@ impl<'a> MirBuilder<'a> {
                             value: ConstValue::FnItem(fn_name),
                         })
                     }
+                }
+                // A function where a pointer to one is expected
+                TyKind::FnPtr(..) if resolved.is_some_and(|id| self.typeck.fn_sigs.contains_key(id)) => {
+                    let def_id = self.resolve.resolutions[&expr.id];
+                    let name = path.segments.last().unwrap().ident;
+                    let name = self
+                        .fn_symbol_for_path_def(def_id, path)
+                        .unwrap_or_else(|| self.fn_symbol_for_def(def_id, name));
+                    Operand::Constant(Constant { ty, value: ConstValue::FnItem(name) })
                 }
                 TyKind::Adt(ref enum_def_id, _) => {
                     let enum_def_id = *enum_def_id;

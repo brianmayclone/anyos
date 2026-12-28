@@ -5,6 +5,7 @@
 //! large enough for each of them, then follows that of the second field: this
 //! way the place of a field does not depend on the variant.
 use crate::hir::DefId;
+use crate::mir::Projection;
 use crate::prelude::*;
 use crate::trait_lookup::subst_ty;
 use crate::typeck::{FloatTy, IntTy, TyKind, UintTy, MAYBE_UNINIT_DEF_ID};
@@ -84,6 +85,20 @@ impl Layouts {
             }
         }
         columns
+    }
+
+    /// The type of a place that begins with a value of the type `ty`.
+    pub fn place_type(&self, ty: &TyKind, steps: &[Projection]) -> TyKind {
+        let mut ty = ty.clone();
+        for step in steps {
+            ty = match (step, ty) {
+                (Projection::Deref, TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _)) => *inner,
+                (Projection::Field(index), ty) => self.field_type(&ty, *index),
+                (Projection::Index(_), TyKind::Array(elem, _) | TyKind::Slice(elem)) => *elem,
+                _ => TyKind::Error,
+            };
+        }
+        ty
     }
 
     /// The type of a field. That of an enum depends on the variant.

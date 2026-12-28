@@ -10,6 +10,7 @@ use crate::resolve::ResolveResult;
 use anyos_std::collections::{HashMap, HashSet};
 use core::cell::RefCell;
 
+mod slice_methods;
 mod assoc_calls;
 mod collect;
 mod const_eval;
@@ -1399,6 +1400,7 @@ impl<'a> TypeChecker<'a> {
                             TyKind::Error
                         }
                     }
+                    TyKind::FnPtr(params, ret) => self.check_pointer_call(&params, *ret, args, expr.span),
                     TyKind::Adt(adt_def_id, substs)
                         if self.struct_defs.contains_key(&adt_def_id) =>
                     {
@@ -2155,6 +2157,10 @@ impl<'a> TypeChecker<'a> {
                         }
                         _ => {}
                     }
+                }
+
+                if let Some(ty) = self.slice_method_ty(&inner_ty, method_str, args) {
+                    return ty;
                 }
 
                 if let TyKind::Slice(elem) | TyKind::Array(elem, _) = &inner_ty {
