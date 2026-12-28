@@ -33,23 +33,27 @@ void start(void) {
     CHECK(4, wcstombs_s && !wcstombs_s(&n, text, 16, L"Hades", 16) && n == 6 && same(text, "Hades"));
     char list[] = ",a;b,";
     CHECK(5, strtok_s && same(strtok_s(list, ",;", &cursor), "a") && same(strtok_s(0, ",;", &cursor), "b") && !strtok_s(0, ",;", &cursor));
+    GET(int, _dupenv_s, char **, size_t *, const char *);
+    char *copy = text;
+    GET(int, _putenv_s, const char *, const char *);
+    SetEnvironmentVariableA("WXE_CHECKED", "value");
+    if (_putenv_s) _putenv_s("WXE_CHECKED", "value"); // the copy of the C runtime
+    CHECK(11, _dupenv_s && !_dupenv_s(&copy, &n, "WXE_CHECKED") && n == 6 && same(copy, "value"));
+    CHECK(12, !_dupenv_s(&copy, &n, "WXE_NOT_THERE") && !copy && !n);
+    copy = text;
+    CHECK(24, _dupenv_s(&copy, 0, 0) == 22 && !copy && _dupenv_s(0, &n, "PATH") == 22);
 #ifdef _M_IX86
     GET(size_t, mbstowcs, W *, const char *, size_t);
     GET(int, wctomb_s, int *, char *, size_t, W);
     GET(int, _strupr_s, char *, size_t);
     GET(int, _wcsnicoll, const W *, const W *, size_t);
     GET(const W *, _wsetlocale, int, const W *);
-    GET(int, _dupenv_s, char **, size_t *, const char *);
     CHECK(6, mbstowcs && mbstowcs(0, "abc", 0) == 3 && mbstowcs(wide, "abc", 2) == 2);
     CHECK(7, wctomb_s && !wctomb_s(&count, text, 8, 'x') && count == 1 && *text == 'x' && wctomb_s(&count, text, 0, 'x') == 34);
     char upper[] = "aBc1";
     CHECK(8, _strupr_s && !_strupr_s(upper, 5) && same(upper, "ABC1") && _strupr_s(upper, 4) == 22 && !*upper);
     CHECK(9, _wcsnicoll && !_wcsnicoll(L"ABcd", L"abCx", 3) && _wcsnicoll(L"ABcd", L"abCx", 4) < 0);
     CHECK(10, _wsetlocale && _wsetlocale(0, 0)[0] == 'C' && !_wsetlocale(0, L"xx"));
-    char *copy = text;
-    SetEnvironmentVariableA("WXE_CHECKED", "value");
-    CHECK(11, _dupenv_s && !_dupenv_s(&copy, &n, "WXE_CHECKED") && n == 6 && same(copy, "value"));
-    CHECK(12, !_dupenv_s(&copy, &n, "WXE_NOT_THERE") && !copy && !n);
     // Files
     typedef struct { U drive; W ino, mode, links, uid, gid, pad; U rdev; int size; int64_t accessed, modified, created; } Stat;
     Stat s;
