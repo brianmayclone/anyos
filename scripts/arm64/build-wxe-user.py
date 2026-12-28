@@ -14,6 +14,7 @@ arm = src / 'arm64'
 sys.path.insert(0, str(arm))
 import security_build
 import net_build
+import ole_build
 from ui_build import build_ui, ui_services
 from kernel_build import KERNEL, kernel, contracts, contract_probe
 
@@ -42,6 +43,7 @@ services = {name: int(route[3:], 16) for dll, name, route in manifest
             if dll == 'ntdll' and route.startswith('nt:0x')}
 services.update(security_build.services)
 services.update(net_build.services)
+services.update(ole_build.services)
 services.update(ui_services(repo))
 services.update(NtContinue=0x13, NtRaiseException=0x14, WxeVirtualQuery=0x228,
                 NtClose=3, NtQueryInformationProcess=12, NtCreateFile=14,
@@ -177,6 +179,7 @@ def build(work, out, runtime_only=False):
     build_ui(work, src, cc, run, thunks, dll)
     security_build.build(work, src, cc, run, thunks, dll)
     net_build.build(work, src, cc, run, thunks, dll)
+    ole_build.build(work, src, cc, run, thunks, dll)
     if not runtime_only:
         build_probes(work, images)
     publish(images, out, runtime_only)
@@ -189,6 +192,8 @@ def build_probes(work, images):
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
     probes['net'] = ['ws2_32', 'kernel32']
+    probes['ole'] = ['ole32', 'kernel32']
+    probes['combase'] = ['combase', 'kernel32']
     for name, libs in probes.items():
         obj = work / (name + '-probe.obj')
         run(*cc, tests / (name + '.c'), '-o', obj)

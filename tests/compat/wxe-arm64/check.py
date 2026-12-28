@@ -225,6 +225,34 @@ IMPORTS = {
             inet_addr listen recv recvfrom select send sendto socket""".split()),
         "kernel32.dll": {"ExitProcess"},
     },
+    "ole32.dll": {
+        "kernel32.dll": set("""
+            FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId GetProcessHeap
+            HeapAlloc HeapFree HeapReAlloc""".split()),
+        "ntdll.dll": {"WxeCreateGuid"},
+    },
+    "combase.dll": {
+        "ole32.dll": set("""
+            CLSIDFromString CoCreateGuid CoDecrementMTAUsage CoGetApartmentType
+            CoIncrementMTAUsage CoInitialize CoInitializeEx CoRegisterMessageFilter
+            CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CoUninitialize GetErrorInfo
+            IIDFromString OleInitialize OleUninitialize SetErrorInfo StringFromCLSID
+            StringFromGUID2 StringFromIID""".split()),
+        "kernel32.dll": {"GetProcessHeap", "HeapAlloc", "HeapFree"},
+        "ntdll.dll": {"memcpy"},
+    },
+    "wxe-ole.exe": {
+        "ole32.dll": set("""
+            CLSIDFromString CoCreateGuid CoInitializeEx CoTaskMemFree CoTaskMemRealloc
+            CoUninitialize StringFromCLSID""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
+    "wxe-combase.exe": {
+        "combase.dll": set("""
+            CoGetApartmentType RoInitialize RoUninitialize WindowsCreateString
+            WindowsDeleteString WindowsDuplicateString WindowsGetStringRawBuffer""".split()),
+        "kernel32.dll": {"ExitProcess"},
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
