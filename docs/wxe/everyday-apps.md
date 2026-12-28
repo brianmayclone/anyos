@@ -193,9 +193,17 @@ exited with status 0. Eight second launches reached **Enter Ship** and
 exited with status 0. In runs 5 and 10 the second launch stopped at the
 same directory error before the menu.
 
-After each VM stopped, we compared the game directory with the extracted
-ZIP. All ten copies matched, including both that showed the error.
-The failing path and cause remain unknown.
+A second series used the same starting disk, WXE build and inputs in
+ten more VMs. All ten first launches exited with status 0. Nine second
+launches reached **Enter Ship** and exited with status 0. The tenth
+stopped before the menu. The directory iterator reported “Domain error”
+instead of “No such file or directory”.
+
+Across the two series, 3 of 20 second launches stopped at a directory
+error. After each VM stopped, we compared the game directory with the
+extracted ZIP. All 20 copies matched, including the three that showed
+an error. Neither message identified the failing path. The cause
+remains unknown.
 
 #### Display updates during flight
 
