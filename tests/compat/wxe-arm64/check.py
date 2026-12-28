@@ -221,6 +221,12 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-editlines.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW RegisterClassW SendMessageA SendMessageW
+            SetWindowTextW ShowWindow""".split()),
+    },
     "wxe-accel.exe": {
         "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
         "user32.dll": set("""
@@ -351,7 +357,7 @@ IMPORTS = {
             WxeSetFocus WxeSetWindowTextA WxeSetWindowTextW WxeShowWindow WxeTell
             WxeTranslateMessage WxeTryMessage WxeUnregisterClassA WxeUnregisterClassW
             WxeSetWindowPos WxeWindowStyle WxeClientFrame WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
-            WxeWindowProc memcmp memcpy memset""".split()),
+            WxeWindowProc memcmp memcpy memmove memset""".split()),
         "ucrtbase.dll": {"free", "malloc"},
     },
     "comctl32.dll": {

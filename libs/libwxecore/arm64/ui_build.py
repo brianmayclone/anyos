@@ -82,6 +82,7 @@ def build_ui(work, src, cc, run, thunks, dll):
     menu = menu.replace('DISPATCH_IMPORT int __stdcall InvalidateRect', 'extern int __stdcall InvalidateRect')
     (work / 'menu.c').write_text(menu)
     run(*cc, '-I', src / 'win32', work / 'menu.c', '-o', work / 'menu.obj')
+    run(*cc, src / 'win32/edit_lines.c', '-o', work / 'edit_lines.obj')
     run(*cc, src / 'win32/window_text.c', '-o', work / 'window_text.obj')
     thunks(work, 'ui-forward', [*FORWARD, 'MessageBoxW'], prefix='Wxe')
     # Distinct internal names keep references from binding to the same DLL.
@@ -95,7 +96,7 @@ def build_ui(work, src, cc, run, thunks, dll):
     (work / 'icon_source.c').write_text(source)
     shared(work, src, [*cc, '-DZ_SOLO='], run, 'icons',
            [str(work / 'icon_source'), 'win32/png', *zlib], icons.split() + ['wxe_present_icon'])
-    dll('user32', 'class icons window window_text menu messages ui-forward paint keyboard key_map',
+    dll('user32', 'class icons window window_text edit_lines menu messages ui-forward paint keyboard key_map',
         ' '.join([CLASSES, icons, 'MessageBoxW', keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
         ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     common = ('ChooseColorA ChooseColorW ChooseFontA ChooseFontW CommDlgExtendedError '

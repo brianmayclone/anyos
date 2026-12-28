@@ -23,7 +23,7 @@ PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
 
 SHARED = (
     "filetime", "fileidentity", "createfile2", "registryspeed", "pipehandle",
-    "pipewait", "windowsize", "windowtext", "staticwindow", "menu", "accel",
+    "pipewait", "windowsize", "windowtext", "staticwindow", "menu", "accel", "editlines",
 )
 
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (

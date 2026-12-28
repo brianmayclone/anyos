@@ -18,13 +18,16 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
-The ARM64 builder also compiles eleven unchanged Windows C probes from
+The ARM64 builder also compiles twelve unchanged Windows C probes from
 the parent directory. Select one or more with `image.py --shared`.
 Each requires exit code zero. This group passed on the ARM64 desktop.
 
 ```sh
-python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel editlines
 ```
+
+The editlines probe checks line counts, indices, lengths and bounded ANSI
+and Unicode reads before and after showing a multiline EDIT control.
 
 The accelerator probe creates and copies a table, dispatches virtual keys
 and characters as WM_COMMAND, then verifies rejection of a destroyed
