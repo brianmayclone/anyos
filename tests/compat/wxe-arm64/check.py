@@ -221,6 +221,15 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-timerthread.exe": {
+        "kernel32.dll": set("CreateThread ExitProcess GetExitCodeThread GetLastError Sleep WaitForSingleObject".split()),
+        "user32.dll": set("CreateWindowExW DestroyWindow GetMessageW KillTimer PeekMessageW SetTimer".split()),
+    },
+    "wxe-messagelimit.exe": {
+        "kernel32.dll": set("""
+            CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread GetLastError WaitForSingleObject""".split()),
+        "user32.dll": {"PeekMessageW", "PostThreadMessageW"},
+    },
     "wxe-loopwakes.exe": {
         "kernel32.dll": set("""
             CreateEventW CreateThread ExitProcess GetStdHandle QueryPerformanceCounter
