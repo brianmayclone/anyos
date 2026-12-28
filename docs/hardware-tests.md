@@ -240,7 +240,7 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 <a id="d3401-boot-0.5.7570"></a>
 ### Fujitsu D3401-H1, Core i7-6700
 
-Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. No screen was connected, so the desktop was not seen.
+Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: signing in, Terminal, Device Manager, moving a window. The pictures it saved are right, at 640x480. The Device Manager lists 28 devices, three of them without a driver. Not tried: a real monitor, a real keyboard and mouse, the installer on this computer.
 
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result
