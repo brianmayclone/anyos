@@ -16,12 +16,25 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 ## Graphics
 
-| Device | Computer | 2D acceleration | Evidence | Tested | Version |
-| --- | --- | --- | --- | --- | --- |
-| [Intel HD Graphics 530](#d3401-hd530-0.5.7517) | Fujitsu D3401-H1, Core i7-6700 | ✓ | On the computer | 2026-12-28 | 0.5.7517 |
+| Device | Computer | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
 
-<a id="d3401-hd530-0.5.7517"></a>
+<a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
+
+With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. No monitor was connected, so nobody saw the picture.
+
+- **Device ID** `8086:1912` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7566, `2a7101cf67`, tested on 2026-12-28
+- **Driver** [gpu.intel-gen9](driver-compatibility.md#driver-gpu-intel-gen9)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-28: 2D acceleration ✓**
 
 With Intel's open driver i915, which is not part of the usual image. The card copied 328 areas without a wrong pixel, and the desktop ran on it for a minute. No monitor was connected, so nobody saw the picture. Not tried: output to a monitor, 3D, sleep.
 
@@ -31,6 +44,8 @@ With Intel's open driver i915, which is not part of the usual image. The card co
 - **Build** 0.5.7517, `6d7589b503`, tested on 2026-12-28
 - **Driver** [gpu.intel-gen9](driver-compatibility.md#driver-gpu-intel-gen9)
 - **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+</details>
 
 ## Input
 
@@ -91,13 +106,25 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Intel I219-LM](#d3401-i219-0.5.7497) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7497 |
+| [Intel I219-LM](#d3401-i219-0.5.7570) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7570 |
 | [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
 | [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
 | [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
 
-<a id="d3401-i219-0.5.7497"></a>
+<a id="d3401-i219-0.5.7570"></a>
 ### Intel I219-LM in Fujitsu D3401-H1, Core i7-6700
+
+60 of 60 pings answered over the internet after ten quiet minutes, the slowest after 47 ms. 1 GiB loaded over HTTPS with the right checksum in all three starts, at about 107 MB/s twice and at 63 MB/s with the detailed log. The network delivers many packets out of order, which does not slow it down. Not tried: many hours of use, sleep.
+
+- **Device ID** `8086:15B7` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7570, `977e95346c`, tested on 2026-12-28
+- **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
+
+<details><summary>Older tests: 2</summary>
+
+**2026-12-28: Network ✓**
 
 The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, three times, at 63 to about 115 MB/s, also after the power had been off. Not tried: many hours of use, sleep.
 
@@ -106,8 +133,6 @@ The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7497, `df64ad9158`, tested on 2026-12-28
 - **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
-
-<details><summary>Older tests: 1</summary>
 
 **2026-12-28: Network ✗**
 
@@ -180,7 +205,7 @@ Realtek's unmodified Windows driver loads the firmware, and the adapter searches
 | Device | Computer | Start from USB stick | Start from disk | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Dell Precision 7520](#dell-7520-boot-usb-0.5.6919) | Dell Precision 7520 | ✗ |  | On the computer | 2026-12-28 | 0.5.6919 |
-| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7497) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7497 |
+| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7570) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7570 |
 | [Lenovo ThinkPad P15s Gen 1](#p15s-boot-usb-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ |  | On the computer | 2026-12-21 | 0.4.3186 |
 
 <a id="dell-7520-boot-usb-0.5.6919"></a>
@@ -212,16 +237,24 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 
 </details>
 
-<a id="d3401-boot-0.5.7497"></a>
+<a id="d3401-boot-0.5.7570"></a>
 ### Fujitsu D3401-H1, Core i7-6700
+
+Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. No screen was connected, so the desktop was not seen.
+
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7570, `977e95346c`, tested on 2026-12-28
+
+<details><summary>Older tests: 2</summary>
+
+**2026-12-28: Start from disk ✓**
 
 Installed from the ISO in a virtual machine and copied to the first SSD, started with the old BIOS. The same kernel also started after the power had been off and ran for eleven minutes. The computer has no screen, so the desktop was not seen.
 
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7497, `df64ad9158`, tested on 2026-12-28
-
-<details><summary>Older tests: 1</summary>
 
 **2026-12-28: Start from disk ✓**
 
