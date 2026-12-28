@@ -12,6 +12,7 @@ import time
 
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "MXE/private")
 from common_base import DISK, ROOT, overlay
+from guest_files import read
 from linux_gui import parser
 from lxe_shared_install import Machine
 from mac_package import package
@@ -27,6 +28,8 @@ MARK = "/Users/Shared/mxe/mark.txt"
 PACKAGE = "/Users/Shared/mxe/app.pkg"
 APP = "/Applications/Example.app"
 MANY = "/Users/Shared/mxe/many"
+SWAP = "/Users/Shared/mxe/swap"
+OLD = "/Users/Shared/mxe/mxe-before"
 # A folder in one that others can replace.
 LOOSE = "/Users/Shared/open/home"
 # Folders of the account itself, and what MXE creates in them.
@@ -39,6 +42,8 @@ def main():
     cli.add_argument("--command", type=Path, required=True, help="mxe command of anyOS")
     cli.add_argument("--program", type=Path, required=True, help="a Mac program without windows, like tests/mxe/quick.c")
     cli.add_argument("--many", type=Path, help="program of tests/mxe/many.c, to measure the check of a folder with 100,000 files")
+    cli.add_argument("--swap", type=Path, help="program of tests/mxe/swap.c, to change a package while it is installed")
+    cli.add_argument("--before", type=Path, help="the mxe command without the protection, to show that --swap works there")
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     args = cli.parse_args()
     args.root = args.output.resolve()
@@ -47,6 +52,17 @@ def main():
     mark.write_text("FROM-ANOTHER-ACCOUNT\n")
     package(args.root / "app.pkg", "Example", args.program.read_bytes(), [])
     extra = [(args.many.resolve(strict=True), MANY)] if args.many else []
+    versions = [("Before", args.before, OLD), ("After", args.command, BIN + "mxe")] if args.swap else []
+    versions = [version for version in versions if version[1]]
+    # Long enough to change it, and the same everywhere, so any place will do.
+    large = args.program.read_bytes() + b"A" * (64 << 20)
+    for name, _, _ in versions:
+        package(args.root / f"{name}.pkg", name, large, [])
+        extra.append((args.root / f"{name}.pkg", f"/Users/Shared/mxe/{name}.pkg"))
+    if args.swap:
+        extra.append((args.swap.resolve(strict=True), SWAP))
+    if args.before:
+        extra.append((args.before.resolve(strict=True), OLD))
     disk = args.root / "private.qcow2"
     overlay(args.base.resolve(strict=True), disk, [
         (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), BIN + "mxe"),
@@ -211,10 +227,38 @@ def main():
                 expect(b"are checked once" in out or times[0] < 2, "a long check is announced", out)
         print(f"100,000 files: {times[0]:.1f} s with the check, {times[1]:.1f} s without", flush=True)
 
+    def account_changes_a_package(work):
+        """The administrator installs while a program of the account runs."""
+        for name, _, command in versions:
+            guest = work.guest
+            start = guest.log.stat().st_size
+            guest.enter(f"mxe run {SWAP} 60 /tmp {own_home(work)}/Library/Caches/org.anyos.mxe/work {WORK} &")
+            guest.offset = start
+            guest.wait(rb"SWAP starts", 60)
+            sudo(work, f"{command} install /Users/Shared/mxe/{name}.pkg")
+            guest.offset = start
+            seen = guest.wait(rb"SWAP seen \d+ written \d+\.", 120)
+            print(name, re.findall(rb"SWAP seen.*?\.", seen)[-1].decode(), flush=True)
+        work.guest.command(BIN + "sync")
+
+    def check_packages():
+        paths = {name: f"/Applications/{name}.app/Contents/MacOS/{name}" for name, _, _ in versions}
+        found = read(disk, list(paths.values()))
+        for name, path in paths.items():
+            data = found.get(path)
+            same = data == large
+            print(name, "nothing installed" if data is None else f"{len(data)} bytes, {data.count(b'B' * 4096)} blocks of the account", flush=True)
+            expect(data is not None and same == (name == "After"),
+                   "the package is installed as it was" if name == "After" else "without the protection the account changes the program")
+
     steps = [(0, before), (1000, account_gets_in), (0, root_starts_a_program), (1000, account_stays_out), (0, nothing_changed)]
     for uid, step in steps + [(0, large_folder)] * bool(args.many):
         print("==", step.__name__, flush=True)
         machine.use(uid, step)
+    if versions:
+        print("== account_changes_a_package", flush=True)
+        machine.use(1000, account_changes_a_package)
+        check_packages()
     if failures:
         raise SystemExit(f"{len(failures)} failed")
 
