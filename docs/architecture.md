@@ -1312,6 +1312,8 @@ several programs share:
 |---|---|---|
 | [`libopen`](../libs/libopen) | Finds the program for a file and starts it, see [File types](file-types.md) | Finder, desktop, Settings, `open` and others |
 | [`libdevices`](../libs/libdevices) | Devices of this computer and the driver packages for them. Finds, checks and stores packages, only the kernel runs them, see [Device Manager](device-manager.md) | Device Manager, System Update, Settings |
+| [`libwindrivers`](../libs/libwindrivers) | Reads the pages of the Microsoft driver catalog and checks the signature lists of Windows drivers. Without network and files, so it also builds for other systems | System Update, `libdevices`, `libprep` |
+| [`libupdate`](../libs/libupdate) | Replaces the files of an installed anyOS, and finishes that after a power failure, see [System updates](system-updates.md) | System Update, installer, `init` |
 | [`libinstall`](../libs/libinstall) | Installs an archive of `apkg` completely or not at all. After a power failure it puts the old files back | `apkg`, `init` |
 | [`libpixel`](../libs/libpixel) | Arithmetic for drawing: coverage of round edges, colours, scaling of images and coordinates. No windows, files or allocation | libanyui, compositor, Dock, libwebview, notifications and others |
 | [`libfiles`](../libs/libfiles) | List of drives with their names, copying and moving files | Finder, desktop, file dialog |
