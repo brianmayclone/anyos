@@ -1,8 +1,12 @@
 //! Bounded HTTP/1.x framing for a single WinHTTP request. A normal
 //! response is a header record, length-prefixed body segments and zero.
 //! The caller can distinguish a failed or truncated body from clean EOF.
+//! After an answer that leaves the connection usable, KEPT stands in place of
+//! the zero.
 use alloc::vec::Vec;
 type Result<T> = core::result::Result<T, &'static str>;
+
+pub const KEPT: u32 = u32::MAX - 2;
 
 struct Input<'a> {
     recv: &'a mut dyn FnMut(&mut [u8]) -> i32,
@@ -62,7 +66,7 @@ pub fn forward(
     head: bool,
     send: &mut dyn FnMut(&[u8]) -> Result<()>,
     started: &mut bool,
-) -> Result<()> {
+) -> Result<bool> {
     let mut input = Input {
         recv,
         data: [0; 8192],
@@ -79,9 +83,11 @@ pub fn forward(
         let mut first = core::str::from_utf8(lines.next().ok_or("No status")?)
             .map_err(|_| "Bad status")?
             .split_ascii_whitespace();
-        if !matches!(first.next(), Some("HTTP/1.0" | "HTTP/1.1")) {
-            return Err("Bad protocol");
-        }
+        let mut keep = match first.next() {
+            Some("HTTP/1.1") => true,
+            Some("HTTP/1.0") => false,
+            _ => return Err("Bad protocol"),
+        };
         let status = first
             .next()
             .and_then(|v| v.parse::<u32>().ok())
@@ -118,6 +124,9 @@ pub fn forward(
                     return Err("Unsupported transfer encoding");
                 }
                 chunks = true;
+            } else if key.eq_ignore_ascii_case(b"connection") {
+                let close = |word: &[u8]| word.trim_ascii().eq_ignore_ascii_case(b"close");
+                keep &= !line[i + 1..].split(|b| *b == b',').any(close);
             }
         }
         if chunks && length.is_some() {
@@ -155,10 +164,20 @@ pub fn forward(
                     }
                 }
             } else {
+                // Without a length the end of the connection ends the body.
+                keep &= length.is_some();
                 input.body(length, send)?;
             }
         }
-        return send(&0u32.to_le_bytes());
+        keep &= input.pos == input.end;
+        send(&(if keep { KEPT } else { 0 }).to_le_bytes())?;
+        return Ok(keep);
     }
     Err("Too many informational responses")
+}
+
+/// Whether this way to sign in belongs to a connection: NTLM and Negotiate.
+pub fn for_connection(authorization: &str) -> bool {
+    let scheme = authorization.trim_start().split([' ', '\t']).next().unwrap_or("");
+    ["ntlm", "negotiate"].iter().any(|s| s.eq_ignore_ascii_case(scheme))
 }

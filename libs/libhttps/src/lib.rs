@@ -5,19 +5,25 @@
 extern crate alloc;
 #[cfg(feature = "host")]
 extern crate std;
-use alloc::{format, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use zeroize::Zeroizing;
 pub type Result<T> = core::result::Result<T, &'static str>;
 
 /// Budgets in milliseconds. DNS is a blocking native operation, so a
-/// resolver overrun can only be reported when the lookup returns.
+/// resolver overrun can only be reported when the lookup returns. `send` and
+/// `receive` count since the last data in that direction, so a long transfer
+/// that makes progress does not end. `total` is the end of the whole exchange.
 #[derive(Clone, Copy)]
 pub struct Timeouts {
     pub resolve: u32,
     pub connect: u32,
     pub send: u32,
     pub receive: u32,
+    pub total: u32,
 }
+
+/// What the reader of a response returns when a time limit ended the wait.
+pub const TIMED_OUT: i32 = -2;
 
 type Handle = *mut u64;
 extern "C" {
@@ -40,14 +46,37 @@ extern "C" {
 mod native {
     use crate::Result;
     use anyos_std::{net, process, sys};
-    pub struct Socket(u32, u32, super::Timeouts);
+    pub struct Socket {
+        fd: u32,
+        start: u32,
+        /// when data last went out or came in
+        last: u32,
+        limits: super::Timeouts,
+        wanted: fn() -> bool,
+        pub late: bool,
+    }
+    impl Socket {
+        /// The limits of the next request on the same connection.
+        pub fn renew(&mut self, limits: super::Timeouts) {
+            let now = sys::uptime_ms();
+            (self.start, self.last, self.limits, self.late) = (now, now, limits, false);
+        }
+        /// Open, and the server sent nothing that nobody asked for.
+        pub fn quiet(&mut self) -> bool {
+            net::tcp_recv_available(self.fd) == 0
+        }
+        fn in_time(&self, idle: u32) -> bool {
+            let now = sys::uptime_ms();
+            now.wrapping_sub(self.last) < idle && now.wrapping_sub(self.start) < self.limits.total
+        }
+    }
     impl Drop for Socket {
         fn drop(&mut self) {
-            net::tcp_close(self.0);
+            net::tcp_close(self.fd);
         }
     }
     impl Socket {
-        pub fn connect(host: &str, port: u16, timeouts: super::Timeouts) -> Result<Self> {
+        pub fn connect(host: &str, port: u16, timeouts: super::Timeouts, wanted: fn() -> bool) -> Result<Self> {
             let start = sys::uptime_ms();
             let mut ip = [127, 0, 0, 1];
             if let Ok(addr) = host.parse::<core::net::Ipv4Addr>() {
@@ -62,27 +91,38 @@ mod native {
             if fd == u32::MAX {
                 return Err("Cannot connect to server");
             }
-            Ok(Self(fd, sys::uptime_ms(), timeouts))
+            let now = sys::uptime_ms();
+            Ok(Self { fd, start: now, last: now, limits: timeouts, wanted, late: false })
         }
         pub fn write(&mut self, data: &[u8]) -> i32 {
-            if sys::uptime_ms().wrapping_sub(self.1) > self.2.send {
+            if !self.in_time(self.limits.send) {
                 return -1;
             }
-            net::tcp_send(self.0, &data[..data.len().min(8192)]) as i32
+            let n = net::tcp_send(self.fd, &data[..data.len().min(8192)]) as i32;
+            if n > 0 {
+                self.last = sys::uptime_ms();
+            }
+            n
         }
         pub fn read(&mut self, out: &mut [u8]) -> i32 {
-            while sys::uptime_ms().wrapping_sub(self.1) < self.2.receive {
-                let n = net::tcp_recv(self.0, out);
+            // The time the caller needed for the data before does not count.
+            self.last = sys::uptime_ms();
+            while self.in_time(self.limits.receive) {
+                if !(self.wanted)() {
+                    return -1;
+                }
+                let n = net::tcp_recv(self.fd, out);
                 if n != u32::MAX {
                     return n as i32;
                 }
-                match net::tcp_recv_available(self.0) {
+                match net::tcp_recv_available(self.fd) {
                     u32::MAX => break,
                     0xffff_fffe => return 0,
                     0 => process::sleep(20),
                     _ => {}
                 }
             }
+            self.late = !self.in_time(self.limits.receive);
             -1
         }
     }
@@ -98,9 +138,20 @@ mod native {
         net::TcpStream,
         time::Duration,
     };
-    pub struct Socket(TcpStream);
+    pub struct Socket {
+        stream: TcpStream,
+        pub late: bool,
+    }
     impl Socket {
-        pub fn connect(host: &str, port: u16, timeouts: super::Timeouts) -> Result<Self> {
+        pub fn renew(&mut self, _limits: super::Timeouts) {
+            self.late = false;
+        }
+        pub fn quiet(&mut self) -> bool {
+            let _ = self.stream.set_nonblocking(true);
+            let quiet = matches!(self.stream.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+            quiet && self.stream.set_nonblocking(false).is_ok()
+        }
+        pub fn connect(host: &str, port: u16, timeouts: super::Timeouts, _wanted: fn() -> bool) -> Result<Self> {
             let stream = TcpStream::connect((host, port)).map_err(|_| "connect")?;
             stream
                 .set_read_timeout(Some(Duration::from_millis(timeouts.receive as u64)))
@@ -108,13 +159,19 @@ mod native {
             stream
                 .set_write_timeout(Some(Duration::from_millis(timeouts.send as u64)))
                 .map_err(|_| "timeout")?;
-            Ok(Self(stream))
+            Ok(Self { stream, late: false })
         }
         pub fn read(&mut self, data: &mut [u8]) -> i32 {
-            self.0.read(data).map(|n| n as i32).unwrap_or(-1)
+            match self.stream.read(data) {
+                Ok(n) => n as i32,
+                Err(e) => {
+                    self.late = matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+                    -1
+                }
+            }
         }
         pub fn write(&mut self, data: &[u8]) -> i32 {
-            self.0.write(data).map(|n| n as i32).unwrap_or(-1)
+            self.stream.write(data).map(|n| n as i32).unwrap_or(-1)
         }
     }
     pub fn entropy(out: &mut [u8; 32]) -> Result<()> {
@@ -194,6 +251,7 @@ pub fn exchange<T>(
             } else {
                 180000
             },
+            total: 180000,
         },
         consume,
     )
@@ -207,56 +265,77 @@ pub fn exchange_with_timeouts<T>(
     timeouts: Timeouts,
     consume: impl FnOnce(&mut dyn FnMut(&mut [u8]) -> i32) -> Result<T>,
 ) -> Result<T> {
-    if host.is_empty() || host.len() > 253 || host.bytes().any(|b| b <= 32 || b >= 127) {
-        return Err("Invalid server name");
-    }
-    let mut socket = Socket::connect(host, port, timeouts)?;
-    let name = format!("{host}\0");
-    let mut state = Zeroizing::new(vec![
-        0u64;
-        if secure {
-            unsafe { https_tls_size() }.div_ceil(8)
-        } else {
-            0
+    let mut connection = Connection::open(host, port, secure, timeouts, || true)?;
+    connection.send(req)?;
+    consume(&mut |buf| connection.read(buf))
+}
+
+/// One connection to one server, for one request after the other.
+pub struct Connection {
+    // The TLS state holds addresses of the socket and of the name. Both stay
+    // in place while the connection is moved, and live as long as it.
+    state: Zeroizing<Vec<u64>>,
+    _name: String,
+    socket: Box<Socket>,
+    secure: bool,
+}
+impl Connection {
+    /// While nothing arrives, `wanted` is asked every few seconds whether
+    /// somebody still waits for the answer.
+    pub fn open(host: &str, port: u16, secure: bool, timeouts: Timeouts, wanted: fn() -> bool) -> Result<Self> {
+        if host.is_empty() || host.len() > 253 || host.bytes().any(|b| b <= 32 || b >= 127) {
+            return Err("Invalid server name");
         }
-    ]);
-    if secure {
-        let mut entropy = Zeroizing::new([0u8; 32]);
-        native::entropy(&mut entropy)?;
-        // The socket, state allocation and SNI name outlive all C calls.
-        if unsafe {
-            https_tls_init(
-                state.as_mut_ptr(),
-                name.as_ptr(),
-                entropy.as_ptr(),
-                &mut socket,
-                read,
-                write,
-            )
-        } != 1
-            || unsafe { https_tls_send(state.as_mut_ptr(), req.as_ptr(), req.len()) } != 1
-        {
-            return Err(match unsafe { https_tls_refused(state.as_mut_ptr()) } {
-                0 if unsafe { https_tls_lost(state.as_mut_ptr()) } != 0 => "Connection lost",
+        let mut socket = Box::new(Socket::connect(host, port, timeouts, wanted)?);
+        let name = format!("{host}\0");
+        let words = if secure { unsafe { https_tls_size() }.div_ceil(8) } else { 0 };
+        let mut state = Zeroizing::new(vec![0u64; words]);
+        if secure {
+            let mut entropy = Zeroizing::new([0u8; 32]);
+            native::entropy(&mut entropy)?;
+            // The socket, state allocation and SNI name outlive all C calls.
+            let started = unsafe {
+                https_tls_init(state.as_mut_ptr(), name.as_ptr(), entropy.as_ptr(), &mut *socket, read, write)
+            };
+            if started != 1 {
+                return Err("TLS handshake or authenticated write failed");
+            }
+        }
+        Ok(Self { state, _name: name, socket, secure })
+    }
+    /// Whether the next request may go over this connection, with new limits.
+    pub fn reuse(&mut self, timeouts: Timeouts) -> bool {
+        self.socket.renew(timeouts);
+        self.socket.quiet()
+    }
+    pub fn send(&mut self, req: &[u8]) -> Result<()> {
+        if self.secure {
+            if unsafe { https_tls_send(self.state.as_mut_ptr(), req.as_ptr(), req.len()) } == 1 {
+                return Ok(());
+            }
+            return Err(match unsafe { https_tls_refused(self.state.as_mut_ptr()) } {
+                0 if unsafe { https_tls_lost(self.state.as_mut_ptr()) } != 0 => "Connection lost",
                 0 => "TLS handshake or authenticated write failed",
                 code => libtls::reason(code),
             });
         }
-    } else {
         let mut rest = req;
         while !rest.is_empty() {
-            let n = socket.write(rest);
+            let n = self.socket.write(rest);
             if n <= 0 {
                 return Err("HTTP write failed");
             }
             rest = &rest[n as usize..];
         }
+        Ok(())
     }
-    consume(&mut |buf| {
-        if secure {
-            unsafe { https_tls_read(state.as_mut_ptr(), buf.as_mut_ptr(), buf.len()) }
+    /// The number of bytes, 0 at the end, negative after an error.
+    pub fn read(&mut self, buf: &mut [u8]) -> i32 {
+        let n = if self.secure {
+            unsafe { https_tls_read(self.state.as_mut_ptr(), buf.as_mut_ptr(), buf.len()) }
         } else {
-            socket.read(buf)
-        }
-    })
+            self.socket.read(buf)
+        };
+        if n < 0 && self.socket.late { TIMED_OUT } else { n }
+    }
 }

@@ -9,6 +9,7 @@ extern uintptr_t __stdcall InternetOpenUrlW(uintptr_t, const u16 *, const u16 *,
 extern int __stdcall InternetReadFile(uintptr_t, void *, u32, u32 *);
 extern int __stdcall InternetCloseHandle(uintptr_t);
 extern int __stdcall WinHttpSetTimeouts(uintptr_t, int, int, int, int);
+extern int wxe_http_limit(uintptr_t, uint32_t);
 extern int __stdcall WinHttpQueryHeaders(uintptr_t, u32, const u16 *, void *, u32 *, u32 *);
 
 static int tls_details(AuthCertificate *c, Bytes *uri) {
@@ -55,7 +56,7 @@ static Bytes tls_download(Bytes uri, u32 limit, u32 budget) {
     uintptr_t session = InternetOpenW(L"anyOS certificate service", 1, NULL, NULL, 0);
     if (!session) return none;
     uintptr_t request = 0;
-    if (WinHttpSetTimeouts(session, budget, budget, budget, budget))
+    if (WinHttpSetTimeouts(session, budget, budget, budget, budget) && wxe_http_limit(session, budget))
         request = InternetOpenUrlW(session, url, NULL, 0, 0, 0);
     InternetCloseHandle(session);
     if (!request) return none;

@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    left = b"no"
 
     def log_message(self, *args):
         pass
@@ -83,6 +84,46 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/slow":
             time.sleep(1)
             self.answer(200, b"late")
+        elif path == "/long":
+            # Longer than the limit of 30 seconds that programs have by default.
+            self.send_response(200)
+            self.send_header("Content-Length", "45")
+            self.end_headers()
+            for _ in range(45):
+                self.wfile.write(b".")
+                time.sleep(1)
+        elif path in ("/drip", "/stall"):
+            # Pieces with pauses, or one piece and then nothing.
+            self.send_response(200)
+            self.send_header("Content-Length", "6")
+            self.end_headers()
+            for n in range(6):
+                self.wfile.write(b"%d" % n)
+                time.sleep(1.2 if path == "/drip" else 15)
+        elif path == "/peer":
+            self.answer(200, str(self.client_address[1]).encode())
+        elif path == "/hangup":
+            # The end of the connection comes without notice.
+            self.answer(200, str(self.client_address[1]).encode())
+            self.close_connection = True
+        elif path == "/leave":
+            # Silent until the client goes away. "/left" tells whether it did.
+            Handler.left = b"no"
+            self.send_response(200)
+            self.send_header("Content-Length", "9")
+            self.end_headers()
+            self.wfile.write(b"0")
+            self.connection.settimeout(20)
+            try:
+                if not self.connection.recv(1):
+                    Handler.left = b"yes"
+            except ConnectionError:
+                Handler.left = b"yes"
+            except TimeoutError:
+                pass
+            self.close_connection = True
+        elif path == "/left":
+            self.answer(200, Handler.left)
         elif path == "/large":
             self.answer(200, bytes(i % 251 for i in range(300000)))
         else:

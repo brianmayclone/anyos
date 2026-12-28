@@ -33,6 +33,7 @@ API(int) WinHttpQueryAuthSchemes(H, U *, U *, U *);
 API(int) WinHttpSetCredentials(H, U, U, const W *, const W *, void *);
 API(int) WinHttpGetProxyForUrl(H, const W *, void *, void *);
 API(int) WinHttpCloseHandle(H);
+API(int) WinHttpSetTimeouts(H, int, int, int, int);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 
 static H session, connection;
@@ -123,6 +124,35 @@ static void synchronous(void) {
               body_is(r, "open") && WinHttpCloseHandle(r));
 
     struct { U flags, detect; const W *url; void *reserved; U more; int logon; } options = {1, 3, 0, 0, 0, 0};
+    // The limit counts while nothing arrives and not for the whole transfer.
+    r = request(0, L"/drip");
+    CHECK(29, WinHttpSetTimeouts(r, 0, 10000, 3000, 3000));
+    CHECK(30, go(r) && body_is(r, "012345") && WinHttpCloseHandle(r));
+    r = request(0, L"/stall");
+    U began = GetTickCount();
+    CHECK(31, WinHttpSetTimeouts(r, 0, 10000, 3000, 3000) && go(r) && WinHttpReadData(r, text, 1, &n) && n == 1 && !WinHttpReadData(r, text, 1, &n) &&
+              GetLastError() == 12002 && GetTickCount() - began < 10000 && WinHttpCloseHandle(r));
+    // One connection takes several requests, also after a failed one.
+    static char port[8];
+    CHECK(32, (r = request(0, L"/peer")) && go(r) && WinHttpReadData(r, port, 7, &n) && n > 3 && body_is(r, "") &&
+              WinHttpCloseHandle(r));
+    r = request(0, L"/peer");
+    CHECK(33, go(r) && body_is(r, port) && WinHttpCloseHandle(r));
+    r = request(L"POST", L"/hangup");
+    CHECK(34, WinHttpSendRequest(r, 0, 0, "abc", 3, 3, 0) && WinHttpReceiveResponse(r, 0) && !body_is(r, port) &&
+              WinHttpCloseHandle(r));
+    r = request(0, L"/hangup");
+    CHECK(35, go(r) && WinHttpReadData(r, text, 7, &n) && n > 3 && body_is(r, "") && WinHttpCloseHandle(r));
+    Sleep(200);
+    r = request(0, L"/echo");
+    CHECK(36, go(r) && body_is(r, "GET /echo - ") && WinHttpCloseHandle(r));
+    // Giving up ends the connection although the server is silent.
+    r = request(0, L"/leave");
+    CHECK(37, WinHttpSetTimeouts(r, 0, 10000, 0, 0));
+    CHECK(38, go(r) && WinHttpReadData(r, text, 1, &n) && n == 1 && WinHttpCloseHandle(r));
+    Sleep(5000);
+    r = request(0, L"/left");
+    CHECK(39, go(r) && body_is(r, "yes") && WinHttpCloseHandle(r));
     void *proxy[3];
     CHECK(26, !WinHttpGetProxyForUrl(session, L"http://example.com/", &options, proxy) && GetLastError() == 12180);
 }

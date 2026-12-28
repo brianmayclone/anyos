@@ -5,6 +5,7 @@
 typedef uintptr_t Handle;
 #ifdef _M_IX86
 #define WxeHttpStart(in, out) wxe_call(0x2ad, in, out, 0, 0)
+static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, (uintptr_t)out, 0, 0, 0); }
 void *malloc(size_t);
 void free(void *);
 #else
@@ -12,6 +13,7 @@ DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
 DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
 DISPATCH_IMPORT u32 WxeHttpStart(u32, u32);
+DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
 static void *malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 8, n); }
 static void free(void *p) {
     if (p)
@@ -181,7 +183,7 @@ typedef void(__stdcall *Notify)(Handle, uintptr_t, u32, void *, u32);
 enum { SESSION = 1, CONNECTION, REQUEST, SLOTS = 1024, MAX_HEADERS = 65536 };
 typedef struct {
     Handle id, parent, rx;
-    u32 kind, flags, access, timeouts[4], mask, disabled, secure_protocols;
+    u32 kind, flags, access, timeouts[4], whole, mask, disabled, secure_protocols;
     u32 fault; // WINHTTP_CALLBACK_STATUS_FLAG of the last secure failure
     Notify notify, internet_notify;
     uintptr_t context;
@@ -193,7 +195,8 @@ typedef struct {
     u32 status, remaining;
     u32 security, logon, retries, passport, protocols, redirect, redirects;
     // Request body: tx stays open until all of total has been written.
-    Handle tx;
+    // Then it waits in spare for the end of the answer, see http_pool.h.
+    Handle tx, spare;
     u32 total, written, saved_size;
     unsigned char *saved;
     // An asynchronous request owns one thread. It runs the operations in
@@ -238,7 +241,9 @@ static void hang_up(Http *p) {
         CloseHandle(p->tx);
     if (p->rx)
         CloseHandle(p->rx);
-    p->tx = p->rx = 0;
+    if (p->spare)
+        CloseHandle(p->spare);
+    p->tx = p->rx = p->spare = 0;
 }
 #include "http_cookies.h"
 static void dispose(Http *p) {
@@ -395,7 +400,7 @@ static Http *create(u32 kind, Http *parent) {
     Http *p = malloc(sizeof *p);
     if (!p)
         return NULL;
-    *p = (Http){.kind = kind, .timeouts = {UINT32_MAX, 60000, 30000, 30000}, .secure_protocols = 0x800,
+    *p = (Http){.kind = kind, .timeouts = {UINT32_MAX, 60000, 30000, 30000}, .whole = UINT32_MAX, .secure_protocols = 0x800,
                  .logon = 0, .retries = 5, .redirect = 2, .redirects = 10};
     if (parent) {
         p->parent = parent->id;
@@ -423,6 +428,7 @@ static Http *create(u32 kind, Http *parent) {
             p->password = duplicate(parent->password);
         }
         __builtin_memcpy(p->timeouts, parent->timeouts, sizeof p->timeouts);
+        p->whole = parent->whole;
         if (parent->agent)
             p->agent = duplicate(parent->agent);
         if (parent->host)
@@ -559,6 +565,15 @@ Handle WIN(WinHttpOpenRequest, 28)
         return fail(e);
     }
     return publish(p);
+}
+// The other limits only count while nothing arrives. This one ends an exchange
+// in any case, for callers that cannot wait on a slow server.
+int wxe_http_limit(Handle h, u32 ms) {
+    Http *p = get(h, 0);
+    if (!p)
+        return 0;
+    p->whole = ms;
+    return finish(p, 0);
 }
 int WIN(WinHttpSetTimeouts, 20)
     WinHttpSetTimeouts(Handle h, int resolve, int connect, int send_ms, int recv) {
