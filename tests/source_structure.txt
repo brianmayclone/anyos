@@ -216,7 +216,6 @@ size 2900 kernel/src/syscall/linux/socket.rs
 size 1800 kernel/src/syscall/windows/files.rs
 size 1900 kernel/src/syscall/windows/handles.rs
 size 4100 kernel/src/syscall/windows/mod.rs
-size 3400 kernel/src/syscall/windows/ui.rs
 size 1800 kernel/src/task/loader.rs
 size 2600 kernel/src/task/loader/windows.rs
 size 4000 kernel/src/task/scheduler/mod.rs
@@ -285,7 +284,7 @@ size 3700 system/compositor/compositor/src/desktop/window.rs
 size 1800 system/compositor/dock/src/main.rs
 size 3500 system/compositor/finder/src/main.rs
 size 2000 system/daemons/confd/src/ipc.rs
-size 2300 system/daemons/ftpd/src/session.rs
+size 2200 system/daemons/ftpd/src/session.rs
 size 1600 system/daemons/vncd/src/rfb.rs
 size 1600 system/utilities/shell/src/main.rs
 size 2300 tools/__mkimage.py
