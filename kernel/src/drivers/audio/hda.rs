@@ -10,10 +10,11 @@
 //! VirtualBox: uses ICH6 HDA (8086:2668) or ICH9 (8086:293E)
 //! QEMU: `-device intel-hda -device hda-output`
 
+use crate::arch::hal;
 use crate::drivers::pci::PciDevice;
 use crate::memory::address::PhysAddr;
 use crate::memory::physmap::phys_to_virt_or_identity;
-use crate::memory::{physical, virtual_mem};
+use crate::memory::physical;
 use crate::{serial_println, serial_verbose_println};
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
@@ -31,7 +32,7 @@ pub(crate) fn is_cavs(pci: &PciDevice) -> bool {
     intel_cavs::supports_hda(pci.vendor_id, pci.device_id, pci.class_code, pci.subclass)
 }
 
-// No hardcoded MMIO address — uses dynamic virtual_mem::map_mmio() allocator.
+// No hardcoded MMIO address — see own::map_registers.
 
 // ── HDA Controller Registers (offsets from BAR0) ────────────────────────────
 
@@ -144,10 +145,16 @@ struct BdlEntry {
 }
 
 pub(crate) mod input;
+#[cfg(target_arch = "aarch64")]
+#[path = "hda/arm.rs"]
+mod own;
+#[cfg(target_arch = "x86_64")]
+#[path = "hda/x86.rs"]
+mod own;
 
 struct HdaState {
     capture: Option<input::InputDma>,
-    _mapping: Option<crate::arch::x86::pad_host::DeviceMapping>,
+    _mapping: Option<own::Mapping>,
     mmio: u64,                     // MMIO virtual base (BAR0 registers)
     corb_virt: u64,                // CORB virtual address (CPU access)
     rirb_virt: u64,                // RIRB virtual address (CPU access)
@@ -178,32 +185,35 @@ static HDA: Spinlock<Option<HdaState>> = Spinlock::new(None);
 
 #[inline]
 unsafe fn mmio_read32(base: u64, offset: u32) -> u32 {
-    core::ptr::read_volatile((base + offset as u64) as *const u32)
+    hal::device::read_register((base + offset as u64) as *const u32)
 }
 
 #[inline]
 unsafe fn mmio_write32(base: u64, offset: u32, val: u32) {
-    core::ptr::write_volatile((base + offset as u64) as *mut u32, val);
+    hal::device::before_mmio();
+    hal::device::write_register((base + offset as u64) as *mut u32, val);
 }
 
 #[inline]
 unsafe fn mmio_read16(base: u64, offset: u32) -> u16 {
-    core::ptr::read_volatile((base + offset as u64) as *const u16)
+    hal::device::read_register((base + offset as u64) as *const u16)
 }
 
 #[inline]
 unsafe fn mmio_write16(base: u64, offset: u32, val: u16) {
-    core::ptr::write_volatile((base + offset as u64) as *mut u16, val);
+    hal::device::before_mmio();
+    hal::device::write_register((base + offset as u64) as *mut u16, val);
 }
 
 #[inline]
 unsafe fn mmio_read8(base: u64, offset: u32) -> u8 {
-    core::ptr::read_volatile((base + offset as u64) as *const u8)
+    hal::device::read_register((base + offset as u64) as *const u8)
 }
 
 #[inline]
 unsafe fn mmio_write8(base: u64, offset: u32, val: u8) {
-    core::ptr::write_volatile((base + offset as u64) as *mut u8, val);
+    hal::device::before_mmio();
+    hal::device::write_register((base + offset as u64) as *mut u8, val);
 }
 
 // ── CORB/RIRB communication ────────────────────────────────────────────────
@@ -335,9 +345,9 @@ fn find_analog_codec(state: &mut HdaState, present: u16) -> Option<(u16, core::o
 // HDA reset requires time for the serial link and codecs to settle. TSC
 // calibration is available during PCI probing, including before timer IRQs.
 fn link_delay(microseconds: u64) {
-    let start = crate::arch::x86::pit::elapsed_100ns();
+    let start = hal::timer_elapsed_100ns();
     for _ in 0..1_000_000 {
-        if crate::arch::x86::pit::elapsed_100ns().wrapping_sub(start) >= microseconds * 10 {
+        if hal::timer_elapsed_100ns().wrapping_sub(start) >= microseconds * 10 {
             break;
         }
         core::hint::spin_loop();
@@ -542,6 +552,9 @@ pub(crate) fn power_back() {
 
 /// Initialize the HDA controller from a PCI device.
 pub fn init_from_pci(pci: &PciDevice) {
+    if !own::prepare(pci) {
+        return;
+    }
     let cavs = is_cavs(pci);
     let flags = pci.bars[0] & 0xF;
     let high = match flags & 7 {
@@ -569,19 +582,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     }
 
     // Map BAR0 MMIO (4 pages = 16 KiB for HDA controller registers)
-    let mapping = if cavs {
-        match crate::arch::x86::pad_host::DeviceMapping::new(bar0, 16384) {
-            Some(mapping) => Some(mapping),
-            None => return,
-        }
-    } else {
-        None
-    };
-    let mmio = if let Some(mapping) = &mapping {
-        mapping.base()
-    } else if let Some(v) = virtual_mem::map_mmio(PhysAddr::new(bar0), 4) {
-        v.as_u64()
-    } else {
+    let Some((mmio, mapping)) = own::map_registers(pci, bar0, cavs) else {
         serial_verbose_println!("HDA: Failed to map BAR0 MMIO");
         return;
     };
@@ -660,15 +661,15 @@ pub fn init_from_pci(pci: &PciDevice) {
     let rirb_phys = rirb_frame.as_u64();
 
     // Map CORB + RIRB into virtual space for CPU access (dynamic allocation)
-    let corb_virt = match virtual_mem::map_mmio(corb_frame, 1) {
-        Some(v) => v.as_u64(),
+    let corb_virt = match own::map_ring(corb_frame) {
+        Some(v) => v,
         None => {
             serial_verbose_println!("HDA: Failed to map CORB");
             return;
         }
     };
-    let rirb_virt = match virtual_mem::map_mmio(rirb_frame, 1) {
-        Some(v) => v.as_u64(),
+    let rirb_virt = match own::map_ring(rirb_frame) {
+        Some(v) => v,
         None => {
             serial_verbose_println!("HDA: Failed to map RIRB");
             return;
@@ -778,8 +779,8 @@ pub fn init_from_pci(pci: &PciDevice) {
     state.bdl_phys = bdl_frame.as_u64();
 
     // Map BDL for CPU access (dynamic allocation)
-    let bdl_virt = match virtual_mem::map_mmio(bdl_frame, 1) {
-        Some(v) => v.as_u64(),
+    let bdl_virt = match own::map_ring(bdl_frame) {
+        Some(v) => v,
         None => {
             serial_verbose_println!("HDA: Failed to map BDL");
             return;
@@ -821,26 +822,14 @@ pub fn init_from_pci(pci: &PciDevice) {
         return;
     }
 
-    // The legacy IRQ field names the line of the old interrupt controller, or
-    // nothing at all. Prefer MSI, except on the early NVIDIA and ATI chipsets
-    // which announce it without delivering it.
-    let quirky = pci.vendor_id == 0x10de || pci.vendor_id == 0x1002;
-    let msi = if !quirky && crate::arch::x86::apic::is_initialized() {
-        crate::drivers::pci_msi::enable_msi(pci)
-    } else {
-        None
-    };
-    let irq = pci.interrupt_line;
-    if let Some(vector) = msi {
-        crate::drivers::pci_msi::register_msi_handler(vector, hda_irq_handler);
-    } else if !(3..16).contains(&irq) || !crate::arch::x86::irq::register_irq(irq, hda_irq_handler) {
+    let Some(interrupt) = own::listen(pci, hda_irq_handler) else {
         serial_verbose_println!("HDA: No usable IRQ");
         return;
-    }
+    };
 
     serial_verbose_println!(
         "[OK] Intel HDA initialized (48 kHz, 16-bit stereo, IRQ/vector {})",
-        msi.unwrap_or(irq)
+        interrupt.number()
     );
 
     // Store state and register with generic audio subsystem
@@ -851,13 +840,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     }
     set_volume(80);
     core::mem::forget(reset_on_failure);
-    if msi.is_none() {
-        if crate::arch::x86::apic::is_initialized() {
-            crate::arch::x86::ioapic::unmask_irq(irq);
-        } else {
-            crate::arch::x86::pic::unmask(irq);
-        }
-    }
+    interrupt.open();
     unsafe { mmio_write32(mmio, REG_INTCTL, (1 << 31) | (1u32 << num_iss)) };
 
     super::register(Box::new(HdaDriver));
@@ -908,7 +891,7 @@ impl HdaState {
 
     /// Twice a second is quick enough for a hand with a plug.
     fn look_at_jacks(&mut self) {
-        let now = crate::arch::x86::pit::elapsed_100ns();
+        let now = hal::timer_elapsed_100ns();
         if now.wrapping_sub(self.jacks_seen) < 5_000_000 {
             return;
         }

@@ -78,9 +78,8 @@ pub fn has_pending_data() -> bool {
     MIXER.lock().busy()
 }
 
-#[cfg(target_arch = "x86_64")]
 pub extern "C" fn worker() {
-    use crate::arch::x86::pit;
+    use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
     let tid = scheduler::current_tid();
     loop {
         let mut mixer = MIXER.lock();
@@ -97,7 +96,7 @@ pub extern "C" fn worker() {
             mixer.pump(driver.queued_frames(), |pcm| driver.write_pcm(pcm));
         });
         drop(mixer);
-        scheduler::sleep_until(pit::get_ticks().wrapping_add((pit::TICK_HZ / 200).max(1)));
+        scheduler::sleep_until(timer_current_ticks().wrapping_add((timer_frequency_hz() as u32 / 200).max(1)));
     }
 }
 

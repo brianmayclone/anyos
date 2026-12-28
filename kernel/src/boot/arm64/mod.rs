@@ -51,6 +51,11 @@ pub(super) fn kernel_main(firmware: u64) -> ! {
             break;
         }
     }
+    for dev in drivers::pci::devices() {
+        if (dev.class_code, dev.subclass) == (4, 3) && drivers::audio::hda::probe(&dev).is_some() {
+            break;
+        }
+    }
     run_integration_tests();
     init_userspace();
 }
@@ -236,6 +241,7 @@ fn init_userspace() -> ! {
     // Frees the stacks of ended threads. Before every program, as on x86-64.
     task::scheduler::spawn(task::scheduler::deferred_reaper_thread, 120, "deferred_reaper");
     task::scheduler::spawn(task::cpu_monitor::start, 10, "cpu_monitor");
+    task::scheduler::spawn(drivers::audio::mixer::worker, 105, "audio_mix");
     // Writes changed files to the disk when programs stop writing.
     task::scheduler::spawn(fs::vfs::writeback_daemon, task::abi::NORMAL_USER_PRIORITY, "fs_writeback");
     // Programs for Windows wait for their registry.

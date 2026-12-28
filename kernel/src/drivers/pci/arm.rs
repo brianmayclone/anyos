@@ -128,6 +128,14 @@ fn nvme(p: &PciDevice) -> bool {
     (p.class_code,p.subclass,p.prog_if,p.header_type & 0x7f) == (1,8,2,0)
 }
 
+fn xhci(p: &PciDevice) -> bool {
+    (p.class_code,p.subclass,p.prog_if,p.header_type & 0x7f) == (12,3,48,0)
+}
+
+fn hda(p: &PciDevice) -> bool {
+    (p.class_code,p.subclass,p.header_type & 0x7f) == (4,3,0)
+}
+
 pub(super) fn configure(devices: &mut [PciDevice]) {
     let Some(h) = host() else { return };
     for p in devices.iter_mut() {
@@ -146,8 +154,7 @@ pub(super) fn configure(devices: &mut [PciDevice]) {
     let free = devices.iter().all(|p| p.header_type & 0x7f == 0 && p.bars.iter().all(|b| b & !15 == 0));
     let mut windows = Vec::new();
     for p in devices {
-        if p.bus != h.first || !(nvme(p) ||
-            (p.class_code,p.subclass,p.prog_if,p.header_type & 0x7f) == (12,3,48,0)) { continue; }
+        if p.bus != h.first || !(nvme(p) || xhci(p) || hda(p)) { continue; }
         let Some(command) = config(p,4,2,None) else { continue };
         let firmware_disk = h.take_storage && nvme(p);
         if firmware_disk {

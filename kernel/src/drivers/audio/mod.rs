@@ -9,7 +9,8 @@
 
 #[cfg(target_arch = "x86_64")]
 pub mod ac97;
-#[cfg(target_arch = "x86_64")]
+// Recording and sleep are not there on ARM64 yet.
+#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
 pub mod hda;
 pub mod mixer;
 
