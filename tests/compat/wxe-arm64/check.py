@@ -187,6 +187,7 @@ IMPORTS = {
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
+            GdipGetPointCount GdipGetPathTypes GdipCloneFont
             GdipNewPrivateFontCollection GdipDeletePrivateFontCollection GdipPrivateAddFontFile
             GdipPrivateAddMemoryFont GdipGetFontCollectionFamilyCount GdipGetFontCollectionFamilyList
             GdipCreateFontFamilyFromName GdipGetFamilyName GdipGetEmHeight GdipGetCellAscent
@@ -218,7 +219,7 @@ IMPORTS = {
             MultiByteToWideChar WideCharToMultiByte SetEndOfFile HeapAlloc GetProcessHeap SetFilePointerEx
             GetFileSizeEx FindResourceW Sleep FlushFileBuffers SizeofResource GetLastError ReadFile
             CloseHandle HeapFree CreateFileW HeapReAlloc WriteFile LoadResource""".split()),
-        "ntdll.dll": {"memcmp", "memcpy", "memset"},
+        "ntdll.dll": {"memcmp", "memcpy", "memmove", "memset"},
         "ucrtbase.dll": {"atan2", "cos", "calloc", "free", "malloc", "pow", "sin", "sqrt"},
         "gdi32.dll": set("""
             CreateEnhMetaFileW GetEnhMetaFileW SetEnhMetaFileBits

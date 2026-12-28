@@ -55,11 +55,45 @@ static int trace(Path *p, const Bitmap *b, float left, float top) {
     return status;
 }
 
+u32 wxe_advance(const void *, u32);
+int wxe_outline(const void *, u32, float, float, float, Path *, int (*)(Path *, float, float, u8));
+static int emit_point(Path *p, float x, float y, u8 kind) {
+    return gp_path_add(p, (PointF){x,y}, kind);
+}
+static u32 codepoint(const u16 *s, int *i, int n) {
+    u32 ch = s[(*i)++];
+    if (ch >= 0xd800 && ch <= 0xdbff && *i < n && s[*i] >= 0xdc00 && s[*i] <= 0xdfff)
+        ch = 0x10000 + (ch - 0xd800)*1024 + s[(*i)++] - 0xdc00;
+    return ch;
+}
+
+// Basic unshaped text. The same advance and baseline drive paths and drawing.
+int gp_private_text(Path *p, const FontFamily *family, const u16 *s, int n, float em,
+                    const RectF *area, const StringFormat *format, RectF *bounds) {
+    if (n < 0) for (n = 0; s[n]; ++n) {}
+    float scale = em / family->em, width = 0, height = family->spacing*scale;
+    for (int i = 0; i < n;) width += scale*wxe_advance(family->face, codepoint(s,&i,n));
+    float x = area->x + (format ? format->align*(area->w-width)/2 : 0);
+    float y = area->y + (format ? format->line_align*(area->h-height)/2 : 0);
+    if (bounds) *bounds = (RectF){x,y,width,n ? height : 0};
+    if (!p) return OK;
+    int count = p->count;
+    for (int i = 0; i < n;) {
+        u32 ch = codepoint(s,&i,n);
+        int status = wxe_outline(family->face, ch, x, y + family->ascent*scale, scale, p, emit_point);
+        if (status) { p->count = count; return status; }
+        x += scale*wxe_advance(family->face, ch);
+    }
+    if (p->count > count) p->fresh = 1;
+    return OK;
+}
+
 int GdipAddPathString(Path *p, const u16 *s, int n, const FontFamily *family, int style,
                       float em, const RectF *area, const StringFormat *format) {
     if (!p || !s || !family || !area || !(em > 0 && em <= MAX_SIDE) || n < -1 ||
         !(area->w >= 0 && area->w <= MAX_SIDE && area->h >= 0 && area->h <= MAX_SIDE)) return INVALID;
     if (!n || !*s) return OK;
+    if (family->face) return gp_private_text(p, family, s, n, em, area, format, NULL);
     Font font = {*family, em, style, PIXEL, 1};
     RectF local = {0, 0, area->w, area->h}, bounds;
     Bitmap metrics = {.dpi_x = 96, .dpi_y = 96};

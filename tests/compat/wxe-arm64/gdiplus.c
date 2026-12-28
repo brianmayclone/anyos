@@ -635,6 +635,9 @@ API int GdipGetCellAscent(void *, int, uint16_t *);
 API int GdipGetCellDescent(void *, int, uint16_t *);
 API int GdipGetLineSpacing(void *, int, uint16_t *);
 
+API int GdipGetPointCount(void *, int *);
+API int GdipGetPathTypes(void *, unsigned char *, int);
+API int GdipCloneFont(void *, void **);
 static void private_fonts(void) {
     static unsigned char data[512*1024];
     const uint16_t *file = L"C:\\test\\private.ttf";
@@ -663,8 +666,38 @@ static void private_fonts(void) {
     CHECK(269, !GdipGetCellAscent(family, 0, &value) && value == 1020);
     CHECK(270, !GdipGetCellDescent(family, 0, &value) && value == 300);
     CHECK(271, !GdipGetLineSpacing(family, 0, &value) && value == 1320);
-    CHECK(272, !GdipCreateFont(family, 16, 0, 2, &font) && !GdipDeleteFontFamily(family));
-    CHECK(273, !GdipDeleteFont(font));
+    void *path, *copy, *image, *g, *brush;
+    RectF box = {4, 2, 88, 38}, measured;
+    CHECK(272, !GdipCreateFont(family, 27, 0, 2, &font) && !GdipCloneFont(font, &copy));
+    CHECK(273, !GdipDeleteFont(font) && !GdipCreatePath(1, &path));
+    CHECK(274, !GdipAddPathString(path, L"BO8", 3, family, 0, 27, &box, 0) && !GdipDeleteFontFamily(family));
+    unsigned char types[1024];
+    CHECK(275, !GdipGetPointCount(path, &count) && count > 0 && count <= 1024);
+    CHECK(276, !GdipGetPathTypes(path, types, count));
+    int closed = 0, curves = 0;
+    for (int i = 0; i < count; ++i) {
+        closed += !!(types[i] & 128);
+        curves += (types[i] & 7) == 3;
+    }
+    // JetBrains Mono NL has 3, 2 and 3 contours, each glyph advances 600/1000 em.
+    CHECK(277, closed == 8 && curves > 0 && curves % 3 == 0);
+    CHECK(278, !GdipCreateBitmapFromScan0(W, H, 4*PITCH, ARGB32, *pixels, &image));
+    CHECK(279, !GdipGetImageGraphicsContext(image, &g) && !GdipCreateSolidFill(0xffff0000, &brush));
+    CHECK(280, !GdipMeasureString(g, L"BO8", -1, copy, &box, 0, &measured, 0, 0));
+    CHECK(281, measured.w > 48.59f && measured.w < 48.61f && measured.h > 35.63f && measured.h < 35.65f);
+    CHECK(282, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO8", 3, copy, &box, 0, brush));
+    CHECK(283, !GdipDeleteFont(copy));
+    static U mask[H][PITCH];
+    int ink = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            mask[y][x] = pixels[y][x];
+            ink += mask[y][x] == 0xffff0000;
+        }
+    CHECK(284, ink > 100 && !GdipGraphicsClear(g, 0xffffffff) && !GdipFillPath(g, brush, path));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(285, mask[y][x] == pixels[y][x]);
+    CHECK(286, !GdipDeletePath(path) && !GdipDeleteBrush(brush) && !GdipDeleteGraphics(g) && !GdipDisposeImage(image));
 }
 
 void mainCRTStartup(void) {

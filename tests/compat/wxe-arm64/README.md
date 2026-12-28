@@ -227,8 +227,11 @@ Private font collections accept single-face SFNT files and memory
 buffers with Unicode family names and head/hhea metrics. The guest probe
 uses the repository's JetBrains Mono NL face, checks deduplication,
 rejects a truncated directory and keeps family handles alive after the
-source and collection are released. These exports provide metadata and
-font creation. Drawing still uses the GDI font mapper. Private outlines,
+source and collection are released. The private face retains owned font bytes through libfont. The test
+compares DrawString with a filled glyph path after releasing the collection
+and original handles, checks eight closed contours and cubic segments for
+“BO8” and verifies its advance and line height. Private layout currently
+handles one unshaped line without wrapping, trimming or layout clipping.
 TTC files and per-style metrics are outside this implementation.
 
 The text probe measures a two-line wrap and a one-line height limit.
