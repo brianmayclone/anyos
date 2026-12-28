@@ -18,6 +18,7 @@ macro_rules! serial_println { ($($t:tt)*) => {} }
 
 thread_local! {
     static SPACE: Cell<u64> = const { Cell::new(0) };
+    static USER: Cell<u16> = const { Cell::new(1000) };
 }
 mod arch {
     pub mod hal {
@@ -82,18 +83,35 @@ mod task {
         impl Pd { pub fn as_u64(&self) -> u64 { self.0 } }
         pub fn current_thread_page_directory() -> Option<Pd> { Some(Pd(crate::SPACE.get())) }
         pub fn current_tid() -> u32 { crate::SPACE.get() as u32 }
-        pub fn wake_thread(_: u32) {}
+        /// Only this or the end of its time wakes a thread, as in anyOS.
+        pub fn wake_thread(tid: u32) { crate::SLEEPING.lock().unwrap().retain(|&(t, _)| t != tid); }
+        pub fn current_thread_uid() -> u16 { crate::USER.get() }
         pub fn kill_linux_process(tid: u32) -> bool {
             crate::KILLED.lock().unwrap().push(tid);
+            wake_thread(tid);
             true
         }
         pub fn user_retirement_requested() -> bool { false }
-        pub fn prepare_to_block_until(_: u32) { crate::WAITING.lock().unwrap().push(crate::SPACE.get()); }
+        pub fn prepare_to_block_until(end: u32) { crate::SLEEPING.lock().unwrap().push((current_tid(), end)); }
         pub fn arm_signal_sleep(until: Option<u32>) -> bool {
-            if until.is_some() { crate::WAITING.lock().unwrap().push(crate::SPACE.get()); }
+            if let Some(end) = until { prepare_to_block_until(end); }
             false
         }
-        pub fn schedule() { std::thread::sleep(std::time::Duration::from_micros(200)); }
+        pub fn schedule() {
+            let tid = current_tid();
+            loop {
+                {
+                    let now = crate::arch::hal::timer_current_ticks();
+                    let mut sleeping = crate::SLEEPING.lock().unwrap();
+                    let Some(i) = sleeping.iter().position(|&(t, _)| t == tid) else { return };
+                    if sleeping[i].1.wrapping_sub(now) as i32 <= 0 {
+                        sleeping.swap_remove(i);
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        }
     }
 }
 
@@ -102,19 +120,24 @@ const BOSS: u64 = 1;
 static KILLED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 static EVENTS: std::sync::Mutex<Vec<(u32, [u32; 5])>> = std::sync::Mutex::new(Vec::new());
 
-/// Processes that went to sleep in the broker since the list was last cleared.
-static WAITING: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+/// Threads that sleep in the broker, and until when.
+static SLEEPING: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
 static SKIPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Return as soon as the process sleeps in the broker. A sleeping one looks
-/// again and again, so it enters itself once more after the list is cleared.
 fn until_it_waits(space: u64) {
-    WAITING.lock().unwrap().clear();
     let since = std::time::Instant::now();
-    while !WAITING.lock().unwrap().contains(&space) {
+    while !SLEEPING.lock().unwrap().iter().any(|&(tid, _)| tid == space as u32) {
         assert!(since.elapsed() < Duration::from_secs(30), "{space} does not wait");
         thread::sleep(Duration::from_micros(100));
     }
+}
+/// The time that nobody has skipped is short. So whoever returns was woken.
+fn woken<T>(waits: thread::JoinHandle<T>) -> T {
+    let since = SKIPPED.load(std::sync::atomic::Ordering::Relaxed);
+    let from = std::time::Instant::now();
+    let result = waits.join().unwrap();
+    assert!(from.elapsed() < Duration::from_secs(4) && since == SKIPPED.load(std::sync::atomic::Ordering::Relaxed), "nobody woke it");
+    result
 }
 /// Run `f` as the process `space` until it waits, and let its patience end.
 fn patience_ends<T: Send + 'static>(space: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -145,6 +168,7 @@ fn turn() -> std::sync::MutexGuard<'static, ()> {
     let guard = TURN.lock().unwrap_or_else(|e| e.into_inner());
     service::release(BOSS);
     KILLED.lock().unwrap().clear();
+    SLEEPING.lock().unwrap().clear();
     EVENTS.lock().unwrap().clear();
     assert!(as_process(BOSS, || service::register([7; 256])));
     guard
@@ -223,7 +247,7 @@ fn nobody_else_can_answer() {
     assert_eq!(*KILLED.lock().unwrap(), [10]);
     assert!(!as_process(10, || service::answer(id(&job), true, None)));
     assert!(as_process(10, service::next).is_none() && !as_process(10, service::is_worker));
-    assert!(!end_patience(100, waits));
+    assert!(!woken(waits), "told at once");
     service::release(10);
     service::release(100);
 }
@@ -492,6 +516,89 @@ fn a_program_without_an_instance_takes_no_place() {
     assert_eq!(as_process(100, || service::free(a, id, 4096)), Some(4096));
     assert!(!service::in_use());
     thread.join().unwrap();
+}
+
+#[test]
+fn a_user_leaves_room_for_others() {
+    let _turn = turn();
+    let mut threads = Vec::new();
+    let mut next = 10_000;
+    let mut open = |user, space: u64| {
+        next += 1;
+        let (thread, _) = worker(next);
+        USER.set(user);
+        let instance = as_process(space, service::open);
+        USER.set(1000);
+        if instance.is_none() {
+            service::release(next); // nobody took this worker
+            task::scheduler::wake_thread(next as u32);
+        }
+        threads.push(thread);
+        instance.is_some()
+    };
+    // Many programs with one instance each.
+    let programs = (0..70).filter(|&n| open(1000, 100 + n)).count();
+    assert_eq!(programs, 64);
+    assert!(open(1001, 300), "another user");
+    assert!((301..364).all(|space| open(0, space)), "the system");
+    assert!(!open(0, 364), "all places are taken");
+    for space in 100..370 {
+        service::release(space);
+    }
+    // Few programs with many instances.
+    let instances = (0..8 * 32).filter(|n| open(1000, 400 + n / 32)).count();
+    assert_eq!(instances, 192);
+    assert!(open(1001, 500), "another user");
+    for space in 400..501 {
+        service::release(space);
+    }
+    assert!(!service::in_use());
+    threads.into_iter().for_each(|t| t.join().unwrap());
+}
+
+#[test]
+fn answers_outlast_their_worker() {
+    let _turn = turn();
+    let (a, page) = watched(5);
+    // Two threads wait. One has its answer when the worker ends, one has not.
+    let waits = [100, 101].map(|_| process(100, move || service::control(a, &[190])));
+    let first = as_process(10, service::next).unwrap();
+    let second = as_process(10, service::next).unwrap();
+    assert!(id(&first) != id(&second));
+    until_it_waits(100);
+    assert!(as_process(10, || service::answer(id(&first), true, None)));
+    service::release(10);
+    let mut results = waits.map(woken);
+    results.sort();
+    assert_eq!(results, [false, true]);
+    assert_eq!((page(64), EVENTS.lock().unwrap().len()), (1, 1), "told once");
+    service::release(100);
+}
+
+#[test]
+fn a_full_queue_keeps_the_order_of_fences() {
+    let _turn = turn();
+    let (a, _page) = watched(5);
+    let worker = process(10, || {
+        let mut last = 0;
+        while let Some(job) = service::next() {
+            let number = u64::from_ne_bytes(job.job.bytes()[24..32].try_into().unwrap());
+            assert!(number > last, "{number} after {last}");
+            last = number;
+            service::answer(id(&job), true, None);
+        }
+        last
+    });
+    // Several threads are ahead of the worker at once. A number that comes too
+    // late is refused, but none that was accepted may overtake another.
+    static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let programs: Vec<_> = (0..8).map(|_| process(100, move || {
+        (0..5000).filter(|_| service::fence(a, 0, NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))).count()
+    })).collect();
+    let accepted: usize = programs.into_iter().map(|p| p.join().unwrap()).sum();
+    assert!(accepted > 1000, "{accepted}");
+    service::release(BOSS);
+    assert!(worker.join().unwrap() > 0);
 }
 
 #[test]

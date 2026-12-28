@@ -35,9 +35,14 @@ const RESOURCES: usize = 4096;
 /// Memory without a Vulkan object, all pieces of one program together. On a
 /// small computer it is a quarter of the memory.
 const PLAIN_BYTES: u64 = 2 << 30;
-const CLIENTS: usize = 64;
+const CLIENTS: usize = 128;
 /// Of all programs. `service_start::room` sets the limit before that.
 const WORKERS: usize = 256;
+/// Programs and instances of one user. The rest stays free for other users and
+/// for the system, which has no limit of its own.
+const USER_CLIENTS: usize = 64;
+const USER_INSTANCES: usize = 192;
+const SYSTEM: u16 = 0;
 /// Workers without an instance.
 const SPARE: usize = 4;
 /// How long a program waits for one answer.
@@ -125,6 +130,7 @@ struct Resource {
 }
 struct Client {
     owner: u64,
+    user: u16,
     instances: Vec<u32>,
     resources: Vec<Resource>,
 }
@@ -166,6 +172,11 @@ impl Service {
         let instance = if job.op == Op::Open { 0 } else { job.instance };
         self.workers.iter_mut().filter(|w| w.instance == instance).find_map(|w| w.idle.take())
     }
+    /// The same for a job whose answer the thread `tid` waits for.
+    fn add_and_wait(&mut self, order: Order, tid: u32) -> Option<u32> {
+        self.waiting.push(Waiting { id: order.job.id, tid, instance: order.job.instance, answer: None });
+        self.add(order)
+    }
     /// The next job for this worker.
     fn take(&mut self, owner: u64) -> Option<Order> {
         let worker = self.workers.iter_mut().find(|w| w.owner == owner)?;
@@ -182,11 +193,35 @@ impl Service {
         self.workers.iter().any(|w| w.instance == instance)
     }
     /// From now on the worker of this instance gets and answers nothing. The
-    /// caller ends the process returned once it has let go of the lock.
-    fn dismiss(&mut self, instance: u32) -> Option<u32> {
+    /// caller calls `finish` once it has let go of the lock.
+    fn dismiss(&mut self, instance: u32) -> Dismissed {
+        let worker = self.workers.iter().position(|w| w.instance == instance).map(|i| self.workers.swap_remove(i).tid);
+        Dismissed { worker, waiting: self.abandon(instance) }
+    }
+    /// Nobody will do the jobs of this instance any more. Returns the threads
+    /// that wait for one, they find out when they wake.
+    fn abandon(&mut self, instance: u32) -> Vec<u32> {
         self.queue.retain(|o| o.job.instance != instance);
-        let i = self.workers.iter().position(|w| w.instance == instance)?;
-        Some(self.workers.swap_remove(i).tid)
+        let mut waiting = Vec::new();
+        self.waiting.retain(|w| {
+            let lost = w.instance == instance && w.answer.is_none();
+            if lost {
+                waiting.push(w.tid);
+            }
+            !lost
+        });
+        waiting
+    }
+    /// Whether this user may open one more instance.
+    fn has_place(&self, owner: u64, user: u16) -> bool {
+        let new = !self.clients.iter().any(|c| c.owner == owner);
+        if new && self.clients.len() >= CLIENTS {
+            return false;
+        }
+        let of_user = || self.clients.iter().filter(|c| c.user == user);
+        user == SYSTEM
+            || (!new || of_user().count() < USER_CLIENTS)
+                && of_user().map(|c| c.instances.len()).sum::<usize>() < USER_INSTANCES
     }
     fn client(&mut self, owner: u64) -> Option<&mut Client> {
         self.clients.iter_mut().find(|c| c.owner == owner)
@@ -217,6 +252,17 @@ impl Service {
         jobs >= WAITING || bytes >= WAITING_BYTES
     }
 }
+#[must_use]
+struct Dismissed {
+    worker: Option<u32>,
+    waiting: Vec<u32>,
+}
+impl Dismissed {
+    fn finish(self) {
+        wake(self.waiting);
+        end(self.worker);
+    }
+}
 fn wake(threads: impl IntoIterator<Item = u32>) {
     for tid in threads {
         scheduler::wake_thread(tid);
@@ -235,7 +281,7 @@ pub fn caps() -> Option<[u8; CAPS_BYTES]> {
     SERVICE.lock().as_ref().map(|s| s.caps)
 }
 
-/// Hand in a job, wait for the answer. The lock is never held while waiting.
+/// Hand in a job, wait for the answer.
 fn ask(order: impl Into<Order>) -> Option<Answer> {
     let order = order.into();
     let job = order.job;
@@ -246,20 +292,25 @@ fn ask(order: impl Into<Order>) -> Option<Answer> {
         if job.op != Op::Open && !service.works(job.instance) {
             return None;
         }
-        service.waiting.push(Waiting { id: job.id, tid, instance: job.instance, answer: None });
-        service.add(order)
+        service.add_and_wait(order, tid)
     };
     wake(idle);
+    wait(job.id)
+}
+
+/// Wait for the answer to a job. The lock is never held while waiting.
+fn wait(id: u32) -> Option<Answer> {
     let end = hal::timer_current_ticks().wrapping_add(PATIENCE_MS * hal::timer_frequency_hz() as u32 / 1000);
     loop {
         {
             let mut guard = SERVICE.lock();
-            // Gone means that the service has ended or that another one works now.
+            // Gone means that nobody will answer: the instance is closed, its
+            // worker or the service has ended.
             let service = guard.as_mut()?;
-            let i = service.waiting.iter().position(|w| w.id == job.id)?;
+            let i = service.waiting.iter().position(|w| w.id == id)?;
             let late = end.wrapping_sub(hal::timer_current_ticks()) as i32 <= 0 || scheduler::user_retirement_requested();
             if service.waiting[i].answer.is_some() || late {
-                service.queue.retain(|o| o.job.id != job.id);
+                service.queue.retain(|o| o.job.id != id);
                 return service.waiting.swap_remove(i).answer;
             }
             // Under the lock, so that an answer cannot come in between.
@@ -275,15 +326,16 @@ fn job(op: Op, instance: u32) -> Job {
 
 pub fn open() -> Option<u32> {
     let owner = space()?;
+    let user = scheduler::current_thread_uid();
     let instance = number() | MARK;
     {
         let mut guard = SERVICE.lock();
         let service = guard.as_mut().filter(|s| s.owner != owner)?;
+        if !service.has_place(owner, user) {
+            return None;
+        }
         if service.client(owner).is_none() {
-            if service.clients.len() >= CLIENTS {
-                return None;
-            }
-            service.clients.push(Client { owner, instances: Vec::new(), resources: Vec::new() });
+            service.clients.push(Client { owner, user, instances: Vec::new(), resources: Vec::new() });
         }
         let client = service.client(owner)?;
         if client.instances.len() >= INSTANCES {
@@ -303,7 +355,7 @@ pub fn open() -> Option<u32> {
 /// Needs no answer.
 pub fn close(instance: u32) -> bool {
     let Some(owner) = space() else { return false };
-    let (worker, _watch) = {
+    let (dismissed, _watch) = {
         let mut guard = SERVICE.lock();
         let Some(service) = guard.as_mut().filter(|s| s.clients.iter().any(|c| c.owner == owner)) else { return false };
         if !service.owns(owner, instance) {
@@ -315,7 +367,7 @@ pub fn close(instance: u32) -> bool {
         service.leave_if_empty(owner);
         (service.dismiss(instance), service.unwatch(instance))
     };
-    end(worker);
+    dismissed.finish();
     true
 }
 
@@ -413,40 +465,40 @@ pub fn control(instance: u32, words: &[u32]) -> bool {
 /// Control takes a worker no time. One that does not answer hangs, and the
 /// program should not wait for it again with each of its next calls.
 fn give_up(instance: u32) {
-    let (worker, event) = {
+    let (dismissed, event) = {
         let mut guard = SERVICE.lock();
         let Some(service) = guard.as_mut() else { return };
         (service.dismiss(instance), service.watch(instance).and_then(Watch::lose))
     };
-    end(worker);
+    dismissed.finish();
     event.map(Event::send);
 }
 
 /// Hand in a job without waiting for it. If it fails, the worker ends, and
 /// with it the instance. Only a program that is far ahead of its worker waits.
-fn post(allowed: impl FnOnce(&mut Service) -> bool, order: Order) -> bool {
-    let instance = order.job.instance;
-    let idle = {
+fn post(allowed: impl FnOnce(&mut Service) -> bool, mut order: Order) -> bool {
+    let Job { id, instance, .. } = order.job;
+    let tid = scheduler::current_tid();
+    let (idle, full) = {
         let mut guard = SERVICE.lock();
         let Some(all) = guard.as_mut() else { return false };
         if !all.works(instance) || !allowed(all) {
             return false;
         }
-        if !all.full(instance) {
-            Ok(all.add(order))
+        // It gets its place now in any case. A fence that has its number may
+        // not be overtaken by the next one.
+        let full = all.full(instance);
+        if full {
+            order.job.count = 1;
+            (all.add_and_wait(order, tid), full)
         } else {
-            Err(order)
+            (all.add(order), full)
         }
     };
-    match idle {
-        Ok(idle) => wake(idle),
-        Err(order) => {
-            let order = Order { job: Job { count: 1, ..order.job }, ..order };
-            if !ask(order).is_some_and(|a| a.ok) {
-                give_up(instance);
-                return false;
-            }
-        }
+    wake(idle);
+    if full && !wait(id).is_some_and(|a| a.ok) {
+        give_up(instance);
+        return false;
     }
     true
 }
@@ -620,28 +672,20 @@ pub(super) fn release(owner: u64) {
     }
     if let Some(i) = service.workers.iter().position(|w| w.owner == owner) {
         let instance = service.workers.swap_remove(i).instance;
-        service.queue.retain(|o| instance == 0 || o.job.instance != instance);
+        // Without an instance nobody waits for this one.
+        let waiting = if instance == 0 { Vec::new() } else { service.abandon(instance) };
         let event = service.watch(instance).and_then(Watch::lose);
-        // Whoever waits for this worker finds out that nobody will answer.
-        let mut tids = Vec::new();
-        service.waiting.retain(|w| {
-            let lost = instance != 0 && w.instance == instance && w.answer.is_none();
-            if lost {
-                tids.push(w.tid);
-            }
-            !lost
-        });
         drop(guard);
-        wake(tids);
+        wake(waiting);
         event.map(Event::send);
         return;
     }
     let Some(i) = service.clients.iter().position(|c| c.owner == owner) else { return };
     let instances = service.clients.swap_remove(i).instances;
-    let workers: Vec<u32> = instances.iter().filter_map(|&i| service.dismiss(i)).collect();
+    let dismissed: Vec<Dismissed> = instances.iter().map(|&i| service.dismiss(i)).collect();
     let _watches: Vec<Watch> = instances.iter().filter_map(|&i| service.unwatch(i)).collect();
     drop(guard);
-    end(workers);
+    dismissed.into_iter().for_each(Dismissed::finish);
 }
 
 #[cfg(feature = "kunit")]

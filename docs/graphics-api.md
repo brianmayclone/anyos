@@ -61,7 +61,9 @@ instance of one program.
 * When the program closes Vulkan or ends, the kernel ends the worker. It does
   not ask, so an endless shader or a taken over worker cannot stay behind, and
   all its memory returns.
-* A program may open 32 instances, all programs together 256. The kernel refuses
+* A program may open 32 instances, all programs together 256. One user gets 192 of
+  them and 64 of the 128 places for programs, so that others can still draw. The
+  system itself (root) has no limit of its own. The kernel refuses
   a new one before that if half of its own memory is in use or less than 256 MB
   are free. A worker starts the threads that draw and compute with the first
   work, because each needs kernel memory. On 2026-12-26 an instance with a
@@ -145,8 +147,8 @@ their event channels.
 - **The event** comes after the number is on the page. Its words are 0x0104, the
   instance, the timeline and the two halves of the number. For a lost instance
   the timeline has all bits set. A full channel may drop events, so programs
-  should trust the page. No event comes after closing, and the next instance
-  has another number.
+  should trust the page. One that was on its way may still arrive just after
+  closing. The next instance has another number, so it cannot be mistaken.
 
 Operation 13 lets pages of the program and of the card change places, so nobody has to
 copy a picture for each use. The kernel moves the contents along. If another thread writes
