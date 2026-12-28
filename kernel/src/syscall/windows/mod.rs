@@ -1499,7 +1499,7 @@ fn nt_query_performance_counter(counter_ptr: u64, frequency_ptr: u64) -> u32 {
     #[cfg(target_arch = "x86_64")]
     let counter = crate::arch::x86::pit::elapsed_100ns();
     #[cfg(not(target_arch = "x86_64"))]
-    let counter = crate::syscall::handlers::sys_uptime_ms() as u64 * 10_000;
+    let counter = arm64::elapsed_100ns();
     if !write_user_u64(counter_ptr, counter) {
         return STATUS_ACCESS_VIOLATION;
     }

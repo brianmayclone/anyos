@@ -181,7 +181,7 @@ def build(work, out):
     for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'),
                       ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
                       ('stdio', 'ucrtbase'), ('libraries', 'wxe-attach'), ('refused', 'wxe-refuse'),
-                      ('traps', 'ntdll'), ('gdi', 'gdi32'), ('window', 'user32')]:
+                      ('traps', 'ntdll'), ('calls', 'ntdll'), ('gdi', 'gdi32'), ('window', 'user32')]:
         obj = work / (test + '-test.obj')
         flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'libraries', 'refused', 'traps') else []
         run(*cc, *flags, repo / 'tests/compat/wxe-arm64' / (test + '.c'), '-o', obj)

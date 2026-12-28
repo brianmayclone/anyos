@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 13 DLLs and 17 freestanding PE32+ tests.
+The first command builds 13 DLLs and 18 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -29,7 +29,8 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-window.exe | Class registration, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
 | wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
-| wxe-traps.exe | ARM64 breakpoint and division exception dispatch |
+| wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
+| wxe-traps.exe | ARM64 assertion and division exception dispatch |
 | wxe-ntdll.exe | Native termination |
 | wxe-threads.exe | Thread return, TEB and handle lifetime |
 | wxe-x18.exe | Per-thread ARM64 TEB pointer under scheduling pressure |
