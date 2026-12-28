@@ -221,19 +221,59 @@ fn every_blow_makes_it_larger_until_it_dies() {
     let id = spider(&mut s, 2.5, 0.5, calm());
     let before = get(&s, id).size();
     s.slap(id, 9.0, me.pos);
+    let from = get(&s, id).pos;
+    only(&mut s, id, me, true, 0.3);
     let c = get(&s, id);
+    assert!(c.nature.stage == 0 && c.nature.angry && c.pos[1] > from[1] + 0.3, "first it flies");
+    while get(&s, id).nature.stage == 0 {
+        only(&mut s, id, me, true, DT);
+        assert!(length(sub(get(&s, id).pos, from)) < 8.0);
+    }
+    let c = get(&s, id);
+    let far = c.pos[0] - from[0];
+    assert!((4.3..5.7).contains(&far) && c.pos[1] < 151.1, "{far} blocks back");
     assert!(c.nature.stage == 1 && c.nature.angry && c.nature.soft > 0.0 && c.size().0 > before.0 * 1.3);
     let skins = s.world.modifications.values().filter(|id| shed(**id).is_some()).count();
     assert_eq!(skins, 1, "the old skin lies there");
     let mut blows = 1;
     while !get(&s, id).is_down() {
         s.slap(id, 9.0, me.pos);
+        only(&mut s, id, me, true, 1.0);
         blows += 1;
         assert!(blows < 20 && get(&s, id).nature.stage <= MOST);
     }
     assert!((5..12).contains(&blows), "{blows} blows");
     only(&mut s, id, me, true, 4.0);
     assert!(s.bodies.cubes.iter().any(|c| c.id == ROPE), "a rope is left");
+}
+
+#[test]
+fn a_wall_stops_one_that_is_thrown_and_it_grows_there() {
+    for wall in [true, false] {
+        let mut s = meadow();
+        let me = person(0.5, 0.5);
+        for (x, z) in (5..=30).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
+            if wall {
+                (151..=156).for_each(|y| s.world.set_block(x, y, z, BEDROCK));
+            } else {
+                // The edge of a deep pit.
+                (130..=150).for_each(|y| s.world.set_block(x, y, z, if y == 130 { BEDROCK } else { AIR }));
+            }
+        }
+        let id = spider(&mut s, 2.5, 0.5, calm());
+        s.slap(id, 1.0, me.pos);
+        only(&mut s, id, me, true, 3.2);
+        let c = get(&s, id);
+        assert_eq!(c.nature.stage, 1, "wall {wall}: {:?}", c.pos);
+        assert!(if wall { c.pos[0] < 5.0 } else { c.pos[1] < 132.0 }, "wall {wall}: {:?}", c.pos);
+    }
+    // The largest is thrown as well, but keeps its size.
+    let mut s = meadow();
+    let me = person(0.5, 0.5);
+    let id = spider(&mut s, 2.5, 0.5, angry(MOST));
+    s.slap(id, 1.0, me.pos);
+    only(&mut s, id, me, true, 0.45);
+    assert!(get(&s, id).pos[0] > 6.0 && get(&s, id).nature.stage == MOST);
 }
 
 #[test]

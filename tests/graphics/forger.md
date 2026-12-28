@@ -452,7 +452,7 @@ the hand of the player. With `--reload` the tame one has to be the same after lo
 off a large one.
 
 `forger_spider.rs` checks without a window: where and when they come, also by day in caves
-but not in the light, the warning, growth by blows, the arrow, moulting, the rod with small
+but not in the light, the warning, how far a blow throws one and that it grows where it lands, the arrow, moulting, the rod with small
 and large ones and a torn line, what a tame one does, bait, and armour. `forger_lab.rs`
 covers chitin and gel, `forger_net.rs` what a guest sees of a spider.
 

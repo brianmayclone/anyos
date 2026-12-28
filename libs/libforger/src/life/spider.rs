@@ -43,6 +43,11 @@ const TOUGH: u8 = 4;
 /// What a tame one needs before it sheds its skin.
 pub const MEALS: u8 = 3;
 pub const NIGHTS: u8 = 2;
+/// How fast a blow throws one back and up: some five blocks on level ground.
+const THROWN: f32 = 10.5;
+const LIFTED: f32 = 6.0;
+/// Seconds after which it stops waiting for ground under its legs.
+const FLIES: f32 = 3.0;
 /// So many blocks below the surface begin the caves.
 const DEEP: i32 = 3;
 
@@ -79,6 +84,9 @@ pub struct Nature {
     pub bites: u8,
     /// There is room for all of it where it stands.
     pub broad: bool,
+    /// The way a blow throws it, and for how long already. It sheds its skin
+    /// where it lands.
+    pub thrown: Option<(V3, f32)>,
     /// Where a line pulls it.
     pub hook: Option<V3>,
 }
@@ -268,6 +276,20 @@ pub(super) fn prowl(c: &mut Creature, a: &Around, random: &mut Random, deeds: &m
     n.dazed = (n.dazed - dt).max(0.0);
     c.wary.flees = (c.wary.flees - dt).max(0.0);
     (c.farm.lying, c.farm.alert) = (false, n.angry);
+    if let Some((way, time)) = n.thrown {
+        n.hook = None;
+        if !c.grounded && time < FLIES {
+            n.thrown = Some((way, time + dt));
+            (c.vel[0], c.vel[2]) = (way[0] * THROWN, way[2] * THROWN);
+        } else {
+            n.thrown = None;
+            (c.vel[0], c.vel[2]) = (0.0, 0.0);
+            if c.nature.stage < MOST {
+                c.shed(deeds);
+            }
+        }
+        return Wish::default();
+    }
     if let Some(pull) = n.hook.take() {
         (n.rears, n.molt) = (false, 0.0);
         c.mind.way.clear();
@@ -457,16 +479,18 @@ fn accompany(c: &mut Creature, a: &Around, fights: &mut Vec<(u32, f32, V3)>, dt:
 }
 
 impl Life {
-    /// Somebody strikes a creature with the hand. A spider bursts out of its
-    /// skin, larger than before.
+    /// Somebody strikes a creature with the hand. A spider is thrown back, and
+    /// where it lands it bursts out of its skin, larger than before.
     pub fn slap(&mut self, id: u32, damage: f32, from: V3, deeds: &mut Vec<Deed>) {
         let soft = self.creatures.iter().any(|c| c.id == id && c.is_wild_spider() && c.nature.soft > 0.0);
         self.hit(id, damage * if soft { 2.0 } else { 1.0 }, from, deeds);
         if let Some(c) = self.creatures.iter_mut().find(|c| c.id == id && c.is_wild_spider()) {
             c.enrage();
-            if c.nature.stage < MOST {
-                c.shed(deeds);
-            }
+            let level = [c.pos[0] - from[0], 0.0, c.pos[2] - from[2]];
+            let way = if length(level) > 0.01 { normalize(level) } else { scale(c.ahead, -1.0) };
+            c.nature.thrown = Some((way, 0.0));
+            c.vel = [way[0] * THROWN, LIFTED, way[2] * THROWN];
+            c.grounded = false;
         }
     }
 

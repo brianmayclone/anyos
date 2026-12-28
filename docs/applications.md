@@ -400,8 +400,9 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Wild animals and night walkers
 - Spiders: tarantulas come out of the ground at night, on grass and sand away from
   light and houses, but not in winter; in dark caves at any hour. Shy ones raise their
-  legs as a warning, some get angry on their own. A blow makes a spider larger and
-  angry, up to three times. An arrow kills any of them at once, also a tame one.
+  legs as a warning, some get angry on their own. A blow throws a spider
+  some five blocks back; where it lands it sheds its skin, larger and angry, up to
+  three times. An arrow kills any of them at once, also a tame one.
   They moult: the empty skin can be taken, set up as a trophy or laid out as bait.
   A small one pulled ashore with the fishing rod becomes tame, follows, fights for its
   owner, eats meat and wears plates; from a large one the line pulls silk, and a line
