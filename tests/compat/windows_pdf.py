@@ -9,6 +9,7 @@ import time
 
 from common_base import overlay
 from linux_gui import boot
+from qmp_mouse import SCREEN, pointer
 from run import check
 
 
@@ -44,7 +45,7 @@ def stage(args, work):
     return disk
 
 
-def expect_page(guest, name, marker, other):
+def expect_page(guest, name, marker, other, *, min_samples=600, max_samples=None):
     path = guest.log.with_suffix(".ppm")
     try:
         for _ in range(60):
@@ -59,9 +60,12 @@ def expect_page(guest, name, marker, other):
                 color = pixels[offset:offset + 3]
                 if color in counts:
                     counts[color] += 1
-            if counts[marker] > 600 and counts[other] < 60:
+            size = counts[marker]
+            if (size > min_samples and counts[other] < 60
+                    and (max_samples is None or size < max_samples)):
+                print(name, "marker samples", size, flush=True)
                 guest.screenshot(name)
-                return
+                return size
             time.sleep(.25)
         guest.screenshot(name + "-failed")
         raise TimeoutError(f"missing PDF marker for {name}")
@@ -77,12 +81,16 @@ def main():
     parser.add_argument("--wxe", type=Path, help="override WXE only in the private overlay")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--zoom", action="store_true", help="also check zoom out and back in")
     args = parser.parse_args()
+    if args.zoom:
+        check(SCREEN == (1024, 768), "zoom requires the 1024x768 compatibility desktop")
     args.output = Path(tempfile.mkdtemp(dir=args.build.resolve(), prefix="pdf-"))
     print("Logs and screenshots", args.output, flush=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
         disk = stage(args, Path(tmp))
-        with boot(args, disk, fresh=True) as guest:
+        qmp = str(args.output / "zoom.qmp") if args.zoom else None
+        with boot(args, disk, fresh=True, qmp=qmp) as guest:
             guest.command("wxe setup")
             guest.enter("wxe run /system/bin/pdfprobe.exe two-pages.pdf")
             red, blue = bytes((255, 0, 0)), bytes((0, 0, 255))
@@ -93,6 +101,19 @@ def main():
             expect_page(guest, "home", red, blue)
             guest.key("end")
             expect_page(guest, "last", blue, red)
+            if args.zoom:
+                guest.key("home")
+                initial = expect_page(guest, "before-zoom", red, blue)
+                # Toolbar positions for portable 3.6.1 at 100% desktop scale.
+                # Require a visible reduction and a return to the original
+                # area, allowing for pixel rounding and the sampling stride.
+                with pointer(guest, qmp) as mouse:
+                    mouse((551, 93), "left-down", "left-up")
+                    expect_page(guest, "zoom-out", red, blue, max_samples=initial * .90)
+                    mouse((571, 93), "left-down", "left-up")
+                    expect_page(guest, "zoom-in", red, blue,
+                                min_samples=initial * .97, max_samples=initial * 1.03)
+                print("PASS SumatraPDF toolbar zoom out and back")
     print("PASS SumatraPDF rendered both pages with keyboard navigation")
 
 

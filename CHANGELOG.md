@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The [SumatraPDF test](docs/wxe/portable-apps.md#repeat-the-sumatrapdf-test) now checks toolbar zoom on a generated PDF in WXE (#736).
+
 - Finder can exchange files with other programs through local file URI lists. Only a cut in the same Finder window can move files, and replacing the clipboard cancels that cut (#2557).
 
 - Surf updates inline SVG strokes and opacity during CSS animations on the main page and inside frames (#2524).
