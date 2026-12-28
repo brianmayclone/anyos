@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 9 · VM 40 · Host 72 · Unknown 172
+Hardware 10 · VM 39 · Host 72 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -46,7 +46,7 @@ Reference with corrections for many notebook codecs. anyOS has an own HD Audio d
 <a id="driver-audio-hda"></a>
 ### High Definition Audio
 
-Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.
+Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. Intel controllers that the firmware leaves without an address or switched off are set up: checked on the host only, not confirmed on a notebook. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.
 
 - **Class codes** `04:03`
 - **License** MIT
@@ -1056,7 +1056,7 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 | [Elan I2C touchpads](#driver-free-ietp) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [Elan I2C touchpads](#driver-win-touchpad-elan) | Windows | ACPI | No | No | Yes | unknown | Unknown |
 | [HID over I2C](#driver-free-ihidev) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
-| [HID over I²C](#driver-input-i2c_hid) | anyOS | ACPI | Yes | Yes | Yes | vm | Unknown |
+| [HID over I²C](#driver-input-i2c_hid) | anyOS | ACPI | Yes | Yes | Yes | hardware | Unknown |
 | [Intel Bay Trail GPIO controller](#driver-free-bytgpio) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [Intel Cannon Lake LP GPIO](#driver-input-intel-gpio) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
 | [Intel Cherry Trail GPIO controller](#driver-free-chvgpio) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
@@ -1189,7 +1189,7 @@ Notebook input. Reference for the anyOS driver. Free source that may be ported. 
 <a id="driver-input-i2c_hid"></a>
 ### HID over I²C
 
-Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. If the interrupt pin belongs to a pin controller without a pin table here (for example Skylake, Ice Lake, Tiger Lake-H or Alder Lake-S), the touchpad is asked at intervals instead: checked in a VM, not on such a notebook. Suspend to RAM: implemented, not run on a device yet.
+The touchpad of a Lenovo LOQ 16IRH8 works with the changes of 2026-12-28, as reported by the volunteer who made them on that notebook; it did not work in 0.5.6919. All else is checked in a VM or on the host. Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. If the interrupt pin belongs to a pin controller without a pin table here (for example Skylake, Ice Lake, Tiger Lake-H or Alder Lake-S), the touchpad is asked at intervals instead: checked in a VM, not on such a notebook. Suspend to RAM: implemented, not run on a device yet.
 
 - **Models** `PNP0C50`
 - **License** MIT
