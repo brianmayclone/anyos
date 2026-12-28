@@ -24,7 +24,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The [32-bit Vulkan driver](tests/graphics/wxe-d3d12.md#pe32-adapter-lookup) no longer looks up a Windows adapter function available only to 64-bit programs (#2446, #2339).
 
-- New [clipboard probes](tests/compat/windows_clipboard_data.md) check text and file lists between Windows and anyOS, and bitmaps between Windows processes. Only text passed between processes (#2522).
+- Windows programs can now exchange [file lists](tests/compat/windows_clipboard_data.md#file-lists-on-anyos-068108) with the anyOS clipboard in both directions. The transfer supports paths on drive C and respects clipboard restrictions. Bitmaps still stay in the original process (#2522).
 
 - The anyMail toolbar now shows Get Mail, New Message, Reply and More. The Message menu also offers Reply All, Forward, Move to Archive and Delete.
 

@@ -128,3 +128,27 @@ clipboard and checks both local values. After it exits, require native
 `gfiles` to return 0 and `gtext` to return 21. In separate processes of
 each Windows width, require `gfiles` to return 0 and `gtext` to return 20.
 Repeat with each writer width. The desktop holds only one format.
+
+## File lists on anyOS 0.6.8108
+
+On 28 December 2026 a private offline x86-64 VM with 4 GiB and four
+virtual CPUs ran kernel and wxeui from `332bf4036a` with the USER32
+changes in `fad42bb657`. The WXE build started before the three
+Cargo header dependency lines were added. The image omitted the Android
+runtime because its prebuilt package was unavailable. A fresh overlay
+received WXE and the three probes from `f53f26a1a0`. After `wxe setup`,
+all 97 invocations returned the expected statuses, including refusals.
+
+| Check | Observation |
+|---|---|
+| Native URI list to PE32 and PE32+ | Both matched both paths in order |
+| Windows file list to native and Windows readers | All six combinations matched after the writer exited |
+| Plain text | Both native-to-Windows and all six Windows-to-reader combinations matched |
+| Restricted jobs in both widths | Reads returned 20 while unrestricted reads succeeded. Writes left the previous native item intact for both text and files |
+| Sibling of drive C and encoded parent component | Both Windows widths reported format unavailable (20) for each list |
+| Synthetic confidential text | Both widths read text, refused files and left format 3 intact |
+| Native buffer checks | A 56-byte buffer was refused. Both 111-byte and 65536-byte lists survived attempted 65537-byte writes |
+| DIB | All four Windows reader combinations returned 20. The previous native text remained available |
+
+The file checks compared two UTF-16 paths and their encoded URIs.
+They did not open the files, run Finder or test native image transfer.
