@@ -305,6 +305,12 @@ saved a 13.10 s stereo AAC-LC recording with the simulated 1 kHz tone.
 On the stopped disk the marker was intact and the shortcut's launcher
 matched the system copy byte for byte.
 
+We cold-booted a new overlay of that repaired installation and opened
+Audio Recorder from the Store again. One app window opened showing the
+previous 13 s recording. There was no second entry renewal or app
+permission prompt. Starting another recording prompted for line input
+again. We stopped at that prompt.
+
 In another overlay we appended a second, conflicting
 `axe_package=com.example.other` line to the installed bundle's
 `Info.conf`. The Store showed one reinstall message. Its helper and
