@@ -128,6 +128,21 @@ Use a full checkout. Source archives and shallow clones use VERSION alone.
 The major and minor options in the build scripts still change the base.
 Commit that change before preparing a release.
 
+### Building a release on your own computer
+
+```sh
+scripts/release.sh /path/to/new-folder
+```
+
+The script takes the committed state and builds the installer, the update and
+the store catalog into `new-folder/dist`. It needs `bwrap` (package
+`bubblewrap`). The build sees the system read-only and no home folder, and it
+works in `/build/anyos`. The programs therefore name neither an account nor a
+private folder. At the end `scripts/check_private.py` searches all files, also
+packed ones, for the home folder, the account and the name of the computer.
+`scripts/check_built.py` stops when a program is older than its sources. The
+output is not signed.
+
 ### Signing a draft
 
 Download the draft assets to a clean directory and review the manifest,
