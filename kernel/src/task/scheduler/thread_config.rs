@@ -93,7 +93,8 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
         let mac = abi == AbiPersonality::MacX86_64;
         if mac || thread.abi == AbiPersonality::MacX86_64 {
             let mut table = thread.fd_table.lock();
-            // What a program chose itself stays.
+            // A limit that a Mac program chose for another one of its kind stays.
+            // All other programs start with the usual limit.
             if !mac {
                 table.limit = table.hard_limit.min(crate::fs::fd_table::MAX_FDS);
             } else if table.limit == crate::fs::fd_table::MAX_FDS {
