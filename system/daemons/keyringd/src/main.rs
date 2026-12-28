@@ -66,6 +66,10 @@ fn handle(line: &str, master: Option<&[u8;32]>) {
     if !valid_reply(tid, reply) { return; }
     let Some(Sender { uid, app, caps, image }) = identity(tid) else { send(reply,"ERR\tforbidden"); return };
     let verb=fields.next().unwrap_or("");
+    let folder=|app:&str|format!("{}/{}/{}",ROOT,uid,app);
+    if let (Some(master), Some(before)) = (master, former_name(&app)) {
+        record::take_over(&folder(before), &folder(&app), master, &format!("{}\0{}\0",uid,before), &format!("{}\0{}\0",uid,app));
+    }
     let Some(master) = master else { send(reply, Failed::Unreadable.answer()); return };
     if verb == "STATE" { send(reply, "OK"); return; }
     if let Some(answer) = servers::handle(verb, &mut fields, uid, image, master) {
@@ -115,6 +119,16 @@ fn owner(app: String, name: &str) -> (String, Option<&'static str>) {
     } else {
         (app, None)
     }
+}
+
+/// Where older versions kept the records of an app whose identifier the kernel
+/// has to convert now, such as one with spaces in the name of its folder. They
+/// wrote `_` for the same characters. Two marks stand for a program outside the
+/// folders of the system: it could have used the name of any other. Nor is the
+/// former name known if the start of the identifier is only a part of it.
+fn former_name(app: &str) -> Option<&str> {
+    let (start, digits) = app.split_once('~')?;
+    (!digits.starts_with('~') && !start.is_empty() && start.len() < 30).then_some(start)
 }
 
 /// Who sent a request. The kernel checked that the sender told its own number.

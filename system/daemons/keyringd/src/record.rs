@@ -123,6 +123,27 @@ pub fn remove(path: &str) -> bool {
     aside(path).fold(gone(path), |all, kept| gone(&kept) && all)
 }
 
+/// Moves the records of a folder to one that is not there yet. What cannot be
+/// read stays, and the next request tries again if nothing could be moved.
+pub fn take_over(from: &str, to: &str, key: &[u8; 32], old: &str, new: &str) {
+    let missing = |path: &str| fs::lstat_result(path, &mut [0; 7]) == Err(Error::NotFound);
+    if !missing(to) {
+        return;
+    }
+    for entry in fs::read_dir(from).into_iter().flatten() {
+        let Some(name) = crate::unhex(&entry.name).and_then(|name| String::from_utf8(name).ok()) else { continue };
+        let source = format!("{from}/{}", entry.name);
+        let Ok(secret) = load(&source, key, format!("{old}{name}").as_bytes()) else { continue };
+        if missing(to) {
+            let _ = fs::mkdir(to);
+            let _ = fs::chmod_unix(to, 0o700);
+        }
+        if store(&format!("{to}/{}", entry.name), key, format!("{new}{name}").as_bytes(), &secret) {
+            remove(&source);
+        }
+    }
+}
+
 /// The names of the records in a folder that begin like this, without that
 /// beginning. `None` if the folder cannot be read or the answer gets too long.
 pub fn names(folder: &str, prefix: &str) -> Option<String> {
