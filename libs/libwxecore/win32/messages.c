@@ -1563,13 +1563,18 @@ void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
-#ifdef _M_X64
 #include "app_activation.h"
 // Called with the queue lock held. All top-level windows of the thread hear it.
 static void tell_activation(int active, u32 other) {
     for (u32 i = 0; i < WINDOWS; ++i) {
+#ifdef _M_IX86
+        const Owner *b = &owners[i];
+        const int top = !(b->info.style & 0x40000000u) && b->info.parent != UINT32_MAX - 2;
+#else
         const Window64 *b = &bindings[i];
-        if (!b->h || b->tid != me() || child_parent(b) || b->parent == MESSAGE_ONLY || !queue_room(3)) continue;
+        const int top = !child_parent(b) && b->parent != MESSAGE_ONLY;
+#endif
+        if (!b->h || b->tid != me() || !top || !queue_room(3)) continue;
         queue[count++] = (Message){.tid = me(), .category = 0x108,
                                    .data = {.h = b->h, .msg = 0x1c, .w = active, .l = other, .ticks = GetTickCount()}};
     }
@@ -1593,10 +1598,6 @@ static u32 app_pause(u32 pause) {
     leave();
     return rest < pause ? rest : pause;
 }
-#else
-static void app_look(void) {}
-static u32 app_pause(u32 pause) { return pause; }
-#endif
 // With `mail` a call from another program comes before the input.
 static int poll_native(uintptr_t painting, int mail) {
     app_look();
@@ -1788,10 +1789,8 @@ static int poll_native(uintptr_t painting, int mail) {
     if (active) release_keys(me(), up, 1);
 #endif
     u32 start = count;
-#ifdef _M_X64
     if (msg == 6 && !(u16)event[2]) app_left(slot, me(), GetTickCount());
     else if (msg == 6 && app_entered(slot, me())) tell_activation(1, 0); // the thread before is not known
-#endif
     // The frame changes before the window does. Programs that paint their
     // own caption take its colors from this message.
     if (msg == 6 && queue_room(2))
