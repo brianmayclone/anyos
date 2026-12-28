@@ -48,3 +48,35 @@ fehlte, die Energieverwaltung zur Laufzeit blieb aus.
 
 Diese Läufe erfolgten vor der Auslieferung von `i915.mod` in 0.6.7867.
 Das mitgelieferte Modul bleibt beim normalen Start ausgeschaltet.
+
+## Bildvergleich und verspäteter Start von i915 (#1958)
+
+Für zwei Modelle liegen zu jedem Start sowohl das Gastprotokoll als
+auch die Ausgabe des Kartenmodells vor. Beide Gäste meldeten i915 1.6.0.
+
+| PCI-Kennung | anyOS | eDP-1, Panel zunächst aus | eDP-1, Panel bereits an | DP-1 |
+| --- | --- | --- | --- | --- |
+| 8086:191B | 0.5.7629 | 80 % Helligkeit | 40 % Helligkeit | 1920 × 1080 |
+| 8086:9B41 | 0.5.7408 | 80 % Helligkeit | 40 % Helligkeit | 1920 × 1080 |
+
+In allen sechs Läufen mit 1920 × 1080 meldete der
+[Bildvergleich](../drivers/desktop_frame.py) null abweichende Pixel von
+2.073.600. Er vergleicht den Bildspeicher des Modells mit dem fertigen
+Desktopbild. Der separate Füll- und Kopiertest meldete jeweils null
+falsche Wörter von 1.048.576. Die beiden Panelstarts für 8086:9B41 sind
+dieselben wie im Abschnitt zu Comet Lake.
+
+Bei beiden Modellen zeigte sich in den [Fehlerfällen](../drivers/intel_boot.py)
+der Unterschied zwischen einem sichtbaren Desktop und einer erfolgreichen
+Kopie durch die Karte. Bei blockiertem GT0 meldete der Gast einen Desktop
+über i915, das Modell aber keine Kopie durch die Karte. Bei verspäteter
+Initialisierung blieb der Desktop auf Bochs/QEMU VGA. Für diese Fälle
+liegt kein erfolgreicher Pixelvergleich vor.
+
+### Frühere Anzeigeproben mit 8086:9B41
+
+Unter anyOS 0.4.4465 meldete i915 1.6.0 in zwei getrennten Gästen einen
+Desktop auf eDP-1 beziehungsweise DP-1. Beide Kopiertests meldeten null
+falsche Wörter von 1.048.576. Ein nicht antwortendes internes Panel und
+ein Start ohne erkannten Bildschirm führten jeweils zu Bochs/QEMU VGA.
+Für diese vier Läufe ist kein Vergleich aller Bildpunkte belegt.
