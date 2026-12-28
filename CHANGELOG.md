@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In Surf, right and middle clicks no longer activate page buttons. Pressing another mouse button during a left click cancels the gesture (#2570).
+
 - Scrolling over a canvas with a wheel handler no longer sends an extra mouse press. Buffered mouse events keep their own coordinates, button state and wheel direction (#2568).
 
 - The [print service](tests/services/spoold.md) checks less often after two idle seconds and keeps short intervals for uploads and printing (#2532).

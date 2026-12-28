@@ -3314,9 +3314,14 @@ impl WebView {
     }
 
     pub fn canvas_viewport_point(&self, id: u32) -> Option<(i32, i32, i32)> {
-        let (x, doc_y) = self.renderer.tile_hit_coords(id)?;
+        self.canvas_viewport_pointer(id).map(|(point, _)| point)
+    }
+
+    /// Read the viewport point and button from the same canvas sample.
+    pub fn canvas_viewport_pointer(&self, id: u32) -> Option<((i32, i32, i32), u32)> {
+        let (x, doc_y, button) = self.renderer.tile_pointer(id)?;
         let scroll = self.scroll_state_y();
-        Some((x, doc_y - scroll, scroll))
+        Some(((x, doc_y - scroll, scroll), button))
     }
 
     pub fn handle_mouse_button_at_viewport(

@@ -57,6 +57,7 @@ mod bookmarks;
 mod downloads;
 mod plain_document;
 mod callbacks;
+mod pointer;
 mod image_priority;
 mod image_size;
 mod keyboard;

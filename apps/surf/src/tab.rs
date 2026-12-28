@@ -562,7 +562,7 @@ pub(crate) struct TabState {
     pub(crate) js_console_logged_len: usize,
     /// True while DOM + JS runtime are detached and executing on the JS worker.
     pub(crate) js_worker_busy: bool,
-    pub(crate) pending_pointer: alloc::collections::VecDeque<crate::callbacks::CanvasInput>,
+    pub(crate) pending_pointer: crate::pointer::PointerQueue,
     pub(crate) pending_submit: Option<crate::callbacks::PendingSubmit>,
     pub(crate) pending_keys: Vec<crate::keyboard::PageInput>,
     pub(crate) timer_clock: crate::timer::TimerClock,
@@ -627,7 +627,7 @@ impl TabState {
             svg_sprites: Default::default(),
             js_console_logged_len: 0,
             js_worker_busy: false,
-            pending_pointer: alloc::collections::VecDeque::new(),
+            pending_pointer: crate::pointer::PointerQueue::default(),
             pending_keys: Vec::new(),
             pending_submit: None,
             timer_clock: crate::timer::TimerClock::default(),

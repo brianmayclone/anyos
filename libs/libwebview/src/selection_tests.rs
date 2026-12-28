@@ -162,3 +162,25 @@ fn presses_that_waited_are_not_a_double_click() {
         assert_eq!(view.selected_text().as_deref(), selected);
     }
 }
+
+#[test]
+fn secondary_buttons_cannot_complete_a_primary_press() {
+    let mut page = view();
+    page.execute_js(&[String::from(r#"
+        document.addEventListener('mousedown', () => console.log('pressed'));
+        document.addEventListener('mouseup', () => console.log('released'));
+        document.addEventListener('pointercancel', () => console.log('cancelled'));
+    "#)]);
+    for mask in [2, 0, 4, 0, 1, 3, 0, 0, 1, 5, 0] {
+        assert_eq!(page.primary_pointer_target(5, 8, 0, mask, 100), None);
+    }
+    page.handle_mouse_move_at_viewport(95, 8, 0);
+    assert!(!page.has_selection());
+    assert_eq!(page.primary_pointer_target(5, 8, 0, 1, 200), None);
+    assert!(page.primary_pointer_target(5, 8, 0, 0, 210).is_some());
+    assert!(!page.has_selection());
+    let log = page.js_console().join("\n");
+    assert_eq!(log.matches("pressed").count(), 3, "{log}");
+    assert_eq!(log.matches("cancelled").count(), 2, "{log}");
+    assert_eq!(log.matches("released").count(), 1, "{log}");
+}

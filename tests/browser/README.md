@@ -497,3 +497,51 @@ The original library caused an unintended selection on line 13 after
 12 steps. With the updated library the address bar retained focus and
 no text on the page was selected. Neither run activated the button
 through scrolling.
+
+## Primary clicks and interrupted gestures (#2570)
+
+Use the same offline page and libanyui f57958debef8 for both Surf builds.
+That library preserves the button mask and coordinates of each queued
+press. Keep the four counters visible throughout the test.
+
+1. After the wheel test and one primary click, drag across some text.
+   Right-click and middle-click the button separately. Check that the
+   activation count stays at one.
+2. Press left then right over the button. Release left first, then repeat
+   with right released first. Repeat both sequences starting with right.
+   Check for unwanted activation after **each** release.
+3. Hold left over the button, move to the address bar, press and release
+   right, then release left. Press Escape and click the page button once.
+   Repeat the four combinations after this focus change.
+4. Send three rapid primary clicks, then the four combinations without
+   pauses. Finish with one primary click. Only the six deliberate primary
+   clicks across steps 1–4 should have activated the button.
+5. Hold left over text, open a tab with Ctrl+T, release left and close
+   the new tab with Ctrl+W. Moving over text without a button held must
+   avoid starting a new selection or activating the button.
+
+The standalone tests in `apps/surf/src/pointer.rs` cover queue overflow,
+focus loss after a tile leaves the viewport, and cancellation when leaving
+a tab while the script worker owns the document. Rapid guest input alone
+cannot establish that the queue reached its 128-event limit.
+
+Both offline runs used anyOS 0.6.7900 (22acbee0c433) at 1024 × 768.
+The deliberate text drag selected words on line 13 in both runs.
+
+| Surf | After step 4 | Down | Up | Document clicks | Button activations |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0.6.8253 | Original | 34 | 21 | 20 | 20 |
+| 0.6.8255 | Primary button only | 14 | 7 | 6 | 6 |
+
+In 0.6.8255 the right and middle clicks left the activation count at one.
+The four combinations kept it at one before the focus change and at two
+after the next deliberate click. The three rapid clicks raised it to five.
+The mixed sequence left it at five. The last click raised it to six.
+After step 5 the counters read 15/7/6/6 and no text was selected.
+
+In a separate offline check on 0.6.8255, capture the pointer on
+`pointerdown` near the top of a 10,000 px page. Hold left through 240
+wheel steps to the bottom. Move to the address bar, press and release
+right, then release left. The page received one `mousedown`, one
+`pointercancel`, no `mouseup` and no click. This checks cancellation
+after scrolling. Tile reuse itself was not instrumented in the guest.
