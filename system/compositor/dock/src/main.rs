@@ -338,7 +338,7 @@ fn resolve_app_path_for_process_name(name: &str) -> String {
     if name == "wxeui" {
         return String::from("/System/bin/wxeui");
     }
-    anyos_std::icons::find_app_bundle_by_name(name)
+    anyos_std::icons::find_app_bundle_by_process_name(name)
         .unwrap_or_else(|| alloc::format!("/System/bin/{}", name))
 }
 
