@@ -86,11 +86,12 @@ static int test_win64_volumes(void) {
     if (h == UINTPTR_MAX || final(h, full, 80, 0) != len || !close(h)) return 0;
     for (unsigned i = 0; i <= len; ++i)
         if (full[i] != path[i]) return 0;
-    extra.flags = 0x04000000; // Unsupported delete-on-close must not delete.
-    if (open2(path + 4, 0, 7, 3, &extra) != UINTPTR_MAX || GetLastError() != 50) return 0;
     extra.size = 0;
-    if (open2(path + 4, 0, 7, 3, &extra) != UINTPTR_MAX || GetLastError() != 87 ||
-        !remove(path + 4)) return 0;
+    if (open2(path + 4, 0, 7, 3, &extra) != UINTPTR_MAX || GetLastError() != 87) return 0;
+    extra.size = 32;
+    extra.flags = 0x04000000; // FILE_FLAG_DELETE_ON_CLOSE
+    h = open2(path + 4, 0, 7, 3, &extra);
+    if (h == UINTPTR_MAX || !close(h) || remove(path + 4) || GetLastError() != 2) return 0;
     unsigned (*GetDriveTypeW)(const uint16_t *) = GetProcAddress(module, "GetDriveTypeW");
     unsigned (*GetDriveTypeA)(const char *) = GetProcAddress(module, "GetDriveTypeA");
     int (*space)(const uint16_t *, uint64_t *, uint64_t *, uint64_t *) =

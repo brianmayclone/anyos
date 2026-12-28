@@ -19,6 +19,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Some Linux programs that come as one single file can start other programs again.** This affects programs that were built with the C library musl, for example many written in Rust. Before, starting failed with "Function not implemented".
 - **The administrator has `Documents` and `Downloads` right after signing in.** In 0.5.7339 they only appeared when the Finder or Surf was opened, and the Finder showed them in its sidebar the second time.
 - **Long downloads in Windows programs no longer stop after 30 seconds.** The limit now counts only while no data arrives.
+- **Windows programs that delete files through the modern C++ library work.** Before, the deletion failed with "The request is not supported".
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.
 - **Mac programs that start helper processes no longer stop now and then.** If the program did other work at the same moment, the helper could wait forever, and the program with it.
 - **Saved passwords no longer get lost after a disk error.** A password that could not be read for a moment counted as missing, and some programs then replaced or removed it. AnyZilla, Calendar and anyOS Studio keep it now, and one damaged Wi-Fi password no longer hides the others.
