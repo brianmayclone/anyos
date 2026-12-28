@@ -35,6 +35,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **`wxe schtasks` in the Terminal understands Windows paths with a backslash.**
 - **A deleted file with a long name does not come back damaged after a power failure.** Before, half of its name could remain. Parts of deleted names can now stay in the folder instead. They do no harm, but a check of the disk on Linux (`fsck.exfat`) can report them as `unknown entry type 0xc1`.
 - **Connections do not end too early.** On computers with several processors, a rare coincidence made the network take a new connection for an expired one.
+- **One user cannot take the 3D graphics away from the others.** Programs of one user could use up all places, so that nobody else could draw. A program that closes its 3D graphics while something is still running no longer waits up to five seconds.
 - Programs with several threads: a thread that started while another one asked for memory could get memory that was in use already.
 
 ## 0.5.7570 (2026-12-28)
