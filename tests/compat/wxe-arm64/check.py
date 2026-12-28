@@ -186,6 +186,8 @@ IMPORTS = {
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
+            GdipSetInterpolationMode GdipDrawImageRectRectI GdipDrawImagePointsI
+            GdipImageRotateFlip GdipGetImageWidth GdipGetImageHeight
             GdipGetImageRawFormat GdipDrawImageRectI GdipRecordMetafileI GdipGetHemfFromMetafile GdipGetMetafileHeaderFromEmf
             GdipGetImageEncoders GdipGetImageEncodersSize GdipSaveImageToFile GdipLoadImageFromFile
             GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 GdipGetImageGraphicsContext

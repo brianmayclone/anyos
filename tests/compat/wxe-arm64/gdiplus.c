@@ -175,6 +175,53 @@ static void metafile(void) {
     CHECK(148, SelectObject(dc, old) == bitmap && DeleteObject(bitmap) && DeleteDC(dc));
 }
 
+API int GdipSetInterpolationMode(void *, int);
+API int GdipDrawImageRectRectI(void *, void *, int, int, int, int, int, int, int, int, int, void *, void *, void *);
+API int GdipDrawImagePointsI(void *, void *, const int *, int);
+API int GdipImageRotateFlip(void *, int);
+API int GdipGetImageWidth(void *, U *);
+API int GdipGetImageHeight(void *, U *);
+
+static void geometry(void) {
+    static const char *const order[] = {
+        "ABCDEF", "DAEBFC", "FEDCBA", "CFBEAD", "CBAFED", "ADBECF", "DEFABC", "FCEBDA"
+    };
+    U src[2][4] = {{0xff000041,0xff000042,0xff000043,0},
+                   {0xff000044,0xff000045,0xff000046,0}}, dst[4][8] = {0};
+    void *a, *b, *g;
+    CHECK(183, !GdipCreateBitmapFromScan0(3, 2, 16, ARGB32, *src, &a));
+    CHECK(184, !GdipCreateBitmapFromScan0(6, 4, 32, ARGB32, *dst, &b));
+    CHECK(185, !GdipGetImageGraphicsContext(b, &g) && !GdipSetInterpolationMode(g, 5));
+    CHECK(186, !GdipDrawImageRectI(g, a, 0, 0, 6, 4));
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 8; ++x)
+            CHECK(187, dst[y][x] == (x < 6 ? src[y/2][x/2] : 0));
+    CHECK(188, !GdipGraphicsClear(g, 0xff000000));
+    CHECK(189, !GdipDrawImageRectRectI(g, a, 1, 0, 4, 4, 1, 0, 2, 2, 2, 0, 0, 0));
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 8; ++x)
+            CHECK(190, dst[y][x] == (x >= 1 && x < 5 ? src[y/2][1+(x-1)/2] : x < 6 ? 0xff000000 : 0));
+    const int corners[] = {2,0, 2,3, 0,0};
+    CHECK(191, !GdipGraphicsClear(g, 0xff000000) && !GdipDrawImagePointsI(g, a, corners, 3));
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 8; ++x)
+            CHECK(192, dst[y][x] == (x < 2 && y < 3 ? src[1-x][y] : x < 6 ? 0xff000000 : 0));
+    CHECK(193, !GdipDeleteGraphics(g) && !GdipDisposeImage(b) && !GdipDisposeImage(a));
+
+    for (int mode = 0; mode < 8; ++mode) {
+        U w, h, pixel;
+        CHECK(194, !GdipCreateBitmapFromScan0(3, 2, 16, ARGB32, *src, &a));
+        CHECK(195, GdipImageRotateFlip(a, 8) == 2 && !GdipImageRotateFlip(a, mode));
+        CHECK(196, !GdipGetImageWidth(a, &w) && !GdipGetImageHeight(a, &h));
+        CHECK(197, w == (mode & 1 ? 2 : 3) && h == 6/w);
+        for (U i = 0; i < 6; ++i) {
+            CHECK(198, !GdipBitmapGetPixel(a, i%w, i/w, &pixel));
+            CHECK(199, pixel == (0xff000000u | (U)order[mode][i]));
+        }
+        CHECK(200, !GdipDisposeImage(a) && !src[0][3] && !src[1][3]);
+    }
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -218,6 +265,7 @@ void mainCRTStartup(void) {
     CHECK(133, !GdipDisposeImage(image));
     metafile();
     jpeg();
+    geometry();
     GdiplusShutdown(token);
     CHECK(118, GdipGetGenericFontFamilySansSerif(&family) == 18);
     ExitProcess(42);

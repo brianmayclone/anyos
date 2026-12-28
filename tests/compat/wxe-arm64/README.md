@@ -191,6 +191,10 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+A padded 3×2 bitmap checks nearest-neighbor enlargement, scaled cropping,
+a quarter turn via three destination points and all eight RotateFlip modes.
+The probe compares pixel positions, dimensions and row padding.
+
 The ARM64 build links the repository's libimage JPEG decoder into GDI+
 with the same offline Rust toolchain as the math library. The probe loads
 a baseline YCbCr image and a progressive grayscale image by signature,
