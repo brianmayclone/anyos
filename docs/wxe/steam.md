@@ -213,7 +213,7 @@ The earlier match, save and load results apply to the library launch.
 
 ## Back to the Future offline
 
-On 28 December 2026 we started four preinstalled episodes directly in
+On 28 and 29 December 2026 we started five preinstalled episodes directly in
 separate offline VMs. Each used anyOS 0.6.7941 with kernel and WXE from
 `6bd942b9b97b`, 4 GiB of RAM and a 1920×1080 display. Venus was configured
 on an RTX 5090. We could not verify the game renderer or frame rate.
@@ -240,6 +240,13 @@ on an RTX 5090. We could not verify the game renderer or frame rate.
   opened a close-up. Escape opened the pause menu. The two VM runs recorded
   212 and 157 one-second blocks with an audio signal. Steam also ran, so
   the audio source and the game's own exit status remain unconfirmed.
+- [Episode 5](https://github.com/brianmayclone/anyos/issues/2397) used Steam
+  app 94530, build 25499. We reached three dialogue choices. On a repeat,
+  moving the pointer highlighted the first reply and clicking it continued
+  the conversation. The loading symbol was visible before and after pressing
+  Escape, so we could not confirm a pause. This run recorded 162 one-second
+  blocks with an audio signal. Steam also ran. The audio source and the
+  game's exit status remain unknown.
 
 The earlier Steam tests remain the source for installation, saving, loading
 and frame rates in the compatibility list.
