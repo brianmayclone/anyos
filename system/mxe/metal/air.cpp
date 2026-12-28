@@ -333,7 +333,15 @@ private:
       else if (is("air.imageblock_size") || is("air.pixels_per_tile")) { Id both = s.value(sv::CompositeExtract, u32, {s.value(sv::Bitcast, vector(u32, 2), {slot(35)}), 1}); v = fit(s.value(sv::CompositeConstruct, vector(u32, 2), {s.value(sv::BitwiseAnd, u32, {both, number(65535)}), s.value(sv::BitwiseAnd, u32, {s.value(sv::ShiftRightLogical, u32, {both, number(16)}), number(32767)})}), 2, t); }
       else if (is("air.imageblock_targets")) v = fit(s.value(sv::ShiftRightLogical, u32, {s.value(sv::CompositeExtract, u32, {s.value(sv::Bitcast, vector(u32, 2), {slot(35)}), 1}), number(31)}), 1, t);
       else if (is("air.threads_per_threadgroup") || is("air.dispatch_threads_per_threadgroup")) v = fit(threads(), 3, t);
-      else if (is("air.threads_per_grid")) v = fit(grid(), 3, t);
+      else if (is("air.threads_per_grid")) {
+        // Indirect dispatches leave grid[] at UINT32_MAX. Their argument
+        // buffer may be written by a preceding kernel, so derive the size
+        // from the actual Vulkan dispatch. Keep partial direct grids exact.
+        Id requested = grid();
+        Id indirect = s.value(sv::IEqual, bool_, {s.value(sv::CompositeExtract, u32, {requested, 0}), number(UINT32_MAX)});
+        Id launched = s.value(sv::IMul, u3, {input(24, u3), threads()});
+        v = fit(s.value(sv::Select, u3, {indirect, launched, requested}), 3, t);
+      }
       else if (is("air.threadgroups_per_grid")) v = fit(input(24, u3), 3, t);
       else { auto *what = dyn_cast_or_null<MDString>(n.node->getOperand(1)); fail("the argument " + (what ? what->getString() : "?")); return; }
       ids[&a] = v;
