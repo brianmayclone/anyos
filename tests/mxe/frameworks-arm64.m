@@ -295,10 +295,24 @@ static int split(BOOL drag) {
             if (event) [app sendEvent:event];
         }
     }
-    // Detach while the window's content is still available for resizing.
-    window.toolbar = nil;
     if (drag && (!left.finished || left.operation != NSDragOperationCopy || right.drops != 1)) return 67;
     [window close];
+    return 0;
+}
+
+// NSWindow used to resize already released content when discarding its toolbar.
+// Drain the pool before reporting success so dealloc runs inside the test.
+static int toolbarClose(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 100)
+                            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"CloseTest"];
+        [window makeKeyAndOrderFront:nil];
+        if (!window.toolbar.visible || !window.visible) return 68;
+        [window close];
+    }
     return 0;
 }
 
@@ -313,6 +327,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "tables")) result = tables();
         if (!strcmp(argv[1], "split")) result = split(NO);
         if (!strcmp(argv[1], "drag")) result = split(YES);
+        if (!strcmp(argv[1], "toolbar-close")) result = toolbarClose();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }
