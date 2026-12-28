@@ -286,3 +286,5 @@ CredUnmarshalCredentialW=forward:wxegdi.dll!CredUnmarshalCredentialW
 RegSetValueA=forward:wxegdi.dll!RegSetValueA
 DecryptFileW=forward:wxegdi.dll!DecryptFileW
 EnableTraceEx2=forward:wxegdi.dll!EnableTraceEx2
+GetCurrentHwProfileA=forward:wxegdi.dll!GetCurrentHwProfileA
+GetCurrentHwProfileW=forward:wxegdi.dll!GetCurrentHwProfileW

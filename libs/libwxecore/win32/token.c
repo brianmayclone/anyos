@@ -1510,7 +1510,6 @@ MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
     return 1;
 }
 
-#ifndef _M_IX86
 void WIN(BuildExplicitAccessWithNameW, 20)
 BuildExplicitAccessWithNameW(ExplicitAccess *e, const u16 *name, u32 permissions, u32 mode, u32 inheritance) {
     if (e)
@@ -1518,6 +1517,7 @@ BuildExplicitAccessWithNameW(ExplicitAccess *e, const u16 *name, u32 permissions
                               .form = 1, .sid = (const u8 *)name};
 }
 
+#ifndef _M_IX86
 static int current_user_name(const u16 *name) {
     static const char key[] = "CURRENT_USER";
     if (!name) return 0;
