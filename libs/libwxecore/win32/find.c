@@ -834,7 +834,7 @@ __declspec(dllexport) intptr_t _wfindfirst(const u16 *pattern, LegacyFind *out) 
 __declspec(dllexport) int _wfindnext(intptr_t h, LegacyFind *out) {
     if (!out || h == -1) { *_errno() = 22; return -1; }
     Find64 record;
-    if (_wfindnext64(h, &record)) { *_errno() = 2; return -1; }
+    if (_wfindnext64(h, &record)) return -1;
     pack_legacy(out, &record);
     return 0;
 }
