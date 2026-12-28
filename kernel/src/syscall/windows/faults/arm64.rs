@@ -67,14 +67,17 @@ pub(crate) fn deliver(frame: &mut ExceptionFrame, syndrome: u64, address: u64) -
         0x24 if status == 0x21 => (MISALIGNED, [0; 2], 0),
         0x24 => access(syndrome >> 6 & 1),
         0x22 | 0x26 => (MISALIGNED, [0; 2], 0),
-        0x00 | 0x0e | 0x18 => (ILLEGAL_INSTRUCTION, [0; 2], 0),
         0x2c => (FLOAT_INVALID_OPERATION, [0; 2], 0),
         0x3c if syndrome & 0xffff == BRK_FAIL_FAST => (FAIL_FAST, [frame.x[0], 0], 1),
         0x3c if syndrome & 0xffff == BRK_ASSERTION => (ASSERTION_FAILURE, [0; 2], 0),
         0x3c if syndrome & 0xffff == BRK_DIVIDE_BY_ZERO => (INTEGER_DIVIDE_BY_ZERO, [0; 2], 0),
         0x3c => (BREAKPOINT, [0; 2], 1),
         0x32 => (SINGLE_STEP, [0; 2], 0),
-        _ => return false,
+        // Calls, the first use of the vector registers and hardware breakpoints
+        0x15 | 0x07 | 0x30 => return false,
+        // Undefined and trapped instructions, a jump past its landing pad (BTI),
+        // a wrong signature of a pointer (FPAC) and what later processors add.
+        _ => (ILLEGAL_INSTRUCTION, [0; 2], 0),
     };
     // The fault came from the program, so this thread holds no kernel lock.
     with_interrupts(|| {

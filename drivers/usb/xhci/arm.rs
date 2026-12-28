@@ -1,7 +1,7 @@
 //! PCI xHCI on ARM64. The host bridge must supply coherent, direct DMA.
 //! Transfer and event rings are shared with the polling implementation.
 use super::{rd32, wr32, PciDevice, OP_PORTSC_BASE, OP_USBCMD, OP_USBSTS, RING_SIZE,
-            RT_IMAN0, XHCI_CTRL, XHCI_MMIO_PAGES};
+            RT_IMAN0, XHCI_CTRL, MMIO_BYTES};
 use crate::drivers::pci::{arm as pci, config_access};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -14,7 +14,7 @@ pub(super) fn window(p: &PciDevice) -> Option<(u64, u64)> {
         return None;
     }
     let phys = pci::bar_address(p, 0)?;
-    let bytes = pci::bar_size(p, 0)?.min(XHCI_MMIO_PAGES as u64 * 4096);
+    let bytes = pci::bar_size(p, 0)?.min(MMIO_BYTES);
     (bytes >= 4096 && bytes % 4096 == 0 && phys % 4096 == 0).then_some((phys, bytes))
 }
 

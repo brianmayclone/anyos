@@ -49,6 +49,7 @@ use core::sync::atomic::{fence, Ordering};
 // ── MMIO virtual address ──────────────────────────────────────────────────────
 
 const XHCI_MMIO_PAGES: usize = 16; // 64 KiB
+const MMIO_BYTES: u64 = XHCI_MMIO_PAGES as u64 * 4096;
 
 // ── Capability register offsets (from MMIO base) ─────────────────────────────
 
@@ -1563,20 +1564,15 @@ pub(crate) fn connector_base(bdf: [u8; 3], ports: &[u8]) -> u8 {
 }
 
 /// The firmware may use the controller for its own keyboard support.
-fn take_from_firmware(
-    mmio_base: u64, hccparams1: u32, #[cfg(target_arch = "aarch64")] bytes: u64,
-) -> bool {
+/// `bytes` is the size of the mapped registers.
+fn take_from_firmware(mmio_base: u64, hccparams1: u32, bytes: u64) -> bool {
     // ── BIOS hand-off (XHCI_USBLEGSUP) ───────────────────────────
     // Walk the xHCI Extended Capability list looking for USBLEGSUP (ID=1)
     let xecp = ((hccparams1 >> 16) & 0xFFFF) as u32;
     if xecp != 0 {
         let mut cap_ptr = mmio_base + (xecp * 4) as u64;
         for _ in 0..32 {
-            #[cfg(target_arch = "aarch64")]
             if cap_ptr + 4 > mmio_base + bytes {
-                return false;
-            }
-            if cap_ptr + 4 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
                 crate::serial_println!("  xHCI: capability outside MMIO window");
                 return false;
             }
@@ -1587,7 +1583,7 @@ fn take_from_firmware(
             }
             if cap_id == 1 {
                 // The firmware must not go on using the ports behind our back.
-                let suppress_smi = cap_ptr + 8 <= mmio_base + XHCI_MMIO_PAGES as u64 * 4096;
+                let suppress_smi = cap_ptr + 8 <= mmio_base + bytes;
                 if cap & legacy::BIOS_OWNED != 0 {
                     crate::serial_verbose_println!("  xHCI: requesting BIOS hand-off");
                     wr32(cap_ptr, 0, cap | legacy::OS_OWNED);
@@ -1636,11 +1632,11 @@ fn take_from_firmware(
 }
 
 /// The ports of all USB 3 protocols (xHCI 7.2)
-fn super_speed_ports(mmio_base: u64, hccparams1: u32) -> u32 {
+fn super_speed_ports(mmio_base: u64, hccparams1: u32, bytes: u64) -> u32 {
     let mut at = hccparams1 >> 16 << 2;
     let mut ports = 0;
     for _ in 0..32 {
-        if at == 0 || at as usize + 12 > XHCI_MMIO_PAGES * 4096 {
+        if at == 0 || u64::from(at) + 12 > bytes {
             break;
         }
         let head = rd32(mmio_base, at);
@@ -1762,7 +1758,7 @@ pub(crate) fn power_back() {
         let (slots, buffers) = (rd32(base, CAP_HCSPARAMS1) as u8, rd32(base, CAP_HCSPARAMS2));
         let hccparams1 = rd32(base, CAP_HCCPARAMS1);
         let buffers = (buffers >> 21 & 31) << 5 | buffers >> 27 & 31;
-        let fresh = (take_from_firmware(base, hccparams1) && reset(op))
+        let fresh = (take_from_firmware(base, hccparams1, MMIO_BYTES) && reset(op))
             .then(|| XhciController::new(op, rt, db, ports, ctx, buffers, streams).ok())
             .flatten()
             .filter(|c| c.run(slots, hccparams1));
@@ -1886,12 +1882,9 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     let rt_base = mmio_base + rtsoff as u64;
     let db_base = mmio_base + dboff as u64;
 
-    #[cfg(target_arch = "aarch64")]
-    if !take_from_firmware(mmio_base, hccparams1, bytes) {
-        return false;
-    }
     #[cfg(target_arch = "x86_64")]
-    if !take_from_firmware(mmio_base, hccparams1) {
+    let bytes = MMIO_BYTES;
+    if !take_from_firmware(mmio_base, hccparams1, bytes) {
         return false;
     }
 
@@ -1925,7 +1918,7 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         return false;
     }
     ctrl.base = mmio_base;
-    ctrl.super_speed = super_speed_ports(mmio_base, hccparams1);
+    ctrl.super_speed = super_speed_ports(mmio_base, hccparams1, bytes);
     ctrl.bar = phys_base;
     ctrl.bdf = [pci.bus, pci.device, pci.function];
     ctrl.port_base = port_base as u8;
