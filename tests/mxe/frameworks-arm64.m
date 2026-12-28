@@ -139,6 +139,67 @@ static int picker(void) {
 }
 @end
 
+@interface ScrollingRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+
+@implementation ScrollingRows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return 100; }
+- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 320, 20)];
+    cell.textField = [NSTextField labelWithString:[NSString stringWithFormat:@"Item %ld", (long)row]];
+    cell.textField.frame = NSMakeRect(4, 0, 150, 20);
+    [cell addSubview:cell.textField];
+    NSTextField *status = [NSTextField labelWithString:@"Available"];
+    status.frame = NSMakeRect(180, 0, 120, 20);
+    [cell addSubview:status];
+    return cell;
+}
+@end
+
+static int scrollTable(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 260)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSScrollView *list = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 60, 320, 200)];
+    list.hasVerticalScroller = YES;
+    [window.contentView addSubview:list];
+    __attribute__((objc_precise_lifetime)) ScrollingRows *rows = [ScrollingRows new];
+    NSTableView *table = [[NSTableView alloc] initWithFrame:list.bounds];
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"item"]];
+    table.headerView = nil;
+    table.rowHeight = 20;
+    table.intercellSpacing = NSZeroSize;
+    table.dataSource = rows;
+    table.delegate = rows;
+    list.documentView = table;
+    [table reloadData];
+    NSScrollView *strip = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 320, 60)];
+    strip.hasHorizontalScroller = YES;
+    strip.documentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 960, 60)];
+    [window.contentView addSubview:strip];
+    [window makeKeyAndOrderFront:nil];
+    [window.contentView layoutSubtreeIfNeeded];
+    [window display];
+    NSScroller *vertical = list.verticalScroller, *horizontal = strip.horizontalScroller;
+    if (!vertical || !horizontal || list.horizontalScroller || strip.verticalScroller ||
+        fabs(vertical.knobProportion - .1) > .001 || fabs(horizontal.knobProportion - 1./3) > .001) return 131;
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:99] byExtendingSelection:NO];
+    [table scrollRowToVisible:99];
+    [strip.contentView scrollToPoint:NSMakePoint(320, 0)];
+    [strip reflectScrolledClipView:strip.contentView];
+    [window.contentView layoutSubtreeIfNeeded];
+    NSTableCellView *last = (NSTableCellView *)[table viewAtColumn:0 row:99 makeIfNecessary:NO];
+    if (![last.textField.stringValue isEqual:@"Item 99"] || !NSContainsRect(list.documentVisibleRect, [table rectOfRow:99]) ||
+        strip.documentVisibleRect.origin.x != 320) return 132;
+    if (vertical.doubleValue != 1 || horizontal.doubleValue != .5) return 133;
+    [table scrollRowToVisible:0];
+    [window.contentView layoutSubtreeIfNeeded];
+    if (table.selectedRow != 99 || vertical.doubleValue != 0 || list.documentVisibleRect.origin.y != 0) return 134;
+    [window close];
+    return 0;
+}
+
 static int tables(void) {
     NSApplication *app = [NSApplication sharedApplication];
     [app finishLaunching];
@@ -603,6 +664,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "session")) result = session();
         if (!strcmp(argv[1], "panel")) result = panel();
         if (!strcmp(argv[1], "picker")) result = picker();
+        if (!strcmp(argv[1], "scroll-table")) result = scrollTable();
         if (!strcmp(argv[1], "tables")) result = tables();
         if (!strcmp(argv[1], "split")) result = split(NO);
         if (!strcmp(argv[1], "drag")) result = split(YES);

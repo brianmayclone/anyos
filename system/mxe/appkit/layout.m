@@ -24,7 +24,9 @@
 - (void)_describe { _behind = YES; [self setNeedsLayout:YES]; }
 - (void)layout { [super layout]; NSRect d; if (!_behind || ![self _slides:&d]) return; _behind = NO; control_set(self, SET_SCROLL_X, (int)lround(fmax(0, _bounds.origin.x - d.origin.x))); control_set(self, SET_SCROLL_Y, (int)lround(fmax(0, [self isFlipped] ? _bounds.origin.y - d.origin.y : NSMaxY(d) - NSMaxY(_bounds)))); }
 // The origin of a table in a file leaves room for its header, which the grid of the desktop has inside.
-- (void)setBoundsOrigin:(NSPoint)p { if ([_document _scrollsItself]) p = NSZeroPoint; if (NSEqualPoints(p, _bounds.origin)) return; [super setBoundsOrigin:p]; if (!_told) { _behind = YES; [self setNeedsLayout:YES]; } [_document _scrolled]; }
+- (void)setBoundsOrigin:(NSPoint)p { if ([_document _scrollsItself]) p = NSZeroPoint; if (NSEqualPoints(p, _bounds.origin)) return; [super setBoundsOrigin:p]; if (!_told) { _behind = YES; [self setNeedsLayout:YES]; } [_document _scrolled];
+  if ([[self superview] isKindOfClass:[NSScrollView class]]) [(NSScrollView *)[self superview] reflectScrolledClipView:self];
+}
 - (void)_used:(const Event *)e text:(NSString *)t { NSRect d; if (e->v[0] != ACTION_CHANGE || ![self _slides:&d]) return; _told = YES; [self setBoundsOrigin:NSMakePoint(d.origin.x + e->v[3], [self isFlipped] ? d.origin.y + e->v[4] : NSMaxY(d) - e->v[4] - _bounds.size.height)]; _told = NO; }
 // A table or text scrolls by itself, so it is as large as the part that is visible.
 - (void)_fit { if ([_document _scrollsItself]) [_document setFrame:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)]; } - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; [self _fit]; [_document _scrolled]; }
@@ -39,9 +41,25 @@
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { uint32_t f = (uint32_t)[c decodeIntForKey:@"NSsFlags"]; _border = f & 3; _vertical = f >> 4 & 1; _horizontal = f >> 5 & 1; _hides = f >> 9 & 1; NSClipView *v = [c decodeObjectForKey:@"NSContentView"]; if (v && v != _clip) { [_clip removeFromSuperview]; _clip = v; }
   // Bars and the header of a table have their own views in a file. The controls of the desktop bring theirs.
   for (NSView *s in [self subviews]) if (s != _clip) [s removeFromSuperview]; CGFloat b = _border ? 1 : 0; [_clip setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [_clip setFrame:NSMakeRect(b, b, fmax(0, _frame.size.width - 2 * b), fmax(0, _frame.size.height - 2 * b))]; [_clip _fit]; } return self; }
-// The bars belong to the desktop. For a program they only tell how much is visible.
-- (NSScroller *)_bar:(BOOL)down { static char keys[2]; NSScroller *s = objc_getAssociatedObject(self, &keys[down]); if (!s) { s = [[[NSScroller alloc] initWithFrame:NSZeroRect] autorelease]; objc_setAssociatedObject(self, &keys[down], s, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } NSSize all = [[_clip documentView] frame].size, seen = [_clip bounds].size; CGFloat a = down ? all.height : all.width, b = down ? seen.height : seen.width; [s setKnobProportion:a > 0 ? fmin(1, b / a) : 1]; return s; }
+// The desktop draws the bars. Keep the scrollers returned to programs
+// synchronized with both the visible fraction and the clip's current offset.
+- (NSScroller *)_bar:(BOOL)down {
+  static char keys[2];
+  NSScroller *s = objc_getAssociatedObject(self, &keys[down]);
+  if (!s) {
+    s = [[[NSScroller alloc] initWithFrame:NSZeroRect] autorelease];
+    objc_setAssociatedObject(self, &keys[down], s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  NSRect doc = [[_clip documentView] frame], seen = [_clip bounds];
+  CGFloat length = down ? doc.size.height : doc.size.width;
+  CGFloat visible = down ? seen.size.height : seen.size.width;
+  CGFloat offset = seen.origin.x - doc.origin.x;
+  if (down) offset = [_clip isFlipped] ? seen.origin.y - doc.origin.y : NSMaxY(doc) - NSMaxY(seen);
+  [s setKnobProportion:length > 0 ? fmin(1, visible / length) : 1];
+  [s setDoubleValue:length > visible ? fmax(0, fmin(1, offset / (length - visible))) : 0];
+  return s;
+}
 - (NSScroller *)verticalScroller { return _vertical ? [self _bar:YES] : nil; } - (NSScroller *)horizontalScroller { return _horizontal ? [self _bar:NO] : nil; } - (void)setVerticalScroller:(NSScroller *)s { } - (void)setHorizontalScroller:(NSScroller *)s { } - (void)tile { [_clip _fit]; } - (void)flashScrollers { } - (NSInteger)scrollerStyle { return 1; } - (void)setScrollerStyle:(NSInteger)s { } - (NSColor *)backgroundColor { return [NSColor controlBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { }
-- (NSClipView *)contentView { return _clip; } - (void)setContentView:(NSClipView *)c { if (c == _clip) return; [_clip removeFromSuperview]; _clip = c; if (c) { [c setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [self addSubview:c]; } } - (NSView *)documentView { return [_clip documentView]; } - (void)setDocumentView:(NSView *)v { [_clip setDocumentView:v]; } - (NSSize)contentSize { return [_clip frame].size; } - (NSRect)documentVisibleRect { return [_clip documentVisibleRect]; } - (void)reflectScrolledClipView:(NSClipView *)c { }
+- (NSClipView *)contentView { return _clip; } - (void)setContentView:(NSClipView *)c { if (c == _clip) return; [_clip removeFromSuperview]; _clip = c; if (c) { [c setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [self addSubview:c]; } } - (NSView *)documentView { return [_clip documentView]; } - (void)setDocumentView:(NSView *)v { [_clip setDocumentView:v]; } - (NSSize)contentSize { return [_clip frame].size; } - (NSRect)documentVisibleRect { return [_clip documentVisibleRect]; }
 @synthesize hasVerticalScroller = _vertical, hasHorizontalScroller = _horizontal, autohidesScrollers = _hides, drawsBackground = _draws, borderType = _border;
 @end
