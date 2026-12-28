@@ -47,6 +47,7 @@ mod tests {
                 ("const l = [1]; l@ = 5; return l.map(x => x + 1).join()", "2"),
                 ("function a() {} function b() {} a@ = b; try { b@ = a } catch (e) { return e.name }", "TypeError"),
                 ("const o = {}; o@ = [4]; return o[0]", "4"),
+                ("Object.prototype@ = null; try { Object.prototype@ = {} } catch (e) { return e.name }", "TypeError"),
                 ("const o = new Proxy({}, {setPrototypeOf() { throw new RangeError }}); try { o@ = {} } catch (e) { return e.name }",
                  "RangeError"),
             ] {
