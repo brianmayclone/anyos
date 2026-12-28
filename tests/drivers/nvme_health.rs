@@ -101,3 +101,17 @@ fn refresh_and_errors_do_not_renew_a_cached_temperature() {
     sensor.complete(30_001, 0, 3, true, || 310);
     assert_eq!(sensor.value(30_001), Some(369));
 }
+
+#[test]
+fn scans_refresh_even_while_a_previous_value_is_visible() {
+    let mut sensor = Health::default();
+    for id in 0..=3u16 {
+        let now = u64::from(id) * 12_000;
+        assert!(sensor.begin(now, id));
+        if id > 0 {
+            assert_eq!(sensor.value(now), Some(269 + 10 * (i32::from(id) - 1)));
+        }
+        sensor.complete(now + 100, 0, id, true, || 300 + id);
+        assert_eq!(sensor.value(now + 100), Some(269 + 10 * i32::from(id)));
+    }
+}

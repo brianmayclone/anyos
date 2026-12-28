@@ -4,7 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- Device Manager can show the temperature of NVMe drives under Sensors. Refresh the device list if the drive has not replied yet (#2551).
+- Device Manager can show the temperature of NVMe drives under Sensors. It checks once more in the background for drives that reply late (#2551).
 
 - **Endless Sky 0.11.4 for Windows reaches the main menu.** The 64-bit C runtime now supplies the full command line requested at startup (#2538).
 

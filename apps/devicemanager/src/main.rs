@@ -2,6 +2,7 @@
 #![no_main]
 
 mod inventory;
+mod sensors;
 mod online;
 mod install;
 mod stayed;
@@ -77,6 +78,7 @@ struct Manager {
     rows: Vec<Row>,
     devices: Vec<Device>,
     nodes: Vec<Node>,
+    sensors: sensors::FollowUp,
 }
 
 /// Fits a screen of 1024x768 at 150 %.
@@ -171,6 +173,7 @@ impl Manager {
             rows: Vec::new(),
             devices: Vec::new(),
             nodes: Vec::new(),
+            sensors: sensors::FollowUp::default(),
         }
     }
 
@@ -453,6 +456,7 @@ impl Manager {
             .collect();
         if refresh {
             self.devices = inventory::scan();
+            self.sensors.schedule(&self.devices);
             self.ensure_rows();
             // The search field filters the tree only.
             self.report = model::driver_report(
@@ -461,6 +465,9 @@ impl Manager {
                     .filter_map(|d| d.hardware.map(|h| (d.binding, h))),
             );
             self.copy.set_enabled(!self.report.is_empty());
+        }
+        if self.sensors.merge(&mut self.devices) {
+            self.devices.sort_by_key(|d| d.class);
         }
         self.copy
             .set_tooltip(t("Copy all driver issues", "Alle Treiberprobleme kopieren"));
@@ -581,10 +588,12 @@ fn main() {
             .any(|arg| arg == "--read-only");
     let mut m = Manager::new(read_only);
     m.layout();
-    m.populate(true);
+
     let (win, search, tree, refresh, expand) = (m.win, m.search, m.tree, m.refresh, m.expand);
     let (copy, driver, eject) = (m.copy, m.driver, m.eject);
     let state = Rc::new(RefCell::new(m));
+    state.borrow_mut().sensors.bind(&state);
+    state.borrow_mut().populate(true);
     if !read_only {
         online::connect(&state);
         wireless::connect(&state);
@@ -631,8 +640,9 @@ fn main() {
         m.details();
         m.update_button();
     });
+    let s = state.clone();
     expand.on_click(move |_| {
-        let m = state.borrow();
+        let m = s.borrow();
         let open = !m.expanded();
         for (i, node) in m.nodes.iter().enumerate() {
             if matches!(node, Node::Group(_)) {
@@ -642,8 +652,13 @@ fn main() {
         m.update_button();
         m.details();
     });
-    win.on_close(|_| ui::quit());
+    let s = state.clone();
+    win.on_close(move |_| {
+        s.borrow_mut().sensors.close();
+        ui::quit();
+    });
     ui::run();
+    state.borrow_mut().sensors.close();
 }
 
 fn message(text: &str) {

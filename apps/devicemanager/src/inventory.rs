@@ -512,31 +512,7 @@ fn platform(devices: &mut Vec<Device>) {
         );
         devices.push(d);
     }
-    for sensor in sys::thermal_read(64) {
-        let source = match sensor.src_type {
-            0 => "Intel CPU",
-            1 => "AMD CPU",
-            2 => "LM75",
-            3 => "SMBus",
-            4 => "Intel PCH",
-            5 => "Intel Processor Thermal (PCI)",
-            6 => "NVMe",
-            _ => continue,
-        };
-        let name = format!("{} {}", source, sensor.src_id);
-        let mut d = Device::new(name.clone(), Class::Sensors, name, Binding::Detected);
-        let v = sensor.temp_x10.unsigned_abs();
-        d.add(
-            t("Temperature", "Temperatur"),
-            format!(
-                "{}{}.{:01} °C",
-                if sensor.temp_x10 < 0 { "−" } else { "" },
-                v / 10,
-                v % 10
-            ),
-        );
-        devices.push(d);
-    }
+    devices.extend(sys::thermal_read(64).into_iter().filter_map(temperature));
     for output in display::list(32).iter().filter(|o| o.is_connected()) {
         let path = format!("/dev/monitor{}", output.id);
         let index = devices
@@ -567,6 +543,32 @@ fn platform(devices: &mut Vec<Device>) {
             text(&output.manufacturer_str()),
         );
     }
+}
+
+pub(super) fn temperature(sensor: sys::ThermalEntry) -> Option<Device> {
+    let source = match sensor.src_type {
+        0 => "Intel CPU",
+        1 => "AMD CPU",
+        2 => "LM75",
+        3 => "SMBus",
+        4 => "Intel PCH",
+        5 => "Intel Processor Thermal (PCI)",
+        6 => "NVMe",
+        _ => return None,
+    };
+    let name = format!("{} {}", source, sensor.src_id);
+    let mut d = Device::new(name.clone(), Class::Sensors, name, Binding::Detected);
+    let v = sensor.temp_x10.unsigned_abs();
+    d.add(
+        t("Temperature", "Temperatur"),
+        format!(
+            "{}{}.{:01} °C",
+            if sensor.temp_x10 < 0 { "−" } else { "" },
+            v / 10,
+            v % 10
+        ),
+    );
+    Some(d)
 }
 
 pub fn scan() -> Vec<Device> {
