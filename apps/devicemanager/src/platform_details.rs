@@ -32,6 +32,10 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
     Some(match (p.vendor, p.product) {
         (0x8086, 0x9b41) => "Intel UHD Graphics",
         (0x10de, 0x1d34) => "NVIDIA Quadro P520",
+        (0x10de, 0x28e0) => "NVIDIA GeForce RTX 4060 Laptop GPU",
+        (0x10de, 0x22be) => "NVIDIA HDMI/DisplayPort Audio",
+        (0x8086, 0x51ca) => "Intel Smart Sound Audio",
+        (0x10ec, 0xb852) => "Realtek Wi-Fi 6 RTL8852BE",
         (0x10ec, 0x522a) => "Realtek RTS522A SD",
         (0x8086, 0x15bf) => "Intel JHL6240 Thunderbolt 3",
         (0x8086, 0x2723) => "Intel Wi-Fi 6 AX200",

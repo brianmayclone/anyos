@@ -182,7 +182,8 @@ pub(super) fn find_path(
 
 pub(crate) fn power(codec: &mut impl Codec, nid: u16) -> Option<()> {
     codec.command(nid, SET_POWER)?;
-    for _ in 0..20 {
+    // Codecs of notebooks may need more than 20 ms after the link has started.
+    for _ in 0..100 {
         // Requested and actual state are both D0
         if codec.command(nid, GET_POWER)? & 0xff == 0 {
             return Some(());

@@ -5315,10 +5315,11 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Audio controllers of Intel chipsets from Skylake to Lunar Lake, also when they report class 04:01. Host tests follow the sound through mixers, selectors and amplifiers of modelled codecs. Notebooks whose speakers hang on SoundWire or a smart amplifier need the signal processor and stay silent. No DSP firmware support. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Audio controllers of Intel chipsets from Skylake to Lunar Lake, also when they report class 04:01. Controllers that the firmware leaves asleep, switched off or without an address are set up. Host tests follow the sound through mixers, selectors and amplifiers of modelled codecs. Notebooks whose speakers hang on SoundWire or a smart amplifier need the signal processor and stay silent. No DSP firmware support. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/audio/intel_cavs.rs",
     "evidence": [
       "tests/drivers/intel_cavs.rs",
+      "tests/drivers/hda_pci.rs",
       "tests/drivers/hda_route.rs"
     ],
     "basis": "anyos",

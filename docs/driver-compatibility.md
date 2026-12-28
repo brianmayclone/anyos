@@ -56,13 +56,13 @@ Speakers, line output and headphones of analog codecs, including those behind mi
 <a id="driver-audio-cavs"></a>
 ### Intel cAVS legacy HDA interface
 
-Audio controllers of Intel chipsets from Skylake to Lunar Lake, also when they report class 04:01. Host tests follow the sound through mixers, selectors and amplifiers of modelled codecs. Notebooks whose speakers hang on SoundWire or a smart amplifier need the signal processor and stay silent. No DSP firmware support. Suspend to RAM: implemented, not run on a device yet.
+Audio controllers of Intel chipsets from Skylake to Lunar Lake, also when they report class 04:01. Controllers that the firmware leaves asleep, switched off or without an address are set up. Host tests follow the sound through mixers, selectors and amplifiers of modelled codecs. Notebooks whose speakers hang on SoundWire or a smart amplifier need the signal processor and stay silent. No DSP firmware support. Suspend to RAM: implemented, not run on a device yet.
 
 - **Models** `Intel cAVS`, `Intel Smart Sound Technology`
 - **Device IDs** `8086:02C8`, `8086:06C8`, `8086:3198`, `8086:34C8`, `8086:38C8`, `8086:43C8`, `8086:4B55`, `8086:4B58`, `8086:4DC8`, `8086:51C8`, `8086:51C9`, `8086:51CA`, `8086:51CB`, `8086:51CC`, `8086:51CD`, `8086:54C8`, `8086:5A98`, `8086:7728`, `8086:7A50`, `8086:7AD0`, `8086:7E28`, `8086:7F50`, `8086:9D70`, `8086:9D71`, `8086:9DC8`, `8086:A0C8`, `8086:A170`, `8086:A171`, `8086:A2F0`, `8086:A348`, `8086:A3F0`, `8086:A828`
 - **License** MIT
 - **Source** [drivers/audio/intel_cavs.rs](../drivers/audio/intel_cavs.rs)
-- **Evidence** [tests/drivers/intel_cavs.rs](../tests/drivers/intel_cavs.rs), [tests/drivers/hda_route.rs](../tests/drivers/hda_route.rs)
+- **Evidence** [tests/drivers/intel_cavs.rs](../tests/drivers/intel_cavs.rs), [tests/drivers/hda_pci.rs](../tests/drivers/hda_pci.rs), [tests/drivers/hda_route.rs](../tests/drivers/hda_route.rs)
 
 ## Bluetooth
 

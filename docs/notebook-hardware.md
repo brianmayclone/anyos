@@ -368,6 +368,33 @@ enumeration and installer startup. The test kernel skips hardware access to the
 synthetic endpoints. Installer media for physical notebooks use the default
 kernel features.
 
+## Sound on the Lenovo LOQ 16IRH8
+
+| PCI ID | Device | State in anyOS |
+|---|---|---|
+| 8086:51ca | Intel cAVS controller with an analog ALC257 codec | Served by the [HDA driver](../kernel/src/drivers/audio/hda.rs). 0.5 builds up to 28 December 2026 left it unbound on the notebook. The changes below wait for a test there. |
+| 10de:28e0 | GeForce RTX 4060 Laptop GPU (AD107) | Inventory only. The built-in screen hangs on the Intel graphics, so no driver binds. See [NVIDIA](gpu-initialisierung.md#nvidia). |
+| 10de:22be | Sound over HDMI of the same card | No driver. It needs a picture on that output first, which only a driver for the card can set up. |
+
+A [Linux report of the same model](https://linux-hardware.org/?probe=4bebc58063)
+with the same subsystem ID (17aa:38ad) uses the plain HDA interface, without
+the signal processor. Firmware may leave this controller in D3, with memory
+decoding off or without an address. The [driver](../drivers/audio/hda_pci.rs)
+wakes it, places both register windows above the last address in use and
+switches decoding on. A failed start undoes all of it. As in
+[Linux](https://github.com/torvalds/linux/blob/v6.12/sound/pci/hda/hda_intel.c),
+the link clock stays on during the reset, and the No Snoop bit is cleared so
+that the controller does not play outdated memory.
+
+The system log has a line `HDA: 8086:51ca command=... BAR0=...` with the state
+the firmware left. A line with the reason follows if the start fails. Check the
+speakers, then headphones, then the built-in microphone.
+
+```sh
+rustc +stable --edition 2021 --test tests/drivers/hda_pci.rs -o /tmp/hda-pci
+/tmp/hda-pci
+```
+
 ## Lenovo LOQ Intel platform monitors
 
 The [platform driver](../drivers/platform/comet.rs) reads three Intel functions.

@@ -24,11 +24,69 @@ mod intel_cavs;
 mod hda_route;
 #[path = "../../../../drivers/audio/hda_mic.rs"]
 mod hda_mic;
+#[path = "../../../../drivers/audio/hda_pci.rs"]
+mod hda_pci;
 use hda_mic::{Microphones, Source};
 use hda_route::{Codec, Route};
 
 pub(crate) fn is_cavs(pci: &PciDevice) -> bool {
     intel_cavs::supports_hda(pci.vendor_id, pci.device_id, pci.class_code, pci.subclass)
+}
+
+impl hda_pci::Config for &PciDevice {
+    fn read(&self, offset: u8, width: u8) -> u32 {
+        crate::drivers::pci::config_access(self.bus, self.device, self.function, offset, width, None)
+            .unwrap_or(u32::MAX)
+    }
+    fn write(&self, offset: u8, width: u8, value: u32) {
+        crate::drivers::pci::config_access(self.bus, self.device, self.function, offset, width, Some(value));
+    }
+    fn wait(&self, microseconds: u64) {
+        link_delay(microseconds);
+    }
+}
+
+/// Places above 4 GiB for a controller without an address. Nothing else can
+/// reach them, see `i2c_hid::window`.
+fn free_places() -> impl Iterator<Item = u64> {
+    use crate::arch::x86::pad_host::DeviceMapping;
+    use crate::drivers::{input::i2c_hid, pci::pci_config_read32};
+    // Intel host bridge: end of memory below and above 4 GiB
+    let host = |offset| pci_config_read32(0, 0, 0, offset);
+    let intel = host(0) as u16 == 0x8086;
+    let high = u64::from(host(0xac)) << 32 | u64::from(host(0xa8));
+    let found = i2c_hid::window::candidates(i2c_hid::used_addresses().iter().copied(), host(0xbc), high);
+    found.into_iter().take(2).flatten().filter(move |&place| {
+        // Both megabytes are no memory, and nothing answers there yet.
+        intel && [place, place + hda_pci::WINDOW].into_iter().all(|at| {
+            DeviceMapping::new(at, hda_pci::WINDOW as usize)
+                .is_some_and(|m| matches!(unsafe { mmio_read32(m.base(), 0) }, 0 | u32::MAX))
+        })
+    })
+}
+
+/// The controller must read memory through the processor caches, in the
+/// ordinary traffic class.
+fn prepare_dma(pci: &PciDevice) {
+    use hda_pci::Config;
+    let (register, keep, set) = match pci.vendor_id {
+        0x8086 => (0x44, 0xf8, 0x00),
+        0x1002 | 0x1022 => (0x42, 0xf8, 0x02),
+        0x10de => (0x4e, 0xf0, 0x0f),
+        _ => return,
+    };
+    let old = pci.read(register, 1);
+    if old & keep | set != old {
+        pci.write(register, 1, old & keep | set);
+    }
+    // Chipsets with a signal processor may read past the caches until this
+    // bit (No Snoop, as in Linux) is gone. The sound would be old data.
+    if is_cavs(pci) {
+        let old = pci.read(0x78, 2);
+        if old & 1 << 11 != 0 {
+            pci.write(0x78, 2, old & !(1 << 11));
+        }
+    }
 }
 
 // No hardcoded MMIO address — uses dynamic virtual_mem::map_mmio() allocator.
@@ -148,6 +206,7 @@ pub(crate) mod input;
 struct HdaState {
     capture: Option<input::InputDma>,
     _mapping: Option<crate::arch::x86::pad_host::DeviceMapping>,
+    pci: PciDevice,
     mmio: u64,                     // MMIO virtual base (BAR0 registers)
     corb_virt: u64,                // CORB virtual address (CPU access)
     rirb_virt: u64,                // RIRB virtual address (CPU access)
@@ -370,7 +429,23 @@ impl Drop for ResetOnFailure {
 }
 
 /// Reset the controller and the link. Returns the codecs that answer.
-fn reset_link(mmio: u64) -> Option<u16> {
+///
+/// Chipsets with a signal processor may stop the clock of the link while it
+/// starts, and then miss codecs. Linux keeps the clock on meanwhile as well.
+fn reset_link(pci: &PciDevice, mmio: u64) -> Option<u16> {
+    use hda_pci::Config;
+    const CLOCK_GATING: (u8, u32) = (0x48, 1 << 6);
+    if !is_cavs(pci) {
+        return reset_running_link(mmio);
+    }
+    let (register, bit) = CLOCK_GATING;
+    pci.write(register, 4, pci.read(register, 4) & !bit);
+    let codecs = reset_running_link(mmio);
+    pci.write(register, 4, pci.read(register, 4) | bit);
+    codecs
+}
+
+fn reset_running_link(mmio: u64) -> Option<u16> {
     // ── Controller Reset ──
     unsafe {
         mmio_write32(mmio, REG_INTCTL, 0);
@@ -379,7 +454,7 @@ fn reset_link(mmio: u64) -> Option<u16> {
     }
     // Wait for CRST to read 0
     if !wait_reset(mmio, false) {
-        serial_verbose_println!("HDA: Controller did not enter reset");
+        serial_println!("HDA: Controller did not enter reset");
         return None;
     }
     link_delay(100);
@@ -390,7 +465,7 @@ fn reset_link(mmio: u64) -> Option<u16> {
     }
     // Wait for CRST to read 1
     if !wait_reset(mmio, true) {
-        serial_verbose_println!("HDA: Controller did not leave reset");
+        serial_println!("HDA: Controller did not leave reset");
         return None;
     }
 
@@ -400,7 +475,7 @@ fn reset_link(mmio: u64) -> Option<u16> {
     // Check for codecs
     let statests = unsafe { mmio_read16(mmio, REG_STATESTS) } & 0x7fff;
     if statests == 0 {
-        serial_verbose_println!("HDA: No codecs detected (STATESTS=0)");
+        serial_println!("HDA: No codecs detected (STATESTS=0)");
         return None;
     }
 
@@ -511,7 +586,8 @@ pub(crate) fn power_back() {
     let Some(state) = guard.as_mut() else { return };
     let mmio = state.mmio;
     let failed = ResetOnFailure(mmio);
-    let Some(present) = reset_link(mmio) else { return };
+    prepare_dma(&state.pci);
+    let Some(present) = reset_link(&state.pci, mmio) else { return };
     unsafe {
         core::ptr::write_bytes(state.corb_virt as *mut u8, 0, 4096);
         core::ptr::write_bytes(state.rirb_virt as *mut u8, 0, 4096);
@@ -542,37 +618,61 @@ pub(crate) fn power_back() {
 
 /// Initialize the HDA controller from a PCI device.
 pub fn init_from_pci(pci: &PciDevice) {
-    let cavs = is_cavs(pci);
-    let flags = pci.bars[0] & 0xF;
-    let high = match flags & 7 {
-        0 => 0,
-        4 => u64::from(pci.bars[1]) << 32,
-        _ => return,
-    };
-    let bar0 = high | u64::from(pci.bars[0] & !0xF);
-    if bar0 < 0x100000 || bar0 & 0xFFF != 0 || bar0.checked_add(16384).is_none_or(|end| end > 1 << 52) {
-        serial_verbose_println!("HDA: Invalid BAR0");
-        return;
-    }
-
-    serial_verbose_println!(
-        "HDA: BAR0 phys = {:#010x}, IRQ = {}",
-        bar0,
-        pci.interrupt_line
+    serial_println!(
+        "HDA: {:04x}:{:04x} command={:#06x} BAR0={:#x}/{:#x}, IRQ {}",
+        pci.vendor_id, pci.device_id,
+        crate::drivers::pci::pci_config_read16(pci.bus, pci.device, pci.function, 4),
+        pci.bars[0], pci.bars[1], pci.interrupt_line
     );
+    // Sound of a graphics card belongs to the driver of its picture. Leave a
+    // sleeping one alone.
+    if !matches!(pci.vendor_id, 0x10de | 0x1002) {
+        if let Err(why) = hda_pci::wake(&pci, crate::drivers::pci::capability(pci, 1)) {
+            serial_println!("HDA: the controller {}", why);
+            return;
+        }
+    }
+    if is_cavs(pci) && hda_pci::unassigned(&pci) {
+        let working = free_places().any(|place| {
+            serial_println!("HDA: the firmware gave no address, trying {:#x}", place);
+            start(pci, Some(place));
+            is_available()
+        });
+        if !working {
+            serial_println!("HDA: no address works for the controller");
+        }
+    } else {
+        start(pci, None);
+    }
+}
 
-    // Access the memory aperture only when firmware enabled decoding.
+fn start(pci: &PciDevice, place: Option<u64>) {
+    let cavs = is_cavs(pci);
     let command = crate::drivers::pci::pci_config_read16(pci.bus, pci.device, pci.function, 4);
-    if command & 2 == 0 {
-        serial_verbose_println!("HDA: PCI memory decoding disabled");
+    if command & 2 == 0 && matches!(pci.vendor_id, 0x10de | 0x1002) {
+        serial_println!("HDA: the memory window of this graphics card is off");
         return;
     }
+    let access = match hda_pci::open(pci, place) {
+        Ok(access) => access,
+        Err(why) => {
+            serial_println!("HDA: the controller {}", why);
+            return;
+        }
+    };
+    let Some(bar0) = hda_pci::address(&pci) else {
+        serial_println!("HDA: Invalid BAR0");
+        return;
+    };
 
     // Map BAR0 MMIO (4 pages = 16 KiB for HDA controller registers)
     let mapping = if cavs {
         match crate::arch::x86::pad_host::DeviceMapping::new(bar0, 16384) {
             Some(mapping) => Some(mapping),
-            None => return,
+            None => {
+                serial_println!("HDA: {:#x} is memory according to the firmware", bar0);
+                return;
+            }
         }
     } else {
         None
@@ -582,7 +682,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     } else if let Some(v) = virtual_mem::map_mmio(PhysAddr::new(bar0), 4) {
         v.as_u64()
     } else {
-        serial_verbose_println!("HDA: Failed to map BAR0 MMIO");
+        serial_println!("HDA: Failed to map BAR0 MMIO");
         return;
     };
 
@@ -590,7 +690,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     let major = unsafe { mmio_read8(mmio, REG_VMAJ) };
     let minor = unsafe { mmio_read8(mmio, REG_VMIN) };
     if major != 1 || gcap == 0xffff {
-        serial_verbose_println!("HDA: Invalid interface version {}.{} or GCAP", major, minor);
+        serial_println!("HDA: Invalid interface version {}.{} or GCAP", major, minor);
         return;
     }
     serial_verbose_println!("HDA: GCAP = {:#06x}", gcap);
@@ -605,27 +705,11 @@ pub fn init_from_pci(pci: &PciDevice) {
     );
 
     if num_oss == 0 {
-        serial_verbose_println!("HDA: No output streams available");
+        serial_println!("HDA: No output streams available");
         return;
     }
 
-    // The controller must read memory through the processor caches, in the
-    // ordinary traffic class.
-    let (register, keep, set) = match pci.vendor_id {
-        0x8086 => (0x44, 0xf8, 0x00),
-        0x1002 | 0x1022 => (0x42, 0xf8, 0x02),
-        0x10de => (0x4e, 0xf0, 0x0f),
-        _ => (0, 0xff, 0),
-    };
-    if register != 0 {
-        let shift = u32::from(register & 3) * 8;
-        let old = crate::drivers::pci::pci_config_read32(pci.bus, pci.device, pci.function, register & !3);
-        let byte = (old >> shift) & keep | set;
-        let new = old & !(0xff << shift) | byte << shift;
-        if new != old {
-            crate::drivers::pci::pci_config_write32(pci.bus, pci.device, pci.function, register & !3, new);
-        }
-    }
+    prepare_dma(pci);
 
     // DMA should only be enabled after recognizing the HDA aperture.
     crate::drivers::pci::enable_bus_master(pci);
@@ -634,7 +718,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     // Output stream 0 offset: 0x80 + (num_iss * 0x20)
     let out_stream_base = 0x80 + num_iss * SD_SIZE;
 
-    let Some(statests) = reset_link(mmio) else { return };
+    let Some(statests) = reset_link(pci, mmio) else { return };
     // Find first codec address (bit position in STATESTS)
     let codec_addr = statests.trailing_zeros() as u8;
     serial_verbose_println!("HDA: Codec found at address {}", codec_addr);
@@ -645,14 +729,14 @@ pub fn init_from_pci(pci: &PciDevice) {
     let corb_frame = match physical::alloc_frame() {
         Some(f) => f,
         None => {
-            serial_verbose_println!("HDA: Failed to alloc CORB");
+            serial_println!("HDA: Failed to alloc CORB");
             return;
         }
     };
     let rirb_frame = match physical::alloc_frame() {
         Some(f) => f,
         None => {
-            serial_verbose_println!("HDA: Failed to alloc RIRB");
+            serial_println!("HDA: Failed to alloc RIRB");
             return;
         }
     };
@@ -663,14 +747,14 @@ pub fn init_from_pci(pci: &PciDevice) {
     let corb_virt = match virtual_mem::map_mmio(corb_frame, 1) {
         Some(v) => v.as_u64(),
         None => {
-            serial_verbose_println!("HDA: Failed to map CORB");
+            serial_println!("HDA: Failed to map CORB");
             return;
         }
     };
     let rirb_virt = match virtual_mem::map_mmio(rirb_frame, 1) {
         Some(v) => v.as_u64(),
         None => {
-            serial_verbose_println!("HDA: Failed to map RIRB");
+            serial_println!("HDA: Failed to map RIRB");
             return;
         }
     };
@@ -686,6 +770,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     // ── Codec enumeration ──
     let mut state = HdaState {
         _mapping: None,
+        pci: pci.clone(),
         mmio,
         corb_virt,
         rirb_virt,
@@ -723,7 +808,7 @@ pub fn init_from_pci(pci: &PciDevice) {
         // Emulated codecs may describe no socket at all.
         state.codec_addr = codec_addr;
         let Some(group) = audio_group(&mut state) else {
-            serial_verbose_println!("HDA: No Audio Function Group found");
+            serial_println!("HDA: No Audio Function Group found");
             return;
         };
         codec_command(&mut state, group, VERB_SET_POWER);
@@ -752,7 +837,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     }
 
     if legacy && dac_nid == 0 {
-        serial_verbose_println!("HDA: No DAC widget found");
+        serial_println!("HDA: No DAC widget found");
         return;
     }
 
@@ -771,7 +856,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     let bdl_frame = match physical::alloc_frame() {
         Some(f) => f,
         None => {
-            serial_verbose_println!("HDA: Failed to alloc BDL");
+            serial_println!("HDA: Failed to alloc BDL");
             return;
         }
     };
@@ -781,7 +866,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     let bdl_virt = match virtual_mem::map_mmio(bdl_frame, 1) {
         Some(v) => v.as_u64(),
         None => {
-            serial_verbose_println!("HDA: Failed to map BDL");
+            serial_println!("HDA: Failed to map BDL");
             return;
         }
     };
@@ -795,7 +880,7 @@ pub fn init_from_pci(pci: &PciDevice) {
         let buf_frame = match physical::alloc_frame() {
             Some(f) => f,
             None => {
-                serial_verbose_println!("HDA: Failed to alloc PCM buffer {}", i);
+                serial_println!("HDA: Failed to alloc PCM buffer {}", i);
                 return;
             }
         };
@@ -817,7 +902,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     }
 
     if !state.reset_stream() {
-        serial_verbose_println!("HDA: Cannot reset playback stream");
+        serial_println!("HDA: Cannot reset playback stream");
         return;
     }
 
@@ -834,7 +919,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     if let Some(vector) = msi {
         crate::drivers::pci_msi::register_msi_handler(vector, hda_irq_handler);
     } else if !(3..16).contains(&irq) || !crate::arch::x86::irq::register_irq(irq, hda_irq_handler) {
-        serial_verbose_println!("HDA: No usable IRQ");
+        serial_println!("HDA: No usable IRQ");
         return;
     }
 
@@ -851,6 +936,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     }
     set_volume(80);
     core::mem::forget(reset_on_failure);
+    access.keep();
     if msi.is_none() {
         if crate::arch::x86::apic::is_initialized() {
             crate::arch::x86::ioapic::unmask_irq(irq);
