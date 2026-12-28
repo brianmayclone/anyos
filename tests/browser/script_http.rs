@@ -90,6 +90,9 @@ mod net {
             .unwrap();
         buf.len() as u32
     }
+    pub fn tcp_send_all(sock: u32, buf: &[u8]) -> bool {
+        tcp_send(sock, buf) as usize == buf.len()
+    }
     pub fn tcp_recv(_: u32, buf: &mut [u8]) -> u32 {
         SOCKET.lock().unwrap().as_mut().unwrap().read(buf).unwrap() as u32
     }

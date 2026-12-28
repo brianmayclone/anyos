@@ -19,6 +19,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Device Manager names the graphics, sound and Wi-Fi devices of the Lenovo LOQ 16IRH8**, also when no driver uses them.
 - **Updates tidy up.** Programs and files that earlier versions had installed and that no longer belong to anyOS are removed once, after the first start of the new version. Files that somebody changed stay and are named in the system log.
 - `tar` takes its options without a dash, too: `tar xzf archive.tar.gz`.
+- Surf: placeholders like "[[tooltip]]" no longer appear on pages that build
+  their parts from templates, for example YouTube's result pages.
+- Surf: large uploads over a plain HTTP connection arrive completely, even if
+  the other side is slow.
 
 ## 0.5.7570 (2026-12-28)
 
