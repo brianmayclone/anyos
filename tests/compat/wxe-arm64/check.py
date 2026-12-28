@@ -31,6 +31,7 @@ KERNEL.update(RAW, {"RtlGetCurrentPeb", "NtDelayExecution", "NtQuerySystemTime",
                     "NtQueryPerformanceCounter", "NtAllocateVirtualMemory", "NtFreeVirtualMemory",
                     "NtProtectVirtualMemory"})
 KERNEL.update({"RtlLookupFunctionEntry", "RtlPcToFileHeader", "RtlUnwindEx", "WxeCreateGuid"})
+KERNEL.update({"RtlCaptureContext", "RtlRestoreContext", "RtlVirtualUnwind"})
 SERVICE_MAP = {}
 for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines():
     if line and not line.startswith("#"):
@@ -44,6 +45,7 @@ CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
     SetFileAttributesW SetStdHandle
     GetFullPathNameW GetCurrentProcessId GetFileAttributesA CreateDirectoryW GetCurrentDirectoryW
     GetModuleHandleA GetProcAddress
+    RemoveDirectoryW SetCurrentDirectoryW
     GetProcessTimes GetSystemTimeAsFileTime SetFileTime
     AcquireSRWLockExclusive CreateThread ExitThread CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
     FlsFree FlsGetValue FlsSetValue FlushFileBuffers GetCurrentThreadId GetEnvironmentVariableW
@@ -270,6 +272,9 @@ IMPORTS = {
         "ntdll.dll": set("""
             WxeInetCall WxeLocalHostName WxeLookupAddress WxeNetworkInfo""".split()),
     },
+    "wxe-gitprobe.exe": {"kernel32.dll": set("""CreateDirectoryW SetEnvironmentVariableW
+        CreateProcessW WaitForSingleObject GetExitCodeProcess TerminateProcess GetStdHandle
+        CreateFileW WriteFile ReadFile DeleteFileW CloseHandle ExitProcess""".split())},
     "wxe-loopback.exe": {
         "kernel32.dll": set("""CreateThread CreateProcessW WaitForSingleObject GetExitCodeProcess
             GetExitCodeThread TerminateProcess CloseHandle CreateFileW ReadFile DeleteFileW ExitProcess""".split()),
@@ -304,13 +309,15 @@ IMPORTS = {
             PathRemoveFileSpecW""".split()),
         "kernel32.dll": {"ExitProcess"},
     },
+    "userenv.dll": {"advapi32.dll": {"GetUserProfileDirectoryW"}},
     "secur32.dll": {
         "kernel32.dll": {"MultiByteToWideChar", "SetLastError", "WideCharToMultiByte"},
         "ntdll.dll": {"WxeLocalHostName", "WxeLocalUserName"},
     },
     "advapi32.dll": {
-        "secur32.dll": {"GetComputerNameW"},
+        "secur32.dll": {"GetComputerNameW", "GetUserNameW"},
         "kernel32.dll": set("""
+            GetFileAttributesW WideCharToMultiByte
             CloseHandle CreateDirectoryW CreateFileW GetLastError GetSystemTimeAsFileTime
             MultiByteToWideChar ReadFile SetEndOfFile SetFilePointer WriteFile
             GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
@@ -320,7 +327,7 @@ IMPORTS = {
             RegOpenKeyW RegQueryValueA RegQueryValueExA RegQueryValueExW RegQueryValueW
             RegSetValueExA RegSetValueExW SetLastError Sleep""".split()),
         "ntdll.dll": set("""
-            memcpy memset WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
+            memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
     },
     "wxe-files.exe": {
         "kernel32.dll": set("""
@@ -470,7 +477,7 @@ def check_services(path):
         "WxeGetExitCodeThread": 0x27c,
     }
     # Pin key private numbers independently of the table used to generate thunks.
-    services.update(WxeCreateFileW=0x106, WxeWriteConsoleW=0x210, WxeGetEnvironmentVariableW=0x221,
+    services.update(WxeNamedPrincipal=0x310, WxeListDirectory=0x31a, WxeCreateFileW=0x106, WxeWriteConsoleW=0x210, WxeGetEnvironmentVariableW=0x221,
                     WxeSetEvent=0x271, WxeTlsAlloc=0x275, WxeWaitCondition=0x281, WxeReadFile=0x2b9,
                     WxeWriteFile=0x2ba, WxeEnvironmentBlock=0x2d9, WxeWaitWord=0x331, WxeWakeWord=0x332)
     services.update(WxeRegisterClassW=0x11b, WxeCreateWindowExW=0x112, WxeCreateProc=0x11c,

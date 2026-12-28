@@ -27,6 +27,7 @@ DEPENDENCIES = {
     "brotli": ("libbrotlienc", "libbrotlidec", "libbrotlicommon"),
 }
 DEFAULTS = tuple(DEPENDENCIES)
+DEPENDENCIES["git"] = ("libz-1", "libintl-8", "libpcre2-8-0", "libiconv-2", "libunwind")
 DEPENDENCIES.update(gh=(), dotnet=(), openssl=("libssl-4-arm64", "libcrypto-4-arm64"))
 DEPENDENCIES["curl"] = (
     "libcurl-4", "libbrotlicommon", "libbrotlidec", "libiconv-2", "libidn2-0",
@@ -42,6 +43,9 @@ def stage(work, args, prefix, payload, logs):
     for name in args.programs:
         for file in [name + ".exe", *(lib + ".dll" for lib in DEPENDENCIES[name])]:
             shutil.copyfile(args.samples / file, folder / file)
+        if name == "git":
+            shutil.copyfile(args.fixtures / "wxe-gitprobe.exe", folder / "wxe-gitprobe.exe")
+            continue
         if name == "curl":
             shutil.copyfile(args.fixtures / "wxe-loopback.exe", folder / "wxe-loopback.exe")
             continue
@@ -140,6 +144,10 @@ def exercise(guest, programs, prefix):
     for name in programs:
         src = prefix + name[:2]
         dst = src + "out"
+        if name == "git":
+            windows("wxe-gitprobe.exe", 42)
+            print("PASS git init, add, commit, log and binary checkout", flush=True)
+            continue
         if name == "curl":
             windows("wxe-loopback.exe", 42)
             print("PASS curl HTTP loopback and binary payload", flush=True)

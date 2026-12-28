@@ -24,6 +24,7 @@ import heap_build
 import console_build
 import extra_files_build
 import net_build
+import nt_files_build
 import ole_build
 import automation_build
 import shell_build
@@ -55,6 +56,7 @@ services = {name: int(route[3:], 16) for dll, name, route in manifest
             if dll == 'ntdll' and route.startswith('nt:0x')}
 services.update(security_build.services)
 services.update(net_build.services)
+services.update(nt_files_build.services)
 services.update(ole_build.services)
 services.update(shell_build.services)
 services.update(ui_services(repo))
@@ -133,11 +135,14 @@ def portable(work):
             '-DWXE_noreturn=__attribute__((noreturn))', '-DWXE_noinline=__attribute__((noinline))']
         if name == 'win32/crt64':
             options.append('-D_set_new_handler=legacy_set_new_handler')
+            options.append('-D_umask=legacy_umask')
         if name == 'strings':
             options.append('-D_fstat64i32=wxe_disk_stat64i32')
         if name == 'win32/msvcrt64':
             options += ['-D_wutime64=wxe_legacy_wutime64', '-D___lc_codepage_func=legacy_codepage']
         source = extra if name == 'portable_crt' else src / (name + '.c')
+        if name == 'win32/stdio':
+            source = crt_build.portable_stdio(work, src)
         run(*cc, '-emit-llvm', '-I', work, '-I', src / 'win32', '-Wno-tautological-constant-out-of-range-compare',
             *options, source, '-o', obj)
         units.append(obj)
@@ -157,6 +162,7 @@ def portable(work):
 def build(work, out, runtime_only=False):
     stubs(work)
     portable(work)
+    nt_files_build.build(work, src, cc, run)
     kernel(work, src, cc, run)
     security_build.build_registry(work, src, cc, run)
     extra_files_build.build(work, src, cc, run)
@@ -189,10 +195,11 @@ def build(work, out, runtime_only=False):
             *('/export:' + e for e in exports.split()))
         images[name] = pe
 
-    dll('ntdll', 'ntdll version_check rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
+    dll('ntdll', 'ntdll nt_files version_check rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
         nt + ' RtlVerifyVersionInfo wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    rtl = ['RtlLookupFunctionEntry', 'RtlPcToFileHeader', 'RtlUnwindEx']
+    rtl = ['RtlCaptureContext', 'RtlRestoreContext', 'RtlVirtualUnwind',
+           'RtlLookupFunctionEntry', 'RtlPcToFileHeader', 'RtlUnwindEx']
     thunks(work, 'kernel_rtl', rtl, local='K_')
     dll('kernel32', 'kernel32 kernel_rtl timer security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
         ' '.join(KERNEL + forward + [f'{f}=K_{f}' for f in rtl]), ['ntdll'])
@@ -240,6 +247,7 @@ def build_probes(work, images):
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
     probes['net'] = ['ws2_32', 'kernel32']
     probes['loopback'] = ['ws2_32', 'kernel32']
+    probes['gitprobe'] = ['kernel32']
     obj = work / 'factory.obj'
     run(*cc, tests / 'factory.c', '-o', obj)
     factory = work / 'wxe-factory.dll'

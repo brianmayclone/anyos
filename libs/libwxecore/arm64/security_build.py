@@ -3,10 +3,12 @@
 import re
 import bcrypt_build
 
-services = dict(WxeCurrentPrincipal=0x2aa, WxeRandomStrong=0x2af, WxeRegistryStore=0x336,
+services = dict(WxeNamedPrincipal=0x310, WxeCurrentPrincipal=0x2aa, WxeRandomStrong=0x2af, WxeRegistryStore=0x336,
                 WxeLocalUserName=0x2ab, WxeRestrict=0x31d, WxeProcessDetail=0x2dd)
 
-TOKEN = ('OpenProcessToken GetTokenInformation CheckTokenMembership IsValidSid GetLengthSid '
+TOKEN = ('GetNamedSecurityInfoW InitializeSecurityDescriptor SetSecurityDescriptorDacl '
+         'GetUserProfileDirectoryW LookupAccountSidA LookupAccountSidW '
+         'OpenProcessToken GetTokenInformation CheckTokenMembership IsValidSid GetLengthSid '
          'GetSidSubAuthority GetSidSubAuthorityCount EqualSid CreateWellKnownSid IsWellKnownSid '
          'GetSidLengthRequired CopySid InitializeSid AllocateAndInitializeSid FreeSid')
 RANDOM = 'SystemFunction036 ProcessPrng'
@@ -69,7 +71,7 @@ def build(work, src, cc, run, thunks, dll, registry):
     dll('secur32', 'sspi', '', ['kernel32', 'ntdll'])
     events = 'RegisterEventSourceW RegisterEventSourceA DeregisterEventSource ReportEventW ReportEventA'
     select('events', events, adapt('event_log.c'))
-    token = adapt('token.c')
+    token = adapt('token.c').replace('#ifdef _M_X64', '#ifdef _WIN64')
     # There is no ARM64 RPC server runtime. Keep TEB impersonation state
     # and the kernel's process and thread restrictions as in token.c.
     token = token.replace(section(token, '    if (wxe_rpc_thread_identity(out)) {',
@@ -78,13 +80,27 @@ def build(work, src, cc, run, thunks, dll, registry):
 __declspec(dllimport) int WxeProcessDetail(uintptr_t, unsigned, unsigned *);
 int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3, out); }
 '''
+    # Named registry ACLs require the registry's private key handles.
+    # Limit this entry point to files, retaining the caller and mode checks
+    # performed by the native WXE ownership service.
+    token = token.replace('if (key_object(type)) return named_key_descriptor(name, type, info, owner, group, dacl, descriptor);',
+                          'if (key_object(type)) return 50;')
+    files = adapt('file_security.c').replace(
+        ' || (wxe_rpc_thread_identity(&caller) && caller != process && !wxe_thread_only_names())', '')
+    select('file-security', 'wxe_file_descriptor', files)
+    select('sid-text', 'ConvertSidToStringSidA ConvertSidToStringSidW', adapt('sddl.c'))
     select('security-token', TOKEN + ' close_token wxe_token_flags', token)
     select('security-random', RANDOM, adapt('random.c'))
     # All three public libraries share the handle table in kernel32.
     thunks(work, 'reg_aliases', registry, local='Adv_')
     aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
-    dll('advapi32', 'reg_aliases security-token security-random events',
+    thunks(work, 'user_name', ['GetUserNameW'], local='Adv_')
+    aliases += ' GetUserNameW=Adv_GetUserNameW ConvertSidToStringSidA ConvertSidToStringSidW'
+    dll('advapi32', 'reg_aliases user_name file-security sid-text security-token security-random events',
         aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events, ['kernel32', 'ntdll', 'secur32'])
+    # The token handle table belongs to advapi32.
+    thunks(work, 'profile', ['GetUserProfileDirectoryW'], local='Profile_')
+    dll('userenv', 'profile', 'GetUserProfileDirectoryW=Profile_GetUserProfileDirectoryW', ['advapi32'])
     (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
     bcrypt_build.build(work, src, cc, run, dll, select, adapt("bcrypt.c"))
     thunks(work, 'prng', ['ProcessPrng'], local='Prng_')

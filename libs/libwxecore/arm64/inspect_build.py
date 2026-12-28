@@ -19,6 +19,9 @@ def build(work, src, cc, run):
     nls = (win / 'nls_search64.c').read_text()
     calendar = (win / 'clr_runtime.c').read_text()
     formats = (win / 'processors.c').read_text()
+    # ARM64 does not expose x86 CPUID cache descriptors. Reuse the
+    # processor-group layout with only the known core, NUMA and package rows.
+    caches = (src / 'processor_caches.h').read_text()
     pieces = [
         names,
         (src / "arm64/boost.h").read_text(),
@@ -26,6 +29,10 @@ def build(work, src, cc, run):
             'IMPORT void GetSystemInfo', 'extern void GetSystemInfo'),
         section(process, 'IMPORT unsigned CoCreateGuid', '// Win64 CRT state').replace(
             'CoCreateGuid', 'WxeCreateGuid'),
+        section(caches, '// CACHE_DESCRIPTOR.', 'static inline void cache_cpuid'),
+        'static unsigned processor_caches(ProcessorCache *out) { (void)out; return 0; }',
+        caches[caches.index('static inline unsigned cache_width'):],
+        section(process, '// anyOS exposes one flat', '// Process-local, shared'),
         section(process, "static unsigned error_mode;", "// The generated DLL has private writable data"),
         section((src / "profile.c").read_text(), "typedef int (*CtrlHandler)",
                 "// Convert 100 ns performance-counter").replace("\"pause\"", "\"yield\""),
@@ -38,6 +45,10 @@ def build(work, src, cc, run):
         'extern int TerminateProcess(uintptr_t, u32);',
         section((win / 'processor64.c').read_text(), 'EXPORT void RaiseFailFastException',
                 'EXPORT uintptr_t CreateNamedPipeA'),
+        'extern u32 GetLogicalDrives(void);',
+        section((win / 'find.c').read_text(), 'static const u16 volume_device', 'u32 WIN(QueryDosDeviceA'),
+        section((win / 'children.c').read_text(), '__declspec(dllexport) int IsWow64Process(',
+                '__declspec(dllexport) int GetProcessTimes('),
         files[files.index('#ifdef _M_IX86'):],
         section(nls, 'int CompareStringEx(', '// Requests belong').replace(
             'DISPATCH_IMPORT int WxeSystemTimes', 'IMPORT int WxeSystemTimes'),

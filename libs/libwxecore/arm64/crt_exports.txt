@@ -41,3 +41,4 @@ frexp ldexp log2 _access _fullpath _mkdir mbstowcs_s wcscpy_s _getpid strtoimax 
 terminate
 _getch _kbhit freopen_s freopen _wfreopen wcstombs_s wcstombs wcscpy strftime _chmod _wchmod
 _dup2 strncat _difftime64 _localtime64_s
+_rmdir _umask _waccess _wchdir _wmkdir _wrmdir wcschr _flushall wcscat wcsncpy _mktime64 rand srand _dup

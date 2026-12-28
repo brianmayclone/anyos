@@ -30,6 +30,7 @@ native_runtime!(
     "bcrypt.dll",
     "bcryptprimitives.dll",
     "secur32.dll",
+    "userenv.dll",
 );
 
 // No generated per-export routes. Keep the existing database layout and the
