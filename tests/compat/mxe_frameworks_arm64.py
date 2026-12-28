@@ -6,8 +6,8 @@ display and verifies cancellation without interactive file selection.
 The table and pasteboard suites run locally with the system fonts. With
 --kernel, QEMU also drags text between split panes using the virtual mouse,
 checks table window presentation and exercises the native file dialogs.
-Use --kernel with --case editor-input, pane-input, resize-input or panel-input for
-guest input tests of editing, panes, shortcuts, Auto Layout and file dialogs.
+Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
+window-input to test guest editing, panes, dialogs and cross-window drops.
 Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
 """
 import argparse
@@ -167,7 +167,55 @@ def panel_input(guest):
     print("PASS guest alert, canceled open and file copy through open/save dialogs", flush=True)
 
 
-GUEST_CASES = {"editor-input": editor_input, "pane-input": pane_input,
+def window_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe window-input")
+    guest.wait(b"windows ready", 40)
+    time.sleep(.8)
+
+    def move(dx, dy, steps):
+        for _ in range(steps):
+            guest.send(f"mouse_move {dx} {dy}")
+            time.sleep(.14)
+
+    def click(marker):
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        guest.wait(marker, 16)
+        print("PASS guest", marker.decode(), flush=True)
+        time.sleep(.4)
+
+    # Relative to screen centre, the toolbar button is at (-270, -100).
+    move(-90, -33, 3)
+    click(b"toolbar clicked")
+    move(98, -1, 5)
+    click(b"inbox opened")
+    move(-85, 26, 4)
+    guest.send("mouse_button 1")
+    try:
+        time.sleep(.25)
+        move(24, 0, 1)
+        guest.wait(b"local drag began", 5)
+        move(24, 0, 10)
+        guest.wait(b"local drag entered", 5)
+    finally:
+        time.sleep(.3)
+        guest.send("mouse_button 0")
+    guest.wait(b"source closed", 15)
+    print("PASS guest cross-window drop and source close", flush=True)
+    time.sleep(.6)
+    move(-54, -104, 1)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    if b"PASS window-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("destination tab did not switch after the source closed")
+    print("PASS guest destination tab after source close", flush=True)
+
+
+GUEST_CASES = {"window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}
 
 

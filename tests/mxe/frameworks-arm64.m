@@ -458,12 +458,63 @@ static int tables(void) {
     return NSDragOperationCopy;
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
-    if (info.draggingSource != self.source ||
+    if (info.draggingDestinationWindow != self.window || info.draggingSource != self.source ||
         ![[info.draggingPasteboard stringForType:NSPasteboardTypeString] isEqual:@"Basalt"]) return NO;
     self.drops++;
     return YES;
 }
 @end
+
+// The destination only accepts the source in this process. No general pasteboard.
+static int windowInput(void) {
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, 280, 240);
+    NSWindow *source = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    NSWindow *destination = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    source.releasedWhenClosed = destination.releasedWhenClosed = NO;
+    source.title = @"Samples";
+    destination.title = @"Collection";
+    SampleSource *sample = [[SampleSource alloc] initWithFrame:NSMakeRect(0, 0, 280, 200)];
+    [source.contentView addSubview:sample];
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"SampleTools"];
+    toolbar.delegate = sample;
+    source.toolbar = toolbar;
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:frame];
+    NSTabViewItem *overview = [[NSTabViewItem alloc] initWithIdentifier:@"overview"];
+    overview.label = @"Overview";
+    overview.view = [[NSView alloc] initWithFrame:tabs.contentRect];
+    NSTabViewItem *inbox = [[NSTabViewItem alloc] initWithIdentifier:@"inbox"];
+    inbox.label = @"Inbox";
+    SampleTarget *target = [[SampleTarget alloc] initWithFrame:tabs.contentRect];
+    target.source = sample;
+    [target registerForDraggedTypes:@[NSPasteboardTypeString]];
+    inbox.view = target;
+    [tabs addTabViewItem:overview];
+    [tabs addTabViewItem:inbox];
+    [destination.contentView addSubview:tabs];
+    NSRect screen = NSScreen.mainScreen.frame;
+    [source setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 300, NSMidY(screen) + 148)];
+    [destination setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) + 20, NSMidY(screen) + 148)];
+    [destination makeKeyAndOrderFront:nil];
+    [source makeKeyAndOrderFront:nil];
+    [destination display];
+    [source display];
+    if (!source.visible || !destination.visible || tabs.selectedTabViewItem != overview ||
+        source.windowNumber == destination.windowNumber || !toolbar.visible || target.window) return 160;
+    if (!awaitInput("windows ready", ^BOOL{ return sample.actions == 1; })) return 161;
+    if (!awaitInput("toolbar clicked", ^BOOL{ return tabs.selectedTabViewItem == inbox && destination.keyWindow; })) return 162;
+    if (target.window != destination || overview.view.window) return 163;
+    if (!awaitInput("inbox opened", ^BOOL{ return sample.finished && target.drops == 1; })) return 164;
+    if (sample.operation != NSDragOperationCopy || sample.actions != 1) return 165;
+    [source close];
+    if (source.visible || !destination.visible) return 166;
+    if (!awaitInput("source closed", ^BOOL{ return tabs.selectedTabViewItem == overview && destination.keyWindow; })) return 167;
+    if (target.window || overview.view.window != destination) return 168;
+    [destination close];
+    return 0;
+}
 
 static int split(BOOL drag) {
     NSApplication *app = [NSApplication sharedApplication];
@@ -853,6 +904,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
         if (!strcmp(argv[1], "resize-input")) result = resizeInput();
         if (!strcmp(argv[1], "panel-input")) result = panelInput();
+        if (!strcmp(argv[1], "window-input")) result = windowInput();
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
