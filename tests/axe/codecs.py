@@ -18,6 +18,15 @@ CODECS = {
 }
 
 
+def expect_invalid_marker(root):
+    try:
+        list(pack_android.parts(root))
+    except SystemExit as error:
+        assert "Invalid disabled codec marker" in str(error)
+    else:
+        raise AssertionError("packed an invalid codec marker")
+
+
 def check(omitted):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -44,13 +53,13 @@ def check(omitted):
             assert (marker in packed) == (codec in omitted)
             if marker.exists():
                 lib.write_bytes(b"unexpected")
-                try:
-                    list(pack_android.parts(root))
-                except SystemExit as error:
-                    assert "Invalid disabled codec marker" in str(error)
-                else:
-                    raise AssertionError("packed a disabled library")
+                expect_invalid_marker(root)
                 lib.unlink()
+                marker.unlink()
+                marker.symlink_to("../media_codecs.xml")
+                expect_invalid_marker(root)
+                marker.unlink()
+                marker.touch()
 
 
 check(["avc", "hevc", "amr"])
