@@ -18,6 +18,21 @@ use crate::resolve::ResolveResult;
 use crate::trait_lookup::{is_concrete, subst_ty};
 use crate::typeck::{FloatTy, IntTy, TyKind, TypeckResult, UintTy, UNKNOWN_FN};
 
+/// Host regression inventory for #2498. With --nocapture, each record
+/// identifies a test and call site even when tests run in parallel.
+#[cfg(feature = "host")]
+fn trace_method_fallback(kind: &str, ty: &TyKind, method: &str, span: Span) {
+    if std::env::var_os("ANYRC_TRACE_METHOD_FALLBACKS").is_none() {
+        return;
+    }
+    let thread = std::thread::current();
+    let test = thread.name().unwrap_or("<unnamed>");
+    std::eprintln!(
+        "anyrc-method\t{}\t{}\t{}\t{}\t{}..{}\t{:?}",
+        std::process::id(), test, kind, method, span.start(), span.end(), ty,
+    );
+}
+
 pub struct MirBuilder<'a> {
     interner: &'a mut Interner,
     resolve: &'a ResolveResult,
@@ -2296,6 +2311,8 @@ impl<'a> MirBuilder<'a> {
                 } else if let Some((fn_name, method_wants_mut)) =
                     self.fallback_alloc_method_call(&method_str, args)
                 {
+                    #[cfg(feature = "host")]
+                    trace_method_fallback("alloc", &inner_ty, &method_str, expr.span);
                     let recv_op = match &recv_ty {
                         TyKind::Ref(_, _) => {
                             let place = self.lower_place(recv);
@@ -2412,6 +2429,8 @@ impl<'a> MirBuilder<'a> {
                 } else if matches!(inner_ty, TyKind::Param(_)) {
                     self.unknown_instance()
                 } else {
+                    #[cfg(feature = "host")]
+                    trace_method_fallback("unit", &inner_ty, &method_str, expr.span);
                     // Fallback
                     Operand::Constant(Constant {
                         ty: TyKind::Unit,
