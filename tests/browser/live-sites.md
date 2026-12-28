@@ -298,3 +298,22 @@ base took 1042, 1156 and 991 ms for the initial document including the
 redirect. The TLS intervals were 799, 896 and 735 ms, including 110,
 103 and 75 ms in receive callbacks. The callback times overlap the
 range seen with 0.6.8104. The live runs do not establish a Maps speedup.
+
+### Signed-out Google start pages (#2523)
+
+Surf 0.6.8253 (9a953092e3), anyOS 0.6.7900 (22acbee0c433), German
+page content, 1024 × 768 display and a 900 × 544 content area. Each
+address opened in its own fresh guest. Samples are seconds after
+launch from Terminal. No form entry, consent choice or sign-in.
+
+| Address | 3 s | 5 s | 20 and 60 s |
+| --- | --- | --- | --- |
+| accounts.google.com | Blank content | Google sign-in form | Same form |
+| mail.google.com | Gmail sign-in form without logo | Logo visible | Same form with logo |
+| drive.google.com | Blank content | Drive sign-in form | Same form |
+| www.youtube.com | Grey placeholders | Search bar, empty content area | Consent notice over navigation |
+
+All three forms showed the empty email or phone field and the
+Weiter button by 5 s. The transient blank areas cleared. The YouTube
+consent actions were below the initial viewport. These samples do
+not establish whether scrolling reaches them or whether videos load.
