@@ -184,6 +184,12 @@ IMPORTS = {
     "bcrypt.dll": {
         "advapi32.dll": {"SystemFunction036"},
     },
+    "wxe-pool.exe": {"kernel32.dll": set("""
+        CreateEventW WaitForSingleObject SetEvent CloseHandle GetCurrentThreadId CreateThreadpoolWork
+        SubmitThreadpoolWork WaitForThreadpoolWorkCallbacks CloseThreadpoolWork CreateThreadpoolTimer
+        SetThreadpoolTimer IsThreadpoolTimerSet WaitForThreadpoolTimerCallbacks CloseThreadpoolTimer
+        CreateThreadpoolWait SetThreadpoolWait WaitForThreadpoolWaitCallbacks CloseThreadpoolWait
+        SetEventWhenCallbackReturns ExitProcess""".split())},
     "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
         ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
         PostQueuedCompletionStatus ReadFile WriteFile""".split())},
