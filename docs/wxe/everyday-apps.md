@@ -171,7 +171,10 @@ to New Boston with the shuttle and the balance from before departure.
 The game logged 31 warnings about `uuid` attributes in that session.
 Both launches ended with status 0.
 
-One later offline test reached departure and exited with status 0.
+#### Directory error on restart
+
+In a [later offline test](https://github.com/brianmayclone/anyos/issues/2561),
+the shuttle departed and the game exited with status 0.
 On the second launch, Endless Sky displayed a file system error while
 iterating over directories. It reported a missing file or directory
 without identifying the path. The test stopped at the error dialog
@@ -182,7 +185,15 @@ The VM discarded its temporary writes on exit. An offline comparison
 of the unchanged starting disk against the extracted ZIP matched all
 120 directories under `C:\sky` (including the root) and all 7,418 files
 (422,084,282 bytes). This does not establish which entries the game saw
-at the time of the error. The cause remains unknown.
+at the time of the error.
+
+We repeated the two launches on separate writable copies of the same
+starting disk. In the first four tests both processes exited with status
+0. In the fifth, the first process exited with status 0 and the second
+showed the same error before the menu. After the VM stopped, the game
+directory on the failed disk still matched the ZIP byte for byte, as it
+did on the first successful disk. The failing path and cause remain
+unknown.
 
 #### Display updates during flight
 
