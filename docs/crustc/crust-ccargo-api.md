@@ -338,7 +338,20 @@ Another guest program imported two variants inside a function with
 `use device::State::{Ready as Active, Count as Total}`. It constructed
 `Active` and `Total(7)` and verified that the two results added up to 17.
 The [probe](../../tools/anyrc-hosttests/tests/patterns.rs) used qualified
-names in the match arms. Aliases in patterns remain untested.
+names in the match arms.
+
+Two further guest programs used aliases in the patterns themselves.
+Matching `Idle`, `Ready` and `Count(7)` against `Active`, `Total(n)` and
+the catch-all arm gave 1, 2 and 7 respectively. Before the fix, the first
+arm handled all three inputs. A lowercase alias, `enabled`, matched
+`Flag::On` and left `Flag::Off` to the catch-all arm.
+
+Three [negative tests](../../libs/anyrc_tests/tests/05_typeck.rs) used
+enums A and B with identically named variants. In the VM, `acargo build`
+rejected A’s unit and tuple variants in patterns matching a B, and A’s
+unit variant when matching a borrowed B. Each build reported
+`expected B, found A` and exited with code 1. These checks cover known
+enum types. Unresolved types still depend on inference.
 
 The [host tests](../../tools/anyrc-hosttests/tests/number_methods.rs) also
 check unknown methods on signed integers, characters, booleans and a borrowed
