@@ -9,7 +9,7 @@ checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
 Use --case tab-drop with --kernel for a drop inside one tabbed window.
-Use --case sort-input with --kernel for real table header clicks.
+Use --case sort-input or outline-sort with --kernel for sorting and cell editing.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
 --kernel with --case amount-input to enter a valid and invalid amount.
 Use --case collection for a local fixed-grid test or --case collection-input with
@@ -281,10 +281,11 @@ def amount_input(guest):
     print("PASS guest zoom geometry and numeric text field", flush=True)
 
 
-def sort_input(guest):
+def sort_input(guest, tree=False):
     from mxe_native_arm64 import image
     image.sign_in(guest)
-    guest.enter("mxe run /probe sort-input")
+    case = "outline-sort" if tree else "sort-input"
+    guest.enter("mxe run /probe " + case)
     guest.wait(b"sort ready", 40)
     time.sleep(.8)
     guest.send("mouse_move -80 -76")
@@ -299,12 +300,29 @@ def sort_input(guest):
         guest.send("mouse_button 0")
         if step:
             guest.wait(b"sort " + step, 15)
-    if b"PASS sort-input" not in guest.wait(guest.done, 20):
-        raise RuntimeError("table sorting did not retain the secondary descriptor")
+    guest.wait(b"sort complete", 15)
     print("PASS guest header sorting, numeric order and tie breaking", flush=True)
+    time.sleep(.5)
+    guest.send("mouse_move -80 0")
+    time.sleep(.2)
+    guest.send(f"mouse_move -80 {44 if tree else 24}")
+    time.sleep(.3)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    guest.wait(b"row selected", 15)
+    guest.key("down")
+    guest.wait(b"row keyboard", 15)
+    guest.key("ret")
+    time.sleep(.45)
+    guest.enter("oak")
+    if f"PASS {case}".encode() not in guest.wait(guest.done, 20):
+        raise RuntimeError(f"cell edit failed after sorting in {case}")
+    print(f"PASS guest {case} keyboard selection and cell editing", flush=True)
 
 
-GUEST_CASES = {"tab-drop": lambda guest: window_input(guest, same_window=True),
+GUEST_CASES = {"outline-sort": lambda guest: sort_input(guest, tree=True),
+               "tab-drop": lambda guest: window_input(guest, same_window=True),
                "sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}
 

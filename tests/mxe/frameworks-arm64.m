@@ -212,15 +212,37 @@ static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
     return done();
 }
 
-@interface SortSource : NSObject <NSTableViewDataSource>
-@property (copy) NSArray<NSDictionary *> *rows;
+@interface SortSource : NSObject <NSTableViewDataSource, NSOutlineViewDataSource>
+@property (copy) NSArray<NSMutableDictionary *> *rows;
 @property (copy) NSArray<NSSortDescriptor *> *previous;
-@property NSInteger changes;
+@property NSInteger changes, edits;
 @end
 @implementation SortSource
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return self.rows.count; }
 - (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     return self.rows[row][column.identifier];
+}
+- (void)tableView:(NSTableView *)table setObjectValue:(id)value forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    self.rows[row][column.identifier] = value;
+    self.edits++;
+}
+- (NSInteger)outlineView:(NSOutlineView *)outline numberOfChildrenOfItem:(id)item {
+    return !item ? 1 : [item isEqual:@"Samples"] ? self.rows.count : 0;
+}
+- (BOOL)outlineView:(NSOutlineView *)outline isItemExpandable:(id)item { return [item isEqual:@"Samples"]; }
+- (id)outlineView:(NSOutlineView *)outline child:(NSInteger)index ofItem:(id)item {
+    return item ? self.rows[index] : @"Samples";
+}
+- (id)outlineView:(NSOutlineView *)outline objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
+    if ([item isEqual:@"Samples"]) return [column.identifier isEqual:@"Name"] ? item : nil;
+    return item[column.identifier];
+}
+- (void)outlineView:(NSOutlineView *)outline setObjectValue:(id)value forTableColumn:(NSTableColumn *)column byItem:(id)item {
+    item[column.identifier] = value;
+    self.edits++;
+}
+- (void)outlineView:(NSOutlineView *)outline sortDescriptorsDidChange:(NSArray *)old {
+    [self tableView:outline sortDescriptorsDidChange:old];
 }
 - (void)tableView:(NSTableView *)table sortDescriptorsDidChange:(NSArray *)old {
     self.previous = old;
@@ -230,26 +252,32 @@ static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
 }
 @end
 
-static int sortInput(void) {
+static int sortInput(BOOL tree) {
     [NSApplication sharedApplication];
     NSRect frame = NSMakeRect(0, 0, 320, 180);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
     SortSource *source = [SortSource new];
-    source.rows = @[@{@"Name":@"C", @"Count":@2}, @{@"Name":@"A", @"Count":@10},
-                    @{@"Name":@"B", @"Count":@2}];
-    NSTableView *table = [[NSTableView alloc] initWithFrame:frame];
+    source.rows = @[@{@"Name":@"C", @"Count":@2}.mutableCopy, @{@"Name":@"A", @"Count":@10}.mutableCopy,
+                    @{@"Name":@"B", @"Count":@2}.mutableCopy];
+    NSOutlineView *outline = tree ? [[NSOutlineView alloc] initWithFrame:frame] : nil;
+    NSTableView *table = outline ?: [[NSTableView alloc] initWithFrame:frame];
+    table.rowHeight = 20;
+    table.intercellSpacing = NSZeroSize;
     for (NSString *key in @[@"Name", @"Count"]) {
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:key];
         column.title = key;
         column.width = 160;
+        column.editable = [key isEqual:@"Name"];
         column.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:key ascending:YES];
         [table addTableColumn:column];
     }
+    outline.outlineTableColumn = table.tableColumns.firstObject;
     table.dataSource = source;
     [window.contentView addSubview:table];
     [table reloadData];
+    if (tree) [outline expandItem:[outline itemAtRow:0]];
     NSRect screen = NSScreen.mainScreen.frame;
     [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 160, NSMidY(screen) + 118)];
     [window makeKeyAndOrderFront:nil];
@@ -268,6 +296,13 @@ static int sortInput(void) {
     if (!awaitInput("sort numeric", ^BOOL{ return source.changes == 4; })) return 206;
     if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"C",@"B"]] ||
         table.sortDescriptors.firstObject.ascending || table.sortDescriptors.count != 2) return 207;
+    NSInteger first = tree ? 1 : 0;
+    if (!awaitInput("sort complete", ^BOOL{ return table.selectedRow == first; })) return 208;
+    if (!awaitInput("row selected", ^BOOL{ return table.selectedRow == first + 1; })) return 209;
+    if (tree && [outline itemAtRow:table.selectedRow] != source.rows[1]) return 210;
+    if (!awaitInput("row keyboard", ^BOOL{ return source.edits == 1; })) return 211;
+    if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"oak",@"B"]] ||
+        ![source.rows[1][@"Count"] isEqual:@2]) return 212;
     [window close];
     return 0;
 }
@@ -981,7 +1016,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "panel-input")) result = panelInput();
         if (!strcmp(argv[1], "window-input")) result = windowInput(NO);
         if (!strcmp(argv[1], "tab-drop")) result = windowInput(YES);
-        if (!strcmp(argv[1], "sort-input")) result = sortInput();
+        if (!strcmp(argv[1], "sort-input")) result = sortInput(NO);
+        if (!strcmp(argv[1], "outline-sort")) result = sortInput(YES);
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
