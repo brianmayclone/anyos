@@ -9,13 +9,36 @@ typedef struct { NSUInteger width, height, depth; } Extent;
 typedef struct { NSUInteger x,y,z; Extent size; } Box;
 @interface MTLTextureDescriptor : NSObject
 + (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m;
-@property NSUInteger usage, textureType, sampleCount, storageMode;
+@property NSUInteger usage, textureType, sampleCount, storageMode, depth, mipmapLevelCount;
 @end
 @interface MTLRenderPassDescriptor : NSObject
 + (id)renderPassDescriptor;
 @property (readonly) NSArray *colorAttachments;
 @end
+typedef struct { NSUInteger size, align; } HeapSize;
+@interface MTLHeapDescriptor : NSObject
+@property NSUInteger type, size, storageMode;
+@end
 @protocol Metal <NSObject>
+- (HeapSize)heapTextureSizeAndAlignWithDescriptor:(id)d;
+- (id)newHeapWithDescriptor:(id)d;
+- (NSUInteger)usedSize;
+- (NSUInteger)heapOffset;
+- (NSUInteger)bufferBytesPerRow;
+- (id)newTextureWithDescriptor:(id)d offset:(NSUInteger)o;
+- (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o offset:(NSUInteger)b;
+- (NSUInteger)mipmapLevelCount;
+- (id)blitCommandEncoder;
+- (void)generateMipmapsForTexture:(id)t;
+- (void)setMipFilter:(NSUInteger)f;
+- (void)setMinFilter:(NSUInteger)f;
+- (void)setMagFilter:(NSUInteger)f;
+- (id)newSamplerStateWithDescriptor:(id)d;
+- (void)setSamplerState:(id)s atIndex:(NSUInteger)i;
+- (void)replaceRegion:(Box)r mipmapLevel:(NSUInteger)l slice:(NSUInteger)s withBytes:(const void *)p
+          bytesPerRow:(NSUInteger)n bytesPerImage:(NSUInteger)b;
+- (void)getBytes:(void *)p bytesPerRow:(NSUInteger)n bytesPerImage:(NSUInteger)b
+      fromRegion:(Box)r mipmapLevel:(NSUInteger)l slice:(NSUInteger)s;
 - (id)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e;
 - (id)newFunctionWithName:(NSString *)name;
 - (id)newComputePipelineStateWithFunction:(id)f error:(NSError **)e;
@@ -58,6 +81,22 @@ static const Box box = {0,0,0,{Width,Height,1}};
 static NSString *const source = @R"(
 #include <metal_stdlib>
 using namespace metal;
+kernel void convertCube(texture3d<float, access::read> src [[texture(0)]],
+                        texture3d<float, access::write> dst [[texture(1)]],
+                        uint3 p [[thread_position_in_grid]]) {
+    dst.write(src.read(p).bgra, p);
+}
+kernel void sampleCube(texture3d<float> lut [[texture(0)]], sampler filter [[sampler(0)]],
+                       device float4 *result [[buffer(0)]], uint3 p [[thread_position_in_grid]]) {
+    float3 coord = (float3(p) + 1.0f) * 0.25f;
+    result[p.x + 3*p.y + 9*p.z] = lut.sample(filter, coord, level(0));
+    if (p.x < 2 && p.y < 2 && p.z < 2) {
+        // At the clamped edges, level 0 would return different values.
+        result[27 + p.x + 2*p.y + 4*p.z] = lut.sample(filter, float3(p), level(1));
+    }
+    if (p.x + p.y + p.z == 0)
+        result[35] = lut.sample(filter, float3(0.125f), level(2));
+}
 kernel void mirror(texture2d<float, access::read> src [[texture(0)]],
                    texture2d<float, access::write> dst [[texture(1)]],
                    device float4 *seen [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
@@ -177,6 +216,156 @@ static int compute(M device, M queue, M pipeline, M adjust, unsigned format, BOO
     return 0;
 }
 
+static int placement(M device, M queue, M adjust, unsigned format, const char *name) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                  width:Width height:Height mipmapped:NO];
+    d.usage = 3;
+    HeapSize layout = [device heapTextureSizeAndAlignWithDescriptor:d];
+    CHECK(layout.align && layout.size);
+    MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
+    desc.type = 1;
+    desc.storageMode = 0;
+    desc.size = layout.align + layout.size;
+    M heap = [device newHeapWithDescriptor:desc];
+    M image = [heap newTextureWithDescriptor:d offset:layout.align];
+    M alias = [heap newBufferWithLength:layout.size options:0 offset:layout.align];
+    M guard = [heap newBufferWithLength:layout.align options:0 offset:0];
+    CHECK(image && [alias contents] && [guard contents] && [heap usedSize] == desc.size);
+    CHECK([image heapOffset] == layout.align && [alias heapOffset] == layout.align);
+    NSUInteger row = [image bufferBytesPerRow];
+    unsigned bytes = stride(format);
+    CHECK(row >= Width*bytes && row*Height <= layout.size);
+    uint8_t *backing = [alias contents];
+    memset(backing,0x33,layout.size);
+    memset([guard contents],0x55,layout.align);
+    Pixel reference[Pixels];
+    for (unsigned i = 0; i < Pixels; i++) {
+        // Keep a low mantissa bit in the 32-bit case that half would lose.
+        float fine = format == RGBA32F ? 1.0f/65536 : 0;
+        reference[i] = (Pixel){-1.0f-i/128.0f-fine,0.25f,2.0f+i/64.0f+fine,1};
+        pack(backing + (i/Width)*row + (i%Width)*bytes,format,reference[i]);
+    }
+    M seen = [device newBufferWithLength:(Pixels+1)*sizeof(Pixel) options:0];
+    CHECK([seen contents]);
+    memset([seen contents],0xff,(Pixels+1)*sizeof(Pixel));
+    M commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:adjust];
+    [enc setTexture:image atIndex:0];
+    [enc setBuffer:seen offset:0 atIndex:0];
+    [enc dispatchThreads:box.size threadsPerThreadgroup:(Extent){8,4,1}];
+    [enc endEncoding];
+    CHECK(complete(commands));
+    CHECK(!memcmp([seen contents],reference,sizeof reference));
+    CHECK(((uint32_t *)[seen contents])[Pixels*4] == UINT32_MAX);
+    for (unsigned i = 0; i < Pixels; i++) {
+        Pixel p = reference[i];
+        uint8_t wanted[16];
+        pack(wanted,format,(Pixel){p.b,p.g,p.r,p.a});
+        CHECK(!memcmp(backing + (i/Width)*row + (i%Width)*bytes,wanted,bytes));
+    }
+    for (NSUInteger i = 0; i < layout.size; i++) {
+        if (i/row >= Height || i%row >= Width*bytes) CHECK(backing[i] == 0x33);
+    }
+    for (NSUInteger i = 0; i < layout.align; i++) CHECK(((uint8_t *)[guard contents])[i] == 0x55);
+    printf("PASS placement alias %s CPU buffer to GPU read_write to CPU buffer, 128 pixels and guards\n",name);
+    return 0;
+}
+
+// Every component is linear in each axis separately. This gives an exact
+// CPU reference at the center of each 2x2x2 block and at the cube center.
+static Pixel colorAt(float x, float y, float z) {
+    return (Pixel){1.0f+z/4, y/2-0.25f, x/4-0.5f, 0.125f+x*y*z/64};
+}
+
+static int cube(M device, M queue, M library, unsigned format, const char *name) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                  width:4 height:4 mipmapped:NO];
+    d.textureType = 7; // MTLTextureType3D
+    d.depth = 4;
+    d.usage = 1;
+    M src = [device newTextureWithDescriptor:d];
+    d.mipmapLevelCount = 3;
+    d.usage = 3;
+    HeapSize layout = [device heapTextureSizeAndAlignWithDescriptor:d];
+    MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
+    desc.storageMode = 0;
+    desc.size = layout.size;
+    M heap = [device newHeapWithDescriptor:desc];
+    M dst = [heap newTextureWithDescriptor:d];
+    CHECK(src && dst && [dst mipmapLevelCount] == 3 && [heap usedSize] == layout.size);
+
+    const unsigned bytes = stride(format), row = 5*bytes, plane = 5*row;
+    uint8_t input[4*5*5*16], output[sizeof input], expected[sizeof input];
+    memset(input,0x55,sizeof input);
+    for (unsigned z = 0; z < 4; z++) for (unsigned y = 0; y < 4; y++) for (unsigned x = 0; x < 4; x++) {
+        Pixel p = colorAt(x,y,z);
+        pack(input + z*plane + y*row + x*bytes,format,(Pixel){p.b,p.g,p.r,p.a});
+    }
+    [src replaceRegion:(Box){0,0,0,{4,4,4}} mipmapLevel:0 slice:0
+             withBytes:input bytesPerRow:row bytesPerImage:plane];
+
+    NSError *error = nil;
+    M convert = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"convertCube"] error:&error];
+    M sample = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"sampleCube"] error:&error];
+    M config = [NSClassFromString(@"MTLSamplerDescriptor") new];
+    [config setMipFilter:1];
+    [config setMinFilter:1];
+    [config setMagFilter:1];
+    M sampler = [device newSamplerStateWithDescriptor:config];
+    M result = [device newBufferWithLength:37*sizeof(Pixel) options:0];
+    CHECK(convert && sample && sampler && [result contents]);
+    memset([result contents],0xff,37*sizeof(Pixel));
+    M commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:convert];
+    [enc setTexture:src atIndex:0];
+    [enc setTexture:dst atIndex:1];
+    [enc dispatchThreads:(Extent){4,4,4} threadsPerThreadgroup:(Extent){2,2,2}];
+    [enc endEncoding];
+    enc = [commands blitCommandEncoder];
+    [enc generateMipmapsForTexture:dst];
+    [enc endEncoding];
+    enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:sample];
+    [enc setTexture:dst atIndex:0];
+    [enc setSamplerState:sampler atIndex:0];
+    [enc setBuffer:result offset:0 atIndex:0];
+    [enc dispatchThreads:(Extent){3,3,3} threadsPerThreadgroup:(Extent){3,1,1}];
+    [enc endEncoding];
+    CHECK(complete(commands));
+
+    for (unsigned level = 0; level < 3; level++) {
+        unsigned side = 4 >> level, step = 1 << level;
+        float center = (step-1)*0.5f;
+        memset(output,0x5a,sizeof output);
+        memset(expected,0x5a,sizeof expected);
+        [dst getBytes:output bytesPerRow:row bytesPerImage:plane
+           fromRegion:(Box){0,0,0,{side,side,side}} mipmapLevel:level slice:0];
+        for (unsigned z = 0; z < side; z++) for (unsigned y = 0; y < side; y++)
+            for (unsigned x = 0; x < side; x++)
+                pack(expected + z*plane + y*row + x*bytes,format,
+                     colorAt(x*step+center, y*step+center, z*step+center));
+        // Include padding between rows and planes in the comparison.
+        if (memcmp(output,expected,sizeof output)) {
+            fprintf(stderr, "%s cube mismatch at level %u\n",name,level);
+            return 1;
+        }
+    }
+    const Pixel *samples = [result contents];
+    for (unsigned z = 0; z < 3; z++) for (unsigned y = 0; y < 3; y++) for (unsigned x = 0; x < 3; x++) {
+        Pixel p = colorAt(x+0.5f,y+0.5f,z+0.5f);
+        CHECK(!memcmp(samples + x + 3*y + 9*z,&p,sizeof p));
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        Pixel p = colorAt(0.5f + 2*(i&1),0.5f + (i&2),0.5f + (i>>2)*2);
+        CHECK(!memcmp(samples+27+i,&p,sizeof p));
+    }
+    Pixel center = colorAt(1.5f,1.5f,1.5f);
+    CHECK(!memcmp(samples+35,&center,sizeof center));
+    for (unsigned i = 36*4; i < 37*4; i++) CHECK(((uint32_t *)samples)[i] == UINT32_MAX);
+    printf("PASS 3D LUT %s 27 trilinear and 9 explicit mip samples, 73 voxels across 3 mip levels with padding\n",name);
+    return 0;
+}
+
 static int render(M device, M queue, M lib, unsigned samples) {
     M config = [NSClassFromString(@"MTLRenderPipelineDescriptor") new];
     [config setVertexFunction:[lib newFunctionWithName:@"square"]];
@@ -248,6 +437,10 @@ int main(void) {
         status |= compute(device, queue, pipeline, adjust, BGR10A2, YES, "BGR10A2View");
         printf("BGRA10_XR format 552 available=%d\n", texture(device,BGRA10XR,3,1) != nil);
         fflush(stdout);
+        status |= placement(device,queue,adjust,RGBA16F,"RGBA16Float");
+        status |= placement(device,queue,adjust,RGBA32F,"RGBA32Float");
+        status |= cube(device,queue,lib,RGBA16F,"RGBA16Float");
+        status |= cube(device,queue,lib,RGBA32F,"RGBA32Float");
         status |= render(device, queue, lib, 1);
         status |= render(device, queue, lib, 4);
         return status;
