@@ -408,9 +408,12 @@ static __declspec(noinline) void inner(void) {
 }
 static __declspec(noinline) void direct(void) {
     static volatile U passes;
+    scratch.raw[0x300] = scratch.raw[1231] = 0x5a;
     RtlCaptureContext(&caller);
     if (!passes++) inner();
     CHECK(passes == 2 && cleaned == 1);
+    // Free Pascal reserves less than a whole CONTEXT.
+    CHECK(scratch.raw[0x300] == 0x5a && scratch.raw[1231] == 0x5a);
 }
 
 void start(void) {
