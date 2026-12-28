@@ -62,8 +62,8 @@ enum {
   DEFAULT_PALETTE = 15,
   DEFAULT_BITMAP = 21,
   STOCK = 22,
-  OBJECTS = 1024,
-  DCS = 128,
+  OBJECTS = 4096, // a power of two, like DCS: handles hold the place in the table
+  DCS = 1024,
   SURFACES = 1024, // windows of a process with a picture
   MAX_EDGE = 8192,
   MAX_PIXELS = 64 * 1024 * 1024
@@ -176,7 +176,7 @@ static Object *make(unsigned kind) {
     if (o->kind)
       continue;
     *o = (Object){.kind = kind,
-                  .id = 0x10000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0xffffu) << 10) |
+                  .id = 0x10000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0x3fffu) * OBJECTS) |
                         (unsigned)i};
     return o;
   }
@@ -784,7 +784,7 @@ EXPORT Handle CreateCompatibleDC(Handle source) {
     if (!__atomic_compare_exchange_n(&context_used[i], &empty, 1, 0,
                                      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
       continue;
-    Handle id = 0x20000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0xffffu) << 7) | i;
+    Handle id = 0x20000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0x1fffu) * DCS) | i;
     initialize(&contexts[i], id, stock(DEFAULT_BITMAP));
     return id;
   }
