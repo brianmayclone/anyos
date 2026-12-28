@@ -89,8 +89,16 @@ pub struct ContainerQuery {
 #[derive(Clone)]
 pub struct MediaQuery(pub(crate) MediaExpr);
 
+/// Output device for a single evaluation. A sheet can serve both layouts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Medium {
+    Screen,
+    Print,
+}
+
 #[derive(Clone)]
 pub enum MediaExpr {
+    Medium(Medium),
     Known(bool),
     Unknown,
     Not(Box<MediaExpr>),
