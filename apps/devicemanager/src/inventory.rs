@@ -253,7 +253,8 @@ fn hardware(devices: &mut Vec<Device>) {
         let name = if (u.vendor, u.product) == (0x06cb, 0x00bd) {
             String::from(t("Synaptics fingerprint reader", "Synaptics-Fingerabdruckleser"))
         } else if u.name.is_empty() {
-            format!("USB {:04X}:{:04X}", u.vendor, u.product)
+            let (english, german) = names::usb_role(u.class);
+            format!("{} · {:04X}:{:04X}", t(english, german), u.vendor, u.product)
         } else {
             u.name
         };

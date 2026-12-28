@@ -110,6 +110,27 @@ pub fn role(class: [u8; 3]) -> (&'static str, &'static str) {
     }
 }
 
+/// The same for one interface of a USB device that tells no name
+pub fn usb_role(class: [u8; 3]) -> (&'static str, &'static str) {
+    match (class[0], class[1], class[2]) {
+        (1, ..) => ("USB sound device", "USB-Audiogerät"),
+        (2, 2, 0..=6) => ("USB serial port", "Serielle USB-Schnittstelle"),
+        (2 | 10, ..) => ("USB network adapter", "USB-Netzwerkadapter"),
+        (3, 1, 1) => ("USB keyboard", "USB-Tastatur"),
+        (3, 1, 2) => ("USB mouse", "USB-Maus"),
+        (3, ..) => ("USB input device", "USB-Eingabegerät"),
+        (6, ..) => ("USB camera or phone", "USB-Kamera oder Telefon"),
+        (7, ..) => ("USB printer", "USB-Drucker"),
+        (8, ..) => ("USB drive", "USB-Laufwerk"),
+        (9, ..) => ("USB hub", "USB-Hub"),
+        (11, ..) => ("USB smart card reader", "USB-Chipkartenleser"),
+        (14, ..) => ("USB camera", "USB-Kamera"),
+        (0xe0, 1, 1) => ("Bluetooth adapter", "Bluetooth-Adapter"),
+        (0xe0, ..) => ("USB radio device", "USB-Funkgerät"),
+        _ => ("USB device", "USB-Gerät"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +146,8 @@ mod tests {
         assert_eq!(role([0x0c, 3, 0x30]).0, "USB 3 controller (xHCI)");
         assert_eq!(role([8, 6, 0]).1, "Speicherschutz für Geräte (IOMMU)");
         assert_eq!(role([2, 0, 0]).0, "network adapter (cable)");
+        assert_eq!(usb_role([3, 1, 1]).1, "USB-Tastatur");
+        assert_eq!(usb_role([0xff, 0, 0]).0, "USB device");
     }
 
     #[test]
