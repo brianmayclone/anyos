@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Linux users can start [Bubblewrap](https://github.com/brianmayclone/anyos/issues/2481) with an empty root (`--tmpfs /`). In a private user namespace, LXE can mount a temporary file system over an existing mount when there are no other mounts below it.
+
 - [Mines for Windows](docs/wxe/everyday-apps.md#additional-applications-and-games) restored the uncovered cells and a flag after saving, restarting and loading under WXE (#2550).
 
 - [Fifteen](docs/wxe/everyday-apps.md#additional-applications-and-games) for Windows ran under WXE in an offline VM. Reloading a saved puzzle after restarting the game preserved undo and redo (#2547).
