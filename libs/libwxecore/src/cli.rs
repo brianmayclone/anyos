@@ -1,6 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::{fs, print, println, process};
+use anyos_std::{eprintln, fs, print, println, process};
 
 use crate::config::WxeConfig;
 
@@ -10,21 +10,22 @@ macro_rules! log_ok {
     };
 }
 
+// What goes wrong is for the user, not for the next program of a pipeline.
 macro_rules! log_warn {
     ($($arg:tt)*) => {
-        println!("[WARN]\t{}", alloc::format!($($arg)*))
+        eprintln!("[WARN]\t{}", alloc::format!($($arg)*))
     };
 }
 
 macro_rules! log_error {
     ($($arg:tt)*) => {
-        println!("[ERROR]\t{}", alloc::format!($($arg)*))
+        eprintln!("[ERROR]\t{}", alloc::format!($($arg)*))
     };
 }
 
 macro_rules! log_fatal {
     ($($arg:tt)*) => {
-        println!("[FATAL]\t{}", alloc::format!($($arg)*))
+        eprintln!("[FATAL]\t{}", alloc::format!($($arg)*))
     };
 }
 
