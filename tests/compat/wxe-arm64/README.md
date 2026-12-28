@@ -18,13 +18,19 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
-The ARM64 builder also compiles nineteen unchanged Windows C probes from
+The ARM64 builder also compiles twenty-three unchanged Windows C probes from
 the parent directory. Select one or more with `image.py --shared`.
 Each requires exit code zero. This group passed on the ARM64 desktop.
 
 ```sh
-python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel editlines combo tabs loopwakes timerthread messagelimit focus messagerect
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel editlines combo tabs loopwakes timerthread messagelimit focus messagerect gdipquality gdipshapes gdiptext gdipwindow
 ```
+
+The four shared GDI+ probes cover quality settings, paths and gradients,
+text layout and window graphics. The separate windows_gdip_codecs.c
+probe assumes exact pixel round trips for every advertised encoder. On
+ARM64 its check 12 fails for JPEG. The native gdiplus probe checks JPEG
+with a per-channel tolerance and requires exact BMP and PNG pixels.
 
 The focus probe checks the order of WM_KILLFOCUS and WM_SETFOCUS,
 repeated requests, redirection and destruction during a callback. ARM64

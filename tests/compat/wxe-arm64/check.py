@@ -221,6 +221,74 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-gdipquality.exe": {
+        "gdiplus.dll": set("""
+            GdipBitmapGetPixel GdipBitmapLockBits GdipBitmapSetPixel GdipBitmapUnlockBits
+            GdipCreateBitmapFromHBITMAP GdipCreateBitmapFromScan0 GdipCreateFromHDC
+            GdipCreateHBITMAPFromBitmap GdipCreateImageAttributes GdipCreateSolidFill GdipDeleteBrush
+            GdipDeleteGraphics GdipDisposeImage GdipDisposeImageAttributes GdipDrawImageI
+            GdipDrawImageRect GdipDrawImageRectI GdipDrawImageRectRect GdipDrawImageRectRectI
+            GdipFillEllipseI GdipFillRectangleI GdipGetCompositingQuality GdipGetDC
+            GdipGetImageDimension GdipGetImageEncoders GdipGetImageEncodersSize
+            GdipGetImageGraphicsContext GdipGetImagePixelFormat GdipGetImageType GdipGetSmoothingMode
+            GdipLoadImageFromFile GdipLoadImageFromStream GdipReleaseDC GdipSaveImageToFile
+            GdipSaveImageToStream GdipSetCompositingMode GdipSetCompositingQuality
+            GdipSetImageAttributesColorKeys GdipSetImageAttributesColorMatrix GdipSetInterpolationMode
+            GdipSetPixelOffsetMode GdipSetSmoothingMode GdiplusShutdown GdiplusStartup""".split()),
+        "gdi32.dll": set("""
+            CreateCompatibleDC CreateDIBSection DeleteDC DeleteObject GetObjectA GetPixel GetTextColor
+            SelectObject SetPixel SetTextColor""".split()),
+        "ole32.dll": set("""
+            CreateStreamOnHGlobal""".split()),
+        "kernel32.dll": set("""
+            DeleteFileW ExitProcess GetTempFileNameW GetTempPathW""".split()),
+    },
+    "wxe-gdipshapes.exe": {
+        "gdiplus.dll": set("""
+            GdipAddPathEllipse GdipAddPathLine GdipAddPathRectangleI GdipBitmapGetPixel
+            GdipBitmapLockBits GdipBitmapSetPixel GdipBitmapSetResolution GdipBitmapUnlockBits
+            GdipCloneBitmapAreaI GdipClosePathFigure GdipCombineRegionPath GdipCreateBitmapFromScan0
+            GdipCreateHatchBrush GdipCreateImageAttributes GdipCreateLineBrushFromRect GdipCreateMatrix2
+            GdipCreatePath GdipCreatePathGradientFromPath GdipCreatePen1 GdipCreateRegionRect
+            GdipCreateSolidFill GdipCreateTexture GdipDeleteBrush GdipDeleteGraphics GdipDeleteMatrix
+            GdipDeletePath GdipDeletePen GdipDeleteRegion GdipDisposeImage GdipDisposeImageAttributes
+            GdipDrawImagePoints GdipDrawImageRectI GdipDrawImageRectRectI GdipDrawLineI
+            GdipDrawRectangleI GdipFillPath GdipFillRectangle GdipFillRectangleI GdipFillRegion
+            GdipGetImageGraphicsContext GdipGetImageHorizontalResolution GdipGetPathWorldBounds
+            GdipGetPointCount GdipGetRegionScansCount GdipGetVisibleClipBounds GdipGraphicsClear
+            GdipImageRotateFlip GdipResetClip GdipRestoreGraphics GdipRotateWorldTransform
+            GdipSaveGraphics GdipScaleWorldTransform GdipSetClipPath GdipSetClipRectI
+            GdipSetImageAttributesWrapMode GdipSetPathGradientCenterColor GdipSetPenDashStyle
+            GdipSetPixelOffsetMode GdipSetSmoothingMode GdipTransformPath GdipTranslateWorldTransform
+            GdiplusStartup""".split()),
+        "kernel32.dll": set("""
+            ExitProcess""".split()),
+    },
+    "wxe-gdiptext.exe": {
+        "gdiplus.dll": set("""
+            GdipCreateFont GdipCreateFontFamilyFromName GdipCreateFontFromLogfontW GdipCreateFromHDC
+            GdipCreateSolidFill GdipCreateStringFormat GdipDeleteFont GdipDeleteFontFamily
+            GdipDeleteGraphics GdipDeleteStringFormat GdipDrawString GdipGetEmHeight GdipGetFamily
+            GdipGetFamilyName GdipGetFontHeightGivenDPI GdipGetFontSize GdipGetFontStyle
+            GdipGetGenericFontFamilySansSerif GdipGetLineSpacing GdipGetLogFontW
+            GdipGetStringFormatAlign GdipMeasureString GdipSetStringFormatAlign
+            GdipStringFormatGetGenericTypographic GdiplusStartup""".split()),
+        "gdi32.dll": set("""
+            CreateCompatibleDC CreateDIBSection GdiFlush SelectObject""".split()),
+        "kernel32.dll": set("""
+            ExitProcess""".split()),
+    },
+    "wxe-gdipwindow.exe": {
+        "gdiplus.dll": set("""
+            GdipCreateFromHDC GdipCreateFromHWND GdipCreateFromHWNDICM GdipCreateSolidFill
+            GdipDeleteGraphics GdipFillRectangleI GdipGetDpiX GdipGetDpiY GdiplusStartup""".split()),
+        "user32.dll": set("""
+            CreateWindowExW DestroyWindow GetDC ReleaseDC""".split()),
+        "gdi32.dll": set("""
+            GetDeviceCaps""".split()),
+        "kernel32.dll": set("""
+            ExitProcess""".split()),
+    },
     "wxe-focus.exe": {
         "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
         "user32.dll": set("""
