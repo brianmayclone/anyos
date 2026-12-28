@@ -2,6 +2,14 @@
 mod common;
 
 common::runs! {
+    mutable_local_through_binding = 1, r#"
+        use core::mem::MaybeUninit;
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut x = MaybeUninit::<u8>::uninit();
+            let p = &mut x;
+            p.write(1u8);
+            unsafe { *(&x as *const MaybeUninit<u8> as *const u8) as u32 }
+        }"#;
     mutable_slot = 7, r#"
         use core::mem::MaybeUninit;
         fn store(p: &mut MaybeUninit<u8>) {
@@ -45,6 +53,10 @@ fn shared_reference_cannot_be_reborrowed_as_mutable() {
         emit: EmitKind::Obj,
         ..Default::default()
     };
+    let invalid = "use core::mem::MaybeUninit; fn f() { let x = MaybeUninit::<u8>::uninit(); let p = &mut x; p.write(1u8); }";
+    let errors = compile(invalid, &opts.input, &opts).expect_err("immutable local accepted");
+    assert!(errors.iter().any(|e| e.message.contains("cannot write to an immutable binding")));
+
     for source in [
         "use core::mem::MaybeUninit; fn f(p: &MaybeUninit<u8>) { let q = &mut *p; q.write(7u8); }",
         "fn f(b: &[u8]) { let q = &mut *b; let a: &mut [u8; 2] = q.try_into().unwrap(); }",
