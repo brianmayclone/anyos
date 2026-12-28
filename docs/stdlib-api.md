@@ -160,7 +160,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `kill` | `fn kill(tid: u32) -> u32` | Kill a thread (SIGKILL). Returns 0 on success. |
 | `send_signal` | `fn send_signal(tid: u32, sig: u32) -> u32` | Send a specific signal to a thread. Returns 0 on success. |
 | `getargs` | `fn getargs(buf: &mut [u8]) -> usize` | Get raw command-line arguments (includes argv[0]). A buffer of `ARGS_MAX` bytes holds every command line; starting a program with a longer one fails. |
-| `args` | `fn args(buf: &mut [u8; 256]) -> &str` | Get arguments, skipping program name. Handles quoted argv[0] for paths with spaces (e.g. `"/Applications/My App.app" file.md`). |
+| `args` | `fn args(buf: &mut [u8]) -> &str` | Get arguments, skipping program name. Handles quoted argv[0] for paths with spaces (e.g. `"/Applications/My App.app" file.md`). |
 | `thread_create` | `fn thread_create(entry: fn(), stack_top: usize, name: &str) -> u32` | Create a new thread. Returns TID. |
 | `thread_create_with_priority` | `fn thread_create_with_priority(entry: fn(), stack_top: usize, name: &str, priority: u8) -> u32` | Create thread with priority. |
 | `set_priority` | `fn set_priority(tid: u32, priority: u8) -> u32` | Set thread priority (0=highest, 255=lowest). |
@@ -969,7 +969,7 @@ Parse a raw argument string. `opts_with_values` lists flags that expect a value.
 use anyos_std::args;
 
 fn main() {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut buf);
     let parsed = args::parse(raw, b"o"); // -o takes a value
 
