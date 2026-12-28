@@ -1105,6 +1105,9 @@ fn sample(dynamic: bool) -> bool {
     };
     if let Some(data) = status {
         let now = super::pit::real_ms_since_boot();
+        // Some firmware has several adapters and reports only one of them. So the
+        // battery must be in use as well (bit 0 of its state).
+        super::power::set_on_battery(data[2] == 0 && data[3] <= 7 && data[3] & 1 != 0);
         *POWER.lock() = Some((now, data));
     }
     stalled

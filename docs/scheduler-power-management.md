@@ -160,6 +160,8 @@ Profiles:
 
 Behavior:
 
+- On battery, `Balanced` leans further towards energy on processors that choose
+  their clock themselves. The highest clock stays available for longer work.
 - Intel HWP writes `MSR_HWP_REQUEST` with min/max ratio and EPP-style profile
   hints.
 - Intel legacy writes a fixed ratio to `MSR_PERF_CTL` when HWP is unavailable:

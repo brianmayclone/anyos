@@ -67,6 +67,8 @@ static MAX_FREQ_MHZ: AtomicU32 = AtomicU32::new(0);
 static BASE_FREQ_MHZ: AtomicU32 = AtomicU32::new(0);
 static MAX_CSTATE: AtomicU32 = AtomicU32::new(1); // default C1
 static ACTIVE_PROFILE: AtomicU32 = AtomicU32::new(PowerProfile::Balanced as u32);
+/// The computer runs on its battery.
+static ON_BATTERY: AtomicBool = AtomicBool::new(false);
 static DRIVER_KIND: AtomicU32 = AtomicU32::new(0);
 static PROFILE_GENERATION: AtomicU32 = AtomicU32::new(1);
 static PER_CPU_PROFILE_GENERATION: [AtomicU32; MAX_CPUS] = {
@@ -291,29 +293,52 @@ pub fn set_profile_id(profile_id: u32) -> bool {
     apply_profile_on_current_cpu()
 }
 
+/// The power adapter was connected or disconnected. Unknown counts as connected.
+pub(super) fn set_on_battery(on: bool) {
+    if ON_BATTERY.swap(on, Ordering::Relaxed) != on {
+        PROFILE_GENERATION.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// How much a processor that chooses its own clock leans towards energy (255)
+/// instead of speed (0). On battery, the balanced profile still reaches the
+/// highest clock, but only for work that lasts.
+fn preference(profile: PowerProfile, on_battery: bool) -> u64 {
+    match profile {
+        PowerProfile::PowerSaver => 0xC0,
+        PowerProfile::Balanced if on_battery => 0xC0,
+        PowerProfile::Balanced => 0x80,
+        PowerProfile::Performance => 0,
+    }
+}
+
 pub fn apply_profile_on_current_cpu() -> bool {
+    // Before the settings: a change meanwhile is applied with the next look.
+    let generation = PROFILE_GENERATION.load(Ordering::Acquire);
+    let on_battery = ON_BATTERY.load(Ordering::Relaxed);
     let profile = PowerProfile::from_u32(ACTIVE_PROFILE.load(Ordering::Relaxed))
         .unwrap_or(PowerProfile::Balanced);
 
     if HAS_HWP.load(Ordering::Relaxed) && ACTIVE_CONTROL_OK.load(Ordering::Relaxed) {
-        intel::apply_hwp_profile(profile);
-        mark_current_cpu_profile_synced();
+        intel::apply_hwp_profile(profile, on_battery);
+        mark_current_cpu_profile_synced(generation);
         return true;
     }
     if IS_AMD.load(Ordering::Relaxed) && !IS_HYPERVISOR.load(Ordering::Relaxed) {
         let applied = amd::apply_profile(
             profile,
+            on_battery,
             IS_HYPERVISOR.load(Ordering::Relaxed),
             ACTIVE_CONTROL_OK.load(Ordering::Relaxed),
         );
         if applied {
-            mark_current_cpu_profile_synced();
+            mark_current_cpu_profile_synced(generation);
         }
         return applied;
     }
     if intel::legacy_available() {
         intel::apply_legacy_profile(profile, BASE_FREQ_MHZ.load(Ordering::Relaxed));
-        mark_current_cpu_profile_synced();
+        mark_current_cpu_profile_synced(generation);
         return true;
     }
     false
@@ -330,10 +355,9 @@ pub fn sync_profile_on_current_cpu() {
     }
 }
 
-fn mark_current_cpu_profile_synced() {
+fn mark_current_cpu_profile_synced(generation: u32) {
     let cpu = crate::arch::x86::smp::current_cpu_id() as usize;
     if cpu < MAX_CPUS {
-        let generation = PROFILE_GENERATION.load(Ordering::Acquire);
         PER_CPU_PROFILE_GENERATION[cpu].store(generation, Ordering::Release);
     }
 }

@@ -21,7 +21,7 @@ static CPPC: AtomicBool = AtomicBool::new(false);
 /// Value of the request register: maximum, minimum, no fixed level, and the
 /// preference between speed (0) and energy (255). Cores of one computer
 /// differ in their capabilities.
-fn request(capabilities: u64, profile: PowerProfile) -> u64 {
+fn request(capabilities: u64, profile: PowerProfile, on_battery: bool) -> u64 {
     let level = |at: u32| capabilities >> at & 0xff;
     let highest = match level(24) {
         0 => 0xff,
@@ -30,14 +30,14 @@ fn request(capabilities: u64, profile: PowerProfile) -> u64 {
     let nominal = level(16).min(highest);
     // Below this level a slower clock no longer saves energy.
     let efficient = level(8).min(highest);
-    let (min, max, preference) = match profile {
-        PowerProfile::PowerSaver => (level(0).min(highest), nominal, 0xC0),
-        PowerProfile::Balanced => (efficient, highest, 0x80),
-        PowerProfile::Performance => (nominal, highest, 0),
+    let (min, max) = match profile {
+        PowerProfile::PowerSaver => (level(0).min(highest), nominal),
+        PowerProfile::Balanced => (efficient, highest),
+        PowerProfile::Performance => (nominal, highest),
     };
     // Without stated levels the processor must not be held at zero.
     let max = if max == 0 { highest } else { max };
-    max | min << 8 | preference << 24
+    max | min << 8 | super::preference(profile, on_battery) << 24
 }
 
 fn has_cppc() -> bool {
@@ -80,14 +80,14 @@ pub(super) fn init_pstates(hypervisor: bool) {
     }
 }
 
-pub(super) fn apply_profile(profile: PowerProfile, hypervisor: bool, active_control: bool) -> bool {
+pub(super) fn apply_profile(profile: PowerProfile, on_battery: bool, hypervisor: bool, active_control: bool) -> bool {
     if hypervisor || !active_control {
         return false;
     }
     if CPPC.load(Ordering::Relaxed) {
         unsafe {
             wrmsr(MSR_CPPC_ENABLE, 1);
-            wrmsr(MSR_CPPC_REQUEST, request(rdmsr(MSR_CPPC_CAPABILITIES), profile));
+            wrmsr(MSR_CPPC_REQUEST, request(rdmsr(MSR_CPPC_CAPABILITIES), profile, on_battery));
         }
         return true;
     }
@@ -146,11 +146,12 @@ pub(crate) fn frequency_mhz(family: u32, pstate: u64) -> u32 {
 pub(crate) fn test_request(ctx: &mut crate::kunit::TestContext) {
     // Highest 236, nominal 124, efficient 40, lowest 18
     let levels = 0xec7c_2812;
-    ctx.expect_eq(request(levels, PowerProfile::PowerSaver), 0xc000_127c, "saving");
-    ctx.expect_eq(request(levels, PowerProfile::Balanced), 0x8000_28ec, "balanced");
-    ctx.expect_eq(request(levels, PowerProfile::Performance), 0x7cec, "fast");
-    ctx.expect_eq(request(0, PowerProfile::Balanced), 0x8000_00ff, "no levels");
-    ctx.expect_eq(request(0, PowerProfile::PowerSaver), 0xc000_00ff, "no levels, saving");
+    ctx.expect_eq(request(levels, PowerProfile::PowerSaver, false), 0xc000_127c, "saving");
+    ctx.expect_eq(request(levels, PowerProfile::Balanced, false), 0x8000_28ec, "balanced");
+    ctx.expect_eq(request(levels, PowerProfile::Balanced, true), 0xc000_28ec, "balanced on battery");
+    ctx.expect_eq(request(levels, PowerProfile::Performance, false), 0x7cec, "fast");
+    ctx.expect_eq(request(0, PowerProfile::Balanced, false), 0x8000_00ff, "no levels");
+    ctx.expect_eq(request(0, PowerProfile::PowerSaver, false), 0xc000_00ff, "no levels, saving");
 }
 
 #[cfg(feature = "kunit")]
