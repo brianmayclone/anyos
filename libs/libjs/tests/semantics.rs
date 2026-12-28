@@ -597,3 +597,20 @@ fn stores_at_remembered_places_respect_descriptors() {
     let expected = "1,2,3,TypeError,TypeError,g,6,g,7,TypeError,9,31,10,a,28,,9,true";
     assert_eq!(libjs::JsEngine::new().eval(source).to_js_string(), expected);
 }
+
+#[test]
+fn letters_that_are_no_flags_of_regular_expressions_are_refused() {
+    let source = "function t(f){try{return new RegExp('a',f).flags}catch(e){return e.name}}\
+        ['','dgimsuy','v','yg','uv','gg','x','G','g i','l'].map(t).join()+';'+RegExp('b',undefined).flags+';'+/c/gi.flags";
+    assert_eq!(libjs::JsEngine::new().eval(source).to_js_string(),
+        ",dgimsuy,v,gy,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError;;gi");
+}
+
+#[test]
+fn a_line_must_not_end_before_an_arrow_or_after_throw() {
+    let source = "function t(s){try{return typeof new Function(s)}catch(e){return e.name}}\
+        ['throw\\n5','throw 5','throw (\\n5)','var f=()\\n=>3','var f=a\\n=>3','var f=async()\\n=>3',\
+         'var f=()=>\\n3','var f=(a,\\nb)=>3','var f=a=>\\n{}'].map(t).join()";
+    assert_eq!(libjs::JsEngine::new().eval(source).to_js_string(),
+        "SyntaxError,function,function,SyntaxError,SyntaxError,SyntaxError,function,function,function");
+}

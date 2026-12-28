@@ -196,6 +196,9 @@ impl Parser {
             self.parse_params()
         };
 
+        if self.on_new_line() {
+            self.unexpected();
+        }
         self.expect(&TokenKind::Arrow);
         start.body_refs = self.references.list.len();
 

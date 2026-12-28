@@ -51,6 +51,13 @@ fn compile(vm: &Vm, pattern: &str, flags: &str) -> Result<Rc<Regex>, String> {
             return Ok(regex.clone());
         }
     }
+    // Pages try letters out to learn what the engine can do, so a letter that
+    // means nothing must not pass (ECMA-262, 22.2.3.3).
+    let known = |letter: char| FLAGS.iter().any(|(own, _, _)| *own == letter);
+    let twice = flags.char_indices().any(|(at, letter)| flags[..at].contains(letter));
+    if twice || !flags.chars().all(known) || (flags.contains('u') && flags.contains('v')) {
+        return Err(alloc::format!("Invalid flags supplied to RegExp constructor '{flags}'"));
+    }
     let regex = Rc::new(Regex::new(pattern, flags)?);
     if patterns.len() >= PATTERN_LIMIT {
         patterns.clear();

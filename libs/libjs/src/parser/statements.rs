@@ -385,6 +385,9 @@ impl Parser {
 
     pub(super) fn parse_throw(&mut self) -> Stmt {
         self.expect(&TokenKind::Throw);
+        if self.on_new_line() {
+            self.syntax_error("Illegal newline after throw");
+        }
         let argument = self.parse_expression();
         self.eat_semicolon();
         Stmt::Throw(argument)
