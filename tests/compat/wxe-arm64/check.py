@@ -281,7 +281,7 @@ IMPORTS = {
         "kernel32.dll": {"ExitProcess"},
     },
     "wxe-translated.exe": {"ntdll.dll": {"NtCreateFile", "NtReadFile", "NtClose", "NtTerminateProcess"}},
-    "wxe-x86entry.exe": {"ntdll.dll": {"NtTerminateProcess"}},
+    "wxe-x86entry.exe": {},
     "wxe-calls.exe": {"ntdll.dll": {"NtCreateFile", "NtWriteFile", "NtClose", "NtQuerySystemTime", "NtContinue",
                                     "NtRaiseException", "NtTerminateProcess"}},
     "bcryptprimitives.dll": {"advapi32.dll": {"ProcessPrng"}},

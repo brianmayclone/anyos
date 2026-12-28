@@ -42,6 +42,9 @@ pub(super) fn call(frame: &mut ExceptionFrame) -> u64 {
     if own_way(rax as u32, r10, rdx) {
         return library::STATUS_INVALID_SYSTEM_SERVICE;
     }
+    if let Some(answer) = host::refuse(rax as u32, r10, rdx, r8, r9) {
+        return answer;
+    }
     // Without a frame `argument` looks at the stack, like on x86-64.
     let regs = crate::syscall::linux::arm64::registers(rax as u32 as u64, frame);
     dispatch(&mut SyscallRegs { r10, rdx, r8, r9, rsp, rip, frame: core::ptr::null_mut(), ..regs })

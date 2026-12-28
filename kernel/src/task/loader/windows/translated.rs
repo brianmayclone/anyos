@@ -37,6 +37,11 @@ pub(super) fn first_thread(pd: PhysAddr, list: u64) -> Result<(u64, u64, u32), &
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )?;
+    crate::syscall::windows::arm64::host::install(
+        pd.as_u64(),
+        (info.image_base, info.image_base + u64::from(info.size_of_image)),
+        (bottom + PAGE_SIZE, bottom + size),
+    );
     // start_registers takes the first argument and the link from here.
     let top = bottom + size - 16;
     copy_to_user_pd(pd, top, &list.to_le_bytes());
