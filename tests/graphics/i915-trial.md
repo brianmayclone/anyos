@@ -90,3 +90,27 @@ Im hellen und im dunklen Modus ließ sich der Grafiktest vormerken und
 wieder absagen. Die Absage erfolgte einmal über die Gruppe Grafikkarten
 und einmal über die Karte selbst. Beide Male wechselte die Dateigröße
 von 56 auf 0 Byte und driverctl meldete wieder `available`.
+
+Bei 1440 × 960 über die virtuelle VirtIO-Anzeige gelangen Planung und
+Absage auch bei 150 und 200 % in beiden Farbschemata. Die neue Zeile und
+beide Dialoge blieben lesbar. Bei 200 % kürzte das Suchfeld seinen
+Platzhalter. Jede der vier Absagen hinterließ 0 Byte und den Status
+`available`.
+
+## Fehlendes Modul und Vorrang des UEFI-Menüs
+
+Vier weitere Kaltstarts einer eigenen Überlagerung mit dem gleichen
+Kernel 0.6.8101 und Intel-Modell ohne Monitor:
+
+1. Nach der Vormerkung wurde nur im Gast `i915.mod` umbenannt.
+2. Beim folgenden Start wurde die Vormerkung auf 0 Byte geleert. Der
+   Desktop lief auf Bochs/QEMU VGA, die Abfrage ergab `unavailable`.
+   Eine neue Anforderung scheiterte mit Fehler −19. Mit dem ursprünglichen
+   Dateinamen war der Versuch wieder verfügbar und wurde neu vorgemerkt.
+3. Der Eintrag „No graphics acceleration“ setzte `gpu=off`. VGA übernahm
+   die Anzeige ohne lokalen i915-Versuch.
+4. Beim nächsten normalen Start blieb es bei VGA. Es gab keinen
+   nachgeholten Versuch und die Abfrage ergab `available`.
+
+Für den Start mit `gpu=off` enthält das Protokoll keine Größenangabe zur
+Vormerkung. Der Nachweis stützt sich hier auf den folgenden Normalstart.
