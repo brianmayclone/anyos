@@ -152,3 +152,14 @@ all 97 invocations returned the expected statuses, including refusals.
 
 The file checks compared two UTF-16 paths and their encoded URIs.
 They did not open the files, run Finder or test native image transfer.
+
+### Mixed selection results
+
+On 28 December 2026 a second fresh overlay of the same 0.6.8108 image
+and WXE build ran the mixed probes from `d598af10be`. All 36 invocations
+matched the expected results. Each PE32 and PE32+ writer offered files
+first in one run and Unicode text first in another. All four writers
+reopened both formats locally. After each writer exited, the native,
+PE32 and PE32+ readers matched the file list. The native text check
+reported a different format (21) and both Windows text checks reported
+unavailable (20). The desktop therefore kept the file list in both orders.
