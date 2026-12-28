@@ -3,12 +3,18 @@
 #import <AppKit/AppKit.h>
 #include <IOSurface/IOSurface.h>
 #include <stdio.h>
+#include <string.h>
 
 extern id MTLCreateSystemDefaultDevice(void);
+typedef struct { NSUInteger x, y, width, height; } Scissor;
 @protocol Metal
 - (id)newLibraryWithSource:(NSString *)source options:(id)options error:(NSError **)error;
 - (id)newFunctionWithName:(NSString *)name;
 - (id)newRenderPipelineStateWithDescriptor:(id)desc error:(NSError **)error;
+- (id)newTextureWithDescriptor:(id)desc;
+- (id)blitCommandEncoder;
+- (void)copyFromTexture:(id)source toTexture:(id)dest;
+- (void)setScissorRect:(Scissor)rect;
 - (id)newCommandQueue;
 - (id)commandBuffer;
 - (id)renderCommandEncoderWithDescriptor:(id)desc;
@@ -17,6 +23,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 - (void)drawPrimitives:(NSUInteger)type vertexStart:(NSUInteger)first vertexCount:(NSUInteger)n;
 - (void)endEncoding;
 - (void)presentDrawable:(id)drawable;
+- (void)present;
 - (void)commit;
 - (void)waitUntilCompleted;
 - (NSError *)error;
@@ -27,7 +34,13 @@ extern id MTLCreateSystemDefaultDevice(void);
 @property (strong) id device;
 @property NSUInteger pixelFormat;
 @property CGSize drawableSize;
+@property BOOL framebufferOnly;
 - (id)nextDrawable;
+@end
+@interface MTLTextureDescriptor : NSObject
++ (id)texture2DDescriptorWithPixelFormat:(NSUInteger)format width:(NSUInteger)w
+                                 height:(NSUInteger)h mipmapped:(BOOL)mipmapped;
+@property NSUInteger usage;
 @end
 @interface MTLRenderPipelineDescriptor : NSObject
 @property (strong) id vertexFunction, fragmentFunction;
@@ -93,11 +106,13 @@ fragment float4 orbit(Vertex v [[stage_in]], constant float &shift [[buffer(0)]]
     NSView *_view;
     CAMetalLayer *_layer;
     id<Metal> _queue;
-    id _pipeline;
+    id _pipeline, _background;
     NSUInteger _frame;
     CFTimeInterval _start;
     BOOL _drawing;
+    double _draw, _readback, _display;
 }
+@property BOOL profile, cached;
 @property (readonly) BOOL done;
 @property (readonly) int error;
 @end
@@ -105,26 +120,67 @@ fragment float4 orbit(Vertex v [[stage_in]], constant float &shift [[buffer(0)]]
 enum { Frames = 48 };
 
 @implementation Orbit
-- (int)draw:(unsigned)shift {
-    id<Metal> drawable = [_layer nextDrawable];
-    if (!drawable) return 31;
+- (BOOL)encode:(id<Metal>)buffer texture:(id)texture offset:(float)offset clipped:(BOOL)clipped {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     MTLRenderPassAttachmentDescriptor *target = pass.colorAttachments[0];
-    target.texture = [drawable texture];
-    target.loadAction = 0;
+    target.texture = texture;
+    target.loadAction = clipped ? 1 : 0;
     target.storeAction = Store;
-    id<Metal> buffer = [_queue commandBuffer];
     id<Metal> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
-    if (!encoder) return 33;
+    if (!encoder) return NO;
     [encoder setRenderPipelineState:_pipeline];
-    float offset = shift;
+    if (clipped) {
+        // Only the moving moon changes the background. Include a pixel
+        // of margin on each side after scaling to the smaller drawable.
+        CGSize size = _layer.drawableSize;
+        unsigned x = (56 + offset)*size.width/Width, y = 36*size.height/Height;
+        [encoder setScissorRect:(Scissor){x - 1, y - 1, 42, 42}];
+    }
     [encoder setFragmentBytes:&offset length:sizeof offset atIndex:0];
     [encoder drawPrimitives:TriangleStrip vertexStart:0 vertexCount:4];
     [encoder endEncoding];
-    [buffer presentDrawable:drawable];
+    return YES;
+}
+
+- (int)draw:(unsigned)shift {
+    double start = CACurrentMediaTime();
+    id<Metal> drawable = [_layer nextDrawable];
+    if (!drawable) return 31;
+    id<Metal> buffer = [_queue commandBuffer];
+    if (_cached) {
+        if (!_background) {
+            CGSize size = _layer.drawableSize;
+            MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_layer.pixelFormat
+                width:size.width height:size.height mipmapped:NO];
+            desc.usage = 4;
+            _background = [(id<Metal>)_layer.device newTextureWithDescriptor:desc];
+            if (!_background || ![self encode:buffer texture:_background offset:-500 clipped:NO]) return 42;
+        }
+        id<Metal> blit = [buffer blitCommandEncoder];
+        if (!blit) return 43;
+        [blit copyFromTexture:_background toTexture:[drawable texture]];
+        [blit endEncoding];
+    }
+    if (![self encode:buffer texture:[drawable texture] offset:shift clipped:_cached]) return 33;
+    if (!_profile) [buffer presentDrawable:drawable];
     [buffer commit];
     [buffer waitUntilCompleted];
     if ([buffer error]) return 34;
+    double rendered = CACurrentMediaTime();
+    // In profile mode split CAMetalLayer's texture-to-IOSurface transfer
+    // and contents transaction from the render completion wait.
+    if (_profile) [drawable present];
+    double transferred = CACurrentMediaTime();
+    [_window display];
+    double displayed = CACurrentMediaTime();
+    _draw += rendered - start;
+    _readback += transferred - rendered;
+    _display += displayed - transferred;
+    return 0;
+}
+
+// Check the already presented IOSurface outside the timed frame sequence.
+- (int)validate:(unsigned)shift {
     IOSurfaceRef surface = (__bridge IOSurfaceRef)_layer.contents;
     CGSize size = _layer.drawableSize;
     if (!surface || IOSurfaceGetWidth(surface) != size.width || IOSurfaceGetHeight(surface) != size.height) return 35;
@@ -141,7 +197,23 @@ enum { Frames = 48 };
             return 36;
         }
     }
-    [_window display];
+    if (_cached) {
+        // Re-render this position without the cache after timing. Compare
+        // every visible byte, excluding IOSurface row padding.
+        NSData *saved = [NSData dataWithBytes:base length:row*(size_t)size.height];
+        _cached = NO;
+        int result = [self draw:shift];
+        _cached = YES;
+        if (result) return result;
+        IOSurfaceRef other = (__bridge IOSurfaceRef)_layer.contents;
+        if (!other || IOSurfaceGetWidth(other) != size.width || IOSurfaceGetHeight(other) != size.height) return 44;
+        const uint8_t *reference = IOSurfaceGetBaseAddress(other);
+        for (size_t y = 0; y < (size_t)size.height; ++y) {
+            if (memcmp((const uint8_t *)saved.bytes + y*row,
+                       reference + y*IOSurfaceGetBytesPerRow(other), (size_t)size.width*4)) return 45;
+        }
+        printf("MXE orbit reference %ux%u matched\n", (unsigned)size.width, (unsigned)size.height);
+    }
     return 0;
 }
 
@@ -164,11 +236,12 @@ enum { Frames = 48 };
         return 32;
     }
     _queue = [device newCommandQueue];
-    return [self draw:0];  // Warm up the shader compiler before timing.
+    int result = [self draw:0];  // Warm up the shader compiler before timing.
+    return result ? result : [self validate:0];
 }
 
 - (void)tick:(CADisplayLink *)link {
-    if (_drawing || _done) return;
+    if (_drawing || _done || _error) return;
     _drawing = YES;
     @autoreleasepool {
         unsigned n = _frame % Frames;
@@ -177,11 +250,15 @@ enum { Frames = 48 };
             [_window setContentSize:smaller];
             [_view setFrameSize:smaller];
             _layer.drawableSize = smaller;
+            _background = nil;
         }
         // Keep the command queue and pipeline alive across the resize.
         unsigned shift = 2 * (_frame < Frames ? n : Frames - 1 - n);
         _error = [self draw:shift];
-        if (n == 0) _start = CACurrentMediaTime();  // Time the 47 completed frame intervals.
+        if (n == 0) {
+            _start = CACurrentMediaTime();  // Time the 47 completed frame intervals.
+            _draw = _readback = _display = 0;
+        }
         _frame++;
         if (_error || _frame == 2*Frames) {
             _done = YES;
@@ -195,6 +272,12 @@ enum { Frames = 48 };
             } else {
                 double elapsed = CACurrentMediaTime() - _start;
                 if (elapsed <= 0) _error = 40;
+                if (_profile) {
+                    printf("MXE stages %ux%u draw_us=%u readback_us=%u display_us=%u\n",
+                           (unsigned)size.width, (unsigned)size.height, (unsigned)(_draw*1000000),
+                           (unsigned)(_readback*1000000), (unsigned)(_display*1000000));
+                }
+                if (!_error) _error = [self validate:shift];
                 printf("MXE orbit %ux%u frames=%u elapsed_us=%u\n", (unsigned)size.width,
                        (unsigned)size.height, Frames, (unsigned)(elapsed*1000000));
             }
@@ -226,12 +309,15 @@ int main(int argc, char **argv) {
         [window center];
         [window makeKeyAndOrderFront:nil];
         Orbit *orbit = [Orbit new];
+        orbit.cached = argc == 2 && !strcmp(argv[1], "cached");
+        orbit.profile = orbit.cached || (argc == 2 && !strcmp(argv[1], "profile"));
+        if (orbit.profile) layer.framebufferOnly = NO;
         int result = [orbit prepare:window view:view];
         if (result) return result;
         if (!window.visible) return 37;
         puts("MXE CAMetalLayer ready 480x300");
         fflush(stdout);
-        BOOL animate = argc == 2 && !strcmp(argv[1], "animate");
+        BOOL animate = orbit.profile || (argc == 2 && !strcmp(argv[1], "animate"));
         CADisplayLink *link = nil;
         if (animate) {
             link = [CADisplayLink displayLinkWithTarget:orbit selector:@selector(tick:)];
