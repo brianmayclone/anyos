@@ -136,3 +136,91 @@ An isolated host check with simulated library calls alternated drivers
 10,000 times and held one reference per valid DLL. It also checked a
 missing library, a missing export and a rejected instance entry point.
 The guest runs did not measure WXE library reference counts.
+
+## Comparing DXGI and Vulkan identities
+
+The [PE32+ inventory](windows_adapter_inventory.c) enumerates a fresh
+DXGI factory and queries one System32 Vulkan ICD directly. Build with
+MinGW and Vulkan headers, then run each combination in a new WXE process.
+
+```sh
+x86_64-w64-mingw32-gcc-posix -Os -s -static -Wall -Wextra -Werror \
+  -I"$VULKAN_HEADERS/include" tests/graphics/windows_adapter_inventory.c -o inventory.exe
+```
+
+| Argument | Options |
+| --- | --- |
+| First | `card` for wxe-vulkan-card.dll or `cpu` for wxe-vulkan.dll |
+| Second | `vk-first` for Vulkan then DXGI or `dxgi-first` for DXGI, Vulkan, then DXGI |
+
+The first DXGI factory can already call [card_find](../../libs/libwxecore/d3d11/card.c)
+and enumerate the card ICD, even in a CPU run. The "before" snapshot
+precedes the explicit Vulkan query. Only `vk-first` queries that ICD
+before creating a factory. A completed inventory records observations
+without requiring a matching adapter.
+
+In vkd3d-proton 3.2.0, `d3d12_find_physical_device` first compares valid
+Vulkan LUIDs with the DXGI adapter LUID. If no device matches, it tries
+the vendor and device IDs. If both comparisons fail with devices present,
+it warns and uses the first device in that ICD. A successful window probe
+alone cannot establish adapter identity.
+
+### Venus with a CPU renderer
+
+On anyOS 0.6.7900 (base `22acbee0c433`, Venus instance `0x404155`),
+all four processes exited with zero. Both initial DXGI snapshots and
+all four subsequent snapshots listed the same two logical adapters.
+
+| DXGI index | Description | Vendor and device | Flags | LUID (high:low) |
+| --- | --- | --- | --- | --- |
+| 0 | anyOS WXE GPU compute | 0000:0000 | 0 | 57584500:00000002 |
+| 1 | anyOS WXE software renderer | 0000:0000 | 2 (software) | 57584500:00000001 |
+
+Each explicit Vulkan query returned one device. The card ICD reported
+`Virtio-GPU Venus (llvmpipe (LLVM 22.1.2, 256 bits))`. The CPU ICD
+reported `llvmpipe (LLVM 19.1.7, 256 bits)`. Both reported type 4 (CPU),
+vendor and device `10005:0000` and an invalid LUID in both orders.
+In the CPU runs the card DLL loaded before lavapipe with `dxgi-first`
+and after it with `vk-first`. The loader trace alone cannot identify
+the device queried by the program.
+
+Neither Vulkan device matches either WXE adapter by LUID or PCI IDs.
+The two Vulkan names distinguish the providers in this VM, but provide
+no key shared with DXGI. The [Venus patch](../../scripts/wxe-mesa/venus.patch)
+registers only integrated and discrete GPUs with WXE. These observations
+give no reason to assign a physical GPU identity to the CPU renderer.
+
+### Standard VGA
+
+In the first VGA run on the same base, both CPU queries completed.
+Both card queries exited with 3 after the loader logged the System32
+card DLL. That revision grouped lookup failures together. Neither exit
+establishes which lookup failed.
+
+The revised probe reserves exit 9 for a successful lookup of
+`vk_icdGetInstanceProcAddr` followed by a null return for
+`vkCreateInstance`. Exit 3 still covers failure to load the DLL or
+resolve the ICD entry point. The [card-only build](../../scripts/wxe-mesa/build-d3d11.sh)
+uses [wxe_card](../../scripts/wxe-mesa/vn_renderer_wxe.c) to gate global
+lookups. A missing wxegdi module, missing WxeVulkanCard export or negative
+card result can each close this gate.
+
+On a fresh 0.6.7900 VGA overlay the revised PE32+ probe (SHA-256
+`bd8bd75a7bff177d66b501f8e5b50964fda4963ce5c4795d7c7d83bb6ce20e70`)
+recorded the following results in both orders.
+
+- The card ICD returned null for the global lookup of `vkCreateInstance`
+  and the process exited with 9. There was no Vulkan enumeration or
+  subsequent DXGI snapshot. The `vk-first` process never queried DXGI.
+- The CPU ICD reported one llvmpipe device (LLVM 19.1.7, 256 bits),
+  type 4, `10005:0000`, invalid LUID. Both processes exited with zero.
+- All available DXGI snapshots showed only the WXE software renderer at
+  index 0, flags 2, `0000:0000`, LUID `57584500:00000001`. Having one
+  device on each side still leaves no shared identifier.
+
+A fresh Venus overlay repeated all four combinations with this same
+executable. All four exited with zero and reproduced the Venus table,
+including both Vulkan device names and the two invalid LUIDs. Across
+the two final overlays, six processes completed enumeration and two
+returned the expected card lookup rejection on VGA. The probes did
+not test physical GPUs or Steam.
