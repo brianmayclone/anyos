@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
+
 ## 0.6.7867 (2026-12-28)
 
 Focus: Optimize. More Windows programs, drivers, and corrections for security ([how releases follow each other](docs/releases.md)).
