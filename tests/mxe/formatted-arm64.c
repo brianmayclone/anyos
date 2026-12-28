@@ -31,6 +31,12 @@ int main(void) {
     int value = 0;
     CHECK(sscanf_l(text, NULL, "%d", &value) == 1 && value == 77);
     free(text);
+    // libc++ num_put formats in the C locale (NULL), then classifies digits.
+    char buf[16];
+    CHECK(snprintf_l(buf, sizeof buf, NULL, "%.*g", 6, 2.5) == 3 && !strcmp(buf, "2.5"));
+    CHECK(asprintf_l(&text, NULL, "%.*g", 6, 2.5) == 3 && !strcmp(text, buf));
+    CHECK(isdigit_l(text[0], NULL) && !isdigit_l(text[1], NULL));
+    free(text);
     FILE *file = tmpfile();
     CHECK(file && fprintf(file, "%d ", 13) == 3 && fprintf_l(file, NULL, "%s", "test") == 4);
     rewind(file);

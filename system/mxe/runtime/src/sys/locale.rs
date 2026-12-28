@@ -151,6 +151,7 @@ macro_rules! localized {
 type State = *mut libc::c_void;
 type Wide = *mut u32;
 localized! {
+    isdigit_l = isdigit(c: c_int) -> c_int;
     btowc_l = btowc(c: c_int) -> u32;
     wctob_l = wctob(c: u32) -> c_int;
     mbrlen_l = mbrlen(s: *const c_char, n: usize, state: State) -> usize;
