@@ -4,6 +4,7 @@
 //! Every call carries its function and its types (`TyKind::FnDef`). Starting
 //! from the finished bodies, each new pair is built, and the calls inside it
 //! are followed in turn.
+mod exports;
 use crate::hir::*;
 use crate::intern::{Interner, Symbol};
 use crate::mir::*;
@@ -85,8 +86,10 @@ pub fn monomorphize(
     interner: &mut Interner,
     hir: &HirCrate,
     resolve: &ResolveResult,
+    library: bool,
+    imported: &anyos_std::collections::HashSet<String>,
 ) -> Vec<MirBody> {
-    if typeck.generic_call_substs.is_empty() {
+    if !library && imported.is_empty() && typeck.generic_call_substs.is_empty() {
         return bodies;
     }
     let mut defs = Vec::new();
@@ -100,6 +103,24 @@ pub fn monomorphize(
         .collect();
     let fn_symbols = MirBuilder::collect_qualified_fn_symbols(interner, hir);
     let mut instances: HashMap<(DefId, Vec<TyKind>), Symbol> = HashMap::new();
+
+    if library {
+        let mut functions: Vec<_> = defs.values().copied().collect();
+        functions.sort_by_key(|f| f.def_id.0);
+        for def in functions {
+            let Some(&base) = fn_symbols.get(&def.def_id) else { continue };
+            for ty in exports::candidates(def, typeck, interner) {
+                if instances.len() >= MAX_INSTANCES { break; }
+                let name = exports::name(interner.resolve(base), &ty);
+                let name = interner.intern(&name);
+                let substs = vec![ty];
+                bodies.extend(MirBuilder::build_fn(
+                    interner, resolve, typeck, def, &fn_symbols, &substs, Some(name),
+                ));
+                instances.insert((def.def_id, substs), name);
+            }
+        }
+    }
 
     // The bodies with open types stay as well: users in other packages can
     // only link to them, until packages carry what is needed to build more.
@@ -118,7 +139,15 @@ pub fn monomorphize(
             if substs.is_empty() || !substs.iter().all(is_concrete) {
                 continue;
             }
-            let Some(def) = defs.get(def_id) else { continue };
+            let Some(def) = defs.get(def_id) else {
+                if let ([ty], Some(&base)) = (substs.as_slice(), fn_symbols.get(def_id)) {
+                    let name = exports::name(interner.resolve(base), ty);
+                    if imported.contains(&name) {
+                        *symbol = interner.intern(&name);
+                    }
+                }
+                continue;
+            };
             let key = (*def_id, substs.clone());
             if let Some(known) = instances.get(&key) {
                 *symbol = *known;

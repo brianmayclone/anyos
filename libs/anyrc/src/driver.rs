@@ -191,7 +191,7 @@ pub fn compile(
             interface_hir.items.len(),
         )
     };
-    inject_extern_crate_interfaces(&mut krate, &options.extern_crates, &mut interner, &loader)?;
+    let imported_instances = inject_extern_crate_interfaces(&mut krate, &options.extern_crates, &mut interner, &loader)?;
     crate::core_methods::add(&mut krate, options.crate_name.as_deref(), &mut interner);
 
     // 3. Lower to HIR
@@ -224,6 +224,8 @@ pub fn compile(
         &mut interner,
         &hir,
         &resolve_result,
+        matches!(options.emit, EmitKind::Rlib),
+        &imported_instances,
     );
     let mut mir_bodies = crate::core_methods::remove_unused(mir_bodies, &interner);
 
@@ -1213,7 +1215,8 @@ fn inject_extern_crate_interfaces(
     extern_crates: &[ExternCrateSpec],
     interner: &mut Interner,
     loader: &dyn crate::loader::FileLoader,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<HashSet<String>, Vec<Diagnostic>> {
+    let mut instances = HashSet::new();
     for ext in extern_crates {
         let Some(rlib_data) = loader.read_file_bytes(&ext.rlib_path) else {
             continue;
@@ -1225,6 +1228,11 @@ fn inject_extern_crate_interfaces(
             continue;
         }
 
+        for export in &meta.exports {
+            if export.name.contains("$instance$") {
+                instances.insert(format!("{}::{}", ext.name, export.name));
+            }
+        }
         let interface_source =
             relativize_extern_interface_source(&meta.interface_source, &ext.name);
         let wrapper_src = format!("mod {} {{\n{}\n}}", ext.name, interface_source);
@@ -1238,7 +1246,7 @@ fn inject_extern_crate_interfaces(
         }
         krate.items.append(&mut iface_krate.items);
     }
-    Ok(())
+    Ok(instances)
 }
 
 fn relativize_extern_interface_source(source: &str, crate_name: &str) -> String {
