@@ -33,6 +33,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **`$(command)` runs only once.** As an argument of a program it ran twice. Its errors are now shown and are no longer part of the value.
 - **Windows programs know the keys of your keyboard.** Programs that ask for keys by their place mixed up Y and Z with German and Swiss keyboards, and signs with Swiss and French ones.
 - **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
+- **Changes in the Web Manager take effect when they are saved.** Until now a disabled or deleted site stayed reachable until you chose "Reload".
+- **The VNC server ends lost connections at once** instead of trying to use them for a long time.
 
 ## 0.5.7339 (2026-12-28)
 
