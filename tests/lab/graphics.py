@@ -10,6 +10,8 @@ to rehearse it here. The image has no desktop, so nothing covers the serial log:
 
     start     the driver starts, the copy engine moves 4 MiB, the card is given back
     buffers   a program without libraries maps memory, copies it and waits for the card
+    desktop   the way from the desktop to the screen, without a monitor: more than 300
+              areas of all sizes, and every pixel of the picture is compared
     programs  Mesa names the card, draws and compares every pixel
 
 A test has passed only when the card was given back, and it has failed only
@@ -71,8 +73,10 @@ def main():
                  json.dumps({"driver": "vfio-user-pci", "addr": "2.0", "socket": {"type": "unix", "path": str(args.model.resolve())}})]
     tests = []
     copied, passed = COPIED[args.driver], r"[\s\S]*CLIENT PASS"
+    pictures = r"[\s\S]*desktop copies: result 0, \d+ areas, 0 pixels wrong"
     for name, wait, client, programs, good in (
             ("start", "3", None, [], copied),
+            ("desktop", "3", None, [], copied + pictures),
             ("buffers", "p", BUFFERS[args.driver], [], copied + passed),
             ("programs", "p", "run_client.c", [LIMIT, *(args.run or PROGRAMS)],
              copied + r"[\s\S]*GLES renderer: [^\n]*" + NAMED[args.driver] + passed)):
@@ -80,6 +84,8 @@ def main():
             work = Path(work)
             (work / "unload").write_text(wait)
             files = [f"{work / 'unload'}=System/etc/linuxkpi-unload", *args.file]
+            if name == "desktop":
+                files.append(f"{work / 'unload'}=System/etc/linuxkpi-desktop")
             image = build_image(work, args.build, [module], files, client=client and ROOT / "tests/drivers" / client, root=args.root if programs else None, commands=programs)
             folder = args.output / name
             folder.mkdir(exist_ok=True)

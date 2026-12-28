@@ -134,9 +134,13 @@ static int copy(void *context, uint32_t x, uint32_t y, uint32_t width, uint32_t 
 		printf("desktop: copying failed (%d)\n", error);
 	return error == 0;
 }
+struct ak_display_copy desktop_functions(struct drm_framebuffer *picture)
+{
+	desktop.screen = picture;
+	return (struct ak_display_copy){ source, copy, NULL };
+}
 void desktop_copies(struct drm_client_buffer *buffer)
 {
-	desktop.screen = buffer->fb;
-	struct ak_display_copy functions = { source, copy, NULL };
+	struct ak_display_copy functions = desktop_functions(buffer->fb);
 	ak_display_copy(&functions);
 }
