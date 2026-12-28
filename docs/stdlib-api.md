@@ -249,6 +249,7 @@ pub struct Child {
 | `screen_record::request` | `fn request() -> bool` | Ask the user for a recording of the screen. |
 | `screen_record::read` | `fn read(out: &mut [u32]) -> Option<Picture>` | The current picture: `Waiting`, `Ready` or `TooSmall`. None once it was refused or ended. |
 | `screen_record::stop` | `fn stop()` | End the recording. |
+| `screen_record::request_for` | `fn request_for(asker: audio::Asker) -> bool` | Like `request`, for a program of another system. Only its host can do that: `Asker::Process(tid)` for a macOS program, `Asker::Named(text)` for a Linux program or an Android app. `camera::request_for`, `audio::request_capture_for` and `audio::record_for` work in the same way. |
 | `set_critical` | `fn set_critical()` | Mark current thread as critical (won't be killed by OOM). |
 | `random` | `fn random(buf: &mut [u8]) -> u32` | Fill buffer with random bytes (max 256). Returns bytes written. |
 | `serial_verbose` | `fn serial_verbose() -> bool` | Whether verbose serial output is enabled. It slows programs down that start many others. |

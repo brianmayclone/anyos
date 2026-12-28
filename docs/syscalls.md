@@ -347,8 +347,15 @@ Both calls require `CAP_AUDIO`. The output is interleaved S16_LE at 48 kHz. A wr
 Reading returns 0 until the user has answered, 1 with a picture, 2 if the
 buffer is too small and `u32::MAX` once the recording was refused or ended.
 Buffer and info are those of `capture_screen`. The grant belongs to the thread
-that asked. The desktop shows its name in the question and an indicator while
-it records. A recording that is not read for 5 seconds ends.
+that asked. The desktop shows an indicator while it records. A recording that
+is not read for 5 seconds ends.
+
+Questions about the screen, a microphone or a camera name the file that the
+kernel has loaded for the program, never a name of a thread or a title. If
+administrators have not installed the program, the question also shows its
+folder. Only the hosts of programs of other systems (`lxegui`, `mxe`, `axe`)
+can ask for one of those programs. For everybody else the arguments that say
+for whom have no effect.
 
 ## Camera
 
