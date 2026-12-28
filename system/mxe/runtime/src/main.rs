@@ -64,6 +64,8 @@ unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
     NAME_FILES.store(level == "2", Relaxed);
     report::init();
     sys::signal::report_faults();
+    #[cfg(target_arch = "aarch64")]
+    arm64::require_processor();
     if DEBUG.load(Relaxed) {
         sys::signal::answer_looks();
         if let Some(seconds) = seconds {

@@ -16,6 +16,17 @@ pub fn place(address: usize) -> String {
     crate::dyld::describe(address).unwrap_or_else(|| format!("{address:#x}"))
 }
 
+/// Programs for Apple processors use atomic instructions that the oldest arm64
+/// processors do not know. Say so instead of failing inside a library.
+pub fn require_processor() {
+    let known = unsafe { libc::getauxval(libc::AT_HWCAP) };
+    let missing: Vec<&str> = [(libc::HWCAP_ATOMICS, "LSE"), (libc::HWCAP_LRCPC, "LRCPC")]
+        .into_iter().filter(|(bit, _)| known & bit == 0).map(|(_, name)| name).collect();
+    if !missing.is_empty() {
+        crate::fail(format_args!("this processor is too old for macOS programs, it lacks {}", missing.join(" and ")));
+    }
+}
+
 pub const JUMP: &str = "/usr/lib/system/libmxe_jump.dylib";
 // On anyOS, TPIDRRO_EL0 points to the thread block. On Linux it does not, so
 // variables of threads go through the trampoline of the host.
