@@ -1,6 +1,7 @@
 """The Hardware Lab (docs/hardware-lab.md), seen through the page. The tool of the
 lab is asked as a program of its own, so a fault there does not stop the page.
-Nothing can be ordered here. Ending a rented computer needs the PIN (answers.py)."""
+Nothing can be ordered here. Ending a rented computer and the access data need the PIN
+(answers.py)."""
 import json
 import os
 from pathlib import Path
@@ -25,12 +26,31 @@ class Lab:
         return subprocess.run([sys.executable, "-B", self.tool, *words], capture_output=True, text=True,
                               timeout=patience, stdin=subprocess.DEVNULL)
 
+    def access(self, data):
+        """Hand the access data of the provider to the lab. They are neither kept nor
+        repeated here, and only pass through a pipe that no other program sees."""
+        words = {name: str(data.get(name, ""))[:200] for name in ("user", "password", "month")}
+        try:
+            done = subprocess.run([sys.executable, "-B", self.tool.with_name("access.py"), "--stdin"], text=True,
+                                  input=json.dumps(words), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+            answer = json.loads(done.stdout)
+            good, text = answer["good"] is True, str(answer["text"])[:600]
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            raise Refused("The tool of the lab did not answer. Please try again.") from None
+        self.asked = 0
+        if words["password"] and words["password"] in text:
+            text = "Saved." if good else "That did not work."
+        if not good:
+            raise Refused(text)
+        return text
+
     def state(self):
         with self.lock:
             if time.monotonic() - self.asked > 2 or not self.asked:
                 try:
                     found = json.loads(self._run("state", patience=6).stdout)
-                    self.known = dict(found, running=True, guide=self.guide())
+                    self.known = dict(found, running=True, guide=self.guide(),
+                                      access=(self.config() / "hetzner.json").is_file())
                 except (OSError, ValueError, TypeError, subprocess.SubprocessError):
                     self.known = dict(running=False)
                 self.asked = time.monotonic()
@@ -46,6 +66,10 @@ class Lab:
     @staticmethod
     def home():
         return Path(os.environ.get("ANYOS_LAB_STATE", Path.home() / ".local/state/anyos-lab"))
+
+    @staticmethod
+    def config():
+        return Path(os.environ.get("ANYOS_LAB_CONFIG", Path.home() / ".config/anyos-lab"))
 
     def picture(self, run, number):
         path = self.home() / "runs" / run / f"{int(number)}.png"

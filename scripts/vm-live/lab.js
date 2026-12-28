@@ -109,6 +109,17 @@ function drawLab(data) {
     ...part('Rented computers',rented.map(computerCard),'None at the moment.'),
     ...part('Tests',data.runs.slice(0,30).map(runCard),'Nothing tried yet.'),...part('Ended',old.map(computerCard)));
 }
+$('#labaccess form').onsubmit = event => {
+  event.preventDefault();
+  const card = $('#labaccess'), {user,password,month} = event.target;
+  answer(card,'lab/access',{user:user.value,password:password.value,month:month.value},(_,__,result) => {
+    event.target.reset();
+    asks.wish = null;
+    card.inert = false;
+    card.querySelector('.why').textContent = result.text || 'Saved';
+    labChanged();
+  });
+};
 async function pollLab() {
   if (document.hidden || view !== 'lab') return;
   clearTimeout(lab.timer);
@@ -122,6 +133,9 @@ async function pollLab() {
     asks.may = data.answers;
     say.hidden = data.running;
     $('#labbox').hidden = !data.running;
+    const access = $('#labaccess');
+    if (data.running && access.hidden) { access.hidden = false; access.open = !data.access; }
+    else if (!data.running && !access.contains(document.activeElement)) access.hidden = true;
     if (!data.available) {
       say.textContent = 'The lab is only shown over Tailscale, because this address has no sign-in. ';
       if (data.link) { const a = make('a','','Open it there'); a.href = data.link.replace(/#.*/,'#lab'); say.append(a); }

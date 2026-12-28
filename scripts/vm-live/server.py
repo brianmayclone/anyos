@@ -217,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Origin", "").lower() != "https://" + proxy \
                 or self.headers.get("Content-Type") != "application/json" or not size.isdecimal() or int(size) > 8192:
             return self.send_error(403)
-        cookie = None
+        cookie = text = None
         try:
             data = json.loads(self.rfile.read(int(size)))
             if self.path == "/api/sign-in":
@@ -240,9 +240,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/lab/end" and hasattr(self.server, "lab"):
                 self.need_pin()
                 self.server.lab.end(data.get("name"))
+            elif self.path == "/api/lab/access" and hasattr(self.server, "lab"):
+                self.need_pin()
+                text = self.server.lab.access(data)
             else:
                 return self.send_error(404)
-            status, result = 200, dict(ok=True)
+            status, result = 200, dict(ok=True, text=text)
         except answers.Refused as why:
             status, result = 409, dict(ok=False, why=str(why))
         except (ValueError, AttributeError, TypeError):

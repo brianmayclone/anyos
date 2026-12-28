@@ -137,6 +137,17 @@ body:has(dialog[open]){overflow:hidden}
 <section id="lab" class="wrap" aria-label="Hardware Lab">
  <div class="intro row"><h1>Hardware Lab</h1><p>Test computers with real graphics cards</p></div>
  <p id="labnote" class="gap" hidden></p>
+ <details id="labaccess" class="panel" hidden>
+  <summary><b>Access to Hetzner</b></summary>
+  <form autocomplete="off">
+   <p class="quiet">The web service user from robot.hetzner.com, not your own sign-in. The data stay on your computer at home.</p>
+   <label>Web service user<input name="user" required maxlength="100" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="#ws+"></label>
+   <label>Its password<input name="password" type="password" required maxlength="200" autocomplete="new-password"></label>
+   <label>At most per month, in euros with VAT<input name="month" inputmode="decimal" value="25" required maxlength="6"></label>
+   <button class="go">Save and check</button>
+  </form>
+  <p class="why" role="status"></p>
+ </details>
  <div id="labbox"></div>
 </section>
 <dialog id="release" aria-labelledby="releasename">

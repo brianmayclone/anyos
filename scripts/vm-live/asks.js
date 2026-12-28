@@ -4,9 +4,10 @@ const asks = {box:$('#asks'), key:'', open:null, wish:null, may:null};
 
 async function send(path, body) {
   const response = await fetch('api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
-                               body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+                               body:JSON.stringify(body),signal:AbortSignal.timeout(path.startsWith('lab/') ? 70000 : 15000)});
   const result = response.status === 409 || response.ok ? await response.json() : null;
   if (!result?.ok) throw Error(result?.why || 'That did not work. Please try again.');
+  return result;
 }
 const act = (name, text, run) => {
   const button = make('button',name,text);
@@ -20,10 +21,10 @@ async function answer(card, path, body, done = answered) {
   const say = card.querySelector('.why');
   if (!asks.may?.signed) { asks.wish = {path,body,done}; pin(card); return; }
   card.inert = true;
-  say.textContent = path === 'dismiss' ? '' : 'Sending';
+  say.textContent = path === 'dismiss' ? '' : path === 'lab/access' ? 'Checking with Hetzner' : 'Sending';
   try {
-    await send(path,body);
-    done(card,path);
+    const result = await send(path,body);
+    done(card,path,result);
   } catch (error) {
     if (/PIN/.test(error.message)) { asks.may.signed = false; asks.wish = {path,body,done}; pin(card); }
     card.inert = false;

@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 import answers
 import chat
+import lab
 import server
 from test_chat import entry
 
@@ -181,6 +182,31 @@ class Requests(unittest.TestCase):
         with mock.patch.object(answers, "deliver", side_effect=answers.Refused("busy")):
             self.assertEqual(self.post("answer", dict(question=self.id, answer="no"), cookie)[0], 409)
         self.assertEqual(len(self.http.chat.questions()), 1)
+
+    def test_access_data_of_the_lab(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        (root / "access.py").write_text(
+            "import json,sys\n"
+            "d=json.load(sys.stdin)\n"
+            f"open({str(root / 'seen')!r},'w').write(json.dumps([sys.argv[1:],d]))\n"
+            "good=d['password']=='right'\n"
+            "print(json.dumps(dict(good=good,text='Klappt.' if good else 'Falsch: '+d['password'])))\n")
+        self.http.lab = lab.Lab(root)
+        body = dict(user="#ws+me", password="right", month="25")
+        self.assertEqual(self.post("lab/access", body)[0], 409)
+        self.assertFalse((root / "seen").exists())  # nothing without the PIN
+        cookie = self.post("sign-in", dict(pin="246810"))[1]
+        self.assertEqual(self.post("lab/access", body, cookie)[0], 200)
+        self.assertEqual(json.loads((root / "seen").read_text()), [["--stdin"], body])
+        self.assertEqual(self.post("lab/access", dict(body, password="wrong"), cookie)[0], 409)
+        with self.assertRaises(lab.Refused) as why:
+            self.http.lab.access(dict(body, password="secret"))
+        self.assertNotIn("secret", str(why.exception))  # never repeated
+        (root / "access.py").write_text("raise SystemExit(1)")
+        with self.assertRaises(lab.Refused):
+            self.http.lab.access(body)
 
     def test_other_origins(self):
         for change in ({"Origin": "https://evil.test"}, {"Origin": None}, {"Host": "127.0.0.1"},
