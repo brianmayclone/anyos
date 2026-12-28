@@ -272,6 +272,11 @@ IMPORTS = {
         "ntdll.dll": set("""
             WxeInetCall WxeLocalHostName WxeLookupAddress WxeNetworkInfo""".split()),
     },
+    "wxe-sharedpage.exe": {
+        "ntdll.dll": {"__C_specific_handler"},
+        "kernel32.dll": set("""ExitProcess VirtualQuery VirtualProtect VirtualFree WriteProcessMemory
+            GetTickCount64 GetSystemTimePreciseAsFileTime Sleep IsProcessorFeaturePresent""".split()),
+    },
     "wxe-gitprobe.exe": {"kernel32.dll": set("""CreateDirectoryW SetEnvironmentVariableW
         CreateProcessW WaitForSingleObject GetExitCodeProcess TerminateProcess GetStdHandle
         CreateFileW WriteFile ReadFile DeleteFileW CloseHandle ExitProcess""".split())},

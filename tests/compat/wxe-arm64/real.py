@@ -161,8 +161,11 @@ def exercise(guest, programs, prefix):
                 raise RuntimeError("Missing version output")
             print("PASS gh --version", flush=True)
         elif name == "dotnet":
-            windows("dotnet.exe --info")
-            print("PASS dotnet --info", flush=True)
+            # Only the launcher is staged. HostFxrMissingFailure is expected.
+            out = windows("dotnet.exe --info", 0x80008083)
+            if rb"Error: [C:\test\host\fxr] does not exist" not in out:
+                raise RuntimeError("Missing hostfxr diagnostic")
+            print("PASS dotnet launcher reports missing hostfxr", flush=True)
         elif name == "xmlwf":
             windows("xmlwf.exe good.xml")
             print("PASS xmlwf valid XML", flush=True)

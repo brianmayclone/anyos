@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 24 DLLs (including four fixtures) and 44 freestanding PE32+ tests.
+The first command builds 25 DLLs (including four fixtures) and 46 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -98,7 +98,7 @@ for masks and lacks the DirectWrite outline fallback above 256 px/em.
 ## Installed runtime
 
 The regular ARM64 image builder includes wxe, wxelaunch, wxeui, libanyui
-and 20 native runtime DLLs in /System/Library/WXE/arm64. The service
+and 21 native runtime DLLs in /System/Library/WXE/arm64. The service
 manager starts setup at boot. The launcher checks the installed files
 in drive C before spawning a program. Intel programs require translation.
 Neither an Intel runtime nor the probe executables are part of the image.
@@ -110,12 +110,15 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 27 ARM64 programs on a temporary disk copy. It also
+The test stages 28 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 27 exit codes and the console marker. Use --image,
+The test checks all 29 exit codes and the console marker. It runs
+wxe-sharedpage.exe first and last to check that the read-only mapping at
+0x7ffe0000 survives process exits. Both runs check its permissions, a
+write fault under SEH, both clocks and all 64 processor feature bytes. Use --image,
 --kernel and --fixtures to select different local build outputs. QEMU virt
 uses cortex-a72, virtio GPU and input devices. The kernel requires a
 firmware random seed here since the CPU lacks RNDR.
@@ -124,36 +127,37 @@ The guest uses the stock German keyboard layout without a password.
 ## Export coverage
 
 [Per-DLL counts](coverage.tsv) compare missing.txt from 5d7adb4dc and
-the current ARM64 build, grouped by the DLL before each exclamation mark. The 143 rows
+the current ARM64 build, grouped by the DLL before each exclamation mark. The 144 rows
 include API contracts resolved through host libraries. Multiple contracts
 can refer to the same implementation. The counts measure import coverage
-and do not establish full behavioral compatibility.
+and do not establish full behavioral compatibility. The newer manifest
+also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 359 |
-| kernelbase | 328 | 122 |
-| msvcrt | 388 | 327 |
-| ucrtbase | 260 | 206 |
-| vcruntime140 | 15 | 10 |
-| api-ms-win-* | 764 | 337 |
-| advapi32 | 269 | 223 |
+| kernel32 | 769 | 347 |
+| kernelbase | 328 | 119 |
+| msvcrt | 388 | 317 |
+| ucrtbase | 260 | 321 |
+| vcruntime140 | 15 | 12 |
+| api-ms-win-* | 764 | 336 |
+| advapi32 | 269 | 215 |
 | ole32 | 123 | 94 |
-| shlwapi | 115 | 64 |
+| shlwapi | 115 | 87 |
 | shell32 | 78 | 70 |
-| bcrypt | 22 | 6 |
+| bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4315 |
+| All manifest entries including unchanged DLLs | 5657 | 4457 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
-and 17 after for ws2_32. ARM64 exports 65 matching names plus InetPtonW.
+and 16 after for ws2_32. ARM64 exports 66 matching names plus InetPtonW.
 
 The link_scripts column counts local tests/compat/build-pe*.sh scripts
-mentioning the DLL or its import library, once per script. Across 479
-scripts the priority order by references was kernel32 (309), advapi32
-(45), ole32 (23), shlwapi (8), ws2_32 (7), shell32 (6), bcrypt (3),
+mentioning the DLL or its import library, once per script. Across 494
+scripts the priority order by references was kernel32 (324), advapi32
+(45), ole32 (24), shlwapi (9), ws2_32 (7), shell32 (6), bcrypt (3),
 version and combase (2 each). This sample approximates application use.
 KernelBase and API contracts follow the corresponding host implementations.
 
@@ -183,7 +187,9 @@ a well-formed file parses successfully. Executables, private DLLs and logs
 stay outside the source tree. No samples are installed in the base image.
 
 The optional cases `gh` and `dotnet` run version and runtime diagnostics.
-They require a kernel with the shared Windows user data page at
+The dotnet test stages only the launcher and expects the missing hostfxr
+diagnostic with exit code 0x80008083. It does not run managed code.
+Both cases require a kernel with the shared Windows user data page at
 `0x7ffe0000`. The default four cases work on earlier WXE kernels.
 
 Up to 64 waitable timers are available per process. Mixed waits need a
@@ -205,3 +211,10 @@ authentication operations. There is no Schannel or HTTPS test here.
 BCrypt uses the repository's portable BearSSL implementation for hashes,
 HMAC, PBKDF2 and unpadded AES-CBC decryption. AES-GCM is unsupported.
 The CBC test checks a NIST SP 800-38A vector and rejection of GCM selection.
+
+
+The optional case `git` needs the same fixtures directory. The guest probe
+initializes a repository on the temporary disk, adds and commits a binary
+file, checks the log message and restores the file from HEAD. It verifies
+the restored bytes including NUL and Ctrl-Z without disabling ownership
+checks. The host repository and Git configuration are untouched.

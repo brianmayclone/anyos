@@ -10,7 +10,7 @@ def portable_crt(work, src):
     random = (win / 'random.c').read_text()
     math = (win / 'math.c').read_text()
     files = (win / 'crt_files64.c').read_text()
-    state = (win / 'process_state.h').read_text()
+    checked = (win / 'crt_checked.c').read_text()
     parts = [
         '#include "dispatcher.h"',
         'typedef uint8_t u8;',
@@ -51,8 +51,9 @@ def portable_crt(work, src):
         'Stream *_wfreopen(const u16 *, const u16 *, Stream *);',
         section(files, 'static int failed(', '// ---- Streams.'),
         section(files, 'CRT Stream *freopen(', '// The size has 32 bits'),
-        state[state.index('size_t wcstombs('):].replace(
-            'EXPORT int wcstombs_s(', 'static int convert_string('),
+        section(checked, 'size_t mbstowcs(', '// The number written'),
+        section(checked, 'CRT int wcstombs_s(', 'CRT char *strtok_s(').replace(
+            'CRT int wcstombs_s(', 'static int convert_string('),
         (src / 'arm64/crt_io.c').read_text(),
     ]
     path = work / 'portable_crt.c'
