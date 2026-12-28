@@ -115,12 +115,12 @@ resources.
 |---|------|------|--------|-------------|
 | 2 | `write` | fd, buf_ptr, len | bytes_written | Write to file descriptor (1=stdout, 2=stderr, 3+=files) |
 | 3 | `read` | fd, buf_ptr, len | bytes_read | Read from file descriptor (0=stdin, 3+=files) |
-| 4 | `open` | path_ptr, flags, — | fd or 0xFFFFFFFF | Open file. Flags: 1=write, 2=append, 4=create, 8=truncate |
+| 4 | `open` | path_ptr, flags, — | fd or error | Combine flags for write (1), append (2), create (4), truncate (8), close on exec (16), synchronous writes (32) and a nonblocking exclusive advisory lock (64). The lock requires an existing file and cannot be combined with create or truncate. |
 | 5 | `close` | fd | 0 or error | Close file descriptor |
 | 105 | `lseek` | fd, offset (i32), whence | new_position | Seek in file. Whence: 0=SET, 1=CUR, 2=END |
-| 106 | `fstat` | fd, buf_ptr | 0 or error | Get file info by fd. Output: type(u32), size(u32), position(u32) |
+| 106 | `fstat` | fd, buf_ptr | 0 or error | Writes type, size, position and modification time as four little-endian `u32` values (16 bytes total). Size and position saturate at `u32::MAX`. |
 | 107 | `ftruncate` | fd, length | 0 or error | Truncate open file to given length |
-| 108 | `isatty` | fd | 1 or 0 | Returns 1 for stdin/stdout/stderr, 0 for files |
+| 108 | `isatty` | fd | 1 or 0 | Returns 1 for a terminal and 0 for a file or pipe, including redirected standard streams. With no descriptor table entry, descriptors 0 through 2 default to 1. |
 
 ## Desktop and native video
 
@@ -810,6 +810,8 @@ Hardware-accelerated 3D graphics via VMware SVGA3D or virgl. Requires `gpu_has_a
 | 518 | `gpu_3d_resource_create` | target, format, bind, width, height | resource_id or error | Create a VirGL resource attached to the caller’s context. Defaults are depth=1, array_size=1, last_level=0, nr_samples=0, flags=0 |
 | 519 | `gpu_3d_resource_destroy` | resource_id | 0 or error | Destroy a VirGL resource owned by this address space. The kernel retires remaining resources with the context before page-directory reuse |
 | 520 | `gpu_compute` | op, handle, x, out, shape | varies, u32::MAX on error | On x86-64 op 0 queries the feature mask. Ops 1 (FP32) and 2 (Q8_0) multiply resident weights by a float vector at x, writing floats at out. The upper and lower halves of shape encode rows and columns. Op 4 submits a fragment stream (handle is the word pointer and x the word count). Dispatch returns 0 on success. Op 8 takes (buffer, capacity, version 1, 0) and writes a 32-byte device record. See [compute ABI](../tests/graphics/compute.md) |
+| 521 | `gpu_3d_resource_create_ext` | desc_ptr, 36 | resource_id or `u32::MAX` | On x86-64, create a 3D resource from nine little-endian `u32` values specifying target, format, bind, width, height, depth, layers, last mip level and sample count. |
+| 525 | `gpu_vulkan` | a, b, c, instance, operation | operation-specific `u64` | On x86-64, use the [Vulkan interface](../libs/libgpu_abi/src/vulkan.rs). To open an instance, pass five zeros. The result is the instance number or zero on failure. To close it, pass `0, 0, 0, instance, 1`. |
 
 ## Text Console I/O
 
