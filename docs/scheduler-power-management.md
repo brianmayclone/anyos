@@ -24,6 +24,31 @@
 - `init` registers the power-profile confd schema and applies the stored profile
   during boot after confd is ready.
 
+## Measuring idle waits on x86-64
+
+Run `dmesg | grep "idle cpu="` to see cumulative counters from the idle
+loop. Existing scheduler maintenance logs one line per CPU each minute.
+Save the first sample after 60 seconds and another 300 seconds later.
+The log is a ring buffer, so save both samples as they arrive. Use the same
+CPU and boot. Divide the increase in `wakes` by the difference in log
+timestamps in seconds (the prefix is in milliseconds). Repeat for each
+source. A missing source has count zero.
+
+- `irqN` counts the first interrupt observed during each wait. IRQ 0 is
+  the PIT, 16 the local timer, 20 a TLB shootdown and 22 a reschedule.
+  A short local deadline still counts as IRQ 16. Shared lines identify
+  the interrupt, not which device or thread requested work.
+- `noirq` counts returns without an observed interrupt.
+  When MWAIT returns without an interrupt, an IRQ arriving before the
+  idle loop observes that return can still be counted as the first IRQ.
+- `hlt_us` and `mwait_cN_us` measure elapsed TSC time for completed waits
+  by requested state, including entry and exit overhead. A wait crossing a
+  sample boundary contributes to the later sample. Counters are sampled
+  independently. Without TSC calibration the log says `time=unavailable`.
+
+A VM includes time when the host deschedules a virtual CPU. Actual C-state
+residency and power consumption require measurements on hardware.
+
 ## Placement and CPU affinity
 
 Native applications use `anyos_std::process::cpu_affinity()` and

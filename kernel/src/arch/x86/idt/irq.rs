@@ -15,6 +15,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 #[no_mangle]
 pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
     let irq = (frame.int_no - 32) as u8;
+    // Keep the physical source before a short timer becomes a reschedule.
+    crate::arch::x86::power::idle::interrupt(irq);
 
     // Between two ticks the timer only ends short waits.
     let irq = if irq == 16 {

@@ -16,6 +16,7 @@ pub(crate) use amd::{test_frequency as test_amd_frequency, test_request as test_
 #[cfg(feature = "kunit")]
 pub(crate) use intel::{test_levels as test_intel_levels, test_ratios as test_intel_ratios};
 mod intel;
+pub(crate) mod idle;
 mod kvm;
 pub(crate) mod quiet;
 

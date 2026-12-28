@@ -1080,10 +1080,12 @@ pub struct Scheduler {
 pub(crate) extern "C" fn idle_thread_entry() {
     #[cfg(target_arch = "x86_64")]
     {
+        use crate::arch::x86::power::idle;
         let watch = 0u64;
         let monitor = crate::arch::hal::has_mwait();
         loop {
             let state = crate::arch::x86::power::quiet::enter_idle();
+            idle::begin(if monitor { state } else { 0 });
             unsafe {
                 if monitor && state != 0 {
                     // ECX bit 0: any interrupt ends the wait.
@@ -1103,6 +1105,7 @@ pub(crate) extern "C" fn idle_thread_entry() {
                     core::arch::asm!("sti; hlt", options(nostack));
                 }
             }
+            idle::resumed();
         }
     }
 
@@ -3232,6 +3235,11 @@ fn run_deferred_scheduler_maintenance() {
 
         audit_diag
     };
+
+    #[cfg(target_arch = "x86_64")]
+    if rebalance_due {
+        crate::arch::x86::power::idle::report();
+    }
 
     if let Some(diag) = audit_diag {
         let name = core::str::from_utf8(&diag.name[..diag.name_len]).unwrap_or("???");
