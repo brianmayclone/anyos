@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**670 app and platform combinations** · 231 Linux · 78 Windows · 325 Android · 36 macOS
+**671 app and platform combinations** · 231 Linux · 79 Windows · 325 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -308,6 +308,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Double Commander 1.2.13](https://github.com/brianmayclone/anyos/issues/2510) | Windows · WXE | ✓ | ✗ | The 64-bit setup ran to its end. The program shows its start picture and then an error, because WXE does not have the folder "This PC" for programs yet. Checked on 28 December 2026. |
 | [Endless Sky 0.11.4](https://github.com/brianmayclone/anyos/issues/2538) | Windows · WXE | ? | ✗ | The x64 ZIP build exited with status 139 before the menu in an anyOS 0.6.7900 VM. WXE could not resolve `__p__acmdln`. |
 | [Everything 1.4.1.1032](https://github.com/brianmayclone/anyos/issues/2512) | Windows · WXE | ✓ | ✓ | The 64-bit setup installed the program silently (`/S`). It listed the 265 files and folders of `C:\Windows` and found the three with "kernel" in their names. The folder had to be written into its settings file, because OK in the options does not end. The search field is too low. Checked on 28 December 2026. |
+| [Fifteen 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2547) | Windows · WXE | ? | ✓ | Portable x64 puzzle. Played four moves, saved and reloaded after restarting the app in an anyOS 0.6.7900 VM. Undo and redo still worked. |
 | [FileZilla 3.72.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Setup reached the license page. In the portable x64 ZIP, opened a local folder and verified one and then two matches with Quick Search. No server connection tested. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ✓ | ✓ | The desktop program shows system information, its menu and dialogs, and its CPU benchmark ran to the end. The free edition uploads its result and shows it only on a web page, which has not been seen in anyOS yet. The Visual C++ runtime has to be in System32. The GPU benchmark is unverified. |
 | [GIMP 3.2.8](https://github.com/brianmayclone/anyos/issues/2519) | Windows · WXE | ✓ | ✓ | Installed with its original setup. Made an image, painted with the brush, saved it as XCF, closed it and opened it again. A second start works, too. Export to PNG and JPEG and separate filters do not work yet, because the plug-ins do not start. |
