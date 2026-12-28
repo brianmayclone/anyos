@@ -4,7 +4,7 @@ const asks = {box:$('#asks'), key:'', open:null, wish:null, may:null};
 
 async function send(path, body) {
   const response = await fetch('api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
-                               body:JSON.stringify(body),signal:AbortSignal.timeout(path.startsWith('lab/') ? 70000 : 15000)});
+                               body:JSON.stringify(body),signal:AbortSignal.timeout(path.startsWith('lab/') ? 70000 : path === 'note' ? 40000 : 15000)});
   const result = response.status === 409 || response.ok ? await response.json() : null;
   if (!result?.ok) throw Error(result?.why || 'That did not work. Please try again.');
   return result;
