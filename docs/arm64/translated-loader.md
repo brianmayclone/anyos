@@ -332,7 +332,12 @@ The second design is the one to build. These points are fixed:
   native program. This prevents mistakes. It is no security boundary, as
   everything runs in one process.
 * **Guard page of the guest stack** (0x319 and stack growth): measured at
-  the RSP of the guest, never at the native SP. Due with threads (2b).
+  the RSP of the guest, never at the native SP.
+* **Threads (2b)** begin in the translator: it brings the ARM64 stack along,
+  with its argument and first instruction, and the kernel checks that this
+  instruction belongs to the translator. The thread of the program starts at
+  the stub of the runtime as on x86-64. The block with the ARM64 stack is
+  freed right before the thread ends, see `libs/libx86run/windows/threads.c`.
 * **Stopping and ending single threads** goes through `x86_stop`. Until
   then 0x318 refuses modes 0 and 3 for translated programs. Service 0x0002
   only ends the calling thread. If it ever ends others, the same rule holds.

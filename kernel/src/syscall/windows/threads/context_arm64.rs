@@ -59,3 +59,14 @@ fn context(handle: u64, set: bool, buffer: u64) -> u64 {
 fn start_values(regs: &SyscallRegs) -> (u64, u64, u64) {
     (regs.r10, regs.r8, regs.r9)
 }
+
+/// Where the processor starts the thread. That of a program in the translator
+/// begins in the translator, on a stack that it brings along in RSI. There
+/// lie the argument and the first instruction.
+fn started_at(regs: &SyscallRegs, first: u64, sp: u64) -> Option<(u64, u64)> {
+    if !super::host::present() {
+        return Some((first, sp));
+    }
+    let entry = read_user_u64(regs.rsi.checked_add(8)?)?;
+    (regs.rsi % 16 == 0 && super::host::contains(entry)).then_some((entry, regs.rsi))
+}

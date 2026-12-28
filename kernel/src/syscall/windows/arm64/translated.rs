@@ -26,9 +26,10 @@ fn own_way(service: u32, first: u64, second: u64) -> bool {
         // single thread may only stop where it holds no lock of the translator.
         threads::SUSPEND => matches!(second, 0 | 3 | 5 | 6),
         debugger::SERVICE => first == 5,
-        CONTINUE | RAISE_EXCEPTION | CREATE_THREAD => true,
-        // The stack pointer is that of the program.
-        faults::SERVICE => !host::present(),
+        CONTINUE | RAISE_EXCEPTION => true,
+        // The stack pointer is that of the program. And a thread needs one for
+        // its ARM64 code, see `threads::started_at`.
+        faults::SERVICE | CREATE_THREAD => !host::present(),
         _ => false,
     }
 }

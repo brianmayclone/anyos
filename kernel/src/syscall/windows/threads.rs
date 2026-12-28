@@ -473,7 +473,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
     } else {
         storage.initialize(&modules, stack, at_stack, above)
     };
-    let Some(rsp) = rsp else {
+    let Some((first, rsp)) = rsp.and_then(|rsp| started_at(regs, first, rsp)) else {
         storage.release();
         return None;
     };

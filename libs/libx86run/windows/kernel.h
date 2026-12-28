@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 enum {
-    TERMINATE_PROCESS = 1, FREE = 10, PROTECT = 11, CONTINUE = 0x13, QUERY_MEMORY = 0x228, UNMAP_VIEW = 0x26f,
+    TERMINATE_PROCESS = 1, TERMINATE_THREAD = 2, FREE = 10, PROTECT = 11, CONTINUE = 0x13, QUERY_MEMORY = 0x228, UNMAP_VIEW = 0x26f, CREATE_THREAD = 0x27a,
     CALL_OF_PROGRAM = 0x2000, FAULT_ENTRY = 0x2001, FAULT_OF_PROGRAM = 0x2002,
 };
 enum { RAX, R10, RDX, R8, R9, RSP, RIP, GIVEN }; // of CALL_OF_PROGRAM
@@ -39,6 +39,10 @@ enum { TEB_STACK_TOP = 0x08, TEB_SELF = 0x30, TEB_PEB = 0x60 };
 typedef struct {
     uint64_t top, used;
     struct x86_thread *thread;
+    void *block;       // the memory of its stack, unless it is the first thread
+    uint64_t function; // of the program, where the thread begins
+    uint32_t status;
+    int ending;        // the program ended the thread with this status
 } Own;
 
 static inline Own *own_get(void) {

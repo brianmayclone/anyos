@@ -3,6 +3,7 @@
 // belong to the x64 program. See docs/arm64/translated-loader.md.
 #include "../loader/windows.h"
 #include "kernel.h"
+#include "threads.h"
 #include <x86run.h>
 
 // What the kernel wrote for the start, in this order.
@@ -11,7 +12,7 @@ typedef struct {
 } Start;
 enum { PROGRAM = 0, TLS_CALLBACK = 1, DLL_MAIN = 2 };
 
-enum { PAGE = 4096, RECOVERY = 16 * PAGE, ATTACH = 1 };
+enum { ATTACH = 1 };
 
 static x86_process *process;
 
@@ -21,7 +22,7 @@ static void say(const char *text) {
     x86_windows()->log(text, size);
 }
 
-static _Noreturn void end(const char *why, uint32_t status) {
+_Noreturn void end(const char *why, uint32_t status) {
     if (why) say(why);
     for (;;) kernel(TERMINATE_PROCESS, ~0ull, status, 0, 0, 0, 0);
 }
@@ -61,7 +62,10 @@ static int on_call(void *user, x86_thread *thread) {
     x86_get_state(thread, &s);
     if (s.rip == (uint64_t)returned + 2) return 1; // behind the instruction
     uint64_t given[GIVEN] = {s.reg[X86_RAX], s.reg[10], s.reg[X86_RDX], s.reg[8], s.reg[9], s.reg[X86_RSP], s.rip};
-    uint64_t answer = kernel(CALL_OF_PROGRAM, (uint64_t)given, 0, 0, 0, 0, 0);
+    if (thread_ends(given)) return 1;
+    uint64_t *stack = (uint32_t)given[RAX] == CREATE_THREAD ? thread_stack(given[R10]) : 0;
+    uint64_t answer = kernel(CALL_OF_PROGRAM, (uint64_t)given, (uint64_t)stack, 0, 0, 0, 0);
+    if (stack && !answer) thread_none(stack);
     if (!(answer >> 31 & 1)) forget(given);
     s.reg[X86_RAX] = answer;
     s.rip = given[RIP]; // elsewhere after a library call of ntdll
@@ -125,25 +129,51 @@ static void deliver(x86_state *s, const x86_event *e) {
     s->rip = given[0], s->eflags = (uint32_t)given[1], s->reg[X86_RSP] = given[2];
 }
 
-// Runs one function of the program to its end, on the stack of the program.
-static uint64_t run(x86_thread *thread, uint64_t function, uint64_t rcx, uint64_t rdx, uint64_t r8) {
-    x86_state s = {
+static x86_state beginning(uint64_t function) {
+    return (x86_state) {
         .rip = function, .gs_base = teb(TEB_SELF), .eflags = 0x202, .mxcsr = 0x1f80, .x87_control = 0x27f,
         .cs = 0x33, .ds = 0x2b, .es = 0x2b, .fs = 0x53, .gs = 0x2b, .ss = 0x2b,
     };
+}
+
+// Goes on until a function of the program returns, or its thread ends.
+static uint64_t go(x86_thread *thread, x86_state *s) {
+    for (;;) {
+        x86_event e;
+        x86_set_state(thread, s);
+        x86_run(thread, &e);
+        if (own_get()->ending) thread_end();
+        x86_get_state(thread, s);
+        if (e.reason == X86_CALL) return s->reg[X86_RAX];
+        deliver(s, &e);
+    }
+}
+
+static x86_thread *thread_new(x86_state s) {
+    x86_thread *thread = x86_thread_create(process, &s, 0);
+    if (!thread) end("wxe translator: no thread", 0xc0000017);
+    return thread;
+}
+
+// A new thread of the program. Its first code there calls DllMain and ends it.
+_Noreturn void thread_begin(Own *own) {
+    own_set(own);
+    x86_state s = beginning(own->function);
+    s.reg[X86_RSP] = teb(TEB_STACK_TOP) - 32; // the kernel left four values there
+    own->thread = thread_new(s);
+    go(own->thread, &s);
+    end("wxe translator: a thread returned", 0xc0000005);
+}
+
+// Runs one function of the program to its end, on the stack of the program.
+static uint64_t run(x86_thread *thread, uint64_t function, uint64_t rcx, uint64_t rdx, uint64_t r8) {
+    x86_state s = beginning(function);
     s.reg[X86_RCX] = rcx, s.reg[X86_RDX] = rdx, s.reg[8] = r8;
     // Where a call puts its return, below the 32 bytes that belong to the callee
     uint64_t stack = (teb(TEB_STACK_TOP) & -16ull) - 40;
     *(uint64_t *)stack = (uint64_t)returned;
     s.reg[X86_RSP] = stack;
-    for (;;) {
-        x86_event e;
-        x86_set_state(thread, &s);
-        x86_run(thread, &e);
-        x86_get_state(thread, &s);
-        if (e.reason == X86_CALL) return s.reg[X86_RAX];
-        deliver(&s, &e);
-    }
+    return go(thread, &s);
 }
 
 _Noreturn void x64Start(const Start *list) {
@@ -158,9 +188,7 @@ _Noreturn void x64Start(const Start *list) {
 
     static const x86_config config = {.wide = 1, .on_call = on_call, .executable = executable};
     if (x86_load(system) || !(process = x86_process_create(&config))) end("wxe translator: does not start", NO_MEMORY);
-    x86_state none = {.eflags = 0x202, .mxcsr = 0x1f80, .x87_control = 0x27f};
-    own.thread = x86_thread_create(process, &none, 0);
-    if (!own.thread) end("wxe translator: no thread", NO_MEMORY);
+    own.thread = thread_new(beginning(0));
 
     for (; list->kind != PROGRAM; list++) {
         uint32_t good = (uint32_t)run(own.thread, list->function, list->base, ATTACH, 0);
