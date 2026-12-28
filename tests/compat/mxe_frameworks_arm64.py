@@ -8,6 +8,7 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case sort-input with --kernel for real table header clicks.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
 --kernel with --case amount-input to enter a valid and invalid amount.
 Use --case collection for a local fixed-grid test or --case collection-input with
@@ -267,7 +268,30 @@ def amount_input(guest):
     print("PASS guest zoom geometry and numeric text field", flush=True)
 
 
-GUEST_CASES = {"amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
+def sort_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe sort-input")
+    guest.wait(b"sort ready", 40)
+    time.sleep(.8)
+    guest.send("mouse_move -80 -76")
+    for step in (b"ascending", b"descending", b"numeric", None):
+        if step == b"numeric":
+            guest.send("mouse_move 80 0")
+            time.sleep(.2)
+            guest.send("mouse_move 80 0")
+        time.sleep(.5)
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        if step:
+            guest.wait(b"sort " + step, 15)
+    if b"PASS sort-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("table sorting did not retain the secondary descriptor")
+    print("PASS guest header sorting, numeric order and tie breaking", flush=True)
+
+
+GUEST_CASES = {"sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}
 
 
