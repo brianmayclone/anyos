@@ -153,6 +153,12 @@ These are the aims for new code. Some older parts do not follow them yet: a few
 drivers still lie in `kernel/src/drivers`, and some programs include source files of
 others.
 
+`tests/source_structure.py` checks part of this in `scripts/ci-tests.sh`: no new file
+above 1500 lines, no source file of another program, no library that knows an app.
+Tests, tables, generated files and `third_party` are left out. `source_structure.txt`
+lists what was there before. A file in that list may grow up to its limit there. After a
+cleanup, `python3 tests/source_structure.py --shorten` makes the list shorter.
+
 | I want to… | Start here |
 |---|---|
 | add a command | [Write a command line program](wiki/Write-a-command-line-program.md) |
