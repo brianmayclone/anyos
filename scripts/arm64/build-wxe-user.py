@@ -217,6 +217,7 @@ def build_probes(work, images):
     probes["term"] = ["kernel32"]
     probes["heap"] = ["kernel32"]
     probes["fiber"] = ["kernel32"]
+    probes["pipe"] = ["kernel32"]
     probes["pool"] = ["kernel32"]
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']

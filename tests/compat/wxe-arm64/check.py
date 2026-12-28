@@ -207,6 +207,10 @@ IMPORTS = {
     "wxe-fiber.exe": {"kernel32.dll": set("""
         ConvertFiberToThread ConvertThreadToFiber CreateFiber CreateFiberEx DeleteFiber ExitProcess
         FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadStackLimits IsThreadAFiber SwitchToFiber""".split())},
+    "wxe-pipe.exe": {"kernel32.dll": set("""
+        CancelIoEx CloseHandle ConnectNamedPipe CreateEventW CreateFileW CreateIoCompletionPort
+        CreateNamedPipeW DisconnectNamedPipe ExitProcess GetCurrentProcessId GetLastError
+        GetQueuedCompletionStatus ReadFile WaitForSingleObject WriteFile""".split())},
     "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
         ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
         PostQueuedCompletionStatus ReadFile WriteFile""".split())},

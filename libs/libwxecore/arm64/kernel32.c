@@ -100,11 +100,13 @@ EXPORT int GetExitCodeThread(HANDLE handle, DWORD *code) {
 int close_token(void *);
 int close_port(void *);
 void cancel_watches(SIZE_T);
+void end_pipe_requests(SIZE_T);
 EXPORT int CloseHandle(HANDLE handle) {
     if (((SIZE_T)handle >> 24) == 0x5a00) return close_token(handle);
     if (((SIZE_T)handle >> 24) == 0x5300) return close_port(handle);
     if (FIRST(handle)) handle = (HANDLE)OWNER(handle);
     if ((SIZE_T)handle < 0x4e000000u) cancel_watches((SIZE_T)handle);
+    else end_pipe_requests((SIZE_T)handle);
     if (NtClose(handle) == 0) return 1;
     SetLastError(6); // NtClose returns STATUS_INVALID_HANDLE on failure.
     return 0;

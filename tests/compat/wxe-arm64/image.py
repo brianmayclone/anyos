@@ -13,11 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import Guest
 
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
-    "console", "child", "spawn", "port", "pool", "base", "files", "registry", "random", "net",
-    "watch",
-    "term",
-    "heap",
-    "fiber",
+    "console", "child", "spawn", "port", "pipe", "pool", "base", "files",
+    "registry", "random", "net", "watch", "term", "heap", "fiber",
     "ole", "combase", "shell", "paths", "version", "window",
 ))
 

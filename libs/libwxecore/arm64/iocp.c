@@ -41,7 +41,14 @@ static void *socket_provider(const char *entry) {
 
 typedef uint16_t u16;
 #define DISPATCH_IMPORT extern
+IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
+extern u32 GetCurrentThreadId(void);
+extern u32 GetLastError(void);
+extern uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
 static int live_port(DispatchHandle);
+static int named_pipe(uintptr_t file) {
+    return file - 0x52000000u < 0x1000000u && WxeNamedPipe(15, file, 0, NULL);
+}
 #include "iocp_shared.h"
 
 static int live_port(DispatchHandle port) {
@@ -67,7 +74,7 @@ CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t k
     if ((file >> 24) == 0x4e) {
         bind = (BindSocket)socket_provider("WxeBindCompletionPort");
         if (!bind) return fail(6);
-    } else if (file >= 0x4e000000u || GetFileType(file) == 3) {
+    } else if (!named_pipe(file) && (file >= 0x4e000000u || GetFileType(file) == 3)) {
         return fail(50);
     }
     DispatchHandle port = existing ? existing : new_port(0);
@@ -88,8 +95,14 @@ CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t k
 // and completed OVERLAPPED. A tagged event suppresses the packet.
 static int transfer(DispatchHandle file, void *data, u32 bytes, u32 *count, void *overlapped, int write) {
     uintptr_t binding[2] = {0};
-    int attached = overlapped && file < 0x4e000000u &&
+    int pipe = overlapped && named_pipe(file);
+    int attached = overlapped && (pipe || file < 0x4e000000u) &&
                    WxeDescriptor(file, 4, (uintptr_t)binding) == 0;
+    if (pipe) {
+        uintptr_t ticket = WxeNamedPipe(8, file, 0, NULL);
+        if (ticket)
+            return submit_pipe_transfer(file, ticket, binding, data, bytes, overlapped, count, write);
+    }
     int ok = write ? WxeWriteFile(file, data, bytes, count, overlapped)
                    : WxeReadFile(file, data, bytes, count, overlapped);
     if (ok && attached && binding[0]) {
@@ -111,4 +124,9 @@ int WIN(ReadFile, 20) ReadFile(DispatchHandle file, void *data, u32 bytes, u32 *
 
 int WIN(WriteFile, 20) WriteFile(DispatchHandle file, const void *data, u32 bytes, u32 *count, void *overlapped) {
     return transfer(file, (void *)data, bytes, count, overlapped, 1);
+}
+
+
+void end_pipe_requests(uintptr_t file) {
+    if (named_pipe(file)) wxe_end_reads(file);
 }
