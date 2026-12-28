@@ -8,6 +8,12 @@
 #include <unistd.h>
 
 int main(void) {
+    // The system behind MXE says that programs may read these registers.
+    // It has to answer for this kind of program too, or the read ends here.
+    uint64_t features;
+    __asm__ volatile("mrs %0, S3_0_C0_C4_0" : "=r"(features)); // ID_AA64PFR0_EL1
+    if (!(features & 0xff)) return 30; // programs and kernel run in AArch64
+
     int page = getpagesize();
     if (page != 4096 && page != 16384) return 31;
     size_t hardware = 0, bytes = sizeof hardware;

@@ -56,3 +56,7 @@ script. It boots a QEMU snapshot without a network adapter and checks
 `--version` before running the probes. Use `--host PATH` to replace the MXE
 host only in that temporary guest. The Linux script takes this override as
 its optional third argument.
+
+Checked on 28 December 2026 with Node.js 26.15.1 for macOS on ARM64, in an
+emulated ARM64 guest without network adapter: version, files, worker, child
+process and HTTP on 127.0.0.1.

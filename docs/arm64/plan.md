@@ -311,6 +311,7 @@ Stages 5, 6 and 7 do not depend on each other. Stage 8 can begin after 3 if a de
 
 - **Kernel stacks with addresses of their own.** On x86-64, `memory/stacks.rs` gives the memory of ended threads back. On ARM64 the stacks still lie in the heap, which keeps the room of former stacks. The same order as for page tables applies there: first make every processor forget the addresses, then use them again.
 - **A flush in every disk driver.** The file system keeps its order over a loss of power only if `flush_disk_checked` really empties the cache of the drive. The VirtIO driver does. Every driver for real hardware (NVMe, UFS, SD) needs it too, and must report a flush that failed.
+- **Size of the xHCI driver.** `tests/source_structure.py` allows 2100 lines for `drivers/usb/xhci.rs`, this branch has 2185. The file is being rebuilt on the main branch. Afterwards our parts move to `xhci/arm.rs`, and the list and the limit stay as they are.
 
 ## The bar: what 0.5.6893 can do
 
