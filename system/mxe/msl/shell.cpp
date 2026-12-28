@@ -106,7 +106,23 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     if (p.form == Form::Bundle && !p.arguments.empty())
       a->setMetadata("mxe.resource_table", MDNode::get(c, {}));
     if (p.form == Form::Bundle || any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1));
-    p.leaves([&](const Parameter &x, uint64_t at) { fill(x, b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, at)); });
+    // A resource-bearing child lives behind a GPU pointer. Preserve its
+    // scalar data, overlay the declared image/sampler bindings and replace
+    // only the private parent's pointer. The actual buffers stay immutable.
+    auto populate = [&](auto &&self, const Parameter &table, Value *base) -> void {
+      for (const auto &part : table.members) {
+        auto *at = b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), base, part.offset);
+        if (part.form != Form::Bundle) { fill(part, at); continue; }
+        auto *copy = room(part.bytes, part.align);
+        copy->setMetadata("mxe.resource_table", MDNode::get(c, {}));
+        auto *src = b.CreateAlignedLoad(b.getPtrTy(), at, Align(1));
+        b.CreateMemCpy(copy, Align(1), src, Align(1), part.bytes);
+        self(self, part, copy);
+        b.CreateAlignedStore(copy, at, Align(1));
+      }
+    };
+    if (p.form == Form::Bundle && !p.arguments.empty()) populate(populate, p, a);
+    else p.leaves([&](const Parameter &x, uint64_t at) { fill(x, b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, at)); });
   }
   Value *r = nullptr; if (e.returns) hands.push_back(r = room(e.result_bytes, 16));
   if (hands.size() != in->arg_size()) { error = "the function " + e.name + " has other arguments than expected"; return false; }

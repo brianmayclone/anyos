@@ -243,6 +243,13 @@ program. Stage the matching mxe-host and Metal framework together.
 * Select among three RGB textures dynamically. Reverse the texture order
   and change the table offset for the descriptor-based encoder. Verify
   all channels of the six samples and the guard in each pass.
+* Follow a root pointer through a sampler table to a texture array in a
+  separate buffer. Use one, two and three active elements with the same
+  shader and verify the resulting colors.
+* Dispatch eight groups of 32 threads. Exchange mirrored values through
+  one dynamic threadgroup allocation and build an atomic histogram in a
+  second one. Check 256 atomic return values without assuming any lane
+  order. Compare all 32 group counts, four device totals and both guards.
 
 For additional diagnostics on synchronization, heap placement and argument
 tables, see the [optional probes](../../mxe/probes/README.md).

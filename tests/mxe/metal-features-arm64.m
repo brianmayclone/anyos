@@ -85,6 +85,7 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)options;
 - (void *)contents;
 - (uint64_t)gpuAddress;
+- (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i;
 - (void)setBuffer:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index;
 - (void)useResource:(id)buffer usage:(NSUInteger)usage;
 - (void)setComputePipelineState:(id)pipeline;
@@ -105,6 +106,25 @@ vertex float4 column(uint i [[vertex_id]], constant uint &x [[buffer(0)]]) {
 fragment float4 paint(constant uint &channel [[buffer(0)]]) {
     return float4(channel == 0 ? 1 : 0, channel == 1 ? 1 : 0, channel == 2 ? 1 : 0, 1);
 }
+kernel void histogram(device uint *out [[buffer(0)]], device atomic_uint *totals [[buffer(1)]],
+                      threadgroup uint *tile [[threadgroup(0)]],
+                      threadgroup atomic_uint *bins [[threadgroup(1)]],
+                      uint i [[thread_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
+    uint group = i / 32;
+    tile[lane] = (i * 13 + group * 7) % 17;
+    if (lane < 4) atomic_store_explicit(bins + lane, 0u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint value = tile[31-lane];
+    uint bucket = value % 4;
+    uint ticket = atomic_fetch_add_explicit(bins + bucket, 1u, memory_order_relaxed);
+    out[i] = (value << 16) | ticket;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane < 4) {
+        uint count = atomic_load_explicit(bins + lane, memory_order_relaxed);
+        out[256 + group*4 + lane] = count;
+        atomic_fetch_add_explicit(totals + lane, count, memory_order_relaxed);
+    }
+}
 struct Palette {
     array<texture2d<float>, 3> inks [[id(4)]];
     sampler mode [[id(9)]];
@@ -113,6 +133,22 @@ struct Palette {
 kernel void palette(constant Palette &p [[buffer(0)]], device float4 *out [[buffer(1)]],
                     uint i [[thread_position_in_grid]]) {
     out[i] = p.inks[(i + p.shift) % 3].sample(p.mode, float2(.5f), level(0));
+}
+struct Colors {
+    uint shift [[id(1)]];
+    array<texture2d<float>, 3> inks [[id(8)]];
+};
+struct Brush {
+    sampler mode [[id(0)]];
+    constant Colors *colors [[id(4)]];
+    uint count [[id(2)]];
+};
+struct NestedPalette { constant Brush *brush [[id(150)]]; };
+kernel void nestedPalette(constant NestedPalette &p [[buffer(0)]], device float4 *out [[buffer(1)]],
+                          uint i [[thread_position_in_grid]]) {
+    constant Colors &colors = *p.brush->colors;
+    uint index = (i + colors.shift) % p.brush->count;
+    out[i] = colors.inks[index].sample(p.brush->mode, float2(.5f), level(0));
 }
 struct Images {
     texture2d<float> image [[id(3)]];
@@ -264,6 +300,55 @@ static int checkNested(id<Metal> device, id<Metal> library, id<Metal> queue) {
     return 0;
 }
 
+static int checkHistogram(id<Metal> device, id<Metal> library, id<Metal> queue) {
+    id<Metal> f = [library newFunctionWithName:@"histogram"];
+    NSError *error = nil;
+    id<Metal> pipeline = [device newComputePipelineStateWithFunction:f error:&error];
+    if (!pipeline) fprintf(stderr, "histogram error %s\n", error.localizedDescription.UTF8String);
+    CHECK(pipeline);
+    enum { Groups = 8, Lanes = 32, Bins = 4, Total = Groups * Lanes, End = Total + Groups * Bins };
+    id<Metal> result = [device newBufferWithLength:4*(End+1) options:0];
+    id<Metal> counts = [device newBufferWithLength:4*(Bins+1) options:0];
+    uint32_t *out = [result contents], *global = [counts contents];
+    CHECK(out && global);
+    memset(out, 0xff, 4*(End+1));
+    for (unsigned i = 0; i <= Bins; ++i) global[i] = 100+i;
+    id<Metal> commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:pipeline];
+    [enc setBuffer:result offset:0 atIndex:0];
+    [enc setBuffer:counts offset:0 atIndex:1];
+    [enc setThreadgroupMemoryLength:4*Lanes atIndex:0];
+    [enc setThreadgroupMemoryLength:4*Bins atIndex:1];
+    [enc dispatchThreads:(GroupSize){Total,1,1} threadsPerThreadgroup:(GroupSize){Lanes,1,1}];
+    [enc endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    CHECK([commands status] == 4 && out[End] == UINT32_MAX && global[Bins] == 100+Bins);
+    unsigned expected[Bins] = {};
+    for (unsigned g = 0; g < Groups; ++g) {
+        unsigned bins[Bins] = {}, tickets[Bins] = {};
+        for (unsigned i = 0; i < Lanes; ++i) {
+            unsigned mirrored = g*Lanes + Lanes-1-i;
+            unsigned value = (mirrored*13 + g*7) % 17, bin = value % Bins;
+            unsigned word = out[g*Lanes+i], ticket = word & 0xffff;
+            CHECK((word >> 16) == value && ticket < Lanes);
+            CHECK(!(tickets[bin] & (1u << ticket)));
+            tickets[bin] |= 1u << ticket;
+            ++bins[bin];
+        }
+        // The atomic order is unspecified. Check the set of old values,
+        // never the identity of the lane that received a given ticket.
+        for (unsigned i = 0; i < Bins; ++i) {
+            CHECK(tickets[i] == (1ull << bins[i])-1);
+            CHECK(out[Total+g*Bins+i] == bins[i]);
+            expected[i] += bins[i];
+        }
+    }
+    for (unsigned i = 0; i < Bins; ++i) CHECK(global[i] == expected[i]+100+i);
+    puts("PASS threadgroup memory and atomics, 256 tickets and four global sums");
+    return 0;
+}
+
 static int checkPalette(id<Metal> device, id<Metal> library, id<Metal> queue) {
     id<Metal> f = [library newFunctionWithName:@"palette"];
     NSError *error = nil;
@@ -325,6 +410,58 @@ static int checkPalette(id<Metal> device, id<Metal> library, id<Metal> queue) {
         for (unsigned i = 24; i < 28; i++) CHECK(((uint32_t *)[result contents])[i] == UINT32_MAX);
     }
     puts("PASS texture arrays, dynamic RGB selection and two encoders");
+    f = [library newFunctionWithName:@"nestedPalette"];
+    pipeline = [device newComputePipelineStateWithFunction:f error:&error];
+    if (!pipeline) fprintf(stderr, "nested palette error %s\n", error.localizedDescription.UTF8String);
+    CHECK(pipeline);
+    id<Metal> root = [f newArgumentEncoderWithBufferIndex:0];
+    id<Metal> brush = [root newArgumentEncoderForBufferAtIndex:150];
+    id<Metal> colorsEncoder = [brush newArgumentEncoderForBufferAtIndex:4];
+    CHECK([root encodedLength] == 8 && [brush encodedLength] == 24 && [colorsEncoder encodedLength] == 32);
+    id<Metal> middle = [device newBufferWithLength:128 options:0];
+    id<Metal> leaf = [device newBufferWithLength:128 options:0];
+    [root setArgumentBuffer:table offset:64];
+    [brush setArgumentBuffer:middle offset:32];
+    [root setBuffer:middle offset:32 atIndex:150];
+    [brush setBuffer:leaf offset:16 atIndex:4];
+    [brush setSamplerState:sampler atIndex:0];
+    uint32_t *count = [brush constantDataAtIndex:2];
+    CHECK(count);
+    [shift setIndex:1];
+    [inks setIndex:8];
+    id __unsafe_unretained list[] = {textures[0],textures[1],textures[2]};
+    for (unsigned active = 1; active <= 3; ++active) {
+        *count = active;
+        // The texture array is the final field, so its prefix has a stable
+        // layout. Keep the full shader capacity allocated in the buffer.
+        [inks setArrayLength:active];
+        id<Metal> prefix = [device newArgumentEncoderWithArguments:@[shift,inks]];
+        CHECK([prefix encodedLength] == 8 + active*8);
+        id<Metal> activeEncoder = active == 3 ? colorsEncoder : prefix;
+        [activeEncoder setArgumentBuffer:leaf offset:16];
+        uint32_t *rotation = [activeEncoder constantDataAtIndex:1];
+        CHECK(rotation);
+        *rotation = 1;
+        [activeEncoder setTextures:list withRange:NSMakeRange(8,active)];
+        memset([result contents], 0xff, 16*7);
+        id<Metal> commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+        [enc setComputePipelineState:pipeline];
+        [enc useResource:middle usage:1];
+        [enc useResource:leaf usage:1];
+        for (unsigned i = 0; i < active; i++) [enc useResource:textures[i] usage:1];
+        [enc setBuffer:table offset:64 atIndex:0];
+        [enc setBuffer:result offset:0 atIndex:1];
+        [enc dispatchThreads:(GroupSize){6,1,1} threadsPerThreadgroup:(GroupSize){3,1,1}];
+        [enc endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        CHECK([commands status] == 4);
+        const float *out = [result contents];
+        for (unsigned i = 0; i < 6; i++) for (unsigned c = 0; c < 4; c++)
+            CHECK(out[4*i+c] == (float)(c == 3 || c == (i+1)%active));
+        for (unsigned i = 24; i < 28; i++) CHECK(((uint32_t *)[result contents])[i] == UINT32_MAX);
+    }
+    puts("PASS nested sampler and texture array, 1-3 active entries");
     return 0;
 }
 
@@ -597,6 +734,7 @@ int main(void) {
         CHECK(!checkResources(device, library, queue));
         CHECK(!checkNested(device, library, queue));
         CHECK(!checkPalette(device, library, queue));
+        CHECK(!checkHistogram(device, library, queue));
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;
