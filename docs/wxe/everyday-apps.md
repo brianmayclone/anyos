@@ -205,6 +205,24 @@ extracted ZIP. All 20 copies matched, including the three that showed
 an error. Neither message identified the failing path. The cause
 remains unknown.
 
+#### Restart comparison on anyOS 0.6.8213
+
+The comparison used a clean image with kernel and WXE from
+`74d217130575`. We copied the game and the same test pilot profile to
+a fresh overlay and ran `wxe setup`. The control runs on 0.6.7900 used
+copies of an existing disk with WXE already set up.
+
+The first pair on 0.6.8213 reached the mission list and departure on
+the first launch and **Enter Ship** on restart. Both exits returned 0.
+The VM log recorded two mappings of `opengl32.dll`. WXE samples for
+each launch included `wxe_gallium_wgl.dll`. VirGL was unavailable,
+as in the control VM.
+
+The SHA-256 checksums of both OpenGL files differed between images.
+The newer image also lacked the optional Direct3D 11, Direct3D 12
+and Vulkan DLLs present in the older image. This comparison cannot
+isolate the effect of the [CRT search changes](https://github.com/brianmayclone/anyos/issues/2562).
+
 #### Display updates during flight
 
 Two runs used the same saved pilot, WXE build, four virtual CPUs and
