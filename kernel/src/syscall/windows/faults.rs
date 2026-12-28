@@ -156,6 +156,7 @@ fn report(code: u32, ip: u64, args: [u64; 2]) {
         scheduler::current_tid(), args[0], args[1]);
 }
 
+include!("faults/vectors.rs");
 #[cfg(target_arch = "x86_64")]
 include!("faults/x86.rs");
 #[cfg(target_arch = "aarch64")]
