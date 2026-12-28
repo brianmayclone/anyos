@@ -137,7 +137,19 @@ class Handler(BaseHTTPRequestHandler):
                 <script>console.log("REPEAT_READY")</script>"""
         elif self.path.startswith("/find?"):
             status = 200
-            body = b"""<!doctype html><script>console.log("REPEAT_DONE")</script>"""
+            body = b"""<!doctype html><body><main></main><script>
+                console.log("REPEAT_DONE");
+                const row = document.createElement("template");
+                row.innerHTML = "<span>[[label]]</span>";
+                const label = row.content.firstChild.firstChild;
+                const results = document.querySelector("main");
+                label.nodeValue = "First";
+                results.appendChild(row.content.cloneNode(true));
+                label.nodeValue = "Second";
+                results.appendChild(document.importNode(row.content, true));
+                if (results.textContent === "FirstSecond")
+                    console.log("RESULT_LABELS_UPDATED");
+                </script>"""
         elif self.path == "/form":
             status = 200
             body = b"""<!doctype html><form id="form" action="/post" method="post">
@@ -260,6 +272,8 @@ def exercise(args):
                 check(queries == ["/find?scope=all&q=rust&scope=local&mode=list"],
                       f"unexpected GET form data: {queries}")
                 print("PASS GET form replaces old query with enabled controls in tree order")
+                guest.wait(rb"RESULT_LABELS_UPDATED", 8)
+                print("PASS cloned and imported search results retain their own updated labels")
                 mouse((395, 73), "left-down", "left-up")
                 guest.key("ctrl-a")
                 enter(guest, f"http://10.0.2.2:{server.server_port}/busy")
