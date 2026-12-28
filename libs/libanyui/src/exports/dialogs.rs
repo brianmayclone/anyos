@@ -38,7 +38,8 @@ pub(crate) fn center_on_owner(owner_win_id: ControlId, dlg_w: u32, dlg_h: u32) -
             theme::unscale(owner_px + owner_pw / 2),
             theme::unscale(owner_py + owner_ph / 2),
         );
-        dialogs::layout::position(dialogs::work_area(), center, (dlg_w, dlg_h))
+        let area = crate::screens::work_area_at(center.0, center.1);
+        dialogs::layout::position(area, center, (dlg_w, dlg_h))
     } else {
         let area = dialogs::work_area();
         let center = ((area.0 + area.2 / 2) as i32, (area.1 + area.3 / 2) as i32);

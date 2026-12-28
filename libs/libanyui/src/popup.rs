@@ -70,22 +70,30 @@ pub(crate) fn open(
         None if window == SCREEN => (0, 0),
         None => return false,
     };
+    let (ax, ay) = (cx + theme::scale_i32(anchor.0), cy + theme::scale_i32(anchor.1));
+    // From here on the places count from the corner of the screen.
+    let (left, top, work, screen) = match crate::screens::beside(ax, ay) {
+        Some((left, top, w, h)) => (left, top, (0, 0, w, h), (w, h)),
+        None => {
+            let (sw, sh) = compositor::screen_size();
+            let work = crate::dialogs::work_area();
+            let work = (
+                theme::scale(work.0) as i32,
+                theme::scale(work.1) as i32,
+                theme::scale(work.2) as i32,
+                theme::scale(work.3) as i32,
+            );
+            (0, 0, work, (sw as i32, sh as i32))
+        }
+    };
     let anchor = (
-        cx + theme::scale_i32(anchor.0),
-        cy + theme::scale_i32(anchor.1),
+        ax - left,
+        ay - top,
         theme::scale(anchor.2) as i32,
         theme::scale(anchor.3) as i32,
     );
-    let (sw, sh) = compositor::screen_size();
-    let work = crate::dialogs::work_area();
-    let work = (
-        theme::scale(work.0) as i32,
-        theme::scale(work.1) as i32,
-        theme::scale(work.2) as i32,
-        theme::scale(work.3) as i32,
-    );
     let margin = theme::scale_i32(MARGIN);
-    let room = room(work, (sw as i32, sh as i32), anchor, margin);
+    let room = room(work, screen, anchor, margin);
 
     let Some(list) = control::cast_mut::<ContextMenu>(&mut st.controls[m], ControlKind::ContextMenu)
     else {
@@ -101,7 +109,7 @@ pub(crate) fn open(
     let width = theme::scale(w + 2 * MARGIN as u32);
     let height = theme::scale(h + 2 * MARGIN as u32);
     let Some((window_id, shm_id, surface)) = compositor::create_window(
-        st.channel_id, st.sub_id, x - margin, y - margin, width, height, FLAGS,
+        st.channel_id, st.sub_id, left + x - margin, top + y - margin, width, height, FLAGS,
     ) else {
         return false;
     };
