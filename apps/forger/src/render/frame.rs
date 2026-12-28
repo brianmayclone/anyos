@@ -630,9 +630,12 @@ impl Renderer {
     /// Draw the land upside down for the nearest water in view and tell how
     /// high that stands. Water at another height mirrors only the sky.
     pub(super) fn mirror_land(&mut self, sun: &SunState, eye: [f32; 3], size: [u32; 2], light_mvp: &Mat4, shadows: bool) -> Option<f32> {
-        if !self.raytrace_enabled || self.under || self.traced.on {
+        if !self.raytrace_enabled || self.post.is_none() || self.under || self.traced.on {
             return None;
         }
+        // Not at the start: small devices never need it. Not when water comes
+        // into view either, that would halt the game.
+        self.mirror.get_or_insert_with(mirror::with_water);
         let mvp = mat4_mul(&perspective(self.fov, size[0] as f32 / size[1] as f32, post::NEAR, post::FAR), &look_matrix(eye[0], eye[1], eye[2], self.yaw, self.pitch));
         let level = self.rise + self.chunk_vbos.iter()
             .filter_map(|(key, c)| Some((self.visible_chunk_delta(key.0, key.1, eye[0], eye[2])?.2, c.ranges.water_level(&mvp)?)))

@@ -10,7 +10,7 @@ use crate::weather::Weather;
 use super::shaders::*;
 use super::program::{compile_program, texture, tiles};
 use super::water::{Atmosphere, SurfaceMap, Water};
-use super::{FOV, Renderer, air, bubbles, fall, far, fireworks, gpu_shaders, lamps, layers, mirror, phases, post, shade, shore, skies, smoke, spray, tint, traced};
+use super::{FOV, Renderer, air, bubbles, fall, far, fireworks, gpu_shaders, lamps, layers, phases, post, shade, shore, skies, smoke, spray, tint, traced};
 
 /// Values only the terrain shader for graphics cards has.
 pub(super) const RICH: [&str; 10] =
@@ -166,7 +166,7 @@ impl Renderer {
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program, rich),
             foliage: Default::default(),
-            mirror: rich.then(|| (mirror::Mirror::new(), Water::of(compile_program(&mirror::vertex(), &Water::linear(&mirror::fragment()))))),
+            mirror: None,
             leaves: true,
             bare: false,
             block_program,

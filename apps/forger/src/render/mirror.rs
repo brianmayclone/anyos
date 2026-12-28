@@ -5,6 +5,7 @@ use alloc::string::String;
 
 pub use super::plane::below;
 use super::post::Target;
+use super::water::Water;
 use super::shaders::{FS_MIRROR, FS_MIRRORED, VS_MIRROR, VS_WATER};
 use libgl_client as gl;
 
@@ -42,8 +43,13 @@ pub struct Scene<'a> {
     pub atlas: u32,
 }
 
+/// The mirror and the water that shows it.
+pub fn with_water() -> (Mirror, Water) {
+    (Mirror::new(), Water::of(super::compile_program(&vertex(), &Water::linear(&fragment()))))
+}
+
 impl Mirror {
-    pub fn new() -> Self {
+    fn new() -> Self {
         let program = super::compile_program(VS_MIRROR, FS_MIRROR);
         let at = |name| gl::get_attrib_location(program, name).max(0) as u32;
         Self { program, places: ["aPosition", "aTexCoord", "aLight", "aNormal"].map(at), target: None }

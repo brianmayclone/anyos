@@ -165,7 +165,8 @@ pub struct Renderer {
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     foliage: foliage::Foliage,
-    /// Draws what water mirrors, and the water that shows it.
+    /// Draws what water mirrors, and the water that shows it. Made for the
+    /// first picture that needs it.
     mirror: Option<(mirror::Mirror, Water)>,
     /// Whether crowns have single leaves.
     pub leaves: bool,
