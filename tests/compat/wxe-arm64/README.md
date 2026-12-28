@@ -65,7 +65,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
 | wxe-dialog.exe | Modal and modeless dialogs, resource IDs, ANSI and Unicode text, Enter and Escape |
-| wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text, BMP and PNG round trips, metafiles and shutdown |
+| wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text, BMP and PNG round trips, JPEG loading, metafiles and shutdown |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
 | wxe-window.exe | Class registration, class names, ancestry, control state, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
@@ -190,6 +190,13 @@ with uncompressed floating-point paths in the format emitted here. It
 renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
+
+The ARM64 build links the repository's libimage JPEG decoder into GDI+
+with the same offline Rust toolchain as the math library. The probe loads
+a baseline YCbCr image and a progressive grayscale image by signature,
+checks the JPEG format GUID prefix and all 64 pixels of each, and rejects
+a truncated header. The adapter limits output to 16,777,216 pixels and
+scratch space to 128 MiB. Saving still supports BMP and PNG only.
 
 The math probe runs the numeric checks in windows_ucrt_numbers.h and
 the path checks in windows_ucrt_strings.h. It imports functions directly
