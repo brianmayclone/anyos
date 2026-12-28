@@ -1,6 +1,8 @@
 //! Shared by Settings and rdpd. The entire access policy is one System
 //! registry value so a reader can never see a new port with an old allowlist.
-//! Host tests: rustc --edition 2021 --test system/daemons/rdpd/src/config.rs
+//! Host tests: rustc --edition 2021 --test libs/librdp_config/src/lib.rs
+
+#![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 

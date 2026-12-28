@@ -6,8 +6,7 @@
 use anyos_std::{fs, ipc, process, screen_record, sys, ui, users, vec};
 use libconf_schema::{manifest, RegistryScope, ServiceSchema};
 
-#[path = "../../../system/daemons/rdpd/src/config.rs"]
-mod config;
+use librdp_config as config;
 anyos_std::entry!(main);
 
 fn password() -> bool {

@@ -2439,6 +2439,14 @@ name = "libpublicsuffix"
 version = "0.1.0"
 
 [[package]]
+name = "librdp_config"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf_schema",
+]
+
+[[package]]
 name = "libregex"
 version = "0.1.0"
 
@@ -3400,6 +3408,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libconf_schema",
+ "librdp_config",
  "libsvc",
  "libvideo_encoder",
 ]
@@ -3692,6 +3701,7 @@ dependencies = [
  "libkeyring",
  "libopen",
  "libpixel",
+ "librdp_config",
  "libtls",
  "libwifipanel",
 ]

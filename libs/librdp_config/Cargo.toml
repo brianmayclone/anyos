@@ -1,0 +1,9 @@
+[package]
+name = "librdp_config"
+version = "0.1.0"
+edition = "2021"
+description = "Shared Remote Desktop access policy and settings"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libconf_schema = { path = "../libconf_schema" }

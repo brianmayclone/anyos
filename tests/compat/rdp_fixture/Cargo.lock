@@ -34,6 +34,14 @@ name = "libheap"
 version = "0.1.0"
 
 [[package]]
+name = "librdp_config"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf_schema",
+]
+
+[[package]]
 name = "libsyscall"
 version = "0.1.0"
 dependencies = [
@@ -50,4 +58,5 @@ version = "0.0.0"
 dependencies = [
  "anyos_std",
  "libconf_schema",
+ "librdp_config",
 ]
