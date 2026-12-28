@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // PE32 and PE32+ loopback tests. Do not rely on an external host or fixed port.
 #include <stdint.h>
+#include <stddef.h>
 typedef uint32_t U;
 typedef uintptr_t Handle;
 typedef struct { uint16_t family, port; U address, zero[2]; } Address;
@@ -40,8 +41,7 @@ static void ready(Handle receiver, Handle sender) {
         ExitProcess(71);
 }
 
-static void exchange(int kind) {
-    Handle client = socket(2, kind, 0), server = socket(2, kind, 0);
+static void exchange_pair(int kind, Handle client, Handle server) {
     Address addr = {2, 0, 0x0100007f, {0}};
     int len = sizeof(addr);
     if (client == UINTPTR_MAX || server == UINTPTR_MAX || bind(server, &addr, len))
@@ -77,6 +77,37 @@ static void exchange(int kind) {
     SocketSet stale = {1, {client}};
     if (select(0, &stale, 0, 0, 0) != -1 || WSAGetLastError() != 10038) ExitProcess(74);
 }
+
+static void exchange(int kind) {
+    Handle client = socket(2, kind, 0), server = socket(2, kind, 0);
+    exchange_pair(kind, client, server);
+}
+
+#ifdef _M_IX86
+static void udp_provider(void) {
+    // WSAPROTOCOL_INFOA/W share a 116-byte prefix and differ in name width.
+    // Use a foreign provider and catalog ID with otherwise valid UDP arguments.
+    static const struct {
+        U flags[5], provider[4], catalog, chain_length, chain[7];
+        U version, family, max_address, min_address, kind, protocol;
+        U offset, order, security, message_size, reserved;
+        uint16_t name[256];
+    } info = {
+        .provider = {0x12345678,0xabcdef01,0x23456789,0x34567890},
+        .catalog = 0x7ffffffe, .chain_length = 1, .chain = {0x7ffffffe},
+        .version = 2, .family = 2, .max_address = 16, .min_address = 16,
+        .kind = 2, .protocol = 17, .message_size = 65507
+    };
+    if (WSASocketA(2,2,17,&info,0,0) != UINTPTR_MAX || WSAGetLastError() != 10045)
+        ExitProcess(120);
+    if (WSASocketW(2,2,17,&info,0,0) != UINTPTR_MAX || WSAGetLastError() != 10045)
+        ExitProcess(121);
+    Handle client = WSASocketA(2,2,17,NULL,0,0x81);
+    Handle server = WSASocketW(2,2,17,NULL,0,0);
+    if (client == UINTPTR_MAX || server == UINTPTR_MAX) ExitProcess(122);
+    exchange_pair(2, client, server);
+}
+#endif
 
 API Handle CreateEventW(void *, int, int, void *);
 API U WaitForSingleObject(Handle, U);
@@ -422,6 +453,9 @@ void mainCRTStartup(void) {
     exclusive_bind();
     tcp_buffers();
     exchange(2);
+#ifdef _M_IX86
+    udp_provider();
+#endif
     exchange(1);
     extensions();
     Handle h = socket(2, 1, 0);
