@@ -16,13 +16,16 @@ The results below distinguish the two paths.
 | 4 | PuTTY 0.85 | Portable EXE | Yes | Typed a local host label, switched from Session to Bell and back with the mouse. The label persisted. | Since then a Telnet session to a test server worked: colors, frame characters, typing, scrolling and the question before closing. Saved sessions are listed. SSH is untested. |
 | 5 | VLC 3.0.24 | Portable ZIP | Yes | Played a local H.264 video with AAC sound. The picture moved, and the sound card recorded the tone without a gap. Pause, seeking, playlist, full screen, the file dialog and a second start work. | A thin white edge stays at the bottom of the window. In full screen the controls do not appear. |
 | 7 | FileZilla 3.72.1 | Stopped at the license page. Tested the x64 ZIP separately. | Yes | Opened a six-file folder with `--local=C:/data`. Ctrl+F and `match2` left only match2.txt. Removing the 2 showed match1.txt and match2.txt. Exit 0. | No server connection tested. On `8843abd6e97d` the loader stopped before the window. Retested with [the ncrypt.dll fix](https://github.com/brianmayclone/anyos/issues/2499) in WXE. |
+| 10 | IrfanView 4.76 | German setup exited 0 twice. No wizard, no writes to drive C, only Common Files in Program Files. English ZIP tested separately. | Yes | Opened a two-color BMP with O, rotated with R, saved with S and reopened the 1,073-byte JPEG. The yellow corner moved from top left to top right. Measured 320 × 180 before and 180 × 320 after. | The forward-slash command line left the viewer empty. Save As appended .jpg to copy.bmp. |
 | 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
 | 25 | gVim 9.2.1563 | Portable ZIP | Yes | Declined OLE registration, typed two lines, saved with `:w`, edited, saved again, reloaded with `:e` and exited with `:q` (exit 0). An independent disk reader confirmed all 12 bytes including both CRLF pairs. | The text area and status line work. Menu and toolbar are incomplete. OLE type library registration remains unsupported. |
+| 36 | paint.net 5.2.1 | The x64 installer exited with 1150. | No | The portable x64 build also stopped before the canvas (0x8007047E). No shape or PNG. | Both dialogs require Windows 10 21H2 or later. The default profile reports build 19041. |
 | 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
 | 11 | WinMerge 2.16.60.2 | Portable ZIP | Yes | Compared two text files, copied one difference to the other side and saved. | Dark area behind the tabs, black current line. |
-| 42 | Media Player Classic Home Cinema 2.8.7 | Portable ZIP | Yes | Not possible: DirectShow is missing. | The window with its controls opens and closes. |
+| 42 | Media Player Classic Home Cinema 2.8.7 | [Setup](https://github.com/brianmayclone/anyos/issues/2391) raised C06D007F after choosing English. Tested the ZIP separately. | Yes | Requested playback of a silent 320 × 180 AVI (60 uncompressed frames at 5 fps). After Play the video area still showed the same logo in three captures. | The controls open and close. WXE reported the DirectShow FilterGraph class as unregistered. |
 | 44 | HandBrakeCLI 1.12.0 | Portable ZIP | Console | Converted a short video with sound to MKV with x264. | The graphical edition is untested. |
 | 46 | DB Browser for SQLite 3.13.1 | Portable ZIP | Yes | Created a database with one table through the save dialog. SQLite on the host read it. | Three warnings at the start, letters cut off at the bottom. |
+| – | Inkscape 1.4.4 | The EXE installer completed with exit 0 on a longer run. The first run ended during extraction. | CLI works, GUI crashes | Used `select-all` and `transform-translate:40,0` on an SVG with one rectangle. Saved a new SVG. A new process reopened the file with `--query-all` and reported `90,70,110,60` instead of `50,70,110,60`. The PNG in Image Viewer contained 6,600 blue pixels. | The installed editor read the SVG, warned about surface size and GetDC, then exited with 0xC0000005. The 7z build showed the welcome pages, then a blank new document and std::bad_alloc (exit 3). |
 | – | Notepad3 7.26.602.1 | Portable ZIP | Yes | Opened, changed and saved a text file. | Black background behind some pictures of the tool bar, empty status bar. |
 | – | Audacity 4.0.2 | 64-bit 7z archive, unpacked with 7-Zip for Windows | Yes | Went through the welcome pages without an account, created a tone of 30 seconds, saved the project through the save dialog and exported a WAV file: 440 Hz at the chosen level. A second guest opened the project and played it. The recorded sound had no gaps. Closed with exit 0 both times. | Menus stand in a white rectangle instead of a soft shadow. Recording, effects, MP3 and the online account are untested. |
 | – | Krita 6.0.5 | 64-bit ZIP archive, unpacked with 7-Zip for Windows | Yes | Painted on a new picture, saved it as KRA and PNG and opened it again. | Animation, plug-ins and a pen are untested. |
@@ -33,6 +36,8 @@ The results below distinguish the two paths.
 
 | Application | Package | Tested interaction | Limits |
 |---|---|---|---|
+| [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Win64 ZIP with Minetest Game | Started with `--go --world C:/test/worlds/check --gameid minetest --name Tester`. Joined over loopback. F5 showed Z changing from −448.0 to −440.8 with W, then X from −192.0 to −188.8 with D. Exit 0. | A missing world directory returned 0 without starting the game. Supplied a fresh `world.mt` with `gameid=minetest` and SQLite storage. Mouse input caused abrupt camera turns. No sound test. |
+| [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Setup reached the license. Used the x64 program from the ZIP. | Started a solo race with `--race-now --track=lighthouse --laps=1 --numkarts=1`. Pressed Up to cross the start line and Up with Right to steer. The road and map position changed and Esc paused the race. | AMD VirGL, OpenGL 4.3. No full lap, sound or multiplayer test. |
 | [OpenTTD 16.0](https://github.com/brianmayclone/anyos/issues/1991) | Win64 ZIP and OpenGFX 7.1 | Generated a 256 × 256 temperate world, zoomed out, selected railway construction and built track. With the default font, Nanford Transport spent £90 and the simulation advanced to 11 January 1950. A separate sprite-font run also completed the task. | Used the Win32 video driver. Audio disabled. Saving, multiplayer and longer sessions untested. |
 | Godot 4.8 | Win64 portable editor | Opened the project manager and the import dialog. With the working directory set to the project, opened `main.tscn`, switched to 2D and selected the Label node. The Inspector displayed its text. | Missing toolbar icons, a blank alignment menu and shader compilation errors. Ctrl+S did not visibly clear the modified flag. Saving and reopening remain unverified. |
 | [Age of Empires III Trial](https://github.com/brianmayclone/anyos/issues/1989) | Win32 InstallShield setup | Express setup finished with exit 0 and the installed game started. Changed the resolution and raised the details in the options. In the campaign mission "The Old Coot", skipped the opening scene with Escape, selected units with a drag box, destroyed an enemy trading post and fought defending units. Sound was recorded. On VirGL with a GeForce RTX 5090 the fight ran at 88 to 137 FPS at 1024 × 768 and 52 to 83 FPS at 1920 × 1080. A later run used the Direct3D 9 provider from the image at 1920 × 1080 with the offered details on high: 60 to 72 FPS while about 20 units attacked the post, 44 to 82 FPS in the village and while jumping across the map, and 21 to 25 FPS in the main menu. | Virtual machine only. The setup progress page lacks its artwork. Larger battles, saving and multiplayer untested. |
@@ -40,6 +45,31 @@ The results below distinguish the two paths.
 | [Battlefield 2 demo](https://github.com/brianmayclone/anyos/issues/2285) | Win32 InstallShield setup of June 2005 | Opened the setup in the Finder on an NVMe disk and installed the game with its DirectX files. PunkBuster and GameSpy Arcade were declined. The setup created two entries in the app launcher. Started from there, joined Gulf of Oman against bots, walked, looked around, fired and reloaded. Sound was recorded. Left through the menu with exit 0, started again and stayed in the game for 21 minutes across three rounds. Free memory fell by 30 MB in that time and came back after leaving. With the picture drawn by the processor, the counter of the game showed 37.5 FPS, on average 25.5. | Virtual machine without a graphics card and without a network. In the last minutes the player waited in the spawn menu while the bots went on. Some titles of the setup are clipped and its licence text starts at the end. On the second candidate of the next release (0.4.5306) the whole way was repeated on a fresh NVMe installation with the FAT32 stick plugged in at power-on: the setup ended with exit 0 and put an icon on the desktop, and the game started from there and from the app launcher. On VirGL with an RTX 5090 at 1920×1080 and default details, two runs on a busy host averaged 42 and 54 FPS, with drops to 15. BF2ServerLauncher.exe (MFC 7) lists the mod and the map and starts the dedicated server, which opens its own console window. The game on the same computer found that server under Join Local, joined and played. The round itself waits for a second player, which is the default of the server. |
 
 ## Retests
+
+### 28 December 2026
+
+The checks of the seven programs linked here used anyOS 0.5.7397 (`8843abd6e97d`) offline
+at 1024 × 768. Each installer and extracted archive had a separate guest
+overlay. Desktop programs and setup used standard VGA. The games ran on AMD VirGL.
+We stopped at license prompts. FileZilla was retested with WXE from
+`9a50afc161` and the [provider import test](../../tests/compat/build-pe-ncrypt.sh).
+Both games used the baseline including `0f27c30db0`. The earlier exception
+during [GNU cleanup](../../tests/compat/windows_gnu_cleanup.cpp) did not
+recur in either run.
+
+The [FileZilla](https://filezilla-project.org/download.php?type=client&show_all=1)
+downloads matched the publisher's SHA-512. We checked SHA-256 for
+[Inkscape](https://inkscape.org/release/inkscape-1.4.4/windows/64-bit/),
+[IrfanView](https://www.irfanview.com/64bit.htm),
+[paint.net](https://github.com/paintdotnet/release/releases/tag/v5.2.1),
+[MPC-HC](https://github.com/clsid2/mpc-hc/releases/tag/2.8.7) and
+[SuperTuxKart](https://github.com/supertuxkart/stk-code/releases/tag/1.5)
+against the project pages or their release metadata.
+For [Minetest 5.5.1](https://github.com/luanti-org/luanti/releases/tag/5.5.1)
+there was no release digest. Two downloads of the Win64 ZIP had the same
+SHA-256, `9be48fb4126312b0d8fd048d1ab06d59b3109f6fe037fcd5ab65b99507e68a5f`.
+
+### Earlier checks
 
 - **Godot 4.8** previously stopped at window creation. The retest used
   Vulkan 1.3.269 with Forward Mobile on Virtio-GPU Venus (GeForce RTX
@@ -84,7 +114,6 @@ recorded above once the application has been exercised.
 | 6 | WinSCP | Browse a local directory in the file manager. |
 | 8 | KeePass | Create and reopen a disposable database with fictitious entries. |
 | 9 | Greenshot | Capture a region and save it as PNG. |
-| 10 | IrfanView | Rotate a test image and export a copy. |
 | 12 | PeaZip | Create and extract an archive. |
 | 13 | Bandizip | Inspect and test a sample ZIP. |
 | 15 | Everything | Search an explicitly indexed test directory. |
@@ -106,7 +135,6 @@ recorded above once the application has been exercised.
 | 33 | XnView MP | Browse a test folder and resize an image. |
 | 34 | FastStone Image Viewer | Crop an image and save a copy. |
 | 35 | JPEGView | Open images and step to the next file. |
-| 36 | Paint.NET | Draw a shape and save a PNG. |
 | 37 | Pinta | Draw a line and export an image. |
 | 38 | ShareX | Save a local screenshot with uploads disabled. |
 | 39 | Audacity | Generate a tone and export a WAV. |
