@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // One page per EMF. Keep all records in memory until EndDoc succeeds
-// in creating a new file. No spooler, physical printer or implicit path.
+// in creating every output file. No spooler, physical printer or implicit path.
 extern Handle CreateEnhMetaFileW(Handle, const uint16_t *, const Rect *, const uint16_t *);
 extern Handle CloseEnhMetaFile(Handle);
 extern int DeleteEnhMetaFile(Handle);
@@ -13,8 +13,10 @@ typedef struct {
     const uint16_t *title, *output, *datatype;
     unsigned flags;
 } PrintInfo;
+enum { PRINT_PAGES = 64 };
 typedef struct {
-    Handle dc, recording, finished;
+    Handle dc, recording, pages[PRINT_PAGES];
+    unsigned count;
     uint16_t output[260];
 } PrintJob;
 static PrintJob printers[DCS];
@@ -62,7 +64,7 @@ int StartDocW(Handle dc, const PrintInfo *info) {
 
 int StartPage(Handle dc) {
     PrintJob *p = printer(dc);
-    if (!p || !p->output[0] || p->recording || p->finished) return -1;
+    if (!p || !p->output[0] || p->recording || p->count == PRINT_PAGES) return -1;
     Rect page = {0, 0, 21000, 29700};
     p->recording = CreateEnhMetaFileW(dc, 0, &page, 0);
     if (!p->recording) return -1;
@@ -82,7 +84,7 @@ int AbortDoc(Handle dc) {
         d->recorder = 0;
         ReleaseGdiDC(p->recording);
     }
-    if (p->finished) DeleteEnhMetaFile(p->finished);
+    while (p->count) DeleteEnhMetaFile(p->pages[--p->count]);
     *p = (PrintJob){.dc = dc};
     return 1;
 }
@@ -102,27 +104,68 @@ int EndPage(Handle dc) {
     Context *d = context(dc);
     context(p->recording)->recorder = d->recorder;
     d->recorder = 0;
-    p->finished = CloseEnhMetaFile(p->recording);
+    Handle page = CloseEnhMetaFile(p->recording);
     p->recording = 0;
-    if (!p->finished) return AbortDoc(dc), -1;
+    if (!page) return AbortDoc(dc), -1;
+    p->pages[p->count++] = page;
     return 1;
+}
+
+// Append the page number to the complete caller-supplied path. Directory
+// components and extensions are never interpreted or replaced.
+static int page_name(const PrintJob *p, unsigned page, uint16_t *name) {
+    unsigned n = 0;
+    while (p->output[n]) {
+        name[n] = p->output[n];
+        ++n;
+    }
+    if (page > 1) {
+        if (n + (page >= 10 ? 7 : 6) >= 260) return 0;
+        name[n++] = '.';
+        if (page >= 10) name[n++] = '0' + page / 10;
+        name[n++] = '0' + page % 10;
+        name[n++] = '.';
+        name[n++] = 'e';
+        name[n++] = 'm';
+        name[n++] = 'f';
+    }
+    name[n] = 0;
+    return 1;
+}
+
+static int write_page(Handle file, Handle page) {
+    unsigned n = GetEnhMetaFileBits(page, 0, 0), wrote = 0;
+    uint8_t *bits = n ? HeapAlloc(GetProcessHeap(), 0, n) : 0;
+    if (!bits) return 0;
+    int ok = GetEnhMetaFileBits(page, n, bits) == n &&
+             WriteFile(file, bits, n, &wrote, 0) && wrote == n;
+    HeapFree(GetProcessHeap(), 0, bits);
+    return ok;
 }
 
 int EndDoc(Handle dc) {
     PrintJob *p = printer(dc);
-    if (!p || !p->finished) return -1;
-    unsigned n = GetEnhMetaFileBits(p->finished, 0, 0), wrote = 0;
-    uint8_t *bits = n ? HeapAlloc(GetProcessHeap(), 0, n) : 0;
-    int ok = 0;
-    if (bits && GetEnhMetaFileBits(p->finished, n, bits) == n) {
-        Handle f = CreateFileW(p->output, 0x40000000, 0, 0, 1, 0x80, 0);
-        if (f && f != (Handle)-1) {
-            ok = WriteFile(f, bits, n, &wrote, 0) && wrote == n;
-            if (!CloseHandle(f)) ok = 0;
-            if (!ok) DeleteFileW(p->output);
-        }
+    if (!p || !p->count || p->recording) return -1;
+
+    // Reserve all names with CREATE_NEW before writing any page. On a
+    // collision only the files created by this job are candidates for cleanup.
+    Handle files[PRINT_PAGES];
+    uint16_t name[260];
+    unsigned created = 0;
+    while (created < p->count && page_name(p, created + 1, name)) {
+        Handle f = CreateFileW(name, 0x40000000, 0, 0, 1, 0x80, 0);
+        if (!f || f == (Handle)-1) break;
+        files[created++] = f;
     }
-    if (bits) HeapFree(GetProcessHeap(), 0, bits);
+    int ok = created == p->count;
+    for (unsigned i = 0; i < created && ok; ++i)
+        ok = write_page(files[i], p->pages[i]);
+    for (unsigned i = 0; i < created; ++i)
+        if (!CloseHandle(files[i])) ok = 0;
+    if (!ok) {
+        for (unsigned i = 0; i < created; ++i)
+            if (page_name(p, i + 1, name)) DeleteFileW(name);
+    }
     AbortDoc(dc);
     return ok ? 1 : -1;
 }

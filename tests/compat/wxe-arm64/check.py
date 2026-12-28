@@ -164,6 +164,15 @@ IMPORTS = {
         "ntdll.dll": {"WxeDialogError", "WxeOpenFileNameW", "WxeSaveFileNameW", "memcpy"},
         "ucrtbase.dll": {"free", "malloc"},
     },
+    "wxe-clipwrite.exe": {
+        "kernel32.dll": set("ExitProcess GlobalAlloc GlobalLock GlobalSize GlobalUnlock".split()),
+        "user32.dll": set("""CloseClipboard EmptyClipboard GetClipboardData GetDesktopWindow
+            IsClipboardFormatAvailable OpenClipboard SetClipboardData""".split()),
+    },
+    "wxe-clipread.exe": {
+        "kernel32.dll": set("ExitProcess GlobalLock GlobalSize GlobalUnlock".split()),
+        "user32.dll": set("CloseClipboard GetClipboardData IsClipboardFormatAvailable OpenClipboard".split()),
+    },
     "wxe-pickers.exe": {
         "kernel32.dll": {"ExitProcess"},
         "comdlg32.dll": {"GetOpenFileNameW", "GetSaveFileNameW", "CommDlgExtendedError"},
@@ -195,6 +204,9 @@ IMPORTS = {
             GdipGetCellDescent GdipGetLineSpacing
             GdipSaveImageToStream GdipLoadImageFromStream
             GdipCreateRegionRectI GdipCombineRegionRectI GdipSetClipRegion GdipDeleteRegion
+            GdipSetLineTransform GdipSetPathGradientTransform
+            GdipCreatePathGradientI GdipSetPathGradientCenterPointI GdipSetPathGradientSurroundColorsWithCount GdipSetPathGradientFocusScales GdipSetPathGradientPresetBlend
+            GdipAddPathLineI GdipDrawPath GdipSetPenWidth GdipSetPenLineCap197819 GdipSetPenLineJoin GdipSetPenDashStyle GdipSetPenDashArray GdipSetPenDashOffset
             GdipAddPathEllipseI GdipCreateRegionPath GdipCloneRegion GdipTranslateRegionI GdipFillRegion
             GdipIsVisiblePathPointI GdipIsVisibleRegionPointI GdipIsVisibleRegionPoint
             GdipIsVisibleRegionRectI GdipIsVisibleRegionRect GdipIsVisiblePointI GdipIsVisibleRectI
@@ -212,6 +224,7 @@ IMPORTS = {
             GdipSetInterpolationMode GdipDrawImageRectRectI GdipDrawImagePointsI
             GdipImageRotateFlip GdipGetImageWidth GdipGetImageHeight
             GdipGetImageRawFormat GdipDrawImageRectI GdipRecordMetafileI GdipGetHemfFromMetafile GdipGetMetafileHeaderFromEmf
+            GdipRecordMetafileStreamI GdipCreateMetafileFromStream GdipTranslateWorldTransform
             GdipGetImageEncoders GdipGetImageEncodersSize GdipSaveImageToFile GdipLoadImageFromFile
             GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 GdipGetImageGraphicsContext
             GdipGraphicsClear GdipBitmapGetPixel GdipCreateSolidFill GdipCreatePen1 GdipFillRectangleI

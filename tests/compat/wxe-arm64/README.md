@@ -73,6 +73,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-translated.exe | The kernel call for x86-64 programs in the translator: stack arguments, invalid addresses and refused services |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
 | wxe-traps.exe | ARM64 assertion and division exception dispatch |
+| wxe-clipwrite.exe, wxe-clipread.exe | Optional cross-process clipboard probe. The reader currently exits with 101 (text only). |
 | wxe-pickers.exe | Select an existing file and supply a new name in the desktop file dialogs |
 | wxe-unaligned.exe | Optional STLR/LDAPR round trips at offsets 14 and 62. Exit 77 skips CPUs without RCpc. Exit 78 indicates alignment faults under this CPU and OS combination. Require 42 when unaligned RCpc is supported. |
 | wxe-ntdll.exe | Native termination |
@@ -195,6 +196,26 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The Graphics recording probe writes EMF+ Dual to a memory IStream. It
+checks exclusive recording access and rejects early handle extraction.
+After closing Graphics and disposing the original image, it reloads the
+stream and plays the GDI records into a DIB. Two separated fills verify
+the translation and the untouched gap.
+
+The matrix probe scales and translates linear and path-gradient brushes,
+then verifies their colors after deleting the source matrix. It compares
+translated DrawString pixels with the original for both bitmap and private
+fonts. On ARM64 a nonidentity world matrix sends bitmap glyphs through
+the outline renderer so the world transform is applied once.
+
+The path-gradient probe moves the center off axis, interpolates distinct
+surround colors on a rectangle, checks equal focus scales and samples a
+three-stop preset at the center and both horizontal half distances.
+
+The stroke probe checks the dash phase of four built-in styles and an
+offset custom array. A right-angle turn distinguishes flat, square and
+round ends as well as miter, bevel and round joins by their pixels.
+
 The path-region probe builds two nested ellipses with alternate fill.
 It deletes the path, translates a cloned region and checks points and
 rectangles inside the ring, in its hole and across its edge. After freeing
@@ -203,10 +224,12 @@ the region, it compares clip visibility with the filled bitmap on a grid.
 The ARM64 virtual printer accepts `CreateDCW(L"WINSPOOL", L"anyOS EMF", 0, 0)`.
 StartDocW requires an explicit new output filename in DOCINFOW and no
 datatype or flags. StartPage records one A4 page at 96 dpi. Select drawing
-objects after StartPage. EndPage seals the EMF in memory and EndDoc writes
-it with CREATE_NEW. The probe checks invalid transitions, abort, an occupied
-filename and playback of the saved rectangle into a DIB. Multiple pages,
-physical devices, DEVMODE options and spooling are unsupported.
+objects after StartPage. EndPage seals each EMF in memory. EndDoc reserves
+up to 64 new files with CREATE_NEW before writing. Page one uses the given
+name and subsequent pages append .2.emf, .3.emf and so on. The probe checks
+invalid transitions, abort, collision on page two, rollback of the first
+file and playback of both pages into a DIB. Physical devices, DEVMODE
+options and spooling are unsupported.
 
 The ARM64-only GdipAddPathString and GdipAddPathStringI exports trace
 closed polygon contours around the existing GDI bitmap glyphs at the
@@ -235,10 +258,13 @@ linear gradients are checked at every pixel with a two-level tolerance
 for interpolated channels. The first row or column catches a wrap to
 the opposite color from floating-point drift at a tile boundary.
 
-BMP and PNG also round-trip through an OLE stream created with
-CreateStreamOnHGlobal. The probe checks signatures, raw format and every
-pixel. It verifies cursor restoration after successful loading and after
-a truncated stream fails, then checks the final COM release count.
+BMP, JPEG and PNG also round-trip through an OLE stream created with
+CreateStreamOnHGlobal. The probe checks signatures, raw format and exact
+pixel agreement with the file decoder. It verifies cursor restoration on
+success and truncated input, then checks the final COM release count.
+JPEG stream headers including the quantization table must match file output
+at quality 0, 50, 75 and 100. A padded PNG fixture checks straight alpha
+and RGB preservation even for fully transparent pixels.
 
 Private font collections accept single-face SFNT files and memory
 buffers with Unicode family names and head/hhea metrics. The guest probe
@@ -318,6 +344,16 @@ placement sequence from windows_child_paint.c. It checks editable
 WM_WINDOWPOSCHANGING data, suppression of WM_MOVE and WM_SIZE by the
 window procedure, and the resulting client and screen rectangles.
 SetWindowPos and MoveWindow currently require the owning thread.
+
+Run `python3 -B tests/compat/wxe-arm64/image.py --clipboard` on a
+disposable guest to test transfer after the owner exits. The writer sets
+CF_UNICODETEXT, CF_DIB and CF_HDROP, reopens the clipboard and verifies all
+three blocks before exiting. The reader runs as a second PE and checks
+availability, sizes and bytes. Both must exit with 42 for a full pass.
+For missing formats the exit code is 100 plus the verified bits (1 for
+text, 2 for the DIB, 4 for the file list). On the text-only WxeClipboardText
+transport the reader exits with 101. USER32 currently holds the two binary
+blocks in process memory. This probe is separate from the desktop suite.
 
 The window test replaces the guest clipboard with a short UTF-16 string.
 It checks both Unicode and ANSI availability and reads the native text

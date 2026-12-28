@@ -110,6 +110,21 @@ static void other_formats(void) {
     check_image(0xb1, 1, tiff, 8, 0, 222);
 }
 
+typedef struct Stream Stream;
+typedef struct {
+    U (*query)(Stream *, const void *, void **);
+    U (*add)(Stream *);
+    U (*release)(Stream *);
+    U (*read)(Stream *, void *, U, U *);
+    U (*write)(Stream *, const void *, U, U *);
+    U (*seek)(Stream *, int64_t, U, uint64_t *);
+    U (*resize)(Stream *, uint64_t);
+} StreamMethods;
+struct Stream { const StreamMethods *v; };
+API U CreateStreamOnHGlobal(void *, int, Stream **);
+API int GdipSaveImageToStream(void *, Stream *, const void *, const void *);
+API int GdipLoadImageFromStream(Stream *, void **);
+
 static void quality(void *image, const uint16_t *name, const void *codec) {
     U value = 101;
     struct {
@@ -131,27 +146,20 @@ static void quality(void *image, const uint16_t *name, const void *codec) {
         CHECK(230, ReadFile(file, header, sizeof header, &n, 0) && n == sizeof header && CloseHandle(file));
         CHECK(231, header[20] == 255 && header[21] == 219);
         for (U j = 25; j < sizeof header; ++j) CHECK(232, header[j] == steps[i]);
+        Stream *stream;
+        unsigned char streamed[sizeof header];
+        CHECK(420, !CreateStreamOnHGlobal(0, 1, &stream));
+        CHECK(421, !GdipSaveImageToStream(image, stream, codec, &params));
+        CHECK(422, !stream->v->seek(stream, 0, 0, 0));
+        CHECK(423, !stream->v->read(stream, streamed, sizeof streamed, &n) && n == sizeof streamed);
+        for (U j = 0; j < sizeof streamed; ++j) CHECK(424, streamed[j] == header[j]);
+        CHECK(425, !stream->v->release(stream));
         void *loaded;
         CHECK(233, !GdipLoadImageFromFile(name, &loaded) && !GdipDisposeImage(loaded));
     }
 }
 
-typedef struct Stream Stream;
-typedef struct {
-    U (*query)(Stream *, const void *, void **);
-    U (*add)(Stream *);
-    U (*release)(Stream *);
-    U (*read)(Stream *, void *, U, U *);
-    U (*write)(Stream *, const void *, U, U *);
-    U (*seek)(Stream *, int64_t, U, uint64_t *);
-    U (*resize)(Stream *, uint64_t);
-} StreamMethods;
-struct Stream { const StreamMethods *v; };
-API U CreateStreamOnHGlobal(void *, int, Stream **);
-API int GdipSaveImageToStream(void *, Stream *, const void *, const void *);
-API int GdipLoadImageFromStream(Stream *, void **);
-
-static void stream_image(void *source, const void *codec, int png) {
+static void stream_image(void *source, const void *codec, U raw, void *file_image) {
     Stream *stream;
     void *back = 0;
     uint64_t pos;
@@ -162,18 +170,23 @@ static void stream_image(void *source, const void *codec, int png) {
     CHECK(3, !stream->v->seek(stream, 0, 1, &pos) && pos > 54);
     CHECK(4, !stream->v->seek(stream, 0, 0, 0));
     CHECK(5, !stream->v->read(stream, header, 8, &n) && n == 8);
-    if (png) {
+    if (raw == 0xb96b3caf) {
         const unsigned char sig[] = {137,80,78,71,13,10,26,10};
         for (int i = 0; i < 8; ++i) CHECK(6, header[i] == sig[i]);
+    } else if (raw == 0xb96b3cae) {
+        CHECK(418, header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff && header[3] == 0xe0);
     } else CHECK(7, header[0] == 'B' && header[1] == 'M');
     // Loading starts at the beginning and must restore our nonzero cursor.
     CHECK(8, !GdipLoadImageFromStream(stream, &back) && back);
     CHECK(9, !stream->v->seek(stream, 0, 1, &pos) && pos == 8);
-    CHECK(10, !GdipGetImageRawFormat(back, format) && format[0] == (png ? 0xb96b3caf : 0xb96b3cab));
+    CHECK(10, !GdipGetImageRawFormat(back, format) && format[0] == raw);
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
-            U color;
-            CHECK(11, !GdipBitmapGetPixel(back, x, y, &color) && color == pixels[y][x]);
+            U color, expected;
+            // The file decoder has already been checked against the source
+            // with a JPEG tolerance. Stream and file results must match exactly.
+            CHECK(419, !GdipBitmapGetPixel(file_image, x, y, &expected));
+            CHECK(11, !GdipBitmapGetPixel(back, x, y, &color) && color == expected);
         }
     CHECK(12, !GdipDisposeImage(back));
     back = 0;
@@ -181,6 +194,25 @@ static void stream_image(void *source, const void *codec, int png) {
     CHECK(14, GdipLoadImageFromStream(stream, &back) != 0 && !back);
     CHECK(15, !stream->v->seek(stream, 0, 1, &pos) && pos == 3);
     CHECK(16, !stream->v->release(stream));
+}
+
+// Distinguish straight alpha from premultiplied bytes, including hidden
+// RGB at alpha zero. Each row has an extra pixel outside the image.
+static void png_alpha_stream(const void *codec) {
+    U data[2][4] = {{0x00123456, 0x0180ff20, 0x7f4092ee, 0xdeadcafe},
+                    {0x80eeddcc, 0xfeddaa55, 0xff102030, 0xbadbeef0}};
+    Stream *stream;
+    void *image, *back;
+    CHECK(426, !GdipCreateBitmapFromScan0(3, 2, 16, ARGB32, *data, &image));
+    CHECK(427, !CreateStreamOnHGlobal(0, 1, &stream));
+    CHECK(428, !GdipSaveImageToStream(image, stream, codec, 0) && !GdipDisposeImage(image));
+    CHECK(429, !GdipLoadImageFromStream(stream, &back));
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 3; ++x) {
+            U color;
+            CHECK(430, !GdipBitmapGetPixel(back, x, y, &color) && color == data[y][x]);
+        }
+    CHECK(431, !GdipDisposeImage(back) && !stream->v->release(stream));
 }
 
 static void roundtrip(void *image) {
@@ -212,9 +244,10 @@ static void roundtrip(void *image) {
                     }
                 }
             }
+        stream_image(image, codecs + 104*i, format[0], loaded);
         CHECK(126 + i * 5, !GdipDisposeImage(loaded));
         if (i == 1) quality(image, name, codecs + 104);
-        else stream_image(image, codecs + 104*i, i == 2);
+        if (i == 2) png_alpha_stream(codecs + 104*i);
         CHECK(127 + i * 5, DeleteFileW(name));
     }
 }
@@ -231,6 +264,36 @@ API int GdipDrawImageRectI(void *, void *, int, int, int, int);
 API int GdipRecordMetafileI(void *, int, const int *, int, const uint16_t *, void **);
 API int GdipGetHemfFromMetafile(void *, void **);
 API int GdipGetMetafileHeaderFromEmf(void *, U *);
+API int GdipRecordMetafileStreamI(Stream *, void *, int, const int *, int, const uint16_t *, void **);
+API int GdipCreateMetafileFromStream(Stream *, void **);
+API int GdipTranslateWorldTransform(void *, float, float, int);
+
+static void stream_graphics(void *dc, U *dst, const int *frame) {
+    Stream *stream;
+    void *meta, *g, *other = 0, *brush, *back, *emf = 0;
+    uint64_t bytes;
+    U header[64] = {0};
+    CHECK(400, !CreateStreamOnHGlobal(0, 1, &stream));
+    CHECK(401, !GdipRecordMetafileStreamI(stream, dc, 5, frame, 2, L"stream", &meta));
+    CHECK(402, !GdipGetImageGraphicsContext(meta, &g));
+    CHECK(403, GdipGetImageGraphicsContext(meta, &other) == 4 && !other);
+    CHECK(404, GdipGetHemfFromMetafile(meta, &emf) != 0 && !emf);
+    CHECK(405, !GdipCreateSolidFill(0xff00ff00, &brush));
+    CHECK(406, !GdipFillRectangleI(g, brush, 6, 8, 18, 18));
+    CHECK(407, !GdipTranslateWorldTransform(g, 50, 0, 1));
+    CHECK(408, !GdipFillRectangleI(g, brush, 6, 8, 18, 18) && !GdipDeleteBrush(brush));
+    CHECK(409, !GdipDeleteGraphics(g) && !GdipDisposeImage(meta));
+    CHECK(410, !stream->v->seek(stream, 0, 1, &bytes) && bytes > 108);
+    CHECK(411, !stream->v->seek(stream, 0, 0, 0) && !GdipCreateMetafileFromStream(stream, &back));
+    CHECK(412, !stream->v->release(stream));
+    CHECK(413, !GdipGetHemfFromMetafile(back, &emf) && !GdipDisposeImage(back));
+    CHECK(414, !GdipGetMetafileHeaderFromEmf(emf, header) && header[0] == 5 && header[1] == bytes);
+    for (int i = 0; i < W * H; ++i) dst[i] = 0xffffff;
+    CHECK(415, PlayEnhMetaFile(dc, emf, frame) && DeleteEnhMetaFile(emf));
+    CHECK(416, (dst[16 * W + 14] & 0xffffff) == 0x00ff00 && dst[16 * W + 36] == 0xffffff);
+    CHECK(417, (dst[16 * W + 64] & 0xffffff) == 0x00ff00);
+}
+
 API void *CreateDCW(const uint16_t *, const uint16_t *, void *, void *);
 API int GetDeviceCaps(void *, int);
 API int StartDocW(void *, const void *);
@@ -259,12 +322,35 @@ static void print_page(void *target, U *dst, const int *frame) {
     void *brush = CreateSolidBrush(0xff), *old = SelectObject(dc, brush);
     CHECK(311, brush && old && Rectangle(dc, 100, 100, 700, 1000));
     CHECK(312, SelectObject(dc, old) == brush && DeleteObject(brush));
-    CHECK(313, EndPage(dc) > 0 && StartPage(dc) < 0 && EndDoc(dc) > 0 && DeleteDC(dc));
+    CHECK(313, EndPage(dc) > 0 && StartPage(dc) > 0 && EndDoc(dc) < 0);
+    uint16_t second[260];
+    unsigned len = 0;
+    while (name[len]) ++len;
+    CHECK(371, len + 6 < 260);
+    for (unsigned i = 0; i < len; ++i) second[i] = name[i];
+    for (unsigned i = 0; i <= 6; ++i) second[len+i] = L".2.emf"[i];
+    brush = CreateSolidBrush(0xff00);
+    old = SelectObject(dc, brush);
+    CHECK(372, brush && old && Rectangle(dc, 100, 100, 700, 1000));
+    CHECK(373, SelectObject(dc, old) == brush && DeleteObject(brush));
+    CHECK(374, EndPage(dc) > 0 && EndDoc(dc) > 0);
     void *emf = GetEnhMetaFileW(name);
     CHECK(314, emf && DeleteFileW(name));
     for (int i = 0; i < W * H; ++i) dst[i] = 0xffffff;
     CHECK(315, PlayEnhMetaFile(target, emf, frame) && DeleteEnhMetaFile(emf));
     CHECK(316, (dst[H / 2 * W + W / 2] & 0xffffff) == 0xff0000 && dst[0] == 0xffffff);
+    // Page two still exists. A collision there must leave its green
+    // rectangle intact and roll back the new empty first file.
+    CHECK(375, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && EndPage(dc) > 0);
+    CHECK(376, StartPage(dc) > 0 && EndPage(dc) > 0 && EndDoc(dc) < 0);
+    CHECK(377, !DeleteFileW(name));
+    emf = GetEnhMetaFileW(second);
+    CHECK(378, emf && DeleteFileW(second));
+    CHECK(379, PlayEnhMetaFile(target, emf, frame) && DeleteEnhMetaFile(emf));
+    CHECK(380, (dst[H / 2 * W + W / 2] & 0xffffff) == 0x00ff00);
+    CHECK(381, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && EndPage(dc) > 0);
+    CHECK(382, StartPage(dc) > 0 && AbortDoc(dc) > 0 && DeleteDC(dc));
+    CHECK(383, !DeleteFileW(name) && !DeleteFileW(second));
 }
 
 
@@ -305,6 +391,7 @@ static void metafile(void) {
         }
         CHECK(147, DeleteEnhMetaFile(emf) && !GdipDisposeImage(meta));
     }
+    stream_graphics(dc, bits, frame);
     print_page(dc, bits, frame);
     CHECK(148, SelectObject(dc, old) == bitmap && DeleteObject(bitmap) && DeleteDC(dc));
 }
@@ -577,6 +664,48 @@ API int GdipTranslateMatrix(void *, float, float, int);
 API int GdipSetWorldTransform(void *, void *);
 API int GdipResetWorldTransform(void *);
 API int GdipDeleteMatrix(void *);
+API int GdipSetLineTransform(void *, const void *);
+API int GdipSetPathGradientTransform(void *, const void *);
+
+static void brush_matrix(void *g) {
+    const U red = 0xffff0000, blue = 0xff0000ff;
+    RectF box = {0, 0, 24, 16};
+    void *m, *line, *path, *radial;
+    CHECK(384, !GdipCreateMatrix(&m) && !GdipScaleMatrix(m, 2, 1, 1) && !GdipTranslateMatrix(m, 12, 4, 1));
+    CHECK(385, !GdipCreateLineBrushFromRect(&box, red, blue, 0, 0, &line) && !GdipSetLineTransform(line, m));
+    CHECK(386, !GdipCreatePath(0, &path) && !GdipAddPathRectangleI(path, 0, 0, 24, 16));
+    CHECK(387, !GdipCreatePathGradientFromPath(path, &radial) && !GdipDeletePath(path));
+    CHECK(388, !GdipSetPathGradientCenterColor(radial, red) && !GdipSetPathGradientTransform(radial, m));
+    CHECK(389, !GdipDeleteMatrix(m) && !GdipFillRectangleI(g, line, 12, 4, 48, 16));
+    for (int x = 12; x < 60; ++x) {
+        int fade = ((x-12)*255 + 24)/48;
+        CHECK(390, near_channel(pixels[12][x], 16, 255-fade) && near_channel(pixels[12][x], 0, fade));
+    }
+    CHECK(391, !GdipFillRectangleI(g, radial, 12, 4, 48, 16) && pixels[12][36] == red);
+    CHECK(392, near_channel(pixels[12][48], 8, 128) && near_channel(pixels[8][36], 0, 128));
+    CHECK(393, !GdipDeleteBrush(line) && !GdipDeleteBrush(radial));
+}
+
+static void text_matrix(void *g, void *font, void *brush) {
+    RectF box = {2, 1, 60, 26};
+    static U mask[H][PITCH];
+    void *m;
+    const U white = 0xffffffff;
+    CHECK(394, !GdipGraphicsClear(g, white) && !GdipDrawString(g, L"BO8", 3, font, &box, 0, brush));
+    int ink = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            mask[y][x] = pixels[y][x];
+            ink += mask[y][x] != white;
+        }
+    CHECK(395, ink && !GdipCreateMatrix(&m) && !GdipTranslateMatrix(m, 21, 8, 1));
+    CHECK(396, !GdipSetWorldTransform(g, m) && !GdipDeleteMatrix(m));
+    CHECK(397, !GdipGraphicsClear(g, white) && !GdipDrawString(g, L"BO8", 3, font, &box, 0, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            CHECK(398, pixels[y][x] == (x < 21 || y < 8 ? white : mask[y-8][x-21]));
+    CHECK(399, !GdipResetWorldTransform(g));
+}
 
 static void transformed(void *g, void *brush, void *pen) {
     U src[2][4] = {{0xff102030,0xff405060,0xff708090,0},
@@ -608,6 +737,74 @@ API int GdipCreateRegionRectI(const int *, void **);
 API int GdipCombineRegionRectI(void *, const int *, int);
 API int GdipSetClipRegion(void *, void *, int);
 API int GdipDeleteRegion(void *);
+API int GdipCreatePathGradientI(const int *, int, int, void **);
+API int GdipSetPathGradientCenterPointI(void *, const int *);
+API int GdipSetPathGradientSurroundColorsWithCount(void *, const U *, int *);
+API int GdipSetPathGradientFocusScales(void *, float, float);
+API int GdipSetPathGradientPresetBlend(void *, const U *, const float *, int);
+
+static void gradient_points(void *g) {
+    const int points[] = {8,4, 88,4, 88,36, 8,36}, center[] = {28,20};
+    const U red = 0xffff0000, green = 0xff00ff00, blue = 0xff0000ff;
+    const U rim[] = {blue, green, green, blue}, stops[] = {blue, green, red};
+    const float positions[] = {0, 0.5f, 1};
+    void *brush;
+    int count = 4;
+    CHECK(357, !GdipCreatePathGradientI(points, 4, 4, &brush));
+    CHECK(358, !GdipSetPathGradientCenterPointI(brush, center) && !GdipSetPathGradientCenterColor(brush, red));
+    CHECK(359, !GdipSetPathGradientSurroundColorsWithCount(brush, rim, &count));
+    CHECK(360, !GdipFillRectangleI(g, brush, 8, 4, 80, 32) && pixels[20][28] == red);
+    // Halfway to the left, right and top. The top edge is 1/4 green.
+    CHECK(361, near_channel(pixels[20][18], 16, 128) && near_channel(pixels[20][18], 0, 128));
+    CHECK(362, near_channel(pixels[20][58], 16, 128) && near_channel(pixels[20][58], 8, 128));
+    CHECK(363, near_channel(pixels[12][28], 8, 32) && near_channel(pixels[12][28], 0, 96));
+    CHECK(364, !GdipSetPathGradientFocusScales(brush, 0.5f, 0.5f));
+    CHECK(365, !GdipFillRectangleI(g, brush, 8, 4, 80, 32) && pixels[20][58] == red);
+    CHECK(366, !GdipSetPathGradientFocusScales(brush, 0, 0));
+    CHECK(367, !GdipSetPathGradientPresetBlend(brush, stops, positions, 3));
+    CHECK(368, !GdipFillRectangleI(g, brush, 8, 4, 80, 32));
+    CHECK(369, pixels[20][28] == red && pixels[20][18] == green && pixels[20][58] == green);
+    CHECK(370, !GdipDeleteBrush(brush));
+}
+
+API int GdipAddPathLineI(void *, int, int, int, int);
+API int GdipDrawPath(void *, void *, void *);
+API int GdipSetPenWidth(void *, float);
+API int GdipSetPenLineCap197819(void *, int, int, int);
+API int GdipSetPenLineJoin(void *, int);
+API int GdipSetPenDashStyle(void *, int);
+API int GdipSetPenDashArray(void *, const float *, int);
+API int GdipSetPenDashOffset(void *, float);
+
+static void stroke_paths(void *g) {
+    void *path, *pen;
+    const U red = 0xffff0000, white = 0xffffffff;
+    CHECK(337, !GdipCreatePen1(red, 4, 2, &pen) && !GdipCreatePath(0, &path));
+    CHECK(338, !GdipAddPathLineI(path, 16, 12, 64, 12));
+    const float custom[] = {2, 2};
+    const char *pattern[] = {"1", "1110", "10", "111010", "11101010", "1001"};
+    const int period[] = {1, 4, 2, 6, 8, 4};
+    for (int i = 0; i <= 5; ++i) {
+        if (i < 5) CHECK(339, !GdipSetPenDashStyle(pen, i));
+        else CHECK(340, !GdipSetPenDashArray(pen, custom, 2) && !GdipSetPenDashOffset(pen, 1));
+        CHECK(341, !GdipGraphicsClear(g, white) && !GdipDrawPath(g, pen, path));
+        for (int k = 0; k < 12; ++k)
+            CHECK(342+i, pixels[12][18+4*k] == (pattern[i][k % period[i]] == '1' ? red : white));
+    }
+    CHECK(348, !GdipSetPenDashStyle(pen, 0) && !GdipSetPenWidth(pen, 16));
+    CHECK(349, !GdipAddPathLineI(path, 64, 12, 64, 32));
+    for (int i = 0; i < 3; ++i) {
+        // Flat, square and round ends. Miter, bevel and round outer corners.
+        CHECK(350, !GdipSetPenLineCap197819(pen, i, i, 0) && !GdipSetPenLineJoin(pen, i));
+        CHECK(351, !GdipGraphicsClear(g, white) && !GdipDrawPath(g, pen, path));
+        CHECK(352, pixels[12][10] == (i ? red : white) && pixels[38][64] == (i ? red : white));
+        CHECK(353, pixels[5][9] == (i == 1 ? red : white) && pixels[38][70] == (i == 1 ? red : white));
+        CHECK(354, pixels[5][70] == (i == 0 ? red : white));
+        CHECK(355, pixels[7][69] == (i == 1 ? white : red));
+    }
+    CHECK(356, !GdipDeletePath(path) && !GdipDeletePen(pen));
+}
+
 API int GdipAddPathEllipseI(void *, int, int, int, int);
 API int GdipCreateRegionPath(void *, void **);
 API int GdipCloneRegion(void *, void **);
@@ -813,6 +1010,7 @@ static void private_fonts(void) {
     CHECK(284, ink > 100 && !GdipGraphicsClear(g, 0xffffffff) && !GdipFillPath(g, brush, path));
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < PITCH; ++x) CHECK(285, mask[y][x] == pixels[y][x]);
+    text_matrix(g, small, brush);
     private_wrap(g, small, brush);
     CHECK(302, !GdipDeleteFont(small));
     CHECK(286, !GdipDeletePath(path) && !GdipDeleteBrush(brush) && !GdipDeleteGraphics(g) && !GdipDisposeImage(image));
@@ -844,6 +1042,8 @@ void mainCRTStartup(void) {
     curved_clip(g, brush);
     winding(g);
     transformed(g, brush, pen);
+    stroke_paths(g);
+    gradient_points(g);
     path_region(g, brush);
     region_colors(g, brush);
 
@@ -860,6 +1060,8 @@ void mainCRTStartup(void) {
             else CHECK(113, pixels[y][x] == (x < W ? 0xff000000u : 0));
         }
     CHECK(114, ink > 10);
+    brush_matrix(g);
+    text_matrix(g, font, brush);
     outlines(g, font, family, brush);
     layout(g, font, brush);
     CHECK(115, !GdipDeleteFont(font) && !GdipDeleteFontFamily(family));

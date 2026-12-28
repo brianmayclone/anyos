@@ -5,6 +5,7 @@
 #include "gdiplus_text.h"
 #ifdef _M_ARM64
 #include "gdiplus/graphics.h"
+int GdipAddPathString(Path *, const u16 *, int, const FontFamily *, int, float, const RectF *, const StringFormat *);
 int gp_private_text(Path *, const FontFamily *, const u16 *, int, float, const RectF *, const StringFormat *, RectF *, int *, int *);
 #endif
 
@@ -116,10 +117,14 @@ GdipDrawString(Graphics *g, const u16 *text, int n, const Font *font, const Rect
     n = length_of(text, n);
     if (!n || !(brush->argb >> 24) || g->private_target) return OK;
 #ifdef _M_ARM64
-    if (font->family.face) {
+    // DrawTextW on the borrowed DC ignores the Graphics world matrix.
+    // Trace bitmap text on an identity surface, then transform the path
+    // once at fill time. Private faces already provide vector outlines.
+    if (font->family.face || !gp_is_identity(&g->state.world)) {
         Path path;
         gp_path_init(&path, FILL_WINDING);
-        int result = gp_private_text(&path, &font->family, text, n, gdip_font_pixels(font, 96), area, f, NULL, NULL, NULL);
+        int result = GdipAddPathString(&path, text, n, &font->family, font->style,
+                                       gdip_font_pixels(font, 96), area, f);
         if (!result && path.count) result = gp_fill_path(g, &path, brush);
         gp_path_free(&path);
         return result;
