@@ -4004,7 +4004,7 @@ impl ExFatFsDriver {
         let mut fs = self.inner.lock();
         let dir = fs.folder(parent)?;
         let cluster = fs.folder_for_new(&dir, name)?;
-        fs.create_dir_with_mode(cluster, name, mode, dir.owner_of_new(system)).map(|_| ())
+        fs.create_dir_with_mode(cluster, name, Some(dir.mode_of_new(mode)), dir.owner_of_new(system)).map(|_| ())
     }
 
     pub(crate) fn cluster_bytes(&self) -> u32 {

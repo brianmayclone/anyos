@@ -1953,7 +1953,11 @@ fn push_u32(s: &mut String, val: u32) {
 // ════════════════════════════════════════════════════════════════════════════
 
 /// Ways in which a damaged program would run foreign code or change its own
-const MISUSES: [&str; 4] = ["write-code", "write-constant", "run-data", "run-stack"];
+const MISUSES: [&str; 8] = [
+    "write-code", "write-constant", "run-data", "run-stack", "write-machine-code", "run-unfinished-machine-code",
+    "run-fresh-memory", "run-shared-memory",
+];
+const ALLOWED: [&str; 2] = ["nothing", "run-machine-code"];
 static CONSTANT: [u8; 16] = [0xc3; 16];
 static DATA: AtomicU32 = AtomicU32::new(0xc3c3_c3c3);
 
@@ -1970,17 +1974,44 @@ fn misuse(how: &str) {
         "write-constant" => write(core::hint::black_box(&CONSTANT).as_ptr() as usize),
         "run-data" => run(core::hint::black_box(&DATA).as_ptr() as usize),
         "run-stack" => run(stack.as_ptr() as usize),
+        "run-fresh-memory" | "run-shared-memory" => {
+            let at = if how == "run-fresh-memory" {
+                process::mmap(4096)
+            } else {
+                anyos_std::ipc::shm_map(anyos_std::ipc::shm_create(4096)) as usize as *mut u8
+            };
+            // No memory: another code than 77 and than a stopped program
+            if at.is_null() {
+                process::exit(1);
+            }
+            unsafe { core::ptr::write_volatile(at, 0xc3) };
+            run(at as usize);
+        }
+        // The memory in which Surf keeps the machine code of pages.
+        "write-machine-code" | "run-unfinished-machine-code" | "run-machine-code" => {
+            let mut arena = libmachine::memory::Arena::default();
+            let Some(code) = arena.add(&[0xc3; 16]) else { return };
+            if how == "run-unfinished-machine-code" {
+                run(code.start as usize);
+            } else if arena.request(&code, 0) != Some(true) {
+                process::exit(1);
+            } else if how == "write-machine-code" {
+                write(code.start as usize);
+            } else {
+                run(code.start as usize);
+            }
+        }
         _ => {}
     }
 }
 
 fn protection() -> bool {
     let mut good = true;
-    for how in MISUSES.into_iter().chain(["nothing"]) {
+    for how in MISUSES.into_iter().chain(ALLOWED) {
         let tid = process::spawn_here("/System/bin/kstress", &anyos_std::format!("kstress --misuse {}", how));
         let code = process::waitpid(tid);
         // 77: it came to its end
-        let right = tid != u32::MAX && (code == 77) == (how == "nothing");
+        let right = tid != u32::MAX && code == if ALLOWED.contains(&how) { 77 } else { 0x8b };
         println!("kstress protection {}: {} (code {:#x})", how, if right { "PASS" } else { "FAIL" }, code);
         good &= right;
     }

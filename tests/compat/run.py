@@ -891,14 +891,20 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                     # Other programs ask for write access before they save.
                     with guest.step("access to files of native programs"):
-                        folder = "/System/var/lxe/rootfs/tmp/native"
+                        folder = "/System/var/lxe/rootfs/mnt/native"
+                        # The same steps run again after the restart.
+                        guest.command(f"rm -rf {folder}")
                         guest.command(f"mkdir {folder}")
                         guest.command(f"touch {folder}/file")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/file")
-                        guest.command("lxe run --user /bin/touch /tmp/native/new")
-                        guest.command("lxe run /bin/mkdir -m 755 /tmp/native/strict")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/strict", expected_status=1)
+                        guest.command("lxe run --user /usr/bin/test -w /mnt/native")
+                        guest.command("lxe run --user /usr/bin/test -w /mnt/native/file")
+                        guest.command("lxe run --user /bin/touch /mnt/native/new")
+                        guest.command("lxe run /bin/mkdir -m 755 /mnt/native/strict")
+                        guest.command("lxe run --user /usr/bin/test -w /mnt/native/strict", expected_status=1)
+                        # In a folder that everybody shares, only the owner changes a file.
+                        guest.command("touch /System/var/lxe/rootfs/tmp/own")
+                        guest.command("lxe run --user /usr/bin/test -r /tmp/own")
+                        guest.command("lxe run --user /usr/bin/test -w /tmp/own", expected_status=1)
                 guest.passes(b"linux_folder_rights: PASS", "lxe run --user /opt/linux_folder_rights /tmp",
                              "Linux programs changed a folder without permission")
                 guest.passes(b"linux_path_race: PASS", "lxe run /opt/linux_path_race /tmp/race",
@@ -950,7 +956,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     if args.pressure and app in NEEDS_DEBIAN:
                         continue
                     with guest.step(app):
-                        guest.command("lxe run /opt/" + app)
+                        # Each step of the heap writes a line to the slow serial port.
+                        guest.command("lxe run /opt/" + app, 400 if app == "linux_heap_end" else 90)
                 for action in ("start", "check", "stop"):
                     with guest.step("a service outlives its command: " + action):
                         guest.command("lxe run /opt/linux_service " + action)

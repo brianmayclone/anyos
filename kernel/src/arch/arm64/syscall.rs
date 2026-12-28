@@ -34,7 +34,7 @@ pub extern "C" fn arm64_syscall_dispatch(
     // (cannot go through the u32-oriented dispatch_inner path).
     match nr as u32 {
         SYS_SBRK => return crate::syscall::handlers::sys_sbrk_u64(arg0 as i64),
-        SYS_MMAP => return crate::syscall::handlers::sys_mmap_u64(arg0),
+        SYS_MMAP => return crate::syscall::handlers::map_data(arg0, true),
         SYS_MUNMAP => return crate::syscall::handlers::sys_munmap_u64(arg0, arg1),
         SYS_MMAP64 => return crate::syscall::handlers::sys_mmap64(arg0),
         SYS_MUNMAP64 => return crate::syscall::handlers::sys_munmap64(arg0, arg1),

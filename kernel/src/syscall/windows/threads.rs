@@ -240,7 +240,7 @@ fn publish_plugin(pd: u64, module: ThreadModule, main32: Option<u64>) -> Result<
             if read(slot) != Some(0) {
                 return Err("wxe: unavailable worker TLS slot");
             }
-            let start = handlers::map_thread_storage(size, !compat);
+            let start = handlers::map_data(size, !compat);
             if start == 0 || start == u64::MAX {
                 return Err("wxe: worker TLS allocation failed");
             }

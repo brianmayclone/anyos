@@ -15,6 +15,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **FileZilla for Windows starts.** The portable version can filter files in a local folder.
 - **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
 - **Windows programs show their own icon in the Dock** also when their window names none, and 64-bit programs also when they set it later. They had a general picture until now. Their name is there too, also if another program started them.
+- **Accounts on one computer cannot change each other's temporary files.** What a program leaves in `/tmp` can only be changed, renamed or deleted by the account that it belongs to. The history of notifications, reports of crashed programs and opened attachments of anyMail can only be read by their account. `sstore` keeps its values for each account.
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.

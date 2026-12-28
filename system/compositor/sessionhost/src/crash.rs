@@ -67,6 +67,9 @@ pub fn launch_crash_dialog(tid: u32, signal: u32) -> bool {
 
     let path = crash_log_path(tid);
     let _ = anyos_std::fs::mkdir("/tmp");
+    // It has parts of the memory of the program, so it is closed before it is filled.
+    let _ = anyos_std::fs::write_bytes(&path, &[]);
+    anyos_std::fs::chmod(&path, 0xF00);
     match anyos_std::fs::write_bytes(&path, &report) {
         Ok(()) => {
             anyos_std::println!("[sessionhost/crash] wrote crash report '{}'", path);

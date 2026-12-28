@@ -502,7 +502,7 @@ fn get_trash_dir() -> String {
             let len = anyos_std::process::getusername(anyos_std::process::getuid(), &mut buf);
             match buf.get(..len as usize).and_then(|name| core::str::from_utf8(name).ok()) {
                 Some(name) if !name.is_empty() => anyos_std::format!("/Users/{}/.Trash", name),
-                _ => String::from("/tmp/.Trash"),
+                _ => anyos_std::user_dirs::private_temp().map_or_else(|| String::from("/.Trash"), |dir| dir + "/.Trash"),
             }
         }
     };

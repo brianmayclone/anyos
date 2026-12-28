@@ -98,10 +98,19 @@ fn reset_root_tmp_dir() -> Result<usize, FsError> {
         Err(err) => return Err(err),
     };
 
-    match vfs::mkdir("/tmp") {
+    // Everybody may add something, but only the owner may delete, rename or
+    // replace it. Otherwise another account could exchange a file between its
+    // check and its use.
+    let mode = crate::fs::permissions::posix::encode(0o1777, true);
+    match vfs::mkdir_with_mode("/tmp", Some(mode)) {
         Ok(()) => Ok(removed),
         Err(FsError::AlreadyExists) => match vfs::lstat("/tmp") {
-            Ok(stat) if stat.file_type == FileType::Directory => Ok(removed),
+            Ok(stat) if stat.file_type == FileType::Directory => {
+                if let Err(err) = vfs::set_mode("/tmp", mode) {
+                    crate::serial_println!("[BOOT] /tmp keeps its rights: {:?}", err);
+                }
+                Ok(removed)
+            }
             Ok(_) => Err(FsError::AlreadyExists),
             Err(err) => Err(err),
         },

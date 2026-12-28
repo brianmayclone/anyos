@@ -29,8 +29,12 @@ use render::{BANNER_H, BANNER_W, MARGIN_RIGHT, MARGIN_TOP, MAX_VISIBLE, STACK_GA
 
 // ── Notification History Persistence ──────────────────────────────────────
 
-const HISTORY_FILE: &str = "/tmp/.notification_history.json";
 const MAX_HISTORY: usize = 200;
+
+/// Only the account itself can read it, see `private_temp`.
+fn history_file() -> Option<String> {
+    Some(anyos_std::format!("{}/notifications.json", anyos_std::user_dirs::private_temp()?))
+}
 
 /// Append a notification to the persistent JSON history file.
 fn persist_notification(title: &str, msg: &str, sender_tid: u32) {
@@ -56,11 +60,14 @@ fn persist_notification(title: &str, msg: &str, sender_tid: u32) {
     }
     root.set("notifications", arr);
     let json = root.to_json_string_pretty();
-    let _ = anyos_std::fs::write_bytes(HISTORY_FILE, json.as_bytes());
+    if let Some(file) = history_file() {
+        let _ = anyos_std::fs::write_bytes(&file, json.as_bytes());
+    }
 }
 
 fn load_history() -> Vec<anyos_std::json::Value> {
-    let fd = anyos_std::fs::open(HISTORY_FILE, 0);
+    let Some(file) = history_file() else { return Vec::new() };
+    let fd = anyos_std::fs::open(&file, 0);
     if fd == u32::MAX {
         return Vec::new();
     }

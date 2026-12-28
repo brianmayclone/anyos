@@ -272,7 +272,7 @@ fn grow_private(r: &SyscallRegs) -> u64 {
     let Some(bytes) = handlers::helpers::copy_user_bytes(src, len as usize, 65536) else {
         return linux_err(EFAULT);
     };
-    let dst = handlers::map_thread_storage(size, true);
+    let dst = handlers::map_data(size, true);
     if dst == u64::MAX {
         return linux_err(ENOMEM);
     }

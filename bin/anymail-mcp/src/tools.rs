@@ -498,7 +498,7 @@ pub fn serve() {
     let default_base = format!("{}/.anymail", home_dir());
     let stored = schema().read_external_ref("state/mail_store_ref");
     let base = maildir::prepare_base_dir(stored.as_deref(), &default_base)
-        .unwrap_or_else(|| String::from("/tmp/.anymail"));
+        .unwrap_or(default_base);
     let config = MailConfig::load(&format!("{}/accounts.json", base));
     let ctx = Ctx { base, accounts: config.accounts, perms: load_perms(), sent: Cell::new(0) };
 

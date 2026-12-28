@@ -32,3 +32,19 @@ pub fn ensure() {
         }
     }
 }
+
+/// A folder below `/tmp` that only the current user can look into. It is empty
+/// after a restart. None if somebody else has prepared one with this name or it
+/// cannot be protected: then nothing may be stored there.
+pub fn private_temp() -> Option<String> {
+    let user = process::getuid();
+    let path = format!("/tmp/user-{user}");
+    let made = fs::mkdir(&path) == 0;
+    // Others may have opened it before its rights were set.
+    if made && (fs::chmod(&path, MINE) != 0 || fs::read_dir(&path).ok()?.any(|item| !matches!(item.name.as_str(), "." | ".."))) {
+        return None;
+    }
+    let mut stat = [0u32; 7];
+    let [kind, _, flags, owner, _, mode, _] = if fs::lstat(&path, &mut stat) == 0 { stat } else { return None };
+    (kind == 1 && flags & 1 == 0 && owner == user as u32 && mode as u16 == MINE).then_some(path)
+}

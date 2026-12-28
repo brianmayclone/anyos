@@ -792,10 +792,13 @@ fn attachment_action(id: usize, act: AttAction) {
                 return;
             };
             let a = &all_attachments[i];
-            let dir = "/tmp/anymail-open";
-            let _ = anyos_std::fs::mkdir(dir);
-            let path = format!("{}/{}", dir, safe_name(&display_name(a, i)));
-            if anyos_std::fs::write_bytes(&path, &a.data).is_ok() {
+            // Nobody else reads the attachment or exchanges it before it opens.
+            let path = anyos_std::user_dirs::private_temp().map(|dir| {
+                let dir = format!("{}/mail", dir);
+                let _ = anyos_std::fs::mkdir(&dir);
+                format!("{}/{}", dir, safe_name(&display_name(a, i)))
+            }).unwrap_or_default();
+            if !path.is_empty() && anyos_std::fs::write_bytes(&path, &a.data).is_ok() {
                 anyos_std::process::spawn("/System/bin/open", &format!("open --choose {}", path));
             } else {
                 crate::set_status(t("Could not write the attachment."));
