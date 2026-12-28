@@ -98,6 +98,12 @@ kernel void convertCube(texture3d<float, access::read> src [[texture(0)]],
                         uint3 p [[thread_position_in_grid]]) {
     dst.write(src.read(p).bgra, p);
 }
+kernel void sampleOdd(texture3d<float> lut [[texture(0)]], sampler filter [[sampler(0)]],
+                      device const float4 *positions [[buffer(0)]],
+                      device float4 *result [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+    for (uint j = 0; j < 5; j++)
+        result[5*i+j] = lut.sample(filter,positions[i].xyz,level(float(j)*0.5f));
+}
 kernel void sampleCube(texture3d<float> lut [[texture(0)]], sampler filter [[sampler(0)]],
                        device float4 *result [[buffer(0)]], uint3 p [[thread_position_in_grid]]) {
     float3 coord = (float3(p) + 1.0f) * 0.25f;
@@ -505,6 +511,158 @@ static int volumeCases(M device, M queue, M lib) {
     return 0;
 }
 
+// The destination texel center maps to a non-integer position in the
+// preceding level. Compute all eight weights independently of the GPU.
+typedef float Channels[4];
+static double filtered(const Channels *data, Extent size, const double uv[3], unsigned c) {
+    const unsigned axis[] = {size.width,size.height,size.depth};
+    unsigned lo[3], hi[3];
+    double t[3];
+    for (unsigned a = 0; a < 3; a++) {
+        double p = uv[a]*axis[a]-0.5;
+        if (p < 0) p = 0;
+        if (p > axis[a]-1) p = axis[a]-1;
+        lo[a] = (unsigned)p;
+        hi[a] = lo[a]+1 < axis[a] ? lo[a]+1 : lo[a];
+        t[a] = p-lo[a];
+    }
+    double sum = 0;
+    for (unsigned corner = 0; corner < 8; corner++) {
+        unsigned index = 0;
+        double weight = 1;
+        for (int a = 2; a >= 0; a--) {
+            BOOL upper = (corner >> a) & 1;
+            index = axis[a]*index + (upper ? hi[a] : lo[a]);
+            weight *= upper ? t[a] : 1-t[a];
+        }
+        sum += weight*data[index][c];
+    }
+    return sum;
+}
+
+static int oddMips(M device, M queue, M library, unsigned format, const char *name) {
+    const Extent sizes[] = {{5,3,7},{2,1,3},{1,1,1}};
+    Channels reference[112];
+    Channels *levels[] = {reference,reference+105,reference+111};
+    // Nonlinear channels distinguish the center sample of three rows
+    // from a box average and from blindly discarding the last row.
+    for (int z = 0; z < 7; z++) for (int y = 0; y < 3; y++) for (int x = 0; x < 5; x++) {
+        unsigned i = x+5*y+15*z;
+        reference[i][0] = (x*x + 3*y - 7)/16.0f;
+        reference[i][1] = (y*y - 2*z)/8.0f;
+        reference[i][2] = (z*z + 3*x)/32.0f;
+        reference[i][3] = (x + 2*y - 3*z + 17)/32.0f;
+    }
+    for (unsigned m = 1; m < 3; m++) {
+        Extent s = sizes[m];
+        for (unsigned z = 0; z < s.depth; z++) for (unsigned x = 0; x < s.width; x++) {
+            double uv[] = {(x+0.5)/s.width,0.5,(z+0.5)/s.depth};
+            for (unsigned c = 0; c < 4; c++) {
+                double v = filtered(levels[m-1],sizes[m-1],uv,c);
+                // Quantize every intermediate level before downsampling it.
+                levels[m][x+s.width*z][c] = format == RGBA16F ? (float)(_Float16)v : (float)v;
+            }
+        }
+    }
+
+    MTLTextureDescriptor *d = volumeDescriptor(format,sizes[0]);
+    d.usage = 1;
+    d.mipmapLevelCount = 3;
+    MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
+    desc.storageMode = 0;
+    desc.size = [device heapTextureSizeAndAlignWithDescriptor:d].size;
+    M heap = [device newHeapWithDescriptor:desc], image = [heap newTextureWithDescriptor:d];
+    CHECK(image && [image mipmapLevelCount] == 3 && [heap usedSize] == desc.size);
+    enum { Row = 112, Plane = 4*Row, Pad = 16, Points = 9, Samples = Points*5 };
+    uint8_t input[7*Plane], output[Pad+7*Plane+Pad];
+    unsigned bytes = stride(format);
+    memset(input,0x55,sizeof input);
+    for (unsigned i = 0; i < 105; i++) {
+        float *p = reference[i];
+        pack(input + (i/15)*Plane + (i/5%3)*Row + (i%5)*bytes,format,(Pixel){p[0],p[1],p[2],p[3]});
+    }
+    [image replaceRegion:(Box){0,0,0,sizes[0]} mipmapLevel:0 slice:0 withBytes:input
+             bytesPerRow:Row bytesPerImage:Plane];
+    const Channels positions[Points] = {{0,0,0},{1,1,1},{0,1,1},{1,0,0},{.5,.5,.5},
+        {.125,.625,.375},{.875,.25,.5},{.375,.75,.875},{.625,.5,.125}};
+    M coords = [device newBufferWithLength:sizeof positions options:0];
+    M result = [device newBufferWithLength:(Samples+2)*sizeof(Channels) options:0];
+    CHECK([coords contents] && [result contents]);
+    memcpy([coords contents],positions,sizeof positions);
+    memset([result contents],0xa5,(Samples+2)*sizeof(Channels));
+    M config = [NSClassFromString(@"MTLSamplerDescriptor") new];
+    [config setMinFilter:1];
+    [config setMagFilter:1];
+    [config setMipFilter:2];
+    M sampler = [device newSamplerStateWithDescriptor:config];
+    NSError *error = nil;
+    M pipeline = [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"sampleOdd"] error:&error];
+    CHECK(sampler && pipeline);
+    M commands = [queue commandBuffer], enc = [commands blitCommandEncoder];
+    [enc generateMipmapsForTexture:image];
+    [enc endEncoding];
+    enc = [commands computeCommandEncoder];
+    [enc setComputePipelineState:pipeline];
+    [enc setTexture:image atIndex:0];
+    [enc setSamplerState:sampler atIndex:0];
+    [enc setBuffer:coords offset:0 atIndex:0];
+    [enc setBuffer:result offset:sizeof(Channels) atIndex:1];
+    [enc dispatchThreads:(Extent){Points,1,1} threadsPerThreadgroup:(Extent){3,1,1}];
+    [enc endEncoding];
+    CHECK(complete(commands));
+
+    // Absolute error budget for this fixture's [-2, 2] channel range.
+    // Allow half rounding at the generated levels and float filtering.
+    const double blitTolerance = format == RGBA16F ? 0x1p-10 : 0x1p-19;
+    const double sampleTolerance = blitTolerance + 0x1p-19;
+    CHECK(!memcmp([coords contents],positions,sizeof positions));
+    double maxBlit = 0, maxSample = 0;
+    for (unsigned m = 0; m < 3; m++) {
+        Extent s = sizes[m];
+        memset(output,0x5a,sizeof output);
+        [image getBytes:output+Pad bytesPerRow:Row bytesPerImage:Plane
+             fromRegion:(Box){0,0,0,s} mipmapLevel:m slice:0];
+        for (unsigned i = 0; i < sizeof output; i++) {
+            unsigned off = i-Pad;
+            if (i < Pad || off/Plane >= s.depth || (off%Plane)/Row >= s.height || off%Row >= s.width*bytes)
+                CHECK(output[i] == 0x5a);
+        }
+        for (unsigned z = 0; z < s.depth; z++) for (unsigned y = 0; y < s.height; y++)
+            for (unsigned x = 0; x < s.width; x++) {
+                const uint8_t *raw = output+Pad+z*Plane+y*Row+x*bytes;
+                Channels actual;
+                if (format == RGBA16F) {
+                    _Float16 half[4];
+                    memcpy(half,raw,sizeof half);
+                    for (unsigned c = 0; c < 4; c++) actual[c] = half[c];
+                } else memcpy(actual,raw,sizeof actual);
+                for (unsigned c = 0; c < 4; c++) {
+                    double diff = __builtin_fabs(actual[c]-levels[m][x+s.width*(y+s.height*z)][c]);
+                    CHECK(diff <= (m ? blitTolerance : 0));
+                    if (diff > maxBlit) maxBlit = diff;
+                }
+            }
+    }
+    const Channels *samples = [result contents];
+    for (unsigned i = 0; i < Points; i++) {
+        double uv[] = {positions[i][0],positions[i][1],positions[i][2]};
+        for (unsigned j = 0; j < 5; j++) for (unsigned c = 0; c < 4; c++) {
+            unsigned a = j/2, b = (j+1)/2;
+            double expected = 0.5*(filtered(levels[a],sizes[a],uv,c)+filtered(levels[b],sizes[b],uv,c));
+            double diff = __builtin_fabs(samples[1+i*5+j][c]-expected);
+            CHECK(diff <= sampleTolerance);
+            if (diff > maxSample) maxSample = diff;
+        }
+    }
+    for (unsigned i = 0; i < sizeof(Channels); i++) {
+        CHECK(((uint8_t *)samples)[i] == 0xa5);
+        CHECK(((uint8_t *)samples)[(Samples+1)*sizeof(Channels)+i] == 0xa5);
+    }
+    printf("PASS odd 3D mips %s 112 voxels, 45 samples, guards intact, max blit=%g sample=%g\n",
+           name,maxBlit,maxSample);
+    return 0;
+}
+
 static int cube(M device, M queue, M library, unsigned format, const char *name) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                   width:4 height:4 mipmapped:NO];
@@ -670,6 +828,8 @@ int main(void) {
         status |= volumeCases(device,queue,lib);
         status |= cube(device,queue,lib,RGBA16F,"RGBA16Float");
         status |= cube(device,queue,lib,RGBA32F,"RGBA32Float");
+        status |= oddMips(device,queue,lib,RGBA16F,"RGBA16Float");
+        status |= oddMips(device,queue,lib,RGBA32F,"RGBA32Float");
         status |= render(device, queue, lib, 1);
         status |= render(device, queue, lib, 4);
         return status;

@@ -189,6 +189,7 @@ def exercise(guest, args):
                        b"PASS 3D placement RGBA16Float 4x4x4", b"PASS 3D placement RGBA32Float 4x4x4",
                        b"PASS 3D placement RGBA16Float 5x4x3", b"PASS 3D placement RGBA32Float 5x4x3",
                        b"PASS 3D LUT RGBA16Float", b"PASS 3D LUT RGBA32Float",
+                       b"PASS odd 3D mips RGBA16Float", b"PASS odd 3D mips RGBA32Float",
                        b"PASS MRT 1x", b"PASS MRT 4x",
                        b"BGRA10_XR format 552 available="):
             match = re.search(marker + rb"[^\r\n]+", out)
