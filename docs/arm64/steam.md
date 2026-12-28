@@ -717,9 +717,25 @@ that end with a conditional jump, and continues with the same result.
 * The code mapping is shared memory. After a fork of a Linux program the
   child needs code memory of its own, which is part of stage 3.
 * The question whether to stop costs no measurable time.
-* The memory order of x86 costs the most. In a first measurement on a
-  busy computer 10 million rounds that each load and store one word took
-  12 to 46 ms instead of 5 ms natively, and 3 ms without that order.
+* `LDAPUR` waits like `LDAR` on several Cortex cores (ARM erratum 3877900),
+  which FEX only knows by the identity of the core. A virtual machine may
+  hide that, so libx86run always uses `LDAPR`.
+* The kernel sets `SCTLR_EL1.nAA` like Windows does. Ordered accesses may
+  then cross 16 bytes without a fault. Linux does not set it.
+
+Middle of 15 runs on the same computer, 10 million rounds, in ms. Prism ran
+on Windows, the others in virtual machines, anyOS with WHPX.
+
+| Part | native | Prism x64 | Linux x64 | anyOS x64 |
+| --- | --- | --- | --- | --- |
+| 64-bit integers | 8.6 | 9.3 | 17.1 | 16.9 |
+| floating point | 5.8 | 5.1 | 5.4 | 5.1 |
+| ring of pointers | 29.0 | 34.4 | 35.6 | 34.6 |
+| loads and stores | 5.2 | 5.1 | 3.7 | 3.8 |
+| unaligned | 4.2 | 3.9 | 36.7 | 4.6 |
+
+* Our two thread test `order` never saw stores or loads in the wrong order
+  under Prism, but millions of times in plain ARM64 code.
 * Fixed addresses below 0x10000000 are refused to position-independent
   programs by LXE, but usual x86 programs start at 0x400000.
 
