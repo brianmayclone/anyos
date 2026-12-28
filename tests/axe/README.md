@@ -379,7 +379,7 @@ simulated microphone with a 1 kHz tone. Keep the two recordings separate.
    earlier version is mounted with the new files.
 
 In the 0.6.7945 VM, the administrator installed Audio Recorder 2.6.0
-from the Store and Open Camera 1.57 from a local APK. With the simulated
+from the Store and Open Camera 1.57.1 from a local APK. With the simulated
 camera active, denying line input produced 9.87 seconds of silence.
 After a cold boot, approving the request produced a 9.73 second file.
 Both channels were silent for the first three seconds and carried the
@@ -405,7 +405,7 @@ This check used simulated input and did not measure the release latency.
 
 On a disposable copy of the 0.6.7945 VM, the administrator tested the
 previously working single-APK Sound test (`org.anyos.test.sounds`).
-Adding Open Camera 1.57 as an unexpected first part (`.apk.1`) made AXE
+Adding Open Camera 1.57.1 as an unexpected first part (`.apk.1`) made AXE
 reject the package as damaged or incomplete. We moved that part aside
 and substituted the same Open Camera APK for the base file without
 changing the installation record. AXE reported that the app had changed
