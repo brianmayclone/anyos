@@ -84,7 +84,7 @@ for line in Path("cmake/UserPrograms.cmake").read_text().splitlines():
     name, *rest = shlex.split(fields)
     if name.startswith("$"):  # CMake function bodies
         continue
-    if name in ("avm", "avmfetch", "sysupdate", "surf", "avmmanager", "lxeshell", "driverassist"):
+    if name in ("avm", "avmfetch", "sysupdate", "avmmanager", "lxeshell", "driverassist"):
         continue  # x86-only or opt-in CMake entries
     if kind.startswith("rust_user"):
         if args.all or name in small:

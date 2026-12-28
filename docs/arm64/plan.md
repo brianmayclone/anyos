@@ -331,13 +331,13 @@ Every usable page of the firmware's memory map, with gaps and above 4 GiB, up to
 
 ### Steps
 
-Each step is a commit that builds and starts alone.
+After each commit the 512 MiB image of today still starts. Order of the commits: the physmap part of ARM64 moves (3), arenas for both (4), the list of ranges (1), the physmap (2), the limits (5).
 
 1. **One description of RAM.** ARM64 passes a list of ranges instead of start and size. From firmware it is the E820 list, from a device tree all `memory` nodes minus `/memreserve/`, `reserved-memory`, the tree itself and the initial data. Only `arch/arm64/{boot,uefi}.rs`. Overlapping entries count once, and a reserved one wins.
-2. **A physmap of its own.** At the start the kernel builds tables at `PHYSMAP_BASE`, the address of x86-64, with 1 GiB and 2 MiB blocks and 4 KiB pages at the edges. It maps only usable RAM as normal memory, never a gap or a device: a speculative read there may end in an SError. The kernel image and the devices stay where `boot.S` puts them. The tables come from the first arena, which `boot.S` has mapped.
+2. **A physmap of its own.** At the start the kernel builds tables at `PHYSMAP_BASE`, the address of x86-64, with 1 GiB and 2 MiB blocks and 4 KiB pages at the edges. It maps only usable RAM as normal memory, never a gap or a device: a speculative read there may end in an SError. A block is used only if usable RAM fills it completely, and only for ranges that the firmware reports as normal write-back memory. The kernel image and the devices stay where `boot.S` puts them. The tables come from the first arena, which `boot.S` has mapped.
 3. **Direct sums become calls.** Places that add 0xFFFF_0000_4000_0000 themselves use `physmap::ptr` or `phys_to_virt`: `drivers/arm/{input,gpu,blk,virtqueue}.rs`, `drivers/network/virtio_mmio.rs`, `task/dll.rs`, `virtual_mem_arm64/mapping.rs`. The way back from an address to a frame gets one function that knows image and physmap.
-4. **Arenas.** `sections.rs` serves both processors. The only difference is the number of the arena that holds the kernel and that stage one uses: 0 on x86-64, 1 on ARM64. `buddy::MAX_MEMORY` becomes 1 GiB for both, and `frame_refs.rs` goes away.
-5. **Limits go away.** `LIMIT` in `uefi.rs` remains only for the kernel, the hand-over pages and the first arena. ACPI tables and the framebuffer may lie anywhere below 2 TiB. ACPI tables outside usable RAM are mapped read-only for reading.
+4. **Arenas.** `sections.rs` serves both processors. The only difference is the first arena, which holds the kernel and which stage one uses. It is constant 0 on x86-64. ARM64 finds it at the start from the address of the kernel, since RAM does not begin at 1 GiB everywhere. `buddy::MAX_MEMORY` becomes 1 GiB for both, and `frame_refs.rs` goes away.
+5. **Limits go away.** `LIMIT` in `uefi.rs` remains only for the kernel, the hand-over pages and the first arena. ACPI tables and the framebuffer may lie anywhere below 2 TiB. ACPI tables and runtime ranges are not in the physmap. They get a mapping of their own, read-only.
 
 ### Shared files
 
@@ -352,20 +352,20 @@ If machine code of x86-64 changes in more than line numbers, I report it before 
 
 ### Devices
 
-- A device that only knows 32 address bits needs memory below 4 GiB. On `virt` RAM starts at 1 GiB, so 3 GiB are there. `alloc_frame_low` gets this meaning on ARM64, and each driver with such a limit is checked (HDA, USB 2, SD).
-- NVMe, xHCI and VirtIO get 64-bit addresses. A test puts their buffers above 4 GiB on purpose.
+- A device that only knows 32 address bits needs memory below 4 GiB. On `virt` RAM starts at 1 GiB, so 3 GiB are there. `FrameAllocPolicy::LowIdentity`, which means "any" on ARM64 today, really gives memory below 4 GiB, and fails if there is none. xHCI and USB rely on it. Each driver with such a limit is checked (HDA, USB 2, SD).
+- NVMe, xHCI and VirtIO get 64-bit addresses. A test puts their buffers above 4 GiB on purpose, and one reads a USB disk with 6 GiB of RAM.
 
 ### Tests
 
 - Host tests for the list: gaps, overlaps, partial pages, 1024 entries, entries out of order, wrap around.
 - KUnit: write and read a page of every arena; share and split a page above 4 GiB; free frames before and after.
 - Guest: 512 MiB, 1, 3, 4, 6 and 16 GiB through firmware and through the device tree, up to the sign-in, emulated and on the real processor. With 6 GiB one program fills more than 4 GiB and checks it.
-- x86-64: comparison of the machine code, and the full check as always.
+- x86-64: comparison of the machine code, the full check as always, and a KUnit run on x86-64 after the second commit.
 
 ### Risks
 
 - A wrong memory type on a gap shows only on real devices, not in QEMU. Hence only usable RAM is mapped.
-- `boot.S` maps the first GiB as a whole, gaps included. After step 2 the kernel narrows this mapping to the image.
+- `boot.S` maps the first GiB as a whole, gaps included. After step 2 the kernel narrows this mapping to the image: first the entry becomes invalid, then the TLB forgets it, then the smaller entries come.
 - Two mappings of the same frame must have the same memory type. Uncached buffers for devices must therefore not use pages that the physmap maps cached; to be checked before step 2.
 
 ## The bar: what 0.5.6893 can do

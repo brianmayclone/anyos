@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 enum { ALLOCATE = 9, FREE = 10, PROTECT = 11, QUERY = 0x228, UNMAP = 0x26f, DEBUG_TEXT = 0x2b2 };
-enum { COMMIT = 0x3000, READ_WRITE = 4, EXECUTE_READ = 0x20, PAGE = 4096, ATTACH = 1, RELEASE = 0x8000 };
+enum { COMMIT = 0x3000, READ_WRITE = 4, EXECUTE_READ = 0x20, PAGE = 4096, ATTACH = 1, RELEASE = 0x8000, RESERVE = 0x2000 };
 #define SELF (~0ull)
 
 static uint32_t call(uint32_t service, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
@@ -71,6 +71,14 @@ static uint32_t guarded(uint64_t inside) {
     return call(UNMAP, base, 0, 0, 0, 0, 0) ? 15 : 0;
 }
 
+// Go and .NET reserve far more than there is, wherever there is room.
+static uint32_t large(void) {
+    uint64_t base = 0, size = 256ull << 30;
+    if (call(ALLOCATE, SELF, (uint64_t)&base, 0, (uint64_t)&size, RESERVE, READ_WRITE) || !base) return 16;
+    size = 0;
+    return call(FREE, SELF, (uint64_t)&base, (uint64_t)&size, RELEASE, 0, 0) ? 17 : 0;
+}
+
 uint32_t start(void *peb) {
     uint64_t self, known;
     __asm__("mov %%gs:0x30, %0\n mov %%gs:0x60, %1" : "=r"(self), "=r"(known));
@@ -87,6 +95,7 @@ uint32_t start(void *peb) {
     if (made(77) != 77) return 5;
     if (made(78) != 78) return 6;
     uint32_t open = guarded((uint64_t)__builtin_return_address(0));
+    if (!open) open = large();
     if (open) return open;
     call(DEBUG_TEXT, (uint64_t)"wxe-x64first: hello from x64", 0, 0, 0, 0, 0);
     return 42; // the start program ends the process with it

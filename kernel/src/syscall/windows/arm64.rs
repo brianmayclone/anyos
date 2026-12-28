@@ -42,12 +42,12 @@ fn service(frame: &mut ExceptionFrame) -> u64 {
         _ => {}
     }
     let number = frame.x[8] as u32;
-    host::forget(number, &frame.x);
+    let forgotten = host::forget(number, &frame.x);
     let mut regs = crate::syscall::linux::arm64::registers(number as u64, frame);
     // The shared services expect the order of x86-64.
     (regs.r10, regs.rdx, regs.r8, regs.r9) = (first, second, third, fourth);
     let result = dispatch(&mut regs);
-    host::remember(number, &frame.x, result);
+    host::remember(number, &frame.x, result, forgotten);
     result
 }
 
