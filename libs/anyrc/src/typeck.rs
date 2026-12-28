@@ -97,6 +97,8 @@ const SYNTH_PROC_MACRO_DELIMITER_DEF_ID: DefId = DefId(0x7F00_0006);
 
 pub struct TypeckResult {
     pub expr_types: HashMap<HirId, TyKind>,
+    /// Calls resolved to a primitive conversion after ordinary method lookup.
+    pub(crate) primitive_conversions: HashSet<HirId>,
     pub local_types: HashMap<DefId, TyKind>,
     pub struct_defs: HashMap<DefId, Vec<(Symbol, TyKind)>>,
     pub fn_sigs: HashMap<DefId, (Vec<TyKind>, TyKind)>,
@@ -203,6 +205,7 @@ pub struct TypeChecker<'a> {
     resolve: &'a ResolveResult,
 
     expr_types: HashMap<HirId, TyKind>,
+    primitive_conversions: HashSet<HirId>,
     local_types: HashMap<DefId, TyKind>,
     immutable_bindings: HashSet<DefId>,
     shared_slice_conversions: Vec<(TyKind, Span)>,
@@ -331,6 +334,7 @@ impl<'a> TypeChecker<'a> {
             interner,
             resolve,
             expr_types: HashMap::new(),
+            primitive_conversions: HashSet::new(),
             local_types: HashMap::new(),
             immutable_bindings: HashSet::new(),
             shared_slice_conversions: Vec::new(),
@@ -636,6 +640,7 @@ impl<'a> TypeChecker<'a> {
             layouts: self.layouts(),
             variant_field_names: self.variant_field_names(),
             expr_types,
+            primitive_conversions: core::mem::take(&mut self.primitive_conversions),
             local_types,
             struct_defs: core::mem::take(&mut self.struct_defs),
             fn_sigs: self.fn_sigs.clone(),
@@ -848,7 +853,11 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn check_expr(&mut self, expr: &HirExpr) -> TyKind {
-        let ty = self.check_expr_inner(expr);
+        self.check_and_record_expr(expr, None)
+    }
+
+    fn check_and_record_expr(&mut self, expr: &HirExpr, expected: Option<&TyKind>) -> TyKind {
+        let ty = self.check_expr_inner(expr, expected);
         self.expr_types.insert(expr.id, ty.clone());
         ty
     }
@@ -1004,7 +1013,7 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        let ty = self.check_expr(expr);
+        let ty = self.check_and_record_expr(expr, Some(expected));
         if let (TyKind::Adt(expected_def, _), TyKind::FnDef(actual_def, _)) = (
             self.shallow_resolve(expected.clone()),
             self.shallow_resolve(ty.clone()),
@@ -1107,7 +1116,7 @@ impl<'a> TypeChecker<'a> {
             .unwrap_or(TyKind::Error)
     }
 
-    fn check_expr_inner(&mut self, expr: &HirExpr) -> TyKind {
+    fn check_expr_inner(&mut self, expr: &HirExpr, expected: Option<&TyKind>) -> TyKind {
         match &expr.kind {
             HirExprKind::Lit(lit) => match lit {
                 Literal::Int(_) => self.fresh_infer(InferKind::Integer),
@@ -2841,6 +2850,15 @@ impl<'a> TypeChecker<'a> {
 
                 if let Some(ty) = self.check_impl_method(expr, *method_name, &base_ty, &inner_ty, args) {
                     return ty;
+                }
+
+                if method_str == "into" && args.is_empty() && type_args.is_empty() {
+                    if let Some(target) = expected.map(|ty| self.shallow_resolve(ty.clone())) {
+                        if self.can_convert_unsigned(&base_ty, &target) {
+                            self.primitive_conversions.insert(expr.id);
+                            return target;
+                        }
+                    }
                 }
 
                 // Do not lower an unresolved integer, character or boolean

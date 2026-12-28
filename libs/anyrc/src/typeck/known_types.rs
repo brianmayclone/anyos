@@ -954,6 +954,19 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// Only fixed-width unsigned targets that fit in a register. Pointer-sized
+    /// integers have different From implementations even on a 64-bit target.
+    pub(super) fn can_convert_unsigned(&self, source: &TyKind, target: &TyKind) -> bool {
+        let width = |ty: &TyKind| match ty {
+            TyKind::Uint(UintTy::U8 | UintTy::U16 | UintTy::U32 | UintTy::U64) => {
+                self.primitive_byte_width(ty)
+            }
+            _ => None,
+        };
+        let Some(bytes) = width(target) else { return false };
+        matches!(source, TyKind::Bool) || width(source).is_some_and(|size| size <= bytes)
+    }
+
     pub(super) fn is_integer_ty(ty: &TyKind) -> bool {
         matches!(ty, TyKind::Uint(_) | TyKind::Int(_))
     }

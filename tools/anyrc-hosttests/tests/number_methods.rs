@@ -14,6 +14,38 @@ common::runs! {
              && b.checked_shr(2) == Some(-2i32) && b.checked_shr(32).is_none()
              && c.checked_shl(0) == Some(1u64) && c.checked_shl(65).is_none()) as u32
         }"#;
+    unsigned_into = 1, r#"
+        struct Header { revision: u16 }
+        static mut CALLS: u32 = 0;
+        fn enabled() -> bool { unsafe { CALLS += 1; } true }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut bytes = [9u8; 2];
+            bytes[0] = false.into();
+            bytes[1] = enabled().into();
+            let revision: u8 = 255;
+            let header = Header { revision: revision.into() };
+            let high: u32 = 4294967295;
+            let wide: u64 = high.into();
+            (bytes[0] == 0 && bytes[1] == 1 && unsafe { CALLS == 1 }
+                && header.revision == 255 && wide == 4294967295u64) as u32
+        }"#;
+    trait_into = 1, r#"
+        #![no_implicit_prelude]
+        trait Offset { fn into(self) -> u16; }
+        impl Offset for u8 { fn into(self) -> u16 { (self as u16) + 10 } }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let byte: u8 = 3;
+            let n: u16 = byte.into();
+            (n == 13) as u32
+        }"#;
+    own_into = 1, r#"
+        struct Token { value: u8 }
+        impl Token { fn into(self) -> u16 { self.value as u16 + 1 } }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let token = Token { value: 3 };
+            let n: u16 = token.into();
+            (n == 4) as u32
+        }"#;
     lazy_then = 1, r#"
         static mut CALLS: u32 = 0;
         fn evaluated() -> u32 { unsafe { CALLS += 1; } 7 }
@@ -107,4 +139,31 @@ fn negative_square_root_traps() {
             n.isqrt() as u32
         }"#);
     assert_eq!(done.status.signal(), Some(4), "expected SIGILL, got {:?}", done.status);
+}
+
+#[test]
+fn unsigned_into_requires_a_lossless_target() {
+    use anyrc::driver::{compile, CompileOptions, CrateType, EmitKind};
+    let opts = CompileOptions {
+        crate_type: CrateType::Lib,
+        emit: EmitKind::Obj,
+        ..Default::default()
+    };
+    for (source, statement) in [
+        ("u16", "let n: u8 = value.into();"),
+        ("i16", "let n: u32 = value.into();"),
+        ("usize", "let n: u64 = value.into();"),
+        ("u128", "let n: u64 = value.into();"),
+        ("&u16", "let n: u32 = value.into();"),
+        ("u16", "let n: u32 = value.into(0);"),
+        ("u16", "let n: u32 = value.into::<u32>();"),
+        ("u16", "let n = value.into();"),
+    ] {
+        let src = format!("pub fn probe(value: {source}) {{ {statement} }}");
+        let errors = compile(&src, "probe.rs", &opts).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains("no method named `into`")),
+            "{source}, {statement}: {errors:?}"
+        );
+    }
 }

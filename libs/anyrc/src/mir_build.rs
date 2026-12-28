@@ -1899,14 +1899,16 @@ impl<'a> MirBuilder<'a> {
 
                 // Handle .len() on arrays
                 let method_str = self.interner.resolve(*method_name).to_string();
+                if self.typeck.primitive_conversions.contains(&expr.id)
+                    || (method_str == "cast" && args.is_empty() && matches!(recv_ty, TyKind::RawPtr(..)))
+                {
+                    let value = self.lower_expr(recv);
+                    let ty = self.get_expr_ty(expr);
+                    let dest = Place::local(self.alloc_temp(ty.clone(), expr.span));
+                    self.emit_assign(dest.clone(), Rvalue::Cast(value, ty), expr.span);
+                    return Operand::Copy(dest);
+                }
                 if let TyKind::RawPtr(inner, _) = &inner_ty {
-                    if method_str == "cast" && args.is_empty() && matches!(recv_ty, TyKind::RawPtr(..)) {
-                        let value = self.lower_expr(recv);
-                        let ty = self.get_expr_ty(expr);
-                        let dest = Place::local(self.alloc_temp(ty.clone(), expr.span));
-                        self.emit_assign(dest.clone(), Rvalue::Cast(value, ty), expr.span);
-                        return Operand::Copy(dest);
-                    }
                     if method_str == "is_null" && args.is_empty() {
                         let recv_op = self.lower_expr(recv);
                         let ty = self.get_expr_ty(expr);
