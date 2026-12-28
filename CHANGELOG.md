@@ -4,6 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Network cables on Realtek adapters (RTL8168, RTL8111):** anyOS now takes the adapter over from the firmware completely and sets its buffers and flow control. Without that an adapter could receive an address and then stay silent. Tested with a model of the adapter, not yet with a real one.
+- **Windows drivers, such as those for Wi-Fi, start on more computers:** Some firmware leaves its memory protection for devices switched on. anyOS now switches it off in an orderly way instead of refusing the driver, and Device Manager names the exact reason if something is still in the way.
+- Computers without UEFI can start anyOS from a drive that is not the first one.
+- The system log now also contains what the kernel printed before the log service started.
+
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
 - **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.
