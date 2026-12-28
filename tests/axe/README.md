@@ -243,6 +243,20 @@ simulated microphone with a 1 kHz tone. Keep the two recordings separate.
    with a missing or changed split APK. Verify that no compilation from an
    earlier version is mounted with the new files.
 
+In the 0.6.7945 VM, the administrator installed Audio Recorder 2.6.0
+from the Store and Open Camera 1.57 from a local APK. With the simulated
+camera active, denying line input produced 9.87 seconds of silence.
+After a cold boot, approving the request produced a 9.73 second file.
+Both channels were silent for the first three seconds and carried the
+1 kHz test tone after approval. Both files used stereo AAC-LC at 44.1 kHz.
+
+In a separate run, pressing Ctrl+C in Audio Recorder’s terminal tab
+during recording removed its input indicator. Open Camera retained camera
+access. After closing the error dialog and restarting Audio Recorder,
+anyOS asked for line input again. The waveform resumed after approval.
+This run did not establish which process exited or test two apps
+requesting the same input.
+
 ## Media collection
 
 `media/` is a small app too. Build `paths.c` as `lib/ABI/libpaths.so`, once for x86-64 and
