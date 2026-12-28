@@ -107,6 +107,16 @@
     orr     x0, x0, #(1 << 23)
     msr     sctlr_el1, x0
     isb
+    /* nAA: ordered loads and stores may cross 16 bytes, as on Windows. x86
+     * programs do that often, and each fault costs more than the access. */
+    mrs     x0, id_aa64mmfr2_el1
+    ubfx    x0, x0, #32, #4        /* AT: known since ARMv8.4 */
+    cbz     x0, .Lno_naa\@
+    mrs     x0, sctlr_el1
+    orr     x0, x0, #(1 << 6)
+    msr     sctlr_el1, x0
+    isb
+.Lno_naa\@:
     mrs     x0, id_aa64mmfr1_el1
     ubfx    x0, x0, #20, #4        /* PAN: known since ARMv8.1 */
     cbz     x0, .Lno_pan\@
