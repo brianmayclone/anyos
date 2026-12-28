@@ -6,17 +6,19 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-250 packages were tried, 74 of them games. The selection holds well-known apps
+251 packages were tried, 74 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 250 | 247 |
+| All | 251 | 247 |
 | Games | 74 | 74 |
-| Apps | 176 | 173 |
+| Apps | 177 | 173 |
 | Only with ARM64 code, translated | 45 | 45 |
 
 ## What the columns mean
+
+A **?** under **Native code** means the APK libraries were not inspected.
 
 **Starts on the Linux host** is an automatic check of the AXE runtime outside
 anyOS: the app drew its window and was still running after a tap and a change
@@ -271,6 +273,7 @@ this round. The other seven apps ran from staged APKs.
 | Obtainium | 1.7.4 | ARM64 | ✓ | **✓** Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
 | Office Break | 0.10.0 | x86-64 | ✓ | **✓** Chose the kind of breaks and started the timer. |
 | Offline Currency Converter | 0.8.4 | x86-64 | ✓ | **✓** Loaded current rates and converted 25 dollars into euros. |
+| OpenCalc | 3.2.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store, typed 12 + 30 and got 42. Reopened with an empty input field. The Store confirmed removal and showed Get again. |
 | Open Camera | 1.57 | none | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Recorded 10.6 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 455 increasing timestamps. A previous test also took a photo. |
 | Open Keep | 6.6.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Wrote a note, it was still there after the second start. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
