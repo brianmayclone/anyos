@@ -230,3 +230,44 @@ The host measured a 156 px stack in a 121 px notice at 900 px. A separate
 local example with a 120 px bar, 840 px inner width and three single-line
 40 px buttons with 8 px gaps reproduced clipping in both Surf and Firefox
 162.0.1 at 900 × 544. This comparison covers only the reduced example.
+
+## Maps document fetch timings, 2026-12-28 (#2523)
+
+The three earlier Surf 0.6.7938 runs reached the first layout flush
+5,416, 4,258 and 2,385 ms after Surf started. The interval from the
+start of network polling to the first mailbox result accounted for
+5,006, 3,321 and 2,009 ms respectively.
+
+Six further launches used fresh anyOS 0.6.7900 overlays (QEMU,
+`22acbee0c433`, 4 CPUs, 4 GiB, 1024 × 768). Each opened Google Maps,
+followed one HTTP 302 redirect and received HTTP 200. All six showed
+the consent notice at 15 seconds. No option was selected. These are
+document timings in guest milliseconds, excluding layout and rendering.
+Each row covers both requests. Total runs from submission to fetch
+completion, including work outside the listed phases.
+
+| Diagnostic Surf build | Run | Total | DNS | TCP connect | TLS connect | Response headers | Body and decode |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.6.8103 | 1 | 2622 | 72 | 175 | 2090 | 260 | 20 |
+| 0.6.8103 | 2 | 3907 | 2 | 182 | 3279 | 260 | 1 |
+| 0.6.8103 | 3 | 1015 | 27 | 54 | 735 | 180 | 11 |
+| 0.6.8104 | 1 | 1472 | 82 | 78 | 1145 | 151 | 10 |
+| 0.6.8104 | 2 | 2011 | 3 | 76 | 1597 | 253 | 10 |
+| 0.6.8104 | 3 | 1142 | 25 | 71 | 898 | 140 | 1 |
+
+The second build also timed Surf's callbacks during the two TLS
+connections. The first and second calls below were timed inside the
+Surf wrapper. The remainder subtracts callbacks from their sum.
+
+| Run | First call | Second call | Receive | Send | Sleep and random | Remainder |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 885 | 258 | 90 | 0 | 0 | 1053 |
+| 2 | 1033 | 562 | 120 | 1 | 0 | 1474 |
+| 3 | 626 | 272 | 90 | 0 | 0 | 808 |
+
+The outer TLS timer includes another 2, 2 and 0 ms respectively.
+Receive includes time spent waiting for bytes. The remainder includes
+any scheduling delays and cannot be assigned to a specific operation
+inside the TLS library. The diagnostic probes recorded durations and
+counts only. They were removed after building. These runs establish
+neither time to an interactive map nor a speedup between builds.
