@@ -1554,8 +1554,41 @@ void wxe_focus_follow(uintptr_t); // focus64.h, dialog.c
 #ifdef _M_IX86
 #include "mouse_target32.h"
 #endif
+#ifdef _M_X64
+#include "app_activation.h"
+// Called with the queue lock held. All top-level windows of the thread hear it.
+static void tell_activation(int active) {
+    for (u32 i = 0; i < WINDOWS; ++i) {
+        const Window64 *b = &bindings[i];
+        if (!b->h || b->tid != me() || child_parent(b) || b->parent == MESSAGE_ONLY || !queue_room(3)) continue;
+        queue[count++] = (Message){.tid = me(), .category = 0x108,
+                                   .data = {.h = b->h, .msg = 0x1c, .w = active, .ticks = GetTickCount()}};
+    }
+}
+static void app_look(void) {
+    enter();
+    u32 due = !app_rest(queue_slot(me()), me(), GetTickCount());
+    leave();
+    if (!due) return;
+    uintptr_t front = GetForegroundWindow();
+    int mine = front && GetWindowThreadProcessId(front, NULL) == me();
+    enter();
+    if (app_settle(queue_slot(me()), me(), mine)) tell_activation(0);
+    leave();
+}
+static u32 app_pause(u32 pause) {
+    enter();
+    u32 rest = app_rest(queue_slot(me()), me(), GetTickCount());
+    leave();
+    return rest < pause ? rest : pause;
+}
+#else
+static void app_look(void) {}
+static u32 app_pause(u32 pause) { return pause; }
+#endif
 // With `mail` a call from another program comes before the input.
 static int poll_native(uintptr_t painting, int mail) {
+    app_look();
     enter();
     if (poll_tracking()) {
         leave();
@@ -1744,6 +1777,10 @@ static int poll_native(uintptr_t painting, int mail) {
     if (active) release_keys(me(), up, 1);
 #endif
     u32 start = count;
+#ifdef _M_X64
+    if (msg == 6 && !(u16)event[2]) app_left(slot, me(), GetTickCount());
+    else if (msg == 6 && app_entered(slot, me())) tell_activation(1);
+#endif
     // The frame changes before the window does. Programs that paint their
     // own caption take its colors from this message.
     if (msg == 6 && queue_room(2))
@@ -2466,7 +2503,7 @@ int WIN(GetMessageW, 16) GetMessageW(WinMessage *out, uintptr_t h, u32 low, u32 
             u32 seen = news_number();
             if (PeekMessageW(out, h, low, high, 1)) break;
             report_input_idle();
-            news_wait(seen, 0, NULL, loop_pause());
+            news_wait(seen, 0, NULL, app_pause(loop_pause()));
         }
     }
     return out->msg != 0x12;
@@ -2517,7 +2554,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             return 258;
         if (mask) report_input_idle();
         // Without a mask only the objects end the wait.
-        u32 waited = native ? n : 0, pause = native && !(flags & 2) ? loop_pause() : NEWS_FOREIGN;
+        u32 waited = native ? n : 0, pause = app_pause(native && !(flags & 2) ? loop_pause() : NEWS_FOREIGN);
         if (ms != UINT32_MAX) {
             u32 spent = GetTickCount() - start, rest = spent < ms ? ms - spent : 0;
             if (pause > rest) pause = rest;
