@@ -71,7 +71,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Transfers to slow receivers are complete.** If the other side paused for more than a second, parts of a file could be missing. This affected the web server, the FTP server and other programs that send much.
 - **The web server answers several visitors at the same time.** Until now a slow visitor kept all others waiting.
 - **FTP reports a transfer that was broken off as broken off**, on the server, in AnyZilla and in `ftp`, instead of as complete. Uploads and downloads also survive pauses of the other side.
-- **Connecting to a server that answers and closes at once works reliably.** Programs sometimes waited in vain, for example for the file list of an FTP server.
+- **Connecting to a server that answers and closes at once works reliably.** Programs sometimes waited in vain, for example for the file list of an FTP server. Linux programs could stand still for good.
 
 ## 0.5.7339 (2026-12-28)
 
