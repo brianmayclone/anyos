@@ -39,7 +39,7 @@ pub fn beside(opts: &str) -> bool {
     }
     // --outage: a server that falls over; --outage-watch runs beside the game.
     if has(opts, "--outage-watch") {
-        demo::outage();
+        demo::guests::outage();
         return true;
     }
     if has(opts, "--outage") {
@@ -74,7 +74,7 @@ pub fn beside(opts: &str) -> bool {
     // --company: a server and a second guest come along, for pictures. With
     // --join=127.0.0.1 this window is the guest.
     if has(opts, "--company") {
-        demo::company(opts.contains("--join="));
+        demo::guests::company(opts.contains("--join="));
     }
     false
 }
@@ -133,7 +133,7 @@ pub fn begin(s: &mut GameState, opts: &str) {
     }
     // --passenger: a second Forger comes and steps on the craft.
     if has(opts, "--passenger") {
-        demo::visitor();
+        demo::guests::visitor();
     }
     // --season=3 --weather=2: a winter day with snowfall.
     let (season, kind) = (number(opts, "--season="), number(opts, "--weather="));
@@ -161,10 +161,10 @@ pub fn begin(s: &mut GameState, opts: &str) {
         s.renderer.set_view_quality(0.0, Some(n as f32));
     }
     if has(opts, "--workshop") {
-        demo::workshop(s);
+        demo::yards::workshop(s);
     }
     if has(opts, "--zoo") {
-        demo::zoo(s);
+        demo::yards::zoo(s);
     }
     if let Some(address) = value(opts, "--join=") {
         let password = value(opts, "--password=").unwrap_or("");

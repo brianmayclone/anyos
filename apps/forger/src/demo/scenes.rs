@@ -16,10 +16,10 @@ pub fn set(s: &mut GameState, opts: &str) {
         s.demo = Some(demo::Demo::tour(s));
     }
     if has(opts, "--village") {
-        s.demo = Some(demo::village(s));
+        s.demo = Some(demo::village::village(s));
     }
     if has(opts, "--talk") {
-        s.demo = Some(demo::talk(s));
+        s.demo = Some(demo::village::talk(s));
     }
     if has(opts, "--craft") {
         s.demo = Some(demo::ride::raft(s));
@@ -37,7 +37,7 @@ pub fn set(s: &mut GameState, opts: &str) {
         s.demo = Some(demo::ride::cart(s));
     }
     if has(opts, "--grid") {
-        s.demo = Some(demo::grid(s));
+        s.demo = Some(demo::village::grid(s));
     }
     if has(opts, "--night") {
         s.demo = Some(demo::night::night(s));
@@ -242,7 +242,7 @@ pub fn set(s: &mut GameState, opts: &str) {
         s.demo = Some(demo::rails::train(s));
     }
     if has(opts, "--pond") {
-        s.demo = Some(demo::pond(s));
+        s.demo = Some(demo::yards::pond(s));
     }
     if has(opts, "--reload") {
         s.demo = Some(demo::Demo::reload());
