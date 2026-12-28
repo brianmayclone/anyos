@@ -300,6 +300,14 @@ program. Stage the matching mxe-host and Metal framework together.
   one dynamic threadgroup allocation and build an atomic histogram in a
   second one. Check 256 atomic return values without assuming any lane
   order. Compare all 32 group counts, four device totals and both guards.
+* Chain four compute encoders through argument tables targeting five
+  untracked heap buffers. Alternate two fences and update the first twice.
+  Compare each of the 512 outputs with a CPU recurrence and verify all
+  20 guard words. On a matching host the compute and blit fence methods
+  use Vulkan events within one command segment. An earlier submission
+  has no local mark, so the wait uses the queue's memory barrier.
+  Existing post-dispatch barriers also order these writes. Correct
+  results alone cannot prove that the explicit fence was necessary.
 
 For additional diagnostics on synchronization, heap placement and argument
 tables, see the [optional probes](../../mxe/probes/README.md).
