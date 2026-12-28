@@ -282,6 +282,8 @@ pub const SYS_CON_RESIZE: u32 = 295;
 pub const SYS_PTY_SET_WINSIZE: u32 = 296;
 pub const SYS_PTY_TAKES_INTERRUPT: u32 = 297;
 pub const SYS_PTY_KEYS: u32 = 298;
+/// The window of a terminal closes, see `handlers/ipc.rs`.
+pub const SYS_PTY_HANG_UP: u32 = 737;
 
 // Debug / trace (anyTrace)
 pub const SYS_DEBUG_ATTACH: u32 = 300;

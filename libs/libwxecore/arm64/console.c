@@ -24,6 +24,10 @@ u32 WxeConsoleLine(uintptr_t console, u16 *out, u32 count, u32 *done) {
     return WxeReadConsoleW(console, out, count, done);
 }
 
+// The names that console_events.c knows from the x64 libraries.
+int CloseHandle(DispatchHandle);
+int WxeCloseHandle(DispatchHandle handle) { return CloseHandle(handle); }
+
 // Both the terminal input stream and output sequences use UTF-8.
 u32 GetConsoleCP(void) { return 65001; }
 u32 GetConsoleOutputCP(void) { return 65001; }

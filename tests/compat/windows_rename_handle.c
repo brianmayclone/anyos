@@ -135,6 +135,26 @@ void start(void) {
     CHECK(CloseHandle(h) && !there(b) && first(a, 1) == 'm');
     clean();
 
+    // And with its folder. A new folder gets the old name.
+    static const WCHAR f[] = DIR L"rename-f", g[] = DIR L"rename-g", fa[] = DIR L"rename-f\\sub\\a.tmp",
+                       ga[] = DIR L"rename-g\\sub\\a.tmp";
+    DeleteFileW(fa), DeleteFileW(ga), RemoveDirectoryW(DIR L"rename-f\\sub"), RemoveDirectoryW(DIR L"rename-g\\sub");
+    RemoveDirectoryW(f), RemoveDirectoryW(g);
+    CHECK(CreateDirectoryW(f, NULL) && CreateDirectoryW(DIR L"rename-f\\sub", NULL));
+    h = file(fa, ACCESS, ALL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE);
+    CHECK(h != INVALID_HANDLE_VALUE && put(h, 'd') && FlushFileBuffers(h));
+    if (MoveFileExW(f, g, 0)) {
+        CHECK(first(ga, 1) == 'd');
+        CHECK(CreateDirectoryW(f, NULL) && CreateDirectoryW(DIR L"rename-f\\sub", NULL));
+        make(fa, 'n');
+        CHECK(CloseHandle(h) && !there(ga) && first(fa, 1) == 'n');
+        CHECK(DeleteFileW(fa) && RemoveDirectoryW(DIR L"rename-g\\sub") && RemoveDirectoryW(g));
+    } else {
+        // Windows may refuse this as long as a file in the folder is open.
+        CHECK(GetLastError() == ERROR_ACCESS_DENIED && there(fa) && CloseHandle(h) && !there(fa));
+    }
+    CHECK(RemoveDirectoryW(DIR L"rename-f\\sub") && RemoveDirectoryW(f));
+
     // The file of the handle is renamed, not another one that has its old name.
     h = file(a, ACCESS, ALL, CREATE_NEW, 0);
     CHECK(put(h, 'h') && MoveFileExW(a, b, 0));

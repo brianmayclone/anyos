@@ -168,6 +168,9 @@ impl Endpoint {
             eof: false,
             closed: false,
             keys_for: None,
+            windows: Vec::new(),
+            typed_windows: false,
+            master: 0,
             redirected: 0,
             dynamic: Some(State {
                 output,

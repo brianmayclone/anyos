@@ -41,6 +41,12 @@ fn status_error(status: u32) -> u32 {
 // native errors per chunk so a large successful total is never a sentinel.
 fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool) -> Result<u32, ()> {
     let mut total = 0;
+    // Ctrl+C ends a read from the console without data.
+    if let Some(id) = crt::console_input_id(fd).filter(|_| !write && len != 0) {
+        if !super::console_events::Read::begin().wait(id) {
+            return Ok(0);
+        }
+    }
     while total < len {
         let chunk = (len - total).min(MAX_NT_IO_COPY);
         let at = buffer + u64::from(total);

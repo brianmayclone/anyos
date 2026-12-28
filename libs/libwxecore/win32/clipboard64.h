@@ -107,8 +107,10 @@ static void clipboard_fetch(void) {
     leave();
 }
 
-// Windows offers a text in all three formats.
-static void clipboard_convert(u32 format) {
+// Windows offers a text in all three formats. ANSI and OEM text goes through
+// Unicode. NESTED marks these two steps, which never start again: without
+// memory there is no Unicode text for the second one.
+static void clipboard_step(u32 format, int nested) {
     static const u32 order[] = {CF_UNICODE, CF_ANSI, CF_OEM};
     void *source = NULL;
     u32 from = 0;
@@ -124,12 +126,14 @@ static void clipboard_convert(u32 format) {
     leave();
     if (!source || from == format) return;
     if (from != CF_UNICODE && format != CF_UNICODE) {
-        clipboard_convert(CF_UNICODE);
-        clipboard_convert(format);
+        if (nested) return;
+        clipboard_step(CF_UNICODE, 1);
+        clipboard_step(format, 1);
         return;
     }
     clipboard_keep(format, convert_text(source, from, format), native, changes, 1);
 }
+static void clipboard_convert(u32 format) { clipboard_step(format, 0); }
 
 static uintptr_t clipboard_read(u32 format, int probe) {
     clipboard_fetch();

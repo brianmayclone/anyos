@@ -701,21 +701,16 @@ fn wait_for_linux_workers(tid: u32) {
 /// This can wait for the disk with a file system locked. An ended thread never
 /// continues, so it would keep that lock and nobody could use a file again.
 fn close_windows_files(tid: u32) {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
-        if !matches!(super::current_thread_abi(), WindowsI386 | WindowsX86_64) {
-            return;
-        }
-        // Drop the scheduler again at once, the rest may wait.
-        let last = lock_without_abrupt_children(tid).as_ref()
-            .and_then(|sched| sched.last_pd_to_retire(sched.find_idx(tid)?));
-        if let Some(pd) = last {
-            crate::syscall::windows::close_files(pd.as_u64());
-        }
+    use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
+    if !matches!(super::current_thread_abi(), WindowsI386 | WindowsX86_64) {
+        return;
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = tid;
+    // Drop the scheduler again at once, the rest may wait.
+    let last = lock_without_abrupt_children(tid).as_ref()
+        .and_then(|sched| sched.last_pd_to_retire(sched.find_idx(tid)?));
+    if let Some(pd) = last {
+        crate::syscall::windows::close_files(pd.as_u64());
+    }
 }
 
 /// Lock the scheduler for the end of the caller. Another thread may start a
@@ -762,7 +757,6 @@ pub fn exit_current(mut code: u32) {
         drop(pins);
     }
     wait_for_linux_workers(tid);
-    #[cfg(target_arch = "x86_64")]
     if let Some(pd) = super::current_exit_info().1 {
         crate::syscall::windows::thread_ends(pd.as_u64(), code);
     }

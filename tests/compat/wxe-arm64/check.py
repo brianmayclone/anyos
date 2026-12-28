@@ -215,6 +215,14 @@ IMPORTS = {
         CancelIo CancelIoEx CloseHandle CreateDirectoryW CreateEventW CreateFileW CreateIoCompletionPort
         DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
         ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
+    "wxe-events.exe": {"kernel32.dll": set("""
+        CloseHandle CreateEventW CreateProcessW CreateToolhelp32Snapshot ExitProcess ExitThread
+        GenerateConsoleCtrlEvent GetCommandLineW GetCurrentProcessId GetExitCodeProcess GetLastError
+        GetModuleFileNameW GetStdHandle GetTickCount LoadLibraryW Process32FirstW Process32NextW
+        ReadConsoleW ReadFile SetConsoleCtrlHandler SetEvent SetLastError Sleep TerminateProcess
+        Thread32First Thread32Next WaitForSingleObject WriteFile""".split())},
+    "wxe-events.dll": {"kernel32.dll": {"ExitProcess", "GetModuleHandleW", "LoadLibraryW",
+                                       "SetConsoleCtrlHandler"}},
     "wxe-term.exe": {"kernel32.dll": set("""
         SetErrorMode GetErrorMode SetConsoleCtrlHandler
         CloseHandle CreateFileW ExitProcess GetConsoleCP GetConsoleMode GetConsoleOutputCP
@@ -253,8 +261,8 @@ IMPORTS = {
         GetCurrentDirectoryW GetEnvironmentStringsW GetEnvironmentVariableW GetExitCodeProcess
         GetFileAttributesW GetFileSizeEx GetFullPathNameW GetLastError GetLocalTime GetProcessHeap
         GetStdHandle GetTickCount HeapAlloc HeapFree MoveFileExW MultiByteToWideChar ReadFile
-        RemoveDirectoryW SetCurrentDirectoryW SetEnvironmentVariableW SetFilePointer
-        WaitForSingleObject WideCharToMultiByte WriteFile""".split())},
+        RemoveDirectoryW SetConsoleCtrlHandler SetCurrentDirectoryW SetEnvironmentVariableW
+        SetFilePointer Sleep WaitForSingleObject WideCharToMultiByte WriteFile""".split())},
     "wxe-child.exe": {"ntdll.dll": {"NtQueryInformationFile"},
                       "ucrtbase.dll": {"_get_osfhandle", "_write"},
                       "kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
@@ -364,9 +372,9 @@ IMPORTS = {
             memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict WxeService RtlUpcaseUnicodeChar""".split()),
     },
     "wxe-streams.exe": {
-        "ntdll.dll": {"RtlGetCurrentPeb"},
+        "ntdll.dll": {"RtlGetCurrentPeb", "WxeSpawnChild"},
         "kernel32.dll": set("""
-            CloseHandle CreateFileW CreateNamedPipeW CreateProcessW ExitProcess GetCommandLineW GetCurrentProcessId
+            CloseHandle CreateFileW CreateNamedPipeW CreatePipe CreateProcessW ExitProcess GetCommandLineW GetCurrentProcessId
             GetExitCodeProcess GetHandleInformation GetLastError ReadFile WaitForSingleObject WriteFile""".split()),
     },
     "wxe-fileinfo.exe": {

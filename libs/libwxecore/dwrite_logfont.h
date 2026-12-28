@@ -10,7 +10,7 @@ _Static_assert(sizeof(DwLogFont) == 92, "LOGFONTW ABI");
 
 // GDI gives the weights of a family that go beyond regular and bold names of
 // their own, for example "Segoe UI Semibold". DirectWrite has one family.
-static int dw_gdi_family(const uint16_t *name) {
+static Object *dw_gdi_font(const uint16_t *name) {
     static const uint16_t *const weighted[] = {
         u"Segoe UI Light", u"Segoe UI Semilight", u"Segoe UI Semibold", u"Segoe UI Black",
     };
@@ -18,8 +18,8 @@ static int dw_gdi_family(const uint16_t *name) {
     int found = 0;
     dw_find_name(&dw_fonts, name, &index, &found);
     for (unsigned i = 0; i < sizeof weighted / sizeof *weighted && !found; i++)
-        found = dw_name_is(name, weighted[i]);
-    return found;
+        if ((found = dw_name_is(name, weighted[i]))) index = DW_SEGOE;
+    return found ? &dw_installed[index].font : NULL;
 }
 static void dw_logfont_name(const DwLogFont *lf, uint16_t name[33]) {
     for (unsigned i = 0; i < 32; i++) name[i] = lf->face[i];
@@ -50,26 +50,27 @@ static Hr dw_font_from_logfont1(Object *o, const DwLogFont *lf, Object *collecti
     uint16_t name[33];
     dw_logfont_name(lf, name);
     if (collection && !dw_is_system(collection)) return dw_font_in(collection, name, lf, out);
-    if (!dw_gdi_family(name)) return 0x88985002; // DWRITE_E_NOFONT
-    return dw_return_object(&dw_regular, out);
+    Object *font = dw_gdi_font(name);
+    return font ? dw_return_object(font, out) : 0x88985002; // DWRITE_E_NOFONT
 }
 static Hr dw_font_from_logfont(Object *o, const DwLogFont *lf, void **out) {
     return dw_font_from_logfont1(o, lf, NULL, out);
 }
-static void dw_system_logfont(DwLogFont *lf) {
-    static const uint16_t name[] = u"Inter";
+static void dw_system_logfont(DwLogFont *lf, unsigned entry) {
+    const uint16_t *name = dw_family_names[entry];
     __builtin_memset(lf, 0, sizeof *lf);
     lf->weight = (int32_t)dw_normal_weight(NULL);
     lf->charset = 1; // DEFAULT_CHARSET
-    for (unsigned i = 0; i < sizeof name / sizeof *name; i++) lf->face[i] = name[i];
+    if (entry >= DW_FIXED) lf->pitch = 0x31; // FIXED_PITCH | FF_MODERN
+    for (unsigned i = 0; name[i]; i++) lf->face[i] = name[i];
 }
 static Hr dw_font_to_logfont(Object *o, Object *font, DwLogFont *lf, int *installed) {
     (void)o;
     if (!lf || !installed) return POINTER;
     *installed = 0;
     if (!font) return BAD_ARG;
-    if (font != &dw_regular) return dw_unsupported(); // a font of the program
-    dw_system_logfont(lf);
+    if (!dw_is_installed(font)) return dw_unsupported(); // a font of the program
+    dw_system_logfont(lf, dw_entry(font));
     *installed = 1;
     return 0;
 }
@@ -77,8 +78,9 @@ static Hr dw_face_to_logfont(Object *o, Object *face, DwLogFont *lf) {
     (void)o;
     if (!lf) return POINTER;
     if (!face) return BAD_ARG;
-    if (face != &dw_face) return dw_unsupported(); // a font file of the program
-    dw_system_logfont(lf);
+    unsigned entry = face == &dw_face ? 0 : DW_FIXED;
+    if (entry && (!dw_sfnt(face) || face != dw_fixed_face())) return dw_unsupported(); // a font file of the program
+    dw_system_logfont(lf, entry);
     return 0;
 }
 
@@ -123,5 +125,5 @@ static Hr dw_fonts_by_logfont(Object *o, const DwLogFont *lf, Object *set, void 
     if (set != &dw_set && set != &dw_no_set) return dw_unsupported(); // a set of the program
     uint16_t name[33];
     dw_logfont_name(lf, name);
-    return dw_return_object(set == &dw_set && dw_gdi_family(name) ? &dw_set : &dw_no_set, out);
+    return dw_return_object(set == &dw_set && dw_gdi_font(name) ? &dw_set : &dw_no_set, out);
 }

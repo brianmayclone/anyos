@@ -2,6 +2,7 @@
 // SHBrowseForFolder: the anyUI dialog for a folder. A callback gets a window
 // before the dialog opens, which takes the folder to begin with. The texts and
 // states that it can set for the Windows dialog have no place in this one.
+#include "dialog_owner.h"
 #include "dispatcher.h"
 #include <stddef.h>
 void *malloc(size_t);
@@ -10,9 +11,6 @@ DISPATCH_IMPORT u16 __stdcall RegisterClassW(const void *);
 DISPATCH_IMPORT uintptr_t __stdcall CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, uintptr_t, uintptr_t, uintptr_t, void *);
 DISPATCH_IMPORT int __stdcall DestroyWindow(uintptr_t);
 DISPATCH_IMPORT uintptr_t __stdcall DefWindowProcW(uintptr_t, u32, uintptr_t, uintptr_t);
-DISPATCH_IMPORT uintptr_t __stdcall GetAncestor(uintptr_t, u32);
-DISPATCH_IMPORT u32 __stdcall GetWindowThreadProcessId(uintptr_t, u32 *);
-DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 #ifdef _M_IX86
@@ -27,7 +25,7 @@ u32 __stdcall SetWindowLongW(u32, int, u32);
 DISPATCH_IMPORT uintptr_t GetModuleHandleW(const u16 *);
 int SHGetPathFromIDListW(const void *, u16 *);
 void *ILCreateFromPathW(const u16 *);
-DISPATCH_IMPORT int GetOpenFileNameW(void *);
+int GetOpenFileNameW(void *);
 DISPATCH_IMPORT uintptr_t GetWindowLongPtrW(uintptr_t, int);
 DISPATCH_IMPORT uintptr_t SetWindowLongPtrW(uintptr_t, int, uintptr_t);
 #endif
@@ -89,7 +87,11 @@ static void ask_callback(const BrowseInfo *info, u16 *folder) {
 }
 static int show(Request *request) {
 #ifdef _M_IX86
-    return wxe_call(0x136, U(request), 0, 0, 0);
+    DialogOwner owner;
+    request->owner = wxe_dialog_owner((uintptr_t)request->owner, &owner);
+    const int chosen = (int)wxe_call(0x136, U(request), 0, 0, 0);
+    wxe_dialog_owner_done(&owner);
+    return chosen;
 #else
     return GetOpenFileNameW(request);
 #endif
@@ -99,9 +101,6 @@ int wxe_choose_folder(uintptr_t owner, const u16 *title, u16 *path) {
     u16 *file = malloc(PATH_LIMIT * sizeof *file);
     if (!file) return 0;
     file[0] = 0;
-    // Only a top-level window of this thread can wait for the dialog.
-    owner = owner ? GetAncestor(owner, 2) : 0;
-    if (owner && GetWindowThreadProcessId(owner, NULL) != GetCurrentThreadId()) owner = 0;
     Request request;
     for (unsigned i = 0; i < sizeof request / 8; ++i) ((volatile uint64_t *)&request)[i] = 0;
     request.size = FOLDER_REQUEST, request.owner = owner, request.file = (uintptr_t)file, request.capacity = PATH_LIMIT;

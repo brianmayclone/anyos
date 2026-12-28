@@ -215,20 +215,6 @@ u32 WIN(MapVirtualKeyExW, 12) MapVirtualKeyExW(u32 code, u32 type, uintptr_t lay
 u32 WIN(MapVirtualKeyExA, 12) MapVirtualKeyExA(u32 code, u32 type, uintptr_t layout) {
     return MapVirtualKeyExW(code, type, layout);
 }
-int WIN(GetKeyboardLayoutNameW, 4) GetKeyboardLayoutNameW(u16 *out) {
-    if (!out) return fail(87);
-    u32 id = (u32)GetKeyboardLayout(0) & 0xffff;
-    for (int i = 7; i >= 0; --i, id >>= 4) out[i] = L"0123456789ABCDEF"[id & 15];
-    out[8] = 0;
-    return 1;
-}
-int WIN(GetKeyboardLayoutNameA, 4) GetKeyboardLayoutNameA(char *out) {
-    u16 wide[9];
-    if (!out) return fail(87);
-    GetKeyboardLayoutNameW(wide);
-    for (int i = 0; i < 9; ++i) out[i] = (char)wide[i];
-    return 1;
-}
 int WIN(ToAsciiEx, 24) ToAsciiEx(u32 key, u32 scan, const u8 *state, u16 *out, u32 flags, uintptr_t layout) {
     u16 wide[4];
     char bytes[2] = {0};

@@ -64,6 +64,19 @@ fn caller_may_switch_network() -> bool {
     desktop_user_allowed(uid, super::sys_desktop_session(0))
 }
 
+/// Joining and leaving a wireless network, and nothing else of the network.
+fn caller_may_choose_wifi() -> bool {
+    let uid = crate::task::scheduler::current_thread_uid();
+    wifi_choice_allowed(uid, super::sys_desktop_session(0), crate::task::users::driver_visit::is_current())
+}
+
+/// Policy behind [`caller_may_choose_wifi`]. During a visit of Remote Driver
+/// Assistance nobody is signed in, and the person at the computer chooses the
+/// network in its window. `visit`: the caller is the program of that visit.
+pub(crate) fn wifi_choice_allowed(uid: u16, session: u32, visit: bool) -> bool {
+    desktop_user_allowed(uid, session) || (visit && session == 0)
+}
+
 /// Policy behind [`caller_may_switch_network`]: `session` is the id from
 /// `sys_desktop_session(0)` (generation << 16 | uid, 0 = no desktop).
 pub(crate) fn desktop_user_allowed(uid: u16, session: u32) -> bool {
@@ -1445,10 +1458,10 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
 
         // Command 8 extends 4 with the exact selected BSSID and security
         // profile. Do not select a different network by SSID on failure.
-        // Joining a network changes connectivity for every user: root or
-        // the owner of the active desktop session.
+        // Joining a network changes connectivity for every user: root, the
+        // owner of the active desktop session, or a visit without a session.
         4 | 8 => {
-            if !caller_may_switch_network() {
+            if !caller_may_choose_wifi() {
                 return DENIED;
             }
             let len = if cmd == 4 {98} else {105};
@@ -1480,9 +1493,9 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         // 14 — why the last attempt to join ended
         14 => crate::net::wifi::refusal() as u32,
 
-        // 5 — disconnect (root or the active desktop user)
+        // 5 — disconnect (the same callers as for joining)
         5 => {
-            if !caller_may_switch_network() {
+            if !caller_may_choose_wifi() {
                 return DENIED;
             }
             crate::net::wifi::disconnect();

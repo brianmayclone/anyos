@@ -4,12 +4,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.
 - **Microsoft Excel can open workbooks through its Browse button.** Before, it stopped responding. Creating a blank workbook still does nothing without a signed-in account.
 - **File dialogs understand a typed folder or path.** A folder opens, a full path is used as it is, and a folder that does not exist gives a message instead of a file in the wrong place.
 - **32-bit and 64-bit Windows programs see the same system settings in the registry**, as on Windows. What 32-bit programs stored there earlier is taken over once. If you go back to an older version of anyOS, its 32-bit programs see their settings from before the update, but not what changed since.
+- **Windows programs in the Terminal can react to Ctrl+C and to the closing window**, for example to finish and save. Without that they end, as on Windows.
 - **App Store:** KDevelop, GNOME Builder and VLC for Linux are marked as tested. With the two development environments the App Store also installs the compiler and the tools they need to build a project.
 - **The administrator has `Documents` and `Downloads` right after signing in.** In 0.5.7339 they only appeared when the Finder or Surf was opened, and the Finder showed them in its sidebar the second time.
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.
+- **Krita for Windows starts**, and you can paint, save and open pictures.
+- **The editor Geany for Windows works** from the setup to the icon on the desktop. Other Windows programs made with GTK should benefit too: letters no longer appear as boxes, shortcuts such as Ctrl+A work, and their windows for opening and saving files appear.
 
 ## 0.5.7339 (2026-12-28)
 

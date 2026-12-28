@@ -24,7 +24,6 @@ def build(work, src, cc, run):
     caches = (src / 'processor_caches.h').read_text()
     pieces = [
         names,
-        (src / "arm64/boost.h").read_text(),
         section(process, 'IMPORT uintptr_t WxeCpuAffinity', '// anyOS exposes one flat').replace(
             'IMPORT void GetSystemInfo', 'extern void GetSystemInfo'),
         section(process, 'IMPORT unsigned CoCreateGuid', '// Win64 CRT state').replace(
@@ -34,8 +33,6 @@ def build(work, src, cc, run):
         caches[caches.index('static inline unsigned cache_width'):],
         section(process, '// anyOS exposes one flat', '// Process-local, shared'),
         section(process, "static unsigned error_mode;", "// The generated DLL has private writable data"),
-        section((src / "profile.c").read_text(), "typedef int (*CtrlHandler)",
-                "// Convert 100 ns performance-counter").replace("\"pause\"", "\"yield\""),
         '#define DISPATCH_IMPORT extern', '#define WIN(name, bytes) EXPORT',
         'typedef unsigned u32; typedef uint16_t u16;',
         '#define BAD 0x80070057u',

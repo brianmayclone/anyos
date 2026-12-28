@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess@4 GetLastError@0 SetLastError@4 CreateFileW@28 WriteFile@20 ReadFile@20 GetFileSize@8 \
     SetFilePointer@16 FlushFileBuffers@4 CloseHandle@4 DuplicateHandle@28 GetCurrentProcess@0 GetFileAttributesW@4 SetFileAttributesW@8 \
-    SetFileInformationByHandle@16 DeleteFileW@4 MoveFileExW@12 FindFirstFileW@8 FindClose@4 CreateEventW@16 SetEvent@4 \
+    SetFileInformationByHandle@16 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 MoveFileExW@12 FindFirstFileW@8 FindClose@4 CreateEventW@16 SetEvent@4 \
     WaitForSingleObject@8 CreateThread@24 GetStdHandle@4 >"$tmp/kernel32.def"
 for target in i686 x86_64; do
     arch=i386 output=$1 flags=(/safeseh:no /entry:start)

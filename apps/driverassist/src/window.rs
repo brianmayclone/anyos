@@ -8,7 +8,7 @@ use ui::{steps, theme, Icon, Widget};
 use crate::{
     facts, relay,
     state::{self, Step, Why},
-    t, visit,
+    t, visit, wifi,
 };
 
 const NAME: &str = "Remote Driver Assistance";
@@ -29,6 +29,8 @@ struct Page {
     spinner: u32,
     power: Power,
     sent: u8,
+    /// The wireless networks are shown instead of the step.
+    wifi: Option<wifi::Form>,
 }
 type Shared = Rc<RefCell<Page>>;
 
@@ -48,13 +50,13 @@ pub fn open() {
     view.set_dock(ui::DOCK_FILL);
     view.set_color(theme::colors().window_bg);
     win.add(&view);
-    let page = Rc::new(RefCell::new(Page { view, shown: Step::Consent, spinner: 0, power: facts::power().0, sent: 0 }));
+    let page = Rc::new(RefCell::new(Page { view, shown: Step::Consent, spinner: 0, power: facts::power().0, sent: 0, wifi: None }));
     show(&page);
     let p = page.clone();
     win.on_theme_changed(move |_| {
         p.borrow().view.set_color(theme::colors().window_bg);
-        // Typing would be lost, and this page has theme colours only in text.
-        if p.borrow().shown != Step::Number {
+        // Typing would be lost, and these pages have theme colours only in text.
+        if p.borrow().shown != Step::Number && p.borrow().wifi.is_none() {
             show(&p);
         }
     });
@@ -69,7 +71,7 @@ pub fn open() {
         match shown {
             // Plugging it in is answer enough.
             Step::Power if now == Power::Mains => go(Step::Number),
-            Step::Power | Step::Visit(..) => show(&p),
+            Step::Power | Step::Visit(..) if !wifi::is_open() => show(&p),
             _ => {}
         }
     });
@@ -78,7 +80,26 @@ pub fn open() {
             // The time ran out, even if the network hangs.
             state::set(Step::Over(Why::There));
         }
+        if state::confirmed() && !state::working() {
+            restart();
+        }
         let step = state::step();
+        if matches!(step, Step::Over(_) | Step::Finished(_) | Step::Visit(Phase::Restarting, _)) {
+            wifi::close();
+        }
+        let form = page.borrow().wifi.clone();
+        if form.is_some() != wifi::is_open() {
+            if form.is_some() {
+                anyos_std::println!("ASSIST {step:?}");
+            }
+            page.borrow_mut().shown = step;
+            show(&page);
+            return;
+        }
+        if let Some(form) = form {
+            form.tick();
+            return;
+        }
         let sent = state::sent();
         if page.borrow().shown != step || page.borrow().sent != sent {
             anyos_std::println!("ASSIST {step:?}");
@@ -143,7 +164,20 @@ fn show(page: &Shared) {
     if spinner != 0 {
         ui::Spinner::stop(spinner);
     }
+    page.borrow_mut().wifi = None;
+    if wifi::is_open() {
+        anyos_std::println!("ASSIST Wireless");
+        heading(
+            &view,
+            t("Choose your wireless network", "Wähle dein WLAN aus"),
+            t("Its name and password stay on this computer\nand are not saved.", "Name und Passwort bleiben auf diesem Rechner\nund werden nicht gespeichert."),
+            18,
+        );
+        page.borrow_mut().wifi = Some(wifi::show(&view));
+        return;
+    }
     match step {
+        Step::Finished(all) => finished(&view, &all),
         Step::Consent => consent(&view),
         Step::Power => power(&view, page),
         Step::Number => number(&view, page),
@@ -160,12 +194,18 @@ fn show(page: &Shared) {
             t("Connected", "Verbunden"),
             t("The computer signs out and continues by itself.", "Der Rechner meldet sich ab und macht von allein weiter."),
         ),
-        Step::Interrupted => busy(
-            &view,
-            page,
-            t("Connection interrupted", "Verbindung unterbrochen"),
-            t("It continues by itself as soon as possible.", "Es geht von allein weiter, sobald es möglich ist."),
-        ),
+        Step::Interrupted => {
+            busy(
+                &view,
+                page,
+                t("Connection interrupted", "Verbindung unterbrochen"),
+                t("It continues by itself as soon as possible.", "Es geht von allein weiter, sobald es möglich ist."),
+            );
+            // Nobody is signed in, so there is no other place to choose one.
+            if state::own_session() && wifi::available() {
+                steps::button(&view, t("Wi-Fi…", "WLAN…"), 1, false, |_| wifi::choose());
+            }
+        }
         Step::Visit(phase, device) => {
             let (title, text) = sentence(phase);
             let text = if device.is_empty() { String::from(text) } else { format!("{text}\n{}: {device}", t("Device", "Gerät")) };
@@ -328,7 +368,10 @@ fn busy(view: &ui::View, page: &Shared, title: &str, text: &str) {
         page.borrow_mut().spinner = spinner.start();
     }
     steps::button(view, t("End", "Beenden"), 0, true, |_| state::end());
-    sent_line(view);
+    // Without a connection nothing is sent, and there is another button.
+    if page.borrow().shown != Step::Interrupted {
+        sent_line(view);
+    }
 }
 
 /// One short line about what was sent.
@@ -343,7 +386,54 @@ fn sent_line(view: &ui::View) {
     steps::label(view, text, EDGE, steps::HEIGHT as i32 - 47, WIDE - 130, 12, color);
 }
 
+/// What works now. It stays until somebody has read it.
+fn finished(view: &ui::View, all: &[(String, bool)]) {
+    const ROWS: usize = 6;
+    let c = theme::colors();
+    let good = all.iter().filter(|r| r.1).count();
+    let note = match (good, all.len()) {
+        (_, 0) => t("There was nothing to do on this computer.", "An diesem Rechner war nichts zu tun."),
+        (g, n) if g == n => t("Everything that was tested works.", "Alles, was geprüft wurde, funktioniert."),
+        _ => t("This is the result.", "Das ist das Ergebnis."),
+    };
+    heading(view, t("Finished, thank you!", "Fertig, danke!"), note, 18);
+    let shown = if all.len() > ROWS { ROWS - 1 } else { all.len() };
+    let mut y = 92;
+    // What does not work yet is not left out.
+    let (bad, works): (alloc::vec::Vec<_>, alloc::vec::Vec<_>) = all.iter().partition(|r| !r.1);
+    for (name, works) in bad.into_iter().chain(works).take(shown) {
+        let mark = ui::ImageView::new(20, 20);
+        mark.set_position(EDGE, y - 1);
+        mark.set_system_icon(if *works { "circle-check" } else { "circle-x" }, ui::IconType::Outline, c.text_secondary, 20);
+        view.add(&mark);
+        steps::label(view, name, EDGE + 32, y, 270, 13, c.text);
+        let state = if *works { t("works", "funktioniert") } else { t("not yet", "noch nicht") };
+        steps::label(view, state, EDGE + 312, y, WIDE - 312, 13, c.text_secondary);
+        y += 28;
+    }
+    if all.len() > shown {
+        let more = format!("{} {}", all.len() - shown, t("more", "weitere"));
+        steps::label(view, &more, EDGE + 32, y, WIDE - 32, 13, c.text_secondary);
+    }
+    let next = t("After the restart you can sign in as usual.", "Nach dem Neustart kannst du dich wie gewohnt anmelden.");
+    steps::label(view, next, EDGE, 262, WIDE, 13, c.text_secondary);
+    if anyos_std::driver_visit::tries_drivers() {
+        let drivers = t("Drivers that were tried are gone then.", "Ausprobierte Treiber sind danach wieder weg.");
+        steps::label(view, drivers, EDGE, 282, WIDE, 13, c.text_secondary);
+    }
+    steps::button(view, t("Restart", "Neu starten"), 0, true, |_| state::confirm());
+}
+
+fn restart() {
+    anyos_std::driver_visit::end();
+    anyos_std::driver_visit::restart();
+}
+
 fn over(view: &ui::View, why: Why) {
+    if state::confirmed() {
+        // Until the other side knows it, for a few seconds.
+        return heading(view, t("The computer restarts", "Der Rechner startet neu"), t("Then you can sign in as usual.", "Danach kannst du dich wie gewohnt anmelden."), 64);
+    }
     let (title, text) = match why {
         Why::Here => (t("Ended", "Beendet"), t("Nothing more is read or sent.", "Es wird nichts mehr gelesen oder gesendet.")),
         Why::There => (t("The visit is over", "Der Besuch ist zu Ende"), t("Thank you for your help!", "Danke für deine Hilfe!")),
@@ -357,10 +447,7 @@ fn over(view: &ui::View, why: Why) {
         let next = t("After a restart you can sign in as usual.", "Nach einem Neustart kannst du dich wie gewohnt anmelden.");
         heading(view, title, &format!("{text}\n{next}"), BELOW_MARK);
         mark(view, symbol);
-        steps::button(view, t("Restart", "Neu starten"), 0, true, |_| {
-            anyos_std::driver_visit::end();
-            anyos_std::driver_visit::restart();
-        });
+        steps::button(view, t("Restart", "Neu starten"), 0, true, |_| restart());
         return;
     }
     heading(view, title, text, BELOW_MARK);

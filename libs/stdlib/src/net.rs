@@ -1096,8 +1096,9 @@ pub fn wifi_join(bss: &BssInfo, credential: &[u8]) -> bool {
 }
 
 /// Disconnect from the current WiFi network.
-pub fn wifi_disconnect() {
-    syscall1(SYS_WIFI, 5);
+/// False if this program may not do that.
+pub fn wifi_disconnect() -> bool {
+    syscall1(SYS_WIFI, 5) == 0
 }
 
 /// WiFi connection status — SSID, BSSID, channel, and state.

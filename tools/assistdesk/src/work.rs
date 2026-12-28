@@ -3,8 +3,10 @@
 //! list, so that the session cannot forget a device or finish too early.
 use std::sync::OnceLock;
 
-use libassist::message::{Answer, Device};
+use libassist::message::{Answer, Device, Thing, RESULTS};
 use serde_json::{json, Value};
+
+use crate::desk::address;
 
 /// Everything anyOS knows about its drivers.
 const DRIVERS: &str = include_str!("../../../docs/driver-compatibility.json");
@@ -205,6 +207,36 @@ impl Work {
         (!open.is_empty()).then(|| format!("Still open: {}", open.join(", ")))
     }
 
+    /// For the person at that computer, who gets no text from here.
+    pub fn results(&self) -> Vec<(Thing, bool)> {
+        let hex = |t: &str| u16::from_str_radix(t, 16).ok();
+        let thing = |device: &str| {
+            if device == POINTER {
+                return Some(Thing::Pointer);
+            }
+            if let Some(port) = device.strip_prefix("usb port ") {
+                return Some(Thing::Port(port.parse().ok()?));
+            }
+            if let Some(rest) = device.strip_prefix("usb ") {
+                let (vendor, product) = rest.split(' ').next()?.split_once(':')?;
+                return Some(Thing::Usb([hex(vendor)?, hex(product)?]));
+            }
+            address(device).map(Thing::Pci)
+        };
+        let mut all: Vec<(Thing, bool)> = Vec::new();
+        for item in &self.items {
+            let works = matches!(item.state, State::Works(_));
+            let Some(thing) = thing(&item.device) else { continue };
+            // A USB device with several functions works only with all of them.
+            match all.iter_mut().find(|a| a.0 == thing) {
+                Some(known) => known.1 &= works,
+                None => all.push((thing, works)),
+            }
+        }
+        all.truncate(RESULTS);
+        all
+    }
+
     pub fn text(&self) -> String {
         if !self.begun {
             return "Read the devices first.".into();
@@ -320,6 +352,25 @@ mod tests {
     }
 
     #[test]
+    fn the_person_sees_devices_and_no_text() {
+        let item = |device: &str, state| Item { device: device.into(), about: "text from outside".into(), why: Why::Unknown, state };
+        let works = || State::Works("a transfer".into());
+        let work = Work {
+            begun: true,
+            items: vec![
+                item("02:00.0", works()),
+                item("usb 8087:0a2b interface 0", works()),
+                item("usb 8087:0a2b interface 1", State::GivenUp("no firmware".into())),
+                item("usb port 7", State::GivenUp("not recognised".into())),
+                item(POINTER, works()),
+                item("something else", works()),
+            ],
+        };
+        let expected = [(Thing::Pci([2, 0, 0]), true), (Thing::Usb([0x8087, 0x0a2b]), false), (Thing::Port(7), false), (Thing::Pointer, true)];
+        assert_eq!(work.results(), expected);
+    }
+
+    #[test]
     fn it_ends_only_when_every_device_is_decided() {
         let mut work = Work::default();
         work.found(&notebook());
@@ -330,6 +381,8 @@ mod tests {
             work.decide(&item.device, State::GivenUp("needs firmware that anyOS may not ship".into())).unwrap();
         }
         assert_eq!(work.unfinished(), None);
+        assert_eq!(work.results().len(), work.items.len());
+        assert!(work.results().iter().all(|r| !r.1));
         // After a restart the devices are read again, and nothing is lost.
         work.found(&notebook());
         assert_eq!(work.unfinished(), None);

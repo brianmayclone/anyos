@@ -39,8 +39,29 @@ pub static SUITE: TestSuite = TestSuite {
             name: "copy_to_user_bytes_rejects_bad",
             run: test_copy_to_user_bytes,
         },
+        TestCase {
+            name: "marked_addresses_are_rejected",
+            run: test_marked_addresses,
+        },
     ],
 };
+
+/// ARM64 programs may mark the top byte of an address. No check strips it, so
+/// none can accept another address than the one the kernel then uses.
+fn test_marked_addresses(ctx: &mut TestContext) {
+    for mark in [0x01u64, 0x02, 0x7f, 0x80, 0xb4, 0xff] {
+        let address = mark << 56 | 0x1000;
+        ctx.expect_false(is_valid_user_ptr(address, 1), "a marked address is rejected");
+        ctx.expect_false(is_user_range_accessible(address, 16), "a marked range is rejected");
+        #[cfg(target_arch = "aarch64")]
+        {
+            use crate::arch::arm64::exceptions::without_mark;
+            ctx.expect_true(without_mark(address) == 0x1000, "a fault has no mark");
+            let kernel = mark << 56 | 0x00ff_8000_0000_1000;
+            ctx.expect_true(without_mark(kernel) == kernel, "bit 55 keeps the kernel's half");
+        }
+    }
+}
 
 fn test_valid_user_ptr(ctx: &mut TestContext) {
     ctx.expect_false(is_valid_user_ptr(0, 1), "NULL is rejected");

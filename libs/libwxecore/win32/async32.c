@@ -127,11 +127,6 @@ u32 WIN(SignalObjectAndWait, 16) SignalObjectAndWait(u32 signal, u32 object, u32
     if (!SetEvent(signal) && !ReleaseSemaphore(signal, 1, NULL) && !ReleaseMutex(signal)) return UINT32_MAX;
     return WaitForSingleObjectEx(object, ms, alertable);
 }
-int WIN(PulseEvent, 4) PulseEvent(u32 h) {
-    if (!SetEvent(h)) return 0;
-    Sleep(0);
-    return ResetEvent(h);
-}
 
 // ---- Registered waits, one thread each
 typedef void (__stdcall *WaitRoutine)(void *, unsigned char);

@@ -4,9 +4,11 @@ use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{fs, net, sys};
 use libassist::{
     clean,
-    message::{Answer, Device},
+    message::{Answer, Device, Thing},
     power::Power,
 };
+
+use crate::wifi;
 
 /// The kernel keeps this much of its messages.
 const LOG: usize = 32 << 10;
@@ -20,8 +22,11 @@ fn names() -> Vec<String> {
     let mut names = vec![String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])).trim_end_matches('\0').into()];
     names.extend(fs::read_dir("/Users").into_iter().flatten().map(|entry| entry.name));
     if net::wifi_available() {
-        names.extend(net::wifi_scan_results(64).iter().map(|b| String::from_utf8_lossy(&b.ssid[..b.ssid_len]).into()));
+        names.extend(net::wifi_scan_results(128).iter().map(|b| String::from_utf8_lossy(&b.ssid[..b.ssid_len]).into()));
+        let now = net::wifi_status();
+        names.push(String::from_utf8_lossy(&now.ssid[..now.ssid_len]).into());
     }
+    names.extend(wifi::names());
     names.retain(|n: &String| n.len() > 2 && !matches!(n.as_str(), "anyos" | "anyOS" | "Shared" | "root"));
     names
 }
@@ -79,6 +84,26 @@ impl Log {
         let text = String::from_utf8_lossy(new);
         let text: String = text.split_inclusive('\n').filter(|l| !l.contains("[exfat-commit]")).collect();
         Answer::Log(self.sent.max(1), cleaned(&text))
+    }
+}
+
+/// For the results: what a person calls it, and its numbers if there is no word.
+pub fn name(thing: Thing, devices: &[Device]) -> String {
+    use crate::t;
+    let unknown = |vendor: u16, device: u16| format!("{} {vendor:04x}:{device:04x}", t("Device", "Gerät"));
+    match thing {
+        Thing::Pci(at) => match devices.iter().find(|d| d.at == at) {
+            Some(d) if !kind(d).is_empty() => {
+                let mut name = String::from(kind(d));
+                name[..1].make_ascii_uppercase();
+                name
+            }
+            Some(d) => unknown(d.vendor, d.device),
+            None => t("A device", "Ein Gerät").into(),
+        },
+        Thing::Usb([vendor, product]) => format!("USB, {}", unknown(vendor, product)),
+        Thing::Port(port) => format!("{} {port}", t("Device at USB port", "Gerät am USB-Anschluss")),
+        Thing::Pointer => t("Trackpad and mouse", "Trackpad und Maus").into(),
     }
 }
 

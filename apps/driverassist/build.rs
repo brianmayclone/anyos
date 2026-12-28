@@ -1,5 +1,11 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=ASSIST_RELAY");
+    // Only for tests of the window in a virtual machine, see tests/assist/radio.rs.
+    println!("cargo:rerun-if-env-changed=ASSIST_TEST_RADIO");
+    println!("cargo:rustc-check-cfg=cfg(assist_test_radio)");
+    if std::env::var_os("ASSIST_TEST_RADIO").is_some() {
+        println!("cargo:rustc-cfg=assist_test_radio");
+    }
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

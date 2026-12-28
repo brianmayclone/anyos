@@ -6,7 +6,7 @@ use std::{
 };
 
 use libassist::{
-    message::{Answer, Phase, Request, TABLES},
+    message::{Answer, Phase, Request, Wireless, TABLES},
     ticket::Ticket,
 };
 use serde_json::{json, Value};
@@ -99,6 +99,7 @@ impl Desk {
             run: None,
             over: None,
             drivers: false,
+            finished: false,
             work: Work::default(),
         };
         self.store.save(&saved).map_err(|e| e.to_string())?;
@@ -191,12 +192,31 @@ impl Desk {
                     return Err("The version of anyOS on that computer tries no drivers, so do not say it".into());
                 }
                 let device = at("device")?.and_then(|at| visit.number(at));
-                Request::Say(phase, device)
+                if phase == Phase::Finished && visit.level() >= 1 {
+                    Request::Results(visit.saved.lock().unwrap().work.results())
+                } else {
+                    Request::Say(phase, device)
+                }
+            }
+            "wifi" => {
+                if visit.level() < 1 {
+                    return Err("The version of anyOS on that computer cannot ask for a wireless network".into());
+                }
+                Request::Wifi(arguments["ask"] == true)
             }
             _ => return Err("There is no such tool".into()),
         };
         let restart = matches!(request, Request::Restart | Request::Graphics(_));
+        // Whatever is done there takes the results from the screen.
+        let finished = match &request {
+            Request::Results(_) => Some(true),
+            Request::Say(..) | Request::Restart | Request::Graphics(_) => Some(false),
+            _ => None,
+        };
         let answer = visit.ask(request)?;
+        if let Some(finished) = finished.filter(|_| answer == Answer::Done) {
+            visit.set_finished(&self.store, finished)?;
+        }
         if matches!(answer, Answer::Devices { .. } | Answer::Log(..)) {
             visit.work(&self.store, |w| {
                 w.found(&answer);
@@ -291,7 +311,7 @@ fn phase(name: &str) -> Option<Phase> {
 }
 
 /// "00:1f.3"
-fn address(text: &str) -> Option<[u8; 3]> {
+pub fn address(text: &str) -> Option<[u8; 3]> {
     let (bus, rest) = text.split_once(':')?;
     let (slot, function) = rest.split_once('.')?;
     let part = |t: &str, most: u8| u8::from_str_radix(t, 16).ok().filter(|&n| n <= most);
@@ -318,6 +338,14 @@ fn text(answer: Answer) -> String {
         Answer::Status { state, why, printed } => format!("{state}\n{why}\n{printed}"),
         Answer::Done => "done".into(),
         Answer::Refused(why) => format!("refused: {why}"),
+        Answer::Wifi(state) => match state {
+            Wireless::Never => "nobody was asked since that program started",
+            Wireless::Asked => "the person has not decided yet",
+            Wireless::Connected => "connected",
+            Wireless::Failed => "the last try failed, the person can try again",
+            Wireless::NotNow => "the person does not want that now",
+        }
+        .into(),
         Answer::Hello { .. } | Answer::End => "over".into(),
     }
 }

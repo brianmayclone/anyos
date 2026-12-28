@@ -312,6 +312,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_PIPE_WRITE
         | syscall::SYS_PIPE_CLOSE
         | syscall::SYS_PIPE_OPEN
+        | syscall::SYS_PTY_HANG_UP // checks the owner of the terminal itself
         | syscall::SYS_PIPE_LIST => CAP_PIPE,
 
         // Event bus

@@ -610,21 +610,31 @@ pub(super) fn is_open(path: &str) -> bool {
         .any(|file| file.fd.is_some() && file.path.eq_ignore_ascii_case(path))
 }
 
-/// All handles to a renamed file follow it. One with the old name can belong
-/// to another file by now, so the VFS is asked which name each of them has.
+/// What `path` has after `folder`, "" for the folder itself. None elsewhere.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let rest = path.get(folder.len()..).filter(|_| path.as_bytes()[..folder.len()].eq_ignore_ascii_case(folder.as_bytes()))?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+}
+
+/// All handles to a renamed file follow it, also those to files in a renamed
+/// folder. One with the old name can belong to another file by now, so the VFS
+/// is asked which name each of them has.
 pub(super) fn renamed(old: &str, new: &str) {
-    let mut moved: Vec<Arc<FileIo>> = WXE_PROCESSES.lock().iter()
+    let open: Vec<Arc<FileIo>> = WXE_PROCESSES.lock().iter()
         .flat_map(|p| p.open_files.iter().flatten())
-        .filter(|file| file.path.eq_ignore_ascii_case(old))
+        .filter(|file| below(&file.path, old).is_some())
         .filter_map(|file| file.io.clone())
         .collect();
-    moved.retain(|io| io.description.is_some_and(|id| {
-        crate::fs::vfs::path_for_times(id, false).is_ok_and(|name| name == new)
-    }));
+    let moved: Vec<(Arc<FileIo>, String)> = open.into_iter().filter_map(|io| {
+        let name = crate::fs::vfs::path_for_times(io.description?, false).ok()?;
+        below(&name, new)?;
+        Some((io, name.to_string()))
+    }).collect();
     let mut table = WXE_PROCESSES.lock();
     for file in table.iter_mut().flat_map(|p| p.open_files.iter_mut().flatten()) {
-        if file.io.as_ref().is_some_and(|io| moved.iter().any(|m| Arc::ptr_eq(m, io))) {
-            file.path = new.to_string();
+        let Some(io) = &file.io else { continue };
+        if let Some((_, name)) = moved.iter().find(|(other, _)| Arc::ptr_eq(other, io)) {
+            file.path = name.clone();
         }
     }
 }

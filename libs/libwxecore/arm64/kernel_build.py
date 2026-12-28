@@ -9,7 +9,8 @@ ReadProcessMemory WriteProcessMemory GetVolumeInformationA GetDiskFreeSpaceExA P
 FormatMessageA FormatMessageW Module32First Module32Next
 GetNumberFormatW GetNumberFormatEx GetCurrencyFormatW GetCurrencyFormatEx GetCalendarInfoEx
 IsValidLanguageGroup GetDateFormatW GetTimeFormatW GetDateFormatEx GetTimeFormatEx
-GetThreadDescription SetThreadDescription GetThreadPriorityBoost
+GetThreadDescription SetThreadDescription GetThreadPriorityBoost SetThreadPriorityBoost
+GetProcessPriorityBoost SetProcessPriorityBoost
 GetPhysicallyInstalledSystemMemory GlobalMemoryStatusEx GlobalMemoryStatus K32GetProcessMemoryInfo
 GetProcessWorkingSetSize GetProcessWorkingSetSizeEx SetProcessWorkingSetSize SetProcessWorkingSetSizeEx
 SetThreadStackGuarantee SetThreadAffinityMask SetProcessAffinityMask DiscardVirtualMemory
@@ -75,7 +76,7 @@ def kernel(work, src, cc, run):
         memory[memory.index('#ifdef _M_IX86'):memory.index('int WIN(IsProcessorFeaturePresent,')] +
         memory[memory.index('int __stdcall GetProcessAffinityMask('):])
     shared(work, src, cc, run, 'common', [str(work / 'resources'), 'kernel64', 'strings', 'secur32', 'win32/calendar',
-                                         'win32/system64', 'win32/remote64', 'win32/legacy_files64',
+                                         'win32/system64', 'win32/priority_boost', 'win32/remote64', 'win32/legacy_files64',
                                          'win32/codepages', 'win32/toolhelp', 'win32/format', str(work / 'nls'),
                                          str(work / 'stream'), str(work / 'memory')], KERNEL)
 

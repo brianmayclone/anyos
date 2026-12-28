@@ -463,14 +463,12 @@ pub(super) fn process_basics(handle: u64) -> Result<(u32, u32, u64, i8), u32> {
 }
 
 impl Handles {
-    #[cfg(target_arch = "x86_64")]
     pub(super) fn has_sections(&self) -> bool {
         self.slots.iter().flatten().any(|slot| matches!(slot.object, Object::Section(..)))
     }
 
     /// The last reference to a section closes its file. The caller drops them
     /// without the process table.
-    #[cfg(target_arch = "x86_64")]
     pub(super) fn take_sections(&mut self) -> Vec<Object> {
         self.slots.iter_mut()
             .filter_map(|slot| slot.take_if(|slot| matches!(slot.object, Object::Section(..))))
@@ -486,7 +484,6 @@ impl Drop for Handles {
 }
 
 /// A thread of this process ends with a code.
-#[cfg(target_arch = "x86_64")]
 pub(super) fn record_thread(pd: u64, code: u32) {
     if let Some(process) = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd) {
         process.handles.status.last_thread.store(EXIT_KNOWN | u64::from(code), Ordering::Release);

@@ -73,8 +73,9 @@
      * ORGN1 = 0b01                         bits[27:26] = 0b01
      * IRGN1 = 0b01                         bits[25:24] = 0b01
      * IPS   = 0b101  (48-bit PA)           bits[34:32] = 0b101
+     * TBI0  = 1  (programs mark addresses) bit[37]     = 1
      */
-    ldr     x0, =0x00000005B5103510
+    ldr     x0, =0x00000025B5103510
     msr     tcr_el1, x0
     isb
 .endm

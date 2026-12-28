@@ -9,6 +9,8 @@ const ALLOW_MULTISELECT: u32 = 0x200;
 const OVERWRITE_PROMPT: u32 = 2;
 const EXPLORER: u32 = 0x8_0000;
 const FORCE_SHOW_HIDDEN: u32 = 0x1000_0000;
+/// All file types of one dialog together, in characters.
+const TYPES: usize = 65536;
 /// Room for the paths of several files.
 const ANSWER: usize = 128 * 1024;
 
@@ -38,6 +40,7 @@ fn first_folder(initial: &str, wish: u64) -> String {
 
 fn patterns(mut addr: u64) -> Option<Vec<String>> {
     let mut list = Vec::new();
+    let mut room = TYPES;
     if addr == 0 {
         return Some(list);
     }
@@ -48,8 +51,12 @@ fn patterns(mut addr: u64) -> Option<Vec<String>> {
             return Some(list);
         }
         addr = addr.checked_add(label.len() as u64)?;
-        let pattern = read_user_utf16_z(addr, 512)?;
-        addr = addr.checked_add((pattern.encode_utf16().count() as u64 + 1) * 2)?;
+        // An editor names the endings of all its languages in one type.
+        room = room.checked_sub(label.len() / 2)?;
+        let pattern = read_user_utf16_z(addr, room.min(8 * MAX_WXE_STRING))?;
+        let length = pattern.encode_utf16().count() + 1;
+        room = room.checked_sub(length)?;
+        addr = addr.checked_add(length as u64 * 2)?;
         list.push(pattern);
     }
     None

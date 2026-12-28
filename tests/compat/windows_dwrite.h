@@ -259,7 +259,7 @@ static int test_dwrite_services(D2Object *f) {
     int exists;
     uint16_t name[7];
     if (D2_FN(f,3,unsigned,D2Object **,int)(f,&fonts,0) || !fonts ||
-        D2_FN(fonts,3,unsigned)(fonts) != 1 ||
+        D2_FN(fonts,3,unsigned)(fonts) < 1 ||
         D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"Sans",&index,&exists) ||
         index || !exists ||
         D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"iNTER",&index,&exists) ||

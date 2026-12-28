@@ -37,6 +37,43 @@ impl Phase {
     ];
 }
 
+/// A device in the results. The app has its own words for it, so that no text
+/// from outside is shown.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Thing {
+    Pci(At),
+    /// Vendor and product.
+    Usb([u16; 2]),
+    /// Something at this port that anyOS cannot recognise.
+    Port(u8),
+    /// Trackpad, pointing stick or mouse on PS/2.
+    Pointer,
+}
+/// Longest list of results.
+pub const RESULTS: usize = 100;
+
+/// What became of the question for a wireless network. The names of networks
+/// and the password never leave the tester's computer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Wireless {
+    /// Nobody was asked since the program started.
+    Never,
+    /// The person has not decided yet.
+    Asked,
+    Connected,
+    /// The last try failed, and the person can try again.
+    Failed,
+    NotNow,
+}
+impl Wireless {
+    const ALL: [Self; 5] = [Self::Never, Self::Asked, Self::Connected, Self::Failed, Self::NotNow];
+}
+
+/// What an app can do beyond the first published version, see `Answer::Hello`.
+/// 1: `Results` and `Wifi`
+pub const LEVEL: u8 = 1;
+
 /// ACPI tables that may be read. Others can hold the product key of the
 /// computer (MSDM, SLIC) or its serial number.
 pub const TABLES: [[u8; 4]; 7] = [*b"DSDT", *b"SSDT", *b"FACP", *b"APIC", *b"MCFG", *b"DMAR", *b"IVRS"];
@@ -59,6 +96,10 @@ pub enum Request {
     Graphics(String),
     /// About the device with this number in the list, if any.
     Say(Phase, Option<u16>),
+    /// Everything is done. Which devices work now, until somebody confirms.
+    Results(Vec<(Thing, bool)>),
+    /// True asks the person for a wireless network, false how that stands.
+    Wifi(bool),
     End,
 }
 
@@ -84,6 +125,8 @@ pub enum Answer {
         visit: Option<[u8; 16]>,
         /// The driver that was being tried when the computer stopped.
         crashed: Option<String>,
+        /// `LEVEL`, 0 in 0.5.7339 and before.
+        level: u8,
     },
     Devices { pci: Vec<Device>, usb: Vec<String> },
     Bytes(Vec<u8>),
@@ -94,6 +137,7 @@ pub enum Answer {
     Done,
     /// It was not done, and why.
     Refused(String),
+    Wifi(Wireless),
     End,
 }
 
@@ -128,6 +172,13 @@ impl<'a> Reader<'a> {
     }
     fn byte(&mut self) -> Result<u8, Broken> {
         Ok(self.array::<1>()?[0])
+    }
+    fn flag(&mut self) -> Result<bool, Broken> {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Broken),
+        }
     }
     fn short(&mut self) -> Result<u16, Broken> {
         Ok(u16::from_le_bytes(self.array()?))
@@ -182,6 +233,21 @@ impl Request {
             }
             Self::End => w.raw(&[10]),
             Self::Graphics(name) => w.raw(&[11]).bytes(name.as_bytes()),
+            Self::Results(all) => {
+                let all = &all[..all.len().min(RESULTS)];
+                w.raw(&[12]).raw(&(all.len() as u16).to_le_bytes());
+                for (thing, works) in all {
+                    match thing {
+                        Thing::Pci(at) => w.raw(&[1]).raw(at),
+                        Thing::Usb([vendor, product]) => w.raw(&[2]).raw(&vendor.to_le_bytes()).raw(&product.to_le_bytes()),
+                        Thing::Port(port) => w.raw(&[3, *port]),
+                        Thing::Pointer => w.raw(&[4]),
+                    };
+                    w.raw(&[*works as u8]);
+                }
+                &mut w
+            }
+            Self::Wifi(ask) => w.raw(&[13, *ask as u8]),
         };
         w.0
     }
@@ -209,6 +275,23 @@ impl Request {
             }
             10 => Self::End,
             11 => Self::Graphics(r.text()?),
+            12 => {
+                let all = r.list(|r| {
+                    let thing = match r.byte()? {
+                        1 => Thing::Pci(r.array()?),
+                        2 => Thing::Usb([r.short()?, r.short()?]),
+                        3 => Thing::Port(r.byte()?),
+                        4 => Thing::Pointer,
+                        _ => return Err(Broken),
+                    };
+                    Ok((thing, r.flag()?))
+                })?;
+                if all.len() > RESULTS {
+                    return Err(Broken);
+                }
+                Self::Results(all)
+            }
+            13 => Self::Wifi(r.flag()?),
             _ => return Err(Broken),
         };
         r.all(out)
@@ -219,12 +302,14 @@ impl Answer {
     pub fn write(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());
         match self {
-            Self::Hello { version, kernel, visit, crashed } => w
+            Self::Hello { version, kernel, visit, crashed, level } => w
                 .raw(&[1])
                 .bytes(version.as_bytes())
                 .bytes(kernel.as_bytes())
                 .maybe(visit.as_ref().map(|v| &v[..]))
-                .maybe(crashed.as_ref().map(|c| c.as_bytes())),
+                .maybe(crashed.as_ref().map(|c| c.as_bytes()))
+                // 0 is left out, as in the versions that did not have it.
+                .raw(&[*level][..(*level != 0) as usize]),
             Self::Devices { pci, usb } => {
                 w.raw(&[2]).raw(&(pci.len() as u16).to_le_bytes());
                 for d in pci.iter().take(u16::MAX as usize) {
@@ -248,6 +333,7 @@ impl Answer {
             Self::Done => w.raw(&[6]),
             Self::Refused(why) => w.raw(&[7]).bytes(why.as_bytes()),
             Self::End => w.raw(&[8]),
+            Self::Wifi(state) => w.raw(&[9, *state as u8]),
         };
         w.0
     }
@@ -260,6 +346,10 @@ impl Answer {
                 kernel: r.text()?,
                 visit: r.maybe(|r| r.bytes()?.try_into().map_err(|_| Broken))?,
                 crashed: r.maybe(Reader::text)?,
+                level: match r.0 {
+                    [] => 0,
+                    _ => r.byte().and_then(|l| if l == 0 { Err(Broken) } else { Ok(l) })?,
+                },
             },
             2 => {
                 let pci = r.list(|r| {
@@ -280,6 +370,7 @@ impl Answer {
             6 => Self::Done,
             7 => Self::Refused(r.text()?),
             8 => Self::End,
+            9 => Self::Wifi(*Wireless::ALL.get(r.byte()? as usize).ok_or(Broken)?),
             _ => return Err(Broken),
         };
         r.all(out)

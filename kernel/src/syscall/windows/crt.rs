@@ -177,6 +177,7 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
     };
     let mut ended = count == 0;
     let mut room = count;
+    let read = super::console_events::Read::begin();
     if !ended {
         let rest = console_rest(0);
         if rest != 0 {
@@ -191,6 +192,10 @@ pub(super) fn wxe_console_read_w(handle: u64, buffer: u64, count_chars: u64, rea
         if n == 0 {
             if crate::task::scheduler::user_retirement_requested() {
                 return 0;
+            }
+            if read.aborted() {
+                units = 0;
+                break;
             }
             crate::syscall::handlers::sys_sleep(5);
             continue;
@@ -235,6 +240,14 @@ fn console_rest(now: u16) -> u16 {
     let Some(pd) = current_process_pd() else { return 0 };
     let mut processes = WXE_PROCESSES.lock();
     processes.iter_mut().find(|p| p.pd == pd).map_or(0, |p| core::mem::replace(&mut p.console_rest, now))
+}
+
+/// The terminal behind a descriptor.
+pub(super) fn console_input_id(fd: u32) -> Option<u32> {
+    match crate::task::scheduler::current_fd_get(fd)?.kind {
+        crate::fs::fd_table::FdKind::PtySlave { pty_id } => Some(pty_id),
+        _ => None,
+    }
 }
 
 fn console_error(code: u32) -> u64 {
@@ -325,11 +338,17 @@ pub(super) fn console_set_mode(handle: u64, mode: u64) -> u64 {
     }
     let Some(pd) = current_process_pd() else { return console_error(6) };
     let mut processes = WXE_PROCESSES.lock();
-    if let Some(process) = processes.iter_mut().find(|p| p.pd == pd) {
+    let process = processes.iter_mut().find(|p| p.pd == pd).map(|process| {
         process.console_modes[index] = mode;
+        process.identity.map_or(0, |(pid, _)| pid)
+    });
+    drop(processes);
+    if let Some(pid) = process {
+        if index == 0 {
+            crate::ipc::pty::windows_keys(pid, !super::console_events::processed(mode));
+        }
         return 1;
     }
-    drop(processes);
     console_error(6)
 }
 

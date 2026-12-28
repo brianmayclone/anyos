@@ -39,6 +39,7 @@ mod registry_store;
 #[cfg(not(feature = "host"))]
 mod typelib_registry;
 #[cfg(not(feature = "host"))]
+mod keyboard_layouts;
 mod time_zones;
 pub mod native_images;
 #[cfg(not(feature = "host"))]

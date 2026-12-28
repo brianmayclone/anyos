@@ -44,6 +44,8 @@ pub struct Seen {
     pub log: String,
     /// How far the log was read.
     pub position: u64,
+    /// What the app there can do.
+    pub level: u8,
     pub trouble: String,
     pub events: Vec<(u64, &'static str)>,
 }
@@ -113,6 +115,19 @@ impl Visit {
         let mut saved = self.saved.lock().unwrap();
         change(&mut saved.work)?;
         store.save(&saved).map_err(|e| format!("The list could not be saved: {e}"))
+    }
+
+    /// See `LEVEL`.
+    pub fn level(&self) -> u8 {
+        self.seen.lock().unwrap().level
+    }
+    pub fn set_finished(&self, store: &Store, finished: bool) -> Result<(), String> {
+        let mut saved = self.saved.lock().unwrap();
+        if saved.finished != finished {
+            saved.finished = finished;
+            store.save(&saved).map_err(|e| format!("The ticket could not be saved: {e}"))?;
+        }
+        Ok(())
     }
 
     pub fn event(&self, what: &'static str) {
@@ -344,13 +359,20 @@ impl Work<'_> {
             for message in messages {
                 self.visit.seen.lock().unwrap().heard = now();
                 match Answer::read(&message) {
-                    Ok(Answer::Hello { version, kernel, crashed, visit: number }) => {
+                    Ok(Answer::Hello { version, kernel, crashed, visit: number, level }) => {
                         let mut seen = self.visit.seen.lock().unwrap();
                         (seen.version, seen.kernel, seen.crashed, seen.connected, seen.number) = (version, kernel, crashed, true, number);
                         // The computer may have started again.
-                        seen.position = 0;
+                        (seen.position, seen.level) = (0, level);
                         drop(seen);
                         self.visit.event("connected");
+                        // After an interruption or a restart the results are
+                        // still what the person has to see.
+                        let saved = self.saved();
+                        if saved.finished && level >= 1 && e.send(&Request::Results(saved.work.results()).write()).is_ok() {
+                            let _ = self.calls(e.calls());
+                            waiting.push_back(mpsc::channel().0);
+                        }
                     }
                     Ok(Answer::End) => return "ended there".into(),
                     Ok(answer) => {

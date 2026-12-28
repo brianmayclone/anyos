@@ -159,6 +159,12 @@ fn program_handles(frame: &mut ExceptionFrame, esr: u64, far: u64) -> bool {
         || crate::syscall::windows::faults::deliver(frame, esr, far)
 }
 
+/// The address of a failed access without the mark that a program may keep in
+/// the top byte. Page tables, handlers and debuggers know it without.
+pub(crate) fn without_mark(far: u64) -> u64 {
+    if far & 1 << 55 == 0 { far & (1 << 56) - 1 } else { far }
+}
+
 /// Synchronous exception dispatch — called from exceptions.S.
 ///
 /// Reads ESR_EL1 to determine the exception class and dispatches accordingly.
@@ -166,6 +172,7 @@ fn program_handles(frame: &mut ExceptionFrame, esr: u64, far: u64) -> bool {
 pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut ExceptionFrame) {
     let ec = ((esr >> 26) & 0x3F) as u32;
     let iss = (esr & 0x01FF_FFFF) as u32;
+    let far = without_mark(far);
     let abort = matches!(ec, EC_DATA_ABORT_LOWER | EC_INST_ABORT_LOWER);
     let of_program = frame.spsr_el1 & SPSR_MODE == 0;
     // Aborts may only need a page and come to this below.

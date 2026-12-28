@@ -83,6 +83,12 @@ struct Pty {
     /// Descriptor that goes to the output pipe of the program instead, for
     /// `> file` (1) and `2> file` (2). 0 for none.
     redirected: u32,
+    /// First threads of the Windows console programs in this terminal, and
+    /// whether Ctrl+C is a key for them. For the others it is an event.
+    windows: Vec<(u32, bool)>,
+    typed_windows: bool,
+    /// The process with the window of this terminal.
+    master: u32,
     dynamic: Option<multiplexer::State>,
 }
 
@@ -94,10 +100,16 @@ struct Typed {
     pty: u32,
     group: u32,
     signals: u32,
+    /// Windows programs that get Ctrl+C.
+    windows: Vec<u32>,
 }
 
 impl Typed {
     fn send(self) {
+        #[cfg(target_arch = "x86_64")]
+        if !self.windows.is_empty() {
+            crate::syscall::windows::console_events::typed(&self.windows);
+        }
         let mut left = self.signals;
         while left != 0 {
             let sig = left.trailing_zeros();
@@ -115,6 +127,7 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         return 0;
     }
     remove_unused();
+    let master = own_leader();
     let id = NEXT_PTY_ID.fetch_add(1, Ordering::Relaxed);
     PTYS.lock().push(Pty {
         id,
@@ -132,6 +145,9 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         closed: false,
         keys_for: None,
         redirected: 0,
+        windows: Vec::new(),
+        typed_windows: false,
+        master,
         dynamic: None,
     });
     id
@@ -192,12 +208,69 @@ pub fn take_unread(input_pipe: u32, buf: &mut [u8]) -> u32 {
     pty.copy_ready(buf)
 }
 
-/// A Linux program or one that reads single keys runs in the terminal with
-/// this input.
+fn own_leader() -> u32 {
+    let tid = crate::task::scheduler::current_tid();
+    crate::task::scheduler::process_of(tid).map_or(tid, |process| process.leader)
+}
+
+/// Another process than the creator shows this terminal.
+pub fn set_master(id: u32, tid: u32) {
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id) {
+        pty.master = tid;
+    }
+}
+
+/// A Windows console program starts in this terminal, named by its first
+/// thread.
+pub fn windows_joins(id: u32, pid: u32) {
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id && id != 0) {
+        pty.windows.push((pid, false));
+    }
+}
+
+pub fn windows_leaves(pid: u32) {
+    for pty in PTYS.lock().iter_mut() {
+        pty.windows.retain(|(other, _)| *other != pid);
+    }
+}
+
+/// Whether Ctrl+C is a key for this program.
+pub fn windows_keys(pid: u32, on: bool) {
+    for (other, keys) in PTYS.lock().iter_mut().flat_map(|pty| pty.windows.iter_mut()) {
+        if *other == pid {
+            *keys = on;
+        }
+    }
+}
+
+pub fn windows_programs(id: u32) -> Vec<u32> {
+    PTYS.lock().iter().find(|pty| pty.id == id && id != 0).map_or(Vec::new(), Pty::windows_programs)
+}
+
+/// The window of the terminal with this input closes. `tell` sends the event
+/// for it. How many Windows programs still run there. Only the process with
+/// the window may ask.
+pub fn hang_up(input_pipe: u32, tell: bool) -> Option<u32> {
+    let own = own_leader();
+    let programs = PTYS.lock().iter()
+        .find(|pty| input_pipe != 0 && pty.input_pipe == input_pipe && pty.master == own)
+        .map(Pty::windows_programs)?;
+    #[cfg(target_arch = "x86_64")]
+    if tell && !programs.is_empty() {
+        crate::syscall::windows::console_events::closes(&programs);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = tell;
+    Some(programs.len() as u32)
+}
+
+/// A Linux or Windows program or one that reads single keys runs in the
+/// terminal with this input.
 pub fn takes_interrupt(input_pipe: u32) -> bool {
     let find = |pty: &Pty| input_pipe != 0 && pty.input_pipe == input_pipe;
     check_keys(find);
-    let found = PTYS.lock().iter().find(|pty| find(pty)).map(|pty| (pty.id, pty.keys_for.is_some()));
+    let found = PTYS.lock().iter().find(|pty| find(pty))
+        .map(|pty| (pty.id, pty.keys_for.is_some() || !pty.windows.is_empty()));
     if found.is_some_and(|(_, keys)| keys) {
         return true;
     }
@@ -522,7 +595,21 @@ impl Pty {
     /// Ctrl+C, Ctrl+\ and Ctrl+Z, unless the program reads them itself.
     fn accept_signal(&mut self, byte: u8) -> bool {
         use crate::ipc::signal::{SIGINT, SIGQUIT, SIGTSTP};
-        let cc = &self.termios.cc;
+        let cc = self.termios.cc;
+        let interrupts_windows = byte == 3 && self.interrupts_windows();
+        if interrupts_windows {
+            self.typed_windows = true;
+            self.line_buf.clear();
+            self.read_buf.clear();
+            if self.lflag() & ECHO != 0 {
+                self.echo(b"^C");
+            }
+            // Linux programs beside them get their signal below.
+            if self.signals && self.termios.lflag & ISIG != 0 && cc[0] == byte {
+                self.typed_signals |= 1 << SIGINT;
+            }
+            return true;
+        }
         if !self.signals || self.termios.lflag & ISIG == 0 || byte == 0 {
             return false;
         }
@@ -540,12 +627,25 @@ impl Pty {
         true
     }
 
+    /// Ctrl+C is an event for the Windows programs, unless one of them or
+    /// another program reads it as a key.
+    fn interrupts_windows(&self) -> bool {
+        let native = self.keys_for.is_some_and(|tid| self.windows.iter().all(|(pid, _)| *pid != tid));
+        let linux = self.signals && self.termios.lflag & ISIG == 0;
+        !self.windows.is_empty() && !native && !linux && self.windows.iter().all(|(_, keys)| !keys)
+    }
+
+    fn windows_programs(&self) -> Vec<u32> {
+        self.windows.iter().map(|(pid, _)| *pid).collect()
+    }
+
     fn take_typed(&mut self) -> Typed {
+        let windows = if core::mem::take(&mut self.typed_windows) { self.windows_programs() } else { Vec::new() };
         let (pty, group) = match self.dynamic.as_ref() {
             Some(state) => (0, state.foreground().unwrap_or(0)),
             None => (self.id, self.foreground),
         };
-        Typed { pty, group, signals: core::mem::take(&mut self.typed_signals) }
+        Typed { pty, group, signals: core::mem::take(&mut self.typed_signals), windows }
     }
 
     fn echo(&mut self, bytes: &[u8]) {
