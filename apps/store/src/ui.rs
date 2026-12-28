@@ -370,7 +370,7 @@ fn category_name(pkg: &apkg::PackageInfo) -> &'static str {
 fn badge(view: &ui::View, pkg: &apkg::PackageInfo, x: i32, y: i32, available: u32) {
     let tc = ui::theme::colors();
     let (platform, status) = if let Some(app) = &pkg.android {
-        ("AXE", if app.runnable { "Alpha" } else { "Not supported yet" })
+        ("AXE", if app.runnable { "Beta" } else { "Not supported yet" })
     } else if let Some(entry) = &pkg.linux {
         ("LXE", entry.coverage.label())
     } else if let Some(mac) = &pkg.mac {
