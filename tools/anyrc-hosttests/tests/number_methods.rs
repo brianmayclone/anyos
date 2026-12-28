@@ -14,6 +14,16 @@ common::runs! {
              && b.checked_shr(2) == Some(-2i32) && b.checked_shr(32).is_none()
              && c.checked_shl(0) == Some(1u64) && c.checked_shl(65).is_none()) as u32
         }"#;
+    lazy_then = 1, r#"
+        static mut CALLS: u32 = 0;
+        fn evaluated() -> u32 { unsafe { CALLS += 1; } 7 }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let empty = false.then(evaluated);
+            if empty.is_some() || unsafe { CALLS != 0 } { return 0; }
+            let n = 5u32;
+            let pair = true.then(|| (evaluated(), n)).unwrap();
+            (unsafe { CALLS == 1 } && pair.0 == 7 && pair.1 == 5) as u32
+        }"#;
     then_some = 1, r#"
         static mut CALLS: u32 = 0;
         fn evaluated() -> u32 { unsafe { CALLS += 1; } 7 }
