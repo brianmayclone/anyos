@@ -210,3 +210,23 @@ beside “Erfolg!”. Surf 0.6.7938 showed the label alone in those samples.
 The public testing documentation still clipped the first and last
 cookie buttons at a 900 px viewport. No choice was made. This test
 does not establish that a real challenge or a sign-in works.
+
+## Public page and cookie notice, 2026-12-28 (#2524)
+
+Surf 0.6.8100 in two fresh anyOS 0.6.7900 guests (QEMU, `22acbee0c433`,
+4 GiB, 1024 × 768, dark desktop) showed the following results.
+
+- The public [Turnstile product page](https://www.cloudflare.com/products/turnstile/)
+  loaded after a redirect. At 30 seconds the product heading and all three
+  English cookie buttons were visible. No challenge appeared in this view.
+- On the [testing documentation](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
+  the German cookie notice clipped the upper and lower buttons at 900 px.
+  Dragging the right window edge 66 px to the left without reloading put all
+  three buttons in one fully visible row. No cookie choice was made.
+
+At widths from 897 through 1023 px the documentation positioned the button
+group absolutely at 80% of its container width and centered it vertically.
+The host measured a 156 px stack in a 121 px notice at 900 px. A separate
+local example with a 120 px bar, 840 px inner width and three single-line
+40 px buttons with 8 px gaps reproduced clipping in both Surf and Firefox
+162.0.1 at 900 × 544. This comparison covers only the reduced example.
