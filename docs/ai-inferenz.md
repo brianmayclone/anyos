@@ -286,7 +286,7 @@ Namen, modale Fenster, Passwortfelder, Sitzungswechsel, UID-Filter,
 Eingabevalidierung und die Aufteilung großer Elementbäume.
 
 ```bash
-rustc --edition 2021 --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/anyui_controls.rs -o build/anyui-controls
+rustc --edition 2021 --test --extern libpixel=build/ci-tests/rust/liblibpixel.rlib tests/anyui_controls.rs -o build/anyui-controls
 build/anyui-controls > build/anyui-controls.log 2>&1
 grep 'test result' build/anyui-controls.log
 ```

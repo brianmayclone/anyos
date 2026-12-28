@@ -1,4 +1,4 @@
-//! rustc --edition 2021 --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/anyui_controls.rs -o build/anyui-controls
+//! rustc --edition 2021 --test --extern libpixel=build/ci-tests/rust/liblibpixel.rlib tests/anyui_controls.rs -o build/anyui-controls
 //! Host-side geometry and motion checks. Paint into librender directly
 //! because the anyOS DLL table and compositor are absent on the host.
 #![allow(dead_code)]

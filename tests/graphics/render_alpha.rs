@@ -1,4 +1,4 @@
-//! rustc --edition 2021 -O --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/graphics/render_alpha.rs -o build/render_alpha
+//! rustc --edition 2021 -O --test --extern libpixel=build/ci-tests/rust/liblibpixel.rlib tests/graphics/render_alpha.rs -o build/render_alpha
 #![allow(dead_code)]
 
 use libpixel::color;

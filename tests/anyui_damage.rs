@@ -1,4 +1,4 @@
-//! rustc --edition 2021 --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/anyui_damage.rs -o build/anyui-damage
+//! rustc --edition 2021 --test --extern libpixel=build/ci-tests/rust/liblibpixel.rlib tests/anyui_damage.rs -o build/anyui-damage
 //! Verify that compositing a small patch has exactly the same local result
 //! as drawing the entire widget and leaves every other pixel untouched.
 #![allow(dead_code)]

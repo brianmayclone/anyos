@@ -11,4 +11,3 @@ tests/drivers/nt/image.rs needs drivers built with clang, see docs/windows-drive
 tests/rtw89/firmware.rs needs the firmware of the vendor, scripts/stage-rtl8852b-firmware.py fetches it
 tests/graphics/webp.rs needs the libwebp of the build computer, see tests/graphics/README.md
 # Broken: the sources below them have changed. The owner repairs them.
-tests/app_instances.rs broken, owner: Icons

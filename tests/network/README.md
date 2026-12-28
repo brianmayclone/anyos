@@ -115,7 +115,7 @@ rustc --edition 2021 -O --test tests/network/bluetooth_endpoints.rs -o build/bt-
 build/bt-endpoints
 python3 tests/network/bluetooth_usb.py --xhci --query
 python3 tests/network/bluetooth_usb.py --high-speed --query
-rustc --edition 2021 -O --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/graphics/render_alpha.rs -o build/render_alpha
+rustc --edition 2021 -O --test --extern libpixel=build/ci-tests/rust/liblibpixel.rlib tests/graphics/render_alpha.rs -o build/render_alpha
 build/render_alpha
 python3 tests/network/bluetooth_usb.py --tray
 ```
