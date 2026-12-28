@@ -219,7 +219,7 @@ size 2900 libs/anyrc/src/macros.rs
 size 4500 libs/anyrc/src/mir_build.rs
 size 4100 libs/anyrc/src/parser.rs
 size 2200 libs/anyrc/src/resolve.rs
-size 8600 libs/anyrc/src/typeck.rs
+size 3200 libs/anyrc/src/typeck.rs
 size 1600 libs/libanyui/src/control.rs
 size 2500 libs/libanyui/src/controls/data_grid.rs
 size 2000 libs/libanyui/src/controls/rich_text_editor.rs
