@@ -14,6 +14,27 @@ API void GetSystemTimePreciseAsFileTime(U64 *);
 API void Sleep(U32);
 API int IsProcessorFeaturePresent(U32);
 
+typedef void *H;
+typedef struct {
+    U32 size;
+    void *reserved, *desktop, *title;
+    U32 x, y, width, height, columns, rows, fill, flags;
+    U16 show, reserved_size;
+    void *reserved_bytes;
+    H in, out, err;
+} Startup;
+typedef struct { H process, thread; U32 pid, tid; } Child;
+_Static_assert(sizeof(Startup) == 104 && sizeof(Child) == 24, "Win64 ABI");
+
+API int CreateProcessW(const U16 *, U16 *, H, H, int, U32, H, const U16 *, Startup *, Child *);
+API int ReadProcessMemory(H, const void *, void *, U64, U64 *);
+API U32 GetLastError(void);
+API H GetStdHandle(U32);
+API int WriteFile(H, const void *, U32, U32 *, void *);
+API int TerminateProcess(H, U32);
+API U32 WaitForSingleObject(H, U32);
+API int CloseHandle(H);
+
 #define SHARED ((volatile U8 *)0x7ffe0000)
 enum { INTERRUPT_TIME = 8, SYSTEM_TIME = 0x14, FEATURES = 0x274 };
 
@@ -30,6 +51,16 @@ static void mapping(void) {
         ExitProcess(51);
     if (region.state != 0x1000 || region.protect != 2 || region.initial != 2 ||
         region.type != 0x20000) ExitProcess(52);
+    // VirtualQuery rounds the address down and reports the remaining run.
+    // Probe the last byte of every reserved page, including 0x7ffeffff.
+    for (U32 offset = 0x1000; offset < 0x10000; offset += 0x1000) {
+        if (VirtualQuery((void *)(SHARED + offset + 0xfff), &region, sizeof region) != sizeof region)
+            ExitProcess(62);
+        if (region.base != (U64)SHARED + offset || region.allocation != (U64)SHARED ||
+            region.size != 0x10000 - offset) ExitProcess(63);
+        if (region.state != 0x2000 || region.protect || region.initial != 2 ||
+            region.type != 0x20000) ExitProcess(64);
+    }
 }
 
 // Even if protection regresses, don't modify values consumed by other guests.
@@ -45,7 +76,7 @@ static int denied(ExceptionPointers *p) {
 }
 __declspec(noinline) static void protection(void) {
     U32 old;
-    if (VirtualProtect((void *)SHARED, 4096, 4, &old)) ExitProcess(53);
+    if (VirtualProtect((void *)SHARED, 4096, 4, &old) || GetLastError() != 5) ExitProcess(53);
     if (VirtualFree((void *)SHARED, 0, 0x8000)) ExitProcess(54);
     mapping();
     U8 value = SHARED[FEATURES];
@@ -90,6 +121,46 @@ static void clocks(void) {
     if (now + 500000 < before || now > after + 10000) ExitProcess(61);
 }
 
+static void hex(char *text, U32 value) {
+    for (U32 i = 0; i < 8; ++i)
+        text[i] = "0123456789abcdef"[(value >> (28 - 4 * i)) & 15];
+}
+
+static void remote(void) {
+    // The loader maps the page before the primary thread runs. Keep the
+    // child suspended until we finish reading its page.
+    static Startup si = {.size = sizeof(si)};
+    static U16 line[] = L"wxe-child.exe";
+    static U8 page[4096];
+    Child child;
+    if (!CreateProcessW(L"C:\\test\\wxe-child.exe", line, 0, 0, 0, 4,
+                        0, L"C:\\test", &si, &child)) ExitProcess(65);
+    U64 bytes = 0;
+    int ok = ReadProcessMemory(child.process, (const void *)SHARED, page, sizeof page, &bytes);
+    U32 error = ok ? 0 : GetLastError();
+    if (!TerminateProcess(child.process, 0) || WaitForSingleObject(child.process, 10000) ||
+        !CloseHandle(child.thread) || !CloseHandle(child.process)) ExitProcess(66);
+
+    // Diagnostic only. Neither availability nor rejection of the remote
+    // read determines whether this process's page passes its own checks.
+    int matches = ok && bytes == sizeof page;
+    for (U32 i = 0; matches && i < 64; ++i)
+        matches = page[FEATURES+i] == SHARED[FEATURES+i];
+    static char msg[] = "sharedpage ReadProcessMemory ok=? bytes=0x???????? error=0x???????? features_match=?\n";
+    char *slot = msg;
+    while (*slot != '?') ++slot;
+    *slot++ = ok ? '1' : '0';
+    while (*slot != '?') ++slot;
+    hex(slot, (U32)bytes);
+    slot += 8;
+    while (*slot != '?') ++slot;
+    hex(slot, error);
+    msg[sizeof(msg)-3] = matches ? '1' : '0';
+    U32 written;
+    if (!WriteFile(GetStdHandle((U32)-11), msg, sizeof(msg)-1, &written, 0) ||
+        written != sizeof(msg)-1) ExitProcess(67);
+}
+
 void mainCRTStartup(void) {
     mapping();
     protection();
@@ -100,5 +171,6 @@ void mainCRTStartup(void) {
             (!value && (i == 12 || i == 23 || i == 24 || i == 25 || i == 29)))
             ExitProcess(100 + i);
     }
+    remote();
     ExitProcess(42);
 }

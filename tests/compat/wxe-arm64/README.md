@@ -51,7 +51,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
-| wxe-window.exe | Class registration, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
+| wxe-window.exe | Class registration, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
 | wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
@@ -118,7 +118,15 @@ Terminal runs each program with wxe from the drive C test directory.
 The test checks all 29 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
-write fault under SEH, both clocks and all 64 processor feature bytes. Use --image,
+write fault under SEH, both clocks and all 64 processor feature bytes.
+The test also checks MEM_RESERVE on the remaining 15 pages through
+0x7ffeffff. It logs the result of ReadProcessMemory against a suspended
+wxe-child.exe without requiring remote access to succeed.
+
+The window test replaces the guest clipboard with a short UTF-16 string.
+It checks both Unicode and ANSI availability and reads the native text
+through the compositor to verify CRLF conversion. Run only on a disposable
+desktop. Use --image,
 --kernel and --fixtures to select different local build outputs. QEMU virt
 uses cortex-a72, virtio GPU and input devices. The kernel requires a
 firmware random seed here since the CPU lacks RNDR.
@@ -135,8 +143,9 @@ also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 347 |
-| kernelbase | 328 | 119 |
+| kernel32 | 769 | 346 |
+| kernelbase | 328 | 118 |
+| user32 | 539 | 532 |
 | msvcrt | 388 | 317 |
 | ucrtbase | 260 | 321 |
 | vcruntime140 | 15 | 12 |
@@ -148,7 +157,7 @@ also includes additional imports, so some missing counts have increased.
 | bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4457 |
+| All manifest entries including unchanged DLLs | 5657 | 4445 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

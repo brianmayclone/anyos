@@ -54,6 +54,8 @@ static int ensure_queue(void) { return wxe_queue_init(); }
 #include "../win32/news.h"
 #undef _M_X64
 #include "../win32/user_timers.h"
+typedef uint16_t u16;
+#include "../win32/clipboard64.h"
 
 typedef struct Send Send;
 struct Send {

@@ -61,6 +61,10 @@ def desktop(guest):
         guest.enter("wxe " + program)
         expected = 0xe0123456 if "fiberescape" in program else 42
         out = guest.finish_windows(expected, timeout=30)
+        if program == "wxe-sharedpage.exe":
+            for line in out.splitlines():
+                if b"sharedpage ReadProcessMemory" in line:
+                    print(line.decode(errors="replace"), flush=True)
         time.sleep(.6)
         if program == "wxe-console.exe" and b"wxe-console OK threads=4 rounds=100000" not in out:
             raise RuntimeError("Missing console output")

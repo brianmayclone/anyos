@@ -4,7 +4,7 @@ import re
 import sys
 
 KERNEL = """
-WriteProcessMemory GetVolumeInformationA GetDiskFreeSpaceExA Process32First Process32Next
+ReadProcessMemory WriteProcessMemory GetVolumeInformationA GetDiskFreeSpaceExA Process32First Process32Next
 FormatMessageA FormatMessageW Module32First Module32Next
 GetNumberFormatW GetNumberFormatEx GetCurrencyFormatW GetCurrencyFormatEx GetCalendarInfoEx
 IsValidLanguageGroup GetDateFormatW GetTimeFormatW GetDateFormatEx GetTimeFormatEx

@@ -295,7 +295,7 @@ def build_probes(work, images):
         exe = work / ('wxe-' + test + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj, work / (lib + '.lib'),
             *([work / 'kernel32.lib'] if test in ('seh', 'sharedpage', 'console', 'stdio', 'libraries', 'refused', 'traps', 'context', 'gdi', 'window') else []),
-            *([work / 'gdi32.lib', work / 'comctl32.lib'] if test == 'window' else []))
+            *([work / 'gdi32.lib', work / 'comctl32.lib', work / 'ntdll.lib'] if test == 'window' else []))
         images[exe.stem] = exe
 
     run(*cc, '-x', 'c', arm / 'cxxrt_type.h', '-o', work / 'cxxrt_type.obj')

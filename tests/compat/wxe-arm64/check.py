@@ -157,9 +157,10 @@ IMPORTS = {
         "kernel32.dll": set("""
             AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
             GetCurrentThreadId GetProcessHeap GetTickCount HeapAlloc HeapFree
+            GlobalAlloc GlobalFree GlobalLock GlobalSize GlobalUnlock WideCharToMultiByte
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
         "ntdll.dll": set("""
-            WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
+            WxeClipboardSequenceNumber WxeClipboardText WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
             WxeDestroyWindow WxeGetClientRect WxeGetCursorPos WxeGetDlgItem WxeGetDpiForSystem
             WxeGetDpiForWindow WxeGetFocus WxeGetParent WxeGetSysColor WxeGetSystemMetrics
             WxeGetWindowRect WxeGetWindowTextA WxeGetWindowTextLengthA WxeGetWindowTextLengthW
@@ -177,14 +178,16 @@ IMPORTS = {
         "kernel32.dll": {"SetLastError"},
     },
     "wxe-window.exe": {
+        "ntdll.dll": {"WxeClipboardText"},
         "user32.dll": set("""
+            OpenClipboard EmptyClipboard SetClipboardData CloseClipboard IsClipboardFormatAvailable
             BeginPaint CreateWindowExW DefSubclassProc DefWindowProcW DestroyWindow
             DispatchMessageW EndPaint FillRect GetMessageW GetWindowSubclass KillTimer
             PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageW
             SetTimer SetWindowSubclass ShowWindow TranslateMessage UpdateWindow""".split()),
         "kernel32.dll": set("""
             CloseHandle CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
-            GetModuleHandleW WaitForSingleObject""".split()),
+            GlobalAlloc GlobalLock GlobalUnlock GetModuleHandleW WaitForSingleObject""".split()),
         "gdi32.dll": {"CreateSolidBrush", "DeleteObject", "TextOutW"},
         "comctl32.dll": {"InitCommonControlsEx"},
     },
@@ -275,7 +278,8 @@ IMPORTS = {
     "wxe-sharedpage.exe": {
         "ntdll.dll": {"__C_specific_handler"},
         "kernel32.dll": set("""ExitProcess VirtualQuery VirtualProtect VirtualFree WriteProcessMemory
-            GetTickCount64 GetSystemTimePreciseAsFileTime Sleep IsProcessorFeaturePresent""".split()),
+            CreateProcessW ReadProcessMemory GetLastError GetStdHandle WriteFile TerminateProcess
+            WaitForSingleObject CloseHandle GetTickCount64 GetSystemTimePreciseAsFileTime Sleep IsProcessorFeaturePresent""".split()),
     },
     "wxe-gitprobe.exe": {"kernel32.dll": set("""CreateDirectoryW SetEnvironmentVariableW
         CreateProcessW WaitForSingleObject GetExitCodeProcess TerminateProcess GetStdHandle
@@ -487,7 +491,7 @@ def check_services(path):
                     WxeWriteFile=0x2ba, WxeEnvironmentBlock=0x2d9, WxeWaitWord=0x331, WxeWakeWord=0x332)
     services.update(WxeRegisterClassW=0x11b, WxeCreateWindowExW=0x112, WxeCreateProc=0x11c,
                     WxeWindowProc=0x12d, WxeGetSurface=0x118, WxeSetDIBitsToDevice=0x115,
-                    WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,
+                    WxeClipboardSequenceNumber=0x174, WxeClipboardText=0x18c, WxeDrawTextMask=0x152, WxeWaitNews=0x333, WxeTell=0x334,
                     WxeTryMessage=0x14c, WxeWindowOwner=0x14d, WxeUpdateRegion=0x16e)
     services.update(WxeCommandLineToArgvW=0x233, WxeCreateGuid=0x29d, WxeCurrentPrincipal=0x2aa,
                     WxeRandomStrong=0x2af, WxeRegistryStore=0x336, WxeLocalUserName=0x2ab,
