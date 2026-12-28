@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Exponents, remainders, the rounding mode and wide numbers of the universal
+// Exponents, remainders, the rounding mode, wide numbers and short times of the universal
 // C runtime, and system libraries whose features WXE does not have. Programs
 // must still load, and learn from the call itself. The exit code names the
 // failed check.
@@ -16,6 +16,12 @@ CRT(int) fesetround(int);
 CRT(double) nearbyint(double);
 CRT(int64_t) llabs(int64_t);
 CRT(W *) _ltow(long, W *, int);
+CRT(int) _time32(int *);
+CRT(int64_t) _time64(int64_t *);
+CRT(int *) _localtime32(const int *);
+CRT(int *) _gmtime32(const int *);
+CRT(int) _mktime32(int *);
+CRT(double) _difftime32(int, int);
 CRT(int) _crt_at_quick_exit(int(__cdecl *)(void));
 CRT(void) quick_exit(int);
 API(int) MFCreateSourceReaderFromURL(const W *, void *, void **);
@@ -52,6 +58,12 @@ void mainCRTStartup(void) {
     CHECK(13, MFPCreateMediaPlayer(L"a.mp4", 0, 0, 0, 0, &out) < 0 && !out);
     CHECK(14, MFPCreateMediaPlayer(0, 0, 0, 0, 0, 0) < 0 && MFCreateMediaType(&out) < 0);
     CHECK(15, OleUIInsertObjectW(0) == 101 && OleUIInsertObjectW(text) != 1);
+    int now = 0, day = 86400 * 366, parts[9], *t = _gmtime32(&day); // 2 January 1971
+    CHECK(18, t && t[3] == 2 && !t[4] && t[5] == 71 && _difftime32(day, 86400) == 86400. * 365);
+    CHECK(19, _time32(&now) == now && _time64(0) - now >= 0 && _time64(0) - now < 60);
+    CHECK(20, (t = _localtime32(&now)) != 0);
+    for (int i = 0; i < 9; ++i) parts[i] = t[i];
+    CHECK(21, _mktime32(parts) == now);
     CHECK(16, !_crt_at_quick_exit(last));
     quick_exit(17);
 }

@@ -25,10 +25,7 @@ int __stdio_common_vsprintf_s(uint64_t, char *, size_t, const char *, void *, Li
 int __stdio_common_vswprintf_s(uint64_t, u16 *, size_t, const u16 *, void *, List);
 int __stdio_common_vsscanf(uint64_t, const char *, size_t, const char *, void *, List);
 int __stdio_common_vswscanf(uint64_t, const u16 *, size_t, const u16 *, void *, List);
-int64_t _time64(int64_t *);
-int64_t _mktime64(Time *);
 Time *_localtime64(const int64_t *);
-Time *_gmtime64(const int64_t *);
 char *asctime(const Time *);
 
 static int failed(int code) {
@@ -147,26 +144,7 @@ CRT void *_lsearch(const void *key, void *base, u32 *count, u32 width, Compare c
     return found;
 }
 
-// ---- Times of 32 bits, until 2038
-CRT int _time32(int *out) {
-    const int64_t now = _time64(NULL);
-    const int t = now > INT32_MAX ? -1 : (int)now;
-    if (out) *out = t;
-    return t;
-}
-CRT Time *_localtime32(const int *t) {
-    const int64_t wide = t ? *t : -1;
-    return _localtime64(&wide);
-}
-CRT Time *_gmtime32(const int *t) {
-    const int64_t wide = t ? *t : -1;
-    return _gmtime64(&wide);
-}
-CRT int _mktime32(Time *t) {
-    const int64_t wide = _mktime64(t);
-    return wide > INT32_MAX ? failed(22) : (int)wide;
-}
-CRT double _difftime32(int end, int start) { return end < 0 || start < 0 ? failed(22), 0 : (double)end - start; }
+// ---- Times as text. The other times of 32 bits are in crt_time32.c.
 CRT char *_ctime64(const int64_t *t) {
     const Time *parts = t ? _localtime64(t) : NULL;
     return parts ? asctime(parts) : (failed(22), NULL);

@@ -12,7 +12,7 @@ for bits in 32 64; do
         printf '%s\n' "LIBRARY $1.dll" EXPORTS "${names[@]}" >"$work/$1.def"
         llvm-dlltool -m "$arch" -k -d "$work/$1.def" -l "$work/$1.lib"
     }
-    library ucrtbase ilogb ilogbf remainderf fegetround fesetround nearbyint llabs _ltow _crt_at_quick_exit quick_exit
+    library ucrtbase ilogb ilogbf remainderf fegetround fesetround nearbyint llabs _ltow _time32 _time64 _localtime32 _gmtime32 _mktime32 _difftime32 _crt_at_quick_exit quick_exit
     library mfreadwrite MFCreateSourceReaderFromURL@12
     library mfplay MFPCreateMediaPlayer@24
     library mfplat MFCreateMediaType@4
