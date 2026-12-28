@@ -570,6 +570,46 @@ To repeat the latter, run `wxe run -- /System/bin/arguments test.exe`.
 A separate Win64 probe completed 64 UUID round trips through RPCRT4.
 This does not verify how applications write UUIDs to save files.
 
+## Win64 search errors
+
+On 28 December 2026 an offline 4 GiB VM ran anyOS 0.6.7900
+(`22acbee0c433`) with WXE from `b8ed8eb7e944`. In a first probe,
+`_wfindnext64` returned −1 after enumerating `C:\*`. The previous
+`errno` value of 77 remained in place and the search handle closed
+successfully.
+
+The first controlled probe used a directory with only `item.txt`.
+It checked `missing.*` and the end of the exact match for `item.txt`.
+The guest returned 15 instead of 0. Both operations returned −1 with
+`errno` unchanged for initial values 0 and 77. Both handles closed
+successfully.
+
+To repeat the expanded [CRT test](https://github.com/brianmayclone/anyos/issues/2562),
+build the [Win64 probe](../../tests/compat/windows_ucrt_search.c) with
+`bash tests/compat/build-pe-ucrt-search.sh iter3.exe`. Run `wxe setup`,
+place only `item.txt` and `item2.txt` in a new `C:\iter2562` directory
+and run the probe with WXE. It imports the CRT filesystem and runtime
+API sets. Microsoft documents `ENOENT` for both
+[no matching file](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/findfirst-functions?view=msvc-170)
+and [no more matches](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/findnext-functions?view=msvc-170).
+
+| Pattern | Expected matches before −1 | Bit for initial 0 | Bit for initial 77 |
+|---|---:|---:|---:|
+| `missing.*` | 0 | 0 | 2 |
+| `item.txt` | 1 | 1 | 3 |
+| `item*.txt` | 2 | 4 | 5 |
+
+Each bit indicates that the previous value remained in place.
+Exit 0 means all six calls set `ENOENT` (2). Codes 64 through 70
+report other errors, including an unexpected number of matches.
+
+The expanded probe returned 63. All six calls returned −1 with the
+initial value unchanged. The two-match search advanced once before
+reaching the end. All four successful searches closed cleanly.
+
+This isolated result does not establish the cause
+of the [intermittent game error](https://github.com/brianmayclone/anyos/issues/2561).
+
 ## Api-Set DLLs
 
 Modern Windows binaries import api-set DLL names rather than concrete DLLs.

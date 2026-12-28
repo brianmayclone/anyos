@@ -279,6 +279,8 @@ run on physical hardware.
 
 **WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md) · [32-bit and 64-bit console checks](wxe/pe32.md#consoles)
 
+A [Win64 CRT probe](wxe/dlls.md#win64-search-errors) on anyOS 0.6.7900 with WXE `b8ed8eb7e944` found stale `errno` values for zero, one and two matches (#2562).
+
 The [WXE message loop probes](wxe/waiting.md#tests) passed five runs each in 32 and 64 bits on an anyOS 0.6.7943 VM. These checks are separate from the app counts.
 
 In the [clipboard tests](../tests/compat/windows_clipboard_data.md#guest-results-on-28-december-2026) on anyOS 0.6.7900, text crossed process boundaries in both Windows widths. Other Windows processes could not retrieve file lists or bitmaps after the writer exited (#2522). Both widths read synthetic confidential text. The first PE32 job test stopped before the child started because CreateJobObjectW was missing. A PE32+ parent verified text restrictions for both child widths. The native client probe with `47d941d4f2` rejected a one-line buffer, preserved both URIs after an oversized write and transferred exactly 65536 bytes.
