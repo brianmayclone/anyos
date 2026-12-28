@@ -125,16 +125,13 @@ impl Read {
     }
 }
 
-/// Answer such an instruction of a Linux program and continue behind it.
+/// Answer such an instruction of a Linux, Android or macOS program and continue behind it.
 #[cfg(not(test))]
 pub(super) fn answer(frame: &mut super::exceptions::ExceptionFrame, esr: u64) -> bool {
-    use crate::task::abi::AbiPersonality::{AndroidX86_64, LinuxX86_64};
     /// Expected kind of the next jump, which this instruction ends.
     const BTYPE: u64 = 3 << 10;
     let class = esr >> 26 & 0x3f;
-    if !matches!(class, 0x00 | 0x18)
-        || !matches!(crate::task::scheduler::current_thread_abi(), LinuxX86_64 | AndroidX86_64)
-    {
+    if !matches!(class, 0x00 | 0x18) || !crate::task::scheduler::current_thread_abi().is_linux() {
         return false;
     }
     let read = if class == 0x18 {
