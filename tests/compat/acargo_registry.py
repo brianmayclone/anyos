@@ -47,6 +47,12 @@ def main():
     project("changed", 'itoa = "=1.0.19"', library=True, pinned="1.0.18")
     project("stale", 'itoa = "=9999.1.1"', pinned="1.0.19")
 
+    project("local", "", library=True)
+    project("direct", 'itoa = { path = "../local" }')
+    project("transitive", 'itoa = { path = "../warm" }')
+    project("matching", 'local = { path = "../local" }', library=True)
+    project("renamed", 'itoa = { package = "warm", path = "../warm" }', library=True)
+
     overlay(args.base.resolve(strict=True), disk, files)
     with boot(args, disk, fresh=True, online=True, cpus=2) as guest:
         for name in ("cold", "warm"):
@@ -63,6 +69,16 @@ def main():
         out = guest.command("cd /stale && acargo build", expected_status=1)
         assert b"failed to resolve `itoa`" in out and b"Compiling" not in out, out[-1500:]
         print("PASS incompatible lock with no available version")
+
+        for name, actual in [("direct", "local"), ("transitive", "warm")]:
+            out = guest.command(f"cd /{name} && acargo build", expected_status=1)
+            assert b"expected package `itoa`" in out and b"Compiling" not in out, out[-1500:]
+            assert f"found `{actual}`".encode() in out, out[-1500:]
+            print("PASS wrong name", name)
+        for name, actual in [("matching", "local"), ("renamed", "warm")]:
+            out = guest.command(f"cd /{name} && acargo build")
+            assert f"Compiling {actual} v0.1.0".encode() in out and b"Finished" in out, out[-1500:]
+            print("PASS", name)
 
         out = guest.command("cd /optional && acargo build")
         assert b"itoa" not in out and b"Finished" in out, out[-1500:]

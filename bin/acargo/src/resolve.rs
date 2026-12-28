@@ -31,6 +31,14 @@ pub struct BuildNode {
     pub active_features: Vec<String>,
 }
 
+struct PendingPackage {
+    dir: String,
+    from_registry: bool,
+    requested_features: Vec<String>,
+    use_default_features: bool,
+    expected_name: Option<String>,
+}
+
 /// Resolve the full dependency graph starting from a root directory.
 /// Walks all path-based dependencies recursively, and fetches registry
 /// dependencies from crates.io when no path is specified.
@@ -43,16 +51,37 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Result<Vec<BuildNode
     let mut nodes: Vec<BuildNode> = Vec::new();
     let mut name_to_idx: HashMap<String, usize> = HashMap::new();
 
-    // DFS queue: (directory, from_registry, requested features, default features)
-    let mut queue: Vec<(String, bool, Vec<String>, bool)> = Vec::new();
-    queue.push((root_dir.clone(), false, root_features.to_vec(), true));
+    let mut queue = vec![PendingPackage {
+        dir: root_dir.clone(),
+        from_registry: false,
+        requested_features: root_features.to_vec(),
+        use_default_features: true,
+        expected_name: None,
+    }];
 
-    while let Some((dir, from_registry, requested_features, use_default_features)) = queue.pop() {
+    while let Some(PendingPackage {
+        dir,
+        from_registry,
+        requested_features,
+        use_default_features,
+        expected_name,
+    }) = queue.pop()
+    {
         let manifest_path = format!("{}/Cargo.toml", dir);
         let toml_src = fs::read_file(&manifest_path)
             .ok_or_else(|| format!("cannot read {}", manifest_path))?;
         let toml_table = toml::parse(&toml_src);
         let mut mf = manifest::parse(&toml_table);
+        // Check the specific edge before merging packages by name. A
+        // transitive dependency elsewhere cannot satisfy a wrong path.
+        if let Some(expected) = expected_name {
+            if mf.name != expected {
+                return Err(format!(
+                    "expected package `{}` at {}, found `{}`",
+                    expected, manifest_path, mf.name
+                ));
+            }
+        }
         apply_workspace_dependencies(&mut mf, &dir);
         manifest::infer_crate_layout(&mut mf, &dir);
         inject_implicit_anyos_crates(&mut mf, &dir, dir == root_dir);
@@ -217,7 +246,7 @@ fn active_features_for(
 }
 
 fn queue_manifest_dependencies(
-    queue: &mut Vec<(String, bool, Vec<String>, bool)>,
+    queue: &mut Vec<PendingPackage>,
     manifest: &Manifest,
     manifest_dir: &str,
     active_features: &[String],
@@ -231,13 +260,13 @@ fn queue_manifest_dependencies(
         let dep_default_features = dep.default_features;
 
         if let Some(ref dep_path) = dep.path {
-            let resolved_dir = fs::resolve_path(manifest_dir, dep_path);
-            queue.push((
-                resolved_dir,
-                false,
-                dep_requested_features,
-                dep_default_features,
-            ));
+            queue.push(PendingPackage {
+                dir: fs::resolve_path(manifest_dir, dep_path),
+                from_registry: false,
+                requested_features: dep_requested_features,
+                use_default_features: dep_default_features,
+                expected_name: Some(dep.package.clone().unwrap_or_else(|| dep.name.clone())),
+            });
         } else if let Some(ref version_req) = dep.version {
             let actual_name = dep.package.clone().unwrap_or_else(|| dep.name.clone());
             // A lockfile records a selection under the previous manifest.
@@ -252,7 +281,13 @@ fn queue_manifest_dependencies(
             let resolved = registry::get_crate(&actual_name, pin.as_deref().unwrap_or(version_req));
             let (src_dir, _) = resolved
                 .ok_or_else(|| format!("failed to resolve `{}` {}", actual_name, version_req))?;
-            queue.push((src_dir, true, dep_requested_features, dep_default_features));
+            queue.push(PendingPackage {
+                dir: src_dir,
+                from_registry: true,
+                requested_features: dep_requested_features,
+                use_default_features: dep_default_features,
+                expected_name: None,
+            });
         } else {
             return Err(format!("no path or version for dependency `{}`", dep.name));
         }
