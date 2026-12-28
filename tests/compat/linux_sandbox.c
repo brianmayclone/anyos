@@ -119,7 +119,8 @@ static void stacked(void) {
         CHECK(stat("/pile/first", &st) == -1 && errno == ENOENT);
         CHECK(umount2("/pile", 0) == 0);
     } else {
-        CHECK(errno == EBUSY);
+        int error = errno;
+        CHECK(error == EBUSY);
     }
     CHECK(stat("/pile/first/deep", &st) == 0);
     CHECK(umount2("/pile/first", 0) == 0 && umount2("/pile", 0) == 0);
