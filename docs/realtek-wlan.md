@@ -45,3 +45,68 @@ driver on the same card. At this level most echo requests stay unanswered.
 Nobody has measured the loss with the Linux driver, so a driver problem on
 2.4 GHz is not ruled out. See
 [#2012](https://github.com/brianmayclone/anyos/issues/2012).
+
+## rtw89 sources (#1898, #1867)
+
+The PCI tables in [Linux v6.12](https://github.com/torvalds/linux/tree/adc218676eef25575469234709c2d87185ca223a/drivers/net/wireless/realtek/rtw89)
+accept these IDs without subsystem restrictions. The tables describe the
+vendor driver. The system chooses a driver separately.
+
+| Adapter | PCI vendor and device | PCI source | Firmware in /System/Drivers/wifi |
+| --- | --- | --- | --- |
+| RTL8852BE | 10EC:B852, 10EC:B85B | rtw8852be.c | rtw8852b_fw-1.bin |
+| RTL8852CE | 10EC:C852 | rtw8852ce.c | rtw8852c_fw-1.bin |
+| RTL8922AE | 10EC:8922 | rtw8922ae.c | rtw8922a_fw-1.bin |
+
+The BE and CE files are unchanged upstream sources. Each C file and header
+offers GPL-2.0 OR BSD-3-Clause. anyOS uses the [BSD-3-Clause license](../third_party/rtw89/LICENSE).
+The [SHA-256 inventory](../third_party/rtw89/linux-v6.12.sha256) lists the
+upstream files. The offline check pins the two [existing local changes](../third_party/ORIGINS.md#rtw89)
+separately. The PCI adapters use the existing anyOS station and platform
+code in drivers/compat. The system registry, driver selection and fallback
+remain independent of this source import. B85B is a table match only.
+Existing B852 receive diagnostics and Windows driver selection are separate.
+
+Firmware comes from [linux-firmware 20250917](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/rtw89/).
+Keep the binaries unchanged and include the [Realtek redistribution terms](../sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt).
+The BE checksum is in kernel/src/drivers/network/rtw89/firmware.sha256.
+The AE checksum is in drivers/network/wlan/firmware.sha256. For CE verify
+SHA-256 `95e4226f7a4c2a506a5ea2bb8b6247842dd12fc312639750881c5bfdec7bbec5`
+before staging. A local checksum check alone cannot establish image contents.
+
+Run `python3 tests/drivers/realtek/firmware.py DIRECTORY` on a directory
+containing all three bundles. The offline check verifies the hashes, ranges
+and normal firmware entries for each chip revision in these files. The
+20250917 bundles report 0.29.128.0 for B, 0.27.122.0 for C and 0.35.41.0
+for A (8922). Only 8852B uses the NORMAL_CE type in this set.
+
+## Limits of the offline checks
+
+File and firmware checks cannot establish system registration, a successful
+start, scanning, association or recovery on a card.
+
+Keep automatic selection off for new chips pending a physical test of the
+exact chip. Record the subsystem, firmware and OS version when checking
+scan, WPA2, DHCP, traffic, reconnect, suspend, resume and driver fallback.
+The older RTL8922AE PCI passthrough test on anyOS 0.4.3417 exercised a
+physical card. WPA2 on 5 GHz worked. Loss at -81 dBm on 2.4 GHz remains
+open (#2012). This result does not cover the new adapters.
+
+## rtw88 assessment (#1898)
+
+The separate Linux v6.12 PCI sources cover 10EC:B821/C821 (RTL8821CE),
+10EC:B822 (RTL8822BE) and 10EC:C822/C82F (RTL8822CE). No rtw88 driver
+is registered here. The selected PCI sources and headers offer BSD-3-Clause.
+Before a port, check the following includes against the common compatibility
+layer and recheck all enabled translation units and firmware licenses.
+
+| Header under review | Calls or types to check |
+| --- | --- |
+| asm/byteorder.h, linux/bcd.h | byte order conversions, bcd2bin |
+| linux/bitops.h | DECLARE_BITMAP, find_first_bit, find_first_zero_bit |
+| linux/interrupt.h | irqreturn_t, devm_request_threaded_irq, devm_free_irq |
+| linux/vmalloc.h | vmalloc, vzalloc, vfree |
+| linux/debugfs.h, linux/seq_file.h | debugfs_create_dir, debugfs_create_file, seq_printf, seq_puts when debugging is enabled |
+
+Some helpers already exist under other headers. Check the build configuration
+before adding any compatibility code.
