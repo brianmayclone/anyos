@@ -393,7 +393,7 @@ fn wait_for_redirect(listener: u32, state: &str) -> Result<String, String> {
             body.len(),
             body
         );
-        anyos_std::net::tcp_send(sock, msg.as_bytes());
+        anyos_std::net::tcp_send_all(sock, msg.as_bytes());
         anyos_std::process::sleep(100);
         anyos_std::net::tcp_close(sock);
         match outcome {

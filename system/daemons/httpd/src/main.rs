@@ -3,6 +3,8 @@
 
 anyos_std::entry!(main);
 
+mod connections;
+
 use anyos_std::fs;
 use anyos_std::ipc;
 use anyos_std::net;
@@ -19,8 +21,6 @@ const IPC_PIPE_NAME: &str = "httpd";
 const SERVER_NAME: &str = "anyOS-httpd/1.0";
 const MAX_REQUEST_SIZE: usize = 8192;
 const MAX_RESPONSE_HEADER: usize = 1024;
-/// A send returns once all of it has arrived, so small pieces would wait for
-/// the way there and back each time.
 const FILE_READ_BUF: usize = 128 * 1024;
 
 const HTTPD_DIRS: &[&str] = &["config", "sites", "sites/default"];
@@ -448,8 +448,9 @@ fn send_error(sock: u32, code: u16, reason: &str) {
         body.len(),
         SERVER_NAME
     );
-    net::tcp_send(sock, header.as_bytes());
-    net::tcp_send(sock, body.as_bytes());
+    if net::tcp_send_all(sock, header.as_bytes()) {
+        net::tcp_send_all(sock, body.as_bytes());
+    }
 }
 
 fn send_redirect(sock: u32, location: &str) {
@@ -469,8 +470,9 @@ fn send_redirect(sock: u32, location: &str) {
         body.len(),
         SERVER_NAME
     );
-    net::tcp_send(sock, header.as_bytes());
-    net::tcp_send(sock, body.as_bytes());
+    if net::tcp_send_all(sock, header.as_bytes()) {
+        net::tcp_send_all(sock, body.as_bytes());
+    }
 }
 
 fn serve_file(sock: u32, file_path: &str, file_size: u64) {
@@ -483,7 +485,9 @@ fn serve_file(sock: u32, file_path: &str, file_size: u64) {
          Connection: close\r\n\r\n",
         content_type, file_size, SERVER_NAME
     );
-    net::tcp_send(sock, header.as_bytes());
+    if !net::tcp_send_all(sock, header.as_bytes()) {
+        return;
+    }
 
     // Stream file content in chunks
     let fd = fs::open(file_path, 0);
@@ -496,8 +500,7 @@ fn serve_file(sock: u32, file_path: &str, file_size: u64) {
         if n == 0 || n == u32::MAX {
             break;
         }
-        let sent = net::tcp_send(sock, &buf[..n as usize]);
-        if sent == u32::MAX {
+        if !net::tcp_send_all(sock, &buf[..n as usize]) {
             break;
         }
     }
@@ -637,7 +640,7 @@ fn handle_request(sock: u32, sites: &[SiteConfig], port: u16) {
              Connection: close\r\n\r\n",
             content_type, file_size, SERVER_NAME
         );
-        net::tcp_send(sock, header.as_bytes());
+        net::tcp_send_all(sock, header.as_bytes());
     } else {
         serve_file(sock, &fs_path, file_size);
     }
@@ -653,17 +656,7 @@ fn worker_main(port: u16, sites: Vec<SiteConfig>) -> ! {
     }
 
     println!("httpd: worker listening on port {}", port);
-
-    loop {
-        let (sock, ip, rport) = net::tcp_accept(listener);
-        if sock == u32::MAX {
-            // Timeout — just retry
-            continue;
-        }
-
-        handle_request(sock, &sites, port);
-        net::tcp_close(sock);
-    }
+    connections::serve(listener, port, sites)
 }
 
 // ─── Master Process ─────────────────────────────────────────────────

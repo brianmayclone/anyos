@@ -80,7 +80,7 @@ impl FtpClient {
         buf.extend_from_slice(arg.as_bytes());
         buf.push(b'\r');
         buf.push(b'\n');
-        net::tcp_send(self.ctrl, &buf);
+        net::tcp_send_all(self.ctrl, &buf);
     }
 
     fn send_cmd_only(&mut self, cmd: &str) {
@@ -88,7 +88,7 @@ impl FtpClient {
         buf.extend_from_slice(cmd.as_bytes());
         buf.push(b'\r');
         buf.push(b'\n');
-        net::tcp_send(self.ctrl, &buf);
+        net::tcp_send_all(self.ctrl, &buf);
     }
 
     fn read_response(&mut self) -> String {
@@ -301,22 +301,14 @@ impl FtpClient {
             return;
         }
 
-        let mut offset = 0;
-        // A send returns once all of it has arrived. Small pieces would
-        // wait for the way there and back each time.
-        while offset < file_data.len() {
-            let end = (offset + 256 * 1024).min(file_data.len());
-            let sent = net::tcp_send(data_sock, &file_data[offset..end]);
-            if sent == 0 || sent == u32::MAX {
-                println!("Send error at offset {}", offset);
-                break;
-            }
-            offset += sent as usize;
+        let sent = net::tcp_send_all(data_sock, &file_data);
+        if !sent {
+            println!("The connection was lost while sending {}", local_path);
         }
         net::tcp_close(data_sock);
 
         let resp = self.read_response();
-        if resp.starts_with("226") {
+        if sent && resp.starts_with("226") {
             println!("Uploaded {} bytes from {}", file_data.len(), local_path);
         } else {
             println!("Transfer issue: {}", resp.trim_end());

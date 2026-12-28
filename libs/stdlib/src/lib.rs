@@ -81,6 +81,7 @@ pub mod hashmap;
 pub mod json;
 pub mod keys;
 pub mod lines;
+pub mod lock;
 pub mod names;
 pub mod quantity;
 pub mod partition;

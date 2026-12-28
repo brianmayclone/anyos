@@ -68,6 +68,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
 - **Surf: buttons on very simple web pages work.** On pages without any script of their own, commands written directly into a button or into the page did nothing.
 - **Java programs on the Linux side read files completely.** Some took a file for empty, because they were told that nothing is left to read in it.
+- **Transfers to slow receivers are complete.** If the other side paused for more than a second, parts of a file could be missing. This affected the web server, the FTP server and other programs that send much.
+- **The web server answers several visitors at the same time.** Until now a slow visitor kept all others waiting.
+- **FTP reports a transfer that was broken off as broken off**, on the server and in AnyZilla, instead of as complete.
 
 ## 0.5.7339 (2026-12-28)
 

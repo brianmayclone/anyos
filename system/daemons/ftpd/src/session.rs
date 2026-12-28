@@ -159,7 +159,16 @@ impl<'a> Session<'a> {
     }
 
     fn send_raw(&mut self, data: &[u8]) {
-        net::tcp_send(self.ctrl, data);
+        net::tcp_send_all(self.ctrl, data);
+    }
+
+    /// The answer after the data connection was closed.
+    fn transfer_reply(&mut self, sent: bool) {
+        if sent {
+            self.reply("226", "Transfer complete.");
+        } else {
+            self.reply("426", "Connection closed; transfer aborted.");
+        }
     }
 
     fn reply(&mut self, code: &str, msg: &str) {
@@ -1004,9 +1013,9 @@ impl<'a> Session<'a> {
             output.push(b'\n');
         }
 
-        net::tcp_send(data_sock, &output);
+        let sent = net::tcp_send_all(data_sock, &output);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
     }
 
     /// NLST — bare filename listing (RFC 959), PORT mode.
@@ -1019,9 +1028,9 @@ impl<'a> Session<'a> {
         }
         self.reply("150", "Opening data connection for name list.");
         let output = self.build_nlst_output(&cwd);
-        net::tcp_send(data_sock, &output);
+        let sent = net::tcp_send_all(data_sock, &output);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
     }
 
     /// NLST — bare filename listing (RFC 959), PASV mode.
@@ -1039,9 +1048,9 @@ impl<'a> Session<'a> {
         }
         let output = self.build_nlst_output(&cwd);
         let _ = arg;
-        net::tcp_send(data_sock, &output);
+        let sent = net::tcp_send_all(data_sock, &output);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
     }
 
     /// Build NLST output: bare filenames only, one per line (RFC 959).
@@ -1103,6 +1112,7 @@ impl<'a> Session<'a> {
         self.reply("150", "Opening data connection.");
         let ascii = self.transfer_type == TransferType::Ascii;
         let mut total: u64 = 0;
+        let mut sent = true;
         let mut buf = alloc::vec![0u8; BUF_SIZE];
         loop {
             let n = fs::read(fd, &mut buf);
@@ -1110,24 +1120,20 @@ impl<'a> Session<'a> {
                 break;
             }
             let chunk = &buf[..n as usize];
-            if ascii {
-                let encoded = ascii_encode(chunk);
-                total += encoded.len() as u64;
-                if net::tcp_send(data_sock, &encoded) == u32::MAX {
-                    break;
-                }
-            } else {
-                total += n as u64;
-                if net::tcp_send(data_sock, chunk) == u32::MAX {
-                    break;
-                }
+            let encoded = if ascii { ascii_encode(chunk) } else { Vec::new() };
+            let out = if ascii { &encoded[..] } else { chunk };
+            sent = net::tcp_send_all(data_sock, out);
+            if !sent {
+                break;
             }
+            total += out.len() as u64;
         }
         fs::close(fd);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
         self.log_info(&alloc::format!(
-            "download: {} ({} bytes, offset {})",
+            "download{}: {} ({} bytes, offset {})",
+            if sent { "" } else { " broken off" },
             abs,
             total,
             offset
@@ -1296,9 +1302,9 @@ impl<'a> Session<'a> {
             output.push(b'\n');
         }
         let _ = arg; // NLST variant would use path, LIST ignores it
-        net::tcp_send(data_sock, &output);
+        let sent = net::tcp_send_all(data_sock, &output);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
     }
 
     fn do_retr_pasv(&mut self, listener: u32, path: &str) {
@@ -1330,6 +1336,7 @@ impl<'a> Session<'a> {
         }
         let ascii = self.transfer_type == TransferType::Ascii;
         let mut total: u64 = 0;
+        let mut sent = true;
         let mut buf = alloc::vec![0u8; BUF_SIZE];
         loop {
             let n = fs::read(fd, &mut buf);
@@ -1337,24 +1344,20 @@ impl<'a> Session<'a> {
                 break;
             }
             let chunk = &buf[..n as usize];
-            if ascii {
-                let encoded = ascii_encode(chunk);
-                total += encoded.len() as u64;
-                if net::tcp_send(data_sock, &encoded) == u32::MAX {
-                    break;
-                }
-            } else {
-                total += n as u64;
-                if net::tcp_send(data_sock, chunk) == u32::MAX {
-                    break;
-                }
+            let encoded = if ascii { ascii_encode(chunk) } else { Vec::new() };
+            let out = if ascii { &encoded[..] } else { chunk };
+            sent = net::tcp_send_all(data_sock, out);
+            if !sent {
+                break;
             }
+            total += out.len() as u64;
         }
         fs::close(fd);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
         self.log_info(&alloc::format!(
-            "download: {} ({} bytes, offset {})",
+            "download{}: {} ({} bytes, offset {})",
+            if sent { "" } else { " broken off" },
             abs,
             total,
             offset
@@ -1504,9 +1507,9 @@ impl<'a> Session<'a> {
         }
         self.reply("150", "Opening data connection for MLSD.");
         let output = self.build_mlsd_output(&dir);
-        net::tcp_send(data_sock, &output);
+        let sent = net::tcp_send_all(data_sock, &output);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
     }
 
     fn do_mlsd_pasv(&mut self, listener: u32, arg: &str) {
@@ -1526,9 +1529,9 @@ impl<'a> Session<'a> {
             return;
         }
         let output = self.build_mlsd_output(&dir);
-        net::tcp_send(data_sock, &output);
+        let sent = net::tcp_send_all(data_sock, &output);
         net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
+        self.transfer_reply(sent);
     }
 
     /// Build MLSD output for a directory.
