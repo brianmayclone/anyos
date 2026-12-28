@@ -100,7 +100,7 @@ Focus: Extend. More Windows, Mac and Linux programs work, and more games ([how r
 - **Linux programs offer your Linux home folder for saving.** Kate and other programs with options in their start command began in the folder `/`, where nothing can be saved.
 - **More Linux programs appear in the launcher**, such as Stellarium. Before, they were installed but had no icon there.
 - **Surf runs WebAssembly**, the format for fast programs within pages. Code that runs often becomes machine code. Vector instructions (SIMD) and threads are still missing, so some programs do not start yet.
-- **Surf:** the sign-in page of Discord appears. Before, it stayed blank. The code for signing in with a phone is still missing there.
+- **Surf:** the sign-in page of Discord appears, with the code for signing in with a phone. Before, it stayed blank.
 - **Surf:** pages can encrypt and sign with RSA keys (`crypto.subtle`), as for sign-in and encrypted messages.
 - **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
