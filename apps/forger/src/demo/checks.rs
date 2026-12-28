@@ -4,8 +4,15 @@ use super::{Demo, Scene};
 use crate::state::GameState;
 
 impl Demo {
+    /// Save and load the world after so many seconds.
+    pub fn reload_at(&mut self, second: u32) {
+        self.after = Some((second, Demo::check_reload));
+    }
+
     pub fn reload() -> Demo {
-        Demo { reload_at: Some(5), ..Demo::of(Scene::Look) }
+        let mut demo = Demo::of(Scene::Look);
+        demo.reload_at(5);
+        demo
     }
 
     /// What has to be the same after loading.

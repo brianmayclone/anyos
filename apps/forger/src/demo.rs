@@ -5,125 +5,76 @@ use crate::state::GameState;
 /// The game itself, for scenes that need a server or more guests.
 pub const FORGER: &str = "/Applications/Forger.app/Forger";
 
-#[path = "demo/scenes.rs"]
-pub mod scenes;
-pub mod lastrail;
-pub mod light;
-#[path = "demo/siege.rs"]
-pub mod siege;
-#[path = "demo/shadows.rs"]
-pub mod shadows;
-#[path = "demo/night.rs"]
-pub mod night;
-#[path = "demo/together.rs"]
-pub mod together;
-#[path = "demo/crowd.rs"]
-pub mod crowd;
-#[path = "demo/fog.rs"]
-pub mod fog;
-#[path = "demo/bedside.rs"]
-pub mod bedside;
-#[path = "demo/flood.rs"]
-pub mod flood;
-#[path = "demo/stone.rs"]
-pub mod stone;
-#[path = "demo/northway.rs"]
-pub mod northway;
-#[path = "demo/worth.rs"]
-pub mod worth;
-pub mod home;
-#[path = "demo/farm.rs"]
-pub mod farm;
-#[path = "demo/blaze.rs"]
-pub mod blaze;
-#[path = "demo/fishing.rs"]
-pub mod fishing;
-#[path = "demo/garden.rs"]
-pub mod garden;
-#[path = "demo/diving.rs"]
-pub mod diving;
-#[path = "demo/rolling.rs"]
-pub mod rolling;
-#[path = "demo/casting.rs"]
-pub mod casting;
-#[path = "demo/apprentice.rs"]
-pub mod apprentice;
-#[path = "demo/ring.rs"]
-pub mod ring;
-#[path = "demo/ring_yard.rs"]
-mod ring_yard;
-#[path = "demo/builder.rs"]
-mod builder;
-#[path = "demo/plant_yard.rs"]
-mod plant_yard;
-#[path = "demo/way.rs"]
-pub mod way;
-#[path = "demo/plant.rs"]
-pub mod plant;
-#[path = "demo/works.rs"]
-pub mod works;
-#[path = "demo/crypt.rs"]
-pub mod crypt;
-#[path = "demo/portraits.rs"]
-pub mod portraits;
-#[path = "demo/sandbox.rs"]
-pub mod sandbox;
-#[path = "demo/cave.rs"]
-pub mod cave;
-#[path = "demo/burrow.rs"]
-pub mod burrow;
-#[path = "demo/peaks.rs"]
-pub mod peaks;
-#[path = "demo/storm.rs"]
-pub mod storm;
-#[path = "demo/chapel.rs"]
-pub mod chapel;
-#[path = "demo/chemistry.rs"]
-pub mod chemistry;
-#[path = "demo/ice.rs"]
-pub mod ice;
-#[path = "demo/glasshouse.rs"]
-pub mod glasshouse;
-#[path = "demo/second.rs"]
-pub mod second;
-#[path = "demo/wolves.rs"]
-pub mod wolves;
-#[path = "demo/debts.rs"]
-pub mod debts;
-#[path = "demo/mine.rs"]
-pub mod mine;
-#[path = "demo/wildfire.rs"]
-pub mod wildfire;
-#[path = "demo/errands.rs"]
-pub mod errands;
-#[path = "demo/coal.rs"]
-pub mod coal;
-#[path = "demo/rigging.rs"]
-mod rigging;
-#[path = "demo/express.rs"]
-pub mod express;
-#[path = "demo/coal_yard.rs"]
-pub mod coal_yard;
-#[path = "demo/cape.rs"]
-pub mod cape;
-#[path = "demo/sun.rs"]
-pub mod sun;
-#[path = "demo/hunt.rs"]
-pub mod hunt;
-#[path = "demo/line.rs"]
-pub mod line;
 mod camera;
-pub mod checks;
-pub mod collapse;
-pub mod guests;
-pub mod hull;
-pub mod litter;
-pub mod prints;
+pub mod express;
+pub mod lastrail;
 pub mod rails;
+mod rigging;
+pub mod scenes;
+pub mod worth;
+
+// Scenes for pictures and tests.
+pub mod apprentice;
+pub mod bedside;
+pub mod blaze;
+mod builder;
+pub mod burrow;
+pub mod cape;
+pub mod casting;
+pub mod cave;
+pub mod chapel;
+pub mod checks;
+pub mod chemistry;
+pub mod coal;
+pub mod coal_yard;
+pub mod collapse;
+pub mod crowd;
+pub mod crypt;
+pub mod debts;
+pub mod diving;
+pub mod errands;
+pub mod farm;
+pub mod fishing;
+pub mod flood;
+pub mod fog;
+pub mod garden;
+pub mod glasshouse;
+pub mod guests;
+pub mod home;
+pub mod hull;
+pub mod hunt;
+pub mod ice;
+pub mod light;
+pub mod line;
+pub mod litter;
+pub mod mine;
+pub mod night;
+pub mod northway;
+pub mod peaks;
+pub mod plant;
+mod plant_yard;
+pub mod portraits;
+pub mod prints;
 pub mod ride;
+pub mod ring;
+mod ring_yard;
+pub mod rolling;
+pub mod sandbox;
+pub mod second;
+pub mod shadows;
+pub mod siege;
+pub mod stone;
+pub mod storm;
+pub mod sun;
+pub mod together;
 pub mod tour;
 pub mod village;
+pub mod way;
+pub mod wildfire;
+pub mod wolves;
+pub mod works;
 pub mod yards;
+pub mod more;
 
 /// A scene and how far it is.
 pub struct Demo {
@@ -133,8 +84,8 @@ pub struct Demo {
     scene: Scene,
     /// Only set the scene. Mouse and keys do the rest.
     pub by_hand: bool,
-    /// Save and load the world after so many seconds.
-    pub reload_at: Option<u32>,
+    /// Happens once after so many seconds, in place of a picture's work.
+    after: Option<(u32, fn(&mut GameState))>,
     /// What happens on arrival at a stop of the tour, and where.
     arrive: Option<(fn(&mut GameState, [i32; 3], u32), [i32; 3])>,
     /// Goes on beside the scene.
@@ -199,7 +150,7 @@ pub struct Stop {
 
 impl Demo {
     fn of(scene: Scene) -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, arrive: None, beside: None }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, after: None, arrive: None, beside: None }
     }
 
     /// Begin at a later stop of a tour.
@@ -244,9 +195,9 @@ impl Demo {
         if let Some(beside) = self.beside {
             beside(s, second);
         }
-        if self.reload_at.is_some_and(|at| second >= at) {
-            self.reload_at = None;
-            return Self::check_reload(s);
+        if let Some((_, work)) = self.after.filter(|(at, _)| second >= *at) {
+            self.after = None;
+            return work(s);
         }
         // It works on the rest of the scene meanwhile.
         let mut scene = core::mem::replace(&mut self.scene, Scene::Look);
@@ -259,4 +210,3 @@ impl Demo {
     }
 
 }
-

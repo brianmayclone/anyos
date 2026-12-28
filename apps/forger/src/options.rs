@@ -37,44 +37,8 @@ pub fn beside(opts: &str) -> bool {
         }
         return true;
     }
-    // --outage: a server that falls over; --outage-watch runs beside the game.
-    if has(opts, "--outage-watch") {
-        demo::guests::outage();
+    if demo::more::beside(opts) {
         return true;
-    }
-    if has(opts, "--outage") {
-        anyos_std::process::spawn_here(demo::FORGER, "Forger --outage-watch");
-        anyos_std::process::sleep(2500);
-    }
-    // --crowd=12 --join=127.0.0.1 --password=...: a server full of guests.
-    {
-        if let Some(count) = value(opts, "--crowd-watch=") {
-            demo::crowd::run(count.parse().unwrap_or(12));
-            return true;
-        }
-        if has(opts, "--night-guest") {
-            demo::night::guest();
-            return true;
-        }
-        if has(opts, "--together-again") {
-            demo::together::again();
-            return true;
-        }
-        if let Some(count) = value(opts, "--crowd=") {
-            demo::crowd::begin(count);
-        }
-        // --visitors: three guests who keep trying to come in.
-        if has(opts, "--visitors") {
-            anyos_std::process::spawn_here(demo::FORGER, "Forger --crowd-watch=3");
-        }
-        if has(opts, "--together") {
-            demo::together::begin();
-        }
-    }
-    // --company: a server and a second guest come along, for pictures. With
-    // --join=127.0.0.1 this window is the guest.
-    if has(opts, "--company") {
-        demo::guests::company(opts.contains("--join="));
     }
     false
 }
@@ -131,7 +95,7 @@ pub fn begin(s: &mut GameState, opts: &str) {
     if has(opts, "--host") {
         session::open(s, net::rules::Rules { title: s.current_world_name.clone(), ..Default::default() });
     }
-    // --passenger: a second Forger comes and steps on the craft.
+    // A second Forger comes and steps on the craft.
     if has(opts, "--passenger") {
         demo::guests::visitor();
     }
@@ -160,20 +124,10 @@ pub fn begin(s: &mut GameState, opts: &str) {
     if let Some(n) = number(opts, "--sight=") {
         s.renderer.set_view_quality(0.0, Some(n as f32));
     }
-    if has(opts, "--workshop") {
-        demo::yards::workshop(s);
-    }
-    if has(opts, "--zoo") {
-        demo::yards::zoo(s);
-    }
+    demo::more::add(s, opts);
     if let Some(address) = value(opts, "--join=") {
         let password = value(opts, "--password=").unwrap_or("");
         session::join(s, address, password, false);
-        if has(opts, "--aboard") {
-            s.demo = Some(demo::Demo::passenger());
-        }
-        if has(opts, "--together") {
-            s.demo = Some(demo::together::scene());
-        }
+        demo::more::join(s, opts);
     }
 }

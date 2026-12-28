@@ -13,7 +13,7 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::always(|demo, s, beat| demo.fall(s, beat.second)), by_hand: false, reload_at: None, arrive: None, beside: None };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::always(|demo, s, beat| demo.fall(s, beat.second)), by_hand: false, after: None, arrive: None, beside: None };
         demo.raise(s);
         demo
     }
