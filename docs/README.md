@@ -86,7 +86,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [libimage API](libimage-api.md) · [libfont API](libfont-api.md) · [librender API](librender-api.md)
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
 - [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libpdf API](libpdf-api.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md) · [libtpm](libtpm.md)
-- [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md)
+- [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md) · [Recording](capture.md)
 - [CPU scheduling and power profiles](scheduler-power-management.md)
 - [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
 

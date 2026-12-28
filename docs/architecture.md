@@ -167,6 +167,7 @@ cleanup, `python3 tests/source_structure.py --shorten` makes the list shorter.
 | add a driver | [Drivers](wiki/Drivers.md) |
 | add a system call | `kernel/src/syscall/defs.rs` (number), `mod.rs` (dispatch), `handlers/` (code), [`table.rs`](../kernel/src/syscall/table.rs) (name), [reference](syscalls.md) |
 | change how programs of another system run | [Programs from other systems](#programs-from-other-systems) |
+| change how programs record sound, camera or screen | [Recording](capture.md) |
 
 ---
 

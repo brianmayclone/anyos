@@ -82,7 +82,7 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 | **notifyd** | `/System/notifyd` | Notification daemon — renders iOS-style notification banners (top-right, always-on-top) |
 | **netmon** | `/System/netmon` | Network monitoring |
 | **btmon** | `/System/btmon` | Bluetooth menu with adapter status and user-initiated classic discovery |
-| **audiomon** | `/System/audiomon` | Audio monitoring service |
+| **audiomon** | `/System/audiomon` | Volume in the menu bar. Asks before a program [records](capture.md) and shows that it does |
 | **storekeeper** | `/System/storekeeper` | Keeps the catalogs of the App Store and installed Android apps current, see [App Store](app-store.md#android-apps-stay-current). Each source is one entry in `system/compositor/storekeeper/src/source.rs` |
 | **searchd** | `/System/bin/searchd` | Keeps the index for the search for files, with the rights of the user |
 | **axe keep** | `/System/bin/axe` | Runs the services that all Android apps share, and starts a closed app when a message for it arrives. After signing in it ends at once unless the user allowed messages. See [AXE](axe/README.md) |
