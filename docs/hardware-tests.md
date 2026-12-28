@@ -23,7 +23,7 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
 
-With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. No monitor was connected, so nobody saw the picture.
+With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. In one more start a test program signed in over VNC on the computer itself. The desktop is right at 1920x1080 in the pictures it saved, copied by the card. No monitor was connected, so nothing is known about a real screen.
 
 - **Device ID** `8086:1912` (PCI)
 - **Owner** Rented computer
