@@ -143,7 +143,6 @@ size 1700 apps/anymail/src/compose_win.rs
 size 3700 apps/anymail/src/main.rs
 size 1700 apps/anysonar/src/page_drives.rs
 size 3200 apps/anyzilla/src/main.rs
-size 3700 apps/diff/src/main.rs
 size 2000 apps/gldemo/src/main.rs
 size 1800 apps/mdview/src/main.rs
 size 2300 apps/surf/src/http.rs
