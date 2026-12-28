@@ -1997,7 +1997,15 @@ fn poll_controller(index: usize, boot: bool) {
         };
         let number = base + port + 1;
         if unplug {
-            crate::serial_verbose_println!("  xHCI: disconnect port {}", number);
+            // Tells a pulled device from one that dropped off by itself.
+            let why = if !connected {
+                "device is gone"
+            } else if changes & PORTSC_CSC != 0 {
+                "connection was interrupted"
+            } else {
+                "port switched itself off"
+            };
+            crate::serial_println!("  xHCI: disconnect port {}: {}, status {:08x}", number, why, state);
             super::hub::disconnect(number, ControllerType::Xhci);
             detach(number);
             super::cdc_acm::disconnect(number, ControllerType::Xhci);
