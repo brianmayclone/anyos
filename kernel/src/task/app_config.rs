@@ -53,8 +53,8 @@ impl AppConfig {
     }
 
     /// The identifier of the app in the bundle at `path`, see `app_id`.
-    pub fn app_id(&self, path: &str, folder: &str) -> String {
-        super::app_id::of(path, self.id.as_deref().unwrap_or(folder))
+    pub fn app_id(&self, path: &str) -> String {
+        super::app_id::of(path, self.id.as_deref())
     }
 }
 

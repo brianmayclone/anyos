@@ -786,6 +786,9 @@ pub(super) fn load_and_run_with_args_x86_64(
             return Err(err);
         }
     };
+    // Loaded and named by the same path. A link that has just been put there
+    // would lead somewhere else the next time.
+    let load_path = crate::task::app_id::real_path(&load_path);
 
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(&load_path) {
         if !crate::fs::permissions::check_permission(
@@ -875,13 +878,13 @@ pub(super) fn load_and_run_with_args_x86_64(
 
     let name = package.map_or(name, |(package, _, _)| package);
     // The host of an app is the same for all of them.
-    let place = crate::task::app_id::real_path(&if let Some(place) = mac_place {
+    let place = if let Some(place) = mac_place {
         place
     } else if android {
         alloc::format!("{load_path}/{name}")
     } else {
         load_path.clone()
-    });
+    };
     let tid = crate::task::scheduler::spawn_blocked(user_thread_trampoline, 100, name);
     if tid == 0 {
         crate::memory::vma::destroy_process(pd_phys);
@@ -927,7 +930,7 @@ pub(super) fn load_and_run_with_args_x86_64(
         parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
-    crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_place(&place));
+    crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_loaded(&place));
     crate::task::scheduler::set_thread_origin(tid, place.into());
 
     let uid = crate::task::scheduler::current_thread_uid();
@@ -1077,7 +1080,7 @@ pub fn exec_current_linux_process(
     let exe = load_path.strip_prefix(linux_rootfs).unwrap_or(&load_path);
     crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
     if let Some(place) = place {
-        crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_place(&place));
+        crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_loaded(&place));
         crate::task::scheduler::set_thread_origin(tid, place.into());
     }
     crate::task::scheduler::set_thread_linux_fs_base(tid, 0);

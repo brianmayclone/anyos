@@ -59,9 +59,9 @@ impl Asker {
         let whole = app.map_or(file, |end| &file[..end]);
         let (folder, name) = whole.rsplit_once('/').unwrap_or(("", whole));
         let name = String::from(name.strip_suffix(".app").unwrap_or(name));
-        let place = if abi.is_linux() && folder.starts_with(LINUX) {
-            format!("Linux {}/", &folder[LINUX.len()..])
-        } else if let Some(inside) = folder.get(WINDOWS.len()..).filter(|_| folder[..WINDOWS.len()].eq_ignore_ascii_case(WINDOWS)) {
+        let place = if let Some(inside) = below(folder, LINUX).filter(|_| abi.is_linux()) {
+            format!("Linux {inside}/")
+        } else if let Some(inside) = below(folder, WINDOWS) {
             format!("Windows C:{}\\", inside.replace('/', "\\"))
         } else if vfs::fixed_place(file) {
             String::new()
@@ -82,6 +82,12 @@ impl Asker {
             out[..n].copy_from_slice(&text.as_bytes()[..n]);
         }
     }
+}
+
+/// The part of `folder` behind `root`, if it is that folder or lies in it.
+fn below<'a>(folder: &'a str, root: &str) -> Option<&'a str> {
+    let (start, rest) = (folder.get(..root.len())?, folder.get(root.len()..)?);
+    (start.eq_ignore_ascii_case(root) && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
 }
 
 /// The program of the calling process in one line, for questions with less
@@ -107,6 +113,9 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         ("/tmp/Settings", AnyOs, "Settings", "/tmp/"),
         ("/System/var/lxe/rootfs/usr/bin/obs", LinuxX86_64, "obs", "Linux /usr/bin/"),
         ("/System/var/wxe/drive_c/Program Files/obs/obs64.exe", WindowsX86_64, "obs64.exe", "Windows C:\\Program Files\\obs\\"),
+        ("/system/var/wxe/Drive_C/a.exe", WindowsX86_64, "a.exe", "Windows C:\\"),
+        ("/System/var/wxe/drive_cX/a.exe", WindowsX86_64, "a.exe", "/System/var/wxe/drive_cX/"),
+        ("/System/var/lxe/rootfs2/a", LinuxX86_64, "a", "/System/var/lxe/rootfs2/"),
         ("/Applications/OBS.app/Contents/MacOS/OBS", MacX86_64, "OBS", ""),
         ("/Users/a/OBS.app/Contents/Helper.app/Contents/MacOS/h", MacX86_64, "OBS", "/Users/a/"),
     ] {

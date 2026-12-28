@@ -207,6 +207,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // Begins a process group, see `console_events`.
     new_group: bool,
 ) -> Result<u32, &'static str> {
+    // The program, its libraries and its identifier come from one place. A
+    // link could lead elsewhere between two of them.
+    let path = &*crate::task::app_id::real_path(path);
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
             uid,
@@ -392,9 +395,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // Another account does not get what the creator may do with the system.
     let caps = if account.is_some() { caps & !crate::task::capabilities::CAP_OF_THE_SYSTEM } else { caps };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
-    let place = crate::task::app_id::real_path(path);
-    crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_place(&place));
-    crate::task::scheduler::set_thread_origin(tid, place.into());
+    crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_loaded(path));
+    crate::task::scheduler::set_thread_origin(tid, path.into());
 
     // As on Windows, a thread that runs as a caller starts programs of its
     // own process.

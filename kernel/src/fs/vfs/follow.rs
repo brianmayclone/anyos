@@ -31,6 +31,14 @@ pub(crate) fn name(path: &str) -> Result<String, FsError> {
     resolve(path, false)
 }
 
+/// How much of `path` names the volume, whose links cannot lead out of it.
+pub(crate) fn volume_start(path: &str) -> usize {
+    if !matches!(tmpfs::route(path), tmpfs::Route::Native) {
+        return 0;
+    }
+    vfs_lock().as_ref().and_then(|vfs| links::volume(vfs, path)).map_or(0, |(mount, _)| mount.len())
+}
+
 fn resolve(path: &str, last: bool) -> Result<String, FsError> {
     let unchanged = || Ok(String::from(path));
     if scheduler::current_thread_abi() != AbiPersonality::AnyOs || !matches!(tmpfs::route(path), tmpfs::Route::Native) {

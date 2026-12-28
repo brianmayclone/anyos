@@ -72,7 +72,7 @@ fn mac_program_in(cwd: &str, argv: &mut Vec<String>, envp: &[String]) -> String 
     argv[3] = crate::task::app_id::real_path(&whole(&argv[3]));
     // With other libraries it is not the program that decides what happens.
     let libraries = envp.iter().find_map(|e| e.strip_prefix("MXE_ROOT="));
-    libraries.map_or_else(|| argv[3].clone(), whole)
+    libraries.map_or_else(|| argv[3].clone(), |folder| crate::task::app_id::real_path(&whole(folder)))
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "kunit"))]
@@ -87,7 +87,7 @@ pub(crate) fn test_mac_program(ctx: &mut crate::kunit::TestContext) {
         (&["h", "../a/./tool"], "", own, own),
         (&["h", good], "MXE_ROOT=/Users/a/lib", "/Users/a/lib", good),
         (&["h", good], "MXE_ROOT=lib", "/Users/a/lib", good),
-        (&["h", good], "MXE_ROOT=", "/Users/a/", good),
+        (&["h", good], "MXE_ROOT=", "/Users/a", good),
     ] {
         let mut argv: Vec<String> = words.iter().map(|w| (*w).into()).collect();
         let found = mac_program_in("/Users/a", &mut argv, &[env.into()]);

@@ -809,6 +809,14 @@ fn allowed_unit(unit: u16) -> u16 {
     }
 }
 
+/// The same text for all spellings of a path that mean the same file here.
+pub(crate) fn one_spelling(path: &str) -> alloc::string::String {
+    path.chars().map(|c| {
+        let plain = u16::try_from(c as u32).ok().and_then(|unit| char::from_u32(plain_unit(unit).into()));
+        plain.unwrap_or(c).to_ascii_lowercase()
+    }).collect()
+}
+
 fn plain_unit(unit: u16) -> u16 {
     let plain = unit & 0xFFF;
     if unit & 0xF000 == 0xF000 && allowed_unit(plain) == unit { plain } else { unit }

@@ -37,6 +37,7 @@ mod unplug;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod follow;
+pub(crate) use follow::volume_start;
 pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;

@@ -14,43 +14,85 @@
 //! for those programs is where they are, see `of_place`.
 use crate::crypto::sha256::sha256_hex;
 use crate::fs::vfs;
-use alloc::{format, string::String};
+use alloc::{string::String, vec::Vec};
 
 /// What fits into `Thread::app_id`, which ends with a 0.
 const MOST: usize = 63;
 const DIGITS: usize = 32;
 
-/// The identifier of a bundle or of a single program at `path`, which calls
-/// itself `name`.
-pub fn of(path: &str, name: &str) -> String {
-    if vfs::fixed_place(path) { declared(name) } else { of_place(path) }
+/// The identifier of a bundle or of a single program at `path`, a path without
+/// links. `id` is what a bundle calls itself, others have the name of the file.
+pub fn of(path: &str, id: Option<&str>) -> String {
+    if !vfs::fixed_place(path) {
+        return of_loaded(&vfs::path::normalize_path(path));
+    }
+    match id {
+        Some(id) => declared(id),
+        None => {
+            let name = name_on_disk(path);
+            declared(name.strip_suffix(".app").unwrap_or(&name))
+        }
+    }
 }
 
-/// The identifier of whatever is at `path`, however it calls itself. Programs
-/// of other systems always have this one.
+/// The name of a file as its folder has it, however the caller wrote it.
+fn name_on_disk(path: &str) -> String {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    // Most starts are from there, and these names have no capital letters.
+    if folder == "/System/bin" && !name.bytes().any(|b| b.is_ascii_uppercase()) {
+        return name.into();
+    }
+    let all = vfs::read_dir(if folder.is_empty() { "/" } else { folder }).unwrap_or_default();
+    all.into_iter().find(|entry| entry.name.eq_ignore_ascii_case(name)).map_or_else(|| name.into(), |entry| entry.name)
+}
+
+/// The identifier of whatever is at `path`, however it calls itself.
 pub fn of_place(path: &str) -> String {
-    let path = real_path(path);
+    of_loaded(&real_path(path))
+}
+
+/// The same for a program that was loaded with this path. It does not follow
+/// links again: they could lead to another program by now. Programs of other
+/// systems always have this identifier.
+pub fn of_loaded(path: &str) -> String {
+    let path = one_spelling(path);
     let name = path.rsplit('/').next().unwrap_or("");
     made(name.strip_suffix(".app").unwrap_or(name), "~~", &path)
 }
 
-/// Without links, as far as the path exists.
+/// The disk does not tell capital from small letters, so all spellings are one
+/// file. Volumes in memory do.
+fn one_spelling(path: &str) -> String {
+    if vfs::tmpfs::volume(path).is_some() { path.into() } else { crate::fs::exfat::one_spelling(path) }
+}
+
+/// Without links, as far as the path exists. Whoever loads a program does it
+/// with the result of this: a link could lead elsewhere a moment later.
 pub fn real_path(path: &str) -> String {
-    let mut path = vfs::path::normalize_path(path);
-    let (mut end, mut links) = (0, 0);
-    while end < path.len() {
-        end = path[end + 1..].find('/').map_or(path.len(), |at| end + 1 + at);
-        let Ok(target) = vfs::readlink(&path[..end]) else { continue };
-        links += 1;
-        if links > 16 {
-            break;
+    let parts = |path: &str| path.split('/').filter(|part| !matches!(*part, "" | ".")).rev().map(String::from).collect::<Vec<_>>();
+    // What is left, the next part at the end.
+    let mut left = parts(&vfs::path::normalize_path(path));
+    let (mut real, mut links) = (String::new(), 0);
+    while let Some(part) = left.pop() {
+        let folder = real.len();
+        if part == ".." {
+            // Only from links. The step goes back from where they led.
+            real.truncate(real.rfind('/').unwrap_or(0).max(vfs::volume_start(&real)));
+            continue;
         }
-        let folder = &path[..path[..end].rfind('/').unwrap_or(0)];
-        let target = if target.starts_with('/') { target } else { format!("{folder}/{target}") };
-        path = vfs::path::normalize_path(&format!("{target}{}", &path[end..]));
-        end = 0;
+        real.push('/');
+        real.push_str(&part);
+        // In a circle the rest stays as it is, and nothing can be loaded.
+        if links == 16 {
+            continue;
+        }
+        let Ok(target) = vfs::readlink(&real) else { continue };
+        links += 1;
+        // On another volume, an absolute one starts at the root of that volume.
+        real.truncate(if target.starts_with('/') { vfs::volume_start(&real) } else { folder });
+        left.extend(parts(&target));
     }
-    path
+    if real.is_empty() { "/".into() } else { real }
 }
 
 /// The identifier for what a bundle calls itself.
@@ -106,14 +148,21 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(declared(long) != declared(&other), "long ones that begin alike stay apart");
     ctx.expect_true(declared("My App") != declared("My_App") && declared("a b") != declared("a\tb"), "no two names meet");
     let (one, two) = ("/Users/a/One.app", "/Users/b/One.app");
-    ctx.expect_true(of("/Applications/One.app", "org.example.one") == "org.example.one", "the system vouches for its folders");
-    ctx.expect_true(of("/System/bin/vncd", "vncd") == "vncd", "also for single programs");
+    let said = Some("org.example.one");
+    ctx.expect_true(of("/Applications/One.app", said) == "org.example.one", "the system vouches for its folders");
+    ctx.expect_true(of("/Applications/One.app", None) == "One", "a bundle without an identifier has its name");
+    ctx.expect_true(of("/System/bin/vncd", None) == "vncd", "also for single programs");
     for path in [one, "/tmp/One.app", "/System/shared/One.app", "/System/var/lxe/rootfs/home/a/vncd", "/Applications/../Users/a/One.app"] {
-        let id = of(path, "org.example.one");
+        let id = of(path, said);
         ctx.expect_true(id != "org.example.one" && id.len() <= MOST && known(&id) == id, path);
     }
-    ctx.expect_true(of(one, "x") == of("/Users/./a//One.app", "y") && of(one, "x") == known(one), "one place, one identifier");
-    ctx.expect_true(of(one, "x") != of(two, "x"), "two places, two identifiers");
+    ctx.expect_true(of(one, said) == of("/Users/./a//One.app", None) && of(one, said) == known(one), "one place, one identifier");
+    ctx.expect_true(of(one, said) != of(two, said), "two places, two identifiers");
+    let windows = "/System/var/wxe/drive_c/Program Files/One/one.exe";
+    for path in ["/system/var/wxe/DRIVE_C/program files/ONE/One.EXE", "/System/var/wxe/drive_c/Program Files/one/one.exe"] {
+        ctx.expect_true(of_place(path) == of_place(windows), "however it is written, it is the same file");
+    }
+    ctx.expect_true(of_place("/Users/a/x:y") == of_place("/Users/a/x\u{F03A}y"), "also with what the disk writes instead");
     ctx.expect_true(declared(one) != known(one), "nobody can declare a place");
     for text in ["../x~00000000000000000000000000000000", "x~../../../../../../../../../../../ab", "x~0"] {
         ctx.expect_true(known(text) != text, "what only looks like one of these is converted");
