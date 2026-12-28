@@ -215,6 +215,7 @@ IMPORTS = {
             GdipSetInterpolationMode GdipDrawImageRectRectI GdipDrawImagePointsI
             GdipImageRotateFlip GdipGetImageWidth GdipGetImageHeight
             GdipGetImageRawFormat GdipDrawImageRectI GdipRecordMetafileI GdipGetHemfFromMetafile GdipGetMetafileHeaderFromEmf
+            GdipRecordMetafileStreamI GdipCreateMetafileFromStream GdipTranslateWorldTransform
             GdipGetImageEncoders GdipGetImageEncodersSize GdipSaveImageToFile GdipLoadImageFromFile
             GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 GdipGetImageGraphicsContext
             GdipGraphicsClear GdipBitmapGetPixel GdipCreateSolidFill GdipCreatePen1 GdipFillRectangleI

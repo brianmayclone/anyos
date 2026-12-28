@@ -231,6 +231,36 @@ API int GdipDrawImageRectI(void *, void *, int, int, int, int);
 API int GdipRecordMetafileI(void *, int, const int *, int, const uint16_t *, void **);
 API int GdipGetHemfFromMetafile(void *, void **);
 API int GdipGetMetafileHeaderFromEmf(void *, U *);
+API int GdipRecordMetafileStreamI(Stream *, void *, int, const int *, int, const uint16_t *, void **);
+API int GdipCreateMetafileFromStream(Stream *, void **);
+API int GdipTranslateWorldTransform(void *, float, float, int);
+
+static void stream_graphics(void *dc, U *dst, const int *frame) {
+    Stream *stream;
+    void *meta, *g, *other = 0, *brush, *back, *emf = 0;
+    uint64_t bytes;
+    U header[64] = {0};
+    CHECK(400, !CreateStreamOnHGlobal(0, 1, &stream));
+    CHECK(401, !GdipRecordMetafileStreamI(stream, dc, 5, frame, 2, L"stream", &meta));
+    CHECK(402, !GdipGetImageGraphicsContext(meta, &g));
+    CHECK(403, GdipGetImageGraphicsContext(meta, &other) == 4 && !other);
+    CHECK(404, GdipGetHemfFromMetafile(meta, &emf) != 0 && !emf);
+    CHECK(405, !GdipCreateSolidFill(0xff00ff00, &brush));
+    CHECK(406, !GdipFillRectangleI(g, brush, 6, 8, 18, 18));
+    CHECK(407, !GdipTranslateWorldTransform(g, 50, 0, 1));
+    CHECK(408, !GdipFillRectangleI(g, brush, 6, 8, 18, 18) && !GdipDeleteBrush(brush));
+    CHECK(409, !GdipDeleteGraphics(g) && !GdipDisposeImage(meta));
+    CHECK(410, !stream->v->seek(stream, 0, 1, &bytes) && bytes > 108);
+    CHECK(411, !stream->v->seek(stream, 0, 0, 0) && !GdipCreateMetafileFromStream(stream, &back));
+    CHECK(412, !stream->v->release(stream));
+    CHECK(413, !GdipGetHemfFromMetafile(back, &emf) && !GdipDisposeImage(back));
+    CHECK(414, !GdipGetMetafileHeaderFromEmf(emf, header) && header[0] == 5 && header[1] == bytes);
+    for (int i = 0; i < W * H; ++i) dst[i] = 0xffffff;
+    CHECK(415, PlayEnhMetaFile(dc, emf, frame) && DeleteEnhMetaFile(emf));
+    CHECK(416, (dst[16 * W + 14] & 0xffffff) == 0x00ff00 && dst[16 * W + 36] == 0xffffff);
+    CHECK(417, (dst[16 * W + 64] & 0xffffff) == 0x00ff00);
+}
+
 API void *CreateDCW(const uint16_t *, const uint16_t *, void *, void *);
 API int GetDeviceCaps(void *, int);
 API int StartDocW(void *, const void *);
@@ -328,6 +358,7 @@ static void metafile(void) {
         }
         CHECK(147, DeleteEnhMetaFile(emf) && !GdipDisposeImage(meta));
     }
+    stream_graphics(dc, bits, frame);
     print_page(dc, bits, frame);
     CHECK(148, SelectObject(dc, old) == bitmap && DeleteObject(bitmap) && DeleteDC(dc));
 }

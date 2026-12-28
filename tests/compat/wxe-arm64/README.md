@@ -191,6 +191,12 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The Graphics recording probe writes EMF+ Dual to a memory IStream. It
+checks exclusive recording access and rejects early handle extraction.
+After closing Graphics and disposing the original image, it reloads the
+stream and plays the GDI records into a DIB. Two separated fills verify
+the translation and the untouched gap.
+
 The matrix probe scales and translates linear and path-gradient brushes,
 then verifies their colors after deleting the source matrix. It compares
 translated DrawString pixels with the original for both bitmap and private
