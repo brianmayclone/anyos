@@ -246,7 +246,7 @@ size 2700 libs/liblxecore/src/package.rs
 size 1700 libs/libterminal/src/lib.rs
 size 2200 libs/libwebview/src/dom.rs
 size 1600 libs/libwebview/src/html.rs
-size 6200 libs/libwebview/src/js/element.rs
+size 2400 libs/libwebview/src/js/element.rs
 size 1800 libs/libwebview/src/js/element/components.rs
 size 3100 libs/libwebview/src/js/mod.rs
 size 1800 libs/libwebview/src/js/selector.rs
