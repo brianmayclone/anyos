@@ -4305,9 +4305,10 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.",
+    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.",
     "source": "drivers/usb/xhci.rs",
     "evidence": [
+      "tests/drivers/usb_shy.py",
       "tests/drivers/xhci_legacy.rs",
       "tests/power/README.md",
       "tests/drivers/fat_sticks.py"

@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **USB devices are addressed in the same order as on Windows.** Some devices only answer when they are asked this way. The installer keeps looking for its USB stick, and if it still does not find it, its message names the step that failed. Whether this helps on the computers where the stick was not found is not confirmed yet.
 - **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.
 - **Microsoft Excel can open workbooks through its Browse button.** Before, it stopped responding. Creating a blank workbook still does nothing without a signed-in account.
 - **File dialogs understand a typed folder or path.** A folder opens, a full path is used as it is, and a folder that does not exist gives a message instead of a file in the wrong place.

@@ -172,6 +172,12 @@ impl Controllers {
             .ok_or("xHCI: USB address exhausted")
     }
 
+    /// For a slot that is given up at once. Other controllers count through
+    /// the addresses only once, so this must not use one up.
+    fn spare_address(&self) -> ResultHC<u8> {
+        (1..=127).rev().find(|&a| self.ports[a as usize] == 0).ok_or("xHCI: USB address exhausted")
+    }
+
     fn stream_owner(&mut self, attachment: u64) -> Option<&mut XhciController> {
         self.hosts.iter_mut().find(|c| !c.halted && c.slots.iter()
             .any(|s| s.addr != 0 && s.attachment == attachment))
@@ -208,6 +214,21 @@ const NO_ANSWER: &str = "xHCI: device does not answer";
 /// Time for a device to take its new address. USB 2.0 section 9.2.6.3 grants
 /// 2 ms, many need more.
 const ADDRESS_MS: u32 = 10;
+/// Time for a device after a reset of its port. USB 2.0 section 7.1.7.5 grants
+/// 10 ms, Linux waits this long.
+pub(super) const RECOVERY_MS: u32 = 50;
+
+/// Why a device in a port does not work
+#[derive(Clone, Copy)]
+struct Trouble {
+    reason: &'static str,
+    /// What it was asked
+    step: &'static str,
+    /// Its answer to the first question at address zero
+    hello: &'static str,
+    /// The port at that moment
+    status: u32,
+}
 
 /// Controller-owned memory. CPU accesses go through the higher-half direct
 /// map, including when a user process issues a filesystem call.
@@ -332,6 +353,8 @@ struct Slot {
     psi: u32,
     hub_ports: u8,
     think: u8,
+    /// Of the control endpoint
+    packet: u16,
     context: Page,
     endpoints: [Option<Ring>; 32],
 }
@@ -360,7 +383,11 @@ struct XhciController {
     /// Warm resets of a stuck port since a device last worked there
     revived: [u8; 32],
     /// Why the last attempt on a port failed
-    trouble: [Option<&'static str>; 32],
+    trouble: [Option<Trouble>; 32],
+    step: &'static str,
+    hello: &'static str,
+    /// Bit n: port n is the USB 3 half of a connector
+    super_speed: u32,
     halted: bool,
     asleep: bool,
     streams: bool,
@@ -418,6 +445,9 @@ impl XhciController {
             ports: [RootPort::Empty; 32],
             revived: [0; 32],
             trouble: [None; 32],
+            step: "",
+            hello: "",
+            super_speed: 0,
             halted: false,
             asleep: false,
             streams,
@@ -823,10 +853,14 @@ impl XhciController {
     }
 
     /// A slot for a new device. `silent` leaves the device at address zero.
-    fn address(&mut self, path: Path, psi: u32, addr: u8, silent: bool) -> ResultHC<(usize, UsbSpeed, u16)> {
+    /// `known` is the packet size that it already named.
+    fn address(&mut self, path: Path, psi: u32, addr: u8, silent: bool, known: Option<u16>) -> ResultHC<(usize, UsbSpeed, u16)> {
+        self.step = "address";
         let (speed, initial) = match psi {
             PSI_LOW => (UsbSpeed::Low, 8),
-            PSI_FULL => (UsbSpeed::Full, 8),
+            // Some devices send their whole description, however little was
+            // asked for. That is an error with a size below the real one.
+            PSI_FULL => (UsbSpeed::Full, known.unwrap_or(64)),
             PSI_HIGH => (UsbSpeed::High, 64),
             PSI_SUPER..=15 => (UsbSpeed::Super, 512),
             _ => return Err("xHCI: unknown port speed"),
@@ -852,6 +886,7 @@ impl XhciController {
             psi,
             hub_ports: 0,
             think: 0,
+            packet: initial,
             context,
             endpoints,
         });
@@ -867,23 +902,43 @@ impl XhciController {
         Ok((idx, speed, initial))
     }
 
-    /// Some devices only know hosts that first ask for 64 bytes of the
-    /// descriptor at address zero and then reset the port again, as Windows and
-    /// Linux do. The answer does not matter. The caller resets the port.
-    fn greet(&mut self, path: Path, psi: u32, addr: u8) {
+    /// Windows and Linux first ask for 64 bytes of the description at address
+    /// zero, whatever its real length, and then reset the port again. Many
+    /// devices were never tried with anything else. Returns the packet size of
+    /// the control endpoint. The caller resets the port in any case.
+    fn greet(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<u16> {
         if self.halted || self.slots.iter().any(|s| s.path == path) {
-            return;
+            return Err("xHCI: unavailable route");
         }
-        if let Ok((idx, ..)) = self.address(path, psi, addr, true) {
-            let _ = self.control(idx, &SetupPacket {
-                bm_request_type: DIR_DEVICE_TO_HOST,
-                b_request: REQ_GET_DESCRIPTOR,
-                w_value: DESC_DEVICE,
-                w_index: 0,
-                w_length: 64,
-            });
-        }
+        let result = self.first_question(path, psi, addr);
+        self.hello = result.err().unwrap_or("answered");
         self.drop_slot(path);
+        result
+    }
+
+    fn first_question(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<u16> {
+        let (idx, ..) = self.address(path, psi, addr, true, None)?;
+        let setup = SetupPacket {
+            bm_request_type: DIR_DEVICE_TO_HOST,
+            b_request: REQ_GET_DESCRIPTOR,
+            w_value: DESC_DEVICE,
+            w_index: 0,
+            w_length: 64,
+        };
+        let mut last = NO_ANSWER;
+        for _ in 0..3 {
+            match self.control(idx, &setup).map(|d| link::packet_size(psi, d)) {
+                Ok(Some(size)) => return Ok(size),
+                Ok(None) => last = "xHCI: invalid USB descriptor",
+                Err(error) => last = error,
+            }
+            // A timeout takes the slot away.
+            if !self.slots.iter().any(|s| s.path == path && s.addr != 0) {
+                break;
+            }
+            delay_ms(ADDRESS_MS);
+        }
+        Err(last)
     }
 
     fn drop_slot(&mut self, path: Path) {
@@ -892,29 +947,29 @@ impl XhciController {
         }
     }
 
-    /// The first question to a device. It may still be busy with its address.
-    fn first_descriptor(&mut self, idx: usize) -> ResultHC<[u8; 8]> {
+    /// Ask again while it does not answer. It may still be busy with its address.
+    fn patient_descriptor(&mut self, idx: usize, length: u16) -> ResultHC<Vec<u8>> {
         for _ in 0..2 {
-            match self.descriptor(idx, DESC_DEVICE, 8) {
-                Err(NO_ANSWER) => crate::arch::x86::pit::delay_ms(ADDRESS_MS),
-                other => return other.map(|d| d[..8].try_into().unwrap()),
+            match self.descriptor(idx, DESC_DEVICE, length) {
+                Err(NO_ANSWER) => delay_ms(ADDRESS_MS),
+                other => return other.map(<[u8]>::to_vec),
             }
         }
-        self.descriptor(idx, DESC_DEVICE, 8).map(|d| d[..8].try_into().unwrap())
+        self.descriptor(idx, DESC_DEVICE, length).map(<[u8]>::to_vec)
     }
 
-    fn enumerate(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<UsbDevice> {
-        let (idx, speed, initial) = self.address(path, psi, addr, false)?;
+    fn enumerate(&mut self, path: Path, psi: u32, addr: u8, known: Option<u16>) -> ResultHC<UsbDevice> {
+        let (idx, speed, initial) = self.address(path, psi, addr, false, known)?;
         let (id, port) = (self.slots[idx].id, self.slots[idx].port);
-        crate::arch::x86::pit::delay_ms(ADDRESS_MS);
+        delay_ms(ADDRESS_MS);
 
-        let head = self.first_descriptor(idx)?;
-        let mps = match (speed, head[7]) {
-            (UsbSpeed::Super, 9) => 512,
-            (UsbSpeed::High, 64) => 64,
-            (UsbSpeed::Low, 8) => 8,
-            (UsbSpeed::Full, n @ (8 | 16 | 32 | 64)) => n as u16,
-            _ => return Err("xHCI: invalid control packet size"),
+        let mps = match known {
+            Some(_) => initial,
+            None => {
+                self.step = "packet size";
+                let head = self.patient_descriptor(idx, 8)?;
+                link::packet_size(psi, &head).ok_or("xHCI: invalid control packet size")?
+            }
         };
         if mps != initial {
             self.input.clear();
@@ -922,8 +977,11 @@ impl XhciController {
             self.endpoint_input(idx, 1, 4, mps);
             self.command(TRB_EVALUATE_CONTEXT, id, self.input.0)?;
         }
-        let raw = self.descriptor(idx, DESC_DEVICE, 18)?;
+        self.slots[idx].packet = mps;
+        self.step = "description";
+        let raw = self.patient_descriptor(idx, 18)?;
         let desc = unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const DeviceDescriptor) };
+        self.step = "configuration";
         let mut config_raw = self.configuration(idx, 0)?;
         let mut interfaces = parse_config(&config_raw);
         // Some USB network functions put RNDIS first and CDC Ethernet in a
@@ -968,7 +1026,9 @@ impl XhciController {
         } else {
             None
         };
+        self.step = "endpoints";
         self.configure_endpoints(idx, psi, &interfaces, uas)?;
+        self.step = "start";
         self.control(
             idx,
             &SetupPacket {
@@ -1046,34 +1106,48 @@ pub(super) fn configure_hub(addr: u8, ports: u8, think: u8) -> ResultHC<u8> {
     Ok(depth)
 }
 
-pub(super) fn downstream(parent: u8, port: u8, speed: UsbSpeed) -> ResultHC<UsbDevice> {
+/// The first question to a device behind a hub, see `greet`.
+pub(super) fn greet_downstream(parent: u8, port: u8, speed: UsbSpeed) -> ResultHC<u16> {
+    let mut guard = XHCI_CTRL.lock();
+    let addr = guard.spare_address()?;
+    let ctrl = guard.owner_mut(parent).ok_or("xHCI not initialized")?;
+    let (path, psi) = ctrl.child(parent, port, speed)?;
+    ctrl.greet(path, psi, addr)
+}
+
+pub(super) fn downstream(parent: u8, port: u8, speed: UsbSpeed, known: Option<u16>) -> ResultHC<UsbDevice> {
     let mut guard = XHCI_CTRL.lock();
     let addr = guard.new_address()?;
     let ctrl = guard.owner_mut(parent).ok_or("xHCI not initialized")?;
-    let hub = &ctrl.slots[ctrl.slot(parent)?];
-    if port > hub.hub_ports || (hub.psi >= PSI_SUPER) != (speed == UsbSpeed::Super) {
-        return Err("xHCI: invalid downstream port or speed");
-    }
-    let tt = (hub.psi == PSI_HIGH && matches!(speed, UsbSpeed::Low | UsbSpeed::Full))
-        .then_some(hub.id);
-    let path = hub.path.child(port, tt).ok_or("xHCI: invalid route")?;
-    let psi = match speed {
-        UsbSpeed::Low => PSI_LOW,
-        UsbSpeed::Full => PSI_FULL,
-        UsbSpeed::High => PSI_HIGH,
-        UsbSpeed::Super => PSI_SUPER,
-    };
-    let dev = ctrl.attach(path, psi, addr)?;
+    let (path, psi) = ctrl.child(parent, port, speed)?;
+    let dev = ctrl.attach(path, psi, addr, known)?;
     guard.ports[addr as usize] = dev.port;
     Ok(dev)
 }
 
 impl XhciController {
-    fn attach(&mut self, path: Path, psi: u32, addr: u8) -> ResultHC<UsbDevice> {
+    fn child(&self, parent: u8, port: u8, speed: UsbSpeed) -> ResultHC<(Path, u32)> {
+        let hub = &self.slots[self.slot(parent)?];
+        if port > hub.hub_ports || (hub.psi >= PSI_SUPER) != (speed == UsbSpeed::Super) {
+            return Err("xHCI: invalid downstream port or speed");
+        }
+        let tt = (hub.psi == PSI_HIGH && matches!(speed, UsbSpeed::Low | UsbSpeed::Full))
+            .then_some(hub.id);
+        let path = hub.path.child(port, tt).ok_or("xHCI: invalid route")?;
+        let psi = match speed {
+            UsbSpeed::Low => PSI_LOW,
+            UsbSpeed::Full => PSI_FULL,
+            UsbSpeed::High => PSI_HIGH,
+            UsbSpeed::Super => PSI_SUPER,
+        };
+        Ok((path, psi))
+    }
+
+    fn attach(&mut self, path: Path, psi: u32, addr: u8, known: Option<u16>) -> ResultHC<UsbDevice> {
         if self.halted || self.slots.iter().any(|s| s.path == path) {
             return Err("xHCI: unavailable route");
         }
-        let result = self.enumerate(path, psi, addr);
+        let result = self.enumerate(path, psi, addr, known);
         if result.is_err() {
             self.drop_slot(path);
         }
@@ -1441,12 +1515,8 @@ fn take_from_firmware(mmio_base: u64, hccparams1: u32) -> bool {
                 break;
             }
             if cap_id == 1 {
-                // Keep the optional notebook experiment scoped to K.
-                let mut suppress_smi = crate::boot::PROBE_PS2.load(Ordering::Relaxed);
-                if suppress_smi && cap_ptr + 8 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
-                    crate::serial_println!("  xHCI: legacy control outside MMIO window");
-                    suppress_smi = false;
-                }
+                // The firmware must not go on using the ports behind our back.
+                let suppress_smi = cap_ptr + 8 <= mmio_base + XHCI_MMIO_PAGES as u64 * 4096;
                 if cap & legacy::BIOS_OWNED != 0 {
                     crate::serial_verbose_println!("  xHCI: requesting BIOS hand-off");
                     wr32(cap_ptr, 0, cap | legacy::OS_OWNED);
@@ -1492,6 +1562,22 @@ fn take_from_firmware(mmio_base: u64, hccparams1: u32) -> bool {
         }
     }
     true
+}
+
+/// The ports of all USB 3 protocols (xHCI 7.2)
+fn super_speed_ports(mmio_base: u64, hccparams1: u32) -> u32 {
+    let mut at = hccparams1 >> 16 << 2;
+    let mut ports = 0;
+    for _ in 0..32 {
+        if at == 0 || at as usize + 12 > XHCI_MMIO_PAGES * 4096 {
+            break;
+        }
+        let head = rd32(mmio_base, at);
+        ports |= link::usb3_ports(head, rd32(mmio_base, at + 8));
+        let next = head >> 8 & 0xff;
+        at = if next == 0 { 0 } else { at + next * 4 };
+    }
+    ports
 }
 
 /// Stop the controller and forget all devices.
@@ -1614,6 +1700,7 @@ pub(crate) fn power_back() {
         let mut guard = XHCI_CTRL.lock();
         let old = &mut guard.hosts[index];
         fresh.base = base;
+        fresh.super_speed = old.super_speed;
         (fresh.bar, fresh.bdf, fresh.port_base) = (old.bar, old.bdf, old.port_base);
         // The poll thread sees new connections on ports that it knows as
         // occupied. It removes the old devices and adds what is there now.
@@ -1741,6 +1828,7 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         return false;
     }
     ctrl.base = mmio_base;
+    ctrl.super_speed = super_speed_ports(mmio_base, hccparams1);
     ctrl.bar = phys_base;
     ctrl.bdf = [pci.bus, pci.device, pci.function];
     ctrl.port_base = port_base as u8;
@@ -1774,7 +1862,7 @@ fn reset_port(op: u64, off: u32, warm: bool) -> u32 {
             break;
         }
     }
-    delay_ms(10);
+    delay_ms(RECOVERY_MS);
     let status = rd32(op, off);
     let done = status & (PORTSC_CSC | PORTSC_WRC | PORTSC_PRC | PORTSC_PEC);
     if done != 0 {
@@ -1793,20 +1881,35 @@ pub(crate) fn troubled(out: &mut dyn core::fmt::Write) -> core::fmt::Result {
         for port in 0..host.n_ports {
             let status = rd32(host.op_base, portsc_off(port));
             let reason = host.trouble[port as usize];
-            let speed = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
-            let empty = status & PORTSC_CCS == 0 && matches!(link::state(status), 0 | 4 | 5);
-            if reason.is_none() && (empty || matches!(host.ports[port as usize], RootPort::Bound)) {
-                continue;
+            let number = host.port_base + port + 1;
+            if let Some(t) = reason {
+                writeln!(out, "USB port {}: {} ({}), first {}, status {:08x} then {:08x}", number,
+                    t.reason.trim_start_matches("xHCI: "), t.step, t.hello.trim_start_matches("xHCI: "), t.status, status)?;
+            } else if status & PORTSC_CCS != 0 && !matches!(host.ports[port as usize], RootPort::Bound) {
+                writeln!(out, "USB port {}: no device found, status {:08x}", number, status)?;
             }
-            writeln!(out, "USB port {}: status {:08x}, speed {}, {}", host.port_base + port + 1,
-                status, speed, reason.unwrap_or("no device found"))?;
         }
+        // 5 waits for a device, 0 has one, 4 is switched off.
+        write!(out, "USB 3 links from port {}:", host.port_base as u32 + host.super_speed.trailing_zeros().min(32) + 1)?;
+        for port in (0..host.n_ports).filter(|p| host.super_speed & 1 << p != 0) {
+            write!(out, " {}", link::state(rd32(host.op_base, portsc_off(port))))?;
+        }
+        writeln!(out)?;
     }
     Ok(())
 }
 
+/// Start over on ports where a device did not work. For the installer, which
+/// has nothing else to do than to wait for its stick.
+pub(crate) fn try_again() {
+    for host in &mut XHCI_CTRL.lock().hosts {
+        host.ports.iter_mut().for_each(RootPort::try_again);
+        host.revived = [0; 32];
+    }
+}
+
 fn poll_controller(index: usize, boot: bool) {
-    let (op, ports, base) = {
+    let (op, ports, base, super_speed) = {
         let mut guard = XHCI_CTRL.lock();
         let Some(ctrl) = guard.hosts.get_mut(index) else {
             return;
@@ -1819,12 +1922,14 @@ fn poll_controller(index: usize, boot: bool) {
                 break;
             }
         }
-        (ctrl.op_base, ctrl.n_ports, ctrl.port_base)
+        (ctrl.op_base, ctrl.n_ports, ctrl.port_base, ctrl.super_speed)
     };
     for port in 0..ports {
         let off = portsc_off(port);
         let mut state = rd32(op, off);
-        if link::stuck(state) {
+        let usb3 = super_speed & 1 << port != 0;
+        let blind = |state| usb3 && (link::switched_off(state) || link::endless_training(state));
+        if link::stuck(state) || blind(state) {
             let again = {
                 let mut guard = XHCI_CTRL.lock();
                 let host = &mut guard.hosts[index];
@@ -1833,7 +1938,17 @@ fn poll_controller(index: usize, boot: bool) {
                 *count += again as u8;
                 again
             };
-            if again {
+            if again && blind(state) {
+                // Such a port sees no device at all, and a USB 3 stick in it
+                // falls back to its slow half.
+                if link::switched_off(state) {
+                    crate::serial_println!("  xHCI: port {} was switched off", base + port + 1);
+                    wr32(op, off, PORTSC_PP | link::DETECT);
+                }
+                delay_ms(200);
+                state = rd32(op, off);
+            }
+            if again && (link::stuck(state) || blind(state)) {
                 crate::serial_println!("  xHCI: port {} link {} is stuck, warm reset", base + port + 1, link::state(state));
                 state = reset_port(op, off, true);
             }
@@ -1884,24 +1999,30 @@ fn poll_controller(index: usize, boot: bool) {
         }
         if status & (PORTSC_PR | PORTSC_PED | PORTSC_CCS) != (PORTSC_PED | PORTSC_CCS) {
             crate::serial_println!("  xHCI: port {} reset failed, status {:08x}", number, status);
-            XHCI_CTRL.lock().hosts[index].trouble[port as usize] = Some("no connection after the reset");
+            XHCI_CTRL.lock().hosts[index].trouble[port as usize] =
+                Some(Trouble { reason: "no connection after the reset", step: "reset", hello: "not asked", status });
             continue;
         }
         let mut psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
         let path = Path { root: port, ..Path::default() };
+        let mut known = None;
+        XHCI_CTRL.lock().hosts[index].hello = "not asked";
         if link::greets(psi >= PSI_SUPER, attempts) {
             let mut guard = XHCI_CTRL.lock();
-            if let Ok(addr) = guard.new_address() {
-                guard.hosts[index].greet(path, psi, addr);
+            if let Ok(addr) = guard.spare_address() {
+                known = guard.hosts[index].greet(path, psi, addr).ok();
             }
             drop(guard);
             status = reset_port(op, off, false);
-            psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+            let speed = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+            if speed != psi {
+                (psi, known) = (speed, None);
+            }
         }
         let result = {
             let mut guard = XHCI_CTRL.lock();
             guard.new_address().and_then(|addr| {
-                let dev = guard.hosts[index].attach(path, psi, addr)?;
+                let dev = guard.hosts[index].attach(path, psi, addr, known)?;
                 let host = &mut guard.hosts[index];
                 host.ports[port as usize] = RootPort::Bound;
                 host.revived[port as usize] = 0;
@@ -1915,8 +2036,18 @@ fn poll_controller(index: usize, boot: bool) {
         match result {
             Ok(dev) => super::register_device(dev),
             Err(err) => {
-                XHCI_CTRL.lock().hosts[index].trouble[port as usize] = Some(err);
-                crate::serial_println!("  xHCI: port {} enumeration failed: {}", number, err)
+                let now = rd32(op, off);
+                let mut guard = XHCI_CTRL.lock();
+                let host = &mut guard.hosts[index];
+                let (step, hello) = (host.step, host.hello);
+                host.trouble[port as usize] = Some(Trouble { reason: err, step, hello, status: now });
+                drop(guard);
+                crate::serial_println!("  xHCI: port {} enumeration failed: {} ({}), first {}, status {:08x}",
+                    number, err, step, hello, now);
+                // It must not stay enabled at address zero.
+                if !usb3 && now & PORTSC_PED != 0 {
+                    wr32(op, off, PORTSC_PP | PORTSC_PED);
+                }
             }
         }
     }

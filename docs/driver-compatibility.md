@@ -3177,12 +3177,12 @@ Control-ring model requiring an exclusively owned ring pair. No automatic hardwa
 <a id="driver-usb-xhci"></a>
 ### XHCI host controller
 
-USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.
+USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.
 
 - **Class codes** `0C:03:30`
 - **License** MIT
 - **Source** [drivers/usb/xhci.rs](../drivers/usb/xhci.rs)
-- **Evidence** [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py)
+- **Evidence** [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/xhci_legacy.rs](../tests/drivers/xhci_legacy.rs), [tests/power/README.md](../tests/power/README.md), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py)
 
 ## Virtualization
 

@@ -179,11 +179,21 @@ pub(super) fn reset_child(key: u8) -> Result<UsbSpeed, &'static str> {
 // ── Downstream Device Enumeration ────────────────
 
 fn attach(hub: &HubDevice, port: u8) -> Result<u8, &'static str> {
-    let speed = reset_hub_port(hub, port)?;
-    crate::arch::x86::pit::delay_ms(10);
+    let mut speed = reset_hub_port(hub, port)?;
+    crate::arch::x86::pit::delay_ms(super::xhci::RECOVERY_MS);
     if hub.controller == ControllerType::Xhci {
+        let mut known = None;
+        // The last attempt does without, as in xhci/link.rs.
+        if speed != UsbSpeed::Super && hub.failures[port as usize - 1] < 2 {
+            known = super::xhci::greet_downstream(hub.usb_addr, port, speed).ok();
+            let after = reset_hub_port(hub, port)?;
+            crate::arch::x86::pit::delay_ms(super::xhci::RECOVERY_MS);
+            if after != speed {
+                (speed, known) = (after, None);
+            }
+        }
         // Address Device is a controller command, not SET_ADDRESS on EP0.
-        let dev = super::xhci::downstream(hub.usb_addr, port, speed)?;
+        let dev = super::xhci::downstream(hub.usb_addr, port, speed, known)?;
         let key = dev.port;
         crate::serial_verbose_println!("  Hub: {}.{} -> xHCI port {}", hub.usb_addr, port, key);
         register_device(dev);
