@@ -86,6 +86,12 @@ impl InputReader {
                     }
                     return self.parse_csi();
                 }
+                if n > 0 && n != u32::MAX {
+                    // Typed right after Escape, such as ":wq"
+                    self.buf[..n as usize].copy_from_slice(&esc_buf[..n as usize]);
+                    self.len = n as usize;
+                    self.pos = 0;
+                }
                 Key::Escape
             }
             0x0a | 0x0d => Key::Enter,
