@@ -2589,6 +2589,9 @@ dependencies = [
  "libzip",
  "p256",
  "p384",
+ "rsa",
+ "sha1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
