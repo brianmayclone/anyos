@@ -117,7 +117,8 @@ def main():
             result = "FAIL"
     if args.programs:
         print(told_by_programs(disk) or "missing: results of the 3D tests")
-    disk.unlink()
+    if result == "PASS":
+        disk.unlink()
     print(f"{result}, {time.monotonic() - start:.0f} s")
     return result != "PASS"
 
