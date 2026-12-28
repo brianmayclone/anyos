@@ -21,6 +21,23 @@ in Device Manager.
 If you installed a driver of your own, or kept one after a visit of Remote Driver
 Assistance, choose **anyOS (Without added drivers)**.
 
+## Try the Intel or AMD graphics driver for one start
+
+The x86-64 edition of anyOS 0.6.7867 includes i915 and amdgpu. Both are
+off by default. On a computer with UEFI, press **Esc** while the logo
+appears. The menu offers each test only if the bootloader was built
+with that driver in the image.
+
+- **anyOS (Intel 3D driver test)** tries i915. Earlier builds ran the desktop
+  on one Intel HD Graphics 530 without a monitor attached.
+- **anyOS (AMD 3D driver test)** tries amdgpu. In a virtual machine
+  running anyOS 0.5.7776, a modified test driver showed the desktop on
+  a simulated Radeon. With the unmodified driver, anyOS used QEMU VGA.
+
+The selection lasts for one start. If the screen stays black, restart
+the computer and let anyOS start normally. Native anyOS programs cannot
+yet use these drivers for 3D rendering.
+
 ## No Wi-Fi
 
 See [Wi-Fi is not available](Wi-Fi-and-drivers.md#wi-fi-is-not-available).
