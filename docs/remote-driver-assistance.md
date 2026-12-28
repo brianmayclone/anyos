@@ -250,6 +250,25 @@ They name the devices on I2C and how they are wired. Other tables can hold the
 product key or the serial number, so neither the protocol nor the kernel knows
 them. Registers of a device are read by a small driver that prints them.
 
+### Publishing the results
+
+Every run on real hardware goes into [hardware-tests.json](hardware-tests.json),
+also failures. For a visit on somebody else's computer that needs their agreement:
+the page before the number says that the model and the results are published.
+Versions without that sentence do not count as agreement, so a visit from one
+of them gets no entry. Version 0.5.7385 and all before it are without.
+
+An entry has the model, the version of anyOS, the devices and the results. It
+never has a name, a serial number, an address, the number of the ticket or
+lines of the log. The app does not send the model. It comes from the person or
+from the developer. If nobody names it, the entry has a general description that
+the person gives, such as "notebook, Intel 10th generation", or there is none.
+
+`owner` is `volunteer`. `way` is `direct` for what the visit itself has shown,
+and `report` for what somebody only told. A device without a driver has an empty
+`driver` and the result `no driver`. `python3 tests/compat/hardware_tests.py
+--write` checks the list and makes the page.
+
 ### Testing graphics
 
 A driver for graphics is far too large to be written in a visit, and it has to
@@ -627,6 +646,8 @@ Text for the first version that tries drivers. Only for versions built with
 > - Read and sent, encrypted: the list of devices, descriptions of the hardware
 >   by the firmware, and system messages. Names, serial numbers and network
 >   addresses are removed before.
+> - Published: the model of your computer and what worked or did not, so that
+>   others know what to expect. Never your name.
 > - Nobody can see your screen or your files, type on your computer or run
 >   commands.
 > - Drivers for disks, firmware, fans, voltages and charging are never loaded.

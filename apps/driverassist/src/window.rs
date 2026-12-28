@@ -238,13 +238,14 @@ fn consent(view: &ui::View) {
     let mut points = alloc::vec![
         ("cpu", t("Devices and system messages are read and sent encrypted.", "Geräte und Systemmeldungen werden verschlüsselt gesendet.")),
         ("lock", t("Names, serial numbers and network addresses are removed.", "Namen, Seriennummern und Netzwerkadressen werden entfernt.")),
+        ("world", t("Model and test results are published, without your name.", "Modell und Testergebnisse werden veröffentlicht, ohne Namen.")),
         ("eye-off", t("Nobody sees your screen or your files, or can type here.", "Niemand sieht Bildschirm oder Dateien oder kann hier tippen.")),
         ("alert-triangle", t("Only use a computer without important data.", "Nutze nur einen Rechner ohne wichtige Daten.")),
         ("logout", danger),
         ("clock", t("It holds for 8 hours, also after restarts. End it any time.", "Das gilt 8 Stunden, auch nach Neustarts. Beenden geht immer.")),
     ];
     if driver_visit::tries_drivers() {
-        points.insert(5, ("power", t("If the screen stays black, switch it off and on again.", "Bleibt der Bildschirm schwarz, schalte ihn aus und wieder ein.")));
+        points.insert(6, ("power", t("If the screen stays black, switch it off and on again.", "Bleibt der Bildschirm schwarz, schalte ihn aus und wieder ein.")));
     }
     let step = if points.len() > 6 { 26 } else { 30 };
     for (icon, text) in points {
