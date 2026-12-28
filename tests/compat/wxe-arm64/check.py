@@ -190,6 +190,27 @@ IMPORTS = {
         SetThreadpoolTimer IsThreadpoolTimerSet WaitForThreadpoolTimerCallbacks CloseThreadpoolTimer
         CreateThreadpoolWait SetThreadpoolWait WaitForThreadpoolWaitCallbacks CloseThreadpoolWait
         SetEventWhenCallbackReturns ExitProcess""".split())},
+    "wxe-watch.exe": {"kernel32.dll": set("""
+        CancelIo CancelIoEx CloseHandle CreateDirectoryW CreateEventW CreateFileW CreateIoCompletionPort
+        DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
+        ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
+    "wxe-term.exe": {"kernel32.dll": set("""
+        CloseHandle CreateFileW ExitProcess GetConsoleCP GetConsoleMode GetConsoleOutputCP
+        GetConsoleProcessList GetConsoleScreenBufferInfo GetConsoleTitleA GetConsoleTitleW
+        GetCurrentProcessId GetLargestConsoleWindowSize GetLastError GetNumberOfConsoleInputEvents
+        GetStdHandle SetConsoleCP SetConsoleMode SetConsoleOutputCP SetConsoleTextAttribute
+        SetConsoleTitleW WriteConsoleW""".split())},
+    "wxe-heap.exe": {"kernel32.dll": set("""
+        ExitProcess GetLastError GetProcessHeap GetProcessHeaps HeapAlloc HeapCreate HeapDestroy HeapFree
+        HeapLock HeapQueryInformation HeapReAlloc HeapSetInformation HeapSize HeapUnlock HeapValidate
+        HeapWalk""".split())},
+    "wxe-fiber.exe": {"kernel32.dll": set("""
+        ConvertFiberToThread ConvertThreadToFiber CreateFiber CreateFiberEx DeleteFiber ExitProcess
+        FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadStackLimits IsThreadAFiber SwitchToFiber""".split())},
+    "wxe-pipe.exe": {"kernel32.dll": set("""
+        CancelIoEx CloseHandle ConnectNamedPipe CreateEventW CreateFileW CreateIoCompletionPort
+        CreateNamedPipeW DisconnectNamedPipe ExitProcess GetCurrentProcessId GetLastError
+        GetQueuedCompletionStatus ReadFile WaitForSingleObject WriteFile""".split())},
     "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
         ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
         PostQueuedCompletionStatus ReadFile WriteFile""".split())},
@@ -263,6 +284,7 @@ IMPORTS = {
     "wxe-files.exe": {
         "kernel32.dll": set("""
             CloseHandle CompareFileTime CopyFileW CreateFileW DeleteFileW ExitProcess
+            FindClose FindFirstStreamW FindNextStreamW GetCompressedFileSizeW GetLastError
             GetCurrentDirectoryA GetFileTime GetLogicalDriveStringsA GetLogicalDriveStringsW
             GetSystemDirectoryW GetTempFileNameW GetTempPathW GetWindowsDirectoryA MoveFileW
             ReadFile WriteFile""".split()),
@@ -313,6 +335,8 @@ IMPORTS = {
             CloseHandle CompareStringW CreateFileMappingW ExitProcess FileTimeToSystemTime
             GetCurrentProcessId GetCurrentThreadId GetCurrentThreadStackLimits GetDateFormatW
             GetDriveTypeW GetExitCodeProcess GetProcessId GetTempPathW GetThreadId
+            GetSystemTimes EnumTimeFormatsEx FindStringOrdinal K32EnumProcessModules
+            K32GetModuleBaseNameW QueryFullProcessImageNameW GetModuleHandleW
             GetVersionExW GlobalMemoryStatusEx MapViewOfFile SystemTimeToFileTime
             UnmapViewOfFile""".split()),
     },

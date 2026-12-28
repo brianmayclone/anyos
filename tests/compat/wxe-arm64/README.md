@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 21 DLLs (including three fixtures) and 33 freestanding PE32+ tests.
+The first command builds 21 DLLs (including three fixtures) and 38 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -29,8 +29,13 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-spawn.exe | x86 and x64 rejection, inherited pipe, thread handles, context, priority, suspension, termination |
 | wxe-port.exe | Completion packets, timeout, FIFO order and overlapped disk I/O |
 | wxe-pool.exe | Work callback, timer, signalled wait and timeout |
-| wxe-base.exe | API set import, calendar, locale, mapping, process and thread queries |
-| wxe-files.exe | File operations |
+| wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
+| wxe-watch.exe | Directory additions, removal and cancellation via IOCP |
+| wxe-term.exe | Console handles, modes, titles, code page and screen state |
+| wxe-heap.exe | Process and private heaps, enumeration, limits, locking and destruction |
+| wxe-fiber.exe | Repeated stack switches, stack bounds and fiber-local callbacks |
+| wxe-base.exe | API set import, calendar, locale, mapping, module, process and thread queries |
+| wxe-files.exe | File operations, stream enumeration and compressed size |
 | wxe-registry.exe | Registry write and read |
 | wxe-random.exe | BCryptGenRandom |
 | wxe-net.exe | TCP and UDP over IPv4 loopback and overlapped TCP completions |
@@ -66,8 +71,8 @@ order before process termination.
 These probes supply their own mainCRTStartup. They exercise selected
 MSVC and MinGW runtime interfaces without linking the vendor startup
 objects. Wildcards remain unexpanded. Alertable waits have no user APC
-delivery, FLS covers the current thread's default fiber and heap calls
-use WXE's process heap. UCRT uses accessors for process data. Direct
+delivery. The original fiber may convert back to a thread. Conversion
+on a stack allocated by CreateFiber returns ERROR_NOT_SUPPORTED. UCRT uses accessors for process data. Direct
 MSVCRT data imports require the loader's CRT variable mapping.
 
 Clang 21 emits FH3 on this target. The same C++ executable calls a
@@ -99,11 +104,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages sixteen ARM64 programs on a temporary disk copy. It also
+The test stages 21 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
-must reject both with error 216. The test signs in as UID 1000. Terminal runs each program with wxe from the drive C test directory.
-The test checks all sixteen exit codes and the console marker. Use --image,
+must reject both with error 216. The test signs in as UID 1000.
+Terminal runs each program with wxe from the drive C test directory.
+The test checks all 21 exit codes and the console marker. Use --image,
 --kernel and --fixtures to select different local build outputs. QEMU virt
 uses cortex-a72, virtio GPU and input devices. The kernel requires a
 firmware random seed here since the CPU lacks RNDR.
@@ -112,16 +118,16 @@ The guest uses the stock German keyboard layout without a password.
 ## Export coverage
 
 [Per-DLL counts](coverage.tsv) compare missing.txt from 5d7adb4dc and
-a24ddad0a, grouped by the DLL before each exclamation mark. The 143 rows
+8e1c04338, grouped by the DLL before each exclamation mark. The 143 rows
 include API contracts resolved through host libraries. Multiple contracts
 can refer to the same implementation. The counts measure import coverage
 and do not establish full behavioral compatibility.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 466 |
-| kernelbase | 328 | 161 |
-| api-ms-win-* | 764 | 405 |
+| kernel32 | 769 | 383 |
+| kernelbase | 328 | 133 |
+| api-ms-win-* | 764 | 403 |
 | advapi32 | 269 | 228 |
 | ole32 | 123 | 101 |
 | shlwapi | 115 | 64 |
@@ -129,11 +135,11 @@ and do not establish full behavioral compatibility.
 | bcrypt | 22 | 21 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4680 |
+| All manifest entries including unchanged DLLs | 5657 | 4567 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
-and 21 after for ws2_32. ARM64 exports 61 matching names plus InetPtonW.
+and 20 after for ws2_32. ARM64 exports 62 matching names plus InetPtonW.
 
 The link_scripts column counts local tests/compat/build-pe*.sh scripts
 mentioning the DLL or its import library, once per script. Across 479
@@ -143,7 +149,11 @@ version and combase (2 each). This sample approximates application use.
 KernelBase and API contracts follow the corresponding host implementations.
 
 First-thread duplicates require same-process, same-access duplication
-without inheritance. Completion ports support manual posts, disk files
-and Winsock sockets. They do not throttle concurrency or handle named
-pipe completions. Remaining gaps include transactional registry operations
-and general COM class activation. BCrypt support covers BCryptGenRandom.
+without inheritance. Completion ports support manual posts, disk files,
+Winsock sockets, directory watches and named pipes. They do not throttle
+concurrency. Directory watches compare snapshots during dequeue at
+100 ms intervals. Changes reversed within an interval can go undetected.
+The shared watch implementation supports up to 32 requests, 4096 entries
+and 24 directory levels. Event-only directory watches are unsupported.
+Remaining gaps include transactional registry operations and general COM
+class activation. BCrypt support covers BCryptGenRandom.

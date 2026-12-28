@@ -16,6 +16,10 @@ import security_build
 import spawn_build
 import iocp_build
 import pool_build
+import inspect_build
+import fiber_build
+import heap_build
+import console_build
 import extra_files_build
 import net_build
 import ole_build
@@ -147,6 +151,10 @@ def build(work, out, runtime_only=False):
     spawn_build.build(work, src, cc, run)
     iocp_build.build(work, src, cc, run)
     pool_build.build(work, src, cc, run)
+    inspect_build.build(work, src, cc, run)
+    fiber_build.build(work, src, cc, run)
+    heap_build.prepare(work, src)
+    console_build.build(work, src, cc, run)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
     for name, body, unit in [('WxeProcessStart', 'wxe_process_start', 'process-start'),
                              ('WxeThreadStart', 'wxe_thread_start', 'thread-start')]:
@@ -154,7 +162,7 @@ def build(work, out, runtime_only=False):
             '-o', work / (unit + '.obj'))
     for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32', 'arm64/kernel_ext',
                  'arm64/process', 'arm64/sync', 'arm64/threads', 'arm64/cxxmeta', 'arm64/cxxrt', 'arm64/cxxrt_tls'):
-        run(*cc, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
+        run(*cc, "-I", work, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
     run(*cxx, arm / 'cxxrt_ops.cpp', '-o', work / 'cxxrt_ops.obj')
     run('clang', '-target', target, '-c', arm / 'cxxbridge.s', '-o', work / 'cxxbridge.obj')
     images = {}
@@ -171,7 +179,7 @@ def build(work, out, runtime_only=False):
     dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
         nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 security pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
+    dll('kernel32', 'kernel32 security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
         ' '.join(KERNEL + forward), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
@@ -205,6 +213,11 @@ def build_probes(work, images):
     probes['files'] = ['kernel32']
     probes['child'] = probes['spawn'] = ['kernel32']
     probes["port"] = ["kernel32"]
+    probes["watch"] = ["kernel32"]
+    probes["term"] = ["kernel32"]
+    probes["heap"] = ["kernel32"]
+    probes["fiber"] = ["kernel32"]
+    probes["pipe"] = ["kernel32"]
     probes["pool"] = ["kernel32"]
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']

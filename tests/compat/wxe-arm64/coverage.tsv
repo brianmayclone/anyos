@@ -9,7 +9,7 @@ api-ms-win-core-errorhandling-l1-1-0.dll	8	1	7	0
 api-ms-win-core-fibers-l1-1-1.dll	4	0	4	0
 api-ms-win-core-file-l1-1-0.dll	26	2	24	1
 api-ms-win-core-handle-l1-1-0.dll	1	0	1	0
-api-ms-win-core-heap-l1-1-0.dll	6	2	4	0
+api-ms-win-core-heap-l1-1-0.dll	6	0	6	0
 api-ms-win-core-heap-obsolete-l1-1-0.dll	3	0	3	0
 api-ms-win-core-interlocked-l1-1-0.dll	1	0	1	0
 api-ms-win-core-io-l1-1-0.dll	1	0	1	0
@@ -91,8 +91,8 @@ httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
 iphlpapi.dll	15	15	0	3
-kernel32.dll	769	466	303	309
-kernelbase.dll	328	161	167	0
+kernel32.dll	769	383	386	309
+kernelbase.dll	328	133	195	0
 ktmw32.dll	3	3	0	1
 mlang.dll	11	11	0	0
 mpr.dll	12	12	0	0

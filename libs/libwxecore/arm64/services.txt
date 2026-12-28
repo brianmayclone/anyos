@@ -12,9 +12,9 @@
 109 +GetFileSizeEx
 10a +SetFilePointerEx
 210 +WriteConsoleW
-211 +ReadConsoleW
+211 ReadConsoleW
 212 +WriteConsoleA
-213 +GetConsoleScreenBufferInfo
+213 GetConsoleScreenBufferInfo
 214 +GetConsoleMode
 215 +SetConsoleMode
 220 +GetStartupInfoW
@@ -155,3 +155,10 @@
 2a6 Peek
 30d NamedPipe
 30c TerminateChild
+31b SystemTimes
+216 ConsoleBytes
+217 ConsoleOpen
+218 ConsoleClose
+219 ConsoleKeys
+328 ConsoleProcesses
+327 RawNext

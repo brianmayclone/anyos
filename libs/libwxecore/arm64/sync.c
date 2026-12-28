@@ -62,9 +62,6 @@ SERVICE(u32, TlsAlloc, (void), ())
 SERVICE(int, TlsFree, (u32 index), (index))
 SERVICE(void *, TlsGetValue, (u32 index), (index))
 SERVICE(int, TlsSetValue, (u32 index, void *value), (index, value))
-SERVICE(u32, FlsAlloc, (Destructor callback), (callback))
-SERVICE(void *, FlsGetValue, (u32 index), (index))
-SERVICE(int, FlsSetValue, (u32 index, void *value), (index, value))
 #undef SERVICE
 
 EXPORT void *TlsGetValue2(u32 index) {
@@ -76,7 +73,7 @@ EXPORT void *TlsGetValue2(u32 index) {
 
 // The kernel removes one value before returning each callback. Destructors
 // may enter the FLS API again without running under a kernel lock.
-EXPORT int FlsFree(u32 index) {
+int free_default_slot(u32 index) {
     Callback cb;
     for (;;) {
         u32 status = WxeFlsFree(index, &cb);
@@ -86,6 +83,8 @@ EXPORT int FlsFree(u32 index) {
 }
 
 EXPORT void WxeFlsCleanup(void) {
+    extern void release_current_fiber(void);
+    release_current_fiber();
     Callback cb;
     u32 index = 0;
     while ((index = WxeFlsExit(index, &cb)) != 0) cb.call(cb.value);
