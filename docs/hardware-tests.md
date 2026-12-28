@@ -249,7 +249,7 @@ Realtek's unmodified Windows driver loads the firmware, and the adapter searches
 | Device | Computer | Start from USB stick | Start from disk | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Dell Precision 7520](#dell-7520-boot-usb-0.5.6919) | Dell Precision 7520 | ✗ |  | On the computer | 2026-12-28 | 0.5.6919 |
-| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7570) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7570 |
+| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
 | [Lenovo ThinkPad P15s Gen 1](#p15s-boot-usb-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ |  | On the computer | 2026-12-21 | 0.4.3186 |
 
 <a id="dell-7520-boot-usb-0.5.6919"></a>
@@ -281,16 +281,24 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 
 </details>
 
-<a id="d3401-boot-0.5.7570"></a>
+<a id="d3401-boot-0.5.7796"></a>
 ### Fujitsu D3401-H1, Core i7-6700
+
+Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. In each, 1 GB from the network arrived with the right checksum. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: Terminal, Device Manager, moving a window, and on a copy nobody had signed in to before, the first sign-in with all pages of the introduction. The pictures it saved are right, at 640x480, but the page for the time zone is cut off at the bottom. The Device Manager lists 28 devices, one of them without a driver, the temperature sensor. The Management Engine is no longer offered a driver. Not tried: a real monitor, a real keyboard and mouse, SATA disks, UEFI, the installer on this computer.
+
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+
+<details><summary>Older tests: 3</summary>
+
+**2026-12-28: Start from disk ✓**
 
 Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: signing in, Terminal, Device Manager, moving a window. The pictures it saved are right, at 640x480. The Device Manager lists 28 devices, three of them without a driver. Not tried: a real monitor, a real keyboard and mouse, the installer on this computer.
 
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7570, `977e95346c`, tested on 2026-12-28
-
-<details><summary>Older tests: 2</summary>
 
 **2026-12-28: Start from disk ✓**
 

@@ -357,6 +357,25 @@
     ]
   },
   {
+    "id": "d3401-boot-0.5.7796",
+    "device": "Fujitsu D3401-H1, Core i7-6700",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "boot": "works"
+    },
+    "notes": "Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. In each, 1 GB from the network arrived with the right checksum. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: Terminal, Device Manager, moving a window, and on a copy nobody had signed in to before, the first sign-in with all pages of the introduction. The pictures it saved are right, at 640x480, but the page for the time zone is cut off at the bottom. The Device Manager lists 28 devices, one of them without a driver, the temperature sensor. The Management Engine is no longer offered a driver. Not tried: a real monitor, a real keyboard and mouse, SATA disks, UEFI, the installer on this computer.",
+    "evidence": []
+  },
+  {
     "id": "d3401-boot-0.5.7570",
     "device": "Fujitsu D3401-H1, Core i7-6700",
     "kind": "computer",
