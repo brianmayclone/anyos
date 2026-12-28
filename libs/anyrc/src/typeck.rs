@@ -11,6 +11,7 @@ use anyos_std::collections::{HashMap, HashSet};
 use core::cell::RefCell;
 
 mod callables;
+mod scalar_methods;
 mod slice_methods;
 mod assoc_calls;
 mod collect;
@@ -2852,30 +2853,7 @@ impl<'a> TypeChecker<'a> {
                     return ty;
                 }
 
-                if method_str == "into" && args.is_empty() && type_args.is_empty() {
-                    if let Some(target) = expected.map(|ty| self.shallow_resolve(ty.clone())) {
-                        if self.can_convert_unsigned(&base_ty, &target) {
-                            self.primitive_conversions.insert(expr.id);
-                            return target;
-                        }
-                    }
-                }
-
-                // Do not lower an unresolved integer, character or boolean
-                // method to a unit constant after exhausting trait lookup.
-                let scalar = match &inner_ty {
-                    TyKind::Int(n) => Some(format!("{n:?}").to_ascii_lowercase()),
-                    TyKind::Uint(n) => Some(format!("{n:?}").to_ascii_lowercase()),
-                    TyKind::Char => Some(String::from("char")),
-                    TyKind::Bool => Some(String::from("bool")),
-                    _ => None,
-                };
-                if let Some(name) = scalar {
-                    let msg = format!("no method named `{method_str}` for type `{name}`");
-                    self.error(expr.span, &msg);
-                    return TyKind::Error;
-                }
-                self.fresh_infer(InferKind::General)
+                self.check_scalar_method(expr, &base_ty, &inner_ty, expected)
             }
 
             HirExprKind::Closure(..) => self.check_closure(expr, Vec::new(), None),

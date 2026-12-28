@@ -1,3 +1,4 @@
+mod casts;
 mod closures;
 mod compare;
 mod instance;
@@ -1872,13 +1873,7 @@ impl<'a> MirBuilder<'a> {
                 Operand::Copy(self.index_place(base, index, expr.span))
             }
 
-            HirExprKind::Cast(inner, _ty) => {
-                let op = self.lower_expr(inner);
-                let ty = self.get_expr_ty(expr);
-                let tmp = self.alloc_temp(ty.clone(), expr.span);
-                self.emit_assign(Place::local(tmp), Rvalue::Cast(op, ty), expr.span);
-                Operand::Copy(Place::local(tmp))
-            }
+            HirExprKind::Cast(inner, _ty) => self.lower_cast(expr, inner),
 
             HirExprKind::Paren(inner) => self.lower_expr(inner),
             HirExprKind::Unsafe(block) => {
@@ -1902,11 +1897,7 @@ impl<'a> MirBuilder<'a> {
                 if self.typeck.primitive_conversions.contains(&expr.id)
                     || (method_str == "cast" && args.is_empty() && matches!(recv_ty, TyKind::RawPtr(..)))
                 {
-                    let value = self.lower_expr(recv);
-                    let ty = self.get_expr_ty(expr);
-                    let dest = Place::local(self.alloc_temp(ty.clone(), expr.span));
-                    self.emit_assign(dest.clone(), Rvalue::Cast(value, ty), expr.span);
-                    return Operand::Copy(dest);
+                    return self.lower_cast(expr, recv);
                 }
                 if let TyKind::RawPtr(inner, _) = &inner_ty {
                     if method_str == "is_null" && args.is_empty() {
