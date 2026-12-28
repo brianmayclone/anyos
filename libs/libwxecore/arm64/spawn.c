@@ -92,3 +92,19 @@ static int create(const void *app, void *line, void *pa, void *ta, int inherit, 
     return ok;
 }
 #include "spawn_entry.h"
+
+__declspec(dllexport) int DuplicateHandle(uintptr_t src, uintptr_t object, uintptr_t dst,
+                                        uintptr_t *out, u32 access, int inherit, u32 flags) {
+    if (!FIRST(object)) return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
+    if (!out || (flags & ~3u)) { SetLastError(87); return 0; }
+    // Like the shared dispatcher, keep first-thread handles local. A process
+    // access mask is not interchangeable with a thread access mask.
+    if (src != UINTPTR_MAX || dst != UINTPTR_MAX || !(flags & 2) || inherit) {
+        SetLastError(50);
+        return 0;
+    }
+    uintptr_t copy;
+    if (!WxeNativeDuplicate(src, OWNER(object), dst, &copy, 0, 0, flags)) return 0;
+    *out = FIRST_TAG | (copy & 0xffff);
+    return 1;
+}

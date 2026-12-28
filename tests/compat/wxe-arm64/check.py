@@ -196,7 +196,9 @@ IMPORTS = {
     "wxe-child.exe": {"kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
         GetStdHandle WriteFile ExitProcess""".split())},
     "wxe-spawn.exe": {"kernel32.dll": set("""CreatePipe SetHandleInformation CreateProcessW CreateProcessA
-        WaitForSingleObject GetExitCodeProcess OpenThread ResumeThread TerminateProcess ReadFile CloseHandle ExitProcess""".split())},
+        WaitForSingleObject GetExitCodeProcess OpenThread ResumeThread TerminateProcess
+        GetLastError DuplicateHandle GetThreadPriority SetThreadPriority GetThreadContext SetThreadContext
+        WaitForMultipleObjects GetThreadId GetExitCodeThread ReadFile CloseHandle ExitProcess""".split())},
     "wxe-registry.exe": {
         "advapi32.dll": set("""
             GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW

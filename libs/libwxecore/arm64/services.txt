@@ -93,8 +93,8 @@
 26d +CreateFileMappingW
 26e +MapViewOfFile
 26f +UnmapViewOfFile
-27d +GetThreadPriority
-27e +SetThreadPriority
+27d GetThreadPriority
+27e SetThreadPriority
 28d +DisableThreadLibraryCalls
 291 +GetFileInformationByHandle
 292 +GetFileAttributesExW

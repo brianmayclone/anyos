@@ -37,10 +37,26 @@ EXPORT int GetThreadContext(HANDLE thread, void *context) {
 }
 
 EXPORT int SetThreadContext(HANDLE thread, const void *context) {
-    return WxeSuspend(thread, WRITE_CONTEXT, (void *)context) != 0;
+    return context_op(thread, WRITE_CONTEXT, (void *)context);
 }
 IMPORT DWORD WxeResumeThread(HANDLE);
 EXPORT DWORD ResumeThread(HANDLE thread) {
     if (FIRST(thread)) return (DWORD)WxeSuspend((HANDLE)OWNER(thread), 4, 0);
     return WxeResumeThread(thread);
 }
+
+IMPORT int WxeGetThreadPriority(HANDLE);
+IMPORT int WxeSetThreadPriority(HANDLE, int);
+static int priority(HANDLE thread, int change, int value) {
+    if (!FIRST(thread)) return change ? WxeSetThreadPriority(thread, value) : WxeGetThreadPriority(thread);
+    DWORD id = GetThreadId(thread);
+    HANDLE native = id ? OpenThread(change ? 0x400 : 0x800, 0, id) : 0;
+    if (!native) return change ? 0 : 0x7fffffff;
+    int result = change ? WxeSetThreadPriority(native, value) : WxeGetThreadPriority(native);
+    DWORD error = GetLastError();
+    CloseHandle(native);
+    SetLastError(error);
+    return result;
+}
+EXPORT int GetThreadPriority(HANDLE thread) { return priority(thread, 0, 0); }
+EXPORT int SetThreadPriority(HANDLE thread, int value) { return priority(thread, 1, value); }

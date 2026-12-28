@@ -29,6 +29,15 @@ IMPORT int CreateProcessA(const char *, char *, Security *, Security *, int, U32
                           const char *, Startup *, Child *);
 IMPORT U32 WaitForSingleObject(H, U32);
 IMPORT int GetExitCodeProcess(H, U32 *);
+IMPORT U32 GetLastError(void);
+IMPORT int DuplicateHandle(H, H, H, H *, U32, int, U32);
+IMPORT int GetThreadPriority(H);
+IMPORT int SetThreadPriority(H, int);
+IMPORT int GetThreadContext(H, void *);
+IMPORT int SetThreadContext(H, const void *);
+IMPORT U32 WaitForMultipleObjects(U32, const H *, int, U32);
+IMPORT U32 GetThreadId(H);
+IMPORT int GetExitCodeThread(H, U32 *);
 IMPORT H OpenThread(U32, int, U32);
 IMPORT U32 ResumeThread(H);
 IMPORT int TerminateProcess(H, U32);
@@ -66,8 +75,22 @@ static void wide(void) {
     U32 code = 0;
     if (WaitForSingleObject(c.process, 0) != TIMEOUT ||
         !GetExitCodeProcess(c.process, &code) || code != STILL_ACTIVE) ExitProcess(64);
+    H copy;
+    if (!DuplicateHandle((H)-1, c.thread, (H)-1, &copy, 0, 0, 2) ||
+        copy == c.thread || GetThreadId(copy) != c.tid) ExitProcess(101);
+    H both[] = {copy, c.process};
+    if (WaitForMultipleObjects(2, both, 0, 0) != TIMEOUT) ExitProcess(102);
+    if (!SetThreadPriority(copy, 1) || GetThreadPriority(c.thread) != 1) ExitProcess(103);
+    static _Alignas(16) U32 context[0x390 / 4];
+    context[0] = 0x400001; // CONTEXT_ARM64 | CONTEXT_CONTROL
+    if (!GetThreadContext(c.thread, context)) ExitProcess(104);
+    if (!context[64] || !context[66]) ExitProcess(110);
+    if (context[64] & 15) ExitProcess(111);
+    if (!SetThreadContext(copy, context)) ExitProcess(105);
     if (ResumeThread(c.thread) != 1) ExitProcess(65);
+    if (WaitForMultipleObjects(2, both, 1, 10000)) ExitProcess(106);
     finish(&c, 37, 66);
+    if (!GetExitCodeThread(copy, &code) || code != 37 || !CloseHandle(copy)) ExitProcess(107);
     // The parent closed its writer before resuming the child. Only the
     // inherited handle could have supplied the bytes remaining in the pipe.
     static const char expected[] = "WXE child stdout";
@@ -102,6 +125,12 @@ static void ansi(void) {
 }
 
 void mainCRTStartup(void) {
+    Startup si = {.size = sizeof(si)};
+    Child c;
+    if (CreateProcessW(L"C:\\test\\x86.exe", 0, 0, 0, 0, 0, 0, 0, &si, &c) ||
+        GetLastError() != 216) ExitProcess(108);
+    if (CreateProcessA("C:\\test\\x64.exe", 0, 0, 0, 0, 0, 0, 0, &si, &c) ||
+        GetLastError() != 216) ExitProcess(109);
     wide();
     ansi();
     ExitProcess(42);
