@@ -160,6 +160,17 @@ By 35 seconds WXE reported exit code `0xc0000005` (access violation).
 We could not confirm a menu, audio signal or Direct3D 9 frame rate.
 A second launch on a fresh overlay returned the same status. This time
 WXE traced a read from address zero to `arma2.exe` at offset `0x2090d4`.
+On 29 December we repeated the direct launch on two fresh overlays of the
+same guest. Both runs read address zero at `arma2.exe+0x2090d4` and exited
+with `0xc0000005`.
+
+| Direct3D 9 setting | Free RAM before launch | Evidence from the game process |
+| --- | ---: | --- |
+| Default | 3,494,352 KiB | Two of 4,394 samples fell in `wxe-d3d9.dll`. The fault followed the DLL load message by 17 ms. |
+| `WXE_D3D9_PROVIDER=builtin` | 3,500,704 KiB | No load message for that DLL. The 4,787-sample summary did not list it. |
+
+The samples show that the default run executed code in the DLL. They do
+not establish that the game created a graphics device or displayed a frame.
 The cause of the read and any link to the earlier memory error remain unknown.
 
 ## Library and games
