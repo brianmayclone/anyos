@@ -313,6 +313,7 @@ pub(crate) fn prepare_thread_in_current_process(
         parent_cwd,
         parent_caps,
         parent_app_id,
+        parent_origin,
         parent_system_image,
         parent_uid,
         parent_gid,
@@ -355,6 +356,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.cwd,
             thread.capabilities,
             thread.app_id,
+            thread.origin.clone(),
             thread.system_image,
             // A thread that runs as a caller does not pass that on.
             thread.home_identity().0,
@@ -441,6 +443,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.cwd = parent_cwd;
             thread.capabilities = parent_caps;
             thread.app_id = parent_app_id;
+            thread.origin = parent_origin;
             thread.system_image = parent_system_image;
             thread.uid = parent_uid;
             thread.gid = parent_gid;
@@ -485,6 +488,7 @@ pub fn create_linux_clone_thread(
         parent_exe,
         parent_caps,
         parent_app_id,
+        parent_origin,
         parent_system_image,
         parent_uid,
         parent_gid,
@@ -541,6 +545,7 @@ pub fn create_linux_clone_thread(
             thread.linux_exe.clone(),
             thread.capabilities,
             thread.app_id,
+            thread.origin.clone(),
             thread.system_image,
             thread.uid,
             thread.gid,
@@ -593,6 +598,7 @@ pub fn create_linux_clone_thread(
     thread.linux_exe = parent_exe;
     thread.capabilities = parent_caps;
     thread.app_id = parent_app_id;
+    thread.origin = parent_origin;
     thread.system_image = parent_system_image;
     thread.uid = parent_uid;
     thread.gid = parent_gid;

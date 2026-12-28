@@ -453,6 +453,8 @@ pub struct Thread {
     /// Immutable application identity assigned by the executable loader.
     /// Bundle processes use Info.conf `id`; children inherit it.
     pub app_id: [u8; 64],
+    /// The file that the loader took, without links. Every thread keeps it.
+    pub origin: Option<alloc::sync::Arc<str>>,
     /// Loader-derived system image identity, independent of title and Info.conf.
     pub system_image: u32,
     /// User ID — 0 = root, >=1000 for regular users.
@@ -779,6 +781,7 @@ impl Thread {
             },
             capabilities: 0,
             app_id: [0; 64],
+            origin: None,
             system_image: 0,
             uid: 0,
             gid: 0,

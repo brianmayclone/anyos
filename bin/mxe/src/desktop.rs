@@ -1253,6 +1253,7 @@ fn show(program: &str, tid: Option<u32>, inbox: Option<Inbox>) -> Option<u32> {
         None => program,
     };
     app().microphone.name = text(file.rsplit('/').next().unwrap_or(file).as_bytes(), 31);
+    app().microphone.program = tid.unwrap_or(0);
     // Only for the program that this `mxe` started itself: the command line of a
     // helper could name any other.
     app().secrets = tid.and_then(|_| secrets::folder(program));

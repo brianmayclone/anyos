@@ -448,16 +448,6 @@ pub fn process_leader_tid() -> u32 {
     leader_tid(sched, idx)
 }
 
-/// Name of the first thread of this process, for questions to the user. The
-/// threads that a Windows program starts later all have the same name.
-pub(crate) fn process_leader_name() -> [u8; 32] {
-    let guard = SCHEDULER.lock();
-    let Some(sched) = guard.as_ref() else { return [0; 32] };
-    let Some(me) = sched.current_idx(get_cpu_id()) else { return [0; 32] };
-    let leader = sched.find_idx(leader_tid(sched, me)).unwrap_or(me);
-    sched.threads[leader].name
-}
-
 /// getppid reports the parent *process* even if a worker forked the
 /// child. Keep parent_tid itself intact for per-task death signals.
 pub(crate) fn linux_parent_process_id() -> u32 {

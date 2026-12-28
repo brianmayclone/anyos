@@ -16,11 +16,14 @@ pub(crate) const SESSIONHOST: u32 = 26;
 pub(crate) const NOTIFYD: u32 = 27;
 pub(crate) const VDAGENT: u32 = 28;
 pub(crate) const DRIVER_ASSISTANCE: u32 = 30;
+pub(crate) const AXE_HOST: u32 = 31;
+pub(crate) const LXEGUI: u32 = 21;
+pub(crate) const MXE_HOST_TOOL: u32 = 15;
 
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 27] = [
+const IMAGES: [(&str, u32); 28] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -32,13 +35,13 @@ const IMAGES: [(&str, u32); 27] = [
     ("/System/bin/spoold", 12),
     ("/System/bin/driverctl", 13),
     ("/Applications/Settings.app/Settings", 14),
-    ("/System/bin/mxe", 15),
+    ("/System/bin/mxe", MXE_HOST_TOOL),
     ("/Applications/anyOS Studio.app/anyOS Studio", 16),
     ("/System/certdialog", 17),
     ("/System/bin/contactsd", 18),
     ("/System/bin/certd", 19),
     ("/System/bin/anypkg", 20),
-    ("/System/bin/lxegui", 21),
+    ("/System/bin/lxegui", LXEGUI),
     ("/Applications/Screenshot.app/Screenshot", SCREENSHOT),
     ("/System/bin/vncd", VNCD),
     ("/System/bin/rdpd", RDPD),
@@ -48,6 +51,7 @@ const IMAGES: [(&str, u32); 27] = [
     ("/System/bin/vdagent", VDAGENT),
     ("/Applications/Remote Driver Assistance.app/Remote Driver Assistance", DRIVER_ASSISTANCE),
     ("/System/bin/confd", 29),
+    ("/System/bin/axe", AXE_HOST),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.

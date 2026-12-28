@@ -21,7 +21,7 @@ static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
 fn record() {
     let mine = CURRENT.load(Acquire);
-    if !audio::request_capture() {
+    if !audio::request_capture_for(crate::session::asker()) {
         UNAVAILABLE.store(true, Release);
         return;
     }
@@ -65,8 +65,8 @@ impl Microphone {
         WANTED.store(if on { self.last } else { 0 }, Release);
     }
 
-    /// Called again and again. `name` is what the desktop shows to the user.
-    pub fn poll(&mut self, name: &str, out: &mut [u8]) -> Option<News> {
+    /// Called again and again. See `session::asker` for what the user reads.
+    pub fn poll(&mut self, out: &mut [u8]) -> Option<News> {
         let wanted = WANTED.load(Acquire);
         let current = CURRENT.load(Relaxed);
         if let Some(thread) = &mut self.thread {
@@ -86,7 +86,7 @@ impl Microphone {
         // No sound of an earlier recording gets into this one.
         TAIL.store(HEAD.load(Acquire), Release);
         CURRENT.store(wanted, Release);
-        match Thread::spawn(record, name) {
+        match Thread::spawn(record, "microphone") {
             Ok(thread) => self.thread = Some(thread),
             Err(_) => {
                 WANTED.store(0, Release);

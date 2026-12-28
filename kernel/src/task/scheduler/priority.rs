@@ -208,6 +208,24 @@ pub fn set_thread_app_id(tid: u32, app_id: &str) {
     }
 }
 
+/// The file that a process runs, noted by its loader.
+pub fn set_thread_origin(tid: u32, origin: alloc::sync::Arc<str>) {
+    let old = {
+        let mut guard = SCHEDULER.lock();
+        let Some(thread) = guard.as_mut().and_then(|s| s.thread_by_tid_mut(tid)) else { return };
+        thread.origin.replace(origin)
+    };
+    drop(old);
+}
+
+/// The file that this thread runs, and for which system it was made.
+pub(crate) fn thread_origin(tid: u32) -> Option<(alloc::sync::Arc<str>, crate::task::abi::AbiPersonality)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let thread = &sched.threads[sched.find_idx(tid)?];
+    Some((thread.origin.clone()?, thread.abi))
+}
+
 /// System identity comes only from the native loader. Worker threads copy it.
 pub fn set_system_image(tid: u32, image: u32) {
     let mut guard = SCHEDULER.lock();

@@ -25,7 +25,7 @@ pub const UNAVAILABLE: u32 = 2;
 
 fn film() {
     let mine = CURRENT.load(Acquire);
-    let end = if camera::request().is_err() { UNAVAILABLE } else { pictures(mine) };
+    let end = if camera::request_for(crate::session::asker()).is_err() { UNAVAILABLE } else { pictures(mine) };
     camera::stop();
     END.store(end, Release);
 }
@@ -85,8 +85,8 @@ impl Camera {
         WANTED.store(if on { self.last } else { 0 }, Release);
     }
 
-    /// Called again and again. `name` is what the desktop shows to the user.
-    pub fn poll(&mut self, name: &str, take: impl FnOnce(News)) {
+    /// Called again and again. See `session::asker` for what the user reads.
+    pub fn poll(&mut self, take: impl FnOnce(News)) {
         let wanted = WANTED.load(Acquire);
         let current = CURRENT.load(Relaxed);
         if let Some(thread) = &mut self.thread {
@@ -118,7 +118,7 @@ impl Camera {
             return;
         }
         CURRENT.store(wanted, Release);
-        match Thread::spawn(film, name) {
+        match Thread::spawn(film, "camera") {
             Ok(thread) => self.thread = Some(thread),
             Err(_) => {
                 WANTED.store(0, Release);

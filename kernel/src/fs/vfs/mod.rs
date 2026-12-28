@@ -11,6 +11,7 @@ pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
 pub(crate) use protected::{fixed_place, shared_library, system_image, RDPD, SCREENSHOT, VNCD};
+pub(crate) use protected::{AXE_HOST, LXEGUI, MXE_HOST_TOOL};
 pub(crate) use protected::{DOCK, DRIVER_ASSISTANCE, NOTIFYD, SESSIONHOST, VDAGENT};
 mod mounts;
 pub(crate) mod nameless;

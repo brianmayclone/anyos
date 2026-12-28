@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Record the screen of the foreground desktop. The user is asked once for
-//! each recording and sees an indicator while it runs. The question shows the
-//! name of the thread that asks, and only this thread can read.
-use crate::raw::{syscall1, syscall4, SYS_SCREEN_RECORD};
+//! each recording and sees an indicator while it runs. The question names
+//! the program that asks, and only the thread that asked can read.
+use crate::audio::Asker;
+use crate::raw::{syscall1, syscall3, syscall4, SYS_SCREEN_RECORD};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Picture {
@@ -16,7 +17,12 @@ pub enum Picture {
 
 /// Ask the user. False if nobody can answer or another program records.
 pub fn request() -> bool {
-    syscall1(SYS_SCREEN_RECORD, 0) == 0
+    request_for(Asker::Myself)
+}
+
+pub fn request_for(asker: Asker) -> bool {
+    let (text, length) = asker.words();
+    syscall3(SYS_SCREEN_RECORD, 0, text, length) == 0
 }
 
 /// The current picture as 0xAARRGGBB, or None once the recording was refused

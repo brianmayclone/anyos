@@ -156,7 +156,15 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
             _ => t("Allow microphone access?"),
         };
         s.text(36, y + 20 - s.line_height(0, 14) / 2, fg, 0, 14, title);
-        let label = anyos_std::format!("{} · #{}", plain(&r.name, 16), r.tid);
+        let mut label = plain(&r.name, 24);
+        if r.place[0] != 0 {
+            // The beginning of a place says who can write there.
+            label = anyos_std::format!("{} · {}", label, plain(&r.place, 88));
+            if s.text_width(0, 12, &label) > WIDTH - 36 {
+                while s.text_width(0, 12, &label) > WIDTH - 48 && label.pop().is_some() {}
+                label.push('…');
+            }
+        }
         s.text(18, y + 41 - s.line_height(0, 12) / 2, dim, 0, 12, &label);
         if r.active {
             action(

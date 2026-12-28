@@ -1472,6 +1472,7 @@ fn load_and_run_with_args_abi_stdio(
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     let immutable_app_id = bundle_app_id.unwrap_or_else(|| super::app_id::of(path, name));
     crate::task::scheduler::set_thread_app_id(tid, &immutable_app_id);
+    crate::task::scheduler::set_thread_origin(tid, super::app_id::real_path(path).into());
     let image = crate::fs::vfs::system_image(load_path);
     crate::task::scheduler::set_system_image(tid, image);
 

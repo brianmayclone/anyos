@@ -8,8 +8,9 @@ use super::{
     protocol::{coord, error, id, put16, put32, word},
     transport,
 };
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use anyos_std::{
+    audio::Asker,
     process::{self, Thread},
     screen_record::{self, Picture},
     sys,
@@ -54,13 +55,17 @@ static SHOWN: Slot<Frame> = Slot(UnsafeCell::new(Frame::NONE));
 /// The recorder of the last recording. Only the server uses this, and drops it
 /// after its end, because that waits for the thread and frees its stack.
 static THREAD: Slot<Option<Thread>> = Slot(UnsafeCell::new(None));
+/// The path of the program that the user is asked about
+static ASKER: Slot<String> = Slot(UnsafeCell::new(String::new()));
 
 fn unused_for(ms: u32) -> bool {
     sys::uptime_ms().wrapping_sub(LAST_USE.load(Relaxed)) > ms
 }
 
 fn recorder() {
-    if !screen_record::request() {
+    // SAFETY: written before this thread starts, and not again while it runs.
+    let asker = unsafe { &*ASKER.0.get() };
+    if !screen_record::request_for(Asker::Named(asker)) {
         STATE.store(REFUSED, Release);
         return;
     }
@@ -116,8 +121,10 @@ fn refresh(shown: &mut Frame, program: &str) {
         // SAFETY: only the server uses the handle.
         let thread = unsafe { &mut *THREAD.0.get() };
         *thread = None;
+        // SAFETY: the old recorder has ended, the new one does not run yet.
+        unsafe { *ASKER.0.get() = String::from(program) };
         STATE.store(RUNNING, Release);
-        *thread = Thread::spawn(recorder, program).ok();
+        *thread = Thread::spawn(recorder, "recorder").ok();
         if thread.is_none() {
             STATE.store(REFUSED, Release);
         }
