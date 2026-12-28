@@ -837,6 +837,7 @@ dependencies = [
  "libconf",
  "libconf_schema",
  "libdesktop",
+ "libdisplay_client",
  "libfont_client",
  "libgpu",
  "libimage_client",

@@ -33,3 +33,41 @@ pub fn save_scale_factor(percent: u32) {
         println!("compositor: FAILED to save scale");
     }
 }
+
+/// The monitor service can also start before confd. Query its saved choice
+/// on the login worker, including an explicit 100%. Only zero means unset.
+pub(crate) struct LoginScale {
+    output: u32,
+    edid_hash: u64,
+    pub percent: u32,
+}
+
+impl LoginScale {
+    fn primary() -> Option<(u32, u64)> {
+        anyos_std::display::list(16)
+            .iter()
+            .find(|o| o.is_connected() && o.is_primary())
+            .map(|o| (o.id, o.edid_hash))
+    }
+
+    pub fn read() -> Option<Self> {
+        let (output, edid_hash) = Self::primary()?;
+        let percent = if edid_hash == 0 {
+            read_scale_factor()?
+        } else {
+            let client = libdisplay_client::DisplaydClient::connect()?;
+            let saved = client.get_output_config(edid_hash);
+            client.disconnect();
+            match saved.filter(|c| c.edid_hash == edid_hash)?.scale_percent {
+                0 => read_scale_factor()?,
+                value @ 100..=300 => value,
+                _ => return None,
+            }
+        };
+        Some(Self { output, edid_hash, percent })
+    }
+
+    pub fn still_primary(&self) -> bool {
+        Self::primary() == Some((self.output, self.edid_hash))
+    }
+}

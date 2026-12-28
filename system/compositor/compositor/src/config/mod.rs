@@ -8,6 +8,7 @@ mod resolution;
 mod shortcuts;
 mod theme;
 
+pub(crate) use display::LoginScale;
 pub use display::{read_font_smoothing, read_scale_factor, save_font_smoothing, save_scale_factor};
 pub use input::{
     cursor_scale_percent, cursor_size_index, double_click_ms, left_handed_enabled, natural_scroll_enabled,

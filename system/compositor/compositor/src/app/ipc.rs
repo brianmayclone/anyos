@@ -54,8 +54,27 @@ pub(super) fn update_scale(requested: u32) -> Option<[u32; 5]> {
     if old == scale {
         return None;
     }
+    super::bootstrap::RETRY_SCALE.store(false, core::sync::atomic::Ordering::Release);
     desktop::theme::set_scale_factor(scale);
     Some([ipc_protocol::EVT_SCALE_CHANGED, scale, old, 0, 0])
+}
+
+/// Apply a scale without writing preferences during login.
+pub(super) fn apply_scale(requested: u32, expected: Option<u32>) -> Option<u32> {
+    acquire_lock();
+    let event = if expected.is_some_and(|old| old != desktop::theme::read_scale_factor()) {
+        None
+    } else {
+        update_scale(requested)
+    };
+    if event.is_some() {
+        unsafe { desktop_ref() }.handle_scale_change();
+    }
+    release_lock();
+    let event = event?;
+    emit_to_registered_apps(&event);
+    signal_render();
+    Some(event[1])
 }
 
 pub(crate) fn handle_ipc_commands(
@@ -242,16 +261,12 @@ pub(crate) fn handle_ipc_commands(
                 i += 1;
             }
             ipc_protocol::CMD_SET_SCALE => {
-                acquire_lock();
-                let event = update_scale(cmd[1]);
-                if event.is_some() {
-                    unsafe { desktop_ref() }.handle_scale_change();
+                // An explicit choice also wins when it matches the boot default.
+                if (100..=300).contains(&cmd[1]) {
+                    super::bootstrap::RETRY_SCALE.store(false, core::sync::atomic::Ordering::Release);
                 }
-                release_lock();
-                if let Some(event) = event {
-                    emit_to_registered_apps(&event);
-                    signal_render();
-                    config::save_scale_factor(event[1]);
+                if let Some(scale) = apply_scale(cmd[1], None) {
+                    config::save_scale_factor(scale);
                 }
                 i += 1;
             }

@@ -343,9 +343,15 @@ pub(crate) fn management_loop(
             login_programs = None;
             login_asked = true;
 
-            // Now spawn the login screen
+            let (programs, scale) = unsafe { core::mem::take(&mut *(&raw mut LOGIN_CONFIG)) };
+            if super::bootstrap::RETRY_SCALE.swap(false, Ordering::AcqRel) {
+                let saved = scale.filter(config::LoginScale::still_primary);
+                if let Some(scale) = saved.and_then(|s| super::ipc::apply_scale(s.percent, Some(100))) {
+                    println!("compositor: restored DPI scale after init: {}%", scale);
+                }
+            }
             println!("compositor: spawning login...");
-            disk::open_login(unsafe { core::mem::take(&mut *(&raw mut LOGIN_PROGRAMS)) });
+            disk::open_login(programs);
         }
 
         if let Some(new_login) = disk::login() {
@@ -699,7 +705,7 @@ pub(crate) fn management_loop(
 /// The user whose login is being saved
 static SIGNED_IN_UID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// Written by `read_login_programs`, taken by the loop after that thread has ended
-static mut LOGIN_PROGRAMS: Vec<config::Program> = Vec::new();
+static mut LOGIN_CONFIG: (Vec<config::Program>, Option<config::LoginScale>) = (Vec::new(), None);
 
 /// Nobody is signed in: the login screen follows, or a visit for drivers.
 fn before_login(visit: &mut Option<Visit>, due: &mut bool, programs: &mut Option<process::Thread>) {
@@ -724,7 +730,12 @@ fn start_login() -> Option<process::Thread> {
 
 fn read_login_programs() {
     let programs = config::login_programs();
-    unsafe { *(&raw mut LOGIN_PROGRAMS) = programs };
+    let scale = if super::bootstrap::RETRY_SCALE.load(Ordering::Acquire) {
+        config::LoginScale::read()
+    } else {
+        None
+    };
+    unsafe { *(&raw mut LOGIN_CONFIG) = (programs, scale) };
 }
 
 fn user_name(uid: u32, buf: &mut [u8; 32]) -> Option<&str> {

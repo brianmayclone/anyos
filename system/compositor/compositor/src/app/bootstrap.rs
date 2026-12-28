@@ -27,6 +27,10 @@ static INIT_WAIT_TID: AtomicU32 = AtomicU32::new(u32::MAX);
 static INIT_DONE: AtomicBool = AtomicBool::new(false);
 static INIT_EXIT_CODE: AtomicU32 = AtomicU32::new(0);
 
+// Only the first login after init may retry a missing scale. A newer
+// display or user change wins, even if it later returns to the boot scale.
+pub(super) static RETRY_SCALE: AtomicBool = AtomicBool::new(false);
+
 fn ensure_bootstrap_env() {
     anyos_std::kbd::set_layout(anyos_std::kbd::system_layout());
     if let Ok(content) = fs::read_to_string("/System/settings/language.conf") {
@@ -229,6 +233,7 @@ pub(super) fn run(start: super::supervisor::Start) {
     desktop.init_no_wallpaper();
     println!("compositor: desktop initialized");
 
+    let mut retry_scale = false;
     // Skip config restore in setup mode — no saved config on install media
     if !setup_mode {
         if let Some(saved) = config::read_resolution() {
@@ -272,7 +277,9 @@ pub(super) fn run(start: super::supervisor::Start) {
             println!("compositor: restored font smoothing: {}", mode_name);
         }
 
-        let scale = config::read_scale_factor().unwrap_or(100);
+        let saved_scale = config::read_scale_factor();
+        retry_scale = saved_scale.is_none();
+        let scale = saved_scale.unwrap_or(100);
         desktop::theme::set_scale_factor(scale);
         if scale != 100 {
             desktop.handle_scale_change();
@@ -356,6 +363,7 @@ pub(super) fn run(start: super::supervisor::Start) {
         if init_tid != u32::MAX {
             track_init_process(init_tid);
             init_pending = true;
+            RETRY_SCALE.store(retry_scale, Ordering::Release);
             println!(
                 "compositor: init spawned (TID={}), login deferred until init completes",
                 init_tid
