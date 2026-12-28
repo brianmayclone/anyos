@@ -1,4 +1,4 @@
-//! The methods of numbers and characters, written in Rust and compiled along
+//! The methods of numbers, characters, Option and Result, written in Rust and compiled along
 //! with every package.
 //!
 //! The compiler has no separate standard library for them. Their text is added
@@ -15,6 +15,8 @@ const UNSIGNED: &str = include_str!("core_methods/unsigned.rs");
 const SIGNED: &str = include_str!("core_methods/signed.rs");
 const LETTER: &str = include_str!("core_methods/letter.rs");
 const CHAR: &str = include_str!("core_methods/char.rs");
+const OPTION: &str = include_str!("core_methods/option.rs");
+const RESULT: &str = include_str!("core_methods/result.rs");
 
 const MODULE: &str = "__anyrc_core";
 
@@ -45,6 +47,8 @@ fn source(package: &str) -> String {
         }
     }
     text.push_str(&implementation("char", &[LETTER, CHAR]));
+    text.push_str(OPTION);
+    text.push_str(RESULT);
     text.push_str("}\n");
     text
 }
@@ -70,12 +74,8 @@ pub fn remove_unused(bodies: Vec<MirBody>, interner: &Interner) -> Vec<MirBody> 
         (0..bodies.len()).filter(|index| !added(bodies[*index].name)).collect();
     let mut used: HashSet<usize> = waiting.iter().copied().collect();
     while let Some(next) = waiting.pop() {
-        for block in &bodies[next].basic_blocks {
-            let Terminator::Call { func: Operand::Constant(func), .. } = &block.terminator else {
-                continue;
-            };
-            let ConstValue::FnItem(name) = &func.value else { continue };
-            if let Some(callee) = index.get(name) {
+        for name in functions_in(&bodies[next]) {
+            if let Some(callee) = index.get(&name) {
                 if used.insert(*callee) {
                     waiting.push(*callee);
                 }
@@ -88,4 +88,30 @@ pub fn remove_unused(bodies: Vec<MirBody>, interner: &Interner) -> Vec<MirBody> 
         .filter(|(index, _)| used.contains(index))
         .map(|(_, body)| body)
         .collect()
+}
+
+/// The functions that a body calls or uses as values.
+fn functions_in(body: &MirBody) -> Vec<Symbol> {
+    let mut names = Vec::new();
+    let mut note = |operand: &Operand| {
+        if let Operand::Constant(Constant { value: ConstValue::FnItem(name), .. }) = operand {
+            names.push(*name);
+        }
+    };
+    for block in &body.basic_blocks {
+        for statement in &block.statements {
+            let StatementKind::Assign(_, value) = &statement.kind else { continue };
+            match value {
+                Rvalue::Use(operand) | Rvalue::Cast(operand, _) | Rvalue::UnaryOp(_, operand) => note(operand),
+                Rvalue::BinaryOp(_, left, right) => [left, right].into_iter().for_each(&mut note),
+                Rvalue::Aggregate(_, parts) => parts.iter().for_each(&mut note),
+                _ => {}
+            }
+        }
+        if let Terminator::Call { func, args, .. } = &block.terminator {
+            note(func);
+            args.iter().for_each(&mut note);
+        }
+    }
+    names
 }

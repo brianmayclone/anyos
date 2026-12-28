@@ -3567,19 +3567,6 @@ impl<'a> MirBuilder<'a> {
         let type_name = type_name.rsplit("::").next().unwrap_or(type_name);
         let method = self.interner.resolve(method_name);
         let owner = match type_name {
-            "Option" => match method {
-                "is_some" | "is_none" | "as_ref" | "as_mut" | "unwrap" | "unwrap_or"
-                | "unwrap_or_default" | "unwrap_or_else" | "take" | "replace" | "map"
-                | "and_then" | "or_else" | "ok_or" | "ok_or_else" | "is_some_and" | "map_or"
-                | "map_or_else" | "get_or_insert_with" | "copied" | "cloned"
-                | "unwrap_unchecked" => "Option",
-                _ => return None,
-            },
-            "Result" => match method {
-                "is_ok" | "is_err" | "ok" | "err" | "unwrap" | "unwrap_or"
-                | "unwrap_or_default" | "unwrap_or_else" | "map" | "map_err" => "Result",
-                _ => return None,
-            },
             "String" => match method {
                 "len" | "is_empty" | "as_str" | "as_bytes" | "clear" | "push_str" | "push"
                 | "to_uppercase" | "find" | "rfind" => "String",

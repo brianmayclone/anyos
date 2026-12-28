@@ -918,8 +918,8 @@ impl<'a> TypeChecker<'a> {
             _ => {}
         }
 
-        if let (HirExprKind::Closure(..), Some(signature)) = (&expr.kind, self.expected_signature(expected)) {
-            let ty = self.check_closure(expr, Some(signature));
+        if let (HirExprKind::Closure(..), Some((params, result))) = (&expr.kind, self.expected_signature(expected)) {
+            let ty = self.check_closure(expr, params, Some(result));
             self.expr_types.insert(expr.id, ty.clone());
             return ty;
         }
@@ -2029,7 +2029,9 @@ impl<'a> TypeChecker<'a> {
                     TyKind::Ref(inner, _) => self.shallow_resolve(inner.as_ref().clone()),
                     other => other.clone(),
                 };
-                if self.method_takes_function(*method_name, &receiver, &receiver_value) {
+                let has_own_methods = matches!(&receiver_value, TyKind::Adt(id, _)
+                    if self.is_option_def(*id) || self.is_result_def(*id));
+                if has_own_methods || self.method_takes_function(*method_name, &receiver, &receiver_value) {
                     for arg in args.iter().filter(|arg| !matches!(arg.kind, HirExprKind::Closure(..))) {
                         self.check_expr(arg);
                     }
@@ -2302,25 +2304,10 @@ impl<'a> TypeChecker<'a> {
                         _ => None,
                     };
                     if let Some(elem_ty) = elem_ty {
-                        if let HirExprKind::Closure(params, ret_ty, body, _) = &args[0].kind {
-                            if params.len() == 2 {
-                                let cmp_arg_ty =
-                                    TyKind::Ref(Box::new(elem_ty), Mutability::Immutable);
-                                for (param, expected_ty) in
-                                    params.iter().zip([cmp_arg_ty.clone(), cmp_arg_ty])
-                                {
-                                    self.bind_closure_param(param, expected_ty);
-                                }
-
-                                let ordering_ty = self.comparison_ordering_ty();
-                                self.check_closure_body_return(
-                                    ret_ty.as_deref(),
-                                    Some(ordering_ty),
-                                    body,
-                                    expr.span,
-                                );
-                                return TyKind::Unit;
-                            }
+                        let one = TyKind::Ref(Box::new(elem_ty), Mutability::Immutable);
+                        let ordering = self.comparison_ordering_ty();
+                        if self.closure_result(&args[0], vec![one.clone(), one], Some(ordering)).is_some() {
+                            return TyKind::Unit;
                         }
                     }
                 }
@@ -2328,58 +2315,26 @@ impl<'a> TypeChecker<'a> {
                 if let Some(item_ty) = self.iter_item_ty(&inner_ty) {
                     match method_str {
                         "find" if args.len() == 1 => {
-                            if let HirExprKind::Closure(params, ret_ty, body, _) = &args[0].kind {
-                                if params.len() == 1 {
-                                    self.bind_closure_param(
-                                        &params[0],
-                                        TyKind::Ref(
-                                            Box::new(item_ty.clone()),
-                                            Mutability::Immutable,
-                                        ),
-                                    );
-                                    self.check_closure_body_return(
-                                        ret_ty.as_deref(),
-                                        Some(TyKind::Bool),
-                                        body,
-                                        expr.span,
-                                    );
-                                    return self
-                                        .option_of(item_ty)
-                                        .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                                }
+                            let item = TyKind::Ref(Box::new(item_ty.clone()), Mutability::Immutable);
+                            if self.closure_result(&args[0], vec![item], Some(TyKind::Bool)).is_some() {
+                                return self
+                                    .option_of(item_ty)
+                                    .unwrap_or_else(|| self.fresh_infer(InferKind::General));
                             }
                         }
                         "position" | "any" | "all" if args.len() == 1 => {
-                            if let HirExprKind::Closure(params, ret_ty, body, _) = &args[0].kind {
-                                if params.len() == 1 {
-                                    self.bind_closure_param(&params[0], item_ty.clone());
-                                    self.check_closure_body_return(
-                                        ret_ty.as_deref(),
-                                        Some(TyKind::Bool),
-                                        body,
-                                        expr.span,
-                                    );
-                                    return if method_str == "position" {
-                                        self.option_of(TyKind::Uint(UintTy::Usize))
-                                            .unwrap_or_else(|| self.fresh_infer(InferKind::General))
-                                    } else {
-                                        TyKind::Bool
-                                    };
-                                }
+                            if self.closure_result(&args[0], vec![item_ty.clone()], Some(TyKind::Bool)).is_some() {
+                                return if method_str == "position" {
+                                    self.option_of(TyKind::Uint(UintTy::Usize))
+                                        .unwrap_or_else(|| self.fresh_infer(InferKind::General))
+                                } else {
+                                    TyKind::Bool
+                                };
                             }
                         }
                         "map" if args.len() == 1 => {
-                            if let HirExprKind::Closure(params, ret_ty, body, _) = &args[0].kind {
-                                if params.len() == 1 {
-                                    self.bind_closure_param(&params[0], item_ty.clone());
-                                    let body_ty = self.check_closure_body_return(
-                                        ret_ty.as_deref(),
-                                        None,
-                                        body,
-                                        expr.span,
-                                    );
-                                    return TyKind::Slice(Box::new(body_ty));
-                                }
+                            if let Some(result) = self.closure_result(&args[0], vec![item_ty.clone()], None) {
+                                return TyKind::Slice(Box::new(result));
                             }
                             let mapper_ty = self.get_expr_ty_cached(&args[0]);
                             let mapped_ty = self
@@ -2388,42 +2343,16 @@ impl<'a> TypeChecker<'a> {
                             return TyKind::Slice(Box::new(mapped_ty));
                         }
                         "filter" if args.len() == 1 => {
-                            if let HirExprKind::Closure(params, ret_ty, body, _) = &args[0].kind {
-                                if params.len() == 1 {
-                                    self.bind_closure_param(
-                                        &params[0],
-                                        TyKind::Ref(
-                                            Box::new(item_ty.clone()),
-                                            Mutability::Immutable,
-                                        ),
-                                    );
-                                    self.check_closure_body_return(
-                                        ret_ty.as_deref(),
-                                        Some(TyKind::Bool),
-                                        body,
-                                        expr.span,
-                                    );
-                                }
-                            }
+                            let item = TyKind::Ref(Box::new(item_ty.clone()), Mutability::Immutable);
+                            self.closure_result(&args[0], vec![item], Some(TyKind::Bool));
                             return TyKind::Slice(Box::new(item_ty));
                         }
                         "filter_map" if args.len() == 1 => {
-                            if let HirExprKind::Closure(params, ret_ty, body, _) = &args[0].kind {
-                                if params.len() == 1 {
-                                    self.bind_closure_param(&params[0], item_ty.clone());
-                                    let body_ty = self.check_closure_body_return(
-                                        ret_ty.as_deref(),
-                                        None,
-                                        body,
-                                        expr.span,
-                                    );
-                                    if let Some(mapped_ty) = self.option_inner_ty(&body_ty) {
-                                        return TyKind::Slice(Box::new(mapped_ty));
-                                    }
-                                    return TyKind::Slice(Box::new(
-                                        self.fresh_infer(InferKind::General),
-                                    ));
-                                }
+                            if let Some(result) = self.closure_result(&args[0], vec![item_ty.clone()], None) {
+                                let mapped = self
+                                    .option_inner_ty(&result)
+                                    .unwrap_or_else(|| self.fresh_infer(InferKind::General));
+                                return TyKind::Slice(Box::new(mapped));
                             }
                         }
                         "collect" if args.is_empty() => {
@@ -2454,90 +2383,6 @@ impl<'a> TypeChecker<'a> {
                             return self.fresh_infer(InferKind::General);
                         }
                         _ => {}
-                    }
-                }
-
-                if let Some(inner_option_ty) = self.option_inner_ty(&inner_ty) {
-                    match method_str {
-                        "is_some" | "is_none" if args.is_empty() => return TyKind::Bool,
-                        "as_ref" if args.is_empty() => {
-                            if let Some(ty) = self.option_of(TyKind::Ref(
-                                Box::new(inner_option_ty.clone()),
-                                Mutability::Immutable,
-                            )) {
-                                return ty;
-                            }
-                            return self.fresh_infer(InferKind::General);
-                        }
-                        "as_mut" if args.is_empty() => {
-                            if let Some(ty) = self.option_of(TyKind::Ref(
-                                Box::new(inner_option_ty.clone()),
-                                Mutability::Mut,
-                            )) {
-                                return ty;
-                            }
-                            return self.fresh_infer(InferKind::General);
-                        }
-                        "unwrap" if args.is_empty() => return inner_option_ty.clone(),
-                        "expect" if args.len() == 1 => return inner_option_ty.clone(),
-                        "unwrap_or" if args.len() == 1 => {
-                            let default_ty = self.get_expr_ty_cached(&args[0]);
-                            self.unify(&inner_option_ty, &default_ty, args[0].span);
-                            return inner_option_ty.clone();
-                        }
-                        "ok_or" if args.len() == 1 => {
-                            let err_ty = self.get_expr_ty_cached(&args[0]);
-                            return self
-                                .result_of2(inner_option_ty.clone(), err_ty)
-                                .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                        }
-                        "ok_or_else" if args.len() == 1 => {
-                            let err_ty = self
-                                .callable_output_ty(&self.get_expr_ty_cached(&args[0]))
-                                .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                            return self
-                                .result_of2(inner_option_ty.clone(), err_ty)
-                                .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                        }
-                        "copied" if args.is_empty() => {
-                            if let TyKind::Ref(inner, _) =
-                                self.shallow_resolve(inner_option_ty.clone())
-                            {
-                                return self
-                                    .option_of(inner.as_ref().clone())
-                                    .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                            }
-                        }
-                        "cloned" if args.is_empty() => {
-                            if let TyKind::Ref(inner, _) =
-                                self.shallow_resolve(inner_option_ty.clone())
-                            {
-                                return self
-                                    .option_of(inner.as_ref().clone())
-                                    .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                            }
-                        }
-                        _ => {}
-                    }
-                    if method_str == "map" && args.len() == 1 {
-                        if let HirExprKind::Closure(params, _, body, _) = &args[0].kind {
-                            if params.len() == 1 {
-                                self.bind_closure_param(&params[0], inner_option_ty.clone());
-                                let body_ty =
-                                    self.check_closure_body_return(None, None, body, expr.span);
-                                return self
-                                    .option_of(body_ty)
-                                    .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                            }
-                        }
-                        let mapper_ty = self.get_expr_ty_cached(&args[0]);
-                        if let Some(mapped_ty) =
-                            self.callable_map_output_ty(&inner_option_ty, &mapper_ty, args[0].span)
-                        {
-                            return self
-                                .option_of(mapped_ty)
-                                .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                        }
                     }
                 }
 
@@ -2681,24 +2526,9 @@ impl<'a> TypeChecker<'a> {
                                 return TyKind::Unit;
                             }
                             "retain" if args.len() == 1 => {
-                                if let HirExprKind::Closure(params, ret_ty, body, _) = &args[0].kind
-                                {
-                                    if params.len() == 1 {
-                                        self.bind_closure_param(
-                                            &params[0],
-                                            TyKind::Ref(
-                                                Box::new(elem_ty.clone()),
-                                                Mutability::Immutable,
-                                            ),
-                                        );
-                                        self.check_closure_body_return(
-                                            ret_ty.as_deref(),
-                                            Some(TyKind::Bool),
-                                            body,
-                                            expr.span,
-                                        );
-                                        return TyKind::Unit;
-                                    }
+                                let item = TyKind::Ref(Box::new(elem_ty.clone()), Mutability::Immutable);
+                                if self.closure_result(&args[0], vec![item], Some(TyKind::Bool)).is_some() {
+                                    return TyKind::Unit;
                                 }
                             }
                             "as_slice" if args.is_empty() => {
@@ -2764,43 +2594,6 @@ impl<'a> TypeChecker<'a> {
                                     TyKind::Ref(Box::new(key_ty), Mutability::Immutable),
                                     TyKind::Ref(Box::new(value_ty), Mutability::Immutable),
                                 ])));
-                            }
-                            _ => {}
-                        }
-                    }
-                    if self.is_result_def(*def_id) && substs.len() == 2 {
-                        match method_str {
-                            "is_ok" | "is_err" if args.is_empty() => return TyKind::Bool,
-                            "ok" if args.is_empty() => {
-                                if let Some(ty) = self.option_of(substs[0].clone()) {
-                                    return ty;
-                                }
-                                return self.fresh_infer(InferKind::General);
-                            }
-                            "err" if args.is_empty() => {
-                                if let Some(ty) = self.option_of(substs[1].clone()) {
-                                    return ty;
-                                }
-                                return self.fresh_infer(InferKind::General);
-                            }
-                            "unwrap" if args.is_empty() => return substs[0].clone(),
-                            "expect" if args.len() == 1 => return substs[0].clone(),
-                            "unwrap_or" if args.len() == 1 => {
-                                let default_ty = self.get_expr_ty_cached(&args[0]);
-                                self.unify(&substs[0], &default_ty, args[0].span);
-                                return substs[0].clone();
-                            }
-                            "map" if args.len() == 1 => {
-                                let mapper_ty = self.get_expr_ty_cached(&args[0]);
-                                if let Some(mapped_ty) = self.callable_map_output_ty(
-                                    &substs[0],
-                                    &mapper_ty,
-                                    args[0].span,
-                                ) {
-                                    return self
-                                        .result_of2(mapped_ty, substs[1].clone())
-                                        .unwrap_or_else(|| self.fresh_infer(InferKind::General));
-                                }
                             }
                             _ => {}
                         }
@@ -3043,7 +2836,7 @@ impl<'a> TypeChecker<'a> {
                 self.fresh_infer(InferKind::General)
             }
 
-            HirExprKind::Closure(..) => self.check_closure(expr, None),
+            HirExprKind::Closure(..) => self.check_closure(expr, Vec::new(), None),
 
             HirExprKind::ArrayRepeat(val, count) => {
                 let vty = self.check_expr(val);

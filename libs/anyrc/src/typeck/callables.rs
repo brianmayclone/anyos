@@ -89,17 +89,31 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    pub(super) fn check_closure(&mut self, expr: &HirExpr, expected: Option<Signature>) -> TyKind {
+    /// Checks a closure that a method of the language takes, and gives the type
+    /// of its result. None if the argument is no closure with these parameters.
+    pub(super) fn closure_result(&mut self, arg: &HirExpr, params: Vec<TyKind>, result: Option<TyKind>) -> Option<TyKind> {
+        let HirExprKind::Closure(own, ..) = &arg.kind else { return None };
+        if own.len() != params.len() {
+            return None;
+        }
+        let ty = self.check_closure(arg, params, result);
+        self.expr_types.insert(arg.id, ty.clone());
+        let TyKind::FnDef(id, _) = ty else { return None };
+        self.fn_sigs.get(&id).map(|(_, result)| result.clone())
+    }
+
+    pub(super) fn check_closure(
+        &mut self,
+        expr: &HirExpr,
+        expected_params: Vec<TyKind>,
+        expected_result: Option<TyKind>,
+    ) -> TyKind {
         let HirExprKind::Closure(params, result, body, is_move) = &expr.kind else {
             return TyKind::Error;
         };
         let id = DefId(self.next_closure_def_id);
         self.next_closure_def_id += 1;
         self.closure_defs.insert(expr.id, id);
-        let (expected_params, expected_result) = match expected {
-            Some((params, result)) => (params, Some(result)),
-            None => (Vec::new(), None),
-        };
         let mut types = Vec::new();
         for (index, param) in params.iter().enumerate() {
             let ty = match expected_params.get(index) {
