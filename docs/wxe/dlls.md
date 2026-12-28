@@ -617,6 +617,33 @@ the error value and match count, without checking the returned names.
 This isolated result does not establish the cause
 of the [intermittent game error](https://github.com/brianmayclone/anyos/issues/2561).
 
+### Date and time formatting by architecture
+
+On 29 December 2026 the [formatting probe](../../tests/compat/windows_date_format.c)
+ran in a clean, offline anyOS 0.6.8213 guest at `74d217130575` with four CPUs
+and 4 GiB of RAM (#2579). It queried kernel32 by name and called each available
+function with a fixed leap day and time. The Ex calls used `en-US` and the W
+controls used locale ID `0x409`.
+
+| Function | PE32 | PE32+ |
+| --- | --- | --- |
+| `GetDateFormatEx` | lookup error 127 | 2024-02-29 |
+| `GetTimeFormatEx` | lookup error 127 | 17:06:09 |
+| `GetDateFormatW` | 2024-02-29 | 2024-02-29 |
+| `GetTimeFormatW` | 17:06:09 | 17:06:09 |
+
+For `yyyy-MM-dd` and `HH:mm:ss` the probe checks both the size query and
+the exact capacity call (11 and 9 UTF-16 units including the terminator).
+It compares each unit and checks the sentinel immediately after the buffer.
+
+Build with `bash tests/compat/build-pe-date-format.sh date32.exe date64.exe`.
+Put the executables in `/System/bin`, run `wxe setup`, then run
+`wxe run /System/bin/date32.exe` and `wxe run /System/bin/date64.exe`.
+In table order, bits 0–3 indicate a null address with error 127.
+Bits 4–7 flag other lookup errors or failed formatting checks.
+PE32 returned 3 and PE32+ returned 0, so the combined check failed.
+This isolated test leaves the cause of the Arma 2 fault (#2454) open.
+
 ### CRT search exports by architecture
 
 On 29 December 2026 the [lookup probe](../../tests/compat/windows_crt_search_exports.c)

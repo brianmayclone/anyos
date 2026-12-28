@@ -32,6 +32,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The [Windows fullscreen test](docs/wxe/directx.md#fullscreen-mode-changes) now requests a display mode change when creating and resizing the swap chain (#2437).
 
+- A [date and time test](docs/wxe/dlls.md#date-and-time-formatting-by-architecture) checks both locale names and numeric locale IDs. PE32 still lacks both Ex functions (#2579).
+
 - A [CRT lookup test](docs/wxe/dlls.md#crt-search-exports-by-architecture) records missing PE32 search exports and checks the same names on Win64 (#2578).
 
 - [Win64 file searches](docs/wxe/dlls.md#win64-search-handles-after-close) now preserve `EINVAL` when advancing a closed or invalid search handle. Normal search end still reports `ENOENT`. Tests cover the CRT API sets and direct UCRT and MSVCRT imports (#2574).

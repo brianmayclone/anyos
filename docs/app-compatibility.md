@@ -285,6 +285,10 @@ On 0.6.8213 the [two-worker probe](wxe/dlls.md#two-threads-and-directory-search-
 
 A [Win64 math and file search probe](wxe/dlls.md#math-errors-during-a-win64-file-search) reproduced another thread’s math error at the end of a search in all three runs on 0.6.7900 with WXE `b8ed8eb7e944`. All three runs on 0.6.8213 returned the expected end-of-search errors (#2562). The cause of the game dialog in #2561 remains unconfirmed.
 
+The [date and time probe](wxe/dlls.md#date-and-time-formatting-by-architecture) on anyOS 0.6.8213
+found both Ex functions missing on PE32 (exit 3). The W controls passed on
+both widths and PE32+ passed all four calls (exit 0, #2579).
+
 The [CRT search export probe](wxe/dlls.md#crt-search-exports-by-architecture) on anyOS 0.6.8213
 found none of nine names in either loaded PE32 CRT. The PE32 filesystem API set
 failed to load (exit 35 overall). PE32+ resolved all 27 addresses (exit 0).
