@@ -130,9 +130,12 @@ and do not establish full behavioral compatibility.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 380 |
-| kernelbase | 328 | 132 |
-| api-ms-win-* | 764 | 400 |
+| kernel32 | 769 | 379 |
+| kernelbase | 328 | 131 |
+| msvcrt | 388 | 362 |
+| ucrtbase | 260 | 237 |
+| vcruntime140 | 15 | 10 |
+| api-ms-win-* | 764 | 377 |
 | advapi32 | 269 | 228 |
 | ole32 | 123 | 94 |
 | shlwapi | 115 | 64 |
@@ -140,7 +143,7 @@ and do not establish full behavioral compatibility.
 | bcrypt | 22 | 21 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4544 |
+| All manifest entries including unchanged DLLs | 5657 | 4474 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
@@ -163,3 +166,17 @@ and 24 directory levels. Event-only directory watches are unsupported.
 Console control handlers can be registered and removed. Signal delivery,
 transactional registry operations and out-of-process COM
 class activation remain unsupported. BCrypt support covers BCryptGenRandom.
+
+## Local ARM64 applications
+
+Run `python3 -B tests/compat/wxe-arm64/real.py /path/to/samples` with a
+local directory containing the ARM64 executables and their adjacent DLLs.
+Pass one or more of `bzip2 xmlwf xz brotli` after the directory to select
+individual cases. The image and kernel options match image.py.
+
+The test uses QEMU's max CPU because some ARM64 builds require LSE
+atomics. It boots a disposable disk with networking disabled. Each
+compressor must write an archive and extract a separate output file that
+matches the original binary data byte for byte. The XML test checks that
+a well-formed file parses successfully. Executables, private DLLs and logs
+stay outside the source tree. No samples are installed in the base image.

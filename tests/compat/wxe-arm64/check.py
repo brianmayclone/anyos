@@ -37,7 +37,9 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
         SERVICE_MAP["Wxe" + name.lstrip("+")] = int(number, 16)
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
 KERNEL.update({"memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
-CRT = {"ntdll.dll": RAW, "kernel32.dll": set("""
+CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
+    DeleteFileW GetFileAttributesExW GetFileInformationByHandle GetCurrentProcess
+    GetProcessTimes GetSystemTimeAsFileTime SetFileTime
     AcquireSRWLockExclusive CreateThread ExitThread CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
     FlsFree FlsGetValue FlsSetValue FlushFileBuffers GetCurrentThreadId GetEnvironmentVariableW
     GetFileSizeEx GetFileType GetLastError GetModuleFileNameW GetProcessHeap GetStdHandle

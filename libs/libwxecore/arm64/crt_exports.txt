@@ -31,3 +31,8 @@ _set_new_handler _set_thread_local_invalid_parameter_handler _invalid_parameter_
 __doserrno _wgetenv _wgetenv_s _filelength _filelengthi64 _commit _chsize_s
 
 _beginthreadex _endthreadex
+mbrtowc mbrlen wcrtomb iswctype strncpy strchr strrchr strstr
+_configthreadlocale localeconv _create_locale _free_locale _get_current_locale
+__setusermatherr _matherr rand_s _time64 clock
+_stat64 _stat64i32 _wstat64 _wstat64i32 _unlink _wunlink remove _wremove
+_fstat64 _fstat64i32 _utime64 _futime64 _wutime64

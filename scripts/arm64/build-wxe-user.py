@@ -18,6 +18,7 @@ import iocp_build
 import pool_build
 import inspect_build
 import fiber_build
+import crt_build
 import heap_build
 import console_build
 import extra_files_build
@@ -119,7 +120,9 @@ def portable(work):
     # COFF linking so unrelated GUI, filesystem and x86 helpers stay out.
     version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]
     units = []
-    for name in ['strings', 'win32/nt_string', 'win32/crt64', 'win32/msvcrt64',
+    extra = crt_build.portable_crt(work, src)
+    for name in ['strings', 'portable_crt', 'locale', 'win32/crt_multibyte64', 'arm64/crt_fs',
+                 'win32/nt_string', 'win32/crt64', 'win32/msvcrt64',
                  'win32/crt_checked64', 'win32/strtod', 'arm64/crt',
                  'win32/format', 'win32/stdio', 'win32/crt_stream64',
                  'arm64/crt_printf', 'arm64/crt_start']:
@@ -127,8 +130,15 @@ def portable(work):
         options = [] if name == 'arm64/crt' else [
             '-D__declspec(x)=WXE_##x', '-DWXE_dllexport=', '-DWXE_dllimport=',
             '-DWXE_noreturn=__attribute__((noreturn))', '-DWXE_noinline=__attribute__((noinline))']
-        run(*cc, '-emit-llvm', '-I', work, '-Wno-tautological-constant-out-of-range-compare',
-            *options, src / (name + '.c'), '-o', obj)
+        if name == 'strings':
+            options.append('-D_fstat64i32=wxe_disk_stat64i32')
+        if name == 'win32/msvcrt64':
+            options += ['-D_wutime64=wxe_legacy_wutime64', '-D___lc_codepage_func=legacy_codepage']
+        if name == 'locale':
+            options.append('-D___mb_cur_max_func=locale_mb_max')
+        source = extra if name == 'portable_crt' else src / (name + '.c')
+        run(*cc, '-emit-llvm', '-I', work, '-I', src / 'win32', '-Wno-tautological-constant-out-of-range-compare',
+            *options, source, '-o', obj)
         units.append(obj)
     run('llvm-link-' + version, *units, '-o', work / 'all.bc')
 

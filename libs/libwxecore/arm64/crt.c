@@ -15,7 +15,6 @@ int *_errno(void) {
     return (int *)(teb + 0x1ff0);
 }
 
-int WxeDecimalPoint(const void *locale) { (void)locale; return '.'; }
 
 void *memmove(void *dst, const void *src, size_t n) {
     unsigned char *d = dst;
