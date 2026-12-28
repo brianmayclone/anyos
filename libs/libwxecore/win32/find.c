@@ -457,11 +457,16 @@ static u32 copy_bytes(uintptr_t in, uintptr_t out, unsigned char *data, CopyOpti
         if (!remaining)
             break;
         u32 n = remaining > BLOCK ? BLOCK : (u32)remaining, got;
-        if (!ReadFile(in, data, n, &got, NULL) || !got || got > n)
+        if (!ReadFile(in, data, n, &got, NULL))
+            return copy_error();
+        if (!got || got > n)
             return 30;
         for (u32 i = 0; i < got;) {
             u32 written;
-            if (!WriteFile(out, data + i, got - i, &written, NULL) || !written || written > got - i)
+            // Setup programs tell a full disk (112) from a broken one.
+            if (!WriteFile(out, data + i, got - i, &written, NULL))
+                return copy_error();
+            if (!written || written > got - i)
                 return 29; // ERROR_WRITE_FAULT
             i += written;
         }
@@ -519,7 +524,7 @@ static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffe
         FileTicks written;
         if (!error && GetFileTime(in, NULL, NULL, &written)) SetFileTime(out, NULL, NULL, &written);
         if (!CloseHandle(out) && !error)
-            error = 29;
+            error = copy_error();
     }
     CloseHandle(in);
     if (!error && !MoveFileExW(buf->temporary, to, exclusive ? 0 : 1)) {
