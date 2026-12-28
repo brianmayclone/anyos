@@ -425,3 +425,32 @@ started with 512 MiB free. After the first failed request, we freed
 
 The command used a synthetic package name to request the runtime.
 These checks measured unpacking and did not verify an app launch.
+
+### Retrying after a space warning with the corrected service (#2554)
+
+We repeated the 0.5.7570 to 0.6.7945 VM upgrade with 512 MiB free, using
+`lxed` built as 0.6.7948 and the updated German catalogue. We used the
+same synthetic launch request as above. The times below start at the
+previous unpacker's launch. The service still delays retries for 15 seconds.
+
+- After freeing 1 GiB, we requested Android again at 10,165 ms. The
+  window showed “Android wird eingerichtet 0 %”. The service unpacked
+  670 MB in 12,760 ms without another space warning or a manual command.
+- With the disk still full, we retried at 7,739 ms. The next unpacker
+  measured the shortfall again before the window reported
+  “Für Android-Apps ist nicht genug Platz. Es fehlen 292 MB.”
+- In a separate VM we freed 1 GiB and started the unpacker manually.
+  A second request reached the service while extraction was in progress.
+  The probe read 970 progress samples while the request was pending.
+  The manual unpacker finished in 22,986 ms.
+
+### Additional public ISO upgrades (#2218)
+
+Each row uses the cold boot and file checks described above. The target
+was the unmodified 0.6.7945 ISO. The identifier check covers the entire
+Android version line. The two files contain synthetic data.
+
+| Starting version | Cold boot | Android identifier | 2FAS file | microG file | Unpack time |
+| --- | --- | --- | --- | --- | --- |
+| 0.5.7339 | Passed | Matched | Preserved | Preserved | 6,821 ms |
+| 0.5.6915 | Passed | Matched | Preserved | Preserved | 18,697 ms |
