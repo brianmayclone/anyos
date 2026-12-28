@@ -36,6 +36,13 @@ API U GetDlgItemTextW(H, int, uint16_t *, int);
 API int SetDlgItemTextA(H, int, const char *);
 API U GetDlgItemTextA(H, int, char *, int);
 
+API H LoadMenuW(H, H);
+API H LoadMenuA(H, H);
+API H GetSubMenu(H, int);
+API int GetMenuItemCount(H);
+API U GetMenuItemID(H, int);
+API int DestroyMenu(H);
+API int IsMenu(H);
 API H LoadAcceleratorsW(H, H);
 API int CopyAcceleratorTableW(H, void *, int);
 API int TranslateAcceleratorW(H, H, const Message *);
@@ -57,22 +64,27 @@ static H callback(H h, U msg, H w, H l) {
     return 0;
 }
 
-static void accelerators(H module, H h) {
+static void accelerators(H module, H h, int ansi) {
+    H menu = ansi ? LoadMenuA(module, 80) : LoadMenuW(module, 80);
+    H file = GetSubMenu(menu, 0);
+    if (!menu || !file || GetMenuItemCount(menu) != 1 || GetMenuItemCount(file) != 3 ||
+        GetMenuItemID(file, 0) != 301 || GetMenuItemID(file, 2) != 302) ExitProcess(65);
     if (LoadAcceleratorsW(module, 77)) ExitProcess(60); // RT_DIALOG only
     H table = LoadAcceleratorsW(module, 79);
     if (!table || CopyAcceleratorTableW(table, 0, 0) != 2) ExitProcess(61);
     Message key = {h, 0x100, 0x71}; // WM_KEYDOWN, F2
     command = 0;
-    if (!TranslateAcceleratorW(h, table, &key) || command != 0x1012d) ExitProcess(62);
+    if (!TranslateAcceleratorW(h, table, &key) || command != (0x10000 | GetMenuItemID(file, 0))) ExitProcess(62);
     key.message = 0x102; // WM_CHAR
     key.w = 'q';
-    if (!TranslateAcceleratorW(h, table, &key) || command != 0x1012e) ExitProcess(63);
+    if (!TranslateAcceleratorW(h, table, &key) || command != (0x10000 | GetMenuItemID(file, 2))) ExitProcess(63);
     if (!DestroyAcceleratorTable(table)) ExitProcess(64);
+    if (!DestroyMenu(menu) || IsMenu(file)) ExitProcess(66);
 }
 
-static void modeless(H h, H param) {
+static void modeless(H h, H param, int ansi) {
     if (!h || initialized != param) ExitProcess(31);
-    accelerators(GetModuleHandleA(0), h);
+    accelerators(GetModuleHandleA(0), h, ansi);
     uint16_t text[6];
     char label[5];
     if (!SetDlgItemTextW(h, 10, L"Test!") || GetDlgItemTextW(h, 10, text, 5) != 4 ||
@@ -179,8 +191,8 @@ void mainCRTStartup(void) {
     if (!module || CreateDialogParamW(module, 99, 0, callback, 0) ||
         DialogBoxParamA(module, (H)"absent", 0, callback, 0) != UINTPTR_MAX)
         ExitProcess(30);
-    modeless(CreateDialogParamW(module, 77, 0, callback, 0x100000006ull), 0x100000006ull);
-    modeless(CreateDialogParamA(module, 77, 0, callback, 0x200000008ull), 0x200000008ull);
+    modeless(CreateDialogParamW(module, 77, 0, callback, 0x100000006ull), 0x100000006ull, 0);
+    modeless(CreateDialogParamA(module, 77, 0, callback, 0x200000008ull), 0x200000008ull, 1);
     if (DialogBoxParamW(module, 77, 0, callback, 0x100000007ull) != 0x100000007ull ||
         DialogBoxParamA(module, 77, 0, callback, 77) != 77)
         ExitProcess(41);

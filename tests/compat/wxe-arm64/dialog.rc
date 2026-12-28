@@ -38,3 +38,13 @@ BEGIN
     0x71, 301, VIRTKEY
     "q", 302, ASCII
 END
+
+80 MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Open\tF2", 301
+        MENUITEM SEPARATOR
+        MENUITEM "&Quit", 302
+    END
+END

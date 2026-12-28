@@ -30,7 +30,8 @@ The accelerator probe creates and copies a table, dispatches virtual keys
 and characters as WM_COMMAND, then verifies rejection of a destroyed
 handle. The dialog probe loads an RT_ACCELERATOR table, rejects a
 resource of the wrong type and routes F2 and a character to WM_COMMAND
-in both ANSI and Unicode modeless dialogs.
+in both ANSI and Unicode modeless dialogs. It matches both command IDs
+against an RT_MENU submenu and checks that destroying the parent frees it.
 
 The menu probe checks item data, append and modify operations, submenus
 and recursive ownership. It does not exercise interactive popup tracking.
