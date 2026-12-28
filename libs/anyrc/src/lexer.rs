@@ -191,6 +191,15 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// One UTF-8 scalar followed by the closing quote. A lifetime has no
+    /// closing quote, so leave its identifier untouched.
+    fn quoted_scalar(&self) -> Option<char> {
+        let bytes = self.src.get(self.pos..)?;
+        let end = bytes.iter().take(5).position(|b| *b == b'\'')?;
+        let ch = core::str::from_utf8(&bytes[..end]).ok()?.chars().next()?;
+        (end == ch.len_utf8()).then_some(ch)
+    }
+
     fn peek(&self) -> u8 {
         if self.pos < self.src.len() {
             self.src[self.pos]
@@ -663,10 +672,8 @@ impl<'a> Lexer<'a> {
                     let ch = self.lex_char_escape();
                     self.pos += 1; // skip closing '
                     TokenKind::CharLit(ch)
-                } else if self.pos + 1 < self.src.len() && self.src[self.pos + 1] == b'\'' {
-                    // simple char literal 'X'
-                    let ch = self.advance() as char;
-                    self.pos += 1; // skip closing '
+                } else if let Some(ch) = self.quoted_scalar() {
+                    self.pos += ch.len_utf8() + 1;
                     TokenKind::CharLit(ch)
                 } else if Self::is_ident_start(self.peek()) {
                     // lifetime
