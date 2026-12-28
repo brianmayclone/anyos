@@ -16,6 +16,7 @@ struct Blake2b {
         if (!key) return;
         std::memcpy(block, key, key_size);
         have = sizeof block;
+        secret = true;
     }
     // The state of a keyed one is as good as the key.
     ~Blake2b() { explicit_bzero(this, sizeof *this); }
@@ -60,6 +61,7 @@ private:
     std::uint64_t h[8], length = 0;
     unsigned char block[128] = {};  // zeros follow the key
     size_t have = 0;
+    bool secret = false;
 
     void mix(bool last) {
         std::uint64_t m[16], v[16];
@@ -82,5 +84,9 @@ private:
             g(2, 7, 8, 13, m[s[12]], m[s[13]]); g(3, 4, 9, 14, m[s[14]], m[s[15]]);
         }
         for (int i = 0; i < 8; i++) h[i] ^= v[i] ^ v[i + 8];
+        if (secret) {
+            explicit_bzero(m, sizeof m);
+            explicit_bzero(v, sizeof v);
+        }
     }
 };
