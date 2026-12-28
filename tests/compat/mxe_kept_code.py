@@ -97,9 +97,13 @@ def main():
         guest.enter(f"lxe run {SHARED}/codekey 25 &")
         guest.wait(rb"CODEKEY starts", 60)
         mark = guest.offset
-        time.sleep(2)  # the shell reports the start in the background
         for _ in range(3):
-            start(work)
+            # Not `command`: the end of the other program would count for this one.
+            guest.offset = guest.log.stat().st_size
+            guest.enter(f"mxe run {APP}")
+            ran = guest.wait(rb"\d+ pieces of code reused, \d+ translated", 120)
+            expect(b" 0 failures" in ran, "it runs while the other one looks for the key", ran)
+            time.sleep(2)
         guest.offset = mark
         out = guest.wait(rb"CODEKEY refused \d+ got \d+\.", 90)
         refused, got = map(int, re.findall(rb"CODEKEY refused (\d+) got (\d+)\.", out)[-1])
