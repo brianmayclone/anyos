@@ -26,8 +26,10 @@
 
 ## Measuring idle waits on x86-64
 
-Run `dmesg | grep "idle cpu="` to see cumulative counters from the idle
-loop. Existing scheduler maintenance logs one line per CPU each minute.
+Capture the serial log and select lines containing `idle cpu=`. Existing
+scheduler maintenance logs cumulative counters for each CPU once a minute.
+The same lines are available through `anyos_std::sys::dmesg` with a 32 KiB
+buffer. Read only the number of bytes returned by the call.
 Save the first sample after 60 seconds and another 300 seconds later.
 The log is a ring buffer, so save both samples as they arrive. Use the same
 CPU and boot. Divide the increase in `wakes` by the difference in log
