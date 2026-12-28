@@ -49,6 +49,10 @@ struct Around {
 }
 
 impl LayoutBox {
+    pub(crate) fn has_border(&self) -> bool {
+        self.border_top_width > 0 || self.border_right_width > 0 || self.border_bottom_width > 0 || self.border_left_width > 0
+    }
+
     /// Top edge in the document. `parent_y` is where the parent's content starts.
     pub(crate) fn shown_y(&self, parent_y: i32) -> i32 {
         (if self.is_fixed { 0 } else { parent_y }) + self.y + self.view_shift.0.load(Relaxed)
@@ -151,9 +155,8 @@ impl LayoutBox {
                 && self.bg_color >> 24 == 0
                 && self.background.image == none
                 && self.background.rest.is_empty()
-                && (self.border_width, self.effects.outline_width, self.effects.backdrop_filter_blur) == (0, 0, 0)
-                && (self.border_top_width, self.border_bottom_width) == (0, 0)
-                && (self.border_left_width, self.border_right_width) == (0, 0)
+                && (self.effects.outline_width, self.effects.backdrop_filter_blur) == (0, 0)
+                && !self.has_border()
                 && self.box_shadows.is_empty()
                 && self.text.is_none()
                 && self.image_src.is_none()

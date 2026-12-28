@@ -4268,10 +4268,10 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
             style.padding_left,
             style.grid.grid_template_rows.as_ref().map_or(0, |list| list.tracks.len()),
             style.grid.grid_template_columns.as_ref().map_or(0, |list| list.tracks.len()),
-            style.border_width,
-            style.border_width,
-            style.border_width,
-            style.border_width,
+            style.border_top.width,
+            style.border_right.width,
+            style.border_bottom.width,
+            style.border_left.width,
             style.border_color,
             style.border_color,
             style.border_color,
@@ -4308,7 +4308,7 @@ fn debug_dump_table_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
             .map(str::to_string)
             .unwrap_or_else(|| String::from("tag"));
         eprintln!(
-            "[surf-host] table-style node={} tag={} bounds={:?} display={:?} width={:?} height={:?} padding=({}, {}, {}, {}) border_width={} border_sides=({}, {}, {}, {}) border_spacing=({}, {}) border_collapse={} margin=({}, {}, {}, {})",
+            "[surf-host] table-style node={} tag={} bounds={:?} display={:?} width={:?} height={:?} padding=({}, {}, {}, {}) border_sides=({}, {}, {}, {}) border_spacing=({}, {}) border_collapse={} margin=({}, {}, {}, {})",
             node_id,
             tag_name,
             bounds,
@@ -4319,7 +4319,6 @@ fn debug_dump_table_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
             style.padding_right,
             style.padding_bottom,
             style.padding_left,
-            style.border_width,
             style.border_top.width,
             style.border_right.width,
             style.border_bottom.width,

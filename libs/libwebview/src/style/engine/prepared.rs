@@ -1250,7 +1250,7 @@ fn resolve_pseudo_matches(
 ) -> Option<ComputedStyle> {
     // A pseudo-element is a child. Cloning the originating element also
     // copied its positioning, insets, transforms and percentage sizes.
-    let mut ps = default_style();
+    let mut ps = default_style().with_medium_borders();
     ps.display = Display::Inline;
     inherit_unset(&mut ps, base, 0);
     inherit_text_details(&mut ps, base);
@@ -1301,6 +1301,7 @@ fn resolve_pseudo_matches(
     ps.own_color = flags & SET_COLOR != 0;
     ps.own_visibility = flags & SET_VISIBILITY != 0;
     lines.settle(&mut ps);
+    ps.drop_hidden_borders();
     ps.settle();
     Some(ps)
 }
@@ -1431,9 +1432,12 @@ fn apply_wide_keyword(
     }
     // Both the browser's own style and the initial values are rarely needed.
     let (origin, origin_flags) = match tag {
-        Some(tag) if keyword == WideKeyword::Revert => ua_style_and_flags(tag),
+        Some(tag) if keyword == WideKeyword::Revert => {
+            let (style, flags) = ua_style_and_flags(tag);
+            (style.with_medium_borders(), flags)
+        }
         // `default_style` starts most elements as a block.
-        _ => (ComputedStyle { display: Display::Inline, ..default_style() }, 0),
+        _ => (ComputedStyle { display: Display::Inline, ..default_style().with_medium_borders() }, 0),
     };
     if *property == Property::All {
         reset_all(style, keyword, parent, &origin);

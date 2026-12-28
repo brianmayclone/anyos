@@ -122,7 +122,6 @@ pub struct LayoutBox {
     // Float margin edges escape ordinary blocks up to the nearest BFC.
     escaping_floats: Box<[PlacedFloat]>,
     pub padding: Edges,
-    pub border_width: i32,
     pub children: Children,
     /// Text content for text runs.
     pub text: Option<String>,
@@ -528,7 +527,6 @@ impl LayoutBox {
             collapsed_top_negative: 0,
             escaping_floats: Box::default(),
             padding: Edges::default(),
-            border_width: 0,
             children: Children::default(),
             text: None,
             spaced: false,

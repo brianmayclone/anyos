@@ -716,7 +716,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
     let mut has_rotation = bx.effects.is_transformed();
     // Generated wrappers such as lines paint nothing themselves.
     let mut hidden = bx.visibility_hidden || (bx.node_id.is_none() && bx.text.is_none()
-        && bx.image_src.is_none() && bx.bg_color == 0 && bx.border_width == 0
+        && bx.image_src.is_none() && bx.bg_color == 0 && !bx.has_border()
         && !bx.children.is_empty() && matches!(bx.box_type, BoxType::LineBox | BoxType::Anonymous));
     if !bx.children.settled {
         for child in &mut bx.children {

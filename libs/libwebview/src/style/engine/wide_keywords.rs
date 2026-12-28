@@ -134,8 +134,16 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::PaddingBottom => copy!(padding_bottom, mixed.padding_bottom_pct),
         Property::PaddingLeft => copy!(padding_left, mixed.padding_left_pct),
         Property::Border => copy!(
-            border_width, border_color, border_top, border_right, border_bottom, border_left, effects.border_image,
+            border_color, border_top, border_right, border_bottom, border_left, effects.border_image,
         ),
+        Property::BorderInline => each!(BorderLeft, BorderRight),
+        Property::BorderBlock => each!(BorderTop, BorderBottom),
+        Property::BorderInlineWidth => each!(BorderLeftWidth, BorderRightWidth),
+        Property::BorderBlockWidth => each!(BorderTopWidth, BorderBottomWidth),
+        Property::BorderInlineStyle => each!(BorderLeftStyle, BorderRightStyle),
+        Property::BorderBlockStyle => each!(BorderTopStyle, BorderBottomStyle),
+        Property::BorderInlineColor => each!(BorderLeftColor, BorderRightColor),
+        Property::BorderBlockColor => each!(BorderTopColor, BorderBottomColor),
         Property::BorderTop => copy!(border_top),
         Property::BorderRight => copy!(border_right),
         Property::BorderBottom => copy!(border_bottom),
@@ -144,10 +152,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
             copy!(border_color);
             each!(BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor);
         }
-        Property::BorderWidth => {
-            copy!(border_width);
-            each!(BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth);
-        }
+        Property::BorderWidth => each!(BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth),
         Property::BorderStyle => each!(BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle),
         Property::BorderTopWidth => style.border_top.width = from.border_top.width,
         Property::BorderRightWidth => style.border_right.width = from.border_right.width,
@@ -336,6 +341,25 @@ mod wide_keyword_tests {
         let dom = view.dom().unwrap();
         let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("t")).unwrap();
         view.resolved_style_ref(id).unwrap().clone()
+    }
+
+    #[test]
+    fn borders_start_with_a_medium_width_that_needs_a_style() {
+        let widths = |css: &str| {
+            let style = style_of(&alloc::format!("<style>:root{{--c:#888}}section{{{css}}}</style><section id=t>x</section>"));
+            [style.border_top, style.border_right, style.border_bottom, style.border_left].map(|side| side.width)
+        };
+        for (css, expected) in [
+            ("border-width:1px", [0; 4]),
+            ("border-style:solid", [3; 4]),
+            ("border-top:1px solid var(--c);border-top:unset", [0; 4]),
+            ("border:2px solid red;border-width:unset", [3; 4]),
+            ("border:2px solid red;border-block:unset", [0, 2, 0, 2]),
+            ("border:2px solid red;border-inline-width:initial", [2, 3, 2, 3]),
+            ("border:9px solid red;border-top:unset;border-top-style:solid", [3, 9, 9, 9]),
+        ] {
+            assert_eq!(widths(css), expected, "{css}");
+        }
     }
 
     #[test]

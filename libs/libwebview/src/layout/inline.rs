@@ -440,7 +440,6 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     bx.padding.right = style.padding_right.max(0);
     bx.padding.top = style.padding_top.max(0);
     bx.padding.bottom = style.padding_bottom.max(0);
-    bx.border_width = style.border_width;
     bx.border_color = style.border_color;
     bx.border_top_width = style.border_top.width;
     bx.border_right_width = style.border_right.width;

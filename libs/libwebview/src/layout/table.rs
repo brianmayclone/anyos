@@ -971,7 +971,6 @@ impl Context<'_> {
 }
 
 fn clear_borders(bx: &mut LayoutBox) {
-    bx.border_width = 0;
     (bx.border_top_width, bx.border_right_width) = (0, 0);
     (bx.border_bottom_width, bx.border_left_width) = (0, 0);
 }

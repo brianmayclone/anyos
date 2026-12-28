@@ -299,7 +299,6 @@ pub(super) fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox 
     bx.accent_color = style.accent_color;
     bx.uses_dark_color_scheme = style.color_scheme == crate::style::ColorSchemeVal::Dark;
     bx.appearance_none = style.appearance == crate::style::AppearanceVal::None;
-    bx.border_width = style.border_width;
     bx.border_color = style.border_color;
     bx.border_radius = style.border_radius;
     bx.font_size = style.font_size;
@@ -399,7 +398,6 @@ fn build_block_fresh(
         (bx.z_index, bx.z_index_auto, bx.creates_stacking_context) = (style.z_index, false, true);
     }
     if let Some([top, right, bottom, left]) = cell_borders {
-        bx.border_width = top.width;
         (bx.border_top_width, bx.border_top_color, bx.border_top_style) = (top.width, top.color, top.style);
         (bx.border_right_width, bx.border_right_color, bx.border_right_style) = (right.width, right.color, right.style);
         (bx.border_bottom_width, bx.border_bottom_color, bx.border_bottom_style) = (bottom.width, bottom.color, bottom.style);
@@ -1740,11 +1738,7 @@ fn build_generated_box(
 
         // Skip completely empty boxes with no visual properties
         let has_visual = pb.bg_color != 0
-            || pb.border_top_width > 0
-            || pb.border_right_width > 0
-            || pb.border_bottom_width > 0
-            || pb.border_left_width > 0
-            || pb.border_width > 0
+            || pb.has_border()
             || !matches!(pb.background.image, crate::style::BackgroundImageVal::None)
             || pb.height > 0;
         if !has_visual && !has_text {

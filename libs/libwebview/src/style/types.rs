@@ -725,6 +725,32 @@ pub struct BorderSide {
     pub color: u32,
 }
 
+impl ComputedStyle {
+    /// Before any declaration a border is `medium`, which only shows with a
+    /// style (CSS Backgrounds 3, 3.3).
+    pub(super) fn with_medium_borders(mut self) -> Self {
+        for side in self.borders_mut() {
+            if side.width == 0 {
+                side.width = 3;
+            }
+        }
+        self
+    }
+
+    /// The width of a border without a style is 0.
+    pub(super) fn drop_hidden_borders(&mut self) {
+        for side in self.borders_mut() {
+            if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) {
+                side.width = 0;
+            }
+        }
+    }
+
+    fn borders_mut(&mut self) -> [&mut BorderSide; 4] {
+        [&mut self.border_top, &mut self.border_right, &mut self.border_bottom, &mut self.border_left]
+    }
+}
+
 impl BorderSide {
     pub const fn none() -> Self {
         BorderSide {
@@ -1021,7 +1047,6 @@ pub struct ComputedStyle {
     pub padding_right: i32,
     pub padding_bottom: i32,
     pub padding_left: i32,
-    pub border_width: i32,
     pub border_color: u32,
     pub border_radius: i32,
     pub width: Option<i32>,

@@ -592,10 +592,7 @@ impl DisplayList {
         }
 
         // Per-side borders (litehtml-style: each side can have different width/color/style).
-        let has_per_side = bx.border_top_width > 0
-            || bx.border_right_width > 0
-            || bx.border_bottom_width > 0
-            || bx.border_left_width > 0;
+        let has_per_side = bx.has_border();
         if let Some([x, y, w, h]) = bx.effects.legend.filter(|_| has_per_side) {
             self.rounded_clip_stack.push(RoundedClip {
                 exclude: true,
@@ -751,49 +748,6 @@ impl DisplayList {
             if bx.effects.legend.is_some() {
                 self.rounded_clip_stack.pop();
             }
-        } else if bx.border_width > 0 && bx.border_color != 0 && bx.border_color != 0x00000000 {
-            // Fallback: unified border (legacy path)
-            let bw = bx.border_width.max(0);
-            let bh = bx.border_width.max(0);
-            let w = draw_w;
-            let h = draw_h;
-            self.push(
-                abs_x,
-                abs_y,
-                w,
-                bh,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
-            self.push(
-                abs_x,
-                abs_y + h - bh,
-                w,
-                bh,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
-            let inner_h = (h - bh * 2).max(0);
-            self.push(
-                abs_x,
-                abs_y + bh,
-                bw,
-                inner_h,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
-            self.push(
-                abs_x + w - bw,
-                abs_y + bh,
-                bw,
-                inner_h,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
         }
 
         self.list_marker(bx, abs_x, abs_y);

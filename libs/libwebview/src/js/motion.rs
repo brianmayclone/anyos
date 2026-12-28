@@ -707,7 +707,7 @@ pub(super) fn computed_style_to_decl(
         Property::PaddingRight => CssValue::Length(s.padding_right * 100, Unit::Px),
         Property::PaddingBottom => CssValue::Length(s.padding_bottom * 100, Unit::Px),
         Property::PaddingLeft => CssValue::Length(s.padding_left * 100, Unit::Px),
-        Property::BorderWidth => CssValue::Length(s.border_width * 100, Unit::Px),
+        Property::BorderWidth => CssValue::Length(s.border_top.width * 100, Unit::Px),
         Property::BorderRadius => CssValue::Length(s.border_radius * 100, Unit::Px),
         Property::FontSize => CssValue::Length(s.font_size.in_hundredths(), Unit::Px),
         Property::LineHeight => CssValue::Length(s.line_height * 100, Unit::Px),

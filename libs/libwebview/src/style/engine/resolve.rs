@@ -351,7 +351,10 @@ fn resolve_styles_prepared_impl(
 
         // Phase 1: Start from UA defaults (elements) or initial values (text).
         let (mut style, mut set_flags) = match &node.node_type {
-            NodeType::Element { tag, .. } => ua_style_and_flags(*tag),
+            NodeType::Element { tag, .. } => {
+                let (style, flags) = ua_style_and_flags(*tag);
+                (style.with_medium_borders(), flags)
+            }
             NodeType::Comment(_) => {
                 let mut s = default_style();
                 s.display = Display::None;
@@ -664,24 +667,9 @@ fn resolve_styles_prepared_impl(
             custom_props[id] = own_props;
         }
 
-        // A later border-width must not revive a none/hidden border. Wait until
-        // all declarations have run, since a later style can also make it visible.
-        // Leave the legacy width-only UA default for hr intact.
-        if style.border_top.width > 0
-            && matches!(style.border_top.style, BorderStyleVal::None | BorderStyleVal::Hidden)
-        {
-            style.border_width = 0;
-        }
-        for side in [
-            &mut style.border_top,
-            &mut style.border_right,
-            &mut style.border_bottom,
-            &mut style.border_left,
-        ] {
-            if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) {
-                side.width = 0;
-            }
-        }
+        // Wait until all declarations have run, since a later style can also
+        // make a border visible.
+        style.drop_hidden_borders();
 
         // Where scripts run, `<noscript>` stands for nothing, whatever the
         // page says about it.
@@ -1376,7 +1364,7 @@ fn apply_embedded_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, t
     }
     if let Some(width) = number_attribute(dom, id, "border").filter(|&width| width > 0 && tag == Tag::Img) {
         let side = BorderSide { width, style: BorderStyleVal::Solid, color: 0xFF000000 };
-        (style.border_width, style.border_color) = (side.width, side.color);
+        style.border_color = side.color;
         (style.border_top, style.border_right) = (side, side);
         (style.border_bottom, style.border_left) = (side, side);
     }
@@ -1473,7 +1461,7 @@ fn apply_table_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, tag:
         }
     }
     if let Some(side) = frame {
-        (style.border_width, style.border_color) = (side.width, side.color);
+        style.border_color = side.color;
         (style.border_top, style.border_right) = (side, side);
         (style.border_bottom, style.border_left) = (side, side);
     }
