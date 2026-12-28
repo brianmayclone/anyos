@@ -60,7 +60,7 @@ fn ptr(addr: u64) -> *mut u8 {
     physmap::phys_to_virt_or_identity(PhysAddr::new(addr))
 }
 
-fn wait(ms: u64, mut done: impl FnMut() -> bool) -> bool {
+pub(super) fn wait(ms: u64, mut done: impl FnMut() -> bool) -> bool {
     let start = rdtsc();
     let cycles = tsc_hz().max(1_000_000_000) / 1000 * ms;
     while !done() {

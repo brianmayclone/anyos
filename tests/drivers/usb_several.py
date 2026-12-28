@@ -66,14 +66,15 @@ def run(args, work):
                 guest.send(f'device_add {device}')
                 return guest.wait(marker, 12)
 
-            for bus in ('u1', 'o1'):
-                add(f'usb-kbd,id=k-{bus},bus={bus}.0,port=1', rb'registered Keyboard')
+            for bus in ('u1', 'o1', 'e0', 'e1'):
+                port = 3 if bus[0] == 'e' else 1
+                add(f'usb-kbd,id=k-{bus},bus={bus}.0,port={port}', rb'registered Keyboard')
                 guest.offset = log.stat().st_size
                 guest.key('shift')
                 guest.wait(rb'\(Keyboard\) data: n=8', 6)
                 guest.send(f'device_del k-{bus}')
                 guest.wait(rb'USB: removed device', 6)
-            print('PASS keyboards at the second UHCI and the second OHCI', flush=True)
+            print('PASS keyboards at the second UHCI, the second OHCI and both EHCI', flush=True)
 
             for bus in ('u0', 'o0'):
                 add(f'usb-hub,id=h-{bus},bus={bus}.0,port=2', rb'Hub: \d+ ports')

@@ -69,13 +69,7 @@ fn set_line_coding(dev: &CdcAcmDevice) -> Result<(), &'static str> {
         w_index: dev.comm_iface as u16,
         w_length: payload.len() as u16,
     };
-    match dev.controller {
-        ControllerType::Xhci => super::xhci::class_control_out(dev.usb_addr, &setup, &payload),
-        ControllerType::Ohci => super::ohci::class_control_out(
-            dev.usb_addr, dev.speed, dev.max_packet, &setup, &payload,
-        ),
-        _ => Err("CDC-ACM: control OUT not supported"),
-    }
+    super::class_control_out(dev.usb_addr, dev.controller, dev.speed, dev.max_packet, &setup, &payload)
 }
 
 fn set_control_line_state(dev: &CdcAcmDevice, dtr: bool, rts: bool) -> Result<(), &'static str> {
@@ -248,7 +242,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     // Only send optional PSTN requests when bmCapabilities advertises
     // them. Unsupported requests could stall EP0 on a composite device.
     if function.line_control {
-        if (matches!(dev.controller, ControllerType::Xhci | ControllerType::Ohci)
+        if (dev.controller != ControllerType::Uhci
             && set_line_coding(&acm_dev).is_err())
             || set_control_line_state(&acm_dev, true, true).is_err()
         {
@@ -288,6 +282,9 @@ pub fn poll_all() {
             let buffer = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.bounce_phys), limit) };
             super::ohci::poll_in(dev.usb_addr, dev.speed, dev.ep_bulk_in, dev.max_packet_in,
                 &mut dev.toggle_in, buffer, false)
+        } else if dev.controller == ControllerType::Ehci {
+            super::ehci::poll_bulk(dev.usb_addr, dev.speed, dev.ep_bulk_in, dev.max_packet_in,
+                &mut dev.toggle_in, dev.bounce_phys, limit)
         } else {
             super::bulk_transfer(
                 dev.usb_addr,

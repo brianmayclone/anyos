@@ -2993,12 +2993,12 @@ Recognizes idle runtime interfaces with a DFU descriptor. No firmware upload.
 <a id="driver-usb-ehci"></a>
 ### EHCI host controller
 
-USB host controller probe and enumeration. Any number of controllers. Storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Any number of controllers. Storage and keyboard at high speed in a VM, also starting from a stick. Slower devices behind a fast hub, as in chipsets of Intel from 2009 on, only against a model. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:20`
 - **License** MIT
 - **Source** [drivers/usb/ehci.rs](../drivers/usb/ehci.rs)
-- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
+- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs), [tests/drivers/ehci.rs](../tests/drivers/ehci.rs)
 
 <a id="driver-usb-digitizer"></a>
 ### HID digitizer report parser

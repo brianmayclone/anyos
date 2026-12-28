@@ -127,18 +127,8 @@ fn negotiate(dev: &UsbDevice, iface: u8, caps: u8) -> Option<ncm::Transport> {
     } // SET_CRC_MODE
     let size = (transport.input as u32).to_le_bytes();
     let setup = request(0x86, 4); // SET_NTB_INPUT_SIZE
-    match dev.controller {
-        ControllerType::Xhci => super::xhci::class_control_out(dev.address, &setup, &size),
-        ControllerType::Ohci => super::ohci::class_control_out(
-            dev.address,
-            dev.speed,
-            dev.max_packet_size,
-            &setup,
-            &size,
-        ),
-        _ => return None,
-    }
-    .ok()?;
+    super::class_control_out(dev.address, dev.controller, dev.speed, dev.max_packet_size, &setup, &size)
+        .ok()?;
     Some(transport)
 }
 
@@ -151,18 +141,8 @@ fn remote_ndis(dev: &UsbDevice, iface: u8) -> Option<rndis::Transport> {
             w_index: iface.into(),
             w_length: bytes.len() as u16,
         };
-        match dev.controller {
-            ControllerType::Xhci => super::xhci::class_control_out(dev.address, &setup, bytes),
-            ControllerType::Ohci => super::ohci::class_control_out(
-                dev.address,
-                dev.speed,
-                dev.max_packet_size,
-                &setup,
-                bytes,
-            ),
-            _ => return None,
-        }
-        .ok()?;
+        super::class_control_out(dev.address, dev.controller, dev.speed, dev.max_packet_size, &setup, bytes)
+            .ok()?;
         let get = SetupPacket {
             bm_request_type: 0xa1,
             b_request: 1,
@@ -636,6 +616,9 @@ pub fn poll_all() -> bool {
                 rx,
                 false,
             )
+        } else if dev.controller == ControllerType::Ehci {
+            super::ehci::poll_bulk(dev.usb_addr, dev.speed, dev.ep_bulk_in, dev.max_packet_in,
+                &mut dev.toggle_in, dev.rx_bounce_phys, limit)
         } else {
             super::bulk_transfer(
                 dev.usb_addr,

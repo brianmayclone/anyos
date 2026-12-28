@@ -1,20 +1,27 @@
-//! EHCI (Enhanced Host Controller Interface) driver — USB 2.0.
+//! EHCI (Enhanced Host Controller Interface) driver for USB 2.0.
 //!
-//! MMIO-based controller. Uses BAR0 for register access.
-//! Supports high-speed (480 Mbps) devices. Ports that fail high-speed
-//! handshake are released to companion controllers (UHCI/OHCI).
+//! `queue.rs` holds the transfers for control and bulk, `interrupt.rs` those of
+//! keyboards and mice. A slower device directly at a socket belongs to the
+//! companion controller (UHCI or OHCI), one behind a fast hub to this driver.
 
+mod handover;
+mod interrupt;
+mod memory;
+mod queue;
+
+use super::ohci::wait;
 use super::roots::{self, Hosts, Sockets};
 use super::*;
-use crate::arch::x86::pit::delay_ms;
+use crate::arch::x86::pit::{delay_ms, get_ticks};
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
 use crate::memory::address::PhysAddr;
-use crate::memory::physical;
-use crate::memory::virtual_mem;
+use crate::memory::{physical, virtual_mem};
+use crate::sync::mutex::Mutex;
+use interrupt::Interrupts;
+use memory::Memory;
+use queue::{words, Queues, Speed, State};
 
-fn dma_ptr<T>(address: u64) -> *mut T {
-    crate::memory::physmap::phys_to_virt_or_identity(PhysAddr::new(address)).cast()
-}
+type ResultHc<T> = Result<T, &'static str>;
 
 const EHCI_MMIO_PAGES: usize = 16; // 64 KiB
 
@@ -33,6 +40,7 @@ const OP_USBCMD: u32 = 0x00;
 const OP_USBSTS: u32 = 0x04;
 const OP_USBINTR: u32 = 0x08;
 const OP_FRINDEX: u32 = 0x0C;
+const OP_SEGMENT: u32 = 0x10; // Upper half of all addresses
 const OP_PERIODICLISTBASE: u32 = 0x14;
 const OP_ASYNCLISTADDR: u32 = 0x18;
 const OP_CONFIGFLAG: u32 = 0x40;
@@ -47,75 +55,34 @@ const CMD_ITC_8: u32 = 8 << 16; // Interrupt threshold = 8 microframes
 
 // USBSTS bits
 const STS_HALTED: u32 = 1 << 12;
-const STS_ASYNC_ADVANCE: u32 = 1 << 5;
-const STS_PORT_CHANGE: u32 = 1 << 2;
-const STS_ERROR: u32 = 1 << 1;
-const STS_INT: u32 = 1 << 0;
+const STS_ASYNC: u32 = 1 << 15; // The ring runs
 
 // PORTSC bits
 const PORTSC_CCS: u32 = 1 << 0; // Current Connect Status
 const PORTSC_CSC: u32 = 1 << 1; // Connect Status Change
 const PORTSC_PE: u32 = 1 << 2; // Port Enabled
 const PORTSC_PEC: u32 = 1 << 3; // Port Enable Change
-const PORTSC_OCA: u32 = 1 << 4; // Over-current Active
 const PORTSC_PR: u32 = 1 << 8; // Port Reset
-const PORTSC_LINE_STATUS: u32 = 3 << 10; // Line status (bits 11:10)
 const PORTSC_PP: u32 = 1 << 12; // Port Power
 const PORTSC_PO: u32 = 1 << 13; // Port Owner (1=companion)
-
-// QH/qTD link pointer bits
-const QH_TYPE_QH: u32 = 1 << 1;
-const LP_T: u32 = 1; // Terminate
-
-// qTD token bits
-const QTD_ACTIVE: u32 = 1 << 7;
-const QTD_IOC: u32 = 1 << 15;
-const QTD_PID_OUT: u32 = 0 << 8;
-const QTD_PID_IN: u32 = 1 << 8;
-const QTD_PID_SETUP: u32 = 2 << 8;
-const QTD_ERR_MASK: u32 = 0x7C; // bits 6-2: error flags
-const QTD_DT: u32 = 1 << 31; // Data Toggle
-
-// ── DMA Structures ─────────────────────────────
-
-/// EHCI Queue Head (48 bytes, aligned to 32).
-#[repr(C)]
-struct EhciQh {
-    horiz_link: u32,      // next QH pointer
-    characteristics: u32, // endpoint characteristics
-    capabilities: u32,    // endpoint capabilities (split transaction)
-    current_qtd: u32,     // current qTD pointer
-    // Overlay area (mirrors qTD)
-    next_qtd: u32,
-    alt_next_qtd: u32,
-    token: u32,
-    buffer: [u32; 5],
-    // Pad to 64 bytes for alignment
-    _pad: [u32; 4],
-}
-
-/// EHCI Queue Element Transfer Descriptor (32 bytes, aligned to 32).
-#[repr(C)]
-struct EhciQtd {
-    next_qtd: u32,
-    alt_next_qtd: u32,
-    token: u32,
-    buffer: [u32; 5],
-}
 
 // ── Controller State ───────────────────────────
 
 struct EhciController {
-    mmio_base: u64, // virtual MMIO base
-    op_base: u64,   // operational registers base (mmio_base + CAPLENGTH)
-    n_ports: u8,
-    async_qh_phys: u64,                     // async schedule head QH (physical)
-    td_pool_phys: u64,                      // qTD pool (physical)
-    data_buf_phys: u64,                     // data buffer (physical)
-    base: u64,                              // physical MMIO base
+    op_base: u64, // operational registers
+    base: u64,    // physical address, to tell controllers apart
+    queues: Queues,
+    interrupts: Interrupts,
+    /// Setup packet at 0, data of control transfers from 64
+    data: Memory,
+    /// The ring no longer stops. Its memory must not be touched.
+    broken: bool,
 }
 
-static HOSTS: Hosts<Spinlock<EhciController>> = Hosts::new();
+const CONTROL_DATA: u32 = 64;
+const CONTROL_MAX: usize = 4096 - CONTROL_DATA as usize;
+
+static HOSTS: Hosts<Mutex<EhciController>> = Hosts::new();
 
 fn mmio_read32(base: u64, offset: u32) -> u32 {
     unsafe { core::ptr::read_volatile((base + offset as u64) as *const u32) }
@@ -125,394 +92,224 @@ fn mmio_write32(base: u64, offset: u32, val: u32) {
     unsafe { core::ptr::write_volatile((base + offset as u64) as *mut u32, val) }
 }
 
-// ── QH Characteristics Builder ─────────────────
-
-fn make_qh_chars(dev_addr: u8, endpoint: u8, speed: UsbSpeed, max_packet: u16) -> u32 {
-    let eps = match speed {
-        UsbSpeed::High | UsbSpeed::Super => 2u32,
-        UsbSpeed::Full => 0u32,
-        UsbSpeed::Low => 1u32,
+/// Pages for the controller, which only uses addresses below 4 GiB here
+fn pages(count: usize) -> Option<Memory> {
+    let phys = physical::alloc_contiguous(count)?.as_u64();
+    let Some(low) = u32::try_from(phys + count as u64 * 4096 - 1).ok().map(|_| phys as u32) else {
+        for i in 0..count as u64 {
+            physical::free_frame(PhysAddr::new(phys + i * 4096));
+        }
+        return None;
     };
-    let rl = 15u32; // Nak Count Reload
-    let dtc = 1u32; // Data Toggle Control (from qTD)
-    let h = 1u32; // Head of Reclamation List
-
-    (rl << 28)
-        | (max_packet as u32 & 0x7FF) << 16
-        | (h << 15)
-        | (dtc << 14)
-        | (eps << 12)
-        | ((endpoint as u32 & 0xF) << 8)
-        | (dev_addr as u32 & 0x7F)
+    let at = crate::memory::physmap::phys_to_virt_or_identity(PhysAddr::new(phys));
+    Some(unsafe { Memory::new(at, low) })
 }
 
-fn make_qh_caps(speed: UsbSpeed) -> u32 {
-    // For high-speed, mult=1 (one transaction per microframe)
-    // For full/low-speed through transaction translator, set hub/port
-    match speed {
-        UsbSpeed::High => 1 << 30, // mult=1
-        _ => 1 << 30,              // mult=1 (simplified — no TT support yet)
+/// The way to an endpoint, as the controller wants it
+fn way(address: u8, speed: UsbSpeed, endpoint: u8, max_packet: u16) -> ResultHc<[u32; 2]> {
+    let route = roots::ROUTES.lock().of(address).ok_or("unknown USB address")?;
+    let speed = match speed {
+        UsbSpeed::Low => Speed::Low,
+        UsbSpeed::Full => Speed::Full,
+        _ => Speed::High,
+    };
+    if speed != Speed::High && route.hub == 0 {
+        return Err("slow device without a fast hub");
     }
+    // USB 2.0, 5.5.3: always 64 for control at high speed
+    let max_packet = if speed == Speed::High && endpoint & 15 == 0 { 64 } else { max_packet & 0x7ff };
+    if max_packet == 0 {
+        return Err("invalid packet size");
+    }
+    Ok(words(address, endpoint, speed, max_packet, (route.hub, route.port)))
 }
 
-// ── qTD Token Builder ──────────────────────────
-
-fn make_qtd_token(pid: u32, toggle: u8, bytes: u16) -> u32 {
-    let cerr = 3u32; // Error counter = 3
-    QTD_ACTIVE | ((toggle as u32 & 1) << 31) | ((bytes as u32 & 0x7FFF) << 16) | (cerr << 10) | pid
-}
-
-// ── Control Transfer ───────────────────────────
-
-fn control_transfer(
-    ctrl: &EhciController,
-    dev_addr: u8,
-    speed: UsbSpeed,
-    max_packet: u16,
-    setup: &SetupPacket,
-    data_in: bool,
-    data_len: u16,
-) -> Result<usize, &'static str> {
-    if max_packet == 0 || data_len > 4096 - 64 || data_len.div_ceil(max_packet) > 118 {
-        return Err("EHCI control transfer exceeds descriptor capacity");
-    }
-    let qh_phys = ctrl.async_qh_phys;
-    let td_base = ctrl.td_pool_phys;
-    let data_buf = ctrl.data_buf_phys;
-
-    // Copy setup packet to first 8 bytes of data buffer
-    let setup_bytes: [u8; 8] = unsafe { core::mem::transmute_copy(setup) };
-    let setup_buf_phys = data_buf;
-    unsafe {
-        core::ptr::write_volatile(dma_ptr::<[u8; 8]>(setup_buf_phys), setup_bytes);
-    }
-
-    // Data buffer at offset 64
-    let data_phys = data_buf + 64;
-
-    // Build qTDs: Setup → Data → Status
-    let mut td_idx = 0u32;
-
-    // Setup qTD
-    let setup_qtd = td_base;
-    let next_qtd = td_base + 32;
-    unsafe {
-        let qtd = dma_ptr::<EhciQtd>(setup_qtd);
-        (*qtd).next_qtd = next_qtd as u32;
-        (*qtd).alt_next_qtd = LP_T;
-        (*qtd).token = make_qtd_token(QTD_PID_SETUP, 0, 8);
-        (*qtd).buffer[0] = setup_buf_phys as u32;
-        (*qtd).buffer[1] = 0;
-        (*qtd).buffer[2] = 0;
-        (*qtd).buffer[3] = 0;
-        (*qtd).buffer[4] = 0;
-    }
-    td_idx += 1;
-
-    // Data qTDs
-    let mut remaining = data_len;
-    let mut offset = 0u16;
-    let mut toggle = 1u8;
-    let pid = if data_in { QTD_PID_IN } else { QTD_PID_OUT };
-
-    while remaining > 0 {
-        let chunk = remaining.min(max_packet);
-        let this_qtd = td_base + (td_idx as u64) * 32;
-        let next = td_base + ((td_idx + 1) as u64) * 32;
-
-        unsafe {
-            let qtd = dma_ptr::<EhciQtd>(this_qtd);
-            (*qtd).next_qtd = next as u32;
-            (*qtd).alt_next_qtd = LP_T;
-            (*qtd).token = make_qtd_token(pid, toggle, chunk);
-            (*qtd).buffer[0] = (data_phys + offset as u64) as u32;
-            (*qtd).buffer[1] = 0;
-            (*qtd).buffer[2] = 0;
-            (*qtd).buffer[3] = 0;
-            (*qtd).buffer[4] = 0;
+impl EhciController {
+    /// Switch the ring for control and bulk on or off and wait until it is.
+    fn ring(&mut self, on: bool) -> bool {
+        let running = |base| mmio_read32(base, OP_USBSTS) & STS_ASYNC != 0;
+        let command = mmio_read32(self.op_base, OP_USBCMD);
+        let wanted = command & CMD_ASYNC_ENABLE != 0;
+        // It must have reached the last state before it gets a new one.
+        let mut fine = wait(50, || running(self.op_base) == wanted);
+        if fine && wanted != on {
+            mmio_write32(self.op_base, OP_USBCMD, command ^ CMD_ASYNC_ENABLE);
+            fine = wait(50, || running(self.op_base) == on);
         }
-
-        toggle ^= 1;
-        offset += chunk;
-        remaining -= chunk;
-        td_idx += 1;
-    }
-
-    // Status qTD
-    // Status PID is opposite of data direction.
-    // IN transfers: status = OUT. OUT/no-data transfers: status = IN.
-    let status_pid = if data_in { QTD_PID_OUT } else { QTD_PID_IN };
-    let status_qtd = td_base + (td_idx as u64) * 32;
-    unsafe {
-        let qtd = dma_ptr::<EhciQtd>(status_qtd);
-        (*qtd).next_qtd = LP_T;
-        (*qtd).alt_next_qtd = LP_T;
-        (*qtd).token = make_qtd_token(status_pid, 1, 0) | QTD_IOC;
-        (*qtd).buffer[0] = 0;
-        (*qtd).buffer[1] = 0;
-        (*qtd).buffer[2] = 0;
-        (*qtd).buffer[3] = 0;
-        (*qtd).buffer[4] = 0;
-    }
-    let _ = td_idx;
-
-    // Set up async QH to point to the first qTD
-    let mps = if max_packet == 0 { 8 } else { max_packet };
-    unsafe {
-        let qh = dma_ptr::<EhciQh>(qh_phys);
-        (*qh).characteristics = make_qh_chars(dev_addr, 0, speed, mps);
-        (*qh).capabilities = make_qh_caps(speed);
-        (*qh).current_qtd = 0;
-        (*qh).next_qtd = setup_qtd as u32;
-        (*qh).alt_next_qtd = LP_T;
-        (*qh).token = 0; // clear overlay
-        for b in &mut (*qh).buffer {
-            *b = 0;
+        if !fine && !self.broken {
+            self.broken = true;
+            crate::serial_println!("  EHCI: the controller no longer answers");
         }
+        fine
     }
 
-    // Enable async schedule
-    let usbcmd = mmio_read32(ctrl.op_base, OP_USBCMD);
-    if usbcmd & CMD_ASYNC_ENABLE == 0 {
-        mmio_write32(ctrl.op_base, OP_USBCMD, usbcmd | CMD_ASYNC_ENABLE);
+    fn slot(&mut self, words: [u32; 2]) -> ResultHc<usize> {
+        if self.broken {
+            return Err("EHCI offline");
+        }
+        if let Some(slot) = self.queues.find(words) {
+            return Ok(slot);
+        }
+        if !self.ring(false) {
+            return Err("EHCI offline");
+        }
+        let slot = self.queues.assign(words);
+        if self.ring(true) { Ok(slot) } else { Err("EHCI offline") }
     }
 
-    // Poll for completion
-    let timeout = 500u32;
-    let start = crate::arch::x86::pit::get_ticks();
+    /// Wait for the end of the transfer. If it does not come, stop the ring
+    /// and look once more, because it can have ended just then.
+    fn finish(&mut self, ms: u64) -> State {
+        let mut state = self.look(ms);
+        // Once the first packet is there, the others may take their time.
+        if state == State::Busy && self.queues.begun() {
+            state = self.look(500);
+        }
+        if matches!(state, State::Done(..)) || !self.ring(false) {
+            return state;
+        }
+        if state == State::Busy {
+            state = self.queues.look();
+        }
+        if state == State::Busy && self.queues.begun() {
+            state = State::Failed;
+        }
+        self.queues.give_up();
+        self.ring(true);
+        state
+    }
+    fn look(&mut self, ms: u64) -> State {
+        let mut state = State::Busy;
+        wait(ms, || {
+            state = self.queues.look();
+            state != State::Busy
+        });
+        state
+    }
 
-    loop {
-        let token = unsafe {
-            let qtd = dma_ptr::<EhciQtd>(status_qtd);
-            core::ptr::read_volatile(&(*qtd).token)
-        };
-
-        if token & QTD_ACTIVE == 0 {
-            if token & QTD_ERR_MASK != 0 {
-                return Err("EHCI transfer error");
+    fn control(&mut self, words: [u32; 2], setup: &SetupPacket, input: bool, length: u16, ms: u64) -> ResultHc<usize> {
+        let slot = self.slot(words)?;
+        let setup: [u8; 8] = unsafe { core::mem::transmute_copy(setup) };
+        self.data.write(0, &setup);
+        self.queues.control(slot, self.data.phys(0), self.data.phys(CONTROL_DATA), length, input);
+        match self.finish(ms) {
+            State::Done(n, _) => Ok(n),
+            State::Stalled => Err("EHCI endpoint stalled"),
+            state => {
+                self.clear_translator(words);
+                Err(if state == State::Busy { "EHCI transfer timeout" } else { "EHCI transfer error" })
             }
-            break;
         }
-
-        if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
-            // Deactivate by clearing QH overlay
-            unsafe {
-                let qh = dma_ptr::<EhciQh>(qh_phys);
-                (*qh).next_qtd = LP_T;
-                (*qh).token = 0;
-            }
-            return Err("EHCI transfer timeout");
-        }
-
-        core::hint::spin_loop();
     }
 
-    // Deactivate QH
-    unsafe {
-        let qh = dma_ptr::<EhciQh>(qh_phys);
-        (*qh).next_qtd = LP_T;
-        (*qh).token = 0;
-    }
-
-    // For completed transfers, trust data_len (errors caught above)
-    if data_in {
-        Ok(data_len as usize)
-    } else {
-        Ok(0)
+    /// The translator of a hub can still hold half of a transfer that was
+    /// given up, and would refuse the next one (USB 2.0, 11.17.5 and 11.24.2.3).
+    fn clear_translator(&mut self, failed: [u32; 2]) {
+        let (hub, endpoint) = ((failed[1] >> 16 & 127) as u8, failed[0] >> 8 & 15);
+        if hub == 0 {
+            return;
+        }
+        let kind = if endpoint == 0 { 0 } else { 2 << 11 };
+        // Both directions for bulk, one of them is not in use.
+        for input in 0..=u32::from(endpoint != 0) {
+            let setup = SetupPacket {
+                bm_request_type: 0x23,
+                b_request: 8, // CLEAR_TT_BUFFER
+                w_value: (endpoint | (failed[0] & 127) << 4 | kind | input << 15) as u16,
+                w_index: 1, // hubs use one translator for all ports unless told otherwise
+                w_length: 0,
+            };
+            let _ = self.control(words(hub, 0, Speed::High, 64, (0, 0)), &setup, false, 0, 100);
+        }
     }
 }
 
-fn read_transfer_data(ctrl: &EhciController, buf: &mut [u8], len: usize) {
-    let data_phys = ctrl.data_buf_phys + 64;
-    let to_copy = len.min(buf.len());
-    unsafe {
-        core::ptr::copy_nonoverlapping(dma_ptr::<u8>(data_phys), buf.as_mut_ptr(), to_copy);
-    }
-}
-
-// ── Bulk Transfer ──────────────────────────────
-
-/// Execute a bulk transfer on a non-zero endpoint.
-/// `endpoint`: endpoint address (bit 7 = direction: 0x80=IN, 0x00=OUT)
-/// `toggle`: pointer to caller's data toggle state (0 or 1), updated on return
-/// `data_phys`: physical address of DMA-accessible buffer
-/// `len`: number of bytes to transfer
-/// Returns number of bytes actually transferred.
-fn bulk_transfer_inner(
-    ctrl: &EhciController,
-    dev_addr: u8,
+/// Bulk transfer. `endpoint` has bit 7 set for data from the device, `toggle`
+/// is kept by the caller. Returns the number of bytes, also of a short answer.
+pub fn bulk_transfer(
+    address: u8,
     speed: UsbSpeed,
     endpoint: u8,
     max_packet: u16,
     toggle: &mut u8,
     data_phys: u64,
     len: usize,
-) -> Result<usize, &'static str> {
+) -> ResultHc<usize> {
+    bulk(address, speed, endpoint, max_packet, toggle, data_phys, len, 5000)
+}
+
+/// Ask a bulk endpoint that has nothing to say most of the time. Zero bytes
+/// after a millisecond without an answer.
+pub(super) fn poll_bulk(
+    address: u8,
+    speed: UsbSpeed,
+    endpoint: u8,
+    max_packet: u16,
+    toggle: &mut u8,
+    data_phys: u64,
+    len: usize,
+) -> ResultHc<usize> {
+    match bulk(address, speed, endpoint, max_packet, toggle, data_phys, len, 1) {
+        Err(NOTHING) => Ok(0),
+        other => other,
+    }
+}
+const NOTHING: &str = "EHCI bulk transfer timeout";
+
+fn bulk(
+    address: u8,
+    speed: UsbSpeed,
+    endpoint: u8,
+    max_packet: u16,
+    toggle: &mut u8,
+    data_phys: u64,
+    len: usize,
+    ms: u64,
+) -> ResultHc<usize> {
     if len == 0 {
         return Ok(0);
     }
-    let max_pkt = (max_packet as usize).max(1);
-
-    let qh_phys = ctrl.async_qh_phys;
-    let td_base = ctrl.td_pool_phys;
-    let ep_num = endpoint & 0x0F;
-    let is_in = (endpoint & 0x80) != 0;
-    let pid = if is_in { QTD_PID_IN } else { QTD_PID_OUT };
-
-    // Max qTDs: (4096 - 256) / 32 = 120
-    let max_tds: usize = 120;
-    let num_tds = len.div_ceil(max_pkt);
-    if num_tds > max_tds
-        || data_phys
-            .checked_add(len as u64 - 1)
-            .is_none_or(|v| v > u32::MAX as u64)
-    {
-        return Err("EHCI bulk transfer exceeds DMA capacity");
+    if endpoint & 15 == 0 || data_phys + len as u64 > 1 << 32 {
+        return Err("invalid EHCI bulk transfer");
     }
-
-    // Build qTD chain
-    for i in 0..num_tds {
-        let this_qtd = td_base + (i as u64) * 32;
-        let offset = i * max_pkt;
-        let chunk = if i == num_tds - 1 {
-            (len - offset).min(max_pkt)
-        } else {
-            max_pkt
-        };
-
-        let next_link = if i + 1 < num_tds {
-            (td_base + ((i + 1) as u64) * 32) as u32
-        } else {
-            LP_T
-        };
-
-        let mut token = make_qtd_token(pid, *toggle, chunk as u16);
-        if i + 1 == num_tds {
-            token |= QTD_IOC;
-        }
-
-        unsafe {
-            let qtd = dma_ptr::<EhciQtd>(this_qtd);
-            (*qtd).next_qtd = next_link;
-            (*qtd).alt_next_qtd = LP_T;
-            (*qtd).token = token;
-            (*qtd).buffer[0] = (data_phys + offset as u64) as u32;
-            // EHCI buffer pointers are per-4K page; set additional pages if crossing
-            let start_page = (data_phys + offset as u64) & !0xFFF;
-            for b in 1..5u64 {
-                (*qtd).buffer[b as usize] = (start_page + b * 4096) as u32;
-            }
-        }
-        *toggle ^= 1;
+    let words = way(address, speed, endpoint, max_packet)?;
+    let host = HOSTS.of(address).ok_or("EHCI not initialized")?;
+    let mut h = host.lock();
+    let slot = h.slot(words)?;
+    if !h.queues.bulk(slot, data_phys as u32, len, endpoint & 0x80 != 0, max_packet & 0x7ff, *toggle) {
+        return Err("EHCI bulk transfer too long");
     }
-
-    // Configure QH for this endpoint
-    let mps = if max_packet == 0 { 8 } else { max_packet };
-    unsafe {
-        let qh = dma_ptr::<EhciQh>(qh_phys);
-        // Keep H=1, DTC=1, set endpoint, device address, speed, max packet
-        (*qh).characteristics = make_qh_chars(dev_addr, ep_num, speed, mps);
-        (*qh).capabilities = make_qh_caps(speed);
-        (*qh).current_qtd = 0;
-        (*qh).next_qtd = td_base as u32;
-        (*qh).alt_next_qtd = LP_T;
-        (*qh).token = 0; // clear overlay
-        for b in &mut (*qh).buffer {
-            *b = 0;
+    match h.finish(ms) {
+        State::Done(n, next) => {
+            *toggle = next;
+            Ok(n)
+        }
+        State::Stalled => Err("EHCI endpoint stalled"),
+        State::Busy => {
+            h.clear_translator(words);
+            Err(NOTHING)
+        }
+        State::Failed => {
+            h.clear_translator(words);
+            Err("EHCI bulk transfer error")
         }
     }
-
-    // Ensure async schedule is enabled
-    let usbcmd = mmio_read32(ctrl.op_base, OP_USBCMD);
-    if usbcmd & CMD_ASYNC_ENABLE == 0 {
-        mmio_write32(ctrl.op_base, OP_USBCMD, usbcmd | CMD_ASYNC_ENABLE);
-    }
-
-    // Poll last qTD for completion
-    let last_qtd = td_base + ((num_tds - 1) as u64) * 32;
-    let timeout = 5000u32; // 5 seconds
-    let start = crate::arch::x86::pit::get_ticks();
-
-    loop {
-        let token = unsafe {
-            let qtd = dma_ptr::<EhciQtd>(last_qtd);
-            core::ptr::read_volatile(&(*qtd).token)
-        };
-
-        if token & QTD_ACTIVE == 0 {
-            if token & QTD_ERR_MASK != 0 {
-                // Deactivate QH
-                unsafe {
-                    let qh = dma_ptr::<EhciQh>(qh_phys);
-                    (*qh).next_qtd = LP_T;
-                    (*qh).token = 0;
-                }
-                return Err("EHCI bulk transfer error");
-            }
-            break;
-        }
-
-        if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
-            unsafe {
-                let qh = dma_ptr::<EhciQh>(qh_phys);
-                (*qh).next_qtd = LP_T;
-                (*qh).token = 0;
-            }
-            return Err("EHCI bulk transfer timeout");
-        }
-
-        core::hint::spin_loop();
-    }
-
-    // Deactivate QH
-    unsafe {
-        let qh = dma_ptr::<EhciQh>(qh_phys);
-        (*qh).next_qtd = LP_T;
-        (*qh).token = 0;
-    }
-
-    // Calculate actual bytes transferred from qTD token fields
-    let mut total = 0usize;
-    for i in 0..num_tds {
-        let qtd_phys = td_base + (i as u64) * 32;
-        let token = unsafe {
-            let qtd = dma_ptr::<EhciQtd>(qtd_phys);
-            core::ptr::read_volatile(&(*qtd).token)
-        };
-        if token & QTD_ACTIVE != 0 {
-            break;
-        }
-        let bytes_left = ((token >> 16) & 0x7FFF) as usize;
-        let expected = if i == num_tds - 1 {
-            (len - i * max_pkt).min(max_pkt)
-        } else {
-            max_pkt
-        };
-        let actual = expected.saturating_sub(bytes_left);
-        total += actual;
-        if actual < max_pkt {
-            break; // short packet
-        }
-    }
-
-    Ok(total)
 }
 
-/// Public bulk transfer. Locks the controller.
-pub fn bulk_transfer(
-    dev_addr: u8,
+/// One look at an interrupt endpoint, never waits. Zero bytes if the device
+/// has nothing new.
+pub(super) fn poll_in(
+    address: u8,
     speed: UsbSpeed,
     endpoint: u8,
     max_packet: u16,
     toggle: &mut u8,
-    data_phys: u64,
-    len: usize,
-) -> Result<usize, &'static str> {
-    let host = HOSTS.of(dev_addr).ok_or("EHCI not initialized")?;
-    let ctrl = host.lock();
-    bulk_transfer_inner(
-        &ctrl, dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
-    )
+    out: &mut [u8],
+) -> ResultHc<usize> {
+    let words = way(address, speed, endpoint, max_packet)?;
+    let host = HOSTS.of(address).ok_or("EHCI not initialized")?;
+    let Some(mut h) = host.try_lock() else { return Ok(0) };
+    h.interrupts.poll(get_ticks(), words, max_packet & 0x7ff, toggle, out)
 }
 
 // ── Port Reset + Scan ──────────────────────────
@@ -557,7 +354,7 @@ fn reset_port(op_base: u64, port_idx: u8) -> Option<UsbSpeed> {
     }
 }
 
-impl Sockets for Spinlock<EhciController> {
+impl Sockets for Mutex<EhciController> {
     fn look(&self, port: u8) -> Option<(bool, bool)> {
         let (op_base, offset) = (self.lock().op_base, OP_PORTSC_BASE + u32::from(port) * 4);
         let status = mmio_read32(op_base, offset);
@@ -606,29 +403,15 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     crate::serial_verbose_println!("  EHCI: CAPLENGTH={}, {} port(s)", caplength, n_ports);
 
-    // Take ownership from BIOS (EECP/USBLEGSUP)
     let hccparams = mmio_read32(mmio_base, CAP_HCCPARAMS);
-    let eecp = ((hccparams >> 8) & 0xFF) as u8;
-    if eecp >= 0x40 {
-        let legsup = pci_config_read32(pci.bus, pci.device, pci.function, eecp);
-        if legsup & (1 << 16) != 0 {
-            // BIOS owns it — request ownership
-            pci_config_write32(
-                pci.bus,
-                pci.device,
-                pci.function,
-                eecp,
-                legsup | (1 << 24), // Set OS ownership
-            );
-            // Wait for BIOS to release
-            for _ in 0..100 {
-                let val = pci_config_read32(pci.bus, pci.device, pci.function, eecp);
-                if val & (1 << 16) == 0 {
-                    break;
-                }
-                delay_ms(10);
-            }
-        }
+    let given = handover::take_over(
+        (hccparams >> 8) as u8,
+        |at| pci_config_read32(pci.bus, pci.device, pci.function, at),
+        |at, value| pci_config_write32(pci.bus, pci.device, pci.function, at, value),
+        || delay_ms(10),
+    );
+    if !given {
+        crate::serial_println!("  EHCI: the firmware did not let go, going on without it");
     }
 
     // Stop controller
@@ -655,66 +438,16 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     // Clear status
     mmio_write32(op_base, OP_USBSTS, 0x3F);
 
-    // Allocate periodic frame list (1 page = 4 KiB = 1024 entries)
-    let frame_list_phys = match physical::alloc_contiguous(1) {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  EHCI: failed to allocate frame list");
-            return false;
-        }
+    let (Some(ring), Some(list), Some(data)) = (pages(1), pages(interrupt::PAGES), pages(1)) else {
+        crate::serial_println!("  EHCI: no memory below 4 GiB");
+        return false;
     };
-
-    // Allocate QH + qTD pool (1 page)
-    let qh_page_phys = match physical::alloc_contiguous(1) {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  EHCI: failed to allocate QH/qTD pool");
-            return false;
-        }
-    };
-
-    // Allocate data buffer (1 page)
-    let data_buf_phys = match physical::alloc_contiguous(1) {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  EHCI: failed to allocate data buffer");
-            return false;
-        }
-    };
-
-    // QH at start of page (aligned to 64), qTDs at +256
-    let async_qh_phys = qh_page_phys;
-    let td_pool_phys = qh_page_phys + 256;
-
-    // Initialize async QH (self-linked, head of reclamation list)
-    unsafe {
-        let qh = dma_ptr::<EhciQh>(async_qh_phys);
-        core::ptr::write_bytes(qh, 0, 1);
-        (*qh).horiz_link = (async_qh_phys as u32) | QH_TYPE_QH; // circular
-        (*qh).characteristics = (1 << 15) | (64 << 16); // H=1, MaxPacket=64
-        (*qh).capabilities = 1 << 30; // Mult=1
-        (*qh).next_qtd = LP_T;
-        (*qh).alt_next_qtd = LP_T;
+    let (queues, interrupts) = (Queues::new(ring), Interrupts::new(list));
+    if hccparams & 1 != 0 {
+        mmio_write32(op_base, OP_SEGMENT, 0);
     }
-
-    // Initialize periodic frame list (all terminate)
-    unsafe {
-        let fl = dma_ptr::<u32>(frame_list_phys);
-        for i in 0..1024 {
-            *fl.add(i) = LP_T;
-        }
-    }
-
-    // Zero data buffer
-    unsafe {
-        core::ptr::write_bytes(dma_ptr::<u8>(data_buf_phys), 0, 4096);
-    }
-
-    // Set periodic frame list base
-    mmio_write32(op_base, OP_PERIODICLISTBASE, frame_list_phys as u32);
-
-    // Set async list address
-    mmio_write32(op_base, OP_ASYNCLISTADDR, async_qh_phys as u32);
+    mmio_write32(op_base, OP_PERIODICLISTBASE, interrupts.frame_list());
+    mmio_write32(op_base, OP_ASYNCLISTADDR, queues.start());
 
     // Set frame index to 0
     mmio_write32(op_base, OP_FRINDEX, 0);
@@ -725,8 +458,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
     // Set CONFIGFLAG = 1 (route all ports to EHCI)
     mmio_write32(op_base, OP_CONFIGFLAG, 1);
 
-    // Start controller with async schedule enabled
-    mmio_write32(op_base, OP_USBCMD, CMD_RUN | CMD_ASYNC_ENABLE | CMD_ITC_8);
+    // Start with both lists
+    mmio_write32(op_base, OP_USBCMD, CMD_RUN | CMD_ASYNC_ENABLE | CMD_PERIODIC_ENABLE | CMD_ITC_8);
 
     // Wait for controller to start
     delay_ms(10);
@@ -751,19 +484,11 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     crate::serial_verbose_println!("  EHCI: controller running");
 
-    let ctrl = EhciController {
-        mmio_base,
-        op_base,
-        n_ports,
-        async_qh_phys,
-        td_pool_phys,
-        data_buf_phys,
-        base,
-    };
+    let ctrl = EhciController { op_base, base, queues, interrupts, data, broken: false };
 
     // Class probes issue control and bulk requests. Publish the controller
     // before probing and use the same path for cold-plug and hot-plug.
-    roots::add(ControllerType::Ehci, HOSTS.add(Spinlock::new(ctrl)), n_ports) && {
+    roots::add(ControllerType::Ehci, HOSTS.add(Mutex::new(ctrl)), n_ports) && {
         poll_ports();
         true
     }
@@ -773,24 +498,41 @@ pub fn poll_ports() {
     roots::poll(ControllerType::Ehci, &HOSTS);
 }
 
-/// Public control transfer for HID polling. Locks the controller.
-/// Returns the data read from the device on success.
+/// Control transfer. Returns the data of the device.
 pub fn hid_control_transfer(
-    dev_addr: u8,
+    address: u8,
     speed: UsbSpeed,
     max_packet: u16,
     setup: &SetupPacket,
     data_in: bool,
     data_len: u16,
-) -> Result<alloc::vec::Vec<u8>, &'static str> {
-    let host = HOSTS.of(dev_addr).ok_or("EHCI not initialized")?;
-    let ctrl = host.lock();
-    let bytes = control_transfer(&ctrl, dev_addr, speed, max_packet, setup, data_in, data_len)?;
-    if data_in && bytes > 0 {
-        let mut buf = alloc::vec![0u8; bytes];
-        read_transfer_data(&ctrl, &mut buf, bytes);
-        Ok(buf)
-    } else {
-        Ok(alloc::vec::Vec::new())
+) -> ResultHc<Vec<u8>> {
+    if usize::from(data_len) > CONTROL_MAX || (!data_in && data_len != 0) {
+        return Err("unsupported control data");
     }
+    let words = way(address, speed, 0, max_packet)?;
+    let host = HOSTS.of(address).ok_or("EHCI not initialized")?;
+    let mut h = host.lock();
+    let count = h.control(words, setup, data_in, data_len, 500)?;
+    let mut data = alloc::vec![0; count];
+    h.data.read(CONTROL_DATA, &mut data);
+    Ok(data)
+}
+
+pub(super) fn class_control_out(
+    address: u8,
+    speed: UsbSpeed,
+    max_packet: u16,
+    setup: &SetupPacket,
+    payload: &[u8],
+) -> ResultHc<()> {
+    if payload.len() != usize::from(setup.w_length) || setup.bm_request_type & 0x80 != 0 || payload.len() > CONTROL_MAX {
+        return Err("invalid control OUT");
+    }
+    let words = way(address, speed, 0, max_packet)?;
+    let host = HOSTS.of(address).ok_or("EHCI not initialized")?;
+    let mut h = host.lock();
+    h.data.write(CONTROL_DATA, payload);
+    let count = h.control(words, setup, false, setup.w_length, 500)?;
+    if count == payload.len() { Ok(()) } else { Err("short control OUT") }
 }

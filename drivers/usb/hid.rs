@@ -75,13 +75,9 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize, desc: &[u8]
             w_index: iface.number as u16,
             w_length: 2,
         };
-        let result = match dev.controller {
-            ControllerType::Xhci => super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]),
-            ControllerType::Ohci => super::ohci::class_control_out(
-                dev.address, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
-            ),
-            _ => Err("class control OUT unavailable"),
-        };
+        let result = super::class_control_out(
+            dev.address, dev.controller, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
+        );
         if result.is_err() {
             return Pointer::mouse(desc).filter(|m| m.bytes() <= max);
         }
@@ -367,7 +363,7 @@ fn update_lights() {
     let mut devices = HID_DEVICES.lock();
     let Some(d) = devices.iter_mut().find(|d| {
         matches!(d.hid_type, HidType::Keyboard)
-            && matches!(d.controller, ControllerType::Xhci | ControllerType::Ohci)
+            && d.controller != ControllerType::Uhci
             && d.lights != Some(lights)
     }) else {
         return;
@@ -384,10 +380,7 @@ fn update_lights() {
         w_length: 1,
     };
     drop(devices);
-    let _ = match controller {
-        ControllerType::Xhci => super::xhci::class_control_out(address, &setup, &[lights]),
-        _ => super::ohci::class_control_out(address, speed, max, &setup, &[lights]),
-    };
+    let _ = super::class_control_out(address, controller, speed, max, &setup, &[lights]);
 }
 
 /// Poll all registered HID devices via interrupt IN transfers.

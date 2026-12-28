@@ -500,7 +500,24 @@ pub fn interrupt_in_transfer(
             dev_addr, speed, endpoint, max_packet, toggle, buf, true,
         ),
         ControllerType::Xhci => xhci::poll_in(dev_addr, endpoint, buf),
-        ControllerType::Ehci => Ok(0),
+        ControllerType::Ehci => ehci::poll_in(dev_addr, speed, endpoint, max_packet, toggle, buf),
+    }
+}
+
+/// Control transfer with data for the device
+fn class_control_out(
+    address: u8,
+    controller: ControllerType,
+    speed: UsbSpeed,
+    max_packet: u16,
+    setup: &SetupPacket,
+    payload: &[u8],
+) -> Result<(), &'static str> {
+    match controller {
+        ControllerType::Xhci => xhci::class_control_out(address, setup, payload),
+        ControllerType::Ohci => ohci::class_control_out(address, speed, max_packet, setup, payload),
+        ControllerType::Ehci => ehci::class_control_out(address, speed, max_packet, setup, payload),
+        ControllerType::Uhci => Err("class control OUT unavailable"),
     }
 }
 

@@ -14,6 +14,7 @@ use crate::arch::x86::pit::delay_ms;
 use crate::arch::x86::port::{inl, inw, outl, outw};
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
 use crate::memory::physical;
+use crate::sync::mutex::Mutex;
 
 // ── UHCI I/O Registers (offsets from BAR4) ───────
 
@@ -88,7 +89,7 @@ struct UhciController {
     interrupt: interrupt::Slots,
 }
 
-static HOSTS: Hosts<Spinlock<UhciController>> = Hosts::new();
+static HOSTS: Hosts<Mutex<UhciController>> = Hosts::new();
 
 /// The poll thread is the sole owner of these asynchronous queues.
 pub(crate) fn bluetooth_pipes(address: u8) -> Option<Pipes> {
@@ -491,7 +492,7 @@ fn reset_port(io_base: u16, port_reg: u16) -> bool {
     val & PORT_PE != 0
 }
 
-impl Sockets for Spinlock<UhciController> {
+impl Sockets for Mutex<UhciController> {
     fn look(&self, port: u8) -> Option<(bool, bool)> {
         let (io_base, register) = (self.lock().io_base, REG_PORTSC1 + 2 * u16::from(port));
         let status = reg_read16(io_base, register);
@@ -656,7 +657,7 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         data_buf_phys,
         interrupt,
     };
-    roots::add(ControllerType::Uhci, HOSTS.add(Spinlock::new(ctrl)), 2) && {
+    roots::add(ControllerType::Uhci, HOSTS.add(Mutex::new(ctrl)), 2) && {
         poll_ports();
         true
     }
@@ -683,7 +684,7 @@ pub fn interrupt_in_transfer(
     buf_out: &mut [u8],
 ) -> Result<usize, &'static str> {
     let host = HOSTS.of(dev_addr).ok_or("UHCI not initialized")?;
-    let mut ctrl = host.lock();
+    let Some(mut ctrl) = host.try_lock() else { return Ok(0) };
     let now = crate::arch::x86::pit::get_ticks();
     let low = speed == UsbSpeed::Low;
     ctrl.interrupt.poll(now, dev_addr, low, endpoint, max_packet, toggle, buf_out)
