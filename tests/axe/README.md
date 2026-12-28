@@ -410,3 +410,18 @@ the first unpack. The log showed 38 file writes in `axe.new`, including
 `qemu-img check`. On the next cold boot AXE unpacked 670 MB automatically
 in 12,836 ms. The full version identifier and both test files matched.
 We did not interrupt the ISO installer or the directory switch.
+
+Three more VMs used the same upgrade from 0.5.7570 to 0.6.7945 and
+started with 512 MiB free. After the first failed request, we freed
+1 GiB and ran `sync`. Each VM took a different recovery path.
+
+- A cold boot unpacked Android automatically in 7,219 ms.
+- After 16 seconds, `axe window org.example.spacecheck` triggered
+  unpacking in 5,471 ms without another space warning.
+- Retrying immediately with the same command still reported 292 MB
+  missing. The background unpack then completed in 10,593 ms. The
+  message was stale. On this build the launcher reads the old failure
+  after two seconds while the service can defer a retry for 15 seconds.
+
+The command used a synthetic package name to request the runtime.
+These checks measured unpacking and did not verify an app launch.
