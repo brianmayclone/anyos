@@ -368,3 +368,10 @@ exFAT volume before the first start. AXE reported a shortfall of 291 MiB.
 After freeing 1 GiB, running `axe unpack` manually installed the expected
 version. Both test files matched before and after the retry. This run did
 not test automatic recovery.
+
+After an upgrade from 0.6.7867 to 0.6.7945, we stopped the VM during
+the first unpack. The log showed 38 file writes in `axe.new`, including
+`enter`, before AXE wrote the version marker. The disk passed
+`qemu-img check`. On the next cold boot AXE unpacked 670 MB automatically
+in 12,836 ms. The full version identifier and both test files matched.
+We did not interrupt the ISO installer or the directory switch.
