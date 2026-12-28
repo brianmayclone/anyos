@@ -612,9 +612,8 @@ matched. The cause of the original rejection remains open.
 
 Two private overlays of the 0.5.7570 upgrade to 0.6.7945 used the
 corrected service and an instrumented unpacker. Starting with 512 MiB
-free, we freed 1 GiB before reboot so extraction could start. At sign-in
-with 200% scaling, the unpacker started its workers as the desktop session
-started. After the first output bytes, it removed a second 1 GiB filler
+free, we freed 1 GiB before reboot so extraction could start. The unpacker
+started its workers as the desktop session started. After the first output bytes, it removed a second 1 GiB filler
 file. All four workers were still active when removal finished.
 
 After successful extraction, four readers checked all 23 archive lengths
@@ -625,8 +624,13 @@ and checksums for 200 rounds in total while two writers ran concurrently.
 | 4 GiB | After Desktop launched | 4,600 / 4,600 | 7,410 | 0 |
 | 2 GiB | Between Dock and Desktop launch | 4,600 / 4,600 | 7,314 | 0 |
 
-An earlier 2 GiB boot restored 100% scaling and was excluded. These
-runs exercised an additional timing condition. In the original failure,
+Both boots logged a restored scale of 200% before displayd applied the
+monitor layout. The desktop screenshots then showed 100% scaling (#2565).
+These results cover concurrent I/O during sign-in. They do not establish
+that the desktop stayed at 200%. An earlier 2 GiB boot already reported
+100% during startup and was excluded from the load test.
+
+The two runs exercised an additional timing condition. In the original failure,
 file removal had already finished before extraction started.
 
 ### Additional public ISO upgrades (#2218)
@@ -640,3 +644,4 @@ Android version line. The two files contain synthetic data.
 | 0.5.7339 | Passed | Matched | Preserved | Preserved | 6,821 ms |
 | 0.5.6915 | Passed | Matched | Preserved | Preserved | 18,697 ms |
 | 0.5.6893 | Passed | Matched | Preserved | Preserved | 28,534 ms |
+| 0.5.6640 | Passed | Matched | Preserved | Preserved | 62,464 ms |
