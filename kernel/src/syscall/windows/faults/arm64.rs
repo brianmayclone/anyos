@@ -163,6 +163,16 @@ pub(super) fn set_entry(entry: u64) -> u64 {
     }
 }
 
+/// Whether a translator runs the current program.
+pub(crate) fn in_translator() -> bool {
+    if scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsX86_64 {
+        return false;
+    }
+    current_process_pd().is_some_and(|pd| {
+        WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.exception_entry & OWN_STACK != 0)
+    })
+}
+
 /// STATUS_ALREADY_REGISTERED
 const STATUS_ALREADY_SET: u64 = 0xc000_0718;
 
