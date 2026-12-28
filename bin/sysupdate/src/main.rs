@@ -16,7 +16,6 @@ anyos_std::entry!(main);
 
 mod driver_index;
 mod driver_update;
-mod windows_catalog;
 mod windows_update;
 mod journal;
 mod manifest;

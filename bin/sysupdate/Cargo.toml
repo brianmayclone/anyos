@@ -10,6 +10,7 @@ libhttp_client = { path = "../../libs/libhttp_client" }
 libdevices = { path = "../../libs/libdevices" }
 libcab = { path = "../../libs/libcab" }
 libinf = { path = "../../libs/libinf" }
+libwindrivers = { path = "../../libs/libwindrivers" }
 dynlink = { path = "../../libs/dynlink" }
 
 [profile.dev]

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [tools/preptool/**, libs/libprep/**, .github/workflows/preptool.yml]
+    paths: [tools/preptool/**, libs/libprep/**, libs/libwindrivers/**, .github/workflows/preptool.yml]
 
 permissions:
   contents: read
@@ -81,6 +81,7 @@ jobs:
             libs/libinf
             libs/libprep
             libs/libtls
+            libs/libwindrivers
             libs/libsyscall
             libs/stdlib
             libs/libhttp_client
@@ -89,7 +90,6 @@ jobs:
             libs/libwifi
             libs/libgpu_abi
             drivers/nt
-            bin/sysupdate
             apps/installer
             assets/icons
             sysroot/System/fonts
@@ -228,6 +228,7 @@ jobs:
             libs/libinf
             libs/libprep
             libs/libtls
+            libs/libwindrivers
             libs/libsyscall
             libs/stdlib
             libs/libhttp_client
@@ -236,7 +237,6 @@ jobs:
             libs/libwifi
             libs/libgpu_abi
             drivers/nt
-            bin/sysupdate
             apps/installer
             assets/icons
             sysroot/System/fonts

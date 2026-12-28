@@ -13,6 +13,7 @@ system = ["dep:anyos_std", "dep:libhttp_client"]
 [dependencies]
 libcab = { path = "../libcab" }
 libinf = { path = "../libinf" }
+libwindrivers = { path = "../libwindrivers" }
 libtls = { path = "../libtls" }
 anyos_std = { path = "../stdlib", optional = true }
 libhttp_client = { path = "../libhttp_client", optional = true }

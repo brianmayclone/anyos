@@ -70,7 +70,6 @@ include libs/libdevices/src/drivers.rs -> kernel/src/drivers/kdrv/catalog.rs
 include libs/libdevices/src/drivers.rs -> kernel/src/drivers/kdrv/image.rs
 include libs/libdevices/src/drivers.rs -> libs/libtls/src/crypto/sha256.rs
 include libs/libdevices/src/windows.rs -> drivers/nt/image.rs
-include libs/libprep/src/drivers.rs -> bin/sysupdate/src/windows_catalog.rs
 include libs/libprep/src/drivers.rs -> drivers/nt/image.rs
 include libs/libregex/src/lib.rs -> libs/libjs/src
 include libs/libterminal/src/activity.rs -> libs/stdlib/src/dock.rs

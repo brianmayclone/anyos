@@ -1,0 +1,9 @@
+[package]
+name = "libwindrivers"
+version = "0.1.0"
+edition = "2021"
+description = "Windows driver packages before they reach a computer. See docs/windows-drivers.md"
+
+[dependencies]
+libinf = { path = "../libinf" }
+libtls = { path = "../libtls" }

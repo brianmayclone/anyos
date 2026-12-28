@@ -2122,7 +2122,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libinf",
- "libtls",
+ "libwindrivers",
 ]
 
 [[package]]
@@ -2416,6 +2416,7 @@ dependencies = [
  "libhttp_client",
  "libinf",
  "libtls",
+ "libwindrivers",
  "serde_json",
 ]
 
@@ -2639,6 +2640,14 @@ dependencies = [
  "ccm",
  "wpa_core",
  "zeroize",
+]
+
+[[package]]
+name = "libwindrivers"
+version = "0.1.0"
+dependencies = [
+ "libinf",
+ "libtls",
 ]
 
 [[package]]
@@ -3966,6 +3975,7 @@ dependencies = [
  "libhttp_client",
  "libinf",
  "libtls",
+ "libwindrivers",
 ]
 
 [[package]]

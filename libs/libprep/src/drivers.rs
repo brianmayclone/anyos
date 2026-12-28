@@ -7,15 +7,10 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use libinf::{
-    signature::{Catalog, Crypto},
-    Hardware, Inf,
-};
-use libtls::crypto::{bignum::BigUint, rsa, sha1, sha256::sha256};
+use libinf::{signature::Catalog, Hardware, Inf};
+use libtls::crypto::sha256::sha256;
+use libwindrivers::{catalog, Digests};
 
-#[allow(dead_code)]
-#[path = "../../../bin/sysupdate/src/windows_catalog.rs"]
-mod catalog;
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
 mod image;
@@ -26,23 +21,6 @@ const ARCHIVE_LIMIT: usize = 200 << 20;
 const TRIES: usize = 4;
 /// Entries to look at. Many hold the same archive.
 const ENTRIES: usize = 10;
-
-struct Tls;
-impl Crypto for Tls {
-    fn sha1(data: &[u8]) -> [u8; 20] {
-        sha1::sha1(data)
-    }
-    fn sha256(data: &[u8]) -> [u8; 32] {
-        sha256(data)
-    }
-    fn rsa(modulus: &[u8], exponent: &[u8], signature: &[u8], hash: &[u8; 32]) -> bool {
-        let key = rsa::RsaPublicKey {
-            n: BigUint::from_be_bytes(modulus),
-            e: BigUint::from_be_bytes(exponent),
-        };
-        rsa::verify_pkcs1_v15(&key, signature, hash, rsa::HashAlgorithm::Sha256)
-    }
-}
 
 pub struct Package {
     pub version: String,
@@ -106,13 +84,13 @@ pub fn pick(all: &BTreeMap<String, Vec<u8>>, chip: &Chip) -> Option<Package> {
             continue;
         }
         let Some((list, bytes)) = locate(&parsed.catalog()) else { continue };
-        let Some(signed) = Catalog::verify::<Tls>(bytes) else { continue };
+        let Some(signed) = Catalog::verify::<Digests>(bytes) else { continue };
         let mut files = BTreeMap::from([(base(path).to_string(), inf.clone())]);
         for name in &names {
             let (path, bytes) = locate(name)?;
             files.insert(base(path).to_string(), bytes.clone());
         }
-        if !files.values().all(|b| signed.covers::<Tls>(b)) {
+        if !files.values().all(|b| signed.covers::<Digests>(b)) {
             continue;
         }
         files.insert(base(list).to_string(), bytes.clone());

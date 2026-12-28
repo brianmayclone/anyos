@@ -7,7 +7,7 @@ description = "Devices of this computer and the driver packages for them. See do
 [dependencies]
 anyos_std = { path = "../stdlib" }
 libinf = { path = "../libinf" }
-libtls = { path = "../libtls" }
+libwindrivers = { path = "../libwindrivers" }
 # Only for `icons`: programs with a window
 libanyui_client = { path = "../libanyui_client", optional = true }
 

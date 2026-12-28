@@ -4,11 +4,12 @@
 use super::{
     model,
     windows::{self, clear, Candidate, Package, Trust, DOWNLOAD as FOLDER},
-    windows_catalog as catalog, Result,
+    Result,
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, println, process, sys};
 use libtls::crypto::sha256::sha256;
+use libwindrivers::catalog;
 
 const ARCHIVE_LIMIT: usize = 200 << 20;
 /// Archives to try. Many entries hold the same driver.
