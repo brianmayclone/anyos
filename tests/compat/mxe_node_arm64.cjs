@@ -29,7 +29,7 @@ async function worker() {
 async function child() {
     // The thin ARM64 Mach-O fixture returns 42 from main.
     const { spawn } = require('node:child_process');
-    const proc = spawn(__dirname + '/case0.macho', [], { stdio: 'ignore' });
+    const proc = spawn(process.argv[3] || __dirname + '/case0.macho', [], { stdio: 'ignore' });
     assert.deepEqual(await once(proc, 'close'), [42, null]);
 }
 
