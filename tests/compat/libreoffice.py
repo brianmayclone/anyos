@@ -111,7 +111,7 @@ def store_calc(guest, click):
         if first:
             guest.wait(rb"PERM_NEEDED for '/Applications/LibreOffice Calc.app'")
             time.sleep(1)
-            guest.key("ret")
+            guest.allow()
         guest.wait(rb"execve: .*linux='/usr/lib/libreoffice/program/oosplash'")
         # The splash screen is smaller. Large windows keep clear of the Dock.
         output = guest.wait(rb"first_present tid=.*size=(?:[89]\d\d|1\d{3})x\d+|no valid pipe path found", 90)

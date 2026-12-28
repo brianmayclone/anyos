@@ -30,7 +30,7 @@ class Store:
         guest.enter("app store")
         guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
         time.sleep(1)
-        guest.key("ret")
+        guest.allow()
         guest.wait(rb"first_present tid=.*size=964x\d+")
         time.sleep(2)
         guest.screenshot("store")
@@ -68,7 +68,7 @@ class Store:
         if not re.search(rb"AXE_WINDOW_READY", log):
             time.sleep(1.5)
             guest.screenshot("permission")
-            guest.key("ret")
+            guest.allow()
             log += guest.wait(rb"AXE_WINDOW_READY", seconds)
         return log
 

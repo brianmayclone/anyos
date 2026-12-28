@@ -21,7 +21,7 @@ def main():
    guest.enter(f'/Applications/anysonar.app/anysonar --page {page}')
    result=guest.wait(rb"PERM_NEEDED for |spawn: '/Applications/anysonar.app(?:/anysonar)?' -> T(\d+) ")
    if b'PERM_NEEDED' in result:
-    guest.wait(rb'\[permdialog\] entering event loop',12);time.sleep(.6);guest.key('ret');result=guest.wait(rb"spawn: '/Applications/anysonar.app(?:/anysonar)?' -> T(\d+) ")
+    guest.wait(rb'\[permdialog\] entering event loop',12);time.sleep(.6);guest.allow();result=guest.wait(rb"spawn: '/Applications/anysonar.app(?:/anysonar)?' -> T(\d+) ")
    tid=re.findall(rb"spawn: '/Applications/anysonar.app(?:/anysonar)?' -> T(\d+) ",result)[-1];guest.wait(rb'first_present tid='+tid+rb'\b',25);time.sleep(2)
    guest.send(f'screendump "{a.output/f"page-{page}.ppm"}"')
    if page in [8,9,10]:

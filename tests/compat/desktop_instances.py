@@ -23,7 +23,7 @@ def exercise(guest, mouse, output):
         if b"PERM_NEEDED for " in log:
             guest.wait(rb"\[permdialog\] entering event loop", 12)
             time.sleep(.7)
-            guest.key("ret")
+            guest.allow()
             log = guest.wait(result, 15)
         tid = int(re.search(result, log)[1])
         check(0 < tid < 0xfffffffd, f"launch failed for {name}")

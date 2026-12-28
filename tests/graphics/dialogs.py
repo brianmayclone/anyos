@@ -41,7 +41,7 @@ def exercise(guest, mouse):
     guest.key("ret")
     startup = guest.wait(rb"\[permdialog\] entering event loop|first_present .*size=700x500", 20)
     if startup.endswith(b"entering event loop"):
-        guest.key("ret")
+        guest.allow()
         guest.wait(rb"first_present .*size=700x500", 20)
     time.sleep(.5)
     mouse.drag(485, 300)

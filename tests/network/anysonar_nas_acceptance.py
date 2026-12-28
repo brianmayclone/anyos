@@ -33,7 +33,7 @@ def main():
      vm.key('alt-r');vm.wait(rb'first_present tid=[\s\S]{0,256}?size=580x64\b');time.sleep(.3);vm.enter('anysonar')
      launched=vm.wait(rb"PERM_NEEDED for |spawn: '/Applications/anysonar.app' -> T(\d+) ")
      if b'PERM_NEEDED for 'in launched:
-      vm.wait(rb'\[permdialog\] entering event loop',12);time.sleep(.7);vm.key('ret')
+      vm.wait(rb'\[permdialog\] entering event loop',12);time.sleep(.7);vm.allow()
       vm.wait(rb"spawn: '/Applications/anysonar.app' -> T(\d+) ")
      time.sleep(2)
      vm.open_terminal()

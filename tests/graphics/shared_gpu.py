@@ -467,7 +467,7 @@ def main():
                     if started.endswith(b"entering event loop"):
                         check(b"app_id='com.anyos.image-viewer'" in started,
                               "unexpected permission dialog in snapshot")
-                        guest.key("ret")
+                        guest.allow()
                         guest.wait(rb"spawn: '/Applications/Image Viewer.app'", 15)
                     time.sleep(2)
                     with ram.open("rb") as backing:

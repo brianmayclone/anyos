@@ -18,6 +18,8 @@ use render::*;
 
 /// Named pipe used as a singleton lock.
 const LOCK_PIPE: &str = "_permdialog_lock";
+/// How long the question takes no answer after it appeared.
+const UNANSWERED_MS: u32 = 500;
 
 fn main() {
     anyos_std::println!("[permdialog] start");
@@ -220,7 +222,7 @@ fn main() {
     };
     let deny = button("Don't Allow", PAD);
     let allow = button("Allow", PAD + (button_w + GAP) as i32);
-    ui::form::primary(&allow);
+    ui::form::primary(&deny);
 
     // ── Callbacks ──
 
@@ -229,8 +231,16 @@ fn main() {
     let app_id_bytes: &'static [u8] = Box::leak(app_id.as_bytes().to_vec().into_boxed_slice());
     let app_id_static: &'static str = core::str::from_utf8(app_id_bytes).unwrap_or("");
 
+    // Somebody may be typing when the question appears. What they did not mean
+    // for it is no answer.
+    let shown = anyos_std::sys::uptime_ms();
+    let early = move || anyos_std::sys::uptime_ms().wrapping_sub(shown) < UNANSWERED_MS;
+
     // Deny — close lock and exit with code 1
     deny.on_click(move |_| {
+        if early() {
+            return;
+        }
         ipc::pipe_close(lock_pipe);
         process::exit(1);
     });
@@ -239,6 +249,9 @@ fn main() {
     let active_groups_snap = active_groups;
     let switch_ids_snap = switch_ids;
     allow.on_click(move |_| {
+        if early() {
+            return;
+        }
         let mut granted: u32 = 0;
         for i in 0..num_active {
             if ui::Control::from_id(switch_ids_snap[i]).get_state() != 0 {
@@ -255,14 +268,14 @@ fn main() {
 
     // Escape key — treated as deny
     win.on_key_down(move |ke| {
-        if ke.keycode == ui::KEY_ESCAPE {
+        if ke.keycode == ui::KEY_ESCAPE && !early() {
             ipc::pipe_close(lock_pipe);
             process::exit(1);
         }
     });
 
-    // Default focus on Allow button — Enter confirms immediately
-    allow.focus();
+    // Enter refuses: a right is only given on purpose.
+    deny.focus();
 
     anyos_std::println!("[permdialog] entering event loop");
     ui::run();
