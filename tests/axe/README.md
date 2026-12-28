@@ -257,6 +257,17 @@ anyOS asked for line input again. The waveform resumed after approval.
 This run did not establish which process exited or test two apps
 requesting the same input.
 
+To check host termination separately, run only Audio Recorder in the
+test account. During an approved recording, use `ps` in a second tab of
+the same terminal. Identify the single `axe` thread with both `enter`
+and `microphone` as direct children. Run `kill` with that host thread ID.
+
+In the 0.6.7945 VM the terminal confirmed termination. Six seconds later
+its session list contained only Terminal and `ps`. The recording indicator
+had cleared. On restart, Audio Recorder 2.6.0 requested line input again.
+After approval the app showed a waveform and saved a nine-second recording.
+This check used simulated input and did not measure the release latency.
+
 ## Media collection
 
 `media/` is a small app too. Build `paths.c` as `lib/ABI/libpaths.so`, once for x86-64 and
