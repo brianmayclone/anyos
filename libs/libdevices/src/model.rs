@@ -315,7 +315,9 @@ mod tests {
         assert_eq!(usb([3, 1, 2]), Class::Mouse);
         assert_eq!(usb([3, 0, 2]), Class::Input);
         assert_eq!(usb([0xe0, 1, 1]), Class::Bluetooth);
-        let named = |name: &str, class, interface| usb_name(name.into(), class, interface, true);
+        let named = |name: &str, class, interface| {
+            usb_name(name.into(), class, interface, ["Bluetooth-Adapter", "Sprache"])
+        };
         assert_eq!(named("Bluetooth", [0xe0, 1, 1], 0), "Bluetooth-Adapter");
         assert_eq!(named("Bluetooth", [0xe0, 1, 1], 1), "Bluetooth-Adapter · Sprache");
         assert_eq!(named("BT 5.3 Dongle", [0xe0, 1, 1], 0), "BT 5.3 Dongle");
