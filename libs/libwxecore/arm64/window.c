@@ -38,7 +38,7 @@ H SendMessageW(H,u32,H,H);
 typedef struct {
     H h, proc, front, user, instance, parent, id;
     u32 serial, tid, style, ex, bytes, atom;
-    int erased, destroying, wide;
+    int erased, destroying, wide, list_ansi;
     u32 framed, framed_ex, caption, size_known, size_state, size_sent;
     int told[4];
     H modal_result, dialog_font, font, image;
@@ -266,9 +266,35 @@ static int standalone_static(H h) {
     return yes;
 }
 #include "../win32/edit_lines.h"
+extern void wxe_register_list_box(void);
+extern H wxe_list_proc(void);
+int wxe_list_is_ansi(H h) {
+    enter();
+    Window64 *b = binding(h);
+    int ansi = b && b->list_ansi;
+    leave();
+    return ansi;
+}
 H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
     if (!h || wxe_owner(h) != me()) return 0;
     WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
+    if (proc && msg >= 0x180 && msg <= 0x1a9) {
+        // Keep the caller's encoding until DefSubclassProc reaches the list.
+        // Nested sends can switch encoding or destroy and replace the window.
+        enter();
+        Window64 *b = binding(h);
+        u32 serial = b && b->proc == wxe_list_proc() ? b->serial : 0;
+        int saved = serial ? b->list_ansi : 0;
+        if (serial) b->list_ansi = ansi;
+        leave();
+        if (serial) {
+            H result = proc(h, msg, w, l);
+            enter();
+            if (b->serial == serial) b->list_ansi = saved;
+            leave();
+            return result;
+        }
+    }
     if (proc) return proc(h, msg, w, l);
     if (standalone_static(h)) return wxe_class_proc(h, msg, w, l);
     if (msg == 0xba || msg == 0xc1 || msg == 0xc4) {
@@ -300,6 +326,10 @@ H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
 static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
                 int width, int height, H parent, H menu, H instance, H param) {
     if (!wxe_queue_init()) return 0;
+    if (control_class(cls, wide) == control_names[3]) {
+        wxe_register_list_box();
+        if (cls == 0x83) cls = (H)wxe_control_name(3, wide);
+    }
     wxe_gdi_hooks(wxe_class_background, wxe_window_erased, IsWindow);
     H h = (wide ? WxeCreateWindowExW : WxeCreateWindowExA)
         (ex, cls, title, style, x, y, width, height, parent, menu, instance, param);
@@ -377,8 +407,10 @@ API int ShowWindow(H h, int cmd) {
     }
     return was;
 }
+extern void wxe_focus_activation(H, H);
 API H DefWindowProcW(H h, u32 msg, H w, H l) {
     switch (msg) {
+    case 0x06: wxe_focus_activation(h, w); break; // WM_ACTIVATE
     case 0x47: window_placed(h, l); break;
     case 0x81: return 1;
     case 0x84: return 1; // HTCLIENT
@@ -440,9 +472,45 @@ API int EndPaint(H h, const void *data) {
     if (!ps || !ps->dc) return fail(87);
     return ReleaseDC(h,ps->dc);
 }
+int IsWindowVisible(H);
+H GetParent(H);
+// A visible child can still be hidden by any of its ancestors.
+static int paint_visible(H h) {
+    for (unsigned i = 0; h && i < WINDOWS; ++i) {
+        if (!IsWindowVisible(h)) return 0;
+        if (!((u32)GetWindowLongW(h, -16) & 0x40000000u)) return 1;
+        h = GetParent(h);
+    }
+    return 0;
+}
 API int UpdateWindow(H h) {
     if (!wxe_owner(h)) return fail(1400);
-    if (GetUpdateRect(h,NULL,0)) SendMessageW(h,15,0,0);
+    if (paint_visible(h) && GetUpdateRect(h,NULL,0)) SendMessageW(h,15,0,0);
+    return 1;
+}
+
+API int RedrawWindow(H h, const Rect *rect, H region, u32 flags) {
+    enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
+           NOINTERNALPAINT = 16, NOERASE = 32, UPDATENOW = 256 };
+    if (flags & ~0xfffu) return fail(87);
+    if (!wxe_owner(h)) return fail(1400);
+    // Region handles and recursive or non-client redraw need separate handling.
+    if (region || (flags & ~(0x3fu | 64u | UPDATENOW))) return fail(120);
+    int erase = (flags & ERASE) && !(flags & NOERASE);
+    if ((flags & INVALIDATE) && !InvalidateRect(h, rect, erase)) return 0;
+    if ((flags & VALIDATE) && !ValidateRect(h, rect)) return 0;
+    int pending = GetUpdateRect(h, NULL, 0);
+    int internal = (flags & INTERNALPAINT) && !(flags & NOINTERNALPAINT);
+    if (!pending && (flags & NOINTERNALPAINT)) wxe_queue_validate(h);
+    if ((flags & UPDATENOW) && paint_visible(h)) {
+        if (pending || internal) {
+            wxe_queue_validate(h);
+            WxeUpdateRegion(h, NULL, 0);
+            SendMessageW(h, 15, 0, 0);
+        }
+    } else if (internal && !pending && paint_visible(h)) {
+        return wxe_queue_paint(h);
+    }
     return 1;
 }
 

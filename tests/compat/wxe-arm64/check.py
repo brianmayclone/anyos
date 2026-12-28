@@ -221,6 +221,123 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-gdipquality.exe": {
+        "gdiplus.dll": set("""
+            GdipBitmapGetPixel GdipBitmapLockBits GdipBitmapSetPixel GdipBitmapUnlockBits
+            GdipCreateBitmapFromHBITMAP GdipCreateBitmapFromScan0 GdipCreateFromHDC
+            GdipCreateHBITMAPFromBitmap GdipCreateImageAttributes GdipCreateSolidFill GdipDeleteBrush
+            GdipDeleteGraphics GdipDisposeImage GdipDisposeImageAttributes GdipDrawImageI
+            GdipDrawImageRect GdipDrawImageRectI GdipDrawImageRectRect GdipDrawImageRectRectI
+            GdipFillEllipseI GdipFillRectangleI GdipGetCompositingQuality GdipGetDC
+            GdipGetImageDimension GdipGetImageEncoders GdipGetImageEncodersSize
+            GdipGetImageGraphicsContext GdipGetImagePixelFormat GdipGetImageType GdipGetSmoothingMode
+            GdipLoadImageFromFile GdipLoadImageFromStream GdipReleaseDC GdipSaveImageToFile
+            GdipSaveImageToStream GdipSetCompositingMode GdipSetCompositingQuality
+            GdipSetImageAttributesColorKeys GdipSetImageAttributesColorMatrix GdipSetInterpolationMode
+            GdipSetPixelOffsetMode GdipSetSmoothingMode GdiplusShutdown GdiplusStartup""".split()),
+        "gdi32.dll": set("""
+            CreateCompatibleDC CreateDIBSection DeleteDC DeleteObject GetObjectA GetPixel GetTextColor
+            SelectObject SetPixel SetTextColor""".split()),
+        "ole32.dll": set("""
+            CreateStreamOnHGlobal""".split()),
+        "kernel32.dll": set("""
+            DeleteFileW ExitProcess GetTempFileNameW GetTempPathW""".split()),
+    },
+    "wxe-gdipshapes.exe": {
+        "gdiplus.dll": set("""
+            GdipAddPathEllipse GdipAddPathLine GdipAddPathRectangleI GdipBitmapGetPixel
+            GdipBitmapLockBits GdipBitmapSetPixel GdipBitmapSetResolution GdipBitmapUnlockBits
+            GdipCloneBitmapAreaI GdipClosePathFigure GdipCombineRegionPath GdipCreateBitmapFromScan0
+            GdipCreateHatchBrush GdipCreateImageAttributes GdipCreateLineBrushFromRect GdipCreateMatrix2
+            GdipCreatePath GdipCreatePathGradientFromPath GdipCreatePen1 GdipCreateRegionRect
+            GdipCreateSolidFill GdipCreateTexture GdipDeleteBrush GdipDeleteGraphics GdipDeleteMatrix
+            GdipDeletePath GdipDeletePen GdipDeleteRegion GdipDisposeImage GdipDisposeImageAttributes
+            GdipDrawImagePoints GdipDrawImageRectI GdipDrawImageRectRectI GdipDrawLineI
+            GdipDrawRectangleI GdipFillPath GdipFillRectangle GdipFillRectangleI GdipFillRegion
+            GdipGetImageGraphicsContext GdipGetImageHorizontalResolution GdipGetPathWorldBounds
+            GdipGetPointCount GdipGetRegionScansCount GdipGetVisibleClipBounds GdipGraphicsClear
+            GdipImageRotateFlip GdipResetClip GdipRestoreGraphics GdipRotateWorldTransform
+            GdipSaveGraphics GdipScaleWorldTransform GdipSetClipPath GdipSetClipRectI
+            GdipSetImageAttributesWrapMode GdipSetPathGradientCenterColor GdipSetPenDashStyle
+            GdipSetPixelOffsetMode GdipSetSmoothingMode GdipTransformPath GdipTranslateWorldTransform
+            GdiplusStartup""".split()),
+        "kernel32.dll": set("""
+            ExitProcess""".split()),
+    },
+    "wxe-gdiptext.exe": {
+        "gdiplus.dll": set("""
+            GdipCreateFont GdipCreateFontFamilyFromName GdipCreateFontFromLogfontW GdipCreateFromHDC
+            GdipCreateSolidFill GdipCreateStringFormat GdipDeleteFont GdipDeleteFontFamily
+            GdipDeleteGraphics GdipDeleteStringFormat GdipDrawString GdipGetEmHeight GdipGetFamily
+            GdipGetFamilyName GdipGetFontHeightGivenDPI GdipGetFontSize GdipGetFontStyle
+            GdipGetGenericFontFamilySansSerif GdipGetLineSpacing GdipGetLogFontW
+            GdipGetStringFormatAlign GdipMeasureString GdipSetStringFormatAlign
+            GdipStringFormatGetGenericTypographic GdiplusStartup""".split()),
+        "gdi32.dll": set("""
+            CreateCompatibleDC CreateDIBSection GdiFlush SelectObject""".split()),
+        "kernel32.dll": set("""
+            ExitProcess""".split()),
+    },
+    "wxe-gdipwindow.exe": {
+        "gdiplus.dll": set("""
+            GdipCreateFromHDC GdipCreateFromHWND GdipCreateFromHWNDICM GdipCreateSolidFill
+            GdipDeleteGraphics GdipFillRectangleI GdipGetDpiX GdipGetDpiY GdiplusStartup""".split()),
+        "user32.dll": set("""
+            CreateWindowExW DestroyWindow GetDC ReleaseDC""".split()),
+        "gdi32.dll": set("""
+            GetDeviceCaps""".split()),
+        "kernel32.dll": set("""
+            ExitProcess""".split()),
+    },
+    "wxe-hiddenpaint.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleA", "Sleep"},
+        "user32.dll": set(("RegisterClassExW CreateWindowExW DefWindowProcW ShowWindow UpdateWindow "
+                           "RedrawWindow InvalidateRect ValidateRect PeekMessageW DispatchMessageW DestroyWindow").split()),
+    },
+    "wxe-sysbrush.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "user32.dll": set("GetSysColorBrush GetSysColor GetDC ReleaseDC".split()),
+        "gdi32.dll": set("SelectObject GetObjectW DeleteObject".split()),
+        "shlwapi.dll": {"ColorRGBToHLS", "ColorHLSToRGB"},
+    },
+    "wxe-fixedtext.exe": {
+        "kernel32.dll": {"ExitProcess", "GetCommandLineA"},
+        "user32.dll": set("CreateWindowExA FillRect SendMessageA SendMessageW".split()),
+        "gdi32.dll": set("""
+            CreateCompatibleDC CreateDIBSection CreateFontA CreateSolidBrush ExcludeClipRect GdiFlush
+            GetStockObject GetTextExtentPoint32A GetTextMetricsA PatBlt Rectangle RestoreDC SaveDC
+            SelectClipRgn SelectObject""".split()),
+    },
+    "wxe-dibcolors.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "user32.dll": {"GetDC", "LoadBitmapW"},
+        "gdi32.dll": set("""
+            AlphaBlend BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateDIBSection DeleteDC
+            DeleteObject GdiFlush GetDIBColorTable GetDIBits GetPixel PatBlt SelectObject
+            SetDIBColorTable SetDIBits SetPixel StretchBlt""".split()),
+    },
+    "wxe-clipregion.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "gdi32.dll": set("""
+            CreateBitmap CreateCompatibleDC CreateRectRgn ExtSelectClipRgn GetClipBox
+            GetClipRgn SelectObject""".split()),
+    },
+    "wxe-measuretext.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "gdi32.dll": {"CreateCompatibleDC"},
+        "user32.dll": set("CreateWindowExW DefWindowProcW DrawTextW GetDC RegisterClassW".split()),
+    },
+    "wxe-focus.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW DestroyWindow GetFocus IsWindow RegisterClassW SetFocus""".split()),
+    },
+    "wxe-messagerect.exe": {
+        "kernel32.dll": set("CreateThread ExitProcess GetExitCodeThread WaitForSingleObject".split()),
+        "user32.dll": set("""
+            ClientToScreen CreateWindowExW DestroyWindow GetClientRect GetWindowRect
+            LoadCursorW ScreenToClient""".split()),
+    },
     "wxe-timerthread.exe": {
         "kernel32.dll": set("CreateThread ExitProcess GetExitCodeThread GetLastError Sleep WaitForSingleObject".split()),
         "user32.dll": set("CreateWindowExW DestroyWindow GetMessageW KillTimer PeekMessageW SetTimer".split()),
@@ -370,6 +487,8 @@ IMPORTS = {
     },
     "user32.dll": {
         "gdi32.dll": set("""
+            BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateSolidBrush DeleteDC SelectObject
+            SetBkColor SetBkMode SetTextColor
             CreateFontIndirectW DeleteObject DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
             GetWindowDC InvertRect ReleaseDC CreateBitmap wxe_bitmap_pixels wxe_resource_bitmap wxe_checkbox_bitmap wxe_gdi_destroy wxe_gdi_hooks""".split()),
         "kernel32.dll": set("""
@@ -407,7 +526,7 @@ IMPORTS = {
             OpenClipboard EmptyClipboard SetClipboardData CloseClipboard IsClipboardFormatAvailable
             BeginPaint CreateWindowExW DefSubclassProc DefWindowProcW DestroyWindow
             DispatchMessageW EndPaint FillRect GetMessageW GetWindowSubclass KillTimer
-            PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageW
+            PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageA SendMessageW
             SetTimer SetWindowSubclass ShowWindow TranslateMessage UpdateWindow""".split()),
         "kernel32.dll": set("""
             CloseHandle CreateEventW SetEvent CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread

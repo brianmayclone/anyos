@@ -268,6 +268,52 @@ static void placement(HANDLE host) {
         bounds.bottom - bounds.top != 52) ExitProcess(132);
 }
 
+IMPORT LRESULT SendMessageA(HANDLE, DWORD, WPARAM, LPARAM);
+
+static unsigned list_calls;
+static LRESULT list_intercept(HANDLE h, DWORD m, WPARAM w, LPARAM l, WPARAM id, WPARAM data) {
+    if (m == 0x189 && w == 1) { // Re-enter the same list with a Unicode LB_GETTEXT.
+        WCHAR nested[8] = {0};
+        ++list_calls;
+        if (SendMessageW(h, m, 0, (LPARAM)nested) != 5 || nested[1] != 'l' || nested[5])
+            ExitProcess(175);
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+
+static void list_boxes(HANDLE parent, HANDLE module) {
+    enum { ADD = 0x180, DROP = 0x182, SELECT = 0x185, CURRENT = 0x186,
+           GET_CURRENT = 0x188, TEXT = 0x189, COUNT = 0x18b, SELECTION = 0x191,
+           DATA = 0x199, SET_DATA = 0x19a, FIND_EXACT = 0x1a2 };
+    HANDLE list = CreateWindowExW(0, L"LISTBOX", L"", 0x40000002, 0, 0, 140, 80,
+                                  parent, (HANDLE)33, module, 0);
+    WCHAR wide[8];
+    char ansi[8];
+    if (!list || SendMessageW(list, ADD, 0, (LPARAM)L"Beta") != 0 ||
+        SendMessageA(list, ADD, 0, (LPARAM)"Alpha") != 0 ||
+        SendMessageW(list, COUNT, 0, 0) != 2) ExitProcess(171);
+    if (SendMessageW(list, TEXT, 0, (LPARAM)wide) != 5 || wide[0] != 'A' || wide[5] ||
+        SendMessageA(list, TEXT, 1, (LPARAM)ansi) != 4 || ansi[0] != 'B' || ansi[4] ||
+        SendMessageA(list, FIND_EXACT, -1, (LPARAM)"BETA") != 1) ExitProcess(172);
+    char forwarded[16] = {0};
+    if (!SetWindowSubclass(list, list_intercept, 35, 0) ||
+        SendMessageA(list, TEXT, 1, (LPARAM)forwarded) != 4 ||
+        list_calls != 1 || forwarded[1] != 'e' || forwarded[3] != 'a' || forwarded[4] ||
+        !RemoveWindowSubclass(list, list_intercept, 35)) ExitProcess(176);
+    if (SendMessageW(list, CURRENT, 1, 0) != 1 || SendMessageW(list, SET_DATA, 1, REQUEST) ||
+        SendMessageW(list, DROP, 0, 0) != 1 || SendMessageW(list, GET_CURRENT, 0, 0) ||
+        SendMessageW(list, DATA, 0, 0) != REQUEST || !DestroyWindow(list)) ExitProcess(173);
+    list = CreateWindowExW(0, (const WCHAR *)0x83, L"", 0x40000008, 0, 0, 140, 80,
+                           parent, (HANDLE)34, module, 0);
+    int indices[] = {-1, -1, 99};
+    if (!list || SendMessageW(list, ADD, 0, (LPARAM)L"One") != 0 ||
+        SendMessageW(list, ADD, 0, (LPARAM)L"Two") != 1 ||
+        SendMessageW(list, SELECT, 1, -1) ||
+        SendMessageW(list, SELECTION, 2, (LPARAM)indices) != 2 ||
+        indices[0] || indices[1] != 1 || indices[2] != 99 || !DestroyWindow(list))
+        ExitProcess(174);
+}
+
 static void hierarchy(HANDLE window, const WNDCLASSEXW *wc) {
     enum { GA_PARENT = 1, GA_ROOT = 2, GA_ROOTOWNER = 3, GW_OWNER = 4, GW_CHILD = 5 };
     HANDLE desktop = GetDesktopWindow();
@@ -387,6 +433,7 @@ void mainCRTStartup(void) {
         after.right - after.left == before.right - before.left ||
         root_move != 1 || root_size != 1) ExitProcess(133);
     hierarchy(hwnd, &wc);
+    list_boxes(hwnd, wc.instance);
     clipboard(hwnd);
     DWORD init[] = {8, 0x20};
     WPARAM ref = 0;

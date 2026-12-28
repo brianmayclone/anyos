@@ -82,6 +82,20 @@ static Thread *find(u32 tid) {
     return NULL;
 }
 
+enum { THREADS = LIMIT, WINDOWS = 256 };
+static unsigned queue_slot(u32 tid) {
+    Thread *t = find(tid);
+    return t ? (unsigned)(t - threads) : THREADS;
+}
+extern int IsWindowEnabled(uintptr_t);
+extern int GetWindowLongW(uintptr_t, int);
+extern uintptr_t GetParent(uintptr_t);
+extern int IsChild(uintptr_t, uintptr_t);
+extern u32 GetWindowThreadProcessId(uintptr_t, u32 *);
+EXPORT uintptr_t SendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+#include "focus.h"
+void wxe_focus_activation(uintptr_t h, uintptr_t w) { focus_activation(h, w); }
+
 // A reply may arrive before the receiving procedure has returned. Keep the
 // call until neither side uses it. Both sides may exit via an FLS destructor.
 static void answer(Send *s, uintptr_t result) {
@@ -127,6 +141,7 @@ static void cleanup(void *value) {
     wxe_release_positions(t->tid);
     enter();
     discard(t->tid, 0);
+    focus_states[t - threads] = (FocusState){0};
     t->tid = 0;
     leave();
 }
