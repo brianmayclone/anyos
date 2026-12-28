@@ -15,6 +15,7 @@ __p__environ=forward:ucrtbase.dll!__p__environ
 __p__wenviron=forward:ucrtbase.dll!__p__wenviron
 _get_initial_narrow_environment=forward:ucrtbase.dll!_get_initial_narrow_environment
 _get_initial_wide_environment=forward:ucrtbase.dll!_get_initial_wide_environment
+__p__acmdln=forward:ucrtbase.dll!__p__acmdln
 __p___argc=forward:ucrtbase.dll!__p___argc
 __p___argv=forward:ucrtbase.dll!__p___argv
 __p___wargv=forward:ucrtbase.dll!__p___wargv

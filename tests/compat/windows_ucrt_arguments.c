@@ -8,6 +8,8 @@ typedef uint16_t W;
 #define API __declspec(dllimport)
 typedef struct { U cb; W *reserved, *desktop, *title; U rest[8]; uint16_t show, extra; void *more; H in, out, err; } Startup;
 typedef struct { H process, thread; U pid, tid; } Info;
+API char *GetCommandLineA(void);
+API char **__p__acmdln(void);
 API int _configure_narrow_argv(int);
 API int _configure_wide_argv(int);
 API int *__p___argc(void);
@@ -19,7 +21,29 @@ API U WaitForSingleObject(H, U);
 API int GetExitCodeProcess(H, U *);
 API __declspec(noreturn) void ExitProcess(U);
 static W path[512], line[600];
+static int same(const char *a, const char *b) {
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a == *b;
+}
+
+static int startup(void) {
+    char **slot = __p__acmdln();
+    const char *raw = GetCommandLineA();
+    if (!slot || !*slot || !raw || !*raw || !same(*slot, raw)) return 11;
+    char *saved = *slot;
+    char other[] = "replacement";
+    *slot = other;
+    if (__p__acmdln() != slot || *slot != other || GetCommandLineA() != raw) return 12;
+    *slot = 0;
+    if (__p__acmdln() != slot || *slot) return 15;
+    *slot = saved;
+    return 0;
+}
+
 static int child(void) {
+    const char *raw = *__p__acmdln();
+    while (*raw && !same(raw, " one \"t o\"")) ++raw;
+    if (!*raw || raw == *__p__acmdln() || **__p__acmdln() != '"' || raw[-1] != '"') return 24;
     char **a = *__p___argv();
     W **w = *__p___wargv();
     if (*__p___argc() != 3) return 21;
@@ -28,6 +52,8 @@ static int child(void) {
     return 0;
 }
 void mainCRTStartup(void) {
+    int result = startup();
+    if (result) ExitProcess((U)result);
     if (_configure_narrow_argv(1) || _configure_wide_argv(1)) ExitProcess(1);
     if (*__p___argc() < 1 || !(*__p___argv())[0] || !(*__p___wargv())[0]) ExitProcess(2);
     if (*__p___argc() > 1) ExitProcess((U)child());

@@ -470,6 +470,19 @@ EXPORT int wcsncat_s(Unit *out, size_t cap, const Unit *src, size_t count) {
     return append_bounded(out, cap, src, count, 1);
 }
 
+#ifndef _M_IX86
+// The CRT slot is writable, even to NULL. Initialise it only once and keep
+// the loader's command line independent of later assignments to the slot.
+EXPORT unsigned char **__p__acmdln(void) {
+    static unsigned char pending;
+    static unsigned char *line = &pending;
+    unsigned char *expected = &pending;
+    if (__atomic_load_n(&line, __ATOMIC_ACQUIRE) == expected)
+        __atomic_compare_exchange_n(&line, &expected, GetCommandLineA(), 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    return &line;
+}
+#endif
+
 // WinMain receives the original argument text after the executable name.
 // Retain the caller's quoting and whitespace inside the argument tail.
 #define WINMAIN_TAIL(name, unit, get) \
