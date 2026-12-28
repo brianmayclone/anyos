@@ -93,6 +93,40 @@ pub fn fitting(typed: &str) -> impl Iterator<Item = &'static Entry> + '_ {
     LIST.iter().filter(move |e| if more { e.word == word } else { e.word.starts_with(word) })
 }
 
+/// Item names that Tab can insert after `/give `, in inventory order.
+/// Prefer an exact spelling over longer names with the same prefix.
+pub fn fitting_items(typed: &str, translate: impl Fn(&'static str) -> &'static str, limit: usize) -> Vec<&'static str> {
+    let mut prefix = typed.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if prefix.is_empty() {
+        return MATERIALS.iter().take(limit).map(|&id| translate(block::name(id))).collect();
+    }
+    if typed.ends_with(char::is_whitespace) {
+        prefix.push(' ');
+    }
+    let mut names = Vec::new();
+    'items: for &id in &MATERIALS {
+        let english = block::name(id);
+        let local = translate(english);
+        let mut partial = None;
+        for name in [local, english] {
+            let mut letters = name.chars().flat_map(char::to_lowercase);
+            if prefix.chars().all(|c| letters.next() == Some(c)) {
+                if letters.next().is_none() {
+                    names.insert(0, name);
+                    names.truncate(limit);
+                    continue 'items;
+                }
+                partial.get_or_insert(name);
+            }
+            if local == english { break; }
+        }
+        if names.len() < limit {
+            names.extend(partial);
+        }
+    }
+    names
+}
+
 const SKY: [(&str, Kind); 4] = [("clear", Kind::Clear), ("cloudy", Kind::Cloudy), ("rain", Kind::Rain), ("storm", Kind::Storm)];
 const HOURS: [(&str, f32); 4] = [("morning", 7.0), ("noon", 12.0), ("evening", 18.0), ("night", 22.0)];
 

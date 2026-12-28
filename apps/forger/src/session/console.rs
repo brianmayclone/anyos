@@ -74,16 +74,21 @@ pub fn hints(s: &GameState) -> Vec<Hint> {
         .collect();
     let Some((word, rest)) = typed.split_once(' ') else { return all };
     all.iter_mut().for_each(|h| h.line.clear());
-    let low = |text: &str| text.chars().flat_map(char::to_lowercase).collect::<String>();
-    let begun = low(rest);
-    let mut offer = |name: &str, more: &str| {
-        if !begun.is_empty() && low(name).starts_with(&begun) && begun != low(name) {
-            all.push(Hint { line: alloc::format!("/{} {}{}", word, name, more), shown: String::from(name), does: "" });
-        }
-    };
     match word {
-        "give" => MATERIALS.iter().for_each(|&id| offer(t(block::name(id)), " ")),
-        "tp" | "kick" | "ban" | "trust" | "distrust" | "forget" => s.session.others().iter().for_each(|o| offer(&o.name, "")),
+        "give" => {
+            for name in commands::fitting_items(rest, t, HINTS - all.len()) {
+                all.push(Hint { line: alloc::format!("/give {} ", name), shown: String::from(name), does: "" });
+            }
+        }
+        "tp" | "kick" | "ban" | "trust" | "distrust" | "forget" if !rest.is_empty() => {
+            let begun = rest.to_lowercase();
+            for other in s.session.others() {
+                let name = other.name.to_lowercase();
+                if name.starts_with(&begun) && name != begun {
+                    all.push(Hint { line: alloc::format!("/{} {}", word, other.name), shown: other.name, does: "" });
+                }
+            }
+        }
         _ => {}
     }
     all.truncate(HINTS);
