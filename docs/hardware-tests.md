@@ -12,6 +12,6 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 5. Failures stay in the list. The table shows the newest test of a device in a computer, older ones are folded below it.
 6. *Evidence* says how sure a result is: anyOS started on the computer itself, the device was handed to a virtual machine, or somebody else told us.
 
-✓ works · ◐ partly · ✗ fails · no entry: not tried
+✓ works · ◐ partly · ✗ fails · – anyOS has no driver · empty: not tried
 
 No test is listed yet.
