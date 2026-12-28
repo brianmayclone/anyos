@@ -9,7 +9,8 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 2. On rented computers a test runs without anybody there. It decides by itself whether the result is right, for example by comparing every pixel of a picture.
 3. A device in a rented computer is handed to anyOS in a virtual machine. The driver works with the real device then, but the start of the computer, its screen and its sleep are not tested.
 4. No test changes the firmware, the clocks, the voltage or the fans of a device.
-5. Failures stay in the list. A later test gets an entry of its own.
+5. Failures stay in the list. The table shows the newest test of a device in a computer, older ones are folded below it.
+6. *Evidence* says how sure a result is: anyOS started on the computer itself, the device was handed to a virtual machine, or somebody else told us.
 
 ✓ works · ◐ partly · ✗ fails · no entry: not tried
 

@@ -2,7 +2,8 @@
 
     python3 tests/compat/hardware_tests.py --write | --check
 
-docs/hardware-tests.json has one entry for each device in each computer. The
+docs/hardware-tests.json has one entry for each test of a device in a computer. The
+newest one of the same device in the same computer counts, older ones are kept. The
 website reads that file, docs/hardware-tests.md is made from it.
 """
 import argparse
@@ -21,8 +22,14 @@ FUNCTIONS = {"start": "Driver starts", "display": "Screen output", "2d": "2D acc
              "audio": "Sound", "usb": "USB devices", "sleep": "Sleep"}
 RESULTS = {"works": "✓", "partly": "◐", "fails": "✗"}
 COMPUTERS = {"rented": "Rented computer", "own": "Computer of the project", "volunteer": "Computer of a volunteer"}
-WAYS = {"direct": "anyOS starts on the computer itself",
-        "passthrough": "Linux runs on the computer and hands the device to anyOS in a virtual machine"}
+# From strong to weak evidence
+WAYS = {"direct": ("On the computer", "anyOS starts on the computer itself, we saw the result"),
+        "passthrough": ("Handed to a VM", "Linux runs on the computer and hands the real device to anyOS in a virtual machine"),
+        "report": ("Report", "Somebody else tried it and told us")}
+PRIVATE = {"an address of a network card": r"(?i)\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b",
+           "a mail address": r"[\w.+-]+@[\w-]+\.\w+",
+           "an IP address": r"\b\d{1,3}(\.\d{1,3}){3}\b",
+           "a serial number": r"(?i)\bserial (no|number)|\bs/n\b|\bseriennummer"}
 FIELDS = set("id device kind pci driver computer owner way date version commit results notes evidence".split())
 KINDS = ["graphics", "input", "storage", "network", "audio", "usb", "other"]
 
@@ -47,13 +54,31 @@ def validate(records, drivers):
         require(r["kind"] in KINDS, "kind")
         require(re.fullmatch(r"[0-9A-F]{4}:[0-9A-F]{4}", r["pci"]), "pci")
         require(r["driver"] in drivers, "driver is not in driver-compatibility.json")
-        require(drivers[r["driver"]] == "hardware", "the driver list does not say that it was tested on hardware")
+        require(drivers[r["driver"]] == "hardware" or set(r["results"].values()) <= {"fails"},
+                "the driver list does not say that it was tested on hardware")
         require(r["owner"] in COMPUTERS and r["way"] in WAYS, "owner or way")
         require(date.fromisoformat(r["date"]) <= date.today(), "date")
-        require(re.fullmatch(r"\d+\.\d+\.\d+", r["version"]) and re.fullmatch(r"[0-9a-f]{10,40}", r["commit"]), "version")
+        require(re.fullmatch(r"\d+\.\d+\.\d+", r["version"]) and
+                re.fullmatch(r"[0-9a-f]{10,40}" + ("|" if r["way"] == "report" else ""), r["commit"]), "version or commit")
+        for what, pattern in PRIVATE.items():
+            require(not re.search(pattern, json.dumps(r, ensure_ascii=False)), f"contains {what}")
         require(r["results"] and all(k in FUNCTIONS and v in RESULTS for k, v in r["results"].items()), "results")
         for path in r["evidence"]:
             require((ROOT / path).is_file(), f"{path} is missing")
+
+
+def version(record):
+    return [int(part) for part in record["version"].split(".")]
+
+
+def details(r):
+    build = f"{r['version']}, `{r['commit'][:10]}`" if r["commit"] else r["version"]
+    lines = [r["notes"], "", f"- **Device ID** `{r['pci']}`", f"- **Owner** {COMPUTERS[r['owner']]}",
+             f"- **Evidence** {WAYS[r['way']][1]}", f"- **Build** {build}, tested on {r['date']}",
+             f"- **Driver** [{r['driver']}](driver-compatibility.md#driver-{r['driver'].replace('.', '-')})"]
+    if r["evidence"]:
+        lines.append("- **Test** " + ", ".join(f"[{p}](../{p})" for p in r["evidence"]))
+    return lines
 
 
 def render(records):
@@ -68,28 +93,36 @@ def render(records):
              "3. A device in a rented computer is handed to anyOS in a virtual machine. The driver works with the real "
              "device then, but the start of the computer, its screen and its sleep are not tested.",
              "4. No test changes the firmware, the clocks, the voltage or the fans of a device.",
-             "5. Failures stay in the list. A later test gets an entry of its own.", "",
+             "5. Failures stay in the list. The table shows the newest test of a device in a computer, older ones are "
+             "folded below it.",
+             "6. *Evidence* says how sure a result is: anyOS started on the computer itself, the device was handed to "
+             "a virtual machine, or somebody else told us.", "",
              "✓ works · ◐ partly · ✗ fails · no entry: not tried", ""]
     if not records:
         lines += ["No test is listed yet.", ""]
     for kind in KINDS:
-        rows = sorted((r for r in records if r["kind"] == kind), key=lambda r: (r["device"], r["date"]))
-        if not rows:
+        devices = {}
+        for r in sorted((r for r in records if r["kind"] == kind), key=lambda r: (r["date"], version(r)), reverse=True):
+            devices.setdefault((r["device"], r["pci"], r["computer"]), []).append(r)
+        if not devices:
             continue
-        used = [f for f in FUNCTIONS if any(f in r["results"] for r in rows)]
+        devices = [devices[key] for key in sorted(devices)]
+        used = [f for f in FUNCTIONS if any(f in tests[0]["results"] for tests in devices)]
         lines += [f"## {'USB' if kind == 'usb' else kind.capitalize()}", "",
-                  "| Device | " + " | ".join(FUNCTIONS[f] for f in used) + " | Tested | Version |",
-                  "| --- |" + " --- |" * (len(used) + 2)]
-        lines += [f"| [{r['device']}](#{r['id']}) | " + " | ".join(RESULTS.get(r["results"].get(f), "") for f in used) +
-                  f" | {r['date']} | {r['version']} |" for r in rows]
-        for r in rows:
-            lines += ["", f"<a id=\"{r['id']}\"></a>", f"### {r['device']}, {r['date']}", "", r["notes"], "",
-                      f"- **Device ID** `{r['pci']}`", f"- **Computer** {r['computer']} ({COMPUTERS[r['owner']].lower()})",
-                      f"- **Way** {WAYS[r['way']]}",
-                      f"- **Build** {r['version']}, `{r['commit'][:10]}`",
-                      f"- **Driver** [{r['driver']}](driver-compatibility.md#driver-{r['driver'].replace('.', '-')})"]
-            if r["evidence"]:
-                lines.append("- **Test** " + ", ".join(f"[{p}](../{p})" for p in r["evidence"]))
+                  "| Device | Computer | " + " | ".join(FUNCTIONS[f] for f in used) + " | Evidence | Tested | Version |",
+                  "| --- |" + " --- |" * (len(used) + 4)]
+        for r, *_ in devices:
+            lines.append(f"| [{r['device']}](#{r['id']}) | {r['computer']} | " +
+                         " | ".join(RESULTS.get(r["results"].get(f), "") for f in used) +
+                         f" | {WAYS[r['way']][0]} | {r['date']} | {r['version']} |")
+        for newest, *older in devices:
+            lines += ["", f"<a id=\"{newest['id']}\"></a>", f"### {newest['device']} in {newest['computer']}", "", *details(newest)]
+            if older:
+                lines += ["", f"<details><summary>Older tests: {len(older)}</summary>"]
+                for r in older:
+                    said = ", ".join(f"{FUNCTIONS[f]} {RESULTS[v]}" for f, v in r["results"].items())
+                    lines += ["", f"**{r['date']}: {said}**", "", *details(r)]
+                lines += ["", "</details>"]
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -104,8 +137,13 @@ def main():
                "owner": "rented", "way": "passthrough", "date": "2026-12-28", "version": "0.5.1", "commit": "0" * 10,
                "results": {"start": "works", "3d": "fails"}, "notes": "Text.", "evidence": []}
     validate([example], {"d": "hardware"})
-    assert "| [Card](#a) | ✓ | ✗ | 2026-12-28 | 0.5.1 |" in render([example])
-    for wrong in ({"results": {}}, {"results": {"3d": "maybe"}}, {"pci": "1912"}, {"driver": "x"}):
+    later = example | {"id": "b", "version": "0.5.10", "results": {"3d": "works"}}
+    page = render([example, later | {"version": "0.5.9", "id": "c"}, later])
+    assert "| [Card](#b) | PC | ✓ | Handed to a VM | 2026-12-28 | 0.5.10 |" in page and "Older tests: 2" in page
+    validate([example | {"way": "report", "commit": "", "results": {"3d": "fails"}}], {"d": "vm"})
+    for wrong in ({"results": {}}, {"results": {"3d": "maybe"}}, {"pci": "1912"}, {"driver": "x"}, {"commit": ""}, {"version": ""},
+                  {"date": ""}, {"notes": "Card 00:11:22:aa:bb:cc."}, {"notes": "By a.b@example.org."},
+                  {"notes": "Serial number 5."}, {"notes": "At 192.0.2.1."}):
         try:
             validate([example | wrong], {"d": "hardware"})
         except ValueError:
