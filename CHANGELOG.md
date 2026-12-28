@@ -8,15 +8,19 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows drivers, such as those for Wi-Fi, start on more computers:** Some firmware leaves its memory protection for devices switched on. anyOS now switches it off in an orderly way instead of refusing the driver, and Device Manager names the exact reason if something is still in the way.
 - **Network cables on Intel adapters (I217, I218, I219):** anyOS refused an adapter that the firmware had left running, for example after an attempt to start over the network, or that offers remote management (Intel AMT), as in many business computers. It now takes such an adapter over as Linux does. This was checked on a real computer with an I219.
 - **The computer answers over the network at once, also while nothing is going on.** With some adapters, such as Intel I219, a frame that arrived waited until a program on the computer used the network. On a real computer a ping from outside took up to 15 seconds.
+- **A failing SATA drive is noticed.** If the first drive reported a device fault, anyOS took what it was writing for saved. Now programs get an error.
 - Computers without UEFI can start anyOS from a drive that is not the first one.
 - **Networks that consist of one address work**, as many rented servers have them. Until now anyOS sent no questions to the name server there, so that no web page opened.
 - The system log now also contains what the kernel printed before the log service started.
 
 - **A second screen shows everything at once.** Typed text, the blinking text cursor and other changes in a window on the second screen appeared only when something changed on the first one. The second screen now also draws only what changed instead of the whole picture.
+- **The mouse pointer changes its shape on the second screen, too**, for example at the edge of a window. The new shape went to the first screen.
 - **Menus, lists and dialogs open on the screen of their window.** With two screens they opened on the first one.
 - **The menu of text fields speaks your language.** Cut, Copy, Paste and Select All were always in English.
+- **3D graphics stay available after many programs have used them.** A program that had closed its 3D graphics kept a place until it ended. After 64 such programs no other one could draw.
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
+- **Windows programs can list the registry key with the program folders again.** Two entries in it had wrong names, so that setup and update programs could stop there. Existing systems are corrected.
 - **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.
 - **USB devices are addressed in the same order as on Windows.** Some devices only answer when they are asked this way. The installer keeps looking for its USB stick, and if it still does not find it, its message names the step that failed. Whether this helps on the computers where the stick was not found is not confirmed yet.
 - **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.

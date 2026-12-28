@@ -14,6 +14,24 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 ✓ works · ◐ partly · ✗ fails · – anyOS has no driver · empty: not tried
 
+## Graphics
+
+| Device | Computer | 2D acceleration | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- |
+| [Intel HD Graphics 530](#d3401-hd530-0.5.7517) | Fujitsu D3401-H1, Core i7-6700 | ✓ | On the computer | 2026-12-28 | 0.5.7517 |
+
+<a id="d3401-hd530-0.5.7517"></a>
+### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
+
+With Intel's open driver i915, which is not part of the usual image. The card copied 328 areas without a wrong pixel, and the desktop ran on it for a minute. No monitor was connected, so nobody saw the picture. Not tried: output to a monitor, 3D, sleep.
+
+- **Device ID** `8086:1912` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7517, `6d7589b503`, tested on 2026-12-28
+- **Driver** [gpu.intel-gen9](driver-compatibility.md#driver-gpu-intel-gen9)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
 ## Input
 
 | Device | Computer | Input | Evidence | Tested | Version |
@@ -81,7 +99,7 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 <a id="d3401-i219-0.5.7497"></a>
 ### Intel I219-LM in Fujitsu D3401-H1, Core i7-6700
 
-The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, at 108 MB/s, and at 63 MB/s after the power had been off. Not tried: many hours of use, sleep.
+The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, three times, at 63 to about 115 MB/s, also after the power had been off. Not tried: many hours of use, sleep.
 
 - **Device ID** `8086:15B7` (PCI)
 - **Owner** Rented computer
@@ -197,7 +215,7 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 <a id="d3401-boot-0.5.7497"></a>
 ### Fujitsu D3401-H1, Core i7-6700
 
-Installed 0.5.7495 with the kernel of 0.5.7497, started with the old BIOS from the first SSD, also after the power had been off. Ran for eleven minutes, then we ended it. The computer has no screen, so the desktop was not seen.
+Installed from the ISO in a virtual machine and copied to the first SSD, started with the old BIOS. The same kernel also started after the power had been off and ran for eleven minutes. The computer has no screen, so the desktop was not seen.
 
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result

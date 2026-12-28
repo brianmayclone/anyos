@@ -474,6 +474,23 @@ class Access(Model):
         with self.assertRaises(URLError):
             urlopen(address, timeout=10)
 
+    def test_console(self):
+        env = os.environ | {"ANYOS_LAB_CONFIG": str(self.config), "ANYOS_LAB_ADDRESS": "127.0.0.1"}
+        (self.config / "key").touch()
+        (self.config / "key.pub").touch()
+        out = subprocess.run([sys.executable, ROOT / "scripts/lab/access.py", "--console"], env=env, capture_output=True,
+                             text=True, timeout=20)
+        address = out.stdout.split()[-1]
+        given = {"address": "http://console.example", "user": "guest", "password": "secret-word"}
+        self.assertIn("Nichts gespeichert", urlopen(address, urlencode(given).encode(), timeout=10).read().decode())
+        given["address"] = "https://console.example"
+        text = urlopen(address, urlencode(given).encode(), timeout=10).read().decode()
+        self.assertIn("Gespeichert", text)
+        self.assertNotIn("secret-word", text)
+        path = self.config / "console.json"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(path.read_text()), given)
+
 
 class Runs(unittest.TestCase):
     """The record of a run while it goes on, and after it was broken off"""

@@ -31,7 +31,10 @@ pub mod pe;
 mod clr_registry;
 #[cfg(not(feature = "host"))]
 mod directx_registry;
+#[cfg(not(feature = "host"))]
 mod system_folders;
+#[cfg_attr(feature = "host", allow(dead_code))]
+mod registry_names;
 #[cfg(not(feature = "host"))]
 mod environment;
 #[cfg(not(feature = "host"))]
@@ -40,6 +43,7 @@ mod registry_store;
 mod typelib_registry;
 #[cfg(not(feature = "host"))]
 mod keyboard_layouts;
+#[cfg(not(feature = "host"))]
 mod time_zones;
 pub mod native_images;
 #[cfg(not(feature = "host"))]

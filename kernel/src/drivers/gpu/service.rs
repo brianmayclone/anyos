@@ -191,6 +191,10 @@ impl Service {
     fn client(&mut self, owner: u64) -> Option<&mut Client> {
         self.clients.iter_mut().find(|c| c.owner == owner)
     }
+    /// A program without an instance and without memory makes room for others.
+    fn leave_if_empty(&mut self, owner: u64) {
+        self.clients.retain(|c| c.owner != owner || !c.instances.is_empty() || !c.resources.is_empty());
+    }
     fn owns(&mut self, owner: u64, instance: u32) -> bool {
         self.client(owner).is_some_and(|c| c.instances.contains(&instance))
     }
@@ -308,6 +312,7 @@ pub fn close(instance: u32) -> bool {
         if let Some(client) = service.client(owner) {
             client.instances.retain(|&i| i != instance);
         }
+        service.leave_if_empty(owner);
         (service.dismiss(instance), service.unwatch(instance))
     };
     end(worker);
@@ -378,6 +383,7 @@ pub fn free(instance: u32, resource: u32, at: u64) -> Option<u64> {
         let resources = &mut service.client(owner)?.resources;
         let i = resources.iter().position(|r| r.id == resource && r.instance == instance && r.at == at)?;
         let bytes = resources.swap_remove(i).bytes;
+        service.leave_if_empty(owner);
         let job = Job { resource, ..job(Op::Free, instance) };
         (bytes, if service.works(instance) { service.add(job.into()) } else { None })
     };

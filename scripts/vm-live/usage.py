@@ -1,7 +1,8 @@
 """How much of the Claude limits is used, as `claude -p /usage` tells it.
 
 The command needs no conversation and costs nothing. This file never sees the
-credentials. It runs only while somebody looks at the chat.
+credentials. It runs only while somebody looks at the chat. The limits of Codex
+come from its own service on this computer, which holds its sign-in.
 """
 from datetime import datetime
 import json
@@ -9,9 +10,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "team"))
 
 EVERY = 300  # seconds
 LINE = re.compile(r"^Current (session|week)(?: \(([^)]+)\))?: (\d+(?:\.\d+)?)% used(.*)$", re.M)
@@ -46,8 +50,26 @@ def when(text):
         return time_.timestamp()
 
 
+def codex_limits(answer):
+    """The limits in an answer to account/rateLimits/read"""
+    limits = []
+    for part in (answer["rateLimits"].get("primary"), answer["rateLimits"].get("secondary")):
+        if part:
+            long = (part.get("windowDurationMins") or 0) >= 7 * 1440
+            limits.append(dict(kind="week" if long else "session", scope="", used=min(100, float(part["usedPercent"])),
+                               resets=part.get("resetsAt")))
+    return limits
+
+
+def ask_codex():
+    import codex  # scripts/team
+    with codex.Service(timeout=15) as service:
+        return codex_limits(service.call("account/rateLimits/read"))
+
+
 class Usage:
-    def __init__(self):
+    def __init__(self, codex=None):
+        self.ask_codex, self.codex = codex, None
         self.limits, self.at = [], 0
         self.tried = 0
         self.lock = threading.Lock()
@@ -58,9 +80,14 @@ class Usage:
             if time.time() - self.tried > EVERY:
                 self.tried = time.time()
                 threading.Thread(target=self.renew, daemon=True).start()
-        return dict(at=self.at, limits=self.limits) if self.limits else None
+        return dict(at=self.at, limits=self.limits, codex=self.codex) if self.limits or self.codex else None
 
     def renew(self):
+        if self.ask_codex:
+            try:
+                self.codex = dict(at=time.time(), limits=self.ask_codex())
+            except Exception as error:  # Codex may be absent, and the page works without it
+                print("usage of Codex:", type(error).__name__, flush=True)
         program = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
         try:
             with tempfile.TemporaryDirectory() as empty:

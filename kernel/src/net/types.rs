@@ -233,56 +233,7 @@ fn parse_hex16(s: &str) -> Option<u16> {
 
 impl core::fmt::Display for Ipv6Addr {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        // Find longest run of zero groups for :: compression
-        let mut groups = [0u16; 8];
-        for i in 0..8 {
-            groups[i] = ((self.0[i * 2] as u16) << 8) | self.0[i * 2 + 1] as u16;
-        }
-
-        // Find longest run of zeros
-        let mut best_start = 8usize;
-        let mut best_len = 0usize;
-        let mut cur_start = 0;
-        let mut cur_len = 0;
-        for i in 0..8 {
-            if groups[i] == 0 {
-                if cur_len == 0 {
-                    cur_start = i;
-                }
-                cur_len += 1;
-                if cur_len > best_len {
-                    best_start = cur_start;
-                    best_len = cur_len;
-                }
-            } else {
-                cur_len = 0;
-            }
-        }
-        if best_len < 2 {
-            best_start = 8; // Don't compress single zero
-            best_len = 0;
-        }
-
-        let mut first = true;
-        let mut i = 0;
-        while i < 8 {
-            if i == best_start {
-                if i == 0 {
-                    write!(f, ":")?;
-                }
-                write!(f, ":")?;
-                i += best_len;
-                first = i >= 8;
-                continue;
-            }
-            if !first {
-                write!(f, ":")?;
-            }
-            write!(f, "{:x}", groups[i])?;
-            first = false;
-            i += 1;
-        }
-        Ok(())
+        core::net::Ipv6Addr::from(self.0).fmt(f)
     }
 }
 

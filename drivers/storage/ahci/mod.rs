@@ -978,7 +978,7 @@ unsafe fn issue_command_once(
     for _ in 0..AHCI_FAST_SPIN_ITERS {
         if !command_slot_active(ahci, slot, command) {
             let tfd = port_read(ahci.mmio_base, ahci.active_port, PORT_TFD);
-            if tfd & 0x01 != 0 {
+            if media::failed(tfd) {
                 if waiter_tid > 0 {
                     AHCI_SLOT_WAITERS[slot].store(0, Ordering::Release);
                 }
@@ -1023,7 +1023,7 @@ unsafe fn wait_for_interrupt_completion(
         if !command_slot_active(ahci, slot, command) {
             AHCI_SLOT_WAITERS[slot].store(0, Ordering::Release);
             let tfd = port_read(ahci.mmio_base, ahci.active_port, PORT_TFD);
-            if tfd & 0x01 != 0 {
+            if media::failed(tfd) {
                 crate::serial_verbose_println!("AHCI: command error, TFD={:#x}", tfd);
                 return false;
             }
@@ -1332,7 +1332,7 @@ unsafe fn poll_completion(ahci: &AhciController, slot: usize, command: u8) -> bo
         loop {
             if !command_slot_active(ahci, slot, command) {
                 let tfd = port_read(ahci.mmio_base, ahci.active_port, PORT_TFD);
-                if tfd & 0x01 != 0 {
+                if media::failed(tfd) {
                     crate::serial_verbose_println!("AHCI: command error, TFD={:#x}", tfd);
                     return false;
                 }
@@ -1364,7 +1364,7 @@ unsafe fn poll_completion(ahci: &AhciController, slot: usize, command: u8) -> bo
         for _ in 0..10_000_000 {
             if !command_slot_active(ahci, slot, command) {
                 let tfd = port_read(ahci.mmio_base, ahci.active_port, PORT_TFD);
-                if tfd & 0x01 != 0 {
+                if media::failed(tfd) {
                     crate::serial_verbose_println!("AHCI: command error, TFD={:#x}", tfd);
                     return false;
                 }

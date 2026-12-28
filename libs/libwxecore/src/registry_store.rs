@@ -21,6 +21,7 @@ mod running {
     pub const FIND: u32 = 1;
     pub const PUT: u32 = 3;
     pub const MAKE: u32 = 4;
+    pub const REMOVE: u32 = 5;
     const GET: u32 = 2;
     const KEYS: u32 = 7;
     const VALUES: u32 = 8;
@@ -125,6 +126,14 @@ pub(crate) fn write(drive: &str, path: &str, record: &[u8]) -> bool {
         return running::call(running::PUT, path, record, 0, &mut []).is_ok();
     }
     fs::write_bytes(&file(drive, path), record).is_ok()
+}
+
+/// Removes a value, or a key without entries.
+pub(crate) fn remove(drive: &str, path: &str) -> bool {
+    if running::owns(drive) {
+        return running::call(running::REMOVE, path, &[], 0, &mut []).is_ok();
+    }
+    fs::unlink(&file(drive, path)) == 0
 }
 
 /// Create a key with everything above it.

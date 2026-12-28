@@ -292,7 +292,7 @@
     "results": {
       "boot": "works"
     },
-    "notes": "Installed 0.5.7495 with the kernel of 0.5.7497, started with the old BIOS from the first SSD, also after the power had been off. Ran for eleven minutes, then we ended it. The computer has no screen, so the desktop was not seen.",
+    "notes": "Installed from the ISO in a virtual machine and copied to the first SSD, started with the old BIOS. The same kernel also started after the power had been off and ran for eleven minutes. The computer has no screen, so the desktop was not seen.",
     "evidence": []
   },
   {
@@ -311,7 +311,28 @@
     "results": {
       "network": "works"
     },
-    "notes": "The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, at 108 MB/s, and at 63 MB/s after the power had been off. Not tried: many hours of use, sleep.",
+    "notes": "The driver takes the adapter over from Intel AMT. Link at 1 Gbit/s, address from DHCP and interrupts by MSI work. 260 of 260 pings answered over the internet, the slowest after 100 ms, and 20 of 20 after ten quiet minutes. 1 GiB loaded over HTTPS with the right checksum, three times, at 63 to about 115 MB/s, also after the power had been off. Not tried: many hours of use, sleep.",
     "evidence": []
+  },
+  {
+    "id": "d3401-hd530-0.5.7517",
+    "device": "Intel HD Graphics 530",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "8086:1912",
+    "driver": "gpu.intel-gen9",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7517",
+    "commit": "6d7589b5035510742435c9d2c010c48fd9f85ecf",
+    "results": {
+      "2d": "works"
+    },
+    "notes": "With Intel's open driver i915, which is not part of the usual image. The card copied 328 areas without a wrong pixel, and the desktop ran on it for a minute. No monitor was connected, so nobody saw the picture. Not tried: output to a monitor, 3D, sleep.",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
   }
 ]

@@ -475,6 +475,10 @@ impl Desktop {
             return;
         }
         self.define_cursor();
+        if self.compositor.outputs.len() >= 2 {
+            self.place_cursor_on_its_output();
+            return;
+        }
         if matches!(self.current_cursor, CursorShape::Hidden | CursorShape::Transparent) {
             // Host-integrated devices can ignore hide commands. Keep a
             // transparent 1x1 pointer active for application-drawn cursors.
@@ -488,6 +492,24 @@ impl Desktop {
         // hide or misplace the cursor during the shape transition.
         // Commands are drained by the caller outside the lock — no flush here.
         self.compositor.move_hw_cursor(self.mouse_x, self.mouse_y);
+    }
+
+    /// A new shape always appears on the primary screen first. Move it to the
+    /// screen the pointer is on and remove it from the others.
+    pub(super) fn place_cursor_on_its_output(&mut self) {
+        let (target, x, y) = {
+            let o = self.compositor.output_at(self.mouse_x, self.mouse_y);
+            (o.id, (self.mouse_x - o.virtual_x).max(0), (self.mouse_y - o.virtual_y).max(0))
+        };
+        let primary = self.compositor.outputs[0].id;
+        let previous = self.last_cursor_output.replace(target).unwrap_or(primary);
+        self.compositor.move_hw_cursor_on_output(target, x, y);
+        for other in [primary, previous] {
+            if other != target {
+                self.compositor.set_hw_cursor_visible_on_output(other, false);
+            }
+        }
+        self.compositor.set_hw_cursor_visible_on_output(target, true);
     }
 
     /// Determine the correct cursor shape from a HitTest result.
