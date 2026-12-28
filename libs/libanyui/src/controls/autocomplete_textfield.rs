@@ -208,14 +208,15 @@ impl Control for AutoCompleteTextField {
         let corner = crate::theme::input_corner();
 
         // ── Background ──────────────────────────────────────────────
-        // Embedded fields share the parent's surface. Keep the focus ring
-        // and caret so keyboard navigation is visible on that surface too.
-        let palette =
-            crate::controls::chrome::flat_field_palette(0, ctx.hovered, ctx.focused, ctx.disabled);
-        if ctx.focused && !ctx.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
-        }
+        // Like TextField, transparent fields use the parent's surface.
+        // The blinking caret marks keyboard focus without a second frame.
         if !b.color_set || b.color >> 24 != 0 {
+            let palette = crate::controls::chrome::flat_field_palette(
+                0, ctx.hovered, ctx.focused, ctx.disabled,
+            );
+            if ctx.focused && !ctx.disabled {
+                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+            }
             crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
 
