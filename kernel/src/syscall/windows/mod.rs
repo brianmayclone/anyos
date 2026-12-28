@@ -2017,7 +2017,7 @@ fn nt_protect_virtual_memory(
             if !write_user_u32(old_protect_ptr, old) {
                 return STATUS_ACCESS_VIOLATION;
             }
-        } else if narrow {
+        } else if narrow || shared_region(start).is_some() {
             // Neither an image nor private memory, such as a thread stack.
             return STATUS_ACCESS_DENIED;
         } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
