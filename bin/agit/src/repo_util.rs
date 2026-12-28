@@ -3,6 +3,12 @@ use alloc::string::String;
 
 use libgit::{Oid, Repository};
 
+/// Scripts must see that the files are not there.
+pub fn checkout_failed(why: &libgit::repo::Error) -> ! {
+    anyos_std::println!("error: checkout failed: {}", why);
+    anyos_std::process::exit(1)
+}
+
 pub fn resolve_rev(repo: &Repository, rev: &str) -> Option<Oid> {
     if rev == "HEAD" {
         return repo.head().ok();

@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use libgit::{Commit, Object, Oid, Repository};
 
-use crate::repo_util;
+use crate::repo_util::{self, checkout_failed};
 use crate::merge::{
     MergeFile, collect_merge_paths, find_merge_file, merge_fast_forward_or_explain, read_commit,
     set_merge_file, tree_files_flat, write_files_tree,
@@ -164,7 +164,7 @@ fn rebase_linear(repo: &Repository, head: &Oid, upstream: &Oid) {
     }
     match libgit::checkout::checkout_head(repo) {
         Ok(_) => anyos_std::println!("Successfully rebased onto {}", upstream.short()),
-        Err(e) => anyos_std::println!("warning: checkout failed: {}", e),
+        Err(e) => checkout_failed(&e),
     }
 }
 

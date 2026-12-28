@@ -315,6 +315,24 @@ pub fn unlink(path: &str) -> u32 {
     }
 }
 
+/// Deletes a file, or a folder with everything in it. Links are not followed.
+pub fn remove_tree(path: &str) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(found) if found.is_dir() => fs::remove_dir_all(path).is_ok(),
+        Ok(_) => unlink(path) == 0,
+        Err(_) => false,
+    }
+}
+
+/// Returns the length of the target, of which as much as fits is in `buf`.
+pub fn readlink(path: &str, buf: &mut [u8]) -> u32 {
+    let Ok(target) = fs::read_link(path) else { return u32::MAX };
+    let target = target.to_string_lossy();
+    let len = target.len().min(buf.len());
+    buf[..len].copy_from_slice(&target.as_bytes()[..len]);
+    len as u32
+}
+
 pub fn symlink(target: &str, link_path: &str) -> u32 {
     #[cfg(unix)]
     {

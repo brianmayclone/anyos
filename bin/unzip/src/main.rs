@@ -1,8 +1,6 @@
 #![no_std]
 #![no_main]
 
-use alloc::format;
-
 anyos_std::entry!(main);
 
 fn usage() {
@@ -16,19 +14,6 @@ fn method_name(method: u32) -> &'static str {
         0 => "Stored",
         8 => "Deflate",
         _ => "Unknown",
-    }
-}
-
-/// Ensure all parent directories for a path exist.
-fn ensure_parent_dirs(path: &str) {
-    let bytes = path.as_bytes();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        if bytes[pos] == b'/' && pos > 0 {
-            let dir = &path[..pos];
-            anyos_std::fs::mkdir(dir);
-        }
-        pos += 1;
     }
 }
 
@@ -102,41 +87,27 @@ fn main() {
     // Extract
     anyos_std::println!("Archive: {}", archive_path);
 
-    // Create destination directory
-    if dest_dir != "." {
-        anyos_std::fs::mkdir(dest_dir);
-    }
-
+    let unpacker = libzip_client::unpack::Unpacker::new(dest_dir);
     let mut extracted = 0u32;
     let mut errors = 0u32;
 
     for i in 0..count {
         let name = reader.entry_name(i);
-        let is_dir = reader.entry_is_dir(i);
-
-        let full_path = if dest_dir == "." {
-            name.clone()
-        } else {
-            format!("{}/{}", dest_dir, name)
-        };
-
-        if is_dir {
+        let done = if reader.entry_is_dir(i) {
             anyos_std::println!("   creating: {}", name);
-            ensure_parent_dirs(&full_path);
-            anyos_std::fs::mkdir(&full_path);
+            unpacker.folder(&name)
         } else {
             anyos_std::println!("  inflating: {}", name);
-            ensure_parent_dirs(&full_path);
-            if reader.extract_to_file(i, &full_path) {
-                extracted += 1;
-            } else {
-                anyos_std::println!("    error extracting: {}", name);
-                errors += 1;
-            }
+            unpacker.file(&name, |path| reader.extract_to_file(i, path)).map(|()| extracted += 1)
+        };
+        if let Err(why) = done {
+            anyos_std::println!("unzip: '{}' was not extracted: {}", name, why);
+            errors += 1;
         }
     }
 
     if errors > 0 {
         anyos_std::println!("unzip: {} files extracted, {} errors", extracted, errors);
+        anyos_std::process::exit(1);
     }
 }

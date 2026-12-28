@@ -6,6 +6,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use libgit::{Oid, Repository};
 
+use crate::repo_util::checkout_failed;
+
 pub(crate) fn cmd_init(args: &anyos_std::args::ParsedArgs) {
     let path = args.pos(1).unwrap_or(".");
     match Repository::init(path) {
@@ -169,10 +171,9 @@ pub(crate) fn cmd_clone(args: &anyos_std::args::ParsedArgs) {
 
     if !checkout_done {
         if let Some(e) = last_checkout_error {
-            anyos_std::println!("warning: checkout failed: {}", e);
-        } else {
-            anyos_std::println!("warning: checkout failed: no branch refs advertised");
+            checkout_failed(&e);
         }
+        anyos_std::println!("warning: checkout failed: no branch refs advertised");
     }
 
     anyos_std::println!("done.");

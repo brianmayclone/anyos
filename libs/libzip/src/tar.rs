@@ -110,8 +110,11 @@ impl TarReader {
             entries.push(entry);
 
             // Advance past header + data blocks (data padded to 512-byte boundary)
-            let data_blocks = (size as usize + BLOCK_SIZE - 1) / BLOCK_SIZE;
-            pos = data_offset + data_blocks * BLOCK_SIZE;
+            let left = (tar_data.len() - data_offset) as u64;
+            if size > left {
+                break;
+            }
+            pos = data_offset + (size as usize).div_ceil(BLOCK_SIZE) * BLOCK_SIZE;
         }
 
         Some(TarReader {
@@ -136,11 +139,8 @@ impl TarReader {
         if entry.is_dir || entry.size == 0 {
             return Some(&[]);
         }
-        let end = entry.data_offset + entry.size as usize;
-        if end > self.data.len() {
-            return None;
-        }
-        Some(&self.data[entry.data_offset..end])
+        let end = entry.data_offset.checked_add(usize::try_from(entry.size).ok()?)?;
+        self.data.get(entry.data_offset..end)
     }
 }
 

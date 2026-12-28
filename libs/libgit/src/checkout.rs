@@ -8,7 +8,48 @@ use alloc::format;
 
 /// Checkout a tree object into the working directory.
 pub fn checkout_tree(repo: &Repository, tree_oid: &Oid) -> Result<u32> {
+    check_names(repo, tree_oid, "")?;
     checkout_tree_recursive(repo, tree_oid, "")
+}
+
+/// The system cuts off longer paths, that would be another file.
+const LONGEST_PATH: usize = 255;
+
+/// Refuses a tree before anything is written if one of its names would leave
+/// the folder, also through a link in it, or change the repository itself.
+fn check_names(repo: &Repository, tree_oid: &Oid, prefix: &str) -> Result<()> {
+    // A missing or damaged tree is reported by the checkout.
+    let Ok(obj) = repo.read_object_any(tree_oid) else { return Ok(()) };
+    for entry in tree::parse_tree(&obj.data) {
+        if !is_safe_name(&entry.name) {
+            return Err(Error::Other(format!("invalid path '{}{}'", prefix, entry.name)));
+        }
+        let path = format!("{}{}", prefix, entry.name);
+        let place = repo.workdir_path(&path);
+        if place.as_os_str().len() > LONGEST_PATH {
+            return Err(Error::Other(format!("path too long '{}'", path)));
+        }
+        if entry.is_tree() || entry.is_gitlink() {
+            if is_link(&place) {
+                return Err(Error::Other(format!("a link is in the way of the folder '{}'", path)));
+            }
+        }
+        if entry.is_tree() {
+            check_names(repo, &entry.oid, &format!("{}/", path))?;
+        }
+    }
+    Ok(())
+}
+
+/// One part of a path. The file system does not tell `.GIT` from `.git`.
+fn is_safe_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains(['/', '\\', '\0'])
+        && !name.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git")
+}
+
+fn is_link(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink())
 }
 
 fn checkout_tree_recursive(repo: &Repository, tree_oid: &Oid, prefix: &str) -> Result<u32> {
@@ -61,6 +102,10 @@ fn checkout_tree_recursive(repo: &Repository, tree_oid: &Oid, prefix: &str) -> R
                 let _ = std::fs::create_dir_all(parent);
             }
 
+            // The file takes the place of a link, not of what it leads to.
+            if is_link(&file_path) {
+                std::fs::remove_file(&file_path).map_err(|_| Error::IoError)?;
+            }
             std::fs::write(&file_path, &blob.data).map_err(|_| Error::IoError)?;
 
             // Set executable permission if needed

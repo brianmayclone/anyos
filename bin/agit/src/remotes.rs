@@ -5,6 +5,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use libgit::{Oid, Repository};
 
+use crate::repo_util::checkout_failed;
+
 pub(crate) fn cmd_remote(args: &anyos_std::args::ParsedArgs) {
     let repo = match Repository::open(".") {
         Ok(r) => r,
@@ -190,7 +192,7 @@ pub(crate) fn cmd_pull(args: &anyos_std::args::ParsedArgs) {
                 Ok(n) => {
                     anyos_std::println!(" {} file{} changed", n, if n != 1 { "s" } else { "" })
                 }
-                Err(e) => anyos_std::println!("warning: checkout failed: {}", e),
+                Err(e) => checkout_failed(&e),
             }
         }
         Ok(libgit::merge::MergeResult::UpToDate) => {
