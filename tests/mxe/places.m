@@ -57,7 +57,7 @@ static void sources(void) {
 }
 
 static void sets(void) {
-  NSOrderedSet *a = [NSOrderedSet orderedSetWithObjects:@"c", @"a", @"c", @"b", nil]; CHECK(a.count == 3 && [a[0] isEqual:@"c"] && [a.lastObject isEqual:@"b"]);
+  NSOrderedSet *a = [NSOrderedSet orderedSetWithObjects:@"c", @"a", @"c", @"b", nil]; CHECK([[(id)[a array] allObjects] isEqual:[a array]]); CHECK(a.count == 3 && [a[0] isEqual:@"c"] && [a.lastObject isEqual:@"b"]);
   CHECK([a indexOfObject:@"a"] == 1 && [a indexOfObject:@"z"] == NSNotFound && [a containsObject:@"b"]); NSMutableString *all = [NSMutableString string]; for (NSString *x in a) [all appendString:x]; CHECK([all isEqual:@"cab"]);
   NSMutableOrderedSet *m = [a mutableCopy]; [m addObject:@"a"]; [m addObject:@"d"]; CHECK(m.count == 4 && a.count == 3); [m insertObject:@"e" atIndex:0]; [m removeObject:@"a"]; CHECK([m.array isEqual:(@[@"e", @"c", @"b", @"d"])]);
   [m minusSet:[NSSet setWithObject:@"e"]]; [m unionOrderedSet:a]; CHECK([m.array isEqual:(@[@"c", @"b", @"d", @"a"])]); [m moveObjectsAtIndexes:[NSIndexSet indexSetWithIndex:3] toIndex:0]; CHECK([m.firstObject isEqual:@"a"]);

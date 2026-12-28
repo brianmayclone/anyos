@@ -352,7 +352,7 @@ pub fn ride(s: &mut GameState) {
     let Ok(place) = seat(s) else { return };
     let Some((at, course)) = place else {
         if let Some((at, _)) = s.player.seat.take() {
-            let [x, y, z] = craft::footing(&s.sim.world, at);
+            let [x, y, z] = crate::physics::hull::alight(&s.sim.world, &s.sim.rails.seen, at);
             s.player.move_to(x, y, z);
         }
         return;
@@ -598,9 +598,9 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     if !rail && !matches!(block::item(id), block::DOOR | block::PADDOCK) && !matches!(id, block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
         return false;
     }
-    if let Some(sound) = &mut s.sound {
-        let recipe = if matches!(block::item(id), block::DOOR | block::PADDOCK) { crate::audio::sounds::material(id).touch } else { crate::audio::sounds::SWITCH };
-        sound.near(recipe, 0.6);
+    // A door sounds by itself, see audio.rs.
+    if let Some(sound) = s.sound.as_mut().filter(|_| !matches!(block::item(id), block::DOOR | block::PADDOCK)) {
+        sound.near(crate::audio::sounds::SWITCH, 0.6);
     }
     match &mut s.session {
         Session::Guest { client, .. } => client.send(ToServer::Touch(at)),

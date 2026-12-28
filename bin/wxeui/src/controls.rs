@@ -23,10 +23,12 @@ struct Tool {
 // draws just the single row of labels, leaving the page to the client.
 const TAB_ROW_HEIGHT: u32 = 28;
 const COMBO_HEIGHT: u32 = 26;
+const BEHIND_SIBLINGS: u32 = 0x4000_0000; // sibling_order.h
 struct Child {
     tab_height: u32,
     page: Option<ui::View>, // holds the windows inside a tab control
     z_order: i64, // highest first. A new child starts below the others.
+    drawn: i64, // highest last. See Host::behind.
     kind: u32,
     parent: u32,
     combo: Option<Combo>,
@@ -532,11 +534,39 @@ impl Controls {
             Some(up) => up.page.unwrap_or(ui::View::from_id(up.ctrl.id())).add(&page),
             None => win.add(&page),
         }
-        for sibling in self.children.iter().filter(|c| c.parent == parent) {
+        let mut siblings: Vec<_> = self.children.iter().filter(|c| c.parent == parent).collect();
+        siblings.sort_by_key(|c| c.drawn);
+        for sibling in siblings {
             sibling.ctrl.bring_to_front();
         }
         self.children[idx].page = Some(page);
         Some(page)
+    }
+
+    /// Draws a child behind all its siblings. Windows without WS_CLIPSIBLINGS
+    /// draw over their siblings, in the order of creation. One with that style
+    /// leaves out what the windows above it cover.
+    fn behind(&mut self, hwnd: u32) -> Option<()> {
+        let idx = self.children.iter().position(|c| c.hwnd == hwnd)?;
+        let parent = self.children[idx].parent;
+        let lowest = self.children.iter().filter(|c| c.parent == parent && c.hwnd != hwnd).min_by_key(|c| c.drawn)?;
+        let (order, below) = (lowest.drawn - 1, self.children.iter().map(|c| c.z_order).min()? - 1);
+        let child = &self.children[idx];
+        match &lowest.page {
+            Some(page) => child.ctrl.move_behind(page),
+            None => child.ctrl.move_behind(&lowest.ctrl),
+        }
+        if let Some(page) = &child.page { page.move_behind(&child.ctrl); }
+        self.children[idx].drawn = order;
+        self.children[idx].z_order = below;
+        Some(())
+    }
+
+    /// Draws a child in front of its siblings.
+    fn in_front(children: &mut [Child], idx: usize) {
+        let next = children.iter().map(|c| c.drawn).max().unwrap_or(0) + 1;
+        children[idx].drawn = next;
+        children[idx].ctrl.bring_to_front();
     }
 
     // Custom child windows have explicit positions. Only publish their
@@ -624,9 +654,9 @@ impl Controls {
             if target != self.parent {
                 // Keep keyboard traversal and dialog IDs independent of stacking.
                 let next = self.children.iter().map(|ch| ch.z_order).max().unwrap_or(0) + 1;
-                let child = self.children.iter_mut().find(|ch| ch.hwnd == target)?;
-                child.ctrl.bring_to_front();
-                child.z_order = next;
+                let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
+                Self::in_front(&mut self.children, idx);
+                self.children[idx].z_order = next;
             }
             // The desktop keeps a hidden window like a minimized one and would
             // put it on the screen. In Windows it stays hidden.
@@ -890,11 +920,12 @@ impl Controls {
             // A group box frames sibling controls even if the template
             // creates the frame last. Keep the edit and browse button above it.
             if kind == BUTTON && button_type == 7 {
-                for ch in &self.children {
-                    if ch.parent == target && !(ch.kind == BUTTON && ch.button_type == 7) {
-                        ch.ctrl.bring_to_front();
-                    }
-                }
+                let mut inside: Vec<_> = (0..self.children.len()).filter(|&i| {
+                    let ch = &self.children[i];
+                    ch.parent == target && !(ch.kind == BUTTON && ch.button_type == 7)
+                }).collect();
+                inside.sort_by_key(|&i| self.children[i].drawn);
+                inside.into_iter().for_each(|i| Self::in_front(&mut self.children, i));
             }
             let mut links = (kind == SYSLINK).then(|| crate::syslink::Links::new(text, 13));
             if let Some(links) = &mut links {
@@ -910,8 +941,10 @@ impl Controls {
             }
             self.labels_changed = true;
             let z_order = self.children.iter().map(|ch| ch.z_order).min().unwrap_or(0) - 1;
+            let drawn = self.children.iter().map(|ch| ch.drawn).max().unwrap_or(0) + 1;
             self.children.push(Child {
                 z_order,
+                drawn,
                 button_type,
                 mark,
                 caption_style,
@@ -1027,6 +1060,7 @@ impl Controls {
             self.children[idx].parent = a;
             self.publish_geometry(surface, target);
             self.children[idx].z_order = self.children.iter().map(|c| c.z_order).max().unwrap_or(0) + 1;
+            self.children[idx].drawn = self.children.iter().map(|c| c.drawn).max().unwrap_or(0) + 1;
             return Some(1);
         }
         if op == WINDOW_DPI {
@@ -1347,6 +1381,8 @@ impl Controls {
             }
             SET_POS => {
                 self.labels_changed = true;
+                if e & BEHIND_SIBLINGS != 0 { let _ = self.behind(target); }
+                let child = self.children.iter_mut().find(|ch| ch.hwnd == target)?;
                 if e & 2 == 0 {
                     ctrl.set_position(pos(a), pos(b));
                 }

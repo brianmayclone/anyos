@@ -35,7 +35,7 @@ CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef o) {
   CGColorSpaceRef s = NULL; const UInt8 *p = CFDataGetBytePtr(d); if (CFDataGetLength(d) >= 128 && !memcmp(p + 36, "acsp", 4)) { int m = !memcmp(p + 16, "RGB ", 4) ? kCGColorSpaceModelRGB : !memcmp(p + 16, "GRAY", 4) ? kCGColorSpaceModelMonochrome : !memcmp(p + 16, "CMYK", 4) ? kCGColorSpaceModelCMYK : -1; if (m >= 0) { s = space_new(m, NULL); s->icc = CFRetain(d); } }
   CFRelease(d); return s;
 }
-CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef s) { return s && s->icc ? CFRetain(s->icc) : NULL; }
+CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef s) { return !s ? NULL : s->icc ? CFRetain(s->icc) : MXEProfileOf(s->name, s->model == kCGColorSpaceModelMonochrome); }
 CFPropertyListRef CGColorSpaceCopyPropertyList(CGColorSpaceRef s) { return !s ? NULL : s->icc ? CFRetain(s->icc) : s->name ? CFRetain(s->name) : NULL; }
 CGColorSpaceRef CGColorSpaceCreateWithPropertyList(CFPropertyListRef p) { if (!p) return NULL; if (CFGetTypeID(p) != CFStringGetTypeID()) return CGColorSpaceCreateWithICCData(p); for (int i = 0; i < 3; i++) if (CFEqual(space_shared(i)->name, p)) return CGColorSpaceRetain(shared[i]); return CGColorSpaceCreateWithName(p); }
 CGColorSpaceRef CGColorSpaceCreatePattern(CGColorSpaceRef under) { CGColorSpaceRef s = space_new(kCGColorSpaceModelPattern, NULL); s->under = CGColorSpaceRetain(under); return s; }

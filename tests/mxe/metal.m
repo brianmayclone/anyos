@@ -148,11 +148,22 @@ kernel void shorten(device const float2 *f [[buffer(0)]], device const uint2 *n 
   o.words[7] = uint(int(x) < int(y) ? -1 : int(x) > int(y)); o.words[8] = (x << 24) | ((x << 8) & 0xff0000) | ((x >> 8) & 0xff00) | (x >> 24); o.words[9] = isinf(f[i].y) || isnan(f[i].y); uint p = x * y; o.words[10] = x && p / x != y; ushort xs = ushort(x), ys = ushort(y), ps = ushort(xs * ys); o.words[11] = xs && ps / xs != ys;
   o.small = short(max(min(int(short(x)) + int(short(y)), 32767), -32768)); o.few = ushort(popcount(ushort(x)) * 256 + clz(ushort(x))); o.wide = uint(popcount(ulong(x) << 20 | y));
 }
+volatile constexpr constant uint nothing = 0u;
+volatile constant uint steps[] = {3, 5, 8, 13};
+kernel void careful(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+  uint n = 0; while (true) { if (nothing == 0u) { if (n == i) break; } n++; }
+  out[i] = n + steps[i & 3] * 100 + steps[2] * 10000;
+}
 )";
+static void careful(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"careful"] error:&e], out = [d newBufferWithLength:16 options:0]; check(k != nil, "kernel with volatile constants"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const uint32_t *o = [out contents]; check(o[0] == 80300 && o[1] == 80501 && o[2] == 80802 && o[3] == 81303, "volatile constants");
+}
 static void shortened(id<Metal> d, id<Metal> queue) {
   typedef struct { float sign; uint32_t words[12]; int16_t small; uint16_t few; uint32_t wide; } Out;
   float f[][2] = {{-0.f, INFINITY}, {3, NAN}, {-7, 1}, {0, -INFINITY}, {1, 0}}; uint32_t n[][2] = {{0, 5}, {0x80000001u, 0x80000001u}, {0x12345678, 31}, {0xffffffff, 1}, {0x7fff, 0x7fff}};
-  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"shorten"] error:&e], out = [d newBufferWithLength:sizeof(Out) * 5 options:0]; check(k != nil, "kernel that the compiler shortens"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"shorten"] error:&e], out = [d newBufferWithLength:sizeof(Out) * 5 options:0]; check(k != nil, "kernel that the compiler shortens"); careful(d, queue); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBytes:f length:sizeof f atIndex:0]; [x setBytes:n length:sizeof n atIndex:1]; [x setBuffer:out offset:0 atIndex:2]; [x dispatchThreadgroups:(Extent){5, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   const Out *o = [out contents]; for (int i = 0; i < 5; i++) {
     uint32_t a = n[i][0], b = n[i][1], turned = 0; for (int j = 0; j < 32; j++) turned |= (a >> j & 1) << (31 - j); int16_t half = (int16_t)a; int sum = half + (int16_t)b; uint16_t low = (uint16_t)a;
@@ -345,6 +356,17 @@ static void passes(id<Metal> d, id<Metal> queue) {
   check(right, "a kernel changes what was drawn"); if (!right) printf("at %d: %g %g %g, %g\n", bad, a[bad * 4], a[bad * 4 + 1], a[bad * 4 + 2], b[bad]); check(*(uint32_t *)[count contents] == 4 * 2 * 1024, "threads of all tiles");
 }
 @protocol Card - (uint64_t)registryID; @end
+// Programs of eight threads are compiled at the same time and give the numbers that they give alone.
+static void many_at_once(id<Metal> d) {
+  enum { ALL = 32 }; static int wrong; NSDate *from = [NSDate date];
+  dispatch_apply(ALL, dispatch_get_global_queue(0, 0), ^(size_t i) { @autoreleasepool {
+    NSError *e = nil; NSString *text = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\nconstant uint more = %d;\nstruct S%d { uint a; float b; };\nkernel void own%d(device uint *o [[buffer(0)]], uint i [[thread_position_in_grid]]) { S%d s = {i * more, sqrt(float(i * i))}; o[i] = s.a + uint(s.b + 0.5); }", (int)i + 3, (int)i, (int)i, (int)i];
+    id<Metal> l = [d newLibraryWithSource:text options:nil error:&e], k = l ? [d newComputePipelineStateWithFunction:[l newFunctionWithName:[NSString stringWithFormat:@"own%d", (int)i]] error:&e] : nil, out = [d newBufferWithLength:64 options:0]; bool good = k != nil;
+    if (good) { id<Metal> c = [[d newCommandQueue] commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; const uint32_t *n = [out contents]; for (uint32_t j = 0; j < 16; j++) good &= n[j] == j * (i + 4); }
+    if (!good) { __sync_fetch_and_add(&wrong, 1); printf("own%d: %s\n", (int)i, e ? [[e description] UTF8String] : "wrong numbers"); }
+  } });
+  check(!wrong, "many programs at the same time"); printf("%d texts compiled in %d ms\n", ALL, (int)(-[from timeIntervalSinceNow] * 1000));
+}
 int main(int argc, char **argv) {
   @autoreleasepool {
     id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); 
@@ -379,6 +401,7 @@ int main(int argc, char **argv) {
     MTLRenderPipelineDescriptor *v = [MTLRenderPipelineDescriptor new]; v.vertexFunction = [w newFunctionWithName:@"corner"]; v.fragmentFunction = [w newFunctionWithName:@"tinted"]; ((MTLRenderPipelineColorAttachmentDescriptor *)v.colorAttachments[0]).pixelFormat = 80; id painted = [d newRenderPipelineStateWithDescriptor:v error:&e]; check(painted != nil, "pipeline from text"); if (!painted) printf("%s\n", [[e description] UTF8String]);
     float u[20] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1}; c = [queue commandBuffer]; x = [c renderCommandEncoderWithDescriptor:r]; [x setRenderPipelineState:painted]; id tint = [d newBufferWithBytes:u length:sizeof u options:0]; [x setVertexBuffer:tint offset:0 atIndex:0]; [x setFragmentBuffer:tint offset:0 atIndex:0]; [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; [tex getBytes:px bytesPerRow:256 fromRegion:(Box){0, 0, 0, {64, 48, 1}} mipmapLevel:0];
     check(px[64 * 20 + 5] == 0xffff0000, "tint"); check((px[64 * 20 + 60] & 0xffffff) == 0x00ffff, "other half"); if (bad) printf("%08x %08x\n", px[64 * 20 + 5], px[64 * 20 + 60]);
+    many_at_once(d);
     // Function constants
     f = [w newFunctionWithName:@"chosen"]; id plus = [[f functionConstantsDictionary] objectForKey:@"plus"]; check([[f functionConstantsDictionary] count] == 2 && [plus index] == 4 && [(id<Metal>)plus type] == 34, "constants listed");
     for (int mode = 0; mode < 3; mode++) {

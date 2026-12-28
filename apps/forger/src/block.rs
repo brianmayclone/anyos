@@ -459,6 +459,11 @@ pub fn yields(id: Id) -> bool {
     !matches!(id, CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
+/// Things with a shape of their own when they lie around, no small blocks.
+pub fn is_thing(id: Id) -> bool {
+    id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id)
+}
+
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: Id) -> bool {
     matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION)

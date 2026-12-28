@@ -21,9 +21,11 @@ typedef struct _copyfile_state *copyfile_state_t; typedef __uint32_t copyfile_fl
 #define COPYFILE_UNLINK (1 << 21)
 #define COPYFILE_CLONE (1 << 24)
 #define COPYFILE_CLONE_FORCE (1 << 25)
+#define COPYFILE_STATE_COPIED 8
+#define COPYFILE_STATE_WAS_CLONED 10
 #define COPYFILE_ALL (COPYFILE_METADATA | COPYFILE_DATA)
 __BEGIN_DECLS
 
 int copyfile(const char *, const char *, copyfile_state_t, copyfile_flags_t); int fcopyfile(int, int, copyfile_state_t, copyfile_flags_t);
-copyfile_state_t copyfile_state_alloc(void); int copyfile_state_free(copyfile_state_t);
+copyfile_state_t copyfile_state_alloc(void); int copyfile_state_free(copyfile_state_t); int copyfile_state_get(copyfile_state_t, __uint32_t, void *);
 __END_DECLS

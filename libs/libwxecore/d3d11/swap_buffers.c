@@ -60,7 +60,8 @@ void swap_attach(D3DTexture *texture, CpuSurface *store) {
 Hr swap_buffer(Swap *s, unsigned index, const Guid *iid, void **out) {
     if (!out) return INVALID_CALL;
     *out = NULL;
-    if (index >= s->desc.buffers || __atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
+    // The copy models draw into buffer 0 only.
+    if (index >= (swap_flips(s) ? s->desc.buffers : 1u) || __atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
     if (s->drawn) {
         Hr hr = queue_buffers_get(s->drawn,index,iid,out);
         __atomic_clear(&s->busy,__ATOMIC_RELEASE);
@@ -148,10 +149,10 @@ Hr swap_allocate(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt
 }
 Hr swap_resize(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt, unsigned flags) {
     int flips = swap_flips(s);
-    if ((!flips && buffers > 1) || (fmt && !dx_color_format(fmt)) || (flags & ~(flips ? 2u | SWAP_WAITABLE : 0u)))
+    if ((fmt && !dx_color_format(fmt)) || (flags & ~(flips ? 2u | SWAP_WAITABLE : 2u)))
         return UNSUPPORTED;
     if ((flags ^ s->desc.flags) & SWAP_WAITABLE) return INVALID_CALL; // decided at creation
-    if (flips && (buffers == 1 || buffers > SWAP_BUFFERS)) return INVALID_CALL;
+    if ((flips && buffers == 1) || buffers > SWAP_BUFFERS) return INVALID_CALL;
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
     // A composition chain keeps its previous size for a zero extent.
     if (!s->desc.window) {

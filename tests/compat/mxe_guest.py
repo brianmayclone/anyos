@@ -10,6 +10,7 @@ import re
 import subprocess
 
 from common_base import DISK, ROOT, overlay
+import guest_files
 from linux_gui import boot, parser
 from overlay_files import inject_esp_kernel
 from run import check
@@ -18,9 +19,10 @@ GUEST = "/System/var/lxe/rootfs/opt/mxe"
 NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
-         "values", "editor", "panel", "layout", "arrange", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
-         "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "surfaces", "places", "libs", "arrays", "matrices")
+         "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
+         "share", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
+BROKEN = "/Applications/Broken.app/Contents/MacOS/Broken"
 
 # Shell commands for programs that --program may supply, and their output.
 WORK = {
@@ -40,6 +42,8 @@ put) printf new > /opt/mxe/$2;; has) [ "$(cat /opt/mxe/$2)" = new ];; lacks) [ !
 esac && echo "$1: 1 checks, 0 failures" || echo "$1: 1 checks, 1 failures"
 """
 HEADER = """cd /opt/mxe
+mkdir -p out
+ulimit -S -n 8192 # as programs have it that mxe starts
 export MXE_FONTS=/opt/mxe/fonts
 mac() { name=$1; shift; timeout 25 bin/mxe-host --argv0 "$name" "/opt/mxe/$name" "$@"; }
 """
@@ -56,9 +60,22 @@ def heard(path):
     print("PASS sound recorded by the sound card", counts, flush=True)
 
 
-def whole(text):
-    """Messages of the kernel and the compositor can cut a line of the program in two."""
-    return re.sub(r"(?<=[^\n\r])((\[\d{4,}\]|compositor:) [^\n]*\n)+", "", text)
+def output(guest, command, path, timeout):
+    """Runs a command whose output goes to a file of the guest. Kernel messages
+    share the serial port and can cut a line of the program in two."""
+    try:
+        guest.command(f"{command} > {path} 2>&1", timeout)
+    except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
+        return str(error)
+    return ""
+
+
+def result(files, path, error):
+    """What a program wrote, and whether it says that all its checks passed."""
+    lines = [line.strip() for line in files.get(path, b"").decode(errors="replace").splitlines()]
+    good = not error and any(re.search(r"\d checks, 0 failures$", line) for line in lines)
+    shown = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
+    return good, shown if good else [*(shown or lines[-6:]), *([error] if error else [])]
 
 
 def fits(line, wanted):
@@ -98,14 +115,15 @@ def main():
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", "first-test.dylib", "later-test.dylib", "twice-test.dylib", "plugin/twice-test.dylib", "plugin-test.dylib", *TESTS)]
         if args.metal_library:
             files += [((args.tests / "metal").resolve(strict=True), f"{GUEST}/metal"), *(((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("exchange", "pipelines")), (args.metal_library.resolve(strict=True), f"{GUEST}/test.metallib")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
-            files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh")]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", "broken-test.dylib", "first-test.dylib", "later-test.dylib", "twice-test.dylib", "plugin/twice-test.dylib", "plugin-test.dylib", *TESTS)]
+            files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh", "reports.sh")]
+            files += [((args.tests / "objc").resolve(strict=True), BROKEN)]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
         if args.anyui:
@@ -114,43 +132,63 @@ def main():
         shared = args.output / "shared.sh"
         shared.write_text(SHARED)
         files.append((shared, f"{GUEST}/shared.sh"))
-    checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
+    checks = [(f"mac {name} | grep -i -e checks -e fail", "152 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     if libraries:
-        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 56 checks, 0 failures"),
+        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 66 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
-                   ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 687 checks, 0 failures"),
+                   ("mac dispatch | grep -i -e checks -e fail", "dispatch: 76 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 712 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
-                   ("mac appkit | grep -i -e checks -e fail", "98 checks, 0 failures"),
+                   ("mac appkit | grep -i -e checks -e fail", "107 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "89 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
                    ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
-                   ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
+                   ("mac editor | grep -i -e checks -e fail", "editor: 35 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 25 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
-                   ("mac arrange | grep -i -e checks -e fail", "arrange: 49 checks, 0 failures"),
-                   ("mac layers | grep -i -e checks -e fail", "layers: 72 checks, 0 failures"),
-                   ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
+                   ("mac arrange | grep -i -e checks -e fail", "arrange: 60 checks, 0 failures"),
+                   ("mac shapes | grep -i -e checks -e fail", "shapes: 47 checks, 0 failures"),
+                   ("mac pieces | grep -i -e checks -e fail", "pieces: 40 checks, 0 failures"),
+                   ("mac glyphs | grep -i -e checks -e fail", "glyphs: 32 checks, 0 failures"),
+                   ("mac film | grep -i -e checks -e fail", "film: 164 checks, 0 failures"),
+                   ("mac encode | grep -i -e checks -e fail", "encode: 423 checks, 0 failures"),
+                   ("mac drag | grep -i -e checks -e fail", "drag: 23 checks, 0 failures"),
+                   ("mac print | grep -i -e checks -e fail", "79 checks, 0 failures"),
+                   ("mac watch | grep -i -e checks -e fail", "watch: 17 checks, 0 failures"),
+                   ("mac events | grep -i -e checks -e fail", "events: 22 checks, 0 failures"),
+                   ("mac ports | grep -i -e checks -e fail", "ports: 119 checks, 0 failures"),
+                   ("mac zones | grep -i -e checks -e fail", "zones: 50 checks, 0 failures"),
+                   ("mac quick | grep -i -e checks -e fail", "6625 checks, 0 failures"),
+                   ("mac limit | grep -i -e checks -e fail", "limit: 11 checks, 0 failures"),
+                   ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
+                   ("mac places | grep -i -e checks -e fail", "places: 72 checks, 0 failures"),
+                   ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
+                   ("mac matrices | grep -i -e checks -e fail", "matrices: 47 checks, 0 failures"),
+                   ("mac layers | grep -i -e checks -e fail", "layers: 99 checks, 0 failures"),
+                   ("mac network | grep -i -e checks -e fail", "network: 25 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
                    ("mac curl | grep -i -e checks -e fail", "12 checks, 0 failures"),
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
-                   ("mac share | grep -i -e checks -e fail", "share: 57 checks, 0 failures"),
-                   ("mac service | grep -i -e checks -e fail", "service: 23 checks, 0 failures"),
+                   ("mac share | grep -i -e checks -e fail", "share: 69 checks, 0 failures"),
+                   ("mac service | grep -i -e checks -e fail", "service: 26 checks, 0 failures"),
                    ("mac keychain | grep -i -e checks -e fail", "keychain: 17 checks, 0 failures"),
-                   ("mac undo | grep -i -e checks -e fail", "undo: 133 checks, 0 failures"),
-                   ("mac libs | grep -i -e checks -e fail", "libs: 42 checks, 0 failures"),
+                   ("mac refusals | grep -i -e checks -e fail", "refusals: 14 checks, 0 failures"),
+                   ("mac trust | grep -i -e checks -e fail", "trust: 8 checks, 0 failures"),
+                   ("mac undo | grep -i -e checks -e fail", "undo: 138 checks, 0 failures"),
+                   ("mac libs | grep -i -e checks -e fail", "libs: 51 checks, 0 failures"),
+                   ("mac xmltree | grep -i -e checks -e fail", "xmltree: 76 checks, 0 failures"),
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 214 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
-                   ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
-                   ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
+                   ("mac faults | grep -i -e checks -e fail", "faults: 30 checks, 0 failures"),
+                   ("mac exceptions | grep -i -e checks -e fail", "exceptions: 28 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 144 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 154 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
-                   ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
+                   ("mac video | grep -i -e checks -e fail", "video: 18 checks, 0 failures")]
         if args.metal_library:
             checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "156 checks, 0 failures"))
             checks.append(("mac exchange 6 | grep -i -e checks -e fail -e free", "exchange: 17 checks, 0 failures"))
@@ -159,7 +197,7 @@ def main():
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"
     script.write_text(HEADER + "".join(
-        f"echo MXE-BEGIN {n}; {{ {command}; }} 2>&1; echo MXE-END {n}\n" for n, (command, _) in enumerate(checks))
+        f"{{ {command}; }} > out/{n} 2>&1; echo MXE-END {n}\n" for n, (command, _) in enumerate(checks))
         + "echo MXE-DONE\n")
     files.append((script, f"{GUEST}/run.sh"))
     overlay(base, disk, files)
@@ -169,6 +207,7 @@ def main():
         inject_esp_kernel(base / DISK, disk, flat)
     failures = []
     args.audio_capture = args.output / "sound.wav"
+    args.persistent_overlay = True  # The results are read from the disk afterwards.
     with boot(args, disk, fresh=True) as guest:
         out = guest.command("lxe run /bin/sh /opt/mxe/run.sh", 240).decode(errors="replace")
         native = {}
@@ -184,29 +223,25 @@ def main():
                             "lxe run /bin/sh /opt/mxe/shared.sh has b",
                             f"mxe run {NATIVE}/abi-chained",
                             *([f"mxe run {NATIVE}/{name}" for name in TESTS if name not in ("more", "video")]
-                              + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")] if libraries else [])):
-                start = guest.log.stat().st_size
-                try:
-                    native[command] = guest.command(command, 40).decode(errors="replace")
-                except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
-                    native[command] = f"{guest.log.read_bytes()[start:].decode(errors='replace')}\n{error}"
+                              + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")]
+                              + [f"mxe run {BROKEN}", f"mxe run {BROKEN} unknown", f"mxe run /System/mxe/root/bin/sh {NATIVE}/reports.sh"] if libraries else [])):
+                path = f"{NATIVE}/out-{len(native)}"
+                native[command] = path, output(guest, command, path, 40)
+        guest.command("sync", 60)
+    texts = guest_files.read(disk, [f"{GUEST}/out/{n}" for n in range(len(checks))] + [path for path, _ in native.values()])
     check("MXE-DONE" in out, f"the guest script did not finish, see {guest.log}")
     if libraries:
         heard(args.audio_capture)
     for n, (command, wanted) in enumerate(checks):
-        text = out.partition(f"MXE-BEGIN {n}\n")[2].partition(f"MXE-END {n}\n")[0]
-        # Kernel messages share the serial port and start with a time stamp.
-        # While a thread ends, the kernel writes marks without starting a new line.
-        text = re.sub(r"\[tx:.\]", "", whole(text))
-        lines = [line.strip() for line in text.splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
+        text = texts.get(f"{GUEST}/out/{n}", b"").decode(errors="replace")
+        lines = [line.strip() for line in text.splitlines()]
         good = any(fits(line, wanted) for line in lines)
         print("PASS" if good else "FAIL", command, "" if good else lines[-6:], flush=True)
         if not good:
             failures.append(command)
-    for command, text in native.items():
-        lines = [line.strip() for line in whole(text).splitlines()]
-        found = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
-        good = command.startswith("chmod") or any(re.search(r"\d checks, 0 failures$", line) for line in lines)
+    for command, (path, error) in native.items():
+        good, found = result(texts, path, error)
+        good = good or command.startswith("chmod") and not error or command == f"mxe run {BROKEN} unknown"  # reports.sh looks at what it left
         print("PASS" if good else "FAIL", command, found, flush=True)
         if not good:
             failures.append(command)

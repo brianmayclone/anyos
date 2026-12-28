@@ -109,9 +109,6 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
         bridge.get_virtual(root)?;
     }
     let tag = read_tag_name(vm, root);
-    if !outer && matches!(tag.as_str(), "TITLE" | "TEXTAREA") {
-        return None;
-    }
     let mut out = String::new();
     let mut seen = BTreeSet::new();
     let mut stack: Vec<_> = if outer {
@@ -181,4 +178,22 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+#[test]
+fn text_areas_hold_the_text_of_their_markup() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html(r#"<title>old</title><textarea id=t>a&amp;b</textarea><script>
+        const log = [], make = () => document.createElement('textarea');
+        let e = make(); e.innerHTML = 'x &lt;b&gt; &uuml; a&b'; log.push(e.value, e.childNodes.length);
+        e = make(); e.innerHTML = '\n<i>a</i>'; log.push(e.value.length, e.innerHTML);
+        e = make(); e.textContent = 'abc'; log.push(e.value, e.defaultValue);
+        e = make(); e.append('de'); log.push(e.value + e.textLength);
+        e = make(); e.value = 'typed'; e.innerHTML = 'abc'; log.push(e.value, e.textContent);
+        log.push(t.value); t.innerHTML = '&lt;p&gt;'; log.push(t.value, t.innerHTML);
+        document.querySelector('title').innerHTML = 'A &amp; B'; log.push(document.title);
+    </script>"#);
+    page.eval_js_for_devtools("log.join('|')");
+    assert_eq!(page.js_console().last().unwrap(), "< x <b> \u{fc} a&b|1|9|\n&lt;i&gt;a&lt;/i&gt;|abc|abc|de2|typed|abc|a&b|<p>|&lt;p&gt;|A & B");
 }

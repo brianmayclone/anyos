@@ -2134,54 +2134,6 @@ pub(crate) struct DecodedRasterImage {
     pub drawing: Option<libwebview::Drawing>,
 }
 
-const MAX_DECODE_DIM: u32 = 2048;
-
-fn compute_decode_size(
-    orig_w: u32,
-    orig_h: u32,
-    target_w: Option<u32>,
-    target_h: Option<u32>,
-) -> (u32, u32) {
-    let (mut tw, mut th) = match (target_w, target_h) {
-        (Some(w), Some(h)) if w > 0 && h > 0 && orig_w > 0 && orig_h > 0 => {
-            let by_width = (w, (orig_h as u64 * w as u64 / orig_w as u64).max(1) as u32);
-            let by_height = ((orig_w as u64 * h as u64 / orig_h as u64).max(1) as u32, h);
-            if by_width.1 <= h {
-                by_width
-            } else {
-                by_height
-            }
-        }
-        (Some(w), None) if w > 0 && orig_w > 0 => {
-            (w, (orig_h as u64 * w as u64 / orig_w as u64).max(1) as u32)
-        }
-        (None, Some(h)) if h > 0 && orig_h > 0 => {
-            ((orig_w as u64 * h as u64 / orig_h as u64).max(1) as u32, h)
-        }
-        _ => {
-            if orig_w > MAX_DECODE_DIM || orig_h > MAX_DECODE_DIM {
-                let max_dim = orig_w.max(orig_h) as u64;
-                return (
-                    ((orig_w as u64 * MAX_DECODE_DIM as u64) / max_dim).max(1) as u32,
-                    ((orig_h as u64 * MAX_DECODE_DIM as u64) / max_dim).max(1) as u32,
-                );
-            }
-            return (orig_w, orig_h);
-        }
-    };
-    let max_target = tw.max(th);
-    if max_target > MAX_DECODE_DIM {
-        tw = ((tw as u64 * MAX_DECODE_DIM as u64) / max_target as u64).max(1) as u32;
-        th = ((th as u64 * MAX_DECODE_DIM as u64) / max_target as u64).max(1) as u32;
-    }
-
-    if orig_w <= tw.saturating_mul(2) && orig_h <= th.saturating_mul(2) {
-        return (orig_w, orig_h);
-    }
-
-    (tw.max(1), th.max(1))
-}
-
 pub(crate) fn decode_raster_to_image(
     data: &[u8],
     target_w: Option<u32>,
@@ -2209,7 +2161,7 @@ pub(crate) fn decode_raster_to_image(
     } else {
         libimage_client::decode(data, &mut pixels, &mut scratch)?;
     }
-    let (final_w, final_h) = compute_decode_size(w, h, target_w, target_h);
+    let (final_w, final_h) = crate::image_size::decode_size(w, h, target_w, target_h);
     let pixels = if final_w != w || final_h != h {
         let mut scaled = vec![0u32; (final_w * final_h) as usize];
         if !libimage_client::scale_image(

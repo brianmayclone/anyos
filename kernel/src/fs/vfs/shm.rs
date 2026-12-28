@@ -329,6 +329,15 @@ pub(crate) fn rename(old: &str, new: &str) -> Result<(), FsError> {
     retire(new, || super::rename(old, new))
 }
 
+/// The same for the file behind an open description. It fails if that file does
+/// not have the name `old` any more.
+pub(crate) fn rename_open(id: u32, old: &str, new: &str) -> Result<(), FsError> {
+    if old.eq_ignore_ascii_case(new) {
+        return super::rename_description(id, old, new);
+    }
+    retire(new, || super::rename_description(id, old, new))
+}
+
 /// Counts up before the clusters of an open file are released and again when
 /// its content is in memory. A read from the disk is only valid if the number
 /// is the same before and after it.

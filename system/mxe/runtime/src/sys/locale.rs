@@ -1,5 +1,5 @@
 //! Character classes and locale numbers.
-use super::{given, put};
+use super::{given, put, stream};
 use std::ffi::{c_char, c_int};
 
 /// `_RuneLocale`. Inline functions such as `isalpha` read it directly.
@@ -112,13 +112,16 @@ pub unsafe extern "C" fn querylocale(mask: c_int, _locale: *mut libc::c_void) ->
 
 type Locale = *mut libc::c_void;
 
+/// `_c_locale`: programs only use the address, for the C locale.
+pub static C_LOCALE: usize = 0;
+
 /// Selects a locale for one call. No locale stands for the C locale.
 struct Using(libc::locale_t);
 impl Using {
     unsafe fn new(locale: Locale) -> Using {
         static C: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         let locale = match locale as usize {
-            0 => *C.get_or_init(|| libc::newlocale(0x3f, c"C".as_ptr(), std::ptr::null_mut()) as usize),
+            l if l == 0 || l == &raw const C_LOCALE as usize => *C.get_or_init(|| libc::newlocale(0x3f, c"C".as_ptr(), std::ptr::null_mut()) as usize),
             l => l,
         };
         Using(libc::uselocale(locale as libc::locale_t))
@@ -247,7 +250,7 @@ mod raw {
         pub fn vsnprintf(out: *mut c_char, len: usize, format: *const c_char, args: List) -> c_int;
         pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: List) -> c_int;
         pub fn vsscanf(text: *const c_char, format: *const c_char, args: List) -> c_int;
-        pub fn vfprintf(file: List, format: *const c_char, args: List) -> c_int;
+        pub fn vprintf(format: *const c_char, args: List) -> c_int;
     }
 }
 /// The same functions for the list of a variadic function in Rust.
@@ -258,7 +261,7 @@ mod list {
         pub fn vsnprintf(out: *mut c_char, len: usize, format: *const c_char, args: VaList) -> c_int;
         pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: VaList) -> c_int;
         pub fn vsscanf(text: *const c_char, format: *const c_char, args: VaList) -> c_int;
-        pub fn vfprintf(file: List, format: *const c_char, args: VaList) -> c_int;
+        pub fn vprintf(format: *const c_char, args: VaList) -> c_int;
     }
 }
 pub unsafe extern "C" fn vsnprintf_l(out: *mut c_char, len: usize, locale: Locale, format: *const c_char, args: List) -> c_int {
@@ -279,9 +282,25 @@ pub unsafe extern "C" fn vsscanf_l(text: *const c_char, locale: Locale, format: 
     let _using = Using::new(locale);
     raw::vsscanf(text, format, args)
 }
-pub unsafe extern "C" fn vfprintf_l(file: List, locale: Locale, format: *const c_char, args: List) -> c_int {
+pub unsafe extern "C" fn vfprintf_l(file: *mut stream::File, locale: Locale, format: *const c_char, args: List) -> c_int {
     let _using = Using::new(locale);
-    raw::vfprintf(file, format, args)
+    stream::vfprintf(file, format, args.cast())
+}
+/// `vsprintf_l`: the program vouches for the room.
+pub unsafe extern "C" fn vsprintf_l(out: *mut c_char, locale: Locale, format: *const c_char, args: List) -> c_int {
+    vsnprintf_l(out, i32::MAX as usize, locale, format, args)
+}
+pub unsafe extern "C" fn sprintf_l(out: *mut c_char, locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vsnprintf(out, i32::MAX as usize, format, args)
+}
+pub unsafe extern "C" fn vprintf_l(locale: Locale, format: *const c_char, args: List) -> c_int {
+    let _using = Using::new(locale);
+    raw::vprintf(format, args)
+}
+pub unsafe extern "C" fn printf_l(locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vprintf(format, args)
 }
 pub unsafe extern "C" fn snprintf_l(out: *mut c_char, len: usize, locale: Locale, format: *const c_char, args: ...) -> c_int {
     let _using = Using::new(locale);
@@ -295,7 +314,7 @@ pub unsafe extern "C" fn sscanf_l(text: *const c_char, locale: Locale, format: *
     let _using = Using::new(locale);
     list::vsscanf(text, format, args)
 }
-pub unsafe extern "C" fn fprintf_l(file: List, locale: Locale, format: *const c_char, args: ...) -> c_int {
+pub unsafe extern "C" fn fprintf_l(file: *mut stream::File, locale: Locale, format: *const c_char, args: ...) -> c_int {
     let _using = Using::new(locale);
-    list::vfprintf(file, format, args)
+    stream::print(file, format, args)
 }

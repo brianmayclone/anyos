@@ -2,6 +2,7 @@
 // objects here keep the text and tell the program about changes. The area has
 // one font and one colour, so attributes of parts stay in the storage only.
 #import "view.h"
+#import "textsystem.h"
 #define VALUE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 #define OBJECT(type, get, set, field, how) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v how]; } }
 NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NAMED(NSTextDidChangeNotification, "NSTextDidChangeNotification") NAMED(NSTextDidEndEditingNotification, "NSTextDidEndEditingNotification") NAMED(NSTextViewDidChangeSelectionNotification, "NSTextViewDidChangeSelectionNotification")
@@ -21,11 +22,6 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 @interface NSTextView ()
 - (void)_storageChanged:(NSRange)r by:(NSInteger)d;
 @end
-@interface NSLayoutManager () { @public NSTextStorage *_storage; NSMutableArray *_containers; __weak id _delegate; }
-@end
-@interface NSTextContainer () { @public NSLayoutManager *_manager; NSTextView *_view; NSSize _size; CGFloat _padding; BOOL _wide, _high; }
-@end
-
 @implementation NSTextStorage { NSMutableAttributedString *_inner; NSMutableArray *_managers; __weak id _delegate; }
 - (id)_start:(NSMutableAttributedString *)s { _inner = s; _managers = [[NSMutableArray alloc] init]; return self; }
 - (id)init { return (self = [super init]) ? [self _start:[[NSMutableAttributedString alloc] init]] : nil; } - (id)initWithString:(NSString *)s { return (self = [super init]) ? [self _start:[[NSMutableAttributedString alloc] initWithString:s]] : nil; }
@@ -33,8 +29,8 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 - (id)initWithCoder:(NSCoder *)c { id s = [c decodeObjectForKey:@"NSString"]; return [self initWithString:[s isKindOfClass:[NSString class]] ? s : @""]; }
 - (void)dealloc { for (NSLayoutManager *m in _managers) m->_storage = nil; [_managers release]; [_inner release]; [super dealloc]; }
 - (NSString *)string { return [_inner string]; } - (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRangePointer)r { return [_inner attributesAtIndex:i effectiveRange:r]; }
-- (void)_changed:(NSRange)r by:(NSInteger)d { for (NSLayoutManager *m in _managers) for (NSTextContainer *c in m->_containers) [c->_view _storageChanged:r by:d]; }
-- (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s { [_inner replaceCharactersInRange:r withString:s]; [self _changed:r by:(NSInteger)[s length] - (NSInteger)r.length]; } - (void)setAttributes:(NSDictionary *)a range:(NSRange)r { [_inner setAttributes:a range:r]; }
+- (void)_changed:(NSRange)r by:(NSInteger)d { for (NSLayoutManager *m in _managers) [m _forget]; for (NSLayoutManager *m in _managers) for (NSTextContainer *c in m->_containers) [c->_view _storageChanged:r by:d]; }
+- (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s { [_inner replaceCharactersInRange:r withString:s]; [self _changed:r by:(NSInteger)[s length] - (NSInteger)r.length]; } - (void)setAttributes:(NSDictionary *)a range:(NSRange)r { [_inner setAttributes:a range:r]; for (NSLayoutManager *m in _managers) [m _forget]; }
 - (NSArray *)layoutManagers { return [NSArray arrayWithArray:_managers]; } VALUE(id, delegate, setDelegate, _delegate)
 - (void)addLayoutManager:(NSLayoutManager *)m { if (!m || m->_storage == self) return; [[m retain] autorelease]; [m->_storage removeLayoutManager:m]; [_managers addObject:m]; m->_storage = self; [self _changed:NSMakeRange(0, 0) by:0]; } - (void)removeLayoutManager:(NSLayoutManager *)m { if (m->_storage != self) return; m->_storage = nil; [_managers removeObjectIdenticalTo:m]; }
 - (void)_all:(NSString *)k value:(id)v { NSRange r = NSMakeRange(0, [self length]); if (!r.length) return; v ? [self addAttribute:k value:v range:r] : [self removeAttribute:k range:r]; }
@@ -42,8 +38,8 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 @end
 
 @implementation NSLayoutManager
-- (id)init { if ((self = [super init])) _containers = [[NSMutableArray alloc] init]; return self; } - (void)dealloc { for (NSTextContainer *c in _containers) c->_manager = nil; [_containers release]; [super dealloc]; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [self init])) { id s = [c decodeObjectForKey:@"NSTextStorage"]; if ([s isKindOfClass:[NSTextStorage class]]) _storage = s; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
+- (id)init { if ((self = [super init])) _containers = [[NSMutableArray alloc] init]; return self; } - (void)dealloc { [self _forget]; [_rects release]; for (NSTextContainer *c in _containers) c->_manager = nil; [_containers release]; [super dealloc]; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [self init])) { id s = [c decodeObjectForKey:@"NSTextStorage"]; if ([s isKindOfClass:[NSTextStorage class]]) [s addLayoutManager:self]; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 - (NSTextStorage *)textStorage { return _storage; } - (void)setTextStorage:(NSTextStorage *)s { s ? [s addLayoutManager:self] : [_storage removeLayoutManager:self]; } - (NSArray *)textContainers { return [NSArray arrayWithArray:_containers]; } VALUE(id, delegate, setDelegate, _delegate)
 - (void)addTextContainer:(NSTextContainer *)c { if (!c || c->_manager == self) return; [_containers addObject:c]; if (c->_manager) [c->_manager->_containers removeObjectIdenticalTo:c]; c->_manager = self; } - (void)ensureLayoutForTextContainer:(NSTextContainer *)c { }
 - (NSRect)usedRectForTextContainer:(NSTextContainer *)c {
@@ -52,11 +48,13 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
   CTFramesetterRef m = CTFramesetterCreateWithAttributedString((CFAttributedStringRef)s); if (!m) return NSZeroRect; CGFloat w = c->_size.width > 0 && c->_size.width < 1e6 ? c->_size.width - 2 * c->_padding : CGFLOAT_MAX; CGSize z = CTFramesetterSuggestFrameSizeWithConstraints(m, CFRangeMake(0, 0), NULL, CGSizeMake(w, CGFLOAT_MAX), NULL); CFRelease(m); return NSMakeRect(0, 0, ceil(z.width) + 2 * c->_padding, ceil(z.height));
 }
 - (CGFloat)defaultLineHeightForFont:(NSFont *)f { return ceil([f ascender] - [f descender] + [f leading]); }
+// There is one way to set text. The choices of old versions are kept, nothing more.
+VALUE(NSInteger, typesetterBehavior, setTypesetterBehavior, _behavior) VALUE(BOOL, usesScreenFonts, setUsesScreenFonts, _screenFonts)
 @end
 
 @implementation NSTextContainer
 - (id)initWithSize:(NSSize)s { if ((self = [super init])) { _size = s; _padding = 5; } return self; } - (id)initWithContainerSize:(NSSize)s { return [self initWithSize:s]; } - (id)init { return [self initWithSize:NSZeroSize]; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [self initWithSize:NSMakeSize([c decodeDoubleForKey:@"NSWidth"], 1e7)])) { id m = [c decodeObjectForKey:@"NSLayoutManager"]; if ([m isKindOfClass:[NSLayoutManager class]]) _manager = m; _wide = [c decodeIntegerForKey:@"NSTCFlags"] & 1; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [self initWithSize:NSMakeSize([c decodeDoubleForKey:@"NSWidth"], 1e7)])) { id m = [c decodeObjectForKey:@"NSLayoutManager"]; if ([m isKindOfClass:[NSLayoutManager class]]) [m addTextContainer:self]; _wide = [c decodeIntegerForKey:@"NSTCFlags"] & 1; } return self; } - (void)encodeWithCoder:(NSCoder *)c { }
 VALUE(NSSize, size, setSize, _size) VALUE(NSSize, containerSize, setContainerSize, _size) VALUE(CGFloat, lineFragmentPadding, setLineFragmentPadding, _padding) VALUE(BOOL, widthTracksTextView, setWidthTracksTextView, _wide) VALUE(BOOL, heightTracksTextView, setHeightTracksTextView, _high) VALUE(NSTextView *, textView, setTextView, _view)
 - (NSLayoutManager *)layoutManager { return _manager; } - (void)setLayoutManager:(NSLayoutManager *)m { if (m) [m addTextContainer:self]; else if (_manager) { NSLayoutManager *o = _manager; _manager = nil; [o->_containers removeObjectIdenticalTo:self]; } }
 @end
@@ -148,7 +146,7 @@ VALUE(BOOL, isRichText, setRichText, _rich) VALUE(BOOL, isFieldEditor, setFieldE
 - (BOOL)drawsBackground { return !_clear; } - (void)setDrawsBackground:(BOOL)y { _clear = !y; [self _look]; } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; [self _look]; } - (NSColor *)textColor { return _colour ? _colour : [NSColor textColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; [self _look]; }
 - (NSFont *)font { NSFont *f = _font ? _font : [_text font]; return f ? f : [NSFont userFontOfSize:0]; } - (void)setFont:(NSFont *)f { [_font autorelease]; _font = [f retain]; [_text setFont:f]; [self _look]; } - (NSTextAlignment)alignment { return _alignment; } - (void)setAlignment:(NSTextAlignment)a { _alignment = a; [self _look]; }
 - (NSDictionary *)typingAttributes { return _typing ? _typing : [NSDictionary dictionaryWithObjectsAndKeys:[self font], NSFontAttributeName, [self textColor], NSForegroundColorAttributeName, nil]; } - (void)setTypingAttributes:(NSDictionary *)d { [_typing autorelease]; _typing = [d copy]; }
-- (NSDictionary *)linkTextAttributes { return _links ? _links : [NSDictionary dictionary]; } - (void)setLinkTextAttributes:(NSDictionary *)d { [_links autorelease]; _links = [d copy]; } - (NSDictionary *)selectedTextAttributes { return _marks ? _marks : [NSDictionary dictionary]; } - (void)setSelectedTextAttributes:(NSDictionary *)d { [_marks autorelease]; _marks = [d copy]; } OBJECT(NSColor *, insertionPointColor, setInsertionPointColor, _caret, copy)
+- (NSDictionary *)linkTextAttributes { return _links ? _links : [NSDictionary dictionaryWithObjectsAndKeys:[NSColor linkColor], NSForegroundColorAttributeName, [NSNumber numberWithInt:NSUnderlineStyleSingle], NSUnderlineStyleAttributeName, [NSCursor pointingHandCursor], NSCursorAttributeName, nil]; } - (void)setLinkTextAttributes:(NSDictionary *)d { [_links autorelease]; _links = [d copy]; } - (NSDictionary *)selectedTextAttributes { return _marks ? _marks : [NSDictionary dictionary]; } - (void)setSelectedTextAttributes:(NSDictionary *)d { [_marks autorelease]; _marks = [d copy]; } OBJECT(NSColor *, insertionPointColor, setInsertionPointColor, _caret, copy)
 VALUE(BOOL, allowsUndo, setAllowsUndo, _undo) VALUE(BOOL, usesFindBar, setUsesFindBar, _bar) VALUE(BOOL, usesFindPanel, setUsesFindPanel, _finds) VALUE(BOOL, incrementalSearchingEnabled, setIncrementalSearchingEnabled, _searches) VALUE(BOOL, displaysLinkToolTips, setDisplaysLinkToolTips, _tips) VALUE(BOOL, isAutomaticQuoteSubstitutionEnabled, setAutomaticQuoteSubstitutionEnabled, _quotes) VALUE(BOOL, isAutomaticDashSubstitutionEnabled, setAutomaticDashSubstitutionEnabled, _dashes)
 VALUE(BOOL, isAutomaticTextReplacementEnabled, setAutomaticTextReplacementEnabled, _replaces) VALUE(BOOL, isAutomaticSpellingCorrectionEnabled, setAutomaticSpellingCorrectionEnabled, _corrects) VALUE(BOOL, isAutomaticLinkDetectionEnabled, setAutomaticLinkDetectionEnabled, _detects) VALUE(BOOL, isAutomaticDataDetectionEnabled, setAutomaticDataDetectionEnabled, _data) VALUE(BOOL, isContinuousSpellCheckingEnabled, setContinuousSpellCheckingEnabled, _spells) VALUE(BOOL, isGrammarCheckingEnabled, setGrammarCheckingEnabled, _grammar)
 @end

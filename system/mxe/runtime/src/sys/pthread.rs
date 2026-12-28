@@ -12,15 +12,20 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::Mutex;
 
-/// `quick-arm64.c` has both numbers as well.
+/// `quick-arm64.c` has these numbers as well.
 const SLOTS: usize = 768;
 const FIRST_KEY: usize = 256;
+/// Numbers that belong to frameworks of the system and to Swift, from here to `FIRST_KEY`.
+const FIRST_FIXED: usize = 10;
+/// Behind the values of programs: one slot for each image with thread-local variables.
+pub const FIRST_IMAGE: usize = SLOTS;
+pub const IMAGES: usize = 256;
 
 /// GS (x86) or host TLS (ARM64) points here. Slot 0 holds the address of the block itself, which is
 /// also the `pthread_t` of the program.
 #[repr(C, align(64))]
 pub struct Thread {
-    slots: [usize; SLOTS],
+    slots: [usize; SLOTS + IMAGES],
     native: libc::pthread_t,
     start: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     argument: *mut c_void,
@@ -103,7 +108,7 @@ static MAIN_BASE: AtomicUsize = AtomicUsize::new(0);
 /// their own guard page at its end, which a growing stack does not allow.
 pub unsafe fn map_main_stack() -> usize {
     const GUARD: usize = 64 << 10;
-    let base = libc::mmap(
+    let base = crate::sys::areas::mmap(
         std::ptr::null_mut(),
         GUARD + MAIN_STACK,
         libc::PROT_READ | libc::PROT_WRITE,
@@ -111,7 +116,7 @@ pub unsafe fn map_main_stack() -> usize {
         -1,
         0,
     );
-    if base == libc::MAP_FAILED || libc::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
+    if base == libc::MAP_FAILED || crate::sys::areas::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
         crate::fail(format_args!("no memory for the main stack"));
     }
     MAIN_BASE.store(base as usize + GUARD, Release);
@@ -165,6 +170,7 @@ pub fn set_slot(n: usize, value: usize) {
 
 type Destructor = unsafe extern "C" fn(*mut c_void);
 static KEYS: Mutex<Vec<Option<Option<Destructor>>>> = Mutex::new(Vec::new());
+static FIXED: Mutex<[Option<Destructor>; FIRST_KEY - FIRST_FIXED]> = Mutex::new([None; FIRST_KEY - FIRST_FIXED]);
 
 thread_local!(static AT_EXIT: RefCell<Vec<(Destructor, usize)>> = const { RefCell::new(Vec::new()) });
 
@@ -179,12 +185,15 @@ pub unsafe extern "C" fn finish_thread() {
     }
     for _ in 0..4 {
         let mut again = false;
-        for n in FIRST_KEY..SLOTS {
+        for n in FIRST_FIXED..SLOTS {
             let value = slot(n);
             if value == 0 {
                 continue;
             }
-            let destructor = KEYS.lock().unwrap().get(n - FIRST_KEY).copied().flatten().flatten();
+            let destructor = match n.checked_sub(FIRST_KEY) {
+                Some(own) => KEYS.lock().unwrap().get(own).copied().flatten().flatten(),
+                None => FIXED.lock().unwrap()[n - FIRST_FIXED],
+            };
             if let Some(f) = destructor {
                 set_slot(n, 0);
                 f(value as *mut c_void);
@@ -284,6 +293,10 @@ pub unsafe extern "C" fn pthread_join(t: *mut Thread, value: *mut *mut c_void) -
 pub unsafe extern "C" fn pthread_detach(t: *mut Thread) -> c_int {
     errno::returned(libc::pthread_detach((*t).native))
 }
+/// The number that this thread has for Mach calls.
+pub fn port() -> u32 {
+    unsafe { (*current()).port.load(Relaxed) }
+}
 pub extern "C" fn pthread_self() -> *mut Thread {
     current()
 }
@@ -344,6 +357,12 @@ pub unsafe extern "C" fn pthread_key_create(out: *mut usize, destructor: Option<
     *out = FIRST_KEY + free;
     0
 }
+/// Takes one of the fixed numbers.
+pub unsafe extern "C" fn pthread_key_init_np(key: c_int, destructor: Option<Destructor>) -> c_int {
+    let Some(f) = (key as usize).checked_sub(FIRST_FIXED).filter(|n| *n < FIRST_KEY - FIRST_FIXED) else { return 22 };
+    FIXED.lock().unwrap()[f] = destructor;
+    0
+}
 pub unsafe extern "C" fn pthread_key_delete(key: usize) -> c_int {
     match KEYS.lock().unwrap().get_mut(key.wrapping_sub(FIRST_KEY)) {
         Some(k) if k.is_some() => {
@@ -357,7 +376,7 @@ pub extern "C" fn pthread_getspecific(key: usize) -> usize {
     if key < SLOTS { slot(key) } else { 0 }
 }
 pub extern "C" fn pthread_setspecific(key: usize, value: usize) -> c_int {
-    if !(FIRST_KEY..SLOTS).contains(&key) {
+    if !(FIRST_FIXED..SLOTS).contains(&key) {
         return 22;
     }
     set_slot(key, value);
@@ -447,6 +466,10 @@ pub unsafe extern "C" fn pthread_mutexattr_settype(attr: *mut u64, kind: c_int) 
 pub unsafe extern "C" fn pthread_mutexattr_gettype(attr: *const u64, kind: *mut c_int) -> c_int {
     *kind = (*attr.add(1) & 0xff) as c_int;
     0
+}
+/// Priority inheritance is a wish: the locks work without it.
+pub unsafe extern "C" fn pthread_mutexattr_setprotocol(_attr: *mut u64, protocol: c_int) -> c_int {
+    if (0..=2).contains(&protocol) { 0 } else { 22 }
 }
 pub unsafe extern "C" fn pthread_mutexattr_setpshared(attr: *mut u64, shared: c_int) -> c_int {
     *attr.add(1) = *attr.add(1) & 0xff | if shared == 1 { 0x100 } else { 0 };

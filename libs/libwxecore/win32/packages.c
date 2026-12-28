@@ -18,7 +18,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, CONNECTION_COST, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, DEVICE_REPLACED, COMPOSITOR2, MASK_BRUSH, DRAWING_SURFACE, SURFACE_LINK, DRAWING_INTEROP, SURFACE_BRUSH, SYSTEM_BACKDROP, UI_EFFECTS, COMPOSITION_STATICS, COMPOSITION_CAPS, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, CONNECTION_COST, NETWORK_PROFILE2, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, DEVICE_REPLACED, COMPOSITOR2, MASK_BRUSH, DRAWING_SURFACE, SURFACE_LINK, DRAWING_INTEROP, SURFACE_BRUSH, SYSTEM_BACKDROP, UI_EFFECTS, COMPOSITION_STATICS, COMPOSITION_CAPS, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -63,6 +63,7 @@ static const Guid iid[] = {
     {0x71ba143c, 0x598e, 0x49d0, {0x84, 0xeb, 0x8f, 0xeb, 0xae, 0xdc, 0xc1, 0x95}},
     {0x60884631, 0xdd3a, 0x4576, {0x9c, 0x8d, 0xe8, 0x02, 0x76, 0x18, 0xbd, 0xce}},
     {0xbad7d829, 0x3416, 0x4b10, {0xa2, 0x02, 0xba, 0xc0, 0xb0, 0x75, 0xbd, 0xae}},
+    {0xe2045145, 0x4c9f, 0x400c, {0x91, 0x50, 0x7e, 0xc7, 0xd6, 0xe2, 0x88, 0x8a}},
     {0x35, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xb403ca50, 0x7f8c, 0x4e83, {0x98, 0x5f, 0xcc, 0x45, 0x06, 0x00, 0x36, 0xd8}},
     {0x2b264c5e, 0xbf35, 0x4831, {0x86, 0x42, 0xcf, 0x70, 0xc2, 0x0f, 0xff, 0x2f}},
@@ -224,7 +225,7 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return POINTER;
     *out = NULL;
     // Secondary interfaces share IUnknown with the owning object.
-    if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
+    if ((o->kind == NETWORK_PROFILE2 || o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
          o->kind == UI_SCALING || o->kind == UI_EFFECTS || o->kind == SYSTEM_BACKDROP || o->kind == UI_SOURCE || o->kind == BASE_BRUSH ||
          o->kind == SURFACE_LINK || o->kind == DRAWING_INTEROP ||
          o->kind == COMPOSITOR2 || o->kind == COMP_INTEROP || o->kind == GRAPHICS_INTEROP ||
@@ -271,6 +272,8 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return make(UI_SCALING, o, NULL, out);
     if (o->kind == UI_SETTINGS && same_guid(which, UI_COLORS))
         return make(UI_COLORS, o, NULL, out);
+    if (o->kind == NETWORK_PROFILE && same_guid(which, NETWORK_PROFILE2))
+        return make(NETWORK_PROFILE2, o, NULL, out);
     if (o->kind == APP_DATA && same_guid(which, APP_DATA2))
         return make(APP_DATA2, o, NULL, out);
     if (o->kind == STORAGE_FOLDER && same_guid(which, STORAGE_ITEM))
@@ -314,7 +317,7 @@ static u32 __stdcall classname(Object *o, void **out) {
                    : o->kind == COLOR_BRUSH ? L"Windows.UI.Composition.CompositionColorBrush"
                    : o->kind == INTERACTIVE_SESSION ? session_name
                    : o->kind == NETWORK_INFO ? network_name
-                   : o->kind == NETWORK_PROFILE ? L"Windows.Networking.Connectivity.ConnectionProfile"
+                   : o->kind == NETWORK_PROFILE || o->kind == NETWORK_PROFILE2 ? L"Windows.Networking.Connectivity.ConnectionProfile"
                    : o->kind == CONNECTION_COST ? L"Windows.Networking.Connectivity.ConnectionCost"
                    : o->kind == PREFS ? prefs_name
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
@@ -858,6 +861,8 @@ static void *const *methods(u32 kind) {
                                     unsupported3, network_sort, ui_subscribe, ui_unsubscribe};
     static void *const profile[] = {INSPECT, network_label, network_level, unavailable, network_cost,
                                     unavailable, unavailable, network_usage, network_roaming, unavailable};
+    static void *const profile2[] = {INSPECT, cost_flag, cost_flag, network_none, network_none, network_none,
+                                     network_none, network_domain, network_history, network_intervals};
     static void *const cost[] = {INSPECT, cost_type, cost_flag, cost_flag, cost_flag};
 #ifdef _WIN64
     static void *const comp2[] = {INSPECT, unavailable, unavailable, unavailable, unavailable,
@@ -911,7 +916,7 @@ static void *const *methods(u32 kind) {
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
                                          limited, result, property_statics, boxed, app_statics, app_data, local, values,
-                                         values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak, network, profile, session, cost,
+                                         values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak, network, profile, session, cost, profile2,
 #ifdef _WIN64
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
                                          container, sprite, container, visual, children, visual2, composition_object, core, properties,

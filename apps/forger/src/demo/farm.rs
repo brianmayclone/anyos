@@ -6,7 +6,7 @@ use super::{Demo, Scene, Stop};
 use crate::block::*;
 use crate::life::family::Genes;
 use crate::life::farm::{Tie, YOUNG};
-use crate::life::Species;
+use crate::life::{Order, Species};
 use crate::math::*;
 use crate::net::server::HOST;
 use crate::state::GameState;
@@ -116,4 +116,29 @@ pub fn arrive(s: &mut GameState, [x0, y0, z0]: [i32; 3], stage: u32) {
     if stage == 0 {
         s.sim.touch([x0 + 2, y0 + 1, z0 + 6]);
     }
+}
+
+/// A helper among the animals, whose master waits outside of the fence.
+pub fn gate(s: &mut GameState) -> Demo {
+    let Some(place) = farm(s).pasture else { return Demo::of(Scene::Look) };
+    let at = |x: f32, up: f32, z: f32| [place[0] as f32 + x, place[1] as f32 + up, place[2] as f32 + z];
+    let helper = s.sim.life.add(Species::Helper, at(0.5, 1.0, 1.5));
+    helper.master = HOST;
+    helper.order(Order::Stay);
+    let (from, to) = (at(-0.6, 1.0, 11.6), at(2.3, 1.6, 5.0));
+    s.player.move_to(from[0], from[1], from[2]);
+    let way = sub(to, add(from, [0.0, 1.6, 0.0]));
+    s.player.yaw = atan2(way[0], -way[2]);
+    s.player.pitch = atan2(-way[1], length([way[0], 0.0, way[2]]));
+    Demo::of(Scene::Gate(place))
+}
+
+/// It is called after a while, and has to come through the gate.
+pub fn call(s: &mut GameState, [x0, y0, z0]: [i32; 3], second: u32) {
+    if second == 6 {
+        crate::session::order(s, Order::Follow);
+    }
+    let open = set(s.sim.world.get_block(x0 + 2, y0 + 1, z0 + 6)).is_some_and(|d| d.open);
+    let at = s.sim.life.creatures.iter().find(|c| c.species == Species::Helper).map(|c| sub(c.pos, [x0 as f32, y0 as f32, z0 as f32]));
+    anyos_std::println!("[forger/gate] second {} open {} helper {:?}", second, open, at);
 }

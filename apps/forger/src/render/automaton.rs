@@ -27,10 +27,11 @@ fn upright(z: f32, rings: &[(f32, f32, f32)]) -> alloc::vec::Vec<(V3, f32, f32)>
 }
 
 impl Movers {
-    pub(super) fn helper(&mut self, c: &Creature, now: u32) {
+    pub(super) fn helper(&mut self, c: &Creature, share: f32, now: u32) {
         let far = length(sub(c.pos, self.eye));
         let sides = if far < 14.0 { 14 } else if far < 30.0 { 8 } else { 6 };
         let (step, lift) = sin_cos(c.stride * 3.6);
+        let (step, lift) = (step * share, lift * share);
         let time = (now % 1_000_000) as f32 * 0.001;
         // It never stands quite still, the works inside go on.
         let hum = sin_cos(time * 2.2 + c.id as f32).0 * 0.006;
@@ -71,7 +72,7 @@ impl Movers {
                 self.tube(&on, &[(hand, 0.02, 0.02), (add(hand, [x, -0.05, z - 0.02]), 0.014, 0.014), (add(hand, [x * 0.6, -0.09, z - 0.035]), 0.009, 0.009)], DARK, 0.0);
             }
             let forward = lift * -side * 0.8 * (step.abs() < 0.98) as u8 as f32;
-            self.leg(&on, [0.1 * side, 0.54, 0.0], 0.48, [0.05, 0.04, 0.042], -step * side * 0.55, if c.still > 0.1 { 0.0 } else { forward }, [METAL, DARK]);
+            self.leg(&on, [0.1 * side, 0.54, 0.0], 0.48, [0.05, 0.04, 0.042], -step * side * 0.55, forward, [METAL, DARK]);
         }
         if let Some((id, _)) = c.load {
             // In front, on both hands.
@@ -79,10 +80,11 @@ impl Movers {
         }
     }
 
-    pub(super) fn husk(&mut self, c: &Creature, now: u32) {
+    pub(super) fn husk(&mut self, c: &Creature, share: f32, now: u32) {
         let far = length(sub(c.pos, self.eye));
         let sides = if far < 14.0 { 9 } else { 6 };
         let (step, lift) = sin_cos(c.stride * 3.0);
+        let (step, lift) = (step * share, lift * share);
         let time = (now % 1_000_000) as f32 * 0.001;
         let breath = sin_cos(time * 1.4 + c.id as f32 * 2.1).0;
         // One that stands still is only a crooked stone.
@@ -110,7 +112,7 @@ impl Movers {
                 self.tube(&on, &[(hand, 0.028, 0.028), (add(hand, [x, -0.1, -0.05 * up - 0.03]), 0.018, 0.018), (add(hand, [x * 1.2, -0.17, -0.11 * up]), 0.004, 0.004)], DARK, 0.0);
             }
             let forward = lift * -side * 0.8 * (step.abs() < 0.98) as u8 as f32;
-            self.leg(&on, [0.12 * side, 0.8, 0.02], 0.76, [0.095, 0.07, 0.075], -step * side * 0.5, if c.still > 0.1 { 0.0 } else { forward }, [HUSK, DARK]);
+            self.leg(&on, [0.12 * side, 0.8, 0.02], 0.76, [0.095, 0.07, 0.075], -step * side * 0.5, forward, [HUSK, DARK]);
         }
     }
 }

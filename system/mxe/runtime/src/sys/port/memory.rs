@@ -1,7 +1,7 @@
 //! Memory and files that a port stands for, and memory of other processes.
 //! macOS shares any memory of a program. Here only a file in memory can be
 //! shared, so memory moves into one when a program makes an entry for it.
-use super::super::{misc::protection, put};
+use super::super::{misc::protection, pages, put};
 use super::{codes::*, space, wire, Memory, Thing};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_int, c_void};
@@ -14,7 +14,7 @@ const NEW_MEMORY: c_int = 0x20000;
 const ANYWHERE: c_int = 1;
 const OVERWRITE: c_int = 0x4000;
 const FAILURE: c_int = 5;
-const PAGE: usize = 4096;
+const PAGE: usize = pages::SMALL;
 
 /// Shared memory of this process by its address: length, file and offset.
 static SHARED: Mutex<BTreeMap<usize, (usize, Arc<OwnedFd>, u64)>> = Mutex::new(BTreeMap::new());
@@ -23,11 +23,29 @@ fn new_file(size: usize) -> Option<Arc<OwnedFd>> {
     let file = wire::memory_file(c"memory")?;
     (unsafe { libc::ftruncate(file.as_raw_fd(), size as i64) } == 0).then(|| Arc::new(file))
 }
+/// How many files are open, with the most frequent kinds, for messages.
+fn open_files() -> String {
+    let mut kinds = BTreeMap::<String, usize>::new();
+    // Without a free descriptor the folder cannot be listed, but every number can be asked.
+    for fd in 0..8192 {
+        let mut name = [0u8; 256];
+        let path = format!("/proc/self/fd/{fd}\0");
+        let n = unsafe { libc::readlink(path.as_ptr().cast(), name.as_mut_ptr().cast(), name.len()) };
+        if n > 0 {
+            let name = String::from_utf8_lossy(&name[..n as usize]).into_owned();
+            *kinds.entry(name.split(":[").next().unwrap_or_default().into()).or_default() += 1;
+        }
+    }
+    let mut most: Vec<_> = kinds.iter().map(|(k, n)| (*n, k)).collect();
+    most.sort_by(|a, b| b.cmp(a));
+    most.truncate(5);
+    format!("{} {most:?}", kinds.values().sum::<usize>())
+}
 /// Another descriptor of the file, with which nobody can write.
 fn read_only(file: &OwnedFd) -> Option<Arc<OwnedFd>> {
     let path = std::ffi::CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
     let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
-    (fd >= 0).then(|| Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }))
+    (fd >= 0).then(|| Arc::new(wire::above(unsafe { OwnedFd::from_raw_fd(fd) })))
 }
 /// The file behind this memory of the program.
 unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
@@ -42,7 +60,7 @@ unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     let old = std::slice::from_raw_parts(at as *const u8, size);
     std::os::unix::fs::FileExt::write_all_at(&std::fs::File::from(file.try_clone().ok()?), old, 0).ok()?;
-    let p = libc::mmap(at as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED, file.as_raw_fd(), 0);
+    let p = crate::sys::areas::mmap(at as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED, file.as_raw_fd(), 0);
     if p == libc::MAP_FAILED {
         return None;
     }
@@ -198,9 +216,14 @@ pub unsafe extern "C" fn mach_make_memory_entry_64(_task: u32, size: *mut u64, a
         None if rights & NEW_MEMORY != 0 => new_file(length).map(|f| (f, 0)),
         None => file_of(at as usize & !(PAGE - 1), length),
     };
-    let Some((mut file, offset)) = found else { return FAILURE };
+    let refused = |step: &str| {
+        let error = std::io::Error::last_os_error();
+        eprintln!("mxe: {length} bytes of shared memory: {step} failed: {error}; open files: {}", open_files());
+        FAILURE
+    };
+    let Some((mut file, offset)) = found else { return refused("making them") };
     if rights & WRITE == 0 {
-        let Some(f) = read_only(&file) else { return FAILURE };
+        let Some(f) = read_only(&file) else { return refused("opening them only to read") };
         file = f;
     }
     *size = length as u64;
@@ -211,7 +234,7 @@ pub unsafe extern "C" fn mach_make_memory_entry_64(_task: u32, size: *mut u64, a
 pub unsafe extern "C" fn mach_vm_map(
     _task: u32, address: *mut usize, size: usize, mask: usize, flags: c_int, object: u32, offset: u64, copy: c_int, rights: c_int, _most: c_int, _inherit: c_int,
 ) -> c_int {
-    let size = size.next_multiple_of(PAGE);
+    let size = if object == 0 { pages::whole(size) } else { size.next_multiple_of(PAGE) };
     if size == 0 {
         return INVALID_ARGUMENT;
     }
@@ -232,31 +255,28 @@ pub unsafe extern "C" fn mach_vm_map(
         Some(_) if copy != 0 => libc::MAP_PRIVATE,
         Some(_) => libc::MAP_SHARED,
     };
-    let none = std::ptr::null_mut();
     let place = if flags & ANYWHERE == 0 {
         (*address as *mut c_void, if flags & OVERWRITE != 0 { libc::MAP_FIXED } else { libc::MAP_FIXED_NOREPLACE })
-    } else if mask >= PAGE {
-        // Room for an address with these bits clear.
-        let all = libc::mmap(none, size + mask + 1, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0);
+    } else {
+        // Room for an address with these bits clear, at the edge of a page.
+        let align = (mask | pages::size() - 1) + 1;
+        let all = pages::reserve(pages::whole(size), align, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE);
         if all == libc::MAP_FAILED {
             return NO_SPACE;
         }
-        let (start, end) = (all as usize, all as usize + size + mask + 1);
-        let at = (start + mask) & !mask;
-        if at > start {
-            libc::munmap(all, at - start);
-        }
-        if end > at + size {
-            libc::munmap((at + size) as *mut c_void, end - at - size);
-        }
-        (at as *mut c_void, libc::MAP_FIXED)
-    } else {
-        (none, 0)
+        (all, libc::MAP_FIXED)
     };
     let _leaving = (place.1 & libc::MAP_FIXED != 0).then(|| Leaving::begin(place.0 as usize, size));
-    let p = libc::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
+    let p = crate::sys::areas::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
     if p == libc::MAP_FAILED {
-        return if *libc::__errno_location() == libc::EACCES { 2 } else { NO_SPACE };
+        crate::sys::misc::refused("mach_vm_map", *address, size, format_args!("mask {mask:#x}, flags {flags:#x}, object {object}, rights {rights}"));
+        // An entry that allows less than the program wants. Chromium looks for just this answer.
+        const INVALID_RIGHT: c_int = 17;
+        let answer = if *libc::__errno_location() == libc::EACCES { INVALID_RIGHT } else { NO_SPACE };
+        if flags & ANYWHERE != 0 {
+            pages::unmap(place.0, pages::whole(size));
+        }
+        return answer;
     }
     if place.1 & libc::MAP_FIXED != 0 {
         forget_shared(p as usize, size);
@@ -301,6 +321,12 @@ pub fn process(task: u32) -> Option<c_int> {
         _ => None,
     }
 }
+/// A port that only names a process. This one names itself; others are not told about.
+pub unsafe extern "C" fn task_name_for_pid(_task: u32, pid: c_int, out: *mut u32) -> c_int {
+    let own = pid == libc::getpid();
+    *out = if own { super::super::mach::TASK_SELF } else { 0 };
+    if own { SUCCESS } else { FAILURE }
+}
 pub unsafe extern "C" fn pid_for_task(task: u32, out: *mut c_int) -> c_int {
     match process(task) {
         Some(pid) => {
@@ -323,13 +349,13 @@ pub unsafe extern "C" fn mach_vm_read_overwrite(task: u32, at: usize, size: usiz
     SUCCESS
 }
 pub unsafe extern "C" fn mach_vm_read(task: u32, at: usize, size: usize, out: *mut usize, count: *mut u32) -> c_int {
-    let p = libc::mmap(std::ptr::null_mut(), size.max(1), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+    let p = crate::sys::pages::fresh(size.max(1));
     if p == libc::MAP_FAILED {
         return NO_SPACE;
     }
     let result = mach_vm_read_overwrite(task, at, size, p as usize, std::ptr::null_mut());
     if result != SUCCESS {
-        libc::munmap(p, size.max(1));
+        crate::sys::pages::unmap(p, size.max(1));
         return result;
     }
     *out = p as usize;

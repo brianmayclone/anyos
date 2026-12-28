@@ -20,7 +20,7 @@ python3 tests/compat/ntfs_resize_bridge.py build/sysroot/System/libexec/ntfsresi
 font_header=$(find build/user-target -path '*/libwxecore*/out/font.h' -print -quit)
 test -s "$font_header"
 # The host probe includes Win32 sources with 16-bit wide string literals.
-cc -fshort-wchar -fwrapv -O2 -Wall -Wextra -I"$(dirname "$font_header")" tests/compat/windows_gdi.c -o build/ci-tests/windows_gdi
+cc -fshort-wchar -fwrapv -O2 -Wall -Wextra -I"$(dirname "$font_header")" tests/compat/windows_gdi.c libs/libwxecore/win32/dib_mirror.c -o build/ci-tests/windows_gdi
 build/ci-tests/windows_gdi
 xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests/boot.log
 for firmware in BIOS UEFI; do

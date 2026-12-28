@@ -22,6 +22,14 @@ static int version(u32 *out, int wide) {
 int WIN(GetVersionExW, 4) GetVersionExW(u32 *out) { return version(out, 1); }
 int WIN(GetVersionExA, 4) GetVersionExA(u32 *out) { return version(out, 0); }
 u32 WIN(RtlGetVersion, 4) RtlGetVersion(u32 *out) { return version(out, 1) ? 0 : 0xc000000d; }
+// The build number carries the mark of a release build.
+void WIN(RtlGetNtVersionNumbers, 12) RtlGetNtVersionNumbers(u32 *major, u32 *minor, u32 *build) {
+    u32 info[69] = { sizeof info };
+    if (!version(info, 1)) return;
+    if (major) *major = info[1];
+    if (minor) *minor = info[2];
+    if (build) *build = info[3] | 0xf0000000u;
+}
 u32 WIN(GetVersion, 0) GetVersion(void) {
     u32 info[69] = { sizeof info };
     if (!version(info, 1))

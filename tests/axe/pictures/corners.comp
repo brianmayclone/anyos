@@ -1,0 +1,9 @@
+#version 450
+// The colors in the middle of the four quarters of a picture.
+layout(local_size_x = 1) in;
+layout(binding = 0) uniform sampler2D picture;
+layout(binding = 1) buffer Colors { uint colors[4]; };
+void main() {
+    for (int i = 0; i < 4; i++)
+        colors[i] = packUnorm4x8(textureLod(picture, vec2(i % 2, i / 2) * .5 + .25, 0.));
+}

@@ -19,6 +19,18 @@ pub(super) const EINVAL: i32 = -22;
 const ENOSYS: i32 = -38;
 pub(super) const EOPNOTSUPP: i32 = -95;
 
+/// Who a driver came from.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Origin {
+    /// anyOS, or the host of a virtual machine for driver development
+    Shipped,
+    /// Installed by the owner of this computer
+    Own,
+    /// Tried for one device during a visit
+    #[cfg(feature = "visit-drivers")]
+    Visit,
+}
+
 /// Ways in which the kernel can still call a module.
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -69,8 +81,7 @@ struct Loaded {
     uses: [AtomicU32; KINDS.len()],
     detail: Spinlock<String>,
     before: Before,
-    /// Installed by the owner of the computer.
-    own: bool,
+    origin: Origin,
 }
 impl Loaded {
     fn state(&self) -> State {
@@ -153,10 +164,24 @@ struct Before {
 /// Devices set up by modules that can write to memory. The firmware leaves this
 /// on for many others.
 fn masters() -> Vec<(u8, u8, u8)> {
-    let on = |d: &pci::PciDevice| {
-        pci::config_access(d.bus, d.device, d.function, 4, 2, None).is_some_and(|c| c != 0xffff && c & 4 != 0)
-    };
-    pci::devices().iter().filter(|d| on(d)).map(|d| (d.bus, d.device, d.function)).filter(|&at| services::power::touched(at)).collect()
+    pci::devices().iter().map(|d| (d.bus, d.device, d.function)).filter(|&at| services::power::touched(at) && master(at)).collect()
+}
+fn master((bus, device, function): (u8, u8, u8)) -> bool {
+    pci::config_access(bus, device, function, 4, 2, None).is_some_and(|c| c != 0xffff && c & 4 != 0)
+}
+/// Devices that this module leaves switched on.
+fn masters_left(module: &Loaded) -> usize {
+    // Each of these has one device, which was switched off before. The others
+    // may go on meanwhile.
+    #[cfg(feature = "visit-drivers")]
+    if module.origin == Origin::Visit {
+        return super::trying::device_of(&module.name).is_some_and(master) as usize;
+    }
+    #[cfg(feature = "visit-drivers")]
+    let other = |at: &(u8, u8, u8)| super::trying::holds(*at);
+    #[cfg(not(feature = "visit-drivers"))]
+    let other = |_: &(u8, u8, u8)| false;
+    masters().iter().filter(|at| !module.before.masters.contains(at) && !other(at)).count()
 }
 
 pub(super) fn valid(name: &str) -> bool {
@@ -164,7 +189,7 @@ pub(super) fn valid(name: &str) -> bool {
 }
 
 /// Enter the linked image into the list and run its init in a thread.
-pub(super) fn start(name: &str, image: Image, own: bool) {
+pub(super) fn start(name: &str, image: Image, origin: Origin) {
     let before = Before { masters: masters(), touched: services::power::all_touched(), held: services::held(), changes: CHANGES.fetch_add(1, SeqCst) + 1 };
     let module: &'static Loaded = Box::leak(Box::new(Loaded {
         name: name.into(),
@@ -174,9 +199,9 @@ pub(super) fn start(name: &str, image: Image, own: bool) {
         uses: [const { AtomicU32::new(0) }; KINDS.len()],
         detail: Spinlock::new(String::new()),
         before,
-        own,
+        origin,
     }));
-    if own {
+    if origin != Origin::Shipped {
         super::own::loaded_at(module.image.base);
     }
     PAST.lock().retain(|p| p.0 != name);
@@ -191,9 +216,10 @@ fn init(module: usize) {
     // SAFETY: entries are never freed.
     let module = unsafe { &*(module as *const Loaded) };
     let init: extern "C" fn() -> i32 = unsafe { core::mem::transmute(module.image.init) };
-    if module.own {
+    if module.origin != Origin::Shipped {
         settle();
         let hidden = pci::devices().iter().filter(|d| occupied(d)).count();
+        let hidden = if module.origin == Origin::Own { hidden } else { pci::devices().len() - 1 };
         crate::serial_println!("Module {}: cannot see {} devices that anyOS uses", module.name, hidden);
     }
     let result = init();
@@ -221,7 +247,7 @@ pub(super) fn wait_started(name: &str) {
 /// The drivers of anyOS choose their devices first, also those that take long.
 fn settle() {
     for _ in 0..600 {
-        if !LOADED.lock().iter().any(|m| !m.own && m.state() == State::Starting) {
+        if !LOADED.lock().iter().any(|m| m.origin == Origin::Shipped && m.state() == State::Starting) {
             return;
         }
         services::ak_sleep_us(50_000);
@@ -253,9 +279,15 @@ pub(super) fn occupied(device: &pci::PciDevice) -> bool {
         || smbus::owns(device)
 }
 
+/// The module whose code is at this address.
+#[cfg(feature = "visit-drivers")]
+pub(super) fn name_at(address: u64) -> Option<String> {
+    LOADED.lock().iter().find(|m| m.range().contains(&address)).map(|m| m.name.clone())
+}
+
 /// Start a driver of the owner, which was checked before.
 pub(super) fn start_own(name: &str, file: &[u8]) {
-    link_and_start(name, file, true);
+    link_and_start(name, file, Origin::Own);
 }
 /// State and details, also where loading is closed.
 pub(super) fn outcome(name: &str) -> Option<(&'static str, String)> {
@@ -280,7 +312,7 @@ pub(super) fn prepare() -> bool {
 pub(super) fn start_host_driver() {
     let Some((name, file)) = host::driver() else { return };
     if valid(&name) {
-        link_and_start(&name, &file, false);
+        link_and_start(&name, &file, Origin::Shipped);
     } else {
         crate::serial_println!("Module {}: has an invalid name", name);
     }
@@ -345,7 +377,7 @@ pub fn load(name: &str) -> i32 {
 fn load_new(name: &str) -> i32 {
     // Read once, so that the bytes that were checked are the ones that run.
     match super::read(name) {
-        Ok(file) => link_and_start(name, &file, false),
+        Ok(file) => link_and_start(name, &file, Origin::Shipped),
         Err(_) => reject(name, ENOENT, "file not found"),
     }
 }
@@ -354,7 +386,7 @@ fn reject(name: &str, code: i32, why: &str) -> i32 {
     past(name, "rejected", why);
     code
 }
-fn link_and_start(name: &str, file: &[u8], own: bool) -> i32 {
+pub(super) fn link_and_start(name: &str, file: &[u8], origin: Origin) -> i32 {
     let source = crate::boot::SOURCE;
     let check = |image: &Image| match image.kernel.as_str() {
         _ if source.is_empty() => Err("the sources of this kernel are unknown".into()),
@@ -362,9 +394,9 @@ fn link_and_start(name: &str, file: &[u8], own: bool) -> i32 {
         kernel if kernel != source => Err(format!("was built for kernel {kernel}, this is {source}")),
         _ => Ok(()),
     };
-    match super::link(file, own, check) {
+    match super::link(file, origin, check) {
         Ok(image) => {
-            start(name, image, own);
+            start(name, image, origin);
             0
         }
         Err(why) => reject(name, EINVAL, &why),
@@ -377,6 +409,9 @@ pub fn unload(name: &str) -> i32 {
     if !ENABLED.load(SeqCst) {
         return ENOSYS;
     }
+    unload_any(name)
+}
+pub(super) fn unload_any(name: &str) -> i32 {
     let Some(module) = find(name) else { return ENOENT };
     let state = module.state();
     let failed = state == State::Failed;
@@ -454,8 +489,7 @@ fn remains(module: &Loaded) -> String {
     let uses = module.uses.iter().zip(KINDS).map(|(n, what)| (n.load(SeqCst).into(), what));
     let lines = services::lines_in(module.range());
     // A device that goes on writing to memory would hit pages of others.
-    let masters = masters().into_iter().filter(|at| !module.before.masters.contains(at));
-    let left = list(uses.chain([(lines, "interrupts"), (masters.count() as u64, "devices with DMA switched on")]));
+    let left = list(uses.chain([(lines, "interrupts"), (masters_left(module) as u64, "devices with DMA switched on")]));
     if used && left.is_empty() { "callbacks".into() } else { left }
 }
 /// Only known if no other module was there in the meantime.
@@ -470,6 +504,9 @@ pub fn status(name: &str) -> Option<String> {
     if !ENABLED.load(SeqCst) {
         return None;
     }
+    status_any(name)
+}
+pub(super) fn status_any(name: &str) -> Option<String> {
     if let Some(module) = find(name) {
         let state = STATES[module.state() as usize].1;
         let detail = module.detail.lock().clone();

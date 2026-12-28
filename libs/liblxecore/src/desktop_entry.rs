@@ -57,6 +57,20 @@ fn words(exec: &str) -> Option<Vec<String>> {
     (!quoted).then_some(args)
 }
 
+/// The command in `sh -c "program >/dev/null 2>&1"`, as Battle for Wesnoth
+/// has it. Such an entry needs no shell, it only discards the messages.
+fn plain_command(exec: &str) -> &str {
+    ["sh -c \"", "/bin/sh -c \""]
+        .iter()
+        .find_map(|shell| exec.strip_prefix(shell)?.strip_suffix('"'))
+        .map(|command| {
+            let command = command.trim_end();
+            let command = command.strip_suffix("2>&1").unwrap_or(command).trim_end();
+            command.strip_suffix(">/dev/null").unwrap_or(command).trim_end()
+        })
+        .unwrap_or(exec)
+}
+
 pub(crate) fn parse(
     text: &str,
     id: &str,
@@ -107,7 +121,7 @@ pub(crate) fn parse(
     {
         return None;
     }
-    let mut argv = words(exec)?;
+    let mut argv = words(plain_command(exec))?;
     let executable = resolve(argv.first()?)?;
     argv[0] = executable;
     // env KEY=value program ... is common in toolkit launchers. Resolve both
@@ -279,6 +293,22 @@ mod tests {
         }
         assert_eq!(exec("sky --size=%x"), None);
         assert_eq!(exec("sky --file=a%f"), None);
+    }
+
+    #[test]
+    fn shell_that_only_discards_messages() {
+        for line in [
+            "sh -c \"editor --new >/dev/null 2>&1\"",
+            "/bin/sh -c \"editor --new\"",
+        ] {
+            assert_eq!(
+                entry(&format!("Exec={line}")).unwrap().argv,
+                ["/usr/bin/editor", "--new"]
+            );
+        }
+        for line in ["sh -c \"editor; echo\"", "sh -c \"editor > file\"", "sh -c \"\"", "sh -c \"editor $HOME\""] {
+            assert!(entry(&format!("Exec={line}")).is_none(), "{line}");
+        }
     }
 
     #[test]

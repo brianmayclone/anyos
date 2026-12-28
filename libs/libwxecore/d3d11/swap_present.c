@@ -88,12 +88,11 @@ static Hr swap_show(Swap *s, unsigned sync, unsigned flags, const PresentInfo *i
     // TEST. The flip model also accepts RESTART and DO_NOT_WAIT, since no
     // frame is ever queued.
     if (sync > 4 || (flags & ~(flips ? 13u : 1u))) return INVALID_CALL;
-    if (sync && !flips) return UNSUPPORTED;
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
     Hr hr = s->queue ? queue_buffers_error(s->queue) : s->real ? REAL(s->real,DEV_REMOVED)(s->real) : device_error((D3DDevice *)s->device);
     if (!hr && (flags & 1)) hr = s->desc.window ? swap_blit(s,NULL) : 0;
     else if (!hr) {
-        if (flips) swap_pace(s,sync);
+        swap_pace(s,sync);
         CpuSurface *src = s->texture->storage;
         if (!tex_acquire(src,TEX_RENDER)) hr = INVALID_CALL;
         else {

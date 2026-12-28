@@ -70,7 +70,7 @@ static void hand_over(MXEMetalFrame *f) {
   f->shown = IOSurfaceCreate((CFDictionaryRef)@{(id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h), (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfacePixelFormat: @([self isOpaque] ? (uint32_t)'BGRX' : (uint32_t)'BGRA')}); return f->texture && f->shown ? f : nil;
 }
 - (id)nextDrawable {
-  static _Atomic NSUInteger number; CGSize s = [self drawableSize]; if (!_device || !(s.width >= 1 && s.height >= 1 && s.width <= 16384 && s.height <= 16384)) return nil; size_t w = (size_t)s.width, h = (size_t)s.height; NSUInteger most = _maximumDrawableCount == 2 ? 2 : MOST;
+  static _Atomic NSUInteger number; CGSize s = [self drawableSize]; if (!_device || !(s.width >= 1 && s.height >= 1 && s.width <= 16384 && s.height <= 16384)) { if (getenv("MXE_DEBUG")) fprintf(stderr, "MXE: no picture for a Metal layer of %g x %g, device %p\n", s.width, s.height, _device); return nil; } size_t w = (size_t)s.width, h = (size_t)s.height; NSUInteger most = _maximumDrawableCount == 2 ? 2 : MOST;
   NSDate *end = [NSDate dateWithTimeIntervalSinceNow:1]; MXEMetalFrame *free = nil; [_turn lock];
   for (NSUInteger i = [_frames count]; i--;) { MXEMetalFrame *f = [_frames objectAtIndex:i]; if (f->width != w || f->height != h || f->format != _pixelFormat) [_frames removeObjectAtIndex:i]; }
   for (;;) {
@@ -79,7 +79,7 @@ static void hand_over(MXEMetalFrame *f) {
     if (free || [_frames count] < most) break;
     if (_allowsNextDrawableTimeout) { if (![_turn waitUntilDate:end]) break; } else [_turn wait];
   }
-  if (free) { free->lent = YES; [free retain]; } [_turn unlock]; if (!free) return nil;
+  if (free) { free->lent = YES; [free retain]; } [_turn unlock]; if (!free) { if (getenv("MXE_DEBUG")) fprintf(stderr, "MXE: no picture for a Metal layer of %zu x %zu: %lu of %lu lent\n", w, h, (unsigned long)[_frames count], (unsigned long)most); return nil; }
   MXEDrawable *d = [[MXEDrawable new] autorelease]; d->_layer = [self retain]; d->_frame = free; d->_number = ++number; return d;
 }
 @end

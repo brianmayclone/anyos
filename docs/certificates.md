@@ -69,6 +69,16 @@ answer the server is refused. BearSSL still proves that the server owns its key.
 
 `tests/compat/windows_server_certificates.c` compares these ways.
 
+## Mac programs
+
+`SecTrustEvaluateWithError` and its older forms in the framework `Security` ask
+`libtls::check_server` (`system/mxe/runtime/src/sys/certificates.rs`). Programs
+written in Go check every server this way. It runs inside of the Mac program with
+the list of the build, so these things do not count there yet: exceptions, own
+authorities, and lists of revoked certificates. A server that needs one of the
+first two is refused. A date other than today and authorities that the program
+brings along are refused, too. Browsers and `NSURLSession` bring their own check.
+
 ## Authorities
 
 `/System/etc/ssl/roots.bin` is Mozilla's list. Programs also carry the list of

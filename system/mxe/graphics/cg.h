@@ -47,6 +47,8 @@ static inline Pixel pixel_make(double r, double g, double b, double a) {
   a = UNIT(a); return (Pixel)lrint(a * 255) << 24 | (Pixel)lrint(UNIT(r) * a * 255) << 16 | (Pixel)lrint(UNIT(g) * a * 255) << 8 | (Pixel)lrint(UNIT(b) * a * 255);
 }
 
+// profile.c
+CFDataRef MXEProfileOf(CFStringRef name, bool gray);
 struct CGColorSpace { CFRuntimeBase base; CGColorSpaceModel model; CFStringRef name; CFDataRef icc; CGColorSpaceRef under; bool linear, wide; size_t last; uint8_t *table; CGFloat white[3], range[4]; };
 PRIVATE void space_to_srgb(CGColorSpaceRef s, const CGFloat *c, CGFloat rgb[3]);
 PRIVATE CGColorSpaceRef space_shared(CGColorSpaceModel m);

@@ -44,3 +44,27 @@ fn the_view_widens_softly_and_comes_back() {
     (0..120).for_each(|_| g.step(false, 1.0 / 60.0));
     assert!(g.view() < 1.001);
 }
+
+#[path = "../../apps/forger/src/render/footing.rs"]
+mod footing;
+extern crate alloc;
+use footing::{Footing, Walker};
+
+#[test]
+fn who_stops_puts_the_feet_down() {
+    let mut f = Footing::default();
+    let (helper, player) = (Walker::Creature(4), Walker::Person(4));
+    let mut stride = 0.0;
+    for t in 0..60 {
+        stride += 0.03;
+        f.swing(helper, stride, t * 16);
+        // Somebody else with the same number stands.
+        assert_eq!(f.swing(player, 2.0, t * 16), 0.0);
+    }
+    assert_eq!(f.swing(helper, stride, 960), 1.0);
+    let after: Vec<f32> = (61..90).map(|t| f.swing(helper, stride, t * 16)).collect();
+    assert!(after.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] < 0.1), "{after:?}");
+    assert_eq!(after.last(), Some(&0.0));
+    f.sweep(9000);
+    assert_eq!(f.swing(helper, 7.0, 9000), 0.0);
+}

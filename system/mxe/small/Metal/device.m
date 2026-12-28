@@ -7,6 +7,11 @@ MXEMetalTexture MXETextureOf(MTLTextureDescriptor *d) {
   MXEMetalTexture m = {(uint32_t)[d textureType], (uint32_t)[d pixelFormat], (uint32_t)[d width], (uint32_t)[d height], (uint32_t)[d depth], (uint32_t)[d mipmapLevelCount], (uint32_t)[d sampleCount], (uint32_t)[d arrayLength], (uint32_t)[d usage], 0, 0, {0}}; MTLTextureSwizzleChannels s = [d swizzle]; memcpy(m.swizzle, &s, 4); if (!m.usage) m.usage = 7; return m;
 }
 
+static void surfaces(NSArray *all, const char *name) {
+  void *l = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", RTLD_LAZY); void (*f)(void *) = l ? dlsym(l, name) : NULL; if (f) for (MXEBuffer *b in all) f(b->_surface); if (l) dlclose(l);
+}
+void MXESurfacesBegin(NSArray *all) { surfaces(all, "MXESurfaceBegin"); }
+void MXESurfacesEnd(NSArray *all) { surfaces(all, "MXESurfaceEnd"); }
 @implementation MXEDevice
 - (NSString *)name { char t[256] = ""; CALL(NAME, t, sizeof t, 0, 0); return @(t); } - (uint64_t)mxeNumbers { uint32_t n[3] = {0}; CALL(NAME, NULL, 0, n, 0); return n[0] | (uint64_t)n[1] << 32; } - (uint64_t)registryID { return 0x100001003; /* in the registry of IOKit */ } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { uint32_t n[3] = {0}; CALL(NAME, NULL, 0, n, 0); return !n[2]; /* programs keep what only the card uses in private buffers, if it has memory of its own */ } - (NSUInteger)location { return 0; } - (NSUInteger)locationNumber { return 0; } - (uint64_t)maxTransferRate { return 0; } - (id)retain { return self; } - (oneway void)release { }
 - (uint64_t)recommendedMaxWorkingSetSize { return [[NSProcessInfo processInfo] physicalMemory] / 2; } - (NSUInteger)maxBufferLength { return (NSUInteger)1 << 30; } - (NSUInteger)currentAllocatedSize { return 0; } - (NSUInteger)maxThreadgroupMemoryLength { return 32768; } - (MTLSize)maxThreadsPerThreadgroup { return (MTLSize){1024, 1024, 1024}; } - (NSUInteger)argumentBuffersSupport { return 0; } - (NSUInteger)readWriteTextureSupport { return 2; } - (NSUInteger)maxArgumentBufferSamplerCount { return 0; }
@@ -33,7 +38,7 @@ MXEMetalTexture MXETextureOf(MTLTextureDescriptor *d) {
   // The memory of a surface starts at a page, so it can be a buffer without a copy.
   static void *(*base)(void *), *(*part)(void *, size_t); static size_t (*all)(void *), (*row)(void *, size_t); static dispatch_once_t once;
   dispatch_once(&once, ^{ void *l = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", RTLD_LAZY); if (l) { base = dlsym(l, "IOSurfaceGetBaseAddress"); part = dlsym(l, "IOSurfaceGetBaseAddressOfPlane"); all = dlsym(l, "IOSurfaceGetAllocSize"); row = dlsym(l, "IOSurfaceGetBytesPerRowOfPlane"); } });
-  if (!s || !base || !part || !all || !row) return nil; CFRetain(s); MXEBuffer *b = [self newBufferWithBytesNoCopy:base(s) length:(all(s) + 4095) & ~(NSUInteger)4095 options:0 deallocator:^(void *q, NSUInteger n) { CFRelease(s); }]; if (!b) { CFRelease(s); return nil; }
+  if (!s || !base || !part || !all || !row) return nil; CFRetain(s); MXEBuffer *b = [self newBufferWithBytesNoCopy:base(s) length:(all(s) + 4095) & ~(NSUInteger)4095 options:0 deallocator:^(void *q, NSUInteger n) { CFRelease(s); }]; if (!b) { CFRelease(s); return nil; } b->_surface = s;
   id t = [b newTextureWithDescriptor:d offset:(NSUInteger)((char *)part(s, p) - (char *)base(s)) bytesPerRow:row(s, p)]; [b release]; return t;
 }
 - (id)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d { MXEMetalSampler m = {(uint32_t)[d minFilter], (uint32_t)[d magFilter], (uint32_t)[d mipFilter], (uint32_t)[d sAddressMode], (uint32_t)[d tAddressMode], (uint32_t)[d rAddressMode], (uint32_t)[d borderColor], (uint32_t)[d compareFunction], (uint32_t)[d maxAnisotropy], ![d normalizedCoordinates], [d lodMinClamp], fminf([d lodMaxClamp], 1000)}; return [[MXEMetalObject alloc] initWith:CALL(SAMPLER, &m, 0, 0, 0) device:self]; }

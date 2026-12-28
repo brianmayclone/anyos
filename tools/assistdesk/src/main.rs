@@ -2,22 +2,27 @@
 //! the visits and starts a Claude session for each. See
 //! `docs/remote-driver-assistance.md`.
 mod desk;
+mod drivers;
 mod net;
 mod session;
 mod store;
 mod tools;
 mod visit;
 mod web;
+mod work;
 
 use std::{net::TcpListener, path::PathBuf};
 
 const USAGE: &str = "assistdesk --relay firebase --secret FILE --folder FOLDER [--port PORT] [--claude FILE] [--sessions FOLDER]
+           [--signer SOCKET --project FOLDER]
 
   --relay    where messages pass through: firebase, or http://127.0.0.1:PORT for tests
   --secret   file with the secret of the desk at the relay
   --folder   where tickets are kept
   --claude   program for the sessions, without it none are started
-  --sessions folder inside the project for them, otherwise in FOLDER";
+  --sessions folder inside the project for them, otherwise in FOLDER
+  --signer   socket of assistsign, without it no drivers are tried
+  --project  checkout of anyOS";
 
 fn start() -> Result<(), String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -40,8 +45,12 @@ fn start() -> Result<(), String> {
         claude: PathBuf::from(claude),
         desk: address.clone(),
     });
+    let workshop = match (option("--signer"), option("--project")) {
+        (Some(signer), Some(project)) => Some(drivers::Workshop { signer: signer.into(), project: project.into(), folder: folder.join("sources") }),
+        _ => None,
+    };
     println!("{address}");
-    web::serve(listener, desk::Desk::new(relay, store, sessions));
+    web::serve(listener, desk::Desk::new(relay, store, sessions, workshop));
     Ok(())
 }
 

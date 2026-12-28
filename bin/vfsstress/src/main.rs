@@ -1046,6 +1046,7 @@ fn run_full_suite(cfg: &Config, summary: &mut Summary) {
         directory_scaling_perf_case(cfg)
     });
     run_named(cfg, summary, "long names", || long_name_case(cfg));
+    run_named(cfg, summary, "long paths", || long_path_case(cfg));
     run_named(cfg, summary, "long-name large io", || {
         long_name_large_io_case(cfg)
     });
@@ -3928,6 +3929,61 @@ fn directory_scaling_perf_case(cfg: &Config) -> Result<String, &'static str> {
         "bis {} Eintraege: create={} ms, stat={} ms, readdir={} ms, unlink={} ms",
         last_count, last_create_ms, last_stat_ms, last_readdir_ms, last_unlink_ms
     ))
+}
+
+/// Paths beyond 256 bytes work, and one that is too long never means the file
+/// whose path is its beginning.
+fn long_path_case(cfg: &Config) -> Result<String, &'static str> {
+    let root = format!("{}/long-path", cfg.dir);
+    let _ = fs::remove_tree(&root);
+    let mut stat = [0u32; 7];
+    // A file whose path has exactly `most` bytes, below folders of its own.
+    let place = |most: usize| -> Result<String, &'static str> {
+        let mut path = format!("{}/{}", root, most);
+        fs::mkdir(&path);
+        while most - path.len() > 200 {
+            path = format!("{}/{}", path, "d".repeat(100));
+            if fs::mkdir(&path) != 0 { return Err("long-path-mkdir"); }
+        }
+        Ok(format!("{}/{}", path, "f".repeat(most - path.len() - 1)))
+    };
+    if fs::mkdir(&root) != 0 { return Err("long-path-root"); }
+    let other = format!("{}/other", root);
+    write_bytes_file(&other, b"other")?;
+    for most in [256, 400, 600, fs::PATH_MAX] {
+        let file = place(most)?;
+        write_bytes_file(&file, b"far down")?;
+        verify_file_bytes(&file, b"far down")?;
+        // One byte more is another file, or none if it is too long.
+        let longer = format!("{}x", file);
+        if fs::unlink(&longer) == 0 || fs::rename(&longer, &other) == 0 || fs::stat(&longer, &mut stat) == 0 {
+            return Err("long-path-shortened");
+        }
+        if most == fs::PATH_MAX && (fs::rename(&other, &longer) == 0 || fs::mkdir(&longer) == 0 || write_bytes_file(&longer, b"x").is_ok()) {
+            return Err("long-path-too-long");
+        }
+        verify_file_bytes(&file, b"far down")?;
+        verify_file_bytes(&other, b"other")?;
+        let moved = format!("{}/moved", root);
+        if fs::rename(&file, &moved) != 0 || fs::rename(&moved, &file) != 0 { return Err("long-path-rename"); }
+    }
+    // Names that belong to a folder far down.
+    let mut before = [0u8; 512];
+    let len = fs::getcwd(&mut before) as usize;
+    let before = before.get(..len).and_then(|b| core::str::from_utf8(b).ok()).ok_or("long-path-cwd")?;
+    let (deep, too_deep) = (place(450)?, place(900)?);
+    let folder = |file: &str| String::from(&file[..file.rfind('/').unwrap_or(0)]);
+    let entered = fs::chdir(&folder(&deep)) == 0;
+    let made = entered && write_bytes_file("near", b"near").is_ok() && verify_file_bytes(&format!("{}/near", folder(&deep)), b"near").is_ok();
+    let removed = made && fs::unlink("near") == 0;
+    // The kernel remembers 511 bytes. Beyond that the folder stays as it was.
+    let refused = fs::chdir(&folder(&too_deep)) != 0 && write_bytes_file("still", b"still").is_ok()
+        && verify_file_bytes(&format!("{}/still", folder(&deep)), b"still").is_ok();
+    if fs::chdir(before) != 0 { return Err("long-path-back"); }
+    if !removed { return Err("long-path-relative"); }
+    if !refused { return Err("long-path-chdir"); }
+    if !fs::remove_tree(&root) || fs::stat(&root, &mut stat) == 0 { return Err("long-path-remove"); }
+    Ok(String::from("up to 1023 bytes"))
 }
 
 fn long_name_case(cfg: &Config) -> Result<String, &'static str> {

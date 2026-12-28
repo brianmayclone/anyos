@@ -44,6 +44,7 @@ typedef struct {
     int wide;
     const void *locale; // for the decimal point, NULL is the locale of the thread
     int invariant;
+    const Arg *numbered; // the first argument if the format may name them (%2$s)
 } Buffer;
 #ifdef _M_IX86
 #define WxeDecimalPoint(locale) '.'
@@ -183,6 +184,23 @@ static int number(const void *fmt, int wide, u32 *at, const Arg **args) {
         val = val * 10 + (int)n;
         ++*at;
     }
+}
+// The number in front of a '$', 0 if there is none.
+static u32 position(const void *fmt, int wide, u32 *at) {
+    u32 n = 0, i = *at;
+    for (unsigned digit; (digit = unit(fmt, wide, i) - '0') <= 9; ++i)
+        if (n <= 100) n = n * 10 + digit;
+    if (!n || unit(fmt, wide, i) != '$') return 0;
+    *at = i + 1;
+    return n;
+}
+// A width or precision. With numbered arguments a '*' names one, too.
+enum { MOST_NUMBERED = 100 };
+static int amount(const Buffer *b, const void *fmt, u32 *at, const Arg **args, int numbered) {
+    if (!numbered || unit(fmt, b->wide, *at) != '*') return number(fmt, b->wide, at, args);
+    ++*at;
+    u32 n = position(fmt, b->wide, at);
+    return n && n <= MOST_NUMBERED ? (int)b->numbered[n - 1] : INT32_MIN;
 }
 static int convert(int wide, const void *src, int n, void *dst, int cap) {
     return wide ? MultiByteToWideChar(0, 0, src, n, dst, cap)
@@ -356,7 +374,8 @@ static int decimal(Buffer *b, uint64_t raw, u32 options, int precision, int widt
 }
 
 static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int user32) {
-    u32 pos = 0;
+    enum { UNDECIDED, IN_ORDER, NUMBERED };
+    u32 pos = 0, kind = b->numbered ? UNDECIDED : IN_ORDER;
     int wide = b->wide;
 #define CUR unit(fmt, wide, pos)
     while (CUR && b->used < INT32_MAX) {
@@ -373,6 +392,14 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
         }
         if (!args)
             return 0;
+        // The first conversion decides, the others have to be alike.
+        const Arg *item = NULL;
+        if (b->numbered) {
+            u32 n = position(fmt, wide, &pos), now = n ? NUMBERED : IN_ORDER;
+            if (n > MOST_NUMBERED || (kind && kind != now)) return 0;
+            kind = now;
+            if (n) item = b->numbered + n - 1;
+        }
         int left = 0, zero = 0, plus = 0, space = 0, alt = 0;
         for (;;) {
             if (CUR == '-')
@@ -389,7 +416,7 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
                 break;
             pos++;
         }
-        int width = number(fmt, wide, &pos, &args), precision = -1;
+        int width = amount(b, fmt, &pos, &args, item != NULL), precision = -1;
         if (width == INT32_MIN)
             return 0;
         if (width < 0) {
@@ -398,12 +425,13 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
         }
         if (CUR == '.') {
             pos++;
-            precision = number(fmt, wide, &pos, &args);
+            precision = amount(b, fmt, &pos, &args, item != NULL);
             if (precision == INT32_MIN)
                 return 0;
             if (precision < 0)
                 precision = -1;
         }
+        if (item) args = item;
         int bytes = 4, text = -1;
         if (CUR == 'h') {
             pos++;
@@ -519,9 +547,10 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options, int 
     return b->used < INT32_MAX;
 }
 
+#define NUMBERED_ARGUMENTS (UINT64_C(1) << 63) // ours, not one of the CRT's options
 static int format(uint64_t options, void *dst, size_t cap, size_t limit, const void *fmt, const Arg *args, int wide,
                   int secure, int user32, const void *locale) {
-    Buffer b = {dst, cap, 0, wide, locale, user32};
+    Buffer b = {dst, cap, 0, wide, locale, user32, options & NUMBERED_ARGUMENTS ? args : NULL};
     if (!fmt || (!dst && cap) || (secure && !cap) || (wide && cap > SIZE_MAX / 2)) {
         *_errno() = 22;
         return -1;
@@ -620,6 +649,16 @@ CRT int _vscprintf(const char *fmt, const Arg *args) {
 }
 FORMAT(sprintf, char, 0)
 FORMAT(swprintf, u16, 1)
+#ifndef _M_IX86
+// The _p family: arguments may be named by their number. Every argument has
+// one slot here. In 32 bits their sizes would have to be found out first.
+CRT int __stdio_common_vsprintf_p(uint64_t opts, char *dst, size_t cap, const char *fmt, void *locale, const Arg *args) {
+    return format(opts | NUMBERED_ARGUMENTS, dst, cap, 0, fmt, args, 0, 0, 0, locale);
+}
+CRT int __stdio_common_vswprintf_p(uint64_t opts, u16 *dst, size_t cap, const u16 *fmt, void *locale, const Arg *args) {
+    return format(opts | NUMBERED_ARGUMENTS, dst, cap, 0, fmt, args, 1, 0, 0, locale);
+}
+#endif
 CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, size_t cap, size_t limit, const char *fmt,
                                    void *locale, const Arg *args) {
     return format(opts, dst, cap, limit, fmt, args, 0, 1, 0, locale);

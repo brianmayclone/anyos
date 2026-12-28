@@ -12,10 +12,12 @@ use libassist::{
 use serde_json::{json, Value};
 
 use crate::{
+    drivers::Workshop,
     net::Relay,
     session::Sessions,
     store::{hex, now, random, Saved, Store},
     visit::Visit,
+    work::{State, Work},
 };
 
 /// At the same time.
@@ -29,15 +31,16 @@ pub struct Desk {
     relay: Relay,
     store: Store,
     sessions: Option<Sessions>,
+    workshop: Option<Workshop>,
     visits: Mutex<Vec<Arc<Visit>>>,
     /// Which session speaks for which visit.
     keys: Mutex<HashMap<String, Arc<Visit>>>,
 }
 
 impl Desk {
-    pub fn new(relay: Relay, store: Store, sessions: Option<Sessions>) -> Arc<Self> {
+    pub fn new(relay: Relay, store: Store, sessions: Option<Sessions>, workshop: Option<Workshop>) -> Arc<Self> {
         let visits = store.all().into_iter().map(|s| Visit::start(s, &relay, store.clone())).collect();
-        let desk = Arc::new(Self { relay, store, sessions, visits: Mutex::new(visits), keys: Mutex::default() });
+        let desk = Arc::new(Self { relay, store, sessions, workshop, visits: Mutex::new(visits), keys: Mutex::default() });
         for visit in desk.visits.lock().unwrap().iter().filter(|v| v.open()) {
             desk.clone().accompany(visit.clone());
         }
@@ -94,6 +97,8 @@ impl Desk {
             own: random(),
             paired: None,
             over: None,
+            drivers: false,
+            work: Work::default(),
         };
         self.store.save(&saved).map_err(|e| e.to_string())?;
         let visit = Visit::start(saved.clone(), &self.relay, self.store.clone());
@@ -106,6 +111,16 @@ impl Desk {
         self.visits.lock().unwrap().iter().filter(|v| v.saved.lock().unwrap().id == id).for_each(|v| v.end());
     }
 
+    /// The developer lets the session try drivers in this visit, or no longer.
+    pub fn drivers(&self, id: &str, allowed: bool) -> Result<Value, String> {
+        let visits = self.visits.lock().unwrap();
+        let visit = visits.iter().find(|v| v.saved.lock().unwrap().id == id).ok_or("There is no such visit")?;
+        let mut saved = visit.saved.lock().unwrap();
+        saved.drivers = allowed;
+        self.store.save(&saved).map_err(|e| e.to_string())?;
+        Ok(json!({}))
+    }
+
     pub fn state(&self) -> Value {
         let show = |v: &Arc<Visit>| {
             let (saved, seen) = (v.saved.lock().unwrap().clone(), v.seen.lock().unwrap());
@@ -115,9 +130,9 @@ impl Desk {
             };
             json!({
                 "id": saved.id, "ticket": saved.ticket, "note": saved.note, "made": saved.made, "until": saved.until,
-                "wrong": saved.wrong, "paired": saved.paired.is_some(), "over": saved.over, "connected": seen.connected,
+                "wrong": saved.wrong, "paired": saved.paired.is_some(), "over": saved.over, "drivers": saved.drivers, "tries": seen.number.is_some(), "connected": seen.connected,
                 "version": seen.version, "crashed": seen.crashed, "devices": devices, "trouble": seen.trouble,
-                "used": v.relay.used.load(Relaxed), "events": seen.events,
+                "work": saved.work.json(), "used": v.relay.used.load(Relaxed), "events": seen.events,
             })
         };
         json!({ "now": now(), "most": OPEN, "visits": self.visits.lock().unwrap().iter().rev().take(30).map(show).collect::<Vec<_>>() })
@@ -126,6 +141,21 @@ impl Desk {
     /// One call of a session.
     pub fn tool(&self, key: &str, name: &str, arguments: &Value) -> Result<String, String> {
         let visit = self.keys.lock().unwrap().get(key).cloned().ok_or("The visit is over")?;
+        match name {
+            "work" => return Ok(visit.saved.lock().unwrap().work.text()),
+            "decide" => {
+                let (device, text) = (arguments["device"].as_str().unwrap_or(""), arguments["text"].as_str().unwrap_or("").to_string());
+                let state = match arguments["state"].as_str() {
+                    Some("works") => State::Works(text),
+                    Some("given-up") => State::GivenUp(text),
+                    Some("open") => State::Open,
+                    _ => return Err("There is no such state".into()),
+                };
+                return visit.work(&self.store, |w| w.decide(device, state)).map(|()| "done".into());
+            }
+            "write_source" | "read_source" | "try_driver" | "reference" | "unload" => return self.workshop(&visit, name, arguments),
+            _ => {}
+        }
         let position = visit.seen.lock().unwrap().position;
         let at = |name: &str| arguments[name].as_str().map(|t| address(t).ok_or("This is no PCI address")).transpose();
         let request = match name {
@@ -139,20 +169,108 @@ impl Desk {
             }
             "status" => Request::Status,
             "restart" => Request::Restart,
+            "test_graphics" => {
+                if !visit.saved.lock().unwrap().drivers {
+                    return Err("The developer has not allowed drivers in this visit yet. Ask, and say what the test does".into());
+                }
+                if visit.seen.lock().unwrap().number.is_none() {
+                    return Err("The version of anyOS on that computer tries no drivers".into());
+                }
+                visit.event("tries");
+                Request::Graphics(arguments["driver"].as_str().unwrap_or("").into())
+            }
             "say" => {
                 let phase = phase(arguments["phase"].as_str().unwrap_or("")).ok_or("There is no such sentence")?;
+                if phase == Phase::Finished {
+                    if let Some(why) = visit.saved.lock().unwrap().work.unfinished() {
+                        return Err(why);
+                    }
+                }
+                if matches!(phase, Phase::Building | Phase::Trying) && visit.seen.lock().unwrap().number.is_none() {
+                    return Err("The version of anyOS on that computer tries no drivers, so do not say it".into());
+                }
                 let device = at("device")?.and_then(|at| visit.number(at));
                 Request::Say(phase, device)
             }
             _ => return Err("There is no such tool".into()),
         };
-        let restart = matches!(request, Request::Restart);
+        let restart = matches!(request, Request::Restart | Request::Graphics(_));
         let answer = visit.ask(request)?;
+        if matches!(answer, Answer::Devices { .. } | Answer::Log(..)) {
+            visit.work(&self.store, |w| {
+                w.found(&answer);
+                Ok(())
+            })?;
+        }
         if restart && matches!(answer, Answer::Done) {
             visit.seen.lock().unwrap().connected = false;
             visit.event("restarts");
         }
+        if let (Answer::Bytes(bytes), "table") = (&answer, name) {
+            return part(bytes, arguments);
+        }
         Ok(text(answer))
+    }
+}
+
+/// Tables of notebooks are far too long for one answer.
+fn part(bytes: &[u8], arguments: &Value) -> Result<String, String> {
+    const PAGE: usize = 8192;
+    let wanted = arguments["search"].as_str().unwrap_or("").as_bytes();
+    if !wanted.is_empty() {
+        let found = bytes.windows(wanted.len()).enumerate().filter(|(_, w)| *w == wanted).map(|(i, _)| format!("{i:#x}"));
+        let found: Vec<String> = found.take(200).collect();
+        return Ok(format!("{} bytes, found at: {}", bytes.len(), found.join(" ")));
+    }
+    let from = (arguments["from"].as_u64().unwrap_or(0) as usize).min(bytes.len()) / 32 * 32;
+    let end = bytes.len().min(from + PAGE);
+    Ok(format!("{} bytes, here {from:#x} to {end:#x}\n{}", bytes.len(), hexadecimal(from, &bytes[from..end])))
+}
+/// With the letters beside it, because names in tables are plain text.
+fn hexadecimal(from: usize, bytes: &[u8]) -> String {
+    let line = |(i, part): (usize, &[u8])| {
+        let numbers: String = part.iter().map(|b| format!("{b:02x} ")).collect();
+        let letters: String = part.iter().map(|&b| if b.is_ascii_graphic() { b as char } else { '.' }).collect();
+        format!("{:04x}: {numbers} {letters}\n", from + i * 32)
+    };
+    bytes.chunks(32).enumerate().map(line).collect()
+}
+
+impl Desk {
+    /// Everything about drivers of the session itself.
+    fn workshop(&self, visit: &Visit, name: &str, arguments: &Value) -> Result<String, String> {
+        let shop = self.workshop.as_ref().ok_or("No drivers can be tried yet")?;
+        let id = visit.saved.lock().unwrap().id.clone();
+        let (number, kernel) = {
+            let seen = visit.seen.lock().unwrap();
+            (seen.number, seen.kernel.clone())
+        };
+        let text = |name: &str| arguments[name].as_str().unwrap_or("");
+        match name {
+            "write_source" => shop.write(&id, text("driver"), text("file"), text("text")),
+            "read_source" => {
+                let all = shop.read(&id);
+                if text("driver").is_empty() {
+                    let line = |(name, files): (&String, &std::collections::BTreeMap<String, String>)| format!("{name}: {}\n", files.keys().cloned().collect::<Vec<_>>().join(", "));
+                    return Ok(all.iter().map(line).collect());
+                }
+                all.get(text("driver")).and_then(|f| f.get(text("file"))).cloned().ok_or("There is no such file".into())
+            }
+            "reference" => shop.reference(&kernel, text("path"), text("search")),
+            "unload" => Ok(self::text(visit.ask(Request::Unload(text("driver").into()))?)),
+            _ => {
+                if !visit.saved.lock().unwrap().drivers {
+                    return Err("The developer has not allowed drivers in this visit yet. Ask, with the name of the device and what the driver will do, and write it meanwhile".into());
+                }
+                let at = address(text("device")).ok_or("This is no PCI address")?;
+                let device = visit.device(at).ok_or("Read the devices first, this one is not there")?;
+                let number = number.ok_or("The version of anyOS on that computer tries no drivers")?;
+                let (request, notes) = shop.sign(&id, text("driver"), number, &kernel, &device)?;
+                visit.event("tries");
+                let answer = self::text(visit.ask(request)?);
+                Ok(format!("{answer}\n{notes}"))
+            }
+        }
     }
 }
 
@@ -193,10 +311,7 @@ fn text(answer: Answer) -> String {
             }
             out + "USB:\n" + &usb.join("\n")
         }
-        Answer::Bytes(bytes) => {
-            let line = |(i, part): (usize, &[u8])| format!("{:04x}: {}\n", i * 32, part.iter().map(|b| format!("{b:02x} ")).collect::<String>().trim_end());
-            bytes.chunks(32).enumerate().map(line).collect()
-        }
+        Answer::Bytes(bytes) => hexadecimal(0, &bytes),
         Answer::Log(_, text) if text.is_empty() => "nothing new".into(),
         Answer::Log(_, text) => text,
         Answer::Status { state, why, printed } => format!("{state}\n{why}\n{printed}"),
@@ -209,6 +324,17 @@ fn text(answer: Answer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_tables_come_in_parts() {
+        let table: Vec<u8> = [&[b'x'; 9000][..], b"TPD0", &[0; 20]].concat();
+        let ask = |v| part(&table, &v).unwrap();
+        assert!(ask(serde_json::json!({ "search": "TPD0" })).ends_with("found at: 0x2328"));
+        assert!(ask(serde_json::json!({})).contains("here 0x0 to 0x2000"));
+        let last = ask(serde_json::json!({ "from": 0x2328 }));
+        assert!(last.contains("here 0x2320 to 0x2340") && last.contains("xxxxxxxxTPD0...."), "{last}");
+        assert!(ask(serde_json::json!({ "from": 99999 })).starts_with("9024 bytes"));
+    }
 
     #[test]
     fn addresses() {

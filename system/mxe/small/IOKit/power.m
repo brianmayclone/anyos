@@ -22,3 +22,5 @@ CFRunLoopSourceRef IOPSCreateLimitedPowerNotification(void (*call)(void *), void
 }
 int IOPMAssertionCreateWithName(CFStringRef t, uint32_t l, CFStringRef n, uint32_t *id);
 int IOPMAssertionCreateWithDescription(CFStringRef t, CFStringRef n, CFStringRef more, CFStringRef reason, CFStringRef bundle, CFTimeInterval most, CFStringRef after, uint32_t *id) { return IOPMAssertionCreateWithName(t, 255, n, id); }
+// Limits that heat puts on the processor: none are known.
+int IOPMCopyCPUPowerStatus(CFDictionaryRef *out) { if (out) *out = NULL; return (int)0xe00002f0; }

@@ -36,6 +36,11 @@ pub enum Kind {
     Chip,
 }
 
+/// Slower things on the ground do not roll any more, and how fast they tip
+/// over onto a side.
+const CALM: f32 = 0.6;
+const TIPS: f32 = 9.0;
+
 /// A single cube.
 #[derive(Clone)]
 pub struct Cube {
@@ -600,6 +605,11 @@ impl Cube {
             if self.kind == Kind::Loose && !on_land {
                 self.balance(world, dt);
             }
+            if length(self.vel) < CALM {
+                self.spin = [0.0; 3];
+                let slope = if on_land { relief::normal(world, self.pos[0], self.pos[2]) } else { None };
+                self.lie(slope.unwrap_or([0.0, 1.0, 0.0]), dt);
+            }
         }
         // Also at a trunk that it leans against.
         let way = sub(self.pos, before);
@@ -607,6 +617,14 @@ impl Cube {
         self.resting = if (grounded || wet) && slow { self.resting + dt } else { 0.0 };
         self.turn.spin(scale(self.spin, dt));
         hit
+    }
+
+    /// Tip over onto the side that is nearest to the ground.
+    fn lie(&mut self, up: V3, dt: f32) {
+        let sides = if self.kind == Kind::Item && block::is_thing(self.id) { &self.turn.0[1..2] } else { &self.turn.0[..] };
+        let Some(axis) = sides.iter().max_by(|a, b| dot(**a, up).abs().total_cmp(&dot(**b, up).abs())) else { return };
+        let axis = scale(*axis, if dot(*axis, up) < 0.0 { -1.0 } else { 1.0 });
+        self.turn.spin(scale(cross(axis, up), (TIPS * dt).min(1.0)));
     }
 
     /// A block on an edge slips over it, others come to lie in their cell.

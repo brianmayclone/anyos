@@ -16,7 +16,9 @@ pub fn is_gone(fd: &OwnedFd) -> bool {
 
 impl Space {
     /// Remembers who wants to know, and returns who did before.
-    pub fn request(&mut self, name: u32, event: c_int, to: u32, kind: u32) -> Option<u32> {
+    /// Room for messages counts from the next one that is refused, or with
+    /// `now`, or if one was refused just before, at once.
+    pub fn request(&mut self, name: u32, event: c_int, now: bool, to: u32, kind: u32) -> Option<u32> {
         if to != 0 && kind == MAKE_SEND_ONCE {
             self.acquire(to, kind);
         }
@@ -28,7 +30,13 @@ impl Space {
         p.notify.push((event, to, kind));
         match event {
             NO_SENDERS => self.senders_changed(name),
-            DEAD_NAME | SEND_POSSIBLE => self.observe(name, event == SEND_POSSIBLE),
+            DEAD_NAME => self.observe(name),
+            SEND_POSSIBLE => {
+                let full = p.receive && p.messages.len() >= p.limit;
+                p.armed = now || p.refused || full;
+                self.observe(name);
+                self.may_have_room(name);
+            }
             _ => {}
         }
         Some(old)
@@ -79,7 +87,32 @@ impl Space {
         self.wake(name);
     }
     pub fn has_room(&mut self, name: u32) {
+        if let Some(p) = self.ports.get_mut(&name) {
+            (p.armed, p.refused) = (false, false);
+        }
         self.tell(name, SEND_POSSIBLE, name);
+        // The end of the receiver still counts for others.
+        self.observe(name);
         self.wake(name);
+    }
+    /// The same for a port of this process, after its queue has changed.
+    pub fn may_have_room(&mut self, name: u32) {
+        if self.ports.get(&name).is_some_and(|p| p.receive && p.armed && p.messages.len() < p.limit) {
+            self.has_room(name);
+        }
+    }
+    /// Whether the last message went, or found the queue full.
+    pub fn went(&mut self, name: u32, went: bool) {
+        let Some(p) = self.ports.get_mut(&name) else { return };
+        p.refused = !went;
+        if !went && !p.armed && p.notify.iter().any(|n| n.0 == SEND_POSSIBLE) {
+            p.armed = true;
+            self.observe(name);
+            self.may_have_room(name);
+        }
+    }
+    /// Whether the thread has to look for room at this port.
+    pub fn wants_room(&self, name: u32) -> bool {
+        self.ports.get(&name).is_some_and(|p| p.armed && p.notify.iter().any(|n| n.0 == SEND_POSSIBLE))
     }
 }

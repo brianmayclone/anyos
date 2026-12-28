@@ -11,6 +11,7 @@
 - (void)_drawFront:(CGContextRef)c down:(BOOL)down; // `down`: y grows downwards on the screen
 - (BOOL)_copyTo:(uint32_t *)pixels width:(size_t)w height:(size_t)h down:(BOOL)down; // only one picture of just this size
 @end
+extern BOOL MXESurfaceWait(void *surface); // until the graphics card is done with it
 @interface NSObject (LayerHost)
 - (void)_layerChanged;
 @end

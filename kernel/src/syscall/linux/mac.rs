@@ -88,7 +88,7 @@ pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
         }
         Some(caps) if crate::task::scheduler::current_thread_capabilities() & caps != caps => linux_err(EPERM),
         Some(_) if crate::task::confinement::current().is_some() && !confined::allows(regs.rax, arguments) => {
-            crate::serial_verbose_println!("mxe: confined process may not use call {}", regs.rax);
+            crate::serial_verbose_println!("mxe: confined process may not use call {} ({:x}, {:x}, {:x})", regs.rax, regs.rdi, regs.rsi, regs.rdx);
             linux_err(EPERM)
         }
         Some(_) if matches!(regs.rax, 200 | 234) && !crate::task::confinement::own_task(if regs.rax == 200 { regs.rdi } else { regs.rsi } as u32) => {

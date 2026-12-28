@@ -11,7 +11,7 @@ SPACE(deviceGrayColorSpace, kCGColorSpaceGenericGray) SPACE(genericGrayColorSpac
 + (BOOL)supportsSecureCoding { return YES; } - (void)encodeWithCoder:(NSCoder *)c { [c encodeInteger:[self numberOfColorComponents] forKey:@"NSID"]; }
 - (id)initWithCoder:(NSCoder *)c { [self release]; NSInteger n = [c decodeIntegerForKey:@"NSID"]; return [n == 1 ? [NSColorSpace genericGrayColorSpace] : n == 4 ? [NSColorSpace genericCMYKColorSpace] : [NSColorSpace sRGBColorSpace] retain]; }
 - (CGColorSpaceRef)CGColorSpace { return _space; } - (NSInteger)numberOfColorComponents { return (NSInteger)CGColorSpaceGetNumberOfComponents(_space); } - (NSInteger)colorSpaceModel { return CGColorSpaceGetModel(_space); }
-- (NSString *)localizedName { return [(id)CGColorSpaceCopyName(_space) autorelease]; } - (NSData *)ICCProfileData { return nil; }
+- (NSString *)localizedName { return [(id)CGColorSpaceCopyName(_space) autorelease]; } - (NSData *)ICCProfileData { return [(id)CGColorSpaceCopyICCData(_space) autorelease]; }
 - (BOOL)isEqual:(id)o { return o == self || ([o isKindOfClass:[NSColorSpace class]] && CFEqual(_space, [o CGColorSpace])); } - (NSUInteger)hash { return CFHash(_space); }
 @end
 @implementation NSColor (NSColorSpaces)
@@ -33,6 +33,11 @@ CURSOR(arrowCursor) CURSOR(IBeamCursor) CURSOR(pointingHandCursor) CURSOR(closed
 - (void)set { [self retain]; [current release]; current = self; }
 - (void)push { if (!pushed) pushed = [[NSMutableArray alloc] init]; [pushed addObject:[NSCursor currentCursor]]; [self set]; } + (void)pop { NSCursor *c = [pushed lastObject]; if (c) { [c set]; [pushed removeLastObject]; } } - (void)pop { [NSCursor pop]; }
 + (void)hide {} + (void)unhide {} + (void)setHiddenUntilMouseMoves:(BOOL)y {}
+@end
+static void rects(NSView *v, SEL what) { [v performSelector:what]; for (NSView *s in [[[v subviews] copy] autorelease]) rects(s, what); }
+@implementation NSWindow (NSCursorRects)
+- (void)discardCursorRects { if ([self contentView]) rects([self contentView], _cmd); }
+- (void)resetCursorRects { [self discardCursorRects]; if ([self contentView]) rects([self contentView], _cmd); }
 @end
 @implementation NSView (NSCursorRects)
 - (void)addCursorRect:(NSRect)r cursor:(NSCursor *)c {} - (void)removeCursorRect:(NSRect)r cursor:(NSCursor *)c {} - (void)discardCursorRects {} - (void)resetCursorRects {}
@@ -76,12 +81,13 @@ NAMED(NSTouchBarItemIdentifierFlexibleSpace, "NSTouchBarItemIdentifierFlexibleSp
 // The keys of the user, which MacVim asks for by its private name.
 @interface NSKeyBindingManager : NSObject @end
 @implementation NSKeyBindingManager + (id)sharedKeyBindingManager { static id m; if (!m) m = [[self alloc] init]; return m; } - (id)dictionary { return [NSDictionary dictionary]; } - (void)setDictionary:(id)d {} @end
-const double NSAppKitVersionNumber = 2022;
+const double NSAppKitVersionNumber = 2487.7;
 NAMED(NSPasteboardNameFind, "Apple CFPasteboard find") NAMED(NSApplicationDidChangeScreenParametersNotification, "NSApplicationDidChangeScreenParametersNotification") NAMED(NSFontFixedAdvanceAttribute, "NSCTFontFixedAdvanceAttribute")
+@interface NSGraphicsContext (Transform) - (void)_transform:(CGAffineTransform)t; @end
 @interface NSAffineTransform (NSAppKitAdditions) - (void)concat; - (void)set; @end
 @implementation NSAffineTransform (NSAppKitAdditions)
 - (void)concat { NSAffineTransformStruct m = [self transformStruct]; CGContextConcatCTM([[NSGraphicsContext currentContext] CGContext], CGAffineTransformMake(m.m11, m.m12, m.m21, m.m22, m.tX, m.tY)); }
-- (void)set { [self concat]; }
+- (void)set { NSAffineTransformStruct m = [self transformStruct]; [[NSGraphicsContext currentContext] _transform:CGAffineTransformMake(m.m11, m.m12, m.m21, m.m22, m.tX, m.tY)]; }
 @end
 
 // ---- Smaller parts of classes that live elsewhere

@@ -31,9 +31,17 @@ pub(crate) fn is_seq_lte(a: u32, b: u32) -> bool {
 // ── Ephemeral port allocation ───────────────────────────────────────
 
 /// Allocate the next ephemeral port (49152–65535 range, wrapping).
+///
+/// The first one is random (RFC 6056). After a crash or a loss of power the
+/// other side still has the old connections, and a new one from the same port
+/// would get no answer until it gives up.
 pub(crate) fn alloc_ephemeral_port(stack: &NetworkNamespace) -> u16 {
+    let mut first = [0; 2];
+    if *stack.next_port.lock() == 0 {
+        crate::random::fill_random(&mut first);
+    }
     let mut port = stack.next_port.lock();
-    let p = *port;
+    let p = if *port == 0 { 49152 | u16::from_le_bytes(first) } else { *port };
     *port = if p >= 65535 { 49152 } else { p + 1 };
     p
 }

@@ -9,7 +9,7 @@
 - (id)copyWithZone:(NSZone *)z { NSCell *c = [[[self class] alloc] init]; c->_value = [_value retain]; c->_object = [_object retain]; c->_formatter = [_formatter retain]; c->_font = [_font retain]; c->_menu = [_menu retain]; c->_target = _target; c->_action = _action; c->_state = _state; c->_alignment = _alignment; c->_tag = _tag; c->_disabled = _disabled; c->_editable = _editable; c->_selectable = _selectable; c->_bordered = _bordered; c->_bezeled = _bezeled; c->_break = _break; c->_size = _size; return c; }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_value forKey:@"NSContents"]; [c encodeObject:_font forKey:@"NSSupport"]; }
 - (id)initWithCoder:(NSCoder *)c {
-  if (!(self = [super init])) return nil; uint32_t a = (uint32_t)[c decodeIntForKey:@"NSCellFlags"], b = (uint32_t)[c decodeIntForKey:@"NSCellFlags2"]; _state = a >> 31; _disabled = a >> 29 & 1; _editable = a >> 28 & 1; _bordered = a >> 23 & 1; _bezeled = a >> 22 & 1; _selectable = a >> 21 & 1; _alignment = (NSTextAlignment)(b >> 26 & 7); _size = [c containsValueForKey:@"NSControlSize"] ? (NSUInteger)[c decodeIntegerForKey:@"NSControlSize"] : b >> 17 & 3;
+  if (!(self = [super init])) return nil; uint32_t a = (uint32_t)[c decodeIntForKey:@"NSCellFlags"], b = (uint32_t)[c decodeIntForKey:@"NSCellFlags2"]; _state = a >> 31; _disabled = a >> 29 & 1; _editable = a >> 28 & 1; _bordered = a >> 23 & 1; _bezeled = a >> 22 & 1; _selectable = a >> 21 & 1; _alignment = NSTextAlignmentFromCTTextAlignment((CTTextAlignment)(b >> 26 & 7)); _size = [c containsValueForKey:@"NSControlSize"] ? (NSUInteger)[c decodeIntegerForKey:@"NSControlSize"] : b >> 17 & 3;
   _value = [[c decodeObjectForKey:@"NSContents"] retain]; _font = [[c decodeObjectForKey:@"NSSupport"] retain]; if (![_font isKindOfClass:[NSFont class]]) { [_font release]; _font = nil; } _formatter = [[c decodeObjectForKey:@"NSFormatter"] retain]; _object = [[c decodeObjectForKey:@"NSRepresentedObject"] retain]; _menu = [[c decodeObjectForKey:@"NSMenu"] retain]; _tag = [c decodeIntegerForKey:@"NSTag"]; _target = [c decodeObjectForKey:@"NSTarget"]; NSString *s = [c decodeObjectForKey:@"NSAction"]; if (s) _action = NSSelectorFromString(s); return self;
 }
 // What a program changes in the cell of a control is for the control.
@@ -44,9 +44,18 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @end
 @implementation NSSecureTextFieldCell
 @end
-@interface NSSearchFieldCell : NSTextFieldCell
+// The desktop draws the lens on the left and the cross on the right.
+@interface NSSearchFieldCell : NSTextFieldCell { NSButtonCell *_lens, *_cross; BOOL _asked; }
 @end
 @implementation NSSearchFieldCell
+- (void)dealloc { [_lens release]; [_cross release]; [super dealloc]; }
+- (void)_buttons { if (_asked) return; _asked = YES; _lens = [[NSButtonCell alloc] init]; _cross = [[NSButtonCell alloc] init]; }
+- (NSButtonCell *)searchButtonCell { [self _buttons]; return _lens; } - (NSButtonCell *)cancelButtonCell { [self _buttons]; return _cross; }
+- (void)setSearchButtonCell:(NSButtonCell *)c { [self _buttons]; [_lens autorelease]; _lens = [c retain]; } - (void)setCancelButtonCell:(NSButtonCell *)c { [self _buttons]; [_cross autorelease]; _cross = [c retain]; }
+- (NSRect)searchButtonRectForBounds:(NSRect)r { [self _buttons]; r.size.width = _lens ? 24 : 0; return r; }
+- (NSRect)cancelButtonRectForBounds:(NSRect)r { [self _buttons]; CGFloat w = _cross ? 24 : 0; return NSMakeRect(NSMaxX(r) - w, r.origin.y, w, r.size.height); }
+- (NSRect)searchTextRectForBounds:(NSRect)r { CGFloat a = [self searchButtonRectForBounds:r].size.width, b = [self cancelButtonRectForBounds:r].size.width; return NSMakeRect(r.origin.x + a, r.origin.y, fmax(0, r.size.width - a - b), r.size.height); }
+- (NSArray *)recentSearches { id v = [self controlView]; return [v respondsToSelector:_cmd] ? [v performSelector:_cmd] : [NSArray array]; }
 @end
 @implementation NSTableHeaderCell
 @end
@@ -56,6 +65,11 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; _bezel = (NSUInteger)[c decodeIntegerForKey:@"NSBezelStyle"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
   BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key) - (void)setHighlightsBy:(NSUInteger)m { } - (void)setShowsStateBy:(NSUInteger)m { }
 - (NSImage *)image { return _image; } - (void)setImage:(NSImage *)i { [_image autorelease]; _image = [i retain]; }
+- (NSImage *)alternateImage { return _second; } - (void)setAlternateImage:(NSImage *)i { [_second autorelease]; _second = [i retain]; }
+// A cell may belong to a button or draw in a table without one.
+- (void)setButtonType:(NSButtonType)t { _kind = (int)t; [[self _button] setButtonType:t]; }
+- (NSUInteger)bezelStyle { return _bezel; } - (void)setBezelStyle:(NSUInteger)b { _bezel = b; [[self _button] setBezelStyle:b]; }
+- (NSCellImagePosition)imagePosition { return _position; } - (void)setImagePosition:(NSCellImagePosition)p { _position = p; [[self _button] setImagePosition:p]; }
 @end
 @interface NSPopUpButton (Shown)
 - (void)_showItem:(NSMenuItem *)i;
@@ -67,6 +81,7 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 - (id)initTextCell:(NSString *)t pullsDown:(BOOL)y { if ((self = [super initTextCell:t])) _down = y; return self; }
 - (id)initTextCell:(NSString *)t { return [self initTextCell:t pullsDown:NO]; }
 - (BOOL)pullsDown { return _down; } - (void)setPullsDown:(BOOL)y { _down = y; }
+- (NSMenuItem *)_pick { return _chosen; } - (void)_setPick:(NSMenuItem *)i { _chosen = i; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"], _down = [c decodeBoolForKey:@"NSPullDown"]; return self; }
 @end
 @interface NSImageCell : NSCell { @public NSInteger _scale, _place, _look; }
@@ -105,6 +120,8 @@ void cell_follows(NSControl *o, id v) {
 }
 @implementation NSControl (NSCells)
 + (Class)cellClass { return [NSActionCell class]; }
+// Holds for this class and those below it that have none of their own.
++ (void)setCellClass:(Class)c { class_replaceMethod(object_getClass(self), @selector(cellClass), imp_implementationWithBlock(^Class(id me) { return c; }), "#@:"); }
 - (NSCell *)cell { NSCell *c = objc_getAssociatedObject(self, &cell_key); if (!c) { c = [[[[self class] cellClass] alloc] init]; c->_value = [[self objectValue] retain]; [self setCell:c]; [c release]; } return c; }
 - (void)setCell:(NSCell *)c { [c setControlView:self]; objc_setAssociatedObject(self, &cell_key, c, OBJC_ASSOCIATION_RETAIN); }
 - (void)_adopt:(NSCell *)c { if (c->_font) [self setFont:c->_font]; [self setAlignment:c->_alignment]; if (c->_disabled) [self setEnabled:NO]; if (c->_action) [self setAction:c->_action]; if (c->_target) [self setTarget:c->_target]; if (c->_value && ![self isKindOfClass:[NSButton class]]) [self setObjectValue:c->_value]; }

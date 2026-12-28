@@ -157,6 +157,7 @@ fn system(dll: &str) -> bool {
             | "propsys.dll"
             | "avifil32.dll"
             | "avicap32.dll"
+            | "mfplat.dll"
             | "avrt.dll"
             | "powrprof.dll"
             | "sppc.dll"

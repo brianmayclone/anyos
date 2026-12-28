@@ -176,10 +176,8 @@ fn map(
             return Err(result);
         }
         vma::alloc_fixed_region64(pd, addr, size).then_some(addr)
-    } else if compat32() {
-        u32::try_from(size).ok().and_then(|size| vma::alloc_region(pd, size)).map(u64::from)
     } else {
-        vma::alloc_region64(pd, size)
+        memory::region_for(scheduler::current_thread_abi(), pd, size)
     };
     let base = base.ok_or(linux_err(ENOMEM))?;
     if !areas::attach(pd, base, base + size, area) {

@@ -52,8 +52,10 @@ def program(*command):
 def starts(guest):
     """The computer starts again, with its messages on the serial port."""
     guest.wait(rb"\[UEFI\] Framebuffer:", 90)
-    time.sleep(1)
-    guest.key("v")
+    # The menu waits only a moment, and the keyboard may not be ready at once.
+    for _ in range(4):
+        time.sleep(.5)
+        guest.key("v")
 
 
 def exercise(guest, socket, desk, folder, crash):
@@ -129,6 +131,13 @@ def exercise(guest, socket, desk, folder, crash):
         first = next(l.split()[0] for l in devices.splitlines() if "1af4:" in l)
         print(tool("config", device=first), tool("table", name="DSDT"), tool("status"), sep="\n")
         check(tool("say", phase="reading", device=first) == "done", "nothing was shown")
+        if not visit()["tries"]:
+            # A stable version. The person never reads that a driver is tried.
+            post(desk, "/api/drivers", {"id": ticket["id"], "allowed": True}, X_Assist_Page="1")
+            for phase in ("building", "trying"):
+                check("tries no drivers" in tool("say", phase=phase), f"it says {phase}")
+            check("tries no drivers" in tool("test_graphics", driver="i915"), "a test of graphics")
+            print("This version only reads")
         guest.wait(rb"ASSIST Visit\(Reading", 20)
         guest.screenshot("reading")
         plug(False)
@@ -156,7 +165,9 @@ def exercise(guest, socket, desk, folder, crash):
         time.sleep(1)
         guest.screenshot("again")
         if crash:
-            for left in range(RESTARTS - 2, -1, -1):
+            # The one before does not count, it was connected again.
+            guest.send("set_link n0 off")
+            for left in range(RESTARTS - 1, -1, -1):
                 guest.send("system_reset")
                 starts(guest)
                 guest.wait(rb"driver visit: goes on, %d more restarts" % left, 60)
@@ -164,6 +175,7 @@ def exercise(guest, socket, desk, folder, crash):
             guest.send("system_reset")
             starts(guest)
             guest.wait(rb"driver visit: does not go on after this start", 60)
+            guest.send("set_link n0 on")
         else:
             begun = time.monotonic()
             click(PRIMARY)
@@ -185,7 +197,7 @@ def exercise(guest, socket, desk, folder, crash):
 
 
 @contextmanager
-def developer(folder, firebase=None):
+def developer(folder, firebase=None, more=()):
     """The desk and a relay for it. Returns the address of the desk."""
     folder.mkdir()
     secret, address = firebase or folder / "secret", "firebase"
@@ -198,10 +210,10 @@ def developer(folder, firebase=None):
     started = []
     try:
         if not firebase:
-            relay, _ = program("python3", SOURCE / "tests/assist/relay.py", "--port", 8894, "--secret", "desk", "--wait", 5)
+            relay, _ = program("python3", SOURCE / "tests/assist/relay.py", "--port", 8894, "--secret", "desk")
             started.append(relay)
         desk, address = program(DESK, "--port", 0, "--relay", address, "--secret", secret,
-                                "--folder", folder, "--claude", claude)
+                                "--folder", folder, "--claude", claude, *more)
         started.append(desk)
         yield address
     finally:

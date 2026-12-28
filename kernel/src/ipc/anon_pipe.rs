@@ -38,6 +38,10 @@ const LINUX_CAPACITY_MAX: usize = 1024 * 1024;
 pub(crate) const UNIX_PACKET_MAX: usize = 16 * 1024;
 const _: () = assert!(UNIX_PACKET_MAX <= u16::MAX as usize);
 
+/// What waits for the reader of a packet socket. A packet goes completely or
+/// not at all, so there is room for others only while the largest one fits.
+const UNIX_PACKET_QUEUE: usize = 4 * UNIX_PACKET_MAX;
+
 /// Maximum blocked TIDs per side (readers or writers).
 const MAX_BLOCKED: usize = 64;
 
@@ -147,7 +151,7 @@ pub(crate) fn packet_mode(id: u32) -> bool {
 /// Unix stream sockets accept short writes, whereas pipes must preserve
 /// atomic writes of up to PIPE_BUF_SIZE and seqpacket preserves boundaries.
 pub(crate) fn create_socket(packet: bool) -> u32 {
-    allocate(packet, !packet, if packet { UNIX_PACKET_MAX } else { STREAM_CAPACITY }, None)
+    allocate(packet, !packet, if packet { UNIX_PACKET_QUEUE } else { STREAM_CAPACITY }, None)
 }
 
 /// A display server can send an entire row burst without a wakeup per
@@ -155,7 +159,7 @@ pub(crate) fn create_socket(packet: bool) -> u32 {
 const STREAM_CAPACITY: usize = 60 * 1024;
 
 pub(crate) fn create_addressed_socket(address: Arc<[u8]>, packet: bool) -> u32 {
-    let capacity = if packet { UNIX_PACKET_MAX } else { STREAM_CAPACITY };
+    let capacity = if packet { UNIX_PACKET_QUEUE } else { STREAM_CAPACITY };
     allocate(packet, !packet, capacity, Some(Box::new(Endpoint::Destination(address))))
 }
 
@@ -631,13 +635,18 @@ pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
 
 /// A nonblocking write returns the accepted byte count, zero when full.
 pub fn write_with_mode(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool) -> u32 {
-    write_with_info(pipe_id, data, nonblock, interruptible, PacketInfo::default(), false)
+    match write_with_info(pipe_id, data, nonblock, interruptible, PacketInfo::default(), false) {
+        FULL => 0,
+        n => n,
+    }
 }
 
 /// Avoid reference cycles through unread SCM_RIGHTS. Check and publish
 /// under PIPES so simultaneous A -> B and B -> A cannot both succeed.
 /// The walk is iterative and bounded even for many duplicate descriptors.
 pub const RIGHTS_LIMIT: u32 = u32::MAX - 2;
+/// No room for a packet without data. Others say so with 0 bytes.
+pub const FULL: u32 = u32::MAX - 3;
 
 fn can_queue_rights(pipes: &[Option<Box<AnonPipe>>], source: u32, info: &PacketInfo) -> bool {
     let Some(rights) = info.rights.as_ref() else { return true };
@@ -784,7 +793,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                     Err(!registered) // signal: must block to write more; true = full
                 }
             } else if nonblock {
-                return written as u32;
+                return if data.is_empty() { FULL } else { written as u32 };
             } else {
                 // Buffer completely full — block
                 let tid = crate::task::scheduler::current_tid();
@@ -910,10 +919,11 @@ pub(crate) fn write_status(pipe_id: u32) -> (bool, bool, u32) {
         // Linux reports POLLOUT for ordinary pipes once a complete page is
         // available. A smaller gap can still accept short writes, but cannot
         // guarantee an atomic PIPE_BUF write without blocking a poll loop.
-        let min_room = if pipe.packets.is_none()
-            && matches!(pipe.endpoint.as_deref(), Some(Endpoint::Anonymous(_) | Endpoint::Fifo(_)))
-        {
+        // The same goes for packets, which are never cut.
+        let min_room = if matches!(pipe.endpoint.as_deref(), Some(Endpoint::Anonymous(_) | Endpoint::Fifo(_))) {
             PIPE_BUF_SIZE
+        } else if pipe.packets.is_some() {
+            UNIX_PACKET_MAX
         } else {
             1
         };

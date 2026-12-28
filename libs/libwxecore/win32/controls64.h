@@ -3,6 +3,7 @@
 // and accessibility properties for the lifetime of the corresponding HWND.
 #include "link_notify.h"
 #include "button.h"
+#include "sibling_order.h"
 DISPATCH_IMPORT int WxeControlPixels(uintptr_t, u32, u32, const u32 *);
 int WIN(InvalidateRect, 12) InvalidateRect(uintptr_t, const void *, int);
 DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
@@ -237,6 +238,7 @@ static u32 window_serial(uintptr_t h) {
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 // Another thread can end the parent while a child is created, and a new window
 // gets the number at once. The child does not belong to that one.
+DISPATCH_IMPORT int WxeSetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
 static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
     if (!h || !serial || window_serial(parent) == serial) return h;
     DestroyWindow(h);
@@ -250,7 +252,7 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
             u32 style, int x, int y, int w, int height, uintptr_t parent, uintptr_t id, \
             uintptr_t module, void *parameter) { \
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
-        if (cls == 0x83) cls = (uintptr_t)wxe_control_name(3, #S[0] == 'W'); \
+        if (cls == 0x83 || cls == 0x84) cls = (uintptr_t)wxe_control_name((int)cls - 0x80, #S[0] == 'W'); \
         register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
         if (!(style & 0x40000000) && control_index(cls, #S[0] == 'W') == 2) { \
             register_named((uintptr_t)L"WxeStatic", 1); \
@@ -271,6 +273,7 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
         if (carrier) h = settle_carrier(h, parent, carrier); \
         h = keep_parent(h, parent, above); \
         if (!h) return h; \
+        if (wxe_starts_behind(h, style)) WxeSetWindowPos(h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS); \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, asked, ex}; \
         if (own.base < 0 && derived_class(asked, #S[0] == 'W', module, style).base >= 0) { \
             /* The first window of the class told us what it is. Replace it. */ \
@@ -375,6 +378,7 @@ int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t, const int *, uintptr_t, u32);
 int WIN(EnableWindow, 8) EnableWindow(uintptr_t, int);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
+int wxe_departing(uintptr_t);
 static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
@@ -387,7 +391,8 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
         if (b && m == END_WINDOW) {
             int same = b->serial == (u32)w; // the number can belong to a new window already
             leave();
-            return same && DestroyWindow(h);
+            // Its thread may be ending it already, and answers this meanwhile.
+            return same && (wxe_departing(h) || DestroyWindow(h));
         }
         if (b && m >= PLACE_WINDOW && m <= ENABLE_CONTROL) {
             leave();
@@ -646,7 +651,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
         apply_style(h);
         if (!measure_later) client_frame(h, root, style);
     }
-    u32 layout = (p.flags & 0x7fffffffu) | (popup ? 0x80000000u : 0);
+    u32 layout = wxe_child_layout(h, p.after, p.flags) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
     if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);
     if (result && serial) {
@@ -815,11 +820,14 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 }
 // The native thunk detaches the surface before dispatching WM_DESTROY.
 // Preserve the final placement until WM_NCDESTROY releases this binding.
-int wxe_departing(uintptr_t);
 // Children that other threads created go with the window as well. Their threads
-// end them, and nobody waits here: such a thread may be waiting for this one.
+// end them, after the window itself has heard WM_DESTROY. DestroyWindow returns
+// when they are done. A thread that waits for this one instead of its messages
+// gets the request later, so nobody waits forever.
+enum { END_PATIENCE_MS = 1000 };
 static int child_locked(uintptr_t, uintptr_t);
 int WIN(SendNotifyMessageW, 16) SendNotifyMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+uintptr_t WIN(SendMessageTimeoutW, 28) SendMessageTimeoutW(uintptr_t, u32, uintptr_t, uintptr_t, u32, u32, uintptr_t *);
 __attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
     uintptr_t found[WINDOWS];
     u32 serials[WINDOWS];
@@ -834,7 +842,9 @@ __attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
         found[count++] = b->h;
     }
     leave();
-    for (unsigned i = 0; i < count; ++i) SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
+    for (unsigned i = 0; i < count; ++i)
+        if (!SendMessageTimeoutW(found[i], END_WINDOW, serials[i], 0, 0, END_PATIENCE_MS, NULL))
+            SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
 }
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
@@ -851,7 +861,6 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     }
     uintptr_t tree[WINDOWS];
     unsigned windows = serial ? wxe_end_tree(h, tree) : 0;
-    if (serial) end_children_elsewhere(h); // from here on parent_gone() refuses new ones
     if (!serial) end_front(h);
     int ok = WxeDestroyWindow(h);
     wxe_end_done(tree, windows);

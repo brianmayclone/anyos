@@ -12,6 +12,7 @@ use crate::package::{
 use crate::readiness::{shell_availability, LxeShellAvailability};
 use crate::rootfs::{
     ensure_rootfs_layout, find_linux_bash, find_linux_shell, linux_path_in_rootfs, path_exists,
+    path_exists_no_follow,
     print_path_probe, repair_rootfs_runtime, write_bytes_atomic,
 };
 
@@ -769,10 +770,13 @@ fn resolve_run_path(rootfs: &str, path: &str) -> String {
         || path.starts_with("/Users/")
     {
         String::from(path)
-    } else if path.starts_with('/') {
-        linux_path_in_rootfs(rootfs, path)
     } else {
-        alloc::format!("{}/{}", rootfs, path)
+        // The file can have a stored name, when another one has the same name
+        // in other letters.
+        let rel = crate::case_names::CaseNames::load(rootfs).place(path.trim_start_matches('/'), false, |rel| {
+            path_exists_no_follow(&alloc::format!("{rootfs}/{rel}"))
+        });
+        linux_path_in_rootfs(rootfs, &rel)
     }
 }
 

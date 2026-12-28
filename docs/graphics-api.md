@@ -38,7 +38,7 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | Renderer | Where | State |
 | --- | --- | --- |
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
-| [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs use it by default, the other layers do not yet |
+| [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs and Direct3D 11 of 32-bit Windows programs use it by default, the others do not yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
 | NVIDIA | real cards | Open. The [module](gpu-initialisierung.md#nvidia) has no interface for 3D yet |
 
@@ -187,7 +187,7 @@ An instance belongs to one address space. A child after `fork` opens its own.
 | Way in | State |
 | --- | --- |
 | Linux, 64 and 32 bits: `syscall(0x4159564e, a, b, c, instance, op, 0)` | Uses the shared operations. Programs of 32 bits get memory below 4 GiB. |
-| Windows: `WxeVenus…` in user32 | Same operations and sharing between processes, own code so far |
+| Windows, 32 and 64 bits: `WxeVenus…` in user32 | Uses the shared operations. Sharing memory between processes exists only on a virtual card. Direct3D 11 of 32-bit programs comes this way |
 | Android: the way of Linux, not for isolated processes | Uses the shared operations, tested with a virtual card only |
 | Native, 64-bit: `libsyscall::gpu_vulkan`, constants in `libgpu_abi::vulkan` | Uses the shared operations, through [`/Libraries/libvulkan.so`](#native-programs) |
 | macOS: the way of Linux, Metal in the host of MXE | Uses the shared operations, tested with a virtual card only |

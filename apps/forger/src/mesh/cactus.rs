@@ -31,7 +31,12 @@ pub(super) fn column(world: &World, [x, y, z]: [i32; 3]) -> Option<(i32, i32)> {
     while world.get_block(x, base - 1, z) == block::CACTUS {
         base -= 1;
     }
-    let free = |y| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dz)| matches!(world.get_block(x + dx, y, z + dz), block::AIR | block::CACTUS));
+    // A steep slope beside it is no wall that somebody built.
+    let free = |y| {
+        [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dz)| {
+            matches!(world.get_block(x + dx, y, z + dz), block::AIR | block::CACTUS) || crate::relief::Column::of(world, x + dx, z + dz).cell().is_some_and(|top| y <= top)
+        })
+    };
     (block::is_solid(world.get_block(x, base - 1, z)) && (base + 1..=y).all(free)).then_some((base, y + 1 - base))
 }
 

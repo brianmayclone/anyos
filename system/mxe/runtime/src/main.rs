@@ -2,7 +2,8 @@
 //!
 //! `mxe-host [--argv0 NAME] PROGRAM [ARGUMENT...]`
 //!
-//! `MXE_DEBUG=1` reports loaded images and missing functions.
+//! `MXE_DEBUG=1` reports loaded images and missing functions, 2 also each file that is asked for
+//! and each message between ports. `1:60` shows after 60 seconds what every thread does.
 #![no_main]
 #![allow(clashing_extern_declarations, clippy::missing_safety_doc)]
 
@@ -14,6 +15,7 @@ mod entry;
 mod gl;
 mod place;
 mod profile;
+mod report;
 mod sys;
 mod symbols;
 
@@ -21,6 +23,7 @@ use std::ffi::{c_char, c_int, CStr, CString};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 static DEBUG: AtomicBool = AtomicBool::new(false);
+pub static NAME_FILES: AtomicBool = AtomicBool::new(false);
 
 pub fn debug() -> bool {
     DEBUG.load(Relaxed)
@@ -33,7 +36,7 @@ macro_rules! debug {
 
 /// Ends the process with a message for the user.
 pub fn fail(message: std::fmt::Arguments) -> ! {
-    eprintln!("mxe: {message}");
+    report::tell(&format!("mxe: {message}\n"));
     unsafe { libc::_exit(126) }
 }
 
@@ -55,10 +58,17 @@ unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
 }
 
 unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
-    DEBUG.store(std::env::var_os("MXE_DEBUG").is_some(), Relaxed);
+    let level = std::env::var("MXE_DEBUG").ok();
+    DEBUG.store(level.is_some(), Relaxed);
+    let (level, seconds) = level.as_deref().map_or(("", None), |l| l.split_once(':').map_or((l, None), |(l, s)| (l, s.parse().ok())));
+    NAME_FILES.store(level == "2", Relaxed);
+    report::init();
     sys::signal::report_faults();
     if DEBUG.load(Relaxed) {
         sys::signal::answer_looks();
+        if let Some(seconds) = seconds {
+            sys::signal::look_after(seconds);
+        }
     }
     profile::start();
     let mut args: Vec<&CStr> = (1..argc as usize).map(|i| CStr::from_ptr(*argv.add(i))).collect();

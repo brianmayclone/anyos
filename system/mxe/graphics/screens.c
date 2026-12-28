@@ -6,6 +6,9 @@ typedef int32_t CGError;
 enum { kCGErrorSuccess = 0, kCGErrorFailure = 1000 };
 const CFStringRef kCGDisplayStreamShowCursor = CFSTR("kCGDisplayStreamShowCursor"), kCGDisplayStreamMinimumFrameTime = CFSTR("kCGDisplayStreamMinimumFrameTime");
 CFTypeRef CGDisplayStreamCreate(uint32_t d, size_t w, size_t h, int32_t format, CFDictionaryRef p, void *handler) { return NULL; }
+const CFStringRef kCGDisplayStreamQueueDepth = CFSTR("kCGDisplayStreamQueueDepth"), kCGDisplayStreamSourceRect = CFSTR("kCGDisplayStreamSourceRect");
+CFTypeRef CGDisplayStreamCreateWithDispatchQueue(uint32_t d, size_t w, size_t h, int32_t format, CFDictionaryRef p, void *queue, void *handler) { return NULL; }
+size_t CGDisplayStreamUpdateGetDropCount(CFTypeRef u) { return 0; }
 CFRunLoopSourceRef CGDisplayStreamGetRunLoopSource(CFTypeRef s) { return NULL; }
 CGError CGDisplayStreamStart(CFTypeRef s) { return kCGErrorFailure; }
 CGError CGDisplayStreamStop(CFTypeRef s) { return kCGErrorFailure; }

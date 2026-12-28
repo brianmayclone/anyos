@@ -3,6 +3,8 @@
 
 #[path = "life/errand.rs"]
 pub mod errand;
+#[path = "life/latch.rs"]
+pub mod latch;
 #[path = "life/path.rs"]
 pub mod path;
 #[path = "life/mind.rs"]
@@ -48,7 +50,7 @@ use crate::relief::{self, Tread};
 use crate::block;
 use crate::math::*;
 use crowd::Neighbour;
-use crate::physics::Cell;
+use crate::physics::{hull, train::Seen, Cell};
 use crate::world::{World, SEA_LEVEL};
 
 const GRAVITY: f32 = 24.0;
@@ -210,6 +212,8 @@ pub enum Deed {
     Say(u32, learn::Word),
     /// An animal eats from a bale.
     Nibble(Cell),
+    /// A helper opens or shuts a door or a gate.
+    Latch(Cell, bool),
     /// Something falls to the ground.
     Drop(block::Id, V3),
     Give { person: u32, id: block::Id, count: u16 },
@@ -224,6 +228,8 @@ pub struct Life {
     /// Things that lie on the ground.
     pub litter: Vec<(block::Id, V3)>,
     pub air: wild::Air,
+    /// Vehicles on the rails, which nobody walks through.
+    pub cars: Vec<Seen>,
     /// The time when wild animals pair.
     pub spring: bool,
     /// Snow lies everywhere, and wolves come down from the hills.
@@ -247,7 +253,7 @@ const PLAYER: u32 = u32::MAX;
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), spring: false, winter: false, howled: false, night: false, trail: Vec::new(), steps: Default::default(), mercy: Default::default(), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), cars: Vec::new(), spring: false, winter: false, howled: false, night: false, trail: Vec::new(), steps: Default::default(), mercy: Default::default(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -293,6 +299,10 @@ impl Life {
                 c.age(dt, &mut deeds);
             }
             c.mind.taken = if c.mind.is_stuck() { crowd::standing(c.id, c.pos, &crowd) } else { Vec::new() };
+            // Known until the vehicles have left.
+            if c.mind.is_stuck() || !c.mind.barred.is_empty() {
+                c.mind.barred = hull::cells(&self.cars, c.pos);
+            }
             c.farm.alert = c.wary.alarm > 0.35 || c.wary.flees > 0.0 || c.wary.rage > 0.0;
             let wary = (wild::is_game(c.species) && !c.farm.kept).then(|| wild::beware(c, world, people, &self.steps, self.air, &mut deeds, dt)).flatten();
             let wish = match wary {
@@ -302,7 +312,9 @@ impl Life {
                 }
                 None => mind::think(c, world, people, &others, &mut self.village, &mut self.lore, &self.litter, dark, &mut self.random, &mut deeds, &mut fights, dt),
             };
+            latch::tend(c, world, people, &others, &mut deeds);
             c.walk(world, wish, if c.species == Species::Husk { &crowd[..creatures] } else { &crowd }, dt);
+            c.give_way(world, &self.cars, dt);
             c.tug(world, people, &mut deeds, dt);
             c.pose(dt);
         }
@@ -504,7 +516,10 @@ impl Creature {
     /// Give a helper something else to do.
     pub fn order(&mut self, order: Order) {
         self.order = order;
+        // What it has opened it still has to shut.
+        let opened = self.mind.opened;
         self.mind = mind::Mind::default();
+        self.mind.opened = opened;
     }
 
     pub fn is_down(&self) -> bool {
@@ -564,6 +579,14 @@ impl Creature {
         })
     }
 
+    /// Vehicles push whoever is in their way aside.
+    fn give_way(&mut self, world: &World, cars: &[Seen], dt: f32) {
+        let next = add(self.pos, scale(hull::meet(cars, self.pos, dt).shove, dt));
+        if next != self.pos && self.fits(world, next) {
+            self.pos = next;
+        }
+    }
+
     /// Whether a jump helps whoever ran into something: there is a step ahead
     /// with room on it. People jump where their way leads up, or when nothing
     /// else helps, not at every wall.
@@ -575,7 +598,9 @@ impl Creature {
         // Nobody hops along a fence.
         let [x, y, z] = cell(add(add(self.pos, [0.0, 0.2, 0.0]), ahead));
         let up = add(self.pos, [0.0, 1.05, 0.0]);
-        !block::is_barrier(world.get_block(x, y, z)) && self.fits(world, up) && self.fits(world, add(up, scale(ahead, 0.6)))
+        // What only touches the side is not in the way.
+        let blocked = !self.fits(world, add(self.pos, scale(ahead, 0.6)));
+        blocked && !block::is_barrier(world.get_block(x, y, z)) && self.fits(world, up) && self.fits(world, add(up, scale(ahead, 0.6)))
     }
 
     fn walk(&mut self, world: &World, wish: Wish, crowd: &[Neighbour], dt: f32) {

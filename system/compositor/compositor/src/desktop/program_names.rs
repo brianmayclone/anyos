@@ -20,7 +20,7 @@ impl ProgramNames {
         let index = match self.0.iter().position(|(known, _)| *known == process) {
             Some(index) => index,
             None => {
-                let name = icons::find_app_bundle_by_name(&process)
+                let name = icons::find_app_bundle_by_process_name(&process)
                     .map(|bundle| icons::app_bundle_name(&bundle));
                 self.0.push((process, name));
                 self.0.len() - 1

@@ -24,6 +24,10 @@ pub fn sight(set: &GameSettings) -> Option<f32> {
     set.sight.blocks()
 }
 
+pub const fn leaves() -> bool {
+    true
+}
+
 pub const fn shrunk(size: u32) -> u32 {
     size
 }

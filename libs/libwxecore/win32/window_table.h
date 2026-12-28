@@ -7,6 +7,7 @@ enum { THREADS = 128, WINDOWS = 256 };
 typedef struct {
     int min, max, pos;
     u32 page;
+    int dragged, track; // the thumb follows the pointer, and where it is
 } ScrollState;
 
 DISPATCH_IMPORT u32 __stdcall GetCurrentThreadId(void);

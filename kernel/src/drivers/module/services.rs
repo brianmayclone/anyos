@@ -56,6 +56,84 @@ pub fn lookup_own(name: &str) -> Option<u64> {
         _ => lookup(name),
     }
 }
+
+/// The only devices that drivers of a visit find, each with its windows once a
+/// driver asked for them.
+#[cfg(feature = "visit-drivers")]
+pub(super) static VISITED: Spinlock<Vec<((u8, u8, u8), [Bar; 6])>> = Spinlock::new(Vec::new());
+
+/// For drivers that came from outside, each for one device. Whatever it asks for
+/// by mistake is refused. It could still do everything on purpose, that is why
+/// it needs a signature.
+#[cfg(feature = "visit-drivers")]
+pub fn lookup_visit(name: &str) -> Option<u64> {
+    match name {
+        "ak_pci_at" => Some(anyos_visit_pci_at as *const () as u64),
+        "ak_pci_bars" => Some(visit_pci_bars as *const () as u64),
+        "ak_pci_read" => Some(visit_pci_read as *const () as u64),
+        "ak_pci_write" => Some(visit_pci_write as *const () as u64),
+        "ak_irq_open" => Some(visit_irq_open as *const () as u64),
+        "ak_map_range" => Some(visit_map_range as *const () as u64),
+        _ if super::trying::service(name) => lookup(name),
+        _ => None,
+    }
+}
+// Tells `visit_pci_at` which code has called.
+#[cfg(feature = "visit-drivers")]
+core::arch::global_asm!(
+    ".globl anyos_visit_pci_at",
+    "anyos_visit_pci_at:",
+    "mov rdx, [rsp]",
+    "jmp {}",
+    sym visit_pci_at,
+);
+#[cfg(feature = "visit-drivers")]
+extern "C" {
+    fn anyos_visit_pci_at(index: u32, out: *mut Pci) -> i32;
+}
+#[cfg(feature = "visit-drivers")]
+unsafe fn visited(p: *const Pci) -> bool {
+    VISITED.lock().iter().any(|v| v.0 == ((*p).bus, (*p).slot, (*p).function))
+}
+#[cfg(feature = "visit-drivers")]
+unsafe extern "C" fn visit_pci_at(index: u32, out: *mut Pci, caller: u64) -> i32 {
+    // Several drivers run, and each may ask at any time and in any thread.
+    let mine = super::live::name_at(caller).and_then(|name| super::trying::device_of(&name));
+    pci_at(index, out, |d| mine == Some((d.bus, d.device, d.function)))
+}
+#[cfg(feature = "visit-drivers")]
+unsafe extern "C" fn visit_pci_bars(p: *mut Pci) {
+    (*p).bar = [Bar::default(); 6];
+    if visited(p) {
+        own_pci_bars(p);
+        let at = ((*p).bus, (*p).slot, (*p).function);
+        if let Some(visited) = VISITED.lock().iter_mut().find(|v| v.0 == at) {
+            visited.1 = (*p).bar;
+        }
+    }
+}
+#[cfg(feature = "visit-drivers")]
+unsafe extern "C" fn visit_pci_read(p: *const Pci, offset: u32, width: u32, out: *mut u32) -> i32 {
+    out.write(u32::MAX);
+    if visited(p) { ak_pci_read(p, offset, width, out) } else { 0 }
+}
+/// Where the windows of the device are stays as it is.
+#[cfg(feature = "visit-drivers")]
+unsafe extern "C" fn visit_pci_write(p: *const Pci, offset: u32, width: u32, value: u32) -> i32 {
+    let windows = offset < 0x28 && offset.saturating_add(width) > 0x10 || offset < 0x34 && offset.saturating_add(width) > 0x30;
+    if visited(p) && !windows { own_pci_write(p, offset, width, value) } else { 0 }
+}
+#[cfg(feature = "visit-drivers")]
+unsafe extern "C" fn visit_irq_open(p: *const Pci, handler: Entry, arg: *mut c_void) -> i32 {
+    if visited(p) { ak_irq_open(p, handler, arg) } else { 0 }
+}
+#[cfg(feature = "visit-drivers")]
+extern "C" fn visit_map_range(address: u64, bytes: u64, caching: i32) -> *mut u8 {
+    let inside = |b: &Bar| address.checked_sub(b.address).and_then(|at| at.checked_add(bytes)).is_some_and(|end| end <= b.bytes);
+    let known = VISITED.lock().iter().any(|v| v.1.iter().any(inside));
+    if known { ak_map_range(address, bytes, caching) } else { null_mut() }
+}
+
 unsafe extern "C" fn own_pci_at(index: u32, out: *mut Pci) -> i32 {
     pci_at(index, out, |d| !super::live::occupied(d))
 }

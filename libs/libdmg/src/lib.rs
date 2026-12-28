@@ -13,6 +13,7 @@ pub mod apfs;
 pub mod archive;
 pub mod codec;
 mod decmpfs;
+pub mod folder;
 pub mod hfs;
 pub mod pkg;
 pub mod plist;

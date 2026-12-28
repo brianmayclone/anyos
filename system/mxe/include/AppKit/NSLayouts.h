@@ -94,6 +94,7 @@ typedef NS_ENUM(NSUInteger, NSControlSize) { NSControlSizeRegular, NSControlSize
 typedef NS_ENUM(NSUInteger, NSScrollerPart) { NSScrollerNoPart, NSScrollerDecrementPage, NSScrollerKnob, NSScrollerIncrementPage, NSScrollerDecrementLine, NSScrollerIncrementLine, NSScrollerKnobSlot };
 typedef NS_ENUM(NSInteger, NSScrollerStyle) { NSScrollerStyleLegacy, NSScrollerStyleOverlay };
 @interface NSScroller : NSControl
++ (CGFloat)scrollerWidth;
 @property (class, readonly) NSScrollerStyle preferredScrollerStyle;
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)s scrollerStyle:(NSScrollerStyle)t;
 @property CGFloat knobProportion; @property (readonly) NSScrollerPart hitPart;

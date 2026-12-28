@@ -147,7 +147,7 @@ def setup(args):
         guest.command("lxe ldconfig")
         guest.command("lxe run /usr/bin/fc-cache", 300)
         log = guest.command("lxe pkg install /chrome.deb", 600)
-        check(b"installed '/chrome.deb'" in log, "incomplete Chrome installation")
+        check(b"installed 'google-chrome-stable'" in log, "incomplete Chrome installation")
         guest.screenshot("installed")
     return disk
 

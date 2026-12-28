@@ -14,10 +14,8 @@ pub unsafe fn put_timeval(p: *mut u8, t: &libc::timeval) {
 fn clock(mac: c_int) -> Option<libc::clockid_t> {
     Some(match mac {
         0 => libc::CLOCK_REALTIME,
-        4 => libc::CLOCK_MONOTONIC_RAW,
-        5 => libc::CLOCK_MONOTONIC_COARSE,
-        // These count while the machine sleeps on macOS, CLOCK_UPTIME does not.
-        6 => libc::CLOCK_BOOTTIME,
+        // These count while the machine sleeps on macOS, as `mach_continuous_time` does. CLOCK_UPTIME does not.
+        4 | 5 | 6 => libc::CLOCK_BOOTTIME,
         8 | 9 => libc::CLOCK_MONOTONIC,
         12 => libc::CLOCK_PROCESS_CPUTIME_ID,
         16 => libc::CLOCK_THREAD_CPUTIME_ID,

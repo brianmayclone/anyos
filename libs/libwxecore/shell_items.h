@@ -577,6 +577,12 @@ static uint32_t API item_flags(ShellItem *self, uint32_t mask, uint32_t *out) {
     if (!out) return BAD_PTR;
     *out = mask;
     uint32_t hr = desktop_attributes(self, 0, NULL, out);
+    // The result of a save dialog names a file that does not exist yet. It
+    // is still a file of the file system, unless SFGAO_VALIDATE asks for it.
+    if (hr == 0x80070002u && !(mask & 0x01000000u)) {
+        *out = mask & item_attributes(0);
+        hr = 0;
+    }
     return hr ? hr : *out != mask;
 }
 static uint32_t API item_compare(ShellItem *self, ShellItem *other, uint32_t hints, int *order) {

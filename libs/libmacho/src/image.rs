@@ -235,7 +235,7 @@ impl<'a> Image<'a> {
     }
 
     fn segment(&mut self, c: &'a [u8]) -> Result<()> {
-        let segment = Segment {
+        let mut segment = Segment {
             name: name16(c, 8)?,
             vmaddr: le64(c, 24)?,
             vmsize: le64(c, 32)?,
@@ -245,6 +245,12 @@ impl<'a> Image<'a> {
             initprot: le32(c, 60)?,
             flags: le32(c, 68)?,
         };
+        if segment.vmsize == 0 {
+            // It takes no memory. The linker of Go keeps what debuggers read this way.
+            segment.filesize = 0;
+            self.segments.push(segment);
+            return Ok(());
+        }
         for i in 0..le32(c, 64)? as usize {
             let s = bytes(c, 72usize.checked_add(i.checked_mul(80).ok_or(Error::Range)?).ok_or(Error::Range)?, 80)?;
             let section = Section {

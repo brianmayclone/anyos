@@ -15,12 +15,24 @@ IMPORT uintptr_t DefWindowProcW(uintptr_t, unsigned, uintptr_t, uintptr_t);
 RAW_API int RegisterRawInputDevices(const ProbeRawDevice *, unsigned, unsigned);
 RAW_API unsigned GetRegisteredRawInputDevices(ProbeRawDevice *, unsigned *, unsigned);
 RAW_API unsigned GetRawInputData(uintptr_t, unsigned, void *, unsigned *, unsigned);
+RAW_API unsigned GetRawInputDeviceInfoA(uintptr_t, unsigned, void *, unsigned *);
 #undef RAW_API
 
 static unsigned raw_buttons;
+// The name of the mouse, which is device 1, as a text of bytes.
+static int raw_name_test(void) {
+    char name[96];
+    unsigned need = 0, room = sizeof name;
+    if (GetRawInputDeviceInfoA(1, 0x20000007, 0, &need) || need < 8 || need > sizeof name) return 0;
+    unsigned small = 4;
+    if (GetRawInputDeviceInfoA(1, 0x20000007, name, &small) != ~0u || small != need) return 0;
+    return GetRawInputDeviceInfoA(1, 0x20000007, name, &room) == need && name[0] == '\\' && name[4] == 'H' &&
+           name[5] == 'I' && !name[need - 1];
+}
 static int raw_registration_test(uintptr_t h, int interactive) {
     ProbeRawDevice devices[2] = {{1, 2, 0, h}, {1, 6, 0, 0}}, copy[3];
     unsigned count = 0, size = sizeof *devices;
+    if (!raw_name_test()) return 0;
     if (RegisterRawInputDevices(devices, 1, 8) || GetLastError() != 87 ||
         !RegisterRawInputDevices(devices, 2, size) || GetRegisteredRawInputDevices(0, &count, size) || count != 2)
         return 0;

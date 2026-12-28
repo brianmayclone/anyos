@@ -3,6 +3,7 @@
 // Mutations publish new snapshots to the affected document's live views.
 #include "automation.h"
 #include "xml_edit.h"
+#include "xml_address.h"
 
 extern void *malloc(size_t);
 extern void free(void *);
@@ -385,7 +386,9 @@ static u32 __stdcall save(Object *o, Variant dest) {
     DOM_ACCESS(o);
     if (dest.type != VT_BSTR)
         return dest.type == VT_UNKNOWN || dest.type == VT_DISPATCH ? UNSUPPORTED : INVALID;
-    if (!local_path(dest.string))
+    u16 room[XML_ADDRESS_LIMIT];
+    const u16 *path = xml_path(dest.string, room);
+    if (!local_path(path))
         return 0x80070005;
     if (!o->tree || !o->tree->root)
         return 0x80004005;
@@ -398,7 +401,7 @@ static u32 __stdcall save(Object *o, Variant dest) {
     u8 *buf = malloc(3 * CHUNK);
     if (!buf)
         return OOM;
-    uintptr_t file = CreateFileW(dest.string, 0x40000000, 0, NULL, 2, 0, 0);
+    uintptr_t file = CreateFileW(path, 0x40000000, 0, NULL, 2, 0, 0);
     u32 hr = 0;
     if (file == UINTPTR_MAX) {
         hr = io_error();
@@ -448,8 +451,11 @@ static u32 reload(Object *o, const void *s, u32 size, int kind, Bool *ok) {
     o->tree = NULL;
     *o->error = (XmlError){0};
     o->ready = 4;
-    if (kind == FROM_FILE)
+    u16 room[XML_ADDRESS_LIMIT];
+    if (kind == FROM_FILE) {
+        s = xml_path(s, room);
         o->tree = read_local(o, s);
+    }
     else if (kind == FROM_BYTES)
         o->tree = xml_parse_file(s, size, o->preserve, o->error);
     else if (SysStringByteLen(s) & 1)

@@ -43,6 +43,16 @@ pub(crate) fn deliver(frame: &mut InterruptFrame, vector: u64, address: u64) -> 
     done
 }
 
+/// The current thread ends its process with an exception that nobody handled.
+pub(crate) fn crashed() {
+    if let Some(guard) = current() {
+        match guard.code.load(Ordering::Acquire) {
+            0 => {}
+            code => super::handles::record_exit(code),
+        }
+    }
+}
+
 fn prepare(frame: &mut InterruptFrame, vector: u64, address: u64) -> Option<()> {
     let (mut code, back, count, args) = describe(vector, frame.err_code, address)?;
     let guard = current()?;
@@ -55,6 +65,7 @@ fn prepare(frame: &mut InterruptFrame, vector: u64, address: u64) -> Option<()> 
     } else if vector == 14 && frame.err_code & 1 == 0 && crate::memory::vma::lazy_files::allowed(address) {
         code = IN_PAGE_ERROR;
     }
+    guard.code.store(code, Ordering::Release);
     report(code, ip, args);
     let flags = frame.rflags & if vector == 1 { !0x100 } else { u64::MAX };
     if guard.compat {

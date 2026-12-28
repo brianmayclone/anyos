@@ -249,6 +249,8 @@ struct Display {
     keys: buttons::Keys,
     activating_key: Option<u8>,
     passive_active: bool,
+    /// The way of the first pressed button until all are up.
+    press: Option<xi::Route>,
     confine: u32,
     freeze: buttons::Freeze,
     replay: Option<(u32, u32)>,
@@ -860,6 +862,7 @@ impl Display {
                 if kind == 2 && self.state.suppress_repeat(detail) {
                     continue;
                 }
+                let mut by_xi = false;
                 if matches!(kind, 2..=6) {
                     let target = if kind < 4 { self.focus.map_or(top, |f| f.0) } else { top };
                     let seq = SEQUENCE.load(Ordering::Relaxed);
@@ -897,8 +900,57 @@ impl Display {
                             }
                         }
                     }
-                    if let Some(e) = self.xi.event(&self.tree, seq, now, target, kind, detail, root, state) {
-                        send(fd, &e)?;
+                    if kind == 4 && self.pointer_grab.is_none() {
+                        let mut path = alloc::vec![ROOT, top];
+                        let (mut current, mut cx, mut cy) = (top, x, y);
+                        loop {
+                            let child = self.tree.translate(current, current, cx, cy)?.0;
+                            if child == 0 { break; }
+                            path.push(child);
+                            let s = self.tree.get(child)?;
+                            (current, cx, cy) = (child, cx - s.x, cy - s.y);
+                        }
+                        // ReplayPointer must not retrigger the same passive
+                        // grab, nor grabs belonging to its ancestors.
+                        let start = self.replay.take().filter(|r| r.0 == top)
+                            .and_then(|r| path.iter().position(|w| *w == r.1)).map_or(0, |i| i + 1);
+                        if let Some((win, mask, owner, sync, confine)) =
+                            self.buttons.activate(path.into_iter().skip(start), detail, state)
+                                .filter(|binding| binding.4 == 0 ||
+                                    self.tree.pointer_bounds(binding.4, self.desktop.screen).is_some())
+                        {
+                            self.pointer_grab = Some((win, mask, owner));
+                            self.passive_active = true;
+                            self.confine = confine;
+                            self.freeze.begin(sync, top, event);
+                        }
+                    }
+                    if kind < 4 {
+                        if let Some(e) = self.xi.event(&self.tree, seq, now, target, kind, detail, root, state) {
+                            send(fd, &e)?;
+                        }
+                    } else {
+                        let at = match crossing::window_at(&self.tree, top, (x, y)) {
+                            ROOT => top,
+                            win => win,
+                        };
+                        let first = kind == 4 && self.pointer.2 & 0x1f00 == 0;
+                        self.press = self.press.filter(|p| !first && p.alive(&self.tree));
+                        let grab = self.pointer_grab.map(|g| g.2);
+                        let route = self.xi.route(&self.tree, at, kind, mask, grab, self.press);
+                        if self.xi.grabbed() || grab.is_some() {
+                            self.press = None;
+                        } else if first {
+                            self.press = route;
+                        }
+                        if let Some(xi::Route::Xi(win, selected)) = route {
+                            by_xi = true;
+                            if let Some(e) = self.xi.event_on(&self.tree, seq, now, win, kind,
+                                detail, root, state, Some((win, selected)))
+                            {
+                                send(fd, &e)?;
+                            }
+                        }
                     }
                 }
                 let mut key_grab = self.keyboard_grab;
@@ -939,31 +991,6 @@ impl Display {
                         }
                     }
                 }
-                if kind == 4 && self.pointer_grab.is_none() {
-                    let mut path = alloc::vec![ROOT, top];
-                    let (mut current, mut cx, mut cy) = (top, x, y);
-                    loop {
-                        let child = self.tree.translate(current, current, cx, cy)?.0;
-                        if child == 0 { break; }
-                        path.push(child);
-                        let s = self.tree.get(child)?;
-                        (current, cx, cy) = (child, cx - s.x, cy - s.y);
-                    }
-                    // ReplayPointer must not retrigger the same passive
-                    // grab, nor grabs belonging to its ancestors.
-                    let start = self.replay.take().filter(|r| r.0 == top)
-                        .and_then(|r| path.iter().position(|w| *w == r.1)).map_or(0, |i| i + 1);
-                    if let Some((win, mask, owner, sync, confine)) =
-                        self.buttons.activate(path.into_iter().skip(start), detail, state)
-                            .filter(|binding| binding.4 == 0 ||
-                                self.tree.pointer_bounds(binding.4, self.desktop.screen).is_some())
-                    {
-                        self.pointer_grab = Some((win, mask, owner));
-                        self.passive_active = true;
-                        self.confine = confine;
-                        self.freeze.begin(sync, top, event);
-                    }
-                }
                 // Route the final release through the grab, then restore
                 // ordinary dispatch even when the event is filtered out.
                 let grab_for_event = self.pointer_grab;
@@ -991,6 +1018,12 @@ impl Display {
                         self.freeze = Default::default();
                         self.pointer_grab = None;
                         self.pointer_offset = (0, 0);
+                    }
+                    if self.pointer.2 & 0x1f00 == 0 {
+                        self.press = None;
+                    }
+                    if by_xi {
+                        continue;
                     }
                     if let Some((xid, selected, false)) = grab_for_event {
                         if selected as u32 & mask != 0 {
@@ -1072,6 +1105,7 @@ impl Display {
     }
 
     fn release_pointer(&mut self) {
+        self.press = None;
         self.freeze = Default::default();
         self.passive_active = false;
         self.confine = 0;

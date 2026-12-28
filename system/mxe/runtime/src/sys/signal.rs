@@ -8,11 +8,11 @@ mod native;
 #[cfg(target_arch = "aarch64")]
 use native::{fault, raise_native};
 #[cfg(target_arch = "aarch64")]
-pub use native::answer_looks;
+pub use native::{answer_looks, look_after};
 #[cfg(target_arch = "x86_64")]
 mod translated;
 #[cfg(target_arch = "x86_64")]
-pub use translated::{begin_handler, deliver_waiting, end_by_fault, end_handler, waiting, Fault};
+pub use translated::{begin_handler, deliver_waiting, each_waiting, end_by_fault, end_handler, look_after, other_stack, waiting, Fault};
 #[cfg(target_arch = "x86_64")]
 use translated::{look, run_translated, FAULT, STACK, WAITING};
 
@@ -115,10 +115,19 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         }
         return;
     }
-    #[cfg(target_arch = "x86_64")]
-    if own_fault && crate::arm64::active() && crate::debug() {
-        let registers = (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
-        crate::arm64::report_host(linux, (*info).si_addr() as usize, registers[libc::REG_RIP as usize] as usize, registers[libc::REG_RSP as usize] as usize);
+    if own_fault && crate::debug() {
+        let interrupted = &*(context as *mut libc::ucontext_t);
+        let address = (*info).si_addr() as usize;
+        if crate::arm64::active() {
+            #[cfg(target_arch = "x86_64")]
+            {
+                let registers = &interrupted.uc_mcontext.gregs;
+                crate::arm64::report_host(linux, address, registers[libc::REG_RIP as usize] as usize, registers[libc::REG_RSP as usize] as usize);
+            }
+        } else {
+            eprintln!("mxe: signal {linux} at address {address:#x}");
+            super::extra::tell_calls_from("signal", &Link::native(interrupted).frame);
+        }
     }
     #[cfg(target_arch = "x86_64")]
     if crate::arm64::active() && crate::arm64::interrupt() {
@@ -186,6 +195,7 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         // Exception state (16 bytes), thread state, floating-point state.
         let mut machine = [0u64; 2 + 21 + 66];
         let m = machine.as_mut_ptr() as *mut u8;
+        let link = Link::native(context);
         let registers = &mut context.uc_mcontext.gregs;
         put(m, 0, registers[libc::REG_TRAPNO as usize] as u16);
         put(m, 4, registers[libc::REG_ERR as usize] as u32);
@@ -204,8 +214,8 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         put(u, 48, m as usize);
 
         if action.flags.load(Relaxed) & SIGINFO != 0 {
-            let f: unsafe extern "C" fn(c_int, *mut u8, *mut u8) = std::mem::transmute(handler);
-            f(signal, i, u);
+            let f: Handler = std::mem::transmute(handler);
+            mxe_run_handler(f, signal, i, u, &link);
             // The handler may continue somewhere else.
             for (slot, register) in REGISTERS {
                 registers[register as usize] = std::ptr::read_volatile(&machine[2 + slot]) as i64;
@@ -215,12 +225,60 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
                 context.uc_sigmask = set_to_linux(new_mask);
             }
         } else {
-            let f: unsafe extern "C" fn(c_int) = std::mem::transmute(handler);
-            f(signal);
+            let f: Handler = std::mem::transmute(handler);
+            mxe_run_handler(f, signal, i, u, &link);
         }
     }
     *libc::__errno_location() = saved;
 }
+
+type Handler = unsafe extern "C" fn(c_int, *mut u8, *mut u8);
+/// Joins the calls of a handler with those that the signal interrupted, so that
+/// a program can tell where it failed. `frame` looks like the start of a function.
+#[repr(C)]
+pub struct Link {
+    mark: usize,
+    sp: usize,
+    pub frame: [usize; 2],
+}
+const MARK: usize = 0x4d58_4520_5349_474e;
+impl Link {
+    /// Stack pointer, frame and address of the interrupted code.
+    pub fn new(sp: usize, frame: usize, ip: usize) -> Link {
+        Link { mark: MARK, sp, frame: [frame, ip] }
+    }
+    #[cfg(target_arch = "x86_64")]
+    fn native(context: &libc::ucontext_t) -> Link {
+        let at = |register: c_int| context.uc_mcontext.gregs[register as usize] as usize;
+        Link::new(at(libc::REG_RSP), at(libc::REG_RBP), at(libc::REG_RIP))
+    }
+    #[cfg(target_arch = "aarch64")]
+    fn native(context: &libc::ucontext_t) -> Link {
+        let m = &context.uc_mcontext;
+        Link::new(m.sp as usize, m.regs[29] as usize, m.pc as usize)
+    }
+}
+/// The stack pointer of the interrupted code, if `frame` belongs to a `Link`.
+pub unsafe fn interrupted(frame: *const usize) -> Option<usize> {
+    (*frame.sub(2) == MARK).then(|| *frame.sub(1))
+}
+extern "C" {
+    fn mxe_run_handler(f: Handler, signal: c_int, info: *mut u8, context: *mut u8, link: *const Link);
+}
+#[cfg(target_arch = "x86_64")]
+std::arch::global_asm!(
+    ".globl mxe_run_handler",
+    "mxe_run_handler:",
+    "push rbp",
+    "mov rax, rdi",
+    "mov edi, esi",
+    "mov rsi, rdx",
+    "mov rdx, rcx",
+    "lea rbp, [r8 + 16]",
+    "call rax",
+    "pop rbp",
+    "ret",
+);
 
 const FAULTS: [c_int; 5] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE, libc::SIGTRAP];
 
@@ -230,6 +288,14 @@ unsafe fn end_by(linux: c_int) {
         eprintln!("mxe: nobody took care of signal {linux}");
     }
     libc::signal(linux, libc::SIG_DFL);
+}
+/// The memory around an address: the area with it, and those next to it.
+fn around(address: usize) -> String {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    let end = |line: &str| line.split(['-', ' ']).nth(1).and_then(|n| usize::from_str_radix(n, 16).ok()).unwrap_or(0);
+    let lines: Vec<&str> = maps.lines().collect();
+    let at = lines.partition_point(|line| end(line) <= address);
+    lines[at.saturating_sub(2).min(lines.len())..(at + 2).min(lines.len())].iter().map(|line| format!("mxe:   memory {line}\n")).collect::<String>() + &super::areas::about(address)
 }
 /// Catches the faults of a program that has no handlers for them.
 pub fn catch_faults() {
@@ -310,6 +376,35 @@ pub fn answer_looks() {
         libc::sigaction(libc::SIGPWR, &action, std::ptr::null_mut());
     }
 }
+/// Two words of the own memory, if they can be read.
+unsafe fn two_words(at: usize) -> Option<[usize; 2]> {
+    let mut words = [0usize; 2];
+    let here = libc::iovec { iov_base: words.as_mut_ptr().cast(), iov_len: 16 };
+    let there = libc::iovec { iov_base: at as *mut c_void, iov_len: 16 };
+    (libc::process_vm_readv(libc::getpid(), &here, 1, &there, 1, 0) == 16).then_some(words)
+}
+#[cfg(target_arch = "x86_64")]
+/// What the functions of Intel code return to, the last one first. The stack may be damaged.
+unsafe fn native_calls(registers: &[i64]) -> String {
+    let show = |back: usize| format!("mxe:   called from {}\n", crate::arm64::place(back));
+    let mut text = String::new();
+    // A function that has no frame yet, such as a leaf, returns to what lies on top.
+    if let Some([top, _]) = two_words(registers[libc::REG_RSP as usize] as usize) {
+        if crate::dyld::describe(top).is_some() {
+            text += &show(top);
+        }
+    }
+    let mut frame = registers[libc::REG_RBP as usize] as usize;
+    for _ in 0..40 {
+        let Some([next, back]) = two_words(frame).filter(|words| words[1] != 0) else { break };
+        text += &show(back);
+        if next <= frame {
+            break;
+        }
+        frame = next;
+    }
+    text
+}
 #[cfg(target_arch = "x86_64")]
 unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     if (*info).si_code > 0 && crate::arm64::active() && crate::arm64::tags::handled(linux, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs) {
@@ -325,8 +420,12 @@ unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *m
         FAULT.set(Some(Fault { signal: number(linux), code: (*info).si_code, address, write }));
         return;
     }
-    eprintln!("mxe: the program was stopped by signal {linux} at address {address:#x} in {}", crate::arm64::place(ip as usize));
-    crate::arm64::report();
+    crate::report::tell(&format!("mxe: the program was stopped by signal {linux} at address {address:#x} in {}\n", crate::arm64::place(ip as usize)));
+    if crate::arm64::active() {
+        crate::arm64::report();
+    } else {
+        crate::report::tell(&native_calls(registers));
+    }
     // The instruction runs again and ends the process.
     libc::signal(linux, libc::SIG_DFL);
 }
@@ -465,7 +564,9 @@ pub unsafe extern "C" fn sigaltstack(new: *const u8, old: *mut u8) -> c_int {
         if !old.is_null() {
             put(old, 0, start);
             put(old, 8, size);
-            put(old, 16, if size == 0 { DISABLE } else { 0 });
+            // 1: a handler runs on it right now.
+            let used = (start..start + size).contains(&(crate::arm64::registers()[31] as usize));
+            put(old, 16, if size == 0 { DISABLE } else { used as i32 });
         }
         return 0;
     }

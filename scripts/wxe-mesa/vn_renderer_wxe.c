@@ -6,7 +6,7 @@
 // The renderer token is scoped to the calling address space. Each instance
 // needs its own host Venus namespace even when both use the same GPU.
 typedef uintptr_t (*instance_fn)(uintptr_t, uintptr_t, uintptr_t, unsigned, unsigned);
-enum { WXE_VN_OPEN, WXE_VN_CLOSE, WXE_VN_MAP, WXE_VN_CONTROL, WXE_VN_MEMORY, WXE_VN_EXPORT_MEMORY, WXE_VN_IMPORT_MEMORY };
+enum { WXE_VN_OPEN, WXE_VN_CLOSE, WXE_VN_MAP, WXE_VN_CONTROL, WXE_VN_MEMORY, WXE_VN_EXPORT_MEMORY, WXE_VN_IMPORT_MEMORY, WXE_VN_FREE = 8 };
 struct wxe_renderer {
     struct vn_renderer base;
     struct vn_renderer_shmem_cache cache;
@@ -21,8 +21,7 @@ unsigned wxe_import_resource(struct vn_renderer *r, HANDLE handle, uint64_t byte
     return w->call((uintptr_t)handle, bytes, (uintptr_t)addr, w->context, WXE_VN_IMPORT_MEMORY);
 }
 
-// Mapping lifetime is tied to the owning process. Reuse command and reply
-// storage only after the last in-flight Venus reference has been dropped.
+// Reuse command and reply storage only after the last in-flight Venus reference has been dropped.
 // Device-memory objects and shared handles never enter this renderer cache.
 static struct vn_renderer_shmem *wxe_create(struct vn_renderer *r, size_t size) {
     if (!size || size > 4194304)
@@ -45,7 +44,15 @@ static struct vn_renderer_shmem *wxe_create(struct vn_renderer *r, size_t size) 
     m->refcount = VN_REFCOUNT_INIT(1);
     return m;
 }
-static void wxe_discard(struct vn_renderer *r, struct vn_renderer_shmem *m) { free(m); }
+// If the kernel refuses this, the mapping stays until the program ends.
+static void wxe_give_back(struct vn_renderer *r, void *at, unsigned resource) {
+    struct wxe_renderer *w = (struct wxe_renderer *)r;
+    w->call((uintptr_t)at, resource, 0, w->context, WXE_VN_FREE);
+}
+static void wxe_discard(struct vn_renderer *r, struct vn_renderer_shmem *m) {
+    wxe_give_back(r, m->mmap_ptr, m->res_id);
+    free(m);
+}
 static void wxe_free(struct vn_renderer *r, struct vn_renderer_shmem *m) {
     if (!vn_renderer_shmem_cache_add(&((struct wxe_renderer *)r)->cache, m))
         wxe_discard(r, m);
@@ -71,6 +78,7 @@ static VkResult wxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_objec
     } else {
         bo->mmap_ptr = (void *)w->call(size, (uintptr_t)&bo->res_id, id, w->context, WXE_VN_MEMORY);
     }
+    bo->own = !handles;
     if (!bo->res_id || (mapped && !bo->mmap_ptr)) {
         if (bo->shared)
             CloseHandle(bo->shared);
@@ -83,6 +91,9 @@ static VkResult wxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_objec
 static bool wxe_bo_destroy(struct vn_renderer *r, struct vn_renderer_bo *bo) {
     if (bo->shared)
         CloseHandle(bo->shared);
+    // Memory from a handle has one mapping for all instances of the program.
+    if (bo->own)
+        wxe_give_back(r, bo->mmap_ptr, bo->res_id);
     free(bo);
     return true;
 }
@@ -146,7 +157,9 @@ VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCal
     r->info.vk_ext_command_serialization_spec_version = data[2];
     r->info.vk_mesa_venus_protocol_spec_version = data[3];
     memcpy(r->info.vk_extension_mask, data + 5, 128);
-    r->info.has_dma_buf_import =
+    // The graphics service shares no memory between programs. The kernel marks
+    // its instances with the highest bit.
+    r->info.has_dma_buf_import = !(w->context >> 31) &&
         GetProcAddress(h, "WxeVenusExport") && GetProcAddress(h, "WxeVenusImport");
     r->info.has_win32_binary = GetProcAddress(h, "WxeVenusSemaphore") != NULL;
     r->info.max_timeline_count = 64;

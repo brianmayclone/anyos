@@ -279,7 +279,7 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
         let devices = if preserve {
             // The firmware setup already delivers translated keys.
             // Leave both clocks and scanning untouched.
-            Some(drivers::input::ps2::Devices { keyboard: true, mouse: None })
+            Some(drivers::input::ps2::Devices { keyboard: true, mouse: None, pad: None, answers: [None; 2] })
         } else if handoff {
             serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX first)");
             drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |stage| {
@@ -305,8 +305,12 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
             }
             if let Some(id) = devices.mouse {
                 drivers::input::mouse::set_device_id(id);
+                drivers::input::mouse::set_pad(devices.pad);
                 mouse = mouse_registered;
                 serial_println!("[BOOT] PS/2 mouse initialized (IRQ12 registered={})", mouse);
+                if cfg!(feature = "ps2-synaptics") {
+                    serial_println!("[BOOT] PS/2 mouse {} answers {:02x?}", id, devices.answers);
+                }
             } else {
                 serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
             }
@@ -377,6 +381,7 @@ pub(crate) fn wake_legacy_input() {
     };
     if let Some(id) = devices.mouse {
         drivers::input::mouse::set_device_id(id);
+        drivers::input::mouse::set_pad(devices.pad);
     }
     drivers::input::legacy::enable(devices.keyboard, devices.mouse.is_some());
     if devices.keyboard {

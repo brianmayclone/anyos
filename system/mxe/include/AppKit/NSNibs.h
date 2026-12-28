@@ -84,11 +84,32 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @property BOOL drawsBackground;
 @end
 @interface NSButtonCell : NSActionCell
+@property NSCellImagePosition imagePosition;
+@property NSUInteger bezelStyle;
+@property (nullable, strong) NSImage *alternateImage;
+- (void)setButtonType:(NSButtonType)t;
 @property (copy, nullable) NSString *keyEquivalent;
 @end
 @interface NSPopUpButtonCell : NSButtonCell
 @property (nullable, strong) NSMenuItem *menuItem;
 @property BOOL usesItemFromMenu;
+@end
+@interface NSPopUpButtonCell (NSChoosing)
+@property BOOL pullsDown;
+- (instancetype)initTextCell:(NSString *)s pullsDown:(BOOL)y;
+- (void)addItemWithTitle:(NSString *)t; - (void)addItemsWithTitles:(NSArray *)a;
+- (void)insertItemWithTitle:(NSString *)t atIndex:(NSInteger)i;
+- (void)removeItemAtIndex:(NSInteger)i; - (void)removeItemWithTitle:(NSString *)t; - (void)removeAllItems;
+@property (readonly) NSInteger numberOfItems, indexOfSelectedItem;
+@property (readonly, copy) NSArray *itemArray, *itemTitles;
+@property (nullable, readonly, strong) NSMenuItem *selectedItem, *lastItem;
+@property (nullable, readonly, copy) NSString *titleOfSelectedItem;
+- (nullable NSMenuItem *)itemAtIndex:(NSInteger)i; - (nullable NSString *)itemTitleAtIndex:(NSInteger)i; - (nullable NSMenuItem *)itemWithTitle:(NSString *)t;
+- (NSInteger)indexOfItem:(NSMenuItem *)i; - (NSInteger)indexOfItemWithTitle:(NSString *)t; - (NSInteger)indexOfItemWithTag:(NSInteger)t; - (NSInteger)indexOfItemWithRepresentedObject:(nullable id)o;
+- (void)selectItem:(nullable NSMenuItem *)i; - (void)selectItemAtIndex:(NSInteger)i; - (void)selectItemWithTitle:(NSString *)t; - (BOOL)selectItemWithTag:(NSInteger)t;
+- (void)synchronizeTitleAndSelectedItem;
+- (void)attachPopUpWithFrame:(NSRect)r inView:(NSView *)v; - (void)dismissPopUp;
+- (void)performClickWithFrame:(NSRect)r inView:(NSView *)v;
 @end
 @interface NSSliderCell : NSActionCell
 @property double minValue, maxValue;
@@ -111,8 +132,9 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 - (void)drawBezelWithFrame:(NSRect)r inView:(nullable NSView *)v;
 @end
 @interface NSControl (NSCells)
+@property (strong, nullable) NSFormatter *formatter;
 @property (strong, nullable) NSCell *cell;
-+ (nullable Class)cellClass;
++ (nullable Class)cellClass; + (void)setCellClass:(nullable Class)c;
 @end
 
 @interface NSStepper : NSControl

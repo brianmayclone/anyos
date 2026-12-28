@@ -523,6 +523,19 @@ static int save_test(Dom *doc) {
     Value dest = {.type = 8, .s = SysAllocString(path)}, result;
     Dom *list;
     U count;
+    // A file is also named by its address, with either kind of slashes.
+    for (int form = 0; form < 3; ++form) {
+        static const W *const schemes[] = {L"file:///", L"file:\\\\", L"file://"};
+        W address[280];
+        U n = 0;
+        for (const W *c = schemes[form]; *c; ++c) address[n++] = *c;
+        for (const W *c = path; *c; ++c) address[n++] = *c == '\\' && !form ? '/' : *c;
+        address[n] = 0;
+        Value named = {.type = 8, .s = SysAllocString(address)};
+        const int kept = !save(doc, named) && load_is(doc, address, 1);
+        VariantClear(&named);
+        if (!kept) return 240 + form;
+    }
     // Persist the multi-chunk result from append_many, then overwrite the
     // same file with shorter documents to check truncation and encoding.
     if (save(doc, dest) || !load_is(doc, path, 1) ||

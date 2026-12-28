@@ -2210,6 +2210,79 @@ mod buttons;
 #[path = "../../bin/lxegui/src/x11/xi.rs"]
 mod xi;
 
+/// Two windows, the inner one with the given core events. XInput2 selects
+/// presses, releases and movement of the pointer in `selected`.
+fn pointer_windows(selected: &[u32], core: u32) -> (Drawables, xi::Input) {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 100, 50)).unwrap();
+    tree.create(&window(5, 4, 20, 10)).unwrap();
+    for win in [4, 5] {
+        tree.get_mut(win).unwrap().mapped = true;
+    }
+    tree.get_mut(4).unwrap().events = 0x4c;
+    tree.get_mut(5).unwrap().events = core;
+    let mut input = xi::Input::default();
+    for &win in selected {
+        select_pointer(&tree, &mut input, win, 0b1110000);
+    }
+    (tree, input)
+}
+
+fn select_pointer(tree: &Drawables, input: &mut xi::Input, win: u32, events: u32) {
+    let mut select = req(xi::OPCODE, 46, 20);
+    put32(&mut select, 4, win);
+    put16(&mut select, 8, 1);
+    put16(&mut select, 12, 1);
+    put16(&mut select, 14, 1);
+    put32(&mut select, 16, events);
+    assert!(input.request(1, &select, tree, (0, 0, 0), 0, 4).is_none());
+}
+
+#[test]
+fn a_click_takes_xinput2_or_the_core_protocol_but_never_both() {
+    use xi::Route::{Core, Xi};
+    const PRESS: u32 = 1 << 2;
+    let outer = Some(Xi(4, 0b1110000));
+    // The same window selected both: a second click would close a menu again.
+    let (tree, input) = pointer_windows(&[4], 0);
+    assert_eq!(input.route(&tree, 4, 4, PRESS, None, None), outer);
+    assert_eq!(input.route(&tree, 5, 4, PRESS, None, None), outer);
+    // The inner window comes first, whichever protocol it uses.
+    let (tree, input) = pointer_windows(&[4], PRESS);
+    assert_eq!(input.route(&tree, 5, 4, PRESS, None, None), Some(Core));
+    let (tree, input) = pointer_windows(&[4, 5], PRESS);
+    assert_eq!(input.route(&tree, 5, 4, PRESS, None, None), Some(Xi(5, 0b1110000)));
+    // Programs without XInput2 keep the core events.
+    let (tree, input) = pointer_windows(&[], 0);
+    assert_eq!(input.route(&tree, 5, 4, PRESS, None, None), Some(Core));
+    // A core grab takes everything, with owner_events only what is left over.
+    let (tree, input) = pointer_windows(&[4], 0);
+    assert_eq!(input.route(&tree, 4, 4, PRESS, Some(false), None), Some(Core));
+    assert_eq!(input.route(&tree, 4, 4, PRESS, Some(true), None), outer);
+}
+
+#[test]
+fn a_release_goes_the_way_of_its_press() {
+    const RELEASE: u32 = 1 << 3;
+    let (mut tree, mut input) = pointer_windows(&[4], 0);
+    let press = input.route(&tree, 4, 4, 1 << 2, None, None);
+    let Some(xi::Route::Xi(win, events)) = press else { panic!() };
+    // The program changes its selection while the button is down.
+    select_pointer(&tree, &mut input, 4, 0);
+    assert_eq!(input.route(&tree, 4, 5, RELEASE, None, press), press);
+    let event = input.event_on(&tree, 1, 0, win, 5, 1, (3, 3), 0x100, Some((win, events))).unwrap();
+    assert_eq!((word(&event, 8), id(&event, 24)), (5, 4));
+    // A menu that closes while the button is down releases the pointer.
+    assert!(press.unwrap().alive(&tree));
+    tree.get_mut(4).unwrap().mapped = false;
+    assert!(!press.unwrap().alive(&tree));
+    tree.get_mut(4).unwrap().mapped = true;
+    let press = input.route(&tree, 4, 4, 1 << 2, None, None);
+    assert_eq!(press, Some(xi::Route::Core));
+    select_pointer(&tree, &mut input, 4, 0b1110000);
+    assert_eq!(input.route(&tree, 4, 5, RELEASE, None, press), press);
+}
+
 #[test]
 fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
     let mut buttons = buttons::Buttons::default();

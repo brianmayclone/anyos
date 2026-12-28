@@ -226,6 +226,10 @@ static void flood() {
   std::vector<std::thread> senders;
   for (int s : kinds) senders.emplace_back([s] { for (int i = 0; i < 20000; i++) pthread_kill(waiting, s); });
   for (auto& s : senders) s.join();
+  for (int i = 0; answered <= 100 && i < 100000; i++) {
+    for (int s : kinds) pthread_kill(waiting, s);
+    usleep(100);
+  }
   done = true;
   busy.join();
   CHECK(answered > 100 && calls > 0);
@@ -295,6 +299,112 @@ static void interrupted() {
   sigaction(SIGURG, &before, nullptr);
 }
 
+// A handler that changes code while the thread that it interrupts does so too.
+// Both need the same locks. Go does this at every start.
+static void* changed[2];
+static void on_change(int) {
+  mprotect(changed[1], 4096, PROT_READ | PROT_EXEC);
+  mprotect(changed[1], 4096, PROT_READ | PROT_WRITE);
+  answered++;
+}
+
+static void changes() {
+  struct sigaction a{}, before;
+  a.sa_handler = on_change;
+  a.sa_flags = SA_RESTART;
+  CHECK(!sigaction(SIGURG, &a, &before));
+  for (void*& p : changed) p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  answered = 0;
+  std::atomic<bool> done{false};
+  std::atomic<long> rounds{0};
+  std::thread busy([&] {
+    waiting = pthread_self();
+    sem_post(&ready);
+    for (; !done; rounds++) {
+      mprotect(changed[0], 4096, PROT_READ | PROT_EXEC);
+      mprotect(changed[0], 4096, PROT_READ | PROT_WRITE);
+    }
+  });
+  sem_wait(&ready);
+  // On a busy computer several signals become one.
+  for (int i = 0; i < 40000 || (answered <= 100 && i < 4000000); i++) {
+    const long last = rounds;
+    pthread_kill(waiting, SIGURG);
+    if (i % 1000) continue;
+    for (int j = 0; j < 3000 && rounds == last; j++) usleep(1000);
+    if (rounds == last) {
+      printf("the thread waits for itself\n");
+      _exit(1);
+    }
+  }
+  done = true;
+  busy.join();
+  CHECK(answered > 100);
+  for (void* p : changed) munmap(p, 4096);
+  sigaction(SIGURG, &before, nullptr);
+}
+
+#ifdef __aarch64__
+// A handler whose code is new every time, while the thread that it interrupts
+// takes and returns memory. Translating needs memory, too.
+static uint32_t* fresh;
+static std::atomic<int> wrong;
+static void on_fresh(int) {
+  static int n;
+  const int value = ++n & 0xffff;
+  fresh[0] = 0x52800000 | value << 5;  // mov w0, value
+  fresh[1] = 0xd65f03c0;               // ret
+  __builtin___clear_cache((char*)fresh, (char*)(fresh + 2));
+  if (((int (*)())fresh)() != value) wrong++;
+  answered++;
+}
+
+static void memory() {
+  struct sigaction a{}, before;
+  a.sa_handler = on_fresh;
+  a.sa_flags = SA_RESTART;
+  CHECK(!sigaction(SIGURG, &a, &before));
+  fresh = (uint32_t*)mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(fresh != MAP_FAILED);
+  answered = 0;
+  std::atomic<bool> done{false};
+  std::atomic<long> rounds{0};
+  std::thread busy([&] {
+    waiting = pthread_self();
+    sem_post(&ready);
+    void* kept[64] = {};
+    for (unsigned i = 0; !done; i++, rounds++) {
+      void*& p = kept[i * 7 % 64];
+      free(p);
+      const size_t size = 16 + i * 37 % 3000;
+      p = i % 3 ? malloc(size) : calloc(1, size);
+      memset(p, 0x5a, size);
+    }
+    for (void* p : kept) free(p);
+  });
+  sem_wait(&ready);
+  for (int i = 0; i < 30000 || (answered <= 1000 && i < 600000); i++) {
+    const long last = rounds;
+    pthread_kill(waiting, SIGURG);
+    usleep(20);
+    if (i % 1000) continue;
+    for (int j = 0; j < 3000 && rounds == last; j++) usleep(1000);
+    if (rounds == last) {
+      printf("the thread waits for memory\n");
+      _exit(1);
+    }
+  }
+  done = true;
+  busy.join();
+  CHECK(answered > 1000);
+  CHECK(!wrong);
+  munmap(fresh, 4096);
+  sigaction(SIGURG, &before, nullptr);
+}
+#else
+static void memory() {}
+#endif
+
 static void signals() {
   struct sigaction a{};
   a.sa_handler = on_signal;
@@ -326,6 +436,8 @@ static void signals() {
   blocked.join();
   CHECK(blocked_handled == 1);
   flood();
+  changes();
+  memory();
   interrupted();
 }
 

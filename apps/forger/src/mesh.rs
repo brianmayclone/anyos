@@ -45,6 +45,8 @@ mod roofs;
 pub mod ground;
 #[path = "mesh/cells.rs"]
 mod cells;
+#[path = "mesh/foliage.rs"]
+pub mod foliage;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/shelter.rs"]
@@ -189,7 +191,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[idx] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 0).then(|| plants.scan(world, wx, wy, wz, 0)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 0).then(|| plants.scan(world, wx, wy, wz, 0)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
                 if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
                     torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
                 }
@@ -207,7 +209,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if block::fuel(id).is_some_and(|n| n > 0) {
                     torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
                 }
-                mask_b[idx] = cells.may_show(wx, wy, wz, 1).then(|| plants.scan(world, wx, wy, wz, 1)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 1).then(|| plants.scan(world, wx, wy, wz, 1)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -280,8 +282,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -336,8 +338,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -495,8 +497,9 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
 
     let (dx, dy, dz) = FACE_DIRS[face];
     let neighbor = world.seen(wx + dx, wy + dy, wz + dz);
-    // Land sinks around a trunk and leaves the side of its foot open.
-    let bared = || id == block::WOOD_LOG && face >= 2 && crate::relief::Column::of(world, wx + dx, wz + dz).cell() == Some(wy);
+    // Land sinks around a trunk and leaves the side of its foot open, and a
+    // crown that lies on a slope.
+    let bared = || (id == block::WOOD_LOG && face >= 2 || block::is_leaves(id) && face != 0) && crate::relief::Column::of(world, wx + dx, wz + dz).cell() == Some(wy + dy);
     if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor) && !bared() || block::is_glass(id) && block::is_glass(neighbor)) {
         return None;
     }

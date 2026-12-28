@@ -20,6 +20,7 @@
 #include <net/if.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <libproc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,11 +34,16 @@ static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
 /* The beginning of FILE as programs know it. */
-struct stream { unsigned char *p; int r, w; short flags, file; unsigned char *base; int size, lbfsize; };
+struct stream { unsigned char *p; int r, w; short flags, file; unsigned char *base; int size, pad, lbfsize; };
 extern int __srget(FILE *), __swbuf(int, FILE *);
 static int own_getc(FILE *f) { struct stream *s = (struct stream *)f; return --s->r < 0 ? __srget(f) : *s->p++; }
 static int own_putc(int c, FILE *f) { struct stream *s = (struct stream *)f; return --s->w >= 0 || (s->w >= s->lbfsize && (char)c != '\n') ? (*s->p++ = (unsigned char)c) : __swbuf(c, f); }
 
+/* What the library fmt does: it writes to the buffer itself if the stream says that it has one. */
+static void own_write(FILE *f, const char *text) {
+  struct stream *s = (struct stream *)f; size_t n = strlen(text); if (s->flags & 2) { fwrite(text, 1, n, f); return; }
+  if (!s->p) { putc_unlocked(0, f); --s->p; ++s->w; } if (n > (size_t)(s->base + s->size - s->p)) { fflush(f); } memcpy(s->p, text, n); s->p += n; s->w -= (int)n;
+}
 static char folder[] = "/tmp/mxe-more-XXXXXX";
 static void put(const char *name, const char *text) {
   char path[256]; snprintf(path, sizeof path, "%s/%s", folder, name); FILE *f = fopen(path, "w"); if (!f) { CHECK(f); return; }
@@ -55,6 +61,8 @@ static void streams(void) {
   for (int n = 0; n < 20000; n++) for (int i = 0; i < 40; i++) if (open[i] && own_getc(open[i]) != (n * 7 + i & 255)) bad++;
   for (int i = 0; i < 40; i++) if (open[i]) { if (own_getc(open[i]) != EOF || !feof(open[i])) bad++; rewind(open[i]); if (getc(open[i]) != i) bad++; fclose(open[i]); snprintf(path, sizeof path, "%s/s%d", folder, i); unlink(path); }
   CHECK(bad == 0);
+  { put("look", ""); char path[256], text[32] = ""; snprintf(path, sizeof path, "%s/look", folder); FILE *f = fopen(path, "w"); struct stream *s = (struct stream *)f; CHECK(f && s->file == fileno(f)); own_write(f, "seen"); fprintf(f, " %d", 7); own_write(f, "\n"); fclose(f);
+    f = fopen(path, "r"); s = (struct stream *)f; CHECK(f && fgets(text, sizeof text, f) && !strcmp(text, "seen 7\n") && !(s->flags & 0x20)); CHECK(getc(f) == EOF && s->flags & 0x20 && !(s->flags & 0x40)); rewind(f); CHECK(!(s->flags & 0x20)); int d = 0; CHECK(fscanf(f, "seen %d", &d) == 1 && d == 7); CHECK(s->p != s->base); fclose(f); unlink(path); }
   FILE *p = popen("echo one; echo two", "r"); char text[32] = ""; int n = 0, c; while (p && (c = own_getc(p)) != EOF && n < 31) text[n++] = (char)c;
   CHECK(!strcmp(text, "one\ntwo\n")); CHECK(p && pclose(p) == 0); CHECK(system("exit 3") == 3 << 8 && system("kill -9 $$") == 9 && system(NULL)); p = popen("read a; exit $a", "w"); CHECK(p && fputs("7\n", p) >= 0 && pclose(p) == 7 << 8);
   char mine[64]; put("b", "0123456789"); snprintf(path, sizeof path, "%s/b", folder); FILE *f = fopen(path, "r");
@@ -167,9 +175,13 @@ static void java(void) {
   uint64_t env[2]; int first = fegetround(), other = 0x400; if (fesetround(other)) other = 0x400000, fesetround(other); fesetround(first); CHECK(!fegetenv(env) && !fesetround(other) && fegetround() == other && first != other); CHECK(!fesetenv(env) && fegetround() == first);
   int v[38]; unsigned n = 38; CHECK(!host_statistics64(0x203, 4, v, &n) && n == 38 && v[0] > 0 && v[3] > 0); n = 4; CHECK(!host_statistics(0x203, 3, v, &n) && n == 4 && v[0] + v[1] + v[2] > 0); n = 2; CHECK(host_statistics(0x203, 3, v, &n));
   n = 6; uint64_t id = 0; CHECK(!thread_info(mach_thread_self(), 4, v, &n) && (memcpy(&id, v, 8), id)); n = 10; CHECK(!thread_info(mach_thread_self(), 3, v, &n) && v[6] == 1);
-  int me = 0; CHECK(proc_listpids(1, 0, &me, 4) == 4 && me == getpid()); uint64_t use[12]; CHECK(proc_pidinfo(me, 4, 0, use, sizeof use) == 96 && use[1] > 4096 && use[0] >= use[1]);
+  int me = 0; CHECK(proc_listpids(1, 0, &me, 4) == 4 && me == getpid());
+  int all[4] = {0}; CHECK(proc_listallpids(NULL, 0) >= 1 && proc_listallpids(all, sizeof all) == 1 && all[0] == getpid());
+  union { struct rusage_info_v2 r; uint8_t room[480]; } used; memset(&used, 0xee, sizeof used); CHECK(!proc_pid_rusage(getpid(), 0, (rusage_info_t *)&used) && used.r.ri_resident_size > 4096 && used.room[95] != 0xee && used.room[96] == 0xee);
+  CHECK(!proc_pid_rusage(getpid(), 6, (rusage_info_t *)&used) && !used.room[463] && used.room[464] == 0xee); CHECK(proc_pid_rusage(1, 2, (rusage_info_t *)&used) == -1 && errno == ESRCH);
+ uint64_t use[12]; CHECK(proc_pidinfo(me, 4, 0, use, sizeof use) == 96 && use[1] > 4096 && use[0] >= use[1]);
   int open_now = proc_pidinfo(me, 1, 0, NULL, 0) / 8, two[2]; CHECK(open_now >= 3 && !pipe(two) && proc_pidinfo(me, 1, 0, NULL, 0) / 8 == open_now + 2); close(two[0]); close(two[1]);
-  size_t page = (size_t)getpagesize(); char *room, in = 0; CHECK(!posix_memalign((void **)&room, page, page)); *room = 1; CHECK(!mincore(room, page, &in) && in & 1); free(room);
+  size_t page = (size_t)getpagesize(); char *room, in[8]; memset(in, 77, sizeof in); CHECK(!posix_memalign((void **)&room, page, 2 * page)); room[0] = room[page] = 1; CHECK(!mincore(room, 2 * page, in) && in[0] & 1 && in[1] & 1 && in[2] == 77 && in[7] == 77); free(room);
   struct group *team = getgrgid(getgid()), copy, *same = NULL; char room2[200]; CHECK(team && *team->gr_name && !getgrgid_r(0, &copy, room2, sizeof room2, &same) && same == &copy && copy.gr_gid == 0 && getgrnam(copy.gr_name) && !getgrnam("nobody has this"));
   pthread_attr_t a; int how = 0; pthread_attr_init(&a); CHECK(!pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_JOINABLE && !pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED) && !pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_DETACHED);
   char path[80], names[64]; snprintf(path, sizeof path, "%s/java", folder); int fd = open(path, O_CREAT | O_RDWR, 0600); CHECK(fd >= 0 && clonefile(path, "x", 0) == -1 && errno == ENOTSUP);
@@ -183,9 +195,18 @@ extern int sysctl(int *, unsigned, void *, size_t *, void *, size_t), copyfile(c
 static bool named(const char *path, const char *folder_, const char *name) { static char a[1024], b[1024]; return dirname_r(path, a) && basename_r(path, b) && !strcmp(a, folder_) && !strcmp(b, name); }
 static void files(void) {
   CHECK(named("/usr/lib/x", "/usr/lib", "x") && named("/usr//lib/", "/usr", "lib") && named("/", "/", "/") && named("x", ".", "x") && named("", ".", ".") && named("/x", "/", "x"));
+  // Names by number: one with a number of its own, one without, one that does not exist.
+  int number[8]; size_t most = sizeof number, room = 64; char value[64] = ""; int by_name[] = {0, 3}, cores = 0;
+  CHECK(!sysctl(by_name, 2, number, &most, "kern.osrelease", 14) && most == 8 && !sysctl(number, 2, value, &room, NULL, 0) && strchr(value, '.')); most = sizeof number; room = sizeof cores;
+  CHECK(!sysctl(by_name, 2, number, &most, "hw.physicalcpu", 14) && !sysctl(number, 2, &cores, &room, NULL, 0) && cores > 0); most = sizeof number;
+  CHECK(sysctl(by_name, 2, number, &most, "kern.nothing", 12) == -1 && errno == ENOENT); FILE *version = popen("sw_vers -productVersion", "r"); CHECK(version && fgets(value, sizeof value, version) && atoi(value) >= 11 && !pclose(version));
   int ask[] = {8, 1}; size_t n = 0; char list[200]; CHECK(!sysctl(ask, 2, NULL, &n, NULL, 0) && n > 4 && n < sizeof list && !sysctl(ask, 2, list, &n, NULL, 0) && strlen(list) == n - 1 && strstr(list, "/usr/bin"));
   char a[80], b[80], got[8] = ""; snprintf(a, sizeof a, "%s/from", folder); snprintf(b, sizeof b, "%s/to", folder); FILE *f = fopen(a, "w"); fputs("text", f); fclose(f); chmod(a, 0640);
   struct stat s; CHECK(!copyfile(a, b, NULL, 15) && !stat(b, &s) && s.st_size == 4 && (s.st_mode & 0777) == 0640); CHECK(copyfile(a, b, NULL, 8 | 1 << 17) == -1 && errno == EEXIST);
+  // A copy with a report: as a clone if possible, with the time of the file.
+  extern void *copyfile_state_alloc(void); extern int copyfile_state_free(void *), copyfile_state_get(void *, unsigned, void *); void *state = copyfile_state_alloc(); off_t bytes = 0; bool cloned = true;
+  struct timeval old[2] = {{1000000000, 0}, {1200000000, 0}}; utimes(a, old); unlink(b); CHECK(!copyfile(a, b, state, 1 << 24) && !stat(b, &s) && s.st_size == 4 && s.st_mtimespec.tv_sec == 1200000000);
+  CHECK(!copyfile_state_get(state, 8, &bytes) && bytes == 4 && !copyfile_state_get(state, 10, &cloned) && !cloned && copyfile_state_get(state, 99, &bytes) == -1 && errno == EINVAL); copyfile_state_free(state);
   CHECK(!copyfile(a, a, NULL, 8) && !stat(a, &s) && s.st_size == 4); CHECK(!copyfile(a, b, NULL, 8 | 1 << 20 | 1 << 21) && access(a, F_OK) && (f = fopen(b, "r")) && fread(got, 1, 8, f) == 4 && !strcmp(got, "text")); if (f) fclose(f);
   struct dirent **all; int count = scandir(folder, &all, NULL, alphasort), seen = 0, sorted = 1; for (int i = 0; i < count; i++) { seen += !strcmp(all[i]->d_name, "to") || !strcmp(all[i]->d_name, "."); sorted &= !i || strcoll(all[i - 1]->d_name, all[i]->d_name) <= 0; free(all[i]); } CHECK(count > 2 && seen == 2 && sorted); free(all);
 }
@@ -208,6 +229,10 @@ static void expressions(void) {
 static int near(double complex a, double complex b) { return cabs(a - b) < 1e-12 * (1 + cabs(b)); }
 static void numbers(void) {
   const double complex z = 1.5 - 0.75 * I;
+  // Known values in all four quarters, and the functions of which they are the inverse.
+  int right = 0; for (int i = 0; i < 4; i++) { const double complex q = (i & 1 ? -1 : 1) * 0.6 + (i & 2 ? -1 : 1) * 0.35 * I; right += near(csin(casin(q)), q) && near(ccos(cacos(q)), q) && near(ctan(catan(q)), q) && near(csinh(casinh(q)), q) && near(ccosh(cacosh(q)), q) && near(ctanh(catanh(q)), q); }
+  CHECK(right == 4 && near(cacos(2 + 0 * I), 0 - 1.3169578969248166 * I) && near(casin(1 + I), 0.66623943249251526 + 1.0612750619050357 * I) && near(catanh(2 + I), 0.40235947810852507 + 1.3389725222944935 * I));
+  CHECK(cabsf(casinf(0.5f) - 0.5235988f) < 1e-6f);
   CHECK(near(csqrt(z) * csqrt(z), z) && near(csqrt(-4), 2 * I) && near(clog(cexp(z)), z) && near(cpow(z, 2), z * z));
   CHECK(near(ccos(z) * ccos(z) + csin(z) * csin(z), 1) && near(ctan(z) * ccos(z), csin(z)) && near(ctanh(z) * ccosh(z), csinh(z)) && near(cexp(3.14159265358979323846 * I), -1));
   volatile float complex top = 3 + 4 * I, low = 1 - 2 * I; volatile double complex huge = 1e300 + 1e300 * I, zero = 0;
@@ -263,7 +288,29 @@ static void ports(void) {
   close(fd);
 }
 
+// Programs for Apple processors read the time without a call.
+static void counters(void) {
+#ifdef __aarch64__
+  uint64_t rate, a, b, c;
+  __asm__("mrs %0, cntfrq_el0\n isb\n mrs %1, cntvct_el0" : "=r"(rate), "=r"(a));
+  usleep(20000);
+  __asm__("mrs %0, cntvct_el0\n mrs %1, S3_3_C14_C0_6" : "=r"(b), "=r"(c));
+  CHECK(b > a && c >= b && (b - a) * 1000 / rate >= 20 && (b - a) * 1000 / rate < 5000);
+#endif
+}
+// Go asks for the place of the error number once and then only reads it.
+static void *error_number(void *unused) {
+  int *place = __error(); char byte; struct stat st;
+  CHECK(open("/no/such/file", O_RDONLY) == -1 && *place == ENOENT);
+  CHECK(close(-1) == -1 && *place == EBADF); CHECK(stat("/no/such/file", &st) == -1 && *place == ENOENT);
+  CHECK(read(-1, &byte, 1) == -1 && *place == EBADF);
+  int p[2]; CHECK(!pipe(p)); fcntl(p[0], F_SETFL, O_NONBLOCK); CHECK(read(p[0], &byte, 1) == -1 && *place == EAGAIN && errno == EAGAIN);
+  close(p[0]); close(p[1]); errno = 0; CHECK(!*place && __error() == place); return NULL;
+}
+static void error_numbers(void) { pthread_t t; error_number(NULL); pthread_create(&t, NULL, error_number, NULL); pthread_join(t, NULL); }
+
 int main(void) {
+  counters(); error_numbers();
   CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide(); ports();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);

@@ -15,6 +15,8 @@ pub(crate) mod live;
 pub(crate) mod own;
 pub mod program;
 mod services;
+#[cfg(feature = "visit-drivers")]
+pub(crate) mod trying;
 pub(crate) mod visit;
 pub(crate) use services::power;
 mod window;
@@ -26,7 +28,7 @@ use crate::memory::{
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 use image::{Module, PAGE};
-use live::Image;
+use live::{Image, Origin};
 
 const WRITE: u64 = 1 << 1;
 
@@ -46,13 +48,13 @@ pub fn start(params: &str) {
         live::start_host_driver();
     }
     let has = |mode: &str| params.split_whitespace().any(|p| p == mode);
-    if !has("setup") {
-        // The text mode has its own sign-in, so it ends a visit.
-        visit::start(!has("nogui"));
-    }
+    // The text mode has its own sign-in, so it ends a visit.
+    let test = if has("setup") { None } else { visit::start(!has("nogui")) };
     if has("nogui") || has("setup") {
         return;
     }
+    // A visit can begin at any time and may bring a driver.
+    let prepared = prepared || cfg!(feature = "visit-drivers") && window::prepare();
     let mut names = shipped();
     // The start menu asks for the full driver of a card, for this start only.
     let chosen = params.split_whitespace().find_map(|p| match p {
@@ -61,6 +63,18 @@ pub fn start(params: &str) {
         "gpu=nvidia-open" => Some("nvidia"),
         _ => None,
     });
+    // A visit can ask for the same, unless the start menu says something else.
+    let test = test.filter(|_| !params.split_whitespace().any(|p| p.starts_with("gpu=")));
+    if let Some(name) = test {
+        crate::serial_println!("driver visit: this start tests {}", name);
+        #[cfg(not(test))]
+        {
+            crate::drivers::gpu::picture::choose(&format!("gpu={name}"));
+            // Like the entry in the start menu. It may be all there is to see.
+            crate::drivers::rsod::enable_boot_log();
+        }
+    }
+    let chosen = chosen.or(test);
     if let Some(name) = chosen.filter(|name| !names.iter().any(|n| n == name)) {
         names.push(name.into());
     }
@@ -80,9 +94,9 @@ pub fn start(params: &str) {
             crate::serial_println!("Module: invalid name in modules.conf");
             continue;
         }
-        match read(name).and_then(|file| link(&file, false, |_| Ok(()))) {
+        match read(name).and_then(|file| link(&file, Origin::Shipped, |_| Ok(()))) {
             Err(why) => crate::serial_println!("Module {}: {}", name, why),
-            Ok(image) => live::start(name, image, false),
+            Ok(image) => live::start(name, image, Origin::Shipped),
         }
     }
     if let Some(name) = chosen {
@@ -138,7 +152,7 @@ fn unmap(base: u64, frames: &[PhysAddr]) {
 
 /// Map, link and protect the image. `check` can still refuse it. A driver that
 /// the owner of the computer installed finds only free devices.
-fn link(file: &[u8], own: bool, check: impl FnOnce(&Image) -> Result<(), String>) -> Result<Image, String> {
+fn link(file: &[u8], origin: Origin, check: impl FnOnce(&Image) -> Result<(), String>) -> Result<Image, String> {
     let module = Module::parse(file)?;
     let layout = module.layout;
     // Calls into the kernel have a range of 2 GiB, so the image shares the
@@ -161,7 +175,12 @@ fn link(file: &[u8], own: bool, check: impl FnOnce(&Image) -> Result<(), String>
     }
     let bytes = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, layout.pages() * PAGE) };
     bytes.fill(0);
-    let lookup = if own { services::lookup_own } else { services::lookup };
+    let lookup = match origin {
+        Origin::Shipped => services::lookup,
+        Origin::Own => services::lookup_own,
+        #[cfg(feature = "visit-drivers")]
+        Origin::Visit => services::lookup_visit,
+    };
     let image = module.link(bytes, base, &lookup).and_then(|()| {
         let text = |at: u64| {
             let text = bytes.get((at - base) as usize..).unwrap_or(&[]).split(|&b| b == 0).next();

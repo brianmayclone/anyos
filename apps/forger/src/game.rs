@@ -179,7 +179,12 @@ fn simulate(s: &mut crate::state::GameState) {
         crate::session::on_a_lift(s);
     }
     s.on_lift = floor.is_some();
-    s.player.floor = floor.or_else(|| s.sim.world.ice_floor([x, y, z]).filter(|_| !rides));
+    let hull = if rides { Default::default() } else { crate::physics::hull::meet(&s.sim.rails.seen, [x, y, z], STEP) };
+    s.player.shove = hull.shove;
+    if let Some((_, way)) = hull.floor {
+        s.player.carried = way;
+    }
+    s.player.floor = floor.or(hull.floor.map(|f| f.0)).or_else(|| s.sim.world.ice_floor([x, y, z]).filter(|_| !rides));
     s.player.lid = s.sim.world.ice_lid([x, y, z]).filter(|_| !rides);
     s.player.update(&s.sim.world, STEP, wet, climbs);
     crate::frost::step(s, wet);
@@ -367,6 +372,8 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.machines.lifts, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
     let wind = s.sim.weather.wind().map(|v| v * 1.3);
     s.renderer.movers.wind = s.sim.weather.wind();
+    let falls = matches!(s.sim.weather.kind, crate::weather::Kind::Rain | crate::weather::Kind::Storm);
+    s.renderer.movers.sky = crate::prints::Sky { white: s.sim.weather.snow > 0.3, falls };
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
     show_fires(s, [x, y, z], wind, now);

@@ -61,6 +61,12 @@ struct Watch {
 struct Queue {
     watches: HashMap<(u64, i16), Watch>,
     helpers: HashMap<c_int, (u64, i16)>,
+    /// Directions of descriptors that epoll does not tell again although the
+    /// program has to hear of them: the caller had no room, or only the other
+    /// direction wants each change once.
+    late: Vec<(u64, i16)>,
+    /// How many events it gave.
+    given: u64,
 }
 
 /// Copies of a descriptor lead to the same queue.
@@ -93,6 +99,43 @@ fn release(old: Option<Arc<Mutex<Queue>>>) {
         }
         unsafe { libc::close(helper) };
     }
+}
+
+/// What the queues wait for, for a program that stands still.
+pub fn overview() -> String {
+    let mut text = String::new();
+    let all = QUEUES.lock().unwrap();
+    for (kq, queue) in all.iter().flatten() {
+        let Ok(queue) = queue.try_lock() else {
+            text += &format!("mxe: queue {kq} of process {} is in use\n", std::process::id());
+            continue;
+        };
+        for ((ident, filter), w) in &queue.watches {
+            let fd = if w.helper >= 0 { w.helper } else { *ident as c_int };
+            let mut p = libc::pollfd { fd, events: libc::POLLIN | libc::POLLOUT, revents: 0 };
+            let mut left: libc::itimerspec = unsafe { std::mem::zeroed() };
+            unsafe {
+                libc::poll(&mut p, 1, 0);
+                if *filter == TIMER {
+                    libc::timerfd_gettime(fd, &mut left);
+                }
+            }
+            text += &format!("mxe: queue {kq} of process {} gave {}: {ident:x} filter {filter}, enabled {}, flags {:x}/{:x}, data {}, ready {:x}, left {}.{:09}\n",
+                std::process::id(), queue.given, w.enabled, w.event.flags, w.event.fflags, w.event.data, p.revents, left.it_value.tv_sec, left.it_value.tv_nsec);
+        }
+    }
+    text
+}
+
+/// Chromium makes a queue for each wait of a thread. What it watched has to go
+/// with it, or the descriptors run out.
+pub unsafe extern "C" fn close(fd: c_int) -> c_int {
+    let old = QUEUES.lock().unwrap().as_mut().and_then(|all| all.remove(&fd));
+    let result = libc::close(fd);
+    let error = last_error();
+    release(old);
+    *libc::__errno_location() = error;
+    result
 }
 
 pub unsafe extern "C" fn kqueue() -> c_int {
@@ -272,7 +315,7 @@ unsafe fn change(kq: c_int, queue: &mut Queue, Event64 { event: e, extra }: &Eve
                         libc::timerfd_create(clock, libc::TFD_NONBLOCK | libc::TFD_CLOEXEC)
                     }
                     VNODE => watch_file(e.ident as c_int),
-                    _ => libc::syscall(libc::SYS_pidfd_open, e.ident as c_int, 0) as c_int,
+                    _ => super::ending::watch(e.ident as c_int),
                 };
                 if fd < 0 {
                     return Err(last_error());
@@ -342,69 +385,98 @@ unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mu
             keys.push((raw.u64, WRITE));
         }
     }
+    let edges = |w: &Watch| w.enabled && w.event.flags & CLEAR != 0;
+    let once = keys.iter().all(|k| matches!(k.1, READ | WRITE)) && [READ, WRITE].iter().any(|f| queue.watches.get(&(raw.u64, *f)).is_some_and(edges));
     for key in keys {
-        if out.len() == room {
-            return;
+        if once && (out.len() == room || queue.watches.get(&key).is_some_and(|w| w.enabled && !edges(w))) && !queue.late.contains(&key) {
+            queue.late.push(key);
         }
-        let Some(w) = queue.watches.get_mut(&key).filter(|w| w.enabled) else { continue };
-        let mut e = Event { data: 0, ..w.event };
-        let mut extra = w.extra;
-        e.flags &= ADD | ONESHOT | CLEAR | DISPATCH;
-        match key.1 {
-            READ | WRITE => {
-                e.fflags = 0;
-                if bits & (libc::EPOLLHUP | libc::EPOLLRDHUP | libc::EPOLLERR) != 0 {
-                    e.flags |= EOF;
-                    let (mut error, mut len): (c_int, u32) = (0, 4);
-                    if bits & libc::EPOLLERR != 0
-                        && libc::getsockopt(key.0 as c_int, libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut error).cast(), &mut len) == 0
-                    {
-                        e.fflags = errno::to_mac(error) as u32;
-                    }
+        if out.len() < room {
+            tell(kq, queue, key, bits, out);
+        }
+    }
+}
+
+/// Tells of what waited for its turn, if it is still so.
+unsafe fn report_late(kq: c_int, queue: &mut Queue, out: &mut Vec<Event64>, room: usize) {
+    for key in std::mem::take(&mut queue.late) {
+        let Some(w) = queue.watches.get(&key).filter(|w| w.enabled) else { continue };
+        let every_time = w.event.flags & CLEAR == 0;
+        let mut p = libc::pollfd { fd: key.0 as c_int, events: if key.1 == READ { libc::POLLIN | libc::POLLRDHUP } else { libc::POLLOUT }, revents: 0 };
+        // Otherwise epoll tells of the next change. The bits are those of epoll.
+        if libc::poll(&mut p, 1, 0) != 1 || p.revents & libc::POLLNVAL != 0 {
+            continue;
+        }
+        if every_time || out.len() == room {
+            queue.late.push(key);
+        }
+        // epoll may just have told of it as well.
+        if out.len() < room && !out.iter().any(|e| (e.event.ident, e.event.filter) == key) {
+            tell(kq, queue, key, p.revents as c_int, out);
+        }
+    }
+}
+
+/// Adds the event of one watch, unless there is nothing to tell.
+unsafe fn tell(kq: c_int, queue: &mut Queue, key: (u64, i16), bits: c_int, out: &mut Vec<Event64>) {
+    let Some(w) = queue.watches.get_mut(&key).filter(|w| w.enabled) else { return };
+    let mut e = Event { data: 0, ..w.event };
+    let mut extra = w.extra;
+    e.flags &= ADD | ONESHOT | CLEAR | DISPATCH;
+    match key.1 {
+        READ | WRITE => {
+            e.fflags = 0;
+            if bits & (libc::EPOLLHUP | libc::EPOLLRDHUP | libc::EPOLLERR) != 0 {
+                e.flags |= EOF;
+                let (mut error, mut len): (c_int, u32) = (0, 4);
+                if bits & libc::EPOLLERR != 0
+                    && libc::getsockopt(key.0 as c_int, libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut error).cast(), &mut len) == 0
+                {
+                    e.fflags = errno::to_mac(error) as u32;
                 }
-                e.data = if key.1 == READ { pending_bytes(key.0 as c_int) } else { 65536 };
             }
-            PROC => {
-                e.fflags = 0x8000_0000; // NOTE_EXIT
-                e.flags |= EOF | ONESHOT;
-            }
-            PORT => {
-                // Of a set, the port that has the message.
-                let Some(name) = port::ready_port(key.0 as u32, w.helper) else { continue };
-                e.data = name as i64;
-                if e.fflags & port::RECEIVE as u32 != 0 {
-                    let Some((result, size)) = port::receive_event(name, extra, e.fflags) else { continue };
-                    e.fflags = result as u32;
-                    extra[1] = size as u64;
-                }
-            }
-            VNODE => {
-                e.fflags = file_notes(w.helper, key.0 as c_int) & w.event.fflags;
-                if e.fflags == 0 {
-                    continue;
-                }
-            }
-            _ => {
-                let mut count = 0u64;
-                if key.1 == TIMER || w.event.flags & (CLEAR | ONESHOT) != 0 {
-                    if libc::read(w.helper, (&raw mut count).cast(), 8) != 8 {
-                        continue;
-                    }
-                }
-                if key.1 == TIMER {
-                    e.data = count as i64;
-                }
+            e.data = if key.1 == READ { pending_bytes(key.0 as c_int) } else { 65536 };
+        }
+        PROC => {
+            e.fflags = 0x8000_0000; // NOTE_EXIT
+            e.flags |= EOF | ONESHOT;
+        }
+        PORT => {
+            // Of a set, the port that has the message.
+            let Some(name) = port::ready_port(key.0 as u32, w.helper) else { return };
+            e.data = name as i64;
+            if e.fflags & port::RECEIVE as u32 != 0 {
+                let Some((result, size)) = port::receive_event(name, extra, e.fflags) else { return };
+                e.fflags = result as u32;
+                extra[1] = size as u64;
             }
         }
-        let (once, dispatch) = (e.flags & ONESHOT != 0, e.flags & DISPATCH != 0);
-        out.push(Event64 { event: e, extra });
-        if once {
-            remove(kq, queue, key);
-        } else if dispatch {
-            w.enabled = false;
-            if w.helper < 0 {
-                let _ = update(kq, queue, key.0);
+        VNODE => {
+            e.fflags = file_notes(w.helper, key.0 as c_int) & w.event.fflags;
+            if e.fflags == 0 {
+                return;
             }
+        }
+        _ => {
+            let mut count = 0u64;
+            if key.1 == TIMER || w.event.flags & (CLEAR | ONESHOT) != 0 {
+                if libc::read(w.helper, (&raw mut count).cast(), 8) != 8 {
+                    return;
+                }
+            }
+            if key.1 == TIMER {
+                e.data = count as i64;
+            }
+        }
+    }
+    let (once, dispatch) = (e.flags & ONESHOT != 0, e.flags & DISPATCH != 0);
+    out.push(Event64 { event: e, extra });
+    if once {
+        remove(kq, queue, key);
+    } else if dispatch {
+        w.enabled = false;
+        if w.helper < 0 {
+            let _ = update(kq, queue, key.0);
         }
     }
 }
@@ -487,8 +559,11 @@ unsafe fn events_of(kq: c_int, changes: &[Event64], room: usize, timeout: *const
             (t.tv_sec.max(0) as u64).saturating_mul(1_000_000_000).saturating_add(t.tv_nsec.max(0) as u64))
     });
     let mut raw = vec![libc::epoll_event { events: 0, u64: 0 }; room.min(256)];
+    let mut looked = false;
     loop {
+        let late = queue_of(kq).ok_or(libc::EBADF)?.lock().unwrap().late.len();
         let wait = match deadline {
+            _ if late != 0 && !looked => 0,
             None => -1,
             Some(d) => d.saturating_sub(super::time::mach_absolute_time()).div_ceil(1_000_000).min(i32::MAX as u64) as c_int,
         };
@@ -501,6 +576,14 @@ unsafe fn events_of(kq: c_int, changes: &[Event64], room: usize, timeout: *const
         for e in &raw[..n as usize] {
             report(kq, queue, e, &mut out, room);
         }
+        if late != 0 && !looked {
+            looked = true;
+            report_late(kq, queue, &mut out, room);
+            if out.is_empty() {
+                continue;
+            }
+        }
+        queue.given += out.len() as u64;
         if !out.is_empty() || (n == 0 && deadline.is_some_and(|d| super::time::mach_absolute_time() >= d)) {
             return Ok(out);
         }

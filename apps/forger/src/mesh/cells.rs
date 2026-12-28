@@ -19,10 +19,12 @@ pub struct Cells {
 /// Drawn whatever lies beside it, and lets one see what lies beside it.
 const SHAPED: u8 = 1;
 const CLEAR: u8 = 2;
+/// Lies on ground that may sink beside it.
+const LEAFY: u8 = 4;
 
 fn traits(id: block::Id) -> u8 {
     let shaped = block::is_shaped(id) || id == block::WOOD_LOG;
-    shaped as u8 * SHAPED | block::is_transparent(id) as u8 * CLEAR
+    shaped as u8 * SHAPED | block::is_transparent(id) as u8 * CLEAR | block::is_leaves(id) as u8 * LEAFY
 }
 
 impl Cells {
@@ -76,6 +78,6 @@ impl Cells {
         }
         let (dx, dy, dz) = FACE_DIRS[face];
         let beside = self.at(x + dx, y + dy, z + dz);
-        self.traits[own] & SHAPED != 0 || self.ids[beside] != id && self.traits[beside] & CLEAR != 0
+        self.traits[own] & SHAPED != 0 || self.ids[beside] != id && (self.traits[beside] & CLEAR != 0 || self.traits[own] & LEAFY != 0)
     }
 }

@@ -1,5 +1,5 @@
 //! Native Darwin ARM64 signal and Mach exception frames.
-use super::{exception, put, set_to_linux, set_to_mac};
+use super::{around, exception, mxe_run_handler, put, set_to_linux, set_to_mac, two_words, Handler, Link};
 use std::ffi::{c_int, c_void};
 use std::mem::{offset_of, size_of};
 
@@ -72,12 +72,28 @@ impl Machine {
     }
 }
 
+// The frame pointer leads from the handler to the interrupted code.
+std::arch::global_asm!(
+    ".globl mxe_run_handler",
+    "mxe_run_handler:",
+    "stp x29, x30, [sp, #-16]!",
+    "mov x9, x0",
+    "mov w0, w1",
+    "mov x1, x2",
+    "mov x2, x3",
+    "add x29, x4, #16",
+    "blr x9",
+    "ldp x29, x30, [sp], #16",
+    "ret",
+);
+
 pub(super) unsafe fn invoke(
     signal: c_int, handler: usize, siginfo: bool, info: *mut u8, context: &mut libc::ucontext_t,
 ) {
+    let f: Handler = std::mem::transmute(handler);
+    let link = Link::native(context);
     if !siginfo {
-        let f: unsafe extern "C" fn(c_int) = std::mem::transmute(handler);
-        return f(signal);
+        return mxe_run_handler(f, signal, info, std::ptr::null_mut(), &link);
     }
     let mut machine = Machine::capture(&mut context.uc_mcontext);
     let mut user = [0u64; 8];
@@ -88,8 +104,7 @@ pub(super) unsafe fn invoke(
     put(u, 16, context.uc_stack.ss_size);
     put(u, 40, size_of::<Machine>());
     put(u, 48, &raw mut machine as usize);
-    let f: unsafe extern "C" fn(c_int, *mut u8, *mut u8) = std::mem::transmute(handler);
-    f(signal, info, u);
+    mxe_run_handler(f, signal, info, u, &link);
     machine.restore(&mut context.uc_mcontext);
     let new_mask = u.add(4).cast::<u32>().read();
     if new_mask != mask {
@@ -121,12 +136,38 @@ pub(super) unsafe fn raise_native(
     true
 }
 
+/// What the functions return to, the last one first. The stack may be damaged.
+unsafe fn calls(m: &libc::mcontext_t) -> String {
+    let show = |back: usize| format!("mxe:   called from {}\n", crate::arm64::place(back));
+    // A function that has no frame yet, such as a leaf, returns to X30.
+    let mut text = show(m.regs[30] as usize);
+    let mut frame = m.regs[29] as usize;
+    for _ in 0..40 {
+        let Some([next, back]) = two_words(frame).filter(|words| words[1] != 0) else { break };
+        text += &show(back);
+        if next <= frame {
+            break;
+        }
+        frame = next;
+    }
+    text
+}
+
 pub(super) unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
-    let pc = (*context.cast::<libc::ucontext_t>()).uc_mcontext.pc;
-    let address = (*info).si_addr() as usize;
-    eprintln!("mxe: the program was stopped by signal {linux} at address {address:#x} in {pc:#x}");
+    let m = &(*context.cast::<libc::ucontext_t>()).uc_mcontext;
+    let (place, address) = (crate::arm64::place(m.pc as usize), (*info).si_addr() as usize);
+    crate::report::tell(&format!("mxe: the program was stopped by signal {linux} at address {address:#x} in {place}\n"));
+    crate::report::tell(&around(address));
+    crate::report::tell(&calls(m));
     libc::signal(linux, libc::SIG_DFL);
 }
 
 // Only the translator has a second set of registers to inspect.
 pub fn answer_looks() {}
+/// Shows what the threads wait for, for a program that stands still.
+pub fn look_after(seconds: u64) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
+        eprint!("{}{}", crate::sys::port::overview(), crate::sys::kqueue::overview());
+    });
+}

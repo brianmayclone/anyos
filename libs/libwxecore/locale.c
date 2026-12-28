@@ -20,7 +20,12 @@ EXPORT void _lock_locales(void) { EnterCriticalSection(locale_guard); }
 EXPORT void _unlock_locales(void) { LeaveCriticalSection(locale_guard); }
 
 typedef uint16_t Unit;
+// What corecrt.h shows of a _locale_t, for its own inline functions and for
+// other C++ libraries: a pointer to these three, then one to the multibyte part.
+typedef struct { const uint16_t *classes; int longest; unsigned code_page; } LocaleInfo;
 typedef struct {
+    const LocaleInfo *info, *multibyte_info; // only in the snapshots below
+    LocaleInfo shown;
     unsigned categories, multibyte;
     const Unit *names[6];
 } LocaleState;
@@ -190,8 +195,15 @@ EXPORT const char *setlocale(unsigned category, const char *name) {
     return choice < 0 ? NULL : locale_names[choice].text;
 }
 
-// _locale_t is an opaque snapshot. Creating a handle must not change
-// the calling thread or any other thread's category selection.
+// _locale_t is a snapshot. Creating a handle must not change the calling
+// thread or any other thread's category selection.
+EXPORT const uint16_t *__pctype_func(void);
+static LocaleState *show(LocaleState *state) {
+    if (!state) return NULL;
+    state->shown = (LocaleInfo){__pctype_func(), chosen(state, CTYPE) & UTF8 ? 4 : 1, code_page(state, CTYPE)};
+    state->info = state->multibyte_info = &state->shown;
+    return state;
+}
 EXPORT LocaleState *_wcreate_locale(unsigned category, const Unit *name) {
     if (!name || category > TIME) return NULL;
     LocaleState *state = allocate(sizeof *state);
@@ -199,7 +211,7 @@ EXPORT LocaleState *_wcreate_locale(unsigned category, const Unit *name) {
         release(state);
         return NULL;
     }
-    return state;
+    return show(state);
 }
 EXPORT LocaleState *_create_locale(unsigned category, const char *name) {
     Unit tmp[32];
@@ -208,7 +220,7 @@ EXPORT LocaleState *_create_locale(unsigned category, const char *name) {
 EXPORT LocaleState *_get_current_locale(void) {
     LocaleState *state = allocate(sizeof *state);
     if (state) copy_settings(state, active());
-    return state;
+    return show(state);
 }
 EXPORT void _free_locale(LocaleState *state) { release(state); }
 

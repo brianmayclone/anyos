@@ -53,6 +53,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "kernel_stacks_return_memory",
             run: test_kernel_stacks,
         },
+        #[cfg(feature = "visit-drivers")]
+        TestCase {
+            name: "visit_ends_while_loading",
+            run: visit_ends,
+        },
         TestCase {
             name: "closed_files_are_on_the_stick",
             run: crate::fs::vfs::unplug_test::test,
@@ -461,6 +466,13 @@ extern "C" fn write_pty_output() {
         crate::ipc::pty::write_slave(id, &b"0123456789\n".repeat(100));
     }
     scheduler::exit_current(0);
+}
+
+#[cfg(feature = "visit-drivers")]
+fn visit_ends(ctx: &mut TestContext) {
+    let (waits, refused) = crate::drivers::module::trying::ends_while_loading();
+    ctx.expect_true(waits, "the end waits for a driver that is being loaded");
+    ctx.expect_true(refused, "and that one does not start any more");
 }
 
 /// More output than the pipe holds must arrive complete at a slow reader.

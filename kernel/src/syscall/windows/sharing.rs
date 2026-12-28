@@ -19,6 +19,8 @@ pub(super) struct FileIo {
     pub(super) can_write: bool,
     pub(super) write_attributes: bool,
     range_count: Arc<AtomicUsize>,
+    /// The open file description of the VFS.
+    description: Option<u32>,
 }
 
 pub(super) fn io(fd: u32) -> Option<Arc<FileIo>> {
@@ -292,6 +294,7 @@ impl Reservation {
     }
 
     pub(super) fn attach(mut self, fd: u32, overlapped: bool) -> Result<u64, u32> {
+        let description = super::files::regular_file(fd);
         let mut table = WXE_PROCESSES.lock();
         let process = table
             .iter_mut()
@@ -312,6 +315,7 @@ impl Reservation {
             can_write: file.access & WRITE != 0,
             write_attributes: file.write_attributes,
             range_count: file.range_count.clone(),
+            description,
         }));
         self.slot = usize::MAX;
         Ok(fd as u64)
@@ -505,6 +509,7 @@ pub(super) fn send_file(
                 can_write: io.can_write && (full || rights & 6 != 0),
                 write_attributes: io.write_attributes && (full || rights & 0x100 != 0),
                 range_count: src.range_count.clone(),
+                description: io.description,
             })),
             ranges: Vec::new(),
             range_count: src.range_count.clone(),
@@ -597,6 +602,31 @@ pub(super) fn open_below(directory: &str) -> bool {
 /// The path of a file or link whose handle was opened with DELETE access.
 pub(super) fn deletable(fd: u32) -> Result<String, u32> {
     with_open(fd, |file| if file.access & DELETE != 0 { Ok(file.path.clone()) } else { Err(5) })
+}
+
+/// Whether a Windows program has a handle to this file.
+pub(super) fn is_open(path: &str) -> bool {
+    WXE_PROCESSES.lock().iter().flat_map(|p| p.open_files.iter().flatten())
+        .any(|file| file.fd.is_some() && file.path.eq_ignore_ascii_case(path))
+}
+
+/// All handles to a renamed file follow it. One with the old name can belong
+/// to another file by now, so the VFS is asked which name each of them has.
+pub(super) fn renamed(old: &str, new: &str) {
+    let mut moved: Vec<Arc<FileIo>> = WXE_PROCESSES.lock().iter()
+        .flat_map(|p| p.open_files.iter().flatten())
+        .filter(|file| file.path.eq_ignore_ascii_case(old))
+        .filter_map(|file| file.io.clone())
+        .collect();
+    moved.retain(|io| io.description.is_some_and(|id| {
+        crate::fs::vfs::path_for_times(id, false).is_ok_and(|name| name == new)
+    }));
+    let mut table = WXE_PROCESSES.lock();
+    for file in table.iter_mut().flat_map(|p| p.open_files.iter_mut().flatten()) {
+        if file.io.as_ref().is_some_and(|io| moved.iter().any(|m| Arc::ptr_eq(m, io))) {
+            file.path = new.to_string();
+        }
+    }
 }
 
 pub(super) fn set_delete_pending(fd: u32, pending: bool) -> Result<(), u32> {

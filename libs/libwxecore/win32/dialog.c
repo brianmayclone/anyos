@@ -21,6 +21,7 @@ int __stdcall SetWindowTextW(u32, const u16 *);
 int wxe_elsewhere(uintptr_t); // window_text.c
 #include "owner_requests.h"
 #include "focus32.h"
+#include "sibling_order.h"
 int __stdcall SendMessageW(u32, u32, u32, u32);
 int __stdcall MulDiv(int, int, int);
 int __stdcall AdjustWindowRectEx(int *, u32, int, u32);
@@ -184,8 +185,12 @@ int wxe_focus_refused(u32, u32);
 // A child hears of its first size and place right after WM_CREATE. Panels lay
 // out their contents then.
 void wxe_first_shown(u32); // first_size32.h
+static void order_new(u32 h, u32 style) {
+    if (wxe_starts_behind(h, style)) wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0);
+}
 static u32 created(u32 h, u32 style, u32 x, u32 y) {
     int r[4];
+    order_new(h, style);
     DialogProc proc = style & 0x40000000 ? wxe_own_proc(h) : NULL;
     if (proc && WxeClientRect(h, r)) proc(h, 5, 0, (u16)r[2] | (u32)(u16)r[3] << 16);
     if (proc && (proc = wxe_own_proc(h))) proc(h, 3, 0, (u16)x | (u32)(u16)y << 16);
@@ -198,6 +203,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     const u16 *own_name = NULL;
     u16 key[256];
     if (cls == LISTBOX_ATOM) cls = wide ? U(L"ListBox") : U("ListBox");
+    if (cls == SCROLLBAR_ATOM) cls = wide ? U(L"ScrollBar") : U("ScrollBar");
     if (!(style & 0x40000000) && builtin_index(cls, wide) == 2) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
     int text = cls >= 65536 && copy_name(key, cls, wide);
     if (text) wxe_classic_class(key);
@@ -272,6 +278,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             }
             return created(h, style, x, y);
         }
+        order_new(h, style);
         return h; // native child control
     }
     if (index < 128 && wxe_call(0x14f, h, 0, 0, 0))
@@ -577,6 +584,7 @@ int __stdcall GetWindowRect(u32, void *);
 int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
 static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
     if (hwnd < 0x40000000) wxe_apply_style(hwnd);
+    flags = wxe_child_layout(hwnd, after, flags);
     // A root without a caption that covers the monitor becomes fullscreen.
     // The kernel checks the bounds, this private bit only names candidates.
     if (hwnd > 1 && hwnd < 0x40000000 && !(GetWindowLongW(hwnd, -16) & 0x40c00000)) flags |= 0x80000000u;

@@ -69,6 +69,8 @@ void dispatch::misuse(const char *what) { std::fprintf(stderr, "dispatch: %s\n",
 int64_t dispatch::left_until(dispatch_time_t t) {
   if (t == DISPATCH_TIME_FOREVER) return INT64_MAX;
   if (t == DISPATCH_TIME_NOW) return 0;
+  // Swift counts on the clock that goes on while the computer sleeps.
+  if (t >> 62 == 2) return (int64_t)((t & INT64_MAX) - mach_continuous_time());
   if (t >> 63) { timespec now; clock_gettime(CLOCK_REALTIME, &now); return -(int64_t)t - (now.tv_sec * 1000000000ll + now.tv_nsec); }
   return (int64_t)(t - mach_absolute_time());
 }
@@ -347,6 +349,9 @@ void dispatch_assert_queue_not(dispatch_queue_t q) { if (is_current(q)) misuse("
 void dispatch_assert_queue_barrier(dispatch_queue_t q) { dispatch_assert_queue(q); }
 
 void dispatch_async_f(dispatch_queue_t q, void *c, dispatch_function_t f) { enqueue(q, {f, c}); }
+// A job of Swift is an object. Behind the five words of its class are a kind and the function that runs it.
+static void run_swift_job(void *job) { ((void (*)(void *, void *, uint32_t))(*(void ***)job)[6])(job, nullptr, 0); }
+void dispatch_async_swift_job(dispatch_queue_t q, void *job, dispatch_qos_class_t) { enqueue(q, {run_swift_job, job}); }
 void dispatch_async(dispatch_queue_t q, dispatch_block_t b) { enqueue(q, {call_and_release_block, _Block_copy(b)}); }
 void dispatch_barrier_async_f(dispatch_queue_t q, void *c, dispatch_function_t f) { enqueue(q, {f, c, true}); }
 void dispatch_barrier_async(dispatch_queue_t q, dispatch_block_t b) { enqueue(q, {call_and_release_block, _Block_copy(b), true}); }

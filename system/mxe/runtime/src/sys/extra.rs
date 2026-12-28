@@ -1,6 +1,6 @@
 //! Attributes of files, call chains, numbers for names, and older functions
 //! that larger programs still use.
-use super::{errno, names, place, share::Pair32};
+use super::{errno, names, place, share::Pair32, signal};
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr, CString};
 use std::sync::atomic::{fence, AtomicU32, Ordering::SeqCst};
 
@@ -91,22 +91,30 @@ pub unsafe extern "C" fn backtrace(out: *mut usize, most: c_int) -> c_int {
         std::ptr::copy_nonoverlapping(calls.as_ptr(), out, calls.len());
         return calls.len() as c_int;
     }
-    let mut frame: *const usize;
+    let frame: *const usize;
     #[cfg(target_arch = "aarch64")]
     std::arch::asm!("mov {}, x29", out(reg) frame, options(nomem, nostack, preserves_flags));
     #[cfg(target_arch = "x86_64")]
     std::arch::asm!("mov {}, rbp", out(reg) frame, options(nomem, nostack, preserves_flags));
-    let (mut n, low) = (0, frame as usize);
+    walk(frame, out, most)
+}
+/// The same from the start of a certain function.
+unsafe fn walk(mut frame: *const usize, out: *mut usize, most: c_int) -> c_int {
+    let (mut n, mut low) = (0, frame as usize);
     // A chain only leads up the stack.
     while n < most && !frame.is_null() && frame as usize & 7 == 0 && (frame as usize).wrapping_sub(low) < 8 << 20 {
         let (next, back) = (*frame, *frame.add(1));
-        if back == 0 {
+        let interrupted = signal::interrupted(frame);
+        if back == 0 && interrupted.is_none() {
             break;
         }
         *out.add(n as usize) = back;
         n += 1;
-        if next <= frame as usize {
-            break;
+        match interrupted {
+            // What a signal interrupted may have another stack.
+            Some(sp) if next >= sp => low = sp,
+            None if next > frame as usize => {}
+            _ => break,
         }
         frame = next as *const usize;
     }
@@ -119,18 +127,30 @@ fn line(i: usize, address: usize) -> String {
 }
 /// With MXE_DEBUG, the chain of calls up to here.
 pub unsafe fn tell_calls(why: &str) {
-    if !crate::debug() {
-        return;
+    if crate::debug() {
+        let mut chain = [0; 60];
+        let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
+        tell(why, &chain[..count as usize]);
     }
-    let mut chain = [0; 40];
-    let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
-    for (i, &address) in chain[..count as usize].iter().enumerate() {
+}
+/// The same for what a signal interrupted.
+pub unsafe fn tell_calls_from(why: &str, frame: *const [usize; 2]) {
+    let mut chain = [0; 60];
+    let count = walk(frame as *const usize, chain.as_mut_ptr(), chain.len() as c_int);
+    tell(why, &chain[..count as usize]);
+}
+fn tell(why: &str, chain: &[usize]) {
+    for (i, &address) in chain.iter().enumerate() {
         eprintln!("mxe: {why}: {}", line(i, address));
     }
 }
 /// Tells who gives up. A program may catch the signal and end without a word.
 pub unsafe extern "C" fn abort() -> ! {
     tell_calls("abort");
+    let mut chain = [0; 60];
+    let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
+    let lines: Vec<String> = chain[..count as usize].iter().enumerate().map(|(i, &a)| line(i, a) + "\n").collect();
+    crate::report::note(&format!("mxe: the program ended itself\n{}", lines.concat()));
     libc::abort()
 }
 pub unsafe extern "C" fn backtrace_symbols(chain: *const usize, count: c_int) -> *mut *mut c_char {

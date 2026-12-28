@@ -7,6 +7,7 @@ use core::sync::atomic::Ordering;
 use libwxeui::display::DisplayMetrics;
 use libwxeui::*;
 
+mod card;
 mod clipboard;
 mod combo;
 mod desktop_window;
@@ -2287,13 +2288,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let (nr, instance) = if nr == VENUS_INSTANCE {
         let slot = regs.r9 as u32;
         let op = match (stack_arg(regs, 5).map(|v| v as u32), slot) {
-            (Some(0), 0) | (Some(1), 1..) => {
-                return crate::drivers::gpu::with_renderer(|g| g.venus_instance(slot)).unwrap_or(0) as u64;
+            // Open, close, map, control, memory and free are the same for all
+            // personalities. Without a virtual card the graphics service computes.
+            (Some(op @ (0..=4 | 8)), _) => {
+                return crate::syscall::vulkan::call([regs.r10, regs.rdx, regs.r8, slot as u64, op as u64, 0]);
             }
             (_, 0) => return 0,
-            (Some(2), _) => VENUS_MAP,
-            (Some(3), _) => VENUS_CONTROL,
-            (Some(4), _) => VENUS_MEMORY,
+            // Handles for other processes exist only on a virtual card.
+            _ if slot & crate::drivers::gpu::service::MARK != 0 => return 0,
             (Some(5), _) => VENUS_EXPORT,
             (Some(6), _) => VENUS_IMPORT,
             _ => return 0,
@@ -2377,7 +2379,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return crate::syscall::handlers::sys_gpu_venus(0, 0) as u64;
     }
     if nr == VENUS_CAPS {
-        return crate::syscall::handlers::sys_gpu_3d_query(6, regs.r10, regs.rdx) as u64;
+        return crate::syscall::vulkan::call([regs.r10, regs.rdx, 0, 0, 7, 0]);
     }
     if nr == VIRGL_OPEN {
         return virgl_host::open(pd).unwrap_or(0);
@@ -2840,6 +2842,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     // Keep the display context process-local and leave real HWND lookup intact.
     if nr == GET_DC && matches!(arg, 0 | 1) && s.host == 0 {
         return u32::MAX as u64;
+    }
+    if nr == DISPLAY_CAPS && arg as u32 == CAP_CARD {
+        return u64::from(card::number(regs.rdx as u32));
     }
     if nr == DISPLAY_CAPS && matches!(arg as u32, CAP_MODE | CAP_SET_MODE) {
         let native = s.metrics(screen_size().unwrap_or_default()).size();

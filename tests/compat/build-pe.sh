@@ -252,6 +252,7 @@ printf 'LIBRARY USER32.dll\nEXPORTS\n CharNextA\n CharNextW\n CharNextExA\n Char
 cat >> "$tmp/user32.def" <<'DEF'
  RegisterRawInputDevices
  GetRegisteredRawInputDevices
+ GetRawInputDeviceInfoA
  GetRawInputData
  GetMessagePos
  ToUnicodeEx

@@ -130,13 +130,13 @@ pub unsafe extern "C" fn vm_remap(_task: u32, at: *mut usize, size: usize, _mask
         _ => (*at, libc::MAP_FIXED_NOREPLACE),
     };
     let _leaving = (fixed == libc::MAP_FIXED).then(|| super::port::memory_leaves(hint, size));
-    let p = libc::mmap(hint as *mut _, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | fixed, -1, 0);
+    let p = super::pages::map(hint as *mut _, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | fixed, -1, 0);
     if p == libc::MAP_FAILED {
         return 3; // KERN_NO_SPACE
     }
     std::ptr::copy_nonoverlapping(source as *const u8, p.cast(), size);
     const READ_EXECUTE: c_int = 5;
-    libc::mprotect(p, size, super::misc::protection(READ_EXECUTE));
+    crate::sys::areas::mprotect(p, size, super::misc::protection(READ_EXECUTE));
     super::misc::code_is_new(p as usize, size);
     *at = p as usize;
     *now = READ_EXECUTE;

@@ -1,0 +1,86 @@
+// Small parts that toolkits ask for: web views that report a failure, attachments, themed bars, text for numbers.
+#import <AppKit/AppKit.h>
+#include <objc/runtime.h>
+#include <strings.h>
+#include <xlocale.h>
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+@interface WKUserContentController : NSObject - (void)addUserScript:(id)s; - (NSArray *)userScripts; @end
+@interface WKUserScript : NSObject - (id)initWithSource:(NSString *)s injectionTime:(NSInteger)t forMainFrameOnly:(BOOL)y; - (NSString *)source; @end
+@interface WKWebViewConfiguration : NSObject - (WKUserContentController *)userContentController; @end
+@interface WKWebView : NSView - (id)initWithFrame:(NSRect)r configuration:(WKWebViewConfiguration *)c; - (void)setNavigationDelegate:(id)d; - (id)loadRequest:(NSURLRequest *)r; - (NSURL *)URL; - (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id, NSError *))f; - (WKWebViewConfiguration *)configuration; @end
+@interface NSTextAttachment : NSObject - (void)setImage:(NSImage *)i; - (id)attachmentCell; @end
+@interface NSURLCredential : NSObject + (NSURLCredential *)credentialWithUser:(NSString *)u password:(NSString *)p persistence:(NSUInteger)k; - (NSString *)user; - (NSString *)password; - (BOOL)hasPassword; @end
+@interface NSAttributedString (Attachment) + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)a; @end
+typedef struct { UInt32 version; UInt16 kind; CGRect bounds; SInt32 least, most, value; UInt32 reserved; UInt16 attributes; UInt8 enabled, filler; } Track;
+extern OSStatus HIThemeDrawTrack(const Track *, const CGRect *, CGContextRef, UInt32), HIThemeBrushCreateCGColor(SInt16, CGColorRef *);
+extern const int _c_locale;
+extern const char *GetMacOSStatusErrorString(OSStatus);
+extern int sprintf_l(char *, locale_t, const char *, ...), vsprintf_l(char *, locale_t, const char *, va_list);
+typedef struct { unsigned blocks; size_t in_use, most, allocated; } Statistics; extern void malloc_zone_statistics(void *, Statistics *);
+
+static int listed(char *out, const char *f, ...) { va_list a; va_start(a, f); int n = vsprintf_l(out, NULL, f, a); va_end(a); return n; }
+@interface Watcher : NSObject { @public int started; NSError *error; id begun; BOOL same; } @end
+@implementation Watcher
+- (void)webView:(id)v didStartProvisionalNavigation:(id)n { started++; begun = n; }
+- (void)webView:(id)v didFailProvisionalNavigation:(id)n withError:(NSError *)e { same = begun == n; error = e; }
+@end
+@interface NSString (Patterns) - (BOOL)isLike:(NSString *)p; - (BOOL)isCaseInsensitiveLike:(NSString *)p; @end
+@interface OwnCell : NSTextFieldCell @end
+@implementation OwnCell @end
+@interface OwnSearch : NSSearchField @end
+@implementation OwnSearch @end
+int main(void) {
+    @autoreleasepool {
+        WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init]; [[set userContentController] addUserScript:[[WKUserScript alloc] initWithSource:@"1" injectionTime:0 forMainFrameOnly:YES]];
+        WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 100, 80) configuration:set]; Watcher *w = [[Watcher alloc] init]; [web setNavigationDelegate:w];
+        CHECK([[[[[web configuration] userContentController] userScripts] firstObject] isKindOfClass:[WKUserScript class]]);
+        id n = [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://example.org/"]]]; __block int answered = 0; __block __unsafe_unretained NSString *why = nil; [web evaluateJavaScript:@"1" completionHandler:^(id r, NSError *e) { answered = !r && e; why = e.localizedDescription; }];
+        CHECK(n && !w->started && [[[web URL] host] isEqual:@"example.org"]);
+        for (int i = 0; i < 100 && !(w->error && answered); i++) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+        CHECK(w->started == 1 && w->same); CHECK([[w->error domain] isEqual:NSURLErrorDomain] && [[w->error localizedDescription] length]); CHECK(answered == 1);
+        @autoreleasepool { for (int i = 0; i < 200; i++) (void)[NSString stringWithFormat:@"something else in the same memory %d", i]; } CHECK([why isEqual:@"A JavaScript exception occurred"]); // PrusaSlicer keeps it without a claim
+
+        NSImage *picture = [[NSImage alloc] initWithSize:NSMakeSize(12, 7)]; NSTextAttachment *a = [[NSTextAttachment alloc] init]; [a setImage:picture];
+        NSAttributedString *t = [NSAttributedString attributedStringWithAttachment:a]; CHECK([t length] == 1 && [[t string] characterAtIndex:0] == 0xfffc && [t attribute:@"NSAttachment" atIndex:0 effectiveRange:NULL] == a); CHECK([[a attachmentCell] cellSize].width == 12);
+        NSURLCredential *c = [NSURLCredential credentialWithUser:@"u" password:@"p" persistence:1]; CHECK([[c user] isEqual:@"u"] && [c hasPassword] && [[c password] isEqual:@"p"]);
+
+        uint32_t pixels[100 * 4] = {0}; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGContextRef g = CGBitmapContextCreate(pixels, 100, 4, 8, 400, rgb, kCGImageAlphaPremultipliedLast);
+        Track bar = {.bounds = {{0, 0}, {100, 4}}, .most = 200, .value = 50, .attributes = 1, .enabled = 1}; CHECK(!HIThemeDrawTrack(&bar, NULL, g, 0)); CHECK(pixels[5] == pixels[20] && pixels[30] == pixels[95] && pixels[20] != pixels[30]); bar.value = 999; HIThemeDrawTrack(&bar, NULL, g, 0); CHECK(pixels[95] == pixels[5]);
+        CGColorRef k = NULL; CHECK(!HIThemeBrushCreateCGColor(1, &k) && k); CGColorRelease(k); CHECK(!strcmp(GetMacOSStatusErrorString(-43), "fnfErr") && !*GetMacOSStatusErrorString(-99999));
+
+        char s[64]; CHECK(sprintf_l(s, (locale_t)&_c_locale, "%.1f", 2.5) == 3 && !strcmp(s, "2.5")); CHECK(sprintf_l(s, NULL, "%d %.2f %s", 7, 1.5, "x") == 8 && !strcmp(s, "7 1.50 x") && listed(s, "%s-%lld", "a", 1ll << 40) == 15 && !strcmp(s, "a-1099511627776"));
+        Statistics m = {0}; malloc_zone_statistics(NULL, &m); CHECK(m.in_use > 100000 && m.most >= m.in_use);
+        // What wxWidgets asks of cells, views and tables.
+        NSButtonCell *lone = [[NSButtonCell alloc] init]; [lone setButtonType:NSButtonTypeSwitch]; [lone setImagePosition:NSImageOnly]; CHECK([lone imagePosition] == NSImageOnly);
+        NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)]; [field setFormatter:[[NSNumberFormatter alloc] init]]; [field setObjectValue:@12]; CHECK([[field stringValue] isEqual:@"12"]); [field setStringValue:@"34"]; CHECK([[field objectValue] isEqual:@34]);
+        NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 300, 300)]; [[box contentView] addSubview:field]; [box sizeToFit]; CHECK([box frame].size.width < 200 && [box frame].size.width >= 80);
+        NSTableView *grid = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; for (NSString *n in @[@"a", @"b"]) { NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:n]; [c setWidth:50]; [grid addTableColumn:c]; } CHECK([grid rectOfColumn:1].origin.x == 50 && [grid rectOfColumn:1].size.width == 50 && NSIsEmptyRect([grid rectOfColumn:2]));
+        // A type of the clipboard that nobody declared still gets a name, and the name leads back to it.
+        extern CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef, CFStringRef, CFStringRef), UTTypeCopyPreferredTagWithClass(CFStringRef, CFStringRef);
+        const CFStringRef board = CFSTR("com.apple.nspboard-type"); CFStringRef own = UTTypeCreatePreferredIdentifierForTag(board, CFSTR("MozillaTestType"), NULL), back = own ? UTTypeCopyPreferredTagWithClass(own, board) : NULL;
+        CHECK(own && CFStringHasPrefix(own, CFSTR("dyn."))); CHECK(back && CFEqual(back, CFSTR("MozillaTestType")));
+        CFStringRef plain = UTTypeCreatePreferredIdentifierForTag(board, CFSTR("NSStringPboardType"), NULL); CHECK(plain && CFEqual(plain, CFSTR("public.utf8-plain-text")));
+        // The rights in the own signature can be read. The program does not count as signed for that.
+        extern int SecCodeCopySelf(unsigned, CFTypeRef *), SecCodeCopySigningInformation(CFTypeRef, unsigned, CFDictionaryRef *), SecCodeCheckValidity(CFTypeRef, unsigned, CFTypeRef); extern const CFStringRef kSecCodeInfoEntitlementsDict;
+        CFTypeRef code = NULL; CFDictionaryRef says = NULL; CHECK(!SecCodeCopySelf(0, &code) && !SecCodeCopySigningInformation(code, 4, &says)); CHECK(says && CFDictionaryGetValue(says, kSecCodeInfoEntitlementsDict)); CHECK(SecCodeCheckValidity(code, 0, NULL) != 0);
+        CHECK(index("a-b", '-') && !index("ab", '-')); CHECK(![NSURL URLByResolvingAliasFileAtURL:[NSURL fileURLWithPath:@"/not/there"] options:0 error:NULL]);
+        // A method keeps its function if it is given none.
+        Method describe = class_getInstanceMethod([NSURL class], @selector(path)); CHECK(!method_setImplementation(describe, NULL) && [[[NSURL fileURLWithPath:@"/a"] path] isEqual:@"/a"]);
+        // SWT, the interface of Eclipse and DBeaver, asks the screen for its resolution under this name.
+        extern NSString *const NSDeviceResolution; CHECK([[[[NSScreen mainScreen] deviceDescription] objectForKey:NSDeviceResolution] sizeValue].width >= 72);
+        [box setTitle:@"Colours"]; CHECK([[[box titleCell] stringValue] isEqual:@"Colours"]); [[box titleCell] setFont:[NSFont systemFontOfSize:20]]; CHECK([[box titleFont] pointSize] == 20);
+        // Java asks whether there is a desktop.
+        extern int SessionGetInfo(unsigned, unsigned *, unsigned *); unsigned session = 0, what = 0; CHECK(!SessionGetInfo(~0u, &session, &what) && session && what & 0x10);
+        CHECK([@"Mac OS X" isCaseInsensitiveLike:@"mac*"] && ![@"Mac OS X" isLike:@"mac*"] && [@"Mac" isLike:@"M?c"]);
+        // Toolkits put cells of their own into the controls.
+        CHECK([OwnSearch cellClass] != [OwnCell class]); [OwnSearch setCellClass:[OwnCell class]]; CHECK([OwnSearch cellClass] == [OwnCell class] && [NSSearchField cellClass] != [OwnCell class] && [[[[OwnSearch alloc] initWithFrame:NSMakeRect(0, 0, 90, 20)] cell] isKindOfClass:[OwnCell class]]);
+        {
+            NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES]; NSView *c = w.contentView, *f = c.superview, *in = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)]; [c addSubview:in];
+            CHECK(f && f == c.superview && !f.superview && f.window == w && f.subviews.count == 1 && f.subviews[0] == c && f.frame.size.height == w.frame.size.height);
+            CHECK(NSEqualRects([in convertRect:in.bounds toView:f], NSMakeRect(10, 20, 30, 40)) && in.superview == c && ![[NSView alloc] init].superview);
+        }
+        printf("pieces: %d checks, %d failures\n", checks, failures);
+    }
+    return failures != 0;
+}

@@ -7,6 +7,14 @@ pub fn report() {}
 pub fn caller() -> Option<usize> { None }
 pub fn each_call(_: impl FnMut(usize) -> bool) {}
 pub fn discard(_: usize, _: usize) {}
+pub fn keep(_: &str) {}
+/// Only the translator chooses places and has pages for its own entries.
+pub fn image_place(_: usize) -> usize { unreachable!("no translator") }
+pub fn native_pages(_: usize) -> usize { unreachable!("no translator") }
+pub fn callers() -> [usize; 3] { [0; 3] }
+pub fn place(address: usize) -> String {
+    crate::dyld::describe(address).unwrap_or_else(|| format!("{address:#x}"))
+}
 
 pub const JUMP: &str = "/usr/lib/system/libmxe_jump.dylib";
 // On anyOS, TPIDRRO_EL0 points to the thread block. On Linux it does not, so

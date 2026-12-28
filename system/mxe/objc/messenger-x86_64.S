@@ -101,10 +101,21 @@ __objc_empty_cache:
 FUNCTION _objc_msgSend
     test rdi, rdi
     jz 9f
+    test dil, 1
+    jnz 8f
     CLASS_OF rdi
     DISPATCH rsi
     CLASS_OF rdi
     SLOW _mxe_objc_lookup, 136, 144
+// A small value, see runtime.h.
+8:  mov r11, rdi
+    shr r11
+    and r11d, 15
+    lea r10, [rip + _mxe_small_classes]
+    mov r10, [r10 + r11 * 8]
+    mov [rsp - 8], r10
+    DISPATCH rsi
+    jmp Lsuper_miss
 9:  xor eax, eax
     xor edx, edx
     xorps xmm0, xmm0
@@ -135,10 +146,21 @@ FUNCTION _objc_msgSend_fp2ret
 FUNCTION _objc_msgSend_stret
     test rsi, rsi
     jz 9f
+    test sil, 1
+    jnz 8f
     CLASS_OF rsi
     DISPATCH rdx
     CLASS_OF rsi
     SLOW _mxe_objc_lookup, 144, 152
+// A small value, see runtime.h.
+8:  mov r11, rsi
+    shr r11
+    and r11d, 15
+    lea r10, [rip + _mxe_small_classes]
+    mov r10, [r10 + r11 * 8]
+    mov [rsp - 8], r10
+    DISPATCH rdx
+    jmp Lsuper_stret_miss
 9:  mov rax, rdi
     ret
     .cfi_endproc

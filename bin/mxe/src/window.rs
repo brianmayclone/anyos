@@ -242,7 +242,11 @@ pub fn show(path: &str) {
     }
     i18n::init();
     let (win, v) = open(t("Install macOS App"));
-    page(&v, symbol("shield-check", ui::theme::colors().accent), t(if path.ends_with(".pkg") { "Checking the package" } else { "Checking the disk image" }), t("This can take a moment."));
+    page(&v, symbol("shield-check", ui::theme::colors().accent), t(match () {
+        _ if path.to_ascii_lowercase().ends_with(".pkg") => "Checking the package",
+        _ if crate::unpacked::is(path) => "Checking the app",
+        _ => "Checking the disk image",
+    }), t("This can take a moment."));
     unsafe { *core::ptr::addr_of_mut!(PATH) = path.into() };
     let mut thread = Thread::spawn_with_stack(worker, STACK, "mxe-install").ok();
     if thread.is_none() {

@@ -114,8 +114,11 @@ int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
 #endif
     // A one-pixel clip fixes the position even before the first event.
     if (!available) {
-        if (!limited || area[2] - area[0] != 1 || area[3] - area[1] != 1) return 0;
-        pt[0] = area[0]; pt[1] = area[1];
+        const int one = limited && area[2] - area[0] == 1 && area[3] - area[1] == 1;
+        // The pointer always has a position on Windows. A program that has not
+        // had it over one of its windows is told the middle of the screen.
+        pt[0] = one ? area[0] : GetSystemMetrics(0) / 2;
+        pt[1] = one ? area[1] : GetSystemMetrics(1) / 2;
     }
 #ifndef _M_IX86
     if (available && limited) {

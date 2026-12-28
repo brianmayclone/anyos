@@ -866,11 +866,11 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 guest.passes(b"linux_epoll_edge: PASS", "lxe run /opt/linux_epoll_edge",
                              "edge-triggered epoll after a drained buffer")
                 if args.pressure:
-                    # The kernel stacks of 300 threads take 150 MiB, too much for
-                    # the small guest. That ends one program, and all after it
+                    # The kernel stacks of 600 threads take 300 MiB, too much for
+                    # the small guest (300 threads just fit at times). That ends one program, and all after it
                     # have the memory again (#2390).
                     with guest.step("too many threads for the memory"):
-                        out = guest.command("lxe run /opt/linux_wakeups", expected_status=1)
+                        out = guest.command("lxe run /opt/linux_wakeups over", expected_status=1)
                         check(b"failed: pthread_create" in out, "ended for another reason")
                 guest.passes(b"linux_wakeups OK", "lxe run /opt/linux_wakeups" + (" few" if args.pressure else ""),
                              "waiting threads wake for every change")

@@ -8,6 +8,26 @@ const TITLE: &str = "anyOS visit driver v1";
 /// No permission is longer.
 pub const MOST: usize = 512;
 
+/// All that a driver of a visit can ask of the kernel. The signer and the
+/// kernel both use this list. Not on it: the screen and its brightness, tables
+/// of the firmware, files, and everything that serves programs.
+const SERVICES: [&str; 35] = [
+    "ak_log", "ak_log_from", "ak_alloc", "ak_free", "ak_pages_alloc", "ak_pages_free", "ak_ram", "ak_physical",
+    "ak_map_pages", "ak_map_range", "ak_unmap", "ak_time_ns", "ak_calendar_us", "ak_spin_us", "ak_relax",
+    "ak_sleep_us", "ak_thread", "ak_thread_id", "ak_cpu", "ak_cpus", "ak_cpu_hz", "ak_semaphore_new",
+    "ak_semaphore_free", "ak_down", "ak_try_down", "ak_up", "ak_pci_at", "ak_pci_bars", "ak_pci_read",
+    "ak_pci_write", "ak_irq_open", "ak_irq_close", "ak_interrupted", "ak_random", "ak_power",
+];
+pub fn service(name: &str) -> bool {
+    SERVICES.contains(&name)
+}
+/// Closed: disks, displays, bridges and memory, USB controllers with the
+/// keyboard, the bus with voltages and fans (0c05), and two that lead to the
+/// firmware, Intel's flash controller (0c80) and management engine (0780).
+pub fn device_class(class: u8, subclass: u8) -> bool {
+    !matches!((class, subclass), (1 | 3 | 5 | 6 | 8 | 0x0b, _) | (0x0c, 3 | 5 | 0x80) | (7, 0x80)) || (class, subclass) == (8, 5)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permit {
     /// Random number that the kernel made for this visit.

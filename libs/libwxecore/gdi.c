@@ -1769,6 +1769,7 @@ EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
   changed(d);
   return color & 0xffffff;
 }
+EXPORT int SetPixelV(Handle id, int x, int y, Color color) { return SetPixel(id, x, y, color) != (Color)-1; }
 EXPORT int SetROP2(Handle id, int mode) {
   Context *d = context(id);
   if (!d || mode < 1 || mode > 16)
@@ -2907,11 +2908,11 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
 int wxe_text_cached(uintptr_t surface, const u16 *, int, void *, int *hit);
+int wxe_large_text(const u16 *, int, void *);
 int wxe_text_host(uintptr_t surface, const u16 *s, int n, void *data) {
-  return WxeDrawTextMask(surface, s, n, data);
+  return (surface && WxeDrawTextMask(surface, s, n, data)) || wxe_large_text(s, n, data);
 }
 
-int wxe_large_text(const u16 *, int, void *);
 int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
   GFX_COUNT(GS_GDI_MASK);
   unsigned args[6];
@@ -2944,11 +2945,14 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
 #ifndef WXE_HOST_TEST
   int shortened;
   if (flags & DT_ELLIPSIS && ellipsis_draw(id, s, n, r, flags, &shortened)) return shortened;
+  // A thread without a window has no text host. It uses the outlines, and
+  // the built-in table for what they lack.
   Handle surface = WxeGetSurface(0);
+  if (surface == UINT32_MAX) surface = 0;
   Context *d = context(id);
   if (!(flags & 0x400)) RECORD(d, record_lines(d, s, n, r, flags));
   TextMetrics m;
-  if (d && GetTextMetricsW(id, &m) && ((surface && surface != UINT32_MAX) || m.height > 256)) {
+  if (d && GetTextMetricsW(id, &m)) {
     // Drawing happens in device pixels. Measured sizes stay logical.
     int size = m.height - m.internal;
     const unsigned face = fixed_object(d->selected[FONT]) ? TEXT_FIXED : 0;
@@ -2958,19 +2962,19 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
     size = max_i(1, size < 0 ? -size : size);
     int width = 0, height = 0, pitch = 0;
     Color *bits = (flags & 0x400) ? NULL : wxe_dc_pixels(id, &width, &height, &pitch);
-    Rect mapped;
+    Rect mapped, *area = r;
     if (r && !(flags & 0x400)) {
       mapped = *r;
       if (!map_bounds(d, &mapped, 0))
         return 0;
-      r = &mapped;
+      area = &mapped;
     }
-    int result = draw_wide(surface, s, n, r, flags | face, size, bits, width, height, pitch,
+    int result = draw_wide(surface, s, n, area, flags | face, size, bits, width, height, pitch,
                            d->text, d->background, d->bk_mode == 2,
                            dc_bounds(d, (Rect){0, 0, width, height}));
     if (bits && result)
       changed(d);
-    return result;
+    if (result || surface) return result;
   }
   if (d && flags & 0x400) return estimate_text(s, n, r, flags, m.average, m.height);
   if (d && s && r && n >= -1 && n <= 65535) {
@@ -3024,8 +3028,7 @@ static int aligned_text(Handle id, int x, int y, const void *s, int n, int wide)
   if (!limited(x) || !limited(y)) return 0;
   int width = n * 8, height = 16, ascent = 13;
 #ifndef WXE_HOST_TEST
-  Handle surface = wide && n > 0 && n <= 4096 ? WxeGetSurface(0) : 0;
-  int mask = surface && surface != UINT32_MAX;
+  int mask = wide && n > 0 && n <= 4096;
   if (mask) {
     Rect size = {0};
     TextMetrics metrics;

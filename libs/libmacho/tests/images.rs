@@ -144,3 +144,17 @@ fn edges_without_text() {
     assert_eq!(found("_fM"), Some(ExportKind::Regular(5)));
     assert_eq!(found("_fN"), None);
 }
+
+/// The linker of Go stores what debuggers read in a segment without memory.
+#[test]
+fn segments_without_memory() {
+    let extra = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("debug-lines");
+    fs::write(&extra, "lines").unwrap();
+    let mut data = build("debug", SOURCE, &["arm64", "-sectcreate", "__DWARF", "__debug_line", extra.to_str().unwrap()]);
+    let name = data.windows(16).position(|w| w == b"__DWARF\0\0\0\0\0\0\0\0\0").unwrap();
+    data[name + 24..name + 32].fill(0); // vmsize
+    let image = Image::parse(&data).unwrap();
+    assert!(image.segments.iter().any(|s| s.name == "__DWARF" && s.filesize == 0));
+    assert!(image.sections.iter().all(|s| s.segment != "__DWARF"));
+    check(&data);
+}

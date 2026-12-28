@@ -128,6 +128,22 @@ fn mods(out: &mut [u8], off: usize, state: u16) {
     put32(out, off + 12, (state & 255) as u32);
 }
 
+/// Which protocol carries a click or movement to the program. A window that
+/// reads both would see two clicks: a menu opens and closes at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Route {
+    Core,
+    /// Window and its selected events, kept until all buttons are up.
+    Xi(u32, u32),
+}
+
+impl Route {
+    /// A window that closes while the button is down no longer holds the pointer.
+    pub fn alive(&self, tree: &Drawables) -> bool {
+        !matches!(self, Route::Xi(win, _) if *win != ROOT && map_state(tree, *win) != 2)
+    }
+}
+
 impl Input {
     pub fn retire(&mut self, valid: impl Fn(u32) -> bool) {
         self.presence.retain(|win| valid(*win));
@@ -369,6 +385,46 @@ impl Input {
             .is_some_and(|m| (m[0] | m[1] | m[dev as usize]) & (1 << kind) != 0)
     }
 
+    /// The first window from `win` upwards that wants the event gets it, through
+    /// XInput2 if it has selected both. `mask` is the one of the core protocol.
+    fn natural(&self, tree: &Drawables, mut win: u32, kind: u8, mask: u32) -> Option<Route> {
+        loop {
+            if self.selected(win, POINTER, kind) {
+                let selected = self.masks.get(&win).map_or(0, |m| m[0] | m[1] | m[2]);
+                return Some(Route::Xi(win, selected));
+            }
+            if win == ROOT {
+                return None;
+            }
+            let surface = tree.get(win).ok()?;
+            if surface.events & mask != 0 {
+                return Some(Route::Core);
+            }
+            win = surface.parent;
+        }
+    }
+
+    /// An active grab replaces the implicit one of a pressed button.
+    pub fn grabbed(&self) -> bool {
+        self.grabs[0].is_some()
+    }
+
+    /// `core` is owner_events of an active core grab, `press` the way the first
+    /// button took. Its release and the movement in between go the same way.
+    pub fn route(
+        &self, tree: &Drawables, win: u32, kind: u8, mask: u32, core: Option<bool>, press: Option<Route>,
+    ) -> Option<Route> {
+        let natural = self.natural(tree, win, kind, mask);
+        if let Some((target, owner, selected)) = self.grabs[0] {
+            return if owner && natural.is_some() { natural } else { Some(Route::Xi(target, selected)) };
+        }
+        match core {
+            Some(true) => natural.or(Some(Route::Core)),
+            Some(false) => Some(Route::Core),
+            None => press.or(natural),
+        }
+    }
+
     /// Route only this private display's native samples. When the compositor
     /// locks the pointer the callback already gives us relative motion.
     pub fn raw(
@@ -415,7 +471,23 @@ impl Input {
         root: (i32, i32),
         state: u16,
     ) -> Option<Vec<u8>> {
-        if self.masks.is_empty() && self.grabs == [None, None] {
+        self.event_on(tree, seq, time, window, kind, detail, root, state, None)
+    }
+
+    /// `route` names the window of a click or movement, see `route()`.
+    pub fn event_on(
+        &self,
+        tree: &Drawables,
+        seq: u16,
+        time: u32,
+        window: u32,
+        kind: u8,
+        detail: u8,
+        root: (i32, i32),
+        state: u16,
+        route: Option<(u32, u32)>,
+    ) -> Option<Vec<u8>> {
+        if route.is_none() && self.masks.is_empty() && self.grabs == [None, None] {
             return None;
         }
         let dev = if matches!(kind, 2 | 3 | 9 | 10) {
@@ -423,12 +495,16 @@ impl Input {
         } else {
             POINTER
         };
-        let mut win = window;
-        while win != ROOT && !self.selected(win, dev, kind) {
+        let mut win = route.map_or(window, |r| r.0);
+        while route.is_none() && win != ROOT && !self.selected(win, dev, kind) {
             win = tree.get(win).ok()?.parent;
         }
         let selected = self.selected(win, dev, kind);
-        if let Some((target, owner, mask)) = self.grabs[(dev - 2) as usize] {
+        if let Some((_, mask)) = route {
+            if mask & (1 << kind) == 0 {
+                return None;
+            }
+        } else if let Some((target, owner, mask)) = self.grabs[(dev - 2) as usize] {
             if !owner || !selected {
                 if mask & (1 << kind) == 0 {
                     return None;

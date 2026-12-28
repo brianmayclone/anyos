@@ -189,7 +189,9 @@ void main() {
             float stone = next.x < 1.5 && next.x > 0.5 && next.y < 0.5 ? 1.0 : 0.0;
             beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1) * vec2(0.0625, 0.2);
             ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1) * vec2(0.0625, 0.2);
-            grit = (vec2(15.0, 1.0) + fract(flat) * 0.8 + 0.1) * vec2(0.0625, 0.2);
+            // Sandstone lies in level layers, whichever way a slope looks.
+            vec2 strata = vec2((vWorld.x + vWorld.z) * 0.7, bent * 0.16 - vWorld.y);
+            grit = (vec2(15.0, 1.0) + fract(strata) * 0.8 + 0.1) * vec2(0.0625, 0.2);
             rock = mix(mix(rock, stone, share), 1.0 - sandy, bare);
             right = vec3(1.0 - side.x, 0.0, side.x);
             down = vec3(0.0, side.y - 1.0, side.y);
@@ -322,7 +324,8 @@ pub fn layered() -> [alloc::string::String; 2] {
         .replace(&alloc::format!("beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1){CELL}"), "beside = mix(flat, large, stone);\n            layers.y = next.x + next.y * 16.0;")
         .replace("    vec2 beside = uv;\n", "    vec2 beside = uv;\n    vec2 layers = vec2(0.0);\n")
         .replace(&alloc::format!("ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1){CELL}"), "ledge = large;")
-        .replace(&alloc::format!("grit = (vec2(15.0, 1.0) + fract(flat) * 0.8 + 0.1){CELL}"), "grit = flat;")
+        .replace("vec2((vWorld.x + vWorld.z) * 0.7, bent * 0.16 - vWorld.y)", "vec2((vLocal.x + vLocal.z) * 0.7, bent * 0.16 - vLocal.y)")
+        .replace(&alloc::format!("grit = (vec2(15.0, 1.0) + fract(strata) * 0.8 + 0.1){CELL}"), "grit = strata;")
         .replace("vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(mix(texture2DArray(uTexture, vec3(uv, layers.x)), texture2DArray(uTexture, vec3(beside, layers.y)), share), mix(texture2DArray(uTexture, vec3(ledge, 1.0)), texture2DArray(uTexture, vec3(grit, 31.0)), sandy), bare);")
         .replace("vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x)).rg, 0.0, tex.a);");
     [vs, fs]

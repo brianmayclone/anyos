@@ -111,6 +111,9 @@ pub mod sun;
 pub mod hunt;
 #[path = "demo/line.rs"]
 pub mod line;
+pub mod hull;
+pub mod litter;
+pub mod prints;
 pub mod rails;
 pub mod ride;
 
@@ -192,6 +195,11 @@ enum Scene {
     Sandbox,
     /// A helper watches and builds the same.
     Apprentice([i32; 3]),
+    /// Somebody walks against a coach.
+    Hull,
+    Prints,
+    /// A helper comes out of a pasture.
+    Gate([i32; 3]),
     /// The middle of the tower.
     Crypt([i32; 3]),
     Works(works::Yard),
@@ -526,10 +534,19 @@ impl Demo {
             Scene::Apprentice(at) if second != self.stage => {
                 return self.missed(second).for_each(|second| apprentice::act(s, at, second));
             }
+            Scene::Prints if second != self.stage => {
+                return self.missed(second).for_each(|second| prints::act(s, second));
+            }
+            Scene::Hull if second != self.stage => {
+                return self.missed(second).for_each(|second| hull::act(s, second));
+            }
+            Scene::Gate(at) if second != self.stage => {
+                return self.missed(second).for_each(|second| farm::call(s, at, second));
+            }
             Scene::Sandbox if second != self.stage => {
                 return self.missed(second).for_each(|second| sandbox::act(s, second));
             }
-            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Plant | Scene::Coal | Scene::Ring | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
+            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Plant | Scene::Coal | Scene::Ring | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) | Scene::Gate(_) | Scene::Hull | Scene::Prints => return,
             Scene::Mason => return casting::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),

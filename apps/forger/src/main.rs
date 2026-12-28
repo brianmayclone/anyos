@@ -55,6 +55,7 @@ mod math;
 mod mesh;
 mod noise;
 mod physics;
+mod prints;
 mod relief;
 mod rest;
 mod slumber;
@@ -569,6 +570,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--farm") {
                 s.demo = Some(demo::farm::farm(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--gate") {
+                s.demo = Some(demo::farm::gate(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--blaze" || arg == "--camp") {
                 s.demo = Some(demo::blaze::blaze(s, opts.split_whitespace().any(|arg| arg == "--camp")));
             }
@@ -736,6 +740,16 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--journey") {
                 s.demo = Some(demo::line::journey(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--prints") {
+                s.demo = Some(demo::prints::prints(s));
+            }
+            s.renderer.bare = opts.split_whitespace().any(|arg| arg == "--bare");
+            if opts.split_whitespace().any(|arg| arg == "--litter") {
+                s.demo = Some(demo::litter::litter(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--hull") {
+                s.demo = Some(demo::hull::hull(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--train") {
                 s.demo = Some(demo::rails::train(s));

@@ -4,6 +4,12 @@
 #pragma once
 DISPATCH_IMPORT int WxeWindowStyle(uintptr_t, uint64_t);
 
+// A window that is no longer layered forgets its opacity and its color key.
+static void forget_layer(uintptr_t h) {
+    WxeChildLayer(h, 2, 0, 255);
+    wxe_repaint_layer(h);
+}
+
 // Only the owning thread gets here, without the queue lock.
 static uintptr_t change_style(uintptr_t h, u32 serial, int index, u32 old, u32 value) {
     struct { u32 before, after; } styles = {old, value};
@@ -18,7 +24,10 @@ static uintptr_t change_style(uintptr_t h, u32 serial, int index, u32 old, u32 v
         b->style = (styles.after & ~0x10000000u) | (b->style & 0x10000000u);
     else
         b->extended = styles.after;
+    int plain = b->layer_flags && !(b->extended & 0x80000); // WS_EX_LAYERED
+    if (plain) b->layer_flags = 0;
     leave();
+    if (plain) forget_layer(h);
     styles.before = old;
     call_bound(h, serial, 0x7d, (uintptr_t)(intptr_t)index, (uintptr_t)&styles); // WM_STYLECHANGED
     SetLastError(0);

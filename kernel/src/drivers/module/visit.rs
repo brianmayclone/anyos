@@ -12,6 +12,17 @@ pub use open::*;
 #[path = "../../../../drivers/module/visit.rs"]
 mod rules;
 
+/// The kernel has shown why it stopped. During a visit nobody may be there to
+/// switch the computer off and on, so it starts again by itself.
+pub(crate) fn crashed() {
+    #[cfg(feature = "driver-visit")]
+    if state().is_some() {
+        crate::serial_println!("driver visit: the computer stopped and starts again");
+        super::services::ak_spin_us(10_000_000);
+        crate::syscall::handlers::reboot_now();
+    }
+}
+
 const FOLDER: &str = "/System/var/assist";
 const FILE: &str = "/System/var/assist/visit";
 
@@ -30,17 +41,21 @@ fn remove() -> bool {
 }
 
 /// Runs before the first process exists and before any own driver.
-pub(super) fn start(goes_on: bool) {
+/// Answers the driver for graphics that the visit wants to test in this start.
+pub(super) fn start(goes_on: bool) -> Option<&'static str> {
     #[cfg(feature = "driver-visit")]
     if goes_on {
         return open::resume();
     }
     let _ = goes_on;
     remove();
+    None
 }
 
 #[cfg(feature = "driver-visit")]
 mod open {
+    #[cfg(feature = "visit-drivers")]
+    use super::super::trying;
     use super::{super::services, kept, remove, FILE, FOLDER};
     use crate::{
         sync::spinlock::Spinlock,
@@ -76,6 +91,13 @@ mod open {
     /// 1 + restarts that are left, 0 without a visit on the disk. The desktop
     /// signs out as soon as it sees one, which ends the program that began it.
     static STATE: AtomicU8 = AtomicU8::new(0);
+
+    /// Whether drivers of a visit that is over are still there. Nobody signs in
+    /// before they are gone.
+    static LEAVING: AtomicU8 = AtomicU8::new(GONE);
+    const GONE: u8 = 0;
+    const GOING: u8 = 1;
+    const STAYS: u8 = 2;
 
     fn uptime() -> u64 {
         services::ak_time_ns() / 1_000_000_000
@@ -113,8 +135,14 @@ mod open {
             last = uptime();
             let good = file.is_some_and(|f| kept::write(FOLDER, FILE, &f));
             if !good {
+                LEAVING.store(GOING, Ordering::Release);
                 STATE.store(0, Ordering::Release);
                 remove();
+                #[cfg(feature = "visit-drivers")]
+                let gone = trying::leave();
+                #[cfg(not(feature = "visit-drivers"))]
+                let gone = true;
+                LEAVING.store(if gone { GONE } else { STAYS }, Ordering::Release);
                 crate::serial_println!("driver visit: over");
             }
             let mut shared = SHARED.lock();
@@ -165,25 +193,31 @@ mod open {
         false
     }
 
-    pub(super) fn resume() {
+    pub(super) fn resume() -> Option<&'static str> {
         let visit = kept::read(FOLDER, FILE).filter(|_| driver_visit::available()).and_then(|file| Visit::read(&file));
         let visit = visit.and_then(|mut v| v.started(wall_clock_unix_secs()).then_some(v));
-        let Some(visit) = visit else {
+        let Some(mut visit) = visit else {
             if remove() {
                 crate::serial_println!("driver visit: does not go on after this start");
             }
-            return;
+            return None;
         };
+        let (test, before) = visit.tests();
+        if let Some(name) = before {
+            crate::serial_println!("driver visit: the last start with {} did not reach the developer", name);
+        }
         crate::serial_println!("driver visit: goes on, {} more restarts", visit.restarts);
         // Counted on the disk before anything can crash.
-        begin(visit);
+        begin(visit).then_some(test).flatten()
     }
 
     fn begin(visit: Visit) -> bool {
         change(|shared| {
-            let free = shared.open.is_none();
+            let free = shared.open.is_none() && LEAVING.load(Ordering::Acquire) == GONE;
             if free {
                 shared.open = Some(Open::new(visit));
+                #[cfg(feature = "visit-drivers")]
+                trying::begins();
             }
             free
         })
@@ -214,19 +248,56 @@ mod open {
         })
     }
 
+    /// The next start tests this driver for graphics, once.
+    #[cfg(feature = "visit-drivers")]
+    pub fn test(name: &str) -> bool {
+        let there = super::rules::GRAPHICS.contains(&name) && super::super::read(name).is_ok();
+        there && own() && change(|shared| shared.open.as_mut().is_some_and(|o| o.visit.test(name)))
+    }
+
+    /// The program has reached the developer, so the restarts count anew.
+    pub fn connected() -> bool {
+        // Most connections are new ones without a restart, they change nothing.
+        own() && (state() == Some(super::rules::RESTARTS) || change(|shared| {
+            shared.open.as_mut().map(|o| o.visit.connected()).is_some()
+        }))
+    }
+
     /// By the person in front of the computer or by the desktop. Afterwards
     /// the next start is an ordinary one.
     pub fn close() {
         change(|shared| {
-            STATE.store(0, Ordering::Release);
-            shared.open.take().is_some()
+            let open = shared.open.take().is_some();
+            if open {
+                // The keeper unloads the drivers, because this thread can be killed.
+                LEAVING.store(GOING, Ordering::Release);
+                STATE.store(0, Ordering::Release);
+            }
+            open
         });
+    }
+
+    /// For the desktop before it shows the sign-in. False if a driver of the
+    /// visit does not go, then the computer has to restart first.
+    pub fn left() -> bool {
+        for _ in 0..DISK_MS / 10 {
+            if LEAVING.load(Ordering::Acquire) != GOING {
+                break;
+            }
+            services::ak_sleep_us(10_000);
+        }
+        LEAVING.load(Ordering::Acquire) == GONE
     }
 
     /// The program may restart the computer as long as the visit has restarts,
     /// and once more after the visit has ended.
     pub fn may_restart() -> bool {
         own() && state() != Some(0)
+    }
+
+    /// The restart that follows is no crash.
+    pub fn restarts() {
+        change(|shared| shared.open.as_mut().map(|o| o.visit.planned()).is_some());
     }
 
     /// Starts the program of the visit, once at a time. Only the desktop calls it.

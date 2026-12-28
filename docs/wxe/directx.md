@@ -10,9 +10,9 @@ including its connection to WXE. A native building block can exist independently
 | DirectDraw | Missing | Missing | GDI bitmap storage and window DC | Surface ownership, lock, palette, blit and flip semantics in WXE | Need palette and color-key pixels |
 | D3D9 / 9Ex | Software device, diffuse triangles, depth and stencil, 2D texture storage without sampling | D3D9 windowed fixed-function subset | System32 WGL provider through GDI, optional VirGL | 9Ex, shaders, device loss, multiple devices and texture stages | windows_d3d9.c, windows_d3d9_32.c, windows_d3d9_texture32.c |
 | D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
-| D3D11 | Missing | Levels 9_1 to 11_1 with shaders, on DXVK and lavapipe. Without the provider a small device for textures, clear, update, copy and staging map | [Direct3D 11 provider](#direct3d-11-for-pe32) on the processor | PE32, video devices, shared handles, a Vulkan driver for the real GPU | windows_d3d11.h, windows_d3d11_draw.c |
+| D3D11 | Levels up to 11_1 with shaders, on DXVK and the [Vulkan interface of anyOS](#direct3d-11-for-pe32-1) | Levels 9_1 to 11_1 with shaders, on DXVK and lavapipe. Without the provider a small device for textures, clear, update, copy and staging map | [Direct3D 11 provider](#direct3d-11-for-pe32) on the processor | Video devices, shared handles, a Vulkan driver for the real GPU | windows_d3d11.h, windows_d3d11_draw.c, windows_d3d11_shaders.c |
 | D3D12 | Missing | Devices, queues, shaders and swap chains in a window, on vkd3d-proton and lavapipe | [Direct3D 12 provider](#direct3d-12-for-pe32) on the processor | PE32, a Vulkan driver for the real GPU | windows_d3d12.c |
-| DXGI | Missing | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, waitable objects for the frame latency, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
+| DXGI | That of DXVK | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, waitable objects for the frame latency, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
 | DirectComposition | Missing | Devices of both generations, visuals, clips, transforms, surfaces and swap chains as content | Composed on the processor, drawn by the window host with per-pixel opacity | Animations, effects, 3D transforms, surfaces from handles or windows | windows_dcomp.c, windows_dcomp2.c, windows_backdrop.c |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and image brushes, command lists, cubic scaling and further effects. Present: bitmap brushes, layers, stroke styles, blend modes, blur, shadow, atlas, scale and 2D transforms, and application effects that pass or blend their inputs; effects with their own shaders are missing | windows_d2d.h, windows_d2d_paint.c |
 | Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | HLSL through D3DCompiler_47, see [below](#shader-compiler). No Direct3D 9 effects | windows_d3d11_draw.c, windows_d3dcompiler.c |
@@ -183,6 +183,32 @@ deliberately. The image stores `d3d11.dll` and `vulkan.dll` in
 `/System/share/wxe`. WXE copies them to `C:\Windows\System32` as
 `wxe-d3d11.dll` and `wxe-vulkan.dll` during setup and after an update.
 
+## Direct3D 11 for PE32
+
+32-bit programs get Direct3D 11 and DXGI from DXVK as well. Vulkan comes from the
+[interface of anyOS](../graphics-api.md): the program's library writes its commands
+into shared memory, and the virtual card with Vulkan carries them out. Without
+such a card the graphics service computes on the processor. That is slower,
+but no program has to choose. It takes memory below 4 GiB for everything
+that the processor can see.
+
+The image stores `d3d11_32.dll`, `dxgi_32.dll` and `vulkan_32.dll` in
+`/System/share/wxe`, and drive C shows them in `SysWOW64` with names that start with
+`wxe-`. `scripts/wxe-mesa/build-d3d11-32.sh` builds them, with the same versions of the
+sources as for 64-bit programs. LLVM is not needed. Finished builds are kept in
+`~/.cache/anyos/wxe-d3d11-32`. `-DANYOS_WXE_D3D11=OFF` leaves out both kinds.
+
+`tests/graphics/windows_d3d11_shaders.c` checks compute shaders, depth, four samples per
+pixel and memory that is released while commands still use it. The line to build it is
+at its top.
+`tests/graphics/windows_d3d11_limits.c` uses all addresses of the process and gives them
+back, and with `quit` it ends in the middle of its work.
+
+DXVK itself ends the program when `Map` finds no more memory. `dxvk-memory.patch` changes
+this for 32-bit programs, because their addresses run out first: creating a buffer or a
+texture and `Map` return `E_OUTOFMEMORY`, and nothing stays allocated. Other calls that
+need memory, such as `UpdateSubresource`, cannot return an error and still end the program.
+
 ### Windows without a picture of their own
 
 A child with `WS_EX_NOREDIRECTIONBITMAP` never shows GDI output, only its
@@ -232,8 +258,8 @@ before the fill. Alpha remains linear and BGRX clears set X to 255.
 Map, UpdateSubresource and copies preserve the raw bytes, including copies
 between UNORM and sRGB within one channel family. Copies across distinct
 families are rejected. Present converts RGBA to opaque
-BGRA in the window DC and scales on the CPU. Sync intervals above zero
-are unsupported. The device profile is incomplete even at 9_1.
+BGRA in the window DC and scales on the CPU. Sync intervals up to 4 space
+the frames by the time of a 60 Hz screen. The device profile is incomplete even at 9_1.
 
 ## Regression checks
 

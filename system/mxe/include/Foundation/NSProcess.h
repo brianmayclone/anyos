@@ -83,7 +83,7 @@ FOUNDATION_EXPORT NSPoint NSPointFromString(NSString *s); FOUNDATION_EXPORT NSSi
 
 typedef NS_ENUM(NSInteger, NSQualityOfService) { NSQualityOfServiceUserInteractive = 0x21, NSQualityOfServiceUserInitiated = 0x19, NSQualityOfServiceUtility = 0x11, NSQualityOfServiceBackground = 0x09, NSQualityOfServiceDefault = -1 };
 FOUNDATION_EXPORT NSNotificationName const NSWillBecomeMultiThreadedNotification, NSDidBecomeSingleThreadedNotification, NSThreadWillExitNotification;
-@interface NSThread : NSObject { id _target, _argument; SEL _selector; void (^_block)(void); NSMutableDictionary *_values; NSString *_name; CFRunLoopRef _loop; NSUInteger _stack; double _priority; NSInteger _quality; int _state; BOOL _cancelled, _main; }
+@interface NSThread : NSObject { id _target, _argument; SEL _selector; void (^_block)(void); NSMutableDictionary *_values; NSString *_name; CFRunLoopRef _loop; NSUInteger _stack; double _priority; NSInteger _quality; int _state; BOOL _cancelled, _main; NSMutableArray *_errands; NSMutableDictionary *_sources; }
 @property (class, readonly, retain) NSThread *currentThread, *mainThread;
 @property (class, readonly) BOOL isMainThread;
 + (void)detachNewThreadWithBlock:(void (^)(void))b;

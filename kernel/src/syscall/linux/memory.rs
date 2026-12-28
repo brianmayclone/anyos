@@ -1088,6 +1088,19 @@ pub(super) fn linux_arch_prctl(code: u64, addr: u64) -> u64 {
     }
 }
 
+/// Free addresses that a program can hold in its pointers. Windows programs
+/// come here as well, through the graphics service.
+pub(crate) fn region_for(
+    abi: crate::task::abi::AbiPersonality, pd: crate::memory::address::PhysAddr, size: u64,
+) -> Option<u64> {
+    use crate::memory::vma;
+    if abi.is_i386() {
+        u32::try_from(size).ok().and_then(|size| vma::alloc_region(pd, size)).map(u64::from)
+    } else {
+        vma::alloc_region64(pd, size)
+    }
+}
+
 pub(super) fn map_shm_object(
     object: &crate::fs::vfs::shm::Object,
     addr: u64,
@@ -1119,12 +1132,8 @@ pub(super) fn map_shm_object(
         if !vma::alloc_fixed_region64(pd, addr, size) { return linux_err(ENOMEM); }
         addr
     } else {
-        let region = if compat32() {
-            vma::alloc_region(pd, size as u32).map(u64::from)
-        } else {
-            vma::alloc_region64(pd, size)
-        };
-        let Some(base) = region else { return linux_err(ENOMEM) };
+        let abi = crate::task::scheduler::current_thread_abi();
+        let Some(base) = region_for(abi, pd, size) else { return linux_err(ENOMEM) };
         base
     };
     // Without any access the pages stay the object's until mprotect opens

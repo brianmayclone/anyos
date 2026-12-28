@@ -14,7 +14,7 @@ tracked in issue #2224.
 | --- | --- |
 | Mach-O loading, C level of libSystem, threads, signals, kqueue | works for the programs below |
 | jq, ripgrep, fd, bat (x86-64) | run in an anyOS guest |
-| GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
+| Programs in Go: rclone (ARM64), GitHub CLI (x86-64) | rclone downloads over HTTPS and compares folders in the guest; GitHub CLI shows its version there, requests are untested |
 | C++ library, exceptions (libc++, libc++abi, libunwind) | the C++ test passes in the guest, no larger program uses them yet |
 | Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
 | Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
@@ -35,7 +35,9 @@ tracked in issue #2224.
 | Metal | on Vulkan, for now with the processor; the Metal test passes on the host with Intel and ARM64 code; in progress, see [architecture](architecture.md#metal) |
 | Films (VideoToolbox, CoreMedia, CoreVideo) | H.264, HEVC and ProRes are decoded, H.264 and ProRes encoded; the tests pass on the host, and DaVinci Resolve exports H.264 in the guest; no encoder for HEVC |
 | Accelerate | arrays, Fourier transforms, filters, BLAS and LAPACK; the tests pass on the host; no sparse matrices |
-| Rest of Foundation (network) and other frameworks | missing |
+| Foundation: XML | documents as a tree with XPath, and piece by piece; entities outside of the document are never loaded; no check against a DTD |
+| Foundation: network | `NSURLSession` and `NSURLConnection`; no services of the local network (Bonjour) |
+| Other frameworks | many are missing or have only a part, see the lists of each program |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Archives (`.zip`, `.tar.gz`, `.tbz`) with an application | installed in a terminal with `mxe install` |
@@ -43,7 +45,7 @@ tracked in issue #2224.
 | Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, DB Browser for SQLite, TextMate, HandBrake, darktable, MuseScore, pandoc, Audacity, GIMP, LibreOffice Writer, Transmission, Cyberduck and Firefox pass in the guest; the code is translated, see below |
 | Services of an application in a process of their own (`NSXPCConnection` to `Contents/XPCServices`) | the test passes on the host; replies, progress, objects of the program and new starts after a crash work; no services of other programs or of the system, no C interface |
 | Mach ports, memory entries, `CFMessagePort`, `IOSurface` between processes | the tests pass on the host and in the guest for the ports, on the host for the others; ports go by name between programs of the same user, not to services of macOS |
-| `sandbox_init_with_parameters` | enforced for browsers built like Firefox: the kernel closes the network, other processes and all writing, and only the program, its extensions, libraries and fonts can be read. The names and attributes of files stay visible, as on macOS. Rules of other programs are not understood and **not applied** |
+| `sandbox_init_with_parameters` | enforced for browsers built like Firefox: the kernel closes the network, other processes and all writing, and only the program, its extensions, libraries and fonts can be read. Programs built with Electron keep their own rules, and their network part reaches the internet, but no service on this computer except the name service that is set. The names and attributes of files stay visible, as on macOS. Rules of other programs are not understood and **not applied** |
 | Allocators of a program (`malloc_zone_register`) | the test passes on the host |
 | Bluetooth, location, MIDI, screen recording, text recognition, `AVAssetReader`, voices, printers through CUPS | the interfaces exist and report that nothing is there |
 | `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there |
@@ -67,6 +69,11 @@ and starts scripts by their `#!` line. Tools such as `tar`, `sed`, `grep`, `find
 and `ls` are one program, [toybox](../../third_party/toybox/LICENSE), which goes by the
 name it is started with. Their options are those of toybox: where macOS differs, as in
 `stat -f` or `date -r SECONDS`, a script may fail. xz is missing.
+
+`/usr/bin/open` shows a page in Surf, a file in the program for its type and a
+folder in the Finder. Command-line programs start it to sign in with the browser.
+The Finder decides and asks as usual; `open` cannot start programs (`-a`) or wait
+for their end (`-W`), and says so.
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.
@@ -130,6 +137,27 @@ Of an installer package MXE takes the applications and nothing else. On macOS a
 package may bring drivers, services and scripts that run with the rights of the
 system. MXE never unpacks or runs those scripts, and the window says so
 before and after the installation. `mxe info` lists what is left out. A package without an application is refused.
+
+An application that lies unpacked in a folder, for example from a ZIP file, goes
+the same way: a double click on the bundle offers to install it.
+
+### Documents
+
+At the installation MXE reads from `Info.plist` which documents an application
+opens (`CFBundleDocumentTypes` and the types it declares itself) and writes them
+to the line `opens=` of `Info.conf`. From then on it is offered for such files in
+the whole system, see [file types](../file-types.md). It never becomes the
+default by itself. Applications that were installed before this existed get the
+line when they are installed again.
+
+A document goes to the application as on macOS: to its own handler for the event
+`odoc`, or to `application:openURLs:`, `application:openFiles:` or
+`application:openFile:`. If the application already runs, it gets the document
+there and comes to the front. For this the second start puts the path into a file
+under `Library/Caches/org.anyos.mxe` in the folder of the user, where no other user can
+write. A named pipe only says that there is something to look at. If the
+running application does not take it within three seconds, the second one starts
+normally.
 
 ### Signatures
 
@@ -213,8 +241,11 @@ MXE_ROOT=ROOT mxe-host OUTPUT/foundation
 
 The host also runs on Linux: `mxe-host PROGRAM [ARGUMENT...]`. `MXE_DEBUG=1`
 reports loaded images and missing functions, and with it `SIGPWR` makes every
-thread tell what it is doing. A program that ends by a fault always reports the
-place, the registers and the calls on the error output. `MXE_PROFILE=FILE` writes to
+thread tell what it is doing; `MXE_DEBUG=1:60` asks for that after 60 seconds.
+`MXE_DEBUG=2` also names files that are asked for, the rules of a confined process and
+each message between ports. A program that ends by a fault always reports the
+place, the registers and the calls on the error output, with `MXE_DEBUG=1` also
+the calls that changed the memory there. `MXE_PROFILE=FILE` writes to
 `FILE.PID` where the program spends its processor time (the runtime, translated
 code, code of the program) and how much sound came late, and to `FILE.PID.steps` what the
 busiest threads did in every two seconds; `MXE_SOUND=FILE`
@@ -243,6 +274,8 @@ other network, and no IPv6: Transmission would bind its web client to such an
 address and could not reach a server that only has IPv4.
 `tests/compat/mxe_drag.py` drags files between Finder and a program,
 `tests/compat/mxe_print.py` prints on a test printer of the host.
+`tests/compat/mxe_documents.py` installs programs from a folder and opens documents
+with them, before and while they run, with spaces and umlauts in all paths.
 `tests/compat/mxe_macvim.py` edits and saves a file with MacVim.
 
 `tests/compat/mxe_dmg.py` installs local images in a guest, compares the

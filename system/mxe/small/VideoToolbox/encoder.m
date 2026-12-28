@@ -16,6 +16,8 @@ KEY(ReferenceBufferCount) KEY(SpatialAdaptiveQPLevel) KEY(SuggestedLookAheadFram
 KEY(TransferFunction) KEY(YCbCrMatrix)
 
 NAMED(kVTEncodeFrameOptionKey_ForceKeyFrame, "ForceKeyFrame")
+NAMED(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, "MaxKeyFrameIntervalDuration")
+NAMED(kVTVideoEncoderSpecification_EncoderID, "EncoderID")
 NAMED(kVTH264EntropyMode_CABAC, "CABAC")
 NAMED(kVTH264EntropyMode_CAVLC, "CAVLC")
 NAMED(kVTHDRMetadataInsertionMode_None, "None")

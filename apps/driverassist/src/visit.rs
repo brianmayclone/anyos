@@ -10,7 +10,7 @@ use libassist::{
 };
 
 use crate::{
-    facts,
+    drivers, facts,
     kept::Kept,
     lock::Lock,
     relay::{self, Failed, Pass},
@@ -116,16 +116,24 @@ fn hand_over(ticket: &Ticket) -> Option<Why> {
 }
 
 /// Right after a start the network is still being set up, which cuts
-/// connections without a word. Without the service it goes on as well.
+/// connections without a word. The service answers once it has done that.
+/// Without the service it goes on as well.
 fn await_network() {
+    let own = process::getpid();
+    let answer = ipc::pipe_create(&format!("networkd-{own}"));
+    let mut asked = false;
     for _ in 0..150 {
-        let pipe = ipc::pipe_open("networkd");
-        if pipe != 0 {
-            ipc::pipe_close(pipe);
-            return;
+        let service = if asked { 0 } else { ipc::pipe_open("networkd") };
+        if service != 0 {
+            ipc::pipe_write(service, format!("{own}\tstatus\n").as_bytes());
+            asked = true;
+        }
+        if matches!(ipc::pipe_read(answer, &mut [0; 512]), 1..=512) {
+            break;
         }
         process::sleep(100);
     }
+    ipc::pipe_close(answer);
 }
 
 fn run() {
@@ -195,6 +203,8 @@ fn connection(own: [u8; 32], paired: &Paired, pass: &mut Pass, about: &mut About
             if end.send(&hello().write()).is_err() {
                 return Some(None);
             }
+            // Only now is it proved that the developer is on the other side.
+            driver_visit::connected();
             state::set(Step::Visit(Phase::Looking, String::new()));
             continue;
         }
@@ -222,7 +232,7 @@ fn connection(own: [u8; 32], paired: &Paired, pass: &mut Pass, about: &mut About
         let Ok(messages) = end.take(path.trim_start_matches('/'), &text) else { return Some(None) };
         for message in messages {
             let Ok(request) = Request::read(&message) else { return Some(None) };
-            let restart = matches!(request, Request::Restart);
+            let restart = matches!(request, Request::Restart | Request::Graphics(_));
             let Some(answer) = answer(request, about) else { return Some(Some(Why::There)) };
             if end.send(&answer.write()).is_err() {
                 return Some(None);
@@ -241,7 +251,7 @@ fn connection(own: [u8; 32], paired: &Paired, pass: &mut Pass, about: &mut About
 
 fn hello() -> Answer {
     let kernel = sys::kernel_source().map_or(String::new(), |k| k.id);
-    Answer::Hello { version: option_env!("ANYOS_VERSION").unwrap_or("").into(), kernel, visit: None, crashed: None }
+    Answer::Hello { version: option_env!("ANYOS_VERSION").unwrap_or("").into(), kernel, visit: drivers::number(), crashed: drivers::crashed() }
 }
 
 /// None ends the visit.
@@ -260,7 +270,7 @@ fn answer(request: Request, about: &mut About) -> Option<Answer> {
             state::add_sent(state::MESSAGES);
             about.log.read(from)
         }
-        Request::Status => Answer::Status { state: "no driver loaded".into(), why: String::new(), printed: String::new() },
+        Request::Status => drivers::status(),
         Request::Say(phase, device) => {
             let device = device.and_then(|n| about.devices.get(n as usize));
             state::set(Step::Visit(phase, device.map_or("", facts::kind).into()));
@@ -268,10 +278,23 @@ fn answer(request: Request, about: &mut About) -> Option<Answer> {
         }
         Request::End => return None,
         Request::Restart => match driver_visit::restarts() {
-            Some(1..) => Answer::Done,
+            Some(1..) => {
+                drivers::leave();
+                Answer::Done
+            }
             _ => refused("no restarts are left"),
         },
-        Request::Config(_) | Request::Table(..) => refused("this version cannot read it yet"),
-        Request::Load { .. } | Request::Unload => refused("this version cannot do it yet"),
+        Request::Graphics(name) => match driver_visit::restarts() {
+            Some(1..) if driver_visit::test_graphics(&name) => {
+                drivers::leave();
+                Answer::Done
+            }
+            Some(1..) => refused("this version of anyOS does not contain this driver"),
+            _ => refused("no restarts are left"),
+        },
+        Request::Config(at) => driver_visit::config(at).map_or(refused("there is no such device"), Answer::Bytes),
+        Request::Table(name, n) => driver_visit::table(name, n).map_or(refused("there is no such table"), Answer::Bytes),
+        Request::Load { permit, signature, driver } => drivers::load(&permit, &signature, &driver),
+        Request::Unload(name) => drivers::unload(&name),
     })
 }

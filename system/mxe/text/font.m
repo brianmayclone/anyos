@@ -314,3 +314,11 @@ void CTFontManagerRegisterFontURLs(CFArrayRef u, CTFontManagerScope s, bool enab
   if (b) b(e ? e : (CFArrayRef)[NSArray array], true);
   if (e) CFRelease(e);
 }
+CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef f) { return CTFontCopyVariationAxes(f); }
+bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef d) { CFStringRef n = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute); const bool is = n && CFStringHasPrefix(n, CFSTR(".")); if (n) CFRelease(n); return is; }
+// Of all that match, those of one family.
+CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsForFamily(CTFontCollectionRef c, CFStringRef family, CFDictionaryRef options) {
+  CFArrayRef all = CTFontCollectionCreateMatchingFontDescriptors(c); NSMutableArray *a = [[NSMutableArray alloc] init];
+  for (id d in (NSArray *)all) { CFStringRef n = CTFontDescriptorCopyAttribute((CTFontDescriptorRef)d, kCTFontFamilyNameAttribute); if (n && family && CFEqual(n, family)) [a addObject:d]; if (n) CFRelease(n); }
+  if (all) CFRelease(all); return (CFArrayRef)a;
+}

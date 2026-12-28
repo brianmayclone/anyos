@@ -52,7 +52,7 @@ fi
 cd "$BUILD_DIR"
 rm -rf kernel user-target dll-target shlib-target shlib drv-target drivers \
     buildsystem cxx_programs uefi-boot sysroot media video driver-test \
-    amdgpu gpu-init graphics-service axe-runtime iso-accounts wxe-nine32 wxe-d3d11 \
+    amdgpu gpu-init graphics-service axe-runtime iso-accounts wxe-nine32 wxe-d3d11 wxe-d3d11-32 \
     mxe-host mxe-mesa mxe-a64 mxe-libraries mxe-libraries-arm64 mxe-libraries-x86_64
 rm -f ./*.stamp ./*.o stage1.bin stage2.bin ap_trampoline.bin boot_font.bin \
     bootx64.efi iso-lxe.tar system-manifest.json mcp-bundles.tsv \

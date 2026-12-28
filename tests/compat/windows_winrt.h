@@ -437,7 +437,21 @@ static __declspec(noinline) int test_winrt(void) {
                 kind != (level ? 1u : 0u) || (*(Flag **)cost)[7](cost, limits) ||
                 (*(Flag **)cost)[8](cost, limits + 1) || (*(Flag **)cost)[9](cost, limits + 2) ||
                 limits[0] || limits[1] || limits[2] || limits[3] != 42 ||
-                (*(Release **)cost)[2](cost) || (*(Release **)profile)[2](profile)) return 3334;
+                (*(Release **)cost)[2](cost)) return 3334;
+            // IConnectionProfile2, which Qt 6 uses without asking whether it exists
+            static const unsigned second_id[] = {0xe2045145, 0x400c4c9f, 0xc77e5091, 0x8a88e2d6};
+            static const unsigned network_unknown[] = {0, 0, 0xc0, 0x46000000};
+            typedef unsigned (*Query)(void *, const void *, void **);
+            void *second, *back, *signal = &second;
+            unsigned domain = 9;
+            limits[0] = limits[1] = 1;
+            if ((*(Query **)profile)[0](profile, second_id, &second) || second == profile ||
+                (*(Flag **)second)[6](second, limits) || (*(Flag **)second)[7](second, limits + 1) || limits[0] ||
+                limits[1] || (*(Property **)second)[11](second, &signal) || signal ||
+                (*(Level **)second)[12](second, &domain) || domain ||
+                (*(Query **)second)[0](second, network_unknown, &back) || back != profile ||
+                (*(Release **)back)[2](back) != 2 || (*(Release **)second)[2](second) ||
+                (*(Release **)profile)[2](profile)) return 3335;
         }
         if ((*(Listen **)factory)[12](factory, &handler, &token) || !token || handler.refs != 2)
             return 3332;

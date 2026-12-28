@@ -51,11 +51,16 @@ impl Loaded {
 pub struct Dyld {
     pub images: Vec<&'static mut Loaded>,
     by_path: HashMap<String, usize>,
+    /// Loaded images whose addresses are not filled in yet.
+    unlinked: Vec<usize>,
     /// The parts of the system by the names that images use. Each symbol asks for its
     /// part, so the file system answers only once.
     system: HashMap<String, usize>,
     main_dir: String,
+    /// The run paths of all images, in the order they came.
     rpaths: Vec<String>,
+    /// Those of the images that are being loaded right now, each because of the one before.
+    chain: Vec<Vec<String>>,
     traps: HashMap<String, usize>,
     trap_page: (usize, usize),
     /// Functions of the program that want to know about new images.
@@ -156,6 +161,7 @@ pub fn start(path: &str) -> Result<Start, Fail> {
     let mut dyld = lock();
     dyld.main_dir = dirname(path).to_string();
     let main = dyld.load(path)?;
+    dyld.finish()?;
     if let Some(class) = &dyld.missing_class {
         return Err(format!("this program needs a class that is not available yet: {class}"));
     }
@@ -238,14 +244,20 @@ impl Dyld {
         self.by_path.insert(path.to_string(), index);
 
         let dir = dirname(path).to_string();
-        let own_rpaths = self.images[index].image.rpaths.clone();
-        for rpath in own_rpaths {
-            let rpath = self.expand(rpath, &dir);
-            self.rpaths.push(rpath);
-        }
+        let own_rpaths: Vec<_> = self.images[index].image.rpaths.clone().into_iter().map(|p| self.expand(p, &dir)).collect();
+        self.rpaths.extend(own_rpaths.iter().cloned());
+        self.chain.push(own_rpaths);
+        let result = self.load_libraries(index, &dir);
+        self.chain.pop();
+        result?;
+        self.unlinked.push(index);
+        Ok(index)
+    }
+
+    fn load_libraries(&mut self, index: usize, dir: &str) -> Result<(), Fail> {
         let dylibs = self.images[index].image.dylibs.clone();
         for lib in dylibs {
-            let provider = self.library(lib.path, &dir)?;
+            let provider = self.library(lib.path, dir)?;
             if provider == Provider::Missing {
                 if lib.kind != DylibKind::Weak && !lib.path.starts_with("/usr/lib/") && !lib.path.starts_with("/System/") {
                     return Err(format!("library {} was not found", lib.path));
@@ -254,8 +266,37 @@ impl Dyld {
             }
             self.images[index].libraries.push(provider);
         }
-        self.link(index)?;
-        Ok(index)
+        Ok(())
+    }
+
+    /// Where `@rpath` may be: the image that asks comes first with its paths in
+    /// their order, then whoever has loaded it, up to the program. Who asks is
+    /// not known for `dlopen`, so the paths of all others follow.
+    fn run_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.chain.iter().rev().flatten().cloned().collect();
+        if let Some(main) = self.images.first() {
+            paths.extend(main.image.rpaths.iter().map(|p| self.expand(p, &self.main_dir)));
+        }
+        paths.extend(self.rpaths.iter().rev().cloned());
+        let mut seen = std::collections::HashSet::new();
+        paths.retain(|p| seen.insert(p.clone()));
+        paths
+    }
+
+    /// Fills in the addresses of all new images, libraries first. Only now, as
+    /// an image may use a name from any other one without saying from which.
+    fn finish(&mut self) -> Result<(), Fail> {
+        while !self.unlinked.is_empty() {
+            let index = self.unlinked.remove(0);
+            self.link(index)?;
+        }
+        Ok(())
+    }
+
+    /// `library` for the program: all of it or nothing.
+    fn open(&mut self, name: &str, dir: &str) -> Result<Provider, Fail> {
+        let (images, rpaths) = (self.images.len(), self.rpaths.len());
+        self.library(name, dir).and_then(|p| self.finish().map(|()| p)).inspect_err(|_| self.forget(images, rpaths))
     }
 
     fn expand(&self, path: &str, dir: &str) -> String {
@@ -276,19 +317,20 @@ impl Dyld {
         }
         let mut candidates = Vec::new();
         if let Some(rest) = name.strip_prefix("@rpath") {
-            candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}{rest}")));
+            candidates.extend(self.run_paths().iter().map(|r| format!("{r}{rest}")));
         } else if let Some(path) = system_library(name) {
             candidates.push(path);
         } else {
             candidates.push(self.expand(name, dir));
             // A relative path also counts from each folder of the run path.
             if !name.starts_with(['/', '@']) {
-                candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}/{name}")));
+                candidates.extend(self.run_paths().iter().map(|r| format!("{r}/{name}")));
             }
         }
         for path in candidates {
             if let Ok(path) = std::fs::canonicalize(&path) {
-                let index = self.load(&path.to_string_lossy())?;
+                let (images, rpaths) = (self.images.len(), self.rpaths.len());
+                let index = self.load(&path.to_string_lossy()).inspect_err(|_| self.forget(images, rpaths))?;
                 if system_library(name).is_some() {
                     self.system.insert(name.to_string(), index);
                 }
@@ -296,6 +338,16 @@ impl Dyld {
             }
         }
         Ok(Provider::Missing)
+    }
+
+    /// Takes back what a load has added that failed halfway, as if nobody had
+    /// asked for it. Its memory stays: thread-local variables may point there.
+    fn forget(&mut self, images: usize, rpaths: usize) {
+        self.images.truncate(images);
+        self.rpaths.truncate(rpaths);
+        self.unlinked.retain(|&i| i < images);
+        self.by_path.retain(|_, i| *i < images);
+        self.system.retain(|_, i| *i < images);
     }
 
     fn link(&mut self, index: usize) -> Result<(), Fail> {
@@ -371,7 +423,8 @@ impl Dyld {
                 // Names have moved between frameworks. Another one may have it here.
                 Some(&p) => self.provided(p, bind.name, 0).or_else(|| match p {
                     Provider::Host => None,
-                    _ => self.flat(bind.name),
+                    // The newer names of LAPACK are the same functions here.
+                    _ => self.flat(bind.name).or_else(|| self.flat(&format!("{}_", bind.name.strip_suffix("$NEWLAPACK")?))),
                 }),
                 None => None,
             },
@@ -379,6 +432,7 @@ impl Dyld {
         let system = |n: usize| self.images[index].image.dylibs.get(n).is_some_and(|l| symbols::is_host_library(&unversioned(&l.path)) || l.path.starts_with("/usr/lib/system/"));
         let found = match bind.ordinal {
             Ordinal::Library(n) if found.is_none() && system(n) => self.more(bind.name),
+            Ordinal::Flat if found.is_none() => self.more(bind.name),
             _ => found,
         };
         match found {
@@ -402,6 +456,9 @@ impl Dyld {
                     // As for a class that an older macOS does not have.
                     eprintln!("mxe: {class} ({framework}) is not available yet");
                     return 0;
+                }
+                if is_constant(bind.name) {
+                    return self.constant(bind.name);
                 }
                 self.trap(bind.name, library)
             }
@@ -487,6 +544,23 @@ impl Dyld {
             .and_then(|i| self.export(i, name, 0))
     }
 
+    /// A text with its own name in place of a constant that no library has. As
+    /// a key or the name of a message it matches nothing.
+    fn constant(&mut self, name: &str) -> usize {
+        if let Some(&address) = self.traps.get(name) {
+            return address;
+        }
+        const CLASS: &str = "___CFConstantStringClassReference";
+        let Some(class) = self.flat(CLASS) else { return Box::leak(Box::new(0usize)) as *const usize as usize };
+        let text = CString::new(name.strip_prefix('_').unwrap_or(name)).unwrap_or_default();
+        const BYTES_WITH_END: usize = 0x7c8;
+        let length = text.as_bytes().len();
+        let object: &'static [usize; 4] = Box::leak(Box::new([class, BYTES_WITH_END, text.into_raw() as usize, length]));
+        let address = Box::leak(Box::new(object.as_ptr() as usize)) as *const usize as usize;
+        self.traps.insert(name.to_string(), address);
+        address
+    }
+
     /// Code address that names the missing function when it is called.
     fn trap(&mut self, name: &str, library: &str) -> usize {
         if let Some(&address) = self.traps.get(name) {
@@ -551,9 +625,35 @@ impl Dyld {
     }
 }
 
+/// Whether a name of a framework stands for a constant and not for a function.
+/// Nearly all constants are texts.
+fn is_constant(name: &str) -> bool {
+    let name = name.strip_prefix('_').unwrap_or(name);
+    let capital = |n: usize| name.as_bytes().get(n).is_some_and(u8::is_ascii_uppercase);
+    if name.starts_with('k') && capital(1) {
+        return true;
+    }
+    const WITHOUT_FUNCTIONS: [&str; 6] = ["VN", "CI", "CB", "UN", "MP", "CH"];
+    let class = capital(0) && capital(1) && capital(2);
+    // Families of AppKit that hold nothing but names.
+    const FAMILIES: [&str; 7] = ["NSPasteboardType", "NSSharingServiceName", "NSDraggingImageComponent", "NSImageName", "NSAccessibility", "NSDevice", "NSFullScreenMode"];
+    const FUNCTIONS: [&str; 6] = ["NSAccessibilityPost", "NSAccessibilityAction", "NSAccessibilityRole", "NSAccessibilityUn", "NSAccessibilityFrame", "NSAccessibilityPoint"];
+    if FAMILIES.iter().any(|f| name.starts_with(f)) && (name.ends_with("Attribute") || !FUNCTIONS.iter().any(|f| name.starts_with(f))) {
+        return true;
+    }
+    class && (WITHOUT_FUNCTIONS.iter().any(|p| name.starts_with(p)) || ["Key", "Notification", "Name", "Attribute"].iter().any(|e| name.ends_with(e)))
+}
+
 /// Names the place of an address for messages about errors.
 pub fn describe(address: usize) -> Option<String> {
-    let dyld = DYLD.try_lock().ok()?;
+    // Several threads may ask at once. One that has the lock itself, stopped by
+    // a signal, must not wait for ever.
+    let dyld = (0..2000).find_map(|_| {
+        DYLD.try_lock().ok().or_else(|| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            None
+        })
+    })?;
     let dyld = dyld.as_ref()?;
     let loaded = &dyld.images[dyld.containing(address)?];
     let offset = address.wrapping_sub(loaded.slide) as u64;
@@ -572,7 +672,7 @@ extern "C" fn missing(name: *const c_char) -> usize {
         if !named.contains(&(name as usize)) {
             named.push(name as usize);
             let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
-            eprintln!("mxe: this program needs a function that is not available yet: {name}");
+            crate::report::tell(&format!("mxe: this program needs a function that is not available yet: {name}\n"));
         }
     }
     if !tolerant {
@@ -660,6 +760,11 @@ pub fn can_load(name: &str) -> bool {
     #[cfg(target_arch = "x86_64")]
     return symbols::is_host_library(name)
         || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == processor()));
+}
+
+/// Whether the program itself, not one of its libraries, names a library below `folder`.
+pub fn program_uses(folder: &str) -> bool {
+    lock().images.first().is_some_and(|l| l.image.dylibs.iter().any(|d| d.path.starts_with(folder)))
 }
 
 /// Runs constructors of all new images, dependencies first.
@@ -776,7 +881,7 @@ pub mod api {
         let mut dyld = lock();
         let dir = dyld.main_dir.clone();
         let known = dyld.images.len();
-        let result = dyld.library(&name, &dir);
+        let result = dyld.open(&name, &dir);
         drop(dyld);
         match result {
             Ok(Provider::Host) => HOST,
@@ -807,7 +912,7 @@ pub mod api {
         let name = format!("_{}", CStr::from_ptr(name).to_string_lossy());
         let mut dyld = lock();
         if symbols::is_quick(&name) {
-            let _ = dyld.part_or_load(&name);
+            let _ = dyld.part_or_load(&name).and_then(|_| dyld.finish());
         }
         let found = match handle {
             HOST => dyld.provided(Provider::Host, &name, 0),
@@ -902,5 +1007,19 @@ pub mod api {
         }
         std::ptr::copy_nonoverlapping(path.as_ptr() as *const c_char, buffer, path.len());
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_constant;
+    #[test]
+    fn constants_are_told_from_functions() {
+        for name in ["_kSecAttrTokenID", "_kCATransactionDisableActions", "_VNBarcodeSymbologyQR", "_NSURLContentTypeKey", "_CIDetectorTypeFace", "_NSPasteboardTypeSound", "_NSDeviceSize", "_NSAccessibilityLanguageTextAttribute"] {
+            assert!(is_constant(name), "{name}");
+        }
+        for name in ["_kill", "_kevent", "_CGDisplayBounds", "_NSStringFromClass", "_Ares_Key", "_notify_post", "_UTTypeCopyDescription", "_objc_msgSend", "_NSAccessibilityPostNotification", "_NSAccessibilityRoleDescription"] {
+            assert!(!is_constant(name), "{name}");
+        }
     }
 }

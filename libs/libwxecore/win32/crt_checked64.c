@@ -24,30 +24,6 @@ EXPORT float _strtof_l(const char *s, char **end, void *locale) {
     (void)locale;
     return strtof(s, end);
 }
-EXPORT int mbstowcs_s(size_t *done, u16 *out, size_t size, const char *s, size_t count) {
-    if (done) *done = 0;
-    if (out && size) *out = 0;
-    if (!s || (!out && size) || (out && !size)) return *_errno() = 22;
-    size_t n = mbstowcs(NULL, s, 0);
-    if (n == SIZE_MAX) return *_errno();
-    int cut = 0;
-    if (out) {
-        if (n > count) n = count;
-        if (n >= size) {
-            if (count != SIZE_MAX) return *_errno() = 34;
-            n = size - 1;
-            cut = 1;
-        }
-        n = mbstowcs(out, s, n);
-        if (n == SIZE_MAX) {
-            *out = 0;
-            return *_errno();
-        }
-        out[n] = 0;
-    }
-    if (done) *done = n + 1;
-    return cut ? 80 : 0; // STRUNCATE
-}
 EXPORT int getenv_s(size_t *need, char *out, size_t size, const char *name) {
     if (out && size) *out = 0;
     if (!need || !name || (!out && size)) return *_errno() = 22;

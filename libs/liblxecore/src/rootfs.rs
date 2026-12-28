@@ -2,6 +2,7 @@ use crate::config::linux::{paths, LinuxPaths};
 pub(crate) mod certificates;
 pub(crate) mod containers;
 pub(crate) mod graphics;
+pub(crate) mod helpers;
 mod machine_id;
 pub(crate) mod resolver;
 pub(crate) mod restart;

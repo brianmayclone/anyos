@@ -2,14 +2,25 @@
 
 **Status: being built.** These parts exist: the protocol (`libs/libassist`,
 tested by `tests/assist/protocol.sh`), the desk (`tools/assistdesk`), the app
-(`apps/driverassist`), which so far only reads, and the session of its own
-that goes on after a restart. `tests/assist/window.py` runs all of it with a
+(`apps/driverassist`), the signer (`tools/assistsign`), and the session of its
+own that goes on after a restart. `tests/assist/window.py` runs all of it with a
 virtual machine and a relay for tests (`tests/assist/relay.py`). `tests/assist/offline.py`
 checks that nothing changes without a network and without a ticket. Choosing a
-wireless network, the list of finished devices, the signer and loading drivers
-do not exist yet. App and session are only in an image with the build switch
-`ANYOS_DRIVER_ASSISTANCE`, which is off. The first release with it only reads,
-and the app and the changelog say so.
+wireless network and the list of finished devices do not exist yet. App and
+session are only in an image with the build switch `ANYOS_DRIVER_ASSISTANCE`.
+The versions up to 0.5.7338 only read, and the app says so there.
+
+Loading drivers has a build switch of its own, `ANYOS_VISIT_DRIVERS`, which is
+off by default. Without it the kernel has neither the key nor the calls. The
+user has decided that the next Testing version has it. For a stable version
+there is no decision yet. The app asks the kernel and shows the matching
+consent. `tests/assist/trying.py` tries drivers in a virtual machine, with the
+signer (`tools/assistsign`).
+
+`ANYOS_PS2_SYNAPTICS` is another switch, also off. The kernel then asks every
+PS/2 mouse at the start whether it is a Synaptics touchpad, reads its fingers,
+and logs the answers of all others for the visit. It has only been tested with
+an emulated touchpad and with the mouse of QEMU.
 
 Somebody runs a Testing version of anyOS on a computer whose hardware is not
 fully supported. They get a ticket number, type it into an app and watch. On
@@ -212,6 +223,32 @@ signed driver, not by a message, because reading some of them has effects.
 So nobody can write to the tester through Claude, and the app can show the
 sentence in the language of the computer.
 
+### Asking for more
+
+The session is not limited to the list of devices. During the whole visit it can
+ask for the configuration space of a PCI device, for new kernel messages, and
+for the ACPI tables `DSDT`, `SSDT`, `FACP`, `APIC`, `MCFG`, `DMAR` and `IVRS`.
+They name the devices on I2C and how they are wired. Other tables can hold the
+product key or the serial number, so neither the protocol nor the kernel knows
+them. Registers of a device are read by a small driver that prints them.
+
+### Testing graphics
+
+A driver for graphics is far too large to be written in a visit, and it has to
+start before the desktop. But some versions of anyOS contain a complete one for
+Intel (`i915.mod`). `test_graphics` restarts the computer
+and starts that driver once, just as its entry in the start menu does. The
+developer must have allowed drivers for the visit.
+
+The kernel notes the test in the file of the visit. The note holds for one start
+and is used up before the driver runs. If the computer stops or stays black, the
+person switches it off and on, and the next start is without the driver. The
+kernel then says that the last start did not reach the developer. A display with
+the picture of the firmware goes on working like that. There is
+nothing like it for NVIDIA. `amdgpu.mod` is not offered: the kernel looks at the
+video part of AMD cards before it reads the visit, and nobody has tested whether
+that disturbs the driver. The entry in the start menu prevents it.
+
 ## Loading a driver
 
 `docs/externe-treiber.md` describes how own drivers are installed today: they
@@ -224,14 +261,19 @@ The kernel gets a **visit**:
 - It opens only with a new approval, which only this app can ask for. The
   prompt says that drivers from outside will be tried.
 - It has a random number from the kernel and an end after at most eight hours.
-- It exists only in Testing versions, by a switch of the build that is off by
-  default. A stable version contains neither the key nor the calls.
-- Only one driver at a time. It is handed over from memory and **never written
+- Drivers are loaded only with a switch of the build that is off by default.
+  A version without it contains neither the key nor the calls.
+- Several drivers at a time, one for each device. Each is handed over from memory and **never written
   to the disk**, so it cannot start again after a crash.
 - Before each attempt everything is written to the disk, because a faulty
   driver can overwrite any memory. The log goes to the desk first as well.
 - If something of a driver is left after unloading, the kernel loads no other
   one until the next start.
+- At the end of a visit every driver goes, however the visit ends. The end waits
+  for one that is just being loaded or starts, and a driver that was not loaded
+  yet is refused. If one does not go, the desktop shows no sign-in, but the
+  computer restarts (`tests/assist/trying.py --case starting` and `--case
+  stays`).
 
 A driver is loaded only with a signed manifest that names
 
@@ -265,15 +307,75 @@ the signer's key can approve one.
   a crash.
 - A driver that hangs with interrupts off needs the power button. The consent
   says so. A watchdog comes later.
-- During a visit the crash screen restarts the computer after about a minute.
+- During a visit the computer restarts by itself ten seconds after a crash.
+
+### Crashes have a limit
+
+A visit goes on after a crash, but not for ever. It ends after five starts in a
+row without a connection, and after ten starts in the whole visit that nobody
+asked for, whether the computer crashed or lost its power. Restarts by the visit
+itself do not count. Afterwards the computer starts as usual.
 
 ### Consent holds for the whole visit
 
 Decided by the user on 27 December 2026. The tester confirms with the password
-once. The consent then survives restarts, for at most eight hours and five
-restarts. Only the kernel writes it, **End** deletes it, and every start gets a
+once. The consent then survives restarts, for at most eight hours. It ends
+after five restarts in a row without a connection to the developer; every
+connection makes them count anew (also decided on 27 December, before it was
+five restarts altogether). Only the kernel writes it, **End** deletes it, and every start gets a
 new random number, so an old signature counts for nothing. Drivers are still
 never written to the disk.
+
+## What there is to do, and where drivers go
+
+The goal of a visit is that every device of that computer works. The desk makes
+the list from the devices that the computer sends and from
+`docs/driver-compatibility.json` (`tools/assistdesk/src/work.rs`). On it is every
+device that is unknown, has no driver, or has a driver that nobody has proved
+on a real computer. The session marks each one as working, with what proved it,
+or as given up, with the reason. The desk refuses "finished" as long as one is
+open, and nothing disappears from the list after a crash or a restart.
+
+Several drivers can be loaded at the same time, one for each device, so that
+those that work stay while the next one is written. Every attempt is built and
+signed anew with the same key.
+
+**Still open:** a device that a driver of anyOS already holds. The new driver
+has to replace that one, so the kernel must leave the device alone from the next
+start on, for this visit only. Devices behind a bus (touchpads, USB) and tables
+of the firmware need services that visit drivers do not have yet.
+
+### Drivers that work stay on the computer
+
+Decided, **not built yet**. A driver that was proved during a visit stays on
+that computer after it, also through updates of anyOS, until anyOS brings its
+own driver for the device.
+
+- **A second permission.** The one for trying counts for one visit and one
+  kernel. A driver that works gets another one, to stay: for this computer (a
+  random number that the kernel makes and keeps, no serial number), this device
+  with its identifiers, this file.
+- **An interface that lasts.** Drivers of visits use only the services in
+  `drivers/module/permit.rs`. These get a version number of their own, and the
+  permission names it instead of the commit of the kernel. An update keeps that
+  version working. If it ever has to go, the desk rebuilds the kept drivers from
+  the repository first. A test compares the services with a recorded list, so
+  that nobody changes one by accident.
+- **Files.** Only the kernel writes them, in a folder of its own that updates
+  leave alone, with signature and permission. It checks both at every start.
+- **After a crash** the driver is blocked, as with drivers of the owner
+  (`drivers/module/trial.rs`), and does not load again by itself.
+- **When anyOS has its own driver** for the device and it is proved, that one is
+  used and the kept file is removed. An unproved driver of anyOS does not
+  replace one that works.
+- The person at the computer sees at the end which drivers stay, and can remove
+  them in the settings.
+
+Drivers of visits are kept in a separate private repository, `anyos-drivers`.
+Its README has the structure. They are not published there and not part of
+anyOS. The desk puts them there with the state `kept`; the session cannot push.
+**Still open:** a page on which the developer chooses which of them are tested
+and taken into anyOS.
 
 ## The signer
 
@@ -293,8 +395,41 @@ directly. It signs only if
 
 Firmware, fans, voltages and charging are excluded. A check of imports cannot
 prove that a driver leaves them alone, because it can reach any address of the
-computer. The sources of every signed driver are kept, and the first visits
-need a click by the developer before each signature.
+computer. The sources of every signed driver are kept.
+
+Nothing is tried until the developer has allowed drivers for this visit, once
+for all of its devices, because every device needs many attempts (`POST
+/api/drivers` with `id` and `allowed`, only from the page). It can be taken back
+at any time. The button is in the tab "Remote" of the agents' page and needs the
+PIN there. `/api/state` says with `tries` whether the computer can do it.
+
+The private key is only on the developer's computer, encrypted with
+`systemd-creds` for this user, like the key for releases
+(`~/.config/anyos-assist-sign/visit-driver.cred`). The signer decrypts it into
+memory. The public half is `drivers/module/visit.modulus`, inside each kernel
+with `ANYOS_VISIT_DRIVERS`. The build checks with `tests/assist/closed.py` that
+other kernels hold neither that key nor the code.
+
+If the key is lost, no driver can be tried until there is a new one:
+
+```sh
+umask 077; cd ~/.config/anyos-assist-sign
+openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out new.pem
+openssl rsa -in new.pem -noout -modulus | cut -d= -f2 | xxd -r -p > .../drivers/module/visit.modulus
+systemd-creds encrypt --user --name=anyos-visit-driver new.pem visit-driver.cred
+shred -u new.pem
+```
+
+The new public half counts from the next version of anyOS. Older versions only
+take the old key, so their testers have to update first. If somebody else may
+have the key, do the same at once and end all visits. A signature alone loads
+nothing: it has to name the random number of an open visit, and only the paired
+desk can send a driver to that computer.
+
+The signer is `tools/assistsign`. It listens on a Unix socket, takes sources
+only, and builds them itself in `bwrap` without a network and without any file
+of the user. `tests/drivers/permit.rs` and the kernel use the same list of
+services and classes.
 
 ## The Claude instance
 
@@ -308,10 +443,9 @@ connections, and gets a handful of tools from the desk:
 | Tool | Effect |
 |---|---|
 | `devices`, `config`, `table`, `log`, `status` | Ask the tester's computer |
-| `reference` | Read a file from an exported copy of the public anyOS sources |
+| `reference` | Read a file of the public anyOS sources, in the version of that computer |
 | `write_source`, `read_source` | Files in the folder of this visit, C sources and notes only |
-| `build` | Compile in a container without network and without the home folder |
-| `try_driver` | Ask the signer, then load it there |
+| `try_driver` | Have the signer build and sign it, then load it there |
 | `unload`, `restart`, `say`, `finish` | As above |
 
 Even if it were tricked, it could not reach keys, other sessions, the NAS or

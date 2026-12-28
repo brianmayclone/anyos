@@ -10,12 +10,17 @@
 //! line programs need no display.
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{audio, format, fs, i18n, Box, println, process, sys, vec, String, Vec};
+use alloc::rc::Rc;
+use core::cell::Cell;
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 
+use crate::handover::Inbox;
 use crate::microphone::{self, Microphone};
 
 const MAX_EDGE: u32 = 8192;
+/// Views inside a window may be larger than it: what a scroll view moves.
+const MAX_INNER: u32 = 1 << 20;
 const MAX_MESSAGE: usize = 1 << 20;
 const MAX_WINDOWS: usize = 256;
 const MAX_PARTS: usize = 16384;
@@ -52,6 +57,8 @@ mod event {
     /// The answer of the print dialog: 0 cancelled, 1 printer or 2 a file, copies,
     /// first and last page, landscape. The text has width and height of the paper.
     pub const PRINTED: i32 = 16;
+    /// The user opens a document, its path is the text.
+    pub const OPEN: i32 = 17;
 }
 /// What `SET` and `TEXT` change.
 mod property {
@@ -186,6 +193,8 @@ struct State {
     panes: Vec<Pane>,
     parts: Vec<Part>,
     clipboard: String,
+    /// How many requests could not be done.
+    refused: u32,
     scale: u32,
     closing: Option<u32>,
     /// Number, owner, wishes and texts of a file dialog to open.
@@ -434,7 +443,7 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
     let value = |i| word(data, i);
     let (parent, kind, x, y, w, h) = (value(0)?, value(1)?, value(2)? as i32, value(3)? as i32, value(4)?, value(5)?);
     let text = core::str::from_utf8(data.get(24..)?).ok()?;
-    if !known(kind) || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
+    if !known(kind) || id == 0 || w.max(h) > MAX_INNER || text.len() > MAX_TEXT
         || pane(id).is_some() || part(id).is_some() || app().parts.len() >= MAX_PARTS {
         return None;
     }
@@ -870,7 +879,7 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
             }
             message::PLACE => {
                 let (w, h) = (word(data, 2)?, word(data, 3)?);
-                if w > 4 * MAX_EDGE || h > 1 << 20 {
+                if w.max(h) > MAX_INNER {
                     return None;
                 }
                 p.control.set_position(word(data, 0)? as i32, word(data, 1)? as i32);
@@ -941,7 +950,18 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         message::POPUP if data.len() <= 65536 => {
             let (x, y) = (word(data, 0)? as i32, word(data, 1)? as i32);
             let menu = ui::ContextMenu::new(core::str::from_utf8(data.get(8..)?).ok()?);
-            menu.on_item_click(move |e| send(event::MENU, id, [e.index as i32 + 1, 1, 0, 0, 0, 0]));
+            // Item 0: closed without a choice.
+            let chosen = Rc::new(Cell::new(false));
+            let choice = chosen.clone();
+            menu.on_item_click(move |e| {
+                choice.set(true);
+                send(event::MENU, id, [e.index as i32 + 1, 1, 0, 0, 0, 0]);
+            });
+            menu.on_close(move || {
+                if !chosen.get() {
+                    send(event::MENU, id, [0, 1, 0, 0, 0, 0]);
+                }
+            });
             let owner = ui::Control::from_id(p.window.id());
             owner.set_context_menu(&menu);
             owner.open_popup_at(x, y);
@@ -968,6 +988,16 @@ fn flush() {
             return;
         }
         a.output.drain(..written as usize);
+    }
+}
+
+/// Say which request was left out, but not without end.
+fn refused(kind: u32, id: u32, data: &[u8]) {
+    let a = app();
+    a.refused += 1;
+    if a.refused <= 20 {
+        let first: Vec<i32> = (0..6).map_while(|i| word(data, i)).map(|v| v as i32).collect();
+        println!("mxe: request {} for {} left out, {} bytes, {:?}", kind, id, data.len(), first);
     }
 }
 
@@ -1001,7 +1031,10 @@ fn receive() -> Option<bool> {
             return None;
         }
         let Some(data) = rest.get(12..12 + length) else { break };
-        handle(kind, id, data)?;
+        // One request that cannot be done must not close every window of the program.
+        if handle(kind, id, data).is_none() {
+            refused(kind, id, data);
+        }
         rest = &rest[12 + length..];
     }
     a.input = rest.to_vec();
@@ -1059,15 +1092,32 @@ fn open(kind: u32, target: &str) {
     let page = target.starts_with("https://") || target.starts_with("http://");
     match kind {
         1 if page && !target.contains(' ') => {
-            process::launch_app_async("/Applications/Surf.app", &format!("Surf {}", target));
+            // A program such as `open` ends at once. The request must arrive before.
+            if let Some(launch) = process::launch_app_async("/Applications/Surf.app", &format!("Surf {}", target)) {
+                for _ in 0..40 {
+                    if launch.poll().is_some() {
+                        break;
+                    }
+                    process::sleep(25);
+                }
+            }
         }
         2 if target.starts_with('/') && !target.trim_end_matches('/').ends_with(".app") => {
-            process::spawn("/System/bin/open", &format!("open {}", target));
+            // The Finder asks before it starts a program, and says what does not work.
+            present(target);
         }
-        // There is no window for folders yet, so say at least where it is.
-        3 if target.starts_with('/') => ui::show_notification("Location", shortened(target, 300), None, 5000),
+        // The folder that the file is in.
+        3 if target.starts_with('/') => {
+            let folder = target.trim_end_matches('/').rsplit_once('/').map_or("/", |(folder, _)| if folder.is_empty() { "/" } else { folder });
+            present(folder);
+        }
         _ => {}
     }
+}
+
+/// Stays open when the program that asked for it ends.
+fn present(path: &str) {
+    process::detach(process::spawn("/System/bin/open", &format!("open --choose {}", path)));
 }
 
 /// Every request gets exactly one answer.
@@ -1082,6 +1132,8 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
         println!("mxe: no display");
         return false;
     }
+    // The program drops what a window may not have while another one is modal.
+    ui::Window::block_owners_only(true);
     i18n::init();
     let scale = ui::theme::get_scale_factor();
     let (mut w, mut h) = (0, 0);
@@ -1097,6 +1149,7 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             panes: Vec::new(),
             parts: Vec::new(),
             clipboard: String::new(),
+            refused: 0,
             scale,
             closing: None,
             pick: None,
@@ -1124,7 +1177,7 @@ pub fn listen() -> Option<(LxeStream, String)> {
 }
 
 /// Serve the program until it ends. Returns its status.
-pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
+pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>, home: &str) -> u32 {
     if listener.is_none() {
         return process::waitpid(tid);
     }
@@ -1147,7 +1200,7 @@ pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
         if !connect(stream, helpers) {
             return process::waitpid(tid);
         }
-        if let Some(status) = show(program, Some(tid)) {
+        if let Some(status) = show(program, Some(tid), Inbox::open(home, program)) {
             return status;
         }
         helpers = core::mem::take(&mut app().helpers);
@@ -1169,19 +1222,19 @@ pub fn help(name: &str, program: &str) {
     };
     let helpers = Helpers { listener: None, program: String::new(), running: Vec::new(), count: 0 };
     if connect(stream, helpers) {
-        show(program, None);
+        show(program, None, None);
     }
 }
 
 /// Until the program ends or closes the connection. Returns its status when it
 /// is known. Without a `tid`, the end of the connection is all there is.
-fn show(program: &str, tid: Option<u32>) -> Option<u32> {
+fn show(program: &str, tid: Option<u32>, inbox: Option<Inbox>) -> Option<u32> {
     let file = match program.find(".app/Contents/") {
         Some(end) => &program[..end],
         None => program,
     };
     app().microphone.name = text(file.rsplit('/').next().unwrap_or(file).as_bytes(), 31);
-    let status = attend(program, tid);
+    let status = attend(program, tid, inbox);
     app().microphone.end();
     // A program may end right after it has printed.
     while libprint::tend() {
@@ -1190,7 +1243,7 @@ fn show(program: &str, tid: Option<u32>) -> Option<u32> {
     }
     status
 }
-fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
+fn attend(program: &str, tid: Option<u32>, inbox: Option<Inbox>) -> Option<u32> {
     let _shown = crate::dock::announce(program);
     let mut last = sys::uptime_ms();
     loop {
@@ -1203,6 +1256,11 @@ fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
             }
         }
         app().helpers.welcome();
+        for file in inbox.as_ref().map(Inbox::take).into_iter().flatten() {
+            send(event::OPEN, 0, [0, 0, 0, 0, 0, file.len() as i32]);
+            app().output.extend_from_slice(file.as_bytes());
+            ui::focus_by_tid(process::getpid());
+        }
         // Without windows the toolkit reports the end, but the program can open one later.
         let ended = !app().panes.is_empty() && !ui::run_once();
         let now = sys::uptime_ms();

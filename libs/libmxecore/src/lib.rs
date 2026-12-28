@@ -5,6 +5,7 @@
 extern crate alloc;
 
 pub mod catalog;
+pub mod documents;
 pub mod icon;
 pub mod shared;
 pub mod signature;
@@ -13,8 +14,8 @@ use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use libdmg::plist::{self, Value};
 use libdmg::{Error, Kind, Result, Volume};
 
-/// Longest path that the anyOS file functions accept.
-const PATH: usize = 255;
+/// Longest path that the anyOS file functions accept, `anyos_std::fs::PATH_MAX`.
+const PATH: usize = 1023;
 /// Length of `/Applications/.mxe-NUMBER-old/`, where a bundle is prepared.
 const STAGE: usize = 34;
 /// Length of `/Applications/NAME.app/` without the name.
@@ -36,6 +37,8 @@ pub struct App {
     pub files: usize,
     /// Windows icon file with one picture.
     pub icon: Option<Vec<u8>>,
+    /// The documents that it opens, see [`documents`].
+    pub opens: String,
 }
 
 pub enum Entry {
@@ -148,6 +151,7 @@ pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
         size,
         files,
         icon,
+        opens: documents::opens(&info),
     })
 }
 

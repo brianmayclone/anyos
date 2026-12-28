@@ -29,6 +29,12 @@ See [Wi-Fi is not available](Wi-Fi-and-drivers.md#wi-fi-is-not-available).
 3. Large programs need memory. Open **Activity Monitor** to see how much is free.
 4. If a window says that the program crashed, choose **Show Details** and note the text.
 
+## A program records only silence
+
+anyOS asks before a program may use the microphone or record what the computer plays. An
+unanswered question goes away after 30 seconds. If you missed it or chose **Deny**, start
+the recording again and choose **Allow once**. Some programs need a restart for that.
+
 ## A program hangs
 
 Right-click its icon in the Dock and choose **Quit**, or end it in

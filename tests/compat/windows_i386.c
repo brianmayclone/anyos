@@ -494,13 +494,14 @@ static int dc_objects(void) {
     u32 old = SelectObject(a, font), brush = CreateSolidBrush(0xff0011);
     u32 metric[16] = {0};
     metric[15] = 123;
-    int size[2] = {0};
+    // Without a window, texts have the sizes that the host of a window measures.
+    int size[2] = {0}, small[2] = {0};
     if (!a || !b || a == b || !font || !old || !brush || old != GetStockObject(13) ||
         GetCurrentObject(b, 6) != old || GetCurrentObject(a, 6) != font || DeleteObject(font) ||
         SelectObject(a, brush) != GetStockObject(0) || DeleteObject(brush) || !GetTextMetricsW(a, metric) ||
         metric[15] != 123 || metric[0] != 20 || metric[1] + metric[2] != 20 || metric[5] != 9 ||
-        metric[7] != 700 || !GetTextExtentPoint32W(a, L"abc", 3, size) || size[0] != 27 || size[1] != 20 ||
-        !GetTextExtentPoint32W(b, L"abc", 3, size) || size[0] != 24 || size[1] != 16 ||
+        metric[7] != 700 || !GetTextExtentPoint32W(a, L"abc", 3, size) || size[0] < 24 || size[0] > 45 || size[1] != 24 ||
+        !GetTextExtentPoint32W(b, L"abc", 3, small) || small[0] >= size[0] || small[0] < 18 || small[1] != 19 ||
         GetTextExtentPoint32W(a, 0, 1, size) || GetTextMetricsW(a, 0) || SetTextColor(a, 0x1234) ||
         SetTextColor(a, 0) != 0x1234 || SetTextColor(b, 1) || SetBkColor(a, 0) != 0xffffff ||
         SetDCBrushColor(a, 1) != 0xffffff || SetDCPenColor(a, 1))

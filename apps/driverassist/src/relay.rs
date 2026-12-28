@@ -17,6 +17,9 @@ const ADDRESS: &str = match option_env!("ASSIST_RELAY") {
     None => "firebase",
 };
 
+/// Whether this is such a build.
+pub const TEST: bool = ADDRESS.as_bytes()[0] == b'h';
+
 /// A new stream begins after this time.
 const STREAM: u32 = 300_000;
 /// Without a sign of life for this time the connection counts as interrupted.

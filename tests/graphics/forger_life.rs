@@ -13,6 +13,8 @@ mod noise;
 mod physics;
 #[path = "../../apps/forger/src/land.rs"]
 mod land;
+#[path = "../../apps/forger/src/prints.rs"]
+mod prints;
 #[path = "../../apps/forger/src/relief.rs"]
 mod relief;
 #[path = "../../apps/forger/src/world.rs"]
@@ -642,4 +644,88 @@ fn the_first_nights_are_quiet() {
     println!("at once {most:?}, {} nights", life.lore.nights);
     assert!(most[0] <= 1 && most[1] <= 2 && most[8] > 3 && life.lore.nights == 9);
     assert!(life::dread::blow(0) < life::dread::blow(9));
+}
+
+/// A helper in a pasture whose only way out is a gate, or a door in a wall.
+#[test]
+fn a_helper_opens_the_gate_and_shuts_it_behind_its_back() {
+    for item in [block::PADDOCK, block::DOOR] {
+        let mut w = field();
+        let part = |second, open| block::set_cell(block::Set { item, direction: 1, second, open });
+        for i in -5..=5 {
+            for (x, z) in [(i, -5), (i, 5), (-5, i), (5, i)] {
+                (151..=if item == block::DOOR { 153 } else { 151 }).for_each(|y| w.set_block(x, y, z, if item == block::DOOR { block::STONE } else { block::FENCE }));
+            }
+        }
+        w.set_block(5, 151, 0, part(false, false));
+        if item == block::DOOR {
+            w.set_block(5, 152, 0, part(true, false));
+        }
+        // Without hands there is no way out.
+        assert_ne!(path::find(&w, [0, 151, 0], [12, 151, 0], 0, 2).last(), Some(&[12, 151, 0]));
+        assert!(path::find_with(&w, [0, 151, 0], [12, 151, 0], 0, 2, &|_| 0, true).contains(&[5, 151, 0]));
+        let mut life = Life::new(3);
+        let id = life.add(Species::Helper, [0.5, 151.0, 0.5]).id;
+        let sheep = life.add(Species::Woolly, [-3.5, 151.0, -3.5]).id;
+        let c = life.creatures.iter_mut().find(|c| c.id == id).unwrap();
+        c.master = 1;
+        c.order(Order::Follow);
+        let (mut opened, mut shut) = (0, 0);
+        for _ in 0..(20.0 / DT) as usize {
+            for deed in life.step(&w, &[person(12.5, 0.5)], false, DT) {
+                if let Deed::Latch([x, y, z], open) = deed {
+                    *(if open { &mut opened } else { &mut shut }) += 1;
+                    w.set_block(x, y, z, part(false, open));
+                    if item == block::DOOR {
+                        w.set_block(x, y + 1, z, part(true, open));
+                    }
+                }
+            }
+        }
+        let at = |id: u32| life.creatures.iter().find(|c| c.id == id).unwrap().pos;
+        assert!(at(id)[0] > 7.0, "{:?}", at(id));
+        assert!(at(sheep)[0] < 5.5, "{:?}", at(sheep));
+        assert_eq!((opened, shut), (1, 1));
+        assert!(life::latch::shut(&w, [5, 151, 0]));
+    }
+}
+
+/// Whoever walks leaves prints in soft ground, left and right in turn, none on
+/// stone. Grass gets up soon, snow keeps them until it snows again.
+#[test]
+fn walkers_leave_prints_in_soft_ground() {
+    use prints::{Shape, Sky, Tracks, LASTS};
+    let walk = |ground: block::Id| {
+        let mut w = World::new(5);
+        w.ensure_chunks_around(0, 0, 1);
+        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+            w.set_block(x, 190, z, ground);
+        }
+        let mut t = Tracks::default();
+        for i in 0..100 {
+            t.step(&w, &[], &[(7, [0.5, 191.0, 6.0 - i as f32 * 0.1], [0.0, 0.0, -1.0])], Sky::default(), 0.02);
+        }
+        (w, t)
+    };
+    assert!(walk(block::STONE).1.prints.is_empty());
+    let (w, mut snow) = walk(block::SNOW);
+    assert!((11..=14).contains(&snow.prints.len()), "{:?}", snow.prints.iter().map(|p| p.at).collect::<Vec<_>>());
+    let count = snow.prints.len();
+    for p in snow.prints.windows(2) {
+        assert!((p[0].at[0] - 0.5) * (p[1].at[0] - 0.5) < 0.0, "left and right in turn");
+        assert!(p[0].at[2] > p[1].at[2] && p[0].shape == Shape::Boot);
+        assert!((p[0].at[1] - 191.0).abs() < 0.01 && p[0].turn.0[1][1] > 0.99);
+    }
+    let count = snow.prints.len();
+    // The walker stands still now.
+    let here = [(7, [0.5, 191.0, -3.9], [0.0, 0.0, -1.0])];
+    let mut pass = |t: &mut Tracks, w: &World, sky: Sky, seconds: f32| {
+        (0..100).for_each(|_| t.step(w, &[], &here, sky, seconds * 0.01));
+        t.prints.len()
+    };
+    assert_eq!(pass(&mut snow, &w, Sky::default(), LASTS * 2.0), count);
+    assert_eq!(pass(&mut snow, &w, Sky { white: true, falls: true }, LASTS * 1.3), 0);
+    let (w, mut grass) = walk(block::GRASS);
+    assert_eq!(grass.prints.len(), count);
+    assert_eq!(pass(&mut grass, &w, Sky::default(), LASTS * 0.3), 0);
 }

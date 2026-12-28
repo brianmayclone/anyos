@@ -1087,7 +1087,7 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
                 let label = src.clone();
                 let Some(script_path) = crate::local_address::path_of(path, src) else {
                     crate::surf_log!("[surf] skipped non-local file script [{}]: {}", slot, src);
-                    pending.push(None);
+                    pending.push(Some(libwebview::js::FAILED_SCRIPT.into()));
                     modes.push(mode.clone());
                     labels.push(label);
                     continue;
@@ -1104,7 +1104,7 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
                 st.tabs[tab_idx].debugger.received(slot, &text);
                 if matches!(mode, libwebview::js::ScriptMode::Module) {
                     if text.is_empty() {
-                        pending.push(None);
+                        pending.push(Some(libwebview::js::FAILED_SCRIPT.into()));
                     } else {
                         let script_url = local_file_url(&script_path);
                         let key = crate::ui::format_url(&script_url);
@@ -1124,7 +1124,7 @@ fn navigate_file(path: &str, replace: bool, revisit: bool) {
                 } else if !text.is_empty() {
                     pending.push(Some(text));
                 } else {
-                    pending.push(None);
+                    pending.push(Some(libwebview::js::FAILED_SCRIPT.into()));
                 }
                 modes.push(mode.clone());
                 labels.push(label);

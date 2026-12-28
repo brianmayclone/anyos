@@ -778,7 +778,7 @@ unsafe extern "sysv64" fn new_closure(context: *mut Context, out: *mut JsValue, 
 
 /// The running function, for code with a frame of its own.
 unsafe extern "sysv64" fn own_function(context: *mut Context, out: *mut JsValue) {
-    out.write((*(*context).vm).frames.last().unwrap().self_ref.clone());
+    out.write((*(*context).vm).frames.last().unwrap().own_function());
 }
 
 /// Push the next key of a `for`-`in` loop and whether there was one.

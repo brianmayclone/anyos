@@ -1424,15 +1424,17 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
 }
 
 // The font host belongs to a thread's top-level window. A child window and a
-// metric DC have none and use the one of the calling thread.
+// metric DC have none and use the one of the calling thread. Without any
+// window the letters come from their outlines.
 extern int wxe_text_cached(uintptr_t surface, const u16 *, int, void *, int *hit);
+int __stdcall wxe_large_text(const u16 *, int, void *); // gdi_large_text.h
 int wxe_text_host(uintptr_t surface, const u16 *s, int n, void *request) {
-    return wxe_call(0x152, surface, U(s), n, U(request));
+    return (surface && wxe_call(0x152, surface, U(s), n, U(request))) || wxe_large_text(s, n, request);
 }
 static int request_text(u32 surface, const u16 *s, int n, void *request) {
     int hit;
     if (!surface || surface >= 0x40000000) surface = wxe_call(0x118, 0, 0, 0, 0);
-    if (!surface || surface == UINT32_MAX) return 0;
+    if (surface == UINT32_MAX) surface = 0;
     return wxe_text_cached(surface, s, n, request, &hit);
 }
 #include "../gdi_text.h"
@@ -1451,21 +1453,18 @@ int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, i
     TextMetrics m;
     if (!metrics(dc, &m))
         return 0;
-    // Use the owning UI thread's font host for display and control DCs
-    // alike. GetDC(NULL) before the first window only has display metrics.
+    // Use the calling thread's font host for display and control DCs alike.
     if (n > 0 && n <= 4096) {
-        u32 surface = wxe_call(0x118, 0, 0, 0, 0);
-        if (surface && surface != UINT32_MAX) {
-            Rect line = {0};
-            // DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX. Ampersands are
-            // literal and the caller's string need not be NUL-terminated.
-            if (!draw_wide(surface, s, n, &line, 0xc20 | face_flag(context(dc)), m.height - m.internal, NULL, 0, 0, 0,
-                           0, 0, 0, (Rect){0}))
-                return 0;
+        Rect line = {0};
+        // DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX. Ampersands are
+        // literal and the caller's string need not be NUL-terminated.
+        if (draw_wide(0, s, n, &line, 0xc20 | face_flag(context(dc)), m.height - m.internal, NULL, 0, 0, 0,
+                      0, 0, 0, (Rect){0})) {
             out[0] = line.right;
             out[1] = line.bottom;
             return 1;
         }
+        if (!no_text_host()) return 0;
     }
     out[0] = n * m.average;
     out[1] = m.height;

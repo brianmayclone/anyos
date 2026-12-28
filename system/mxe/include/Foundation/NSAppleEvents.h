@@ -15,6 +15,8 @@ struct AEDesc;
 + (NSAppleEventDescriptor *)descriptorWithString:(NSString *)s;
 + (NSAppleEventDescriptor *)descriptorWithInt32:(SInt32)n;
 + (NSAppleEventDescriptor *)descriptorWithBoolean:(Boolean)y;
++ (NSAppleEventDescriptor *)descriptorWithFileURL:(NSURL *)u;
+- (nullable NSURL *)fileURLValue; - (NSData *)data; - (nullable NSAppleEventDescriptor *)coerceToDescriptorType:(DescType)t;
 - (instancetype)initListDescriptor;
 - (instancetype)initRecordDescriptor;
 - (instancetype)initWithAEDescNoCopy:(const struct AEDesc *)d;

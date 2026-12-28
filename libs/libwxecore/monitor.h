@@ -57,7 +57,7 @@ int MONITOR_API(GetMonitorInfoW, 8) GetMonitorInfoW(uintptr_t monitor, MonitorIn
 
 // DEVMODEW through dmDisplayFrequency. Modes belong to this process and are
 // stretched over the monitor. Leave driver-private bytes untouched.
-enum { CAP_MODE = 0x10000, CAP_SET_MODE = 0x10001 };
+enum { CAP_MODE = 0x10000, CAP_SET_MODE = 0x10001, CAP_CARD = 0x10002 };
 typedef struct {
   uint16_t device[32], spec, driver, size, extra;
   uint32_t fields;

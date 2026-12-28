@@ -162,7 +162,7 @@ The x86-64 CI build runs this test with the generated WXE font header.
 
 ```sh
 inc=$(dirname "$(find build -path '*/libwxecore-*/out/font.h' -print -quit)")
-cc -fshort-wchar -fwrapv -O2 -Wall -Wextra -I"$inc" tests/compat/windows_gdi.c -o build/windows_gdi
+cc -fshort-wchar -fwrapv -O2 -Wall -Wextra -I"$inc" tests/compat/windows_gdi.c libs/libwxecore/win32/dib_mirror.c -o build/windows_gdi
 build/windows_gdi
 ```
 

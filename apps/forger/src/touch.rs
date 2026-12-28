@@ -86,6 +86,8 @@ pub extern "C" fn forger_scroll(rows: i32) {
 struct Detail {
     /// Size of the drawn picture in hundredths.
     size: u32,
+    /// Single leaves that stand out of the crowns.
+    leaves: bool,
     blur: bool,
     reflections: bool,
     shadows: bool,
@@ -94,12 +96,12 @@ struct Detail {
 }
 
 const DETAILS: [Detail; 6] = [
-    Detail { size: 50, blur: false, reflections: false, shadows: false, sight: 56.0 },
-    Detail { size: 60, blur: false, reflections: false, shadows: false, sight: 80.0 },
-    Detail { size: 70, blur: false, reflections: false, shadows: true, sight: 96.0 },
-    Detail { size: 70, blur: false, reflections: true, shadows: true, sight: 112.0 },
-    Detail { size: 85, blur: true, reflections: true, shadows: true, sight: 128.0 },
-    Detail { size: 100, blur: true, reflections: true, shadows: true, sight: 128.0 },
+    Detail { size: 50, leaves: false, blur: false, reflections: false, shadows: false, sight: 56.0 },
+    Detail { size: 60, leaves: false, blur: false, reflections: false, shadows: false, sight: 80.0 },
+    Detail { size: 70, leaves: false, blur: false, reflections: false, shadows: true, sight: 96.0 },
+    Detail { size: 70, leaves: true, blur: false, reflections: true, shadows: true, sight: 112.0 },
+    Detail { size: 85, leaves: true, blur: true, reflections: true, shadows: true, sight: 128.0 },
+    Detail { size: 100, leaves: true, blur: true, reflections: true, shadows: true, sight: 128.0 },
 ];
 
 static DETAIL: AtomicUsize = AtomicUsize::new(DETAILS.len() - 1);
@@ -147,6 +149,10 @@ pub fn sight(set: &GameSettings) -> Option<f32> {
     let most = detail().sight;
     let full = DETAIL.load(Relaxed) + 1 >= DETAILS.len();
     Some(if set.sight == Sight::Auto { most } else { set.sight.blocks().filter(|_| full).unwrap_or(most) })
+}
+
+pub fn leaves() -> bool {
+    !on() || detail().leaves
 }
 
 pub fn shrunk(size: u32) -> u32 {

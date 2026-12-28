@@ -463,6 +463,7 @@ struct AnyuiLib {
     has_focus: extern "C" fn(u32) -> u32,
     // Z-order
     bring_to_front: extern "C" fn(u32),
+    move_behind: extern "C" fn(u32, u32),
     set_tab_index: extern "C" fn(u32, u32),
     // Screen size
     screen_size: extern "C" fn(*mut u32, *mut u32),
@@ -520,6 +521,7 @@ struct AnyuiLib {
     set_modal: extern "C" fn(u32, u32),
     clear_modal: extern "C" fn(u32),
     keep_above: Option<extern "C" fn(u32, u32)>,
+    block_owners_only: Option<extern "C" fn(u32)>,
     set_maximized: Option<extern "C" fn(u32, u32)>,
     // Tray icon
     add_status_icon_fn: extern "C" fn(u32, *const u32),
@@ -927,6 +929,7 @@ pub fn init() -> bool {
             set_focus: resolve(&handle, "anyui_set_focus"),
             has_focus: resolve(&handle, "anyui_has_focus"),
             bring_to_front: resolve(&handle, "anyui_bring_to_front"),
+            move_behind: resolve(&handle, "anyui_move_behind"),
             set_tab_index: resolve(&handle, "anyui_set_tab_index"),
             // Screen size
             screen_size: resolve(&handle, "anyui_screen_size"),
@@ -980,6 +983,7 @@ pub fn init() -> bool {
             set_modal: resolve(&handle, "anyui_set_modal"),
             clear_modal: resolve(&handle, "anyui_clear_modal"),
             keep_above: resolve_optional(&handle, "anyui_keep_above"),
+            block_owners_only: resolve_optional(&handle, "anyui_block_owners_only"),
             set_maximized: resolve_optional(&handle, "anyui_set_maximized"),
             // Tray icon
             add_status_icon_fn: resolve(&handle, "anyui_add_status_icon"),
@@ -1585,6 +1589,11 @@ impl Control {
     /// Move this control to the end of its parent's child list (render on top).
     pub fn bring_to_front(&self) {
         (lib().bring_to_front)(self.id);
+    }
+
+    /// Move this control directly behind another one of the same parent.
+    pub fn move_behind(&self, front: &Control) {
+        (lib().move_behind)(self.id, front.id);
     }
 
     // ── Removal ──

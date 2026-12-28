@@ -36,6 +36,7 @@ typedef struct {
     U (*release)(void *);
     void *unused[2];
     U (*name)(void *, U, W **);
+    U (*attributes)(void *, U, U *);
 } Item;
 static int same_name(const W *s, const W *expected) {
     if (!s) return 0;
@@ -103,6 +104,10 @@ static void check_save(H owner) {
     H file = CreateFileW(name, 0x80000000u, 7, 0, 3, 0, 0);
     if (file != ~(H)0) { CloseHandle(file); ExitProcess(21); }
     CoTaskMemFree(name);
+    // SFGAO_FILESYSTEM without the file, SFGAO_VALIDATE only with it.
+    if ((*selected)->attributes(selected, 0x40000000u, &flags) || flags != 0x40000000u) ExitProcess(29);
+    if ((*selected)->attributes(selected, 0x60000000u, &flags) != 1 || flags != 0x40000000u) ExitProcess(30);
+    if ((*selected)->attributes(selected, 0x41000000u, &flags) != 0x80070002u) ExitProcess(31);
     if ((*selected)->release(selected)) ExitProcess(22);
     CoUninitialize();
 }

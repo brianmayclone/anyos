@@ -1,14 +1,19 @@
 //! `sandbox_init_with_parameters`: a program gives up rights.
 //!
 //! macOS programs describe their rules in a language of their own. It is not
-//! interpreted here. The browsers that use it pass the same few parameters,
-//! and what these mean is known: the folders to read. The kernel enforces a
-//! stricter set for all of them (`kernel/src/task/confinement.rs`): nothing is
-//! written, no network, no other processes, and only the named folders are
-//! read. Rules without these parameters are not applied, as before.
+//! interpreted here. The browsers that use it, Firefox and Chromium with all
+//! that is built on it, pass the same few parameters, and what these mean is
+//! known: the folders to read. The kernel enforces a stricter set for all of
+//! them (`kernel/src/task/confinement.rs`): nothing is written, no network, no
+//! other processes, and only the named folders are read. The process of
+//! Chromium for the network keeps the network and the folders of its data.
+//! Other rules are not applied, and `sandbox_check` says so.
 use std::ffi::{c_char, c_int, CStr, CString};
+use std::sync::atomic::{AtomicBool, Ordering::*};
 
 const CONFINE: i64 = 0x4d58_4c4b;
+/// Whether this process has given up its rights.
+static DONE: AtomicBool = AtomicBool::new(false);
 
 struct Parameters(Vec<(String, String)>);
 
@@ -59,7 +64,7 @@ fn rules(p: &Parameters) -> Vec<u8> {
     if let Ok(fonts) = std::env::var("MXE_FONTS") {
         rule(b'+', &fonts);
     }
-    let named = ["APP_PATH", "APP_BINARY_PATH", "PLUGIN_PATH", "PLUGIN_BINARY_PATH", "TESTING_READ_PATH1", "TESTING_READ_PATH2", "TESTING_READ_PATH3", "TESTING_READ_PATH4"];
+    let named = ["BUNDLE_PATH", "COMPONENT_PATH", "APP_PATH", "APP_BINARY_PATH", "PLUGIN_PATH", "PLUGIN_BINARY_PATH", "TESTING_READ_PATH1", "TESTING_READ_PATH2", "TESTING_READ_PATH3", "TESTING_READ_PATH4"];
     for path in named.iter().filter_map(|name| p.get(name)) {
         rule(b'+', path);
     }
@@ -78,19 +83,35 @@ fn rules(p: &Parameters) -> Vec<u8> {
         }
         profile.into_iter().for_each(|path| rule(b'-', path));
     }
+    // Chromium: the process that talks to servers for all others.
+    if let Some(count) = p.get("NETWORK_SERVICE_STORAGE_PATHS_COUNT").and_then(|n| n.parse::<usize>().ok()) {
+        for path in (0..count.min(16)).filter_map(|n| p.get(&format!("NETWORK_SERVICE_STORAGE_PATH_{n}"))) {
+            rule(b'w', path);
+        }
+    }
     if let Some(profile) = profile {
         rule(b'+', &format!("{profile}/extensions"));
         rule(b'+', &format!("{profile}/chrome"));
     }
+    if p.get("NETWORK_SERVICE_STORAGE_PATHS_COUNT").is_some() {
+        out.extend_from_slice(b"n\0");
+    }
     out
 }
 
-pub unsafe extern "C" fn sandbox_init_with_parameters(_rules: *const c_char, _flags: u64, values: *const *const c_char, error: *mut *mut c_char) -> c_int {
+pub unsafe extern "C" fn sandbox_init_with_parameters(rules_text: *const c_char, _flags: u64, values: *const *const c_char, error: *mut *mut c_char) -> c_int {
     if !error.is_null() {
         *error = std::ptr::null_mut();
     }
     let parameters = Parameters::read(values);
-    if parameters.get("APP_PATH").is_none() && parameters.get("PLUGIN_PATH").is_none() {
+    if crate::debug() {
+        parameters.0.iter().for_each(|(name, value)| eprintln!("mxe: sandbox: {name} = {value}"));
+        if crate::NAME_FILES.load(std::sync::atomic::Ordering::Relaxed) && !rules_text.is_null() {
+            eprintln!("mxe: sandbox: {}", CStr::from_ptr(rules_text).to_string_lossy());
+        }
+    }
+    let known = ["APP_PATH", "PLUGIN_PATH"].iter().any(|n| parameters.get(n).is_some()) || (parameters.get("BUNDLE_PATH").is_some() && parameters.get("BROWSER_PID").is_some());
+    if !known {
         crate::debug!("sandbox: unknown rules are not applied");
         return 0;
     }
@@ -98,15 +119,25 @@ pub unsafe extern "C" fn sandbox_init_with_parameters(_rules: *const c_char, _fl
     if let Some(name) = parameters.get("CRASH_PORT").and_then(|n| CString::new(n).ok()) {
         super::port::bootstrap::keep(&name);
     }
+    // The rules of Chromium leave the way to the service of its browser open.
+    if let (Some(bundle), Some(browser)) = (parameters.get("BUNDLE_ID"), parameters.get("BROWSER_PID")) {
+        if let Ok(name) = CString::new(format!("{bundle}.MachPortRendezvousServer.{browser}")) {
+            super::port::bootstrap::keep(&name);
+        }
+    }
     crate::debug!("sandbox: this process gives up its rights");
     crate::arm64::leave_cache();
     if libc::syscall(CONFINE, rules.as_ptr(), rules.len()) == 0 {
+        DONE.store(true, Release);
         return 0;
     }
     let reason = std::io::Error::last_os_error();
     // Another kernel, for tests on the computer of a developer.
     if reason.raw_os_error() == Some(libc::ENOSYS) {
-        crate::debug!("sandbox: this kernel has none");
+        crate::debug!("sandbox: this kernel has none, nothing is enforced");
+        // Chromium ends its processes without rules. To test the rest of it
+        // there, a developer may say that they apply; anyOS never does.
+        DONE.store(std::env::var_os("MXE_TEST_WITHOUT_SANDBOX").is_some(), Release);
         return 0;
     }
     if !error.is_null() {
@@ -114,4 +145,9 @@ pub unsafe extern "C" fn sandbox_init_with_parameters(_rules: *const c_char, _fl
         *error = super::given::strdup(text.as_ptr());
     }
     -1
+}
+/// Without the name of an operation: whether rules apply to a process. What
+/// they allow is up to the kernel, others than the own process are not known.
+pub unsafe extern "C" fn sandbox_check(pid: c_int, _operation: *const c_char, _kind: c_int) -> c_int {
+    (pid == libc::getpid() && DONE.load(Acquire)) as c_int
 }

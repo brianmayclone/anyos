@@ -90,9 +90,20 @@ EXPORT U CM_Locate_DevNodeW(U *node, const Unit *id, U flags) {
     if (node) *node = 0;
     return CR_NO_SUCH_DEVNODE;
 }
+EXPORT U CM_Locate_DevNodeA(U *node, const char *id, U flags) {
+    (void)id;
+    return CM_Locate_DevNodeW(node, NULL, flags);
+}
 EXPORT U CM_Get_Parent(U *parent, U node, U flags) {
     (void)node, (void)flags;
     if (parent) *parent = 0;
+    return CR_INVALID_DEVNODE;
+}
+EXPORT U CM_Get_Child(U *child, U node, U flags) { return CM_Get_Parent(child, node, flags); }
+EXPORT U CM_Get_Sibling(U *sibling, U node, U flags) { return CM_Get_Parent(sibling, node, flags); }
+EXPORT U CM_Get_Device_IDA(U node, char *out, U size, U flags) {
+    (void)node, (void)flags;
+    if (out && size) *out = 0;
     return CR_INVALID_DEVNODE;
 }
 EXPORT U CM_Get_Device_IDW(U node, Unit *out, U size, U flags) {

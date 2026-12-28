@@ -61,6 +61,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_mmap_hint,
         },
         TestCase {
+            name: "regions_fit_the_pointers_of_a_program",
+            run: test_region_for_abi,
+        },
+        TestCase {
             name: "alloc_returns_none_after_fill",
             run: test_alloc_exhausted,
         },
@@ -262,6 +266,23 @@ fn test_alloc_exhausted(ctx: &mut TestContext) {
 
     ctx.expect_true(true, "alloc beyond MMAP_LIMIT returns None without panic");
 
+    vma::destroy_process(pd);
+}
+
+/// Shared memory and memory of a graphics card both ask here for addresses.
+fn test_region_for_abi(ctx: &mut TestContext) {
+    use crate::{syscall::linux::region_for, task::abi::AbiPersonality as Abi};
+    let pd = fake_pd(0x5c);
+    vma::init_process(pd, 0x7000_0000);
+    for abi in [Abi::WindowsI386, Abi::LinuxI386] {
+        let low = region_for(abi, pd, 0x20_0000);
+        ctx.expect_true(low.is_some_and(|at| at != 0 && at + 0x20_0000 <= 1 << 32), "below 4 GiB");
+        ctx.expect_true(region_for(abi, pd, 0xF000_0000).is_none(), "too large for the program");
+        ctx.expect_true(region_for(abi, pd, (1 << 32) + 4096).is_none(), "size is not cut off");
+    }
+    for abi in [Abi::WindowsX86_64, Abi::LinuxX86_64] {
+        ctx.expect_true(region_for(abi, pd, (1 << 32) + 4096).is_some(), "64-bit programs get more than 4 GiB");
+    }
     vma::destroy_process(pd);
 }
 

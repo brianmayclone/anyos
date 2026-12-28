@@ -325,3 +325,26 @@ fn they_lie_down_at_night() {
     run(&mut w, &mut life, &mut who, [0.0; 3], false, 1.0);
     assert!(!of(&life, id).farm.lying);
 }
+
+/// A cow on a rope hopped for ever where a fence stood beside it.
+#[test]
+fn a_tethered_cow_stays_on_the_ground_beside_a_fence() {
+    for seed in 1..12u32 {
+        let mut w = field();
+        for x in -9..=9 {
+            w.set_block(x, 151, 6, block::FENCE);
+        }
+        let mut life = Life::new(seed);
+        let id = keep(&mut life, Species::Shaggy, 5.0, 8.4);
+        life.creatures[0].farm.tie = Tie::Post([5, 151, 6]);
+        let mut strains = 0.0;
+        for _ in 0..(60.0 / DT) as usize {
+            life.step(&w, &[person(-0.6, 11.6, block::AIR)], false, DT);
+            let c = of(&life, id);
+            assert!(c.pos[1] < 151.05, "seed {seed}: {:?}", c.pos);
+            // The rope is taut while it wants to go on.
+            strains += (length(sub(c.neck(), life::farm::post([5, 151, 6]))) > ROPE - 0.02 && !c.mind.rests()) as u8 as f32 * DT;
+        }
+        assert!(strains < 12.0, "seed {seed}: {strains} s");
+    }
+}

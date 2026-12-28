@@ -199,14 +199,15 @@ clipping, relative glyph widths, default and pressed buttons, and the
 contrast of labels beside native checkboxes and radio buttons. These are
 consistency checks. A pixel match with a specific Windows theme or font
 has not been verified. The native Win64 text mask handles up to 4096
-UTF-16 units on a thread with an active window. ANSI text and windowless
-DCs still use bitmap fallback.
+UTF-16 units. A thread without a window, such as the render thread of a game,
+draws its text from the outlines of the installed font, in programs of both widths
+(`gdi_large_text.h`).
 
 ### Large GDI fonts
 
 64-bit programs may create fonts up to 65535 pixels high. Office measures with
 fonts of 2048 units and more. The window system draws text up to 256 pixels.
-Larger text is measured and drawn in the process from the outlines of the
+Larger text, and the text of threads without a window, is measured and drawn in the process from the outlines of the
 installed font (`gdi_large_text.h`). `DrawTextW` applies mapping modes and
 world transforms to the drawn size, and measured sizes stay logical.
 
@@ -894,6 +895,32 @@ that the program writes itself. It shows web pages through the WebView2 runtime,
 installed for the width of the program. In a 32-bit program every COM method removes its own
 arguments from the stack. Methods without a function therefore come from `win32/com_stubs.h`,
 where the number of arguments is part of the name. Test: `build-pe-webbrowser.sh OUTPUT [32]`.
+
+## Text services (`msctf.dll`, PE32 and PE32+)
+
+No text service such as an input method is installed in WXE. Typed characters
+reach every program as `WM_CHAR`. Programs still set up the Text Services
+Framework at their start, and WebView2 cannot do without it. The parts:
+
+| Source | Contents |
+| --- | --- |
+| `win32/text_services.c` | Thread manager, documents, focus, class objects |
+| `win32/text_context.c` | Contexts: up to two per document, `ITfSource`, the status of the program's store |
+| `win32/text_compartment.c` | Compartments of threads, documents and contexts, and those the whole program shares, with `ITfCompartmentEventSink` |
+| `win32/text_profiles.c` | `CLSID_TF_InputProcessorProfiles`: the languages of the keyboard layouts |
+
+What is missing answers with an error instead of an empty success:
+
+- `RequestEditSession` returns `E_NOTIMPL`. Without an edit session there is no
+  lock, so selection and ranges answer `TF_E_NOLOCK`.
+- The text store of a program gets no sink, because nobody waits for its
+  changes. `ITfTextEditSink` can be registered and hears nothing, as there are
+  no edit sessions.
+- Properties, views, key and message interfaces and the registration of text
+  services do not exist. The shared compartments end with the process; Windows
+  keeps them for the desktop.
+
+`tests/compat/windows_text_services.c` covers both widths.
 
 ## End of a thread
 

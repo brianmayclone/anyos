@@ -19,7 +19,7 @@ pub fn pours(id: block::Id) -> bool {
 fn grown(id: block::Id) -> bool {
     matches!(
         id,
-        block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE
+        block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::SANDSTONE | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE
     )
 }
 
@@ -236,10 +236,24 @@ fn rim(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<f32> {
         Some(y) => y as f32,
         None => cells().sum::<i32>() as f32 / count as f32,
     } + 1.0;
-    // A block is in the way if it ends above the rim and begins below the land.
-    let (from, to) = (cells().min()?, cells().max()? + 1);
-    let free = |i: usize| (from..=to).all(|y| (y + 1) as f32 <= height + 0.001 || !world.is_solid(x - 1 + i as i32 % 2, y, z - 1 + i as i32 / 2));
-    (0..4).filter(|&i| columns[i] == Column::Cut).all(free).then_some(height)
+    clear(world, columns, [x, z], height).then_some(height)
+}
+
+/// Whether no dug or built block looks out of a corner of this height. It is
+/// in the way if it ends above the corner and begins below the land.
+fn clear(world: &World, columns: [Column; 4], [x, z]: [i32; 2], height: f32) -> bool {
+    let cells = || columns.iter().filter_map(|c| c.cell());
+    let (Some(from), Some(to)) = (cells().min(), cells().max()) else { return false };
+    let free = |i: usize| (from..=to + 1).all(|y| (y + 1) as f32 <= height + 0.001 || !world.is_solid(x - 1 + i as i32 % 2, y, z - 1 + i as i32 / 2));
+    (0..4).filter(|&i| columns[i] == Column::Cut).all(free)
+}
+
+/// Where the shore of a pond meets something built. The land ends there with
+/// the water, or it would fall down to the bed in a jagged corner.
+fn bank(world: &World, columns: [Column; 4], at: [i32; 2], level: f32) -> Option<f32> {
+    let dry = columns.iter().any(|c| !matches!(c, Column::Cut | Column::Wet(_)));
+    let height = level + 0.02;
+    (dry && held(&columns)?.is_none() && clear(world, columns, at, height)).then_some(height)
 }
 
 /// How far the land stands above the water at a corner between both. Where the
@@ -284,10 +298,14 @@ pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Cor
     if !wet && columns.contains(&Column::Cut) {
         return rim(world, columns, [x, z]).map(|height| Corner::new(height, i32::MIN));
     }
-    let edge = || {
+    let surface = || {
         let i = columns.iter().position(|c| matches!(c, Column::Wet(_))).unwrap_or(0) as i32;
-        level(world, x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0), z - 1 + i / 2) + shore(world, x, z)
+        level(world, x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0), z - 1 + i / 2)
     };
+    if wet && columns.contains(&Column::Cut) {
+        return bank(world, columns, [x, z], surface()).map(|height| Corner::new(height, i32::MIN));
+    }
+    let edge = || surface() + shore(world, x, z);
     let mut height = corner(columns, edge)?;
     // The bed of a lake goes down slowly from its shore.
     if columns.iter().all(|c| matches!(c, Column::Wet(_))) && (0..4).any(|i| world.get_block(x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0) + 3, z - 1 + i / 2) != block::WATER) {
