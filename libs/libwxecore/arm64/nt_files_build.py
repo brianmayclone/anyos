@@ -2,7 +2,7 @@
 """Compile PE32+ NT file queries directly against ARM64 ntdll services."""
 from security_build import section
 
-services = {"WxeListDirectory": 0x31a}
+services = {"WxeListDirectory": 0x31a, "WxeQueryInformationFile": 0x10}
 
 
 def build(work, src, cc, run):
@@ -31,6 +31,7 @@ def build(work, src, cc, run):
         section(files, 'static u32 file_status(', 'static u32 query_attributes('),
         setter,
         files[files.index('DISPATCH_IMPORT int GetFileInformationByHandle'):],
+        (win / 'nt_file_query.h').read_text(),
         '#include "child.h"',
         'typedef u16 Unit; typedef struct { u16 length, capacity; const u16 *buffer; } NtKeyString;',
         '#define copy __builtin_memcpy',
@@ -42,6 +43,8 @@ def build(work, src, cc, run):
     run(*cc, '-I', win, '-I', src / 'arm64', '-DSetEvent=WxeSetEvent',
         '-DSetFileInformationByHandle=WxeSetFileInformationByHandle',
         '-DGetFileInformationByHandle=WxeGetFileInformationByHandle',
+        '-DGetFileInformationByHandleEx=WxeGetFileInformationByHandleEx',
+        '-DQUERY_FILE=WxeQueryInformationFile', '-DOBJECT_INFO=WxeObjectInfo',
         '-DGetFileType=WxeGetFileType', '-DGetFinalPathNameByHandleW=WxeGetFinalPathNameByHandleW',
         '-DGetDiskFreeSpaceExW=WxeGetDiskFreeSpaceExW',
         '-DSetFilePointerEx=WxeSetFilePointerEx', unit, '-o', work / 'nt_files.obj')

@@ -338,6 +338,12 @@ IMPORTS = {
         "ntdll.dll": set("""
             memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
     },
+    "wxe-fileinfo.exe": {
+        "ntdll.dll": {"NtQueryInformationFile"},
+        "kernel32.dll": set("""
+            CloseHandle CreateFileW DeleteFileW ExitProcess FlushFileBuffers GetFileInformationByHandle GetTempFileNameW
+            GetTempPathW WriteFile""".split()),
+    },
     "wxe-files.exe": {
         "ntdll.dll": {"__C_specific_handler", "NtDeviceIoControlFile", "NtQueryVolumeInformationFile", "RtlGetNtVersionNumbers",
                       "VerSetConditionMask", "RtlVerifyVersionInfo", "RtlLookupFunctionEntry",

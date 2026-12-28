@@ -57,6 +57,7 @@ services = {name: int(route[3:], 16) for dll, name, route in manifest
 services.update(security_build.services)
 services.update(net_build.services)
 services.update(nt_files_build.services)
+del services['NtQueryInformationFile']  # ntdll answers more than its service
 services.update(ole_build.services)
 services.update(shell_build.services)
 services.update(ui_services(repo))
@@ -234,7 +235,7 @@ def build_probes(work, images):
     tests = repo / 'tests/compat/wxe-arm64'
     contract_probe(work, run)
     probes = {'base': ['contract', 'kernelbase']}
-    probes['files'] = ['ntdll', 'kernel32']
+    probes['files'] = probes['fileinfo'] = ['ntdll', 'kernel32']
     probes['child'] = probes['spawn'] = ['kernel32']
     probes["port"] = ["kernel32"]
     probes["watch"] = ["kernel32"]

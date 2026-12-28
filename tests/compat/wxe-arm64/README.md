@@ -40,6 +40,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-activate.exe | Register and instantiate a private in-process COM class |
 | wxe-variant.exe | BSTR, VARIANT and SAFEARRAY ownership and copies |
 | wxe-base.exe | API set import, calendar, locale, mapping, module, process and thread queries |
+| wxe-fileinfo.exe | NtQueryInformationFile against the Win32 answers for the same file, with a cut name |
 | wxe-files.exe | File operations, volume and device queries, machine name, version predicates and growable unwind tables |
 | wxe-registry.exe | Registry write and read |
 | wxe-random.exe | CryptoAPI provider lifetime, RNG, hashes, HMAC, PBKDF2 and AES-CBC decryption |
