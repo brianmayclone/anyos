@@ -108,6 +108,11 @@ pub(crate) fn tick() {
     }
 }
 
+/// Whether this is the frame of the page, which other processes may read.
+pub(crate) fn is_frame(frame: u64) -> bool {
+    virtual_mem::virt_to_phys(VirtAddr::new(&raw const PAGE as u64)) == Some(frame)
+}
+
 /// Show the page to a new program. The first one fills it, when all
 /// processors have reported what they can do.
 pub(crate) fn show(pd: PhysAddr) -> Result<(), &'static str> {
@@ -164,6 +169,11 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     let ends = [ADDRESS - 1, ADDRESS, ADDRESS + SIZE, ADDRESS + GRANULE].map(|page| region(page).map(|r| (r.1, r.3)));
     let expected = [None, Some((ADDRESS + SIZE, 2)), Some((ADDRESS + GRANULE, 0)), None];
     ctx.expect_true(ends == expected, "one page to read, the rest reserved");
+    let mut seen = [0; 4];
+    let mut read = |write| virtual_mem::debug_access::access(pd.as_u64(), ADDRESS + MAJOR_VERSION as u64, &mut seen, write);
+    ctx.expect_true(matches!(read(true), virtual_mem::debug_access::Access::Denied), "no other process writes it");
+    ctx.expect_true(matches!(read(false), virtual_mem::debug_access::Access::Done), "other processes read it");
+    ctx.expect_true(u32::from_le_bytes(seen) == 10, "and find the version");
     let word = |at: usize| PAGE.0[at / 4].load(Ordering::Acquire);
     let time = |at: usize| u64::from(word(at + 4)) << 32 | u64::from(word(at));
     ctx.expect_true(word(MAJOR_VERSION) == 10 && word(BUILD_NUMBER) == 19041, "version");
