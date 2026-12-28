@@ -659,6 +659,29 @@ pub fn tcp_send_all_with(socket_id: u32, data: &[u8], mut progress: impl FnMut(u
     true
 }
 
+/// How long the other side of a transfer may do nothing at all.
+pub const TRANSFER_PATIENCE_MS: u32 = 120_000;
+
+/// Receive data, and wait up to `patience_ms` for it. A single [`tcp_recv`]
+/// gives up after a few seconds, which says nothing about the connection.
+/// `Some(0)` is the end of the data. `None` if the connection was lost or
+/// nothing came: what was received until then is not complete.
+pub fn tcp_recv_wait(socket_id: u32, buf: &mut [u8], patience_ms: u32) -> Option<usize> {
+    // Established, or only our own half is closed.
+    const OPEN: core::ops::RangeInclusive<u32> = 2..=4;
+    let begun = crate::sys::uptime_ms();
+    loop {
+        let n = tcp_recv(socket_id, buf);
+        if n != u32::MAX {
+            return Some(n as usize);
+        }
+        if !OPEN.contains(&tcp_status(socket_id)) || crate::sys::uptime_ms().wrapping_sub(begun) >= patience_ms {
+            return None;
+        }
+        crate::process::sleep(1);
+    }
+}
+
 /// Receive data from a TCP connection.
 /// Returns bytes received, 0=EOF (remote closed), u32::MAX=error/timeout.
 pub fn tcp_recv(socket_id: u32, buf: &mut [u8]) -> u32 {

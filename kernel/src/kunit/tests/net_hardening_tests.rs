@@ -320,13 +320,14 @@ fn test_trace_tcp(ctx: &mut TestContext) {
 
 fn test_tcp_slot_identity(ctx: &mut TestContext) {
     use crate::net::tcp::connect::ConnectStatus;
-    let Some((own, foreign, untouched)) = crate::net::tcp::connect::kunit_slot_identity() else {
+    let Some((own, foreign, untouched, quick)) = crate::net::tcp::connect::kunit_slot_identity() else {
         ctx.skip("no free TCP slot");
         return;
     };
     ctx.expect_true(own == ConnectStatus::Established, "own connection is reported");
     ctx.expect_true(foreign == ConnectStatus::Failed, "a recycled slot counts as failed");
     ctx.expect_true(untouched, "the other connection is not removed");
+    ctx.expect_true(quick == ConnectStatus::Established, "a peer that closed right after its data was connected");
 }
 
 fn test_tcp_segment_size(ctx: &mut TestContext) {

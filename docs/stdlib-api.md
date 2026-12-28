@@ -557,6 +557,7 @@ pub struct StatFs {
 | `tcp_send` | `fn tcp_send(socket_id: u32, data: &[u8]) -> u32` | Send data. Returns the bytes that were accepted, maybe fewer than given, or `u32::MAX`. Accepted bytes arrive also after `tcp_close`. |
 | `tcp_send_all` | `fn tcp_send_all(socket_id: u32, data: &[u8]) -> bool` | Send everything, also to a slow receiver. `false` if the connection was lost. |
 | `tcp_send_all_with` | `fn tcp_send_all_with(socket_id: u32, data: &[u8], progress: impl FnMut(usize) -> bool) -> bool` | The same with a report after every piece; returning `false` stops. |
+| `tcp_recv_wait` | `fn tcp_recv_wait(socket_id: u32, buf: &mut [u8], patience_ms: u32) -> Option<usize>` | Receive, waiting longer than the few seconds of `tcp_recv`. `Some(0)` is the end, `None` a lost connection. |
 | `tcp_recv` | `fn tcp_recv(socket_id: u32, buf: &mut [u8]) -> u32` | Receive data. 0=EOF, `u32::MAX`=error. |
 | `tcp_recv_available` | `fn tcp_recv_available(socket_id: u32) -> u32` | Bytes available to read without blocking. >0=bytes, 0=no data, `u32::MAX-1`=EOF, `u32::MAX`=error. |
 | `tcp_close` | `fn tcp_close(socket_id: u32) -> u32` | Close connection. |

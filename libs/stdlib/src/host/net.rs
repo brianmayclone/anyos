@@ -120,6 +120,16 @@ pub fn tcp_send_all_with(socket_id: u32, data: &[u8], mut progress: impl FnMut(u
     true
 }
 
+pub const TRANSFER_PATIENCE_MS: u32 = 120_000;
+
+/// The sockets of the host wait themselves.
+pub fn tcp_recv_wait(socket_id: u32, buf: &mut [u8], _patience_ms: u32) -> Option<usize> {
+    match tcp_recv(socket_id, buf) {
+        u32::MAX => None,
+        n => Some(n as usize),
+    }
+}
+
 pub fn tcp_recv(socket_id: u32, buf: &mut [u8]) -> u32 {
     with_stream(socket_id, |stream| match stream.read(buf) {
         Ok(0) => 0,

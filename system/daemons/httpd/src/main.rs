@@ -21,6 +21,8 @@ const IPC_PIPE_NAME: &str = "httpd";
 const SERVER_NAME: &str = "anyOS-httpd/1.0";
 const MAX_REQUEST_SIZE: usize = 8192;
 const MAX_RESPONSE_HEADER: usize = 1024;
+/// A request has to be complete after this time.
+const REQUEST_MS: u32 = 20_000;
 const FILE_READ_BUF: usize = 128 * 1024;
 
 const HTTPD_DIRS: &[&str] = &["config", "sites", "sites/default"];
@@ -514,9 +516,15 @@ fn handle_request(sock: u32, sites: &[SiteConfig], port: u16) {
     let mut total = 0usize;
 
     // Read request (may arrive in multiple tcp_recv calls)
+    let begun = anyos_std::sys::uptime_ms();
     loop {
         if total >= MAX_REQUEST_SIZE {
             break;
+        }
+        // A client that never finishes must not keep its place.
+        if anyos_std::sys::uptime_ms().wrapping_sub(begun) >= REQUEST_MS {
+            send_error(sock, 408, "Request Timeout");
+            return;
         }
         let n = net::tcp_recv(sock, &mut buf[total..]);
         if n == 0 || n == u32::MAX {

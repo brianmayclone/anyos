@@ -264,8 +264,11 @@ impl<'a> Session<'a> {
                 break;
             }
             if n == u32::MAX {
-                // Timeout (tcp_recv has ~3s kernel timeout) — just retry.
-                // Real disconnects are caught by the idle timeout at loop top.
+                // Nothing came for a few seconds, or the connection was lost.
+                if !matches!(net::tcp_status(self.ctrl), 2..=4) {
+                    self.log_info("connection lost");
+                    break;
+                }
                 continue;
             }
             self.last_activity_ms = sys::uptime_ms();
@@ -1110,6 +1113,11 @@ impl<'a> Session<'a> {
             fs::lseek(fd, offset as i32, fs::SEEK_SET);
         }
         self.reply("150", "Opening data connection.");
+        self.send_file(data_sock, fd, &abs, offset);
+    }
+
+    /// Send an open file, close it and the data connection, and answer.
+    fn send_file(&mut self, data_sock: u32, fd: u32, abs: &str, offset: u32) {
         let ascii = self.transfer_type == TransferType::Ascii;
         let mut total: u64 = 0;
         let mut sent = true;
@@ -1137,6 +1145,35 @@ impl<'a> Session<'a> {
             abs,
             total,
             offset
+        ));
+    }
+
+    /// Receive an open file, close it and the data connection, and answer.
+    fn receive_file(&mut self, data_sock: u32, fd: u32, abs: &str) {
+        let ascii = self.transfer_type == TransferType::Ascii;
+        let mut total: u64 = 0;
+        let mut buf = alloc::vec![0u8; BUF_SIZE];
+        let (code, text) = loop {
+            let chunk = match net::tcp_recv_wait(data_sock, &mut buf, net::TRANSFER_PATIENCE_MS) {
+                Some(0) => break ("226", "Transfer complete."),
+                Some(n) => &buf[..n],
+                None => break ("426", "Connection closed; transfer aborted."),
+            };
+            let decoded = if ascii { ascii_decode(chunk) } else { Vec::new() };
+            let data = if ascii { &decoded[..] } else { chunk };
+            if !data.is_empty() && fs::write(fd, data) as usize != data.len() {
+                break ("452", "Could not write the file.");
+            }
+            total += data.len() as u64;
+        };
+        fs::close(fd);
+        net::tcp_close(data_sock);
+        self.reply(code, text);
+        self.log_info(&alloc::format!(
+            "upload{}: {} ({} bytes)",
+            if code == "226" { "" } else { " broken off" },
+            abs,
+            total
         ));
     }
 
@@ -1188,32 +1225,7 @@ impl<'a> Session<'a> {
             fs::lseek(fd, offset as i32, fs::SEEK_SET);
         }
         self.reply("150", "Opening data connection.");
-        let ascii = self.transfer_type == TransferType::Ascii;
-        let mut total: u64 = 0;
-        let mut buf = alloc::vec![0u8; BUF_SIZE];
-        loop {
-            let n = net::tcp_recv(data_sock, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            let chunk = &buf[..n as usize];
-            if ascii {
-                let decoded = ascii_decode(chunk);
-                total += decoded.len() as u64;
-                if fs::write(fd, &decoded) == u32::MAX {
-                    break;
-                }
-            } else {
-                total += n as u64;
-                if fs::write(fd, chunk) == u32::MAX {
-                    break;
-                }
-            }
-        }
-        fs::close(fd);
-        net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
-        self.log_info(&alloc::format!("upload: {} ({} bytes)", abs, total));
+        self.receive_file(data_sock, fd, &abs);
     }
 
     // ── PASV variants: send 150 first, THEN accept the data connection ───────
@@ -1334,34 +1346,7 @@ impl<'a> Session<'a> {
             fs::close(fd);
             return;
         }
-        let ascii = self.transfer_type == TransferType::Ascii;
-        let mut total: u64 = 0;
-        let mut sent = true;
-        let mut buf = alloc::vec![0u8; BUF_SIZE];
-        loop {
-            let n = fs::read(fd, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            let chunk = &buf[..n as usize];
-            let encoded = if ascii { ascii_encode(chunk) } else { Vec::new() };
-            let out = if ascii { &encoded[..] } else { chunk };
-            sent = net::tcp_send_all(data_sock, out);
-            if !sent {
-                break;
-            }
-            total += out.len() as u64;
-        }
-        fs::close(fd);
-        net::tcp_close(data_sock);
-        self.transfer_reply(sent);
-        self.log_info(&alloc::format!(
-            "download{}: {} ({} bytes, offset {})",
-            if sent { "" } else { " broken off" },
-            abs,
-            total,
-            offset
-        ));
+        self.send_file(data_sock, fd, &abs, offset);
     }
 
     fn do_stor_pasv(&mut self, listener: u32, path: &str) {
@@ -1417,32 +1402,7 @@ impl<'a> Session<'a> {
             fs::close(fd);
             return;
         }
-        let ascii = self.transfer_type == TransferType::Ascii;
-        let mut total: u64 = 0;
-        let mut buf = alloc::vec![0u8; BUF_SIZE];
-        loop {
-            let n = net::tcp_recv(data_sock, &mut buf);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            let chunk = &buf[..n as usize];
-            if ascii {
-                let decoded = ascii_decode(chunk);
-                total += decoded.len() as u64;
-                if fs::write(fd, &decoded) == u32::MAX {
-                    break;
-                }
-            } else {
-                total += n as u64;
-                if fs::write(fd, chunk) == u32::MAX {
-                    break;
-                }
-            }
-        }
-        fs::close(fd);
-        net::tcp_close(data_sock);
-        self.reply("226", "Transfer complete.");
-        self.log_info(&alloc::format!("upload: {} ({} bytes)", abs, total));
+        self.receive_file(data_sock, fd, &abs);
     }
 
     // ── MDTM — file modification time (RFC 3659) ────────────────────────────

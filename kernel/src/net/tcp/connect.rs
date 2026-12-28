@@ -136,7 +136,9 @@ pub(crate) fn connect_result(socket_id: u32, local_port: Option<u16>) -> Result<
         }
     }
     match tcb.state {
-        TcpState::Established => {
+        // A quick peer may have sent everything and closed its side before the
+        // connecting thread looks: the data is there and can be read.
+        TcpState::Established | TcpState::CloseWait => {
             tcb.waiting_tid = 0;
             Ok(true)
         }
@@ -936,9 +938,10 @@ pub fn shutdown_write(socket_id: u32) -> u32 {
 }
 
 /// KUnit hook: a recycled slot must never be reported as our connection.
-/// Returns `(own_status, foreign_status, slot_untouched)`.
+/// A peer that sent its data and closed at once is still a connection.
+/// Returns `(own_status, foreign_status, slot_untouched, quick_peer_status)`.
 #[cfg(feature = "kunit")]
-pub(crate) fn kunit_slot_identity() -> Option<(ConnectStatus, ConnectStatus, bool)> {
+pub(crate) fn kunit_slot_identity() -> Option<(ConnectStatus, ConnectStatus, bool, ConnectStatus)> {
     let stack = &*namespace::current();
     let (ip, rip) = (Ipv4Addr([10, 255, 0, 1]), Ipv4Addr([10, 255, 0, 2]));
     // KUnit runs before the network stack is up: use a temporary table.
@@ -965,6 +968,10 @@ pub(crate) fn kunit_slot_identity() -> Option<(ConnectStatus, ConnectStatus, boo
     let own = connect_status_for(slot, Some(61001));
     // Another caller started its connection on this slot after ours was reset.
     let foreign = connect_status_for(slot, Some(61002));
+    if let Some(tcb) = stack.tcp.lock().as_mut().and_then(|t| t[slot as usize].as_mut()) {
+        tcb.state = TcpState::CloseWait;
+    }
+    let quick = connect_status_for(slot, Some(61001));
     let untouched = {
         let mut conns = stack.tcp.lock();
         let table = conns.as_mut()?;
@@ -975,5 +982,5 @@ pub(crate) fn kunit_slot_identity() -> Option<(ConnectStatus, ConnectStatus, boo
     if temp {
         *stack.tcp.lock() = None;
     }
-    Some((own, foreign, untouched))
+    Some((own, foreign, untouched, quick))
 }

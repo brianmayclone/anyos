@@ -71,6 +71,11 @@ pub(crate) fn accept_data_deferred(tcb: &mut Tcb, seg: &TcpSegment) -> Option<De
 
         // Drain any now-contiguous OOO segments
         drain_ooo(tcb);
+        if tcb.detached_at.is_some() {
+            // Nobody reads this any more. Room for it must not run out, or the
+            // other side would never get to its end.
+            tcb.recv_buf.clear();
+        }
 
         // Decide whether to ACK now or delay
         let buf_pressure = tcb.recv_buf.len() > (RECV_BUF_SIZE * 3 / 4);
