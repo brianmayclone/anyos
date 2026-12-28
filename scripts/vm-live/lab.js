@@ -41,12 +41,19 @@ function computerCard(c) {
     top.append(end);
   }
   const facts = make('div','facts'), fact = (name,value) => facts.append(make('div','',make('span','',name),value));
-  fact(c.over ? 'Ended' : 'Ends by itself',when(c.until));
+  // Without an end at the provider only a timer on the computer here ends it.
+  const alone = c.provider_ends !== false;
+  fact(c.over ? 'Ended' : alone ? 'Ends by itself' : 'Will be ended',when(c.until));
   fact('Cost so far',euro(c.spent));
   if (!c.over) { fact('At most',euro(c.most)); fact('Per hour',euro(c.hour)); }
   const why = make('p','why');
   why.role = 'status';
-  card.append(top,facts,why);
+  card.append(top,facts);
+  const note = c.over ? '' : c.blocked ? 'This computer is over your limit. The lab does not use it, please end it.' :
+    c.waiting ? 'Ordered. The provider is still preparing it.' :
+    alone ? '' : 'The provider has no date for the end. The computer at home has to be on to end it, or you end it here.';
+  if (note) card.append(make('p','note',note));
+  card.append(why);
   return card;
 }
 function runCard(run) {

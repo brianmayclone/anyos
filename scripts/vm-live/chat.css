@@ -264,3 +264,4 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 .guide .text pre code{background:none;padding:0}
 .ask-lab{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 @media(max-width:400px){.tabs button{padding-inline:9px;min-width:40px}}
+#lab .note{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:14.5px;line-height:1.5}
