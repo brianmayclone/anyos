@@ -221,6 +221,12 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-accel.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
+        "user32.dll": set("""
+            CopyAcceleratorTableW CreateAcceleratorTableW CreateWindowExW DefWindowProcW
+            DestroyAcceleratorTable DestroyWindow RegisterClassExW TranslateAcceleratorW""".split()),
+    },
     "wxe-menu.exe": {
         "kernel32.dll": {"ExitProcess", "GetACP"},
         "user32.dll": set("""

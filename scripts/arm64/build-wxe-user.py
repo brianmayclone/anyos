@@ -370,6 +370,7 @@ typedef U32 U;
         ('windowsize', 'window_size', ['kernel32', 'user32'], 'mainCRTStartup'),
         ('windowtext', 'window_text', ['kernel32', 'user32'], 'mainCRTStartup'),
         ('menu', 'menu', ['user32', 'kernel32'], 'mainCRTStartup'),
+        ('accel', 'accel', ['user32', 'kernel32'], 'mainCRTStartup'),
         ('staticwindow', 'static_window', ['kernel32', 'user32'], 'mainCRTStartup'),
     ]:
         obj = work / (name + '-probe.obj')
