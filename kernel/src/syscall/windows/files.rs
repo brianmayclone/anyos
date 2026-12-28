@@ -1105,7 +1105,10 @@ pub(super) fn matches_name(pattern: &str, name: &str) -> bool {
 mod crt_search;
 
 pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
-    crt_search::run(op, arg, out)
+    // The table guard in run has gone out of scope before touching the TEB.
+    crt_search::run(op, arg, out).map_err(|error| {
+        write_user_u32(last_error_address(), error);
+    }).ok()
 }
 
 /// The path of something that a program makes, changes or removes.

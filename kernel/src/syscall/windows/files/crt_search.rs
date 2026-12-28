@@ -23,43 +23,41 @@ fn write_crt_entry(entry: &crate::fs::file::DirEntry, out: u64, wide: bool) -> O
     helpers::copy_to_user_bytes(out, &buf[..size], size).then_some(())
 }
 
-pub(super) fn run(op: u32, arg: u64, out: u64) -> Option<u64> {
-    let pd = current_process_pd()?;
+pub(super) fn run(op: u32, arg: u64, out: u64) -> Result<u64, u32> {
+    let pd = current_process_pd().ok_or(6u32)?;
     let wide = matches!(op, CRT_FIND_FIRST_W | CRT_FIND_NEXT_W);
     if op == CRT_FIND_FIRST || op == CRT_FIND_FIRST_W {
-        let path = dos_path_to_native(&read_wxe_string(arg, wide)?)?;
-        let mut search = search_entries(&path).ok()?;
-        write_crt_entry(&search.next()?, out, wide)?;
+        let pattern = read_wxe_string(arg, wide).ok_or(87u32)?;
+        let path = dos_path_to_native(&pattern).ok_or(123u32)?;
+        let mut search = search_entries(&path)?;
+        let first = search.next().ok_or(2u32)?; // ERROR_FILE_NOT_FOUND
+        write_crt_entry(&first, out, wide).ok_or(87u32)?;
         let mut table = WXE_PROCESSES.lock();
-        let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.crt_searches;
-        let i = slots
-            .iter()
-            .position(Option::is_none)
-            .unwrap_or(slots.len());
+        let process = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
+        let slots = &mut process.crt_searches;
+        let i = slots.iter().position(Option::is_none).unwrap_or(slots.len());
         if i >= 32 {
-            return None;
+            return Err(4); // ERROR_TOO_MANY_OPEN_FILES
         }
         if i == slots.len() {
             slots.push(None);
         }
         slots[i] = Some(search);
-        return Some(CRT_HANDLE + i as u64);
+        return Ok(CRT_HANDLE + i as u64);
     }
-    let i = arg.checked_sub(CRT_HANDLE)? as usize;
+    let i = arg.checked_sub(CRT_HANDLE).ok_or(6u32)? as usize;
     let mut table = WXE_PROCESSES.lock();
-    let slot = table
-        .iter_mut()
-        .find(|p| p.pd == pd)?
-        .crt_searches
-        .get_mut(i)?;
+    let process = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
+    let slot = process.crt_searches.get_mut(i).ok_or(6u32)?;
     if op == CRT_FIND_CLOSE {
-        let search = slot.take()?;
+        let search = slot.take().ok_or(6u32)?;
         drop(table);
         drop(search);
     } else {
-        let entry = slot.as_mut()?.next()?;
+        let cursor = slot.as_mut().ok_or(6u32)?;
+        let entry = cursor.next().ok_or(18u32)?; // ERROR_NO_MORE_FILES
         drop(table);
-        write_crt_entry(&entry, out, wide)?;
+        write_crt_entry(&entry, out, wide).ok_or(87u32)?;
     }
-    Some(0)
+    Ok(0)
 }
