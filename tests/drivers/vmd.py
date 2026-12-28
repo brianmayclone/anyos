@@ -5,7 +5,7 @@
     qemu ... -device '{"driver":"vfio-user-pci","addr":"e.0",
               "socket":{"type":"unix","path":"/tmp/vmd.sock"}}'
 
-Use --smart increasing with nvme_pair.rs or --smart reject-first with
+Use --smart increasing with nvme_pair.rs or --smart reject-first or late-first with
 nvme_recovery.rs. SMART completions take at least 50 ms. Without the option
 the controller continues to reject Get Log Page immediately.
 
@@ -129,7 +129,12 @@ class Drive(Header):
             slot = done[0] + done[2] * 16
             if self.smart and number == 0 and command[0] == 2:
                 assert self.pending is None
-                self.pending = (time.monotonic() + 0.05, slot, entry)
+                late = self.smart == "late-first" and self.stats["smart"] == 1
+                buffer = None
+                if late:
+                    address = struct.unpack_from("<Q", command, 24)[0]
+                    buffer = (address, bytes(self.reach(address, 512)))
+                self.pending = (time.monotonic() + (14 if late else 0.05), slot, entry, buffer)
             else:
                 self.reach(slot, 16)[:] = entry
             done[2] = (done[2] + 1) % done[1]
@@ -295,7 +300,7 @@ def main():
     p.add_argument("--bus", type=int, choices=(0, 128, 224), default=224)
     p.add_argument("--socket", required=True)
     p.add_argument("--disk", required=True)
-    p.add_argument("--smart", choices=("increasing", "reject-first"))
+    p.add_argument("--smart", choices=("increasing", "reject-first", "late-first"))
     args = p.parse_args()
     if os.path.exists(args.socket):
         os.unlink(args.socket)
@@ -311,9 +316,14 @@ def main():
             pending = device.drive.pending
             timeout = None
             if pending:
-                due, slot, entry = pending
+                due, slot, entry, buffer = pending
                 timeout = due - time.monotonic()
                 if timeout <= 0:
+                    if buffer is not None:
+                        address, expected = buffer
+                        if bytes(device.reach(address, 512)) != expected:
+                            raise RuntimeError("SMART buffer changed before completion")
+                        log("Delayed SMART buffer unchanged")
                     device.reach(slot, 16)[:] = entry
                     device.drive.pending = None
                     log("SMART completion", time.monotonic())
