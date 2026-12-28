@@ -8,11 +8,14 @@ use crate::{arch::hal, task::scheduler};
 /// find them with TPIDRRO_EL0. Only the kernel can write that register.
 const THREAD_POINTER: u64 = 0x4d58_5450;
 
+/// "AYPC": output of sound, as on x86-64.
+const SOUND: u64 = 0x4159_5043;
+
 /// Never interpret an unknown X8 as an internal syscall number. MXLK
 /// takes the address and byte count of the confinement rules in X0/X1.
 pub(in crate::syscall::linux) fn extension(frame: &mut ExceptionFrame) -> u64 {
     match frame.x[8] {
-        CONFINE => dispatch_mac(&mut super::super::arm64::registers(CONFINE, frame)),
+        number @ (CONFINE | SOUND) => dispatch_mac(&mut super::super::arm64::registers(number, frame)),
         THREAD_POINTER => set_thread_pointer(frame.x[0]),
         _ => linux_err(ENOSYS),
     }
