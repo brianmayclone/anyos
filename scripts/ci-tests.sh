@@ -18,7 +18,7 @@ for file in apps/installer/src/progress.rs system/daemons/displayd/src/density.r
             tests/drivers/{rts522a,smsc95xx,synaptics,synaptics_xhci,trial,uas,usb4_dp,usb4_nhi,usb_classes,visit}.rs \
             tests/power/ec.rs tests/fat_volume.rs tests/permdialog.rs tests/windows_{program_check,file_types}.rs tests/security/protected_paths.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs tests/avm_profile.rs kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs \
-            libs/libgpu_abi/src/lib.rs libs/libdevices/src/model.rs; do
+            libs/libgpu_abi/src/lib.rs libs/libdevices/src/model.rs libs/libzip_client/src/names.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
     # Go on after a failure, so that one run names them all.
     if ! ANYOS_VERSION="$version" rustc --edition 2021 -Awarnings --test -O "$file" -o "$binary" || ! "$binary"; then
