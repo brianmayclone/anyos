@@ -5,6 +5,8 @@ use super::*;
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::scheduler;
 
+mod translated;
+
 /// PROCESSOR_ARCHITECTURE_ARM64. The old processor type is zero.
 pub(super) const PROCESSOR: (u8, u32) = (12, 0);
 
@@ -23,9 +25,10 @@ pub(crate) fn call(frame: &mut ExceptionFrame) -> u64 {
 
 fn service(frame: &mut ExceptionFrame) -> u64 {
     let [first, second, third, fourth, ..] = frame.x;
-    // These two replace all registers, X0 included.
+    // Continuing and raising replace all registers, X0 included.
     match frame.x[8] as u32 {
         CONTINUE => return faults::resume(frame, first),
+        translated::CALL => return translated::call(frame),
         RAISE_EXCEPTION => return faults::raise(frame, first, second, third as u32 != 0),
         // The runtime takes over with all registers of the call.
         library::FIRST..=library::LAST => {
@@ -43,10 +46,13 @@ fn service(frame: &mut ExceptionFrame) -> u64 {
     dispatch(&mut regs)
 }
 
-/// Argument `n`, counted from one. The ninth is at SP.
+/// Argument `n`, counted from one. The ninth is at SP. Calls from the
+/// translator have no frame, and the fifth lies behind the return address and
+/// the room for four.
 pub(super) fn argument(regs: &SyscallRegs, n: u32) -> Option<u64> {
     match n {
         0..=4 => None,
+        _ if regs.frame.is_null() => read_user_u64(regs.rsp.checked_add(n as u64 * 8)?),
         // SAFETY: the registers live on the kernel stack for the whole call.
         5..=8 => Some(unsafe { (*regs.frame).x[n as usize - 1] }),
         _ => read_user_u64(regs.rsp.checked_add((n as u64 - 9) * 8)?),

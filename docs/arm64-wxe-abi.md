@@ -87,6 +87,13 @@ das untere Wort. Zeiger, Handles und Größen in Zeigerbreite bleiben 64 Bit.
 Dieser Vertrag gilt für skalare Dienstargumente. Variadische Funktionen,
 FP-Argumente und indirekte Strukturrückgaben benötigen eigene DLL-Wrapper.
 
+Der Dienst `0x2000` ist der Aufruf eines übersetzten x86-64-Programms. X0
+zeigt auf RAX, R10, RDX, R8, R9, RSP und RIP des Programms, je 64 Bit. Die
+Argumente stehen dann wie auf x86-64, das fünfte bei `RSP + 40`. Dienste,
+die Register ersetzen oder Threads starten, lehnt er mit
+`STATUS_INVALID_SYSTEM_SERVICE` ab. Die Form gehört zum Aufruf, nicht zum
+Prozess: derselbe Thread darf auch native Dienste aufrufen.
+
 Beim normalen Rückweg bleibt der gesicherte Benutzerzustand bis auf X0
 erhalten. ELR_EL1 zeigt bereits hinter das SVC. Ein unbekannter Dienst
 liefert `STATUS_NOT_IMPLEMENTED` (`0xc0000002`) und wird niemals an eine

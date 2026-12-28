@@ -1,0 +1,39 @@
+//! Calls of x86-64 programs that run in the translator, see
+//! docs/arm64/steam.md. The translator passes the registers of the program,
+//! and the services that x86-64 has as well answer them.
+
+use super::*;
+
+/// Outside of all numbers a program itself may call.
+pub(super) const CALL: u32 = 0x2000;
+
+/// RAX, R10, RDX, R8, R9, RSP and RIP as eight bytes each.
+const REGISTERS: usize = 7;
+
+const CREATE_THREAD: u32 = 0x027a;
+const STATUS_ACCESS_VIOLATION: u64 = 0xC000_0005;
+
+/// These replace or start a set of registers. For a program in the translator
+/// that is not the one of the ARM64 thread, so it needs a way of its own.
+fn own_way(service: u32) -> bool {
+    matches!(service, CONTINUE | RAISE_EXCEPTION | faults::SERVICE | CREATE_THREAD | library::FIRST..=library::LAST)
+}
+
+/// The values count no more than those of a program on x86-64, and the program
+/// could make each of these calls directly as well.
+pub(super) fn call(frame: &mut ExceptionFrame) -> u64 {
+    let Some(bytes) = crate::syscall::handlers::helpers::copy_user_bytes(frame.x[0], REGISTERS * 8, REGISTERS * 8) else {
+        return STATUS_ACCESS_VIOLATION;
+    };
+    let mut given = [0u64; REGISTERS];
+    for (value, bytes) in given.iter_mut().zip(bytes.chunks_exact(8)) {
+        *value = bytes.iter().rev().fold(0, |value, &byte| value << 8 | byte as u64);
+    }
+    let [rax, r10, rdx, r8, r9, rsp, rip] = given;
+    if own_way(rax as u32) {
+        return library::STATUS_INVALID_SYSTEM_SERVICE;
+    }
+    // Without a frame `argument` looks at the stack, like on x86-64.
+    let regs = crate::syscall::linux::arm64::registers(rax as u32 as u64, frame);
+    dispatch(&mut SyscallRegs { r10, rdx, r8, r9, rsp, rip, frame: core::ptr::null_mut(), ..regs })
+}
