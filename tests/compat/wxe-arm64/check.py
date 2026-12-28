@@ -187,6 +187,29 @@ IMPORTS = {
             GetDriveTypeW GetTempPathW GetVersionExW MapViewOfFile SystemTimeToFileTime
             UnmapViewOfFile""".split()),
     },
+    "advapi32.dll": {
+        "kernel32.dll": set("""
+            ExpandEnvironmentStringsW GetLastError GetProcessHeap HeapAlloc HeapFree
+            MultiByteToWideChar SetLastError Sleep WideCharToMultiByte""".split()),
+        "ntdll.dll": set("""
+            RtlUpcaseUnicodeChar WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail
+            WxeRandomStrong WxeRegistryStore WxeRestrict memset""".split()),
+    },
+    "bcrypt.dll": {
+        "advapi32.dll": {"SystemFunction036"},
+    },
+    "wxe-registry.exe": {
+        "advapi32.dll": set("""
+            GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW
+            RegDeleteKeyW RegDeleteValueW RegGetValueW RegOpenKeyExW RegQueryValueExW
+            RegSetValueExW""".split()),
+        "kernel32.dll": {"CloseHandle", "ExitProcess"},
+    },
+    "wxe-random.exe": {
+        "bcrypt.dll": {"BCryptGenRandom"},
+        "advapi32.dll": {"SystemFunction036"},
+        "kernel32.dll": {"ExitProcess"},
+    },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {
         "ntdll.dll": {"RtlCaptureContext", "RtlLookupFunctionEntry", "__C_specific_handler"},
