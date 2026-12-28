@@ -85,7 +85,7 @@ pub struct Debugger {
 }
 
 impl Debugger {
-    /// Wait at a network port, or at a socket in the Linux environment.
+    /// Wait at a port of this computer, or at a socket in the Linux environment.
     pub fn new(address: &str, wait: bool) -> Option<Self> {
         let listener = match address.parse() {
             Ok(port) => Listener::port(port)?,

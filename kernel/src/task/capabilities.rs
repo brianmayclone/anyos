@@ -256,6 +256,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         // TCP
         syscall::SYS_TCP_CONNECT
         | syscall::SYS_TCP_CONNECT_V6
+        | syscall::SYS_TCP_LISTEN_LOCAL
         | syscall::SYS_TCP_ACCEPT_V6
         | syscall::SYS_TCP_SEND
         | syscall::SYS_TCP_RECV

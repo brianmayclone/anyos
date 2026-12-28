@@ -21,8 +21,9 @@ Usage: dbgserver CONNECTION PROGRAM [ARGUMENTS]
   --sibling-socket PATH
                   The same, also for debuggers that the parent process has
                   started and not only for those that descend from dbgserver
-  --port NUMBER   Wait on the network. Everyone who can reach the port
-                  controls the program, so use it only in trusted networks.
+  --port NUMBER   Wait at this port of 127.0.0.1. Only programs of the same
+                  user on this computer can connect. GDB in the Linux
+                  environment needs --sibling-socket if you are root.
   --linux NAME    Debug the Linux program NAME that PROGRAM starts
   --attach ID     Debug a program that already runs";
 
@@ -30,6 +31,7 @@ fn main() {
     let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let mut rest = process::args(&mut buf).trim();
     let mut listener = None;
+    let mut port = None;
     let mut linux = None;
     let mut attach = None;
     while let Some((option, tail)) = rest.split_once(' ').filter(|o| o.0.starts_with("--")) {
@@ -37,7 +39,10 @@ fn main() {
         match option {
             "--socket" => listener = Listener::socket(value, false),
             "--sibling-socket" => listener = Listener::socket(value, true),
-            "--port" => listener = value.parse().ok().and_then(Listener::port),
+            "--port" => {
+                port = Some(value);
+                listener = value.parse().ok().and_then(Listener::port);
+            }
             "--linux" => linux = Some(value),
             "--attach" => attach = value.parse().ok(),
             _ => return usage(),
@@ -59,7 +64,14 @@ fn main() {
             Err(text) => return fail(text),
         },
     };
-    println!("Waiting for the debugger");
+    match port {
+        Some(port) => {
+            println!("Waiting for the debugger at 127.0.0.1:{}", port);
+            println!("Other computers cannot connect. For GDB in the Linux environment");
+            println!("use --sibling-socket.");
+        }
+        None => println!("Waiting for the debugger"),
+    }
     let Some(link) = listener.accept(|| target.alive()) else {
         target.kill();
         return fail("The program ended before a debugger came.");

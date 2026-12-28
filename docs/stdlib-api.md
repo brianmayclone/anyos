@@ -564,6 +564,7 @@ pub struct StatFs {
 | `tcp_close` | `fn tcp_close(socket_id: u32) -> u32` | Close connection. |
 | `tcp_status` | `fn tcp_status(socket_id: u32) -> u32` | Connection state: 0=Closed, 2=Established, etc. |
 | `tcp_listen` | `fn tcp_listen(port: u16, backlog: u16) -> u32` | Listen on a TCP port. Returns listener socket_id or `u32::MAX`. |
+| `tcp_listen_local` | `fn tcp_listen_local(port: u16, backlog: u16) -> u32` | The same, but only programs of the same user on this computer can connect, at 127.0.0.1 or ::1. For services without a password. |
 | `tcp_accept` | `fn tcp_accept(listener_id: u32) -> (u32, [u8; 4], u16)` | Accept a connection (blocking, 30s timeout). Returns (socket_id, remote_ip, remote_port). |
 | `tcp_accept_nowait` | `fn tcp_accept_nowait(listener_id: u32) -> (u32, [u8; 4], u16)` | Non-blocking accept. Returns `(u32::MAX, [0;4], 0)` if none pending. |
 | `tcp_list` | `fn tcp_list() -> Vec<TcpConnInfo>` | List all active TCP connections/listeners. |

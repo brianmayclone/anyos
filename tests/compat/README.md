@@ -56,7 +56,9 @@ GitHub-Konto. Sie prüfen keine angemeldeten GitHub-Operationen.
 `debugger.py` startet `dbgserver` im Gast und verbindet den GDB des Hosts. Ein
 64-Bit- und ein 32-Bit-Programm prüfen Haltepunkte mit Bedingung, Threads,
 Einzelschritte, `fork`, Register, abgefangene Fehler und den Rückgabewert.
-Der Host braucht dazu `gdb`.
+Der Host braucht dazu `gdb`. `dbgserver` ist nur vom eigenen Rechner
+erreichbar, deshalb reicht `debugger_relay.rs` die Verbindung im Gast weiter.
+Das Programm gibt es nur im Testabbild.
 
 ```bash
 python3 tests/compat/debugger.py --output build/debugger

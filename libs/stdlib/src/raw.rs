@@ -61,6 +61,7 @@ pub(crate) const SYS_SPAWN_STREAMS: u32 = 315;
 pub(crate) const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub(crate) const SYS_SPAWN_FILES: u32 = 735;
 pub(crate) const SYS_LOCAL_ONLY: u32 = 738;
+pub(crate) const SYS_TCP_LISTEN_LOCAL: u32 = 739;
 pub(crate) const SYS_DETACH: u32 = 314;
 pub(crate) const SYS_GETARGS: u32 = 28;
 pub(crate) const SYS_TRY_WAITPID: u32 = 29;

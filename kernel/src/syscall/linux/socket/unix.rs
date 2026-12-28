@@ -89,6 +89,9 @@ pub(crate) struct SocketNode {
     ownership: Spinlock<(u32, u32)>,
     // Native endpoints are private to the launching task and its children.
     launcher: Option<u32>,
+    /// They also have to belong to the user who made it, and so does every
+    /// program between them and the launching task.
+    same_user: bool,
 }
 
 struct Binding {
@@ -223,7 +226,7 @@ fn install(id: u32, state: LinuxSocketState) -> bool {
     true
 }
 
-pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
+pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>, same_user: bool) -> u64 {
     if crate::task::confinement::current().is_some() { return linux_err(EACCES); }
     let (address, name) = match address(ptr, len, true) {
         Ok(value) => value,
@@ -261,6 +264,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
             ownership: Spinlock::new((owner, group)),
             mode: AtomicU32::new(mode),
             launcher,
+            same_user,
         }),
         address: Some(address),
         listener: None,
@@ -521,7 +525,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     let gid = handlers::sys_getgid();
     let Some(socket) = socket_entry(id) else { return linux_err(EBADF) };
     let packet = socket.kind == LinuxSocketKind::UnixSeqpacket;
-    let (token, launcher, listener, name) = {
+    let (token, launcher, listener, name, only_user) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings.iter().find(|b| address.matches(b)) else {
             drop(bindings);
@@ -539,7 +543,8 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         if b.pending.len() >= b.backlog {
             return linux_err(EAGAIN);
         }
-        (b.node.token, b.node.launcher, listener, b.name.clone())
+        let only_user = b.node.same_user.then(|| b.node.ownership.lock().0);
+        (b.node.token, b.node.launcher, listener, b.name.clone(), only_user)
     };
     if let Some(root) = launcher {
         // The Linux user launcher drops its UID before exec. Check its
@@ -553,6 +558,12 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
             parent = scheduler::get_thread_parent_tid(parent);
         }
         if parent != root {
+            return linux_err(EACCES);
+        }
+        if only_user.is_some_and(|owner| {
+            use crate::task::linux_identity::{started_by, works_for};
+            !works_for(uid, owner) || !started_by(owner, root, scheduler::current_parent_tid(), scheduler::origin)
+        }) {
             return linux_err(EACCES);
         }
     }

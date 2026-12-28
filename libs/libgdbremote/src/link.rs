@@ -14,12 +14,14 @@ pub enum Listener {
 
 impl Listener {
     pub fn socket(path: &str, siblings: bool) -> Option<Self> {
-        let listen = if siblings { net::LxeStream::listen_for_siblings } else { net::LxeStream::listen };
+        let listen = if siblings { net::LxeStream::listen_for_own_siblings } else { net::LxeStream::listen };
         listen(path).ok().map(Self::Socket)
     }
 
+    /// Whoever connects controls the program. There is no password, so this is
+    /// only for the same user on this computer.
     pub fn port(port: u16) -> Option<Self> {
-        let id = net::tcp_listen(port, 1);
+        let id = net::tcp_listen_local(port, 1);
         (id != u32::MAX).then_some(Self::Tcp(id))
     }
 

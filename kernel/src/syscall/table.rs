@@ -52,6 +52,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_SPAWN_REDIRECTED, "spawn_redirected"),
     (SYS_SPAWN_FILES, "spawn_files"),
     (SYS_LOCAL_ONLY, "local_only"),
+    (SYS_TCP_LISTEN_LOCAL, "tcp_listen_local"),
     (SYS_DETACH, "detach"),
     (SYS_GETARGS, "getargs"),
     (SYS_TRY_WAITPID, "try_waitpid"),

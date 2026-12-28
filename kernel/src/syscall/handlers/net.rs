@@ -852,6 +852,15 @@ pub fn sys_tcp_listen(port: u32, backlog: u32) -> u32 {
     crate::net::tcp::listen(port as u16, backlog.min(16) as u16)
 }
 
+/// sys_tcp_listen_local - Like sys_tcp_listen, but only for connections of the
+/// same user on this computer.
+pub fn sys_tcp_listen_local(port: u32, backlog: u32) -> u32 {
+    if port == 0 || port > 65535 || !may_bind_port(port) {
+        return u32::MAX;
+    }
+    crate::net::tcp::connect::listen_on(port as u16, backlog.min(16) as u16, None, [true; 2], true)
+}
+
 /// sys_tcp_accept - Accept a connection from a listening socket.
 /// arg1=listener_id, arg2=result_ptr (12 bytes: [socket_id:u32, ip:[u8;4], port:u16, pad:u16])
 /// Returns 0 on success, u32::MAX on timeout/error.

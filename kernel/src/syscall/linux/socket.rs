@@ -618,7 +618,7 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
-        LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket | LinuxSocketKind::UnixDatagram => unix::bind(socket_id, addr_ptr, addr_len, None),
+        LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket | LinuxSocketKind::UnixDatagram => unix::bind(socket_id, addr_ptr, addr_len, None, false),
         LinuxSocketKind::Route => route::bind(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
@@ -2579,17 +2579,18 @@ fn socket_send_iov(fd: u32, msg: &Message, flags: u64, socket_kind: LinuxSocketK
 pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     if op == 0 {
         // Descendants of this thread may connect, with `fd` 1 also those of
-        // the parent. A detached process has no parent to share with.
+        // the parent, and with 2 only those of them that belong to the same
+        // user. A detached process has no parent to share with.
         let family = match fd {
             0 => crate::task::scheduler::current_tid(),
-            1 => crate::task::scheduler::current_parent_tid(),
+            1 | 2 => crate::task::scheduler::current_parent_tid(),
             _ => 0,
         };
         if family == 0 { return linux_err(EINVAL) as u32; }
         let new = linux_socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         if (new as i64) < 0 { return new as u32; }
         let bound = match fd_socket_id(new as u32) {
-            Ok(id) => unix::bind(id, ptr, len, Some(family)),
+            Ok(id) => unix::bind(id, ptr, len, Some(family), fd == 2),
             Err(err) => linux_err(err),
         };
         let rc = if bound == 0 { linux_listen(new as u32, 1) } else { bound };

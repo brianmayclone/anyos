@@ -4,7 +4,7 @@ use crate::net::tcp::own::listener_for;
 use crate::net::tcp::tcb::{Tcb, TcpState};
 use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
 use crate::task::launch::Launch;
-use crate::task::linux_identity::{takes_connection, DESKTOP_USER};
+use crate::task::linux_identity::{started_by, takes_connection, works_for, DESKTOP_USER};
 use crate::task::restriction::{Limits, Restriction, ADMINISTRATORS, FULL};
 use alloc::vec::Vec;
 
@@ -20,6 +20,8 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "user_and_program", run: user_and_program },
         TestCase { name: "others_unchanged", run: others_unchanged },
         TestCase { name: "shown_address", run: shown_address },
+        TestCase { name: "programs_of_a_user", run: programs_of_a_user },
+        TestCase { name: "change_of_account", run: change_of_account },
     ],
 };
 
@@ -172,4 +174,29 @@ fn shown_address(ctx: &mut TestContext) {
     }
     let open = opening(LAN, OUTSIDE, None);
     ctx.expect_true(open.is_some_and(|t| t.shown_address() == LAN), "a connection keeps its address");
+}
+
+fn programs_of_a_user(ctx: &mut TestContext) {
+    let linux = DESKTOP_USER as u32;
+    ctx.expect_true(works_for(0, 0) && works_for(1001, 1001), "a user's own programs");
+    ctx.expect_true(works_for(linux, 0), "Linux programs of root");
+    ctx.expect_true(!works_for(1001, 0) && !works_for(1002, 1001), "programs of another user");
+    ctx.expect_true(!works_for(0, 1001) && !works_for(linux, 1001), "also not those of root");
+}
+
+/// A terminal (2) with a shell (3), `lxe` (4) and a Linux program (5) below.
+fn change_of_account(ctx: &mut TestContext) {
+    let descends = |owner: u32, users: [u16; 4]| {
+        started_by(owner, 2, 5, |tid| {
+            let i = tid.checked_sub(2)? as usize;
+            Some((tid - 1, *users.get(i)?, tid == 5))
+        })
+    };
+    ctx.expect_true(descends(0, [0, 0, 0, DESKTOP_USER]), "a Linux program of root");
+    ctx.expect_true(descends(0, [0; 4]) && descends(1001, [1001; 4]), "one user all the way");
+    ctx.expect_true(!descends(0, [0, DESKTOP_USER, DESKTOP_USER, DESKTOP_USER]), "su to the account with the same number");
+    ctx.expect_true(!descends(0, [DESKTOP_USER; 4]), "the terminal itself has changed");
+    ctx.expect_true(!descends(0, [0, 0, 1001, 1001]), "su to another account");
+    ctx.expect_true(!descends(1001, [0, 0, 0, 1001]), "programs of root between them");
+    ctx.expect_true(!started_by(0, 9, 5, |tid| (tid > 1).then(|| (tid - 1, 0, false))), "another start chain");
 }

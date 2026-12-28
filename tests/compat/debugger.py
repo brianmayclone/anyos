@@ -4,18 +4,27 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
+from authorization import build_program
 from linux_gui import HERE, boot, parser, stage
 from run import check
 
 PORT = 2345
+# Only this computer reaches the port of dbgserver, so debugger_relay.rs passes on.
+RELAY = 2346
 # The answers of GDB depend on the language.
 ENGLISH = {**os.environ, "LC_ALL": "C", "LANGUAGE": ""}
 
 
-def prepare(root, opt):
-    build(opt)
+def prepare(build_folder):
+    def add(root, opt):
+        build(opt)
+        with tempfile.TemporaryDirectory(dir=build_folder) as work:
+            build_program(build_folder, Path(work), root / "System/bin/debugger_relay", HERE / "debugger_relay.rs")
+    return add
 
 
 def build(folder):
@@ -46,6 +55,17 @@ def expect(steps, program, port):
     for (command, answer), (_, pattern) in zip(answers, steps):
         check(re.search(pattern, answer, re.S),
               f"{command}: expected {pattern!r}, got {answer!r}")
+
+
+def answers(port):
+    """Whether dbgserver replies to a first question."""
+    with socket.create_connection(("127.0.0.1", port), 5) as client:
+        client.settimeout(5)
+        try:
+            client.sendall(b"+$?#3f")
+            return bool(client.recv(16))
+        except OSError:
+            return False
 
 
 def serve(guest, options):
@@ -88,19 +108,26 @@ def main():
     args = parser().parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
-    disk = args.image or stage(args, prepare)
+    disk = args.image or stage(args, prepare(args.build.resolve()))
     build(args.output)
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
+        with socket.socket() as other:
+            other.bind(("127.0.0.1", 0))
+            direct = other.getsockname()[1]
 
     def forward(command):
-        command[command.index("-netdev") + 1] += f",hostfwd=tcp:127.0.0.1:{port}-:{PORT}"
+        command[command.index("-netdev") + 1] += f",hostfwd=tcp:127.0.0.1:{port}-:{RELAY},hostfwd=tcp:127.0.0.1:{direct}-:{PORT}"
         return command
 
     args.adjust_qemu = forward
     with boot(args, disk, fresh=not args.image) as guest:
+        guest.enter("debugger_relay &")
+        guest.wait(b"RELAY_READY", 20)
         serve(guest, "--linux debug64 /System/bin/lxe run /opt/debug64 word")
+        check(not answers(direct), "another computer reached dbgserver")
+        print("PASS other computers cannot connect", flush=True)
         expect([
             ("info registers rip cs", r"rip .*<_start>.*cs +0x2b"),
             ("break compute if b == 10", r"Breakpoint 1 at"),

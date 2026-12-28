@@ -675,6 +675,12 @@ pub fn tcp_listen(port: u16, backlog: u16) -> u32 {
     syscall2(SYS_TCP_LISTEN, port as u64, backlog as u64)
 }
 
+/// Like `tcp_listen`, but only programs of the same user on this computer can
+/// connect, at 127.0.0.1 or ::1.
+pub fn tcp_listen_local(port: u16, backlog: u16) -> u32 {
+    syscall2(SYS_TCP_LISTEN_LOCAL, port as u64, backlog as u64)
+}
+
 /// Accept a connection from a listening socket. Blocks until a connection
 /// arrives or timeout (30s). Returns (socket_id, remote_ip, remote_port)
 /// or (u32::MAX, [0;4], 0) on error/timeout.
@@ -1231,6 +1237,11 @@ impl LxeStream {
     /// Wait for Linux programs that this process or its parent has started.
     pub fn listen_for_siblings(path: &str) -> Result<Self, i32> {
         Self::listen_for(path, 1)
+    }
+
+    /// The same, but not for programs that another user has started there.
+    pub fn listen_for_own_siblings(path: &str) -> Result<Self, i32> {
+        Self::listen_for(path, 2)
     }
 
     fn listen_for(path: &str, family: u64) -> Result<Self, i32> {

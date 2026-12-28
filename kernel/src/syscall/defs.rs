@@ -308,6 +308,8 @@ pub const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub const SYS_SPAWN_FILES: u32 = 735;
 /// Listen only for connections of the same user on this computer.
 pub const SYS_LOCAL_ONLY: u32 = 738;
+/// The same for one listener.
+pub const SYS_TCP_LISTEN_LOCAL: u32 = 739;
 /// Set the time a file was last changed.
 pub const SYS_SET_FILE_TIME: u32 = 729;
 /// The size of a file with 64 bits.
