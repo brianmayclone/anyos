@@ -22,6 +22,8 @@ I P OpenProcess(u32, int, u32);
 I u32 GetCurrentProcessId(void);
 I int GlobalMemoryStatusEx(void *);
 I u32 NtQueryInformationProcess(P, u32, void *, u32, u32 *);
+I u32 NtOpenFile(P *, u32, const void *, void *, u32, u32);
+I u32 NtCreateFile(P *, u32, const void *, void *, void *, u32, u32, u32, u32, void *, u32);
 I P CreateFileW(const W *, u32, u32, void *, u32, u32, P);
 I int DeleteFileW(const W *);
 __declspec(dllimport) P CreateNamedPipeW(const W *, u32, u32, u32, u32, u32, u32, const void *);
@@ -66,6 +68,18 @@ __attribute__((naked)) static P service(u32 op, P handle, P bits) {
 }
 static P reading(void) { return CreateFileW(existing, 0x80000000u, 1, 0, 3, 0, 0); }
 static P writing(void) { return CreateFileW(fresh, 0x40000000u, 0, 0, 2, 0, 0); }
+// The status of opening `path` as a folder, or of creating it
+static u32 nt_open(const W *path, int create) {
+    struct { unsigned short length, capacity; const W *text; } text = {0, 0, path};
+    while (path[text.length]) ++text.length;
+    text.capacity = text.length *= 2;
+    struct { u32 size; P root; const void *name; u32 flags; void *security, *qos; } object = {sizeof object, 0, &text, 0x40, 0, 0};
+    P handle, io[2];
+    u32 status = create ? NtCreateFile(&handle, 0x80100080, &object, io, 0, 0x80, 7, 2, 0x20, 0, 0)
+                        : NtOpenFile(&handle, 0x80100080, &object, io, 7, 0x21);
+    if (!status) CloseHandle(handle);
+    return status;
+}
 static int refused(P handle) { return handle == ~0ull && GetLastError() == 5; }
 static u32 in_thread(void *arg) { (void)arg; return refused(reading()) ? 7 : 8; }
 static int start(P token, u32 flags, W role, P event, P parent, Child *out) {
@@ -134,9 +148,15 @@ static void locked(P event, u32 parent) {
     // The first thread still has the rights its creator gave it.
     P file = reading();
     CHECK(file != ~0ull && CloseHandle(file));
+    CHECK(nt_open(L"\\??\\C:\\Windows\\System32\\ntdll.dll", 0) == 0xc0000103);
     CHECK(RevertToSelf());
     CHECK(refused(reading()));
     CHECK(refused(writing()));
+    // It does not learn whether a name exists, or whether it is a folder.
+    CHECK(nt_open(L"\\??\\C:\\Windows\\System32\\ntdll.dll", 0) == 0xc0000022);
+    CHECK(nt_open(L"\\??\\C:\\Windows\\System32\\ntdll.dll", 1) == 0xc0000022);
+    CHECK(nt_open(L"\\??\\C:\\Windows", 1) == 0xc0000022);
+    CHECK(nt_open(L"\\??\\C:\\wxe-no-such-name", 0) == 0xc0000022);
     CHECK(!OpenProcess(0x1000, 0, parent) && GetLastError() == 5);
     CHECK(!OpenProcess(0x2000000, 0, parent) && GetLastError() == 5); // MAXIMUM_ALLOWED
     CHECK(!OpenEventW(0x100000, 0, name) && GetLastError() == 5);
