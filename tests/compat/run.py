@@ -888,6 +888,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     # Other programs ask for write access before they save.
                     with guest.step("access to files of native programs"):
                         folder = "/System/var/lxe/rootfs/mnt/native"
+                        # The same steps run again after the restart.
+                        guest.command(f"rm -rf {folder}")
                         guest.command(f"mkdir {folder}")
                         guest.command(f"touch {folder}/file")
                         guest.command("lxe run --user /usr/bin/test -w /mnt/native")
