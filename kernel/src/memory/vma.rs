@@ -12,6 +12,8 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 pub(crate) mod reservation;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod section_test;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod released;
 pub(crate) mod shared_files;
@@ -461,6 +463,9 @@ fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
     let mut retired = Vec::new();
     #[cfg(target_arch = "x86_64")]
     let _areas;
+    // The last view of a large section returns many frames. Other programs
+    // must not wait for that at the registry.
+    let mut views = Vec::new();
     let mut reg = VMA_REGISTRY.lock();
     let proc = match reg.iter_mut().find(|p| p.pd == pd) {
         Some(p) => p,
@@ -477,11 +482,12 @@ fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
             proc.leaving.swap_remove(i);
         }
     }
-    proc.reservations.retain(|r| {
+    proc.reservations.retain_mut(|r| {
         if r.end <= addr || r.base >= free_end {
             return true;
         }
         proc.usage.forget(r);
+        views.extend(r.take_view());
         false
     });
     proc.vmas.remove(addr, free_end);

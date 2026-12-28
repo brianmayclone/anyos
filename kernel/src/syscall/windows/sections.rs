@@ -86,6 +86,7 @@ enum Backing {
     /// Pages load on first access.
     File(vfs::mapped::Viewed),
     Image(Image),
+    /// Pages get their frames on the first access.
     Reserved(u64, Arc<vma::reservation::SharedPages>),
 }
 
@@ -220,6 +221,9 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
                 return Err(8);
             }
             let pages = vma::reservation::SharedPages::new(limit).ok_or(8u32)?;
+            (Backing::Reserved(limit, pages), None)
+        } else if limit > vfs::shm::MAX_SHM_BYTES {
+            let pages = vma::reservation::SharedPages::committed(limit).ok_or(8u32)?;
             (Backing::Reserved(limit, pages), None)
         } else {
             (
