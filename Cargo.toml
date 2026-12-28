@@ -6,6 +6,7 @@ members = [
   "apps/*",
   "system/init",
   "system/svc",
+  "system/webview",
   "system/textmode_console",
   "system/daemons/amid",
   "system/daemons/certd",

@@ -72,6 +72,7 @@ mod animation;
 mod rare;
 pub mod css;
 mod nodes;
+mod offscreen;
 pub mod sandbox;
 mod scroll_anchor;
 mod sheet_nodes;
@@ -839,6 +840,8 @@ pub struct WebView {
     /// Headless mode: never create or touch compositor controls. Set for
     /// WebViews that render off the UI thread (iframe snapshots).
     headless: bool,
+    /// Where a page without a window is scrolled to.
+    offscreen_scroll: i32,
     #[cfg(feature = "host")]
     full_render_us: [u128; 3],
     frame_svg: Option<js::frame_svg::FrameSvg>,
@@ -998,6 +1001,7 @@ impl WebView {
             js_quiet_timer_ticks: 0,
             js_timer_throttle_accum_ms: 0,
             headless: false,
+            offscreen_scroll: 0,
             #[cfg(feature = "host")]
             full_render_us: [0; 3],
             frame_svg: None,
@@ -1011,10 +1015,10 @@ impl WebView {
         &self.scroll_view
     }
 
-    /// Current vertical scroll offset (always 0 in headless mode).
+    /// Current vertical scroll offset.
     fn scroll_state_y(&self) -> i32 {
         if self.headless {
-            0
+            self.offscreen_scroll
         } else {
             self.scroll_view.get_state() as i32
         }

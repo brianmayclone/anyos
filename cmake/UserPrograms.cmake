@@ -441,6 +441,10 @@ if(ANYOS_ARCH STREQUAL "arm64")
   # surf/libhttp TLS now pure Rust (libtls), but libhttp .so build is x86_64-only for now
   list(APPEND _WS_EXCLUDES "--exclude;surf")
 endif()
+option(ANYOS_WEB_VIEW "Include the service that shows web pages for other systems' programs (work in progress)" OFF)
+if(NOT ANYOS_WEB_VIEW)
+  list(APPEND _WS_EXCLUDES "--exclude;webview")
+endif()
 
 add_custom_command(
   OUTPUT ${WORKSPACE_STAMP}
@@ -1134,6 +1138,9 @@ add_rust_user_program(httpd)
 add_rust_user_program(vncd)
 add_rust_user_program(rdpd)
 add_rust_user_program(vdagent)
+if(ANYOS_WEB_VIEW)
+  add_rust_user_program(webview)
+endif()
 add_rust_user_program(vmd)
 add_rust_user_program(vmctl)
 if(NOT ANYOS_ARCH STREQUAL "arm64")
