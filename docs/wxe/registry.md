@@ -41,6 +41,23 @@ since. What it adds there is not taken over again.
 `windows_system_rights.c` that an ordinary user changes nothing there, and the
 KUnit suite `windows_registry_files` the takeover.
 
+## Reusing a deleted key name (#57)
+
+Build the [registry probe](../../tests/compat/build-pe-registry-store.sh)
+and run each executable with the argument `reopen` in a fresh test VM.
+Use a standard account with no existing `HKCU\Software\WXEReopenProbe`.
+The [test](../../tests/compat/windows_registry_store.c) keeps the first
+handle open while deleting and recreating the key. It expects query, set
+and delete through the old handle to return `ERROR_KEY_DELETED` (1018)
+and the new handle to retain the DWORD value 42.
+
+On anyOS 0.6.7900 (`22acbee0c433`), both PE32 and PE32+ failed this test.
+Before recreation the old handle returned 1018 on query. After recreation
+it read 42. Setting the value to 7 and deleting it through the old handle
+both returned success. The final query through the new handle returned
+`ERROR_FILE_NOT_FOUND` (2). The test did not read back the intermediate
+write before deletion. This case is separate from restart persistence.
+
 ## Memory
 
 At most 16 MiB for the machine and 4 MiB for each user, never more than 1/64
