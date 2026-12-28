@@ -17,8 +17,9 @@ const STATUS_ACCESS_VIOLATION: u64 = 0xC000_0005;
 /// that is not the one of the ARM64 thread, so it needs a way of its own.
 fn own_way(service: u32, first: u64, second: u64) -> bool {
     match service {
-        // A CONTEXT is one of the program, not of the ARM64 thread.
-        threads::SUSPEND => matches!(second, 5 | 6),
+        // A CONTEXT is one of the program, not of the ARM64 thread. And a
+        // single thread may only stop where it holds no lock of the translator.
+        threads::SUSPEND => matches!(second, 0 | 3 | 5 | 6),
         debugger::SERVICE => first == 5,
         CONTINUE | RAISE_EXCEPTION | faults::SERVICE | CREATE_THREAD | library::FIRST..=library::LAST => true,
         _ => false,

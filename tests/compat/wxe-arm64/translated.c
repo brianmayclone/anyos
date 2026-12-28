@@ -60,7 +60,7 @@ static U32 test(void) {
     // call inside of a call.
     static const struct { U32 number, first, second; } own[] = {
         {0x13, 1, 1}, {0x14, 1, 1}, {0x319, 1, 1}, {0x27a, 1, 1}, {0x1000, 1, 1}, {0x1fff, 1, 1},
-        {0x318, 1, 5}, {0x318, 1, 6}, {0x325, 5, 1},
+        {0x318, 1, 0}, {0x318, 1, 3}, {0x318, 1, 5}, {0x318, 1, 6}, {0x325, 5, 1},
     };
     for (U32 i = 0; i < sizeof own / sizeof *own; i++) {
         Registers other = {own[i].number, own[i].first, own[i].second, 1, 1, (U64)stack, 0};
