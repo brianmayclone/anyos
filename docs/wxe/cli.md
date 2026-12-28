@@ -71,6 +71,10 @@ path is experimental. See [issue #7](https://github.com/brianmayclone/anyos/issu
 for the latest launch result. Use [LXE](../lxe/cli.md#libreoffice) for the
 tested Writer and Calc workflows.
 
+The original installer (`.msi`) does not work yet. It ends with the message
+that the package needs features of Windows Installer that anyOS does not
+support, and leaves nothing behind.
+
 Stage a private installation with `msiextract` from msitools and
 `cabextract`. The optional `--vc-redist` argument accepts a locally supplied
 [Microsoft x64 redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).

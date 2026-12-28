@@ -5,6 +5,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ## Next version
 
 - vi no longer loses what is typed right after Escape, such as `:wq`.
+- **The setup of Git for Windows works.** The installed `git` creates repositories and commits files. Git Bash does not start yet.
+- **32-bit Windows programs can place and turn off text input** with an input method, as 64-bit programs could before.
 - **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
 - **FileZilla for Windows starts.** The portable version can filter files in a local folder.
 - **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
