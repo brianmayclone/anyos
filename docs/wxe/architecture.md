@@ -2,7 +2,9 @@
 
 This page is for people who change WXE. It shows which part does what, how a
 Windows function gets from a program to the kernel, and where new code belongs.
-For what works today see [README.md](README.md).
+For what works today see [README.md](README.md). The map of all layers and the way
+from the double click to the first instruction are in the
+[architecture guide](../architecture.md#programs-from-other-systems).
 
 ## Parts
 

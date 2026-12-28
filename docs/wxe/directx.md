@@ -1,6 +1,6 @@
 # DirectX on anyOS
 
-WXE implements Windows APIs in guest PE DLLs. The [Win64 export list](../../libs/libwxecore/src/rootfs.rs)
+WXE implements Windows APIs in guest PE DLLs. The [Win64 export list](../../libs/libwxecore/routes)
 and [i386 build](../../libs/libwxecore/win32/build.rs) are separate. A 32-bit process
 cannot use a Win64 COM vtable. Here “missing” refers to the listed interface,
 including its connection to WXE. A native building block can exist independently.
