@@ -466,6 +466,35 @@ fn a_program_far_ahead_waits_for_its_worker() {
 }
 
 #[test]
+fn a_program_without_an_instance_takes_no_place() {
+    let _turn = turn();
+    // Far more programs than there are places, and all of them go on running.
+    for space in 1000..1200 {
+        let (thread, _seen) = worker(space);
+        let instance = as_process(space + 1000, service::open).expect("a place");
+        assert!(service::in_use());
+        assert!(as_process(space + 1000, || service::close(instance)));
+        assert!(!service::in_use());
+        thread.join().unwrap();
+    }
+    // The same without a worker, when opening fails.
+    for space in 3000..3100 {
+        assert!(patience_ends(space, service::open).is_none());
+    }
+    assert!(!service::in_use());
+    // Memory outlasts its instance, so the program keeps its place until then.
+    let (thread, _seen) = worker(10);
+    let a = as_process(100, service::open).unwrap();
+    let (_, id) = as_process(100, || service::memory(a, 4096, 0, None)).unwrap();
+    as_process(100, || service::placed(a, id, 4096));
+    assert!(as_process(100, || service::close(a)));
+    assert!(service::in_use());
+    assert_eq!(as_process(100, || service::free(a, id, 4096)), Some(4096));
+    assert!(!service::in_use());
+    thread.join().unwrap();
+}
+
+#[test]
 fn a_program_can_open_many_instances() {
     let _turn = turn();
     let (mut threads, mut open) = (Vec::new(), Vec::new());

@@ -17,6 +17,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **The mouse pointer changes its shape on the second screen, too**, for example at the edge of a window. The new shape went to the first screen.
 - **Menus, lists and dialogs open on the screen of their window.** With two screens they opened on the first one.
 - **The menu of text fields speaks your language.** Cut, Copy, Paste and Select All were always in English.
+- **3D graphics stay available after many programs have used them.** A program that had closed its 3D graphics kept a place until it ended. After 64 such programs no other one could draw.
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
 - **Windows programs can list the registry key with the program folders again.** Two entries in it had wrong names, so that setup and update programs could stop there. Existing systems are corrected.
