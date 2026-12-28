@@ -4,7 +4,6 @@
 
 anyos_std::entry!(main);
 
-use libdesktop::program_start;
 mod android;
 mod apkg;
 mod art;
@@ -89,8 +88,8 @@ struct AppState {
     android_checked: bool,
     android_cached: bool,
     hide_unsupported: bool,
-    /// Android apps that run, with the message for the Dock.
-    opening: Vec<(u32, Option<program_start::Published>)>,
+    /// AXE requests awaiting the result from sessionhost.
+    opening: Vec<u32>,
     install: Option<process::Thread>,
     installing: String,
     active: Option<PackageKey>,
@@ -390,7 +389,7 @@ fn action(index: usize) {
     }
     if let Some(app) = &pkg.android {
         if app.runnable && pkg.present && !(app.update && state.detail.is_none()) {
-            let pid = process::spawn("/System/bin/axe", &format!("axe open {}", app.id));
+            let pid = process::spawn("/System/bin/axe", &format!("axe launch {}", app.id));
             if matches!(pid, 0 | u32::MAX) {
                 anyui::MessageBox::show(
                     anyui::MessageBoxType::Alert,
@@ -398,8 +397,8 @@ fn action(index: usize) {
                     None,
                 );
             } else {
-                let message = program_start::publish(pid, "/System/bin/axe", &format!("axe open {}", app.id));
-                state.opening.push((pid, message));
+                // Sessionhost announces the bundle. This is only the request.
+                state.opening.push(pid);
             }
             return;
         }
@@ -671,11 +670,14 @@ fn poll() {
         }
     }
     let mut launch_failed = false;
+    let mut reinstall = false;
     state
         .opening
-        .retain(|(pid, _)| match process::try_waitpid(*pid) {
+        .retain(|pid| match process::try_waitpid(*pid) {
             process::STILL_RUNNING => true,
             code => {
+                // axe launch reports a missing or inconsistent shortcut separately.
+                reinstall |= code == 2;
                 launch_failed |= code != 0;
                 false
             }
@@ -683,7 +685,11 @@ fn poll() {
     if launch_failed {
         anyui::MessageBox::show(
             anyui::MessageBoxType::Alert,
-            t("Could not open the app."),
+            if reinstall {
+                t("The app was changed after its installation. Install it again.")
+            } else {
+                t("Could not open the app.")
+            },
             None,
         );
         return;
@@ -938,7 +944,7 @@ fn main() {
                 None,
             );
         } else {
-            for (pid, _) in app().opening.drain(..) {
+            for pid in app().opening.drain(..) {
                 process::detach(pid);
             }
             app().fetch.clear();

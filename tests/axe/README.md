@@ -218,6 +218,84 @@ For the build without AMR, AVC and HEVC, compare the installed
 directory must have eight `.so.disabled` markers and neither the marked
 libraries nor their XML entries. Keep the AAC encoder and decoder enabled.
 
+### Camera access from the Store, Finder and Dock (#2556)
+
+Use a standard account and an emulated USB camera with a known test image.
+Install Fossify Camera Beta 1.5.0 from the Store. In a separate snapshot,
+deny the initial app permissions and verify that no app window opens.
+On the original test disk, open from the Store and grant the app permissions.
+Check the separate camera prompt for `org.fossify.camera` and choose
+**Allow once**. Pin the app with **Keep in Dock**, close its window and
+wait for `AXE_WINDOW_CLOSED 0` before reopening it from the pinned icon.
+Repeat from Finder. Each start must ask for camera access again and show
+the test image only after approval.
+
+On the 0.6.7945 VM with the Store and AXE from `409b675006`, the Store
+and Dock both started the same `Camera.app` in the standard account.
+Closing with the window button ended the first stream after 470 frames.
+The Dock started a new instance and the second stream ended after 326
+frames. Both showed the QR image. A separate Store and Finder comparison
+also passed. An earlier Alt+F4 attempt did not close the window and was
+excluded from the restart check. No real camera or saved capture was tested.
+
+### Audio Recorder from the Store (#2556)
+
+On a 0.6.7945 VM, install Audio Recorder 2.6.0 with
+`axe install com.dimowner.audiorecorder` as a standard user. Use separate
+overlays of that installation and the same simulated 1 kHz line input.
+Open from the Store in both runs. The original Store launched AXE directly.
+The timer advanced, but the system denied `audio_ctl` and no line input
+prompt appeared. We did not inspect a saved file from that run.
+
+With only the Store and AXE binaries from `43dc21cc12` substituted,
+sessionhost launched `Audio Recorder.app`. After the initial app permission
+dialog, starting a recording displayed a separate line input prompt.
+Choose **Allow once**, stop and save. We decoded the resulting 11.35 s
+M4A file from the stopped VM. It contained stereo AAC-LC at 44.1 kHz.
+The first two full seconds were silent. In the eight full seconds starting
+at 3 s, the strongest frequency in each channel was 999–1001 Hz.
+The test used simulated input throughout.
+
+### Repairing an older launcher (#2556)
+
+Use another overlay of the same Audio Recorder installation and the
+same Store and AXE binaries from `43dc21cc12`. Keep the original
+`Info.conf`. Substitute a 43,410-byte copy of `Launch` from an earlier
+local build for the current 43,416-byte launcher. The Store showed one
+reinstallation message and did not open the app. Running
+`axe launch com.dimowner.audiorecorder` returned status 2.
+
+We put a synthetic marker in the app data folder and created a directory
+named `Launch.part` beside the old launcher. With that path occupied,
+`axe install com.dimowner.audiorecorder` returned status 1 before writing.
+The old launcher still measured 43,410 bytes. The test did not interrupt a write in progress.
+
+After moving the directory aside, the same install command restored the
+launcher without removing the app. The Store opened the app again and it
+saved a 13.10 s stereo AAC-LC recording with the simulated 1 kHz tone.
+On the stopped disk the marker was intact and the shortcut's launcher
+matched the system copy byte for byte.
+
+In a separate overlay we tested three symbolic links, one at a time.
+We replaced the app folder, then its `Info.conf`, each with a link to
+the saved original. For the third test we moved the folder out of
+Applications and linked to it as
+`Audio Recorder (com.dimowner.audiorecorder).app`.
+In all three cases `axe launch` returned 2 and `axe install` returned 1.
+The Applications folder still contained just one entry and the app data
+marker still read `retained` after each attempt.
+
+We also moved the entire Audio Recorder bundle out of Applications
+while keeping the installed APK and its registration. The Store showed
+one reinstall message. The launch helper and a separate CLI launch both
+exited with status 2. After adding a test file to the app data folder,
+we ran `axe install com.dimowner.audiorecorder` for the same version.
+The Store then opened the app. An offline check confirmed that the
+new launcher matched the system copy and the test file was intact.
+The 10.29 s stereo AAC-LC file at 44.1 kHz started with two seconds of
+silence. Both channels contained the simulated tone in the next eight
+full seconds (1,000–1,002 Hz).
+
 ### Recording decisions for installed apps
 
 Use a fresh installation from the release ISO. Record the ISO checksum,

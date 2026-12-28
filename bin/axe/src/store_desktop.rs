@@ -104,6 +104,132 @@ fn entry_of(store: &str, id: &str) -> Option<String> {
         .find(|path| opens(path).as_deref() == Some(id))
 }
 
+#[path = "store_entry.rs"]
+mod entry;
+
+const INVALID: &str = "The app was changed after its installation. Install it again.";
+
+struct Shortcut {
+    path: String,
+    text: String,
+    old_rights: bool,
+    current_launcher: bool,
+}
+
+impl Shortcut {
+    fn current(&self) -> bool {
+        !self.old_rights && self.current_launcher
+    }
+}
+
+/// Distinguish an absent entry from a conflict. Neither a catalog name nor
+/// the first match in a directory is sufficient to choose an executable.
+fn inspect(store: &str, app: &crate::apps::Record) -> super::Result<Option<Shortcut>> {
+    let dir = applications(store).filter(|d| folder(d)).ok_or(INVALID)?;
+    let name = title(app);
+    let primary = format!("{name}.app");
+    let alternate = format!("{name} ({}).app", app.id);
+    let mut found = None;
+    for item in fs::read_dir(&dir).map_err(|_| INVALID)? {
+        if !item.name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("app")) {
+            continue;
+        }
+        let path = format!("{dir}/{}", item.name);
+        let candidate = item.name.eq_ignore_ascii_case(&primary) || item.name.eq_ignore_ascii_case(&alternate);
+        let text = folder(&path)
+            .then(|| read(&format!("{path}/Info.conf"), INFO).ok())
+            .flatten()
+            .and_then(|b| String::from_utf8(b).ok());
+        let Some(text) = text else {
+            if candidate {
+                return Err(INVALID);
+            }
+            continue;
+        };
+        if entry::claims(&text, &app.id) {
+            if found.is_some() || path.chars().any(char::is_control) {
+                return Err(INVALID);
+            }
+            found = Some((path, text));
+        } else if candidate && !entry::other_app(&text, &app.id) {
+            return Err(INVALID);
+        }
+    }
+    let Some((path, text)) = found else { return Ok(None) };
+    let expected = metadata(app, &name);
+    let old_rights = entry::rights(&text, &expected).ok_or(INVALID)? == entry::PREVIOUS;
+    let launcher = read(LAUNCHER, 512 * 1024)?;
+    if launcher.is_empty() {
+        return Err(INVALID);
+    }
+    let current_launcher = read(&format!("{path}/Launch"), 512 * 1024)? == launcher;
+    Ok(Some(Shortcut { path, text, old_rights, current_launcher }))
+}
+
+/// The launch path may renew known metadata, never a different executable.
+pub(super) fn shortcut(store: &str, app: &crate::apps::Record) -> Option<String> {
+    let entry = inspect(store, app).ok()??;
+    if entry.current() {
+        return Some(entry.path);
+    }
+    if !entry.current_launcher {
+        return None;
+    }
+    repair(store, app, false).ok()
+}
+
+/// Reinstalling the same package must not require deleting the app's data.
+pub(super) fn reinstall(store: &str, app: &crate::apps::Record) -> core::result::Result<(), String> {
+    if inspect(store, app)?.is_some_and(|entry| entry.current()) {
+        return Ok(());
+    }
+    repair(store, app, true).map(|_| ())
+}
+
+fn repair(store: &str, app: &crate::apps::Record, explicit: bool) -> core::result::Result<String, String> {
+    let _closed = crate::running::Running::closed(&app.id).ok_or("The app could not be saved. Close it and try again.")?;
+    let installed = crate::apps::verified(&app.id)?;
+    if installed.digest != app.digest {
+        return Err(INVALID.into());
+    }
+    let entry = inspect(store, &installed)?;
+    match entry {
+        Some(entry) if entry.current() => return Ok(entry.path),
+        Some(entry) if entry.current_launcher => {
+            let path = format!("{}/Info.conf", entry.path);
+            let mut updated = metadata(&installed, &title(&installed));
+            if let Some(types) = entry.text.lines().find(|line| line.starts_with("opens=")) {
+                updated.push_str(types);
+                updated.push('\n');
+            }
+            if info(&format!("{path}.part")).is_some() {
+                return Err(INVALID.into());
+            }
+            super::publish(&path, updated.as_bytes())?;
+            registered(&entry.path);
+        }
+        Some(entry) if explicit && !entry.old_rights => {
+            let path = format!("{}/Launch", entry.path);
+            if info(&format!("{path}.part")).is_some() {
+                return Err(INVALID.into());
+            }
+            crate::apps::publish(&path, &read(LAUNCHER, 512 * 1024)?, 0xF11)?;
+        }
+        None if explicit => {
+            crate::apps::wait_until_ready(|_| true)?;
+            let description = crate::session::describe(&installed.id, &format!("installed:{}", installed.parts))?;
+            if inspect(store, &installed)?.is_some() {
+                return Err(INVALID.into());
+            }
+            create(store, &installed, description.icon.as_deref(), &description.files)?;
+        }
+        _ => return Err(INVALID.into()),
+    }
+    let result = inspect(store, &installed)?.filter(Shortcut::current).ok_or(INVALID)?;
+    println!("AXE_ENTRY_RENEWED {}", installed.id);
+    Ok(result.path)
+}
+
 /// The icon file in the shortcut to a package.
 pub(crate) fn icon_of(store: &str, id: &str) -> Option<String> {
     entry_of(store, id).map(|path| format!("{path}/Icon.ico"))
@@ -182,25 +308,38 @@ pub(crate) fn accept(store: &str, id: &str, files: &Accepted) {
     }
 }
 
-/// Create the shortcut of an installed app under its own name and icon. The
-/// Finder offers it for files with the types in `files`.
-pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, files: &Accepted) -> core::result::Result<(), String> {
-    const FAILED: &str = "The app is installed, but its entry in Applications could not be created.";
-    let dir = applications(store).ok_or(FAILED)?;
-    directory(&dir)?;
-    drop_entry(store, &app.id);
+fn title(app: &crate::apps::Record) -> String {
     // The title is the app's own text: keep it a plain file name.
     let name: String = app.title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let name = name.trim().trim_matches('.').trim();
-    let name = if name.is_empty() { app.id.as_str() } else { name };
+    if name.is_empty() { app.id.clone() } else { name.into() }
+}
+
+fn metadata(app: &crate::apps::Record, name: &str) -> String {
+    format!(
+        "id=org.anyos.axe.{0}\nname={name}\nexec=Launch\nversion={1}\n{RIGHTS}\naxe_package={0}\n",
+        app.id, app.version
+    )
+}
+
+/// Create the shortcut of an installed app under its own name and icon. The
+/// Finder offers it for files with the types in `files`.
+pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, files: &Accepted) -> core::result::Result<(), String> {
+    drop_entry(store, &app.id);
+    create(store, app, pixels, files)
+}
+
+/// Create only. Repair never removes a shortcut or any files beside it.
+fn create(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, files: &Accepted) -> core::result::Result<(), String> {
+    const FAILED: &str = "The app is installed, but its entry in Applications could not be created.";
+    let dir = applications(store).ok_or(FAILED)?;
+    directory(&dir)?;
+    let name = title(app);
     let mut path = format!("{dir}/{name}.app");
     if info(&path).is_some() {
         path = format!("{dir}/{name} ({}).app", app.id);
     }
-    let meta = format!(
-        "id=org.anyos.axe.{0}\nname={name}\nexec=Launch\nversion={1}\n{RIGHTS}\naxe_package={0}\n",
-        app.id, app.version
-    );
+    let meta = metadata(app, &name);
     let launcher = read(LAUNCHER, 512 * 1024)?;
     let stage = format!("{dir}/.axe-{}", process::getpid());
     if info(&path).is_some() || info(&stage).is_some() || fs::mkdir(&stage) != 0 {

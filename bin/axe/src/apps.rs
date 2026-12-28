@@ -348,7 +348,7 @@ pub fn hand_over(id: &str, name: &str, bytes: &[u8]) -> Result<()> {
 }
 
 /// Replace a file only by its complete successor.
-fn publish(path: &str, bytes: &[u8], mode: u16) -> Result<()> {
+pub(crate) fn publish(path: &str, bytes: &[u8], mode: u16) -> Result<()> {
     let part = format!("{path}.part");
     if info(&part).is_some() && fs::unlink(&part) != 0 {
         return Err("The app could not be saved.".into());

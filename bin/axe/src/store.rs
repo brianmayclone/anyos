@@ -343,30 +343,46 @@ pub fn run(action: &str, id: &str, file: Option<&str>) -> core::result::Result<(
     }
     let dir = libaxe::store_dir().ok_or("Account home unavailable")?;
     if action == "open" {
-        return open(&dir, id, file);
+        migrate(&dir, id)?;
+        if id == TWO_FAS {
+            import::offer(&dir)?;
+        }
+        return crate::apps::open(id, file);
     }
     if file.is_some() {
         return Err("This app cannot open files.".into());
     }
     transaction(action, id)
 }
-fn open(dir: &str, id: &str, file: Option<&str>) -> core::result::Result<(), String> {
+/// Prepare the Store request without starting a session or offering data import.
+pub fn shortcut(id: &str) -> core::result::Result<Option<String>, String> {
+    if !repo::valid_id(id) {
+        return Err("Invalid Android package ID".into());
+    }
+    let dir = libaxe::store_dir().ok_or("Account home unavailable")?;
+    migrate(&dir, id)?;
+    let app = crate::apps::find(id).ok_or("This app is not installed.")?;
+    Ok(desktop::shortcut(&dir, &app))
+}
+
+fn migrate(dir: &str, id: &str) -> core::result::Result<(), String> {
     if !crate::apps::available() {
         return Err(crate::apps::NO_RUNTIME.into());
     }
     let old = path(dir, id);
     if crate::apps::find(id).is_none() && info(&old).is_some() {
         // Installed by an earlier AXE version.
-        crate::apps::install(crate::apps::Checked::from_bytes(read(&old, repo::APK_LIMIT)?)?)?;
+        let checked = crate::apps::Checked::from_bytes(read(&old, repo::APK_LIMIT)?)?;
+        if checked.manifest.package != id {
+            return Err("Invalid Android package ID".into());
+        }
+        crate::apps::install(checked)?;
         fs::unlink(&old);
         for name in OLD_LIBRARIES {
             fs::unlink(&format!("{dir}/{name}"));
         }
     }
-    if id == TWO_FAS {
-        import::offer(dir)?;
-    }
-    crate::apps::open(id, file)
+    Ok(())
 }
 struct Catalog {
     packages: Vec<Package>,
@@ -486,8 +502,8 @@ fn update_app(dir: &str, packages: &[Package], p: &Package) -> core::result::Res
 }
 /// Install a package of the signed catalog for the general runtime.
 fn install(dir: &str, packages: Option<&[Package]>, p: &Package) -> core::result::Result<(), String> {
-    if crate::apps::find(&p.id).is_some_and(|app| app.digest == p.digest) {
-        return Ok(());
+    if let Some(app) = crate::apps::find(&p.id).filter(|app| app.digest == p.digest) {
+        return desktop::reinstall(dir, &app);
     }
     let verified = match cache::lookup(dir, p) {
         Some(bytes) => bytes,
