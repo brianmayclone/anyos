@@ -91,11 +91,11 @@
 #                   Wired Ethernet only (Wi-Fi cannot be bridged).
 #   --mac MAC     MAC address of the main NIC (default 52:54:00:12:34:56).
 #                   Use a different MAC per VM when several share the LAN.
-#   --ip A[/P]    Give eth0 a fixed IPv4 address instead of DHCP (prefix
-#                   default /24). Written into the disk image's
-#                   /System/etc/network/interfaces (build sysroot only; the
-#                   tracked sysroot/ file stays untouched). Without --ip the
-#                   image is switched back to the default (DHCP).
+#   --ip A[/P]    Give eth0 a fixed IPv4 address (prefix default /24), or
+#                   "dhcp" to go back to DHCP. Written into the finished disk
+#                   image, nothing is built. build.sh takes the same options,
+#                   then none are needed here. Without --ip the image keeps
+#                   the configuration it has.
 #   --gw ADDR     Gateway for --ip (default: host's default gateway with
 #                   --lan/--bridge, 10.0.2.2 with NAT).
 #   --dns ADDR    DNS server for --ip (default: the gateway; 10.0.2.3 with NAT).
@@ -143,6 +143,7 @@
 #   ./run.sh --persist-power                    # Keep QEMU open after guest power events
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$SCRIPT_DIR/network_config.sh"
 
 UEFI_MODE=true
 CDROM_MODE=false
@@ -241,20 +242,12 @@ for arg in "$@"; do
     if [ -n "$EXPECT_NETOPT" ]; then
         _opt="$EXPECT_NETOPT"
         EXPECT_NETOPT=""
-        _ipre='^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])'
-        if [ "$_opt" = ip ]; then
-            if ! [[ "$arg" =~ ${_ipre}(/([0-9]|[12][0-9]|3[0-2]))?$ ]]; then
-                echo "Error: --ip needs an address like 192.168.188.50 or 192.168.188.50/24" >&2
-                exit 1
-            fi
-            NET_IP="$arg"
-        else
-            if ! [[ "$arg" =~ ${_ipre}$ ]]; then
-                echo "Error: --$_opt needs an IPv4 address" >&2
-                exit 1
-            fi
-            [ "$_opt" = gw ] && NET_GW="$arg" || NET_DNS="$arg"
-        fi
+        net_check_option "$_opt" "$arg" || exit 1
+        case "$_opt" in
+            ip)  NET_IP="$arg" ;;
+            gw)  NET_GW="$arg" ;;
+            dns) NET_DNS="$arg" ;;
+        esac
         continue
     fi
     if [ "$EXPECT_MAC" = true ]; then
@@ -1093,54 +1086,43 @@ if [ -n "$DISPLAYS_RESLIST" ]; then
     ninja -C "${SCRIPT_DIR}/../build" 2>/dev/null || true
 fi
 
-# Static IP (--ip) or back to the default DHCP config: write the interfaces
-# file into the build sysroot only and let mkimage update the image in place.
-if [ "$ARM64_MODE" = true ]; then
-    NETCFG_BUILD_DIR="${SCRIPT_DIR}/../build/arm64"
-    NETCFG_NINJA=(ninja -C "$NETCFG_BUILD_DIR" arm64-image)
-else
-    NETCFG_BUILD_DIR="${SCRIPT_DIR}/../build"
-    NETCFG_NINJA=(ninja -C "$NETCFG_BUILD_DIR")
-fi
-NETCFG_SRC="${SCRIPT_DIR}/../sysroot/System/etc/network/interfaces"
-NETCFG_DST="${NETCFG_BUILD_DIR}/sysroot/System/etc/network/interfaces"
-NETCFG_WANT=""
+# --ip: change the network configuration in the finished disk image. This only
+# replaces one small file and never builds anything.
 if [ -n "$NET_IP" ]; then
-    _addr="${NET_IP%%/*}"
-    _prefix=24
-    [[ "$NET_IP" == */* ]] && _prefix="${NET_IP##*/}"
-    _m=$(( (0xFFFFFFFF << (32 - _prefix)) & 0xFFFFFFFF ))
-    _mask="$(( (_m >> 24) & 255 )).$(( (_m >> 16) & 255 )).$(( (_m >> 8) & 255 )).$(( _m & 255 ))"
-    if [ -z "$NET_GW" ]; then
-        if [ -n "$BRIDGE_IFACE" ]; then
-            NET_GW="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
-            [ -z "$NET_GW" ] && { echo "Error: no host default gateway found; pass --gw" >&2; exit 1; }
-        else
-            NET_GW="10.0.2.2"
-        fi
+    if [ "$CDROM_MODE" = true ]; then
+        echo "Error: --ip changes a disk image, it does not work with --cdrom" >&2
+        exit 1
     fi
-    if [ -z "$NET_DNS" ]; then
-        if [ -n "$BRIDGE_IFACE" ]; then NET_DNS="$NET_GW"; else NET_DNS="10.0.2.3"; fi
-    fi
-    if [ -z "$BRIDGE_IFACE" ] && [[ "$_addr" != 10.0.2.* ]]; then
-        echo "Warning: NAT mode uses 10.0.2.0/24; --ip $_addr only makes sense with --lan/--bridge"
-    fi
-    NETCFG_WANT="$(printf '# anyOS network interfaces configuration (written by run.sh --ip)\n\niface lo loopback\n  address 127.0.0.1\n  netmask 255.0.0.0\n\niface eth0 static\n  address %s\n  netmask %s\n  gateway %s\n  dns %s\n' "$_addr" "$_mask" "$NET_GW" "$NET_DNS")"
-elif [ -f "$NETCFG_DST" ] && ! cmp -s "$NETCFG_SRC" "$NETCFG_DST"; then
-    NETCFG_WANT="$(cat "$NETCFG_SRC")"
-fi
-if [ -n "$NETCFG_WANT" ] && [ "$NETCFG_WANT" != "$(cat "$NETCFG_DST" 2>/dev/null)" ]; then
-    if [ -n "$NET_IP" ]; then
-        echo "Writing static IP config (eth0 $_addr/$_prefix gw $NET_GW dns $NET_DNS) into the disk image"
+    NETCFG_BUILD_DIR="${SCRIPT_DIR}/../build"
+    if [ "$NET_IP" = dhcp ]; then
+        NETCFG_WANT="$(cat "${SCRIPT_DIR}/../sysroot/System/etc/network/interfaces")"
+        NETCFG_LABEL="DHCP"
     else
-        echo "Restoring default network config (DHCP) in the disk image"
+        if [ -z "$NET_GW" ]; then
+            if [ -n "$BRIDGE_IFACE" ]; then
+                NET_GW="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
+                [ -z "$NET_GW" ] && { echo "Error: no host default gateway found; pass --gw" >&2; exit 1; }
+            else
+                NET_GW="10.0.2.2"
+            fi
+        fi
+        if [ -z "$NET_DNS" ]; then
+            if [ -n "$BRIDGE_IFACE" ]; then NET_DNS="$NET_GW"; else NET_DNS="10.0.2.3"; fi
+        fi
+        if [ -z "$BRIDGE_IFACE" ] && [[ "$NET_IP" != 10.0.2.* ]]; then
+            echo "Warning: NAT mode uses 10.0.2.0/24; --ip $NET_IP only makes sense with --lan/--bridge"
+        fi
+        NETCFG_WANT="$(net_static_config "$NET_IP" "$NET_GW" "$NET_DNS")"
+        NETCFG_LABEL="eth0 $NET_IP gw $NET_GW dns $NET_DNS"
     fi
-    # Bring the build up to date first so a later sysroot copy cannot overwrite the file.
-    "${NETCFG_NINJA[@]}" >/dev/null || { echo "Error: build failed"; exit 1; }
-    mkdir -p "$(dirname "$NETCFG_DST")"
-    printf '%s\n' "$NETCFG_WANT" > "$NETCFG_DST"
-    touch "${NETCFG_BUILD_DIR}/sysroot/.stamp"   # forces mkimage to run (incremental update)
-    "${NETCFG_NINJA[@]}" >/dev/null || { echo "Error: disk image update failed"; exit 1; }
+    # Later builds of the image keep the configuration, see network_config.sh.
+    net_write_config "${NETCFG_BUILD_DIR}/network-interfaces" "$NETCFG_WANT" || exit 1
+    python3 "${SCRIPT_DIR}/image_network.py" "$IMAGE" "${NETCFG_BUILD_DIR}/network-interfaces"
+    case $? in
+        0) echo "Network config written into the disk image: $NETCFG_LABEL" ;;
+        3) ;;   # already there
+        *) exit 1 ;;
+    esac
 fi
 
 # Apply keyboard layout to disk image config if requested

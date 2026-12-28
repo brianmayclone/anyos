@@ -9,12 +9,14 @@
 # Build anyOS
 # Usage: ./build.sh [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--no-cross]
 #                   [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]
+#                   [--ip ADDR[/PREFIX] [--gw ADDR] [--dns ADDR]]
 
 BUILD_START=$(date +%s)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="${SCRIPT_DIR}/.."
 BUILD_ROOT="${PROJECT_DIR}/build"
 . "$SCRIPT_DIR/toolchain_env.sh"
+. "$SCRIPT_DIR/network_config.sh"
 
 CLEAN=0
 RESET=0
@@ -26,12 +28,15 @@ DEBUG_SURF=0
 NO_CROSS=0
 VER_MODE="patch"
 ANYOS_ARCH="x86_64"
-IMAGE_SIZE_MIB="4096"
+IMAGE_SIZE_MIB="8192"
 # UEFI is the default boot path, but exFAT remains the system filesystem for now.
 CMAKE_PASSTHROUGH=()
 BASIC=0
 ALLOW_MISSING=0
 NINJA_JOBS=()
+NET_IP=""
+NET_GW=""
+NET_DNS=""
 
 parse_image_size_mib() {
     local raw="$1"
@@ -120,6 +125,16 @@ while [ $i -lt ${#argv[@]} ]; do
             NINJA_JOBS=(-j "${argv[$i]}")
             CMAKE_PASSTHROUGH+=("-DANYOS_HEAVY_JOBS=${argv[$i]}")
             ;;
+        --ip|--gw|--dns)
+            i=$((i + 1))
+            next="${argv[$i]:-}"
+            net_check_option "${arg#--}" "$next" || exit 1
+            case "$arg" in
+                --ip)  NET_IP="$next" ;;
+                --gw)  NET_GW="$next" ;;
+                --dns) NET_DNS="$next" ;;
+            esac
+            ;;
         --image-size)
             i=$((i + 1))
             next="${argv[$i]:-}"
@@ -149,6 +164,7 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "Usage: $0 [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--debug-surf] [--no-cross]"
             echo "       [--basic | --allow-missing] [--from-source] [--jobs N]"
             echo "       [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]"
+            echo "       [--ip ADDR[/PREFIX] [--gw ADDR] [--dns ADDR]]"
             echo "       [-D<VAR>=<VAL> ...]"
             echo ""
             echo "  --clean       Force full rebuild of all components"
@@ -168,13 +184,27 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --imajor      Increment major version (reset minor and patch to 0)"
             echo "  --nover       Use the base VERSION without commit numbering"
             echo "  --arm64       Build for AArch64 (ARM64) instead of x86_64"
-            echo "  --image-size  Disk image size: bare/M/MiB = MiB, G/GiB = GiB (default 4096M)"
+            echo "  --image-size  Disk image size: bare/M/MiB = MiB, G/GiB = GiB (default 8192M)"
+            echo "  --ip A[/P]    Fixed IPv4 address of eth0 in the image (prefix default /24; default: DHCP)"
+            echo "  --gw ADDR     Gateway for --ip (default: this computer's default gateway)"
+            echo "  --dns ADDR    DNS server for --ip (default: the gateway)"
             echo "  -D<VAR>=<VAL>    Pass additional CMake variables through"
             exit 1
             ;;
     esac
     i=$((i + 1))
 done
+
+[ "$NET_IP" = dhcp ] && NET_IP=""
+if [ -z "$NET_IP" ] && [ -n "$NET_GW$NET_DNS" ]; then
+    echo "Error: --gw and --dns need --ip with an address" >&2
+    exit 1
+fi
+if [ -n "$NET_IP" ]; then
+    [ -n "$NET_GW" ] || NET_GW="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
+    [ -n "$NET_GW" ] || { echo "Error: no default gateway found; pass --gw" >&2; exit 1; }
+    [ -n "$NET_DNS" ] || NET_DNS="$NET_GW"
+fi
 
 if [ "$ANYOS_ARCH" = "arm64" ]; then
     BUILD_DIR="${BUILD_ROOT}/arm64"
@@ -213,6 +243,13 @@ fi
 
 echo "Configuring build..."
 mkdir -p "$BUILD_DIR"
+if [ -n "$NET_IP" ]; then
+    echo "Network: eth0 $NET_IP, gateway $NET_GW, DNS $NET_DNS"
+    NETCFG="$(net_static_config "$NET_IP" "$NET_GW" "$NET_DNS")"
+else
+    NETCFG="$(cat "$PROJECT_DIR/sysroot/System/etc/network/interfaces")"
+fi
+net_write_config "$BUILD_DIR/network-interfaces" "$NETCFG" || exit 1
 cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "${CMAKE_PASSTHROUGH[@]}" "$PROJECT_DIR" 2>&1 | tee "$BUILD_DIR/configure.log"
 CMAKE_RC=${PIPESTATUS[0]}
 [ "$CMAKE_RC" -eq 0 ] || exit "$CMAKE_RC"

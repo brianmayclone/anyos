@@ -1893,6 +1893,22 @@ if(EXISTS "${ANYOS_USERS_CONF}")
   set(PROVISION_DEPS ${SYSROOT_DIR}/System/users/.provisioned)
 endif()
 
+# Network configuration of the image, written by build.sh and run.sh (--ip).
+# It has its own rule because the overlay copy above restores the default file.
+set(NETWORK_CONFIG "${CMAKE_BINARY_DIR}/network-interfaces")
+if(NOT EXISTS "${NETWORK_CONFIG}")
+  configure_file("${CMAKE_SOURCE_DIR}/sysroot/System/etc/network/interfaces" "${NETWORK_CONFIG}" COPYONLY)
+endif()
+set(NETWORK_CONFIG_SYSROOT "${SYSROOT_DIR}/System/etc/network/interfaces")
+add_custom_command(
+  OUTPUT ${NETWORK_CONFIG_SYSROOT}
+  COMMAND ${CMAKE_COMMAND} -E copy ${NETWORK_CONFIG} ${NETWORK_CONFIG_SYSROOT}
+  COMMAND ${CMAKE_COMMAND} -E touch ${NETWORK_CONFIG_SYSROOT}
+  DEPENDS ${NETWORK_CONFIG} ${SYSROOT_DIR}/.stamp
+  COMMENT "Installing the network configuration"
+)
+list(APPEND PROVISION_DEPS ${NETWORK_CONFIG_SYSROOT})
+
 # CrashDialog is installed directly instead of using mkappbundle.
 record_mcp_bundle(crashdialog "${CRASHDIALOG_SRC_DIR}" "${SYSROOT_DIR}/System/CrashDialog.app")
 get_property(_mcp_bundles GLOBAL PROPERTY ANYOS_MCP_BUNDLES)

@@ -66,6 +66,7 @@ needed.
 | `scripts/build.sh --iso` | UEFI image and installer, `build/anyos.iso` |
 | `scripts/build.sh --all` | UEFI and BIOS images and installer |
 | `scripts/build.sh --basic` | Quick build without the Android and macOS runtimes, Direct3D, AMD's graphics driver, the graphics service, the local AI model and the offline Debian base. Takes minutes instead of an hour. `scripts/setup_toolchain.sh --install --basic` installs its tools |
+| `scripts/build.sh --ip 192.168.188.50/24 --gw 192.168.188.1 --dns 8.8.8.8` | Image with a fixed IPv4 address instead of DHCP. `run.sh` then needs no `--ip`. The next build without `--ip` returns to DHCP |
 
 ## Finished graphics parts
 

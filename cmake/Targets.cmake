@@ -616,6 +616,7 @@ add_custom_command(
     ${SYSTEM_BINS}
     ${DLL_BINS}
     ${NETWORK_FIRMWARE}
+    ${NETWORK_CONFIG_SYSROOT}
     ${SYSROOT_DIR}/.stamp
     ${ISO_LXE}
     ${ISO_SYSROOT_DEPS}
@@ -701,6 +702,7 @@ add_custom_command(
     ${SYSTEM_BINS}
     ${APP_BINS}
     ${DLL_BINS}
+    ${NETWORK_CONFIG_SYSROOT}
     ${SYSROOT_DIR}/.stamp
     ${SELFHOST_SYSROOT_DEPS}
     ${MKIMAGE_EXECUTABLE}
