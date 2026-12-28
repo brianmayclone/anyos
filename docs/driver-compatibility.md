@@ -2814,7 +2814,7 @@ RAID controller. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-storage-nvme"></a>
 ### NVM Express
 
-PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM. Samsung PM9A1 (144D:A80A) booted directly on 0.5.7385. With PCI passthrough on 0.5.7515, 192 MiB matched after restart. Sleep on hardware remains untested (#1966). Optional controller-wide SMART temperature (#2551) on native drives. Host model checks signed tenths, invalid readings, stale and mismatched completions, a new reading after a 12 s gap, separate drives and reset state. No hardware temperature evidence.
+PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM. Samsung PM9A1 (144D:A80A) booted directly on 0.5.7385. With PCI passthrough on 0.5.7515, 192 MiB matched after restart. Sleep on hardware remains untested (#1966). Optional controller-wide SMART temperature (#2551) on native drives. Host model checks signed tenths, invalid readings, stale and mismatched completions, a new reading after a 12 s gap, a 30 s maximum sample age during refresh or failure, separate drives and reset state. No hardware temperature evidence.
 
 - **Models** `NVMe`, `VirtualBox NVMe`, `QEMU NVMe`
 - **Device IDs** `80EE:4E56`

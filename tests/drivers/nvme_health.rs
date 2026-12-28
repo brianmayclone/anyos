@@ -14,7 +14,7 @@ fn log_matches_only_the_expected_admin_completion() {
     sensor.complete(3, 0, 15, true, || 300);
     assert_eq!(sensor.value(3), Some(269));
     assert!(!sensor.begin(10_000, 0));
-    assert_eq!(sensor.value(10_001), None);
+    assert_eq!(sensor.value(10_001), Some(269));
     assert!(sensor.begin(10_001, 0));
 }
 
@@ -82,4 +82,22 @@ fn refresh_after_cache_expiry_collects_only_the_new_command() {
     sensor.complete(12_100, 0, 1, true, || 310);
     assert_eq!(sensor.value(12_100), Some(369));
     assert!(!sensor.begin(12_100, 2));
+}
+
+#[test]
+fn refresh_and_errors_do_not_renew_a_cached_temperature() {
+    let mut sensor = Health::default();
+    assert!(sensor.begin(0, 0));
+    sensor.complete(1, 0, 0, true, || 300);
+    assert!(sensor.begin(10_000, 1));
+    assert_eq!(sensor.value(10_001), Some(269));
+    sensor.complete(10_002, 0, 1, false, || panic!());
+    assert!(!sensor.begin(10_003, 2));
+    assert!(sensor.begin(20_000, 2));
+    sensor.complete(20_001, 0, 2, true, || 0);
+    assert_eq!(sensor.value(29_999), Some(269));
+    assert_eq!(sensor.value(30_000), None);
+    assert!(sensor.begin(30_000, 3));
+    sensor.complete(30_001, 0, 3, true, || 310);
+    assert_eq!(sensor.value(30_001), Some(369));
 }

@@ -3,13 +3,15 @@
 
 /// NVMe 2.0b, Get Log Page. Read 128 dwords, retaining async events.
 pub(super) const LOG: u32 = (127 << 16) | (1 << 15) | 2;
-const FRESH_MS: u64 = 10_000;
+const REFRESH_MS: u64 = 10_000;
+const MAX_AGE_MS: u64 = 30_000;
 
 #[derive(Default)]
 pub(super) struct Health {
     pending: Option<(u16, u64)>,
-    // Cache errors too, so a failed log never floods the controller.
-    last: Option<(u64, Option<i32>)>,
+    // Rate-limit commands independently of the last valid measurement.
+    requested: Option<u64>,
+    last: Option<(u64, i32)>,
 }
 
 impl Health {
@@ -19,10 +21,10 @@ impl Health {
 
     /// The caller holds the admin mutex across submission.
     pub(super) fn begin(&mut self, now: u64, id: u16) -> bool {
-        if self.pending() || self.last.is_some_and(|(at, _)| now.wrapping_sub(at) < FRESH_MS) {
+        if self.pending() || self.requested.is_some_and(|at| now.wrapping_sub(at) < REFRESH_MS) {
             return false;
         }
-        self.last = None;
+        self.requested = Some(now);
         self.pending = Some((id, now));
         true
     }
@@ -35,15 +37,16 @@ impl Health {
             return;
         }
         self.pending = None;
-        if now.wrapping_sub(at) < FRESH_MS {
-            let value = ok.then(kelvin).and_then(temperature);
-            self.last = Some((at, value));
+        if ok && now.wrapping_sub(at) < REFRESH_MS {
+            if let Some(value) = temperature(kelvin()) {
+                self.last = Some((at, value));
+            }
         }
     }
 
     pub(super) fn value(&self, now: u64) -> Option<i32> {
         let (at, value) = self.last?;
-        (now.wrapping_sub(at) < FRESH_MS).then_some(value).flatten()
+        (now.wrapping_sub(at) < MAX_AGE_MS).then_some(value)
     }
 }
 
