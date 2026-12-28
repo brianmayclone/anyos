@@ -265,3 +265,7 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 .ask-lab{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 @media(max-width:400px){.tabs button{padding-inline:9px;min-width:40px}}
 #lab .note{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:14.5px;line-height:1.5}
+#lab .warnings{display:flex;gap:14px;border-color:#ffe08a;font-weight:550;line-height:1.5}
+#lab .warnings svg{flex:none;width:26px;height:26px;color:#ffe08a}
+#lab .warnings ul{margin:0;padding:0;list-style:none;overflow-wrap:anywhere;align-self:center}
+#lab .warnings li+li{margin-top:8px}

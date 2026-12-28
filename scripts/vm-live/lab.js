@@ -6,6 +6,7 @@ const labIcons = {
   PASS:'<circle cx="12" cy="12" r="9"/><path d="m8 12.500 3 3L16.500 9"/>',
   FAIL:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
   going:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  warning:'<path d="M12 4 2.800 19.500h18.400Z"/><path d="M12 10v4.500M12 17v.010"/>',
   none:'<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   computer:'<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.010M7 16.500h.010M11 7.500h6M11 16.500h6"/>'};
 function labIcon(name) {
@@ -89,6 +90,11 @@ function runCard(run) {
 function labChanged() { lab.key = ''; pollLab(); }
 function drawLab(data) {
   const guide = [], rented = data.computers.filter(c => !c.over), old = data.computers.filter(c => c.over);
+  if (data.warnings?.length) {
+    const box = make('section','panel warnings',labIcon('warning'),make('ul','',...data.warnings.map(text => make('li','',text))));
+    box.role = 'alert';
+    guide.push(box);
+  }
   if (data.question) guide.push(make('section','panel ask-lab',make('p','','The lab waits for an answer from you.'),
     act('plain yes','Show the question',() => { history.replaceState(null,'','#agents'); openView('chat'); })));
   if (data.guide) {
