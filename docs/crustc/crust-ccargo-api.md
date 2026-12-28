@@ -359,6 +359,22 @@ integer. The diagnostic covers receivers with a known integer, character or
 boolean type. Floating-point methods and a full system library build remain
 outside this check. No physical hardware was tested.
 
+### CPUID across crates on x86-64
+
+On 28 December 2026, `acargo run --format elf` in the anyOS 0.6.7900 VM
+built `core` 0.1.0 and a separate caller with `ccargo` 0.2.0 and `anyrc`
+0.1.0 ([#2498](https://github.com/brianmayclone/anyos/issues/2498)).
+The caller used `core::arch::x86_64::__cpuid_count` and verified that two
+queries of leaf zero returned the same four nonzero values. It printed
+`OK` and exited successfully using the normal guest linker.
+
+The [Linux x86-64 test](../../tools/anyrc-hosttests/tests/cpuid.rs)
+compared EAX, EBX, ECX and EDX with the host compiler’s CPUID helper for
+leaf/subleaf pairs (0, 0), (7, 0) and (7, 1). It also checked that the
+call preserved all 64 bits of RBX. The host linker required an explicit
+`core::` prefix on the library symbols, added with `objcopy`. The register
+comparison was a host test. No physical anyOS machine was tested.
+
 ### Version Requirements (Cargo-compatible)
 
 | Syntax | Meaning |
