@@ -923,13 +923,13 @@ Decode the base block for display metadata and available modes. Requires a trans
 <a id="driver-gpu-nvidia-ada"></a>
 ### NVIDIA Ada Lovelace inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Separate Nouveau test (#2180, Linux 6.14): on anyOS 0.6.7900 in a VM (22acbee0c433), Nouveau rejected the unresponsive RTX 4000 SFF Ada model (10DE:27B0) with -19. Userspace started and LinuxKPI released the devices. The module returned 0 with no working device. No physical NVIDIA card or rendering was tested in this run.
 
 - **Models** `AD102`, `AD103`, `AD104`, `AD106`, `AD107`, `RTX 40`
 - **Device IDs** `10DE:2684`, `10DE:2685`, `10DE:2689`, `10DE:2702`, `10DE:2703`, `10DE:2704`, `10DE:2705`, `10DE:2709`, `10DE:2717`, `10DE:2757`, `10DE:2782`, `10DE:2783`, `10DE:2786`, `10DE:2788`, `10DE:27A0`, `10DE:27B0`, `10DE:27B1`, `10DE:27B2`, `10DE:27B6`, `10DE:27B7`, `10DE:27B8`, `10DE:27BA`, `10DE:27BB`, `10DE:27E0`, `10DE:27FA`, `10DE:27FB`, `10DE:2803`, `10DE:2805`, `10DE:2808`, `10DE:2820`, `10DE:2822`, `10DE:2860`, `10DE:2882`, `10DE:28A0`, `10DE:28A1`, `10DE:28A3`, `10DE:28E0`, `10DE:28E1`, `10DE:28E3`
 - **License** MIT
 - **Source** [drivers/gpu/nvidia/identity.rs](../drivers/gpu/nvidia/identity.rs)
-- **Evidence** [tests/graphics/gpu_boot.rs](../tests/graphics/gpu_boot.rs), [tests/drivers/nvidia_port.c](../tests/drivers/nvidia_port.c), [tests/graphics/nvidia_picture.sh](../tests/graphics/nvidia_picture.sh)
+- **Evidence** [tests/graphics/gpu_boot.rs](../tests/graphics/gpu_boot.rs), [tests/drivers/nvidia_port.c](../tests/drivers/nvidia_port.c), [tests/graphics/nvidia_picture.sh](../tests/graphics/nvidia_picture.sh), [tests/graphics/nouveau.md](../tests/graphics/nouveau.md), [tests/drivers/dead_card.py](../tests/drivers/dead_card.py)
 
 <a id="driver-gpu-nvidia-ampere"></a>
 ### NVIDIA Ampere inventory

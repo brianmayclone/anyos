@@ -1310,12 +1310,14 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Separate Nouveau test (#2180, Linux 6.14): on anyOS 0.6.7900 in a VM (22acbee0c433), Nouveau rejected the unresponsive RTX 4000 SFF Ada model (10DE:27B0) with -19. Userspace started and LinuxKPI released the devices. The module returned 0 with no working device. No physical NVIDIA card or rendering was tested in this run.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
       "tests/drivers/nvidia_port.c",
-      "tests/graphics/nvidia_picture.sh"
+      "tests/graphics/nvidia_picture.sh",
+      "tests/graphics/nouveau.md",
+      "tests/drivers/dead_card.py"
     ],
     "basis": "anyos",
     "shipped": true,
