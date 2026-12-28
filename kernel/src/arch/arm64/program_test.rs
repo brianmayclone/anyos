@@ -157,8 +157,8 @@ fn round(number: usize, program: &Program) -> Result<(), &'static str> {
     // SAFETY: as in `counters`.
     let vectors = [0, 1, 2, 3].map(|i| unsafe { words.add(i * 8 + 2).read_volatile() });
     if vectors != [0; WORKERS] {
-        crate::serial_println!("[kunit] round {}: changed vector registers {:?}", number, vectors);
-        return Err("a vector register changed");
+        crate::serial_println!("[kunit] round {}: changed vector registers or clock {:?}", number, vectors);
+        return Err("a vector register changed or the clock is wrong");
     }
     Ok(())
 }
