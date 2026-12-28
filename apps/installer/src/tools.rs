@@ -17,6 +17,25 @@ pub fn startup() -> String {
         .replace('\0', "")
 }
 
+/// The start and everything since then. The kernel keeps only the newest part,
+/// and a touchpad reports after the installer has started.
+fn whole_log() -> String {
+    let mut log = app().startup_log.clone();
+    let live = startup();
+    let tail = log.char_indices().rev().nth(200).map_or(0, |(i, _)| i);
+    match live.rfind(&log[tail..]) {
+        Some(at) => {
+            let end = at + log.len() - tail;
+            log.push_str(&live[end..]);
+        }
+        None => {
+            log.push_str("\n…\n");
+            log.push_str(&live);
+        }
+    }
+    log
+}
+
 /// The newest lines of the startup log that contain one of `markers`, each once
 pub fn log_lines(markers: &[&str], limit: usize) -> anyos_std::Vec<String> {
     let live = startup();
@@ -161,7 +180,7 @@ pub fn show(id: u32) {
         return;
     }
     let (title, text) = match id {
-        3 => ("Startup log", app().startup_log.clone()),
+        3 => ("Startup log", whole_log()),
         5 => ("System overview", system()),
         6 => ("Drives and partitions", drives()),
         _ => return,
@@ -185,4 +204,11 @@ pub fn show(id: u32) {
     });
     area.set_cursor(0);
     win.add(&area);
+    area.focus();
+    let id = win.clone();
+    win.on_key_down(move |key| {
+        if key.keycode == ui::KEY_ESCAPE {
+            id.destroy();
+        }
+    });
 }

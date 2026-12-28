@@ -513,6 +513,15 @@ impl InstallerApp {
             app().log_win = None;
             app().log_textarea = None;
         });
+        w.on_key_down(|key| {
+            if key.keycode == ui::KEY_ESCAPE {
+                app().log_textarea = None;
+                if let Some(w) = app().log_win.take() {
+                    w.destroy();
+                }
+            }
+        });
+        ta.focus();
         self.log_textarea = Some(ta);
         self.log_win = Some(w);
     }
@@ -528,12 +537,12 @@ fn install_menu(id: u32) {
     let menu = ui::MenuBar::set(
         id,
         ui::MenuBarBuilder::new()
-            .menu("Installation")
+            .menu_by_letter(t("Installation"))
             .item(1, t("Details"), 0)
             .separator()
             .item(2, t("Quit"), 0)
             .end_menu()
-            .menu(t("Tools"))
+            .menu_by_letter(t("Tools"))
             .item(5, t("System overview"), 0)
             .item(7, t("Keyboard and touchpad"), 0)
             .item(4, t("Device Manager"), 0)
@@ -592,6 +601,7 @@ fn main() {
     a.show_log.on_click(|_| app().show_log());
     a.win.on_key_down(|key| {
         if input_check::testing() {
+            input_check::key(key.keycode);
             return;
         }
         let a = app();

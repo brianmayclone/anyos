@@ -1613,6 +1613,16 @@ impl Desktop {
                 return;
             }
 
+            // Alt and the underlined letter of a menu open it. Only programs
+            // that ask for it have such letters, the others keep the keys.
+            if alt && !ctrl && self.menubar_effective_visible() {
+                let menu = char::from_u32(chr).and_then(|c| self.menu_bar.menu_of_letter(c));
+                if let Some(menu) = menu {
+                    self.open_menu_with_keys(menu);
+                    return;
+                }
+            }
+
             // Keyboard navigation for open dropdown menus
             if self.menu_bar.is_dropdown_open() {
                 match key_code {
@@ -2057,6 +2067,24 @@ impl Desktop {
             self.compositor
                 .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
         }
+    }
+
+    /// Open a menu and highlight its first item, or close it if it is open.
+    fn open_menu_with_keys(&mut self, menu_idx: usize) {
+        // An open list of the program closes when it loses the focus.
+        if let Some(parent) = self.popup_parent {
+            self.focus_window(parent);
+        }
+        let open = self.menu_bar.open_dropdown.as_ref().is_some_and(|dd| dd.menu_idx == menu_idx);
+        self.menu_bar.close_dropdown_with_compositor(&mut self.compositor);
+        if !open {
+            let owner = self.menu_bar.active_window_id.unwrap_or(0);
+            self.menu_bar.open_menu(menu_idx, owner, &mut self.compositor);
+            self.menu_bar.select_item(Some(0), &mut self.compositor);
+        }
+        self.draw_menubar();
+        self.compositor
+            .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
     }
 
     /// Navigate down in the open dropdown menu.

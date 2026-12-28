@@ -107,6 +107,13 @@ impl MenuBarBuilder {
         }
     }
 
+    /// A menu that Alt and the first letter of its title also open. The letter
+    /// is underlined. The program no longer gets these keys, so leave it out
+    /// where text fields or terminals need them.
+    pub fn menu_by_letter(self, title: &str) -> MenuBuilder {
+        self.menu(&alloc::format!("{title}\t"))
+    }
+
     pub fn build(&mut self) -> &[u8] {
         let nm = self.num_menus as u32;
         self.buf[self.num_menus_offset..self.num_menus_offset + 4]

@@ -171,8 +171,8 @@ Command replies are polled before the kernel unmasks the input IRQs. Native
 set 1 without controller translation is unverified. Without an AT path,
 K requests the bounded standard probe. Both modes leave I²C enabled.
 
-Try Enter on the internal keyboard after Setup appears. Use a USB mouse
-to open **Tools → System overview**. IRQ1, poll and data show activity
+Try Enter on the internal keyboard after Setup appears. Open
+**Tools → System overview** with Alt+T and the arrow keys, or with a mouse. IRQ1, poll and data show activity
 since boot. **key in Setup** indicates a PS/2 make byte after startup.
 **port64** shows the most recent controller status byte. No key values
 are recorded. **AML region** and **AML attach** identify blocked regions.

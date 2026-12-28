@@ -68,6 +68,22 @@ fn large_menus_arrive_whole() {
 }
 
 #[test]
+fn only_marked_menus_open_by_their_letter() {
+    let mut menu = MenuBarBuilder::new()
+        .menu("Tab").item(1, "a", 0).end_menu()
+        .menu_by_letter("Tools").item(2, "b", 0).end_menu()
+        .menu_by_letter("Öffnen").item(3, "c", 0).end_menu()
+        .menu_by_letter("").item(4, "d", 0).end_menu();
+    let def = MenuBarDef::parse(menu.build()).unwrap();
+    let titles: Vec<_> = def.menus.iter().map(|m| m.title.as_str()).collect();
+    assert_eq!(titles, ["Tab", "Tools", "Öffnen", ""]);
+    let found = |c| def.menu_of_letter(c);
+    assert_eq!((found('t'), found('T')), (Some(1), Some(1)));
+    assert_eq!((found('ö'), found('Ö')), (Some(2), Some(2)));
+    assert_eq!((found('x'), found('\0'), found('\t')), (None, None, None));
+}
+
+#[test]
 fn long_texts_end_at_a_whole_character() {
     for shift in 0..4 {
         let text = "x".repeat(shift) + &"ü€".repeat(100);

@@ -135,6 +135,15 @@ pub fn testing() -> bool {
     CHECK.0.borrow().as_ref().is_some_and(|c| c.open && c.asked)
 }
 
+/// Tab stays on this page, and Escape leaves it.
+pub fn key(code: u32) {
+    if code == ui::KEY_ESCAPE {
+        hide();
+    } else if let Some(c) = CHECK.0.borrow().as_ref() {
+        c.close.focus();
+    }
+}
+
 /// From the menu, for example with a USB mouse
 pub fn open() {
     let Some(flags) = flags() else { return };
@@ -215,6 +224,9 @@ impl Check {
         self.arrange();
         self.update(flags);
         self.page.set_visible(true);
+        if asked {
+            self.close.focus();
+        }
     }
 
     fn update(&mut self, flags: u32) {

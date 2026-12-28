@@ -111,6 +111,11 @@ impl MenuBar {
             .any(|item| item.keys() == Some(keys))
     }
 
+    /// The visible menu that Alt and this character open.
+    pub fn menu_of_letter(&self, typed: char) -> Option<usize> {
+        self.active_def().filter(|_| !self.dialog)?.menu_of_letter(typed)
+    }
+
     // ── Menu Registration ────────────────────────────────────────────────
 
     /// Register/update menu bar for a window.
@@ -136,6 +141,7 @@ impl MenuBar {
                 0,
                 Menu {
                     title: String::from(app_name),
+                    by_letter: false,
                     items: Vec::new(),
                 },
             ),

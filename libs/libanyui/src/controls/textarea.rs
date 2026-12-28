@@ -717,6 +717,32 @@ impl Control for TextArea {
             return EventResponse::CONSUMED;
         }
 
+        let page = matches!(keycode, KEY_PAGE_UP | KEY_PAGE_DOWN) && !self.single_line();
+        if page || ctrl && matches!(keycode, KEY_HOME | KEY_END) {
+            if page {
+                let lh = self.line_height().max(1);
+                let step = (self.text_base.base.h as i32 / lh - 2).max(1);
+                let (line, col) = self.pos_to_line_col(self.cursor_pos);
+                let last = self.line_count().saturating_sub(1);
+                let (line, move_by) = if keycode == KEY_PAGE_UP {
+                    (line.saturating_sub(step as usize), -step)
+                } else {
+                    ((line + step as usize).min(last), step)
+                };
+                self.cursor_pos = self.line_col_to_pos(line, col);
+                // The text moves too, not only the cursor within the view.
+                self.scroll_y = (self.scroll_y + move_by * lh).clamp(0, self.max_scroll());
+            } else {
+                self.cursor_pos = if keycode == KEY_HOME { 0 } else { self.text_base.text.len() };
+            }
+            if !shift {
+                self.sel_anchor = self.cursor_pos;
+            }
+            self.ensure_cursor_visible();
+            self.text_base.base.mark_dirty();
+            return EventResponse::CONSUMED;
+        }
+
         if shift
             && matches!(
                 keycode,

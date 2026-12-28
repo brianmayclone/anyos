@@ -45,6 +45,22 @@ impl MenuBar {
                 color_menubar_text(),
                 &layout.caption,
             );
+
+            // The letter that opens the menu together with Alt
+            let menu = self.active_def().and_then(|def| def.menus.get(layout.menu_idx));
+            if let Some(c) = menu.and_then(|menu| menu.letter()).filter(|c| layout.caption.starts_with(*c)) {
+                let letter = &layout.caption[..c.len_utf8()];
+                let (w, h) = anyos_std::ui::window::font_measure(font, scaled_font_size(), letter);
+                let thick = scale(1).max(1);
+                let y = ty + h.saturating_sub(thick) as i32;
+                for y in y..(y + thick as i32).min(height as i32) {
+                    let row = y as usize * stride as usize;
+                    let line = row + tx.max(0) as usize..row + (tx + w as i32).clamp(0, stride as i32) as usize;
+                    if let Some(line) = pixels.get_mut(line) {
+                        line.fill(color_menubar_text());
+                    }
+                }
+            }
         }
     }
 

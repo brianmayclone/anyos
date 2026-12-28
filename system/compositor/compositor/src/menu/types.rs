@@ -165,6 +165,9 @@ impl MenuItem {
 
 pub struct Menu {
     pub title: String,
+    /// Alt and the first letter of the title open the menu. The program asks
+    /// for it with a tab after the title.
+    pub by_letter: bool,
     pub items: Vec<MenuItem>,
 }
 
@@ -178,7 +181,20 @@ pub struct MenuBarDef {
     pub supplied: Vec<(u32, &'static str)>,
 }
 
+impl Menu {
+    pub fn letter(&self) -> Option<char> {
+        self.title.chars().next().filter(|c| self.by_letter && c.is_alphabetic())
+    }
+}
+
 impl MenuBarDef {
+    /// The menu that Alt and this character open.
+    pub fn menu_of_letter(&self, typed: char) -> Option<usize> {
+        self.menus.iter().position(|menu| {
+            menu.letter().is_some_and(|c| c.to_lowercase().eq(typed.to_lowercase()))
+        })
+    }
+
     pub fn new(menus: Vec<Menu>) -> Self {
         MenuBarDef { menus, follows_title: false, names_program: false, supplied: Vec::new() }
     }
@@ -350,7 +366,8 @@ impl MenuBarDef {
             }
 
             menus.push(Menu {
-                title: String::from(title),
+                title: String::from(title.trim_end_matches('\t')),
+                by_letter: title.ends_with('\t'),
                 items,
             });
         }
