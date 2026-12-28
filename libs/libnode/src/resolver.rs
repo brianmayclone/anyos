@@ -74,6 +74,11 @@ impl ModuleResolver {
     }
 
     fn load_as_file_or_directory(&self, base: &str, id: &str) -> Option<ResolvedModule> {
+        self.load_as_file(base, id)
+            .or_else(|| self.load_directory(base, id))
+    }
+
+    fn load_as_file(&self, base: &str, id: &str) -> Option<ResolvedModule> {
         if let Some(module) = load_file(base, id) {
             return Some(module);
         }
@@ -83,7 +88,7 @@ impl ModuleResolver {
         if let Some(module) = load_file(&format!("{}.json", base), id) {
             return Some(module);
         }
-        self.load_directory(base, id)
+        None
     }
 
     fn load_directory(&self, dir: &str, id: &str) -> Option<ResolvedModule> {
@@ -91,103 +96,16 @@ impl ModuleResolver {
         if let Ok(package) = anyos_std::fs::read_to_string(&package_json) {
             if let Some(entry) = package_entry(&package) {
                 let entry_path = join_path(dir, &entry);
-                if let Some(module) = self.load_as_file_or_directory(&entry_path, id) {
+                if let Some(module) = self
+                    .load_as_file(&entry_path, id)
+                    .or_else(|| load_index(&entry_path, id))
+                {
                     return Some(module);
                 }
             }
         }
-        load_file(&join_path(dir, "index.js"), id)
-            .or_else(|| load_file(&join_path(dir, "index.json"), id))
+        load_index(dir, id)
     }
-}
-
-pub fn find_require_specifiers(source: &str) -> Vec<String> {
-    let bytes = source.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 8 <= bytes.len() {
-        if bytes[i] == b'\'' || bytes[i] == b'"' || bytes[i] == b'`' {
-            let quote = bytes[i];
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if &bytes[i..i + 7] == b"require" {
-            let before_ok = i == 0
-                || !(bytes[i - 1].is_ascii_alphanumeric()
-                    || bytes[i - 1] == b'_'
-                    || bytes[i - 1] == b'$');
-            if !before_ok {
-                i += 1;
-                continue;
-            }
-            let mut j = i + 7;
-            let after_ok = j >= bytes.len()
-                || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'$');
-            if !after_ok {
-                i += 1;
-                continue;
-            }
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if j + 8 <= bytes.len() && &bytes[j..j + 8] == b".resolve" {
-                j += 8;
-                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-            }
-            if j < bytes.len() && bytes[j] == b'(' {
-                j += 1;
-                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                if j < bytes.len() && (bytes[j] == b'\'' || bytes[j] == b'"') {
-                    let quote = bytes[j];
-                    j += 1;
-                    let start = j;
-                    while j < bytes.len() && bytes[j] != quote {
-                        if bytes[j] == b'\\' {
-                            j += 1;
-                        }
-                        j += 1;
-                    }
-                    if j <= bytes.len() {
-                        if let Ok(specifier) = core::str::from_utf8(&bytes[start..j]) {
-                            out.push(String::from(specifier));
-                        }
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    out
 }
 
 pub fn dirname(path: &str) -> String {
@@ -266,6 +184,7 @@ pub fn core_module_canonical_name(specifier: &str) -> Option<&'static str> {
         "child_process" | "node:child_process" => Some("child_process"),
         "constants" | "node:constants" => Some("constants"),
         "crypto" | "node:crypto" => Some("crypto"),
+        "diagnostics_channel" | "node:diagnostics_channel" => Some("diagnostics_channel"),
         "dns" | "node:dns" => Some("dns"),
         "dns/promises" | "node:dns/promises" => Some("dns/promises"),
         "events" | "node:events" => Some("events"),
@@ -332,7 +251,18 @@ fn is_relative_or_absolute(specifier: &str) -> bool {
     specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/')
 }
 
+fn load_index(dir: &str, id: &str) -> Option<ResolvedModule> {
+    load_file(&join_path(dir, "index.js"), id)
+        .or_else(|| load_file(&join_path(dir, "index.json"), id))
+}
+
 fn load_file(path: &str, id: &str) -> Option<ResolvedModule> {
+    // Opening a directory on anyOS may succeed and read as zero bytes.
+    // A real zero-length JavaScript file is still a valid module.
+    let mut stat = [0; 7];
+    if anyos_std::fs::stat(path, &mut stat) != 0 || stat[0] != 0 {
+        return None;
+    }
     let source = anyos_std::fs::read_to_string(path).ok()?;
     let kind = if path.ends_with(".json") {
         ModuleKind::Json
@@ -369,21 +299,6 @@ fn json_string_field(source: &str, field: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn scans_literal_requires() {
-        let specs = find_require_specifiers(
-            "const x = require('./x'); require(\"pkg\"); require.resolve('./r')",
-        );
-        assert_eq!(
-            specs,
-            vec![
-                String::from("./x"),
-                String::from("pkg"),
-                String::from("./r")
-            ]
-        );
-    }
 
     #[test]
     fn normalizes_paths() {

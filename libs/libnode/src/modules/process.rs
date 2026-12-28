@@ -32,6 +32,7 @@ pub fn module(options: &NodeOptions) -> JsValue {
     process.set(String::from("binding"), native_fn("binding", binding));
     process.set(String::from("nextTick"), native_fn("nextTick", next_tick));
     process.set(String::from("env"), env_object());
+    process.set(String::from("stderr"), super::tty::for_fd(2.0));
     process.set(String::from("argv"), string_array(&options.argv));
     process.set(String::from("execArgv"), string_array(&options.exec_argv));
     process.set(
