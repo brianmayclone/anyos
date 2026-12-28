@@ -136,3 +136,14 @@ fn optical_drives_may_report_a_disc_but_not_miss_one() {
     assert_eq!(sense(3, 0x11, 0), Sense::Fail); // scratched
     assert_eq!(judge(&[0; 18]), Sense::Fail);
 }
+
+#[test]
+fn a_device_fault_alone_is_a_failure_on_every_port() {
+    assert!(!media::failed(0x50) && !media::failed(0x40));
+    // Error, device fault, both, and a controller that is gone
+    assert!([0x51, 0x70, 0x71, u32::MAX].iter().all(|&tfd| media::failed(tfd)));
+    // The first port once looked at the error bit alone.
+    let driver = include_str!("../drivers/storage/ahci/mod.rs");
+    assert!(!driver.contains("tfd & 0x01"));
+    assert_eq!(driver.matches("media::failed(tfd)").count(), 4);
+}

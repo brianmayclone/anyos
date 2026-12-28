@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows drivers, such as those for Wi-Fi, start on more computers:** Some firmware leaves its memory protection for devices switched on. anyOS now switches it off in an orderly way instead of refusing the driver, and Device Manager names the exact reason if something is still in the way.
 - **Network cables on Intel adapters (I217, I218, I219):** anyOS refused an adapter that the firmware had left running, for example after an attempt to start over the network, or that offers remote management (Intel AMT), as in many business computers. It now takes such an adapter over as Linux does. This was checked on a real computer with an I219.
 - **The computer answers over the network at once, also while nothing is going on.** With some adapters, such as Intel I219, a frame that arrived waited until a program on the computer used the network. On a real computer a ping from outside took up to 15 seconds.
+- **A failing SATA drive is noticed.** If the first drive reported a device fault, anyOS took what it was writing for saved. Now programs get an error.
 - Computers without UEFI can start anyOS from a drive that is not the first one.
 - **Networks that consist of one address work**, as many rented servers have them. Until now anyOS sent no questions to the name server there, so that no web page opened.
 - The system log now also contains what the kernel printed before the log service started.
