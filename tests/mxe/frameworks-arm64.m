@@ -929,6 +929,48 @@ static int editorInput(void) {
 - (void)submit:(id)sender { self.calls++; }
 @end
 
+// Let the native field consume Ctrl+C. No focus change, further key-down
+// or copy from the AppKit side should be necessary to read the result.
+static int fieldSync(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 100)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 32, 280, 36)];
+    [window.contentView addSubview:field];
+    window.initialFirstResponder = field;
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 160, NSMidY(screen) + 78)];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    int result = 0;
+    for (NSString *sample in @[@"Sample", @"ΩMünchen 🎹終", @"cut ß"]) {
+        BOOL cut = [sample hasPrefix:@"cut "];
+        field.stringValue = sample;
+        [board clearContents];
+        NSInteger before = board.changeCount;
+        const char *label = cut ? "cut" : [sample isEqual:@"Sample"] ? "ascii" : "unicode";
+        printf("field sync %s ready\n", label);
+        fflush(stdout);
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:5];
+        while ((board.changeCount == before || (cut && field.stringValue.length)) && end.timeIntervalSinceNow > 0) {
+            NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                untilDate:[NSDate dateWithTimeIntervalSinceNow:.05] inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event) [NSApp sendEvent:event];
+        }
+        BOOL valid = board.changeCount > before && [field.stringValue isEqual:(cut ? @"" : sample)] &&
+            [[board stringForType:NSPasteboardTypeString] isEqual:sample] &&
+            [[board dataForType:NSPasteboardTypeString] isEqual:[sample dataUsingEncoding:NSUTF8StringEncoding]];
+        if (!valid) result = 235;
+        printf("field sync %s %s\n", label, valid ? "ok" : "missing");
+        fflush(stdout);
+    }
+    [board clearContents];
+    [window close];
+    return result;
+}
+
 static int fieldPaste(void) {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 100)
@@ -1178,6 +1220,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "sort-input")) result = sortInput(NO);
         if (!strcmp(argv[1], "outline-sort")) result = sortInput(YES);
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
+        if (!strcmp(argv[1], "field-sync")) result = fieldSync();
         if (!strcmp(argv[1], "field-paste")) result = fieldPaste();
         if (!strcmp(argv[1], "paste-windows")) result = pasteWindows();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();

@@ -8,6 +8,7 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case field-sync with --kernel for native field to NSPasteboard synchronization.
 Use --case field-paste with --kernel for Unicode replacement and undo before Enter.
 Use --case paste-windows with --kernel for a guest clipboard round trip.
 Use --case tab-drop with --kernel for a drop inside one tabbed window.
@@ -362,6 +363,24 @@ def sort_input(guest, tree=False, typing=False):
     print(f"PASS guest {case} keyboard selection, cell editing, undo and redo", flush=True)
 
 
+def field_sync(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe field-sync")
+    for label in (b"ascii", b"unicode", b"cut"):
+        guest.wait(b"field sync " + label + b" ready", 40)
+        time.sleep(.6)
+        guest.key("ctrl-a")
+        time.sleep(.25)
+        guest.key("ctrl-x" if label == b"cut" else "ctrl-c")
+        result = guest.wait(b"field sync " + label + rb" (ok|missing)", 12)
+        if b"missing" in result:
+            raise RuntimeError(f"NSPasteboard failed for {label.decode()}")
+    if b"PASS field-sync" not in guest.wait(guest.done, 20):
+        raise RuntimeError("native field copy did not reach NSPasteboard")
+    print("PASS guest native field copy and cut to NSPasteboard, ASCII and Unicode", flush=True)
+
+
 def field_paste(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
@@ -426,6 +445,7 @@ def paste_windows(guest):
 
 
 GUEST_CASES = {"paste-windows": paste_windows,
+               "field-sync": field_sync,
                "field-paste": field_paste,
                "cell-typing": lambda guest: sort_input(guest, typing=True),
                "large-input": large_input,
