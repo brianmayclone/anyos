@@ -617,6 +617,33 @@ the error value and match count, without checking the returned names.
 This isolated result does not establish the cause
 of the [intermittent game error](https://github.com/brianmayclone/anyos/issues/2561).
 
+### CRT search exports by architecture
+
+On 29 December 2026 the [lookup probe](../../tests/compat/windows_crt_search_exports.c)
+ran on a clean anyOS 0.6.8213 guest at `74d217130575` with four CPUs and
+4 GiB of RAM (#2578). Both widths found all three kernel32 controls
+`FindFirstFileW`, `FindNextFileW` and `FindClose`.
+
+| Index | DLL | PE32 load | PE32 addresses | PE32+ load | PE32+ addresses |
+| --- | --- | --- | --- | --- | --- |
+| 0 | `ucrtbase.dll` | yes | 000000000 | yes | 111111111 |
+| 1 | `msvcrt.dll` | yes | 000000000 | yes | 111111111 |
+| 2 | `api-ms-win-crt-filesystem-l1-1-0.dll` | error 126 | skipped | yes | 111111111 |
+
+Each `CRTLOOKUP` row records the index, load flag and nine address flags in order.
+They cover `_wfindfirst64`, `_wfindnext64`, `_findclose`, `_findfirst64`,
+`_findnext64`, `_wfindfirst64i32`, `_wfindnext64i32`, `_findfirst64i32` and
+`_findnext64i32`. A one means `GetProcAddress` returned a nonzero address.
+When loading fails the flags stay zero and the probe skips all nine calls.
+The probe never calls a returned function.
+
+Build with `bash tests/compat/build-pe-crt-search-exports.sh exports32.exe exports64.exe`.
+Place both files in the guest's `/System/bin`, run `wxe setup`, then run each
+with `wxe run /System/bin/exports32.exe` and `wxe run /System/bin/exports64.exe`.
+The PE32 exit was 35 (1 and 2 for missing names, 32 for the failed load).
+PE32+ exited 0. The combined check failed. The Win64 search fixes in #2562
+and #2574 have separate functional tests.
+
 ### Two threads and directory search errors
 
 On 28 December 2026 two workers on the same offline 4 GiB guest

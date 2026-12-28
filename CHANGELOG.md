@@ -32,6 +32,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The [Windows fullscreen test](docs/wxe/directx.md#fullscreen-mode-changes) now requests a display mode change when creating and resizing the swap chain (#2437).
 
+- A [CRT lookup test](docs/wxe/dlls.md#crt-search-exports-by-architecture) records missing PE32 search exports and checks the same names on Win64 (#2578).
+
 - [Win64 file searches](docs/wxe/dlls.md#win64-search-handles-after-close) now preserve `EINVAL` when advancing a closed or invalid search handle. Normal search end still reports `ENOENT`. Tests cover the CRT API sets and direct UCRT and MSVCRT imports (#2574).
 
 - [Win64 file searches](docs/wxe/dlls.md#two-threads-and-directory-search-errors) now set `ENOENT` when no file matches or a search ends. Each Win64 thread has its own `errno` (#2562). A [two-thread test](docs/wxe/dlls.md#math-errors-during-a-win64-file-search) checks that a math error in one thread leaves a file search in the other unaffected.
