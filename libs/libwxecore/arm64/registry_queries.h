@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: MIT
-// Persistent keys use the same cursor cache and inventory as PE32+. Return
+// Both hives use the same cursor cache and inventory as PE32+. Return
 // Win32 lengths directly, without constructing temporary NT buffers.
+extern int GetFileAttributesExW(const Unit *, unsigned, void *);
 static long describe_key(Handle h, Inventory *inv) {
     Key key;
     long err = root_id(h) ? resolve(h, NULL, ACCESS_QUERY, 0, &key, NULL) : lookup(h, &key);
     if (err) return err;
     if (!(key.access & ACCESS_QUERY)) return DENIED;
-    StoreFound entry;
-    if (!store_find(key.path, &entry)) return GetLastError();
-    copy(inv->written, entry.written, 8);
+    if (key.temporary) {
+        // WIN32_FILE_ATTRIBUTE_DATA matches the prefix of WIN32_FIND_DATAW.
+        FindData entry;
+        if (!GetFileAttributesExW(key.path, 0, &entry)) return GetLastError();
+        copy(inv->written, entry.written, 8);
+    } else {
+        StoreFound entry;
+        if (!store_find(key.path, &entry)) return GetLastError();
+        copy(inv->written, entry.written, 8);
+    }
     return inventory(&key, inv, NULL);
 }
 

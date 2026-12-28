@@ -40,6 +40,16 @@ def registry_support(src):
         section(registry, 'static int value_filter(', '// No path to a value'),
         section(store, 'enum { STORE_FIND', '// ---- The calls'),
         '#include "registry_volatile.h"',
+        section(registry, 'static int staging_file(', '#include "registry_security.h"'),
+        # Use the same RAM-hive record format and atomic replace as PE32+.
+        'static int volatile_put(const Key *key, unsigned kind, const void *data, unsigned n) {',
+        '    int err;',
+        section(registry, '    Unit temp[260];', '\n}').replace('&key, temp', 'key, temp').replace('key.path', 'key->path'),
+        '}',
+        'static int volatile_get(const Key *key, unsigned *type, void *data, unsigned *bytes) {',
+        '    int err = 0;',
+        section(registry, '    Handle file = CreateFileW(key.path, 0x80000000u', '\n}').replace('key.path', 'key->path'),
+        '}',
         section(registry, 'static int directory(', '// HKLM').replace(' || in_app(path)', ''),
     )).replace('"pause"', '"yield"')
 

@@ -21,3 +21,11 @@ static int key_rmdir(const Unit *path) {
     StoreCall call = {.op = STORE_REMOVE};
     return store_call(&call, path) != ~0u;
 }
+extern unsigned GetCurrentProcessId(void);
+extern Handle CreateFileW(const Unit *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
+extern int ReadFile(Handle, void *, unsigned, unsigned *, void *);
+extern int WriteFile(Handle, const void *, unsigned, unsigned *, void *);
+extern int GetFileSizeEx(Handle, uint64_t *);
+extern int CloseHandle(Handle);
+extern int MoveFileExW(const Unit *, const Unit *, unsigned);
+extern unsigned GetTempFileNameW(const Unit *, const Unit *, unsigned, Unit *);

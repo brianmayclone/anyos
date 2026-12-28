@@ -31,8 +31,9 @@ and recursive ownership. It does not exercise interactive popup tracking.
 
 The registry workload creates and reopens volatile subkeys below a
 persistent user key and removes the mixed tree. It also checks 2,000
-persistent values. ARM64 volatile keys use the existing RAM hive. Value
-operations on those volatile handles remain unsupported.
+persistent values. ARM64 volatile keys use the existing RAM hive. The
+registry probe checks replacement, binary and empty default values,
+short buffers, metadata, enumeration and deletion on a volatile handle.
 
 Run each EXE as a separate process. Use real.py for wxe-loopback.exe and image.py --file-dialogs for wxe-pickers.exe. Expect **42** unless the table
 specifies another exit code. The shared Windows probes return zero on success

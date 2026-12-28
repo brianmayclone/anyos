@@ -118,13 +118,11 @@ static long value_path(Key *key, Handle h, const Unit *name, unsigned need) {
     int err = root_id(h) ? resolve(h, NULL, need, 0, key, NULL) : lookup(h, key);
     if (err) return err;
     if (!(key->access & need)) return DENIED;
-    // Never pass a volatile value path to persistent STORE_PUT/GET.
-    if (key->temporary) return UNSUPPORTED;
     if (!name) name = L"";
     unsigned start = length(key->path), n = start;
     const Unit *spelling = name;
     if ((err = component(key->path, &n, &name, 1))) return err;
-    spell(key->path + start + 2, spelling);
+    if (!key->temporary) spell(key->path + start + 2, spelling);
     return 0;
 }
 
@@ -134,6 +132,7 @@ EXPORT long RegSetValueExW(Handle h, const Unit *name, unsigned reserved, unsign
     Key key;
     long err = value_path(&key, h, name, ACCESS_SET);
     if (err) return err;
+    if (key.temporary) return volatile_put(&key, type, data, bytes);
     StoreCall call = {.op = STORE_PUT, .data = {(Handle)&type, (Handle)data}, .size = {4, bytes}};
     if (store_call(&call, key.path) == ~0u) return GetLastError();
     unspell(key.path + ROOT_UNITS);
@@ -147,6 +146,7 @@ EXPORT long RegQueryValueExW(Handle h, const Unit *name, unsigned *reserved, uns
     Key key;
     long err = value_path(&key, h, name, ACCESS_QUERY);
     if (err) return err;
+    if (key.temporary) return volatile_get(&key, type, data, bytes);
     // Read the type and bytes together, so a concurrent write cannot split
     // them. Preserve the caller's data on ERROR_MORE_DATA.
     unsigned cap = data ? *bytes : 0;
@@ -172,6 +172,11 @@ EXPORT long RegDeleteValueW(Handle h, const Unit *name) {
     Key key;
     long err = value_path(&key, h, name, ACCESS_SET);
     if (err) return err;
+    if (key.temporary) {
+        if (!DeleteFileW(key.path)) return GetLastError();
+        changed(key.path, 4);
+        return 0;
+    }
     StoreCall call = {.op = STORE_REMOVE};
     if (store_call(&call, key.path) == ~0u) return GetLastError();
     unspell(key.path + ROOT_UNITS);
