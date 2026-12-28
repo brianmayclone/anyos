@@ -199,6 +199,25 @@ python3 tests/axe/sounds/check.py verify.log 44100-1.m4a
 All five recordings must have increasing timestamps. The mono case requests
 HE-AAC. The encoder writes AAC-LC, so the file must identify the track as LC.
 
+### ISO regression check for Codec2
+
+On anyOS 0.6.7943 in QEMU, opening the first AAC track in Sound test 1
+stopped the process with status 134. Codec2 tried to load the omitted AMR
+decoder while enumerating components. The same file played with `play`.
+
+On a fresh installation of 0.6.7945 in QEMU, the local APK passed both on
+first launch and after a cold start. The emulated audio output contained
+440 Hz on the left and 880 Hz on the right. After the cold start, all five
+files contained AAC-LC and strictly increasing packet timestamps. The tests
+used generated samples and the local administrator account. They do not
+exercise microphone permission or physical recording hardware.
+
+For the build without AMR, AVC and HEVC, compare the installed
+`libcodec2_vndk.so` in both `system/lib64` and
+`apex/com.android.media.swcodec/lib64` with the packaged copies. The latter
+directory must have eight `.so.disabled` markers and neither the marked
+libraries nor their XML entries. Keep the AAC encoder and decoder enabled.
+
 ### Recording decisions for installed apps
 
 Use a fresh installation from the release ISO. Record the ISO checksum,
