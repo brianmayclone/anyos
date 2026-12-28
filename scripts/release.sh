@@ -16,6 +16,8 @@
 #   ANYOS_RELEASE_TOOLS=FILE     a shell file that is read first, for build tools
 #                                outside of /usr
 #   ANYOS_RELEASE_TOOLS_DIR=PATH the folder these tools are in
+#   ANYOS_RELEASE_MODULES=FOLDER further drivers from scripts/build_drm_module.py,
+#                                each NAME.mod with its NAME.licences.txt
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -26,8 +28,12 @@ if [[ ${1:-} == --inside ]]; then
     version=$(python3 scripts/version.py)
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
     echo "Version $version from $(git rev-parse --short=12 HEAD)"
+    modules=()
+    for module in /build/modules/*.mod; do
+        [[ ! -e $module ]] || modules+=("$module")
+    done
     cmake -S . -B build -G Ninja -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf" \
-        -DANYOS_ISO_LXE_BASE=OFF -DANYOS_AXE_RUNTIME=OFF -DANYOS_KUNIT=OFF -DANYOS_DRIVER_MODULES="" \
+        -DANYOS_ISO_LXE_BASE=OFF -DANYOS_AXE_RUNTIME=OFF -DANYOS_KUNIT=OFF -DANYOS_DRIVER_MODULES="$(IFS=";"; echo "${modules[*]}")" \
         -DANYOS_DRIVER_ASSISTANCE=ON -DANYOS_VISIT_DRIVERS=OFF -DANYOS_IMAGE_SIZE_MIB=4096
     cmake --build build --parallel "${ANYOS_JOBS:-8}" --target iso
     python3 scripts/check_built.py build
@@ -39,6 +45,10 @@ if [[ ${1:-} == --inside ]]; then
         share/lxe/vulkan/libvulkan_anyos.so libexec/ntfsresize-bridge \
         Drivers/modules/amdgpu.mod Drivers/modules/amdgpu.licences.txt Drivers/firmware/amdgpu/LICENSE.amdgpu; do
         [[ -s build/sysroot/System/$part ]] || { echo "Missing in the system: $part" >&2; exit 1; }
+    done
+    for module in "${modules[@]}"; do
+        cmp "$module" "build/sysroot/System/Drivers/modules/${module##*/}"
+        cmp "${module%.mod}.licences.txt" "build/sysroot/System/Drivers/modules/$(basename "$module" .mod).licences.txt"
     done
     python3 tests/compat/ntfs_resize_bridge.py build/sysroot/System/libexec/ntfsresize-bridge
     mkdir -p build/ci-tests dist
@@ -71,7 +81,7 @@ if [[ ${1:-} == --inside ]]; then
     exit
 fi
 
-[[ $# -ge 1 && $# -le 2 && $1 != -* ]] || { sed -n '3,21s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+[[ $# -ge 1 && $# -le 2 && $1 != -* ]] || { sed -n '3,23s/^# \{0,1\}//p' "$0" >&2; exit 1; }
 command -v bwrap >/dev/null || { echo "bwrap is missing (package bubblewrap)" >&2; exit 1; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -101,6 +111,10 @@ done
 if [[ -n ${ANYOS_RELEASE_TOOLS:-} ]]; then
     box+=(--ro-bind "$(realpath "$ANYOS_RELEASE_TOOLS")" /build/tools.sh)
     [[ -z ${ANYOS_RELEASE_TOOLS_DIR:-} ]] || box+=(--ro-bind "$ANYOS_RELEASE_TOOLS_DIR" "$ANYOS_RELEASE_TOOLS_DIR")
+fi
+if [[ -n ${ANYOS_RELEASE_MODULES:-} ]]; then
+    ls "$ANYOS_RELEASE_MODULES"/*.mod
+    box+=(--ro-bind "$(realpath "$ANYOS_RELEASE_MODULES")" /build/modules)
 fi
 bwrap "${box[@]}" bash scripts/release.sh --inside
 
