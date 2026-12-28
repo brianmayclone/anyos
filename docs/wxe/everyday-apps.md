@@ -173,14 +173,19 @@ Both launches ended with status 0.
 
 #### Display updates during flight
 
-A separate run used four virtual CPUs, 4 GiB of RAM and the same WXE
-build without VirGL. QEMU traced `virtio_gpu_cmd_res_flush` requests.
-Only rectangles covering the entire 1280 × 800 display counted. The idle
-desktop produced none in six seconds. Three eight-second samples recorded
-34 full-screen requests in the menu, 25 while drifting and 23 after thrust.
-That gives about 4.25 updates per second in the menu and 2.9–3.1 in flight.
-These counts measure guest display requests. They cannot establish how
-many distinct frames the game rendered.
+Two runs used the same saved pilot, WXE build, four virtual CPUs and
+4 GiB of RAM without VirGL. QEMU traced `virtio_gpu_cmd_res_flush`
+requests. Only rectangles covering the entire display counted. Neither
+idle desktop produced a full-screen request in six seconds.
+
+| Display | Main menu | Drifting | After thrust |
+|---|---:|---:|---:|
+| 1280 × 800 | 34 in 8.00 s | 25 in 8.00 s | 23 in 8.00 s |
+| 1024 × 768 | 45 in 8.24 s | 45 in 8.00 s | 45 in 8.00 s |
+
+In flight the guest requested about 2.9–3.1 full-screen updates per second
+at 1280 × 800 and 5.6 at 1024 × 768. These short samples do not establish
+how many distinct frames the game rendered.
 
 #### Missing pilot save identifiers
 
