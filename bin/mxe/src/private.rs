@@ -1,12 +1,21 @@
 //! The folders that MXE keeps for a user, `~/Library` above all. Only the user
 //! may look into them, see `libmxecore::private`.
 use anyos_std::{format, fs, i18n, println, process, sys, String, Vec};
+use core::cell::Cell;
 use libmxecore::private::{self, Files, Found, Keeper, OWN};
 
 /// Below [`OWN`], see [`work`].
 const WORK: &str = "work";
 
-struct Disk;
+/// Looking at many files takes a while. After this time a message tells why the
+/// program does not appear yet.
+const PATIENCE_MS: u32 = 1_000;
+
+#[derive(Default)]
+struct Disk {
+    /// When this began, `None` after the message.
+    since: Cell<Option<u32>>,
+}
 
 fn look(path: &str) -> Option<Found> {
     let mut stat = [0u32; 7];
@@ -16,6 +25,10 @@ fn look(path: &str) -> Option<Found> {
 
 impl Files for Disk {
     fn look(&self, path: &str) -> Option<Found> {
+        if self.since.get().is_some_and(|since| sys::uptime_ms().wrapping_sub(since) > PATIENCE_MS) {
+            self.since.set(None);
+            tell("The folders of your macOS programs are checked once. The app starts afterwards.");
+        }
         look(path)
     }
     fn list(&self, folder: &str) -> Option<Vec<String>> {
@@ -33,13 +46,24 @@ impl Files for Disk {
     }
 }
 
+fn notify(text: &str) {
+    anyos_std::ui::window::show_notification(i18n::t("macOS programs"), text, 0);
+}
+
+fn tell(line: &str) {
+    println!("mxe: {}", line);
+    i18n::init();
+    notify(i18n::t(line));
+}
+
 pub fn home(wanted: Option<String>, user_name: &str) -> String {
-    private::home(&Disk, wanted, user_name, process::getuid())
+    private::home(&Disk::default(), wanted, user_name, process::getuid())
 }
 
 /// Creates what is missing, closes what others could change and tells about it.
 pub fn prepare(home: &str) -> Result<(), String> {
-    let done = private::prepare(&Disk, home, process::getuid())?;
+    let disk = Disk { since: Cell::new(Some(sys::uptime_ms())) };
+    let done = private::prepare(&disk, home, process::getuid())?;
     clean(&format!("{}/{}/{}", home, OWN, WORK));
     for (from, to) in &done.moved {
         println!("mxe: {} belonged to another account and is now {}", from, to);
@@ -63,7 +87,7 @@ pub fn prepare(home: &str) -> Result<(), String> {
             println!("mxe: {}", line);
         }
         let lines: Vec<&str> = lines.into_iter().map(i18n::t).collect();
-        anyos_std::ui::window::show_notification(i18n::t("macOS programs"), &format!("{}: {}", home, lines.join(" ")), 0);
+        notify(&format!("{}: {}", home, lines.join(" ")));
     }
     Ok(())
 }
@@ -71,7 +95,7 @@ pub fn prepare(home: &str) -> Result<(), String> {
 /// A folder of MXE for this user, below [`OWN`]. Nobody else can replace a file in it.
 pub fn folder(home: &str, name: &str) -> Result<String, String> {
     let path = format!("{}/{}/{}", home, OWN, name);
-    Keeper::new(&Disk, home, process::getuid()).close(&path)?;
+    Keeper::new(&Disk::default(), home, process::getuid()).close(&path)?;
     match look(&path) {
         Some(found) if found.folder => Ok(path),
         _ => Err(format!("cannot create the folder: {}", path)),

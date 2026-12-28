@@ -2037,6 +2037,7 @@
   "Not every macOS app works in anyOS yet.": "No lauft nöd jedi macOS-App i anyOS.",
   "Copying to Applications": "Wird nach Programm kopiert",
   "The app has stopped with an error.": "D App isch mit emene Fähler beändet worde.",
+  "The folders of your macOS programs are checked once. The app starts afterwards.": "D Ordner vo dine macOS-Programm werded eimal prüeft. Danach startet d App.",
   "The app was not started.": "D App isch nöd gstartet worde.",
   "other accounts can change this folder and it cannot be protected": "anderi Konte chönd dä Ordner ändere, und er laht sich nöd schütze",
   "this belongs to another account and cannot be moved away": "das ghört emene andere Konto und laht sich nöd verschiebe",

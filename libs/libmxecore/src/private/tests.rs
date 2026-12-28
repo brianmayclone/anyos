@@ -142,7 +142,9 @@ impl Files for Disk {
         let path = self.real(folder);
         let new = self.get(&path).is_none();
         if new {
-            self.all.borrow_mut().insert(path, (Kind::Folder, self.user, 0xFFF));
+            // Where only the owner may delete something, others may only read it.
+            let open = self.get(parent(&path)).is_none_or(|(_, _, mode)| replaceable(mode) || mode == MINE);
+            self.all.borrow_mut().insert(path, (Kind::Folder, self.user, if open { 0xFFF } else { 0xF11 }));
         }
         new
     }
@@ -294,4 +296,15 @@ fn a_user_keeps_what_others_may_read_and_a_foreign_folder_as_it_is() {
     assert_eq!(mode(&disk, "/Users/a/Library/Caches/org.anyos.mxe"), MINE);
     prepare(&disk, "/Users/b", OTHER).unwrap();
     assert_eq!(mode(&disk, "/Users/b"), 0xFFF);
+}
+
+#[test]
+fn new_folders_are_private_also_where_all_accounts_meet() {
+    let disk = Disk::new(OTHER, &[("/Users/Shared", ROOT, 0xFFBB), ("/Users/Shared/me", OTHER, 0xF11)]);
+    prepare(&disk, "/Users/Shared/me", OTHER).unwrap();
+    assert_eq!(mode(&disk, "/Users/Shared/me/Library"), MINE);
+    let disk = Disk::new(ROOT, &[("/Users/Shared", ROOT, 0xFFBB)]);
+    prepare(&disk, "/Users/Shared", ROOT).unwrap();
+    assert_eq!(mode(&disk, "/Users/Shared/Library"), MINE);
+    assert_eq!(mode(&disk, "/Users/Shared"), 0xFFBB);
 }

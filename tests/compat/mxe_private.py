@@ -26,6 +26,7 @@ PROGRAM = "/Users/Shared/mxe/program"
 MARK = "/Users/Shared/mxe/mark.txt"
 PACKAGE = "/Users/Shared/mxe/app.pkg"
 APP = "/Applications/Example.app"
+MANY = "/Users/Shared/mxe/many"
 # A folder in one that others can replace.
 LOOSE = "/Users/Shared/open/home"
 # Folders of the account itself, and what MXE creates in them.
@@ -37,6 +38,7 @@ def main():
     cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
     cli.add_argument("--command", type=Path, required=True, help="mxe command of anyOS")
     cli.add_argument("--program", type=Path, required=True, help="a Mac program without windows, like tests/mxe/quick.c")
+    cli.add_argument("--many", type=Path, help="program of tests/mxe/many.c, to measure the check of a folder with 100,000 files")
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     args = cli.parse_args()
     args.root = args.output.resolve()
@@ -44,10 +46,11 @@ def main():
     mark = args.root / "mark.txt"
     mark.write_text("FROM-ANOTHER-ACCOUNT\n")
     package(args.root / "app.pkg", "Example", args.program.read_bytes(), [])
+    extra = [(args.many.resolve(strict=True), MANY)] if args.many else []
     disk = args.root / "private.qcow2"
     overlay(args.base.resolve(strict=True), disk, [
         (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), BIN + "mxe"),
-        (args.program.resolve(strict=True), PROGRAM), (mark, MARK), (args.root / "app.pkg", PACKAGE)])
+        (args.program.resolve(strict=True), PROGRAM), (mark, MARK), (args.root / "app.pkg", PACKAGE), *extra])
     machine = Machine(args, disk)
     failures = []
 
@@ -195,7 +198,21 @@ def main():
             found, out = rights(work, path)
             expect(found is None, f"{path} was not created", out)
 
-    for uid, step in ((0, before), (1000, account_gets_in), (0, root_starts_a_program), (1000, account_stays_out), (0, nothing_changed)):
+    def large_folder(work):
+        """How long the program does not appear while everything is looked at."""
+        work.guest.command(f"mxe run {MANY} {LIBRARY}/Caches/many 100000", timeout=900)
+        work.guest.command(f"{BIN}chmod 0xFFF {LIBRARY}")
+        times = []
+        for _ in range(2):
+            start = time.monotonic()
+            out = work.guest.command(f"mxe run {PROGRAM}", timeout=300)
+            times.append(time.monotonic() - start)
+            if len(times) == 1:
+                expect(b"are checked once" in out or times[0] < 2, "a long check is announced", out)
+        print(f"100,000 files: {times[0]:.1f} s with the check, {times[1]:.1f} s without", flush=True)
+
+    steps = [(0, before), (1000, account_gets_in), (0, root_starts_a_program), (1000, account_stays_out), (0, nothing_changed)]
+    for uid, step in steps + [(0, large_folder)] * bool(args.many):
         print("==", step.__name__, flush=True)
         machine.use(uid, step)
     if failures:

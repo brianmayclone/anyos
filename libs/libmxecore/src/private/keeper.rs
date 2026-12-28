@@ -84,7 +84,10 @@ impl<'a, F: Files> Keeper<'a, F> {
         // its rights are set, and another start may do the same at this moment.
         for _ in 0..8 {
             let Some(found) = self.files.look(path) else {
-                if !self.files.make(path) && self.files.look(path).is_none() {
+                if self.files.make(path) {
+                    // Whatever rights the system gives: others need not even read it.
+                    self.files.set_mode(path, goal);
+                } else if self.files.look(path).is_none() {
                     // No space, or a medium that cannot be written. The program will tell.
                     return Ok(());
                 }
