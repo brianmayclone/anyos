@@ -11,6 +11,11 @@ root, without a password, so set one before the computer is on a network. Left o
 Android, macOS, speech models and test programs, they only make the transfer
 longer. The driver writes much more than usual into System/logs/system.log.
 
+With --programs ROOT, a directory from linux_root.py, the Linux programs of
+graphics.py run by themselves after the start: buffers of the card, then a picture
+drawn by Mesa's own driver. ROOT takes the place of the Linux programs of anyOS.
+They only test the driver, anyOS has no 3D of its own from that.
+
 These images are for tests and never for others: they skip the start menu.
 """
 import argparse
@@ -21,7 +26,8 @@ import shutil
 import subprocess
 import tempfile
 
-from graphics import ROOT, commit
+from graphics import BUFFERS, LIMIT, PROGRAMS, ROOT, commit
+from module_boot import linux_program
 
 LEFT_OUT = ("System/axe", "System/mxe", "System/Library/Models", "System/var/lxe/rootfs/opt",
             "System/Drivers/modules", "System/Drivers/firmware/amdgpu", "System/users", "Users")
@@ -38,11 +44,23 @@ def loader(work, build, params, module):
     return shutil.copy(target / "x86_64-unknown-uefi/release/anyos-uefi-boot.efi", work / "bootx64.efi")
 
 
+def add_programs(root, linux, driver):
+    """A service that runs the tests once the card is ready"""
+    rootfs = root / "System/var/lxe/rootfs"
+    shutil.rmtree(rootfs, ignore_errors=True)
+    shutil.copytree(linux, rootfs, symlinks=True)
+    linux_program(ROOT / "tests/drivers" / BUFFERS[driver], rootfs / "usr/bin/buffers")
+    linux_program(ROOT / "tests/drivers/run_client.c", rootfs / "usr/bin/run-tests")
+    (rootfs / "commands").write_text("\n".join(["/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *PROGRAMS]) + "\n")
+    (root / "System/etc/svc/graphics-test").write_text("exec=/System/bin/lxe\nargs=/usr/bin/run-tests\nwants=logd,lxed\nafter=logd,lxed\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--driver", choices=TITLES, default="i915")
     parser.add_argument("--screen", default="memory", help="use this connector although no monitor answers there, such as HDMI-A-1")
+    parser.add_argument("--programs", type=Path, metavar="ROOT", help="run the 3D tests, ROOT comes from linux_root.py")
     parser.add_argument("--quiet", action="store_true", help="the driver writes no more than usual")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -67,6 +85,8 @@ def main():
         shutil.copy(module.with_suffix(".licences.txt"), modules)
         for name, text in (("screen", args.screen), ("desktop", "1"), *(() if args.quiet else (("debug", "1"),))):
             (settings / f"linuxkpi-{name}").write_text(text)
+        if args.programs:
+            add_programs(root, args.programs, args.driver)
         (work / "boot.cfg").write_text(f"timeout=3\ndefault=0\n\n[{title}]\nkernel=0\nparams={params}\n")
         common = [build / "buildsystem/mkimage", "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
                   "--image-size", "4096", "--sysroot", root, "--reset"]

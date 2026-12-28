@@ -78,6 +78,13 @@ def compile_template(work):
             ("driver-program", f"file={work / 'demo-test'}"), ("driver-port", f"file={work / 'port'}")]
 
 
+def linux_program(source, target, bits=64):
+    """A program that needs no C library"""
+    subprocess.run(["clang", f"--target={'i386' if bits == 32 else 'x86_64'}-linux-gnu", "-static", "-nostdlib", "-ffreestanding",
+                    "-fno-stack-protector", "-fno-pic", "-O1", "-Wall", "-Wextra", "-Werror",
+                    "-I/usr/include/x86_64-linux-gnu", source, "-o", target], check=True)
+
+
 def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=(), sleep=None, bits=64,
                 live=None):
     sysroot = work / "sysroot"
@@ -99,9 +106,7 @@ def build_image(work, build, modules, files, brightness=None, client=None, root=
                     *(["-DLINUX"] if client else []), ROOT / "tests/drivers" / ("live_console.c" if live else "idle.S"),
                     "-o", console], check=True)
     if client:
-        subprocess.run(["clang", f"--target={'i386' if bits == 32 else 'x86_64'}-linux-gnu", "-static", "-nostdlib", "-ffreestanding",
-                        "-fno-stack-protector", "-fno-pic", "-O1", "-Wall", "-Wextra", "-Werror",
-                        "-I/usr/include/x86_64-linux-gnu", client, "-o", console.parent / "client"], check=True)
+        linux_program(client, console.parent / "client", bits)
     for item in files:
         source, _, target = item.partition("=")
         target = sysroot / target.lstrip("/")
