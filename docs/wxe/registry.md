@@ -63,15 +63,16 @@ This case is separate from restart persistence.
 
 Build both [shared registry probes](../../tests/compat/build-pe-registry-shared.sh).
 In an isolated VM, put them on drive C as `rs64.exe` and `rs32.exe`.
-Run each with its own path as the argument, prefixed with `@`, for
-example `wxe run /system/var/wxe/drive_c/rs64.exe @c:/rs64.exe`.
+Run each twice, passing its own path and then the other executable’s
+path prefixed with `@`. For example, to start a 32-bit child from the
+64-bit parent, run `wxe run /system/var/wxe/drive_c/rs64.exe @c:/rs32.exe`.
 The [probe](../../tests/compat/windows_registry_shared.c) uses
 `HKCU\Software\WxeShared\Cursor`. The parent key remains after the test.
 Use a fresh overlay after an interrupted run.
 
-On the same 0.6.7900 baseline, the parent listed A and B. A child of the
-same architecture deleted the key, recreated it with C and D and exited
-with status 0. Both PE32 and PE32+ parents returned 1001. This means
+On the same 0.6.7900 baseline, the parent listed A and B. The child
+deleted the key, recreated it with C and D and exited with status 0.
+The parent returned 1001 in all four PE32 and PE32+ pairings. This means
 that repeating index 1 on the old handle returned B, then restarting at
 index 0 on that handle returned C. A fresh handle listed C and D.
 The test requires error 1018 for both calls on the old handle.
