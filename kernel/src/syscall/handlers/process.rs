@@ -1073,7 +1073,8 @@ fn activate_instance(tid: u32) {
 
 fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, kind: Stdio) -> u32 {
     let Some(owned_path) = read_user_str_safe(path_ptr).map(String::from) else { return u32::MAX; };
-    let path = owned_path.as_str();
+    let clean = crate::fs::path::of_program(&owned_path);
+    let path = &*clean;
     let args = if args_ptr != 0 {
         unsafe { read_user_str(args_ptr) }
     } else {

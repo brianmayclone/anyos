@@ -12,6 +12,13 @@ pub fn normalize(path: &str) -> String {
     normalize_borrowed(path).into_owned()
 }
 
+/// The path of a program that is started, without `.` and `..`, so that every
+/// check sees the file that really starts. A name without a folder stays as it
+/// is: a program of the current folder must not take its place.
+pub(crate) fn of_program(path: &str) -> Cow<'_, str> {
+    if path.starts_with('/') { normalize_borrowed(path) } else { Cow::Borrowed(path) }
+}
+
 /// Borrow an already canonical path for lookups that do not retain it.
 pub(crate) fn normalize_borrowed(path: &str) -> Cow<'_, str> {
     let absolute = path.starts_with('/');
