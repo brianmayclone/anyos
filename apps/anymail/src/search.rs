@@ -158,6 +158,9 @@ pub(crate) fn tick() {
         crate::refresh_grid();
     }
     if s.queue.is_empty() {
+        if found != 0 {
+            crate::ui::list::update_filter_summary();
+        }
         let t = anyos_std::i18n::t;
         crate::set_status(&format!(
             "{} {} {}",

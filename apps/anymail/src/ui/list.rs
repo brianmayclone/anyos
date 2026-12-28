@@ -413,13 +413,19 @@ pub(crate) fn apply_filters() {
         search::cancel();
     }
 
+    update_filter_summary();
+    refresh_grid();
+}
+
+/// Body matches arrive after the initial header search and change the visible count.
+pub(crate) fn update_filter_summary() {
+    let a = app();
     let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
     let filter_text = anyos_std::i18n::tf(
         "{}   ·   {} shown   ·   {} unread",
-        &[&category_label(category_filter), &a.messages.len(), &unread],
+        &[&category_label(a.category_filter), &a.messages.len(), &unread],
     );
     a.category_summary.set_text(&filter_text);
-    refresh_grid();
 }
 
 pub(crate) fn refresh_grid() {
