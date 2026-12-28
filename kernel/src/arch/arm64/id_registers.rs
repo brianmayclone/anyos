@@ -126,6 +126,7 @@ impl Read {
 }
 
 /// Answer such an instruction of a Linux, Android or macOS program and continue behind it.
+/// Once a debugger can step through programs here, this has to end its step.
 #[cfg(not(test))]
 pub(super) fn answer(frame: &mut super::exceptions::ExceptionFrame, esr: u64) -> bool {
     /// Expected kind of the next jump, which this instruction ends.
