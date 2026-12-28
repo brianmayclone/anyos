@@ -178,7 +178,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `power_off` | `fn power_off(restart: bool) -> !` | Like `shutdown` and `reboot`, but leaves the last picture of the caller on the screen. |
 | `shutdown` | `fn shutdown() -> !` | Power off the system. Requires `CAP_SYSTEM`. Does not return. |
 | `reboot` | `fn reboot() -> !` | Reboot the system. Requires `CAP_SYSTEM`. Does not return. |
-| `sleep_us` | `fn sleep_us(us: u32)` | Sleep for `us` microseconds. For durations >= 1 ms uses scheduler blocking; for sub-ms uses TSC-based busy-wait. |
+| `sleep_us` | `fn sleep_us(us: u32)` | Block for the whole milliseconds. For the remaining microseconds, the kernel busy-waits on x86-64 with a calibrated TSC or yields otherwise. |
 
 ### Thread
 
@@ -236,7 +236,7 @@ pub struct Child {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Get the current time in UTC. Writes `[year_lo, year_hi, month, day, hour, min, sec, 0]`. Use [`timezone`](#timezone----local-time) for a time that people see. |
+| `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Read UTC as `[year_lo, year_hi, month, day, hour, min, sec, ahead]`. Interpret `buf[7] as i8` as the hardware clock offset in 15-minute units. For local display use [`timezone`](#timezone----local-time). |
 | `uptime` | `fn uptime() -> u32` | System uptime in ticks. Divide by `tick_hz()` for seconds. |
 | `tick_hz` | `fn tick_hz() -> u32` | Timer tick frequency (typically 1000 Hz). |
 | `sysinfo` | `fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32` | Command 0 writes memory data, command 1 writes thread entries, command 2 returns CPU count, and commands 4/7 return hardware/NUMA information. Command 9 resolves immutable application identity using a 72-byte buffer: input TID at 0, application ID at 0..64, UID at 64 and capabilities at 68. |
@@ -258,8 +258,8 @@ pub struct Child {
 | `devlist` | `fn devlist(buf: &mut [u8]) -> u32` | List detected devices (64-byte entries). Returns device count. |
 | `get_crash_info` | `fn get_crash_info(tid: u32, buf: &mut [u8]) -> u32` | Retrieve crash report for a terminated thread. Returns bytes written or 0 if none. |
 | `pipe_list` | `fn pipe_list(buf: &mut [u8]) -> u32` | List active pipes (80-byte entries). Returns pipe count. |
-| `set_time` | `fn set_time(buf: &[u8; 8]) -> u32` | Set system date/time via RTC. buf: [year_lo, year_hi, month, day, hour, min, sec, 0]. Returns 0 on success. |
-| `uptime_ms` | `fn uptime_ms() -> u32` | Uptime in milliseconds (TSC-based, sub-ms precision). Wraps at ~49 days. |
+| `set_time` | `fn set_time(buf: &[u8; 8]) -> u32` | Supply UTC in the same format as `time`. For example, `ahead = 4` means the hardware clock runs one hour ahead of UTC. Returns 0 on success or `u32::MAX` on error. See [platform differences](syscalls.md#system-information). |
+| `uptime_ms` | `fn uptime_ms() -> u32` | Elapsed time in whole milliseconds. Use `end.wrapping_sub(start)` for intervals shorter than one counter cycle (about 49.7 days). |
 | `get_hostname` | `fn get_hostname(buf: &mut [u8]) -> u32` | Get system hostname. Returns bytes written or `u32::MAX`. |
 | `set_hostname` | `fn set_hostname(name: &str) -> u32` | Set system hostname (max 63 bytes). Returns 0 on success. |
 
@@ -334,7 +334,7 @@ The system clock and all stored times are UTC. A program that shows a time, or a
 | `now() -> DateTime` | Current date and time in the zone of this computer |
 | `now_utc() -> i64` | Seconds since 1970 |
 | `local(utc: i64) -> DateTime` | A stored time, for example of a file, as people see it |
-| `local_time(buf: &mut [u8; 8]) -> u32` | Same record as `sys::time`, in local time |
+| `local_time(buf: &mut [u8; 8]) -> u32` | Convert UTC to local time and set the last byte to zero on successful conversion |
 | `system() -> Zone`, `system_id() -> String` | The chosen zone and its name, such as `Europe/Berlin` |
 | `system_line() -> String` | Name, tab and POSIX rule of the chosen zone, for programs with their own time zone code |
 | `set_system(line: &str) -> bool` | Choose a zone by its line in `/System/timezones.tsv` |

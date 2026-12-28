@@ -410,15 +410,21 @@ by a little-endian ticket and UID, and 6 to reply. Failure returns
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 30 | `time` | buf_ptr (8 bytes) | 0 | Get the time in UTC: [year_lo, year_hi, month, day, hour, min, sec, ahead]. `ahead` (i8) is how many quarters of an hour the hardware clock is ahead of UTC |
-| 31 | `uptime` | — | ticks | System uptime in PIT ticks |
+| 30 | `time` | buf_ptr (8 bytes) | 0 or 0xFFFFFFFF | Write UTC as `[year_lo, year_hi, month, day, hour, min, sec, ahead]`. The signed byte `ahead` gives the hardware clock offset from UTC in 15-minute units. A null pointer succeeds without writing. |
+| 31 | `uptime` | — | ticks (u32) | Read the timer tick count. Divide by `tick_hz` to convert ticks to seconds. |
 | 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a hardware record. Commands 7 and 8 report NUMA and unmatched PCI types. Command 9 accepts a TID in the first four bytes of a 72-byte buffer and writes its immutable 64-byte application ID, UID at offset 64 and capability mask at offset 68; unknown TIDs return `u32::MAX`. Command 10 returns 1 for a caller whose direct, live parent is the protected system AI executable with the same UID and 0 otherwise. On x86-64, 11 returns USB media modes, 12 returns [ACPI power sources](../tests/power/README.md), and 13 returns up to 256 default USB interfaces depending on buffer size. Command 21 requires setup mode and system access on x86-64. Bits 0–6 report PS/2 polling, keyboard data, invalid status, discarded AUX, IRQ1 activity, keyboard enabled and AUX enabled. Bit 7 reports a keyboard make byte since the first query. Bits 19–21 report that an I²C touchpad was found, is ready and has moved the pointer, bits 22 and 23 a USB keyboard and a USB pointer, and bit 24 a key or movement from any device since the first query. Command 22 writes the commit the kernel was built from in hexadecimal, followed by `+` and a checksum when its sources were changed, and returns the length, or 0 when it is unknown. Command 20 returns the USB inventory revision without writing a buffer. Compare revisions for equality only. Command 24 counts as activity once: bit 0 of the second argument keeps the display on and bit 1 the computer awake, until the next idle time ends. Commands 11, 13 and 20 require device access. Command 13 returns the record count. Each 32-byte record contains little-endian vendor and product IDs at offsets 0 and 2, address, port, interface number, class, subclass, protocol and controller at 4–10, driver binding at 11 (1 for bound), then the NUL-padded class name at 12. |
 | 33 | `dmesg` | buf_ptr, buf_size | bytes_written | Read kernel log ring buffer |
-| 34 | `tick_hz` | — | hz | Get PIT tick frequency in Hz |
-| 35 | `uptime_ms` | — | ms | System uptime in milliseconds (TSC-based, sub-ms precision) |
-| 36 | `sleep_us` | microseconds | 0 | Sleep for N microseconds (high-resolution sleep) |
+| 34 | `tick_hz` | — | Hz | Return the number of timer ticks per second, currently 1000 on x86-64 and AArch64. |
+| 35 | `uptime_ms` | — | ms (u32) | Read elapsed time in whole milliseconds. The counter wraps after about 49.7 days. |
+| 36 | `sleep_us` | microseconds | 0 | Block for the whole milliseconds. For any remaining microseconds, busy-wait on x86-64 with a calibrated TSC or yield otherwise. Zero returns immediately. |
 | 526 | `word` | address, op, value, ms | see text | Sleep on a 32-bit word in memory. Op 0 waits while the word contains `value`, for at most `ms` milliseconds, or without a limit for `0xFFFFFFFF`. It returns 0 if the word changed or another thread woke it, 1 when the time is over and 2 after a signal. Callers read the word again in every case. Op 1 wakes up to `value` waiting threads, `ms` is 0, and returns how many. A word in shared memory is the same for every program that maps it, Linux programs with `futex` included. An invalid address or argument returns `u64::MAX`. 64-bit programs only |
-| 37 | `set_time` | buf_ptr (8 bytes) | 0 or error | Set the time in UTC. Input as `time` writes it, year 2000–2099, `ahead` −48 to 56. The hardware clock is only written if it does not already show this time plus `ahead`. Times since boot do not change |
+| 37 | `set_time` | buf_ptr (8 bytes) | 0 or 0xFFFFFFFF | Use the eight-byte UTC record from `time`, with year 2000–2099 and `ahead` from −48 to 56. This call leaves uptime unchanged. |
+
+On x86-64, `set_time` adds the signed offset to UTC to obtain the target
+hardware clock reading. It rewrites the clock only when the difference
+exceeds one second. On AArch64, `time` currently returns 1970-01-01
+00:00:00 UTC with zero offset. A successful `set_time` on that platform
+validates the input but leaves the clock unchanged.
 
 ## Swap Control
 
