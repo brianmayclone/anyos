@@ -38,6 +38,16 @@ common::runs! {
         #[no_mangle] pub extern "C" fn probe() -> u32 {
             let a: u8 = 250; let b: i8 = -100;
             (a.saturating_add(10) == 255 && a.saturating_sub(251) == 0 && b.saturating_sub(100) == -128 && b.saturating_mul(-2) == 127) as u32 }"#;
+    saturating_add_unsigned = 1, r#"
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let a: i8 = -128; let b: i32 = -3; let c: i64 = 1;
+            (a.saturating_add_unsigned(0u8) == -128
+             && a.saturating_add_unsigned(200u8) == 72
+             && a.saturating_add_unsigned(255u8) == 127
+             && b.saturating_add_unsigned(2u32) == -1
+             && b.saturating_add_unsigned(4294967295u32) == i32::MAX
+             && c.saturating_add_unsigned(9223372036854775807u64) == i64::MAX) as u32
+        }"#;
     powers = 1024, r#"
         #[no_mangle] pub extern "C" fn probe() -> u32 { let a: u32 = 2; let b: u64 = 1000; a.pow(b.ilog10() * 3 + 1) * ((b.next_power_of_two() == 1024) as u32) }"#;
     letters = 1, r#"

@@ -39,6 +39,11 @@ fn saturating_add(self, other: Own) -> Own {
     let sum: Own = self + other;
     if (self < 0) == (other < 0) && (sum < 0) != (self < 0) { if self < 0 { Own::MIN } else { Own::MAX } } else { sum }
 }
+fn saturating_add_unsigned(self, other: Unsigned) -> Own {
+    // A nonnegative increment can only wrap past the signed maximum.
+    let sum = self.wrapping_add(other as Own);
+    if sum < self { Own::MAX } else { sum }
+}
 fn saturating_sub(self, other: Own) -> Own {
     let rest: Own = self - other;
     if (self < 0) != (other < 0) && (rest < 0) != (self < 0) { if self < 0 { Own::MIN } else { Own::MAX } } else { rest }
