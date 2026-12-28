@@ -46,6 +46,10 @@ const ISAR1_2: &[Capability] = &[
     (32, 44, 2), // EBF16
 ];
 
+/// More settings in FPCR. The kernel keeps all of that register, and is built
+/// without floating point itself.
+const MMFR1_2: &[Capability] = &[(20, 44, 1)]; // AFP
+
 fn bits(register: u64, fields: &[Capability]) -> u64 {
     let mut caps = 0;
     for &(bit, first, least) in fields {
@@ -95,7 +99,7 @@ static COMMON: Common = Common(AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX
 
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn include_cpu() {
-    let (isar0, isar1, pfr0, mmfr2): (u64, u64, u64, u64);
+    let (isar0, isar1, pfr0, mmfr2, mmfr1): (u64, u64, u64, u64, u64);
     // SAFETY: read-only processor identification registers at EL1.
     unsafe {
         core::arch::asm!(
@@ -103,11 +107,13 @@ pub(crate) fn include_cpu() {
             "mrs {}, id_aa64isar1_el1",
             "mrs {}, id_aa64pfr0_el1",
             "mrs {}, id_aa64mmfr2_el1",
-            out(reg) isar0, out(reg) isar1, out(reg) pfr0, out(reg) mmfr2,
+            "mrs {}, id_aa64mmfr1_el1",
+            out(reg) isar0, out(reg) isar1, out(reg) pfr0, out(reg) mmfr2, out(reg) mmfr1,
             options(nomem, nostack, preserves_flags),
         );
     }
-    COMMON.include(capabilities(isar0, isar1, pfr0, mmfr2));
+    let (first, second) = capabilities(isar0, isar1, pfr0, mmfr2);
+    COMMON.include((first, second | bits(mmfr1, MMFR1_2)));
 }
 
 /// A CPU released by firmware may still arrive after the boot timeout.

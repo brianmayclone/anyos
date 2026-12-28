@@ -9,14 +9,16 @@ const ISAR0: usize = 0;
 const ISAR1: usize = 1;
 const PFR0: usize = 2;
 const MMFR2: usize = 3;
+const MMFR1: usize = 4;
 
 /// First bits of the visible fields, each four bits wide and unsigned.
-const VISIBLE: [&[u32]; 4] = [
+const VISIBLE: [&[u32]; 5] = [
     &[4, 8, 12, 16, 20, 28, 32, 36, 40, 44, 48, 52, 60],
     // Without pointer authentication.
     &[0, 12, 16, 20, 32, 36, 44, 48, 52],
     &[],
     &[32], // unaligned atomic access
+    &[44], // further settings in FPCR
 ];
 /// Fields of PFR0 where 15 means absent: floating point and AdvSIMD.
 const SIGNED: [u32; 2] = [16, 20];
@@ -38,14 +40,15 @@ fn common(register: usize, a: u64, b: u64) -> u64 {
 }
 
 /// The highest values of all fields, before any processor told its own.
-static COMMON: [AtomicU64; 4] = [
+static COMMON: [AtomicU64; 5] = [
     AtomicU64::new(u64::MAX),
     AtomicU64::new(u64::MAX),
     AtomicU64::new(0x77 << 16),
     AtomicU64::new(u64::MAX),
+    AtomicU64::new(u64::MAX),
 ];
 
-fn include(values: [u64; 4]) {
+fn include(values: [u64; 5]) {
     for (register, value) in values.into_iter().enumerate() {
         let _ = COMMON[register].fetch_update(Ordering::AcqRel, Ordering::Acquire,
             |old| Some(common(register, old, value)));
@@ -53,7 +56,7 @@ fn include(values: [u64; 4]) {
 }
 
 pub(super) fn include_cpu() {
-    let (isar0, isar1, pfr0, mmfr2): (u64, u64, u64, u64);
+    let (isar0, isar1, pfr0, mmfr2, mmfr1): (u64, u64, u64, u64, u64);
     // SAFETY: read-only processor identification registers at EL1.
     unsafe {
         core::arch::asm!(
@@ -61,16 +64,17 @@ pub(super) fn include_cpu() {
             "mrs {}, id_aa64isar1_el1",
             "mrs {}, id_aa64pfr0_el1",
             "mrs {}, id_aa64mmfr2_el1",
-            out(reg) isar0, out(reg) isar1, out(reg) pfr0, out(reg) mmfr2,
+            "mrs {}, id_aa64mmfr1_el1",
+            out(reg) isar0, out(reg) isar1, out(reg) pfr0, out(reg) mmfr2, out(reg) mmfr1,
             options(nomem, nostack, preserves_flags),
         );
     }
-    include([isar0, isar1, pfr0, mmfr2]);
+    include([isar0, isar1, pfr0, mmfr2, mmfr1]);
 }
 
 /// A processor that did not report in time may lack everything.
 pub(super) fn missing_cpu() {
-    include([0, 0, 0xff << 16, 0]);
+    include([0, 0, 0xff << 16, 0, 0]);
 }
 
 /// One MRS of a register with op0 = 3, op1 = 0 and CRn = 0.
@@ -113,6 +117,7 @@ impl Read {
             (6, 1) => common(ISAR1),
             // Page sizes stay unknown to programs.
             (7, 0) => 0xff00_0000,
+            (7, 1) => common(MMFR1),
             (7, 2) => common(MMFR2),
             (2..=7, _) => 0,
             _ => return None,
