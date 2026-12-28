@@ -22,7 +22,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 ## Linux apps
 
-**LXE · Beta** · [Set up Linux](lxe/README.md#setting-up-lxe) · [App Store](app-store.md#installing-software)
+**LXE · Release candidate** · [Set up Linux](lxe/README.md#setting-up-lxe) · [App Store](app-store.md#installing-software)
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
@@ -355,7 +355,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 > no Android app can be installed. Only the game Orbit is included.
 > [Details](axe/README.md#published-versions)
 
-**AXE · Alpha** · [APK installation and launch profiles](axe/README.md)
+**AXE · Beta** · [APK installation and launch profiles](axe/README.md)
 
 AXE starts any APK with x86-64 or ARM64 code or without native code. Not every app works. Libraries for ARM64 are translated while they run. Of the Google Play services only [a part](axe/README.md#compatibility) is there, through microG. **Use synthetic data only for authenticator tests.** Tests used software graphics. Apps play sound, and record it after you agree. The [test record](axe/apps.md) also names apps that were only started on a Linux host.
 
@@ -688,7 +688,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 
 ## macOS apps
 
-**MXE · Alpha** · [State and limits](mxe/README.md)
+**MXE · Beta** · [State and limits](mxe/README.md)
 
 A run on 27 December 2026 used Audacity, Firefox, KeePassXC, MacVim and Transmission again. All passed, Firefox as Intel code, the others as ARM64 code.
 

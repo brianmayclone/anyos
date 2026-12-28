@@ -15,10 +15,10 @@ and its source is open under the [MIT License](../../LICENSE).
 
 | Programs from | Part of anyOS | State |
 | --- | --- | --- |
-| Linux | LXE | Beta |
+| Linux | LXE | Release candidate |
 | Windows | WXE | Beta |
-| Android | AXE | Alpha, [apps not yet in published versions](../axe/README.md#published-versions) |
-| macOS | MXE | Alpha |
+| Android | AXE | Beta, [apps not yet in published versions](../axe/README.md#published-versions) |
+| macOS | MXE | Beta |
 
 Not every program works. The [compatibility list](../app-compatibility.md) names
 what was tried and what happened.
