@@ -192,6 +192,36 @@ static void tree(Handle key) {
 
 #include "registry_hive_probe.h"
 
+static void volatile_values(Handle parent) {
+    Handle h;
+    U32 created, type, size, data[160], got[160];
+    for (U32 i = 0; i < 160; ++i) data[i] = i * 701;
+    if (RegCreateKeyExW(parent, L"Ram", 0, 0, 1, TREE_ACCESS, 0, &h, &created) ||
+        created != 1) ExitProcess(131);
+    if (RegSetValueExW(h, L"Mixed", 0, 1, L"ok", 6)) ExitProcess(132);
+    if (RegSetValueExW(h, L"MIXED", 0, 3, data, sizeof data)) ExitProcess(133);
+    if (RegCloseKey(h) || RegOpenKeyExW(parent, L"ram", 0, TREE_ACCESS, &h)) ExitProcess(134);
+    if (RegQueryValueExW(h, L"mixed", 0, &type, 0, &size) ||
+        size != sizeof data || type != 3) ExitProcess(135);
+    size = 4;
+    got[0] = 123;
+    if (RegQueryValueExW(h, L"Mixed", 0, 0, got, &size) != MORE ||
+        got[0] != 123 || size != sizeof data) ExitProcess(136);
+    U32 count, longest, largest;
+    if (RegQueryInfoKeyW(h, 0, 0, 0, 0, 0, 0, &count, &longest, &largest, 0, 0) ||
+        count != 1 || longest != 5 || largest != sizeof data) ExitProcess(142);
+    W name[16];
+    U32 len = 16;
+    if (RegEnumValueW(h, 0, name, &len, 0, &type, got, &size) ||
+        len != 5 || type != 3 || size != sizeof data) ExitProcess(137);
+    for (U32 i = 0; i < 160; ++i) if (got[i] != data[i]) ExitProcess(138);
+    if (RegDeleteValueW(h, L"mixed") ||
+        RegQueryValueExW(h, L"Mixed", 0, 0, 0, 0) != 2) ExitProcess(139);
+    if (RegSetValueExW(h, 0, 0, 3, 0, 0) ||
+        RegQueryValueExW(h, L"", 0, &type, 0, &size) || type != 3 || size) ExitProcess(140);
+    if (RegCloseKey(h) || RegDeleteTreeW(parent, L"Ram")) ExitProcess(141);
+}
+
 void mainCRTStartup(void) {
     const Handle user = 0xffffffff80000001ULL;
     static W path[] = L"Software\\AnyOS.WXE.ARM64-Probe-0";
@@ -208,6 +238,7 @@ void mainCRTStartup(void) {
     if (disposition != 1) ExitProcess(61);
     tree(key);
     shared_tree(key);
+    volatile_values(key);
     if (RegSetValueExW(key, L"Probe Value", 0, 4, &value, sizeof value)) ExitProcess(62);
     if (RegCloseKey(key)) ExitProcess(63);
     if (RegOpenKeyExW(user, path, 0, 0x20019, &key)) ExitProcess(64);

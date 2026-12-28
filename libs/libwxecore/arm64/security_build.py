@@ -38,7 +38,19 @@ def registry_support(src):
         section(registry, 'static int append(', 'static int directory('),
         section(registry, 'static void control_set(', '// Both views share'),
         section(registry, 'static int value_filter(', '// No path to a value'),
-        section(store, 'enum { STORE_FIND', '// Whether a key of the volatile'),
+        section(store, 'enum { STORE_FIND', '// ---- The calls'),
+        '#include "registry_volatile.h"',
+        section(registry, 'static int staging_file(', '#include "registry_security.h"'),
+        # Use the same RAM-hive record format and atomic replace as PE32+.
+        'static int volatile_put(const Key *key, unsigned kind, const void *data, unsigned n) {',
+        '    int err;',
+        section(registry, '    Unit temp[260];', '\n}').replace('&key, temp', 'key, temp').replace('key.path', 'key->path'),
+        '}',
+        'static int volatile_get(const Key *key, unsigned *type, void *data, unsigned *bytes) {',
+        '    int err = 0;',
+        section(registry, '    Handle file = CreateFileW(key.path, 0x80000000u', '\n}').replace('key.path', 'key->path'),
+        '}',
+        section(registry, 'static int directory(', '// HKLM').replace(' || in_app(path)', ''),
     )).replace('"pause"', '"yield"')
 
 
@@ -166,10 +178,8 @@ def registry_lists(src):
     api = (src / 'win32/registry_api.h').read_text()
     walk = section(reg, 'static int remove_contents(Key *key, int tree, int keep, int can_set) {',
                    'static long delete_subkey(')
-    # No volatile shadow or on-disk list files on this backend.
-    walk = walk.replace(section(walk, '            if (pick.shadow)', '            continue;'), '')
+    # Keep volatile shadow traversal. Neither backend needs list files.
     walk = walk.replace(section(walk, '        Unit list[MAX_PATH_UNITS];', '        if (!key_rmdir'), '')
-    walk = walk.replace(section(walk, "        if (key->path[n + 1] == 'T')", '        key->path[n] = 0;'), '')
     walk = walk.replace('value_path(key, pick.name, ACCESS_SET)', 'append_value(key, pick.name)')
     remove = section(reg, 'static long delete_subkey(', 'long API(RegDeleteKeyW,')
     remove = remove.replace('    h = redirected(h);', '')

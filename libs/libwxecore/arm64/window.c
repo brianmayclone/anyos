@@ -229,10 +229,33 @@ H wxe_class_proc(H h, u32 m, H w, H l) {
     leave();
     return serial ? dispatch_subclass(h, serial, m, w, l) : 0;
 }
+// A standalone STATIC has no registered host procedure. Keep its
+// replaceable procedure and non-owning image handle in the local binding.
+API H DefWindowProcA(H, u32, H, H);
+API H DefWindowProcW(H, u32, H, H);
+static H static_receiver(H h, u32 msg, H w, H l) {
+    if (msg >= 0x170 && msg <= 0x173) {
+        enter();
+        Window64 *b = binding(h);
+        H old = b ? b->image : 0;
+        if (b && !(msg & 1)) b->image = msg == 0x170 ? w : l;
+        leave();
+        return old;
+    }
+    return IsWindowUnicode(h) ? DefWindowProcW(h, msg, w, l) : DefWindowProcA(h, msg, w, l);
+}
+static int standalone_static(H h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    int yes = b && b->class_name == control_names[2] && !(b->style & 0x40000000u);
+    leave();
+    return yes;
+}
 H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
     if (!h || wxe_owner(h) != me()) return 0;
     WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
     if (proc) return proc(h, msg, w, l);
+    if (standalone_static(h)) return wxe_class_proc(h, msg, w, l);
     if (msg >= 0x170 && msg <= 0x173) {
         u32 m = msg;
         enter();
@@ -261,11 +284,13 @@ static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
     WindowProc64 proc = (WindowProc64)WxeCreateProc(h, cs);
     if (!proc) {
         const u16 *name = control_class(cls, wide);
-        if (!name || !(style & 0x40000000u)) return h;
+        int receiver = name == control_names[2] && !(style & 0x40000000u);
+        if (!name || (!receiver && !(style & 0x40000000u))) return h;
         enter();
         Window64 *b = binding(0);
         if (!++generation) ++generation;
         if (b) *b = (Window64){.h=h, .serial=generation, .tid=me(), .wide=wide, .class_name=name,
+            .proc=receiver ? (H)static_receiver : 0,
             .parent=parent, .style=style, .ex=ex, .id=menu, .instance=instance};
         leave();
         if (!b) { WxeDestroyWindow(h); return fail(1158); }
@@ -309,6 +334,7 @@ API int DestroyWindow(H h) {
         leave();
         return 0;
     }
+    if (proc == 1 && standalone_static(h)) proc = (H)wxe_class_proc;
     if (proc > 1) {
         ((WindowProc64)proc)(h, 2, 0, 0);
         ((WindowProc64)proc)(h, 0x82, 0, 0);

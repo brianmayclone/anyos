@@ -54,6 +54,10 @@ void mainCRTStartup(void) {
         mask |= 1u << i;
     }
     if (!CloseClipboard()) ExitProcess(29);
-    // Partial transfers return 100 plus the verified format bits.
+#if !defined(WRITER) && !defined(STRICT_CLIPBOARD)
+    // The desktop transports only text. Still validate any extra formats
+    // advertised by a newer runtime. A strict build requires all three.
+    if (mask & 1) ExitProcess(42);
+#endif
     ExitProcess(mask == 7 ? 42 : 100 + mask);
 }

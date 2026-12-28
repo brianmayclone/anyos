@@ -18,6 +18,23 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
+The ARM64 builder also compiles ten unchanged Windows C probes from
+the parent directory. Select one or more with `image.py --shared`.
+Each requires exit code zero. This group passed on the ARM64 desktop.
+
+```sh
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu
+```
+
+The menu probe checks item data, append and modify operations, submenus
+and recursive ownership. It does not exercise interactive popup tracking.
+
+The registry workload creates and reopens volatile subkeys below a
+persistent user key and removes the mixed tree. It also checks 2,000
+persistent values. ARM64 volatile keys use the existing RAM hive. The
+registry probe checks replacement, binary and empty default values,
+short buffers, metadata, enumeration and deletion on a volatile handle.
+
 Run each EXE as a separate process. Use real.py for wxe-loopback.exe and image.py --file-dialogs for wxe-pickers.exe. Expect **42** unless the table
 specifies another exit code. The shared Windows probes return zero on success
 and a source line number on failure. For the window probe start
@@ -73,7 +90,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-translated.exe | The kernel call for x86-64 programs in the translator: stack arguments, invalid addresses and refused services |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
 | wxe-traps.exe | ARM64 assertion and division exception dispatch |
-| wxe-clipwrite.exe, wxe-clipread.exe | Optional cross-process clipboard probe. The reader currently exits with 101 (text only). |
+| wxe-clipwrite.exe, wxe-clipread.exe | Optional cross-process clipboard probe. Three local formats and cross-process text. |
 | wxe-pickers.exe | Select an existing file and supply a new name in the desktop file dialogs |
 | wxe-unaligned.exe | Optional STLR/LDAPR round trips at offsets 14 and 62. Exit 77 skips CPUs without RCpc. Exit 78 indicates alignment faults under this CPU and OS combination. Require 42 when unaligned RCpc is supported. |
 | wxe-ntdll.exe | Native termination |
@@ -349,11 +366,11 @@ Run `python3 -B tests/compat/wxe-arm64/image.py --clipboard` on a
 disposable guest to test transfer after the owner exits. The writer sets
 CF_UNICODETEXT, CF_DIB and CF_HDROP, reopens the clipboard and verifies all
 three blocks before exiting. The reader runs as a second PE and checks
-availability, sizes and bytes. Both must exit with 42 for a full pass.
-For missing formats the exit code is 100 plus the verified bits (1 for
-text, 2 for the DIB, 4 for the file list). On the text-only WxeClipboardText
-transport the reader exits with 101. USER32 currently holds the two binary
-blocks in process memory. This probe is separate from the desktop suite.
+availability, sizes and bytes. It requires Unicode text and validates any
+advertised binary formats. Both programs must exit with 42. Building the
+reader with `-DSTRICT_CLIPBOARD` also requires the DIB and file list. Its
+observed exit code is 101 (100 plus bits 1 for text, 2 for DIB and 4 for
+the file list). This probe is separate from the desktop suite.
 
 The window test replaces the guest clipboard with a short UTF-16 string.
 It checks both Unicode and ANSI availability and reads the native text

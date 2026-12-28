@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Persistent HKCU/HKLM keys on the kernel-owned WXE hive service. The
+// HKCU/HKLM keys on the WXE hive service and volatile volume. The
 // native provisioning tools and all guest processes use the same path ABI.
 #include <stdint.h>
 #include <stddef.h>
@@ -70,17 +70,14 @@ static long resolve(Handle h, const Unit *name, unsigned access, int create, Key
         const Unit *spelling = part;
         unsigned start = n;
         if ((err = component(key->path, &n, &part, 0))) return err;
-        if (create) {
-            spell(key->path + start + 2, spelling);
-            if ((err = ensure(key->path, &fresh))) return err;
-            unspell(key->path + start + 2);
-            if (fresh) close_cursors(0, key->path, 0);
-        }
+        unsigned disposition_part;
+        err = key_component(key, start + 1, spelling, create, &disposition_part);
+        if (err) return err;
+        fresh = disposition_part == 1;
         while (*name && *name != '\\') ++name;
         if (*name) ++name;
     }
-    StoreFound found;
-    if (!create && !store_find(key->path, &found)) return GetLastError();
+    if (!create && !is_directory(key->path)) return MISSING;
     if (disposition) *disposition = fresh ? 1 : 2;
     key->access = access & 0x02000000 ? 0xf003f : access; // MAXIMUM_ALLOWED
     return 0;
@@ -99,8 +96,8 @@ EXPORT long RegCreateKeyExW(Handle h, const Unit *name, unsigned reserved, Unit 
                             unsigned options, unsigned access, void *security, Handle *out,
                             unsigned *disposition) {
     if (reserved || !name) return INVALID;
-    if (options || security || (class_name && *class_name)) return UNSUPPORTED;
-    return open_key(h, name, access, 1, out, disposition);
+    if (options > 1 || security || (class_name && *class_name)) return UNSUPPORTED;
+    return open_key(h, name, access, options ? VOLATILE : 1, out, disposition);
 }
 EXPORT long RegOpenKeyExW(Handle h, const Unit *name, unsigned options, unsigned access, Handle *out) {
     if (options) return UNSUPPORTED;
@@ -125,7 +122,7 @@ static long value_path(Key *key, Handle h, const Unit *name, unsigned need) {
     unsigned start = length(key->path), n = start;
     const Unit *spelling = name;
     if ((err = component(key->path, &n, &name, 1))) return err;
-    spell(key->path + start + 2, spelling);
+    if (!key->temporary) spell(key->path + start + 2, spelling);
     return 0;
 }
 
@@ -135,6 +132,7 @@ EXPORT long RegSetValueExW(Handle h, const Unit *name, unsigned reserved, unsign
     Key key;
     long err = value_path(&key, h, name, ACCESS_SET);
     if (err) return err;
+    if (key.temporary) return volatile_put(&key, type, data, bytes);
     StoreCall call = {.op = STORE_PUT, .data = {(Handle)&type, (Handle)data}, .size = {4, bytes}};
     if (store_call(&call, key.path) == ~0u) return GetLastError();
     unspell(key.path + ROOT_UNITS);
@@ -148,6 +146,7 @@ EXPORT long RegQueryValueExW(Handle h, const Unit *name, unsigned *reserved, uns
     Key key;
     long err = value_path(&key, h, name, ACCESS_QUERY);
     if (err) return err;
+    if (key.temporary) return volatile_get(&key, type, data, bytes);
     // Read the type and bytes together, so a concurrent write cannot split
     // them. Preserve the caller's data on ERROR_MORE_DATA.
     unsigned cap = data ? *bytes : 0;
@@ -173,6 +172,11 @@ EXPORT long RegDeleteValueW(Handle h, const Unit *name) {
     Key key;
     long err = value_path(&key, h, name, ACCESS_SET);
     if (err) return err;
+    if (key.temporary) {
+        if (!DeleteFileW(key.path)) return GetLastError();
+        changed(key.path, 4);
+        return 0;
+    }
     StoreCall call = {.op = STORE_REMOVE};
     if (store_call(&call, key.path) == ~0u) return GetLastError();
     unspell(key.path + ROOT_UNITS);
@@ -184,9 +188,7 @@ EXPORT long RegDeleteKeyExW(Handle h, const Unit *name, unsigned view, unsigned 
     Key key;
     long err = resolve(h, name, view, 0, &key, NULL);
     if (err) return err;
-    StoreCall call = {.op = STORE_REMOVE};
-    if (store_call(&call, key.path) == ~0u) return GetLastError();
-    unspell(key.path + ROOT_UNITS);
+    if (!key_rmdir(key.path)) return GetLastError();
     close_cursors(0, key.path, 1);
     return 0;
 }
@@ -195,6 +197,7 @@ EXPORT long RegFlushKey(Handle h) {
     Key key;
     long err = resolve(h, NULL, 0, 0, &key, NULL);
     if (err) return err;
+    if (key.temporary) return 0;
     StoreCall call = {.op = STORE_FLUSH};
     return store_call(&call, key.path) == ~0u ? GetLastError() : 0;
 }

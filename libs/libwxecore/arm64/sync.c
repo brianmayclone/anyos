@@ -93,10 +93,10 @@ EXPORT void WxeFlsCleanup(void) {
     wxe_drop_apcs();
 }
 
-// Disk completions are queued before the initiating call returns.
+extern u32 wxe_alertable_sleep(u32);
 extern int wxe_run_apcs(void);
 EXPORT u32 SleepEx(u32 ms, int alertable) {
-    if (alertable && wxe_run_apcs()) return 0xc0; // WAIT_IO_COMPLETION
+    if (alertable) return wxe_alertable_sleep(ms);
     int64_t interval = -(int64_t)ms * 10000;
     while (!NtDelayExecution(alertable != 0, &interval) && ms == UINT32_MAX) {}
     return 0;

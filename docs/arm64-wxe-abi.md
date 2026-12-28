@@ -60,6 +60,18 @@ Threadstatus, Fehler beim Schließen und verändertes X18. Der Worker liefert
   Da SDIV bei Division durch null keinen Fehler auslöst, erzeugt der
   Gasttest STATUS_INTEGER_DIVIDE_BY_ZERO explizit mit RaiseException.
 
+### Zwischenablage zwischen Prozessen
+
+Mit `tests/compat/wxe-arm64/image.py --clipboard` prüft der Schreiber
+`CF_UNICODETEXT`, `CF_DIB` und `CF_HDROP` im eigenen Prozess. Nach seinem
+Ende liest ein zweites ARM64-Programm den Unicode-Text einschließlich
+Zeilenumbruch und Surrogatpaar. Die Bilddaten und die Dateiliste fehlen
+im zweiten Prozess. [USER32](../libs/libwxecore/win32/clipboard64.h)
+hält die HGLOBAL-Blöcke im Prozess. Der gemeinsame Dienst
+[`WxeClipboardText`](../kernel/src/syscall/windows/ui/clipboard.rs)
+(`0x18c`) überträgt auf ARM64 und x86-64 nur Text. Die Sequenznummer
+(`0x174`) zeigt Änderungen an, transportiert aber keine Nutzdaten.
+
 ## Aufruf aus EL0
 
 Ein WXE-Thread hat die Kennung der 64-Bit-Windows-Prozesse. Wie bei Linux
