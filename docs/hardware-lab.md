@@ -138,6 +138,10 @@ python3 tests/lab/direct.py --output build/lab-direct
 python3 tests/drivers/no_monitor.py --image build/lab-direct/anyos-bios.qcow2 --bios --output build/no-monitor
 ```
 
+The only account is root, without a password. Set one in the image before the
+computer is on a network. QEMU's BIOS cannot start from an NVMe disk, real ones
+can: `--nvme` only works with the image for UEFI.
+
 It starts with the driver, without asking. If no monitor is connected, the
 desktop gets a picture of 1920x1080 in memory: the card copies there as it does
 for a screen, and Remote Desktop shows it after someone has signed in. A monitor

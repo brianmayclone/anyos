@@ -39,6 +39,7 @@ def main():
     p.add_argument("--plug-after", type=float, metavar="SECONDS", help="somebody connects a monitor then")
     p.add_argument("--plugged", action="store_true", help="a monitor from the start, only nobody at the keyboard")
     p.add_argument("--bios", action="store_true", help="start by BIOS, --image is made for that")
+    p.add_argument("--nvme", action="store_true", help="the system is on an NVMe disk")
     p.add_argument("--limit", type=int, default=180)
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -70,7 +71,7 @@ def main():
                        "-global", "q35-pcihost.pci-hole64-size=0", "-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0",
                        "-vga", "std" if args.firmware_picture else "none", "-nic", "none", "-serial", f"file:{log.resolve()}",
                        *([] if args.bios else ["-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}"]),
-                       "-drive", f"if=none,id=os,format={'qcow2' if args.image.suffix == '.qcow2' else 'raw'},snapshot=on,file={args.image.resolve()}", "-device", "ide-hd,drive=os,bus=ide.0",
+                       "-drive", f"if=none,id=os,format={'qcow2' if args.image.suffix == '.qcow2' else 'raw'},snapshot=on,file={args.image.resolve()}", "-device", "nvme,drive=os,serial=test" if args.nvme else "ide-hd,drive=os,bus=ide.0",
                        "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
             attach = vm_preview.standalone_monitor(command)
             start, result = time.monotonic(), "timeout"
