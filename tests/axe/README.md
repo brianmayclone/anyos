@@ -487,3 +487,4 @@ Android version line. The two files contain synthetic data.
 | --- | --- | --- | --- | --- | --- |
 | 0.5.7339 | Passed | Matched | Preserved | Preserved | 6,821 ms |
 | 0.5.6915 | Passed | Matched | Preserved | Preserved | 18,697 ms |
+| 0.5.6893 | Passed | Matched | Preserved | Preserved | 28,534 ms |
