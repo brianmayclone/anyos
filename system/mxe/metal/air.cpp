@@ -588,8 +588,18 @@ private:
       if (moved) more.push_back(constant(shift)); Words w{both, c}; if (mask) { w.push_back(mask); w.insert(w.end(), more.begin(), more.end()); }
       return result(s.value(mask & 2 ? sv::ImageSampleExplicitLod : sv::ImageSampleImplicitLod, four, w));
     }
-    if (what.starts_with("read_texture")) { Id c = whole(1); if (p->storage) return result(s.value(sv::ImageRead, four, {image, c})); Value *l = i.getArgOperand(p->array ? 3 : 2); Id level = id(l); if (type(l->getType()) != u32) level = s.value(sv::UConvert, u32, {level}); return result(s.value(sv::ImageFetch, four, {image, c, p->many ? 64u : 2u, level})); }
-    if (what.starts_with("write_texture")) { Id c = whole(1); Value *v = i.getArgOperand(p->array ? 3 : 2); Id color = id(v); if (type(v->getType()) != four) color = s.value(p->kind == 'f' ? sv::FConvert : p->kind == 'i' ? sv::SConvert : sv::UConvert, four, {color}); s.stmt(sv::ImageWrite, {image, c, color}); return; }
+    // A compatible storage view can have reversed red and blue channels.
+    // Sampled views and raw transfers always use the requested pixel order.
+    auto storageColor = [&](Id color) {
+      if (p->kind != 'f' || p->index >= 128) return color;
+      Id mask = slot(offsetof(MXEArguments, reverseStorage) / 8 + p->index / 64);
+      Id bit = s.value(sv::BitwiseAnd, u64, {mask, wide(1ull << (p->index % 64))});
+      Id reverse = s.value(sv::INotEqual, bool_, {bit, wide(0)});
+      Id swapped = s.value(sv::VectorShuffle, four, {color, color, 2, 1, 0, 3});
+      return s.value(sv::Select, four, {reverse, swapped, color});
+    };
+    if (what.starts_with("read_texture")) { Id c = whole(1); if (p->storage) return result(storageColor(s.value(sv::ImageRead, four, {image, c}))); Value *l = i.getArgOperand(p->array ? 3 : 2); Id level = id(l); if (type(l->getType()) != u32) level = s.value(sv::UConvert, u32, {level}); return result(s.value(sv::ImageFetch, four, {image, c, p->many ? 64u : 2u, level})); }
+    if (what.starts_with("write_texture")) { Id c = whole(1); Value *v = i.getArgOperand(p->array ? 3 : 2); Id color = id(v); if (type(v->getType()) != four) color = s.value(p->kind == 'f' ? sv::FConvert : p->kind == 'i' ? sv::SConvert : sv::UConvert, four, {color}); s.stmt(sv::ImageWrite, {image, c, storageColor(color)}); return; }
     int side = what.starts_with("get_width") ? 0 : what.starts_with("get_height") ? 1 : what.starts_with("get_depth") ? 2 : what.starts_with("get_array_size") ? int(d) : -1;
     if (side >= 0) { s.capability(ImageQuery); Id v = vector(u32, d + p->array), sizes = p->storage || p->many ? s.value(sv::ImageQuerySize, v, {image}) : s.value(sv::ImageQuerySizeLod, v, {image, i.arg_size() > 1 ? a(1) : number(0)}); return d + p->array == 1 ? same(i, sizes) : set(i, sv::CompositeExtract, {sizes, uint32_t(side)}); }
     if (what.starts_with("get_num_samples")) { s.capability(ImageQuery); return set(i, sv::ImageQuerySamples, {image}); }

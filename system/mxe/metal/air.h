@@ -15,6 +15,7 @@ struct MXEArguments {
   uint32_t grid[3];       ///< threads of a kernel in all directions
   uint32_t block;         ///< size of the imageblock: width, height from bit 16, bit 31 if it has the targets
   uint64_t group[32];     ///< where each threadgroup memory starts; it has numbers of its own, 31 is the imageblock
+  uint64_t reverseStorage[2]; ///< storage views whose red and blue channels are reversed
 };
 
 /// Set 0 belongs to kernels and vertex functions, set 1 to fragment functions.

@@ -36,14 +36,27 @@ bool storable(const Format &f, VkImageTiling tiling) {
   Device *d = device(); auto known = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(d->driver(d->instance, "vkGetPhysicalDeviceFormatProperties")); VkFormatProperties can; known(d->physical, f.format, &can);
   return (tiling == VK_IMAGE_TILING_OPTIMAL ? can.optimalTilingFeatures : can.linearTilingFeatures) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
 }
+// Metal BGR10A2Unorm and RGB10A2Unorm have compatible 32-bit layouts.
+// Lavapipe exposes only the latter for storage operations.
+static bool canReverse(uint32_t metal, VkImageTiling tiling) {
+  return metal == 94 && tiling == VK_IMAGE_TILING_OPTIMAL && storable(format(90), tiling);
+}
 static bool views(Texture *t) {
   Device *d = device(); const MXEMetalTexture &m = t->made; static const VkImageViewType types[] = {VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_1D_ARRAY, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_CUBE, VK_IMAGE_VIEW_TYPE_CUBE_ARRAY, VK_IMAGE_VIEW_TYPE_3D, VK_IMAGE_VIEW_TYPE_2D_ARRAY};
   // Metal: zero 0, one 1, red 2, green 3, blue 4, alpha 5. Vulkan: identity 0, zero 1, one 2, red 3, ...
   auto part = [&](unsigned i) { uint8_t s = m.swizzle[i] > 5 ? uint8_t(2 + i) : m.swizzle[i]; if (t->format.alpha) s = s == 5 ? 2 : s >= 2 ? 0 : s; return VkComponentSwizzle(s + 1); };
   uint32_t faces = m.type == Cube || m.type == CubeArray ? 6 : 1; VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; v.image = t->image; v.viewType = types[m.type]; v.format = t->format.format; v.components = {part(0), part(1), part(2), part(3)};
+  // Some drivers support the packed RGB order for storage only. Restrict
+  // each view to its own usage so Vulkan can validate both formats.
+  VkImageViewUsageCreateInfo usage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+  if (t->reverseStorage) { usage.usage = VK_IMAGE_USAGE_SAMPLED_BIT; v.pNext = &usage; }
   // A shader sees the depth of a texture that has depth and stencil.
   v.subresourceRange = {t->format.aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : t->format.aspect, m.first_mipmap, m.mipmaps, m.first_layer, m.layers * faces};
   if (!d->good(d->CreateImageView(d->device, &v, nullptr, &t->sampled))) return false; if (!(m.usage & Write)) return true;
+  if (t->reverseStorage) {
+    usage.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+    v.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+  }
   v.components = {}; if (faces == 6) v.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; v.subresourceRange.levelCount = 1; return d->good(d->CreateImageView(d->device, &v, nullptr, &t->stored));
 }
 
@@ -59,6 +72,14 @@ static Texture *texture(const MXEMetalTexture &m) {
   auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->format = f; t->made = m; t->made.first_mipmap = t->made.first_layer = 0; bool cube = m.type == Cube || m.type == CubeArray, color = f.aspect == VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; i.flags = (cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) | (color ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0); i.imageType = m.type <= D1Array ? VK_IMAGE_TYPE_1D : m.type == D3 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D; i.format = f.format; i.extent = {m.width, m.height, m.depth}; i.mipLevels = m.mipmaps; i.arrayLayers = m.layers * (cube ? 6 : 1);
   i.samples = VkSampleCountFlagBits(m.samples ? m.samples : 1); i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (m.usage & Write || (m.usage & Target && color && m.samples <= 1 && storable(f, VK_IMAGE_TILING_OPTIMAL)) ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (m.usage & Target || !color ? color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
+  if ((m.usage & Write) && !(can.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
+    if (!canReverse(m.format, i.tiling)) {
+      delete t;
+      return nullptr;
+    }
+    t->reverseStorage = true;
+    i.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+  }
   if (!d->good(d->CreateImage(d->device, &i, nullptr, &t->image))) { release(t); return nullptr; } VkMemoryRequirements r; d->GetImageMemoryRequirements(d->device, t->image, &r); int k = d->kind(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT); if (k < 0) k = d->kind(r.memoryTypeBits, 0);
   if (k < 0 || (!take(uint32_t(k), r.size, r.alignment, false, t->piece) && !(drop_kept() && take(uint32_t(k), r.size, r.alignment, false, t->piece))) || !d->good(d->BindImageMemory(d->device, t->image, t->piece.memory, t->piece.offset)) || !views(t)) { release(t); return nullptr; }
   if (!arrange(t, VK_IMAGE_LAYOUT_UNDEFINED)) { destroy(t); return nullptr; } return t;
@@ -74,6 +95,7 @@ static Texture *inside(Buffer *b, const MXEMetalTexture &m, uint64_t offset, uin
   Device *d = device(); Format f = format(m.format); if (!d || d->lost || f.aspect != VK_IMAGE_ASPECT_COLOR_BIT || f.side != 1 || m.type != D2 || !m.width || !m.height || m.width > 16384 || m.height > 16384 || m.mipmaps != 1 || m.layers != 1 || m.samples > 1) return nullptr;
   uint64_t least = uint64_t(m.width) * f.block; if (row < least || row % f.block || offset > b->bytes || row * (m.height - 1) + least > b->bytes - offset) return nullptr;
   if (d->card) { if (offset % f.block) return nullptr; Texture *t = texture(m); if (t) { t->home = b; t->home_offset = offset; t->home_row = row; } return t; }
+  if ((m.usage & Write) && !storable(f, VK_IMAGE_TILING_LINEAR)) return nullptr;
   auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->format = f; t->made = m; t->made.first_mipmap = t->made.first_layer = 0; t->tiling = VK_IMAGE_TILING_LINEAR;
   VkImageCreateInfo i = row_by_row(m, f, m.width); if (!d->good(d->CreateImage(d->device, &i, nullptr, &t->image))) { release(t); return nullptr; }
   if (row_of(t->image) != row) {
@@ -91,7 +113,13 @@ static uint64_t rows(uint32_t metal) {
 }
 static Texture *view(Texture *p, const MXEMetalTexture &m) {
   Format f = format(m.format); uint32_t faces = m.type == Cube || m.type == CubeArray ? 6 : 1, of = p->made.type == Cube || p->made.type == CubeArray ? 6 : 1; if (!f.format || f.block != p->format.block || m.type > D2SamplesArray || !m.mipmaps || !m.layers || m.first_mipmap + m.mipmaps > p->made.mipmaps || m.first_layer + m.layers * faces > p->made.layers * of) return nullptr;
-  auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->image = p->image; t->parent = p; t->tiling = p->tiling; p->uses++; t->format = f; t->made = m; t->made.usage = p->made.usage; t->made.first_mipmap += p->made.first_mipmap; t->made.first_layer += p->made.first_layer; if (!views(t) || (p->drawn && !(t->drawn = view(p->drawn, m)))) { release(t); return nullptr; } return t;
+  // A mutable RGB image can acquire a BGR view after allocation.
+  bool reverse = p->reverseStorage;
+  if (m.format != p->made.format && (p->made.usage & Write)) {
+    reverse = !storable(f, p->tiling);
+    if (reverse && !canReverse(m.format, p->tiling)) return nullptr;
+  }
+  auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->image = p->image; t->parent = p; t->tiling = p->tiling; t->reverseStorage = reverse; p->uses++; t->format = f; t->made = m; t->made.usage = p->made.usage; t->made.first_mipmap += p->made.first_mipmap; t->made.first_layer += p->made.first_layer; if (!views(t) || (p->drawn && !(t->drawn = view(p->drawn, m)))) { release(t); return nullptr; } return t;
 }
 int whole_numbers(VkFormat f) {
   switch (f) {
@@ -102,7 +130,10 @@ int whole_numbers(VkFormat f) {
 }
 VkImageView target(Texture *t, uint32_t mipmap, uint32_t layer, uint32_t layers) {
   Device *d = device(); layers = layers ? layers : 1; const MXEMetalTexture &m = t->made; if (mipmap >= m.mipmaps || layer + layers > (m.type == D3 ? 1 : m.layers * (m.type == Cube || m.type == CubeArray ? 6 : 1))) return 0; std::lock_guard<std::mutex> one(t->lock); VkImageView &v = t->targets[uint64_t(mipmap) << 48 | uint64_t(layer) << 24 | layers]; if (v) return v;
-  VkImageViewCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; i.image = t->image; i.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : m.type <= D1Array ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_2D; i.format = t->format.format; i.subresourceRange = {t->format.aspect, m.first_mipmap + mipmap, 1, m.first_layer + layer, layers}; return d->good(d->CreateImageView(d->device, &i, nullptr, &v)) ? v : v = 0;
+  VkImageViewCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; i.image = t->image; i.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : m.type <= D1Array ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_2D; i.format = t->format.format; i.subresourceRange = {t->format.aspect, m.first_mipmap + mipmap, 1, m.first_layer + layer, layers};
+  VkImageViewUsageCreateInfo usage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+  if (t->reverseStorage) { usage.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; i.pNext = &usage; }
+  return d->good(d->CreateImageView(d->device, &i, nullptr, &v)) ? v : v = 0;
 }
 void release(Texture *t) {
   if (--t->uses) return; t->home = nullptr; t->home_offset = t->home_row = 0; if (!keep(t)) destroy(t);

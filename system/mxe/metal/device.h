@@ -54,6 +54,7 @@ Format format(uint32_t metal);
 struct Texture : Object {
   Texture() : Object(Kind::Texture) {}
   VkImage image = 0; Piece piece; Texture *parent = nullptr; Format format{}; MXEMetalTexture made{};
+  bool reverseStorage = false;  // BGR10A2 storage accessed through an RGB10A2 view
   VkImageView sampled = 0, stored = 0;  // stored only if the program writes to it
   std::map<uint64_t, VkImageView> targets; std::mutex lock; VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
   std::atomic<uint32_t> uses{1};
