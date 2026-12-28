@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the ARM64 data disk (the kernel is loaded separately).
-# scripts/arm64/build-image.sh [--all] [--reset] [--axe DIR] [--mxe DIR] [--output FILE]
+# scripts/arm64/build-image.sh [--all] [--release] [--reset] [--axe DIR] [--mxe DIR] [--output FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 exec python3 - "$@" <<'PY'
@@ -21,6 +21,7 @@ parser = argparse.ArgumentParser(
     epilog="Incremental updates retain extra files, including programs from a previous --all. "
            "Use --reset for a fresh disk. JOBS=1..4, IMAGE_SIZE_MIB defaults to 512.")
 parser.add_argument("--all", action="store_true", help="include all ARM64 programs and app bundles")
+parser.add_argument("--release", action="store_true", help="accounts of a release instead of those for development")
 parser.add_argument("--reset", action="store_true", help="replace disk contents including guest changes")
 parser.add_argument("--axe", type=Path, help="add the Android tree that build-axe-tree.py has built here")
 parser.add_argument("--mxe", type=Path, help="include the native runtime tree built by build-mxe-guest.py")
@@ -43,7 +44,10 @@ jobs = int(os.getenv("JOBS", "4"))
 if not 1 <= jobs <= 4:
     parser.error("JOBS must be between 1 and 4")
 version = Path("VERSION").read_text().strip()
-os.environ.update(RUSTFLAGS="-Awarnings", ANYOS_VERSION=version)
+# No folder of the computer that builds belongs into the image. The last rule wins.
+home = os.path.expanduser("~")
+os.environ.update(RUSTFLAGS=f"-Awarnings --remap-path-prefix={home}=/home --remap-path-prefix={os.getcwd()}=/src",
+                  ANYOS_VERSION=version)
 build = ["cargo", "build", "--quiet", "--release", "-j", str(jobs), "--target", target+".json",
          "--target-dir", cargo_dir, "-Zbuild-std=core,alloc",
          "-Zbuild-std-features=compiler-builtins-mem"]
@@ -155,8 +159,9 @@ def stage(root):
     run("python3", "scripts/build_translations.py", "sysroot/System/translations",
         root / "System/translations")
     config = Path("config").resolve()
-    if (config / "users.conf").is_file():
-        run("cmake", f"-DUSERS_CONF={config}/users.conf", f"-DCONFIG_DIR={config}",
+    users = config / ("release-users.conf" if args.release else "users.conf")
+    if args.release or users.is_file():
+        run("cmake", f"-DUSERS_CONF={users}", f"-DCONFIG_DIR={config}",
             f"-DSYSROOT_DIR={root}", "-P", "config/provision_users.cmake")
     for lib in shared:
         archive = release / ("lib"+lib+".a")
