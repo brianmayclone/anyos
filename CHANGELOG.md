@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **The App Store now offers Logseq 2.0.4 for macOS.** You can write journal entries and read them again after reopening the app.
+
 - **Markdown Viewer** leaves room for headings, tables, quotes and code blocks when you narrow the window or return from the source view.
 
 - **Forger keeps pond reflections at the right height** when a nearby river rises. You can also see the river's reflection from below the rim of a higher basin. The railway tour now starts with the train in view.

@@ -141,6 +141,27 @@ before and after the installation. `mxe info` lists what is left out. A package 
 An application that lies unpacked in a folder, for example from a ZIP file, goes
 the same way: a double click on the bundle offers to install it.
 
+### Checking downloads
+
+This check used a standard account in an anyOS 0.5.7397 VM (`8843abd6e97d`)
+with the `mxe` command matching `e47b3164c5`. It covers opening downloads and
+cancelling installation. It does not establish that the downloaded app runs.
+
+1. Put the test bundle `Äpfel Test.app` in Downloads. Use the ARM64 build of
+   [opener](../../tests/mxe/opener.m) as its executable. Double-click it in
+   Finder. Check that the installer shows the full name and Apple Silicon,
+   then cancel.
+2. From a local HTTP server, offer the Alacritty 0.17.0 disk image and a
+   deliberately incomplete package (the four bytes `xar!` followed by 124
+   zero bytes). Use attachment names `Mac Übung.dmg` and `Mac Übung.pkg`,
+   encoded as UTF-8 in the `filename*` parameter of `Content-Disposition`.
+3. Use Surf to save both to the suggested Downloads folder. Open each from
+   the download list. The disk image should offer Alacritty 0.17.0 for Intel
+   and Apple Silicon. Cancel. The damaged package should show an error.
+4. Choose **Show in Finder** and double-click each file. Check for the same
+   results. On the disk image, choose **Install** and cancel the administrator
+   prompt. Check that the installer reports that nothing changed.
+
 ### Documents
 
 At the installation MXE reads from `Info.plist` which documents an application
