@@ -65,7 +65,7 @@ pub fn run_external(
     // Keys go to the program unless its input is a file.
     let keys = if input.is_some() { 0 } else { stdin_pipe };
 
-    let status = pump_pipe(stdout_pipe, keys, tid, input, output);
+    let status = pump_pipe(stdout_pipe, keys, &[tid], input, output);
 
     ipc::pipe_close(stdout_pipe);
     ipc::pipe_close(stdin_pipe);
@@ -91,10 +91,12 @@ pub fn run_pipeline(
         }
     };
 
+    let mut programs = result.others;
+    programs.push(result.last_tid);
     let status = pump_pipe(
         result.display_pipe,
         0,
-        result.last_tid,
+        &programs,
         Some(result.input),
         None,
     );
@@ -125,14 +127,15 @@ pub fn sync_term_size() {
 // ─── Internal pump helper ────────────────────────────────────────────────────
 
 /// Read all output from `pipe` and write it to the console (or `redirect`),
-/// handling Ctrl+C and process exit.
+/// handling Ctrl+C and the exit of the last one of `programs`.
 fn pump_pipe(
     pipe: u32,
     keys: u32,
-    tid: u32,
+    programs: &[u32],
     mut input: Option<shell::InputFeed>,
     mut output: Option<FileOutput>,
 ) -> u32 {
+    let tid = programs.last().copied().unwrap_or(0);
     let mut buf = [0u8; 4096];
     // Bytes of a character whose rest is still missing.
     let mut kept = 0;
@@ -156,7 +159,9 @@ fn pump_pipe(
         // Ctrl+C: kill child, drain remaining output, stop.
         let key = sys::con_poll_key();
         if key == 0x03 && !ipc::pty_takes_interrupt(keys) {
-            process::kill(tid);
+            for &tid in programs {
+                process::kill(tid);
+            }
             sys::con_write("\n^C\n");
             drain_pipe(pipe, &mut output, &mut buf, kept);
             return 130;

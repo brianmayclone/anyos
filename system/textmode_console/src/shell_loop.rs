@@ -155,7 +155,7 @@ fn execute_line(
     }
 
     // ── Background suffix (&) ─────────────────────────────────────────────
-    let (cmd_line, background) = parse_background(cmd_line);
+    let (cmd_line, background) = shell::split_background(cmd_line);
     let cmd_line = cmd_line.trim();
     if cmd_line.is_empty() {
         return ExecResult::Continue(0);
@@ -174,7 +174,7 @@ fn execute_line(
     };
 
     // ── Expand arguments ───────────────────────────────────────────────────
-    let expanded = shell::expand_args(cmd_line, cwd);
+    let expanded = shell::expand_line(cmd_line, cwd);
     if expanded.is_empty() {
         return ExecResult::Continue(0);
     }
@@ -459,19 +459,5 @@ fn builtin_export(args: &[String]) {
             }
             // `export KEY` (without `=`) is accepted silently.
         }
-    }
-}
-
-// ─── Background flag parsing ──────────────────────────────────────────────────
-
-/// Strip a trailing `&` from `cmd_line` and return `(stripped_line, true)` if
-/// present, otherwise return `(cmd_line, false)`.
-fn parse_background(cmd_line: &str) -> (&str, bool) {
-    if cmd_line.ends_with(" &") || cmd_line.ends_with("\t&") {
-        (&cmd_line[..cmd_line.len() - 2], true)
-    } else if cmd_line.ends_with('&') && cmd_line.len() > 1 {
-        (&cmd_line[..cmd_line.len() - 1], true)
-    } else {
-        (cmd_line, false)
     }
 }

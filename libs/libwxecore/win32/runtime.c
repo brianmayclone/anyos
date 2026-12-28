@@ -2246,10 +2246,12 @@ int WIN(SetFilePointerEx, 20) SetFilePointerEx(u32 h, int64_t distance, int64_t 
     return 1;
 }
 
+int WIN(CloseHandle, 4) CloseHandle(u32);
 int wxe_duplicate_token(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target, u32 *out,
                                               u32 access, int inherit, u32 flags) {
-    // Without a target, DUPLICATE_CLOSE_SOURCE only closes the handle.
+    // Without a target process, DUPLICATE_CLOSE_SOURCE only closes the handle.
+    if (source == UINT32_MAX && !target && (flags & 1)) return CloseHandle(object);
     if ((!out && !(flags & 1)) || (flags & ~3u)) {
         SetLastError(87);
         return 0;

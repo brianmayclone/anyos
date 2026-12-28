@@ -41,7 +41,7 @@ pub enum MouseEventType {
 }
 
 /// State of the three mouse buttons.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MouseButtons {
     pub left: bool,
     pub right: bool,
@@ -270,6 +270,9 @@ fn process_packet(state: &mut MouseState, dz: i32) {
         MouseEventType::Move
     };
 
+    if (dx, dy, dz) != (0, 0, 0) || new_buttons != state.buttons {
+        super::note_use();
+    }
     state.buttons = new_buttons;
 
     let event = MouseEvent {
@@ -337,6 +340,7 @@ pub fn inject_absolute(x: i32, y: i32, buttons: MouseButtons) {
             || buttons.middle != old_buttons.middle;
 
         state.buttons = buttons;
+        super::note_use();
 
         let mut buf = MOUSE_BUFFER.lock();
 

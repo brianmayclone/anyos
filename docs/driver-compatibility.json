@@ -2819,6 +2819,8 @@
     "category": "network",
     "bus": "pci",
     "devices": [
+      "8086:1502",
+      "8086:1503",
       "8086:153A",
       "8086:153B",
       "8086:155A",
@@ -2885,6 +2887,7 @@
     ],
     "classes": [],
     "models": [
+      "82579",
       "I217",
       "I218",
       "I219"
@@ -2892,7 +2895,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Every I217, I218 and I219 from 8 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
+    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
     "source": "drivers/network/i219/mod.rs",
     "evidence": [
       "tests/drivers/i219.rs"
@@ -4342,9 +4345,10 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. K disables legacy SMIs after confirmed OS ownership. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. ARM64 QEMU virt with coherent direct DMA, GICv3 ITS MSI-X and INTx. HID and bulk-only storage on root ports.",
+    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks and ownership checks. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. ARM64 QEMU virt with coherent direct DMA, GICv3 ITS MSI-X and INTx. HID and bulk-only storage on root ports.",
     "source": "drivers/usb/xhci.rs",
     "evidence": [
+      "tests/drivers/usb_shy.py",
       "tests/drivers/xhci_legacy.rs",
       "tests/power/README.md",
       "tests/drivers/fat_sticks.py",
@@ -4637,13 +4641,14 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM.",
+    "scope": "Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM. Registers that the embedded controller needs while it is connected are within reach, checked in a VM.",
     "source": "drivers/platform/acpi_events.h",
     "evidence": [
       "tests/power/README.md",
       "tests/power/notebook.asl",
       "tests/power/events.c",
-      "tests/power/partial.asl"
+      "tests/power/partial.asl",
+      "tests/power/connect.asl"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4838,7 +4843,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware.",
+    "scope": "Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.",
     "source": "kernel/src/drivers/input/ps2.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
@@ -5064,6 +5069,22 @@
     "category": "input",
     "bus": "pci",
     "devices": [
+      "8086:5AAC",
+      "8086:5AAE",
+      "8086:5AB0",
+      "8086:5AB2",
+      "8086:5AB4",
+      "8086:5AB6",
+      "8086:5AB8",
+      "8086:5ABA",
+      "8086:31AC",
+      "8086:31AE",
+      "8086:31B0",
+      "8086:31B2",
+      "8086:31B4",
+      "8086:31B6",
+      "8086:31B8",
+      "8086:31BA",
       "8086:9D60",
       "8086:9D61",
       "8086:9D62",
@@ -5179,7 +5200,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice is checked on the host only. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only. Bus timing follows the input clock of each generation. The Skylake to Lunar Lake numbers beyond the notebooks tested before are checked against a model and one emulated controller, not on a device.",
+    "scope": "Apollo Lake and Gemini Lake: numbers and timing only checked on the host, no such notebook tested; the touchpad is asked at intervals, and one whose firmware reads the pins while it starts is not found. Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice follows the registers that the firmware placed and is checked on the host only, with the layout of a real notebook. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only. Bus timing follows the input clock of each generation. The Skylake to Lunar Lake numbers beyond the notebooks tested before are checked against a model and one emulated controller, not on a device.",
     "source": "kernel/src/drivers/input/i2c_hid/designware.rs",
     "evidence": [
       "tests/drivers/i2c_hid.rs",

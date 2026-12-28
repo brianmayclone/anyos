@@ -273,37 +273,10 @@ int WIN(GetSystemPowerStatus, 4) GetSystemPowerStatus(u32 *out) {
     return 1;
 }
 
+// The kernel keeps the list in the page at 0x7ffe0000, which some programs
+// read directly.
 int WIN(IsProcessorFeaturePresent, 4) IsProcessorFeaturePresent(u32 id) {
-    u32 a, b, c, d;
-    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
-    switch (id) {
-    case 2:
-        return (d >> 8) & 1; // CMPXCHG8B
-    case 3:
-        return (d >> 23) & 1; // MMX
-    case 6:
-        return (d >> 25) & 1; // SSE
-    case 8:
-        return (d >> 4) & 1; // TSC
-    case 9:
-        return 1; // PAE is required by long mode
-    case 10:
-        return (d >> 26) & 1; // SSE2
-    case 13:
-        return c & 1; // SSE3
-    case 17:
-        return (c >> 27) & 1; // OSXSAVE
-    case 28:
-        return (c >> 30) & 1; // RDRAND
-    case 36:
-        return (c >> 9) & 1; // SSSE3
-    case 37:
-        return (c >> 19) & 1; // SSE4.1
-    case 38:
-        return (c >> 20) & 1; // SSE4.2
-    default:
-        return 0;
-    }
+    return id < 64 && ((const volatile unsigned char *)0x7ffe0274)[id];
 }
 
 int __stdcall GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);

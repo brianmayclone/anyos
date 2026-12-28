@@ -469,6 +469,11 @@ pub unsafe extern "C" fn system(line: *const c_char) -> c_int {
 }
 /// Streams of `popen` with their processes.
 static PIPES: std::sync::Mutex<Vec<(usize, c_int)>> = std::sync::Mutex::new(Vec::new());
+/// The locks that a fork holds, see `fork`.
+pub fn try_hold(held: &mut Vec<super::fork::Held>) -> Option<()> {
+    held.push(super::fork::try_hold(&PIPES)?);
+    Some(())
+}
 pub unsafe fn popen(line: *const c_char, mode: *const c_char) -> *mut libc::FILE {
     let reads = *mode as u8 == b'r';
     let mut ends = [0; 2];

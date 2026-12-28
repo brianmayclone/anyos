@@ -126,6 +126,7 @@ mod sync {
 /// The driver has one state for all tests.
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn note_use() {}
 mod legacy {
     pub static REQUESTS: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
     pub fn caps_lock(enabled: bool) {

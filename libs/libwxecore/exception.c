@@ -992,11 +992,12 @@ static void dispatch_exception(Context *ctx, int kind, Record *prepared) {
     }
     Dispatch *crossed = NULL;
     const char *stage = "dispatch";
-    int resume = dispatch_vectors(&info);
+    int resume = dispatch_vectors(&vectors, &info);
     Dispatch *collision = resume ? NULL : gnu_collision(thread, &info);
     if (collision) resume = 2;
     if (!resume)
         resume = dispatch_frames(thread, &info, frames, &crossed, &stage, kind == 3);
+    if (resume == 1) dispatch_vectors(&continue_vectors, &info);
     if (!resume && ask_debugger(&info, breakpoint, 0)) resume = 2;
     if (!resume) {
         int verdict = UnhandledExceptionFilter(&info);

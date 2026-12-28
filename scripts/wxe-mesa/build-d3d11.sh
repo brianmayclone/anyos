@@ -3,6 +3,7 @@
 # build-d3d11.sh WORKDIR : the Direct3D 11 provider for PE32+ programs.
 #   provider/wxe-d3d11.dll   DXVK, Direct3D 11 on Vulkan
 #   provider/wxe-vulkan.dll  lavapipe, Mesa's Vulkan on the processor
+#   provider/wxe-vulkan-card.dll  Venus, the Vulkan interface of anyOS, only with a card
 # lavapipe compiles shaders with LLVM, which is linked in. A finished LLVM
 # stays in ANYOS_CACHE, because it only changes with its version.
 set -euo pipefail
@@ -97,6 +98,10 @@ meson setup lavapipe mesa -Dc_args="-DANYOS_BUILD=$build" --cross-file=lavapipe.
     -Dopengl=false -Dbuild-tests=false -Dvideo-codecs= "${off[@]}" --wrap-mode=nofallback >/dev/null
 ninja -C lavapipe -j "$jobs" src/gallium/targets/lavapipe/vulkan_lvp.dll >/dev/null
 
+rm -rf venus && mkdir venus
+ln -s "$cache/mesa-25.0.7.tar.xz" venus/
+WXE_ARCH=x86_64 WXE_ONLY_A_CARD=1 DIRECTX_INCLUDE=$work/directx/include JOBS=$jobs bash "$here/build-venus.sh" venus >/dev/null
+
 unpack dxvk-2.7.1.tar.gz dxvk
 patch --fuzz=0 -s -p1 -d dxvk <"$here/dxvk.patch"
 unpack vulkan-headers-234c4b73.tar.gz dxvk/include/vulkan
@@ -109,6 +114,7 @@ ninja -C d3d11 -j "$jobs" src/d3d11/d3d11.dll >/dev/null
 
 mkdir -p provider
 x86_64-w64-mingw32-strip -o provider/wxe-vulkan.dll lavapipe/src/gallium/targets/lavapipe/vulkan_lvp.dll
+x86_64-w64-mingw32-strip -o provider/wxe-vulkan-card.dll venus/provider/libvulkan_virtio.dll
 x86_64-w64-mingw32-strip -o provider/wxe-d3d11.dll d3d11/src/d3d11/d3d11.dll
 cp dxvk/LICENSE provider/dxvk.txt
 cp mesa/docs/license.rst provider/mesa.rst

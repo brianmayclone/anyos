@@ -123,8 +123,9 @@ class Setup:
                 pass
 
     def key(self, key):
-        self.monitor.sendall(f"sendkey {key}\n".encode())
-        time.sleep(.15)
+        self.monitor.sendall(f"sendkey {key} 50\n".encode())
+        # Not faster than QEMU presses and releases them, see tests/compat/run.py.
+        time.sleep(.12 * (key.count("-") + 1))
         try:
             self.monitor.recv(65536)
         except TimeoutError:

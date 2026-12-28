@@ -290,7 +290,10 @@ from another process if no second handle to it exists, and only passes on a
 file as read-only if its handle has no right to write.
 
 `DuplicateHandle` also gives the ends of pipes to another PE32+ process
-([test](../../tests/compat/windows_pipe_handle.c)).
+([test](../../tests/compat/windows_pipe_handle.c)). Without a target process,
+`DUPLICATE_CLOSE_SOURCE` only closes the handle. Go gives back the ends of a
+pipe this way after it has started a child
+([test](../../tests/compat/windows_duplicate_close.c)).
 
 `CreateWindowStation` and `CreateDesktop` make named objects with rights and
 an integrity label, which a browser sets for the desktop of its page processes.

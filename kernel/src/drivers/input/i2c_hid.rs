@@ -64,6 +64,14 @@ extern "C" fn again() {
 static HOLD: AtomicBool = AtomicBool::new(false);
 static RESTING: AtomicBool = AtomicBool::new(false);
 static REMEMBERED: Spinlock<Option<designware::Snapshot>> = Spinlock::new(None);
+/// Has the touchpad itself moved the pointer or clicked?
+static MOVED: AtomicBool = AtomicBool::new(false);
+pub(crate) fn moved() -> bool {
+    MOVED.load(Ordering::Relaxed)
+}
+pub(crate) fn found() -> bool {
+    FOUND.lock().is_some()
+}
 pub(crate) fn working() -> bool {
     WORKING.load(Ordering::Acquire)
 }
@@ -202,7 +210,8 @@ impl designware::Registers for Controller {
     }
 }
 
-/// Start addresses of all memory registers and bridge windows
+/// Start addresses of all memory registers and bridge windows, and the last
+/// page of each window
 fn used_addresses() -> Vec<u64> {
     let mut used = Vec::new();
     for d in pci::devices() {
@@ -217,7 +226,7 @@ fn used_addresses() -> Vec<u64> {
                         | if wide { u64::from(read(0x28)) << 32 } else { 0 };
                     let end = u64::from(window | 0xfffff)
                         | if wide { u64::from(read(0x2c)) << 32 } else { 0 };
-                    if base != 0 && base < end { used.push(base); }
+                    if base != 0 && base < end { used.extend([base, end & !4095]); }
                 }
                 2
             }
@@ -264,6 +273,12 @@ fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
             crate::serial_verbose_println!("I2C-HID: {:#x} is not free", address);
             continue;
         };
+        // Nothing may answer there yet.
+        let now = unsafe { core::ptr::read_volatile((mapping.base() + 0xfc) as *const u32) };
+        if !matches!(now, 0 | u32::MAX) {
+            crate::serial_verbose_println!("I2C-HID: {:#x} is in use", address);
+            continue;
+        }
         let lease = match lpss::Lease::restore(cfg, id, address) {
             Ok(lease) => lease,
             Err(error) => {
@@ -695,6 +710,7 @@ fn run_device(
                 errors = 0;
                 let screen = super::vmmouse::get_screen_size_pub();
                 if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
+                    MOVED.store(true, Ordering::Relaxed);
                     super::mouse::inject_relative(dx, dy, dz, b, &mut buttons);
                 }
             }

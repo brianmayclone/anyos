@@ -149,6 +149,32 @@ fn at_keyboard_requires_a_device_with_an_enabled_keyboard_id() {
 }
 
 #[test]
+fn keyboard_port_only_needs_a_keyboard_and_no_mouse_anywhere() {
+    fn only(tables: &[&[u8]]) -> bool {
+        let mut sources = Sources::new();
+        for body in tables {
+            sources.discover(&table(&pkg(&[91, 130], body)));
+        }
+        sources.keyboard_port_only()
+    }
+    // The state may depend on a variable that only the firmware can read.
+    let keyboard = b"KBD0\x08_HID\x0dMSFT0001\0\x08_CID\x0c\x41\xd0\x03\x03\x08_STA\xff".as_slice();
+    assert!(only(&[keyboard]));
+    assert!(only(&[b"KBD0\x08_HID\x0dPNP0303\0"]));
+    assert!(!only(&[]));
+    assert!(!only(&[b"FAN0\x08_HID\x0dPNP0C0B\0"]));
+    // The end of a list of I2C touchpads is no mouse.
+    let list = b"TPAD\x08TPID\x12\x1a\x01\x12\x17\x05\x0a\xff\x0a\xff\x0a\xff\x0dMSFT0003\0\x0c\x41\xd0\x0f\x03".as_slice();
+    assert!(only(&[keyboard, list]));
+    assert!(!only(&[keyboard, &list[3..], b"MOU0\x08_HID\x0dMSFT0003\0\x08_CID\x0c\x41\xd0\x0f\x03"]));
+    for mouse in [b"MOU0\x08_HID\x0c\x41\xd0\x0f\x13".as_slice(), b"MOU0\x08_CID\x0dPNP0F13\0"] {
+        assert!(!only(&[keyboard, mouse]));
+        assert!(!only(&[mouse, keyboard]));
+        assert!(!only(&[mouse]));
+    }
+}
+
+#[test]
 fn at_keyboard_reads_literal_compatible_id_packages() {
     fn found(body: &[u8]) -> bool {
         let mut sources = Sources::new();

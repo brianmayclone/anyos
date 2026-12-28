@@ -147,10 +147,25 @@ builds one that brings its own copy.
 ## Direct3D 11 for PE32+
 
 `D3D11CreateDevice` loads a provider on first use: DXVK translates Direct3D 11
-to Vulkan, and lavapipe from Mesa runs Vulkan on the processor. Nothing needs
-to be copied or selected, and no GPU is involved. DXGI, Direct2D and
+to Vulkan. Nothing needs to be copied or selected. There are two Vulkan drivers:
+
+- `wxe-vulkan-card.dll` hands the work to the graphics card, through the
+  [interface of anyOS](../graphics-api.md). Without a card it offers no functions.
+- `wxe-vulkan.dll` is lavapipe from Mesa and computes on the processor, inside the
+  program. The graphics service could do that too, but this way was faster: four runs
+  each in turns in one VM, 170 to 228 pictures per second against 79 to 158.
+
+If the card cannot do what Direct3D 11 needs, the program goes on with the processor. This
+happens when it creates its device, see `libs/libwxecore/d3d11/card.c`. The first DXGI
+factory asks the driver for its cards, so that programs see their names and memory. Direct3D
+12 still computes on the processor, also with a card.
+
+DXGI, Direct2D and
 DirectComposition stay with WXE and work on the textures of the provider, so
 windows, swap chains and composition behave the same with either device.
+`tests/graphics/windows_d3d11_card.c` lists the adapters, draws on each of them and tests a
+card that cannot be used.
+`tests/graphics/windows_card_query.c` checks that asking only for a card does not start the graphics service.
 
 Without the provider, and for programs that ask for level 9_1 before all other
 levels, WXE uses its small built-in device. It has textures, copies and clears but
@@ -179,9 +194,9 @@ The first build also compiles LLVM. Both results are kept in
 `~/.cache/anyos/wxe-d3d11`, LLVM separately, because it only changes with its
 version. Without the tools CMake prints a warning and the image is built
 without the provider. Set `-DANYOS_WXE_D3D11=OFF` to leave it out
-deliberately. The image stores `d3d11.dll` and `vulkan.dll` in
-`/System/share/wxe`. WXE copies them to `C:\Windows\System32` as
-`wxe-d3d11.dll` and `wxe-vulkan.dll` during setup and after an update.
+deliberately. The image stores `d3d11.dll`, `vulkan.dll` and `vulkan_card.dll` in
+`/System/share/wxe`. WXE shows them in `C:\Windows\System32` as
+`wxe-d3d11.dll`, `wxe-vulkan.dll` and `wxe-vulkan-card.dll` during setup and after an update.
 
 ## Direct3D 11 for PE32
 

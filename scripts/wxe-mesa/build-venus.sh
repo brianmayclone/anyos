@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Optional external Venus provider. Does not install into a guest.
 # WXE_ARCH=i686 builds the driver for PE32 applications.
+# WXE_ONLY_A_CARD=1 builds one that offers nothing without a graphics card.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 arch=${WXE_ARCH:-x86_64}
@@ -53,7 +54,7 @@ else
     exports=(vk_icdGetInstanceProcAddr vk_icdNegotiateLoaderICDInterfaceVersion)
 fi
 printf '%s\n' EXPORTS "${exports[@]}" >"$source_dir/src/virtio/vulkan/wxe.def"
-meson setup out "$source_dir" --buildtype=release --cross-file="$here/mingw$bits.ini" \
+meson setup out "$source_dir" ${WXE_ONLY_A_CARD:+-Dc_args=-DANYOS_ONLY_A_CARD} --buildtype=release --cross-file="$here/mingw$bits.ini" \
     -Dgallium-drivers= -Dplatforms=windows -Dglx=disabled \
     -Dvulkan-drivers=virtio -Dllvm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled \
     -Dzlib=disabled -Dzstd=disabled -Dshared-glapi=disabled -Dbuild-tests=false --wrap-mode=nofallback
@@ -61,7 +62,7 @@ ninja -C out -j "${JOBS:-6}" src/virtio/vulkan/libvulkan_virtio.dll
 mkdir -p provider
 cp out/src/virtio/vulkan/libvulkan_virtio.dll provider/
 sed "s/\"library_arch\": \"64\"/\"library_arch\": \"$bits\"/" "$here/venus.json" >provider/venus.json
-if [[ $bits == 32 ]]; then
+if [[ $bits == 32 || -n ${WXE_ONLY_A_CARD:-} ]]; then
     exit 0
 fi
 x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \

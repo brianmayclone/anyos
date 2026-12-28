@@ -103,9 +103,9 @@ pub fn enable_pcid() {
 /// Page table entry flag: page is present in physical memory.
 pub(crate) const PAGE_PRESENT: u64 = 1 << 0;
 /// Page table entry flag: page is writable.
-const PAGE_WRITABLE: u64 = 1 << 1;
+pub(crate) const PAGE_WRITABLE: u64 = 1 << 1;
 /// Page table entry flag: page is accessible from Ring 3 (user mode).
-const PAGE_USER: u64 = 1 << 2;
+pub(crate) const PAGE_USER: u64 = 1 << 2;
 /// Page table entry flag: Page-level Write-Through.
 /// With PAT1 reprogrammed to WC, PWT=1 selects Write-Combining.
 const PAGE_PWT: u64 = 1 << 3;

@@ -21,6 +21,7 @@ use crate::{String, Vec};
 mod arithmetic;
 mod expand;
 mod glob;
+mod line;
 #[cfg(not(feature = "host"))]
 mod pipeline;
 #[cfg(not(feature = "host"))]
@@ -35,17 +36,18 @@ pub use crate::shell_line::{
     Redirect,
 };
 pub use expand::{assignment, expand_args, expand_command, expand_tilde, expand_vars, home_folder};
+pub use line::{expand_line, split_background};
 pub use glob::{glob_match, has_glob_chars};
 #[cfg(not(feature = "host"))]
 pub use pipeline::{
-    create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineError, PipelineResult, spawn_here,
+    create_job_pipe, has_pipe, run_pipeline, run_pipeline_apart, run_pipeline_err, spawn_job, InputFeed, PipelineError, PipelineResult, spawn_here,
 };
 #[cfg(not(feature = "host"))]
 pub use redirect::{finish_redirect, open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput, PIPE_ROOM};
 #[cfg(not(feature = "host"))]
 pub use resolve::{is_app, program, resolve_cmd_path, resolve_from_applications, resolve_from_path};
 #[cfg(not(feature = "host"))]
-pub use substitution::capture_command_output;
+pub use substitution::{capture_command_output, on_substitution_errors};
 
 /// Tests on the build computer start no programs.
 #[cfg(feature = "host")]

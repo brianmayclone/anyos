@@ -200,7 +200,7 @@ pub static SUITE: TestSuite = TestSuite {
         #[cfg(target_arch = "aarch64")]
         TestCase {
             name: "windows_shared_page",
-            run: crate::syscall::windows::arm64::shared_data::test,
+            run: crate::syscall::windows::shared_data::test,
         },
         #[cfg(target_arch = "aarch64")]
         TestCase {
@@ -212,6 +212,16 @@ pub static SUITE: TestSuite = TestSuite {
                     Err(why) => ctx.expect_true(false, why),
                 }
             },
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_shared_data",
+            run: crate::syscall::windows::processor::test_page,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_shared_data_writers",
+            run: crate::syscall::windows::processor::test,
         },
     ],
 };
@@ -709,7 +719,19 @@ fn test_redirected_output(ctx: &mut TestContext) {
     let n = pipe::read(output, &mut buf) as usize;
     ctx.expect_true(buf[..n] == all[..], "all byte values pass unchanged");
     pipe::close(input);
+
+    // The errors of a program in a pipeline, beside what the last one prints
+    let errors = pty::create_errors(output);
+    pipe::write_all(output, b"out ", true);
+    ctx.expect_eq(pty::write_slave(errors, b"error\n"), 6, "errors are written");
+    let n = pipe::read(output, &mut buf) as usize;
+    ctx.expect_true(&buf[..n] == b"out error\n", "errors are shown, and the output stays in the pipe until then");
+    ctx.expect_eq(pty::read_slave(errors, &mut buf, true), 0, "nothing can be typed there");
     pipe::close(output);
+    let next = pipe::create("kunit_redirect_next");
+    pty::destroy(pty::create_errors(next));
+    ctx.expect_eq(pty::write_slave(errors, b"late"), u32::MAX, "it goes with the pipe");
+    pipe::close(next);
 }
 
 fn test_tids_unique(ctx: &mut TestContext) {

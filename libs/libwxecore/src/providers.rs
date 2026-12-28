@@ -25,6 +25,7 @@ const PROVIDERS: [Provider; 6] = [
         files: &[
             ("/System/share/wxe/d3d11.dll", "Windows/System32/wxe-d3d11.dll"),
             ("/System/share/wxe/vulkan.dll", "Windows/System32/wxe-vulkan.dll"),
+            ("/System/share/wxe/vulkan_card.dll", "Windows/System32/wxe-vulkan-card.dll"),
         ],
     },
     Provider {

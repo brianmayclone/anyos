@@ -133,6 +133,11 @@ static FIRST: AtomicUsize = AtomicUsize::new(0);
 /// Whether blocks of the program's zones may be around.
 static OTHERS: AtomicUsize = AtomicUsize::new(0);
 static CHANGE: Mutex<()> = Mutex::new(());
+/// The locks that a fork holds, see `fork`.
+pub fn try_hold(held: &mut Vec<super::fork::Held>) -> Option<()> {
+    held.push(super::fork::try_hold(&CHANGE)?);
+    Some(())
+}
 
 fn set(zones: &[usize]) {
     for (to, from) in LIST.iter().zip(zones) {

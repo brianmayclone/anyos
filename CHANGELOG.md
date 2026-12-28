@@ -4,6 +4,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
+- **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
+- **USB devices are addressed in the same order as on Windows.** Some devices only answer when they are asked this way. The installer keeps looking for its USB stick, and if it still does not find it, its message names the step that failed. Whether this helps on the computers where the stick was not found is not confirmed yet.
 - **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.
 - **Microsoft Excel can open workbooks through its Browse button.** Before, it stopped responding. Creating a blank workbook still does nothing without a signed-in account.
 - **File dialogs understand a typed folder or path.** A folder opens, a full path is used as it is, and a folder that does not exist gives a message instead of a file in the wrong place.
@@ -13,8 +16,18 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **The administrator has `Documents` and `Downloads` right after signing in.** In 0.5.7339 they only appeared when the Finder or Surf was opened, and the Finder showed them in its sidebar the second time.
 - **Long downloads in Windows programs no longer stop after 30 seconds.** The limit now counts only while no data arrives.
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.
+- **Mac programs that start helper processes no longer stop now and then.** If the program did other work at the same moment, the helper could wait forever, and the program with it.
 - **Krita for Windows starts**, and you can paint, save and open pictures.
+- **The installer shows what is wrong if a notebook's keyboard or touchpad does not respond.** The page appears by itself after 20 seconds without any input and disappears as soon as something arrives. With a USB mouse you can open it under `Tools`, `Keyboard and touchpad`. A photo of it helps to find the cause.
+- **The start of touchpad and keyboard follows the firmware of notebooks more closely.** This can help on notebooks where the keyboard or touchpad did not work. The touchpad controller could get an address that the computer does not forward, and the keyboard controller got commands for a mouse port that it does not have. Checked with models and in a virtual machine, not yet confirmed on the Lenovo LOQ or any other notebook.
+- **On some notebooks the firmware can now finish setting up the controller for keys, battery and lid.** anyOS made the registers it needs available too late. Checked in a virtual machine so far.
+- **New driver part for the wired network of many computers from 2011 to 2013** (Intel 82579, in business notebooks and desktops of Dell, HP and Lenovo, for example). Checked against a model of the chip only, not on a real computer yet.
+- **Touchpads of small notebooks from 2016 to 2020** with Intel Celeron and Pentium (Apollo Lake, Gemini Lake) may now be found. Not yet checked on such a notebook.
 - **The editor Geany for Windows works** from the setup to the icon on the desktop. Other Windows programs made with GTK should benefit too: letters no longer appear as boxes, shortcuts such as Ctrl+A work, and their windows for opening and saving files appear.
+- **Windows programs written in Go start** instead of ending with an error at once. In 64 bit they can also work with files and folders and start other programs. Network connections do not work yet.
+- **Pipelines in the Terminal show the errors of every program.** In `a | b`, errors of `a` went into the input of `b` and could get lost. `2>&1` and `>&2` work there too, and Ctrl+C ends all programs of the pipeline, not only the last one.
+- **`$(command)` runs only once.** As an argument of a program it ran twice. Its errors are now shown and are no longer part of the value.
+- **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
 
 ## 0.5.7339 (2026-12-28)
 

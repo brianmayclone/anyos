@@ -121,10 +121,19 @@ port and sends Caps Lock LED updates without waiting in an interrupt handler.
 The PIT and bootstrap CPU's local APIC timer share one rate-limited check
 for lost interrupts.
 
+If the ACPI tables name a PS/2 keyboard but no PS/2 mouse, the kernel starts
+the keyboard alone. It then uses only the configuration byte and the usual
+keyboard commands, none for the ports. If that fails, both ports are tried as
+before. The handover chosen with **K** at the start skips this way. The end of a
+list of I²C touchpads may name a mouse and does not count.
+
 Computers with an embedded controller repeat the setup of both ports once
 ACPI mode is on and the controller's events are served, unless a key has
 already arrived. An I²C controller that firmware leaves without an address
-gets a page below the lowest address in use, first above 4 GiB, then below.
+gets one that nothing else can occupy. The page right above the last registers
+in use comes first, since the firmware forwards that range. Pages below the
+lowest registers follow, above and below 4 GiB. A range may start exactly at
+the graphics card, so an address below it can lie outside.
 The driver keeps it only if the controller identifies itself there. Neither
 step has been confirmed on the LOQ.
 

@@ -543,12 +543,11 @@ int WIN(GetQueuedCompletionStatus, 20)
     return error ? fail(error) : 1;
 }
 
-#ifndef _M_IX86
 typedef struct {
     uintptr_t key, overlapped, internal;
     u32 bytes;
 } CompletionEntry;
-_Static_assert(sizeof(CompletionEntry) == 32, "Win64 OVERLAPPED_ENTRY");
+_Static_assert(sizeof(CompletionEntry) == 4 * sizeof(void *), "OVERLAPPED_ENTRY");
 
 int WIN(GetQueuedCompletionStatusEx, 24)
     GetQueuedCompletionStatusEx(DispatchHandle h, CompletionEntry *entries, u32 capacity,
@@ -576,4 +575,3 @@ int WIN(GetQueuedCompletionStatusEx, 24)
     *removed = n;
     return 1;
 }
-#endif

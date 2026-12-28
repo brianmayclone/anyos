@@ -250,6 +250,23 @@ low-level storage can be shared with the kernel fd/object primitives, but the
 observable semantics must remain Windows-shaped: invalid handle values,
 inheritability, close behavior and waitability differ from POSIX fds.
 
+## The shared system page
+
+Every Windows program, 32 and 64 bit, can read the page at `0x7ffe0000`
+(`KUSER_SHARED_DATA`). Programs made with Go do so before anything else.
+`shared_data.rs` holds the time since the start, the system time, the tick
+count, the version and folder of Windows and what the processor can do.
+Features such as AVX appear only if the kernel also saves their registers.
+
+- All programs see the same page, and none can write it. `VirtualProtect`,
+  `VirtualFree` and `WriteProcessMemory` refuse it.
+- Idle processors have no timer. So every processor updates the time from its
+  timer and when it stops being idle, at most once in a millisecond, and only
+  while a Windows program runs. Nobody waits: whoever comes second goes on.
+
+Tests: `tests/compat/windows_shared_data.c` and the kernel tests
+`windows_shared_data` and `windows_shared_data_writers`.
+
 ## Memory Layout
 
 WXE uses the same kernel VM infrastructure as anyOS and LXE, but with Windows

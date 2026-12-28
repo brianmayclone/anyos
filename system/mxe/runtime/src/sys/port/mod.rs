@@ -127,6 +127,12 @@ impl std::ops::DerefMut for Lock {
         self.0.as_mut().unwrap()
     }
 }
+/// The locks that a fork holds, see `fork`.
+pub fn try_hold(held: &mut Vec<super::fork::Held>) -> Option<()> {
+    held.push(memory::try_hold_metal()?);
+    held.push(super::fork::try_hold(&SPACE)?);
+    memory::try_hold(held)
+}
 fn space() -> Lock {
     let mut g = SPACE.lock().unwrap_or_else(|e| e.into_inner());
     g.get_or_insert_with(Space::default);

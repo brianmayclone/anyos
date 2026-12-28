@@ -76,7 +76,7 @@ if __name__ == "__main__":
         subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
                         "-mno-red-zone", "-mgeneral-regs-only", "-I", REPO / "include", "-c", HERE / "uas_io.c",
                         "-o", obj], check=True)
-        subprocess.run(["ld.lld", "-T", REPO / "libs/stdlib/link.ld", "--oformat=binary",
+        subprocess.run(["ld.lld", "-T", REPO / "libs/stdlib/link.ld",
                         obj, "-o", probe], check=True)
         disk = work / "test.qcow2"
         overlay(base, disk, [(probe, "/System/bin/uasio")])

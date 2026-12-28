@@ -21,7 +21,7 @@
 | Run a task from Quick Search | [Local tasks and anyMail](runner-tasks.md) · [System MCP tools and app registration](mcp-registry.md) |
 | Work with local AI | [Assistant and System MCP](ai-inferenz.md) · [Inference engine](../libs/libinfer/README.md) |
 | Connect remotely | [Remote Desktop](rdp.md) |
-| Check hardware support | [Notebook hardware](notebook-hardware.md) · [GPU initialization](gpu-initialisierung.md) |
+| Check hardware support | [Notebook hardware](notebook-hardware.md) · [Coverage by maker](hardware-coverage.md) · [GPU initialization](gpu-initialisierung.md) |
 
 ## Build and boot
 

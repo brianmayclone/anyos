@@ -975,6 +975,9 @@ pub struct SpawnStdio {
     /// Global numbers of open files for output and errors instead. The creator
     /// holds them until the program is loaded.
     pub(crate) files: [Option<u32>; 2],
+    /// Without a terminal of its own: one for the errors, see
+    /// `pty::create_errors`. 0 sends them where the output goes.
+    pub errors_pty: u32,
 }
 
 impl SpawnStdio {
@@ -982,10 +985,16 @@ impl SpawnStdio {
     /// second value holds the files, it must live until the program is loaded.
     pub(crate) fn of_caller() -> (Self, Option<crate::task::scheduler::InheritedFiles>) {
         let held = crate::task::scheduler::InheritedFiles::own_outputs();
+        let pty_id = crate::task::scheduler::current_thread_pty_id();
+        let errors_pty = match crate::task::scheduler::current_fd_get(2).map(|entry| entry.kind) {
+            Some(crate::fs::fd_table::FdKind::PtySlave { pty_id: errors }) if pty_id == 0 => errors,
+            _ => 0,
+        };
         let stdio = Self {
             stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
             stdin_pipe: crate::task::scheduler::current_thread_stdin_pipe(),
-            pty_id: crate::task::scheduler::current_thread_pty_id(),
+            pty_id,
+            errors_pty,
             files: held.as_ref().map_or([None; 2], |held| held.output_files()),
         };
         (stdio, held)
@@ -1000,8 +1009,10 @@ impl SpawnStdio {
 
     /// Descriptors 0 to 2 of a program with these streams
     fn descriptors(&self) -> [crate::fs::fd_table::FdKind; 3] {
+        use crate::fs::fd_table::FdKind;
         match self.pty_id {
-            0 => [crate::fs::fd_table::FdKind::Tty; 3],
+            0 if self.errors_pty != 0 => [FdKind::Tty, FdKind::Tty, FdKind::PtySlave { pty_id: self.errors_pty }],
+            0 => [FdKind::Tty; 3],
             id => crate::ipc::pty::stdio(id),
         }
     }
@@ -1011,6 +1022,7 @@ impl SpawnStdio {
         stdin_pipe: 0,
         pty_id: 0,
         files: [None; 2],
+        errors_pty: 0,
     };
 }
 
@@ -1032,7 +1044,7 @@ pub(crate) fn apply_spawn_stdio(tid: u32, stdio: SpawnStdio) {
     if stdio.pty_id != 0 {
         crate::task::scheduler::attach_thread_pty(tid, stdio.pty_id);
     }
-    if stdio.files != [None; 2] {
+    if stdio.files != [None; 2] || stdio.errors_pty != 0 {
         crate::task::scheduler::InheritedFiles::with_outputs(stdio.descriptors(), stdio.files).install(tid);
     }
 }

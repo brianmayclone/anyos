@@ -104,3 +104,21 @@ __declspec(dllexport) u32 NtQueryDirectoryFile(uintptr_t file, uintptr_t event, 
     return status;
 }
 #include "nt_files.h"
+
+// The same lists under the numbers of kernel32. The kernel knows the others.
+DISPATCH_IMPORT int WxeFileInformation(uintptr_t, u32, void *, u32);
+u32 RtlNtStatusToDosError(u32);
+__declspec(dllexport) int GetFileInformationByHandleEx(uintptr_t file, u32 class, void *data, u32 bytes) {
+    const u32 restart = class & 1; // 11 and 15
+    u32 list;
+    switch (class) {
+    case 10: case 11: list = 37; break; // FileIdBothDirectory(Restart)Info
+    case 14: case 15: list = 2; break;  // FileFullDirectory(Restart)Info
+    default: return WxeFileInformation(file, class, data, bytes);
+    }
+    IoStatus io;
+    const u32 status = NtQueryDirectoryFile(file, 0, 0, 0, &io, data, bytes, list, 0, 0, (u8)restart);
+    if (!status) return 1;
+    SetLastError(RtlNtStatusToDosError(status));
+    return 0;
+}

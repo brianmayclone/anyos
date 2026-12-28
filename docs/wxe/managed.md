@@ -62,6 +62,12 @@ redirected children, sort keys and hashes.
 
 `NtCreateFile` and `NtOpenFile` accept a name below an open directory
 (`OBJECT_ATTRIBUTES.RootDirectory`). .NET lists directory trees this way.
+`FILE_DIRECTORY_FILE` and `FILE_NON_DIRECTORY_FILE` refuse the other kind, and
+the first one makes a missing directory
+([test](../../tests/compat/windows_nt_open_options.c)).
+`GetFileInformationByHandleEx` lists an open directory
+([test](../../tests/compat/windows_handle_listing.c)). 32-bit programs have
+neither `NtOpenFile` nor these lists yet.
 
 ## .NET Framework 4.8
 

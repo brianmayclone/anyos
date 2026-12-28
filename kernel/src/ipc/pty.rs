@@ -123,7 +123,14 @@ static PTYS: Spinlock<Vec<Pty>> = Spinlock::new(Vec::new());
 static NEXT_PTY_ID: AtomicU32 = AtomicU32::new(1);
 
 pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
-    if input_pipe == 0 || output_pipe == 0 {
+    if input_pipe == 0 {
+        return 0;
+    }
+    add(input_pipe, output_pipe)
+}
+
+fn add(input_pipe: u32, output_pipe: u32) -> u32 {
+    if output_pipe == 0 {
         return 0;
     }
     remove_unused();
@@ -163,6 +170,18 @@ pub fn create_redirected(input_pipe: u32, output_pipe: u32, fd: u32) -> u32 {
     id
 }
 
+/// A terminal that only shows what is written, over a pipe that others write
+/// to as well: the errors of a program whose output goes to the next one. No
+/// program is in it, and it goes with the pipe. Line ends stay as they are,
+/// like those of the output, and a shell can put the errors into a file.
+pub fn create_errors(output_pipe: u32) -> u32 {
+    let id = add(0, output_pipe);
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id && id != 0) {
+        pty.termios.oflag &= !ONLCR;
+    }
+    id
+}
+
 /// Standard descriptors for a program in this terminal.
 pub fn stdio(id: u32) -> [crate::fs::fd_table::FdKind; 3] {
     use crate::fs::fd_table::FdKind;
@@ -184,9 +203,11 @@ fn remove_unused() {
     }
 }
 
-/// The named pipe with the input of a terminal was closed.
-pub fn input_closed(input_pipe: u32) {
-    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.input_pipe == input_pipe && input_pipe != 0) {
+/// The named pipe with the input of a terminal was closed, or the one under
+/// terminals that only show errors.
+pub fn input_closed(pipe: u32) {
+    let of = |pty: &Pty| pty.input_pipe == pipe || pty.only_shows() && pty.output_pipe == pipe;
+    for pty in PTYS.lock().iter_mut().filter(|pty| pipe != 0 && of(pty)) {
         pty.closed = true;
     }
 }
@@ -444,7 +465,7 @@ pub fn read_slave(id: u32, buf: &mut [u8], blocking: bool) -> u32 {
             };
             pty.pump_master_input();
             let n = pty.copy_ready(buf);
-            let ended = n == 0 && (pty.closed || core::mem::take(&mut pty.eof));
+            let ended = n == 0 && (pty.closed || pty.only_shows() || core::mem::take(&mut pty.eof));
             (n, ended, pty.take_typed())
         };
         typed.send();
@@ -482,7 +503,7 @@ pub fn bytes_available(id: u32) -> u32 {
 /// Whether a read returns at once, also because the input has ended.
 pub fn readable(id: u32) -> bool {
     bytes_available(id) != 0
-        || PTYS.lock().iter().find(|pty| pty.id == id).map_or(true, |pty| pty.eof || pty.closed)
+        || PTYS.lock().iter().find(|pty| pty.id == id).map_or(true, |pty| pty.eof || pty.closed || pty.only_shows())
 }
 
 pub fn write_slave(id: u32, data: &[u8]) -> u32 {
@@ -522,6 +543,11 @@ pub fn write_slave(id: u32, data: &[u8]) -> u32 {
 }
 
 impl Pty {
+    /// See `create_errors`.
+    fn only_shows(&self) -> bool {
+        self.input_pipe == 0 && self.dynamic.is_none()
+    }
+
     fn copy_ready(&mut self, buf: &mut [u8]) -> u32 {
         let n = self.read_buf.len().min(buf.len());
         for dst in buf.iter_mut().take(n) {

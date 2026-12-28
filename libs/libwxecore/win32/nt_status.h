@@ -59,3 +59,5 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     default: return 317; // ERROR_MR_MID_NOT_FOUND
     }
 }
+// The same without a note in the thread, which we never leave anyway.
+u32 WIN(RtlNtStatusToDosErrorNoTeb, 4) RtlNtStatusToDosErrorNoTeb(u32 status) { return RtlNtStatusToDosError(status); }

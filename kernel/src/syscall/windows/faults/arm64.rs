@@ -165,3 +165,11 @@ pub(super) fn raise(frame: &mut ExceptionFrame, record: u64, context: u64, first
     }
     frame.x[0]
 }
+
+/// A process that crashes ends itself here with the code of the exception, so
+/// its parent finds the code at the thread like that of any other end.
+pub(super) fn child_code(_child: u32) -> Option<u32> {
+    None
+}
+
+pub(super) fn forget_child(_child: u32) {}
