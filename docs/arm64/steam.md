@@ -687,6 +687,8 @@ that end with a conditional jump, and continues with the same result.
 * The code mapping is shared memory. After a fork of a Linux program the
   child needs code memory of its own, which is part of stage 3.
 * The question whether to stop costs no measurable time.
+* On processors without LSE a compare and exchange that finds another value
+  does not write. x86 always writes, so there it also fails on a read-only page.
 * A load whose result nobody uses may be left out, for example `FLD` of an 80
   bit number followed by `FSTP ST(0)`. Then it does not fail either.
 * `LDAPUR` waits like `LDAR` on several Cortex cores (ARM erratum 3877900),

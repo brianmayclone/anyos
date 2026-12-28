@@ -93,8 +93,8 @@ enum x86_fault_result {
  * change with LOCK counts as a write, also if the caller says otherwise.
  * For any other fault of the guest x86_run returns, and the state is the one
  * before the instruction that failed. When code may not run, 1 is never set,
- * since the translator does not know whether the page is there. */
-/* * Translated code holds no lock of the translator, so this never waits for one
+ * since the translator does not know whether the page is there.
+ * Translated code holds no lock of the translator, so this never waits for one
  * of its own thread. */
 enum x86_fault_result x86_fault(x86_thread *thread, x86_host *host, enum x86_fault_kind kind, uint64_t address, uint32_t error);
 

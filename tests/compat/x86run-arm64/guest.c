@@ -49,6 +49,11 @@ static u32 (*volatile changed)(void);
 static void wrong(struct task *t) {
     void *hole = (void *)(long)t->hole, *from = t->cells, *to = t->cells + 4096;
     long count = 4096;
+#ifdef __i386__
+    u64 nothing = 0;
+#else
+    unsigned __int128 nothing = 0;
+#endif
     u32 value = 1;
     switch (t->rounds) {
     case JUMP: ((void (*)(void))hole)(); break;
@@ -62,7 +67,7 @@ static void wrong(struct task *t) {
     case SAVE: __asm__ volatile("fxsave (%0)" :: "r"(hole) : "memory"); break;
     case LOAD16: __asm__ volatile("movaps (%0), %%xmm0" :: "r"(hole) : "xmm0"); break;
     case ACROSS: __asm__ volatile("lock; addl $1, (%0)" :: "r"((u8 *)hole - 2) : "memory"); break;
-    case LOCKED: __asm__ volatile("lock; cmpxchg8b (%0)" :: "r"(hole) : "eax", "edx", "memory"); break;
+    case LOCKED: __asm__ volatile("lock; cmpxchg8b (%1)" : "+A"(nothing) : "r"(hole) : "memory"); break;
     }
 }
 
