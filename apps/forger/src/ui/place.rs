@@ -29,6 +29,19 @@ impl Place {
     }
 }
 
+/// Leave the map centred when possible. On narrow screens the task panel
+/// returns when the map closes. The gap also covers the shadow of the paper.
+pub fn map_left(width: i32, size: i32, tasks: Option<i32>) -> (i32, bool) {
+    let centre = (width - size) / 2;
+    if let Some(left) = tasks {
+        let beside = left - 14 - size;
+        if beside >= 14 {
+            return (centre.min(beside), true);
+        }
+    }
+    (centre, false)
+}
+
 pub fn bar_width() -> i32 {
     HOTBAR_SLOTS as i32 * (SLOT.0 + GAP) - GAP
 }

@@ -243,6 +243,10 @@ fn wheel(s: &mut GameState, dz: i32) {
 
 /// The right button: use what is in view, or put down what is in hand.
 pub fn place_targeted_block(s: &mut GameState) {
+    // A second use can hand over goods in a conversation.
+    if s.sheet.is_some() && s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) {
+        return;
+    }
     if session::reel(s, true) || session::draw(s) {
         return;
     }
