@@ -48,6 +48,22 @@ common::runs! {
              && b.saturating_add_unsigned(4294967295u32) == i32::MAX
              && c.saturating_add_unsigned(9223372036854775807u64) == i64::MAX) as u32
         }"#;
+    integer_square_root = 1, r#"
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let mut n: u8 = 0;
+            loop {
+                let r = n.isqrt() as u16;
+                if r * r > n as u16 || (r + 1) * (r + 1) <= n as u16 { return 0; }
+                if n == 255 { break; }
+                n += 1;
+            }
+            let a: i64 = 9223372036854775807;
+            let b: u64 = 18446744073709551615;
+            let c: i32 = 2147395600;
+            (a.isqrt() == 3037000499 && b.isqrt() == 4294967295
+                && (c - 1).isqrt() == 46339 && c.isqrt() == 46340
+                && (c + 1).isqrt() == 46340) as u32
+        }"#;
     powers = 1024, r#"
         #[no_mangle] pub extern "C" fn probe() -> u32 { let a: u32 = 2; let b: u64 = 1000; a.pow(b.ilog10() * 3 + 1) * ((b.next_power_of_two() == 1024) as u32) }"#;
     letters = 1, r#"
@@ -69,4 +85,16 @@ fn unknown_scalar_methods_are_errors_even_when_unused() {
         let message = format!("no method named `nonexistent` for type `{receiver}`");
         assert!(errors.iter().any(|e| e.message.contains(&message)), "{ty}: {errors:?}");
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn negative_square_root_traps() {
+    use std::os::unix::process::ExitStatusExt;
+    let done = common::execute("negative_square_root", r#"
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            let n: i64 = -1;
+            n.isqrt() as u32
+        }"#);
+    assert_eq!(done.status.signal(), Some(4), "expected SIGILL, got {:?}", done.status);
 }

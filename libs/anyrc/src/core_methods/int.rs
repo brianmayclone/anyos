@@ -66,6 +66,19 @@ fn swap_bytes(self) -> Own {
 }
 fn to_be(self) -> Own { self.swap_bytes() }
 fn to_le(self) -> Own { self }
+fn isqrt(self) -> Own {
+    // These methods are injected after macro expansion, so panic! would be ignored.
+    if self < 0 { unsafe { asm!("ud2"); } }
+    if self < 2 { return self; }
+    // Start above the root without adding one to a potentially maximal input.
+    let mut root: Own = self / 2 + 1;
+    let mut next: Own = (root + self / root) / 2;
+    while next < root {
+        root = next;
+        next = (root + self / root) / 2;
+    }
+    root
+}
 fn ilog10(self) -> u32 {
     let mut left = self;
     let mut result: u32 = 0;
