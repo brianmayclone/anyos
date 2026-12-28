@@ -331,8 +331,19 @@ fn test_debugger_registers(ctx: &mut TestContext) {
         ctx.expect_true(!kunit_edit(&mut regs, &Regs { rsp: bad, ..start }), "a kernel stack is refused");
     }
     ctx.expect_true(regs == before, "a refused change leaves everything alone");
-    let mut compat = Regs { cs: 0x1b, ..start };
-    ctx.expect_true(!kunit_edit(&mut compat, &Regs { rip: 1 << 32, ..start }), "32-bit programs stay below 4 GiB");
+    // The upper half of a stored selector means nothing.
+    for cs in [0x1b, 0xdead_0000_001b] {
+        let mut compat = Regs { cs, ..start };
+        let before = compat;
+        for bad in [1 << 32, (1 << 47) - 1, u64::MAX] {
+            ctx.expect_true(!kunit_edit(&mut compat, &Regs { rip: bad, ..evil }), "32-bit code stays below 4 GiB");
+            ctx.expect_true(!kunit_edit(&mut compat, &Regs { rsp: bad, ..evil }), "a 32-bit stack stays below 4 GiB");
+        }
+        ctx.expect_true(compat == before, "a refused change leaves a 32-bit thread alone");
+        let last = Regs { rip: 0xffff_fff0, rsp: 0xffff_fff0, cs: 0x2b, ss: 0x2b, ..start };
+        ctx.expect_true(kunit_edit(&mut compat, &last), "the last bytes below 4 GiB");
+        ctx.expect_eq((compat.cs, compat.ss), (cs, 0x23), "a 32-bit thread stays one");
+    }
 }
 
 /// What the debug registers of the processor get.
