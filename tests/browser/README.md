@@ -578,3 +578,20 @@ at 5 and 9 seconds. Firefox 162.0.1 ran the same file on Linux.
 
 Surf queries the installed video provider for AV1 availability. The
 result can differ between images. These rows test reported support only.
+
+## Local playback with separate video and audio tracks (#771)
+
+The `--progressive` case in [guest_media.py](guest_media.py) generates
+a six-second VP9 test pattern and an Opus tone. A local HTTP server
+delivers the two WebM tracks. The page appends a prefix of each track
+to MediaSource before appending the remaining bytes.
+
+Surf 0.6.8255 (c91166f155) with libanyui f57958debef8 on anyOS 0.6.7900
+(22acbee0c433) reported a common buffered range ending at 4.266 s
+before the last append. Two guest screenshots show frames 57 and 114
+at 1.900 and 3.800 s. The player presented all 180 frames in 6,000 ms,
+dropped none and reported a maximum gap of 56 ms. It submitted 288,000
+PCM frames. The AC97 capture measured 439.83 Hz over 6.000 s.
+
+The matching durations do not measure the offset between sound and
+picture. The local test does not establish YouTube playback.
