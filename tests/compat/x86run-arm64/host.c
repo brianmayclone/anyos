@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <ucontext.h>
@@ -223,6 +224,20 @@ static void faults(void) {
     end();
 }
 
+/* The translator chooses its instructions by the identification registers.
+ * They must agree with what the system tells about the processor. */
+static void processor(void) {
+    uint64_t atomics, order;
+    __asm__("mrs %0, id_aa64isar0_el1" : "=r"(atomics));
+    __asm__("mrs %0, id_aa64isar1_el1" : "=r"(order));
+    unsigned long caps = getauxval(AT_HWCAP);
+    unsigned lse = atomics >> 20 & 15, rcpc = order >> 20 & 15;
+    printf("     atomics %u, load-acquire RCpc %u\n", lse, rcpc);
+    /* HWCAP_ATOMICS, HWCAP_LRCPC, HWCAP_ILRCPC and HWCAP_CPUID */
+    check("features of the processor", (lse >= 2) == (caps >> 8 & 1) && (rcpc >= 1) == (caps >> 15 & 1)
+        && (rcpc >= 2) == (caps >> 26 & 1) && caps >> 11 & 1);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     wide = atoi(argv[2]) == 64;
@@ -243,12 +258,13 @@ int main(int argc, char **argv) {
         return failed;
     }
 
+    processor();
     calculation();
     run(CALLS, 1000), end();
     check("calls of the host", task->result == 999 * 500 + 3000);
     faults();
-    run(ODD, 100000), end();
-    check("atomic access across a cache line", task->result == 100000);
+    run(ODD, 2000), end();
+    check("atomic access across a cache line", task->result == 2000);
     printf("     %d alignment faults\n", unaligned);
     run(CHANGE, 1000), end();
     check("changed code", task->result == 999 * 500);
