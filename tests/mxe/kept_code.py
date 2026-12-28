@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""kept_code.py HOST ROOT WORK PROGRAM...: the translation that mxe-host keeps
+"""kept_code.py HOST ROOT WORK LOCKIN PROGRAM...: the translation that mxe-host keeps
 in a file, with ARM64 test programs of tests/mxe on this computer. This script
-gives out the key, as `mxe` does in anyOS."""
+gives out the key, as `mxe` does in anyOS. LOCKIN is tests/mxe/lockin.c."""
 import os
 import re
 import select
@@ -13,17 +13,14 @@ import sys
 import threading
 from pathlib import Path
 
-HOST, ROOT, WORK, *PROGRAMS = (Path(a).resolve() for a in sys.argv[1:])
+HOST, ROOT, WORK, LOCKIN, *PROGRAMS = (Path(a).resolve() for a in sys.argv[1:])
 FOLDER = "Library/Caches/org.anyos.mxe"
 
 
 class Keys:
     """answer: a key, b"" for a refusal, None for somebody who never answers"""
-    count = 0
-
-    def __init__(self, answer):
-        Keys.count += 1
-        self.name, self.answer, self.asked = f"@mxe-test-{os.getpid()}-{Keys.count}", answer, 0
+    def __init__(self, answer, owner=None):
+        self.name, self.answer, self.asked = f"@mxe-{owner or os.getpid()}-code", answer, 0
         self.socket = socket.socket(socket.AF_UNIX)
         self.socket.bind("\0" + self.name[1:])
         self.socket.listen(8)
@@ -38,7 +35,10 @@ class Keys:
             if self.answer is None:
                 self.held.append(one)
                 continue
-            one.sendall(self.answer)
+            try:
+                one.sendall(self.answer)
+            except BrokenPipeError:
+                pass  # it does not trust this process
             one.close()
 
     def __enter__(self):
@@ -52,11 +52,14 @@ class Keys:
             one.close()
 
 
-def start(program, home, answer, asked=True, **more):
-    with Keys(answer) as keys:
-        env = {"HOME": str(home), "CFFIXED_USER_HOME": str(home), "PATH": "/usr/bin:/bin", "MXE_ROOT": str(ROOT),
-               "MXE_ARCH": "arm64", "MXE_DEBUG": "1", "MXE_CODE": keys.name, **more}
-        r = subprocess.run([HOST, program], env=env, capture_output=True, text=True, errors="replace", timeout=120, cwd=home)
+def environment(home, keys, **more):
+    return {"HOME": str(home), "CFFIXED_USER_HOME": str(home), "PATH": "/usr/bin:/bin", "MXE_ROOT": str(ROOT),
+            "MXE_ARCH": "arm64", "MXE_DEBUG": "1", "MXE_CODE": keys.name, **more}
+
+
+def start(program, home, answer, asked=True, owner=None, **more):
+    with Keys(answer, owner) as keys:
+        r = subprocess.run([HOST, program], env=environment(home, keys, **more), capture_output=True, text=True, errors="replace", timeout=120, cwd=home)
     text = r.stdout + r.stderr
     assert r.returncode == 0 and " 0 failures" in text, (program, r.returncode, text[-600:])
     assert bool(keys.asked) == asked, (program, keys.asked)
@@ -89,6 +92,9 @@ def test(program):
     assert start(program, home, None) is None and not files(home)
     say("starts when nobody answers")
     assert start(program, home, key, asked=False, MXE_KEEP="0") is None and not files(home)
+    # Another program has taken the name of an `mxe` that has ended.
+    assert start(program, home, key, owner=os.getppid()) is None and not files(home)
+    say("takes no key from another process than the named one")
 
     first = start(program, home, key)
     [file] = files(home)
@@ -136,6 +142,54 @@ def test(program):
     say("a link or a pipe in place of the file is not used")
 
 
+def left_behind(kind):
+    """What a process still has that has given up its rights."""
+    home = WORK / f"lockin-{kind}"
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir(parents=True)
+    key = os.urandom(32)
+    for turn in "first", "second":
+        with Keys(key) as keys, subprocess.Popen([HOST, LOCKIN, kind], env=environment(home, keys), stdin=subprocess.PIPE,
+                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=home) as process:
+            line = process.stdout.readline().split()
+            assert line[0] == b"LOCKED" and line[2] == b"0" and keys.asked, line
+            place, found, size = Path("/proc") / line[1].decode(), [], 0
+            for area in (place / "maps").read_text().splitlines():
+                begin, end = (int(x, 16) for x in area.split()[0].split("-"))
+                if "r" not in area.split()[1] or "[v" in area:
+                    continue
+                with open(place / "mem", "rb", buffering=0) as memory:
+                    tail = b""
+                    for at in range(begin, end, 1 << 24):
+                        try:
+                            memory.seek(at)
+                            data = tail + memory.read(min(1 << 24, end - at))
+                        except OSError:
+                            break  # without memory behind it
+                        size += len(data)
+                        # Half of it would make the rest too easy.
+                        found += [f"{area[:60]} part {n}" for n in range(0, 32, 8) if key[n:n + 8] in data]
+                        tail = data[-31:]
+            opened = {}
+            for fd in (place / "fd").iterdir():
+                if ".code" in (target := os.readlink(fd)):
+                    flags = int(re.search(r"flags:\s+(\d+)", (place / "fdinfo" / fd.name).read_text())[1], 8)
+                    opened[target[-21:] + " " + fd.name] = flags & os.O_ACCMODE
+            process.stdin.write(b"x")
+            process.stdin.close()
+            assert process.wait(60) == 0
+        if kind == "free":  # or the search would prove nothing
+            assert found and any(opened.values()), (found, opened)
+            print("PASS a process with its rights has the key and writes", flush=True)
+            return
+        assert size > 1 << 20 and not found, (kind, turn, found)
+        assert len(opened) == (turn == "second") and not any(opened.values()), (kind, turn, opened)
+    print("PASS lockin", kind, f"no key in {size >> 20} MB, files open: {opened}", flush=True)
+
+
+left_behind("free")
+left_behind("self")
+left_behind("child")
 for one in PROGRAMS:
     test(one)
 print("kept code ok")

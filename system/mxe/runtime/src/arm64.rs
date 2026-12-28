@@ -213,29 +213,32 @@ fn folder() -> Option<std::path::PathBuf> {
 fn open(program: &str) -> bool {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
     if std::env::var("MXE_KEEP").is_ok_and(|v| v == "0") {
         return false;
     }
     let Some(folder) = folder() else { return false };
-    let Some(mut key) = crate::code_key::ask() else { return false };
+    let mut key = crate::code_key::Key::default();
+    if !crate::code_key::ask(&mut key) {
+        return false;
+    }
     let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder);
     let owner = BuildHasherDefault::<DefaultHasher>::default().hash_one(program);
     let path = folder.join(format!("{owner:016x}.code"));
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path);
     let about = file.as_ref().ok().and_then(|f| f.metadata().ok()).filter(|a| a.is_file());
-    let (Ok(file), Some(about)) = (file, about) else {
-        unsafe { libc::explicit_bzero(key.as_mut_ptr().cast(), key.len()) };
-        return false;
-    };
+    let (Ok(file), Some(about)) = (file, about) else { return false };
+    // The cache keeps a descriptor to load blocks later, also in a process that
+    // has given up its rights. So it must not be one to write.
+    let reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path);
+    let same = |r: &std::fs::File| r.metadata().is_ok_and(|m| (m.dev(), m.ino()) == (about.dev(), about.ino()));
+    let Some(reader) = reader.ok().filter(same) else { return false };
     // Only one process adds to the file or starts it anew.
     let alone = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
     let full = alone && about.len() > MOST && file.set_len(0).is_err();
-    unsafe {
-        a64_cache_open_sealed(cache(), file.as_raw_fd(), owner, key.as_ptr());
-        libc::explicit_bzero(key.as_mut_ptr().cast(), key.len());
-    }
+    unsafe { a64_cache_open_sealed(cache(), reader.as_raw_fd(), owner, key.0.as_ptr()) };
+    drop(key);
     if !alone || full {
         return false;
     }
@@ -284,10 +287,13 @@ pub fn leave_cache() {
         return;
     }
     save();
-    let _busy = BUSY.lock();
+    let keeper = KEEPER.get();
+    // In a child of the keeper nobody else saves, and nobody would open the lock.
+    let _busy = keeper.filter(|k| k.0 == std::process::id()).map(|_| BUSY.lock());
     unsafe { a64_cache_only_read(cache()) };
-    let Some((owner, file)) = KEEPER.get() else { return };
-    if *owner == std::process::id() && !LEFT.swap(true, AcqRel) {
+    let Some((_, file)) = keeper else { return };
+    // A child has its own descriptor of the file and lets go of it as well.
+    if !LEFT.swap(true, AcqRel) {
         unsafe { libc::close(file.as_raw_fd()) };
     }
 }
