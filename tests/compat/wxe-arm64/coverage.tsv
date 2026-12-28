@@ -1,5 +1,5 @@
 DLL	missing_before	missing_after	resolved	link_scripts
-advapi32.dll	269	208	61	47
+advapi32.dll	269	200	69	47
 api-ms-win-appmodel-runtime-l1-1-0.dll	10	10	0	0
 api-ms-win-appmodel-runtime-l1-1-2.dll	12	12	0	0
 api-ms-win-core-com-l1-1-0.dll	26	12	14	0
@@ -48,7 +48,7 @@ api-ms-win-crt-heap-l1-1-0.dll	12	3	9	2
 api-ms-win-crt-math-l1-1-0.dll	96	97	-1	2
 api-ms-win-crt-multibyte-l1-1-0.dll	6	6	0	0
 api-ms-win-crt-private-l1-1-0.dll	62	58	4	2
-api-ms-win-crt-process-l1-1-0.dll	11	11	0	0
+api-ms-win-crt-process-l1-1-0.dll	11	0	11	0
 api-ms-win-crt-runtime-l1-1-0.dll	46	14	32	3
 api-ms-win-crt-stdio-l1-1-0.dll	29	0	29	2
 api-ms-win-crt-string-l1-1-0.dll	84	10	74	3
@@ -100,12 +100,12 @@ mpr.dll	12	12	0	0
 msctf.dll	2	3	-1	1
 msdelta.dll	3	3	0	1
 msimg32.dll	3	3	0	1
-msvcrt.dll	388	317	71	11
+msvcrt.dll	388	306	82	11
 mswsock.dll	2	2	0	1
 ncrypt.dll	24	24	0	3
 netapi32.dll	24	24	0	1
 normaliz.dll	2	2	0	2
-ntdll.dll	140	130	10	16
+ntdll.dll	140	128	12	16
 ole32.dll	123	94	29	24
 oleacc.dll	6	6	0	0
 osppc.dll	4	4	0	0
@@ -123,7 +123,7 @@ shlwapi.dll	115	87	28	9
 slc.dll	31	31	0	0
 sppc.dll	31	31	0	0
 t2embed.dll	6	6	0	0
-ucrtbase.dll	260	321	-61	11
+ucrtbase.dll	260	310	-50	11
 uiautomationcore.dll	13	13	0	0
 urlmon.dll	16	16	0	3
 user32.dll	539	532	7	72

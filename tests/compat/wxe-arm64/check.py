@@ -40,6 +40,7 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
 KERNEL.update({"WxeLocalHostName", "memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal", "WxeRestrict"})
 CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
+    CreateProcessW WaitForSingleObject GetExitCodeProcess SearchPathW
     DeleteFileW GetFileAttributesExW GetFileInformationByHandle GetCurrentProcess
     DuplicateHandle GetConsoleCP GetFileAttributesW PeekConsoleInputW ReadConsoleInputW
     SetFileAttributesW SetStdHandle
@@ -303,6 +304,13 @@ IMPORTS = {
             CreateProcessW ReadProcessMemory GetLastError TerminateProcess
             WaitForSingleObject CloseHandle GetTickCount64 GetSystemTimePreciseAsFileTime Sleep IsProcessorFeaturePresent""".split()),
     },
+    "wxe-gitapi.exe": {
+        "advapi32.dll": {"OpenSCManagerA", "OpenServiceA", "QueryServiceStatusEx",
+                         "CloseServiceHandle", "SetEntriesInAclA"},
+        "ntdll.dll": {"NtCreateNamedPipeFile", "NtSetEaFile"},
+        "kernel32.dll": {"GetLastError", "LocalFree", "ExitProcess"},
+        "ucrtbase.dll": {"_execl", "_execlp", "_spawnvp", "_errno"},
+    },
     "wxe-gitprobe.exe": {"kernel32.dll": set("""CreateDirectoryW SetEnvironmentVariableW
         CreateProcessW WaitForSingleObject GetExitCodeProcess TerminateProcess GetStdHandle
         CreateFileW WriteFile ReadFile DeleteFileW CloseHandle ExitProcess""".split())},
@@ -361,7 +369,7 @@ IMPORTS = {
             RegOpenKeyW RegQueryValueA RegQueryValueExA RegQueryValueExW RegQueryValueW
             RegSetValueExA RegSetValueExW SetLastError Sleep""".split()),
         "ntdll.dll": set("""
-            memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
+            memcpy memset WxeNamedPrincipal WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict WxeService RtlUpcaseUnicodeChar""".split()),
     },
     "wxe-streams.exe": {
         "ntdll.dll": {"RtlGetCurrentPeb", "WxeSpawnChild"},
@@ -537,7 +545,7 @@ def check_services(path):
                     WxeTryMessage=0x14c, WxeWindowOwner=0x14d, WxeUpdateRegion=0x16e)
     services.update(WxeCommandLineToArgvW=0x233, WxeCreateGuid=0x29d, WxeCurrentPrincipal=0x2aa,
                     WxeRandomStrong=0x2af, WxeRegistryStore=0x336, WxeLocalUserName=0x2ab,
-                    WxeRestrict=0x31d, WxeProcessDetail=0x2dd, WxeInetCall=0x306,
+                    WxeService=0x2c2, WxeRestrict=0x31d, WxeProcessDetail=0x2dd, WxeInetCall=0x306,
                     WxeLookupAddress=0x2a1, WxeNetworkInfo=0x2ae, WxeLocalHostName=0x2ac)
     for name, number in (SERVICE_MAP | services).items():
         expect(name, 0x52800008 | (number << 5), svc, ret)  # mov w8, #number

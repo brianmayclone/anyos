@@ -127,7 +127,7 @@ def portable(work):
     units = []
     extra = crt_build.portable_crt(work, src)
     for name in ['strings', 'portable_crt', 'locale', 'win32/crt_multibyte64', 'arm64/crt_fs',
-                 'win32/nt_string', 'win32/crt64', 'win32/msvcrt64',
+                 'win32/nt_string', 'win32/crt64', 'win32/crt_exec64', 'win32/msvcrt64',
                  'win32/crt_checked64', 'win32/strtod', 'arm64/crt',
                  'win32/format', 'win32/stdio', 'win32/crt_stream64',
                  'arm64/crt_printf', 'arm64/crt_start']:
@@ -253,6 +253,7 @@ def build_probes(work, images):
     probes['net'] = ['ws2_32', 'iphlpapi', 'kernel32', 'ntdll']
     probes['loopback'] = ['ws2_32', 'kernel32']
     probes['gitprobe'] = ['kernel32']
+    probes['gitapi'] = ['kernel32', 'ntdll', 'advapi32', 'ucrtbase']
     obj = work / 'factory.obj'
     run(*cc, tests / 'factory.c', '-o', obj)
     factory = work / 'wxe-factory.dll'

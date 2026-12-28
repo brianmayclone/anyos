@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 26 DLLs (including four fixtures) and 49 freestanding PE32+ tests.
+The first command builds 26 DLLs (including four fixtures) and 50 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -45,6 +45,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-fileinfo.exe | NtQueryInformationFile against the Win32 answers for the same file, with a cut name |
 | wxe-files.exe | File operations, volume and device queries, machine name, version predicates and growable unwind tables |
 | wxe-registry.exe | Registry write and read |
+| wxe-gitapi.exe | Service queries, in-memory ACL, NT file status codes and CRT process launch via wxe-child.exe |
 | wxe-random.exe | CryptoAPI provider lifetime, RNG, hashes, HMAC, PBKDF2 and AES-CBC decryption |
 | wxe-loopback.exe | Only with the optional curl installation on a disposable disk |
 | wxe-net.exe | IP Helper adapter queries, TCP and UDP over IPv4 loopback and overlapped TCP completions |
@@ -120,18 +121,25 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 30 ARM64 programs on a temporary disk copy. It also
+The test stages 31 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 31 exit codes and the console marker. It runs
+The test checks all 32 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
 The test also checks MEM_RESERVE on the remaining 15 pages through
 0x7ffeffff. ReadProcessMemory must return all 64 feature bytes from a
 suspended wxe-child.exe and match the local copy.
+
+The Git API test checks local service manager handles, missing services,
+invalid status queries and a SID-based ACL in memory. It checks errno on
+failed _execl and _execlp calls and waits for a child via _spawnvp.
+NtSetEaFile returns STATUS_EAS_NOT_SUPPORTED and NtCreateNamedPipeFile
+returns STATUS_NOT_SUPPORTED, as on x64. CreateRemoteThread remains
+unresolved.
 
 The window test replaces the guest clipboard with a short UTF-16 string.
 It checks both Unicode and ANSI availability and reads the native text
@@ -155,13 +163,13 @@ also includes additional imports, so some missing counts have increased.
 | --- | ---: | ---: |
 | kernel32 | 769 | 330 |
 | kernelbase | 328 | 114 |
-| ntdll | 140 | 130 |
+| ntdll | 140 | 128 |
 | user32 | 539 | 532 |
-| msvcrt | 388 | 317 |
-| ucrtbase | 260 | 321 |
+| msvcrt | 388 | 306 |
+| ucrtbase | 260 | 310 |
 | vcruntime140 | 15 | 12 |
-| api-ms-win-* | 764 | 334 |
-| advapi32 | 269 | 208 |
+| api-ms-win-* | 764 | 323 |
+| advapi32 | 269 | 200 |
 | ole32 | 123 | 94 |
 | shlwapi | 115 | 87 |
 | shell32 | 78 | 70 |
@@ -169,7 +177,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 4406 |
+| All manifest entries including unchanged DLLs | 5657 | 4363 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

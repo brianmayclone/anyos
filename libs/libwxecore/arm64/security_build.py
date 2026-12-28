@@ -3,10 +3,10 @@
 import re
 import bcrypt_build
 
-services = dict(WxeNamedPrincipal=0x310, WxeCurrentPrincipal=0x2aa, WxeRandomStrong=0x2af, WxeRegistryStore=0x336,
+services = dict(WxeService=0x2c2, WxeNamedPrincipal=0x310, WxeCurrentPrincipal=0x2aa, WxeRandomStrong=0x2af, WxeRegistryStore=0x336,
                 WxeLocalUserName=0x2ab, WxeRestrict=0x31d, WxeProcessDetail=0x2dd)
 
-TOKEN = ('GetNamedSecurityInfoW InitializeSecurityDescriptor SetSecurityDescriptorDacl '
+TOKEN = ('SetEntriesInAclA SetEntriesInAclW GetNamedSecurityInfoW InitializeSecurityDescriptor SetSecurityDescriptorDacl '
          'GetUserProfileDirectoryW LookupAccountSidA LookupAccountSidW '
          'OpenProcessToken GetTokenInformation CheckTokenMembership IsValidSid GetLengthSid '
          'GetSidSubAuthority GetSidSubAuthorityCount EqualSid CreateWellKnownSid IsWellKnownSid '
@@ -92,6 +92,22 @@ int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3
     select('file-security', 'wxe_file_descriptor', files)
     select('sid-text', 'ConvertSidToStringSidA ConvertSidToStringSidW', adapt('sddl.c'))
     select('security-token', TOKEN + ' close_token wxe_token_flags', token)
+    # Query the guest service database using the shared access checks.
+    # No service creation, controller or registration entry points.
+    database = (src / 'services.c').read_text()
+    ansi = adapt('system64.c')
+    scm = 'OpenSCManagerA OpenSCManagerW OpenServiceA OpenServiceW QueryServiceStatusEx CloseServiceHandle'
+    query = '\n'.join((
+        database[:database.index('int WIN(QueryServiceStatus,')],
+        section(database, 'DISPATCH_IMPORT Handle __stdcall GetProcessHeap', '// Stage the complete reply'),
+        section(adapt('service_config.h'), 'enum { READ_CONTROL', 'int WIN(SetServiceObjectSecurity'),
+        'DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);',
+        section(ansi, 'static const u16 *wide(', '// Services, privileges'),
+        section(ansi, 'EXPORT uintptr_t OpenSCManagerA(', 'EXPORT int StartServiceA('),
+    )).replace('"win32/', '"').replace('extern u16 wxe_uppercase(u16);',
+        'DISPATCH_IMPORT u16 RtlUpcaseUnicodeChar(u16);\n#define wxe_uppercase RtlUpcaseUnicodeChar')
+    query = query.replace('long __stdcall Reg', 'DISPATCH_IMPORT long __stdcall Reg')
+    select('service-query', scm, query.replace('EXPORT uintptr_t', 'uintptr_t'))
     select('security-random', RANDOM, adapt('random.c'))
     (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
     # Legacy random providers use the same kernel-backed SystemFunction036
@@ -104,8 +120,8 @@ int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3
     aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
     thunks(work, 'user_name', ['GetUserNameW'], local='Adv_')
     aliases += ' GetUserNameW=Adv_GetUserNameW ConvertSidToStringSidA ConvertSidToStringSidW'
-    dll('advapi32', 'reg_aliases user_name file-security sid-text security-token security-random events etw providers',
-        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events + ' ' + etw + ' ' + capi, ['kernel32', 'ntdll', 'secur32'])
+    dll('advapi32', 'reg_aliases user_name file-security sid-text security-token service-query security-random events etw providers',
+        aliases + ' ' + scm + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events + ' ' + etw + ' ' + capi, ['kernel32', 'ntdll', 'secur32'])
     # The token handle table belongs to advapi32.
     thunks(work, 'profile', ['GetUserProfileDirectoryW'], local='Profile_')
     dll('userenv', 'profile', 'GetUserProfileDirectoryW=Profile_GetUserProfileDirectoryW', ['advapi32'])

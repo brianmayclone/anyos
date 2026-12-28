@@ -42,3 +42,4 @@ terminate
 _getch _kbhit freopen_s freopen _wfreopen wcstombs_s wcstombs wcscpy strftime _chmod _wchmod
 _dup2 strncat _difftime64 _localtime64_s
 _rmdir _umask _waccess _wchdir _wmkdir _wrmdir wcschr _flushall wcscat wcsncpy _mktime64 rand srand _dup
+_execl _execlp _execv _execvp _spawnv _spawnvp _wspawnve _wspawnv _wexecv _wexecve _cwait
