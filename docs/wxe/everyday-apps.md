@@ -289,8 +289,15 @@ it closed. The game exited with status 0.
 
 After shutdown, a read-only check of the 94,799-byte pilot save found
 Arcturus, New Greenland and 146,994 credits. There was no restart
-between acceptance and delivery. We did not check the balance by
-loading this save in the game.
+between acceptance and delivery.
+
+We then booted a temporary snapshot of that disk on anyOS 0.6.7900
+with WXE `b8ed8eb7e944`. After **Enter Ship**, the game showed the
+shuttle landed on New Greenland in Arcturus with 146,994 credits.
+The game exited with status 0 and the source disk checksum stayed
+unchanged. The log still showed 59 warnings on `uuid` lines. This
+confirms the saved location and payment only. Object references
+remain unverified.
 
 #### UUID conversion probe
 
