@@ -244,3 +244,12 @@ EXPORT U32 RtlGetVersion(U32 *out) {
     fill_version(out, 276);
     return 0;
 }
+
+// Same release-build marker and PEB fields as the PE32+ version profile.
+EXPORT void RtlGetNtVersionNumbers(U32 *major, U32 *minor, U32 *build) {
+    U32 version[69] = {sizeof version};
+    fill_version(version, sizeof version);
+    if (major) *major = version[1];
+    if (minor) *minor = version[2];
+    if (build) *build = version[3] | 0xf0000000u;
+}
