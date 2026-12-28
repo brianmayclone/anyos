@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import Guest
 
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
-    "sharedpage", "console", "child", "spawn", "port", "pipe", "streams", "pool", "base", "files", "fileinfo",
+    "sharedpage", "console", "child", "spawn", "port", "continue", "pipe", "streams", "pool", "base", "files", "fileinfo",
     "registry", "random", "net", "watch", "term", "events", "heap", "fiber",
     "crtthread", "cxx", "fiberseh", "fiberescape", "activate", "variant",
     "keyboard", "gitapi", "ole", "combase", "shell", "paths", "version", "window", "sharedpage",
@@ -64,7 +64,7 @@ def desktop(guest):
     time.sleep(1)
     for program in PROGRAMS:
         guest.enter("wxe " + program)
-        expected = {"wxe-fiberescape.exe": 0xe0123456, "wxe-events.exe": 0}.get(program, 42)
+        expected = {"wxe-fiberescape.exe": 0xe0123456, "wxe-events.exe": 0, "wxe-continue.exe": 0}.get(program, 42)
         out = guest.finish_windows(expected, timeout=60)
         time.sleep(.6)
         if program == "wxe-console.exe" and b"wxe-console OK threads=4 rounds=100000" not in out:

@@ -111,6 +111,7 @@ IMPORTS = {
             FreeLibrary GetCurrentProcessId GetModuleHandleW GetProcAddress GetProcessHeap
             GetStdHandle GetSystemInfo GetSystemTimeAsFileTime HeapAlloc HeapFree HeapReAlloc
             HeapSize LoadLibraryW QueryPerformanceCounter QueryPerformanceFrequency Sleep
+            AddVectoredContinueHandler RemoveVectoredContinueHandler
             RaiseException SetUnhandledExceptionFilter VirtualAlloc VirtualFree VirtualProtect WriteConsoleW""".split()),
     },
     "wxe-memory-order.exe": {
@@ -215,6 +216,10 @@ IMPORTS = {
         CancelIo CancelIoEx CloseHandle CreateDirectoryW CreateEventW CreateFileW CreateIoCompletionPort
         DeleteFileW ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus
         ReadDirectoryChangesW RemoveDirectoryW WaitForSingleObject""".split())},
+    "wxe-continue.exe": {"kernel32.dll": set("""
+        AddVectoredExceptionHandler RemoveVectoredExceptionHandler AddVectoredContinueHandler
+        RemoveVectoredContinueHandler RaiseException ExitProcess GetLastError CreateIoCompletionPort
+        PostQueuedCompletionStatus GetQueuedCompletionStatusEx""".split())},
     "wxe-events.exe": {
         "advapi32.dll": {"OpenProcessToken", "CreateRestrictedToken", "CreateProcessAsUserW"},
         "kernel32.dll": set("""

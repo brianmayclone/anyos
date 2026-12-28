@@ -9,7 +9,8 @@
 #define UNWINDING 2
 #define EXIT_UNWIND 4
 #define TARGET_UNWIND 32
-#define MAX_VEH 32
+#include <stddef.h>
+#include <stdint.h>
 
 extern U32 NtContinue(Context *, U32);
 extern U32 NtRaiseException(Record *, Context *, U32);
@@ -19,9 +20,6 @@ extern U64 wxe_funclet(void *, void *, void *, Context *, U64 *);
 
 typedef struct { Record *record; Context *context; } ExceptionPointers;
 typedef int (*Vector)(ExceptionPointers *);
-typedef struct { Vector fn; U64 id; } Slot;
-typedef struct { Slot slots[MAX_VEH]; U32 count; } List;
-static List handlers, continuations;
 static Vector top_filter;
 EXPORT Vector WxeSetUnhandledExceptionFilter(Vector next) {
     return __atomic_exchange_n(&top_filter, next, __ATOMIC_ACQ_REL);
@@ -31,64 +29,23 @@ EXPORT int WxeUnhandledExceptionFilter(ExceptionPointers *info) {
     return fn && info && info->record && info->context ? fn(info) : 0;
 }
 
-static U64 sequence;
-static U8 busy;
-
-static void lock(void) {
-    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) __asm__ volatile("yield");
-}
-static void unlock(void) { __atomic_clear(&busy, __ATOMIC_RELEASE); }
-
-static void *add(List *list, U32 first, Vector fn) {
-    if (!fn || !wxe_executable((U64)fn)) return 0;
-    lock();
-    if (list->count == MAX_VEH) { unlock(); return 0; }
-    U32 i = first ? 0 : list->count;
-    for (U32 j = list->count; j > i; j--) list->slots[j] = list->slots[j - 1];
-    list->count++;
-    U64 id = ++sequence;
-    list->slots[i] = (Slot){fn, id};
-    unlock();
-    return (void *)id;
-}
-
-static U32 remove_slot(List *list, void *token) {
-    lock();
-    for (U32 i = 0; i < list->count; i++) {
-        if (list->slots[i].id != (U64)token) continue;
-        list->count--;
-        for (; i < list->count; i++) list->slots[i] = list->slots[i + 1];
-        unlock();
-        return 1;
-    }
-    unlock();
-    return 0;
-}
-
-EXPORT void *RtlAddVectoredExceptionHandler(U32 first, Vector fn) { return add(&handlers, first, fn); }
-EXPORT void *RtlAddVectoredContinueHandler(U32 first, Vector fn) { return add(&continuations, first, fn); }
-EXPORT U32 RtlRemoveVectoredExceptionHandler(void *p) { return remove_slot(&handlers, p); }
-EXPORT U32 RtlRemoveVectoredContinueHandler(void *p) { return remove_slot(&continuations, p); }
-
-static int notify(List *list, Record *r, Context *ctx) {
-    ExceptionPointers args = {r, ctx};
-    // A handler may register or remove a handler, including itself.
-    U64 ids[MAX_VEH];
-    lock();
-    U32 n = list->count;
-    for (U32 i = 0; i < n; i++) ids[i] = list->slots[i].id;
-    unlock();
-    for (U32 i = 0; i < n; i++) {
-        Vector fn = 0;
-        lock();
-        for (U32 j = 0; j < list->count; j++) {
-            if (list->slots[j].id == ids[i]) { fn = list->slots[j].fn; break; }
-        }
-        unlock();
-        if (fn && wxe_executable((U64)fn) && fn(&args) == -1) return 1;
-    }
-    return 0;
-}
+// Keep both lists in ntdll. Kernel32 forwards its four public APIs here.
+#define Pointers ExceptionPointers
+typedef Vector Filter;
+#define WIN(name, bytes) EXPORT
+#define AddVectoredExceptionHandler RtlAddVectoredExceptionHandler
+#define RemoveVectoredExceptionHandler RtlRemoveVectoredExceptionHandler
+#define AddVectoredContinueHandler RtlAddVectoredContinueHandler
+#define RemoveVectoredContinueHandler RtlRemoveVectoredContinueHandler
+#define __builtin_ia32_pause() __asm__ volatile("yield")
+#include "arm_vectors.h"
+#undef __builtin_ia32_pause
+#undef AddVectoredExceptionHandler
+#undef RemoveVectoredExceptionHandler
+#undef AddVectoredContinueHandler
+#undef RemoveVectoredContinueHandler
+#undef WIN
+#undef Pointers
 
 static NORETURN void terminate(U32 status) {
     NtTerminateProcess((void *)-1, status);
@@ -254,9 +211,11 @@ EXPORT NORETURN void KiUserExceptionDispatcher(Record *r, Context *ctx) {
     CxxLevel level;
     if (r->code == CXX) cxx_push(&level, r, ctx);
     ExceptionPointers info = {r, ctx};
-    if (notify(&handlers, r, ctx) || walk(r, ctx, 0) || WxeUnhandledExceptionFilter(&info) < 0) {
+    int handled = dispatch_vectors(&vectors, &info) || walk(r, ctx, 0);
+    info = (ExceptionPointers){r, ctx};
+    if (handled || WxeUnhandledExceptionFilter(&info) == -1) {
         if (r->flags & NONCONTINUABLE) terminate(0xc0000025);
-        notify(&continuations, r, ctx);
+        if (handled) dispatch_vectors(&continue_vectors, &info);
         if (r->code == CXX) cxx_remove(r);
         RtlRestoreContext(ctx, r);
     }

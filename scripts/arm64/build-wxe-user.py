@@ -181,6 +181,14 @@ def build(work, out, runtime_only=False):
                              ('WxeThreadStart', 'wxe_thread_start', 'thread-start')]:
         run('clang', '-target', target, '-DNAME=' + name, '-DBODY=' + body, '-c', arm / 'start.S',
             '-o', work / (unit + '.obj'))
+    # Keep ARM64's executable-address checks at registration and dispatch.
+    vectors = (src / 'win32/vectored.h').read_text()
+    for before, after in [('if (!callback)', 'if (!callback || !wxe_executable((U64)callback))'),
+                          ('if (callback && callback(info)', 'if (callback && wxe_executable((U64)callback) && callback(info)')]:
+        if vectors.count(before) != 1:
+            raise ValueError('Unexpected callback checks in vectored.h')
+        vectors = vectors.replace(before, after)
+    (work / 'arm_vectors.h').write_text(vectors)
     for name in ('arm64/start', 'arm64/lookup', 'arm64/unwind', 'arm64/dispatch', 'win32/nt_avl', 'win32/decimal64', 'arm64/kernel32', 'arm64/kernel_ext',
                  'arm64/process', 'arm64/sync', 'arm64/threads', 'arm64/cxxmeta', 'arm64/cxxrt', 'arm64/cxxrt_tls'):
         run(*cc, "-I", work, src / (name + '.c'), '-o', work / (Path(name).name + '.obj'))
@@ -295,6 +303,15 @@ def build_probes(work, images):
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
             *(work / (lib + '.lib') for lib in libs),
             *([shell_build.resource(work, run)] if name == 'version' else []))
+        images[exe.stem] = exe
+    # Shared Windows tests use start and exit with zero.
+    for name, source, libs in [
+        ('continue', 'continue_handler', ['kernel32']),
+    ]:
+        obj = work / (name + '-probe.obj')
+        run(*cc, tests.parent / ('windows_' + source + '.c'), '-o', obj)
+        exe = work / ('wxe-' + name + '.exe')
+        run(*link, '/entry:start', '/out:' + str(exe), obj, *(work / (lib + '.lib') for lib in libs))
         images[exe.stem] = exe
     images.update(event_probe.build(work, repo / 'tests/compat', cc, link, run))
     for name, defines in [('attach', []), ('plugin', []), ('refuse', ['-DREFUSE'])]:
