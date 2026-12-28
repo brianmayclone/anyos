@@ -202,7 +202,7 @@ def build(work, out, runtime_only=False):
     rtl = ['RtlCaptureContext', 'RtlRestoreContext', 'RtlVirtualUnwind',
            'RtlLookupFunctionEntry', 'RtlPcToFileHeader', 'RtlUnwindEx']
     thunks(work, 'kernel_rtl', rtl, local='K_')
-    dll('kernel32', 'kernel32 kernel_rtl timer security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
+    dll('kernel32', 'kernel32 kernel_rtl timer security fiber console inspect pool iocp file_ex spawn extra_files kernel_ext common process sync threads forward thread-start',
         ' '.join(KERNEL + forward + [f'{f}=K_{f}' for f in rtl]), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])

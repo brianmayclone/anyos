@@ -244,7 +244,8 @@ IMPORTS = {
         GetQueuedCompletionStatus ReadFile WaitForSingleObject WriteFile""".split())},
     "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
         ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
-        PostQueuedCompletionStatus ReadFile WriteFile""".split())},
+        CreateEventW GetCurrentThreadId GetFileSizeEx ReadFileEx WriteFileEx SleepEx WaitForSingleObjectEx
+        WaitForMultipleObjectsEx PostQueuedCompletionStatus ReadFile WriteFile""".split())},
     "wxe-cmd.exe": {"kernel32.dll": set("""
         CloseHandle CopyFileW CreateDirectoryW CreateFileW CreateProcessW DeleteFileW ExitProcess
         FindClose FindFirstFileW FindNextFileW FreeEnvironmentStringsW GetCommandLineW

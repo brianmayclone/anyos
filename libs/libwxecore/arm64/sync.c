@@ -89,11 +89,14 @@ EXPORT void WxeFlsCleanup(void) {
     Callback cb;
     u32 index = 0;
     while ((index = WxeFlsExit(index, &cb)) != 0) cb.call(cb.value);
+    extern void wxe_drop_apcs(void);
+    wxe_drop_apcs();
 }
 
-// WXE has no user APC queue. The Ex waits currently deliver only ordinary
-// signalled/abandoned/timeout results, like the Win64 object services.
+// Disk completions are queued before the initiating call returns.
+extern int wxe_run_apcs(void);
 EXPORT u32 SleepEx(u32 ms, int alertable) {
+    if (alertable && wxe_run_apcs()) return 0xc0; // WAIT_IO_COMPLETION
     int64_t interval = -(int64_t)ms * 10000;
     while (!NtDelayExecution(alertable != 0, &interval) && ms == UINT32_MAX) {}
     return 0;
@@ -101,7 +104,7 @@ EXPORT u32 SleepEx(u32 ms, int alertable) {
 EXPORT void Sleep(u32 ms) { SleepEx(ms, 0); }
 
 EXPORT u32 WaitForSingleObjectEx(Handle h, u32 ms, int alertable) {
-    (void)alertable;
+    if (alertable && wxe_run_apcs()) return 0xc0;
     return WaitForSingleObject(h, ms);
 }
 
@@ -147,7 +150,7 @@ EXPORT u32 WaitForMultipleObjects(u32 count, const Handle *handles, int all, u32
 }
 
 EXPORT u32 WaitForMultipleObjectsEx(u32 count, const Handle *handles, int all, u32 ms, int alertable) {
-    (void)alertable;
+    if (alertable && count && count <= 64 && handles && wxe_run_apcs()) return 0xc0;
     return WaitForMultipleObjects(count, handles, all, ms);
 }
 
