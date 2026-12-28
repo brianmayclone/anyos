@@ -1,4 +1,12 @@
 {
+  "Saved. Starting the server ...": "Enregistré. Démarrage du serveur...",
+  "FTP active on port": "Serveur FTP actif sur le port",
+  "VNC active on port": "VNC actif sur le port",
+  "FTP is not reachable.": "Serveur FTP inaccessible.",
+  "VNC is not reachable.": "VNC inaccessible.",
+  "Not reachable": "Inaccessible",
+  "Your settings are saved, but the FTP server does not accept connections on port {}. Another program may already use this port.": "Vos réglages sont enregistrés, mais le serveur FTP n’accepte pas de connexions sur le port {}. Un autre programme utilise peut-être déjà ce port.",
+  "Your settings are saved, but the VNC server does not accept connections on port {}. Another program may already use this port.": "Vos réglages sont enregistrés, mais VNC n’accepte pas de connexions sur le port {}. Un autre programme utilise peut-être déjà ce port.",
   "The installation was cancelled.": "L'installation a été annulée.",
   "The application could not be written. The disk may be full or damaged.": "L'app n'a pas pu être écrite. Le disque est peut-être plein ou endommagé.",
   "The package cannot be opened.": "Impossible d'ouvrir le paquet.",

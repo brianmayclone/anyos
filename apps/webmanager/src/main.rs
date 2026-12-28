@@ -423,11 +423,6 @@ fn save_form_to_site() {
 fn update_status() {
     let s = app();
     let running = is_httpd_running();
-    let status_str = if running {
-        i18n::t("Running")
-    } else {
-        i18n::t("Stopped")
-    };
     let site_count = s.sites.len();
     let enabled_count = s.sites.iter().filter(|s| s.enabled).count();
 
@@ -437,6 +432,14 @@ fn update_status() {
             ports.push(site.port);
         }
     }
+
+    let status_str = if !running {
+        i18n::t("Stopped")
+    } else if ports.iter().all(|port| anyos_std::net::program_listens("httpd", *port)) {
+        i18n::t("Running")
+    } else {
+        i18n::t("Not reachable")
+    };
 
     let ports_str = if ports.is_empty() {
         String::from("–")

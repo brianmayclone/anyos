@@ -7,7 +7,7 @@
 
 anyos_std::entry!(main);
 
-use anyos_std::{format, i18n, ipc, println, process, String, Vec};
+use anyos_std::{format, i18n, ipc, net, println, process, String, Vec};
 use libanyui_client as ui;
 use libconf_schema::{
     default_bool, default_int, default_string, manifest, migration_copy, RegistryScope,
@@ -327,22 +327,41 @@ fn apply() {
         }
     }
 
-    let s = app();
-    if ok {
-        let status = if s.cfg.enabled {
-            format!(
-                "{} {}",
-                i18n::t("Saved. FTP server enabled on port"),
-                s.cfg.port
-            )
-        } else {
-            String::from(i18n::t("Saved. FTP server disabled."))
-        };
-        s.status_label.set_text(&status);
+    let status = &app().status_label;
+    if !ok {
+        status.set_text(i18n::t("Error: could not save config."));
+    } else if app().cfg.enabled {
+        status.set_text(i18n::t("Saved. Starting the server ..."));
+        show_state(true);
     } else {
-        s.status_label
-            .set_text(i18n::t("Error: could not save config."));
+        status.set_text(i18n::t("Saved. FTP server disabled."));
     }
+}
+
+/// Tell whether the server really accepts connections. A new start takes a
+/// moment.
+fn show_state(saved: bool) {
+    let port = app().cfg.port;
+    form::until(
+        if saved { 6 } else { 1 },
+        move || net::program_listens("ftpd", port),
+        move |reached| {
+            let s = app();
+            if !s.cfg.enabled || s.cfg.port != port {
+                return; // changed again meanwhile
+            }
+            if reached {
+                let text = i18n::t(if saved { "Saved. FTP server enabled on port" } else { "FTP active on port" });
+                s.status_label.set_text(&format!("{} {}", text, port));
+                return;
+            }
+            s.status_label.set_text(i18n::t("FTP is not reachable."));
+            if saved {
+                let reason = i18n::tf("Your settings are saved, but the FTP server does not accept connections on port {}. Another program may already use this port.", &[&port]);
+                ui::MessageBox::show(ui::MessageBoxType::Warning, &reason, Some(i18n::t("OK")));
+            }
+        },
+    );
 }
 
 // ── Add/Edit Share Dialog ─────────────────────────────────────────────────────
@@ -567,6 +586,10 @@ fn main() {
     }
 
     refresh_shares_grid();
+
+    if app().cfg.enabled {
+        show_state(false);
+    }
 
     // ── Event handlers ────────────────────────────────────────────────────────
     btn_apply.on_click(|_| apply());

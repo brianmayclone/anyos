@@ -153,6 +153,8 @@ Focus: Stabilize. Network, USB and the start on real computers ([how releases fo
 - **The web server answers several visitors at the same time.** Until now a slow visitor kept all others waiting.
 - **FTP reports a transfer that was broken off as broken off**, on the server, in AnyZilla and in `ftp`, instead of as complete. Uploads and downloads also survive pauses of the other side.
 - **Connecting to a server that answers and closes at once works reliably.** Programs sometimes waited in vain, for example for the file list of an FTP server. Linux programs could stand still for good.
+- **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
+- **The settings for FTP and VNC and the Web Manager show whether their server can really be reached.** Until now they said "active" even if another program already used the port. FTP and VNC now name this as the likely reason.
 
 ## 0.5.7339 (2026-12-28)
 

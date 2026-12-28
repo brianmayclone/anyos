@@ -729,10 +729,27 @@ pub struct TcpConnInfo {
     pub recv_buf_len: u16,
 }
 
+/// Whether a program with this name waits for connections at a port.
+pub fn program_listens(name: &str, port: u16) -> bool {
+    const LISTEN: u8 = 8;
+    let owners: alloc::vec::Vec<u8> =
+        tcp_list().iter().filter(|c| c.state == LISTEN && c.local_port == port).map(|c| c.owner_tid).collect();
+    if owners.is_empty() {
+        return false;
+    }
+    let threads = crate::sys::threads().unwrap_or_default();
+    threads.chunks_exact(crate::sys::THREAD_RECORD).any(|t| {
+        let end = t[8..31].iter().position(|&b| b == 0).unwrap_or(23);
+        // The list of connections only has the low byte of the thread.
+        t[5] <= 2 && &t[8..8 + end] == name.as_bytes() && owners.contains(&t[0])
+    })
+}
+
 /// List all active TCP connections/listeners. Returns a Vec of connection info.
 pub fn tcp_list() -> alloc::vec::Vec<TcpConnInfo> {
-    let mut buf = [0u8; 64 * 16]; // max 64 entries * 16 bytes each
-    let count = syscall2(SYS_TCP_LIST, buf.as_mut_ptr() as u64, 64);
+    const MOST: usize = 256; // as many as the kernel has
+    let mut buf = alloc::vec![0u8; MOST * 16];
+    let count = syscall2(SYS_TCP_LIST, buf.as_mut_ptr() as u64, MOST as u64);
     let mut result = alloc::vec::Vec::new();
     for i in 0..count as usize {
         let off = i * 16;

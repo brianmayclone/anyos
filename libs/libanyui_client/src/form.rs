@@ -139,3 +139,20 @@ pub fn status(bar: &View) -> Label {
     bar.add(&label);
     label
 }
+
+/// Look four times a second whether something has happened, at most `seconds`
+/// long, and tell the outcome. The window can be used meanwhile.
+pub fn until(seconds: u32, mut check: impl FnMut() -> bool + 'static, done: impl FnOnce(bool) + 'static) {
+    let timer = alloc::rc::Rc::new(core::cell::Cell::new(0));
+    let (own, mut left, mut done) = (timer.clone(), seconds * 4, Some(done));
+    timer.set(crate::set_timer(250, move || {
+        left = left.saturating_sub(1);
+        let reached = check();
+        if reached || left == 0 {
+            crate::kill_timer(own.get());
+            if let Some(done) = done.take() {
+                done(reached);
+            }
+        }
+    }));
+}
