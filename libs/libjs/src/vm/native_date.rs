@@ -70,16 +70,38 @@ pub fn ctor_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     {
         let mut date = object.borrow_mut();
         if date.prototype.is_none() {
-            if let JsValue::Function(ctor) = vm.globals.borrow().get("Date") {
-                if let Some(JsValue::Object(proto)) = ctor.borrow().own_props.get("prototype") {
-                    date.prototype = Some(proto.clone());
-                }
-            }
+            date.prototype = prototype_of(vm, "Date");
         }
         date.internal_tag = Some(String::from(DATE_TAG));
         date.set_hidden(String::from("__ms"), JsValue::Number(ms));
     }
     JsValue::Object(object)
+}
+
+/// The `prototype` of a global class.
+pub(super) fn prototype_of(vm: &Vm, class: &str) -> Option<Rc<RefCell<JsObject>>> {
+    let globals = vm.globals.borrow();
+    let JsValue::Function(class) = globals.get(class) else { return None };
+    let class = class.borrow();
+    match class.own_props.get("prototype") {
+        Some(JsValue::Object(proto)) => Some(proto.clone()),
+        _ => None,
+    }
+}
+
+/// A date without calling the constructor, which the page may have replaced.
+pub(super) fn at_time(vm: &Vm, ms: f64) -> JsValue {
+    let mut date = JsObject::with_tag(DATE_TAG);
+    date.prototype = prototype_of(vm, "Date");
+    date.set_hidden(String::from("__ms"), JsValue::Number(ms));
+    JsValue::Object(Rc::new(RefCell::new(date)))
+}
+
+/// The time of a date object.
+pub(super) fn time_of(value: &JsValue) -> Option<f64> {
+    let JsValue::Object(object) = value else { return None };
+    let object = object.borrow();
+    (object.internal_tag.as_deref() == Some(DATE_TAG)).then(|| object.get("__ms").to_number())
 }
 
 /// Year, month and optional further components, as in the constructor and Date.UTC.

@@ -23,6 +23,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   their parts from templates, for example YouTube's result pages.
 - Surf: large uploads over a plain HTTP connection arrive completely, even if
   the other side is slow.
+- **Surf: websites keep their larger data when you close Surf.** What a page
+  stores in its database (IndexedDB) used to be gone with the page. Deleting
+  the website data in the settings deletes it as well.
 
 ## 0.5.7570 (2026-12-28)
 

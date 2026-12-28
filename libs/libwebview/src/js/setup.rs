@@ -40,6 +40,7 @@ impl JsRuntime {
         js_trace!("[js] setup native api: window make begin");
         let win = window::make_window(vm, doc, self.viewport_width, self.viewport_height);
         self.storages.open(&win, &origin);
+        super::webapi::journal::install(&win, &origin);
         // Keep the original realm prototype even if the page replaces
         // window.DOMException before play() or before an output reply.
         self.media.borrow_mut().exception_proto = Some(

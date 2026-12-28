@@ -25,6 +25,7 @@ pub(super) use crypto::sha256_of;
 pub(in crate::js) mod modules;
 #[cfg(all(test, feature = "host"))]
 mod indexeddb_tests;
+pub(in crate::js) mod journal;
 mod wasm;
 #[cfg(all(test, feature = "host"))]
 mod wasm_tests;

@@ -99,7 +99,7 @@ impl TypedArrayKind {
             Self::BigUint64 => "BigUint64Array",
         }
     }
-    fn to_u8(self) -> u8 {
+    pub(super) fn to_u8(self) -> u8 {
         match self {
             Self::Int8 => 0,
             Self::Uint8 => 1,
