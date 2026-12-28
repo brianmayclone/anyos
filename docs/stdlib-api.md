@@ -257,7 +257,7 @@ pub struct Child {
 | `usb_media_modes` | `fn usb_media_modes() -> Option<Vec<UsbMediaMode>>` | Read up to 32 representative USB audio and camera modes using sysinfo command 11. Requires device access. This passive snapshot does not indicate stream availability or grant recording permission. |
 | `devlist` | `fn devlist(buf: &mut [u8]) -> u32` | List detected devices (64-byte entries). Returns device count. |
 | `get_crash_info` | `fn get_crash_info(tid: u32, buf: &mut [u8]) -> u32` | Retrieve crash report for a terminated thread. Returns bytes written or 0 if none. |
-| `pipe_list` | `fn pipe_list(buf: &mut [u8]) -> u32` | List active pipes (80-byte entries). Returns pipe count. |
+| `pipe_list` | `fn pipe_list(buf: &mut [u8]) -> u32` | Return the total number of named pipes. At most `buf.len() / 80` complete [records](syscalls.md#pipes--named-ipc) fit in the buffer. |
 | `set_time` | `fn set_time(buf: &[u8; 8]) -> u32` | Supply UTC in the same format as `time`. For example, `ahead = 4` means the hardware clock runs one hour ahead of UTC. Returns 0 on success or `u32::MAX` on error. See [platform differences](syscalls.md#system-information). |
 | `uptime_ms` | `fn uptime_ms() -> u32` | Elapsed time in whole milliseconds. Use `end.wrapping_sub(start)` for intervals shorter than one counter cycle (about 49.7 days). |
 | `get_hostname` | `fn get_hostname(buf: &mut [u8]) -> u32` | Get system hostname. Returns bytes written or `u32::MAX`. |
@@ -691,12 +691,19 @@ The **source** is automatically derived from the program's argv[0] (filename aft
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `pipe_create` | `fn pipe_create(name: &str) -> u32` | Create named pipe. Returns pipe_id (always > 0). |
-| `pipe_open` | `fn pipe_open(name: &str) -> u32` | Open existing pipe. Returns pipe_id or 0 if not found. |
-| `pipe_read` | `fn pipe_read(pipe_id: u32, buf: &mut [u8]) -> u32` | Read from pipe. 0=empty, `u32::MAX`=not found. |
-| `pipe_write` | `fn pipe_write(pipe_id: u32, data: &[u8]) -> u32` | Write to pipe. Returns bytes written. |
-| `pipe_close` | `fn pipe_close(pipe_id: u32) -> u32` | Close and destroy pipe. |
-| `pipe_bytes_available_fd` | `fn pipe_bytes_available_fd(fd: u32) -> u32` | Non-blocking check of anonymous pipe FD. >0=bytes ready, 0=empty, `u32::MAX-1`=EOF, `u32::MAX`=not a pipe. |
+| `pipe_create` | `fn pipe_create(name: &str) -> u32` | Create or replace a named pipe. Returns a new ID or 0 for a name reserved for another program. Keep names within 63 bytes. |
+| `pipe_open` | `fn pipe_open(name: &str) -> u32` | Look up a pipe by name. Returns its ID or 0 if absent. |
+| `pipe_read` | `fn pipe_read(pipe_id: u32, buf: &mut [u8]) -> u32` | Read up to 64 KiB without blocking. Returns the byte count, 0 if empty or `u32::MAX` on a missing pipe or denied access. |
+| `pipe_wait_readable` | `fn pipe_wait_readable(pipe_id: u32) -> u32` | Wait for data (1), an empty pipe after EOF or reader exit (0), or closure or replacement (`u32::MAX`). Readiness does not reserve bytes. |
+| `pipe_write` | `fn pipe_write(pipe_id: u32, data: &[u8]) -> u32` | Write up to 64 KiB. Returns the byte count, 0 if there is too little space or `u32::MAX` on a missing pipe or denied access. |
+| `pipe_set_eof` | `fn pipe_set_eof(pipe_id: u32) -> u32` | Mark the writer as finished. Readers can drain buffered bytes. Returns 0. |
+| `pipe_close` | `fn pipe_close(pipe_id: u32) -> u32` | Destroy the pipe if the caller has read access. Returns 0 even if the ID is absent. |
+
+### Anonymous Pipes
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `pipe_bytes_available_fd` | `fn pipe_bytes_available_fd(fd: u32) -> u32` | Poll a read descriptor. Returns the available byte count, `u32::MAX - 1` for drained EOF or `u32::MAX` for an invalid descriptor or one without a pipe read end. |
 
 ### System Event Bus
 

@@ -273,18 +273,24 @@ a device. Bit 0 of flags identifies a symlink.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 45 | `pipe_create` | name_ptr | pipe_id (>0) | Create named pipe |
-| 46 | `pipe_read` | pipe_id, buf_ptr, len | bytes_read | Read from pipe (returns 0 if empty) |
-| 47 | `pipe_close` | pipe_id | 0 | Destroy pipe and free buffer |
-| 48 | `pipe_write` | pipe_id, buf_ptr, len | bytes_written | Write to pipe |
-| 49 | `pipe_open` | name_ptr | pipe_id or 0 | Open existing pipe by name |
-| 180 | `pipe_list` | buf_ptr, buf_size | pipe_count | List open pipes. Each entry: 80 bytes [id, buffered_bytes, name] |
-| 332 | `pipe_wait_readable` | pipe_id | 1, 0 or u32::MAX | Wait for input without consuming bytes. Returns 0 at drained EOF and u32::MAX on close or replacement. Retry the nonblocking read after readiness. |
+| 45 | `pipe_create` | name_ptr | pipe_id or 0 | Create a pipe or replace one with the same stored name. A name reserved for another program returns 0. |
+| 46 | `pipe_read` | pipe_id, buf_ptr, len | bytes read or `u32::MAX` | Read without blocking. An empty pipe returns 0 even if more data may arrive. |
+| 47 | `pipe_close` | pipe_id | 0 | Destroy the pipe and discard buffered data if the caller has read access. |
+| 48 | `pipe_write` | pipe_id, buf_ptr, len | bytes written or `u32::MAX` | Write up to 64 KiB. Check the count before sending the rest. |
+| 49 | `pipe_open` | name_ptr | pipe_id or 0 | Look up an existing pipe by its exact stored name. |
+| 180 | `pipe_list` | buf_ptr, buf_size | total pipe count | Copy as many complete 80-byte records as fit. The total includes records that did not fit. |
+| 331 | `pipe_set_eof` | pipe_id | 0 | Mark a named pipe as finished. Blocking stdin readers (streams/pipeline stages) get EOF (0) once buffered data is drained. Also set automatically for a thread's stdout pipe when it exits |
+| 332 | `pipe_wait_readable` | pipe_id | 1, 0 or `u32::MAX` | Wait without consuming data. Returns 1 for buffered data, 0 when empty after EOF or reader exit, and `u32::MAX` if closed or replaced. Another reader may consume the data first. |
+
+Use NUL-terminated names of at most 63 bytes. Each `pipe_list` record
+starts with two little-endian `u32` values, the pipe ID and the buffered
+byte count. A 64-byte NUL-padded name and eight zero bytes follow.
+A null buffer requests the count alone.
 
 Named pipes hold up to 256 KiB. Each native `pipe_read` or `pipe_write`
 transfers at most 64 KiB. An atomic write that would exceed the available
 space returns zero and leaves the FIFO intact. For a valid nonempty buffer
-both calls return `u32::MAX` if the pipe no longer exists.
+both calls return `u32::MAX` if the pipe no longer exists or access is denied.
 
 The kernel stages short messages of up to 256 bytes on the stack. Polling an
 empty pipe needs no heap allocation, even with a large destination. For a
@@ -911,7 +917,6 @@ Monitor EDID and display mode enumeration. Only functional on x86_64.
 | 327 | `monitor_count` | — | count | Get number of detected monitors |
 | 328 | `monitor_info` | monitor_id, buf_ptr | 0 or error | Get packed monitor info (92 bytes). Fields: id, gpu_output, manufacturer, model_name, serial, dimensions_mm, gamma, native resolution, color depth, chromaticity |
 | 329 | `monitor_edid` | monitor_id, buf_ptr, buf_len | bytes_written or 0 | Copy raw EDID bytes to user buffer |
-| 331 | `pipe_set_eof` | pipe_id | 0 | Mark a named pipe as finished. Blocking stdin readers (streams/pipeline stages) get EOF (0) once buffered data is drained. Also set automatically for a thread's stdout pipe when it exits |
 | 330 | `monitor_modes` | monitor_id, buf_ptr, buf_len | mode_count | List supported display modes. Each mode: 16 bytes [width:u32, height:u32, refresh_hz_100:u32, flags:u32]. flags bit 0=preferred, bit 1=interlaced |
 
 ## Hardware Virtualization (VT-x / AMD-V)
