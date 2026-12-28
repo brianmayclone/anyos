@@ -19,6 +19,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Krita for Windows starts**, and you can paint, save and open pictures.
 - **The editor Geany for Windows works** from the setup to the icon on the desktop. Other Windows programs made with GTK should benefit too: letters no longer appear as boxes, shortcuts such as Ctrl+A work, and their windows for opening and saving files appear.
 - **Windows programs written in Go start** instead of ending with an error at once. In 64 bit they can also work with files and folders and start other programs. Network connections do not work yet.
+- **Pipelines in the Terminal show the errors of every program.** In `a | b`, errors of `a` went into the input of `b` and could get lost. `2>&1` and `>&2` work there too, and Ctrl+C ends all programs of the pipeline, not only the last one.
 - **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
 
 ## 0.5.7339 (2026-12-28)

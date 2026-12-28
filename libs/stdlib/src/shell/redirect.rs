@@ -10,6 +10,11 @@ pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
     shell_line::parse_redirects(line, cwd, &expand_word)
 }
 
+/// The same for one command of a pipeline, with what the next one reads.
+pub(super) fn parse_stage(line: &str, cwd: &str) -> (String, Option<Redirect>, shell_line::StageOutputs) {
+    shell_line::parse_stage(line, cwd, &expand_word)
+}
+
 /// The same for `< file`.
 pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedirect>) {
     shell_line::parse_input_redirect(line, cwd, &expand_word)

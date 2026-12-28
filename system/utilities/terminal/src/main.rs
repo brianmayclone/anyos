@@ -442,6 +442,8 @@ struct ForegroundProcess {
     /// Intermediate pipe IDs from a pipeline (cmd1 | cmd2 | cmd3).
     /// Closed when the pipeline exits.
     extra_pipes: Vec<u32>,
+    /// The other programs of a pipeline.
+    others: Vec<u32>,
     /// Input from a file or a here-document instead of the keyboard.
     input: Option<InputFeed>,
     /// Output that goes to a file instead of the terminal.
@@ -2386,6 +2388,8 @@ struct BackgroundJob {
     stdin_pipe: u32,
     /// Extra pipes from pipeline
     extra_pipes: Vec<u32>,
+    /// The other programs of a pipeline.
+    others: Vec<u32>,
     output: Option<FileOutput>,
 }
 
@@ -2724,6 +2728,7 @@ impl Shell {
                     let pipe_id = job.pipe_id;
                     let stdin_pipe = job.stdin_pipe;
                     let extra_pipes = job.extra_pipes.clone();
+                    let others = job.others.clone();
                     let output = job.output.take();
 
                     buf.current_fg = COLOR_FG;
@@ -2756,6 +2761,7 @@ impl Shell {
                             pipe_id,
                             stdin_pipe,
                             extra_pipes,
+                            others,
                             input: None,
                             output,
                             command: cmd,
@@ -2929,6 +2935,7 @@ impl Shell {
                             pipe_id,
                             stdin_pipe,
                             extra_pipes: Vec::new(),
+                            others: Vec::new(),
                             output,
                         });
                         buf.current_fg = COLOR_DIM;
@@ -2984,6 +2991,7 @@ impl Shell {
                                 pipe_id,
                                 stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
                                 extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                others: Vec::new(),
                                 input,
                                 output,
                                 command: String::from(cmd_line),
@@ -3216,6 +3224,7 @@ impl Shell {
                 output: None,
                 stdin_pipe: 0,
                 extra_pipes: r.extra_pipes,
+                others: r.others,
                 input: Some(r.input),
                 command: String::from(line),
             }),
@@ -4991,6 +5000,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
         let pipe_id = fp.pipe_id;
         let stdin_pipe = fp.stdin_pipe;
         let extra_pipes = fp.extra_pipes.clone();
+        let others = fp.others.clone();
         let cmd = fp.command.clone();
         let output = fp.output.take();
         sess.fg_proc = None;
@@ -5008,6 +5018,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
             pipe_id,
             stdin_pipe,
             extra_pipes,
+            others,
             output,
         });
         sess.buf.current_fg = COLOR_DIM;
@@ -5130,6 +5141,9 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                 ipc::pipe_close(fp.stdin_pipe);
             }
             process::kill(fp.tid);
+            for &tid in &fp.others {
+                process::kill(tid);
+            }
             if fp.pipe_id != 0 {
                 ipc::pipe_close(fp.pipe_id);
             }
@@ -5166,6 +5180,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                 pipe_id: fp.pipe_id,
                 stdin_pipe: fp.stdin_pipe,
                 extra_pipes: fp.extra_pipes,
+                others: fp.others,
                 output: fp.output,
             });
             let msg = format!("[{}]  Stopped\n", job_id);
@@ -5232,6 +5247,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                                 pipe_id,
                                 stdin_pipe: 0,
                                 extra_pipes: [stdin_pipe].into(),
+                                others: Vec::new(),
                                 input: Some(input),
                                 output: None,
                                 command: String::from(cmd),

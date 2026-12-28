@@ -698,7 +698,19 @@ fn test_redirected_output(ctx: &mut TestContext) {
     let n = pipe::read(output, &mut buf) as usize;
     ctx.expect_true(buf[..n] == all[..], "all byte values pass unchanged");
     pipe::close(input);
+
+    // The errors of a program in a pipeline, beside what the last one prints
+    let errors = pty::create_errors(output);
+    pipe::write_all(output, b"out ", true);
+    ctx.expect_eq(pty::write_slave(errors, b"error"), 5, "errors are written");
+    let n = pipe::read(output, &mut buf) as usize;
+    ctx.expect_true(&buf[..n] == b"out error", "errors are shown, and the output stays in the pipe until then");
+    ctx.expect_eq(pty::read_slave(errors, &mut buf, true), 0, "nothing can be typed there");
     pipe::close(output);
+    let next = pipe::create("kunit_redirect_next");
+    pty::destroy(pty::create_errors(next));
+    ctx.expect_eq(pty::write_slave(errors, b"late"), u32::MAX, "it goes with the pipe");
+    pipe::close(next);
 }
 
 fn test_tids_unique(ctx: &mut TestContext) {

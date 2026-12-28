@@ -41,7 +41,10 @@ fn split_target<'a>(text: &'a str, expand: &dyn Fn(&str) -> String) -> (String, 
 /// Where an output goes.
 #[derive(Clone, PartialEq)]
 enum Goal {
-    Screen,
+    /// Where the output goes without a redirect: the screen or the next command.
+    Output,
+    /// Where errors go without one: always the screen.
+    Errors,
     File { target: String, append: bool },
 }
 
@@ -67,6 +70,15 @@ fn output_operator(line: &str, plain: &[bool], at: usize) -> Option<(usize, [boo
     Some((end - at, outputs, append, copies))
 }
 
+/// The outputs of a command in a pipeline that have no file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StageOutputs {
+    /// `2>&1`: the next command reads the errors too.
+    pub errors_on: bool,
+    /// `>&2`: the output is shown like the errors.
+    pub output_shown: bool,
+}
+
 /// Strip output redirect operators from `line` and return (clean_cmd, redirect).
 ///
 /// They count from left to right: in `2>&1 > file` the errors still go to the
@@ -76,8 +88,14 @@ pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> St
     if super::operators::split_pipe_segments(line).len() > 1 {
         return (String::from(line), None);
     }
+    let (command, redirect, _) = parse_stage(line, cwd, expand);
+    (command, redirect)
+}
+
+/// The same for one command of a pipeline.
+pub(crate) fn parse_stage(line: &str, cwd: &str, expand: &dyn Fn(&str) -> String) -> (String, Option<Redirect>, StageOutputs) {
     let plain = unquoted(line);
-    let mut goals = [Goal::Screen, Goal::Screen];
+    let mut goals = [Goal::Output, Goal::Errors];
     let mut command = String::new();
     let (mut start, mut at) = (0, 0);
     while at < line.len() {
@@ -106,8 +124,9 @@ pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> St
         start = end;
         at = end;
     }
+    let outputs = StageOutputs { errors_on: goals[1] == Goal::Output, output_shown: goals[0] == Goal::Errors };
     if start == 0 {
-        return (String::from(line), None);
+        return (String::from(line), None, outputs);
     }
     add_part(&mut command, &line[start..]);
     let both = goals[0] == goals[1];
@@ -118,7 +137,7 @@ pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> St
         Some(redirect) => redirect.other = Redirect::to(errors, true).map(Box::new),
         None => redirect = Redirect::to(errors, true),
     }
-    (command, redirect)
+    (command, redirect, outputs)
 }
 
 fn add_part(command: &mut String, part: &str) {
@@ -132,7 +151,7 @@ fn add_part(command: &mut String, part: &str) {
 impl Redirect {
     fn to(goal: Goal, errors: bool) -> Option<Self> {
         match goal {
-            Goal::Screen => None,
+            Goal::Output | Goal::Errors => None,
             Goal::File { target, append } => {
                 Some(Redirect { target, append, errors, both: false, other: None, file: None, lost: None })
             }
@@ -236,6 +255,23 @@ mod tests {
         assert!(line == "make" && output.unwrap().both);
         let (line, output) = parse_redirects("echo oops >&2", "/");
         assert!(line == "echo oops" && output.is_none());
+    }
+
+    #[test]
+    fn commands_of_a_pipeline_choose_what_is_passed_on() {
+        for (line, file, errors_on, output_shown) in [
+            ("make", false, false, false),
+            ("make 2>&1", false, true, false),
+            ("make 2>&1 > log", true, true, false),
+            ("make > log 2>&1", true, false, false),
+            ("make 2> log", true, false, false),
+            ("make >&2", false, false, true),
+            ("make 2> log >&2", true, false, false),
+        ] {
+            let (command, redirect, outputs) = parse_stage(line, "/", &|word| tokenize(word).concat());
+            assert_eq!((command.as_str(), redirect.is_some()), ("make", file), "{line}");
+            assert_eq!(outputs, StageOutputs { errors_on, output_shown }, "{line}");
+        }
     }
 
     #[test]

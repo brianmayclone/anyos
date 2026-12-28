@@ -715,9 +715,18 @@ pub fn spawn_files(
     path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32,
     output: Option<u32>, errors: Option<u32>, streams: bool,
 ) -> u32 {
+    spawn_files_shown(path, args, stdout_pipe, stdin_pipe, output, errors, streams, 0)
+}
+
+/// Like spawn_files with `streams`, but errors without a file go to the pipe
+/// `shown`, see spawn_stage. 0 is none.
+pub(crate) fn spawn_files_shown(
+    path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32,
+    output: Option<u32>, errors: Option<u32>, streams: bool, shown: u32,
+) -> u32 {
     let slot = |fd: Option<u32>| fd.map_or(Some(0), |fd| (fd < 0xFFFF).then_some(fd as u64 + 1));
     let (Some(output), Some(errors)) = (slot(output), slot(errors)) else { return u32::MAX };
-    let files = output | errors << 16 | (streams as u64) << 32;
+    let files = output | errors << 16 | (streams as u64) << 32 | (shown as u64) << 33;
     spawn_with_stdio(SYS_SPAWN_FILES, path, args, stdout_pipe, stdin_pipe, files)
 }
 
@@ -725,6 +734,12 @@ pub fn spawn_files(
 /// line discipline. As for spawn(), args includes argv[0].
 pub fn spawn_streams(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) -> u32 {
     spawn_with_stdio(SYS_SPAWN_STREAMS, path, args, stdout_pipe, stdin_pipe, 0)
+}
+
+/// Like spawn_streams for a program whose output is the input of another one.
+/// Its errors go to `errors`, the pipe that the user sees.
+pub fn spawn_stage(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32, errors: u32) -> u32 {
+    spawn_files_shown(path, args, stdout_pipe, stdin_pipe, None, None, true, errors)
 }
 
 fn spawn_with_stdio(call: u32, path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32, redirect: u64) -> u32 {
