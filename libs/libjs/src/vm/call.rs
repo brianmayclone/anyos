@@ -21,6 +21,12 @@ pub(super) enum CallArgs {
 }
 
 impl CallArgs {
+    /// Keep the caller's slice when there is no prefix. Bound calls need
+    /// independent storage so the function borrow ends before JS re-entry.
+    pub(super) fn with_prefix(prefix: &[JsValue], args: &[JsValue]) -> Option<Vec<JsValue>> {
+        (!prefix.is_empty()).then(|| [prefix, args].concat())
+    }
+
     #[inline]
     pub(super) fn take(stack: &mut Vec<JsValue>, start: usize) -> Self {
         match stack.len() - start {
@@ -286,10 +292,9 @@ impl Vm {
             let target = bound.borrow().bound_target.clone();
             if let Some(target) = target {
                 let target = JsValue::Function(target);
-                let mut combined = bound.borrow().bound_args.clone();
-                combined.extend_from_slice(args);
+                let combined = CallArgs::with_prefix(&bound.borrow().bound_args, args);
                 let effective = if new_target.strict_eq(ctor) { &target } else { new_target };
-                return self.construct_with_receiver(&target, &combined, effective, receiver);
+                return self.construct_with_receiver(&target, combined.as_deref().unwrap_or(args), effective, receiver);
             }
         }
         let mut ctor = ctor.clone();
@@ -863,7 +868,6 @@ impl Vm {
                 let kind = self.callable_kind(&func_rc);
                 let this_bind = func_rc.borrow().this_binding.clone();
                 let captured_upvalues = func_rc.borrow().upvalues.clone();
-                let bound_args = func_rc.borrow().bound_args.clone();
 
                 // ES2023 §15.7.1: Class constructors cannot be invoked without `new`.
                 let is_class_ctor = match &kind {
@@ -909,13 +913,8 @@ impl Vm {
                 };
                 // Prepend bound arguments (from Function.prototype.bind) to call args
                 // per ES2023 §10.4.1.1 [[Call]].
-                let effective_args: Vec<JsValue>;
-                let args = if bound_args.is_empty() {
-                    args
-                } else {
-                    effective_args = bound_args.into_iter().chain(args.iter().cloned()).collect();
-                    &effective_args
-                };
+                let effective_args = CallArgs::with_prefix(&func_rc.borrow().bound_args, args);
+                let args = effective_args.as_deref().unwrap_or(args);
 
                 match kind {
                     FnKind::Native(native_fn) => {
