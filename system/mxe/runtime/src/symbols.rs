@@ -316,6 +316,7 @@ fn own(t: &mut Table) {
         "___mb_cur_max" => locale::mb_cur_max_now, "___mb_cur_max_l" => locale::mb_cur_max,
         "wctype" => locale::wctype, "wctype_l" => locale::wctype_l,
         "iswctype" => locale::iswctype, "iswctype_l" => locale::iswctype_l,
+        "isdigit_l" => locale::isdigit_l,
         "btowc_l" => locale::btowc_l,
         "wctob_l" => locale::wctob_l,
         "mbrlen_l" => locale::mbrlen_l,
