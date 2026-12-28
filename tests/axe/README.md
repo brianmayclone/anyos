@@ -268,6 +268,16 @@ had cleared. On restart, Audio Recorder 2.6.0 requested line input again.
 After approval the app showed a waveform and saved a nine-second recording.
 This check used simulated input and did not measure the release latency.
 
+On a disposable copy of the 0.6.7945 VM, the administrator tested the
+previously working single-APK Sound test (`org.anyos.test.sounds`).
+Adding Open Camera 1.57 as an unexpected first part (`.apk.1`) made AXE
+reject the package as damaged or incomplete. We moved that part aside
+and substituted the same Open Camera APK for the base file without
+changing the installation record. AXE reported that the app had changed
+and requested reinstallation. Neither attempt opened the app. These
+checks did not cover a missing part of an installed split package or
+a new version with the same package name.
+
 ## Media collection
 
 `media/` is a small app too. Build `paths.c` as `lib/ABI/libpaths.so`, once for x86-64 and
