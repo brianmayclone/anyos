@@ -171,6 +171,14 @@ The guest uses the stock German keyboard layout without a password.
 
 ## Export coverage
 
+Run `python3 -B tests/compat/wxe-arm64/exports.py .work/wxe-user` after
+a full build into a fresh output directory. It counts missing DLL/name
+pairs from the Intel manifest for DLLs present in both builds, excluding
+API contracts, kernelbase, wxegdi and private Wxe-prefixed names. The
+baseline at ca9559713 was 2145. Add `--list` to rank by the number of
+windows_*.c test files mentioning each function, including declarations.
+This measures test references, not call frequency.
+
 [Per-DLL counts](coverage.tsv) compare missing.txt from 5d7adb4dc and
 the current ARM64 build, grouped by the DLL before each exclamation mark. The 144 rows
 include API contracts resolved through host libraries. Multiple contracts
