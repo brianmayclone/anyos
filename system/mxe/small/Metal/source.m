@@ -13,9 +13,18 @@ static NSMutableDictionary *compiled(NSString *s, id o, NSDictionary *values, id
   if (out.messages) NSLog(@"MXE: Metal functions: %s", out.messages);
   NSData *code = [NSData dataWithBytes:out.code length:out.bytes]; NSMutableDictionary *functions = [NSMutableDictionary dictionary], *found = [NSMutableDictionary dictionary]; NSArray *lines = [@(out.functions ? out.functions : "") componentsSeparatedByString:@"\n"]; CALL(COMPILED_FREE, &out, 0, 0, 0);
   for (NSString *l in lines) if ([l hasPrefix:@"constant "]) { id c = MXEFunctionConstant([l substringFromIndex:9]); if (c) [found setObject:c forKey:[c name]]; }
+  MXEFunction *last = nil;
   for (NSString *l in lines) {
+    if (last && [l hasPrefix:@"args,"]) {
+      NSArray *fields = [l componentsSeparatedByString:@","];
+      if ([fields count] >= 8) {
+        if (!last->_arguments) last->_arguments = [NSMutableDictionary new];
+        [last->_arguments setObject:fields forKey:@([[fields objectAtIndex:1] integerValue])];
+      }
+      continue;
+    }
     NSRange space = [l rangeOfString:@" "]; if (!space.length || [l hasPrefix:@"constant "]) continue; NSString *stage = [l substringToIndex:space.location], *name = [l substringFromIndex:space.location + 1];
-    MXEFunction *f = [MXEFunction new]; f->_device = [device retain]; f->_name = [name copy]; f->_type = [stage isEqual:@"vertex"] ? 1 : [stage isEqual:@"fragment"] ? 2 : 3; f->_code = [code retain]; f->_constants = [found retain]; [functions setObject:f forKey:name]; [f release];
+    MXEFunction *f = [MXEFunction new]; f->_device = [device retain]; f->_name = [name copy]; f->_type = [stage isEqual:@"vertex"] ? 1 : [stage isEqual:@"fragment"] ? 2 : 3; f->_code = [code retain]; f->_constants = [found retain]; last = f; [functions setObject:f forKey:name]; [f release];
   }
   if (constants) *constants = found; if (e) *e = nil; return functions;
 }
