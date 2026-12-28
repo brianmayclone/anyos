@@ -453,3 +453,13 @@ EXPORT uintptr_t SendMessageTimeoutA(uintptr_t h, u32 msg, uintptr_t w, uintptr_
     return send_timeout(1, h, msg, w, l, flags, ms, out);
 }
 EXPORT uintptr_t DispatchMessageA(const WinMessage *m) { return DispatchMessageW(m); }
+
+// ACCEL and MSG use the same layouts on ARM64 and x64. Keep table access
+// under the queue lock and use the queue's process heap for table storage.
+typedef uint8_t u8;
+extern short GetKeyState(int);
+#define malloc queue_alloc
+#define free queue_free
+#include "../win32/accelerator64.h"
+#undef free
+#undef malloc

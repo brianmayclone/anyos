@@ -221,6 +221,24 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-combo.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW DestroyWindow RegisterClassExW
+            SendDlgItemMessageW SendMessageA SendMessageW""".split()),
+    },
+    "wxe-editlines.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW RegisterClassW SendMessageA SendMessageW
+            SetWindowTextW ShowWindow""".split()),
+    },
+    "wxe-accel.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
+        "user32.dll": set("""
+            CopyAcceleratorTableW CreateAcceleratorTableW CreateWindowExW DefWindowProcW
+            DestroyAcceleratorTable DestroyWindow RegisterClassExW TranslateAcceleratorW""".split()),
+    },
     "wxe-menu.exe": {
         "kernel32.dll": {"ExitProcess", "GetACP"},
         "user32.dll": set("""
@@ -248,6 +266,8 @@ IMPORTS = {
         "gdi32.dll": {"GetObjectW"},
         "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
         "user32.dll": set("""
+            LoadMenuA LoadMenuW GetSubMenu GetMenuItemCount GetMenuItemID DestroyMenu IsMenu
+            LoadAcceleratorsW CopyAcceleratorTableW TranslateAcceleratorW DestroyAcceleratorTable
             CreateDialogParamW CreateDialogParamA DialogBoxParamW DialogBoxParamA EndDialog
             IsDialogMessageW IsDialogMessageA GetDlgItemTextW GetDlgItemTextA SetDlgItemTextW
             SetDlgItemTextA SendDlgItemMessageW DestroyWindow
@@ -343,7 +363,7 @@ IMPORTS = {
             WxeSetFocus WxeSetWindowTextA WxeSetWindowTextW WxeShowWindow WxeTell
             WxeTranslateMessage WxeTryMessage WxeUnregisterClassA WxeUnregisterClassW
             WxeSetWindowPos WxeWindowStyle WxeClientFrame WxeUpdateRegion WxeValidateRect WxeWaitNews WxeWindowClassAtom WxeWindowOwner
-            WxeWindowProc memcmp memcpy memset""".split()),
+            WxeWindowProc memcmp memcpy memmove memset""".split()),
         "ucrtbase.dll": {"free", "malloc"},
     },
     "comctl32.dll": {

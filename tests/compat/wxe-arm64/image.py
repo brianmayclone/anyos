@@ -29,7 +29,7 @@ OTHER_EXIT = {"wxe-fiberescape.exe": 0xe0123456, "wxe-refused.exe": 0xc0000142}
 
 SHARED = (
     "filetime", "fileidentity", "createfile2", "registryspeed", "pipehandle",
-    "pipewait", "windowsize", "windowtext", "staticwindow", "menu",
+    "pipewait", "windowsize", "windowtext", "staticwindow", "menu", "accel", "editlines", "combo",
 )
 
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (

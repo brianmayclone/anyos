@@ -251,11 +251,21 @@ static int standalone_static(H h) {
     leave();
     return yes;
 }
+#include "../win32/edit_lines.h"
 H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
     if (!h || wxe_owner(h) != me()) return 0;
     WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
     if (proc) return proc(h, msg, w, l);
     if (standalone_static(h)) return wxe_class_proc(h, msg, w, l);
+    if (msg == 0xba || msg == 0xc1 || msg == 0xc4) {
+        enter();
+        Window64 *b = binding(h);
+        int edit = b && b->class_name == control_names[1];
+        leave();
+        // Text retrieval can reenter the window procedure.
+        H result;
+        if (edit && wxe_edit_line_message(h, msg, w, l, !ansi, &result)) return result;
+    }
     if (msg >= 0x170 && msg <= 0x173) {
         u32 m = msg;
         enter();
