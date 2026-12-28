@@ -17,47 +17,72 @@ static void lock(void) {
 }
 static void unlock(void) { __atomic_store_n(&guard, 0, __ATOMIC_RELEASE); }
 
-// The object is asked for its interface before the lock is taken and
-// released after it, because both run code of the program.
+// A value that several threads read. Copying it runs code of the program when
+// it is an object, which must not happen under the lock. So a reader takes a
+// reference to the value itself there and copies it afterwards.
+struct TextValue { u32 refs; PropVariant value; };
+static TextValue *value_make(const PropVariant *v) { // takes over what `v` owns
+    TextValue *t = malloc(sizeof *t);
+    if (t) t->refs = 1, t->value = *v;
+    return t;
+}
+static TextValue *value_read(TextValue **place) {
+    lock();
+    TextValue *t = *place;
+    if (t) ++t->refs;
+    unlock();
+    return t;
+}
+static void value_drop(TextValue *t) {
+    if (!t) return;
+    lock();
+    u32 left = --t->refs;
+    unlock();
+    if (left) return;
+    PropVariantClear(&t->value);
+    free(t);
+}
+
 u32 text_sink_add(TextSinks *s, const Guid *iid, void *object, u32 *cookie) {
     static u32 cookies;
     void *sink = NULL;
     if (!object || !cookie) return TEXT_INVALID;
     *cookie = UINT32_MAX;
     if (text_ask(object, iid, &sink) >> 31 || !sink) return TEXT_UNEXPECTED;
+    TextValue *kept = value_make(&(PropVariant){.type = VT_UNKNOWN, .data = sink});
+    if (!kept) return text_drop(sink), TEXT_NO_MEMORY;
     lock();
     for (unsigned i = 0; i < TEXT_SINKS; ++i)
-        if (!s->object[i]) {
-            s->object[i] = sink;
+        if (!s->sink[i]) {
+            s->sink[i] = kept;
             *cookie = s->cookie[i] = ++cookies;
             unlock();
             return 0;
         }
     unlock();
-    text_drop(sink);
+    value_drop(kept);
     return TEXT_CONNECTIONS_FULL;
 }
 u32 text_sink_remove(TextSinks *s, u32 cookie) {
-    void *sink = NULL;
+    TextValue *sink = NULL;
     lock();
     for (unsigned i = 0; i < TEXT_SINKS; ++i)
-        if (s->object[i] && s->cookie[i] == cookie) sink = s->object[i], s->object[i] = NULL;
+        if (s->sink[i] && s->cookie[i] == cookie) sink = s->sink[i], s->sink[i] = NULL;
     unlock();
-    if (!sink) return TEXT_NO_CONNECTION;
-    text_drop(sink);
-    return 0;
+    value_drop(sink);
+    return sink ? 0 : TEXT_NO_CONNECTION;
 }
 u32 text_sinks_copy(TextSinks *s, void *out[TEXT_SINKS]) {
     u32 n = 0;
-    lock();
-    for (unsigned i = 0; i < TEXT_SINKS; ++i)
-        if (s->object[i]) text_hold(out[n++] = s->object[i]);
-    unlock();
+    for (unsigned i = 0; i < TEXT_SINKS; ++i) {
+        TextValue *sink = value_read(&s->sink[i]);
+        if (sink) text_hold(out[n++] = sink->value.data);
+        value_drop(sink);
+    }
     return n;
 }
 void text_sinks_clear(TextSinks *s) {
-    for (unsigned i = 0; i < TEXT_SINKS; ++i)
-        if (s->object[i]) text_drop(s->object[i]), s->object[i] = NULL;
+    for (unsigned i = 0; i < TEXT_SINKS; ++i) value_drop(s->sink[i]), s->sink[i] = NULL;
 }
 
 struct Cell {
@@ -65,7 +90,7 @@ struct Cell {
     u32 refs;
     int telling; // SetValue is not allowed inside OnChange
     Guid id;
-    PropVariant value;
+    TextValue *value; // NULL until somebody sets one
     TextSinks sinks;
     Cell *next;
 };
@@ -74,7 +99,7 @@ static u32 __stdcall cell_drop(Cell *c) {
     u32 n = __atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
     text_sinks_clear(&c->sinks);
-    PropVariantClear(&c->value);
+    value_drop(c->value);
     free(c);
     return 0;
 }
@@ -89,17 +114,19 @@ static u32 __stdcall cell_query(Cell *c, const Guid *iid, void **out) {
 }
 static u32 __stdcall cell_set(Cell *c, u32 client, const PropVariant *value) {
     (void)client;
-    PropVariant fresh = {0}, old;
+    PropVariant copy = {0};
     void *sink[TEXT_SINKS];
     if (!value || (value->type != VT_I4 && value->type != VT_BSTR && value->type != VT_UNKNOWN)) return TEXT_INVALID;
     if (__atomic_load_n(&c->telling, __ATOMIC_RELAXED)) return TEXT_UNEXPECTED;
-    u32 hr = PropVariantCopy(&fresh, value);
+    u32 hr = PropVariantCopy(&copy, value);
     if (hr) return hr;
+    TextValue *fresh = value_make(&copy);
+    if (!fresh) return PropVariantClear(&copy), TEXT_NO_MEMORY;
     lock();
-    old = c->value;
+    TextValue *old = c->value;
     c->value = fresh;
     unlock();
-    PropVariantClear(&old);
+    value_drop(old);
     cell_hold(c); // a sink may release the last reference
     u32 n = text_sinks_copy(&c->sinks, sink);
     __atomic_store_n(&c->telling, 1, __ATOMIC_RELAXED);
@@ -115,9 +142,9 @@ static u32 __stdcall cell_set(Cell *c, u32 client, const PropVariant *value) {
 static u32 __stdcall cell_get(Cell *c, PropVariant *value) {
     if (!value) return TEXT_INVALID;
     __builtin_memset(value, 0, sizeof *value);
-    lock();
-    u32 hr = c->value.type ? PropVariantCopy(value, &c->value) : TEXT_FALSE;
-    unlock();
+    TextValue *now = value_read(&c->value);
+    u32 hr = now ? PropVariantCopy(value, &now->value) : TEXT_FALSE;
+    value_drop(now);
     return hr;
 }
 static const void *const cell_table[] = {cell_query, cell_hold, cell_drop, cell_set, cell_get};

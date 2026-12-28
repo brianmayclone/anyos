@@ -22,7 +22,8 @@ static inline u32 text_ask(void *o, const Guid *id, void **out) {
 
 // Sinks that a program registers with ITfSource. The owner keeps its own lock.
 enum { TEXT_SINKS = 8 };
-typedef struct { void *object[TEXT_SINKS]; u32 cookie[TEXT_SINKS]; } TextSinks;
+typedef struct TextValue TextValue;
+typedef struct { TextValue *sink[TEXT_SINKS]; u32 cookie[TEXT_SINKS]; } TextSinks;
 u32 text_sink_add(TextSinks *, const Guid *iid, void *object, u32 *cookie);
 u32 text_sink_remove(TextSinks *, u32 cookie);
 u32 text_sinks_copy(TextSinks *, void *out[TEXT_SINKS]); // with a reference each

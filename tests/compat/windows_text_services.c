@@ -54,6 +54,19 @@ static U CALL mine_change(Mine *o, const U *key) { // ITfCompartmentEventSink
     o->inner = ((F3)(((void **)*o->cell)[3]))(o->cell, 1, &v);
     return 0;
 }
+// A reference that asks the compartment back, as if another part of the
+// program ran there. It would wait forever if msctf held a lock.
+static U CALL mine_look(Mine *o) {
+    static int inside;
+    if (!inside && o->cell) {
+        Value v = {0};
+        inside = 1;
+        if (TWO(o->cell, 4, &v) == 0 && v.type == 13) --o->refs;
+        ++o->inner;
+        inside = 0;
+    }
+    return ++o->refs;
+}
 static U CALL mine_no(Mine *o) { (void)o; ExitProcess(9); return 0; }
 static U CALL mine_status(Mine *o, U *status) { ++o->calls; status[0] = 0; status[1] = 4; return 0; }
 
@@ -113,6 +126,14 @@ static void compartments(void **m) {
     v.type = 13; v.object = &sink;
     CHECK(SET(a, &v) == 0 && sink.refs == 3 && sink.calls == 2 && TWO(a, 4, &w) == 0 && w.object == &sink && sink.refs == 4);
     --sink.refs;
+    table[1] = mine_look, table[3] = mine_drop; // the change is not of interest here
+    sink.inner = 0;
+    CHECK(TWO(a, 4, &w) == 0 && w.object == &sink && sink.inner == 1);
+    --sink.refs;
+    U before = sink.refs;
+    v.type = 3;
+    ++sink.refs; // for mine_drop as OnChange
+    CHECK(SET(a, &v) == 0 && sink.inner == 2 && sink.refs == before - 1);
     CHECK(((U(CALL *)(void *, U, const void *))(((void **)*g)[4]))(g, 1, key_a) == 0);
     CHECK(((U(CALL *)(void *, U, const void *))(((void **)*g)[4]))(g, 1, key_a) == 0x80040200u);
     CHECK(ONE(source, 2) == 1 && ONE(a, 2) == 0 && sink.refs == 1);
