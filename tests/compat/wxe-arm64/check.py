@@ -208,15 +208,15 @@ IMPORTS = {
             CloseHandle CreateEventW CreateThread FlsAlloc FlsFree FlsGetValue FlsSetValue
             GetLastError GetModuleHandleW GetProcAddress GetProcessHeap HeapAlloc HeapFree
             MultiByteToWideChar QueryPerformanceCounter ResetEvent SetEvent SetLastError Sleep
-            WaitForMultipleObjectsEx""".split()),
+            PostQueuedCompletionStatus WaitForMultipleObjectsEx""".split()),
         "ntdll.dll": set("""
             WxeInetCall WxeLocalHostName WxeLookupAddress WxeNetworkInfo""".split()),
     },
     "wxe-net.exe": {
         "ws2_32.dll": set("""
-            WSACleanup WSAGetLastError WSAStartup accept bind closesocket connect getsockname
+            WSACleanup WSAGetLastError WSAStartup WSARecv WSASend accept bind closesocket connect getsockname
             inet_addr listen recv recvfrom select send sendto socket""".split()),
-        "kernel32.dll": {"ExitProcess"},
+        "kernel32.dll": {"ExitProcess", "CreateIoCompletionPort", "GetQueuedCompletionStatus", "CloseHandle"},
     },
     "combase.dll": {
         "ole32.dll": set("""

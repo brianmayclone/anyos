@@ -33,20 +33,36 @@ static void packet_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 
 #include "iocp_shared.h"
 
+extern uintptr_t GetModuleHandleW(const uint16_t *);
+extern void *GetProcAddress(uintptr_t, const char *);
+extern u32 GetFileType(DispatchHandle);
+typedef u32 (*BindSocket)(DispatchHandle, DispatchHandle, uintptr_t);
+
+__declspec(dllexport) int WxeSocketPacket(DispatchHandle port, u32 bytes, uintptr_t key,
+                                         uintptr_t ov, u32 error) {
+    return post_packet(port, bytes, key, ov, error);
+}
+
 DispatchHandle WIN(CreateIoCompletionPort, 16)
 CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t key, u32 concurrency) {
     // As on PE32+, this port does not impose a worker concurrency limit.
     (void)concurrency;
     if (file == UINTPTR_MAX) return new_port(existing);
-    // Disk descriptors only. No asynchronous pipe worker or socket provider
-    // is registered with these ports. Never attach one without its producer.
-    if (file >= 0x4e000000u) return fail(50);
+    BindSocket bind = NULL;
+    if ((file >> 24) == 0x4e) {
+        uintptr_t module = GetModuleHandleW(L"ws2_32.dll");
+        if (module) bind = (BindSocket)GetProcAddress(module, "WxeBindCompletionPort");
+        if (!bind) return fail(6);
+    } else if (file >= 0x4e000000u || GetFileType(file) == 3) {
+        return fail(50);
+    }
     DispatchHandle port = existing ? existing : new_port(0);
     if (!port) return 0;
     uintptr_t binding[2] = {port, key};
     enter();
-    u32 error = ports[port % COUNT].handle == port
-        ? WxeDescriptor(file, 3, (uintptr_t)binding) : 6;
+    u32 error = 6;
+    if (ports[port % COUNT].handle == port)
+        error = bind ? bind(file, port, key) : WxeDescriptor(file, 3, (uintptr_t)binding);
     leave();
     if (!error) return port;
     if (!existing) close_port(port);
@@ -55,7 +71,7 @@ CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t k
 
 // Regular files finish inline, as in win32/pipes.c. Capture the association
 // before issuing I/O. Only read InternalHigh after the service has validated
-// and completed OVERLAPPED. The event may be an odd WXE handle.
+// and completed OVERLAPPED. A tagged event suppresses the packet.
 static int transfer(DispatchHandle file, void *data, u32 bytes, u32 *count, void *overlapped, int write) {
     uintptr_t binding[2] = {0};
     int attached = overlapped && file < 0x4e000000u &&
@@ -64,13 +80,19 @@ static int transfer(DispatchHandle file, void *data, u32 bytes, u32 *count, void
                    : WxeReadFile(file, data, bytes, count, overlapped);
     if (ok && attached && binding[0]) {
         const uintptr_t *op = overlapped;
-        PostQueuedCompletionStatus(binding[0], (u32)op[1], binding[1], (uintptr_t)op);
+        if (!(op[3] & 1)) PostQueuedCompletionStatus(binding[0], (u32)op[1], binding[1], (uintptr_t)op);
     }
     return ok;
 }
 
 int WIN(ReadFile, 20) ReadFile(DispatchHandle file, void *data, u32 bytes, u32 *count, void *overlapped) {
-    return transfer(file, data, bytes, count, overlapped, 0);
+    if (overlapped) return transfer(file, data, bytes, count, overlapped, 0);
+    u32 actual = 0;
+    if (count) *count = 0;
+    if (!WxeReadFile(file, data, bytes, &actual, NULL)) return 0;
+    if (bytes && !actual && GetFileType(file) == 3) return fail(109);
+    if (count) *count = actual;
+    return 1;
 }
 
 int WIN(WriteFile, 20) WriteFile(DispatchHandle file, const void *data, u32 bytes, u32 *count, void *overlapped) {
