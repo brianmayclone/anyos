@@ -712,7 +712,7 @@ the pipe ID.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `evt_sys_subscribe` | `fn evt_sys_subscribe(filter: u32) -> u32` | Subscribe to system events. filter=0 for all. Returns sub_id. |
+| `evt_sys_subscribe` | `fn evt_sys_subscribe(filter: u32) -> u32` | Use 0 for all events or an exact event type. Returns a subscription ID. |
 | `evt_sys_poll` | `fn evt_sys_poll(sub_id: u32, buf: &mut [u32; 5]) -> bool` | Poll next event. Returns true if received. |
 | `evt_sys_unsubscribe` | `fn evt_sys_unsubscribe(sub_id: u32)` | Unsubscribe. |
 
@@ -720,14 +720,14 @@ the pipe ID.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `evt_chan_create` | `fn evt_chan_create(name: &str) -> u32` | Create named channel. Returns channel_id. |
-| `evt_chan_subscribe` | `fn evt_chan_subscribe(channel_id: u32, filter: u32) -> u32` | Subscribe. Returns sub_id. |
-| `evt_chan_emit` | `fn evt_chan_emit(channel_id: u32, event: &[u32; 5])` | Emit event to all subscribers. |
-| `evt_chan_emit_to` | `fn evt_chan_emit_to(channel_id: u32, sub_id: u32, event: &[u32; 5])` | Emit event to a specific subscriber. |
+| `evt_chan_create` | `fn evt_chan_create(name: &str) -> u32` | Create or reuse a channel. Only the first 256 name bytes contribute to its ID. |
+| `evt_chan_subscribe` | `fn evt_chan_subscribe(channel_id: u32, filter: u32) -> u32` | Use 0 for all broadcasts or an exact event type. Returns a subscription ID. |
+| `evt_chan_emit` | `fn evt_chan_emit(channel_id: u32, event: &[u32; 5])` | Broadcast to eligible subscribers matching the event type. |
+| `evt_chan_emit_to` | `fn evt_chan_emit_to(channel_id: u32, sub_id: u32, event: &[u32; 5])` | Send directly to one subscriber regardless of its broadcast filter. |
 | `evt_chan_poll` | `fn evt_chan_poll(channel_id: u32, sub_id: u32, buf: &mut [u32; 5]) -> bool` | Poll next event. |
 | `evt_chan_unsubscribe` | `fn evt_chan_unsubscribe(channel_id: u32, sub_id: u32)` | Unsubscribe. |
-| `evt_chan_destroy` | `fn evt_chan_destroy(channel_id: u32)` | Destroy channel. |
-| `evt_chan_wait` | `fn evt_chan_wait(channel_id: u32, sub_id: u32, timeout_ms: u32) -> u32` | Block until an event is available or timeout. Returns 1 if events ready, 0 on timeout. `u32::MAX` = wait indefinitely. |
+| `evt_chan_destroy` | `fn evt_chan_destroy(channel_id: u32)` | Remove this process’s subscriptions. Other subscribers keep the channel alive. |
+| `evt_chan_wait` | `fn evt_chan_wait(channel_id: u32, sub_id: u32, timeout_ms: u32) -> u32` | Check readiness without consuming an event. Returns 1 if ready, otherwise 0. Use 0 for an immediate check. `u32::MAX` requests a 60-second wait. |
 
 ### Session Host
 

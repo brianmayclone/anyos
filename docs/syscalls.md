@@ -317,26 +317,44 @@ unmaps the region or exits.
 
 ## Event Bus
 
+Each event contains five native-endian `u32` words (20 bytes). The first
+word identifies the event type. A subscription filter of 0 accepts every
+broadcast type. Any other filter matches that word exactly. Each subscription
+queues up to 512 events in arrival order and drops the oldest on overflow.
+
+Both poll calls remove the next event before copying it. They return 0 when
+there is no event, 1 on success and `u32::MAX` if the copy fails. Passing a
+null buffer discards the event and returns 1 if one was available.
+
 ### System Events
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 60 | `evt_sys_subscribe` | filter | sub_id | Subscribe to system events matching filter bitmask |
-| 61 | `evt_sys_poll` | sub_id, buf_ptr (20 bytes) | 1 or 0 | Poll next system event. Returns 1 if event written to buf |
+| 60 | `evt_sys_subscribe` | filter | sub_id | Subscribe to system events |
+| 61 | `evt_sys_poll` | sub_id, buf_ptr | 1, 0 or u32::MAX | Remove the next system event |
 | 62 | `evt_sys_unsubscribe` | sub_id | 0 | Unsubscribe from system events |
 
 ### Module Channels
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 63 | `evt_chan_create` | name_ptr, name_len | channel_id | Create named event channel |
+| 63 | `evt_chan_create` | name_ptr, name_len | channel_id or 0 on copy failure | Create or reuse a channel. The ID is the djb2 hash of up to 256 bytes from the start of the name |
 | 64 | `evt_chan_subscribe` | chan_id, filter | sub_id | Subscribe to channel events |
-| 65 | `evt_chan_emit` | chan_id, event_ptr (20 bytes) | 0, or u32::MAX if refused | Broadcast event to all channel subscribers. On `compositor`, `dock`, `displayd`, `fontd` and `sessionhost` only the service gets what programs send |
-| 66 | `evt_chan_poll` | chan_id, sub_id, buf_ptr | 1 or 0 | Poll next event from a channel subscription of this process |
-| 67 | `evt_chan_unsubscribe` | chan_id, sub_id | 0 | Unsubscribe from channel |
+| 65 | `evt_chan_emit` | chan_id, event_ptr | 0 or u32::MAX | Broadcast to matching subscribers. On `compositor`, `dock`, `displayd`, `fontd` and `sessionhost` only service subscriptions receive client broadcasts |
+| 66 | `evt_chan_poll` | chan_id, sub_id, buf_ptr | 1, 0 or u32::MAX | Remove the next event from a subscription of this process |
+| 67 | `evt_chan_unsubscribe` | chan_id, sub_id | 0 | Remove this process's subscription |
 | 68 | `evt_chan_destroy` | chan_id | 0 | Remove the subscriptions of this process. The channel ends with the last one |
-| 69 | `evt_chan_emit_to` | chan_id, sub_id, event_ptr | 0 | Unicast event to specific subscriber |
-| 70 | `evt_chan_wait` | chan_id, sub_id, timeout_ms | 1 or 0 | Blocking wait for channel event with timeout |
+| 69 | `evt_chan_emit_to` | chan_id, sub_id, event_ptr | 0 or u32::MAX | Send directly to one subscriber regardless of its broadcast filter |
+| 70 | `evt_chan_wait` | chan_id, sub_id, timeout_ms | 1 or 0 | Check readiness without consuming an event |
+
+Both emit calls return `u32::MAX` for an unreadable or refused event.
+A return of 0 does not guarantee delivery, even if a target was specified.
+
+Pass 0 to `evt_chan_wait` for an immediate check. A timeout of `u32::MAX`
+requests a single 60-second wait. The call returns 1 when events are queued
+and 0 on timeout, an unavailable subscription or a wake with an empty queue.
+Use `evt_chan_poll` to retrieve events. Another reader may have drained the
+queue by the time you poll.
 
 ## Display / GPU
 
