@@ -13,6 +13,8 @@ use libjs::JsValue;
 use libjs::Vm;
 
 mod event;
+mod open;
+pub(super) mod popups;
 pub(super) mod exception;
 pub(super) mod messages;
 mod url;
@@ -506,10 +508,7 @@ pub fn make_window(
     obj.set("scrollBy".into(), native_fn("scrollBy", super::page_scroll::by));
 
     // Dialogs.
-    obj.set(
-        String::from("open"),
-        native_fn("open", |_, _| JsValue::Null),
-    );
+    obj.set("open".into(), native_fn("open", open::window_open));
     obj.set(String::from("close"), native_fn("close", win_noop));
     obj.set(String::from("print"), native_fn("print", win_noop));
     obj.set(

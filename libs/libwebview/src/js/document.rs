@@ -317,7 +317,7 @@ fn queue_navigation(vm: &mut Vm, url: String, replace: bool) -> JsValue {
     JsValue::Undefined
 }
 
-fn navigate_location(vm: &mut Vm, raw: String, replace: bool) -> JsValue {
+pub(super) fn navigate_location(vm: &mut Vm, raw: String, replace: bool) -> JsValue {
     // Hash routers often initialize by replacing the current fragment.
     // Re-fetching this URL destroys the app that just mounted and can make
     // asset URLs resolve against the fragment rather than the path.

@@ -475,6 +475,8 @@ pub(crate) struct TabState {
     pub(crate) debugger: crate::debugger::Page,
     /// HTML rendering widget for this tab.
     pub(crate) webview: libwebview::WebView,
+    pub(crate) context: libwebview::js::BrowsingContext,
+    pub(crate) popup: Option<(String, libwebview::js::BrowsingContext)>,
     pub(crate) media: Option<crate::media::Player>,
     pub(crate) pending_video: Option<crate::media::PendingVideo>,
     pub(crate) video_activation: Option<u32>,
@@ -574,6 +576,8 @@ impl TabState {
         );
         Self {
             webview,
+            context: Default::default(),
+            popup: None,
             media: None,
             pending_video: None,
             video_activation: None,

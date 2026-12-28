@@ -43,6 +43,7 @@ impl JsRuntime {
             observers: self.observers.clone(),
             canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
+            popup: self.popup.clone(),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             has_documents: self.has_documents,
@@ -161,7 +162,7 @@ impl JsRuntime {
 
         // Event handlers run on the JS worker, never in the network or UI
         // callback. Ignore an obsolete completion after a source change.
-        let mut fired = 0usize;
+        let mut fired = usize::from(max_callbacks > 0 && self.deliver_popup_message(dom));
         // A burst of completed HTTP requests must leave time for timers and images.
         let extra = if max_callbacks > 2 { extra_http } else { 0 };
         let burst_limit = max_callbacks.saturating_add(extra);
@@ -343,6 +344,7 @@ impl JsRuntime {
                     observers: self.observers.clone(),
                     canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
+                    popup: self.popup.clone(),
                     parent_messages: self.parent_messages.clone(),
                     live_frames: core::mem::take(&mut self.live_frames),
                     has_documents: self.has_documents,
@@ -500,7 +502,7 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.intersections.borrow().dirty || self.late.pending() || self.window_load_pending || self.page_scroll_pending || self.has_pending_media_events()
+        if self.popup_pending() || self.intersections.borrow().dirty || self.late.pending() || self.window_load_pending || self.page_scroll_pending || self.has_pending_media_events()
             || !self.image_events.is_empty() || !self.scroll_events.is_empty() || self.has_style_events() {
             return Some(0);
         }

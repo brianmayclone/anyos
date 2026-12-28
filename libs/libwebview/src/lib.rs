@@ -3223,8 +3223,10 @@ impl WebView {
             return false;
         }
         self.set_video_click_activation(true);
+        self.js_runtime.activate_popup(true);
         let allowed = self.dispatch_dom_event_and_apply(id, "click", &data);
         self.set_video_click_activation(false);
+        self.js_runtime.activate_popup(false);
         if let Some(choice) = choice.filter(|_| allowed) {
             self.activate_choice(choice, &data);
             return false;

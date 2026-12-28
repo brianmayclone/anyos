@@ -43,7 +43,31 @@ pub(crate) fn js_string_literal(value: &str) -> String {
     out
 }
 
+// Keep the caller active until its event, default action and any simultaneous
+// location change have finished. Resolve outstanding requests on live tabs.
+extern "C" fn update_auxiliary_tabs(_: u64) {
+    while let Some(index) = state().tabs.iter().rposition(|tab| tab.context.close_requested()) {
+        let last = state().tabs.len() == 1;
+        ui::close_tab(index);
+        if last { return; }
+    }
+    while let Some((url, context)) = state().tabs.iter_mut().find_map(|tab| tab.popup.take()) {
+        if context.close_requested() { continue; }
+        ui::add_tab();
+        let st = state();
+        st.tabs[st.active_tab].context = context;
+        tab::navigate(&url);
+    }
+    schedule_js_runtime_timer();
+}
+
 pub(crate) fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
+    if let Some(tab) = state().tabs.get_mut(tab_index).filter(|tab| tab.popup.is_none()) {
+        tab.popup = tab.context.take_popup(tab.webview.js_runtime());
+    }
+    if state().tabs.iter().any(|tab| tab.popup.is_some() || tab.context.close_requested()) {
+        ui_lib::marshal_dispatch(update_auxiliary_tabs, 0);
+    }
     media::drain_commands(tab_index);
     apply_title_changes(tab_index);
     apply_history_changes(tab_index);
