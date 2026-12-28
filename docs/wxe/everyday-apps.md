@@ -207,16 +207,22 @@ remains unknown.
 
 #### Restart comparison on anyOS 0.6.8213
 
-The comparison used a clean image with kernel and WXE from
-`74d217130575`. We copied the game and the same test pilot profile to
-a fresh overlay and ran `wxe setup`. The control runs on 0.6.7900 used
-copies of an existing disk with WXE already set up.
+We ran 20 more pairs on a clean image with kernel and WXE from
+`74d217130575`. Each pair used a fresh overlay with the same game
+files and test pilot profile. We ran `wxe setup` before the first
+launch in each VM. The controls used copies of an existing disk with
+WXE already set up. Both series used the same keyboard and mouse inputs.
 
-The first pair on 0.6.8213 reached the mission list and departure on
-the first launch and **Enter Ship** on restart. Both exits returned 0.
-The VM log recorded two mappings of `opengl32.dll`. WXE samples for
-each launch included `wxe_gallium_wgl.dll`. VirGL was unavailable,
-as in the control VM.
+| VM and WXE | First launches with exit 0 | Restarts reaching **Enter Ship** with exit 0 | Restarts with a directory error |
+| --- | ---: | ---: | ---: |
+| 0.6.7900 with WXE `b8ed8eb7e944` | 20/20 | 17/20 | 3/20 |
+| 0.6.8213 with WXE `74d217130575` | 20/20 | 20/20 | 0/20 |
+
+We checked the **Enter Ship** button in each successful restart image
+and matched the exit status to the game process. All 20 game directories
+on 0.6.8213 matched the extracted ZIP after shutdown. Each VM log recorded
+two mappings of `opengl32.dll`. WXE samples for all 40 launches on
+0.6.8213 included `wxe_gallium_wgl.dll`. VirGL was unavailable.
 
 The SHA-256 checksums of both OpenGL files differed between images.
 The newer image also lacked the optional Direct3D 11, Direct3D 12

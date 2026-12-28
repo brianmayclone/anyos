@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- [Endless Sky 0.11.4 for Windows](docs/wxe/everyday-apps.md#restart-comparison-on-anyos-068213) reached its menu on all 20 restarts under WXE on anyOS 0.6.8213. The earlier setup reported a directory error on 3 of 20 restarts (#2561).
+
 - Intel Wi-Fi detection now excludes AX411 radios that share a controller ID with the AX211 (#2577).
 
 - ARM64 macOS apps can now recognize the bundled shell and command-line tools as executable in new and synchronized system images.
