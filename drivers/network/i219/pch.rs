@@ -1,4 +1,4 @@
-//! Network controllers inside Intel chipsets, from 8 Series (I217) to today
+//! Network controllers inside Intel chipsets, from 6 Series (82579) to today
 //! (I219). Register definitions cross-checked against Intel's e1000e in Linux
 //! v6.8 and its BSD licensed counterpart in FreeBSD (e1000_ich8lan.c).
 //! Only take over D0, firmware-initialized copper devices. A global reset
@@ -7,6 +7,8 @@
 /// Generations that need different settings, oldest first.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub enum Family {
+    /// 6 and 7 Series: 82579
+    Cougar,
     /// 8 and 9 Series: I217 and I218
     Lynx,
     /// 100 and 200 Series, and some 400 Series boards
@@ -19,6 +21,7 @@ pub enum Family {
 
 pub fn family(id: u16) -> Option<Family> {
     Some(match id {
+        0x1502 | 0x1503 => Family::Cougar,
         0x153a | 0x153b | 0x155a | 0x1559 | 0x15a0..=0x15a3 => Family::Lynx,
         0x156f | 0x1570 | 0x15b7..=0x15b9 | 0x15d6..=0x15d8 | 0x15e3 | 0x0d53 | 0x0d55 => {
             Family::Sunrise
@@ -33,6 +36,7 @@ pub fn family(id: u16) -> Option<Family> {
 
 pub fn name(id: u16) -> Option<&'static str> {
     Some(match id {
+        0x1502 | 0x1503 => "Intel 82579 Gigabit Ethernet",
         0x153a | 0x153b => "Intel Ethernet Connection I217",
         0x155a | 0x1559 | 0x15a0..=0x15a3 => "Intel Ethernet Connection I218",
         _ => family(id).map(|_| "Intel Ethernet Connection I219")?,
@@ -148,6 +152,10 @@ fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u
         bus.wait_us(50);
         let result = bus.read(MDIC);
         if result & (1 << 28) != 0 {
+            if bus.family() == Family::Cougar {
+                // Without a pause the next access returns the same data.
+                bus.wait_us(100);
+            }
             if result & (1 << 30) != 0 || result & 0x1f0000 != reg << 16 {
                 return Err("MDIC completion error");
             }
@@ -161,8 +169,15 @@ fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u
 fn copper(bus: &mut impl Bus) -> Result<()> {
     // HV page 0 is addressed via PHY 2. Only the page selector uses PHY 1.
     let phy = u32::from(mdio(bus, 2, 2, None)?) << 16 | u32::from(mdio(bus, 2, 3, None)?);
-    if phy & !15 != 0x0154_00a0 {
+    let cougar = bus.family() == Family::Cougar;
+    if phy & !15 != if cougar { 0x0154_0090 } else { 0x0154_00a0 } {
         return Err("unexpected PCH PHY");
+    }
+    if cougar {
+        paged(bus, 769, 16, |v| v | 0x400)?; // Slow access
+        // A noisy link stays up, until the noise was too high five times.
+        extended(bus, 0x084f, 0x34)?;
+        extended(bus, 0x2411, 5)?;
     }
     let control = mdio(bus, 2, 0, None)?;
     if control & 0xc000 != 0 {
@@ -254,6 +269,14 @@ fn paged(bus: &mut impl Bus, page: u32, reg: u32, change: impl Fn(u16) -> u16) -
     Ok(())
 }
 
+/// Registers behind an address and data pair on page 0
+fn extended(bus: &mut impl Bus, reg: u16, value: u16) -> Result<()> {
+    mdio(bus, 1, 31, Some(0))?;
+    mdio(bus, 2, 16, Some(reg))?;
+    mdio(bus, 2, 17, Some(value))?;
+    Ok(())
+}
+
 const FEXTNVM12: u32 = 0x5bc0;
 
 /// The clocks of MAC and PHY lose each other on Core Ultra unless the PHY
@@ -298,10 +321,19 @@ fn tune_owned(bus: &mut impl Bus, link: u32) -> Result<()> {
         _ => (8, 1),
     };
     bus.update(TIPG, 0x3ff, gap);
-    // Receive latency, an extended register behind an address and data pair.
-    mdio(bus, 1, 31, Some(0))?;
-    mdio(bus, 2, 16, Some(0xb20c))?;
-    mdio(bus, 2, 17, Some(latency))?;
+    // Receive latency
+    if family == Family::Cougar {
+        extended(bus, 0x3412, latency)?;
+        if slowest {
+            bus.update(FEXTNVM4, 7, 3); // Beacon duration of 16 us
+        } else {
+            // Packets get lost if the link between MAC and PHY sleeps.
+            paged(bus, 770, 17, |v| v & !0x4000)?;
+        }
+        // Half duplex: one preamble less, or the MAC mistakes the packet.
+        return paged(bus, 770, 16, |v| v & !0x7000 | u16::from(!full) << 12);
+    }
+    extended(bus, 0xb20c, latency)?;
     let clock = match (gigabit, family) {
         (false, _) => 0x3e8,
         (true, Family::Meteor) => 0x1d5,
@@ -318,7 +350,7 @@ fn tune_owned(bus: &mut impl Bus, link: u32) -> Result<()> {
             false => 0xc023,
         })?;
     }
-    bus.update(0x24, 0, 7); // Beacon duration of 8 us
+    bus.update(FEXTNVM4, 0, 7); // Beacon duration of 8 us
     Ok(())
 }
 
@@ -343,14 +375,35 @@ pub fn surrender(bus: &mut impl Bus, rx: u64, tx: u64, mac: [u8; 6]) {
 }
 
 const FEXTNVM3: u32 = 0x3c;
+const FEXTNVM4: u32 = 0x24;
 const LANPHYPC_OVERRIDE: u32 = 1 << 16;
 const LANPHYPC_VALUE: u32 = 1 << 17;
 const FORCE_SMBUS: u32 = 1 << 11;
 
+fn answers(bus: &mut impl Bus) -> Result<bool> {
+    let held = bus.read(EXTCNF);
+    if management_busy(bus) || held & SWFLAG != 0 {
+        return Ok(true); // In use, so it has power
+    }
+    bus.write(EXTCNF, held | SWFLAG);
+    if bus.read(EXTCNF) & SWFLAG == 0 {
+        return Ok(true);
+    }
+    let id = mdio(bus, 2, 2, None);
+    release(bus)?;
+    Ok(id == Ok(0x0154))
+}
+
 /// After a sleep the PHY may still be on the slow management bus. Switch its
 /// power off and on, as the e1000e driver does, unless the firmware uses it.
 pub fn connect(bus: &mut impl Bus) -> Result<()> {
-    if bus.read(EXT) & FORCE_SMBUS == 0 {
+    let cougar = bus.family() == Family::Cougar;
+    if cougar {
+        // These chips do not tell.
+        if answers(bus)? {
+            return Ok(());
+        }
+    } else if bus.read(EXT) & FORCE_SMBUS == 0 {
         return Ok(());
     }
     if management_busy(bus) || bus.read(FWSM) & 1 << 6 == 0 {
@@ -362,6 +415,10 @@ pub fn connect(bus: &mut impl Bus) -> Result<()> {
     let _ = bus.read(STATUS);
     bus.wait_us(1000);
     bus.update(CTRL, LANPHYPC_OVERRIDE, 0);
+    if cougar {
+        bus.wait_us(50_000);
+        return Ok(());
+    }
     for _ in 0..20 {
         bus.wait_us(5000);
         if bus.read(EXT) & 4 != 0 {

@@ -2792,6 +2792,8 @@
     "category": "network",
     "bus": "pci",
     "devices": [
+      "8086:1502",
+      "8086:1503",
       "8086:153A",
       "8086:153B",
       "8086:155A",
@@ -2858,6 +2860,7 @@
     ],
     "classes": [],
     "models": [
+      "82579",
       "I217",
       "I218",
       "I219"
@@ -2865,7 +2868,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Every I217, I218 and I219 from 8 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
+    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
     "source": "drivers/network/i219/mod.rs",
     "evidence": [
       "tests/drivers/i219.rs"
