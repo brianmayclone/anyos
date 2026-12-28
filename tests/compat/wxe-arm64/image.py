@@ -20,6 +20,12 @@ PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
     "dialog", "gdiplus", "keyboard", "keymap", "gitapi", "ole", "combase", "shell", "paths", "version", "window", "sharedpage",
 ))
 
+# What programs need from the kernel and the loader on this processor.
+LOW_LEVEL = tuple(f"wxe-{name}.exe" for name in (
+    "ntdll", "calls", "translated", "threads", "x18", "context", "seh", "traps", "memory-order", "unaligned",
+    "libraries", "refused", "stdio", "gdi", "cxx-simple", "cxx-terminate", "cxx-runtime",
+))
+OTHER_EXIT = {"wxe-fiberescape.exe": 0xe0123456, "wxe-refused.exe": 0xc0000142}
 
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (
     "events", "continue", "duplicate", "listing", "openopts", "pipecall", "keymap",
@@ -30,7 +36,7 @@ def stage(work, image, fixtures, mkimage):
     # Stage the programs and their private COM server. Runtime DLLs come from the image.
     folder = work / "add/System/var/wxe/drive_c/test"
     folder.mkdir(parents=True)
-    for program in (*PROGRAMS, "wxe-factory.dll", "wxe-events.dll"):
+    for program in (*dict.fromkeys(PROGRAMS), "wxe-factory.dll", "wxe-events.dll", "wxe-attach.dll", "wxe-plugin.dll", "wxe-refuse.dll"):
         shutil.copyfile(fixtures / program, folder / program)
     if "wxe-pickers.exe" in PROGRAMS:
         (folder / "picker").mkdir()
@@ -81,9 +87,7 @@ def desktop(guest):
             guest.wait(rb"first_present tid=\d+ win=\d+ size=784x534\b", 30)
             time.sleep(.6)
             guest.enter("output")
-        expected = 0 if program in ZERO_EXIT else 42
-        if program == "wxe-fiberescape.exe":
-            expected = 0xe0123456
+        expected = OTHER_EXIT.get(program, 0 if program in ZERO_EXIT else 42)
         out = guest.finish_windows(expected, timeout=60)
         time.sleep(.6)
         if program == "wxe-console.exe" and b"wxe-console OK threads=4 rounds=100000" not in out:
@@ -123,14 +127,18 @@ if __name__ == "__main__":
     parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
     parser.add_argument("--log", type=Path, help="keeps the serial log here")
     parser.add_argument("--file-dialogs", action="store_true", help="run only the interactive open and save probe")
+    parser.add_argument("--low-level", action="store_true", help="run the programs that test the kernel and the loader")
+    parser.add_argument("--cpu", default="cortex-a72")
     options = parser.parse_args()
+    if options.low_level:
+        PROGRAMS = LOW_LEVEL
     if options.file_dialogs:
         PROGRAMS = ("wxe-pickers.exe",)
     with tempfile.TemporaryDirectory(prefix="wxe-arm64-") as tmp:
         work = Path(tmp)
         stage(work, options.image, options.fixtures, build / "tools/mkimage")
         try:
-            check(work, options.kernel)
+            check(work, options.kernel, cpu=options.cpu)
         except Exception:
             if (work / "serial").exists():
                 for line in (work / "serial").read_text(errors="replace").splitlines()[-100:]:

@@ -271,6 +271,7 @@ IMPORTS = {
             BitBlt CreateCompatibleDC CreateDIBSection DeleteDC DeleteObject SelectObject""".split()),
         "kernel32.dll": {"ExitProcess"},
     },
+    "wxe-translated.exe": {"ntdll.dll": {"NtCreateFile", "NtReadFile", "NtClose", "NtTerminateProcess"}},
     "wxe-calls.exe": {"ntdll.dll": {"NtCreateFile", "NtWriteFile", "NtClose", "NtQuerySystemTime", "NtContinue",
                                     "NtRaiseException", "NtTerminateProcess"}},
     "bcryptprimitives.dll": {"advapi32.dll": {"ProcessPrng"}},

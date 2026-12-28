@@ -373,7 +373,7 @@ typedef U32 U;
     for test, lib in [('ntdll', 'ntdll'), ('threads', 'kernel32'), ('x18', 'kernel32'), ('seh', 'ntdll'), ('sharedpage', 'ntdll'),
                       ('console', 'msvcrt'), ('memory-order', 'kernel32'), ('process', 'kernelbase'),
                       ('stdio', 'ucrtbase'), ('libraries', 'wxe-attach'), ('refused', 'wxe-refuse'),
-                      ('unaligned', 'ntdll'), ('traps', 'ntdll'), ('calls', 'ntdll'), ('context', 'ntdll'),
+                      ('unaligned', 'ntdll'), ('traps', 'ntdll'), ('calls', 'ntdll'), ('translated', 'ntdll'), ('context', 'ntdll'),
                       ('gdi', 'gdi32'), ('window', 'user32')]:
         obj = work / (test + '-test.obj')
         flags = ['-fms-extensions', '-fexceptions'] if test in ('seh', 'sharedpage', 'libraries', 'refused', 'unaligned', 'traps') else []

@@ -70,6 +70,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-window.exe | Class registration, class names, ancestry, control state, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
 | wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
+| wxe-translated.exe | The kernel call for x86-64 programs in the translator: stack arguments, invalid addresses and refused services |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
 | wxe-traps.exe | ARM64 assertion and division exception dispatch |
 | wxe-pickers.exe | Select an existing file and supply a new name in the desktop file dialogs |
@@ -87,6 +88,9 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-memory-order.exe | Two-way payload publication via SRW, events and Interlocked |
 | wxe-process.exe | KernelBase, module lookup, console, timers, virtual memory, FLS cleanup, file search and top-level filter without a continue callback |
 | wxe-stdio.exe | UCRT FILE round trip, mixed variadic slots, initialization and exit callbacks |
+
+`image.py --low-level --cpu max` runs those that need most from the kernel
+and the loader.
 
 Check the output for both `wxe-console OK threads=4 rounds=100000` and
 `wxe-stdio OK atexit=3`. The latter proves the callbacks ran in reverse
