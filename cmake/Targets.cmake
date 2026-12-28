@@ -413,6 +413,10 @@ foreach(_module IN LISTS ANYOS_DRIVER_MODULES)
   get_filename_component(_module "${_module}" NAME)
   string(APPEND UEFI_DRIVER_MODULES "${_module}\\;")
 endforeach()
+# From AmdGraphics.cmake, which brings its driver without that list.
+if(_amdgpu_stamp)
+  string(APPEND UEFI_DRIVER_MODULES "amdgpu.mod\\;")
+endif()
 add_custom_command(
   OUTPUT ${UEFI_BOOTLOADER_EFI}
   COMMAND ${CMAKE_COMMAND} -E env "RUSTFLAGS=-Awarnings" "ANYOS_DRIVER_MODULES=${UEFI_DRIVER_MODULES}"
