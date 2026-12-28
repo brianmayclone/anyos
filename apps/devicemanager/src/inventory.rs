@@ -145,7 +145,9 @@ fn hardware(devices: &mut Vec<Device>) {
         let mut d = Device::new(
             format!("pci-{address}"),
             match (p.vendor, p.product) {
-                (0x8086, 0x02ef | 0x02e0) => Class::System,
+                (0x8086, 0x02ef) => Class::System,
+                // Management Engine
+                (0x8086, _) if p.class[..2] == [7, 0x80] => Class::System,
                 (0x10ec, 0x522a) => Class::Storage,
                 _ => model::pci(p.class),
             },
