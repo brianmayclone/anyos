@@ -1,5 +1,5 @@
 /* Runs guest.c through libx86run on a Linux host and checks what it does.
- * host GUEST.BIN 32|64 [unordered] */
+ * host GUEST.BIN 32|64 [unordered] [time] */
 #define _GNU_SOURCE
 #include "tasks.h"
 #include "x86run.h"
@@ -13,7 +13,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-enum { BASE = 0x400000, SPACE = 4 << 20, TASK = BASE + (1 << 20), STACKS = BASE + (3 << 20), STACK = 1 << 16, HOLE = 0x10000000 };
+enum { BASE = 0x10000000, SPACE = 4 << 20, TASK = BASE + (1 << 20), STACKS = BASE + (3 << 20), STACK = 1 << 16, HOLE = 0x20000000 };
 
 static x86_process *process;
 static struct task *task = (struct task *)(uintptr_t)TASK;
@@ -43,6 +43,13 @@ static int executable(void *user, uint64_t address, uint64_t *start, uint64_t *s
     return address >= BASE && address < BASE + SPACE;
 }
 
+/* Whether the fault comes from a write. */
+static uint32_t writes(const void *records) {
+    const struct _aarch64_ctx *at = records;
+    while (at->magic && at->magic != ESR_MAGIC) at = (const void *)((const char *)at + at->size);
+    return at->magic && ((const struct esr_context *)at)->esr >> 6 & 1;
+}
+
 static void on_fault(int number, siginfo_t *info, void *context) {
     mcontext_t *m = &((ucontext_t *)context)->uc_mcontext;
     struct fpsimd_context *v = (void *)m->__reserved;
@@ -52,7 +59,7 @@ static void on_fault(int number, siginfo_t *info, void *context) {
     int odd = number == SIGBUS && info->si_code == BUS_ADRALN;
     enum x86_fault_kind kind = odd ? X86_FAULT_ALIGNMENT : number == SIGTRAP ? X86_FAULT_BREAK : X86_FAULT_ACCESS;
     unaligned += odd;
-    if (!current || x86_fault(current, &h, kind, (uintptr_t)info->si_addr) == X86_FOREIGN) {
+    if (!current || x86_fault(current, &h, kind, (uintptr_t)info->si_addr, 4 | writes(v) << 1) == X86_FOREIGN) {
         dprintf(2, "signal %d at %llx for address %p\n", number, m->pc, info->si_addr);
         _exit(3);
     }
@@ -107,6 +114,30 @@ static void together(int first, int second, u32 rounds) {
     task->rounds = rounds;
     for (int i = 0; i < 2; i++) pthread_create(&threads[i], NULL, worker, plan[i]);
     for (int i = 0; i < 2; i++) pthread_join(threads[i], NULL);
+}
+
+/* The best of some runs of each part, since the first one also translates. */
+static void times(void) {
+    static const char *names[PARTS] = {"primes", "integers", "floating point", "ring of pointers", "loads and stores", "empty loop"};
+    static struct task native;
+    for (int i = 0; i < PARTS; i++) {
+        double own = 1e9, guest = 1e9;
+        for (int again = 0; again < 7; again++) {
+            memset(&native, 0, sizeof native);
+            native.rounds = 10000000;
+            double begin = now();
+            part(&native, i);
+            double middle = now();
+            own = middle - begin < own ? middle - begin : own;
+            begin = now();
+            run(PART + i, 10000000);
+            middle = now();
+            guest = middle - begin < guest ? middle - begin : guest;
+            end();
+            if (task->result != native.result || task->real != native.real) failed = 1;
+        }
+        printf("%-17s native %7.2f ms, guest %7.2f ms, %.2f times\n", names[i], own, guest, guest / own);
+    }
 }
 
 static void calculation(void) {
@@ -177,11 +208,13 @@ static void faults(void) {
     x86_event e = run(TRAP, 0);
     x86_get_state(current, &s);
     check("INT3", e.reason == X86_TRAP && e.trap == 3 && s.reg[X86_RCX] == 0x1234567);
+    check("address after INT3", s.rip == s.reg[X86_RDX]);
+    if (s.rip != s.reg[X86_RDX]) printf("     %ld bytes away\n", (long)(s.rip - s.reg[X86_RDX]));
     end();
 
     e = run(REPAIR, 0);
     x86_get_state(current, &s);
-    int right = e.reason == X86_FAULT && e.address == HOLE && s.reg[X86_RCX] == 77;
+    int right = e.reason == X86_FAULT && e.address == HOLE && e.error == 4 && s.reg[X86_RCX] == 77;
     u32 *hole = mmap((void *)HOLE, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     *hole = 1000;
     x86_run(current, &e);
@@ -195,14 +228,20 @@ int main(int argc, char **argv) {
     wide = atoi(argv[2]) == 64;
     FILE *file = fopen(argv[1], "rb");
     void *space = mmap((void *)BASE, SPACE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    if (!file || space != (void *)BASE || !fread(space, 1, TASK - BASE, file)) return 2;
+    if (space != (void *)BASE) return 5;
+    if (!file || !fread(space, 1, TASK - BASE, file)) return 2;
     struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO};
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);
     sigaction(SIGTRAP, &action, NULL);
-    x86_config config = {.wide = wide, .unordered = argc > 3, .on_call = on_call, .executable = executable};
+    int unordered = argc > 3 && !strcmp(argv[3], "unordered");
+    x86_config config = {.wide = wide, .unordered = unordered, .on_call = on_call, .executable = executable};
     process = x86_process_create(&config);
-    if (!process) return 2;
+    if (!process) return 4;
+    if (argc > 3 && !strcmp(argv[argc - 1], "time")) {
+        times();
+        return failed;
+    }
 
     calculation();
     run(CALLS, 1000), end();
@@ -219,7 +258,7 @@ int main(int argc, char **argv) {
     disturbed("code forgotten again and again", 0);
     together(COUNT, COUNT, 1000000);
     check("two threads count", task->cells[0] == 2000000 && !task->result);
-    if (argc <= 3) {
+    if (!unordered) {
         together(WRITE, READ, 300000);
         check("two threads keep the order", !task->result);
     }

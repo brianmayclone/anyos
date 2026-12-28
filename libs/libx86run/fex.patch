@@ -1,3 +1,20 @@
+Changes to FEX, one reason each. Without them:
+
+AllocatorHooks.h, SharedCodeBufferManager.cpp, and the stores in JIT.cpp and Arm64.cpp:
+  Code memory would be writable and executable at once. Now it runs at one
+  address and is written at another one, and src/memory.cpp makes both.
+Dispatcher.cpp:
+  The same for the dispatcher, which is written once and then only executed.
+CoreState.h, EmitSuspendInterruptCheck in JIT.cpp:
+  Only Windows builds of FEX could stop a thread from outside.
+EmitBackwardBranch in JIT.cpp and JITClass.h, CondJump in BranchOps.cpp:
+  A loop that ends with a conditional jump could not be stopped. The stop
+  reports the target of the jump, where all guest state is complete.
+  Loops inside of one instruction (REP) still run to their end.
+Core.cpp:
+  The start of a block would have no guest address in the debug data, unless
+  its first instruction can fail.
+
 diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
 --- a/FEXCore/Source/Interface/Core/Core.cpp
 +++ b/FEXCore/Source/Interface/Core/Core.cpp

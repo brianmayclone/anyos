@@ -42,6 +42,30 @@ static __attribute__((noinline)) u64 memory(struct task *t) {
     return sum;
 }
 
+/* Loads and stores one word after the other. */
+static __attribute__((noinline)) u64 copies(struct task *t) {
+    volatile u32 *cells = t->cells;
+    for (u32 i = 0; i < t->rounds; i++) cells[i % (CELLS / 2)] = cells[i % (CELLS / 2) + CELLS / 2] + i;
+    return cells[1];
+}
+
+/* The shortest loop, all of it is overhead. */
+static __attribute__((noinline)) u64 empty(u32 rounds) {
+    for (u32 i = 0; i < rounds; i++) __asm__ volatile("");
+    return rounds;
+}
+
+void part(struct task *t, int number) {
+    switch (number) {
+    case 0: t->result = primes(); break;
+    case 1: t->result = mix(t->rounds); break;
+    case 2: t->real = series(t->rounds); break;
+    case 3: t->result = memory(t); break;
+    case 4: t->result = copies(t); break;
+    case 5: t->result = empty(t->rounds); break;
+    }
+}
+
 void calculate(struct task *t) {
     t->result = primes() + mix(t->rounds);
     t->real = series(t->rounds);
@@ -86,7 +110,7 @@ _start(struct task *t, int test) {
     case CALLS:
         for (u32 i = 0; i < t->rounds; i++) t->result += call(CALL_ADD, i);
         break;
-    case TRAP: __asm__ volatile("mov $0x1234567, %%ecx; int3" ::: "ecx"); break;
+    case TRAP: __asm__ volatile("mov $1f, %%edx; mov $0x1234567, %%ecx; int3; 1:" ::: "ecx", "edx"); break;
     case REPAIR: { /* the host adds the memory when the access fails */
         u32 value;
         __asm__ volatile("mov $77, %%ecx; mov (%1), %0; add %%ecx, %0" : "=r"(value) : "r"(t->hole) : "ecx");
@@ -124,6 +148,7 @@ _start(struct task *t, int test) {
     case COUNT:
         for (u32 i = 0; i < t->rounds; i++) __asm__ volatile("lock; incl %0" : "+m"(t->cells[0]));
         break;
+    default: part(t, test - PART); break;
     }
     call(CALL_EXIT, 0);
     __builtin_unreachable();
