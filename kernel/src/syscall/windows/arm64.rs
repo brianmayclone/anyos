@@ -14,6 +14,14 @@ const RAISE_EXCEPTION: u32 = 0x0014;
 
 /// Service in X8, the first eight arguments in X0 to X7.
 pub(crate) fn call(frame: &mut ExceptionFrame) -> u64 {
+    let result = service(frame);
+    // X18 is the thread environment block on every way back, whatever the
+    // program did to it.
+    frame.x[18] = scheduler::current_thread_windows_gs_base();
+    result
+}
+
+fn service(frame: &mut ExceptionFrame) -> u64 {
     let [first, second, third, fourth, ..] = frame.x;
     // These two replace all registers, X0 included.
     match frame.x[8] as u32 {
@@ -32,10 +40,7 @@ pub(crate) fn call(frame: &mut ExceptionFrame) -> u64 {
     let mut regs = crate::syscall::linux::arm64::registers(frame.x[8] as u32 as u64, frame);
     // The shared services expect the order of x86-64.
     (regs.r10, regs.rdx, regs.r8, regs.r9) = (first, second, third, fourth);
-    let result = dispatch(&mut regs);
-    // X18 is the thread environment block, whatever the program did to it.
-    frame.x[18] = scheduler::current_thread_windows_gs_base();
-    result
+    dispatch(&mut regs)
 }
 
 /// Argument `n`, counted from one. The ninth is at SP.
@@ -48,8 +53,8 @@ pub(super) fn argument(regs: &SyscallRegs, n: u32) -> Option<u64> {
     }
 }
 
-/// X0, X30 and X18 of a new thread. A Windows thread finds the first two in
-/// the reserved area at the top of its stack.
+/// X0, X30 and X18 of a new thread. For Windows the first two are what lies
+/// at SP. The start code of the runtime reads them there and sets its own.
 pub(crate) fn start_registers(stack: u64, link: u64) -> (u64, u64, u64) {
     use crate::task::abi::AbiPersonality::WindowsX86_64;
     if scheduler::current_thread_abi() != WindowsX86_64 {
