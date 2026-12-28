@@ -23,16 +23,13 @@ the parent directory. Select one or more with `image.py --shared`.
 Each requires exit code zero. This group passed on the ARM64 desktop.
 
 ```sh
-python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed
 ```
 
-The remaining probe can be selected individually. Initial ARM64 runs exposed
-this failure. The probe is outside the default suite and retains its original
-assertions. No x86-64 comparison is implied.
-
-| Probe | Exit | Failing operation |
-| --- | ---: | --- |
-| registryspeed | 85 | RegCreateKeyExW with REG_OPTION_VOLATILE |
+The registry workload creates and reopens volatile subkeys below a
+persistent user key and removes the mixed tree. It also checks 2,000
+persistent values. ARM64 volatile keys use the existing RAM hive. Value
+operations on those volatile handles remain unsupported.
 
 Run each EXE as a separate process. Use real.py for wxe-loopback.exe and image.py --file-dialogs for wxe-pickers.exe. Expect **42** unless the table
 specifies another exit code. The shared Windows probes return zero on success
