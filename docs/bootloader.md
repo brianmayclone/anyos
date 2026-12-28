@@ -240,6 +240,37 @@ The UEFI bootloader (`bootloader/uefi/`) is a Rust application compiled as a PE/
 8. Calls `ExitBootServices()`
 9. Loads CR3, jumps to kernel entry point
 
+### How UEFI chooses the display resolution
+
+The [loader](../bootloader/uefi/src/main.rs) identifies the PCI device
+behind the firmware display. If the console has no PCI path, the loader
+can follow a unique Intel, AMD or NVIDIA device that already displays
+the same framebuffer. On virtual or unidentified adapters it requests
+1024 × 768 if available.
+
+For Intel, AMD and NVIDIA, the [mode selector](../bootloader/uefi/src/mode.rs)
+prefers the screen’s first progressive detailed timing when the active
+EDID has a valid base block and marks that timing as preferred. Without
+a usable timing, an active mode wider than 1920 or taller than 1200 can
+serve as the preference. The loader only requests modes the firmware
+offers. Candidates must fit within 1024–4096 pixels horizontally and
+720–2400 vertically. Alternatives are the largest eligible mode up to
+1920 × 1200 and the compatibility mode 1024 × 768, in descending pixel
+count.
+
+If a switch fails or leaves an unusable framebuffer, the loader tries
+the next candidate. It also checks the active framebuffer as a last
+resort. The 32-bit RGB or BGR layout, aligned address, row stride and
+buffer capacity must be valid. The 64 MiB limit includes row padding.
+A later [desktop scale](../system/daemons/displayd/src/density.rs)
+changes the size of interface elements independently of this choice.
+
+The [guest comparison](https://github.com/brianmayclone/anyos/issues/1983#issuecomment-8115838356)
+treated a virtual adapter as a physical one and reached 2880 × 1800 and
+2560 × 1600. Its firmware did not offer 3840 × 2400. That size is covered
+by [host tests](../tests/boot_screen.rs). The comparison leaves the
+ThinkPad P15s panel and physical AMD and NVIDIA outputs unverified.
+
 ### UEFI installer diagnostics
 
 Press a key while the anyOS firmware splash is visible. **Esc** opens the
