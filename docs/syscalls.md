@@ -292,6 +292,9 @@ transfers at most 64 KiB. An atomic write that would exceed the available
 space returns zero and leaves the FIFO intact. For a valid nonempty buffer
 both calls return `u32::MAX` if the pipe no longer exists or access is denied.
 
+With a null buffer or a length of zero, both calls return 0 before
+checking the pipe ID.
+
 The kernel stages short messages of up to 256 bytes on the stack. Polling an
 empty pipe needs no heap allocation, even with a large destination. For a
 larger read, the kernel releases the lock before allocating and rechecks the

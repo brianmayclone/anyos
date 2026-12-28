@@ -699,6 +699,9 @@ The **source** is automatically derived from the program's argv[0] (filename aft
 | `pipe_set_eof` | `fn pipe_set_eof(pipe_id: u32) -> u32` | Mark the writer as finished. Readers can drain buffered bytes. Returns 0. |
 | `pipe_close` | `fn pipe_close(pipe_id: u32) -> u32` | Destroy the pipe if the caller has read access. Returns 0 even if the ID is absent. |
 
+With an empty slice, `pipe_read` and `pipe_write` return 0 before checking
+the pipe ID.
+
 ### Anonymous Pipes
 
 | Function | Signature | Description |
