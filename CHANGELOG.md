@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The [print service](tests/services/spoold.md) checks less often after two idle seconds and keeps short intervals for uploads and printing (#2532).
+
 - The [LXE service](tests/services/lxed.md) checks less often when idle and keeps its one-second maintenance schedule (#2532).
 
 - The keyring service [checks less often](tests/services/keyringd.md) after two seconds without requests. It resumes checking every 2 ms after handling a request (#2532).

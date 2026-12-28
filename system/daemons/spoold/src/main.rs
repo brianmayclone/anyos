@@ -55,6 +55,7 @@ fn main() {
     let mut buf = alloc::vec![0;protocol::MAX_REQUEST+6];
     let mut worker: Option<(u32, process::Thread)> = None;
     let mut ready = false;
+    let mut idle_since = sys::uptime_ms();
     loop {
         let now = sys::uptime_ms();
         let Ok(served) = printing::serve(&mut buf, |uid, msg| {
@@ -143,8 +144,13 @@ fn main() {
                 }
             }
         }
+        let uploading = queue.uploading();
+        let now = sys::uptime_ms();
+        if served || uploading || worker.is_some() {
+            idle_since = now;
+        }
         if !served {
-            process::sleep(if queue.uploading() { 2 } else { 30 });
+            process::sleep(if uploading { 2 } else { idle_delay(now.wrapping_sub(idle_since)) });
         }
     }
 }
@@ -222,4 +228,13 @@ fn submit(sock: u32, id: u32, header: &[u8], data: &[u8]) -> bool {
         return true;
     }
     printing::read_ipp(sock, id, start, 60_000).is_ok_and(|a| a.job)
+}
+
+fn idle_delay(quiet_ms: u32) -> u32 {
+    match quiet_ms {
+        0..=1999 => 30,
+        2000..=2249 => 60,
+        2250..=2499 => 120,
+        _ => 180,
+    }
 }
