@@ -129,6 +129,12 @@ GdipCreateLineBrushFromRectWithAngle(const RectF *r, u32 from, u32 to, float ang
     float span = (x < 0 ? -x : x) * w + (y < 0 ? -y : y) * h, square = x * x + y * y;
     x *= span / square / 2, y *= span / square / 2;
     PointF mid = {r->x + r->w / 2, r->y + r->h / 2}, a = {mid.x - x, mid.y - y}, b = {mid.x + x, mid.y + y};
+#ifdef _M_ARM64
+    // Keep axis-aligned starts exact. A rounded reciprocal can place
+    // the first sample just below zero, wrapping it to the last color.
+    if (angle == 0) a.x = r->x + (r->w < 0 ? r->w : 0), b.x = a.x + w, a.y = b.y = mid.y;
+    if (angle == 90) a.y = r->y + (r->h < 0 ? r->h : 0), b.y = a.y + h, a.x = b.x = mid.x;
+#endif
     int status = GdipCreateLineBrush(&a, &b, from, to, wrap, out);
     if (!status) (*out)->rect = *r;
     return status;

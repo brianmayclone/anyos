@@ -380,6 +380,72 @@ static void curved_clip(void *g, void *brush) {
             CHECK(33, pixels[y][x] == (x < W ? red : 0));
 }
 
+API int GdipAddPathRectangleI(void *, int, int, int, int);
+API int GdipSetPathFillMode(void *, int);
+API int GdipCreateLineBrushFromRect(const RectF *, U, U, int, int, void **);
+API int GdipCreatePathGradientFromPath(void *, void **);
+API int GdipSetPathGradientCenterColor(void *, U);
+
+static int near_channel(U pixel, int shift, int expected) {
+    int diff = (int)((pixel >> shift) & 255) - expected;
+    return diff >= -2 && diff <= 2;
+}
+
+static void winding(void *g) {
+    const U white = 0xffffffff, red = 0xffff0000, blue = 0xff0000ff;
+    RectF box = {8, 4, 80, 32};
+    void *path, *brush;
+    CHECK(35, !GdipCreatePath(0, &path) && !GdipAddPathRectangleI(path, 8, 4, 80, 32));
+    CHECK(36, !GdipCreatePathGradientFromPath(path, &brush) && !GdipSetPathGradientCenterColor(brush, red));
+    CHECK(37, !GdipGraphicsClear(g, white) && !GdipFillPath(g, brush, path));
+    // For a rectangle the distance to the boundary along a ray gives
+    // the larger of the two normalized displacements from the center.
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            U p = pixels[y][x];
+            if (x >= W) CHECK(38, p == 0);
+            else if (x < 8 || x >= 88 || y < 4 || y >= 36) CHECK(39, p == white);
+            else {
+                int dx = (x > 48 ? x-48 : 48-x)*2, dy = (y > 20 ? y-20 : 20-y)*5;
+                int fade = ((dx > dy ? dx : dy)*255 + 40)/80;
+                CHECK(40, (p >> 16) == 0xffff && near_channel(p, 8, fade) && near_channel(p, 0, fade));
+            }
+        }
+    CHECK(41, !GdipDeleteBrush(brush));
+    CHECK(43, !GdipAddPathRectangleI(path, 24, 12, 48, 16));
+    CHECK(44, !GdipCreateLineBrushFromRect(&box, red, blue, 0, 0, &brush));
+    for (int mode = 0; mode < 2; ++mode) {
+        CHECK(45, !GdipSetPathFillMode(path, mode) && !GdipGraphicsClear(g, white));
+        CHECK(46, !GdipFillPath(g, brush, path));
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < PITCH; ++x) {
+                U p = pixels[y][x];
+                int hole = !mode && x >= 24 && x < 72 && y >= 12 && y < 28;
+                if (x >= W) CHECK(47, p == 0);
+                else if (hole || x < 8 || x >= 88 || y < 4 || y >= 36) CHECK(48, p == white);
+                else {
+                    int fade = ((x-8)*255 + 40)/80;
+                    CHECK(49, (p & 0xff00ff00) == 0xff000000 && near_channel(p, 16, 255-fade) && near_channel(p, 0, fade));
+                }
+            }
+    }
+    CHECK(50, !GdipDeleteBrush(brush) && !GdipDeletePath(path));
+    box = (RectF){8, 8, 80, 20};
+    CHECK(51, !GdipCreateLineBrushFromRect(&box, red, blue, 1, 0, &brush));
+    CHECK(52, !GdipGraphicsClear(g, white) && !GdipFillRectangleI(g, brush, 8, 8, 80, 20));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            U p = pixels[y][x];
+            if (x >= W) CHECK(53, p == 0);
+            else if (x < 8 || x >= 88 || y < 8 || y >= 28) CHECK(54, p == white);
+            else {
+                int fade = ((y-8)*255 + 10)/20;
+                CHECK(55, (p & 0xff00ff00) == 0xff000000 && near_channel(p, 16, 255-fade) && near_channel(p, 0, fade));
+            }
+        }
+    CHECK(56, !GdipDeleteBrush(brush));
+}
+
 void mainCRTStartup(void) {
     U input[6] = {1}, color;
     uintptr_t token = 0;
@@ -404,6 +470,7 @@ void mainCRTStartup(void) {
         }
 
     curved_clip(g, brush);
+    winding(g);
 
     // Like windows_gdip_text.c, allow different glyph outlines but require
     // red ink near the left edge and a clean area beyond the two glyphs.

@@ -197,6 +197,12 @@ sampling and flattening tolerance before comparing every pixel of a
 path/rectangle clip intersection against the corresponding fill mask.
 It deletes the path before painting, resets the clip and checks padding.
 
+Two nested rectangles with the same orientation distinguish alternate
+and winding fills. A rectangular path gradient and horizontal and vertical
+linear gradients are checked at every pixel with a two-level tolerance
+for interpolated channels. The first row or column catches a wrap to
+the opposite color from floating-point drift at a tile boundary.
+
 The text probe measures a two-line wrap and a one-line height limit.
 It checks both rows of ink, near/center/far placement on both axes and
 the entire character-trimmed bitmap against an explicit “WW...” rendering.
