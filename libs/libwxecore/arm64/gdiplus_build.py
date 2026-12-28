@@ -16,6 +16,8 @@ def build(work, src, cc, run):
     for path in [win / 'stream.c', win / 'png.c', *codecs, *sorted(win.glob('gdiplus*.c')), *sorted((win / 'gdiplus').glob('*.c'))]:
         obj = work / ('plus-' + path.stem + '.bc')
         options = ['-DZ_SOLO='] if path in codecs else []
+        if path.name == 'image_draw.c':
+            options.append('-DWXE_EMFPLUS_PLAYBACK')
         if path.name == 'stream.c':
             # Select the 64-bit LocalAlloc path in the shared stream implementation.
             options.append('-D_M_X64=100')

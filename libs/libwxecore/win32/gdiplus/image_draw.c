@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Bitmaps on a graphics object, stretched, turned and with changed colors.
 #include "emfplus.h"
+#ifdef WXE_EMFPLUS_PLAYBACK
+#include "../../arm64/emfplus_play.h"
+#endif
 
 typedef struct {
     const Bitmap *image;
@@ -79,6 +82,16 @@ static int draw(Graphics *g, const Bitmap *b, const PointF *to, RectF from, int 
     }
     if (!from.w || !from.h) return GP_INVALID;
     if (GP_META(g)) return gp_meta_image(g, b, to, from, attributes);
+#ifdef WXE_EMFPLUS_PLAYBACK
+    if (b->meta && b->meta->type == EMF_PLUS_ONLY) {
+        Bitmap *frame = NULL;
+        status = plus_frame(b, &frame);
+        if (status) return status;
+        status = draw(g, frame, to, from, 2, attributes);
+        GdipDisposeImage(frame);
+        return status;
+    }
+#endif
     if (!b->pixels) return GP_UNSUPPORTED; // a metafile
     Matrix m = gp_to_device(g), place = gp_from_points(&from, to);
     m = gp_multiply(&place, &m);
