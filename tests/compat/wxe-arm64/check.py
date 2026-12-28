@@ -143,7 +143,27 @@ IMPORTS = {
         "kernel32.dll": {"ExitProcess"},
         "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},
     },
+    "comdlg32.dll": {
+        "user32.dll": set("""
+            GetFocus GetKeyState BeginPaint CheckDlgButton CreateWindowExW DefWindowProcW DestroyWindow DialogBoxIndirectParamW
+            DrawTextW EnableWindow EndDialog EndPaint EnumThreadWindows FillRect FrameRect GetAncestor
+            GetClientRect GetDC GetDlgItem GetDlgItemInt GetParent GetSysColor GetSysColorBrush GetSystemMetrics
+            GetWindowLongPtrW GetWindowRect GetWindowThreadProcessId InvalidateRect IsDlgButtonChecked
+            IsWindowEnabled LoadCursorW MessageBoxW RegisterClassW ReleaseDC SendDlgItemMessageW SendMessageW
+            SetDlgItemInt SetFocus SetForegroundWindow SetWindowLongPtrW""".split()),
+        "gdi32.dll": set("""
+            BitBlt CreateCompatibleBitmap SetBkColor CreateCompatibleDC CreateFontIndirectW CreateSolidBrush DeleteDC DeleteObject EnumFontFamiliesExW
+            GetDeviceCaps GetTextMetricsW SelectObject SetBkMode SetTextColor""".split()),
+        "kernel32.dll": set("""
+            GetCurrentThreadId GetModuleHandleW GetProcessHeap HeapAlloc HeapFree MulDiv MultiByteToWideChar
+            SetLastError WideCharToMultiByte""".split()),
+        "ntdll.dll": {"WxeDialogError", "WxeOpenFileNameW", "WxeSaveFileNameW", "memcpy"},
+        "ucrtbase.dll": {"free", "malloc"},
+    },
     "wxe-dialog.exe": {
+        "comdlg32.dll": set("""
+            ChooseColorA ChooseColorW ChooseFontA ChooseFontW CommDlgExtendedError GetOpenFileNameA
+            GetOpenFileNameW GetSaveFileNameA GetSaveFileNameW""".split()),
         "gdi32.dll": {"GetObjectW"},
         "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
         "user32.dll": set("""
@@ -194,7 +214,7 @@ IMPORTS = {
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
         "ntdll.dll": set("""
             WxeControlPixels WxeFindResource WxeRawSize WxeGetKeyState WxeGetNextDlgTabItem WxeEnableWindow WxeWindowRelation
-            WxePeers WxeRelatedWindow WxeIsWindowEnabled WxeGetForegroundWindow WxeGetTopWindow
+            WxeMessageBoxW WxeRaiseWindow WxePeers WxeRelatedWindow WxeIsWindowEnabled WxeGetForegroundWindow WxeGetTopWindow
             WxeKeyboardLayout WxeClipboardSequenceNumber WxeClipboardText WxeClientToScreen WxeCreateProc WxeCreateWindowExA WxeCreateWindowExW
             WxeDestroyWindow WxeGetClientRect WxeGetCursorPos WxeGetDlgItem WxeGetDpiForSystem
             WxeGetDpiForWindow WxeGetFocus WxeGetParent WxeGetSysColor WxeGetSystemMetrics
@@ -647,6 +667,8 @@ def check_services(path):
     services.update(WxeNamedPrincipal=0x310, WxeListDirectory=0x31a, WxeCreateFileW=0x106, WxeWriteConsoleW=0x210, WxeGetEnvironmentVariableW=0x221,
                     WxeSetEvent=0x271, WxeTlsAlloc=0x275, WxeWaitCondition=0x281, WxeReadFile=0x2b9,
                     WxeWriteFile=0x2ba, WxeEnvironmentBlock=0x2d9, WxeWaitWord=0x331, WxeWakeWord=0x332)
+    services.update(WxeRaiseWindow=0x151, WxeMessageBoxW=0x10c, WxeOpenFileNameW=0x136,
+                    WxeSaveFileNameW=0x137, WxeDialogError=0x138)
     services.update(WxePeers=0x317, WxeRelatedWindow=0x162, WxeIsWindowEnabled=0x148,
                     WxeGetForegroundWindow=0x163, WxeGetTopWindow=0x161)
     services.update(WxeRegisterClassW=0x11b, WxeCreateWindowExW=0x112, WxeCreateProc=0x11c,
