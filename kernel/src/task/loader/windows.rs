@@ -2046,7 +2046,7 @@ fn inspect_pe_headers(
     }
     #[cfg(target_arch = "aarch64")]
     if matches!(machine, 0x14c | 0x8664) {
-        return Err("wxe: x86 programs need a translator on this processor");
+        return Err(super::FOREIGN_PROGRAM);
     }
     if (!i386 && machine != IMAGE_FILE_MACHINE_NATIVE)
         || read_u16(data, opt)? != (if i386 { 0x10b } else { IMAGE_NT_OPTIONAL_HDR64_MAGIC })
