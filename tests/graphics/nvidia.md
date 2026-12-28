@@ -1,6 +1,32 @@
-# NVIDIA Blackwell in anyOS auf x86-64
+# NVIDIA in anyOS auf x86-64
 
-## Was tatsächlich läuft
+## Welcher Treiber wurde geprüft?
+
+- **Nouveau** aus Linux 6.14 liegt in anyOS 0.6.7867 als
+  [nouveau.mod](../../docs/gpu-initialisierung.md#nvidia-mit-dem-treiber-nouveau)
+  ohne Firmware im System. Es bleibt beim normalen Start ausgeschaltet.
+  Das Startmenü bietet es in dieser Version nicht an.
+- **NVIDIAs offene Kernelmodule** ergeben mit dem
+  [separaten Bauskript](../../scripts/build_nvidia_module.sh) die Datei
+  `nvidia.mod`. Sie fehlt im Abbild von 0.6.7867. Der Kernelparameter
+  [gpu=nvidia-open](../../kernel/src/drivers/module.rs) wählt dieses Modul.
+  Die [Bildschirmprobe](nvidia_picture.sh) verwendet einen nachgebildeten Anzeigekern.
+- **Der native Blackwell-Code** in [mod.rs](../../drivers/gpu/nvidia/mod.rs)
+  bereitet Rechenaufträge vor. Die folgenden CUDA-Messungen auf einer
+  GeForce RTX 5090 liefen unter Linux auf dem Host.
+
+## Nouveau in der VM (#2180)
+
+| anyOS | Gerät | Beobachtung |
+| --- | --- | --- |
+| 0.6.7866 (`0840f15c69`) | Keine NVIDIA-Karte | Laden und Freigabe gelangen. |
+| 0.6.7866 (`0840f15c69`) | GTX 1080, 10DE:1B80 | Nouveau gab beim Start des nicht antwortenden Modells `-19` zurück. Der Kernel lief weiter. |
+| 0.6.7900 (`22acbee0c433`) | RTX 4000 SFF Ada, 10DE:27B0 | Der [Modelltest](nouveau.md) ergab `-19` für das Gerät und `0` für die Modulinitialisierung. LinuxKPI gab die Geräte frei. |
+
+Die VM-Proben belegen die Fehlerbehandlung. Firmwarestart, Bildausgabe
+und 3D mit Nouveau auf einer physischen Karte sind offen.
+
+## Blackwell und die GeForce RTX 5090
 
 | Ausführung | Beobachtung |
 |---|---|

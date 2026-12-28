@@ -978,13 +978,13 @@ Firmware display only when the adapter owns the active framebuffer. The usual st
 <a id="driver-gpu-nvidia-pascal"></a>
 ### NVIDIA Pascal inventory
 
-Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Separate from inventory, anyOS 0.6.7867 includes nouveau from Linux 6.14 (38fec10eb60d), switched off, without firmware or a menu entry (#2180). On anyOS 0.6.7866 (0840f15c69) in a VM, nouveau loaded and unloaded without a card and returned -19 for an unresponsive GTX 1080 model (10DE:1B80). No physical card or rendering was tested with nouveau.
 
 - **Models** `GP102`, `GP104`, `GP106`, `GP107`, `GTX 10`
 - **Device IDs** `10DE:1B01`, `10DE:1B06`, `10DE:1B80`, `10DE:1B81`, `10DE:1B82`, `10DE:1B83`, `10DE:1B84`, `10DE:1BA0`, `10DE:1BA1`, `10DE:1BA2`, `10DE:1BE0`, `10DE:1BE1`, `10DE:1C02`, `10DE:1C03`, `10DE:1C04`, `10DE:1C06`, `10DE:1C20`, `10DE:1C21`, `10DE:1C22`, `10DE:1C23`, `10DE:1C60`, `10DE:1C61`, `10DE:1C62`, `10DE:1C81`, `10DE:1C82`, `10DE:1C83`, `10DE:1C8C`, `10DE:1C8D`, `10DE:1C8F`, `10DE:1C91`, `10DE:1C92`, `10DE:1CCC`, `10DE:1CCD`
 - **License** MIT
 - **Source** [drivers/gpu/nvidia/identity.rs](../drivers/gpu/nvidia/identity.rs)
-- **Evidence** [tests/graphics/gpu_boot.rs](../tests/graphics/gpu_boot.rs)
+- **Evidence** [tests/graphics/nvidia.md](../tests/graphics/nvidia.md), [tests/drivers/dead_card.py](../tests/drivers/dead_card.py), [tests/graphics/gpu_boot.rs](../tests/graphics/gpu_boot.rs)
 
 <a id="driver-gpu-nvidia-gp108"></a>
 ### NVIDIA Quadro P520 firmware checks
