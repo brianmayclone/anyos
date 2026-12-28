@@ -44,3 +44,15 @@ def build(work, src, cc, run, thunks, dll):
     ordinals = dict(re.findall(r'^\s*(\w+)\s+@(\d+)', (src / 'ws2_32.def').read_text(), re.M))
     exports = ' '.join(f'{name},@{ordinals[name]}' if name in ordinals else name for name in EXPORTS)
     dll('ws2_32', 'net', exports, ['kernel32', 'ntdll'])
+
+
+def build_adapters(work, src, cc, run, dll):
+    # Keep IP Helper on the shared PE32+ data layouts and live guest
+    # network service. No shell, dial-up or address-change dependencies.
+    win = src / 'win32'
+    adapters = (win / 'adapter.c').read_text()
+    unit = work / 'adapters.c'
+    unit.write_text(adapters[:adapters.index('// An interface has three names')] +
+                    adapters[adapters.index('u32 WIN(GetAdaptersInfo,'):adapters.index('// FIXED_INFO.')])
+    run(*cc, '-I', win, unit, '-o', work / 'adapters.obj')
+    dll('iphlpapi', 'adapters', imports=['ntdll'])

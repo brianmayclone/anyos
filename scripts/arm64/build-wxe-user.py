@@ -226,6 +226,7 @@ def build(work, out, runtime_only=False):
     net_build.build(work, src, cc, run, thunks, dll)
     ole_build.build(work, src, cc, run, thunks, dll)
     shell_build.build(work, src, cc, run, thunks, dll)
+    net_build.build_adapters(work, src, cc, run, dll)
     if not runtime_only:
         build_probes(work, images)
     publish(images, out, runtime_only)
@@ -248,7 +249,7 @@ def build_probes(work, images):
     probes["pool"] = ["kernel32"]
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
-    probes['net'] = ['ws2_32', 'kernel32']
+    probes['net'] = ['ws2_32', 'iphlpapi', 'kernel32', 'ntdll']
     probes['loopback'] = ['ws2_32', 'kernel32']
     probes['gitprobe'] = ['kernel32']
     obj = work / 'factory.obj'

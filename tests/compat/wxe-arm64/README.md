@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 25 DLLs (including four fixtures) and 49 freestanding PE32+ tests.
+The first command builds 26 DLLs (including four fixtures) and 49 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -46,7 +46,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-registry.exe | Registry write and read |
 | wxe-random.exe | CryptoAPI provider lifetime, RNG, hashes, HMAC, PBKDF2 and AES-CBC decryption |
 | wxe-loopback.exe | Only with the optional curl installation on a disposable disk |
-| wxe-net.exe | TCP and UDP over IPv4 loopback and overlapped TCP completions |
+| wxe-net.exe | IP Helper adapter queries, TCP and UDP over IPv4 loopback and overlapped TCP completions |
 | wxe-ole.exe | GUID creation and HGLOBAL stream |
 | wxe-combase.exe | Windows Runtime string operations |
 | wxe-shell.exe | Known folder path |
@@ -107,7 +107,7 @@ for masks and lacks the DirectWrite outline fallback above 256 px/em.
 ## Installed runtime
 
 The regular ARM64 image builder includes wxe, wxelaunch, wxeui, libanyui
-and 21 native runtime DLLs in /System/Library/WXE/arm64. The service
+and 22 native runtime DLLs in /System/Library/WXE/arm64. The service
 manager starts setup at boot. The launcher checks the installed files
 in drive C before spawning a program. Intel programs require translation.
 Neither an Intel runtime nor the probe executables are part of the image.
@@ -167,7 +167,8 @@ also includes additional imports, so some missing counts have increased.
 | bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4408 |
+| iphlpapi | 15 | 13 |
+| All manifest entries including unchanged DLLs | 5657 | 4406 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
@@ -279,7 +280,7 @@ with the same sample directory and build options as above.
 
 ```sh
 python3 -B tests/compat/wxe-arm64/real.py /path/to/samples \
-    node-fs node-crypto node-timer node-worker node-child node-exec node-execfile node-inherit node-http
+    node-fs node-crypto node-timer node-worker node-child node-exec node-execfile node-inherit node-interfaces node-http
 ```
 
 The runner stages nodecheck.js only on the disposable guest disk. The
@@ -298,3 +299,10 @@ The execFile case launches the same script directly. The exec case runs
 echo in a test-only ARM64 build of win32/cmd.c staged as C:\test\cmd.exe.
 This shell reports a missing START target directly because ARM64 lacks
 the ShellExecuteW fallback. It is absent from the normal system image.
+
+The node-interfaces case calls os.networkInterfaces() and checks each
+reported address and mask. IP Helper uses the guest network service and
+the shared IPv4 adapter code. With no network hardware the two native
+adapter queries return ERROR_NO_DATA and Node returns an empty object.
+The wxe-net probe also checks buffer sizing and the adapter MAC against
+the live guest configuration when an interface is present.

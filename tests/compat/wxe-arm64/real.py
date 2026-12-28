@@ -4,7 +4,7 @@
 From the repo root: python3 -B tests/compat/wxe-arm64/real.py ../pe-samples bzip2
 Omit program names for the four default tools. Keep "node" for the version
 and arithmetic probes. Add node-fs, node-crypto, node-timer, node-worker,
-node-child, node-exec, node-execfile, node-inherit or node-http to run individual Node.js features.
+node-child, node-exec, node-execfile, node-inherit, node-interfaces or node-http to run individual Node.js features.
 Nothing from the samples directory
 is executed on the host. Only serial, mkimage and failure screenshots survive.
 """
@@ -37,7 +37,7 @@ DEPENDENCIES["curl"] = (
     "libcurl-4", "libbrotlicommon", "libbrotlidec", "libiconv-2", "libidn2-0",
     "libintl-8", "libpsl-5", "libssh2-1", "libunistring-5", "libz-1", "libzstd",
 )
-NODE_CASES = ("node-fs", "node-crypto", "node-timer", "node-worker", "node-child", "node-exec", "node-execfile", "node-inherit", "node-http")
+NODE_CASES = ("node-fs", "node-crypto", "node-timer", "node-worker", "node-child", "node-exec", "node-execfile", "node-inherit", "node-interfaces", "node-http")
 TEST = Path("System/var/wxe/drive_c/test")
 BUILD = Path("build/arm64")
 

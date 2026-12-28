@@ -153,6 +153,20 @@ async function main(feature, argument) {
         console.log('WXE-CHILD ' + argument);
         process.exitCode = Number(argument);
         return;
+    case 'interfaces': {
+        const interfaces = require('node:os').networkInterfaces();
+        const {isIP} = require('node:net');
+        for (const [name, addresses] of Object.entries(interfaces)) {
+            check(name.length && Array.isArray(addresses), 'invalid network interface');
+            for (const entry of addresses) {
+                const version = isIP(entry.address);
+                check(version && version === isIP(entry.netmask) &&
+                      entry.family === 'IPv' + version, 'invalid address or mask');
+            }
+        }
+        console.log('WXE-INTERFACES ' + Object.keys(interfaces).length);
+        break;
+    }
     case 'http': await loopback(); break;
     default: throw new Error('unknown Node.js probe');
     }

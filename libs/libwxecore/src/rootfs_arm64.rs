@@ -26,6 +26,7 @@ native_runtime!(
     "ole32.dll",
     "combase.dll",
     "ws2_32.dll",
+    "iphlpapi.dll",
     "advapi32.dll",
     "bcrypt.dll",
     "bcryptprimitives.dll",
