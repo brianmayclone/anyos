@@ -204,7 +204,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Xonotic 0.8.6](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ? | ✓ | Joined Stormkeep with three bots and moved using AMD VirGL. Audio disabled. |
 | [Xournal++ 1.1.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew with the pen, saved the note and exported it as PDF. |
 | [Xpdf 3.04+git20220601-1+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed PDF pages with Page Down and Page Up, then exited cleanly. |
-| [xterm 379-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Displayed the output of `echo 42`. The Dock icon was a placeholder. |
+| [xterm 379-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Opened the Ctrl+left-click menu with the fixed fallback font. Displayed the output of `echo 42`. The Dock icon was a placeholder. |
 | [XZoom 0.3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ? | Installed from the App Store, opened and removed again. Its window stays black until screen recording is allowed. Magnifying was not checked. |
 | [Zathura 0.5.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF with Shift+G and gg. |
 | [Zim 0.75.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a notebook, wrote a page and found it again after a new start. |

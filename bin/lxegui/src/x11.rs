@@ -1921,7 +1921,7 @@ impl Display {
             47 | 48 => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let font = id(b, 4);
-                if self.gc.contains_key(&font) || self.state.text_fonts.contains(&font) {
+                if self.gc.contains_key(&font) || self.state.text_fonts.contains_key(&font) {
                     send(fd, &protocol::fonts::query(&mut self.state, seq, b))?;
                 } else {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
@@ -2433,7 +2433,7 @@ impl Display {
                 let Ok(dest) = self.tree.get_mut(id(b, 4)) else {
                     return send(fd, &protocol::error(seq, 9, b[0], id(b, 4)));
                 };
-                let result = gc.text(dest, b, |font| fonts.contains(&font), |ch, cell| {
+                let result = gc.text(dest, b, |font| fonts.contains_key(&font), |ch, cell| {
                     let mut bytes = [0u8; 4];
                     anyos_std::ui::window::font_render_buf(
                         0, 13, cell, 8, 16, 0, 0, 0xffff_ffff, ch.encode_utf8(&mut bytes),

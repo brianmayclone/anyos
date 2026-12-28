@@ -1763,7 +1763,7 @@ fn core_fonts_are_bounded_and_queryable() {
     put16(&mut open, 8, 5);
     open[12..17].copy_from_slice(b"fixed");
     assert!(state.handle(42, &open).unwrap().is_none());
-    assert!(state.text_fonts.contains(&8));
+    assert!(state.text_fonts.contains_key(&8));
     assert_eq!(state.handle(42, &open).unwrap().unwrap()[1], 14);
     put32(&mut open, 4, 9);
     open[12..17].copy_from_slice(b"nope!");
@@ -1785,7 +1785,7 @@ fn core_fonts_are_bounded_and_queryable() {
     let mut close = req(46, 0, 8);
     put32(&mut close, 4, 8);
     assert!(state.handle(42, &close).unwrap().is_none());
-    assert!(!state.text_fonts.contains(&8));
+    assert!(!state.text_fonts.contains_key(&8));
     assert_eq!(state.handle(42, &close).unwrap().unwrap()[1], 7);
 }
 
@@ -2187,7 +2187,7 @@ fn uxterm_fixed_alias_and_recolor_cursor_lifetime() {
     put16(&mut open, 8, name.len() as u16);
     open[12..12 + name.len()].copy_from_slice(name);
     assert!(state.handle(42, &open).unwrap().is_none());
-    assert!(state.text_fonts.contains(&8));
+    assert!(state.text_fonts.contains_key(&8));
 
     let mut glyph = req(94, 0, 32);
     put32(&mut glyph, 4, 9);

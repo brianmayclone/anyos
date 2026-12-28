@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Opening the menu with Ctrl and the left mouse button no longer closes xterm in LXE.
+
 - The Linux clock xclock now runs in analog and digital mode. LXE answers X11 requests for font names and metrics together.
 
 - Device Manager can now list notebook fans whose firmware supplies the standard ACPI fan ID as a compatible ID. Cooling remains under firmware control (#1135, #1030).
