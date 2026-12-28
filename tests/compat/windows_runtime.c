@@ -604,6 +604,31 @@ static __declspec(noinline) void test_path_root(uintptr_t paths) {
         ExitProcess(587);
 }
 
+static void test_local_memory(void) {
+    void *(*local_alloc)(unsigned, uintptr_t) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "LocalAlloc");
+    void *(*local_realloc)(void *, uintptr_t, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "LocalReAlloc");
+    if (!local_alloc || !local_realloc)
+        ExitProcess(254);
+    void *movable = local_alloc(2, 16);
+    if (!movable || LocalFree(movable))
+        ExitProcess(254);
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned n = i ? 8193 : 31;
+        unsigned char *block = local_alloc(0x40, n);
+        if (!block || block[0] || block[n - 1])
+            ExitProcess(254);
+        block[n - 1] = 77;
+        if (local_realloc(block, n + 4096, 0) || GetLastError() != 8 || block[n - 1] != 77)
+            ExitProcess(254);
+        block = local_realloc(block, n + 4096, 0x42);
+        if (!block || block[n - 1] != 77 || block[n] || block[n + 4095])
+            ExitProcess(254);
+        if (LocalFree(block))
+            ExitProcess(254);
+    }
+}
+
 void test_runtime(void) {
     if (!test_profile_integers()) ExitProcess(2336);
     test_cpu_times();
@@ -883,25 +908,7 @@ void test_runtime(void) {
     int named_event_error = test_named_events();
     if (named_event_error)
         ExitProcess(named_event_error);
-    void *(*local_alloc)(unsigned, uintptr_t) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "LocalAlloc");
-    void *(*local_realloc)(void *, uintptr_t, unsigned) =
-        GetProcAddress(GetModuleHandleA("kernel32.dll"), "LocalReAlloc");
-    if (!local_alloc || !local_realloc || local_alloc(2, 16) || GetLastError() != 50)
-        ExitProcess(254);
-    for (unsigned i = 0; i < 2; ++i) {
-        unsigned n = i ? 8193 : 31;
-        unsigned char *block = local_alloc(0x40, n);
-        if (!block || block[0] || block[n - 1])
-            ExitProcess(254);
-        block[n - 1] = 77;
-        if (local_realloc(block, n + 4096, 0) || GetLastError() != 8 || block[n - 1] != 77)
-            ExitProcess(254);
-        block = local_realloc(block, n + 4096, 0x42);
-        if (!block || block[n - 1] != 77 || block[n] || block[n + 4095])
-            ExitProcess(254);
-        if (LocalFree(block))
-            ExitProcess(254);
-    }
+    test_local_memory();
     int heap_size_error = test_heap_size();
     if (heap_size_error)
         ExitProcess(heap_size_error);
