@@ -278,6 +278,12 @@ fullscreen. Both runs checked that leaving fullscreen restored the
 original display mode and window rectangle. The probe did not identify
 the renderer or run a game.
 
+In a separate offline 4 GiB VM on the same image, the corrected PE32+
+probe started at 1024×768. Both start modes reached 800×600 in fullscreen,
+restored the original desktop mode and window rectangle, then resized
+the window client area to 640×480. All five reported buffer sizes matched
+the client area. The probe exited with 0. This run used no dedicated GPU.
+
 ## Input device identity
 
 On Win64, [HidD_GetHidGuid](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_gethidguid)
