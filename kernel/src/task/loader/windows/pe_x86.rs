@@ -27,6 +27,10 @@ static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
 
 const PROCESSOR_ARCHITECTURE: &str = "PROCESSOR_ARCHITECTURE=AMD64";
 
+/// Every program of this function is one for x64, see wow64_environment.
+#[inline(always)]
+fn name_own_processor(_: &mut [String], _: &PeImageInfo) {}
+
 /// A start value for addresses, different at each start.
 #[inline(always)]
 fn seed() -> u64 {

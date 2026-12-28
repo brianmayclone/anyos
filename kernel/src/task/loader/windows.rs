@@ -650,7 +650,8 @@ fn install_wxe_process_block(
     )?;
     copy_to_user_pd(pd_phys, WXE_ARGUMENTS_BASE, &arguments.bytes);
 
-    let env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
+    let mut env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
+    name_own_processor(&mut env_entries, info);
     let variables = variables::Block::new(WXE_VARIABLES_BASE, &env_entries, 8)
         .ok_or("wxe: environment too large")?;
     let variable_pages = virtual_mem::map_pages_range_in_pd(

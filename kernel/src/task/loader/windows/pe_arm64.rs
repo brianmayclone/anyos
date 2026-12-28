@@ -62,6 +62,17 @@ fn copy_to_user_pd(pd_phys: PhysAddr, dst: u64, src: &[u8]) {
 
 const PROCESSOR_ARCHITECTURE: &str = "PROCESSOR_ARCHITECTURE=ARM64";
 
+/// The name of the processor in the environment is that of the program, also
+/// if a program for the other one started it. A block without the name was
+/// built by the caller and keeps its contents.
+fn name_own_processor(entries: &mut [String], info: &PeImageInfo) {
+    let own = if info.amd64 { "PROCESSOR_ARCHITECTURE=AMD64" } else { PROCESSOR_ARCHITECTURE };
+    let name = |entry: &String| entry.split_once('=').is_some_and(|(name, _)| name.eq_ignore_ascii_case("PROCESSOR_ARCHITECTURE"));
+    if let Some(entry) = entries.iter_mut().find(|entry| name(entry)) {
+        *entry = String::from(own);
+    }
+}
+
 fn processor_entries(entries: &mut Vec<String>) {
     let id: u64;
     // SAFETY: reading the identification register changes nothing.
