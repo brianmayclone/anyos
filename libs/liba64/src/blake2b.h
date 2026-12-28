@@ -6,6 +6,13 @@
 #include <cstdint>
 #include <cstring>
 
+// Android's C library has no explicit_bzero. The empty instruction reads the
+// memory for the compiler, so that it has to clear it.
+inline void wipe(void *memory, size_t size) {
+    std::memset(memory, 0, size);
+    __asm__ volatile("" : : "r"(memory) : "memory");
+}
+
 struct Blake2b {
     using Digest = std::array<unsigned char, 32>;
     static constexpr size_t key_size = 32;
@@ -19,7 +26,7 @@ struct Blake2b {
         secret = true;
     }
     // The state of a keyed one is as good as the key.
-    ~Blake2b() { explicit_bzero(this, sizeof *this); }
+    ~Blake2b() { wipe(this, sizeof *this); }
     Blake2b(const Blake2b&) = delete;
     Blake2b& operator=(const Blake2b&) = delete;
 
@@ -85,8 +92,8 @@ private:
         }
         for (int i = 0; i < 8; i++) h[i] ^= v[i] ^ v[i + 8];
         if (secret) {
-            explicit_bzero(m, sizeof m);
-            explicit_bzero(v, sizeof v);
+            wipe(m, sizeof m);
+            wipe(v, sizeof v);
         }
     }
 };

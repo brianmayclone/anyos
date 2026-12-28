@@ -151,7 +151,7 @@ struct a64_cache {
         return !differs;
     }
     void forget_key() {
-        explicit_bzero(key, sizeof key);
+        wipe(key, sizeof key);
         has_key = false;
     }
     static constexpr size_t max_block = 1 << 20;
