@@ -350,3 +350,23 @@ The File Manager retest used the installed binaries and `27edab039`.
   UTF-8 bytes of its contents with an independent Win64 reader.
 
 See the [portable app test guide](portable-apps.md) for prerequisites.
+
+## Runtime checks on 28 December 2026
+
+These small test programs ran in an x86-64 VM with anyOS 0.5.7397
+(`8843abd6e97d`). They used the WXE runtime from that image. They cover
+individual Windows calls and do not change any application's installation
+or usability rating.
+
+| Probe source | Observed result and limits |
+|---|---|
+| [PE32 exception filter](../../tests/compat/windows_noncontinuable32.c), `1408e42477`, #49 | The filter ran once in the expected process. The process ended with the noncontinuable exception status 0xC0000025. |
+| [Winsock](../../tests/compat/windows_winsock32.c), `7d9772f25a` and `7630132927`, #1230 and #1236 | PE32 UDP with explicit provider information and a refused TCP connection in the exception set passed separately and together. The x64 adapter test returned 88 with and without the new cases. |
+| [Version record](../../tests/compat/windows_runtime.c), `93dc9ecb76`, #1182 | The basic Unicode version record matched the extended record through byte 276. Both words after the buffer stayed unchanged. |
+| [Glyph outlines](../../tests/compat/windows_dwrite.h), `397b64f921`, #1251 | The isolated check rejected unsupported scaling. |
+| [Direct2D and GDI](../../tests/compat/windows_d2d.h), `e2e9a5703e` and `66a1737bab`, #1222 and #1266 | Bitmap readback matched the expected DPI and crop coordinates. The clipped glyph and drawing-state checks passed. |
+| [File picker](../../tests/compat/windows_open_dialog.h), `2407264749`, #1243 | After a single file selection, binding with an explicit context and then binding normally both worked. The separate multiple-selection check returned 31. |
+
+The integrated runs stopped earlier in the security descriptor and DirectWrite
+checks with codes 268 and 232 respectively. The version and graphics results
+above come from running the individual checks separately.
