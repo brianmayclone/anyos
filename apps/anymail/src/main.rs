@@ -881,12 +881,7 @@ fn main() {
     let btn_getmail = action("refresh", "Get Mail", colors.text_secondary);
     let btn_new = action("edit", "New Message", colors.accent);
     gap();
-    let btn_archive = action("archive", "Archive", colors.text);
-    let btn_delete = action("trash", "Delete", colors.text);
-    gap();
     let btn_reply = action("arrow-back-up", "Reply", colors.text);
-    let btn_reply_all = action("corner-up-left", "Reply All", colors.text);
-    let btn_forward = action("mail-forward", "Forward", colors.text);
     gap();
     let more = action("dots", "More", colors.text);
     let menu = anyui::ContextMenu::new(&format!("{}|{}|{}|-|{}|{}|{}|{}",
@@ -908,12 +903,12 @@ fn main() {
         let width = app().toolbar.get_size().0;
         if width != last_width && width > 0 {
             last_width = width;
-            let title = if width >= 760 { 135 } else { 80 };
+            let title = if width >= 760 { 260 } else { 134 };
             let search = if width >= 760 { 198 } else { 125 };
             app().mailbox_title.set_size(title, 32);
             app().search_field.set_size(search, 30);
             app().search_field.set_placeholder(anyos_std::i18n::t(if width >= 760 { "Search messages..." } else { "Search" }));
-            spacer.set_size(width.saturating_sub(title + search + 396).max(1), 30);
+            spacer.set_size(width.saturating_sub(title + search + 226).max(1), 30);
         }
     });
     win.add(&toolbar);
@@ -1106,12 +1101,8 @@ fn main() {
             status_label: status_label.clone(),
             btn_new: btn_new.clone(),
             btn_reply: btn_reply.clone(),
-            btn_reply_all: btn_reply_all.clone(),
-            btn_forward: btn_forward.clone(),
-            btn_delete: btn_delete.clone(),
             mailbox_title,
             account_worker: None,
-            btn_archive: btn_archive.clone(),
             btn_getmail: btn_getmail.clone(),
             folders: Vec::new(),
             messages: Vec::new(),

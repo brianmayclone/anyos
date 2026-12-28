@@ -28,6 +28,7 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         .menu(t("Message"))
         .item_with_icon(10, t("Compose"), 0, "edit")
         .item(11, t("Reply"), 0)
+        .item(32, t("Reply All"), 0)
         .item_with_icon(12, t("Forward message"), 0, "mail-forward")
         .item(19, t("Edit as New"), 0)
         .separator()
@@ -37,6 +38,8 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         .item(18, t("Export Message..."), 0)
         .item(31, t("Save Attachment..."), 0)
         .item(17, t("Close Tab"), 0)
+        .separator()
+        .item(33, t("Move to Archive"), anyui::MENU_FLAG_DISABLED)
         .separator()
         .item(13, t("Delete"), anyui::MENU_FLAG_DISABLED)
         .end_menu()
@@ -77,6 +80,8 @@ pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
         10 => open_compose(ComposeMode::New),
         11 => open_compose(ComposeMode::Reply),
         12 => open_compose(ComposeMode::Forward),
+        32 => open_compose(ComposeMode::ReplyAll),
+        33 => on_archive(),
         13 => on_delete(),
         14 => open_selected(OpenKind::Tab),
         15 => open_selected(OpenKind::Window),
@@ -113,7 +118,10 @@ pub(crate) fn update_delete(a: &crate::state::AppState) {
         && a.selected_msg_idx.is_some_and(|i| i < a.messages.len())
         && !msgview::tab_in_front();
     a.row_menu.set_text(&super::list::row_items(enabled, a.current_folder == "Trash"));
-    a.menu_bar.update_item(13, if enabled { 0 } else { anyui::MENU_FLAG_DISABLED });
+    let flags = if enabled { 0 } else { anyui::MENU_FLAG_DISABLED };
+    a.menu_bar.update_item(13, flags);
+    let archive = if a.current_folder == "Archive" { anyui::MENU_FLAG_DISABLED } else { flags };
+    a.menu_bar.update_item(33, archive);
 }
 
 pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
@@ -122,18 +130,6 @@ pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
     });
     app().btn_reply.on_click(|_| {
         open_compose(ComposeMode::Reply);
-    });
-    app().btn_reply_all.on_click(|_| {
-        open_compose(ComposeMode::ReplyAll);
-    });
-    app().btn_forward.on_click(|_| {
-        open_compose(ComposeMode::Forward);
-    });
-    app().btn_delete.on_click(|_| {
-        on_delete();
-    });
-    app().btn_archive.on_click(|_| {
-        on_archive();
     });
     app().btn_getmail.on_click(|_| {
         on_get_mail();

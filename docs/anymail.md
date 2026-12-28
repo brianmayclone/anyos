@@ -6,7 +6,7 @@ anyMail zeigt im breiten Layout links die Postfächer, in der Mitte die Nachrich
 
 Beim ersten Start öffnet sich die Kontowahl. Für Microsoft 365 und Exchange Server gelten die [Hinweise zur Einrichtung](entra.md). Zum Ausprobieren können Administratoren einmalig ein lokales Beispielpostfach auswählen.
 
-Die Symbolleiste gruppiert Abrufen und Verfassen, Archivieren und Löschen sowie Antworten und Weiterleiten. Beim Verweilen auf einem Symbol erscheint dessen Funktion. Über **…** lassen sich Filter einblenden, Kontakte öffnen und Konten verwalten. Die Suche bleibt direkt erreichbar.
+In der Symbolleiste kannst du Nachrichten abrufen, eine neue Nachricht verfassen und dem Absender antworten. Im Menü **Nachricht** findest du auch **Allen antworten**, **Weiterleiten**, **Ins Archiv verschieben** und **Löschen**. Beim Verweilen auf einem Symbol erscheint dessen Funktion. Über **…** lassen sich Filter einblenden, Kontakte öffnen und Konten verwalten. Die Suche bleibt direkt erreichbar.
 
 Im Nachrichtenkopf öffnet **…** die Textansicht, Kopier- und Exportfunktionen. Anhänge haben ein eigenes Menü zum Öffnen und Speichern. Ein Klick auf die Überschrift zeigt alle Anhänge als Liste oder in einer niedrigen Vorschau als Auswahlmenü. Auch **+2** oder eine andere Zahl öffnet das Menü. Ein Häkchen kennzeichnet ausgewählte Dateien. Ein weiterer Klick hebt die Auswahl der jeweiligen Datei auf.
 

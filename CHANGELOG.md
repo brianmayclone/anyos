@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The anyMail toolbar now shows Get Mail, New Message, Reply and More. The Message menu also offers Reply All, Forward, Move to Archive and Delete.
+
 - Device Manager can show the temperature of NVMe drives under Sensors. It checks once more in the background for drives that reply late (#2551).
 
 - **Endless Sky 0.11.4 for Windows reaches the main menu.** The 64-bit C runtime now supplies the full command line requested at startup (#2538).
