@@ -18,6 +18,17 @@ struct Entry {
     linked: bool,
     times: crate::fs::timestamps::FileTimes,
     mode: Option<u16>,
+    /// The file itself, once its name is gone.
+    held: Option<Held>,
+}
+
+/// A reference to an open file of the VFS.
+struct Held(u32);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        crate::fs::vfs::decref(self.0);
+    }
 }
 
 enum PathStat {
@@ -40,6 +51,13 @@ struct PathFile {
     identity: (u64, u64),
     /// Name of a device bound to another place, whose node is not there.
     alias: Option<String>,
+}
+
+impl PathFile {
+    fn is_regular(&self) -> bool {
+        matches!(&self.stat, PathStat::Vfs(st)
+            if !st.is_symlink && st.file_type == crate::fs::file::FileType::Regular)
+    }
 }
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -70,7 +88,10 @@ pub(crate) fn path_decref(id: u32) {
     if let Some(i) = files.iter().position(|f| f.id == id) {
         files[i].refs -= 1;
         if files[i].refs == 0 {
-            files.swap_remove(i);
+            let last = files.swap_remove(i);
+            // Closing a held file may write to the disk.
+            drop(files);
+            drop(last);
         }
     }
 }
@@ -120,6 +141,7 @@ pub(super) fn open_as(path: &str, flags: u64, alias: Option<String>) -> Result<u
             linked: true,
             times,
             mode: None,
+            held: None,
             file,
         });
     }
@@ -152,7 +174,7 @@ pub(crate) fn open_symlink(path: &str, stat: crate::fs::vfs::StatResult) -> Opti
         if files.len() >= 4096 || files.iter().any(|f| f.id == id) {
             return None;
         }
-        files.push(Entry { id, refs: 1, path: String::from(path), linked: true, times, mode: None, file });
+        files.push(Entry { id, refs: 1, path: String::from(path), linked: true, times, mode: None, held: None, file });
     }
     let fd = scheduler::current_fd_alloc(FdKind::LinuxPath { id });
     if fd.is_none() {
@@ -322,6 +344,81 @@ pub(super) fn chmod(id: u32, mode: u64) -> u64 {
         return linux_err(ENOENT);
     }
     fs::linux_change_mode(&path, mode)
+}
+
+/// Files that O_PATH handles still need when their name goes. The handles have
+/// no open file of their own, so one is opened just before the change.
+pub(super) struct Leaving(Vec<(u32, Held)>);
+
+impl Leaving {
+    pub(super) fn before(path: &str) -> Self {
+        let dev = tmpfs::volume(path).map(|(vol, _)| vol.quota.dev);
+        let handles: Vec<u32> = FILES.lock().iter()
+            .filter(|f| f.linked && f.path == path && f.file.is_regular()
+                && f.file.ram.as_ref().map(|pin| pin.quota.dev) == dev)
+            .map(|f| f.id)
+            .collect();
+        Self(handles.into_iter().filter_map(|id| {
+            crate::fs::vfs::open(path, crate::fs::file::FileFlags::READ_ONLY)
+                .ok().map(|file| (id, Held(file)))
+        }).collect())
+    }
+
+    /// The name is gone. Call it before `moved`. Without this call the files
+    /// are closed again.
+    pub(super) fn keep(self) {
+        for (id, file) in self.0 {
+            let mut files = FILES.lock();
+            let unused = match files.iter_mut().find(|f| f.id == id) {
+                Some(entry) => entry.held.replace(file),
+                None => Some(file),
+            };
+            drop(files);
+            drop(unused);
+        }
+    }
+}
+
+/// Open the regular file of a handle for execution. The caller owns the
+/// returned reference. A new file at the old name is never used.
+pub(super) fn open_image(id: u32) -> Result<u32, i32> {
+    use crate::fs::vfs;
+    let file = get(id).ok_or(EBADF)?;
+    if file.target.is_some() {
+        return Err(ELOOP);
+    }
+    if !file.is_regular() {
+        return Err(EACCES);
+    }
+    for _ in 0..4 {
+        {
+            let files = FILES.lock();
+            let entry = files.iter().find(|f| f.id == id).ok_or(EBADF)?;
+            if !entry.linked {
+                // The lock is a spinlock, so only the number is taken here.
+                // The caller's descriptor keeps the entry and its file.
+                let held = entry.held.as_ref().map(|held| held.0);
+                drop(files);
+                return held.filter(|&fd| vfs::try_incref(fd)).ok_or(ENOENT);
+            }
+        }
+        let path = match attached_path(id, false) {
+            Ok(path) => path,
+            Err(ENOENT) => continue, // Removed in the meantime.
+            Err(errno) => return Err(errno),
+        };
+        let fd = match vfs::open(&path, crate::fs::file::FileFlags::READ_ONLY) {
+            Ok(fd) => fd,
+            Err(vfs::FsError::NotFound) => continue,
+            Err(error) => return Err(fs_errno(error)),
+        };
+        // A rename between both steps could have put another file there.
+        if attached_path(id, false).as_ref() == Ok(&path) {
+            return Ok(fd);
+        }
+        vfs::decref(fd);
+    }
+    Err(ENOENT)
 }
 
 /// Preserve fstat on detached O_PATH handles. An empty-path update must

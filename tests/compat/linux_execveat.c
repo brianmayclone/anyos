@@ -88,14 +88,30 @@ int main(int argc, char **argv) {
     CHECK(out >= 0 && !copy_image(out) && !close(out));
     int fd = open(name, O_RDONLY | O_CLOEXEC);
     CHECK(fd >= 0 && execveat(fd, "", args, NULL, AT_EMPTY_PATH) == -1 && errno == EACCES);
-    CHECK(!close(fd) && !chmod(name, 0700));
+    CHECK(!close(fd));
+    int held = open(name, O_PATH | O_CLOEXEC);
+    CHECK(held >= 0);
+    int flags = fcntl(held, F_GETFL);
+    CHECK(flags >= 0 && (flags & O_PATH));
+    CHECK(execveat(held, "", args, NULL, AT_EMPTY_PATH) == -1 && errno == EACCES);
+    CHECK(!close(held) && !chmod(name, 0700));
     int dir = open("/tmp", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     CHECK(dir >= 0 && !launch(dir, name + 5) && !close(dir));
+    dir = open("/tmp", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    CHECK(dir >= 0 && execveat(dir, "", args, NULL, AT_EMPTY_PATH) == -1 && errno == EACCES);
+    CHECK(!close(dir));
+    held = open(name, O_PATH | O_CLOEXEC);
+    char byte;
+    CHECK(held >= 0 && read(held, &byte, 1) == -1 && errno == EBADF);
+    CHECK(execveat(held, "", args, NULL, 0) == -1 && errno == ENOENT);
+    CHECK(!launch(held, ""));
     fd = open(name, O_RDONLY | O_CLOEXEC);
     CHECK(fd >= 0 && !unlink(name));
     out = open(name, O_CREAT | O_EXCL | O_WRONLY, 0600);
     CHECK(out >= 0 && !close(out));
-    CHECK(!launch(fd, "") && !close(fd) && !unlink(name));
+    CHECK(!launch(fd, "") && !close(fd));
+    // The O_PATH descriptor alone must still select the original ELF.
+    CHECK(!launch(held, "") && !close(held) && !unlink(name));
     puts("LXE_EXECVEAT_OK");
     return 0;
 }

@@ -1142,6 +1142,7 @@ fn linux_renameat_impl(
         return exists_already(&new_path);
     }
     let _names = NameChange::begin(&[&old_path, &new_path]);
+    let replaced = opath::Leaving::before(&new_path);
     #[cfg(target_arch = "x86_64")]
     let renamed = crate::fs::vfs::shm::rename(&old_path, &new_path);
     #[cfg(not(target_arch = "x86_64"))]
@@ -1152,6 +1153,7 @@ fn linux_renameat_impl(
             socket::unix::covered(&new_path);
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
+            replaced.keep();
             opath::moved(&old_path, Some(&new_path));
             inotify::rename(&old_path, &new_path);
             0
@@ -1525,6 +1527,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
         }
     };
     let _names = NameChange::begin(&[path]);
+    let removed = opath::Leaving::before(path);
     #[cfg(target_arch = "x86_64")]
     let deletion = if regular {
         crate::fs::vfs::shm::unlink(path)
@@ -1535,6 +1538,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
     let deletion = crate::fs::vfs::delete(path);
     let ret = match deletion {
         Ok(()) => {
+            removed.keep();
             opath::moved(path, None);
             inotify::notify(path, inotify::DELETE | if remove_dir { inotify::ISDIR } else { 0 });
             linux_resolve_cache_invalidate_path(path);
