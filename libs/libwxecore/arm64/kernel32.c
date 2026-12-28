@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "child.h"
 // Native Windows ARM64 WXE process, thread and exception entry points.
 // Only ntdll issues SVC. WXE's private services return Win32 results and
 // set LastError in the calling thread's TEB on failure.
@@ -80,6 +81,7 @@ EXPORT HANDLE CreateThread(const void *security, SIZE_T stack, ThreadProc entry,
 
 EXPORT DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds) {
     // WXE 0x0274 accepts milliseconds including INFINITE, not NT intervals.
+    if (FIRST(handle)) handle = (HANDLE)OWNER(handle);
     return WxeWaitForSingleObject(handle, milliseconds);
 }
 
@@ -90,12 +92,17 @@ EXPORT int GetExitCodeThread(HANDLE handle, DWORD *code) {
     }
     // WXE 0x027c resolves the thread handle and writes STILL_ACTIVE or
     // the saved exit code. The wait does not consume that value.
+    extern int GetExitCodeProcess(SIZE_T, DWORD *);
+    if (FIRST(handle)) return GetExitCodeProcess(OWNER(handle), code);
     return WxeGetExitCodeThread(handle, code);
 }
 
 int close_token(void *);
+int close_port(void *);
 EXPORT int CloseHandle(HANDLE handle) {
     if (((SIZE_T)handle >> 24) == 0x5a00) return close_token(handle);
+    if (((SIZE_T)handle >> 24) == 0x5300) return close_port(handle);
+    if (FIRST(handle)) handle = (HANDLE)OWNER(handle);
     if (NtClose(handle) == 0) return 1;
     SetLastError(6); // NtClose returns STATUS_INVALID_HANDLE on failure.
     return 0;

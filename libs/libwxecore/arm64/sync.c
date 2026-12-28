@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "child.h"
 // Windows ARM64 kernel32 synchronization. All WXE services enter through
 // ntdll. The kernel owns named objects, waiting queues and TLS/FLS slots.
 #include <stdint.h>
@@ -109,7 +110,37 @@ EXPORT u32 WaitForMultipleObjects(u32 count, const Handle *handles, int all, u32
         SetLastError(87);
         return UINT32_MAX;
     }
-    return all ? WxeWaitAll(count, handles, ms) : WxeWaitAny(count, handles, ms);
+    // A first thread and its process have different wait identities.
+    // Wait-all rejects two aliases of the same kernel process. Use a thread
+    // slot while it exists, and a signalled event for an already exited child.
+    extern Handle OpenThread(u32, int, u32);
+    extern u32 GetThreadId(Handle);
+    Handle native[64];
+    u32 ready = 0, result = UINT32_MAX;
+    for (; ready < count; ++ready) {
+        Handle h = handles[ready];
+        native[ready] = h;
+        if (!FIRST(h)) continue;
+        Handle owner = (Handle)OWNER(h);
+        if (!all) {
+            native[ready] = owner;
+            continue;
+        }
+        u32 tid = GetThreadId(h);
+        if (!tid) break;
+        Handle thread = OpenThread(0x100000, 0, tid);
+        if (!thread && WaitForSingleObject(owner, 0) == 0)
+            thread = CreateEventW(NULL, 1, 1, NULL);
+        if (!thread) break;
+        native[ready] = thread;
+    }
+    if (ready == count)
+        result = all ? WxeWaitAll(count, native, ms) : WxeWaitAny(count, native, ms);
+    u32 error = GetLastError();
+    if (all) for (u32 i = 0; i < ready; ++i)
+        if (FIRST(handles[i])) CloseHandle(native[i]);
+    SetLastError(error);
+    return result;
 }
 
 EXPORT u32 WaitForMultipleObjectsEx(u32 count, const Handle *handles, int all, u32 ms, int alertable) {

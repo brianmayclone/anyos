@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run import Guest
 
 PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
-    "console", "base", "files", "registry", "random", "net",
+    "console", "child", "spawn", "port", "pool", "base", "files", "registry", "random", "net",
     "ole", "combase", "shell", "paths", "version", "window",
 ))
 
@@ -24,6 +24,14 @@ def stage(work, image, fixtures, mkimage):
     folder.mkdir(parents=True)
     for program in PROGRAMS:
         shutil.copyfile(fixtures / program, folder / program)
+    # Real PE32 and PE32+ files, used only to check architecture rejection.
+    for cpu, machine in (("i686", "x86"), ("x86_64", "x64")):
+        obj = work / (machine + ".obj")
+        subprocess.run(["clang", "-target", cpu + "-pc-windows-msvc", "-x", "c", "-",
+                        "-c", "-o", obj], input=b"int entry(void) { return 1; }", check=True)
+        subprocess.run(["lld-link", "/nodefaultlib", "/threads:2", "/entry:entry",
+                        "/subsystem:console", "/machine:" + machine, obj,
+                        "/out:" + str(folder / (machine + ".exe"))], check=True)
     disk = work / "test.img"
     shutil.copyfile(image, disk)
     size, remain = divmod(disk.stat().st_size, 1024 * 1024)
@@ -51,13 +59,13 @@ def desktop(guest):
         guest.enter("wxe " + program)
         out = guest.finish_windows(42, timeout=30)
         time.sleep(.6)
-        if program == PROGRAMS[0] and b"wxe-console OK threads=4 rounds=100000" not in out:
+        if program == "wxe-console.exe" and b"wxe-console OK threads=4 rounds=100000" not in out:
             raise RuntimeError("Missing console output")
         print(f"PASS Terminal {program} exit 42", flush=True)
 
 
 def check(work, kernel):
-    args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "max",
+    args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a72",
             "-m", "1G", "-smp", "4", "-kernel", kernel.resolve(), "-device", "virtio-gpu-device",
             "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device",
             "-drive", "if=none,id=d0,file=test.img,format=raw,snapshot=on",
@@ -95,6 +103,6 @@ if __name__ == "__main__":
         except Exception:
             if (work / "serial").exists():
                 for line in (work / "serial").read_text(errors="replace").splitlines()[-100:]:
-                    if "wxe" in line.lower() or "panic" in line.lower():
+                    if "lxe exit:" in line or "wxe" in line.lower() or "panic" in line.lower():
                         print(line, file=sys.stderr)
             raise

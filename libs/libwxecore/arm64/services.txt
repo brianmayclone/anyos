@@ -41,7 +41,7 @@
 277 TlsGetValue
 278 TlsSetValue
 279 PluginStarted
-27b +ResumeThread
+27b ResumeThread
 280 QueueCondition
 281 WaitCondition
 282 WakeCondition
@@ -65,8 +65,8 @@
 2b6 CreateMutexExW
 2b7 OpenMutexA
 2b8 OpenMutexW
-2b9 +ReadFile
-2ba +WriteFile
+2b9 ReadFile
+2ba WriteFile
 2bb +GetOverlappedResult
 2bc CreateEventW
 2bd CreateEventExA
@@ -93,8 +93,8 @@
 26d +CreateFileMappingW
 26e +MapViewOfFile
 26f +UnmapViewOfFile
-27d +GetThreadPriority
-27e +SetThreadPriority
+27d GetThreadPriority
+27e SetThreadPriority
 28d +DisableThreadLibraryCalls
 291 +GetFileInformationByHandle
 292 +GetFileAttributesExW
@@ -148,3 +148,10 @@
 304 +GetProcessTimes
 311 ObjectInfo
 319 StackGuard
+29f SpawnChild
+273 NativeDuplicate
+2a3 Pipe
+2a4 Descriptor
+2a6 Peek
+30d NamedPipe
+30c TerminateChild

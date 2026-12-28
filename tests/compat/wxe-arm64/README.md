@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 21 DLLs (including three fixtures) and 29 freestanding PE32+ tests.
+The first command builds 21 DLLs (including three fixtures) and 33 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -25,11 +25,15 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 
 | Image | Checks |
 | --- | --- |
+| wxe-child.exe | Child command line, current directory, environment, stdout |
+| wxe-spawn.exe | x86 and x64 rejection, inherited pipe, thread handles, context, priority, suspension, termination |
+| wxe-port.exe | Completion packets, timeout, FIFO order and overlapped disk I/O |
+| wxe-pool.exe | Work callback, timer, signalled wait and timeout |
 | wxe-base.exe | API set import, calendar, locale, mapping, process and thread queries |
 | wxe-files.exe | File operations |
 | wxe-registry.exe | Registry write and read |
 | wxe-random.exe | BCryptGenRandom |
-| wxe-net.exe | TCP and UDP over IPv4 loopback |
+| wxe-net.exe | TCP and UDP over IPv4 loopback and overlapped TCP completions |
 | wxe-ole.exe | GUID creation and HGLOBAL stream |
 | wxe-combase.exe | Windows Runtime string operations |
 | wxe-shell.exe | Known folder path |
@@ -95,26 +99,29 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test adds twelve EXEs to a temporary disk copy and signs in as UID
-1000. Terminal runs each program with wxe from the drive C test directory.
-The test checks all twelve exit codes and the console marker. Use --image,
+The test stages sixteen ARM64 programs on a temporary disk copy. It also
+builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
+LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
+must reject both with error 216. The test signs in as UID 1000. Terminal runs each program with wxe from the drive C test directory.
+The test checks all sixteen exit codes and the console marker. Use --image,
 --kernel and --fixtures to select different local build outputs. QEMU virt
-uses the max CPU for hardware random numbers, virtio GPU and input devices.
+uses cortex-a72, virtio GPU and input devices. The kernel requires a
+firmware random seed here since the CPU lacks RNDR.
 The guest uses the stock German keyboard layout without a password.
 
 ## Export coverage
 
 [Per-DLL counts](coverage.tsv) compare missing.txt from 5d7adb4dc and
-ddb038eed, grouped by the DLL before each exclamation mark. The 143 rows
+a24ddad0a, grouped by the DLL before each exclamation mark. The 143 rows
 include API contracts resolved through host libraries. Multiple contracts
 can refer to the same implementation. The counts measure import coverage
 and do not establish full behavioral compatibility.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 509 |
-| kernelbase | 328 | 193 |
-| api-ms-win-* | 764 | 410 |
+| kernel32 | 769 | 466 |
+| kernelbase | 328 | 161 |
+| api-ms-win-* | 764 | 405 |
 | advapi32 | 269 | 228 |
 | ole32 | 123 | 101 |
 | shlwapi | 115 | 64 |
@@ -122,11 +129,11 @@ and do not establish full behavioral compatibility.
 | bcrypt | 22 | 21 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4760 |
+| All manifest entries including unchanged DLLs | 5657 | 4680 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
-and 22 after for ws2_32. ARM64 exports 60 matching names plus InetPtonW.
+and 21 after for ws2_32. ARM64 exports 61 matching names plus InetPtonW.
 
 The link_scripts column counts local tests/compat/build-pe*.sh scripts
 mentioning the DLL or its import library, once per script. Across 479
@@ -135,7 +142,8 @@ scripts the priority order by references was kernel32 (309), advapi32
 version and combase (2 each). This sample approximates application use.
 KernelBase and API contracts follow the corresponding host implementations.
 
-Remaining gaps include CreateProcessW, completion ports, transactional
-registry operations and general COM class activation. BCrypt support
-covers only BCryptGenRandom. The installed-image tests exercise selected
-paths in each library.
+First-thread duplicates require same-process, same-access duplication
+without inheritance. Completion ports support manual posts, disk files
+and Winsock sockets. They do not throttle concurrency or handle named
+pipe completions. Remaining gaps include transactional registry operations
+and general COM class activation. BCrypt support covers BCryptGenRandom.

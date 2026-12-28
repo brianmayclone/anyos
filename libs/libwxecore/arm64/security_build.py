@@ -71,13 +71,13 @@ def build(work, src, cc, run, thunks, dll, registry):
 __declspec(dllimport) int WxeProcessDetail(uintptr_t, unsigned, unsigned *);
 int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3, out); }
 '''
-    select('security-token', TOKEN + ' close_token', token)
+    select('security-token', TOKEN + ' close_token wxe_token_flags', token)
     select('security-random', RANDOM, adapt('random.c'))
     # All three public libraries share the handle table in kernel32.
     thunks(work, 'reg_aliases', registry, local='Adv_')
     aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
     dll('advapi32', 'reg_aliases security-token security-random',
-        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token ' + RANDOM, ['kernel32', 'ntdll'])
+        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM, ['kernel32', 'ntdll'])
     # Only the RNG entry point is retained. BearSSL types in the common
     # translation unit require string declarations, not a linked provider.
     (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())

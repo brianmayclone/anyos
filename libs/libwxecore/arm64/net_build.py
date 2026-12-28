@@ -6,9 +6,9 @@ services = dict(WxeInetCall=0x306, WxeLookupAddress=0x2a1,
                 WxeNetworkInfo=0x2ae, WxeLocalHostName=0x2ac)
 
 # Use the original ordinals for programs linked with an ordinal import lib.
-# Do not publish the Intel completion-port bridge or unsupported providers.
+# The completion queue lives in kernel32 on ARM64.
 EXPORTS = """
-WSAStartup WSACleanup WSAGetLastError WSASetLastError
+WxeBindCompletionPort WSAStartup WSACleanup WSAGetLastError WSASetLastError
 socket WSASocketA WSASocketW bind listen accept connect WSAConnect
 recv recvfrom send sendto shutdown closesocket getpeername getsockname
 getsockopt setsockopt ioctlsocket WSAIoctl select __WSAFDIsSet
@@ -30,8 +30,7 @@ def build(work, src, cc, run, thunks, dll):
     source = run(*(a for a in cc if a != '-c'), '-E', '-P', src / 'ws2_32.c')
     source = source.replace('__asm__ volatile("pause")', '__builtin_arm_yield()')
     source = source.replace('__builtin_ia32_pause()', '__builtin_arm_yield()')
-    source = source.replace('__declspec(dllimport) int PostQueuedCompletionStatus(Socket, unsigned, uintptr_t, uintptr_t);',
-                            '#include "arm64/net.h"')
+    source = source.replace('L"wxegdi.dll"', 'L"kernel32.dll"')
     # GetComputerNameW lives in secur32 on Intel. Pull only the local-name
     # implementation into the DLL until that module is available on ARM64.
     source = source.replace('__declspec(dllimport) int GetComputerNameW(Unit *, unsigned *);',

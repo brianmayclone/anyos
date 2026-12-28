@@ -184,6 +184,21 @@ IMPORTS = {
     "bcrypt.dll": {
         "advapi32.dll": {"SystemFunction036"},
     },
+    "wxe-pool.exe": {"kernel32.dll": set("""
+        CreateEventW WaitForSingleObject SetEvent CloseHandle GetCurrentThreadId CreateThreadpoolWork
+        SubmitThreadpoolWork WaitForThreadpoolWorkCallbacks CloseThreadpoolWork CreateThreadpoolTimer
+        SetThreadpoolTimer IsThreadpoolTimerSet WaitForThreadpoolTimerCallbacks CloseThreadpoolTimer
+        CreateThreadpoolWait SetThreadpoolWait WaitForThreadpoolWaitCallbacks CloseThreadpoolWait
+        SetEventWhenCallbackReturns ExitProcess""".split())},
+    "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
+        ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
+        PostQueuedCompletionStatus ReadFile WriteFile""".split())},
+    "wxe-child.exe": {"kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
+        GetStdHandle WriteFile ExitProcess""".split())},
+    "wxe-spawn.exe": {"kernel32.dll": set("""CreatePipe SetHandleInformation CreateProcessW CreateProcessA
+        WaitForSingleObject GetExitCodeProcess OpenThread ResumeThread TerminateProcess
+        GetLastError DuplicateHandle GetThreadPriority SetThreadPriority GetThreadContext SetThreadContext
+        WaitForMultipleObjects GetThreadId GetExitCodeThread ReadFile CloseHandle ExitProcess""".split())},
     "wxe-registry.exe": {
         "advapi32.dll": set("""
             GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW
@@ -201,15 +216,15 @@ IMPORTS = {
             CloseHandle CreateEventW CreateThread FlsAlloc FlsFree FlsGetValue FlsSetValue
             GetLastError GetModuleHandleW GetProcAddress GetProcessHeap HeapAlloc HeapFree
             MultiByteToWideChar QueryPerformanceCounter ResetEvent SetEvent SetLastError Sleep
-            WaitForMultipleObjectsEx""".split()),
+            PostQueuedCompletionStatus WaitForMultipleObjectsEx""".split()),
         "ntdll.dll": set("""
             WxeInetCall WxeLocalHostName WxeLookupAddress WxeNetworkInfo""".split()),
     },
     "wxe-net.exe": {
         "ws2_32.dll": set("""
-            WSACleanup WSAGetLastError WSAStartup accept bind closesocket connect getsockname
+            WSACleanup WSAGetLastError WSAStartup WSARecv WSASend accept bind closesocket connect getsockname
             inet_addr listen recv recvfrom select send sendto socket""".split()),
-        "kernel32.dll": {"ExitProcess"},
+        "kernel32.dll": {"ExitProcess", "CreateIoCompletionPort", "GetQueuedCompletionStatus", "CloseHandle"},
     },
     "combase.dll": {
         "ole32.dll": set("""

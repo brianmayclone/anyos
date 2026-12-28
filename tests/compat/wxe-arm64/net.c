@@ -27,14 +27,51 @@ API int select(int, SocketSet *, SocketSet *, SocketSet *, const int *);
 API uint32_t inet_addr(const char *);
 API __declspec(noreturn) void ExitProcess(unsigned);
 
+typedef struct { unsigned length; char *data; } Buffer;
+typedef struct { uintptr_t status, transferred, offset, event; } Overlapped;
+_Static_assert(sizeof(Buffer) == 16 && sizeof(Overlapped) == 32, "WSABUF and OVERLAPPED");
+API int WSASend(Socket, Buffer *, unsigned, unsigned *, unsigned, Overlapped *, void *);
+API int WSARecv(Socket, Buffer *, unsigned, unsigned *, unsigned *, Overlapped *, void *);
+API uintptr_t CreateIoCompletionPort(uintptr_t, uintptr_t, uintptr_t, unsigned);
+API int GetQueuedCompletionStatus(uintptr_t, unsigned *, uintptr_t *, Overlapped **, unsigned);
+API int CloseHandle(uintptr_t);
+
 static int readable(Socket s) {
     SocketSet set = {1, s};
     const int limit[2] = {3, 0};
     return select(0, &set, NULL, NULL, limit) == 1 && set.count == 1 && set.item == s;
 }
 
+// Distinct 64-bit keys identify the endpoints even on one shared port.
+// Both immediate success and WSA_IO_PENDING must produce a packet.
+static uintptr_t completion(Socket sender, Socket receiver) {
+    const uintptr_t tx = UINT64_C(0x1020304050607080);
+    const uintptr_t rx = UINT64_C(0x8070605040302010);
+    uintptr_t port = CreateIoCompletionPort(UINTPTR_MAX, 0, 0, 1);
+    if (!port || CreateIoCompletionPort(sender, port, tx, 0) != port) ExitProcess(51);
+    if (CreateIoCompletionPort(receiver, port, rx, 0) != port) ExitProcess(52);
+    Overlapped write_op = {0}, read_op = {0}, *op;
+    char sent = 'W', received = 0;
+    Buffer src = {1, &sent}, dst = {1, &received};
+    unsigned bytes = 0, flags = 0;
+    uintptr_t key;
+    if (WSASend(sender, &src, 1, &bytes, 0, &write_op, NULL) &&
+        WSAGetLastError() != 997) ExitProcess(53);
+    if (!GetQueuedCompletionStatus(port, &bytes, &key, &op, 3000) ||
+        key != tx || op != &write_op || bytes != 1 ||
+        write_op.status || write_op.transferred != 1) ExitProcess(54);
+    if (!readable(receiver)) ExitProcess(55);
+    if (WSARecv(receiver, &dst, 1, &bytes, &flags, &read_op, NULL) &&
+        WSAGetLastError() != 997) ExitProcess(56);
+    if (!GetQueuedCompletionStatus(port, &bytes, &key, &op, 3000) ||
+        key != rx || op != &read_op || bytes != 1 ||
+        read_op.status || read_op.transferred != 1 || received != sent) ExitProcess(57);
+    return port;
+}
+
 static void loopback(int type) {
     const unsigned base = type == 1 ? 10 : 30;
+    uintptr_t port = 0;
     Socket server = socket(2, type, 0);
     Socket client = socket(2, type, 0);
     if (server == UINTPTR_MAX || client == UINTPTR_MAX) ExitProcess(base);
@@ -54,7 +91,9 @@ static void loopback(int type) {
         if (send(client, "T", 1, 0) != 1 || !readable(accepted)) ExitProcess(17);
         if (recv(accepted, &byte, 1, 0) != 1 || byte != 'T') ExitProcess(18);
         if (send(accepted, "C", 1, 0) != 1 || !readable(client)) ExitProcess(19);
-        if (recv(client, &byte, 1, 0) != 1 || byte != 'C' || closesocket(accepted)) ExitProcess(20);
+        if (recv(client, &byte, 1, 0) != 1 || byte != 'C') ExitProcess(20);
+        port = completion(client, accepted);
+        if (closesocket(accepted)) ExitProcess(58);
     } else {
         Address peer;
         uint32_t data = 0x7432a601, received = 0;
@@ -64,6 +103,7 @@ static void loopback(int type) {
         if (len != 16 || peer.family != 2 || !peer.port || peer.ip != here.ip) ExitProcess(36);
     }
     if (closesocket(client) || closesocket(server)) ExitProcess(base + 11);
+    if (port && !CloseHandle(port)) ExitProcess(59);
 }
 
 void mainCRTStartup(void) {
