@@ -59,6 +59,9 @@ pub(super) fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
         }
         return JsValue::String(String::new().into());
     }
+    if name == "disabled" && read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("style") {
+        return super::super::document::stylesheets::style_disabled(vm, None);
+    }
     if matches!(name.as_str(), "loop" | "checked" | "disabled") {
         return el_has_attribute(vm, &[JsValue::String(name.into())]);
     }
@@ -209,6 +212,10 @@ pub(in crate::js) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: Stri
     {
         let Some(text) = vm.string_of(&value) else { return JsValue::Undefined };
         value = JsValue::String(text.into());
+    }
+    if name == "disabled" && read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("style") {
+        super::super::document::stylesheets::style_disabled(vm, Some(value.to_boolean()));
+        return JsValue::Undefined;
     }
     if matches!(name.as_str(), "noModule" | "async" | "loop" | "checked" | "disabled") {
         if name == "async" {

@@ -2,6 +2,8 @@
 //! in the last applied CSS snapshot. The text of a cross-origin sheet is only
 //! exposed if its server allows it.
 mod rules;
+mod switching;
+pub(in crate::js) use switching::style_disabled;
 pub(in crate::js) use rules::{adopted_sheets_property, construct, populate_prototype, register_property};
 use crate::js::lists;
 use super::{element, get_bridge, native_fn, selector, JsValue, Property, Query, Vec, Vm};
@@ -77,6 +79,9 @@ fn refresh(vm: &mut Vm) {
         {
             return false;
         }
+        if !live_attribute(vm, id, "disabled").is_null() {
+            return false;
+        }
         let href = live_attribute(vm, id, "href");
         if !matches!(&href,JsValue::String(s) if !s.is_empty())
             || !href.strict_eq(&read_attribute(vm, id, "href"))
@@ -149,6 +154,7 @@ pub(in crate::js) fn shadow_sheets_property() -> Property {
 fn associated_sheet(vm: &mut Vm, owner: &JsValue, id: i64) -> JsValue {
     let cached = owner.get_property("\0sheet");
     if cached.is_object() {
+        switching::follow_attribute(vm, &cached, id);
         return cached;
     }
     let sheet = JsValue::new_object();
@@ -176,11 +182,7 @@ fn associated_sheet(vm: &mut Vm, owner: &JsValue, id: i64) -> JsValue {
             JsValue::Null
         };
         rules::install(&mut o);
-        let media = match super::super::live_attribute(vm, id, "media") {
-            JsValue::String(text) => alloc::string::String::from(&*text),
-            _ => alloc::string::String::new(),
-        };
-        o.properties.insert("media".into(), Property::readonly(rules::media_list(&media)));
+        switching::install_media(vm, &mut o, id);
         o.properties.insert("href".into(), Property::readonly(href));
         o.properties.insert(
             "type".into(),

@@ -1369,6 +1369,8 @@ impl WebView {
                 let alternate = rel.split_ascii_whitespace().any(|word| word == "alternate")
                     && dom.attr(i, "title").is_some_and(|title| !title.is_empty());
                 let media = dom.attr(i, "media").unwrap_or("").trim();
+                let changed = self.js_runtime.sheet_media(i, media);
+                let media = changed.as_deref().unwrap_or(media);
                 let media = if alternate || dom.attr(i, "disabled").is_some() { "not all" } else { media };
                 if !media.is_empty() {
                     self.link_media.push((i, String::from(media), css::MediaList::parse(media)));
@@ -1409,7 +1411,9 @@ impl WebView {
                 let mut css_text = dom.text_content(i);
                 self.js_runtime.apply_sheet_edits(i, &mut css_text);
                 if !css_text.is_empty() {
-                    let source = (i, String::from(dom.attr(i, "media").unwrap_or("")), css_text);
+                    let media = dom.attr(i, "media").unwrap_or("");
+                    let media = self.js_runtime.sheet_media(i, media).unwrap_or_else(|| media.into());
+                    let source = (i, media, css_text);
                     let sheet = if let Some(sheet) = take(&mut known, &source) {
                         reused += 1;
                         sheet

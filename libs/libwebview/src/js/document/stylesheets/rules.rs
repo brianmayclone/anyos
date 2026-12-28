@@ -7,6 +7,7 @@ use alloc::string::String;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub(super) fn install(sheet: &mut libjs::value::JsObject) {
+    sheet.properties.insert("disabled".into(), super::switching::disabled_property());
     sheet.set_hidden("insertRule".into(), native_fn("insertRule", insert));
     sheet.set_hidden("deleteRule".into(), native_fn("deleteRule", delete));
     // The older names, https://drafts.csswg.org/cssom/#legacy-css-style-sheet-members
@@ -223,36 +224,11 @@ fn rule(text: &str) -> JsValue {
             ));
         }
         if kind == 4 {
-            object.properties.insert("media".into(), Property::readonly(media_list(rest)));
+            object.properties.insert("media".into(), Property::readonly(super::switching::media_list(rest)));
         }
     }
     drop(object);
     value
-}
-
-/// The single queries of a MediaList (CSSOM, 4.4).
-pub(super) fn media_list(text: &str) -> JsValue {
-    let list = JsValue::new_object();
-    let JsValue::Object(object) = &list else { return list };
-    let mut media = object.borrow_mut();
-    media.internal_tag = Some("MediaList".into());
-    media.set("mediaText".into(), JsValue::String(text.into()));
-    lists::iterate_by_index(&mut media, "MediaList");
-    let queries = text.split(',').map(str::trim).filter(|query| !query.is_empty());
-    let mut count = 0;
-    for query in queries {
-        media.set_hidden(alloc::format!("{count}"), JsValue::String(query.into()));
-        count += 1;
-    }
-    media.set_hidden("length".into(), JsValue::Number(count as f64));
-    media.set_hidden("item".into(), native_fn("item", |vm, args| {
-        match vm.current_this.get_property(&alloc::format!("{}", index(args.first()))) {
-            query @ JsValue::String(_) => query,
-            _ => JsValue::Null,
-        }
-    }));
-    drop(media);
-    list
 }
 
 /// The declarations of a rule for reading, by CSS and by script name.
@@ -410,7 +386,7 @@ fn rule_list(items: alloc::vec::Vec<JsValue>) -> JsValue {
     result
 }
 
-fn index(value: Option<&JsValue>) -> usize {
+pub(super) fn index(value: Option<&JsValue>) -> usize {
     value.map_or(0, |v| v.to_number() as i64 as u32 as usize)
 }
 
@@ -518,7 +494,7 @@ fn changed(vm: &mut Vm) {
     announce(vm);
 }
 
-fn announce(vm: &mut Vm) {
+pub(super) fn announce(vm: &mut Vm) {
     let document = vm.get_global("document");
     if let Some(b) = get_bridge(vm) {
         b.forced.document = Some(document);
@@ -570,7 +546,7 @@ impl JsRuntime {
         let mut add = |tree: Option<usize>, owner: &JsValue| {
             let JsValue::Array(sheets) = owner.get_property(ADOPTED) else { return };
             for sheet in sheets.borrow().values_vec() {
-                if let (JsValue::String(text), false) = (sheet.get_property(TEXT), sheet.get_property("disabled").to_boolean()) {
+                if let (JsValue::String(text), false) = (sheet.get_property(TEXT), super::switching::is_disabled(&sheet)) {
                     let changed = GROUPS_EDITED.load(Relaxed)
                         && matches!(sheet.get_property("\0source"), JsValue::String(source) if *source == *text)
                         && edited(&sheet);
