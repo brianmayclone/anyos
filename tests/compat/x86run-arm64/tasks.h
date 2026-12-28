@@ -1,0 +1,18 @@
+/* Shared by the guest and its host. Equal in 32 and 64 bits. */
+#pragma once
+typedef unsigned char u8;
+typedef unsigned int u32;
+typedef unsigned long long u64;
+
+enum { CALCULATE, CALLS, TRAP, REPAIR, ODD, CHANGE, SEGMENT, WRITE, READ, COUNT };
+enum { CALL_EXIT = 100, CALL_ADD, CALL_FORGET };
+enum { CELLS = 1 << 16 };
+
+struct task {
+    u32 rounds, hole;
+    u64 result, memory;
+    double real;
+    u32 cells[CELLS] __attribute__((aligned(4096)));
+};
+
+void calculate(struct task *t);

@@ -1,0 +1,175 @@
+/* Runs guest.c through libx86run on a Linux host and checks what it does.
+ * host GUEST.BIN 32|64 [unordered] */
+#define _GNU_SOURCE
+#include "tasks.h"
+#include "x86run.h"
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+enum { BASE = 0x400000, SPACE = 4 << 20, TASK = BASE + (1 << 20), STACKS = BASE + (3 << 20), STACK = 1 << 16, HOLE = 0x10000000 };
+
+static x86_process *process;
+static struct task *task = (struct task *)(uintptr_t)TASK;
+static int wide, failed, unaligned;
+static _Thread_local x86_thread *current;
+
+static void check(const char *name, int good) {
+    printf("%s %d bit: %s\n", good ? "PASS" : "FAIL", wide ? 64 : 32, name);
+    failed |= !good;
+}
+
+static int on_call(void *user, x86_thread *thread) {
+    (void)user;
+    x86_state s;
+    x86_get_state(thread, &s);
+    uint64_t a = s.reg[wide ? X86_RDI : X86_RBX];
+    if (s.reg[X86_RAX] == CALL_EXIT) return 1;
+    if (s.reg[X86_RAX] == CALL_FORGET) x86_invalidate(process, a, 16);
+    s.reg[X86_RAX] = a + 3;
+    x86_set_state(thread, &s);
+    return 0;
+}
+
+static int executable(void *user, uint64_t address, uint64_t *start, uint64_t *size, int *writable) {
+    (void)user;
+    *start = BASE, *size = SPACE, *writable = 0;
+    return address >= BASE && address < BASE + SPACE;
+}
+
+static void on_fault(int number, siginfo_t *info, void *context) {
+    mcontext_t *m = &((ucontext_t *)context)->uc_mcontext;
+    struct fpsimd_context *v = (void *)m->__reserved;
+    x86_host h = {.sp = m->sp, .pc = m->pc, .pstate = m->pstate};
+    memcpy(h.x, m->regs, sizeof h.x);
+    memcpy(h.v, v->vregs, sizeof h.v);
+    int odd = number == SIGBUS && info->si_code == BUS_ADRALN;
+    unaligned += odd;
+    if (!current || x86_fault(current, &h, odd ? X86_FAULT_ALIGNMENT : X86_FAULT_ACCESS, (uintptr_t)info->si_addr) == X86_FOREIGN) {
+        dprintf(2, "signal %d at %llx for address %p\n", number, m->pc, info->si_addr);
+        _exit(3);
+    }
+    m->sp = h.sp, m->pc = h.pc, m->pstate = h.pstate;
+    memcpy(m->regs, h.x, sizeof h.x);
+    memcpy(v->vregs, h.v, sizeof h.v);
+}
+
+static x86_thread *start(int test, int stack) {
+    x86_state s = {.rip = BASE, .eflags = 0x202, .mxcsr = 0x1f80, .x87_control = 0x37f};
+    s.reg[X86_RSP] = STACKS + (stack + 1) * STACK - 8;
+    s.reg[wide ? X86_RDI : X86_RAX] = TASK;
+    s.reg[wide ? X86_RSI : X86_RDX] = test;
+    s.fs_base = s.gs_base = TASK + 4096;
+    return x86_thread_create(process, &s, NULL);
+}
+
+static x86_event run(int test, u32 rounds) {
+    memset(task, 0, sizeof *task);
+    task->rounds = rounds, task->hole = HOLE;
+    task->cells[2] = 4711;
+    x86_event e;
+    current = start(test, 0);
+    x86_run(current, &e);
+    return e;
+}
+
+static void end(void) {
+    x86_thread_destroy(current);
+    current = NULL;
+}
+
+static double now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+static void *worker(void *data) {
+    x86_event e;
+    current = start(((int *)data)[0], ((int *)data)[1]);
+    x86_run(current, &e);
+    if (e.reason != X86_CALL) task->result += 1000000;
+    end();
+    return NULL;
+}
+
+static void together(int first, int second, u32 rounds) {
+    pthread_t threads[2];
+    int plan[2][2] = {{first, 0}, {second, 1}};
+    memset(task, 0, sizeof *task);
+    task->rounds = rounds;
+    for (int i = 0; i < 2; i++) pthread_create(&threads[i], NULL, worker, plan[i]);
+    for (int i = 0; i < 2; i++) pthread_join(threads[i], NULL);
+}
+
+static void calculation(void) {
+    static struct task native;
+    double begin = now();
+    run(CALCULATE, 2000000);
+    double middle = now();
+    end();
+    native.rounds = 2000000;
+    double again = now();
+    calculate(&native);
+    double last = now();
+    check("calculation", task->result == native.result && task->memory == native.memory && task->real == native.real);
+    printf("     %.0f ms, native %.0f ms\n", middle - begin, last - again);
+}
+
+static void faults(void) {
+    x86_state s;
+    x86_event e = run(TRAP, 0);
+    x86_get_state(current, &s);
+    check("INT3", e.reason == X86_TRAP && e.trap == 3 && s.reg[X86_RCX] == 0x1234567);
+    end();
+
+    e = run(REPAIR, 0);
+    x86_get_state(current, &s);
+    int right = e.reason == X86_FAULT && e.address == HOLE && s.reg[X86_RCX] == 77;
+    u32 *hole = mmap((void *)HOLE, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    *hole = 1000;
+    x86_run(current, &e);
+    check("access again after a fault", right && e.reason == X86_CALL && task->result == 1077);
+    munmap(hole, 4096);
+    end();
+}
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    wide = atoi(argv[2]) == 64;
+    FILE *file = fopen(argv[1], "rb");
+    void *space = mmap((void *)BASE, SPACE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (!file || space != (void *)BASE || !fread(space, 1, TASK - BASE, file)) return 2;
+    struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO};
+    sigaction(SIGSEGV, &action, NULL);
+    sigaction(SIGBUS, &action, NULL);
+    x86_config config = {.wide = wide, .unordered = argc > 3, .on_call = on_call, .executable = executable};
+    process = x86_process_create(&config);
+    if (!process) return 2;
+
+    calculation();
+    run(CALLS, 1000), end();
+    check("calls of the host", task->result == 999 * 500 + 3000);
+    faults();
+    run(ODD, 100000), end();
+    check("atomic access across a cache line", task->result == 100000);
+    printf("     %d alignment faults\n", unaligned);
+    run(CHANGE, 1000), end();
+    check("changed code", task->result == 999 * 500);
+    run(SEGMENT, 0), end();
+    check("thread segment", task->result == 4711);
+    together(COUNT, COUNT, 1000000);
+    check("two threads count", task->cells[0] == 2000000 && !task->result);
+    if (argc <= 3) {
+        together(WRITE, READ, 300000);
+        check("two threads keep the order", !task->result);
+    }
+    x86_process_destroy(process);
+    return failed;
+}
