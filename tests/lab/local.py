@@ -37,6 +37,7 @@ tests = [{"name": "start", "expect": READY, "timeout": 60},
 if args.off:
     tests = [tests[0] | {"patience": 90}]
 (work / "job.json").write_text(json.dumps({
+    "title": "Trial of the lab: switch off in order" if args.off else "Trial of the lab: one passes, one fails, one is too slow",
     "image": image.name, "memory": 2048, "tests": tests}))
 env, on = dict(os.environ), []
 if args.far:

@@ -46,19 +46,25 @@ def server(number):
 
 
 def cancel(number, day):
-    """Cancel for a day or "now". Hetzner ends the computer even if this one is off."""
+    """Cancel for a day or "now". False if the end on that day was not confirmed:
+    Hetzner's help says that dedicated computers can only be cancelled at once,
+    the description of the web service knows a day."""
     path = f"/server/{int(number)}/cancellation"
     state = ask(path)["cancellation"]
     fields = {"cancellation_date": day}
     if state.get("reservation_possible"):
         fields["reserve_location"] = "false"
-    ask(path, **fields)
-    # A computer that is cancelled at once may be gone from the list already.
     if day == "now":
-        return
+        # The computer may be gone from the list afterwards, so nothing to ask.
+        ask(path, **fields)
+        return True
+    try:
+        ask(path, **fields)
+    except SystemExit as error:
+        print(error)
+        return False
     state = ask(path)["cancellation"]
-    if not state["cancelled"] or state["cancellation_date"] != day:
-        raise SystemExit("Hetzner did not confirm the cancellation. Look at https://robot.hetzner.com now.")
+    return bool(state["cancelled"]) and state["cancellation_date"] == day
 
 
 def restart(number):

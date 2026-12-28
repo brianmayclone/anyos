@@ -61,8 +61,15 @@ one. `lab.py state` gives out what it shows. Runs are kept in
 `~/.local/state/anyos-lab/runs`, a `title` in `job.json` names them.
 `~/.local/state/anyos-lab/guide.md` appears there as "What you have to do".
 
-- `adopt` first cancels the computer for the last day. The provider ends it then,
-  even if the development computer stays off.
+- `python3 scripts/lab/access.py` asks the person who pays for the access data and
+  the limit, makes the SSH key and starts a timer of the user.
+- `adopt` tries to fix the last day at the provider. Hetzner's web service knows a
+  day, but its help says that dedicated computers can only be cancelled at once.
+  Not tried yet. If the day is not taken, `adopt` warns, and the timer ends the
+  computer with `lab.py due`. That needs the development computer to run.
+  Otherwise the person has to cancel at <https://robot.hetzner.com>. The price of
+  a month is the most that Hetzner charges for each month.
+- A computer over the limit is in the book, but no test runs on it.
 - `~/.config/anyos-lab/limit.json`, such as `{"month": 25, "vat": 19}`, is the
   limit of a month. The latest possible end counts, not the planned one. Without
   this file the limit is zero.

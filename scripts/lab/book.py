@@ -36,7 +36,11 @@ def cost(entry, until):
 
 
 def last_moment(entry):
-    return datetime.fromisoformat(entry.get("ended") or entry["latest"])
+    """When the cost stops. Without an end at the provider a late computer goes on."""
+    if entry.get("ended"):
+        return datetime.fromisoformat(entry["ended"])
+    latest = datetime.fromisoformat(entry["latest"])
+    return latest if entry.get("provider_ends") else max(latest, now())
 
 
 def planned(book, month):

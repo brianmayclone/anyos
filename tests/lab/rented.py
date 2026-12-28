@@ -3,6 +3,7 @@
 
 No computer is rented and no connection leaves this one.
 """
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -100,21 +101,45 @@ class Lab(unittest.TestCase):
         self.assertEqual(self.posts()[0][1]["reserve_location"], ["false"])
         self.assertIn("at most", self.lab("status").stdout)
 
-    def test_unconfirmed_end_is_an_error(self):
+    def page(self):
+        return json.loads(self.lab("state").stdout)["computers"][0]
+
+    def test_provider_that_only_cancels_at_once(self):
         Robot.broken = True
         r = self.adopt()
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("did not confirm", r.stderr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WARNING", r.stdout)
+        self.assertFalse(self.page()["provider_ends"])
+        self.lab("due")
+        self.assertNotEqual(Robot.date, "now", "not over its last day yet")
+        # Two days late, because this computer was off
+        Robot.broken = False
+        path = Path(self.work.name) / "state/book.json"
+        kept = json.loads(path.read_text())
+        kept["computers"][0]["latest"] = (book.now() - timedelta(days=2)).isoformat()
+        kept["computers"][0]["begin"] = (book.now() - timedelta(days=5)).isoformat()
+        path.write_text(json.dumps(kept))
+        self.assertFalse(self.page()["over"])
+        self.assertGreater(self.page()["spent"], 5 * 24 * 0.1357 * 1.19 - .01, "the late days cost as well")
+        self.assertEqual(self.lab("due").returncode, 0)
+        self.assertEqual(Robot.date, "now")
+        self.assertTrue(self.page()["over"])
 
     def test_limit(self):
         r = self.adopt("--setup", "49")
-        self.assertIn("Refused", r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Refused", r.stdout)
         self.assertIsNotNone(Robot.date, "even then the computer has to end")
-        self.assertIn("no running computer", self.lab("restart", "skylake").stderr)
+        self.assertTrue(self.page()["blocked"])
+        self.assertGreater(self.page()["most"], 25)
+        folder = Path(self.work.name)
+        (folder / "job.json").write_text(json.dumps({"image": "a.img", "tests": []}))
+        r = self.lab("run", str(folder / "job.json"), "--on", "skylake", "--output", self.work.name + "/out")
+        self.assertIn("over the limit", r.stderr)
 
     def test_no_limit_file_means_no_money(self):
         (self.config / "limit.json").unlink()
-        self.assertIn("limit is 0.00", self.adopt().stderr)
+        self.assertIn("limit is 0.00", self.adopt().stdout)
 
     def test_end_and_restart(self):
         self.adopt()

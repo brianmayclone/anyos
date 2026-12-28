@@ -4,11 +4,11 @@
     lab.py run JOB.json --output DIR              in a virtual machine on this computer
     lab.py adopt NAME --number N --days D --hour EUR [--setup EUR]
     lab.py run JOB.json --on NAME --output DIR [--end]
-    lab.py restart NAME | end NAME | status | state
+    lab.py restart NAME | end NAME | status | state | due
 
-A rented computer is ordered by a person. "adopt" cancels it at once for the day
-after which it is not needed, so it ends even if this computer stays off, and
-writes its cost into the book. docs/hardware-lab.md describes the whole way.
+A rented computer is ordered by a person. "adopt" writes its cost and its last
+day into the book and tries to fix that day at the provider. If the provider
+only cancels at once, "due" does it, which a timer of access.py calls. docs/hardware-lab.md describes the whole way.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -82,13 +82,13 @@ def gather(job, output):
 
 
 class Far:
-    """A rented Linux computer, reached with the SSH key of this user"""
+    """A rented Linux computer, reached with the key that access.py made"""
 
     def __init__(self, entry):
         self.entry = entry
         self.host = "root@" + entry["address"]
         # Known hosts of the lab stay apart, rented addresses change owners.
-        self.options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+        self.options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", f"IdentityFile={book.CONFIG / 'key'}", "-o", "StrictHostKeyChecking=accept-new",
                         "-o", f"UserKnownHostsFile={book.STATE / ('hosts-' + entry['name'])}"]
 
     def ssh(self, command, check=True):
@@ -149,17 +149,33 @@ def adopt(args):
     with book.opened() as pages:
         if any(e["name"] == args.name for e in pages["computers"]):
             raise SystemExit(f"The name {args.name} is in the book already")
-        # First of all the end. Even a computer over the limit gets one: it is
-        # rented already and must not go on for ever.
-        hetzner.cancel(args.number, day)
+        # In the book in any case: it is rented already and costs money.
         entry["address"] = hetzner.server(args.number)["server_ip"]
+        entry["provider_ends"] = hetzner.cancel(args.number, day)
         try:
             gross = book.check(pages, entry)
-        except SystemExit:
-            print(f"The computer ends on {day} by itself. To end it now use https://robot.hetzner.com", file=sys.stderr)
-            raise
+            print(f"The month can cost {gross:.2f} EUR with VAT if the computer ends in time.")
+        except SystemExit as error:
+            entry["blocked"] = True
+            print(f"{error}\nThe computer is in the book but cannot be used. End it: lab.py end {args.name}")
         pages["computers"].append(entry)
-    print(f"{args.name} ends on {day} by itself. The month can cost {gross:.2f} EUR with VAT at most.")
+    if entry["provider_ends"]:
+        print(f"{args.name} ends on {day} by itself.")
+    else:
+        print(f"WARNING: The provider did not take {day} as the end. Only this computer ends {args.name}, when it runs.")
+    return 1 if entry.get("blocked") else 0
+
+
+def due():
+    """End what is over its last day. Called by a timer."""
+    with book.opened() as pages:
+        late = [e for e in pages["computers"] if not e.get("ended") and datetime.fromisoformat(e["latest"]) <= book.now()]
+        for entry in late:
+            if entry.get("provider_ends"):
+                entry["ended"] = entry["latest"]
+    for entry in late:
+        if not entry.get("ended"):
+            end(entry["name"])
 
 
 def end(name):
@@ -179,6 +195,7 @@ def status():
         month = book.now().isoformat()[:7]
         for e in pages["computers"]:
             state = "ended" if e.get("ended") else f"ends by {e['latest'][:16]} UTC"
+            state += ", over the limit" if e.get("blocked") else ""
             moment = min(book.now(), book.last_moment(e))
             print(f"{e['name']}: {state}, {book.cost(e, moment) * vat():.2f} EUR so far, "
                   f"{book.cost(e, book.last_moment(e)) * vat():.2f} EUR at most")
@@ -192,7 +209,8 @@ def state():
         month = now.isoformat()[:7]
         spent = sum(book.cost(e, min(now, book.last_moment(e))) for e in pages["computers"] if e["begin"].startswith(month))
         computers = [{"name": e["name"], "begin": e["begin"], "until": book.last_moment(e).isoformat(),
-                      "over": book.last_moment(e) <= now, "hour": e["hour"] * vat(),
+                      "over": bool(e.get("ended")) or (bool(e.get("provider_ends")) and book.last_moment(e) <= now),
+                      "blocked": bool(e.get("blocked")), "provider_ends": bool(e.get("provider_ends")), "hour": e["hour"] * vat(),
                       "spent": book.cost(e, min(now, book.last_moment(e))) * vat(),
                       "most": book.cost(e, book.last_moment(e)) * vat()} for e in reversed(pages["computers"])]
         return {"month": month, "limit": rules["month"], "spent": spent * vat(),
@@ -217,12 +235,15 @@ def main():
     for order in ("restart", "end"):
         orders.add_parser(order).add_argument("name")
     orders.add_parser("status")
+    orders.add_parser("due", help="end computers that are over their last day")
     orders.add_parser("state", help="the same and all runs as JSON")
     args = parser.parse_args()
     if args.order == "adopt":
         return adopt(args)
     if args.order == "end":
         return end(args.name)
+    if args.order == "due":
+        return due()
     if args.order == "status":
         return status()
     if args.order == "state":
@@ -241,6 +262,8 @@ def main():
             if args.on:
                 with book.opened() as pages:
                     entry = book.find(pages, args.on)
+                if entry.get("blocked"):
+                    raise SystemExit(f"{args.on} is over the limit of cost and only waits for its end")
                 is_public(job["image"])
                 results = Far(entry).run(job, output)
             else:
