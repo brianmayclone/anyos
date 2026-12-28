@@ -80,9 +80,13 @@ def desktop(guest):
         print(f"PASS Terminal {program} exit {expected}", flush=True)
 
 
-def check(work, kernel, run=desktop, cpu="cortex-a72", memory="1G", *, wav=False):
+def check(work, kernel, run=desktop, cpu="cortex-a72", memory="1G", *, wav=False, resolution=None):
+    gpu = "virtio-gpu-device"
+    if resolution:
+        width, height = resolution
+        gpu += f",xres={width:d},yres={height:d}"
     args = ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", cpu,
-            "-m", memory, "-smp", "4", "-kernel", kernel.resolve(), "-device", "virtio-gpu-device",
+            "-m", memory, "-smp", "4", "-kernel", kernel.resolve(), "-device", gpu,
             "-device", "virtio-keyboard-device", "-device", "virtio-mouse-device",
             "-drive", "if=none,id=d0,file=test.img,format=raw,snapshot=on",
             "-device", "virtio-blk-device,drive=d0", "-display", "none", "-nic", "none",

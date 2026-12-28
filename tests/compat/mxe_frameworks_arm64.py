@@ -319,12 +319,14 @@ def desktop(guest):
     print("PASS guest picker", flush=True)
 
 
-def guest_test(work, program, args, run=desktop, *, wav=False):
+def guest_test(work, program, args, run=desktop, *, wav=False, resolution=None, scale_tool=None):
     from mxe_native_arm64 import image
     root = work / "add"
     (root / "picker").mkdir(parents=True)
     (root / "picker/input.txt").write_text("input")
     shutil.copyfile(program, root / "probe")
+    if scale_tool:
+        shutil.copyfile(scale_tool, root / "scale")
     if args.host:
         folder = root / "System/mxe/bin"
         folder.mkdir(parents=True)
@@ -337,7 +339,7 @@ def guest_test(work, program, args, run=desktop, *, wav=False):
     subprocess.run([args.mkimage.resolve(), "--arm64", "--image-size", str(size),
                     "--sysroot", "add", "--output", disk.name], cwd=work, check=True,
                    stdout=subprocess.DEVNULL)
-    image.check(work, args.kernel, run, cpu="max", memory="2G", wav=wav)
+    image.check(work, args.kernel, run, cpu="max", memory="2G", wav=wav, resolution=resolution)
 
 
 def main():
