@@ -387,13 +387,13 @@ The normal start keeps the picture of the firmware, without graphics acceleratio
 <a id="driver-gpu-amd-navi-21"></a>
 ### AMD RDNA 2 Navi 21
 
-The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry "AMD 3D driver test" loads it with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. On the 1002:73BF VM model, amdgpu 3.61.0 passed the copy client on anyOS 0.5.7408. On 0.5.7694 DP-1 worked but writeback setup failed. On 0.5.7776 the adapted test module showed the desktop at 1920x1080. The unmodified module failed to provide a desktop and the guest used Bochs/QEMU VGA (#2182).
 
 - **Models** `Navi 21`, `RX 6800`, `RX 6900 XT`, `RX 6950 XT`
 - **Device IDs** `1002:73A0`, `1002:73A1`, `1002:73A2`, `1002:73A3`, `1002:73A5`, `1002:73A8`, `1002:73A9`, `1002:73AB`, `1002:73AC`, `1002:73AD`, `1002:73AE`, `1002:73AF`, `1002:73BF`
 - **License** MIT, firmware: AMD redistributable binary license
 - **Source** [drivers/gpu/amd/radeon.rs](../drivers/gpu/amd/radeon.rs)
-- **Evidence** [tests/graphics/amd.md](../tests/graphics/amd.md), [tests/graphics/amd_aql.rs](../tests/graphics/amd_aql.rs), [tests/drivers/amd_boot.py](../tests/drivers/amd_boot.py), [tests/drivers/amd_copy.py](../tests/drivers/amd_copy.py), [tests/drivers/desktop_copy.py](../tests/drivers/desktop_copy.py)
+- **Evidence** [tests/graphics/intel-amd-models.md](../tests/graphics/intel-amd-models.md), [tests/graphics/amd.md](../tests/graphics/amd.md), [tests/graphics/amd_aql.rs](../tests/graphics/amd_aql.rs), [tests/drivers/amd_boot.py](../tests/drivers/amd_boot.py), [tests/drivers/amd_copy.py](../tests/drivers/amd_copy.py), [tests/drivers/desktop_copy.py](../tests/drivers/desktop_copy.py)
 
 <a id="driver-gpu-amd-navi-22"></a>
 ### AMD RDNA 2 Navi 22
@@ -881,13 +881,13 @@ Firmware display mode. The usual start leaves the card alone. The start menu ent
 <a id="driver-gpu-intel-gen9"></a>
 ### Intel Skylake integrated graphics
 
-Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware display mode. The usual start leaves the card alone. The start menu entry "Intel 2D acceleration test" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. In a separate VM on anyOS 0.5.6802, i915 1.6.0 on the 8086:191B model passed the client test and verified 1048576 words without error. DMC firmware was missing and runtime power management was disabled (#1966).
 
 - **Models** `Skylake`
 - **Device IDs** `8086:1902`, `8086:1906`, `8086:190B`, `8086:190E`, `8086:1912`, `8086:1913`, `8086:1915`, `8086:1916`, `8086:1917`, `8086:191B`, `8086:191E`, `8086:1921`, `8086:1923`, `8086:1926`, `8086:1927`, `8086:192B`, `8086:1932`, `8086:193B`
 - **License** MIT
 - **Source** [drivers/gpu/intel/blt.rs](../drivers/gpu/intel/blt.rs)
-- **Evidence** [tests/drivers/intel_gpu.py](../tests/drivers/intel_gpu.py), [tests/drivers/desktop_copy.py](../tests/drivers/desktop_copy.py), [tests/drivers/two_cards.py](../tests/drivers/two_cards.py), [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs)
+- **Evidence** [tests/graphics/intel-amd-models.md](../tests/graphics/intel-amd-models.md), [tests/drivers/intel_gpu.py](../tests/drivers/intel_gpu.py), [tests/drivers/desktop_copy.py](../tests/drivers/desktop_copy.py), [tests/drivers/two_cards.py](../tests/drivers/two_cards.py), [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs)
 
 <a id="driver-gpu-intel-tiger-lake"></a>
 ### Intel Tiger Lake integrated graphics

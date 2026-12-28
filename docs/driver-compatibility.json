@@ -174,9 +174,10 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. In a separate VM on anyOS 0.5.6802, i915 1.6.0 on the 8086:191B model passed the client test and verified 1048576 words without error. DMC firmware was missing and runtime power management was disabled (#1966).",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
+      "tests/graphics/intel-amd-models.md",
       "tests/drivers/intel_gpu.py",
       "tests/drivers/desktop_copy.py",
       "tests/drivers/two_cards.py",
@@ -667,9 +668,10 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry \"AMD 3D driver test\" loads it with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry \"AMD 3D driver test\" loads it with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. On the 1002:73BF VM model, amdgpu 3.61.0 passed the copy client on anyOS 0.5.7408. On 0.5.7694 DP-1 worked but writeback setup failed. On 0.5.7776 the adapted test module showed the desktop at 1920x1080. The unmodified module failed to provide a desktop and the guest used Bochs/QEMU VGA (#2182).",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
+      "tests/graphics/intel-amd-models.md",
       "tests/graphics/amd.md",
       "tests/graphics/amd_aql.rs",
       "tests/drivers/amd_boot.py",
