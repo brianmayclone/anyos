@@ -254,6 +254,7 @@ IMPORTS = {
         "gdi32.dll": {"GetObjectW"},
         "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
         "user32.dll": set("""
+            LoadAcceleratorsW CopyAcceleratorTableW TranslateAcceleratorW DestroyAcceleratorTable
             CreateDialogParamW CreateDialogParamA DialogBoxParamW DialogBoxParamA EndDialog
             IsDialogMessageW IsDialogMessageA GetDlgItemTextW GetDlgItemTextA SetDlgItemTextW
             SetDlgItemTextA SendDlgItemMessageW DestroyWindow

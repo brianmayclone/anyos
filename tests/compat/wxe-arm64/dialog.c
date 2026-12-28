@@ -36,6 +36,11 @@ API U GetDlgItemTextW(H, int, uint16_t *, int);
 API int SetDlgItemTextA(H, int, const char *);
 API U GetDlgItemTextA(H, int, char *, int);
 
+API H LoadAcceleratorsW(H, H);
+API int CopyAcceleratorTableW(H, void *, int);
+API int TranslateAcceleratorW(H, H, const Message *);
+API int DestroyAcceleratorTable(H);
+
 static H initialized, command;
 static H callback(H h, U msg, H w, H l) {
     if (msg == 0x110) { // WM_INITDIALOG
@@ -52,8 +57,22 @@ static H callback(H h, U msg, H w, H l) {
     return 0;
 }
 
+static void accelerators(H module, H h) {
+    if (LoadAcceleratorsW(module, 77)) ExitProcess(60); // RT_DIALOG only
+    H table = LoadAcceleratorsW(module, 79);
+    if (!table || CopyAcceleratorTableW(table, 0, 0) != 2) ExitProcess(61);
+    Message key = {h, 0x100, 0x71}; // WM_KEYDOWN, F2
+    command = 0;
+    if (!TranslateAcceleratorW(h, table, &key) || command != 0x1012d) ExitProcess(62);
+    key.message = 0x102; // WM_CHAR
+    key.w = 'q';
+    if (!TranslateAcceleratorW(h, table, &key) || command != 0x1012e) ExitProcess(63);
+    if (!DestroyAcceleratorTable(table)) ExitProcess(64);
+}
+
 static void modeless(H h, H param) {
     if (!h || initialized != param) ExitProcess(31);
+    accelerators(GetModuleHandleA(0), h);
     uint16_t text[6];
     char label[5];
     if (!SetDlgItemTextW(h, 10, L"Test!") || GetDlgItemTextW(h, 10, text, 5) != 4 ||

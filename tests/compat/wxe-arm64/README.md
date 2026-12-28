@@ -28,7 +28,9 @@ python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity create
 
 The accelerator probe creates and copies a table, dispatches virtual keys
 and characters as WM_COMMAND, then verifies rejection of a destroyed
-handle. It does not cover loading an accelerator resource.
+handle. The dialog probe loads an RT_ACCELERATOR table, rejects a
+resource of the wrong type and routes F2 and a character to WM_COMMAND
+in both ANSI and Unicode modeless dialogs.
 
 The menu probe checks item data, append and modify operations, submenus
 and recursive ownership. It does not exercise interactive popup tracking.
