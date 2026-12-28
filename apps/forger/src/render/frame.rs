@@ -1,12 +1,36 @@
-//! One picture from the shadows to the last pass over it, and which chunks and
-//! movers are drawn in it.
+//! Draw one picture in pass order. Camera and lighting data live only for
+//! this frame, while the renderer owns the buffers reused between pictures.
 
 use libgl_client as gl;
 use crate::clock::day_phase;
-use crate::mesh::{FLOATS_PER_VERTEX, Kind};
+use crate::mesh::Kind;
+use super::chunks::STRIDE;
 use super::matrix::{Mat4, look_matrix, mat4_identity, mat4_mul, perspective};
 use super::sun::{DIM, MIST, SunState, compute_sun_state, dive, lerp3, overcast, shroud, smoothstep};
-use super::{Renderer, air, fall, far, ice, mirror, post, shade, shore, smoke, tint, traced};
+use super::{Renderer, air, fall, far, ice, post, shade, shore, smoke, tint, traced};
+
+/// The same camera, weather and light for every pass over the main target.
+struct Frame {
+    eye: [f32; 3],
+    now: u32,
+    day: f32,
+    sun: SunState,
+    fog: [f32; 2],
+    size: [u32; 2],
+    lens: post::Lens,
+    shadows_ready: bool,
+    light_mvp: Mat4,
+}
+
+type RichLight = ([f32; 3], [f32; 2], [[f32; 3]; 5]);
+
+/// The later passes reuse the terrain projection and its lighting results.
+struct Terrain {
+    mvp: Mat4,
+    rich: Option<RichLight>,
+    view: Option<traced::View>,
+    traced: Option<f32>,
+}
 
 impl Renderer {
     pub fn render(
@@ -27,23 +51,45 @@ impl Renderer {
         self.refine();
 
         self.phases.mark(0);
+        let eye = [cam_x, cam_y, cam_z];
+        self.upload_movers();
+        let day = day_phase(now);
+        let (sun, fog) = self.daylight(eye, day);
+        self.draw_shadows(eye, &sun, shadows_enabled, now);
+        let shadows_ready = self.shade.matrix().is_some();
+        let light_mvp = self.shade.matrix().unwrap_or_else(mat4_identity);
+
+        self.phases.mark(1);
+        let aspect = width as f32 / height as f32;
+        // From here on the size of the picture, which may be smaller than the
+        // window if the graphics card makes it larger at the end.
+        let window = [width, height];
+        let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
+        let mirrored = self.mirror_land(&sun, eye, size, &light_mvp, shadows_ready);
+        let lens = self.draw_sky(eye, &sun, day, size, aspect);
+        let frame = Frame { eye, now, day, sun, fog, size, lens, shadows_ready, light_mvp };
+
+        self.phases.mark(2);
+        let terrain = self.draw_terrain(&frame);
+        self.draw_water(&frame, &terrain, mirrored);
+        self.phases.mark(4);
+        self.draw_glass(&frame, &terrain.mvp);
+        self.phases.mark(5);
+        self.draw_particles(&frame, &terrain.mvp);
+        self.phases.mark(6);
+        self.finish_frame(&frame, &terrain, window);
+    }
+
+    fn upload_movers(&mut self) {
         self.skies.cover(&mut self.movers.vertices);
         if !self.movers.vertices.is_empty() {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
         }
         self.traced.movers(self.movers_vbo, &self.movers.vertices);
-        // Creatures walk slowly enough for the processor to refresh less often.
-        let shadow_age = if !self.for_driver {
-            150
-        } else if self.movers.vertices.is_empty() {
-            100
-        } else {
-            30
-        };
+    }
 
-        // ── Day/Night cycle ──────────────────────────────────────────
-        let day_progress = day_phase(now);
+    fn daylight(&mut self, eye: [f32; 3], day_progress: f32) -> (SunState, [f32; 2]) {
         let mut sun = compute_sun_state(day_progress);
         self.movers.sun = sun.dir;
         overcast(&mut sun, &self.weather);
@@ -64,15 +110,28 @@ impl Renderer {
         let hidden = |clear, thick| self.hidden(clear, thick);
         let (fog_start, fog_end) = (hidden(fog_start, MIST[0]), hidden(fog_end, MIST[1]));
         // Air no light gets to does not shine.
-        self.bright += (self.skies.at([cam_x, cam_y, cam_z]) - self.bright) * 0.12;
+        self.bright += (self.skies.at(eye) - self.bright) * 0.12;
         let fog_start = (fog_start / self.bright.max(0.04)).min(fog_end * 0.95).max(fog_start);
         let (fog_start, fog_end) = if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
+        (sun, [fog_start, fog_end])
+    }
+
+    fn draw_shadows(&mut self, eye: [f32; 3], sun: &SunState, shadows_enabled: bool, now: u32) {
+        // Creatures walk slowly enough for the processor to refresh less often.
+        let shadow_age = if !self.for_driver {
+            150
+        } else if self.movers.vertices.is_empty() {
+            100
+        } else {
+            30
+        };
+
         let shadow_map = gl::shadow_set_map_size(self.shadow_map).max(1);
         let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(shade::reach(shadow_map));
         // Anchor the shadow volume to the player. Keep its origin stable
         // between texel boundaries instead of shifting it on every step.
         let texel = (2.0 * shadow_radius) / shadow_map as f32;
-        let shadow_target = [cam_x, cam_y, cam_z].map(|p| gl::floor(p / texel + 0.5) * texel);
+        let shadow_target = eye.map(|p| gl::floor(p / texel + 0.5) * texel);
         let shadow_distance = shadow_radius + 18.0;
         let shadow_light_x = shadow_target[0] + sun.dir[0] * shadow_distance;
         let shadow_light_y = shadow_target[1] + sun.dir[1] * shadow_distance;
@@ -104,22 +163,15 @@ impl Renderer {
                             .filter(|(_, (_, count))| *count > 0)
                             .map(|(vbo, (first, count))| (vbo, first as usize, count as usize))
                             .collect();
-                        tint.draw(&light_mvp, &panes, (FLOATS_PER_VERTEX * 4) as i32);
+                        tint.draw(&light_mvp, &panes, STRIDE);
                     }
                 }
             }
         }
-        let shadows_ready = self.shade.matrix().is_some();
-        let light_mvp = self.shade.matrix().unwrap_or_else(mat4_identity);
+    }
 
-        self.phases.mark(1);
-        // -- Depth clear + direct sky fill --
-        let aspect = width as f32 / height as f32;
-        // From here on the size of the picture, which may be smaller than the
-        // window if the graphics card makes it larger at the end.
-        let window = [width, height];
-        let [width, height] = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
-        let mirrored = self.mirror_land(&sun, [cam_x, cam_y, cam_z], [width, height], &light_mvp, shadows_ready);
+    fn draw_sky(&mut self, eye: [f32; 3], sun: &SunState, day_progress: f32, size: [u32; 2], aspect: f32) -> post::Lens {
+        let [width, height] = size;
         gl::viewport(0, 0, width as i32, height as i32);
         if let Some(post) = &mut self.post {
             post.begin(width, height);
@@ -145,7 +197,7 @@ impl Renderer {
             gl::disable(gl::GL_BLEND);
             gl::use_program(self.sky_program);
             self.sky
-                .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
+                .set(sun, eye, day_progress, self.clouds);
             for (loc, rgb) in [
                 (self.u_cam_fwd, fwd),
                 (self.u_cam_right, right),
@@ -194,9 +246,16 @@ impl Renderer {
             ];
             gl::forger_sky_fill(&sky_params);
         }
+        post::Lens { tan: tan_half_fov, aspect, right, up, forward: fwd }
+    }
 
-        self.phases.mark(2);
-        // -- Block pass (depth test ON, draws over sky) --
+    fn draw_terrain(&mut self, frame: &Frame) -> Terrain {
+        let eye @ [cam_x, cam_y, cam_z] = frame.eye;
+        let [width, height] = frame.size;
+        let [fog_start, fog_end] = frame.fog;
+        let post::Lens { tan: tan_half_fov, aspect, right, up, forward: fwd } = frame.lens;
+        let sun = &frame.sun;
+        let now = frame.now;
         gl::enable(gl::GL_DEPTH_TEST);
         gl::depth_func(gl::GL_LESS);
         gl::disable(gl::GL_BLEND);
@@ -211,63 +270,7 @@ impl Renderer {
         let view = look_matrix(cam_x, cam_y, cam_z, self.yaw, self.pitch);
         let mvp = mat4_mul(&proj, &view);
 
-        // Debug: print first draw call info once
-        static mut DBG_ONCE: bool = true;
-        unsafe {
-            if DBG_ONCE {
-                DBG_ONCE = false;
-                anyos_std::println!(
-                    "forger: block_prog={} sky_prog={}",
-                    self.block_program,
-                    self.sky_program
-                );
-                anyos_std::println!(
-                    "forger: u_mvp={} a_pos={} a_uv={} a_light={}",
-                    self.u_mvp,
-                    self.a_position,
-                    self.a_texcoord,
-                    self.a_light
-                );
-                anyos_std::println!(
-                    "forger: mvp diag: {},{},{},{}",
-                    mvp[0] as i32,
-                    mvp[5] as i32,
-                    mvp[10] as i32,
-                    mvp[15] as i32
-                );
-                anyos_std::println!(
-                    "forger: cam=({},{},{}) fog_s={} fog_e={}",
-                    cam_x as i32,
-                    cam_y as i32,
-                    cam_z as i32,
-                    fog_start as i32,
-                    fog_end as i32
-                );
-                let mut total_verts = 0u32;
-                let mut drawn_chunks = 0u32;
-                for (&(cx, cz), chunk) in &self.chunk_vbos {
-                    let ccx = cx as f32 * 16.0 + 8.0;
-                    let ccz = cz as f32 * 16.0 + 8.0;
-                    let dx = ccx - cam_x;
-                    let dz = ccz - cam_z;
-                    let d = dx * dx + dz * dz;
-                    if d <= self.fog_distance * self.fog_distance {
-                        let (_, terrain) = chunk.ranges.draw(&mvp, Kind::Terrain, d < 900.0);
-                        let (_, water) = chunk.ranges.draw(&mvp, Kind::Water, false);
-                        total_verts += terrain + water;
-                        if terrain + water > 0 {
-                            drawn_chunks += 1;
-                        }
-                    }
-                }
-                anyos_std::println!(
-                    "forger: drawing {} chunks, {} verts (fog_dist={})",
-                    drawn_chunks,
-                    total_verts,
-                    self.fog_distance as i32
-                );
-            }
-        }
+        self.log_first_draw(eye, frame.fog, &mvp);
         gl::uniform_matrix4fv(self.u_mvp, false, &mvp);
         gl::uniform3f(
             self.u_fog_color,
@@ -279,10 +282,10 @@ impl Renderer {
         gl::uniform1f(self.u_fog_end, fog_end);
         gl::uniform1f(self.u_sun_brightness, sun.brightness);
         gl::uniform3f(self.u_block_sun_dir, sun.dir[0], sun.dir[1], sun.dir[2]);
-        gl::uniform_matrix4fv(self.u_light_mvp, false, &light_mvp);
-        let rich = self.post.is_some().then(|| self.set_rich_light(&sun, [cam_x, cam_y, cam_z], now));
+        gl::uniform_matrix4fv(self.u_light_mvp, false, &frame.light_mvp);
+        let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
-            eye: [cam_x, cam_y, cam_z],
+            eye,
             right,
             up,
             ahead: fwd,
@@ -298,6 +301,26 @@ impl Renderer {
             glows: self.traced.glows,
         });
         let traced = self.traced.light(self.block_program, view.as_ref(), width, height, now);
+        self.bind_terrain(eye, frame.shadows_ready);
+        self.phases.mark(3);
+        self.draw_chunk_group(cam_x, cam_z, &mvp, Kind::Terrain);
+        self.foliage.draw(&mvp, eye, |vbo, count| self.draw_triangles(vbo, 0, count));
+        self.phases.mark(11);
+        // The CPU rasterizer batches triangles across multiple workers.
+        // Complete the terrain pass before reading the lake bed underneath.
+        if traced.is_some() {
+            // Rays only know the exact blocks.
+            gl::uniform3f(gl::get_uniform_location(self.block_program, "uTracing"), 0.0, 0.0, 0.0);
+        }
+        self.look_beyond(eye, &mvp);
+        self.draw_distant(Kind::Terrain);
+        self.phases.mark(12);
+        gl::flush();
+        self.phases.mark(3);
+        Terrain { mvp, rich, view, traced }
+    }
+
+    fn bind_terrain(&self, eye: [f32; 3], shadows_ready: bool) {
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
             self.u_shadow_texel_size,
@@ -340,8 +363,6 @@ impl Renderer {
         }
         gl::active_texture(gl::GL_TEXTURE0);
 
-        let stride = (FLOATS_PER_VERTEX * 4) as i32;
-
         gl::enable_vertex_attrib_array(self.a_position as u32);
         gl::enable_vertex_attrib_array(self.a_texcoord as u32);
         gl::enable_vertex_attrib_array(self.a_light as u32);
@@ -351,28 +372,23 @@ impl Renderer {
         gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
         if self.layered {
             // Whole numbers for every scale the shader lays a material in.
-            let near = [cam_x, cam_y, cam_z].map(|v| gl::floor(v * 0.01) * 100.0);
+            let near = eye.map(|v| gl::floor(v * 0.01) * 100.0);
             gl::uniform3f(self.u_near, near[0], near[1], near[2]);
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
         let morph = gl::get_uniform_location(self.block_program, "uMorph");
         let near = far::morph(self.fog_distance);
         gl::uniform4f(morph, near[0], near[1], near[2], near[3]);
-        self.phases.mark(3);
-        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
-        self.foliage.draw(&mvp, [cam_x, cam_y, cam_z], |vbo, count| self.draw_triangles(vbo, 0, count, stride));
-        self.phases.mark(11);
-        // The CPU rasterizer batches triangles across multiple workers.
-        // Complete the terrain pass before reading the lake bed underneath.
-        if traced.is_some() {
-            // Rays only know the exact blocks.
-            gl::uniform3f(gl::get_uniform_location(self.block_program, "uTracing"), 0.0, 0.0, 0.0);
-        }
-        self.look_beyond([cam_x, cam_y, cam_z], &mvp);
-        self.draw_distant(stride, Kind::Terrain);
-        self.phases.mark(12);
-        gl::flush();
-        self.phases.mark(3);
+    }
+
+    fn draw_water(&mut self, frame: &Frame, terrain: &Terrain, mirrored: Option<f32>) {
+        let eye @ [cam_x, _, cam_z] = frame.eye;
+        let sun = &frame.sun;
+        let [fog_start, fog_end] = frame.fog;
+        let [width, height] = frame.size;
+        let right = frame.lens.right;
+        let mvp = &terrain.mvp;
+        let rich = terrain.rich;
         // Both the native driver and the CPU JIT run the water pass.
         // Each fragment reads immutable sky and terrain textures and blends
         // only its own destination pixel.
@@ -383,14 +399,14 @@ impl Renderer {
         gl::use_program(water.program);
         water
             .sky
-            .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
+            .set(sun, eye, frame.day, self.clouds);
         if let Some(((mirror, water), level)) = shown {
             mirror.show(water.program, level, right);
         } else if mirrors {
             self.surface.bind(water, cam_x, cam_z, self.atlas_tex);
-            gl::uniform1f(water.ray_shadows, if shadows_ready { 1.0 } else { 0.0 });
+            gl::uniform1f(water.ray_shadows, if frame.shadows_ready { 1.0 } else { 0.0 });
         }
-        gl::uniform_matrix4fv(water.mvp, false, &mvp);
+        gl::uniform_matrix4fv(water.mvp, false, mvp);
         gl::uniform1f(water.rise, self.rise);
         let swell = ([self.sea.phases[0], self.sea.phases[1], self.sea.phases[2], if self.shows_waves() { self.sea.force } else { 0.0 }], self.fog_distance - 20.0);
         gl::uniform4f(gl::get_uniform_location(water.program, "uSwell"), swell.0[0], swell.0[1], swell.0[2], swell.0[3]);
@@ -400,7 +416,7 @@ impl Renderer {
         gl::uniform2f(water.fog, air[0], air[1]);
         gl::uniform1f(water.brightness, sun.brightness * (0.5 + 0.5 * sun.direct));
         if self.traced.ready {
-            self.traced.wet(water.program, view.as_ref(), width, height);
+            self.traced.wet(water.program, terrain.view.as_ref(), width, height);
         }
         gl::blend_func_separate(
             gl::GL_SRC_ALPHA,
@@ -409,13 +425,13 @@ impl Renderer {
             gl::GL_ONE_MINUS_SRC_ALPHA,
         );
         gl::enable(gl::GL_BLEND);
-        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
-        self.draw_distant(stride, Kind::Water);
+        self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
+        self.draw_distant(Kind::Water);
         if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
             let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);
-            shore.begin(&shore::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], light, fog, now, clouds: self.clouds, rise: self.rise, swell }, &self.lamps);
+            shore.begin(&shore::Scene { mvp, eye, light, fog, now: frame.now, clouds: self.clouds, rise: self.rise, swell }, &self.lamps);
             gl::depth_func(gl::GL_LEQUAL);
-            self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
+            self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
             gl::depth_func(gl::GL_LESS);
         }
         if let Some(sheet) = self.ice.as_ref().filter(|_| self.frost > 0.0) {
@@ -424,8 +440,8 @@ impl Renderer {
                 None => ([sun.brightness * (0.5 + 0.5 * sun.direct); 3], sun.sky_horizon.map(|c| c * c), [1.0 / (fog_end * fog_end * 0.4), fog_end]),
             };
             sheet.begin(&ice::Scene {
-                mvp: &mvp,
-                eye: [cam_x, cam_y, cam_z],
+                mvp,
+                eye,
                 light,
                 sky,
                 sun: rich.map_or([0.0, 1.0, 0.0], |(dir, _, _)| dir),
@@ -438,13 +454,19 @@ impl Renderer {
                 plain: rich.is_none(),
             });
             gl::depth_func(gl::GL_LEQUAL);
-            self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
-            self.draw_distant(stride, Kind::Water);
+            self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
+            self.draw_distant(Kind::Water);
             gl::depth_func(gl::GL_LESS);
         }
         gl::disable(gl::GL_BLEND);
-        self.phases.mark(4);
-        if self.glass_in_view([cam_x, cam_y, cam_z], &mvp) {
+    }
+
+    fn draw_glass(&mut self, frame: &Frame, mvp: &Mat4) {
+        let eye @ [cam_x, _, cam_z] = frame.eye;
+        let sun = &frame.sun;
+        let [fog_start, fog_end] = frame.fog;
+        let post::Lens { right, up, .. } = frame.lens;
+        if self.glass_in_view(eye, mvp) {
             gl::flush();
             let behind = self.post.as_ref().map(|post| post.behind(self.sky_vbo));
             // The copy pass uses attributes of its own.
@@ -453,8 +475,8 @@ impl Renderer {
             }
             let glass = &self.glass;
             gl::use_program(glass.program);
-            glass.sky.set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
-            gl::uniform_matrix4fv(glass.mvp, false, &mvp);
+            glass.sky.set(sun, eye, frame.day, self.clouds);
+            gl::uniform_matrix4fv(glass.mvp, false, mvp);
             gl::uniform2f(glass.fog, fog_start, fog_end);
             gl::uniform1f(glass.brightness, sun.brightness);
             if let Some(behind) = behind {
@@ -468,8 +490,8 @@ impl Renderer {
             } else {
                 gl::enable(gl::GL_BLEND);
             }
-            self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Glass);
-            self.draw_distant(stride, Kind::Glass);
+            self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Glass);
+            self.draw_distant(Kind::Glass);
             gl::disable(gl::GL_BLEND);
         }
         gl::disable_vertex_attrib_array(self.a_position as u32);
@@ -477,28 +499,35 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_light as u32);
         gl::disable_vertex_attrib_array(self.a_normal as u32);
         gl::disable_vertex_attrib_array(self.a_translucency as u32);
-        self.phases.mark(5);
+    }
+
+    fn draw_particles(&mut self, frame: &Frame, mvp: &Mat4) {
+        let eye = frame.eye;
+        let sun = &frame.sun;
+        let post::Lens { right, up, .. } = frame.lens;
         let air = if self.post.is_some() { sun.sky_horizon.map(|c| c * c * 1.25 + 0.012) } else { sun.sky_horizon.map(|c| c * 0.95) };
         // Clouds of smoke keep some grey in a red evening.
         let grey = (air[0] + air[1] + air[2]) / 3.0;
         let air = air.map(|c| c * 0.4 + grey * 0.6);
-        self.smoke.draw(&mvp, [cam_x, cam_y, cam_z], right, up, air);
+        self.smoke.draw(mvp, eye, right, up, air);
         let rockets = self.fireworks.sparks.iter().map(|s| smoke::Disc { pos: s.pos, wide: s.size, high: s.size, light: s.color, dense: s.glow() });
-        self.smoke.also(rockets.collect(), &mvp, [cam_x, cam_y, cam_z], right, up, air);
-        self.smoke.also(self.spray.discs(), &mvp, [cam_x, cam_y, cam_z], right, up, air);
-        self.bubbles.draw(&mvp, [cam_x, cam_y, cam_z], right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
+        self.smoke.also(rockets.collect(), mvp, eye, right, up, air);
+        self.smoke.also(self.spray.discs(), mvp, eye, right, up, air);
+        self.bubbles.draw(mvp, eye, right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
         if self.weather.fall > 0.01 {
             // Drops take the light of the air around them.
             let color = if self.post.is_some() { sun.sky_horizon.map(|c| c * c * 1.2 + 0.012) } else { sun.sky_horizon };
-            let eye = [cam_x, cam_y, cam_z];
-            self.fall.draw(&self.weather, &fall::Scene { mvp: &mvp, eye, right, color, now });
+            self.fall.draw(&self.weather, &fall::Scene { mvp, eye, right, color, now: frame.now });
         }
-        self.phases.mark(6);
+    }
+
+    fn finish_frame(&self, frame: &Frame, terrain: &Terrain, window: [u32; 2]) {
         if let Some(post) = &self.post {
-            let lens = post::Lens { tan: tan_half_fov, aspect, right, up, forward: fwd };
-            let eye = [cam_x, cam_y, cam_z];
-            let mist = air::mist(day_progress, &self.weather);
-            let (dir, _, light) = rich.unwrap_or(([0.0, 1.0, 0.0], [0.0; 2], [[0.0; 3]; 5]));
+            let lens = &frame.lens;
+            let eye = frame.eye;
+            let sun = &frame.sun;
+            let mist = air::mist(frame.day, &self.weather);
+            let (dir, _, light) = terrain.rich.unwrap_or(([0.0, 1.0, 0.0], [0.0; 2], [[0.0; 3]; 5]));
             let haze = post::Haze {
                 place: eye,
                 eye: air::near_origin(eye),
@@ -509,19 +538,19 @@ impl Renderer {
                 under: self.under,
                 mask: self.mask,
                 faint: self.faint,
-                heats: air::heats(&self.fires, eye, &lens),
+                heats: air::heats(&self.fires, eye, lens),
                 pattern: self.clouds,
-                now,
+                now: frame.now,
             };
             // Traced light knows its corners, and how dark it is.
             let depths = post::Depths { ramps: self.focus.ramps(), blur: self.blur };
-            post.end(&lens, &sun, &haze, &depths, traced.map(|eyes| (self.white, eyes)), window, self.sky_vbo);
+            post.end(lens, sun, &haze, &depths, terrain.traced.map(|eyes| (self.white, eyes)), window, self.sky_vbo);
         }
     }
 
     /// Sun or moon, sky and haze in linear light.
     /// Returns what the distant land needs of it: direction, haze and light.
-    pub(super) fn set_rich_light(&self, sun: &SunState, eye: [f32; 3], now: u32) -> ([f32; 3], [f32; 2], [[f32; 3]; 5]) {
+    fn set_rich_light(&self, sun: &SunState, eye: [f32; 3], now: u32) -> RichLight {
         let square = |c: [f32; 3], k: f32| c.map(|v| v * v * k);
         let day = smoothstep(-0.05, 0.25, sun.elevation);
         let moon = 1.0 - smoothstep(-0.12, 0.02, sun.elevation);
@@ -570,164 +599,7 @@ impl Renderer {
     }
 
     /// A value of clear air on its way to that of thick fog.
-    pub(super) fn hidden(&self, clear: f32, thick: f32) -> f32 {
+    fn hidden(&self, clear: f32, thick: f32) -> f32 {
         clear + (thick - clear) * smoothstep(0.0, 0.5, self.mist)
-    }
-
-    pub(super) fn visible_chunk_delta(
-        &self,
-        cx: i32,
-        cz: i32,
-        cam_x: f32,
-        cam_z: f32,
-    ) -> Option<(f32, f32, f32)> {
-        let chunk_center_x = cx as f32 * 16.0 + 8.0;
-        let chunk_center_z = cz as f32 * 16.0 + 8.0;
-        let dx = chunk_center_x - cam_x;
-        let dz = chunk_center_z - cam_z;
-        let dist_sq = dx * dx + dz * dz;
-        if dist_sq > self.fog_distance * self.fog_distance {
-            None
-        } else {
-            Some((dx, dz, dist_sq))
-        }
-    }
-
-    pub(super) fn render_shadow_chunks(&self, light_mvp: &Mat4) {
-        gl::use_program(self.shadow_program);
-        gl::uniform_matrix4fv(self.u_shadow_pass_light_mvp, false, light_mvp);
-        gl::enable(gl::GL_DEPTH_TEST);
-        gl::depth_func(gl::GL_LESS);
-        gl::disable(gl::GL_BLEND);
-
-        gl::enable_vertex_attrib_array(self.a_shadow_position as u32);
-        let stride = (FLOATS_PER_VERTEX * 4) as i32;
-        for chunk in self.chunk_vbos.values() {
-            let (first, solid_count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false);
-            if solid_count == 0 {
-                continue;
-            }
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, chunk.vbo);
-            gl::vertex_attrib_pointer(
-                self.a_shadow_position as u32,
-                3,
-                gl::GL_FLOAT,
-                false,
-                stride,
-                0,
-            );
-            gl::draw_arrays(gl::GL_TRIANGLES, first as i32, solid_count as i32);
-        }
-        if !self.movers.vertices.is_empty() {
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
-            gl::vertex_attrib_pointer(self.a_shadow_position as u32, 3, gl::GL_FLOAT, false, stride, 0);
-            gl::draw_arrays(gl::GL_TRIANGLES, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32);
-        }
-        gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
-    }
-
-    /// Draw the land upside down for the nearest water in view and tell how
-    /// high that stands. Water at another height mirrors only the sky.
-    pub(super) fn mirror_land(&mut self, sun: &SunState, eye: [f32; 3], size: [u32; 2], light_mvp: &Mat4, shadows: bool) -> Option<f32> {
-        if !self.raytrace_enabled || self.post.is_none() || self.under || self.traced.on {
-            return None;
-        }
-        // Not at the start: small devices never need it. Not when water comes
-        // into view either, that would halt the game.
-        self.mirror.get_or_insert_with(mirror::with_water);
-        let mvp = mat4_mul(&perspective(self.fov, size[0] as f32 / size[1] as f32, post::NEAR, post::FAR), &look_matrix(eye[0], eye[1], eye[2], self.yaw, self.pitch));
-        let level = self.rise + self.chunk_vbos.iter()
-            .filter_map(|(key, c)| Some((self.visible_chunk_delta(key.0, key.1, eye[0], eye[2])?.2, c.ranges.water_level(&mvp)?)))
-            .min_by(|a, b| a.0.total_cmp(&b.0))?.1;
-        let steep = gl::sin(self.pitch) + gl::cos(self.pitch) * gl::tan(self.fov * gl::PI / 360.0);
-        let below = mirror::below(&mvp, level, steep).filter(|_| eye[1] > level + 0.1)?;
-        let (mut mirror, water) = self.mirror.take()?;
-        mirror.begin(&mirror::Scene {
-            mvp: &below,
-            light_mvp,
-            eye,
-            sun: sun.dir,
-            color: sun.color.map(|c| c * sun.visible_opacity),
-            bright: sun.brightness * (0.5 + 0.5 * sun.direct),
-            snow: self.weather.snow,
-            shadow: shadows.then(gl::shadow_get_texture),
-            atlas: self.atlas_tex,
-        }, size);
-        let stride = (FLOATS_PER_VERTEX * 4) as i32;
-        for (key, chunk) in &self.chunk_vbos {
-            if self.visible_chunk_delta(key.0, key.1, eye[0], eye[2]).is_some_and(|d| d.2 < mirror::REACH * mirror::REACH) {
-                let (first, count) = chunk.ranges.draw(&below, Kind::Terrain, false);
-                if count > 0 {
-                    mirror.draw(chunk.vbo, first as i32, count as i32, stride);
-                }
-            }
-        }
-        if !self.movers.vertices.is_empty() {
-            mirror.draw(self.movers_vbo, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32, stride);
-        }
-        mirror.end();
-        self.mirror = Some((mirror, water));
-        Some(level)
-    }
-
-    pub(super) fn glass_in_view(&self, eye: [f32; 3], mvp: &Mat4) -> bool {
-        let mut beyond = false;
-        if let Some(far) = self.far.as_ref().filter(|_| self.wide) {
-            far.draw(Kind::Glass, |_| {}, |_, _, _| beyond = true);
-        }
-        beyond || self.chunk_vbos.iter().any(|(&(cx, cz), chunk)| {
-            self.visible_chunk_delta(cx, cz, eye[0], eye[2]).is_some() && chunk.ranges.draw(mvp, Kind::Glass, false).1 > 0
-        })
-    }
-
-    pub(super) fn draw_chunk_group(&mut self, cam_x: f32, cam_z: f32, stride: i32, mvp: &Mat4, pass: Kind) {
-        for (&(cx, cz), chunk) in &self.chunk_vbos {
-            let Some((_, _, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
-                continue;
-            };
-            let (first, vert_count) = chunk.ranges.draw(mvp, pass, dist_sq < 900.0);
-            if vert_count == 0 {
-                continue;
-            }
-
-            self.draw_triangles(chunk.vbo, first as i32, vert_count as i32, stride);
-        }
-        if pass == Kind::Terrain && !self.movers.vertices.is_empty() {
-            self.phases.mark(11);
-            let count = self.movers.vertices.len() / FLOATS_PER_VERTEX;
-            // Unknown to the shader of the lower quality, which ignores it.
-            let still = gl::get_uniform_location(self.block_program, "uStill");
-            gl::uniform1f(still, 0.0);
-            self.draw_triangles(self.movers_vbo, 0, count as i32, stride);
-            gl::uniform1f(still, 1.0);
-            self.phases.mark(13);
-        }
-    }
-
-    /// Choose what is drawn of the world beyond the exact blocks.
-    pub(super) fn look_beyond(&mut self, eye: [f32; 3], mvp: &Mat4) {
-        let Some(mut far) = self.far.take() else { return };
-        if self.wide {
-            let shown = |cx, cz| self.chunk_vbos.contains_key(&(cx, cz)) && self.visible_chunk_delta(cx, cz, eye[0], eye[2]).is_some();
-            far.look(&far::View { mvp, eye, exact: self.fog_distance, shown: &shown });
-        }
-        self.far = Some(far);
-    }
-
-    pub(super) fn draw_distant(&self, stride: i32, kind: Kind) {
-        let Some(far) = self.far.as_ref().filter(|_| self.wide) else { return };
-        let morph = gl::get_uniform_location(self.block_program, "uMorph");
-        let level = |m: far::Morph| gl::uniform4f(morph, m[0], m[1], m[2], m[3]);
-        far.draw(kind, level, |vbo, first, count| self.draw_triangles(vbo, first as i32, count as i32, stride));
-    }
-
-    pub(super) fn draw_triangles(&self, vbo: u32, first: i32, count: i32, stride: i32) {
-        gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
-        gl::vertex_attrib_pointer(self.a_position as u32, 3, gl::GL_FLOAT, false, stride, 0);
-        gl::vertex_attrib_pointer(self.a_texcoord as u32, 2, gl::GL_FLOAT, false, stride, 12);
-        gl::vertex_attrib_pointer(self.a_light as u32, 1, gl::GL_FLOAT, false, stride, 20);
-        gl::vertex_attrib_pointer(self.a_normal as u32, 3, gl::GL_FLOAT, false, stride, 24);
-        gl::vertex_attrib_pointer(self.a_translucency as u32, 1, gl::GL_FLOAT, false, stride, 36);
-        gl::draw_arrays(gl::GL_TRIANGLES, first, count);
     }
 }

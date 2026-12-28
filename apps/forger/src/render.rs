@@ -14,6 +14,8 @@ use crate::mesh::ChunkMesh;
 
 #[path = "render/frame.rs"]
 mod frame;
+#[path = "render/chunks.rs"]
+mod chunks;
 #[path = "render/matrix.rs"]
 mod matrix;
 #[path = "render/program.rs"]
