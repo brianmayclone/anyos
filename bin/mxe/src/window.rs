@@ -118,10 +118,7 @@ fn picture(app: &App) -> Option<ui::Icon> {
         .or_else(|| symbol("package", ui::theme::colors().accent))
 }
 
-fn failure(v: &ui::View, reason: &str) {
-    anyos_std::println!("MXE_IMAGE_STOP {}", reason);
-    let c = ui::theme::colors();
-    page(v, symbol("alert-triangle", c.warning), t("Not installed"), t("Nothing was changed."));
+fn sentence(reason: &str) -> String {
     // What is behind the colon are technical words.
     let mut text = match reason.split_once(": ") {
         Some((what, why)) => anyos_std::format!("{}: {}", t(what), why),
@@ -131,7 +128,14 @@ fn failure(v: &ui::View, reason: &str) {
         first.make_ascii_uppercase();
     }
     text.push('.');
-    paragraph(v, &text, 124, c.text);
+    text
+}
+
+fn failure(v: &ui::View, reason: &str) {
+    anyos_std::println!("MXE_IMAGE_STOP {}", reason);
+    let c = ui::theme::colors();
+    page(v, symbol("alert-triangle", c.warning), t("Not installed"), t("Nothing was changed."));
+    paragraph(v, &sentence(reason), 124, c.text);
     button(v, t("Close"), 0, true, |_| ui::quit());
 }
 
@@ -206,6 +210,15 @@ fn start(view: u32, app: &str) {
 
 /// Tells that an application started from the desktop has stopped.
 pub fn stopped(bundle: &str, name: &str) {
+    tell(bundle, name, "The app has stopped with an error.", "Not every macOS app works in anyOS yet.");
+}
+
+/// Tells why an application was not started at all.
+pub fn refused(bundle: &str, name: &str, reason: &str) {
+    tell(bundle, name, "The app was not started.", reason);
+}
+
+fn tell(bundle: &str, name: &str, what: &str, reason: &str) {
     if !ui::init() {
         return;
     }
@@ -213,8 +226,9 @@ pub fn stopped(bundle: &str, name: &str) {
     let c = ui::theme::colors();
     let (win, v) = open(name);
     let icon = ui::Icon::load(&format!("{}/Icon.ico", bundle), 128).or_else(|| symbol("alert-triangle", c.warning));
-    page(&v, icon, name, t("The app has stopped with an error."));
-    paragraph(&v, t("Not every macOS app works in anyOS yet."), 124, c.text);
+    page(&v, icon, name, t(what));
+    let text = if reason.ends_with('.') { String::from(t(reason)) } else { sentence(reason) };
+    paragraph(&v, &text, 124, c.text);
     button(&v, t("Close"), 0, true, |_| ui::quit());
     win.on_close(|_| ui::quit());
     ui::steps::close_with_escape(&win);

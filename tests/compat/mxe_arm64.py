@@ -14,6 +14,7 @@ from overlay_files import inject_esp_kernel
 
 TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xmltree xpc watch events ports zones quick limit surfaces places arrange shapes pieces undo libs refusals confined".split()
 PLACE = "/Users/Shared/mxe-arm64"
+CACHE = "/Users/root/Library/Caches/org.anyos.mxe"
 WORDS = {"confined": " /Users/Shared/confined"}  # more on the command line
 
 
@@ -43,16 +44,25 @@ def main():
     names, errors = args.only or TESTS, {}
     args.persistent_overlay = True  # The results are read from the disk afterwards.
     with boot(args, disk, fresh=True, online=args.online) as guest:
+        guest.enter("export MXE_KEEP=1")  # has no effect
         for name in names:
             # The kernel logs every signal, which takes long.
             errors[name] = output(guest, f"mxe run {PLACE}/{name}{WORDS.get(name, '')}", f"{PLACE}/{name}.txt", 180)
+        # Once more: translated code stays in memory, no file of an earlier start is there.
+        for name in names[:3]:
+            errors[name] = errors[name] or output(guest, f"mxe run {PLACE}/{name}{WORDS.get(name, '')}", f"{PLACE}/{name}.txt", 180)
+        output(guest, f"ls -la {CACHE}", f"{PLACE}/kept.txt", 60)
         guest.command("sync", 60)
-    texts, failed = guest_files.read(disk, [f"{PLACE}/{name}.txt" for name in names]), []
+    texts, failed = guest_files.read(disk, [f"{PLACE}/{name}.txt" for name in (*names, "kept")]), []
     for name in names:
         good, shown = result(texts, f"{PLACE}/{name}.txt", errors[name])
         print("PASS" if good else "FAIL", name, shown, flush=True)
         if not good:
             failed.append(name)
+    kept = texts.get(f"{PLACE}/kept.txt")
+    check(kept is not None, "no list of the folder for the caches")
+    check(b".a64" not in kept and b".code" not in kept, f"translated code in a file: {kept!r}")
+    print("PASS translated code stays in memory", flush=True)
     check(not failed, f"failed: {', '.join(failed)}")
 
 

@@ -298,6 +298,20 @@ pub(super) fn protect_database() {
             }
         }
     }
+    let _ = keep_apart("/Users/Shared");
+}
+
+/// Everyone may put something into a shared folder, but only the owner may
+/// delete or rename it there, as in `/tmp` of other systems. Images create the
+/// folder without this. Rights that somebody chose stay.
+pub(crate) fn keep_apart(path: &str) -> Result<(), FsError> {
+    use crate::fs::permissions::posix;
+    let Ok(st) = vfs::lstat(path) else { return Ok(()) };
+    let open = st.mode == 0xFFF || st.mode == posix::encode(0o777, true);
+    if st.uid != 0 || !open || st.is_symlink || st.file_type != FileType::Directory {
+        return Ok(());
+    }
+    vfs::set_mode(path, posix::encode(0o1777, true))
 }
 
 /// The folders of accounts that come with an image belong to nobody and are

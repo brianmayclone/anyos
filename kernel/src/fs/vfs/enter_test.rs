@@ -85,6 +85,42 @@ fn homes() -> Result<bool, FsError> {
     Ok(right)
 }
 
+/// The folder that all accounts share: everybody adds something, nobody deletes
+/// or renames what belongs to others.
+fn shared(tid: u32) -> Result<bool, FsError> {
+    let mut right = true;
+    let sticky = posix::encode(0o1777, true);
+    for (name, uid, mode, after) in [
+        ("shared", 0, 0xFFF, sticky),
+        ("older", 0, posix::encode(0o777, true), sticky),
+        ("chosen", 0, 0xF11, 0xF11),
+        ("theirs", OWNER, 0xFFF, 0xFFF),
+    ] {
+        let path = format!("{MOUNT}/{name}");
+        mkdir(&path)?;
+        set_owner(&path, uid, uid)?;
+        set_mode(&path, mode)?;
+        for _ in 0..2 {
+            crate::task::users::keep_apart(&path)?;
+            let st = lstat(&path)?;
+            right &= (st.uid, st.mode) == (uid, after);
+        }
+    }
+    let [first, second, moved] = ["first", "second", "moved"].map(|name| format!("{MOUNT}/shared/{name}"));
+    scheduler::set_thread_identity(tid, OWNER, OWNER);
+    let added = opens(&first, CREATE).is_ok();
+    scheduler::set_thread_identity(tid, CALLER, CALLER);
+    right &= added
+        && opens(&second, CREATE).is_ok()
+        && matches!(delete(&first), Err(FsError::PermissionDenied))
+        && matches!(rename(&first, &moved), Err(FsError::PermissionDenied))
+        && matches!(rename(&second, &first), Err(FsError::PermissionDenied))
+        && rename(&second, &moved).is_ok()
+        && delete(&moved).is_ok();
+    scheduler::set_thread_identity(tid, 0, 0);
+    Ok(right)
+}
+
 /// A thread that ends without cleaning up gives its places back, and what it
 /// still does afterwards leaves those of others alone.
 fn places() -> bool {
@@ -178,8 +214,8 @@ fn volumes(tid: u32) -> Result<[bool; 4], FsError> {
 
 /// A folder that everybody shares. What native programs create there without
 /// naming rights can only be changed by its owner.
-fn shared(tid: u32) -> Result<bool, FsError> {
-    let (sticky, plain) = (folder("shared", posix::encode(0o1777, true))?, folder("plain", 0xFFF)?);
+fn shared_new(tid: u32) -> Result<bool, FsError> {
+    let (sticky, plain) = (folder("shared-new", posix::encode(0o1777, true))?, folder("plain", 0xFFF)?);
     let mut right = true;
     for (path, mode) in [(&sticky, 0xF11), (&plain, 0xFFF)] {
         scheduler::set_thread_identity(tid, OWNER, OWNER);
@@ -199,7 +235,7 @@ fn shared(tid: u32) -> Result<bool, FsError> {
     Ok(right)
 }
 
-fn run() -> Result<[bool; 19], FsError> {
+fn run() -> Result<[bool; 20], FsError> {
     let private = folder("private", 0xF00)?;
     let linux = folder("linux", posix::encode(0o700, true))?;
     let passage = folder("passage", posix::encode(0o711, true))?;
@@ -247,7 +283,7 @@ fn run() -> Result<[bool; 19], FsError> {
     scheduler::set_thread_identity(tid, 0, 0);
     let [a, b, c, d, e, f] = refused;
     let [g, h, i, j] = volumes(tid)?;
-    Ok([a, b, c, d, e, f, through, open_to_all, linked, missing, kernel, own, homes()?, places(), g, h, i, j, shared(tid)?])
+    Ok([a, b, c, d, e, f, through, open_to_all, linked, missing, kernel, own, homes()?, places(), g, h, i, j, shared_new(tid)?, shared(tid)?])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -271,6 +307,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "only the owner unmounts, the folder keeps its name",
         "where users may mount",
         "new files in a folder that everybody shares",
+        "a folder that all accounts share",
     ];
     match on_test_volume(run) {
         Some(Ok(checks)) => for (ok, name) in checks.into_iter().zip(names) { ctx.expect_true(ok, name); },
