@@ -694,3 +694,21 @@
     return vn_GetInstanceProcAddr(instance, pName);
  }
  
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -95,11 +95,12 @@
+ static void
+ vn_ring_store_tail(struct vn_ring *ring)
+ {
+-   /* the renderer is expected to load the tail with memory_order_acquire,
+-    * forming a release-acquire ordering
++   /* The status is read next. With memory_order_release the processor may do
++    * that first and see a renderer at work, which then goes to sleep without
++    * having seen the new tail.
+     */
+    return atomic_store_explicit(ring->shared.tail, ring->cur,
+-                                memory_order_release);
++                                memory_order_seq_cst);
+ }
+ 
+ uint32_t
