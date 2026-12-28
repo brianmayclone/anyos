@@ -218,8 +218,16 @@ from `6bd942b9b97b`. The VM used a 1920×1080 display and Venus on an RTX 5090.
 - Starting the executable separately about a minute after requesting offline Steam
   produced a game trace by 90 seconds. Steam reported no connection.
 
-Neither client test confirmed a game menu by 150 seconds. The tests captured
-no audio signal or Direct3D 9 frame rate. The game's renderer remains unknown.
+Neither client test confirmed a game menu by 150 seconds or captured an
+audio signal. We repeated the separate launch on 29 December with the same
+result. In the repeat, 15,081 of 43,815 cumulative samples for `AoK HD.exe`
+fell in `wxe-d3d9.dll`, confirming that the game executed code in that DLL.
+
+The live counter missed Direct3D 9 reports because it searched for `KB`
+after converting the text to lowercase. Recounting the complete lines gave
+49 intervals at 5.4–41.9 fps on 28 December and 48 at 6.2–38.4 fps on
+29 December. The reports carry no process ID, so we cannot assign these
+rates to the game.
 The earlier match, save and load results apply to the library launch.
 
 ## Back to the Future offline

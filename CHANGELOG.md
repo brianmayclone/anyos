@@ -48,7 +48,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The [Arma 2 report](docs/wxe/steam.md#arma-2-offline) now distinguishes a repeated offline launch failure from the earlier memory error. The game read address zero at the same instruction with both Direct3D 9 settings (#2454).
 
-- The [Age of Empires II HD test report](docs/wxe/steam.md#age-of-empires-ii-hd-offline) now distinguishes the earlier match launched from the Steam library from the offline tests that could not confirm a game menu.
+- The [Age of Empires II HD test report](docs/wxe/steam.md#age-of-empires-ii-hd-offline) distinguishes the earlier Steam library match from offline launches without a confirmed menu. A corrected count recovered Direct3D 9 measurements without process IDs (#2392).
 
 - The [Win64 Open dialog test](tests/compat/windows_apps.md) now checks the Text filter, selection of two files and stream access to the original single selection (#1219, #1243).
 
