@@ -1282,27 +1282,27 @@ anyOS uses two shared library formats. Both lie between 0x04000000 and 0x07FFFFF
 
 ### Library Overview
 
-| Library | Format | Base Address | Exports | Description |
-|---------|--------|-------------|---------|-------------|
-| **uisys** | DLIB | `0x04000000` | 80 | Legacy UI components (31 types, deprecated -- use libanyui) |
-| **libimage** | DLIB | `0x04100000` | 10 | Image/video decoding (BMP, PNG, JPEG, GIF, ICO, MJV) + scaling + BMP encoding + iconpack rendering |
-| **librender** | DLIB | `0x04300000` | 18 | 2D rendering primitives (shapes, gradients, anti-aliasing) |
-| **libcompositor** | DLIB | `0x04380000` | 16 | Window management IPC (SHM surfaces, event channels) |
-| **libanyui** | .so | -- | -- | anyui UI framework ([controls](libanyui/anyui-api.md), clipboard, theming, tooltips, dialogs, icons) |
-| **libfont** | .so | -- | -- | TrueType font rendering (gamma-corrected greyscale + LCD subpixel AA); font data served from fontd via SHM |
-| **libini** | .so | -- | 13 | INI/conf file parser (sections, typed values, iteration) |
-| **libgl** | .so | -- | -- | OpenGL ES, see [3D graphics](#3d-graphics) |
-| **libhttp** | .so | -- | -- | HTTP client |
-| **libm** | .so | -- | -- | Hardware-accelerated math (SSE2 + x87 FPU: sin, cos, sqrt, matrix ops) |
-| **libsvg** | .so | -- | -- | SVG rasterizer |
-| **libdb** | .so | -- | -- | Key-value database |
-| **libphysics** | .so | -- | -- | Physics engine |
-| **libzip** | .so | -- | -- | ZIP/TAR/GZIP archive handling |
-| **libvulkan** | .so | -- | -- | Vulkan for native programs |
-| **libcorevm** | .so | -- | -- | CoreVM x86 virtual machine engine |
-| **libc64** | static | -- | -- | 64-bit C standard library |
-| **libcxx** | static | -- | -- | C++20 standard library |
-| **libcxxabi** | static | -- | -- | C++ ABI runtime (exception handling, RTTI) |
+| Library | Format | Base Address | Description |
+|---------|--------|-------------|-------------|
+| **uisys** | DLIB | `0x04000000` | Legacy UI components (31 types, deprecated -- use libanyui) |
+| **libimage** | DLIB | `0x04100000` | Image/video decoding (BMP, PNG, JPEG, GIF, ICO, MJV) + scaling + BMP encoding + iconpack rendering |
+| **librender** | DLIB | `0x04300000` | 2D rendering primitives (shapes, gradients, anti-aliasing) |
+| **libcompositor** | DLIB | `0x04380000` | Window management IPC (SHM surfaces, event channels) |
+| **libanyui** | .so | -- | anyui UI framework ([controls](libanyui/anyui-api.md), clipboard, theming, tooltips, dialogs, icons) |
+| **libfont** | .so | -- | TrueType font rendering (gamma-corrected greyscale + LCD subpixel AA); font data served from fontd via SHM |
+| **libini** | .so | -- | INI/conf file parser (sections, typed values, iteration) |
+| **libgl** | .so | -- | OpenGL ES, see [3D graphics](#3d-graphics) |
+| **libhttp** | .so | -- | HTTP client |
+| **libm** | .so | -- | Hardware-accelerated math (SSE2 + x87 FPU: sin, cos, sqrt, matrix ops) |
+| **libsvg** | .so | -- | SVG rasterizer |
+| **libdb** | .so | -- | Key-value database |
+| **libphysics** | .so | -- | Physics engine |
+| **libzip** | .so | -- | ZIP/TAR/GZIP archive handling |
+| **libvulkan** | .so | -- | Vulkan for native programs |
+| **libcorevm** | .so | -- | CoreVM x86 virtual machine engine |
+| **libc64** | static | -- | 64-bit C standard library |
+| **libcxx** | static | -- | C++20 standard library |
+| **libcxxabi** | static | -- | C++ ABI runtime (exception handling, RTTI) |
 
 Most libraries are Rust crates that are built into the programs that use them. Some that
 several programs share:
@@ -1319,7 +1319,7 @@ helps to choose.
 
 ### uisys.dlib
 
-The main UI system DLIB provides 80 exported functions implementing 31 UI components:
+The UI system before libanyui. Its functions implement these components:
 - Inputs: Button, Toggle, Checkbox, Radio, Slider, Stepper, TextField, SearchField, TextArea
 - Layout: Sidebar, NavigationBar, Toolbar, TabBar, SegmentedControl, SplitView, ScrollView
 - Data: TableView, ContextMenu, Card, GroupBox, Badge, Tag, ProgressBar

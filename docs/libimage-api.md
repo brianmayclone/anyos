@@ -4,7 +4,7 @@ The **libimage** DLL is a shared library for decoding/encoding images and video 
 
 **DLL Address:** `0x04100000`
 **Version:** 1
-**Exports:** 11
+**Exports:** [list](../libs/libimage/src/exports.rs)
 **Client crate:** `libimage_client`
 
 ---

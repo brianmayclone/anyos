@@ -4,7 +4,7 @@ The **libfont** shared library provides TrueType font loading and text rendering
 
 **Format:** ELF64 shared object (.so), loaded on demand via `SYS_DLL_LOAD`
 **Load Address:** `0x05000000`
-**Exports:** 9
+**Exports:** [list](../libs/libfont/exports.def)
 **Client crate:** `libfont_client` (uses `dynlink::dl_open` / `dl_sym`)
 
 ## fontd — Font Server Architecture

@@ -3,7 +3,7 @@
 The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. When a compatible GPU is detected (VMware SVGA II or VirtIO GPU with virgl), libgl loads the appropriate userspace driver for hardware-accelerated 3D. Otherwise, it falls back to the built-in software rasterizer, producing an ARGB framebuffer that can be displayed on any anyOS surface (e.g. anyui Canvas).
 
 **Format:** ELF64 shared object (.so), loaded via `dl_open("/Libraries/libgl.so")`
-**Exports:** 144
+**Exports:** [list](../libs/libgl/exports.def)
 **Client crate:** `libgl_client` (uses `dynlink::dl_open` / `dl_sym`)
 **API level:** OpenGL ES 2.0 (Phase 1 subset)
 **Shader execution:** JIT-compiled x86_64 SSE (primary) with IR interpreter fallback
@@ -1178,14 +1178,14 @@ libgl.so
 
 ### Driver API
 
-Each `.drv` exports 21 `extern "C"` symbols covering lifecycle, resource management, shaders, render state, uniforms, drawing, and sync/present. See `docs/superpowers/specs/2026-03-13-gpu-driver-hal-design.md` for the full driver API reference.
+Each `.drv` exports `extern "C"` symbols covering lifecycle, resource management, shaders, render state, uniforms, drawing, and sync/present. `GpuDrv` in [`libs/libgpu`](../libs/libgpu/src/lib.rs) lists them.
 
 ### Driver Location
 
 Drivers are installed to `sysroot/System/Drivers/gpu/`:
 - `svga3d.drv` — VMware SVGA II 3D backend (`drivers/gpu/svga3d/`)
 - `virgl.drv` — VirtIO GPU virgl backend (`drivers/gpu/virgl/`)
-- `vulkan.drv` — Vulkan, off by default (`drivers/gpu/vulkan/`), see [graphics-api.md](graphics-api.md#libgl-over-vulkan)
+- `vulkan.drv` — Vulkan, used when a graphics card does the work (`drivers/gpu/vulkan/`), see [graphics-api.md](graphics-api.md#libgl-over-vulkan)
 
 ### Kernel Syscalls
 

@@ -4,7 +4,7 @@ The **libcompositor** DLL provides IPC-based window management for GUI applicati
 
 **DLL Address:** `0x04380000`
 **Version:** 1
-**Exports:** 28
+**Exports:** [list](../libs/libcompositor/src/exports.rs)
 **Client crate:** `libcompositor_client`
 
 ---
