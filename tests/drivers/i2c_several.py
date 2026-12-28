@@ -125,16 +125,20 @@ def run(args, work, stack):
         found = log.read_bytes().count(b'I2C-HID touchpad initialized')
         check(found == 2, f'{found} of 2 touchpads work')
         print('PASS both touchpads next to a silent device', flush=True)
-        away = ('touch 500 500', 'move 2000 2000', 'lift')
         back = ('touch 3900 3900', 'move -3600 -3600', 'lift') * 4
         order(controls[0], *back)
         home = corner(guest, 'home')
         for i, control in enumerate(controls):
-            order(control, *away)
+            # Keep ID 1 down throughout. Both jumps are away from the corner.
+            order(control, 'touch 100 100', 'palm 1100 1100')
+            check(corner(guest, 'palm') == home, f'touchpad {i} followed a palm')
+            order(control, 'touch 2100 2100')
+            check(corner(guest, 'resume') == home, f'touchpad {i} reused a stale origin')
+            order(control, 'move 1800 1800', 'lift')
             check(corner(guest, 'away') != home, f'touchpad {i} does not move the pointer')
             order(control, *back)
             check(corner(guest, 'back') == home, f'touchpad {i} does not move the pointer back')
-        print('PASS each of them moves the pointer', flush=True)
+        print('PASS both ignore a palm, resume without a jump and move the pointer', flush=True)
         check(b'panic' not in log.read_bytes().lower(), 'panic')
     errors = guest_diagnostics(log.read_bytes())
     check(not errors, str(errors))

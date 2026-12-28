@@ -11,7 +11,7 @@ The devices are PCI functions served over the vfio-user protocol. The controller
 follows the public DesignWare register layout and has a shared interrupt pin.
 The second function has no registers, its pin is the line of the touchpad.
 The control port takes lines such as "touch 1000 1000", "move 200 50" (in
-steps), "press", "release", "lift", "fail 1" (transfers without an answer) and
+steps), "palm 2000 2000" (tip without confidence), "press", "release", "lift", "fail 1" (transfers without an answer) and
 "slow 100" (milliseconds for the next read). It proves nothing about real hardware.
 """
 import argparse
@@ -86,11 +86,11 @@ class Pad:
             return bytes(size)
         return self.queue.pop(0).ljust(size, b"\0")
 
-    def finger(self):
+    def finger(self, confident=True):
         if not self.precision:
             log("pad has no precision mode, nothing sent")
             return
-        bits = (3 if self.down else 0) | 1 << 2
+        bits = (1 | int(confident) << 1 if self.down else 0) | 1 << 2
         one = struct.pack("<BHH", bits, self.x & 0xFFF, self.y & 0xFFF)
         body = bytes([4]) + one + bytes(5) + bytes([int(self.down) | int(self.button) << 4])
         self.queue.append(struct.pack("<H", len(body) + 2) + body)
@@ -98,10 +98,10 @@ class Pad:
     def order(self, words):
         name, *rest = words
         numbers = [int(w) for w in rest]
-        if name == "touch":
+        if name in ("touch", "palm"):
             self.x, self.y = numbers
             self.down = True
-            self.finger()
+            self.finger(confident=name == "touch")
         elif name == "move":
             for _ in range(20):
                 self.x += numbers[0] // 20
