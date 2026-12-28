@@ -372,7 +372,7 @@ fn terrain_ranges_trim_only_clipped_layers_and_never_draw_water_as_solid() {
     chunk.set(8, 67, 8, block::WATER);
     scene.chunks.insert((0, 0), chunk);
     let mesh = mesh::build_chunk_mesh(&scene, 0, 0);
-    let draw = |y, water: bool| mesh.ranges.draw(&camera(y), if water { mesh::Kind::Water } else { mesh::Kind::Terrain }, false);
+    let draw = |y, water: bool| mesh.ranges.draw(&camera(y), if water { mesh::Kind::Water } else { mesh::Kind::Terrain }, false, 0.0);
     assert_eq!(draw(4., false), (0, 36));
     assert_eq!(draw(35., false), (36, 36));
     assert_eq!(draw(67., false), (72, 36));
@@ -384,6 +384,19 @@ fn terrain_ranges_trim_only_clipped_layers_and_never_draw_water_as_solid() {
     assert_eq!(draw(73., false), (0, 0));
     assert_eq!(draw(67., true), (108, 6));
     assert_eq!(draw(35., true), (0, 0));
+
+    // The basin stays put at high water. From below its rim the river
+    // can still reflect the land, even in the same chunk.
+    let river = world::SEA_LEVEL;
+    scene.chunks.get_mut(&(0, 0)).unwrap().set(6, river as usize, 8, block::WATER);
+    let mesh = mesh::build_chunk_mesh(&scene, 0, 0);
+    let level = |eye| mesh.ranges.water_level(&camera(67.), 0.75, eye);
+    assert_eq!(level(70.), Some(68.));
+    assert_eq!(level(67.), Some(river as f32 + 1.75));
+    assert_eq!(level(65.8), None);
+    assert_eq!(mesh.ranges.draw(&camera(67.), mesh::Kind::Water, false, 0.75), (108, 12));
+    assert_eq!(mesh.ranges.draw(&camera(69.5), mesh::Kind::Water, false, 0.75), (108, 12));
+    assert_eq!(mesh.ranges.draw(&camera(69.5), mesh::Kind::Water, false, 0.0), (114, 6));
 }
 
 #[test]
@@ -432,8 +445,8 @@ fn showcase_visibility_compares_the_same_mesh_and_camera() {
                     mesh.detail_vertex_count
                 };
         }
-        let (first, solid) = mesh.ranges.draw(&mvp, mesh::Kind::Terrain, include_grass);
-        let (start, water) = mesh.ranges.draw(&mvp, mesh::Kind::Water, false);
+        let (first, solid) = mesh.ranges.draw(&mvp, mesh::Kind::Terrain, include_grass, 0.0);
+        let (start, water) = mesh.ranges.draw(&mvp, mesh::Kind::Water, false, 0.0);
         assert!(first + solid <= mesh.solid_vertex_count);
         if water != 0 {
             assert_eq!(start, mesh.solid_vertex_count);

@@ -159,7 +159,7 @@ impl Renderer {
                     self.shade.drew(now, cost, shadow_target, shadow_radius, light_mvp);
                     if let Some(tint) = &mut self.tint {
                         let panes: alloc::vec::Vec<_> = self.chunk_vbos.values()
-                            .map(|chunk| (chunk.vbo, chunk.ranges.draw(&light_mvp, Kind::Glass, false)))
+                            .map(|chunk| (chunk.vbo, chunk.ranges.draw(&light_mvp, Kind::Glass, false, self.rise)))
                             .filter(|(_, (_, count))| *count > 0)
                             .map(|(vbo, (first, count))| (vbo, first as usize, count as usize))
                             .collect();

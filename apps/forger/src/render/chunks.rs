@@ -53,8 +53,8 @@ impl Renderer {
                     let dz = ccz - cam_z;
                     let d = dx * dx + dz * dz;
                     if d <= self.fog_distance * self.fog_distance {
-                        let (_, terrain) = chunk.ranges.draw(mvp, Kind::Terrain, d < 900.0);
-                        let (_, water) = chunk.ranges.draw(mvp, Kind::Water, false);
+                        let (_, terrain) = chunk.ranges.draw(mvp, Kind::Terrain, d < 900.0, self.rise);
+                        let (_, water) = chunk.ranges.draw(mvp, Kind::Water, false, self.rise);
                         total_verts += terrain + water;
                         if terrain + water > 0 {
                             drawn_chunks += 1;
@@ -99,7 +99,7 @@ impl Renderer {
 
         gl::enable_vertex_attrib_array(self.a_shadow_position as u32);
         for chunk in self.chunk_vbos.values() {
-            let (first, solid_count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false);
+            let (first, solid_count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false, self.rise);
             if solid_count == 0 {
                 continue;
             }
@@ -132,11 +132,11 @@ impl Renderer {
         // into view either, that would halt the game.
         self.mirror.get_or_insert_with(mirror::with_water);
         let mvp = mat4_mul(&perspective(self.fov, size[0] as f32 / size[1] as f32, post::NEAR, post::FAR), &look_matrix(eye[0], eye[1], eye[2], self.yaw, self.pitch));
-        let level = self.rise + self.chunk_vbos.iter()
-            .filter_map(|(key, c)| Some((self.visible_chunk_delta(key.0, key.1, eye[0], eye[2])?.2, c.ranges.water_level(&mvp)?)))
+        let level = self.chunk_vbos.iter()
+            .filter_map(|(key, c)| Some((self.visible_chunk_delta(key.0, key.1, eye[0], eye[2])?.2, c.ranges.water_level(&mvp, self.rise, eye[1])?)))
             .min_by(|a, b| a.0.total_cmp(&b.0))?.1;
         let steep = gl::sin(self.pitch) + gl::cos(self.pitch) * gl::tan(self.fov * gl::PI / 360.0);
-        let below = mirror::below(&mvp, level, steep).filter(|_| eye[1] > level + 0.1)?;
+        let below = mirror::below(&mvp, level, steep)?;
         let (mut mirror, water) = self.mirror.take()?;
         mirror.begin(&mirror::Scene {
             mvp: &below,
@@ -151,7 +151,7 @@ impl Renderer {
         }, size);
         for (key, chunk) in &self.chunk_vbos {
             if self.visible_chunk_delta(key.0, key.1, eye[0], eye[2]).is_some_and(|d| d.2 < mirror::REACH * mirror::REACH) {
-                let (first, count) = chunk.ranges.draw(&below, Kind::Terrain, false);
+                let (first, count) = chunk.ranges.draw(&below, Kind::Terrain, false, self.rise);
                 if count > 0 {
                     mirror.draw(chunk.vbo, first as i32, count as i32, STRIDE);
                 }
@@ -171,7 +171,7 @@ impl Renderer {
             far.draw(Kind::Glass, |_| {}, |_, _, _| beyond = true);
         }
         beyond || self.chunk_vbos.iter().any(|(&(cx, cz), chunk)| {
-            self.visible_chunk_delta(cx, cz, eye[0], eye[2]).is_some() && chunk.ranges.draw(mvp, Kind::Glass, false).1 > 0
+            self.visible_chunk_delta(cx, cz, eye[0], eye[2]).is_some() && chunk.ranges.draw(mvp, Kind::Glass, false, self.rise).1 > 0
         })
     }
 
@@ -180,7 +180,7 @@ impl Renderer {
             let Some((_, _, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
                 continue;
             };
-            let (first, vert_count) = chunk.ranges.draw(mvp, pass, dist_sq < 900.0);
+            let (first, vert_count) = chunk.ranges.draw(mvp, pass, dist_sq < 900.0, self.rise);
             if vert_count == 0 {
                 continue;
             }
