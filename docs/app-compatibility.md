@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**681 app and platform combinations** · 234 Linux · 83 Windows · 328 Android · 36 macOS
+**682 app and platform combinations** · 234 Linux · 83 Windows · 329 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -407,7 +407,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. Moving also works through the graphics interface of anyOS with a virtual card. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 | [Binary Eye 1.77.1](axe/apps.md) | Android · AXE | ? | ✓ | Read a QR code from the camera after anyOS had asked, and showed its text. |
-| [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. |
+| [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ✓ | ✗ | Earlier test on anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. With no camera attached, the main activity exited without showing a window. The cause is unknown. |
 | [MuPDF viewer 1.28.5a](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ✓ | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
 | [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
@@ -437,7 +437,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ✓ | ✓ | Played a live video with picture and used its controls. |
-| [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered an event with a title, the month shows it. |
+| [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ✓ | ✓ | Earlier test — Entered an event with a title, the month shows it. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Switched from December 2026 to January 2027 and back. Reopened and removed the app. No events were created in this run. |
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |
@@ -449,6 +449,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Immich 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Flutter. Opened the settings. It needs an own server. |
 | [Tusky 33.1](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
 | [Dolphin Emulator 2603a](axe/apps.md) | Android · AXE | ? | ✗ | Ended at start on a processor with AVX-512, which anyOS did not offer to programs then. Not tried again since anyOS offers it. |
+| [Doodle Dudette 1.0.8](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Colored a flower red in landscape mode. Reopened and removed the app. Undo was not tested. |
 | [Droid-ify 0.7.8](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | [K-9 Mail 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to adding an account. No account was added. |
 | [Jellyfin 2.7.3](axe/apps.md) | Android · AXE | ? | ? | Opened the search for servers. It needs an own server. |
@@ -536,7 +537,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | [F-Droid 2.1.0-alpha1](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
-| [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ? | ✓ | Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
+| [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ✓ | ✓ | Earlier test — Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Denied access to photos and videos twice. The gallery remained empty. Reopened and removed the app. Viewing and zooming were not tested in this run. |
 | [Godot Editor 3 3.6.3.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project, opened it in the editor and added a 3D scene. |
 | [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |
