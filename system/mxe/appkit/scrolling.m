@@ -59,14 +59,25 @@ static CGFloat needed(CGFloat from, CGFloat length, CGFloat at, CGFloat room) {
 NUMBERED(NSInteger, scrollerKnobStyle, setScrollerKnobStyle, numberWithInteger, integerValue, 0)
 @end
 
-// Scrollers lie above what is shown, so only a border takes room.
+// Only legacy scrollers reserve space inside the border.
 static CGFloat border(NSUInteger b) { return b == 0 ? 0 : b == 3 ? 2 : 1; }
 static NSSize wider(NSSize s, CGFloat by) { return NSMakeSize(fmax(0, s.width + 2 * by), fmax(0, s.height + 2 * by)); }
+static NSSize scrollSize(NSSize s, Class h, Class v, NSUInteger b, NSControlSize c, NSScrollerStyle style, CGFloat sign) {
+  if (style == NSScrollerStyleLegacy) {
+    if (v) s.width += sign * [v scrollerWidthForControlSize:c scrollerStyle:style];
+    if (h) s.height += sign * [h scrollerWidthForControlSize:c scrollerStyle:style];
+  }
+  return wider(s, sign * border(b));
+}
 @implementation NSScrollView (NSScrollSizes)
 + (NSSize)contentSizeForFrameSize:(NSSize)s hasHorizontalScroller:(BOOL)h hasVerticalScroller:(BOOL)v borderType:(NSUInteger)b { return wider(s, -border(b)); }
 + (NSSize)frameSizeForContentSize:(NSSize)s hasHorizontalScroller:(BOOL)h hasVerticalScroller:(BOOL)v borderType:(NSUInteger)b { return wider(s, border(b)); }
-+ (NSSize)contentSizeForFrameSize:(NSSize)s horizontalScrollerClass:(Class)h verticalScrollerClass:(Class)v borderType:(NSUInteger)b controlSize:(NSControlSize)c scrollerStyle:(NSScrollerStyle)t { return wider(s, -border(b)); }
-+ (NSSize)frameSizeForContentSize:(NSSize)s horizontalScrollerClass:(Class)h verticalScrollerClass:(Class)v borderType:(NSUInteger)b controlSize:(NSControlSize)c scrollerStyle:(NSScrollerStyle)t { return wider(s, border(b)); }
++ (NSSize)contentSizeForFrameSize:(NSSize)s horizontalScrollerClass:(Class)h verticalScrollerClass:(Class)v borderType:(NSUInteger)b controlSize:(NSControlSize)c scrollerStyle:(NSScrollerStyle)t {
+  return scrollSize(s, h, v, b, c, t, -1);
+}
++ (NSSize)frameSizeForContentSize:(NSSize)s horizontalScrollerClass:(Class)h verticalScrollerClass:(Class)v borderType:(NSUInteger)b controlSize:(NSControlSize)c scrollerStyle:(NSScrollerStyle)t {
+  return scrollSize(s, h, v, b, c, t, 1);
+}
 @end
 @implementation NSScroller (NSScrollerWidth)
 + (CGFloat)scrollerWidthForControlSize:(NSControlSize)s { return [NSScroller scrollerWidth]; }

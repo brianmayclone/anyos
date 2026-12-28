@@ -15,6 +15,7 @@
 
 @interface ProbeWheel : NSEvent
 @property CGFloat dx, dy;
+@property BOOL precise;
 @end
 @implementation ProbeWheel
 - (NSEventType)type { return NSEventTypeScrollWheel; }
@@ -22,7 +23,7 @@
 - (CGFloat)scrollingDeltaY { return _dy; }
 - (CGFloat)deltaX { return _dx; }
 - (CGFloat)deltaY { return _dy; }
-- (BOOL)hasPreciseScrollingDeltas { return NO; }
+- (BOOL)hasPreciseScrollingDeltas { return _precise; }
 @end
 
 static BOOL wheel(void) {
@@ -44,6 +45,16 @@ static BOOL wheel(void) {
     NSPoint vertical = clip.bounds.origin;
     fprintf(stderr, "wheel start (%.1f,%.1f), right (%.1f,%.1f), back (%.1f,%.1f), vertical (%.1f,%.1f)\n",
             start.x, start.y, right.x, right.y, back.x, back.y, vertical.x, vertical.y);
+    event.precise = YES;
+    event.dx = -3;
+    event.dy = 2;
+    [clip scrollWheel:event];
+    NSPoint diagonal = clip.bounds.origin;
+    if (diagonal.x != vertical.x + 3 || diagonal.y != vertical.y + 2) return NO;
+    event.dx = -1000;
+    event.dy = 0;
+    [clip scrollWheel:event];
+    if (clip.bounds.origin.x != 480 || clip.bounds.origin.y != diagonal.y) return NO;
     return right.x > start.x && right.y == start.y && NSEqualPoints(back, start) &&
         vertical.x == back.x && vertical.y != back.y;
 }
