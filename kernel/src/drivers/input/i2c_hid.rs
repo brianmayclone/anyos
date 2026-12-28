@@ -8,7 +8,7 @@ mod amd_platform;
 mod designware;
 mod event;
 mod lpss;
-mod window;
+pub(crate) mod window;
 pub(crate) mod gpio;
 use super::pointer::{precision, Kind, Pointer};
 use crate::arch::x86::{ioapic, pad_aml, pit};
@@ -212,7 +212,7 @@ impl designware::Registers for Controller {
 
 /// Start addresses of all memory registers and bridge windows, and the last
 /// page of each window
-fn used_addresses() -> Vec<u64> {
+pub(crate) fn used_addresses() -> Vec<u64> {
     let mut used = Vec::new();
     for d in pci::devices() {
         let read = |off| pci::pci_config_read32(d.bus, d.device, d.function, off);
@@ -565,7 +565,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
     };
     crate::serial_verbose_println!("I2C-HID: reading HID descriptor");
     let mut hid = [0u8; 30];
-    transfer(&t.descriptor.to_le_bytes(), &mut hid)?;
+    event::waking(|| transfer(&t.descriptor.to_le_bytes(), &mut hid), || sleep(1))?;
     let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
     let rd_len = usize::from(word(4));
     let input_len = usize::from(word(10));
@@ -597,6 +597,12 @@ fn run(t: pad_aml::Device) -> Option<()> {
     result
 }
 
+const ELAN: u16 = 0x04f3;
+/// Unusable answers in a row before the interrupt counts as broken
+const BAD: u32 = 16;
+/// Longest pause between two reports of a finger that stays down
+const PAUSE_MS: u64 = 100;
+
 fn run_device(
     line: &mut InputLine,
     hid: &[u8; 30],
@@ -609,16 +615,31 @@ fn run_device(
     let command = word(16);
     let [lo, hi] = command.to_le_bytes();
     crate::serial_verbose_println!("I2C-HID: powering on and resetting");
-    transfer(&[lo, hi, 0, 8], &mut [])?; // SET_POWER
-    sleep(20);
-    transfer(&[lo, hi, 0, 1], &mut [])?; // RESET
+    // Like Linux i2c-hid: up to four tries, 60 ms after power on. Several
+    // devices ignore a reset that comes earlier.
+    let mut accepted = false;
+    for _ in 0..4 {
+        if event::waking(|| transfer(&[lo, hi, 0, 8], &mut []), || sleep(1)).is_some() {
+            sleep(60);
+            if transfer(&[lo, hi, 0, 1], &mut []).is_some() {
+                accepted = true;
+                break;
+            }
+        }
+        sleep(20);
+    }
+    if !accepted {
+        crate::serial_println!("I2C-HID: the touchpad refuses power on or reset");
+        return None;
+    }
     if matches!(line, InputLine::Poll(_)) {
         sleep(100);
     }
     line.arm();
     let mut input = alloc::vec![0u8;input_len];
     let mut reset = false;
-    for _ in 0..250 {
+    // At least a second, as Linux waits
+    for _ in 0..500 {
         if line.take()? {
             // An interrupt-driven input read has no register-write prefix.
             let answer = transfer(&[], &mut input);
@@ -631,8 +652,8 @@ fn run_device(
                 }
                 continue;
             }
-            answer?;
-            if event::input(&input)? == event::Input::Reset {
+            // A failed read or an old report does not end the wait.
+            if answer.is_some() && event::input(&input) == Some(event::Input::Reset) {
                 reset = true;
                 break;
             }
@@ -644,31 +665,62 @@ fn run_device(
         // The touchpad may be ready and only its line silent. It then answers
         // a read, and works without the line.
         line.mask();
-        if transfer(&[], &mut input).is_some() && event::input(&input) == Some(event::Input::Reset) {
-            crate::serial_println!("I2C-HID: the interrupt stays silent, polling the touchpad");
-            *line = InputLine::Poll(event::Interval::new());
+        if transfer(&[], &mut input).is_some()
+            && matches!(event::input(&input), Some(event::Input::Reset | event::Input::Nothing))
+        {
             reset = true;
         }
+        crate::serial_println!("I2C-HID: the interrupt stays silent, polling the touchpad");
+        *line = InputLine::Poll(event::Interval::new());
     }
     if !reset {
-        crate::serial_verbose_println!("I2C-HID: reset timed out");
-        return None;
+        // Linux goes on as well. The next transfer shows whether it is there.
+        crate::serial_println!("I2C-HID: the touchpad does not confirm its reset");
+    }
+    // Some fall asleep after a reset. Those of ELAN must not be told again.
+    if word(20) != ELAN {
+        let _ = transfer(&[lo, hi, 0, 8], &mut []);
     }
     crate::serial_verbose_println!("I2C-HID: checking touchpad report descriptor");
     let mut report = alloc::vec![0u8;rd_len];
-    transfer(&word(6).to_le_bytes(), &mut report)?;
-    let mut pointer = Pointer::parse(&report)?;
-    if pointer.kind != Kind::Touchpad || pointer.bytes() + 2 > input_len {
+    // A touchpad that is still busy with its reset may refuse this once.
+    if event::waking(|| transfer(&word(6).to_le_bytes(), &mut report), || sleep(100)).is_none() {
+        crate::serial_println!("I2C-HID: report descriptor of {} bytes cannot be read", rd_len);
         return None;
     }
-    let mut command_buf = [0u8; 11];
-    let feature = if let Some(id) = pointer.mode_id {
-        let command = precision::set_mode(command, word(18), id, &mut command_buf)?;
-        transfer(command, &mut [])?;
+    let known = Pointer::parse(&report)
+        .filter(|p| p.kind == Kind::Touchpad && p.bytes() + 2 <= input_len);
+    let Some(mut pointer) = known else {
+        crate::serial_println!("I2C-HID: {:04x}:{:04x} sends reports of an unknown kind ({} bytes)",
+            word(20), word(22), rd_len);
+        // It describes the model, nothing about its owner.
+        for (i, line) in report.chunks(32).enumerate() {
+            let mut hex = alloc::string::String::new();
+            for byte in line {
+                let _ = core::fmt::Write::write_fmt(&mut hex, format_args!("{:02x}", byte));
+            }
+            crate::serial_println!("HID descriptor {:03x}: {}", 32 * i, hex);
+        }
+        return None;
+    };
+    let mut command_buf = [0u8; 14];
+    let feature = if let Some(mode) = pointer.mode {
+        let command = precision::set_mode(command, word(18), mode, &mut command_buf)?;
+        if transfer(command, &mut []).is_none() {
+            // Linux goes on as well: it may have switched all the same.
+            crate::serial_println!("I2C-HID: the touchpad refuses its mode");
+        }
         Some(command)
     } else {
         None
     };
+    // Fingers and buttons are on after a reset, so a refusal does no harm.
+    for (id, value, len) in pointer.switches.iter().filter_map(|s| s.data()) {
+        let mut buf = [0u8; 14];
+        if let Some(command) = precision::set_mode(command, word(18), (id, &value[..len]), &mut buf) {
+            let _ = transfer(command, &mut []);
+        }
+    }
     ONLINE.store(true, Ordering::Release);
     SERVED.store(true, Ordering::Release);
     if let Some(pci) = pci_device {
@@ -678,6 +730,7 @@ fn run_device(
     let mut buttons = 0;
     let mut errors = 0;
     let mut burst = 0;
+    let mut last = 0;
     line.arm();
     loop {
         if HOLD.load(Ordering::Acquire) {
@@ -708,20 +761,36 @@ fn run_device(
         match event::input(&input) {
             Some(event::Input::Report(data)) => {
                 errors = 0;
+                // The touchpad reports a finger all the time. After a pause it
+                // was lifted, even if that report is missing.
+                let now = pit::real_ms_since_boot();
+                if now.wrapping_sub(last) > PAUSE_MS {
+                    pointer.reset_motion();
+                }
+                last = now;
                 let screen = super::vmmouse::get_screen_size_pub();
                 if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
                     MOVED.store(true, Ordering::Relaxed);
                     super::mouse::inject_relative(dx, dy, dz, b, &mut buttons);
                 }
             }
+            Some(event::Input::Nothing) => {}
             event => {
                 // Spurious IRQs and device resets must not leave the click
                 // latched. Bound consecutive bad frames on a stuck IRQ.
                 pointer.reset_motion();
                 super::mouse::inject_relative(0, 0, 0, 0, &mut buttons);
                 errors += 1;
-                if errors >= 4 {
-                    break;
+                if errors >= BAD {
+                    if matches!(line, InputLine::Poll(_)) {
+                        break;
+                    }
+                    // Asking regularly works without a usable interrupt.
+                    crate::serial_println!("I2C-HID: the interrupt is unreliable, polling the touchpad");
+                    line.mask();
+                    *line = InputLine::Poll(event::Interval::new());
+                    errors = 0;
+                    continue;
                 }
                 if event == Some(event::Input::Reset) {
                     if let Some(command) = feature {

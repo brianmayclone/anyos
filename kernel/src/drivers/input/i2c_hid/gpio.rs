@@ -98,7 +98,13 @@ impl ClaimedLine {
         // pin configuration or interrupt registers even on exclusive parents.
         if target.shared_parent || windows == 3 || &target.controller == b"INTC1057" {
             let (base, len) = target.regions[pin.community];
-            let regs = Mmio(DeviceMapping::new(base, len as usize)?);
+            let mut regs = Mmio(DeviceMapping::new(base, len as usize)?);
+            if pin.sample_low(&mut regs, len).is_none() {
+                if let Some([pad, owner, acpi]) = pin.state(&mut regs, len) {
+                    crate::serial_println!("I2C-HID: GPIO pin {} cannot be read: pad={:08x} owner={:x} acpi={}",
+                        target.pin, pad, owner, acpi);
+                }
+            }
             return Some(Self {
                 polled: Some(pins::SampledLine::new(regs, pin, len)?),
             });

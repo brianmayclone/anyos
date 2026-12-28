@@ -87,7 +87,7 @@ fn precision_preferred_over_emulated_mouse_and_configuration_is_bounded() {
     let desc = ptp_descriptor();
     let p = pointer::Pointer::parse(&desc).unwrap();
     assert_eq!(p.kind, pointer::Kind::Touchpad);
-    assert_eq!(p.mode_id, Some(17));
+    assert_eq!(p.mode, Some((17, &[3][..])));
     assert_eq!(p.bytes(), 12);
     assert_eq!(
         pointer::Pointer::mouse(&desc).unwrap().kind,
@@ -100,19 +100,58 @@ fn precision_preferred_over_emulated_mouse_and_configuration_is_bounded() {
         pointer::Kind::Mouse
     );
     for end in 0..desc.len() {
-        assert!(!pointer::Pointer::parse(&desc[..end]).is_some_and(|p| p.mode_id.is_some()));
+        assert!(!pointer::Pointer::parse(&desc[..end]).is_some_and(|p| p.mode.is_some()));
     }
-    let mut cmd = [0; 11];
+    let mut cmd = [0; 14];
     use pointer::precision::set_mode;
     assert_eq!(
-        set_mode(0x20, 0x1234, 17, &mut cmd),
+        set_mode(0x20, 0x1234, (17, &[3]), &mut cmd),
         Some(&[32, 0, 63, 3, 17, 52, 18, 4, 0, 17, 3][..])
     );
     assert_eq!(
-        set_mode(0x20, 0x1234, 3, &mut cmd),
+        set_mode(0x20, 0x1234, (3, &[3]), &mut cmd),
         Some(&[32, 0, 51, 3, 52, 18, 4, 0, 3, 3][..])
     );
-    assert!(set_mode(0x20, 0, 1, &mut cmd).is_none());
+    assert_eq!(
+        set_mode(0x20, 0x1234, (3, &[3, 0]), &mut cmd),
+        Some(&[32, 0, 51, 3, 52, 18, 5, 0, 3, 3, 0][..])
+    );
+    assert_eq!(set_mode(0x20, 0x1234, (17, &[3, 0]), &mut cmd).unwrap().len(), 12);
+    assert!(set_mode(0x20, 0, (1, &[3]), &mut cmd).is_none());
+    assert!(set_mode(0x20, 0x1234, (1, &[]), &mut cmd).is_none());
+}
+
+/// Descriptor of the I2C touchpad 04F3:313A, as recorded in the HID tests of
+/// Linux. Its mode has two bytes, and every report holds one finger.
+#[test]
+fn elan_touchpad_with_a_mode_of_two_bytes() {
+    let desc: Vec<u8> = include_str!("elan_touchpad.hex")
+        .split_whitespace()
+        .map(|b| u8::from_str_radix(b, 16).unwrap())
+        .collect();
+    let mut p = pointer::Pointer::parse(&desc).unwrap();
+    assert_eq!(p.kind, pointer::Kind::Touchpad);
+    assert_eq!(p.mode, Some((3, &[3, 0][..])));
+    // The same with two values of one byte
+    let mut pairs = desc.clone();
+    let mode = desc.windows(2).position(|w| w == [9, 0x52]).unwrap() + 6;
+    assert_eq!(desc[mode..mode + 4], [0x75, 16, 0x95, 1]);
+    pairs[mode..mode + 4].copy_from_slice(&[0x75, 8, 0x95, 2]);
+    assert_eq!(pointer::Pointer::parse(&pairs).unwrap().mode, Some((3, &[3, 3][..])));
+
+    let mut report = |id: u8, x: u16, y: u16, n: u8, down: bool| {
+        let ([a, b], [c, d]) = (x.to_le_bytes(), y.to_le_bytes());
+        // Confidence and tip, contact, position, time, number of fingers.
+        // This model has separate buttons, which begin with number 2.
+        let raw = [4, 3 | (down as u8) << 2 | id << 4, a, b, c, d, 0, 0, n, 0, 0, 0];
+        p.decode(&raw, (3800, 1772))
+    };
+    assert_eq!(report(1, 100, 100, 1, false), Some((0, 0, 0, 0)));
+    assert_eq!(report(1, 110, 105, 1, false).map(|m| (m.0 > 0, m.1 > 0, m.3)), Some((true, true, 0)));
+    assert_eq!(report(1, 110, 105, 1, true), Some((0, 0, 0, 1)));
+    // Two fingers arrive in two reports.
+    assert_eq!(report(1, 110, 105, 2, false), None);
+    assert_eq!(report(2, 900, 105, 0, false), Some((0, 0, 0, 0)));
 }
 
 #[test]
@@ -142,7 +181,39 @@ fn precision_click_drag_lift_palm_and_reordered_scroll() {
     assert_eq!(report(a, b, 0, false), Some((0, 0, 0, 0)));
     assert_eq!(report(b, a, 1, false), Some((0, 0, 0, 0)));
     assert_eq!(report(a, a, 2, false), Some((0, 0, 0, 0)));
-    assert_eq!(report(a, b, 8, false), Some((0, 0, 0, 0)));
+    assert_eq!(report(a, b, 11, false), Some((0, 0, 0, 0)));
+}
+
+#[test]
+fn separate_buttons_switches_and_several_modes_as_in_linux() {
+    let base = ptp_descriptor();
+    let with = |feature: &[u8]| {
+        // Behind the mode, before the end of the configuration
+        pointer::Pointer::parse(&[&base[..base.len() - 1], feature, &[0xc0]].concat()).unwrap()
+    };
+    let on = |p: &pointer::Pointer| p.switches.iter().filter_map(|s| s.data()).collect::<Vec<_>>();
+    // Fingers and buttons, one bit each, and the rest of the byte
+    let both = [0x85, 5, 9, 0x57, 9, 0x58, 0x75, 1, 0x95, 2, 0x25, 1, 0xb1, 2, 0x95, 6, 0xb1, 3];
+    let p = with(&both);
+    assert_eq!((p.kind, p.mode), (pointer::Kind::Touchpad, Some((17, &[3][..]))));
+    assert_eq!(on(&p), [(5, [3, 0, 0, 0], 1)]);
+    // Unknown data in the same report: nothing is written.
+    assert!(on(&with(&[&both[..], &[9, 0x60, 0xb1, 2]].concat())).is_empty());
+    assert!(on(&with(&[&[0x85, 5, 9, 0x60, 0x75, 8, 0x95, 1, 0xb1, 2], &both[..]].concat())).is_empty());
+    // A second mode in another report is ignored.
+    assert_eq!(with(&[0x85, 6, 9, 0x52, 0x25, 10, 0xb1, 2]).mode, Some((17, &[3][..])));
+    let mut cmd = [0; 14];
+    assert_eq!(pointer::precision::set_mode(0x20, 0x1234, (17, &[1; 4]), &mut cmd).unwrap().len(), 14);
+
+    // Mode and number of the device in one report
+    let at = base.windows(2).position(|w| w == [9, 0x52]).unwrap();
+    let mut numbered = base.clone();
+    numbered.splice(at + 2..at + 2, [9, 0x53]);
+    let count = at + 4 + numbered[at + 4..].windows(2).position(|w| w == [0x95, 1]).unwrap();
+    numbered[count + 1] = 2;
+    let size = numbered[at..].windows(2).position(|w| w[0] == 0x75).unwrap() + at;
+    numbered[size + 1] = 8;
+    assert_eq!(pointer::Pointer::parse(&numbered).unwrap().mode, Some((17, &[3, 0][..])));
 }
 
 #[test]
@@ -208,7 +279,7 @@ fn malformed_global_stack_and_feature_data_do_not_switch_modes() {
         .windows(4)
         .position(|w| w == [0x75, 8, 0x95, 1])
         .unwrap();
-    data[at + 3] = 2;
+    data[at + 3] = 3;
     assert_eq!(
         pointer::Pointer::parse(&data).unwrap().kind,
         pointer::Kind::Mouse

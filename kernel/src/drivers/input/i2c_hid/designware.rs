@@ -41,7 +41,9 @@ fn timing((mhz, hold): (u32, u32)) -> [u32; TIMING.len()] {
         (high, cycles(period) - high - 4)
     };
     let (slow, fast) = (phase(10_000, 4_300), phase(2_500, 771));
-    [slow.0, slow.1, fast.0, fast.1, cycles(hold)]
+    // The upper half delays incoming data by one cycle. As in Linux, against
+    // devices that pull the data line down too early.
+    [slow.0, slow.1, fast.0, fast.1, 1 << 16 | cycles(hold)]
 }
 const TIMING: [u32; 5] = [0x14, 0x18, FS_HIGH, FS_LOW, 0x7c];
 
@@ -137,7 +139,8 @@ pub(super) fn start_lpss(r: &mut impl Registers, device: u16) -> Result<LpssStat
     for (reg, value) in TIMING.iter().zip(counts) {
         r.write(*reg, value);
     }
-    if TIMING.map(|reg| r.read(reg)) != counts {
+    // Old cores know no delay for incoming data.
+    if TIMING.map(|reg| r.read(reg) as u16) != counts.map(|count| count as u16) {
         state.restore(r);
         return Err("LPSS SCL timing readback failed");
     }
@@ -266,8 +269,8 @@ pub(super) fn transfer(
     };
     if !(8..=0x77).contains(&address)
         || (tx.is_empty() && rx.is_empty())
-        // Up to 11 bytes for a single HID SET_REPORT with extended ID.
-        || tx.len() > 11
+        // Up to 14 bytes for a single HID SET_REPORT with extended ID.
+        || tx.len() > 14
         || rx.len() > 4096
         || r.read(TYPE) != 0x44570140
         || r.read(ENABLE) != 0
@@ -380,7 +383,7 @@ mod tests {
         let data = [5, 0, 0x3f, 3, 21, 6, 0, 4, 0, 21, 3];
         assert!(transfer(&mut f, 0x2c, 400000, &data, &mut []));
         assert_eq!(f.commands, [5, 0, 0x3f, 3, 21, 6, 0, 4, 0, 21, 3 | STOP]);
-        assert!(!transfer(&mut f, 0x2c, 400000, &[1; 12], &mut []));
+        assert!(!transfer(&mut f, 0x2c, 400000, &[1; 15], &mut []));
     }
 
     #[test]

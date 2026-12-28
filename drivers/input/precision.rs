@@ -3,7 +3,8 @@
 //! Accept parallel finger collections and split reports with a contact count.
 use super::Field;
 
-const MAX: usize = 5;
+/// As many contacts as Linux expects if a touchpad does not name a number
+const MAX: usize = 10;
 
 #[derive(Debug, Default, Clone, Copy)]
 struct Finger {
@@ -119,9 +120,9 @@ impl Pad {
                 x: f.x.scale(data, screen.0),
                 y: f.y.scale(data, screen.1),
             };
+            // Some touchpads fill unused places with a copy. The first counts.
             if self.points[..self.used].iter().any(|p| p.id == point.id) {
-                self.reset();
-                return Some((0, 0, 0, buttons));
+                continue;
             }
             self.points[self.used] = point;
             self.used += 1;
@@ -164,8 +165,13 @@ impl Pad {
 
 /// HID-over-I2C SET_REPORT, including the extended report ID form. Send
 /// the command, data register and counted feature payload in a single write.
-pub(crate) fn set_mode<'a>(cmd: u16, data: u16, id: u8, buf: &'a mut [u8; 11]) -> Option<&'a [u8]> {
-    if cmd == 0 || data == 0 || cmd == data || id == 0 {
+pub(crate) fn set_mode<'a>(
+    cmd: u16,
+    data: u16,
+    (id, mode): (u8, &[u8]),
+    buf: &'a mut [u8; 14],
+) -> Option<&'a [u8]> {
+    if cmd == 0 || data == 0 || cmd == data || id == 0 || !(1..=4).contains(&mode.len()) {
         return None;
     }
     buf[..2].copy_from_slice(&cmd.to_le_bytes());
@@ -178,6 +184,8 @@ pub(crate) fn set_mode<'a>(cmd: u16, data: u16, id: u8, buf: &'a mut [u8; 11]) -
         4
     };
     buf[offset..offset + 2].copy_from_slice(&data.to_le_bytes());
-    buf[offset + 2..offset + 6].copy_from_slice(&[4, 0, id, 3]);
-    Some(&buf[..offset + 6])
+    let end = offset + 5 + mode.len();
+    buf[offset + 2..offset + 5].copy_from_slice(&[3 + mode.len() as u8, 0, id]);
+    buf[offset + 5..end].copy_from_slice(mode);
+    Some(&buf[..end])
 }

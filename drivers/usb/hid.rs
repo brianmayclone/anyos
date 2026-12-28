@@ -67,16 +67,19 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize, desc: &[u8]
     if layout.bytes() > max {
         return Pointer::mouse(desc).filter(|m| m.bytes() <= max);
     }
-    if let Some(id) = layout.mode_id {
+    if let Some((id, mode)) = layout.mode {
+        let mut data = [id, 0, 0];
+        let data = &mut data[..1 + mode.len()];
+        data[1..].copy_from_slice(mode);
         let set_mode = SetupPacket {
             bm_request_type: 0x21,
             b_request: 9,
             w_value: 0x0300 | id as u16,
             w_index: iface.number as u16,
-            w_length: 2,
+            w_length: data.len() as u16,
         };
         let result = super::class_control_out(
-            dev.address, dev.controller, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
+            dev.address, dev.controller, dev.speed, dev.max_packet_size, &set_mode, data,
         );
         if result.is_err() {
             return Pointer::mouse(desc).filter(|m| m.bytes() <= max);

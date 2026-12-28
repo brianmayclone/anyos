@@ -156,16 +156,24 @@ fn shared_parent_samples_only_the_selected_input_without_writes() {
 }
 
 #[test]
-fn shared_parent_refuses_active_irqs_and_reconfigured_inputs() {
+fn shared_parent_reads_any_input_and_refuses_other_pads() {
     let pin = locate(32).unwrap();
     let mut regs = bank(pin);
     assert_eq!(pin.sample_low(&mut regs, 0x700), None);
-    regs.data.insert(pin.enable, pin.bit);
-    assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
-    regs.data.insert(pin.enable, 0);
-    for flag in [1 << 9, 1 << 10, 1 << 17, 1 << 23] {
-        regs.data.insert(0x700 + pin.pad * 16, (1 << 8) | flag);
+    // Neither an input: receiver off, other function, output, no device
+    for value in [1 << 8 | 1 << 9, 1 << 8 | 1 << 10, 0, u32::MAX] {
+        regs.data.insert(0x700 + pin.pad * 16, value);
         assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+        assert_eq!(pin.state(&mut regs, 0x1000), Some([value, 0, 0]));
+    }
+    // Interrupt settings of the firmware do not change the level itself.
+    regs.data.insert(pin.enable, pin.bit);
+    regs.data.insert(pin.host_ownership, 0);
+    for flag in [0, 1 << 17, 1 << 20, 1 << 23] {
+        for level in [0, 2] {
+            regs.data.insert(0x700 + pin.pad * 16, 1 << 8 | flag | level);
+            assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(level == 0));
+        }
     }
     assert!(regs.writes.is_empty());
 }
@@ -247,10 +255,7 @@ fn alder_lake_n_sampling_preserves_gpio_registers() {
     assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(true));
     regs.data.insert(cfg, (1 << 8) | 2);
     assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(false));
-    regs.data.insert(pin.host_ownership, 0);
-    assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
-    regs.data.insert(pin.host_ownership, pin.bit);
-    regs.data.insert(pin.enable, 2 | pin.bit);
+    regs.data.insert(pin.ownership, pin.ownership_mask);
     assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
     assert_eq!(regs.read(pin.status), 2);
     assert!(regs.writes.is_empty());

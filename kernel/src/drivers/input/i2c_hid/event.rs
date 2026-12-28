@@ -30,6 +30,8 @@ impl Line {
 #[derive(Debug, PartialEq)]
 pub(super) enum Input<'a> {
     Reset,
+    /// Interrupt without data, as touchpads of ELAN send them
+    Nothing,
     Report(&'a [u8]),
 }
 
@@ -37,9 +39,18 @@ pub(super) fn input(raw: &[u8]) -> Option<Input<'_>> {
     let n = usize::from(u16::from_le_bytes(raw.get(..2)?.try_into().ok()?));
     match n {
         0 => Some(Input::Reset),
+        0xffff => Some(Input::Nothing),
         1 | 2 => None,
         _ => Some(Input::Report(raw.get(2..n)?)),
     }
+}
+
+/// A sleeping device may refuse the first transfer and only wake up from it.
+pub(super) fn waking(mut transfer: impl FnMut() -> Option<()>, wait: impl FnOnce()) -> Option<()> {
+    transfer().or_else(|| {
+        wait();
+        transfer()
+    })
 }
 
 /// When to ask a touchpad without an interrupt, in milliseconds. A finger is
@@ -115,9 +126,18 @@ mod tests {
         assert_eq!(interval.answer(600, None), None);
     }
     #[test]
+    fn a_sleeping_device_gets_exactly_one_more_try() {
+        for (failures, works, tries, waits) in [(0, true, 1, 0), (1, true, 2, 1), (9, false, 2, 1)] {
+            let (mut tried, mut waited) = (0, 0);
+            let result = waking(|| { tried += 1; (tried > failures).then_some(()) }, || waited += 1);
+            assert_eq!((result.is_some(), tried, waited), (works, tries, waits));
+        }
+    }
+    #[test]
     fn bad_length_cannot_trigger_reset_or_motion() {
-        for raw in [&[][..], &[0], &[1, 0], &[2, 0], &[4, 0, 1], &[0xff, 0xff]] {
+        for raw in [&[][..], &[0], &[1, 0], &[2, 0], &[4, 0, 1], &[0xfe, 0xff]] {
             assert_eq!(input(raw), None);
         }
+        assert_eq!(input(&[0xff, 0xff, 0xff]), Some(Input::Nothing));
     }
 }

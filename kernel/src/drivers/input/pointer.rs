@@ -57,6 +57,24 @@ impl Field {
     }
 }
 
+/// Feature report that only holds the switches for fingers and buttons
+#[derive(Debug, Copy, Clone, Default, PartialEq)]
+pub(crate) struct Switch {
+    id: u8,
+    bits: usize,
+    on: u32,
+    /// Something else shares the report, so nothing is written to it.
+    mixed: bool,
+}
+
+impl Switch {
+    /// Report ID and data, if there is anything to switch on
+    pub(crate) fn data(&self) -> Option<(u8, [u8; 4], usize)> {
+        (self.on != 0 && !self.mixed && self.bits <= 32)
+            .then(|| (self.id, self.on.to_le_bytes(), self.bits.div_ceil(8)))
+    }
+}
+
 #[derive(Debug, Copy, Clone, Default)]
 pub(crate) struct Pointer {
     pub kind: Kind,
@@ -65,7 +83,9 @@ pub(crate) struct Pointer {
     x: Field,
     y: Field,
     pad: precision::Pad,
-    pub(crate) mode_id: Option<u8>,
+    /// Report that selects the mode of a touchpad, and its data
+    pub(crate) mode: Option<(u8, &'static [u8])>,
+    pub(crate) switches: [Switch; 2],
     buttons: [Field; 3],
     wheel: Field,
 }
@@ -140,11 +160,11 @@ impl Pointer {
                 0x18 => start = Some(n),
                 0x28 => {
                     let min = start.take()?;
-                    if n.checked_sub(min)? >= 32 {
-                        return None;
-                    }
-                    for value in min..=n {
-                        *usages.get_mut(used)? = (page << 16) | value;
+                    n.checked_sub(min)?;
+                    // Keyboards in the same device name hundreds of keys at
+                    // once. Only the first ones can matter to a pointer.
+                    for (value, place) in (min..=n).zip(&mut usages[used..]) {
+                        *place = (page << 16) | value;
                         used += 1;
                     }
                 }
@@ -177,21 +197,60 @@ impl Pointer {
                 }
                 0xb0 if touchpad => {
                     // Only write a standalone Input Mode feature. No other
-                    // controls may share the same report ID.
-                    if config && used == 1 && usages[0] == 0xd0052 {
+                    // controls may share the same report ID, apart from the
+                    // number of the device, which stays zero. Of several
+                    // modes the first one counts, as in Linux.
+                    let numbered = used == 2
+                        && usages[..2] == [0xd0052, 0xd0053]
+                        && (size, count) == (8, 2);
+                    if config
+                        && (used == 1 && usages[0] == 0xd0052 || numbered)
+                        && p.mode.is_none_or(|m| m.0 == id)
+                    {
+                        // One byte as in the specification. Touchpads of ELAN
+                        // use two, as one large value or as the value twice.
+                        let data: &[u8] = match (size, count) {
+                            (8, 1) => &[3],
+                            (8, 2) if numbered => &[3, 0],
+                            (8, 2) => &[3, 3],
+                            (16, 1) => &[3, 0],
+                            _ => return None,
+                        };
                         if id == 0
-                            || size != 8
-                            || count != 1
                             || n & 3 != 2
                             || max < 3
                             || features[id as usize]
-                            || p.mode_id.is_some()
+                            || p.mode.is_some()
                         {
                             return None;
                         }
-                        p.mode_id = Some(id);
-                    } else if p.mode_id == Some(id) {
+                        p.mode = Some((id, data));
+                    } else if p.mode.is_some_and(|m| m.0 == id) {
                         return None;
+                    }
+                    // Fingers (57) and buttons (58) are on after a reset, but
+                    // Linux and Windows do not rely on it.
+                    let constant = n & 1 != 0;
+                    let switch = config
+                        && !constant
+                        && id != 0
+                        && size == 1
+                        && count == used
+                        && usages[..used].iter().all(|u| matches!(u, 0xd0057 | 0xd0058));
+                    let known = p.switches.iter().position(|s| s.id == id && id != 0);
+                    let place = match known {
+                        None if switch && !features[id as usize] => {
+                            p.switches.iter().position(|s| s.id == 0)
+                        }
+                        known => known,
+                    };
+                    if let Some(s) = place.map(|i| &mut p.switches[i]) {
+                        s.id = id;
+                        s.mixed |= !switch && !constant;
+                        if switch && s.bits + count <= 32 {
+                            s.on |= ((1u64 << count) - 1 << s.bits) as u32;
+                        }
+                        s.bits = s.bits.saturating_add(size.saturating_mul(count));
                     }
                     features[id as usize] = true;
                 }
@@ -295,7 +354,14 @@ impl Pointer {
         let (x, y) = match self.kind {
             Kind::Mouse => (self.x.signed(data), self.y.signed(data)),
             Kind::Tablet => (self.x.scale(data, screen.0), self.y.scale(data, screen.1)),
-            Kind::Touchpad => return self.pad.decode(data, screen, buttons),
+            Kind::Touchpad => {
+                // Precision touchpads: 1 is the pad itself, 2 and 3 are the
+                // separate left and right button.
+                if self.mode.is_some() {
+                    buttons = (buttons | buttons >> 1) & 1 | (buttons >> 1) & 2;
+                }
+                return self.pad.decode(data, screen, buttons);
+            }
         };
         Some((x, y, -self.wheel.signed(data), buttons))
     }

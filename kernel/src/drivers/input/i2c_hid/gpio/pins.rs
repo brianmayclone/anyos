@@ -103,11 +103,9 @@ pub(super) struct Claim {
 }
 
 impl Pin {
+    /// Offset of the pad register, if this pad belongs to the system
     fn config(&self, regs: &mut impl Registers, len: u64) -> Option<u32> {
-        if len < 0x134
-            || regs.read(self.ownership) & self.ownership_mask != 0
-            || regs.read(self.host_ownership) & self.bit == 0
-        {
+        if len < 0x134 || regs.read(self.ownership) & self.ownership_mask != 0 {
             return None;
         }
 
@@ -125,23 +123,30 @@ impl Pin {
         Some(cfg)
     }
 
-    /// The firmware configured an exclusive, active-low input on a shared
-    /// parent. Require an unmodified raw level and recheck ownership every
-    /// time. Never acknowledge or change the community interrupt registers.
+    /// Read the raw level of an input on a shared parent and recheck ownership
+    /// every time. Never write: Linux sets up the pad for itself, here it stays
+    /// as the firmware left it. Inversion, routes and whether events go to ACPI
+    /// only concern interrupts and do not change the level that is read.
     pub(super) fn sample_low(&self, regs: &mut impl Registers, len: u64) -> Option<bool> {
         let cfg = self.config(regs, len)?;
         let value = regs.read(cfg);
-        if regs.read(self.enable) & self.bit != 0
-            || value & (PAD_MODE | RX_DISABLE | TX_DISABLE | RX_INVERT | ROUTE) != TX_DISABLE
-        {
+        if value == u32::MAX || value & (PAD_MODE | RX_DISABLE | TX_DISABLE) != TX_DISABLE {
             return None;
         }
         Some(value & RX_STATE == 0)
     }
 
+    /// Pad register, owner and ACPI mode, for the log if the pin is refused
+    pub(super) fn state(&self, regs: &mut impl Registers, len: u64) -> Option<[u32; 3]> {
+        let owner = if len < 0x134 { return None } else { regs.read(self.ownership) & self.ownership_mask };
+        let cfg = regs.read(PADBAR).checked_add(self.pad * 16)?;
+        let pad = if cfg & 3 == 0 && u64::from(cfg) + 4 <= len { regs.read(cfg) } else { u32::MAX };
+        Some([pad, owner, u32::from(regs.read(self.host_ownership) & self.bit == 0)])
+    }
+
     pub(super) fn claim(&self, regs: &mut impl Registers, len: u64) -> Option<Claim> {
         let cfg = self.config(regs, len)?;
-        if !idle_community(regs, self.community) {
+        if regs.read(self.host_ownership) & self.bit == 0 || !idle_community(regs, self.community) {
             return None;
         }
         let old = regs.read(cfg);

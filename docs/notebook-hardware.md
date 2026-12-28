@@ -137,6 +137,12 @@ the graphics card, so an address below it can lie outside.
 The driver keeps it only if the controller identifies itself there. Neither
 step has been confirmed on the LOQ.
 
+A [Linux log of a LOQ 16IRH8](https://linux-hardware.org/?probe=4bebc58063&log=dmesg)
+shows the same conditions: a PS/2 keyboard without a mouse port, an I²C
+controller at 00:15.0 without an address, which Linux places at 0x4202128000,
+and the touchpad ELAN0001 (04F3:327E). It also lists two built-in USB keyboards
+of ITE, 048d:c983 and 048d:c986. Which of the three delivers the keys is not known.
+
 If the internal keyboard works in UEFI but fails in Setup, press **K** at
 the UEFI splash on the next boot. Where xHCI reports USB legacy support, K disables legacy SMIs after
 the OS obtains ownership and the BIOS releases its semaphore. The interrupt
@@ -264,7 +270,32 @@ a disabled idle controller with programmed standard or fast SCL counts and
 no active DMA. It sends a 16-bit register address and repeated START in one
 transfer. Timeouts and NACKs abort the operation. A separate polling
 limit bounds a stalled transfer even if the timer stops. No address sweep
-occurs. The worker yields between batches of consecutive interrupts.
+occurs. As in [Linux i2c-hid](https://github.com/torvalds/linux/blob/master/drivers/hid/i2c-hid/i2c-hid-core.c),
+the first read and the power command get a second try, since a sleeping device
+may refuse the transfer that wakes it. The reset follows 60 ms after the power
+command and has at least a second to complete. An input of length 0xffff is an
+interrupt without data, as touchpads of ELAN send them, and is ignored. The
+feature that selects the mode of the touchpad may have two bytes,
+as on the ELAN models 04F3:300B, 3045 and 313A. An unknown report descriptor is
+written to the startup log in lines that begin with `HID descriptor`.
+
+These points also follow Linux:
+
+- Power on and reset get up to four tries. If the touchpad accepts the reset
+  but does not confirm it, the start goes on. Except for ELAN, the power
+  command is repeated after the reset.
+- A refused mode is only logged. Reports for fingers and for buttons are
+  switched on as well, if their feature report holds nothing else.
+- With a mode report, button 1 is the pad itself, 2 the separate left and 3 the
+  separate right button.
+- Up to ten contacts are accepted, and a contact that appears twice counts once.
+- After 100 ms without a report, a finger counts as lifted.
+- The pin of a shared GPIO interrupt is read if it is an input that belongs to
+  the system, whatever the firmware set for its interrupts. Unlike Linux, anyOS
+  does not change the pin. If it cannot be read, the log shows its register.
+
+If the interrupt stays silent or keeps leading to unusable answers, the driver
+polls the touchpad instead. The worker yields between batches of consecutive interrupts.
 
 On Intel LP systems with an ACPI INT34BB controller, the
 [GPIO map](../drivers/input/intel_cnl_gpio.rs) covers three firmware resource
