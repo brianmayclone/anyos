@@ -163,3 +163,29 @@ reopened both formats locally. After each writer exited, the native,
 PE32 and PE32+ readers matched the file list. The native text check
 reported a different format (21) and both Windows text checks reported
 unavailable (20). The desktop therefore kept the file list in both orders.
+
+### Finder and Windows file lists
+
+On 28 December 2026 two fresh overlays of the same offline 0.6.8108 VM
+used the WXE build above. We installed Finder, the compositor, libanyui
+and libcompositor from the [Finder change](https://github.com/brianmayclone/anyos/issues/2557).
+The first run used Finder tree `911aeab39854` and the repeat used
+`0feabb4562dc`. An earlier automation attempt expected a 750×480 window
+and timed out before copying. Both completed runs matched the actual
+884×552 window at 1024×768.
+
+1. In Finder, select both files in `C:\clip2522`, copy and close Finder.
+   Both `clip32.exe gfinder` and `clip64.exe gfinder` returned 0 for
+   `grün.txt` followed by `one file.txt` in display order.
+2. Before each Windows write, replace the clipboard with native text
+   and check that the previous list is unavailable. Run each Windows
+   probe with `pfiles`. After each writer exits, verify the reverse
+   order with `clipnative gfiles`, then paste in Finder into a separate
+   empty folder on drive C.
+3. Sync and stop the guest. In both runs the source and both destinations
+   contained the original names and identical bytes for both files
+   (17 and 11 bytes respectively). Screenshots showed both selected
+   files and each destination before and after the paste.
+
+The Windows readers checked paths. Finder performed the file copies.
+Cut and paste and bitmap transfer were outside this test.
