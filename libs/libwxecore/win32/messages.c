@@ -2339,6 +2339,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
     leave();
     return 0;
 }
+#include "raw_buffer.h"
 extern u32 wxe_view_observers;
 void wxe_view_poll(u32 thread, u32 ticks);
 #ifdef _M_X64

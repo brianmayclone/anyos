@@ -335,6 +335,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/raw_input.h");
     println!("cargo:rerun-if-changed=win32/window64.h");
     println!("cargo:rerun-if-changed=win32/window_icon64.h");
+    println!("cargo:rerun-if-changed=win32/raw_buffer.h");
     println!("cargo:rerun-if-changed=win32/mdi64.h");
     println!("cargo:rerun-if-changed=win32/number_format.h");
     println!("cargo:rerun-if-changed=win32/property_sheet64.h");

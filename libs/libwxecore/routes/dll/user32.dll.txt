@@ -26,3 +26,4 @@ SetWindowDisplayAffinity=forward:wxegdi.dll!SetWindowDisplayAffinity
 IsWindowArranged=forward:wxegdi.dll!IsWindowArranged
 ChangeDisplaySettingsA=forward:wxegdi.dll!ChangeDisplaySettingsA
 ChangeDisplaySettingsExA=forward:wxegdi.dll!ChangeDisplaySettingsExA
+GetRawInputBuffer=forward:wxegdi.dll!GetRawInputBuffer
