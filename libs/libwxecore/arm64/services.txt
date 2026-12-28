@@ -65,8 +65,8 @@
 2b6 CreateMutexExW
 2b7 OpenMutexA
 2b8 OpenMutexW
-2b9 +ReadFile
-2ba +WriteFile
+2b9 ReadFile
+2ba WriteFile
 2bb +GetOverlappedResult
 2bc CreateEventW
 2bd CreateEventExA

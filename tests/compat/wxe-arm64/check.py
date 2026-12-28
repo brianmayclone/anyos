@@ -184,6 +184,9 @@ IMPORTS = {
     "bcrypt.dll": {
         "advapi32.dll": {"SystemFunction036"},
     },
+    "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
+        ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
+        PostQueuedCompletionStatus ReadFile WriteFile""".split())},
     "wxe-child.exe": {"kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
         GetStdHandle WriteFile ExitProcess""".split())},
     "wxe-spawn.exe": {"kernel32.dll": set("""CreatePipe SetHandleInformation CreateProcessW CreateProcessA
