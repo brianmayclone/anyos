@@ -17,6 +17,12 @@ use crate::arch::x86::{apic, cpuid, irq, pit};
 pub static SUITE: TestSuite = TestSuite {
     name: "hardware",
     cases: &[
+        // ── Network ───────────────────────────────────────────────────────────
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "frames_arrive_after_the_end_of_a_dispatcher",
+            run: crate::net::primary_rx::check::ended_dispatcher,
+        },
         // ── ACPI ──────────────────────────────────────────────────────────────
         TestCase {
             name: "power_button_without_a_desktop",

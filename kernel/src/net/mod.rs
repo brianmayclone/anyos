@@ -30,7 +30,7 @@ pub mod wifi;
 
 use crate::sync::spinlock::Spinlock;
 #[cfg(target_arch = "x86_64")]
-mod primary_rx;
+pub(crate) mod primary_rx;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod worker;
 use core::sync::atomic::{AtomicU64, Ordering};

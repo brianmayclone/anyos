@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **The network no longer stops until a restart.** If a program ended just while the kernel handed out received data in its name, nothing but address lookups arrived afterwards: pages did not load, updates stopped and `dhcp` got no answer. This could happen with every network card and driver. Another thread now takes over, and `dmesg` says so.
+
 - **Android updates resume after an interruption.** If the unpacked files have a version marker but lack the launcher, anyOS unpacks them again. If there is too little space for both versions, the old files stay in place and anyOS reports how much space to free.
 
 - In anyMail, changing folders clears the previous selection and preview. Delete follows the marked messages. Mail menus group destructive actions at the bottom.
