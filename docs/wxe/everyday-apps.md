@@ -403,3 +403,31 @@ probe selected only the second file and exited with 31. After the probe
 enabled multiple selection again, both text files remained selected.
 The item array, enumeration and stream checks passed with exit status 0.
 The WXE runtime was unchanged.
+
+### Win64 adapter check with and without a gateway (#1306)
+
+In an isolated anyOS 0.6.7900 VM (`22acbee0c433`, QEMU user networking
+with `restrict=on`), DHCP supplied an IPv4 address. The native
+`net::get_config` call reported a zero gateway and DNS address immediately
+before and after the Win64 check. `GetAdaptersAddresses` returned unicast
+and prefix entries and no DNS or gateway entries. The test expects all
+four entries, which explains exit 88 in this configuration.
+
+A separate overlay used a static IPv4 profile with synthetic gateway and
+DNS addresses. Both fields were present in the native configuration.
+The same two unmodified Win64 test binaries that returned 88 under
+DHCP both exited with 0. No WXE or kernel change was required. This
+checks the records returned to the caller. It does not establish that
+a DNS server or router is reachable.
+
+To reproduce the positive case, keep the loopback entry and replace
+the DHCP stanza in a private overlay's `/System/etc/network/interfaces`
+with the following before booting the guest.
+
+```text
+iface eth0 static
+  address 192.0.2.15
+  netmask 255.255.255.0
+  gateway 192.0.2.2
+  dns 192.0.2.3
+```
