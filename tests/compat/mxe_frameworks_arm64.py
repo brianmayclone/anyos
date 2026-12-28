@@ -24,8 +24,8 @@ sys.path.insert(0, str(repo / "system/mxe"))
 import libraries
 
 
-SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m"}
-CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "doc-window", "text-clipboard", "audio", *SUITES)
+SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m", "editor-suite": "editor.m"}
+CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "doc-window", "text-clipboard", "text-undo", "audio", *SUITES)
 
 
 def build(root, work, output, cases, *, source="frameworks-arm64.m"):
@@ -72,7 +72,7 @@ def desktop(guest):
     print("PASS guest toolbar, split and local drag", flush=True)
     time.sleep(.8)  # Return keyboard focus to Terminal before typing the next command.
 
-    for name in ("gcd", "session", "tables", "toolbar-close", "document", "text-clipboard", "audio"):
+    for name in ("gcd", "session", "tables", "toolbar-close", "document", "text-clipboard", "text-undo", "audio"):
         data = guest.command("mxe run /probe " + name, 120)
         if b"spawn: '/System/mxe/bin/mxe-host'" not in data or f"PASS {name}".encode() not in data:
             raise RuntimeError(f"missing guest result for {name}")
@@ -81,6 +81,17 @@ def desktop(guest):
             if not owner or not re.search(rb"first_present tid=" + owner[1] + rb" win=\d+ size=430x170\b", data):
                 raise RuntimeError("no table window presented by this MXE process")
         print(f"PASS guest {name}", flush=True)
+
+    guest.enter("mxe run /probe menu-keys")
+    # German guest layout maps physical Y to Z, MXE maps Control to Command.
+    for marker, key in ((b"menu undo ready", "ctrl-y"), (b"menu redo ready", "ctrl-shift-y")):
+        guest.wait(marker, 40)
+        time.sleep(.8)
+        guest.key(key)
+    if b"PASS menu-keys" not in guest.wait(guest.done, 30):
+        raise RuntimeError("menu keyboard undo and redo did not finish")
+    print("PASS guest Edit menu shortcuts", flush=True)
+    time.sleep(.8)
 
     guest.enter("mxe run /probe doc-prompt")
     for marker, key in ((b"prompt cancel", "esc"), (b"prompt save", "ret")):
@@ -162,7 +173,7 @@ def main():
             try:
                 result = subprocess.run(cmd, check=True, timeout=15, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE)
-                expected = rb"(?:(?:drag|undo): )?[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
+                expected = rb"(?:(?:drag|undo|editor): )?[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
                 if not any(re.fullmatch(expected, line) for line in result.stdout.splitlines()):
                     raise RuntimeError(f"missing result for {name}: {result.stdout!r}")
                 print(f"PASS {name}", flush=True)

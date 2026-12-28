@@ -441,6 +441,82 @@ static NSEvent *shortcut(NSEventModifierFlags flags) {
             isARepeat:NO keyCode:6];
 }
 
+static BOOL waitForText(NSTextView *view, NSString *expected, const char *marker) {
+    puts(marker);
+    fflush(stdout);
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (![view.string isEqual:expected] && end.timeIntervalSinceNow > 0) {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate dateWithTimeIntervalSinceNow:.1] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+    return [view.string isEqual:expected];
+}
+
+static int textUndo(BOOL interactive) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 540, 190)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextView *view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 98, 180)];
+    [window.contentView addSubview:view];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:view];
+    NSString *original = @"An editor wraps several short words onto the next line.";
+    view.string = original;
+    NSSize narrow = [view.layoutManager usedRectForTextContainer:view.textContainer].size;
+    [view setFrameSize:NSMakeSize(530, 180)];
+    NSSize wide = [view.layoutManager usedRectForTextContainer:view.textContainer].size;
+    if (wide.height <= 0 || narrow.height < 2 * wide.height || narrow.width > 99 ||
+        ![view.string isEqual:original]) return 120;
+
+    NSUndoManager *undo = view.undoManager;
+    if (!undo || undo != window.undoManager) return 121;
+    undo.groupsByEvent = NO;
+    NSRange range = [original rangeOfString:@"editor"];
+    view.selectedRange = range;
+    view.allowsUndo = YES;
+    [view.textStorage addAttribute:NSForegroundColorAttributeName value:NSColor.redColor range:range];
+    [undo beginUndoGrouping];
+    [view insertText:@"🎹"];
+    [undo endUndoGrouping];
+    NSString *edited = @"An 🎹 wraps several short words onto the next line.";
+    if (![view.string isEqual:edited] || !undo.canUndo) return 122;
+
+    // Dispatch to the Edit submenu via the application's responder chain.
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [bar addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit;
+    NSMenuItem *back = [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    NSApp.mainMenu = bar;
+    if (interactive) {
+        [window display];
+        if (!waitForText(view, original, "menu undo ready")) return 129;
+        if (!waitForText(view, edited, "menu redo ready")) return 130;
+        [window close];
+        return 0;
+    }
+    back.enabled = NO;
+    edit.autoenablesItems = NO;
+    [NSApp sendEvent:shortcut(NSEventModifierFlagCommand)];
+    if (![view.string isEqual:edited]) return 123;
+    back.enabled = YES;
+    [NSApp sendEvent:shortcut(NSEventModifierFlagCommand)];
+    if (![view.string isEqual:original] || !NSEqualRanges(view.selectedRange, range) || !undo.canRedo) return 124;
+    if (![[view.textStorage attribute:NSForegroundColorAttributeName atIndex:range.location
+                       effectiveRange:NULL] isEqual:NSColor.redColor]) return 125;
+    [NSApp sendEvent:shortcut(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
+    if (![view.string isEqual:edited] || !NSEqualRanges(view.selectedRange, NSMakeRange(5, 0))) return 126;
+    view.string = @"new text";
+    if (undo.canUndo || undo.canRedo) return 127;
+    view.allowsUndo = NO;
+    [view insertText:@"plain "];
+    if (undo.canUndo || ![view.string isEqual:@"plain new text"]) return 128;
+    [window close];
+    return 0;
+}
+
 // Only run with a private /tmp or a disposable guest disk.
 static int document(void) {
     [NSApplication sharedApplication];
@@ -535,6 +611,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "doc-window")) result = documentWindow(NO);
         if (!strcmp(argv[1], "doc-prompt")) result = documentWindow(YES);
         if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
+        if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
+        if (!strcmp(argv[1], "menu-keys")) result = textUndo(YES);
         if (!strcmp(argv[1], "audio")) result = audio();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
