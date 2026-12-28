@@ -47,6 +47,29 @@ The results below distinguish the two paths.
 | [Mines 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2550) | [Portable Win64 executable](https://www.chiark.greenend.org.uk/~sgtatham/puzzles/mines.exe) | Offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800, WXE GDI). Ran `wxe setup` then `wxe run --status` on `mines.exe`. Left-clicking the centre revealed numbered cells. Right-clicking row 3, column 3 placed a flag. Used Game → Save to write `trial.sav` (325 bytes). Restarted to a covered board and reopened the file through Game → Load. The 9 × 9 grid and flag matched the saved image pixel for pixel. U removed the flag and R restored it. Both sessions exited with status 0 via Alt+F4. | Compared the grid only, excluding the clock. WXE called a stub for `GetMenuItemRect`. The unresolved `_wassert` import had no recorded call. Sound, frame rate and completion of a round were not tested. |
 | [Fifteen 20261129.8291b01](https://github.com/brianmayclone/anyos/issues/2547) | [Portable Win64 executable](https://www.chiark.greenend.org.uk/~sgtatham/puzzles/fifteen.exe) | Offline anyOS 0.6.7900 VM (`22acbee0c433`, 1280 × 800, WXE GDI). Ran `wxe setup` then `wxe run --status` on `fifteen.exe`. Left and Up moved two tiles. U restored the one-move board and R restored the two-move board. Ctrl+S solved the puzzle. In a separate run, used Game → Save after four moves to write `trial.sav` (297 bytes). Relaunched to a different board, then selected the file with the mouse in Game → Load. The board matched the saved image pixel for pixel. U and R changed the move count from 4 to 3 and back to 4. Both launches ended with status 0 via Alt+F4. | Typing the filename alone did not select it in the Open dialog. WXE called a stub for `GetMenuItemRect`. The unresolved `_wassert` import had no recorded call. Sound and frame rate were not measured. |
 
+## Slaps And Beans 2
+
+On 28 December 2026, [Steam app 2142330](https://github.com/brianmayclone/anyos/issues/2548),
+build 13173943, ran offline in WXE. The anyOS 0.6.7941 development VM
+used the kernel and WXE from `6bd942b9b9`, four virtual CPUs and 4 GiB
+of RAM. Each run started the preinstalled `SnB2.exe` directly on a
+disposable disk overlay at 1024 × 768.
+
+- With VirGL and llvmpipe on the host, two launches reached the main
+  menu with audio output.
+- With Vulkan over Venus on a GeForce RTX 5090, keyboard input selected
+  the difficulty, level and character. The opening sequence continued
+  from the raft to the beach. Escape opened the pause menu and Alt+F4
+  returned exit code 0. The virtual sound device recorded audio output.
+- On a fresh overlay with the same Venus configuration, only the top left
+  320 × 240 pixels of the game appeared on the 1024 × 768 desktop. The
+  scene continued to animate, but the menu choices remained outside the
+  visible area at 70, 105 and 145 seconds after launch.
+
+The opening sequence was still playing during the attack inputs. The
+test did not establish combat, saving, loading or a sustained frame rate.
+Installation through Steam and cloud saves were outside this test.
+
 ## Retests
 
 ### 28 December 2026
