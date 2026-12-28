@@ -190,6 +190,10 @@ pub fn fetch_crate(name: &str, version: &Version) -> Option<String> {
     println!("   Extracting {} v{}", name, ver_str);
     fs::mkdir_p(&src_dir);
 
+    if !libzip_client::init() {
+        println!("ccargo: error: cannot load libzip");
+        return None;
+    }
     let reader = libzip_client::TarReader::open(&crate_path)?;
     let count = reader.entry_count();
 

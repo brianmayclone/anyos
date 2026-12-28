@@ -26,6 +26,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs in the Terminal can react to Ctrl+C and to the closing window**, for example to finish and save. Without that they end, as on Windows.
 - **App Store:** KDevelop, GNOME Builder and VLC for Linux are marked as tested. With the two development environments the App Store also installs the compiler and the tools they need to build a project.
 - **Planned tasks (`crontab`) get all of their arguments and start at the next minute.** Before, the first argument was lost, and new tasks waited up to five minutes. `crontab -e` opens the list of tasks instead of an empty file. `crontab -r` and a new list really remove the earlier tasks.
+- **`acargo` can load crates again.** It stopped with "LibZip not loaded" as soon as a program used a library from crates.io.
 - **Updates say how much space is missing.** If a system update does not fit, Settings and `sysupdate` name the amount before anything is downloaded.
 - **`tar` and `zip` keep the folders of the names you give them.** Until now, only the last part was stored, so two folders with the same name became one and files could get lost. Both also return an error if a file could not be added.
 - **File manager `ac`:** editing opens the chosen file instead of an empty one.
