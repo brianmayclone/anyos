@@ -18,6 +18,10 @@ extern "C" void binder_init(void *) __asm__("_ZN7android7BBinderC1Ev");
 void hold(void *object) {  // RefBase is a virtual base; its offset precedes the virtual methods.
   ref_acquire((char *)object + (*(intptr_t **)object)[-3], object);
 }
+strong held(void *object) {
+  if (object) hold(object);
+  return strong(object);
+}
 void *symbol(const char *library, const char *name) {
   void *lib = dlopen(library, RTLD_NOW);
   void *s = lib ? dlsym(lib, name) : nullptr;
@@ -65,11 +69,10 @@ static void set_volumes() {
   }
   if (ready) ready();
 }
-V void **audio_devices(void **out) __asm__("_ZN7android26DevicesFactoryHalInterface6createEv");
-void **audio_devices(void **out) {
+V strong audio_devices() __asm__("_ZN7android26DevicesFactoryHalInterface6createEv");
+strong audio_devices() {
   auto make = (void *(*)())symbol("libaudiohal@7.1.so", "createIDevicesFactory");
-  if ((*out = make ? make() : nullptr)) hold(*out);
-  return out;
+  return held(make ? make() : nullptr);
 }
 
 static void *start_service(const std::u16string &name) {
@@ -119,8 +122,8 @@ void lookup(void **out, const char16_t *name) {
 }
 V int service_add(void *, const char16_t **name, void **binder, bool, int) __asm__("_ZN7android18ServiceManagerShim10addServiceERKNS_8String16ERKNS_2spINS_7IBinderEEEbi");
 int service_add(void *, const char16_t **name, void **binder, bool, int) { publish(*name, *binder); return 0; }
-#define LOOKUP(n, sym) V void **n(void **out, void *, const char16_t **name) __asm__(sym "ServiceERKNS_8String16E"); \
-  void **n(void **out, void *, const char16_t **name) { lookup(out, *name); return out; }
+#define LOOKUP(n, sym) V strong n(void *, const char16_t **name) __asm__(sym "ServiceERKNS_8String16E"); \
+  strong n(void *, const char16_t **name) { strong found; lookup(&found.object, *name); return found; }
 LOOKUP(service_get, "_ZNK7android18ServiceManagerShim10get")
 LOOKUP(service_check, "_ZNK7android18ServiceManagerShim12check")
 LOOKUP(service_wait, "_ZN7android18ServiceManagerShim14waitFor")

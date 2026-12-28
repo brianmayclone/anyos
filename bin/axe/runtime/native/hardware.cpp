@@ -27,10 +27,9 @@ int hardware_register(void **base, const std::string &name) {
   hardware()[name] = *base;
   return 0;
 }
-V void **hardware_get(void **out, const std::string &type, const std::string &name, bool, bool)
+V strong hardware_get(const std::string &type, const std::string &name, bool, bool)
     __asm__("_ZN7android8hardware7details21getRawServiceInternalERKNSt3__112basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEESA_bb");
-void **hardware_get(void **out, const std::string &type, const std::string &name, bool, bool) {
-  *out = nullptr;
+strong hardware_get(const std::string &type, const std::string &name, bool, bool) {
   std::lock_guard g(hardware_lock);
   if (type == "android.hardware.audio@7.1::IDevicesFactory") {
     static void *factory = [] {
@@ -53,28 +52,25 @@ void **hardware_get(void **out, const std::string &type, const std::string &name
       }).join();
       return made;
     }();
-    if ((*out = factory)) hold(factory);
-    return out;
+    return held(factory);
   }
   if (type == "android.hardware.audio.effect@7.0::IEffectsFactory" || type == "android.hidl.memory@1.0::IMapper") {
-    if ((*out = type.ends_with("IMapper") ? memory_mapper() : effects_factory())) hold(*out);
-    return out;
+    return held(type.ends_with("IMapper") ? memory_mapper() : effects_factory());
   }
-  if (!type.starts_with("android.hardware.media.c2@")) return out;
+  if (!type.starts_with("android.hardware.media.c2@")) return {};
   static bool started;  // Registration itself looks for an existing service.
   if (!started) {
     started = true;
     auto start = (void (*)())symbol("libmedia_codecserviceregistrant.so", "RegisterCodecServices");
     if (start) start();
   }
-  if ((*out = hardware()[name])) hold(*out);
-  return out;
+  return held(hardware()[name]);
 }
 // The list of hardware services. Only one method is in use: the names under
 // which codecs are registered.
-static void *method_unknown(void *out) {
+static hidl_status method_unknown() {
   __android_log_print(ANDROID_LOG_WARN, "AXE", "AXE_UNIMPLEMENTED method of a hardware service");
-  return memset(out, 0, sizeof(hidl_status));
+  return {};
 }
 void *hidl_object(hidl_table &table, int slot, void *method) {
   for (auto &unknown : table.slots) unknown = (void *)method_unknown;
@@ -86,22 +82,20 @@ void *hidl_object(hidl_table &table, int slot, void *method) {
   hold(c);
   return c;
 }
-static hidl_status *manifest_names(hidl_status *out, void *, const hidl_text *type, std::function<void(const hidl_list &)> &found) {
+static hidl_status manifest_names(void *, const hidl_text *type, std::function<void(const hidl_list &)> &found) {
   static const hidl_text software = {"software", 8, false};
   hidl_list names = {&software, strstr(type->data, "android.hardware.media.c2@") ? 1u : 0u, false};
   found(names);
-  return new (out) hidl_status{};
+  return {};
 }
-V void **manifest(void **out) __asm__("_ZN7android4hidl7manager4V1_215IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
-void **manifest(void **out) {
+V strong manifest() __asm__("_ZN7android4hidl7manager4V1_215IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
+strong manifest() {
   static hidl_table table;
   static void *list = hidl_object(table, 25, (void *)manifest_names);
-  hold(list);
-  *out = list;
-  return out;
+  return held(list);
 }
-V void **manifest_old(void **out) __asm__("_ZN7android4hidl7manager4V1_015IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
-void **manifest_old(void **out) { return manifest(out); }
+V strong manifest_old() __asm__("_ZN7android4hidl7manager4V1_015IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
+strong manifest_old() { return manifest(); }
 
 // Codec buffers normally come from a kernel heap for devices.
 V int heap_alloc(void *, const std::string &, size_t size, unsigned, size_t) __asm__("_ZN15BufferAllocator5AllocERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEmjm");

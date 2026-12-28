@@ -87,13 +87,12 @@ jobject host_token(JNIEnv *e, jclass) {
 }
 // Keep an object of this process and tell its address to `offer`.
 void offered(JNIEnv *e, jobject object, void (*offer)(uint64_t, uint64_t)) {
-  auto native = find<void *(*)(void **, JNIEnv *, jobject)>("libandroid_runtime.so", "_ZN7android20ibinderForJavaObjectEP7_JNIEnvP8_jobject");
+  auto native = find<strong (*)(JNIEnv *, jobject)>("libandroid_runtime.so", "_ZN7android20ibinderForJavaObjectEP7_JNIEnvP8_jobject");
   auto local = find<void *(*)(void *)>("libbinder.so", "_ZN7android7BBinder11localBinderEv");
   auto weak = find<void *(*)(const void *)>("libutils.so", "_ZNK7android7RefBase11getWeakRefsEv");
   auto hold = find<void (*)(const void *, const void *)>("libutils.so", "_ZNK7android7RefBase9incStrongEPKv");
   if (!native || !local || !weak || !hold) return;
-  void *binder = nullptr;
-  native(&binder, e, object);
+  void *binder = native(e, object).object;
   if (!binder) return;
   // RefBase is a virtual base, its place is in the table of functions.
   auto base = [](void *o) { return (char *)o + (*(ptrdiff_t **)o)[-3]; };
@@ -106,14 +105,12 @@ void host_offer_peers(JNIEnv *e, jclass, jobject object) { offered(e, object, ax
 
 jobject proxy_of(JNIEnv *e, int handle) {
   if (handle < 0) return nullptr;
-  auto state = find<void (*)(void **)>("libbinder.so", "_ZN7android12ProcessState4selfEv");
-  auto proxy = find<void (*)(void **, void *, int)>("libbinder.so", "_ZN7android12ProcessState23getStrongProxyForHandleEi");
+  auto state = find<strong (*)()>("libbinder.so", "_ZN7android12ProcessState4selfEv");
+  auto proxy = find<strong (*)(void *, int)>("libbinder.so", "_ZN7android12ProcessState23getStrongProxyForHandleEi");
   auto java = find<jobject (*)(JNIEnv *, void *const *)>("libandroid_runtime.so", "_ZN7android20javaObjectForIBinderEP7_JNIEnvRKNS_2spINS_7IBinderEEE");
   auto mark = find<void (*)(void *)>("libbinder.so", "_ZN7android8internal9Stability19markCompilationUnitEPNS_7IBinderE");
   if (!state || !proxy || !java || !mark) return nullptr;
-  void *process = nullptr, *binder = nullptr;
-  state(&process);
-  proxy(&binder, process, handle);
+  void *binder = proxy(state().object, handle).object;
   if (!binder) return nullptr;
   mark(binder);  // An object that did not come in a parcel says nothing about its stability.
   return java(e, &binder);

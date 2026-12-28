@@ -2,6 +2,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "returned.h"
+
 #define EXPORT extern "C" __attribute__((visibility("default")))
 #define V __attribute__((visibility("default")))
 
@@ -16,6 +18,8 @@ struct tube;
 struct connection { void **table; tube *channel; void *base[2]; };
 
 void hold(void *object);
+// The object with one more reference, for the caller. It may be null.
+strong held(void *object);
 void *symbol(const char *library, const char *name);
 // A native service by its name. Starts it if this process has it.
 void lookup(void **out, const char16_t *name);

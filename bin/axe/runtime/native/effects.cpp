@@ -30,26 +30,24 @@ void *memory_mapper() {
   return mapper;
 }
 
-V void **audio_effects(void **out) __asm__("_ZN7android26EffectsFactoryHalInterface6createEv");
-void **audio_effects(void **out) {
+V strong audio_effects() __asm__("_ZN7android26EffectsFactoryHalInterface6createEv");
+strong audio_effects() {
   auto make = (void *(*)())symbol("libaudiohal@7.0.so", "createIEffectsFactory");
-  if ((*out = make ? make() : nullptr)) hold(*out);
-  return out;
+  return held(make ? make() : nullptr);
 }
 
 // Memory for the sound comes from a service on a device.
-static hidl_status *allocate(hidl_status *out, void *, uint64_t size, std::function<void(bool, const hidl_memory &)> &done) {
+static hidl_status allocate(void *, uint64_t size, std::function<void(bool, const hidl_memory &)> &done) {
   const int fd = syscall(__NR_memfd_create, "sound", 1);
   const bool good = fd >= 0 && !ftruncate(fd, size);
   const int handle[] = {3 * sizeof(int), 1, 0, fd};  // Its size, files, numbers and the file itself.
   done(good, good ? hidl_memory{handle, false, size, {"ashmem", 6, false}} : hidl_memory{nullptr, false, 0, {"", 0, false}});
   if (fd >= 0) close(fd);  // The receiver has its own copy.
-  return new (out) hidl_status{};
+  return {};
 }
-V void **allocator(void **out, const std::string &, bool) __asm__("_ZN7android4hidl9allocator4V1_010IAllocator10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
-void **allocator(void **out, const std::string &, bool) {
+V strong allocator(const std::string &, bool) __asm__("_ZN7android4hidl9allocator4V1_010IAllocator10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
+strong allocator(const std::string &, bool) {
   static hidl_table table;
   static void *service = hidl_object(table, 13, (void *)allocate);
-  hold(*out = service);
-  return out;
+  return held(service);
 }

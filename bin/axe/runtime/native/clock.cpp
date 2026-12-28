@@ -47,12 +47,15 @@ static int arm(tube *channel) {
 // Inlined code requests a frame from the connection object directly. This one
 // has the layout of a RefBase object with a single working method.
 extern "C" void string8_init(void *) __asm__("_ZN7android7String8C1Ev");
-struct status { int exception, code; void *message; };
-static status *connection_request(status *s, connection *c) {
-  s->exception = s->code = 0;
-  string8_init(&s->message);
+struct status {  // binder::Status, see returned.h.
+  int exception = 0, code = 0;
+  void *message;
+  status() { string8_init(&message); }
+  ~status() {}
+};
+static status connection_request(connection *c) {
   arm(c->channel);
-  return s;
+  return {};
 }
 static connection *connect(tube *channel) {
   static void *table[3 + 16] = {(void *)offsetof(connection, base)};

@@ -1,7 +1,7 @@
 // Sound output and the microphone.
 #include "sound.h"
 #include "display.h"
-#include "services.h"
+#include "hidl.h"
 
 #include <string.h>
 #include <sys/syscall.h>
@@ -104,16 +104,15 @@ V int set_sched_policy(int, int) { return 0; }
 // An object of the same process has no process number (-1). The mixer asks for
 // it before the first write to give the writing thread its priority.
 struct DebugInfo { int32_t pid; uint64_t object; int32_t arch; };
-V void **stream_info(void **out, void *stream, void **answer) __asm__("_ZN7android8hardware5audio4V7_110IStreamOut12getDebugInfoENSt3__18functionIFvRKNS_4hidl4base4V1_09DebugInfoEEEE");
-void **stream_info(void **out, void *, void **answer) {
+V hidl_status stream_info(void *stream, void **answer) __asm__("_ZN7android8hardware5audio4V7_110IStreamOut12getDebugInfoENSt3__18functionIFvRKNS_4hidl4base4V1_09DebugInfoEEEE");
+hidl_status stream_info(void *, void **answer) {
   DebugInfo info = {getpid(), 0, 1};
   // The call operator of a std::function: its object, then the seventh entry.
   if (void *target = answer[4]) (*(void (***)(void *, const DebugInfo *))target)[6](target, &info);
-  memset(out, 0, 0x28);  // "No error".
-  return out;
+  return {};  // "No error".
 }
-V void **input_info(void **out, void *stream, void **answer) __asm__("_ZN7android8hardware5audio4V7_09IStreamIn12getDebugInfoENSt3__18functionIFvRKNS_4hidl4base4V1_09DebugInfoEEEE");
-void **input_info(void **out, void *stream, void **answer) { return stream_info(out, stream, answer); }
+V hidl_status input_info(void *stream, void **answer) __asm__("_ZN7android8hardware5audio4V7_09IStreamIn12getDebugInfoENSt3__18functionIFvRKNS_4hidl4base4V1_09DebugInfoEEEE");
+hidl_status input_info(void *stream, void **answer) { return stream_info(stream, answer); }
 
 // Apps that record ask for the formats of the microphone first. The mixer knows
 // them from the driver, which only the policy loads.
