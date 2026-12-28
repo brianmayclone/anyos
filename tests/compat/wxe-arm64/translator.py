@@ -15,6 +15,8 @@ import tempfile
 import image
 
 HERE = Path(__file__).resolve().parent
+# Everything before its first thread, which a translated program cannot have yet
+FAULTS = 2
 PLACE = "add/System/Library/WXE/translator/x64start.exe"
 
 
@@ -32,10 +34,13 @@ def build(work):
     imports = sorted(set(re.findall(r"^IMPORT .*?(\w+)\(", (HERE / "x64libraries.c").read_text(), re.M)))
     (work / "kernel32.def").write_text("LIBRARY kernel32.dll\nEXPORTS\n" + "\n".join(n for n in imports if not n.startswith("library_")))
     subprocess.run(["llvm-dlltool", "-m", "i386:x86-64", "-d", work / "kernel32.def", "-l", work / "kernel32.lib"], check=True)
+    # Programs that also run on x86-64
+    subprocess.run([HERE.parent / "build-pe-faults.sh", work, "-DNO_FLOAT_TRAPS"], check=True)
     return (link(work, "wxe-x64first.exe", "x64first.c", "/entry:start"),
             link(work, "wxe-x64library.dll", "x64library.c", "/dll", "/entry:DllMain", f"/implib:{work / 'library.lib'}"),
             link(work, "wxe-x64plugin.dll", "x64library.c", "/dll", "/entry:DllMain"),
             link(work, "wxe-x64refuse.dll", "x64library.c", "/dll", "/entry:DllMain", defines=("-DREFUSE",)),
+            work / "faults64.exe",
             link(work, "wxe-x64libraries.exe", "x64libraries.c", "/entry:start", work / "kernel32.lib", work / "library.lib"))
 
 
@@ -97,7 +102,7 @@ def main():
     options = parser.parse_args()
     run(options, options.fixtures / "wxe-x86entry.exe", {"wxe-x64first.exe": 0xc0000420}, options.log)
     if not options.only_start:
-        run(options, options.translator, {"wxe-x64first.exe": 42, "wxe-x64libraries.exe": 43}, options.log)
+        run(options, options.translator, {"wxe-x64first.exe": 42, "wxe-x64libraries.exe": 43, "faults64.exe": FAULTS}, options.log)
 
 
 if __name__ == "__main__":

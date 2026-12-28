@@ -100,18 +100,29 @@ static _Noreturn void on_exception(const Exception *e, Registers *r) {
     end("wxe translator: cannot continue", code);
 }
 
-// An exception that no handler of the program can get yet.
-static _Noreturn void unhandled(uint32_t trap, uint64_t rip) {
+// An exception that no handler of the program took.
+static _Noreturn void unhandled(uint32_t code, uint64_t rip) {
     static const char digits[] = "0123456789abcdef", before[] = "wxe translator: exception ", between[] = " of the x64 program at ";
-    char text[sizeof before + sizeof between + 18], *to = text;
+    char text[sizeof before + sizeof between + 26], *to = text;
     for (const char *from = before; *from;) *to++ = *from++;
-    *to++ = digits[trap >> 4 & 15], *to++ = digits[trap & 15];
+    for (int i = 28; i >= 0; i -= 4) *to++ = digits[code >> i & 15];
     for (const char *from = between; *from;) *to++ = *from++;
     for (int i = 60; i >= 0; i -= 4) *to++ = digits[rip >> i & 15];
+    *to++ = '\n';
     *to = 0;
-    static const uint32_t codes[] = {[0] = 0xc0000094, [1] = 0x80000004, [3] = 0x80000003, [6] = 0xc000001d};
-    uint32_t code = trap < sizeof codes / sizeof *codes ? codes[trap] : 0;
-    end(text, code ? code : ACCESS_VIOLATION);
+    end(text, code);
+}
+
+// The handlers of the program run next, on its stack.
+static void deliver(x86_state *s, const x86_event *e) {
+    uint64_t given[] = {s->rip, s->eflags, s->reg[X86_RSP], e->trap, e->error, e->address};
+    // An address with other upper bits than bit 47 is a protection fault on
+    // x86-64, which does not tell the address.
+    enum { PROTECTION = 13, PAGE_FAULT = 14 };
+    if (e->trap == PAGE_FAULT && (uint64_t)((int64_t)(e->address << 16) >> 16) != e->address) given[3] = PROTECTION, given[4] = given[5] = 0;
+    uint32_t code = (uint32_t)kernel(FAULT_OF_PROGRAM, (uint64_t)given, 0, 0, 0, 0, 0);
+    if (code) unhandled(code, s->rip);
+    s->rip = given[0], s->eflags = (uint32_t)given[1], s->reg[X86_RSP] = given[2];
 }
 
 // Runs one function of the program to its end, on the stack of the program.
@@ -125,12 +136,14 @@ static uint64_t run(x86_thread *thread, uint64_t function, uint64_t rcx, uint64_
     uint64_t stack = (teb(TEB_STACK_TOP) & -16ull) - 40;
     *(uint64_t *)stack = (uint64_t)returned;
     s.reg[X86_RSP] = stack;
-    x86_set_state(thread, &s);
-    x86_event e;
-    x86_run(thread, &e);
-    x86_get_state(thread, &s);
-    if (e.reason != X86_CALL) unhandled(e.trap, s.rip);
-    return s.reg[X86_RAX];
+    for (;;) {
+        x86_event e;
+        x86_set_state(thread, &s);
+        x86_run(thread, &e);
+        x86_get_state(thread, &s);
+        if (e.reason == X86_CALL) return s.reg[X86_RAX];
+        deliver(&s, &e);
+    }
 }
 
 _Noreturn void x64Start(const Start *list) {

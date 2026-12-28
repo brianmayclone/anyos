@@ -160,4 +160,6 @@ include!("faults/vectors.rs");
 #[cfg(target_arch = "x86_64")]
 include!("faults/x86.rs");
 #[cfg(target_arch = "aarch64")]
+pub(super) mod translated;
+#[cfg(target_arch = "aarch64")]
 include!("faults/arm64.rs");
