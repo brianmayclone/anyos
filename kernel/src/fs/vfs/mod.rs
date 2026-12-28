@@ -5549,7 +5549,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
         return volume.delete(rel);
     }
     let path = route.writable(path)?;
-    protected::change(path)?;
+    protected::replace(path)?;
     foreign::delete(path)?;
     if let Some((drive, rest)) = smb::volume(path) {
         return smb::delete(&drive, rest);
@@ -5670,8 +5670,8 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> 
         (tmpfs::Route::Ram(..), _) | (_, tmpfs::Route::Ram(..)) => return Err(FsError::NotSupported),
         (a, b) => (a.writable(old_path)?, b.writable(new_path)?),
     };
-    protected::change(old_path)?;
-    protected::change(new_path)?;
+    protected::replace(old_path)?;
+    protected::replace(new_path)?;
     foreign::rename(old_path, new_path)?;
     mounts::may_move(old_path)?;
     if let Some(result) = smb::rename(old_path, new_path) {
@@ -7312,7 +7312,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
         return volume.symlink(rel, target);
     }
     let link_path = route.writable(link_path)?;
-    protected::change(link_path)?;
+    protected::replace(link_path)?;
     foreign::create(link_path)?;
     if esp::volume(link_path).is_some() {
         return Err(FsError::PermissionDenied);
