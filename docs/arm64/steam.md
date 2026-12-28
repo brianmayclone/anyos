@@ -350,6 +350,30 @@ streams, compiler atomics and unwinding. Trace remaining file and system
 calls to their call sites before deciding which optional features to omit.
 The host target explicitly includes range-v3 headers in CMakeLists.txt.
 
+#### ARM64 WXE name comparison
+
+Compared the 170 partial-link references above with the named exports
+of 30 ARM64 DLLs from the local comdlg32 trial build based on 67f7de9d2.
+Excluded the five wxe-* fixtures. There are 22 exact names and 148
+absences. This is a spelling check across DLLs. It cannot establish
+calling convention, data layout or object format compatibility. In
+particular, avoid passing a Linux FILE pointer to a Windows CRT.
+
+| Group | Exact matches | Missing names |
+| --- | --- | --- |
+| C runtime, allocation and math | abort, atan2, calloc, cos, exp2, fmod, free, log2, malloc, memchr, memcpy, memmove, memset, realloc, remainder, sin, strcmp, strlen, tan | __isoc23_strtoll, __isoc23_strtoull, aligned_alloc, bcmp, malloc_usable_size, memalign, posix_memalign, sincos, valloc |
+| Files, paths and diagnostics | fflush, fputc, fwrite | __overflow, access, close, fflush_unlocked, flock, flockfile, fstat, ftruncate, funlockfile, getdents64, lseek, mkdir, open, openat, pread, pwrite, stat, stderr, stdout, unlinkat, write |
+| Address space and publication | None | __clear_cache, madvise, memfd_create, mmap, mprotect, mremap, munmap |
+| Threading and host queries | None | __errno_location, __libc_single_threaded, getcpu, getpid, gettid, nanosleep, prctl, pthread_mutex_lock, pthread_mutex_unlock, pthread_rwlock_rdlock, pthread_rwlock_unlock, pthread_rwlock_wrlock, syscall, uname |
+| Compiler, unwinding and jumps | None | _Unwind_Resume, __aarch64_cas16_acq_rel, __aarch64_cas1_acq_rel, __aarch64_cas4_acq_rel, __aarch64_cas8_acq_rel, __aarch64_ldadd4_acq_rel, __aarch64_ldadd8_acq_rel, __aarch64_ldadd8_relax, __aarch64_swp4_acq_rel, __cxa_allocate_exception, __cxa_atexit, __cxa_begin_catch, __cxa_end_catch, __cxa_free_exception, __cxa_pure_virtual, __cxa_throw, __dso_handle, __dynamic_cast, __netf2, __trunctfsf2, __udivti3, __unordtf2, _longjmp, _setjmp |
+| C++ ABI | None | All 73 mangled names beginning with `_Z` (see the partial-link command above) |
+
+Use native services for the host table below. WXE sections fail the
+executable-view requirement in this revision. Without a verified host
+provider, keep translation disabled on this WXE path. The Linux proof
+can continue separately. An anyOS result on the Linux ABI does not
+demonstrate support in the Windows section API.
+
 #### Proposed C boundary
 
 Keep on_call and executable in x86_config. Supply a separate versioned
