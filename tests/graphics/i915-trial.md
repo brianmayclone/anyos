@@ -71,3 +71,22 @@ Gerätepaar und Kernel 0.6.8101. Der Aufruf erfolgte als Administrator.
 Die Überlagerung verwendete den QEMU-Schreibcache der Kompatibilitätstests.
 Der Lauf belegt das Verhalten über Gastneustarts. Das Verhalten bei
 Stromausfall auf dem Host wurde nicht geprüft.
+
+## Kernelvarianten
+
+Die Gastprobe und KUnit liefen ohne Fernhilfe. KUnit meldete 3907 Prüfungen
+in den Modultests und 670 in der Integration ohne Fehler. Ein getrennter
+Kernelbau mit `ANYOS_DRIVER_ASSISTANCE=ON` und `ANYOS_VISIT_DRIVERS=OFF`
+gelang ebenfalls. Einen aktiven Besuch prüfte nur das Entscheidungsmodell
+auf dem Entwicklungsrechner.
+
+## Geräte-Manager 0.6.8101
+
+In derselben Modellkonfiguration bei 1024 × 768 und 100 % zeigte der
+deutsche Geräte-Manager den Test unter dem Gerätestatus. Beim Wechsel
+von AX201 zur Intel-Grafik erschienen am selben Platz die jeweilige
+Schaltfläche und der passende Dialog. Der WLAN-Dialog wurde abgebrochen.
+Im hellen und im dunklen Modus ließ sich der Grafiktest vormerken und
+wieder absagen. Die Absage erfolgte einmal über die Gruppe Grafikkarten
+und einmal über die Karte selbst. Beide Male wechselte die Dateigröße
+von 56 auf 0 Byte und driverctl meldete wieder `available`.

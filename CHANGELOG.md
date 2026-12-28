@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Device Manager can schedule or cancel [one i915 test boot](tests/graphics/i915-trial.md) on x86-64 with a single Intel display function 8086:9B41 at function 0. Only the model has been tested (#2555).
+
 - On AMD notebooks with an AMDI0019 touchpad bus, anyOS now waits for firmware permission before reading or restoring controller settings (#22, #1858).
 
 - The [SumatraPDF test](docs/wxe/portable-apps.md#repeat-the-sumatrapdf-test) now checks toolbar zoom on a generated PDF in WXE (#736).

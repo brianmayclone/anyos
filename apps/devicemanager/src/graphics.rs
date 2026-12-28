@@ -1,0 +1,114 @@
+//! Present the kernel's single graphics trial. Cancellation refers to the
+//! displayed request, even if the device disappears before confirmation.
+use super::{model::Hardware, stayed, t, Class, Manager, Node};
+use alloc::{format, rc::Rc, string::String};
+use anyos_std::graphics_trial::State;
+use core::cell::RefCell;
+use libanyui_client::{self as ui, Widget};
+
+pub(super) type Status = Result<Option<([u8; 3], State)>, i32>;
+
+fn choice(m: &Manager) -> Option<([u8; 3], State)> {
+    if m.read_only {
+        return None;
+    }
+    let (at, mode) = m.graphics_state.ok()??;
+    match m.nodes.get(m.tree.selected() as usize)? {
+        Node::Group(Class::Graphics) if matches!(mode, State::Pending(_)) => Some((at, mode)),
+        Node::Item(i) => match m.devices[*i].hardware? {
+            Hardware::Pci {
+                location,
+                class: [3, _, _],
+                ..
+            } if location == at => Some((at, mode)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn describe(m: &Manager) -> Option<(&'static str, String)> {
+    let choice = choice(m);
+    m.graphics.set_visible(choice.is_some());
+    let key = t("Intel driver", "Intel-Treiber");
+    if m.graphics_state.is_err()
+        && matches!(
+            m.nodes.get(m.tree.selected() as usize),
+            Some(Node::Group(Class::Graphics))
+        )
+    {
+        return Some((key, t("Test status unknown", "Teststatus unklar").into()));
+    }
+    let ([bus, slot, function], mode) = choice?;
+    let (icon, hint, value) = match mode {
+        State::Available => (
+            "device-desktop",
+            t("Try the Intel driver once", "Intel-Treiber einmal testen"),
+            t("One-time test available", "Einmaliger Test möglich").into(),
+        ),
+        State::Pending(_) => (
+            "arrow-back-up",
+            t("Cancel the Intel driver test", "Intel-Treibertest absagen"),
+            format!(
+                "{} · {bus:02x}:{slot:02x}.{function}",
+                t("Scheduled", "Geplant")
+            ),
+        ),
+        State::Selected => (
+            "device-desktop",
+            t("One boot only", "Nur für diesen Start"),
+            t("Trial for this boot", "Test für diesen Start").into(),
+        ),
+    };
+    m.graphics
+        .set_system_icon(icon, ui::IconType::Outline, ui::theme::colors().text, 19);
+    m.graphics.set_tooltip(hint);
+    m.graphics.set_enabled(mode != State::Selected);
+    Some((key, value))
+}
+
+pub(super) fn connect(state: &Rc<RefCell<Manager>>) {
+    let button = state.borrow().graphics;
+    let state = state.clone();
+    button.on_click(move |_| {
+        let m = state.borrow();
+        let Some(([bus, slot, function], mode)) = choice(&m) else {
+            return;
+        };
+        let (command, labels) = match mode {
+            State::Available => (
+                format!("driverctl i915-test {bus} {slot} {function}"),
+                [
+                    t(
+                        "Try the Intel driver at next boot",
+                        "Intel-Treiber beim Neustart testen",
+                    ),
+                    t(
+                        "The screen may stay blank. Restart again to return.",
+                        "Bleibt der Bildschirm dunkel, starten Sie erneut.",
+                    ),
+                    t("Try once", "Einmal testen"),
+                ],
+            ),
+            State::Pending(number) => (
+                format!("driverctl i915-cancel {bus} {slot} {function} {number}"),
+                [
+                    t("Cancel the Intel driver test", "Intel-Treibertest absagen"),
+                    t(
+                        "Keep the usual driver at next boot?",
+                        "Beim Neustart den bisherigen Treiber behalten?",
+                    ),
+                    t("Keep driver", "Beibehalten"),
+                ],
+            ),
+            State::Selected => return,
+        };
+        stayed::confirm(
+            &state,
+            m.win,
+            &format!("Intel i915 · PCI {bus:02x}:{slot:02x}.{function}"),
+            labels,
+            command,
+        );
+    });
+}

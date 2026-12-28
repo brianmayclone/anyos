@@ -7,6 +7,7 @@ mod online;
 mod install;
 mod stayed;
 mod wireless;
+mod graphics;
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n;
@@ -68,6 +69,8 @@ struct Manager {
     eject: ui::IconButton,
     retry: ui::IconButton,
     wireless: ui::IconButton,
+    graphics: ui::IconButton,
+    graphics_state: graphics::Status,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -131,6 +134,8 @@ impl Manager {
         win.add(&retry);
         let wireless = action("");
         win.add(&wireless);
+        let graphics = action("");
+        win.add(&graphics);
         let summary = label(13, false);
         let picture = ui::ImageView::new(56, 56);
         let heading = label(21, true);
@@ -163,6 +168,8 @@ impl Manager {
             eject,
             retry,
             wireless,
+            graphics,
+            graphics_state: Ok(None),
             report: String::new(),
             summary,
             picture,
@@ -178,14 +185,14 @@ impl Manager {
     }
 
     fn ensure_rows(&mut self) {
-        // A class has five summary rows. A device also has its binding status.
+        // A class has five summary rows plus a possible pending test. A device also has its binding status.
         let count = self
             .devices
             .iter()
             .map(|d| d.properties.len() + 3)
             .max()
             .unwrap_or(0)
-            .max(5);
+            .max(6);
         while self.rows.len() < count {
             let key = label(13, false);
             let value = label(13, true);
@@ -208,6 +215,7 @@ impl Manager {
         place(&self.tree, 14, 60, left, h - 76);
         place(&self.summary, x, 20, right - 90, 22);
         place(&self.wireless, w - 132, 15, 32, 30);
+        place(&self.graphics, w - 132, 15, 32, 30);
         place(&self.copy, w - 93, 15, 32, 30);
         place(&self.refresh, w - 54, 15, 32, 30);
         place(&self.picture, x + 2, 72, 56, 56);
@@ -361,11 +369,17 @@ impl Manager {
                 ));
             }
         }
+        let graphics = graphics::describe(self);
+        let has_trial = trial.is_some() || graphics.is_some();
+        if let Some(field) = graphics {
+            // Keep the selection visible below the device status or class count.
+            fields.insert(1, field);
+        }
         let (right, viewport_h) = self.scroll.get_size();
         self.online.set_visible(show_online);
         self.retry.set_visible(show_retry);
         self.wireless.set_visible(trial.is_some());
-        self.summary.set_size(right - if trial.is_some() { 129 } else { 90 }, 22);
+        self.summary.set_size(right - if has_trial { 129 } else { 90 }, 22);
         let width = right - if show_online || show_retry { 153 } else { 114 };
         self.heading.set_size(width, 31);
         self.caption.set_size(width, 24);
@@ -457,6 +471,9 @@ impl Manager {
         if refresh {
             self.devices = inventory::scan();
             self.sensors.schedule(&self.devices);
+            if !self.read_only {
+                self.graphics_state = anyos_std::graphics_trial::status();
+            }
             self.ensure_rows();
             // The search field filters the tree only.
             self.report = model::driver_report(
@@ -597,6 +614,7 @@ fn main() {
     if !read_only {
         online::connect(&state);
         wireless::connect(&state);
+        graphics::connect(&state);
         let s = state.clone();
         driver.on_click(move |_| {
             if !stayed::remove(&s) {
