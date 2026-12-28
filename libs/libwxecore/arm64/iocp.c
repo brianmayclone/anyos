@@ -31,11 +31,26 @@ IMPORT int WxeWriteFile(DispatchHandle, const void *, u32, u32 *, void *);
 static void *packet_alloc(size_t bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
 static void packet_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 
-#include "iocp_shared.h"
-
 extern uintptr_t GetModuleHandleW(const uint16_t *);
 extern void *GetProcAddress(uintptr_t, const char *);
 extern u32 GetFileType(DispatchHandle);
+static void *socket_provider(const char *entry) {
+    uintptr_t module = GetModuleHandleW(L"ws2_32.dll");
+    return module ? GetProcAddress(module, entry) : NULL;
+}
+
+typedef uint16_t u16;
+#define DISPATCH_IMPORT extern
+static int live_port(DispatchHandle);
+#include "iocp_shared.h"
+
+static int live_port(DispatchHandle port) {
+    enter();
+    int live = port && ports[port % COUNT].handle == port;
+    leave();
+    return live;
+}
+
 typedef u32 (*BindSocket)(DispatchHandle, DispatchHandle, uintptr_t);
 
 __declspec(dllexport) int WxeSocketPacket(DispatchHandle port, u32 bytes, uintptr_t key,
@@ -50,8 +65,7 @@ CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t k
     if (file == UINTPTR_MAX) return new_port(existing);
     BindSocket bind = NULL;
     if ((file >> 24) == 0x4e) {
-        uintptr_t module = GetModuleHandleW(L"ws2_32.dll");
-        if (module) bind = (BindSocket)GetProcAddress(module, "WxeBindCompletionPort");
+        bind = (BindSocket)socket_provider("WxeBindCompletionPort");
         if (!bind) return fail(6);
     } else if (file >= 0x4e000000u || GetFileType(file) == 3) {
         return fail(50);
