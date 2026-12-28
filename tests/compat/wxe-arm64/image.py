@@ -26,6 +26,7 @@ SHARED = (
     "pipewait", "windowsize", "windowtext", "staticwindow", "menu", "accel", "editlines", "combo", "tabs", "loopwakes",
     "timerthread", "messagelimit", "focus", "messagerect",
     "gdipquality", "gdipshapes", "gdiptext", "gdipwindow", "measuretext",
+    "sysbrush", "fixedtext", "dibcolors", "clipregion",
 )
 
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (

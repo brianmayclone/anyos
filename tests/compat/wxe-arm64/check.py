@@ -289,6 +289,34 @@ IMPORTS = {
         "kernel32.dll": set("""
             ExitProcess""".split()),
     },
+    "wxe-sysbrush.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "user32.dll": set("GetSysColorBrush GetSysColor GetDC ReleaseDC".split()),
+        "gdi32.dll": set("SelectObject GetObjectW DeleteObject".split()),
+        "shlwapi.dll": {"ColorRGBToHLS", "ColorHLSToRGB"},
+    },
+    "wxe-fixedtext.exe": {
+        "kernel32.dll": {"ExitProcess", "GetCommandLineA"},
+        "user32.dll": set("CreateWindowExA FillRect SendMessageA SendMessageW".split()),
+        "gdi32.dll": set("""
+            CreateCompatibleDC CreateDIBSection CreateFontA CreateSolidBrush ExcludeClipRect GdiFlush
+            GetStockObject GetTextExtentPoint32A GetTextMetricsA PatBlt Rectangle RestoreDC SaveDC
+            SelectClipRgn SelectObject""".split()),
+    },
+    "wxe-dibcolors.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "user32.dll": {"GetDC", "LoadBitmapW"},
+        "gdi32.dll": set("""
+            AlphaBlend BitBlt CreateCompatibleBitmap CreateCompatibleDC CreateDIBSection DeleteDC
+            DeleteObject GdiFlush GetDIBColorTable GetDIBits GetPixel PatBlt SelectObject
+            SetDIBColorTable SetDIBits SetPixel StretchBlt""".split()),
+    },
+    "wxe-clipregion.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "gdi32.dll": set("""
+            CreateBitmap CreateCompatibleDC CreateRectRgn ExtSelectClipRgn GetClipBox
+            GetClipRgn SelectObject""".split()),
+    },
     "wxe-measuretext.exe": {
         "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
         "gdi32.dll": {"CreateCompatibleDC"},
