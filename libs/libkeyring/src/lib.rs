@@ -4,6 +4,8 @@ extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 
+pub mod records;
+
 const PIPE: &str = "keyringd";
 static SEQ: AtomicU32 = AtomicU32::new(1);
 
@@ -51,6 +53,18 @@ impl Keyring {
         let response = self.request(&format!("DEL\t{}", name))?;
         if response == "OK" || response == "ERR\tnot_found" { Ok(()) }
         else { Err(map_error(&response)) }
+    }
+
+    /// The names of this application's records that begin like this, without
+    /// that beginning.
+    pub fn names(&mut self, prefix: &str) -> Result<Vec<String>, Error> {
+        validate_name(prefix)?;
+        let response = self.request(&format!("NAMES\t{}", prefix))?;
+        let mut fields = response.split('\t');
+        if fields.next() != Some("OK") {
+            return Err(map_error(&response));
+        }
+        Ok(fields.map(String::from).collect())
     }
 
     /// Store a secret in another application's namespace. keyringd permits
@@ -149,6 +163,37 @@ impl Keyring {
 }
 
 impl Drop for Keyring { fn drop(&mut self) { let _ = anyos_std::ipc::pipe_close(self.reply); } }
+
+/// The keyring for `records`. Connected per request: few programs use it, and rarely.
+pub struct System;
+
+impl records::Records for System {
+    fn names(&mut self, prefix: &str) -> Result<Vec<String>, records::Failed> {
+        Keyring::connect().and_then(|mut k| k.names(prefix)).map_err(|_| records::Failed)
+    }
+
+    fn number(&mut self) -> u32 {
+        let mut number = [0; 4];
+        anyos_std::sys::random(&mut number);
+        u32::from_le_bytes(number)
+    }
+
+    fn load(&mut self, name: &str) -> Result<Option<Vec<u8>>, records::Failed> {
+        match Keyring::connect().and_then(|mut k| k.load(name)) {
+            Ok(data) => Ok(Some(data)),
+            Err(Error::NotFound) => Ok(None),
+            Err(_) => Err(records::Failed),
+        }
+    }
+
+    fn store(&mut self, name: &str, data: &[u8]) -> Result<(), records::Failed> {
+        Keyring::connect().and_then(|mut k| k.store(name, data)).map_err(|_| records::Failed)
+    }
+
+    fn delete(&mut self, name: &str) -> Result<(), records::Failed> {
+        Keyring::connect().and_then(|mut k| k.delete(name)).map_err(|_| records::Failed)
+    }
+}
 
 /// The certificate of a server that the user trusts although the check
 /// refused it.

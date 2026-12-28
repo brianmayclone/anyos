@@ -8,6 +8,10 @@ mod background;
 mod crossing;
 #[path = "../../bin/lxegui/src/x11/keyring.rs"]
 mod keyring;
+// What keyring.rs takes from libkeyring.
+extern crate self as libkeyring;
+#[path = "../../libs/libkeyring/src/records.rs"]
+pub mod records;
 #[path = "../../bin/lxegui/src/x11/present.rs"]
 mod present;
 #[path = "../../bin/lxegui/src/x11/protocol.rs"]
@@ -3195,16 +3199,20 @@ fn xkb_describes_the_core_keymap_and_reports_modifiers_before_keys() {
 #[derive(Default)]
 struct Records(std::collections::BTreeMap<String, Vec<u8>>, bool);
 
-impl keyring::Records for Records {
-    fn load(&mut self, name: &str) -> Result<Option<Vec<u8>>, keyring::Failed> {
-        if self.1 { Err(keyring::Failed) } else { Ok(self.0.get(name).cloned()) }
+impl records::Records for Records {
+    fn names(&mut self, prefix: &str) -> Result<Vec<String>, records::Failed> {
+        if self.1 { Err(records::Failed) } else { Ok(self.0.keys().filter_map(|k| k.strip_prefix(prefix)).map(String::from).collect()) }
     }
-    fn store(&mut self, name: &str, data: &[u8]) -> Result<(), keyring::Failed> {
+    fn number(&mut self) -> u32 { self.0.len() as u32 + 1 }
+    fn load(&mut self, name: &str) -> Result<Option<Vec<u8>>, records::Failed> {
+        if self.1 { Err(records::Failed) } else { Ok(self.0.get(name).cloned()) }
+    }
+    fn store(&mut self, name: &str, data: &[u8]) -> Result<(), records::Failed> {
         assert!(name.len() <= 128 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)));
         self.0.insert(name.into(), data.into());
         Ok(())
     }
-    fn delete(&mut self, name: &str) -> Result<(), keyring::Failed> {
+    fn delete(&mut self, name: &str) -> Result<(), records::Failed> {
         self.0.remove(name);
         Ok(())
     }
@@ -3230,12 +3238,13 @@ fn keyring_records_belong_to_one_program() {
     assert_eq!(ask(&mut records, one, 1, 1, b""), Some((1, b"again".to_vec())));
     assert_eq!(ask(&mut records, one, 0, 0, b"").unwrap().1, [1, 0, 0, 0, 2, 0, 0, 0]);
     // The other program has the same file name, but not the same records.
-    assert_eq!(ask(&mut records, two, 1, 1, b""), None);
-    assert_eq!(ask(&mut records, two, 3, 1, b""), None);
+    assert_eq!(ask(&mut records, two, 1, 1, b""), Some((0, vec![])));
+    assert_eq!(ask(&mut records, two, 3, 1, b""), Some((1, vec![])));
+    assert_eq!(ask(&mut records, one, 1, 1, b""), Some((1, b"again".to_vec())));
     assert_eq!(ask(&mut records, one, 2, 7, b"unknown"), None);
     assert_eq!(ask(&mut records, one, 2, 0, &[0; 16385]), None);
     assert_eq!(ask(&mut records, one, 3, 1, b""), Some((1, vec![])));
-    assert_eq!(ask(&mut records, one, 1, 1, b""), None);
+    assert_eq!(ask(&mut records, one, 1, 1, b""), Some((0, vec![])));
     // A keyring that does not answer must not look like an empty one.
     records.1 = true;
     assert_eq!(ask(&mut records, one, 2, 0, b"lost"), None);

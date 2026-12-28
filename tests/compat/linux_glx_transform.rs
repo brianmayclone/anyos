@@ -16,6 +16,10 @@ mod glx;
 mod indirect;
 #[path = "../../bin/lxegui/src/x11/keyring.rs"]
 mod keyring;
+// What keyring.rs takes from libkeyring.
+extern crate self as libkeyring;
+#[path = "../../libs/libkeyring/src/records.rs"]
+pub mod records;
 #[path = "../../bin/lxegui/src/x11/protocol.rs"]
 mod protocol;
 #[path = "../../bin/lxegui/src/x11/shared.rs"]

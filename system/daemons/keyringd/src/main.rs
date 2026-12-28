@@ -70,6 +70,11 @@ fn handle(line: &str, master: &[u8;32]) {
     }
     let name=fields.next().unwrap_or("");
     if !valid_name(name) { send(reply,"ERR\tinvalid"); return; }
+    if verb == "NAMES" {
+        let names = record::names(&format!("{}/{}/{}", ROOT, uid, app), name);
+        send(reply, &names.map_or(String::from("ERR\tio"), |names| names.iter().fold(String::from("OK"), |out, n| out + "\t" + n)));
+        return;
+    }
     let (app, former) = owner(app, name);
     let path=if verb=="PUT" {record_path(uid,&app,name)} else {record_name(uid,&app,name)}; let aad=format!("{}\0{}\0{}",uid,app,name);
     match verb {

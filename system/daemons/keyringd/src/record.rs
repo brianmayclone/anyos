@@ -2,7 +2,7 @@
 //!
 //! A record that is there but cannot be read is not a missing one. Who takes
 //! it for that writes a new one over it, and what was in it is lost.
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use anyos_std::{error::Error, fs};
 use libtls::crypto::chacha20poly1305;
 
@@ -57,6 +57,21 @@ pub fn store(path: &str, key: &[u8; 32], aad: &[u8], secret: &[u8]) -> bool {
 /// True if there is no such record afterwards.
 pub fn remove(path: &str) -> bool {
     fs::unlink(path) == 0 || fs::lstat_result(path, &mut [0; 7]) == Err(Error::NotFound)
+}
+
+/// The names of the records in a folder that begin like this, without that
+/// beginning. `None` if the folder cannot be read or holds too many.
+pub fn names(folder: &str, prefix: &str) -> Option<Vec<String>> {
+    const MOST: usize = 4000;
+    if fs::lstat_result(folder, &mut [0; 7]) == Err(Error::NotFound) {
+        return Some(Vec::new());
+    }
+    let all = fs::read_dir(folder).ok()?;
+    let names: Vec<String> = all
+        .filter_map(|entry| String::from_utf8(crate::unhex(&entry.name)?).ok()?.strip_prefix(prefix).map(String::from))
+        .take(MOST + 1)
+        .collect();
+    (names.len() <= MOST).then_some(names)
 }
 
 /// The key of this computer. A new one is only made where none was: with
