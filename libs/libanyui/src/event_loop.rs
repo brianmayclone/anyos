@@ -240,7 +240,7 @@ pub fn run_once() -> u32 {
     // Push-based: only scan when mark_dirty() was called since last render.
     // On idle frames (no events, no timers), this entire phase is skipped.
     // Walks the control tree to compute absolute positions and union dirty
-    // rects — enabling selective rendering in Phase 4 (only controls that
+    // rects — enabling selective rendering (only controls that
     // intersect the dirty rect are re-rendered).
     collect_damage(st);
 

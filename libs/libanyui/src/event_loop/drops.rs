@@ -125,7 +125,7 @@ pub(crate) fn dropped(st: &mut AnyuiState, ev: &[u32; 5], pending_cbs: &mut Vec<
             pending_cbs,
         );
     }
-    // Defer SHM unmap + state teardown until after Phase 3
+    // Defer SHM unmap + state teardown until the callbacks have run,
     // so the DROP callback can read the payload.
     st.incoming_release_pending = true;
 }

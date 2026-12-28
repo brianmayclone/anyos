@@ -23,7 +23,7 @@ pub(crate) fn lay_out(st: &mut AnyuiState) {
             crate::layout::perform_layout(&mut st.controls, win_id);
         }
 
-        // Phase 3.6: Update scroll bounds (only after layout)
+        // The ranges of scroll views follow from the new places.
         crate::controls::scroll_view::update_scroll_bounds(&mut st.controls);
 
         st.needs_layout = false;
@@ -311,8 +311,8 @@ fn copy_to_surface(
 pub(crate) fn draw_popup(st: &mut AnyuiState) {
     // Popup rendering is separate from regular windows because the popup
     // is not tracked in comp_windows. It has its own back buffer and SHM.
-    // We use popup.dirty (not the control's dirty flag) because Phase 4's
-    // clear_dirty already cleared the menu control's flag.
+    // We use popup.dirty (not the control's dirty flag) because
+    // drawing the windows already cleared the menu control's flag.
     let popup_render_info: Option<(control::ControlId, i32, u32, u32, *mut u32, u32, u32)> = {
         if let Some(ref popup) = st.popup {
             if popup.dirty {

@@ -476,7 +476,7 @@ pub(crate) fn collect_damage(st: &mut AnyuiState) {
             let cw = &mut st.comp_windows[wi];
             // New/replaced surfaces start empty. A control invalidated in
             // this event batch must not narrow that first full repaint.
-            // Phase 4 consumes and clears damage only after painting.
+            // Drawing consumes and clears damage only after painting.
             if cw.dirty && cw.dirty_rect.is_none() {
                 continue;
             }

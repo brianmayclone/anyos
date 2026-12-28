@@ -134,7 +134,7 @@ pub(crate) struct PopupInfo {
     /// Shadow margin (pixels of padding around the menu for shadow rendering).
     pub margin: i32,
     /// Whether the popup needs to be re-rendered (independent of control dirty flag,
-    /// because Phase 4's clear_dirty clears the menu control's flag before popup render).
+    /// because drawing the windows clears the menu control's flag before popup render).
     pub dirty: bool,
     /// If this popup was opened by a DropDown, its control ID.
     /// When the popup item is selected, the DropDown's state is updated.
