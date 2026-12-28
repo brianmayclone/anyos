@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Long suggestions stay inside autocomplete fields. Widening the field or shortening the text brings the start back into view when it fits.
+
 - `mxe uninstall` now reports when it removed an app but could not update its file associations.
 
 - **Print and page setup dialogs** now report cancellation if they cannot open or the window that opened them closes. Other windows can keep their own dialogs open.
