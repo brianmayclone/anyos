@@ -2220,26 +2220,26 @@ Additional rtw89 devices outside the included PCI sources.
 <a id="driver-net-rtw89-8852be"></a>
 ### Realtek RTL8852BE PCIe source
 
-Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. B852 requires an explicit trial and B85B is excluded even when the vendor table matches. No system registration or radio operation verified. B852 receive diagnostics are listed separately (#1867).
+Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. B852 requires an explicit trial and B85B is excluded even when the vendor table matches. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified. B852 receive diagnostics are listed separately (#1867).
 
 - **Models** `RTL8852BE`
 - **Device IDs** `10EC:B852`, `10EC:B85B`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852be.c](../third_party/rtw89/rtw8852be.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py)
 
 <a id="driver-net-rtw89-8852ce"></a>
 ### Realtek RTL8852CE PCIe source
 
-Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. C852 requires an explicit trial. No system registration or radio operation verified.
+Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. C852 requires an explicit trial. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified.
 
 - **Models** `RTL8852CE`
 - **Device IDs** `10EC:C852`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852ce.c](../third_party/rtw89/rtw8852ce.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c), [tests/drivers/wifi_trial.rs](../tests/drivers/wifi_trial.rs), [drivers/compat/linux/drivers.c](../drivers/compat/linux/drivers.c), [tests/drivers/wifi_delivery.py](../tests/drivers/wifi_delivery.py)
 
 <a id="driver-net-rtl8188eu"></a>
 ### Realtek USB WLAN

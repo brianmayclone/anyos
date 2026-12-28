@@ -50,7 +50,10 @@ Nobody has measured the loss with the Linux driver, so a driver problem on
 
 The PCI tables in [Linux v6.12](https://github.com/torvalds/linux/tree/adc218676eef25575469234709c2d87185ca223a/drivers/net/wireless/realtek/rtw89)
 accept these IDs without subsystem restrictions. The tables describe the
-vendor driver. The system chooses a driver separately.
+vendor driver. Device Manager offers B852 and C852 only for an explicitly selected test
+boot. B85B is excluded from selection, startup and resume. RTL8922AE keeps
+its automatic path unless a Windows package claims it or another adapter
+has been selected for a trial.
 
 | Adapter | PCI vendor and device | PCI source | Firmware in /System/Drivers/wifi |
 | --- | --- | --- | --- |
@@ -70,7 +73,7 @@ Existing B852 receive diagnostics and Windows driver selection are separate.
 Firmware comes from [linux-firmware 20250917](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/rtw89/).
 Keep the binaries unchanged and include the [Realtek redistribution terms](../sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt).
 The BE checksum is in kernel/src/drivers/network/rtw89/firmware.sha256.
-The AE checksum is in drivers/network/wlan/firmware.sha256. For CE verify
+The AE and CE checksums are in drivers/network/wlan/firmware.sha256. For CE verify
 SHA-256 `95e4226f7a4c2a506a5ea2bb8b6247842dd12fc312639750881c5bfdec7bbec5`
 before staging. A local checksum check alone cannot establish image contents.
 
@@ -83,11 +86,11 @@ for A (8922). Only 8852B uses the NORMAL_CE type in this set.
 ## Reproduction and limits
 
 Run `bash tests/drivers/realtek/run.sh` from the tree. The fixture links the
-PCI tables and station against a test registry. It checks matching, foreign
+PCI tables and station against the system registry. It checks matching, foreign
 vendors, both firmware name requests with no firmware available, a missing
 BAR2 and allocation balance on two consecutive attempts per device.
 It supplies an in-memory DMA pool with a synthetic bus address and no radio.
-It cannot verify system registration, a successful start, scanning,
+It cannot verify a successful start, scanning,
 association or recovery on a card.
 
 The x86-64 kernel build (0.6.7873, 6b3af73e13 with the compatibility

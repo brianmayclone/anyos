@@ -1,30 +1,10 @@
 /* SPDX-License-Identifier: MIT
  * Link the actual PCI tables and station code to an inert host. The fixture
- * exposes the three drivers to the matcher, independent of boot policy. */
+ * uses the system registry without starting the boot policy. */
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-struct pci_driver;
-struct pci_driver *lx_driver_rtw89_8852be_driver(void);
-struct pci_driver *lx_driver_rtw89_8852ce_driver(void);
-struct pci_driver *lx_driver_rtw89_8922ae_driver(void);
-
-struct pci_driver *lx_driver(int i, const char **name)
-{
-    static const struct {
-        struct pci_driver *(*get)(void);
-        const char *name;
-    } drivers[] = {
-        { lx_driver_rtw89_8852be_driver, "RTL8852BE" },
-        { lx_driver_rtw89_8852ce_driver, "RTL8852CE" },
-        { lx_driver_rtw89_8922ae_driver, "RTL8922AE" },
-    };
-    if ((unsigned)i >= sizeof drivers / sizeof drivers[0]) return NULL;
-    if (name) *name = drivers[i].name;
-    return drivers[i].get();
-}
 
 static int allocations, bars, requests;
 static const char *firmware;
