@@ -28,7 +28,7 @@ SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": 
 CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "audio", *SUITES)
 
 
-def build(root, work, output, cases):
+def build(root, work, output, cases, *, source="frameworks-arm64.m"):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
     flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
@@ -37,7 +37,7 @@ def build(root, work, output, cases):
     libs = [frameworks / f"{name}.framework" / name for name in ("AppKit", "Foundation", "CoreAudio", "AudioToolbox")]
     libs.append(root / "usr/lib/libobjc.A.dylib")
     with builder.pool:
-        programs = [("frameworks-arm64.m", output)]
+        programs = [(source, output)]
         programs.extend((SUITES[name], work / name) for name in cases if name in SUITES)
         for source, binary in programs:
             objects = builder.objects("probe", [repo / "tests/mxe" / source], flags)
@@ -95,7 +95,7 @@ def desktop(guest):
     print("PASS guest picker", flush=True)
 
 
-def guest_test(work, program, args):
+def guest_test(work, program, args, run=desktop, *, wav=False):
     from mxe_native_arm64 import image
     root = work / "add"
     (root / "picker").mkdir(parents=True)
@@ -113,7 +113,7 @@ def guest_test(work, program, args):
     subprocess.run([args.mkimage.resolve(), "--arm64", "--image-size", str(size),
                     "--sysroot", "add", "--output", disk.name], cwd=work, check=True,
                    stdout=subprocess.DEVNULL)
-    image.check(work, args.kernel, desktop, cpu="max", memory="2G")
+    image.check(work, args.kernel, run, cpu="max", memory="2G", wav=wav)
 
 
 def main():
