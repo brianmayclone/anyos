@@ -28,6 +28,33 @@ installer or a physical device. Extra scenes require the `scenes` feature.
   tour started with a visible train and seven views, the three save files
   gave the same results, and the river, ice and two pond views rendered.
 
+## Rain in trenches
+
+[Forger #2537](https://github.com/brianmayclone/anyos/issues/2537) · Native app
+1.0 (crate 0.1.0). Run the build with `scenes` in the guest using
+`--showcase --fps-log --trench --hour=11`. Each trench is three blocks wide,
+eight long and two deep. Compare the logged water counts and the pictures
+at the start, halfway through and after both layers fill.
+
+On 28 December 2026, build `83f9fb3da4` ran under VirGL in the x86-64
+anyOS 0.6.7900 VM based on `22acbee0c433`. The open trench held 0 water
+blocks at the start, 24 at 21 seconds and 48 at 39 seconds. The trench
+under glass stayed dry through 57 seconds. Screenshots showed both layers
+in turn. This test used the supplied game binary and textures. It did
+not cover an installer or a physical device.
+
+The host tests in `forger_waters.rs`, `forger_fire.rs`, `forger_saves.rs`
+and `forger_net.rs` check drainage, different beds, fire, submersion,
+weather changes, save and reload, a guest already present and a late joiner.
+The multiplayer test connects the server and clients in memory. The same
+pit fills and dries on the same ticks with 1,199 distant unloaded digs.
+Unloading a bank pauses the calculation until the bank returns.
+
+Only newly excavated ground participates. The simulation visits up to four
+cells per step and considers up to 96 connected cells per layer. Larger
+open areas drain. Water rises in whole blocks up to four deep. Frost
+pauses the cycle. This does not add a walkable ice surface to a trench.
+
 ## Host checks
 
 Run these standalone tests from the repository root. They use the actual GLSL parser, lowering pass, software interpreter, TGSI emitter and game rules.

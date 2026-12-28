@@ -18,6 +18,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - **Markdown Viewer** leaves room for headings, tables, quotes and code blocks when you narrow the window or return from the source view.
 
+- **Rain fills new trenches in Forger.** A roof keeps a hole dry. Sand lets water through faster than clay. Dig an outlet to drain a trench. Existing excavations stay as they were when you load an older world.
+
 - **Forger keeps pond reflections at the right height** when a nearby river rises. You can also see the river's reflection from below the rim of a higher basin. The railway tour now starts with the train in view.
 
 - **anyMail replies from the account that received the message.** In the combined inbox, two accounts could use the same message number. The preview and replies now follow the selected message, including in tabs and separate windows. The search count also includes matches in the message body.

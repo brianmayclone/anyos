@@ -452,6 +452,12 @@ for notes come from the program (`outside.rs`). `apps/forger` is the program
 around it: drawing, sound, menus, input, saving and the network connection. The game, its
 server and the versions for other systems all use this one core.
 
+With weather enabled, rain collects in new outdoor excavations. A stone or
+clay bed holds water longer than soil or sand. Cut an opening in the bank
+to drain the water. Existing holes in older saves stay dry.
+See [rainwater checks and limits](../tests/graphics/forger.md#rain-in-trenches)
+for the native app on anyOS 0.6.7900.
+
 [Guest checks and limits](../tests/graphics/forger.md#guest-checks-on-28-december-2026)
 for Forger 1.0 on anyOS 0.5.7397 cover train scenes, saved worlds and water
 reflections in an x86-64 VM. The Vulkan path remains unverified in this run
