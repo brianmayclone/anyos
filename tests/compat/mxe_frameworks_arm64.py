@@ -8,6 +8,7 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case field-paste with --kernel for Unicode replacement and undo before Enter.
 Use --case paste-windows with --kernel for a guest clipboard round trip.
 Use --case tab-drop with --kernel for a drop inside one tabbed window.
 Use --case sort-input or outline-sort with --kernel for sorting and cell editing.
@@ -361,6 +362,36 @@ def sort_input(guest, tree=False, typing=False):
     print(f"PASS guest {case} keyboard selection, cell editing, undo and redo", flush=True)
 
 
+def field_paste(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe field-paste")
+    guest.wait(b"field paste ready", 40)
+    time.sleep(.8)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    # Leave the first and last Unicode characters intact.
+    for key in ("home", "right", "shift-right", "shift-right", "shift-right", "ctrl-v"):
+        time.sleep(.2)
+        guest.key(key)
+    guest.wait(b"field paste undo", 15)
+    guest.key("ctrl-y")
+    guest.wait(b"field paste redo", 15)
+    guest.key("ctrl-shift-y")
+    guest.wait(b"field paste copy", 15)
+    for key in ("ctrl-a", "ctrl-c", "end", "ctrl-v"):
+        time.sleep(.25)
+        guest.key(key)
+    guest.wait(b"field paste restore", 15)
+    guest.key("ctrl-y")
+    guest.wait(b"field paste submit", 15)
+    guest.key("ret")
+    if b"PASS field-paste" not in guest.wait(guest.done, 20):
+        raise RuntimeError("field paste submission failed")
+    print("PASS guest Unicode replacement, undo, redo and clipboard readback", flush=True)
+
+
 def paste_windows(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
@@ -395,6 +426,7 @@ def paste_windows(guest):
 
 
 GUEST_CASES = {"paste-windows": paste_windows,
+               "field-paste": field_paste,
                "cell-typing": lambda guest: sort_input(guest, typing=True),
                "large-input": large_input,
                "outline-sort": lambda guest: sort_input(guest, tree=True),

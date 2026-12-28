@@ -922,6 +922,54 @@ static int editorInput(void) {
 }
 
 // QEMU-only. Exercise the desktop clipboard in both directions without host sharing.
+@interface FieldPasteTarget : NSObject
+@property NSInteger calls;
+@end
+@implementation FieldPasteTarget
+- (void)submit:(id)sender { self.calls++; }
+@end
+
+static int fieldPaste(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 100)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 32, 280, 36)];
+    FieldPasteTarget *target = [FieldPasteTarget new];
+    field.target = target;
+    field.action = @selector(submit:);
+    NSString *original = @"Ωaßc終", *replacement = @"München 🎹", *edited = @"ΩMünchen 🎹終";
+    field.stringValue = original;
+    [window.contentView addSubview:field];
+    window.initialFirstResponder = field;
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 160, NSMidY(screen) + 78)];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    if (![board setString:replacement forType:NSPasteboardTypeString]) return 227;
+    if (!awaitInput("field paste ready", ^BOOL{ return [field.stringValue isEqual:edited]; })) return 228;
+    NSUndoManager *editor = field.undoManager;
+    if (target.calls || !editor.canUndo || editor == window.undoManager) return 229;
+    if (!awaitInput("field paste undo", ^BOOL{ return [field.stringValue isEqual:original]; }) ||
+        editor.canUndo || !editor.canRedo || target.calls) return 230;
+    if (!awaitInput("field paste redo", ^BOOL{ return [field.stringValue isEqual:edited]; }) ||
+        !editor.canUndo || editor.canRedo || target.calls) return 231;
+    // Copy the entire native widget and paste it at the end. This verifies
+    // both the desktop's actual text and its clipboard independently of AppKit.
+    NSString *twice = [edited stringByAppendingString:edited];
+    if (!awaitInput("field paste copy", ^BOOL{ return [field.stringValue isEqual:twice]; }) ||
+        target.calls) return 232;
+    if (!awaitInput("field paste restore", ^BOOL{ return [field.stringValue isEqual:edited]; }) ||
+        target.calls) return 234;
+    if (!awaitInput("field paste submit", ^BOOL{ return target.calls == 1; }) ||
+        ![field.stringValue isEqual:edited] || editor.canUndo || field.undoManager != window.undoManager) return 233;
+    [board clearContents];
+    [window close];
+    return 0;
+}
+
 static int pasteWindows(void) {
     [NSApplication sharedApplication];
     NSRect frame = NSMakeRect(0, 0, 260, 160);
@@ -1130,6 +1178,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "sort-input")) result = sortInput(NO);
         if (!strcmp(argv[1], "outline-sort")) result = sortInput(YES);
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
+        if (!strcmp(argv[1], "field-paste")) result = fieldPaste();
         if (!strcmp(argv[1], "paste-windows")) result = pasteWindows();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
