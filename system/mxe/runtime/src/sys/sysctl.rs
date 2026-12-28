@@ -136,7 +136,11 @@ fn by_name(name: &str) -> Option<Value> {
         // Not translated.
         "sysctl.proc_translated" => Int(0),
         // The processor tells whether anyOS itself runs in a virtual machine.
+        #[cfg(target_arch = "x86_64")]
         "kern.hv_vmm_present" => Int((std::arch::x86_64::__cpuid(1).ecx >> 31) as i32),
+        // Programs cannot ask an ARM64 processor.
+        #[cfg(target_arch = "aarch64")]
+        "kern.hv_vmm_present" => Int(0),
         _ => return None,
     })
 }
