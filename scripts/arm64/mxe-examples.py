@@ -20,7 +20,7 @@ sys.path.insert(0, str(repo / "system/mxe"))
 import libraries
 
 
-def build(root, out, work, extra):
+def build(root, out, work, extra, metal):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
     flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
@@ -33,8 +33,14 @@ def build(root, out, work, extra):
             libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
                           "11.0", "11.0", "-syslibroot", root, *objects, builder.libsystem(objects),
                           "-o", out / name)
-        for name, uses in [("foundation-arm64", ["Foundation"]),
-                           ("appkit-arm64", ["AppKit", "Foundation"])]:
+        examples = [("foundation-arm64", ["Foundation"]), ("appkit-arm64", ["AppKit", "Foundation"])]
+        if metal:
+            examples += [("pipelines", ["Metal", "Foundation"]),
+                         ("metal", ["Metal", "CoreVideo", "Foundation", "CoreFoundation"])]
+            bitcode = work / "shaders.bc"
+            libraries.run("llvm-as", repo / "tests/mxe/metal/shaders.ll", "-o", bitcode)
+            libraries.run(sys.executable, "-B", repo / "tests/mxe/metal/library.py", bitcode, out / "demo.metallib")
+        for name, uses in examples:
             source = repo / "tests/mxe" / f"{name}.m"
             objects = builder.objects("examples", [source], flags)
             libs = [frameworks / f"{lib}.framework" / lib for lib in uses]
@@ -55,10 +61,11 @@ if __name__ == "__main__":
     parser.add_argument("--emit", required=True, type=Path)
     parser.add_argument("--check-libsystem", type=Path, metavar="HOST",
                         help="also build and run the native libSystem tests with mxe-host on Linux")
+    parser.add_argument("--metal", action="store_true", help="include Metal compute and rendering tests")
     args = parser.parse_args()
     extra = ("formatted-arm64", "stack-arm64", "ioctl-arm64", "zones", "faults", "more") if args.check_libsystem else ()
     with tempfile.TemporaryDirectory() as work:
-        build(args.root.resolve(), args.emit.resolve(), Path(work), extra)
+        build(args.root.resolve(), args.emit.resolve(), Path(work), extra, args.metal)
     failed = []
     for name in extra:
         try:

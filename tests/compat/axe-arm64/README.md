@@ -91,5 +91,45 @@ python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES" --test-metal build/arm64/m
 The test runs the precompiled AIR shaders on the CPU Vulkan driver. It
 also compiles a Metal Shading Language kernel with the local Clang
 libraries, dispatches it and checks the same 16 sums after a threadgroup
-barrier. Loading a Mach-O program through MXE and using a Venus device
-are separate tests.
+barrier. Loading a Mach-O program through MXE is covered below. Venus is
+outside the scope of these CPU driver tests.
+
+## ARM64 Mach-O Metal tests
+
+Use a separate copy of the `--full` staging tree from
+[the native MXE instructions](../../../docs/arm64/mxe.md). The following
+commands replace its host with a static musl executable and add both
+Metal test programs. The build uses a nightly Rust toolchain with
+`rust-src` and cached Cargo dependencies, LLVM tools, and the same
+verified musl package as above. It links only the CPU Vulkan driver.
+
+```sh
+stage=.work/mxe-metal
+dest="$stage/System/mxe"
+export MXE_ROOT="$PWD/$dest/root-arm64" LP_NUM_THREADS=2
+python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES" \
+  --metal-host build/arm64/mesa-musl "$dest/bin/mxe-host" --runtime-ref a9cef5cff
+python3 -B scripts/arm64/mxe-examples.py --metal --root "$MXE_ROOT" --emit "$dest/tests"
+"$dest/bin/mxe-host" "$dest/tests/pipelines" 2
+"$dest/bin/mxe-host" "$dest/tests/metal" "$PWD/$dest/tests/demo.metallib"
+```
+
+The optional `--runtime-ref` selects only the Rust sources in
+`system/mxe/runtime/src` from a local commit. The tested revision includes
+the ARM64 Darwin variadic argument bridge needed when Metal reports a
+missing function via `NSLog`. Omit the option on a checkout containing
+the bridge. The allocator build, dependency manifests and lockfile always
+come from this checkout.
+
+For the guest, use a separate disk and an existing compatible kernel.
+
+```sh
+bash scripts/arm64/build-image.sh --mxe "$stage" --output build/arm64/mxe-metal.img
+python3 -B tests/compat/mxe_native_arm64.py --metal --kernel "$KERNEL" \
+  --image build/arm64/mxe-metal.img --log build/arm64/mxe-metal.serial
+```
+
+The two-thread test verifies 64 output values per pipeline. The larger
+test checks AIR, MSL, rendering, buffer sharing, texture formats and
+CoreVideo. It intentionally submits a malformed shader and checks the
+compiler diagnostics. A successful run ends with `159 checks, 0 failures`.
