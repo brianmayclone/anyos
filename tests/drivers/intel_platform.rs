@@ -201,8 +201,19 @@ fn me_status_never_maps_mmio() {
             m.config[1] = 0;
             m.mapping_enabled = false;
         });
-        let driver = comet::probe(&pci).expect("Intel ME status");
+        let mut driver = comet::probe(&pci).expect("Intel ME status");
         assert_eq!(read_word(&*driver), Ok(0x45605));
+        // These requests reach only the mock. The status interface must
+        // reject them even if a caller supplies a valid register offset.
+        assert_eq!(driver.write(0, &[0; 4]), Err(DriverError::NotSupported));
+        assert_eq!(driver.ioctl(0, 0), Err(DriverError::NotSupported));
+        model(|m| {
+            assert_eq!(m.config[0x40 / 4], 0x1234_5675);
+            m.config[0x40 / 4] = 0;
+        });
+        assert_eq!(read_word(&*driver), Err(DriverError::IoError));
+        model(|m| m.config[0x40 / 4] = 0xffff_fff5);
+        assert_eq!(read_word(&*driver), Ok(0x000f_ff05));
         model(|m| {
             assert!(m.mappings.is_empty());
             m.config[0x40 / 4] = u32::MAX;

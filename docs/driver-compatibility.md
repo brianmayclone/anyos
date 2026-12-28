@@ -2453,7 +2453,7 @@ Part of Windows. The license does not let anyOS hand them on. anyOS covers these
 <a id="driver-platform-mei"></a>
 ### Intel Management Engine Interface
 
-Read-only firmware status on 00:16.0. No mailbox transactions. Suspend to RAM: implemented, not run on a device yet.
+Read-only firmware status on 00:16.0. Host PCI models for both IDs reject writes and control requests, mask status bits and reject zero or all-ones status. No MMIO mapping or mailbox transactions. No physical ME test (#1867, #1979). Suspend to RAM: implemented, not run on a device yet.
 
 - **Device IDs** `8086:02E0`, `8086:51E0`
 - **License** MIT

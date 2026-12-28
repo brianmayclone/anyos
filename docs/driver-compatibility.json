@@ -3795,7 +3795,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only firmware status on 00:16.0. No mailbox transactions. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Read-only firmware status on 00:16.0. Host PCI models for both IDs reject writes and control requests, mask status bits and reject zero or all-ones status. No MMIO mapping or mailbox transactions. No physical ME test (#1867, #1979). Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/platform/comet.rs",
     "evidence": [
       "tests/drivers/intel_platform.rs"
