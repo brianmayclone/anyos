@@ -1,6 +1,7 @@
 //! Calls that stay open to a confined macOS program (`task::confinement`).
 //! It works with the descriptors and the memory that it has, reads the files
-//! that its rules name, and starts threads. The list is separate from the one
+//! that its rules name, and starts threads. With the internet among its rules
+//! it opens connections, but takes none. The list is separate from the one
 //! in `mac`, so that a call added there stays closed here.
 use super::*;
 use crate::task::confinement::{self, Confinement};
@@ -16,6 +17,10 @@ pub(super) fn enter(ptr: u64, len: u64) -> u64 {
     if crate::task::scheduler::confine_process(next) { 0 } else { linux_err(EPERM) }
 }
 
+fn internet() -> bool {
+    confinement::current().is_some_and(|own| own.has_internet())
+}
+
 fn own(tid: u64) -> bool {
     tid as u32 == 0 || confinement::own_task(tid as u32)
 }
@@ -27,10 +32,18 @@ pub(super) fn allows(nr: u64, a: [u64; 6]) -> bool {
         | 270 | 271 | 281 | 283..=287 | 290..=293 | 310 | 311 | 319 | 436 => true,
         // Descriptors: close on exec, blocking, waiting bytes, size of a terminal.
         16 => matches!(a[1] as u32, 0x5450 | 0x5451 | 0x5421 | 0x541b | 0x5401 | 0x5413),
-        // Connected sockets only, no address and no new connection.
-        44 => a[4] == 0,
+        // Connected sockets only, no address and no new connection. Sockets
+        // with a name in the file system refuse both themselves.
+        44 => a[4] == 0 || internet(),
+        // Besides connections, the list of the network's own addresses (netlink
+        // for routes), which programs choose the kind of a connection by.
+        41 => (matches!(a[0], 2 | 10) && matches!(a[1] & 0xf, 1 | 2) && matches!(a[2], 0 | 6 | 17)
+            || a[0] == 16 && matches!(a[1] & 0xf, 2 | 3) && a[2] == 0) && internet(),
+        42 | 49 => internet(),
         45..=48 | 51 | 52 | 54 | 55 => true,
         // Files. The rules decide about their content, attributes are visible.
+        // A new or gone name is refused outside of the folders for changes.
+        82 | 83 | 84 | 87 | 258 | 263 | 264 => true,
         2 | 4 | 6 | 21 | 79 | 80 | 81 | 89 | 137 | 138 | 193 | 196 | 217 | 254 | 255 | 257 | 262 | 267 | 269 | 294 | 439 => true,
         // Threads and signals within the process.
         56 => a[0] & 0x10000 != 0,

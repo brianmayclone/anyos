@@ -236,6 +236,18 @@ pub struct CallFrame {
 }
 
 impl CallFrame {
+    /// The function as its own code knows it: `bind` makes another one.
+    pub(crate) fn own_function(&self) -> JsValue {
+        if let JsValue::Function(function) = &self.self_ref {
+            if let Some(target) = &function.borrow().bound_target {
+                return JsValue::Function(target.clone());
+            }
+        }
+        self.self_ref.clone()
+    }
+}
+
+impl CallFrame {
     pub(crate) fn uses_global_this(&self) -> bool {
         self.global_this
     }
@@ -403,6 +415,8 @@ pub struct Vm {
     /// alias lookups compare by pointer instead of re-scanning megabytes of
     /// bundle text on every import.
     pub module_sources: BTreeMap<String, alloc::rc::Rc<String>>,
+    /// Reads the script inside a `data:` address.
+    pub data_module: Option<fn(&str) -> Option<String>>,
     /// Base URLs of the modules currently being evaluated (innermost last).
     /// Relative import specifiers (`./x`, `../x`, `/x`) are resolved against
     /// the top entry, mirroring the HTML spec's module-script base URL.
@@ -571,6 +585,7 @@ impl Vm {
             call_value_depth: 0,
             module_registry: BTreeMap::new(),
             module_sources: BTreeMap::new(),
+            data_module: None,
             list_prototypes: [None, None, None],
             time_zone: None,
             named_global: None,
@@ -4002,7 +4017,7 @@ impl Vm {
                         o.prototype = Some(self.object_proto.clone());
                         o.set_hidden(String::from("length"), JsValue::Number(all.len() as f64));
                         if !self.frames[frame_idx].chunk.strict {
-                            o.set_hidden(String::from("callee"), self.frames[frame_idx].self_ref.clone());
+                            o.set_hidden(String::from("callee"), self.frames[frame_idx].own_function());
                         }
                         for (idx, arg) in all.into_iter().enumerate() {
                             o.properties.insert_key(self.index_name(idx), Property::data(arg));
@@ -4011,7 +4026,7 @@ impl Vm {
                     obj.push_to(&mut self.stack);
                 }
                 Op::LoadSelf => {
-                    let self_val = self.frames[frame_idx].self_ref.clone();
+                    let self_val = self.frames[frame_idx].own_function();
                     self_val.push_to(&mut self.stack);
                 }
                 Op::ToText => {

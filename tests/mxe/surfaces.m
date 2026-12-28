@@ -30,6 +30,10 @@ int main(int argc, char **argv) { @autoreleasepool {
   IOSurfaceID n = IOSurfaceGetID(own); CFRelease(own); CHECK(!IOSurfaceLookup(n)); CHECK(!IOSurfaceLookupFromMachPort(mach_task_self())); CHECK(!IOSurfaceLookupFromMachPort(0));
   CHECK(!IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @8, (id)kIOSurfaceHeight: @8, (id)kIOSurfaceAllocSize: @100, (id)kIOSurfacePlaneInfo: @[@{(id)kIOSurfacePlaneWidth: @64, (id)kIOSurfacePlaneHeight: @32}]}));
 
+  // Who locks a picture waits for the graphics card, but not for ever.
+  extern void MXESurfaceBegin(IOSurfaceRef), MXESurfaceEnd(IOSurfaceRef); IOSurfaceRef b = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @8, (id)kIOSurfaceHeight: @8}); MXESurfaceBegin(b);
+  dispatch_after(dispatch_time(0, 100000000), dispatch_get_global_queue(0, 0), ^{ ((char *)IOSurfaceGetBaseAddress(b))[0] = 9; MXESurfaceEnd(b); }); CHECK(!IOSurfaceLock(b, 1, NULL) && ((char *)IOSurfaceGetBaseAddress(b))[0] == 9); IOSurfaceUnlock(b, 1, NULL);
+  MXESurfaceBegin(b); NSTimeInterval t0 = [NSDate timeIntervalSinceReferenceDate]; CHECK(!IOSurfaceLock(b, 1, NULL)); NSTimeInterval t1 = [NSDate timeIntervalSinceReferenceDate]; CHECK(t1 - t0 > .5 && t1 - t0 < 20); CHECK(!IOSurfaceLock(b, 1, NULL) && [NSDate timeIntervalSinceReferenceDate] - t1 < .5); MXESurfaceEnd(b); CFRelease(b);
   char name[64]; snprintf(name, sizeof name, "org.anyos.test.surfaces.%d", getpid()); mach_port_t service = 0; CHECK(!bootstrap_check_in(bootstrap_port, name, &service));
   pid_t child = 0; char *args[] = {argv[0], name, NULL}; CHECK(!posix_spawn(&child, argv[0], NULL, NULL, args, *_NSGetEnviron()));
   union { Message m; char room[256]; } u = {}; CHECK(!mach_msg(&u.m.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof u, service, 15000, 0));

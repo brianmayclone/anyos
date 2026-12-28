@@ -208,16 +208,16 @@ CFTimeInterval CFDateGetAbsoluteTime(CFDateRef date) {
 CFTimeInterval CFDateGetTimeIntervalSinceDate(CFDateRef date, CFDateRef otherDate) {
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFDate, CFTimeInterval, (NSDate *)date, timeIntervalSinceDate:(NSDate *)otherDate);
     __CFGenericValidateType(date, CFDateGetTypeID());
-    __CFGenericValidateType(otherDate, CFDateGetTypeID());
-    return date->_time - otherDate->_time;
+    return date->_time - CFDateGetAbsoluteTime(otherDate); // MXE: may be of the other kind
+
 }   
     
 CFComparisonResult CFDateCompare(CFDateRef date, CFDateRef otherDate, void *context) {
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFDate, CFComparisonResult, (NSDate *)date, compare:(NSDate *)otherDate);
     __CFGenericValidateType(date, CFDateGetTypeID());
-    __CFGenericValidateType(otherDate, CFDateGetTypeID());
-    if (date->_time < otherDate->_time) return kCFCompareLessThan;
-    if (date->_time > otherDate->_time) return kCFCompareGreaterThan;
+    CFAbsoluteTime other = CFDateGetAbsoluteTime(otherDate); // MXE: may be of the other kind
+    if (date->_time < other) return kCFCompareLessThan;
+    if (date->_time > other) return kCFCompareGreaterThan;
     return kCFCompareEqualTo;
 }
 

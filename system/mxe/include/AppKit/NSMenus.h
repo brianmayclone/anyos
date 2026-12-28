@@ -13,7 +13,7 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 @end
 /* Keys that the user has given to a menu item in the settings of the system. */
 @interface NSMenuItem (NSUserKeys)
-@property (class) BOOL usesUserKeyEquivalents;
+@property (class) BOOL usesUserKeyEquivalents; @property BOOL allowsAutomaticKeyEquivalentLocalization, allowsAutomaticKeyEquivalentMirroring;
 @property (readonly, copy) NSString *userKeyEquivalent;
 @property (readonly) NSEventModifierFlags userKeyEquivalentModifierMask;
 @end

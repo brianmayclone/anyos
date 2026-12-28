@@ -133,6 +133,21 @@ typedef struct {
 } DisplayDeviceA;
 _Static_assert(sizeof(DisplayDeviceA) == 424, "DISPLAY_DEVICEA");
 
+static uint16_t *display_hex(uint16_t *out, const char *name, uint32_t value, int digits) {
+  while (*name) *out++ = (uint8_t)*name++;
+  while (digits--) *out++ = (uint8_t)"0123456789ABCDEF"[value >> 4 * digits & 15];
+  return out;
+}
+// Programs look for VEN_ and DEV_ in here to tell the maker of the card.
+static void display_card(uint16_t id[128]) {
+  uint32_t card = display_mode_cap(CAP_CARD, 0);
+  if (!card) return;
+  id = display_hex(id, "PCI\\VEN_", card & 0xffff, 4);
+  id = display_hex(id, "&DEV_", card >> 16, 4);
+  id = display_hex(id, "&SUBSYS_", display_mode_cap(CAP_CARD, 1), 8);
+  *display_hex(id, "&REV_", display_mode_cap(CAP_CARD, 2), 2) = 0;
+}
+
 static int display_device(const void *device, unsigned index, int wide, DisplayDeviceW *out) {
   if (index || (device && !display_name_is(device, wide, "\\\\.\\DISPLAY1"))) return 0;
   *out = device
@@ -140,6 +155,7 @@ static int display_device(const void *device, unsigned index, int wide, DisplayD
                        .flags = 3} // DISPLAY_DEVICE_ACTIVE | ATTACHED
     : (DisplayDeviceW){.name = L"\\\\.\\DISPLAY1", .text = L"anyOS display adapter",
                        .flags = 5}; // ATTACHED_TO_DESKTOP | PRIMARY_DEVICE
+  if (!device) display_card(out->id);
   return 1;
 }
 
@@ -162,7 +178,8 @@ int MONITOR_API(EnumDisplayDevicesA, 16) EnumDisplayDevicesA(const char *device,
   for (unsigned i = 0; i < 32; ++i) out->name[i] = (char)wide.name[i];
   for (unsigned i = 0; i < 128; ++i) {
     out->text[i] = (char)wide.text[i];
-    out->id[i] = out->key[i] = 0;
+    out->id[i] = (char)wide.id[i];
+    out->key[i] = 0;
   }
   out->flags = wide.flags;
   return 1;

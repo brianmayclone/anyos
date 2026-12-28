@@ -38,6 +38,8 @@ pub(super) struct StackGuard {
     /// Nobody handled the exception at this instruction. Its repetition is
     /// reported and ends the process like any other fault.
     unhandled: AtomicU64,
+    /// Code of the last exception, the end code of a process that crashes.
+    code: AtomicU32,
 }
 
 impl StackGuard {
@@ -47,6 +49,7 @@ impl StackGuard {
             page: AtomicU64::new(initial_guard(low)),
             guarantee: AtomicU32::new(0),
             unhandled: AtomicU64::new(NOWHERE),
+            code: AtomicU32::new(0),
         })
     }
 

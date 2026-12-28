@@ -9,6 +9,15 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 pub(super) fn install(sheet: &mut libjs::value::JsObject) {
     sheet.set_hidden("insertRule".into(), native_fn("insertRule", insert));
     sheet.set_hidden("deleteRule".into(), native_fn("deleteRule", delete));
+    // The older names, https://drafts.csswg.org/cssom/#legacy-css-style-sheet-members
+    sheet.set_hidden("addRule".into(), native_fn("addRule", add));
+    sheet.set_hidden("removeRule".into(), native_fn("removeRule", |vm, args| {
+        delete(vm, &[args.first().cloned().unwrap_or(JsValue::Number(0.0))])
+    }));
+    sheet.properties.insert(
+        "rules".into(),
+        Property::accessor(Some(native_fn("get rules", |vm, _| list(vm))), None),
+    );
     sheet.properties.insert(
         "cssRules".into(),
         Property::accessor(Some(native_fn("get cssRules", |vm, _| list(vm))), None),
@@ -428,6 +437,18 @@ fn insert(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Number(pos as f64)
 }
 
+/// `addRule(selector, declarations, index)`.
+fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let part = |at: usize| args.get(at).map_or_else(|| String::from("undefined"), JsValue::to_js_string);
+    let text = alloc::format!("{} {{ {} }}", part(0), part(1));
+    let place = match args.get(2) {
+        Some(place) if !place.is_undefined() => place.clone(),
+        _ => list(vm).get_property("length"),
+    };
+    insert(vm, &[JsValue::String(text.into()), place]);
+    JsValue::Number(-1.0)
+}
+
 fn delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let JsValue::Array(a) = list(vm).get_property("\0items") else {
         return JsValue::Undefined;
@@ -832,4 +853,19 @@ fn rules_within_a_group_can_be_edited() {
         page.node_bounds(id).unwrap().2
     };
     assert_eq!((width("x"), width("y")), (33, 44));
+}
+
+#[cfg(test)]
+#[test]
+fn rules_can_be_added_by_their_old_names() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html("<p id=x>x</p><script>
+        const style = document.createElement('style'), log = []; document.head.append(style);
+        log.push(style.sheet.addRule('#x', 'width: 30px'), style.sheet.addRule('i', 'width: 1px', 0));
+        log.push(style.sheet.rules.length); style.sheet.removeRule();
+        log.push(style.sheet.rules[0].selectorText);
+    </script>");
+    page.run_timers_with_budget(16, 8);
+    page.eval_js_for_devtools("log.join() + ' ' + x.offsetWidth");
+    assert_eq!(page.js_console().last().unwrap(), "< -1,-1,2,#x 30");
 }

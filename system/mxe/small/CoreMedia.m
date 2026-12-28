@@ -22,3 +22,6 @@ Time CMTimeMultiply(Time t, int32_t n) { if (number(t)) t.value *= n; return t; 
 Time CMTimeMultiplyByFloat64(Time t, double n) { return number(t) ? CMTimeMakeWithSeconds((double)t.value * n / t.scale, t.scale < 600 ? 600 * t.scale : t.scale) : t; }
 typedef struct { Time start, length; } Range;
 Range CMTimeRangeMake(Time start, Time length) { return (Range){start, length}; } Time CMTimeRangeGetEnd(Range r) { return CMTimeAdd(r.start, r.length); }
+const CFStringRef kCMFormatDescriptionExtension_VerbatimSampleDescription = CFSTR("VerbatimSampleDescription");
+const CFStringRef kCMFormatDescriptionExtension_ContentLightLevelInfo = CFSTR("ContentLightLevelInfo"), kCMFormatDescriptionExtension_Depth = CFSTR("Depth"), kCMFormatDescriptionExtension_FormatName = CFSTR("FormatName"), kCMFormatDescriptionExtension_MasteringDisplayColorVolume = CFSTR("MasteringDisplayColorVolume");
+const CFStringRef kCMFormatDescriptionTransferFunction_ITU_R_2020 = CFSTR("ITU_R_2020"), kCMFormatDescriptionTransferFunction_Linear = CFSTR("Linear"), kCMFormatDescriptionTransferFunction_sRGB = CFSTR("IEC_sRGB");

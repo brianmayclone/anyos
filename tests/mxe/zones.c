@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 #include <wchar.h>
 static int checks, failures;
@@ -36,10 +37,29 @@ static struct malloc_introspection_t inside; static malloc_zone_t zone = {.size 
 static malloc_zone_t *front(void) { vm_address_t *all = NULL; unsigned n = 0; return malloc_get_all_zones(0, NULL, &all, &n) == 0 && n ? (malloc_zone_t *)all[0] : malloc_default_zone(); }
 static void *work(void *a) { long good = 1; for (int i = 1; i < 2000; i++) { char *p = malloc((size_t)i % 300 + 1); good &= mine(p); memset(p, i, (size_t)i % 300 + 1); p = realloc(p, 400); good &= p[0] == (char)i; free(p); } return (void *)good; }
 
+// Programs for Apple processors have pages of 16 KB built in: each mapping begins at one and has its last one for itself.
+static void pages(void) {
+#ifdef __arm64__
+    const size_t page = 16384;
+#else
+    const size_t page = 4096;
+#endif
+    size_t told = 0, n = sizeof told; CHECK(getpagesize() == (int)page && vm_page_size == page && sysconf(_SC_PAGESIZE) == (long)page && !sysctlbyname("hw.pagesize", &told, &n, NULL, 0) && told == page);
+    char *all[24]; int right = 0; const size_t lengths[] = {100, 5000, 20000, 4096}; for (int i = 0; i < 24; i++) { const size_t want = lengths[i % 4]; all[i] = mmap(NULL, want, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); right += all[i] != MAP_FAILED && !((size_t)all[i] % page); memset(all[i], i, (want + page - 1) / page * page); }
+    CHECK(right == 24); for (int i = 0; i < 24; i += 2) munmap(all[i], lengths[i % 4]); right = 0; for (int i = 1; i < 24; i += 2) { right += all[i][0] == i && all[i][(lengths[i % 4] + page - 1) / page * page - 1] == i; munmap(all[i], lengths[i % 4]); } CHECK(right == 12);
+    // As V8 does it: more than needed, then what lies beyond goes back.
+    const size_t part = 7 * page, align = 1 << 18; char *room = mmap(NULL, part + align - page, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0), *at = (char *)(((size_t)room + align - 1) & -align); CHECK((at == room || !munmap(room, at - room)) && !munmap(at + part, room + align - page - at) && !mprotect(at, part, PROT_READ | PROT_WRITE)); at[part - 1] = 1; CHECK(!munmap(at, part));
+    char name[] = "/tmp/mxe-pages.XXXXXX"; int f = mkstemp(name); CHECK(write(f, "file", 4) == 4); char *m = mmap(NULL, 4, PROT_READ, MAP_SHARED, f, 0); CHECK(m != MAP_FAILED && !((size_t)m % page) && !memcmp(m, "file", 5) && !m[page - 1]); CHECK(!munmap(m, 4)); close(f); unlink(name);
+    vm_address_t v = 0; CHECK(!vm_allocate(mach_task_self(), &v, 100, VM_FLAGS_ANYWHERE) && v && !(v % page)); if (v) { ((char *)v)[page - 1] = 1; CHECK(!vm_deallocate(mach_task_self(), v, 100)); }
+}
+
 int main(void) {
+    pages();
     room = mmap(NULL, ROOM, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     char *before = malloc(100); strcpy(before, "from the system"); malloc_zone_t *system = malloc_default_zone(); CHECK(front() == system && !strcmp(system->zone_name, "DefaultMallocZone") && system->version >= 5 && system->introspect);
     CHECK(malloc_zone_from_ptr(before) == system && malloc_size(before) >= 100 && system->size(system, before) == malloc_size(before)); int local = 0; CHECK(!malloc_zone_from_ptr(&local) && !malloc_size(&local));
+    struct malloc_introspection_t *in = system->introspect; CHECK(in->enumerator && in->good_size && in->check && in->print && in->log && in->force_lock && in->force_unlock && in->statistics);
+    if (in->good_size && in->check) { CHECK(in->good_size(system, 100) >= 100 && in->good_size(system, 100) == malloc_good_size(100) && in->check(system)); in->force_lock(system); in->force_unlock(system); }
     malloc_zone_t *purgeable = malloc_default_purgeable_zone(); CHECK(purgeable && purgeable != system);
     malloc_zone_register(&zone); CHECK(front() == system); char *p = malloc(10); CHECK(!mine(p)); free(p);
     p = malloc_zone_malloc(&zone, 10); CHECK(mine(p) && malloc_zone_from_ptr(p) == &zone && malloc_size(p) == 10); free(p); CHECK(given == 1);

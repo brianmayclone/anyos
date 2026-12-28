@@ -8,6 +8,8 @@
 - (void)dealloc { [_list release]; [super dealloc]; }
 - (void)addItemWithObjectValue:(id)o { [[self _all] addObject:o]; }
 - (void)addItemsWithObjectValues:(NSArray *)a { [[self _all] addObjectsFromArray:a]; }
+- (void)insertItemWithObjectValue:(id)o atIndex:(NSInteger)i { [[self _all] insertObject:o atIndex:(NSUInteger)i]; }
+- (void)removeItemAtIndex:(NSInteger)i { [[self _all] removeObjectAtIndex:(NSUInteger)i]; }
 - (void)removeAllItems { [[self _all] removeAllObjects]; }
 - (NSInteger)numberOfItems { return (NSInteger)[[self _all] count]; }
 - (NSArray *)objectValues { return [NSArray arrayWithArray:[self _all]]; }
@@ -21,6 +23,11 @@
   NSUInteger i = [[self _all] indexOfObject:[self stringValue]];
   return i == NSNotFound ? -1 : (NSInteger)i;
 }
+- (NSInteger)indexOfItemWithObjectValue:(id)o {
+  NSUInteger i = [[self _all] indexOfObject:o];
+  return i == NSNotFound ? NSNotFound : (NSInteger)i;
+}
+- (void)deselectItemAtIndex:(NSInteger)i { if (i >= 0 && i == [self indexOfSelectedItem]) [self setStringValue:@""]; }
 - (void)reloadData {}
 @end
 

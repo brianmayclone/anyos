@@ -25,7 +25,7 @@ use link::{Inward, Outward, Watched};
 use task::{ask, Act};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_int;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU32, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -97,6 +97,10 @@ struct Port {
     outward: Option<Outward>,
     /// Who wants to know what: event, port and disposition.
     notify: Vec<(c_int, u32, u32)>,
+    /// The last message did not go because the queue was full.
+    refused: bool,
+    /// Room in the queue is to be told as soon as there is some.
+    armed: bool,
     thing: Option<Thing>,
 }
 #[derive(Default)]
@@ -127,6 +131,25 @@ fn space() -> Lock {
     let mut g = SPACE.lock().unwrap_or_else(|e| e.into_inner());
     g.get_or_insert_with(Space::default);
     Lock(g)
+}
+/// The ports that have something to do, for a program that stands still.
+pub fn overview() -> String {
+    let bits = |fd: &OwnedFd| {
+        let mut p = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN | libc::POLLOUT, revents: 0 };
+        unsafe { libc::poll(&mut p, 1, 0) };
+        p.revents
+    };
+    let s = space();
+    let mut text = String::new();
+    for (name, p) in &s.ports {
+        let unread: Vec<_> = p.inward.iter().map(|i| (i.ready, bits(&i.fd))).filter(|i| i.0 || i.1 & libc::POLLIN != 0).collect();
+        let full = p.outward.as_ref().map(|o| bits(&o.fd)).filter(|b| b & libc::POLLOUT == 0 || b & libc::POLLHUP != 0);
+        if !p.messages.is_empty() || !unread.is_empty() || full.is_some() || p.moving || !p.sleepers.is_empty() || !p.watchers.is_empty() {
+            text += &format!("mxe: port {name:x} of process {}: {} messages, unread {unread:x?}, other side {full:x?}, moving {}, {} sleepers, {} queues, sets {:x?}, members {:x?}, notes {:?}, refused {}, armed {}, rights {}/{}/{}, id {:x}\n",
+                std::process::id(), p.messages.len(), p.moving, p.sleepers.len(), p.watchers.len(), p.sets, p.members, p.notify, p.refused, p.armed, p.receive, p.sends, p.once, p.id);
+        }
+    }
+    text
 }
 impl Space {
     /// Names are far above thread ids, which stand for threads elsewhere.
@@ -214,6 +237,9 @@ impl Space {
         self.wake(name);
         if self.ports.get(&name).is_some_and(|p| p.sends == 0 && p.once == 0) {
             self.remove(name);
+        } else if self.ports.get(&name).is_some_and(|p| !p.notify.is_empty()) {
+            // Who asked while the receiver was here still wants to know.
+            self.observe(name);
         }
     }
     /// Counts the rights that a message brings to this process.
@@ -292,6 +318,7 @@ impl Space {
         let Some(p) = self.ports.get_mut(&name) else { return INVALID_NAME };
         p.limit = limit.max(1) as usize;
         self.wake(name);
+        self.may_have_room(name);
         SUCCESS
     }
     /// One bit for each kind of right.
@@ -512,6 +539,16 @@ pub unsafe extern "C" fn mach_port_type(task: u32, name: u32, out: *mut u32) -> 
     let there = ask(task, Act::Type, [name, 0, 0]);
     give(there.map_or_else(|| space().kinds(name), split), out)
 }
+/// Whether a message waits. Its size and number are not told.
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mach_port_peek(_task: u32, name: u32, _kind: u32, _number: *mut u32, _size: *mut u32, _id: *mut c_int, _trailer: *mut u8, _room: *mut u32) -> c_int {
+    let mut space = space();
+    if !space.ports.get(&name).is_some_and(|p| p.receive || p.is_set) {
+        return INVALID_NAME;
+    }
+    const NONE: c_int = 5;
+    if space.ready(name).is_ok() { SUCCESS } else { NONE }
+}
 pub unsafe extern "C" fn mach_port_get_refs(task: u32, name: u32, right: u32, out: *mut u32) -> c_int {
     let there = ask(task, Act::Count, [name, right, 0]);
     give(there.map_or_else(|| space().count(name, right), split), out)
@@ -524,8 +561,8 @@ pub unsafe extern "C" fn mach_port_set_attributes(task: u32, name: u32, flavor: 
     }
     if space().ports.contains_key(&name) { SUCCESS } else { INVALID_NAME }
 }
-pub unsafe extern "C" fn mach_port_request_notification(_task: u32, name: u32, event: c_int, _sync: u32, to: u32, kind: u32, previous: *mut u32) -> c_int {
-    match space().request(name, event, to, kind) {
+pub unsafe extern "C" fn mach_port_request_notification(_task: u32, name: u32, event: c_int, sync: u32, to: u32, kind: u32, previous: *mut u32) -> c_int {
+    match space().request(name, event, sync != 0, to, kind) {
         None => INVALID_NAME,
         Some(old) => {
             if !previous.is_null() {

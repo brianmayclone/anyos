@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -197,8 +198,142 @@ static void send_while_connecting(void) {
     }
 }
 
+/* A packet goes completely or not at all. When poll and epoll tell that there
+ * is room, the largest one has to go, or a program would run in circles. */
+static void packets(void) {
+    static char bytes[16000];
+    int pair[2], sent = 0, rounds = 0;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair) == 0, "packets", "socketpair");
+    int queue = epoll_create1(0);
+    struct epoll_event event = {.events = EPOLLOUT};
+    epoll_ctl(queue, EPOLL_CTL_ADD, pair[0], &event);
+    while (send(pair[0], bytes, 900, 0) == 900) sent++;
+    check(errno == EAGAIN && sent >= 32, "packets", "many small ones wait");
+    struct pollfd out = {pair[0], POLLOUT, 0};
+    check(poll(&out, 1, 0) == 0 && epoll_wait(queue, &event, 1, 0) == 0, "packets", "no room in a full queue");
+    while (poll(&out, 1, 0) == 0 && recv(pair[1], bytes, sizeof bytes, 0) == 900) rounds++;
+    check(rounds > 0 && epoll_wait(queue, &event, 1, 0) == 1, "packets", "room after reading");
+    check(send(pair[0], bytes, sizeof bytes, 0) == sizeof bytes, "packets", "a large one goes when there is room");
+    close(queue); close(pair[0]); close(pair[1]);
+}
+
+/* Packets without data take no bytes, but there is a limit for them as well. */
+static void empty_packets(void) {
+    char byte;
+    int pair[2], sent = 0, taken = 0;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair) == 0, "empty packets", "socketpair");
+    while (sent < 100000 && send(pair[0], "", 0, 0) == 0) sent++;
+    check(errno == EAGAIN && sent >= 32 && sent < 100000, "empty packets", "the queue has an end");
+    struct pollfd out = {pair[0], POLLOUT, 0};
+    check(poll(&out, 1, 0) == 0, "empty packets", "no room in a full queue");
+    // Linux tells of room only when a good part is free.
+    while (taken < sent && poll(&out, 1, 0) == 0 && recv(pair[1], &byte, 1, 0) == 0) taken++;
+    check(taken > 0 && poll(&out, 1, 0) == 1 && send(pair[0], "", 0, 0) == 0, "empty packets", "room after reading");
+    close(pair[0]); close(pair[1]);
+}
+
+static void *send_large(void *arg) {
+    static char large[16000];
+    memset(large, 'L', sizeof large);
+    return (void *)send(*(int *)arg, large, sizeof large, 0);
+}
+
+/* The sender of a large packet sleeps while small ones are taken one by one. */
+static void waiting_sender(void) {
+    static char bytes[16000];
+    int pair[2], small = 0, got = 0, in_order = 1;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0, "waiting sender", "socketpair");
+    for (; small < 100000; small++) {
+        memcpy(bytes, &small, sizeof small);
+        if (send(pair[0], bytes, 900, MSG_DONTWAIT) != 900) break;
+    }
+    check(errno == EAGAIN, "waiting sender", "full queue");
+    pthread_t thread;
+    void *result = 0;
+    pthread_create(&thread, 0, send_large, &pair[0]);
+    usleep(200000);
+    struct timeval limit = {5, 0};
+    setsockopt(pair[1], SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    ssize_t n;
+    while ((n = recv(pair[1], bytes, sizeof bytes, 0)) == 900) {
+        int number;
+        memcpy(&number, bytes, sizeof number);
+        in_order &= number == got++;
+        if (got % 8 == 0) usleep(1000);
+    }
+    check(got == small && in_order, "waiting sender", "all small packets arrive in order");
+    check(n == sizeof bytes && bytes[0] == 'L' && bytes[sizeof bytes - 1] == 'L', "waiting sender", "the large packet arrives whole");
+    if (n != sizeof bytes) shutdown(pair[0], SHUT_RDWR);
+    pthread_join(thread, &result);
+    check((long)result == sizeof bytes, "waiting sender", "the sender wakes up");
+    close(pair[0]); close(pair[1]);
+}
+
+struct letter { int socket, flags, file; size_t size; long result; int error; volatile int done; };
+
+/* Sends a packet with an open file, with data or without. */
+static void *send_file(void *arg) {
+    struct letter *l = arg;
+    char data[900] = {0};
+    union { struct cmsghdr head; char bytes[CMSG_SPACE(sizeof(int))]; } control = {0};
+    struct iovec part = {data, l->size};
+    struct msghdr message = {.msg_iov = &part, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof control};
+    control.head = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = SOL_SOCKET, .cmsg_type = SCM_RIGHTS};
+    memcpy(CMSG_DATA(&control.head), &l->file, sizeof(int));
+    l->result = sendmsg(l->socket, &message, l->flags);
+    l->error = errno;
+    l->done = 1;
+    return 0;
+}
+
+/* A sender waits for room in a full queue, and its packet arrives once, with
+ * its file. One that must not wait is told so, and nothing of it arrives. */
+static void full_queue(const char *name, size_t size) {
+    static char bytes[16000];
+    int pair[2], ends[2], full = 0, plain = 0, files = 0, last = -1, file = -1;
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0 && pipe(ends) == 0, name, "creation");
+    while (full < 100000 && send(pair[0], bytes, size, MSG_DONTWAIT) == (ssize_t)size) full++;
+    check(full < 100000 && errno == EAGAIN, name, "full queue");
+    struct letter hasty = {pair[0], MSG_DONTWAIT, ends[1], size, 0, 0, 0}, patient = {pair[0], 0, ends[1], size, 0, 0, 0};
+    send_file(&hasty);
+    check(hasty.result == -1 && hasty.error == EAGAIN, name, "no room for a file");
+    pthread_t thread;
+    pthread_create(&thread, 0, send_file, &patient);
+    usleep(300000);
+    check(!patient.done, name, "the sender waits");
+    struct timeval limit = {2, 0};
+    setsockopt(pair[1], SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    for (int i = 0; i <= full; i++) {
+        union { struct cmsghdr head; char bytes[CMSG_SPACE(4 * sizeof(int))]; } control;
+        struct iovec part = {bytes, sizeof bytes};
+        struct msghdr message = {.msg_iov = &part, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof control};
+        ssize_t n = recvmsg(pair[1], &message, 0);
+        if (n < 0) break;
+        struct cmsghdr *c = CMSG_FIRSTHDR(&message);
+        if (!c) { plain += n == (ssize_t)size; continue; }
+        files += (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        memcpy(&file, CMSG_DATA(c), sizeof file);
+        last = n == (ssize_t)size ? i : -1;
+    }
+    pthread_join(thread, 0);
+    check(patient.result == (long)size, name, "the sender wakes up");
+    check(plain == full && files == 1 && last == full, name, "every packet once, the one with the file last");
+    check(recv(pair[1], bytes, sizeof bytes, MSG_DONTWAIT) == -1 && errno == EAGAIN, name, "nothing more arrives");
+    close(ends[1]);
+    char byte = 0;
+    check(write(file, "x", 1) == 1 && read(ends[0], &byte, 1) == 1 && byte == 'x', name, "the file can be used");
+    close(file);
+    check(read(ends[0], &byte, 1) == 0, name, "no second copy of the file is left");
+    close(ends[0]); close(pair[0]); close(pair[1]);
+}
+
 int main(void) {
     repeat_connect();
+    packets();
+    empty_packets();
+    waiting_sender();
+    full_queue("full of empty packets", 0);
+    full_queue("full of data", 900);
     send_while_connecting();
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t size = sizeof address;

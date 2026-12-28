@@ -56,7 +56,7 @@ pub unsafe fn realpath(path: *const c_char) -> *mut c_char {
     text(names::with(path, |path| libc::realpath(path, null_mut())))
 }
 /// `realloc` keeps a block where it is from, so only the first one matters.
-pub unsafe extern "C" fn getdelim(line: *mut *mut c_char, size: *mut usize, end: c_int, file: *mut libc::FILE) -> isize {
+pub unsafe fn getdelim(line: *mut *mut c_char, size: *mut usize, end: c_int, file: *mut libc::FILE) -> isize {
     extern "C" {
         fn getdelim(line: *mut *mut c_char, size: *mut usize, end: c_int, file: *mut libc::FILE) -> isize;
     }
@@ -66,9 +66,6 @@ pub unsafe extern "C" fn getdelim(line: *mut *mut c_char, size: *mut usize, end:
         *size = if (*line).is_null() { 0 } else { FIRST };
     }
     getdelim(line, size, end, file)
-}
-pub unsafe extern "C" fn getline(line: *mut *mut c_char, size: *mut usize, file: *mut libc::FILE) -> isize {
-    getdelim(line, size, b'\n' as c_int, file)
 }
 /// What a function of the `asprintf` family has made.
 pub unsafe fn printed(out: *mut *mut c_char, length: c_int) -> c_int {

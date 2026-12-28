@@ -1,0 +1,156 @@
+Pictures of videos and cameras (YV12 and Y8Cb8Cr8_420) as images with an external format.
+Flutter shows its videos this way.
+
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -624,6 +624,20 @@
+     * format is not in the Equivalence table.
+     */
+ 
++   /* AXE: the pictures of videos and cameras. The buffers are made in the app itself
++    * (native/buffers.cpp) and there is no gralloc module to ask. Without a statement by the
++    * decoder these are BT.709 for HD, BT.601 below, both with the limited range.
++    */
++   if (desc.format == 0x32315659 /* YV12 */ || desc.format == AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420) {
++      external_format = desc.format == 0x32315659 ? VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM
++                                                  : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
++      p->suggestedYcbcrModel = desc.height >= 720 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709
++                                                  : VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601;
++      p->suggestedYcbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
++      p->suggestedXChromaOffset = VK_CHROMA_LOCATION_COSITED_EVEN;
++      goto finish;
++   }
++
+    struct u_gralloc_buffer_handle gr_handle = {
+       .handle = AHardwareBuffer_getNativeHandle(buffer),
+       .pixel_stride = desc.stride,
+@@ -690,6 +704,8 @@
+     *  VK_FORMAT_FEATURE_2_COSITED_CHROMA_SAMPLES_BIT"
+     */
+    p->formatFeatures |= VK_FORMAT_FEATURE_2_MIDPOINT_CHROMA_SAMPLES_BIT_KHR;
++   if (p->suggestedXChromaOffset == VK_CHROMA_LOCATION_COSITED_EVEN)
++      p->formatFeatures |= VK_FORMAT_FEATURE_2_COSITED_CHROMA_SAMPLES_BIT_KHR;
+ 
+    return VK_SUCCESS;
+ }
+--- a/src/vulkan/runtime/vk_ycbcr_conversion.c
++++ b/src/vulkan/runtime/vk_ycbcr_conversion.c
+@@ -60,6 +60,11 @@
+    if (android_ext_info && android_ext_info->externalFormat) {
+       assert(pCreateInfo->format == VK_FORMAT_UNDEFINED);
+       state->format = android_ext_info->externalFormat;
++      /* AXE: Cr comes first in these buffers (native/buffers.cpp). */
++      if (state->format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
++         state->mapping[0] = VK_COMPONENT_SWIZZLE_B;
++         state->mapping[2] = VK_COMPONENT_SWIZZLE_R;
++      }
+    } else {
+       /* The Vulkan 1.1.95 spec says:
+        *
+--- a/src/gallium/frontends/lavapipe/lvp_device.c
++++ b/src/gallium/frontends/lavapipe/lvp_device.c
+@@ -2379,6 +2379,8 @@
+          } else {
+             VkResult fail = VK_SUCCESS;
+             for (unsigned plane = 0; plane < image->plane_count; plane++) {
++               if (image->planes_placed)
++                  offset_B = image->planes[plane].layout_offset;
+                result = lvp_image_plane_bind(device, &image->planes[plane],
+                                              mem, bind_info->memoryOffset + image->offset, &offset_B);
+                if (status)
+--- a/src/gallium/frontends/lavapipe/lvp_image.c
++++ b/src/gallium/frontends/lavapipe/lvp_image.c
+@@ -79,7 +79,9 @@
+    if (image->vk.create_flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT)
+       image->alignment = 64 * 1024;
+ 
+-   image->plane_count = vk_format_get_plane_count(pCreateInfo->format);
++   /* Not that of pCreateInfo, which is undefined for the pictures of videos and cameras. */
++   const VkFormat image_format = image->vk.format;
++   image->plane_count = vk_format_get_plane_count(image_format);
+    image->disjoint = image->plane_count > 1 &&
+                      (pCreateInfo->flags & VK_IMAGE_CREATE_DISJOINT_BIT);
+ 
+@@ -97,12 +99,33 @@
+       android_surface = true;
+    }
+ 
++#if DETECT_OS_ANDROID
++   VkSubresourceLayout picture_layouts[3] = {0};
++   if (image->plane_count > 1 && vk_image_is_android_hardware_buffer(&image->vk)) {
++      /* The planes as AXE lays them out (native/buffers.cpp): Y, then Cr and Cb, together or apart. */
++      const uint32_t width = align(pCreateInfo->extent.width, 16), height = pCreateInfo->extent.height;
++      const VkDeviceSize chroma = (VkDeviceSize)width * height;
++      picture_layouts[0].rowPitch = width;
++      if (image->plane_count == 2) {
++         picture_layouts[1].rowPitch = width;
++         picture_layouts[1].offset = chroma;
++      } else {
++         picture_layouts[1].rowPitch = picture_layouts[2].rowPitch = width / 2;
++         picture_layouts[1].offset = chroma + (VkDeviceSize)(width / 2) * ((height + 1) / 2);
++         picture_layouts[2].offset = chroma;
++      }
++      layouts = picture_layouts;
++      modifier = DRM_FORMAT_MOD_LINEAR;
++      android_surface = image->planes_placed = true;
++   }
++#endif
++
+    const struct vk_format_ycbcr_info *ycbcr_info =
+-      vk_format_get_ycbcr_info(pCreateInfo->format);
++      vk_format_get_ycbcr_info(image_format);
+    for (unsigned p = 0; p < image->plane_count; p++) {
+       struct pipe_resource template;
+       VkFormat format = ycbcr_info ?
+-         ycbcr_info->planes[p].format : pCreateInfo->format;
++         ycbcr_info->planes[p].format : image_format;
+       const uint8_t width_scale = ycbcr_info ?
+          ycbcr_info->planes[p].denominator_scales[0] : 1;
+       const uint8_t height_scale = ycbcr_info ?
+@@ -169,13 +192,16 @@
+          struct winsys_handle whandle;
+          whandle.type = WINSYS_HANDLE_TYPE_UNBACKED;
+          whandle.layer = 0;
+-         whandle.plane = p;
++         whandle.plane = image->planes_placed ? 0 : p; /* Each is an image of its own. */
+          whandle.handle = 0;
+          whandle.stride = layouts[p].rowPitch;
+          whandle.array_stride = layouts[p].arrayPitch;
+          whandle.image_stride = layouts[p].depthPitch;
+-         image->offset = layouts[p].offset;
+-         whandle.format = pCreateInfo->format;
++         if (image->planes_placed)
++            image->planes[p].layout_offset = layouts[p].offset;
++         else
++            image->offset = layouts[p].offset;
++         whandle.format = image_format;
+          whandle.modifier = modifier;
+          image->planes[p].bo = device->pscreen->resource_from_handle(device->pscreen,
+                                                            &template,
+@@ -762,7 +788,7 @@
+    if (!view)
+       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+-   view->pformat = lvp_vk_format_to_pipe_format(pCreateInfo->format);
++   view->pformat = lvp_vk_format_to_pipe_format(view->vk.format);
+ 
+    simple_mtx_lock(&device->queue.lock);
+ 
+--- a/src/gallium/frontends/lavapipe/lvp_private.h
++++ b/src/gallium/frontends/lavapipe/lvp_private.h
+@@ -284,6 +284,7 @@
+    VkDeviceSize plane_offset;
+    VkDeviceSize memory_offset;
+    VkDeviceSize size;
++   VkDeviceSize layout_offset;
+ };
+ 
+ struct lvp_image {
+@@ -292,6 +293,7 @@
+    VkDeviceSize size;
+    uint32_t alignment;
+    bool disjoint;
++   bool planes_placed; /* An Android hardware buffer says where each plane is. */
+    uint8_t plane_count;
+    struct lvp_image_plane planes[3];
+ };

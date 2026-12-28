@@ -55,6 +55,7 @@ pub fn irq_handler() {
         return;
     }
     let tick = TICK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    crate::syscall::windows::arm64::shared_data::tick();
     crate::drivers::boot_console::tick_spinner();
     // Diagnostic: confirm timer ticks are firing
     if tick == 1 || tick == 10 || tick == 100 {

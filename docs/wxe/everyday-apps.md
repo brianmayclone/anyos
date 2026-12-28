@@ -18,6 +18,14 @@ The results below distinguish the two paths.
 | 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
 | 25 | gVim 9.2.1563 | Portable ZIP | Yes | Declined OLE registration, typed two lines, saved with `:w`, edited, saved again, reloaded with `:e` and exited with `:q` (exit 0). An independent disk reader confirmed all 12 bytes including both CRLF pairs. | The text area and status line work. Menu and toolbar are incomplete. OLE type library registration remains unsupported. |
 | 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
+| 11 | WinMerge 2.16.60.2 | Portable ZIP | Yes | Compared two text files, copied one difference to the other side and saved. | Dark area behind the tabs, black current line. |
+| 42 | Media Player Classic Home Cinema 2.8.7 | Portable ZIP | Yes | Not possible: DirectShow is missing. | The window with its controls opens and closes. |
+| 44 | HandBrakeCLI 1.12.0 | Portable ZIP | Console | Converted a short video with sound to MKV with x264. | The graphical edition is untested. |
+| 46 | DB Browser for SQLite 3.13.1 | Portable ZIP | Yes | Created a database with one table through the save dialog. SQLite on the host read it. | Three warnings at the start, letters cut off at the bottom. |
+| – | Notepad3 7.26.602.1 | Portable ZIP | Yes | Opened, changed and saved a text file. | Black background behind some pictures of the tool bar, empty status bar. |
+| – | Audacity 4.0.2 | 64-bit 7z archive, unpacked with 7-Zip for Windows | Yes | Went through the welcome pages without an account, created a tone of 30 seconds, saved the project through the save dialog and exported a WAV file: 440 Hz at the chosen level. A second guest opened the project and played it. The recorded sound had no gaps. Closed with exit 0 both times. | Menus stand in a white rectangle instead of a soft shadow. Recording, effects, MP3 and the online account are untested. |
+| – | Krita 6.0.5 | 64-bit ZIP archive, unpacked with 7-Zip for Windows | No | Shows its start picture and loads its resources and Python modules. | Ends with exit 139 before the main window: a jump to an address outside every module. Fontconfig also reports that `SHGetFolderPathA` fails, and precise timers (`timeSetEvent`) are missing. |
+| – | KeePassXC 2.8.0 | Portable ZIP | Yes | Created a database, added an entry, saved and closed it, twice in a row. The password opened it again. | There is no Windows Hello, and the program says that it cannot keep its window out of screenshots. |
 
 ## Additional applications and games
 
@@ -76,7 +84,6 @@ recorded above once the application has been exercised.
 | 8 | KeePass | Create and reopen a disposable database with fictitious entries. |
 | 9 | Greenshot | Capture a region and save it as PNG. |
 | 10 | IrfanView | Rotate a test image and export a copy. |
-| 11 | WinMerge | Compare two files and transfer a change. |
 | 12 | PeaZip | Create and extract an archive. |
 | 13 | Bandizip | Inspect and test a sample ZIP. |
 | 15 | Everything | Search an explicitly indexed test directory. |
@@ -105,11 +112,8 @@ recorded above once the application has been exercised.
 | 39 | Audacity | Generate a tone and export a WAV. |
 | 40 | foobar2000 | Play a local audio file and pause. |
 | 41 | AIMP | Open a playlist and seek in a track. |
-| 42 | Media Player Classic Home Cinema | Play a video and toggle fullscreen. |
 | 43 | mpv | Open a video and pause playback. |
-| 44 | HandBrake | Transcode a short video. |
 | 45 | Graphviz | Render a local graph to SVG. |
-| 46 | DB Browser for SQLite | Create a table and reopen the database. |
 | 48 | HxD | Edit one byte in a scratch file. |
 | 49 | ExifTool | Read the dimensions and metadata of a local image. |
 | 50 | WinDirStat | Scan a test folder and inspect its treemap. |

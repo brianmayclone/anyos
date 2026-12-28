@@ -1,6 +1,7 @@
 // Layers: pictures, colours and shapes in a tree. AppKit draws them into the
 // canvas of the view that has them.
 #import "layer.h"
+#include "film.h"
 #include <os/lock.h>
 #include <pthread.h>
 #include <IOSurface/IOSurface.h>
@@ -21,7 +22,7 @@ static void leave(pthread_mutex_t **m) { pthread_mutex_unlock(*m); }
 #define NAME(k, v) NSString *const k = @v;
 NAME(kCAGravityCenter, "center") NAME(kCAGravityTop, "top") NAME(kCAGravityBottom, "bottom") NAME(kCAGravityLeft, "left") NAME(kCAGravityRight, "right") NAME(kCAGravityTopLeft, "topLeft") NAME(kCAGravityTopRight, "topRight") NAME(kCAGravityBottomLeft, "bottomLeft") NAME(kCAGravityBottomRight, "bottomRight") NAME(kCAGravityResize, "resize") NAME(kCAGravityResizeAspect, "resizeAspect") NAME(kCAGravityResizeAspectFill, "resizeAspectFill")
 NAME(kCAFillRuleNonZero, "non-zero") NAME(kCAFillRuleEvenOdd, "even-odd") NAME(kCAFilterLinear, "linear") NAME(kCAFilterNearest, "nearest") NAME(kCAFilterTrilinear, "trilinear") NAME(kCALineCapButt, "butt") NAME(kCALineCapRound, "round") NAME(kCALineCapSquare, "square") NAME(kCALineJoinMiter, "miter") NAME(kCALineJoinRound, "round") NAME(kCALineJoinBevel, "bevel") NAME(kCAGradientLayerAxial, "axial")
-NAME(kCAContentsFormatRGBA8Uint, "RGBA8") NAME(kCAContentsFormatRGBA16Float, "RGBAh")
+NAME(CADynamicRangeAutomatic, "automatic") NAME(CADynamicRangeStandard, "standard") NAME(CADynamicRangeConstrainedHigh, "constrainedHigh") NAME(CADynamicRangeHigh, "high") NAME(kCAContentsFormatRGBA8Uint, "RGBA8") NAME(kCAContentsFormatRGBA16Float, "RGBAh")
 
 // ---- Transforms
 const CATransform3D CATransform3DIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -79,6 +80,8 @@ static os_unfair_lock content_lock = OS_UNFAIR_LOCK_INIT;
 - (void)setContents:(id)c { [self _take:[c retain]]; _drawn = NO; [self _changed]; } // the same memory may show something new
 - (id)delegate { return objc_loadWeak(&_delegate); } - (void)setDelegate:(id)d { objc_storeWeak(&_delegate, d); }
 - (BOOL)contentsAreFlipped { BOOL f = NO; for (CALayer *l = self; l; l = l->_super) f ^= l->_flipped; return f; } - (BOOL)wantsExtendedDynamicRangeContent { return NO; } - (void)setWantsExtendedDynamicRangeContent:(BOOL)y { }
+// The screen shows the usual range of brightness.
+- (NSString *)preferredDynamicRange { return @"standard"; } - (void)setPreferredDynamicRange:(NSString *)r { } - (CGFloat)contentsHeadroom { return 0; } - (void)setContentsHeadroom:(CGFloat)h { }
 
 // Tree
 - (CALayer *)superlayer { return _super; } - (NSArray *)sublayers { TREE return [_layers count] ? [[_layers copy] autorelease] : nil; }
@@ -125,7 +128,7 @@ static CGAffineTransform between(CALayer *a, CALayer *b) { return a == b ? CGAff
 static BOOL surface(id c) { return [c isKindOfClass:NSClassFromString(@"IOSurface")]; }
 static BOOL has_alpha(uint32_t format) { return format == 'BGRA' || format == 'RGBA'; }
 static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
-  if (!c) return NULL; if (surface(c)) { IOSurfaceRef s = (IOSurfaceRef)c; uint32_t f = IOSurfaceGetPixelFormat(s); if (IOSurfaceGetBytesPerElement(s) != 4) return NULL; BOOL red = f == 'RGBA'; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, IOSurfaceGetBaseAddress(s), IOSurfaceGetBytesPerRow(s) * IOSurfaceGetHeight(s), NULL);
+  if (!c) return NULL; if (surface(c)) { IOSurfaceRef s = (IOSurfaceRef)c; uint32_t f = IOSurfaceGetPixelFormat(s); if (IOSurfaceGetPlaneCount(s) > 1) { MXESurfaceWait(s); return MXEFilmPicture(s); } if (IOSurfaceGetBytesPerElement(s) != 4) return NULL; MXESurfaceWait(s); BOOL red = f == 'RGBA'; CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGDataProviderRef p = CGDataProviderCreateWithData(NULL, IOSurfaceGetBaseAddress(s), IOSurfaceGetBytesPerRow(s) * IOSurfaceGetHeight(s), NULL);
     CGImageRef i = CGImageCreate(IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), 8, 32, IOSurfaceGetBytesPerRow(s), rgb, red ? kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big : (has_alpha(f) ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little, p, NULL, true, kCGRenderingIntentDefault); CGDataProviderRelease(p); CGColorSpaceRelease(rgb); return i; }
   if (CFGetTypeID((CFTypeRef)c) == CGImageGetTypeID()) return CGImageRetain((CGImageRef)c); SEL s = @selector(CGImageForProposedRect:context:hints:); if ([c respondsToSelector:s]) return CGImageRetain(((CGImageRef (*)(id, SEL, CGRect *, id, id))[c methodForSelector:s])(c, s, NULL, nil, nil)); return NULL;
 }
@@ -163,7 +166,7 @@ static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
     CALayer *next = nil; for (CALayer *s in l->_layers) if (!s->_hidden && ![s _empty]) { if (next) return NO; next = s; } if (!next || next->_flipped) return NO; CGRect f = [next frame]; if (!CGSizeEqualToSize(f.size, l->_bounds.size)) return NO; at.x = f.origin.x - l->_bounds.origin.x; at.y = f.origin.y - l->_bounds.origin.y; if (at.x != 0 || at.y != 0) return NO; l = next;
   }
   id shown = [one contents]; if (!surface(shown) || !CGRectEqualToRect(one->_part, CGRectMake(0, 0, 1, 1))) return NO; IOSurfaceRef s = (IOSurfaceRef)shown; uint32_t f = IOSurfaceGetPixelFormat(s); if (f == 'RGBA' || IOSurfaceGetBytesPerElement(s) != 4 || IOSurfaceGetWidth(s) != w || IOSurfaceGetHeight(s) != h) return NO;
-  if (![one->_gravity isEqual:kCAGravityResize] && !(one->_scale * one->_bounds.size.width == w && one->_scale * one->_bounds.size.height == h)) return NO; const uint8_t *from = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (size_t y = 0; y < h; y++) memcpy(pixels + y * w, from + y * row, w * 4);
+  if (![one->_gravity isEqual:kCAGravityResize] && !(one->_scale * one->_bounds.size.width == w && one->_scale * one->_bounds.size.height == h)) return NO; MXESurfaceWait(s); const uint8_t *from = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (size_t y = 0; y < h; y++) memcpy(pixels + y * w, from + y * row, w * 4);
   if (!has_alpha(f)) for (size_t i = 0; i < w * h; i++) pixels[i] |= 0xff000000; else if (_back) return NO; [one _shown:shown]; return YES;
 }
 @end

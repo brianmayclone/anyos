@@ -912,6 +912,7 @@ impl ComputedStyle {
         self.backdrop.background_rest.is_some() || self.backdrop.background_image.url().is_some() || self.mask.mask_image.url().is_some()
             || self.mask.mask_rest.is_some()
             || self.effects.border_image.as_ref().is_some_and(|image| image.source.url().is_some())
+            || self.generated.content_url.is_some()
     }
 
     /// Addresses of all images the background, the mask and a replacement by

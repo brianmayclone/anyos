@@ -1080,6 +1080,18 @@ document. Only the user can accept it.
 Tests: `tests/compat/windows_unsized_dialog.c`,
 `tests/compat/windows_input_context.c`.
 
+### The dialog to open a file
+
+"Browse" in Word uses `IFileOpenDialog`. Before it shows the dialog, Word asks for a
+selection of several files, sets a default extension and adds a menu to the button
+"Open" through `IFileDialogCustomize`. If one of the controls is refused, Word gives up
+without a message.
+
+`win32/dialog_controls.c` remembers these controls with their items, states and values.
+The dialog of anyOS does not show them yet. A program reads back what it has set itself,
+the menu of the button "Open" gives its first item. The dialog gives one file, also if a
+program allows several. `tests/compat/windows_dialog_controls.c` does the steps of Word.
+
 ## Hidden windows
 
 A window that is not shown gets no `WM_PAINT`, nor do the windows inside it.
@@ -1098,6 +1110,16 @@ automation it works invisibly, and painting a half-built document ended it.
 
 Tests: `tests/compat/windows_package_files.c`,
 `tests/compat/windows_delete_on_close.c`.
+
+The last thread of a program closes its files before the kernel marks it as
+ended (`windows::close_files`). Closing can wait for the disk with the file
+system locked, and an ended thread never continues. After a crash, or if the
+last two threads end at the same moment, the reaper closes what is left
+(`cleanup_ended_process`, `release_remains`). Tests:
+`tests/compat/windows_exit_files.c` and `tests/compat/windows_exit_owner.c`.
+
+A program that ends with its last thread has the end code of that thread, and
+one that crashes has the code of the exception.
 
 ## Automation
 

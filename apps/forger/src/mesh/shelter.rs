@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use super::skylight::Sky;
 use crate::block;
-use crate::math::floor;
+use crate::math::{floor, normalize};
 use crate::world::World;
 
 /// Below this much light nothing gets wet or white.
@@ -34,6 +34,26 @@ impl Shelter {
     }
 }
 
+/// Whether a triangle is the slope of the land itself. Its middle may lie deep
+/// inside of its column, or in a cave below a thin crust.
+fn slopes(side: &[f32]) -> bool {
+    let bent = |v: &[f32]| v[7] > 0.0 && (v[6] != 0.0 || v[8] != 0.0);
+    super::ground::marked(side[3], side[9]) && side.chunks_exact(super::FLOATS_PER_VERTEX).any(bent)
+}
+
+/// The first cell from here on that light gets into.
+fn clear(world: &World, [x, y, z]: [i32; 3], end: i32) -> Option<i32> {
+    let open = |y: &i32| {
+        let id = world.get_block(x, *y, z);
+        !block::is_solid(id) || block::is_transparent(id)
+    };
+    // The trunk of a tree is no roof for the ground it stands on.
+    let ground = world.natural(x, z);
+    let trunk = if ground > 0 && (ground..=ground + 1).contains(&y) { (ground + 1..).take_while(|&y| world.get_block(x, y, z) == block::WOOD_LOG).count() as i32 } else { 0 };
+    let y = if trunk > 0 { ground + 1 + trunk } else { y };
+    (y..end.max(y + 1)).find(open)
+}
+
 /// Darken what was drawn as if all of it stood outside.
 pub fn cover(world: &World, roofs: &Roofs, sky: Option<&Sky>, vertices: &mut [f32]) {
     const N: usize = super::FLOATS_PER_VERTEX;
@@ -41,14 +61,18 @@ pub fn cover(world: &World, roofs: &Roofs, sky: Option<&Sky>, vertices: &mut [f3
     let mut known = [([f32::NAN; 6], 0.0); 4];
     let mut next = 0;
     for side in vertices.chunks_exact_mut(3 * N) {
-        let n = [side[6], side[7], side[8]];
+        // The length of a normal may tell something else, see mesh/ground.rs.
+        let n = normalize([side[6], side[7], side[8]]);
         // The middle of a triangle tells in front of which cell it is.
         let [x, y, z] = [0, 1, 2].map(|k| floor((side[k] + side[N + k] + side[2 * N + k]) / 3.0 + n[k] * 0.05));
         // Sloping land ends inside of its blocks, a steep wall far below its top.
         let top = floor(side[1].max(side[N + 1]).max(side[2 * N + 1]));
-        let y = (y..(y + 4).max(top + 2)).find(|&y| !block::is_solid(world.get_block(x, y, z)) || block::is_transparent(world.get_block(x, y, z))).unwrap_or(y);
+        let y = if slopes(side) { world.natural(x, z) + 1 } else { y };
+        let y = clear(world, [x, y, z], (y + 4).max(top + 2)).unwrap_or(y);
         let most = if roofs.over(x, y, z) == Shelter::Open { f32::MAX } else { DRY };
         for v in side.chunks_exact_mut(N).filter(|v| v[LIGHT] < GLOWS) {
+            // Faces that share a corner of the land share its light, too.
+            let n = normalize([v[6], v[7], v[8]]);
             let key = [v[0], v[1], v[2], n[0], n[1], n[2]];
             let share = match known.iter().find(|k| k.0 == key) {
                 Some(k) => k.1,

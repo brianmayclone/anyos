@@ -511,8 +511,7 @@ unsigned wxe_glyph_text(unsigned id, uint16_t *out) {
 #ifndef DW_NO_TARGET
 typedef struct { unsigned width, height; int x, y; int16_t dx, dy; } GdiGlyphMetrics;
 _Static_assert(sizeof(GdiGlyphMetrics) == 20, "GLYPHMETRICS ABI");
-
-#include "gdi_large_text.h"
+#include "glyph_coverage.h"
 
 // A glyph index can be valid even when it has no Unicode mapping. This
 // includes index zero, the installed font's .notdef glyph. Use the same
@@ -521,7 +520,7 @@ static int glyph_outline_mask(unsigned id, unsigned size, unsigned side, Point o
     Path path = {0};
     PathSink sink = {.base.methods = path_sink_methods, .path = &path};
     dw_emit_glyph(&sink.base, id, size / 2048.f, origin);
-    int ok = !path_close(&sink) && path_coverage(&path, side, 0, side, side, mask, 0);
+    int ok = !path_close(&sink) && edge_coverage(path.edges, sizeof *path.edges, path.count, side, 0, side, side, mask, 0);
     if (path.edges) HeapFree(GetProcessHeap(), 0, path.edges);
     return ok;
 }

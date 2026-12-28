@@ -403,6 +403,38 @@ static NSString *path_of(NSURL *u) { return [(id)CFURLCopyScheme((CFURLRef)u) au
 @end
 @interface MXEPlaceholderDate : NSDate
 @end
+// Most dates are in the pointer itself, see runtime.h of the Objective-C library.
+// Programs rely on it: they keep dates without counting references to them.
+// Such a date is at least two seconds from the reference date and less than 2^64:
+// then the upper bits of the exponent are always the same and need no place.
+@interface __NSTaggedDate : NSDate
+@end
+enum { DATE_SLOT = 0, HIGH_EXPONENT = 0x10 };
+#define VALUE_BITS 58
+#if __arm64__
+#define SMALL(value) (1ull << 63 | (uint64_t)DATE_SLOT << 59 | (value))
+#define VALUE(small) ((small) & (1ull << 59) - 1)
+#else
+#define SMALL(value) ((value) << 5 | DATE_SLOT << 1 | 1)
+#define VALUE(small) ((small) >> 5)
+#endif
+static id small_date(NSTimeInterval t) {
+  uint64_t b; memcpy(&b, &t, sizeof b);
+  if ((b >> VALUE_BITS & 0x1f) != HIGH_EXPONENT) return nil;
+  return (id)SMALL(b >> 63 << VALUE_BITS | (b & (1ull << VALUE_BITS) - 1));
+}
+@implementation __NSTaggedDate
++ (void)load { extern Class mxe_small_classes[16]; mxe_small_classes[DATE_SLOT] = self; }
+- (NSTimeInterval)timeIntervalSinceReferenceDate {
+  uint64_t v = VALUE((uint64_t)self), b = v >> VALUE_BITS << 63 | (uint64_t)HIGH_EXPONENT << VALUE_BITS | (v & (1ull << VALUE_BITS) - 1); double t; memcpy(&t, &b, sizeof t); return t;
+}
+- (id)retain { return self; }
+- (oneway void)release {}
+- (id)autorelease { return self; }
+- (NSUInteger)retainCount { return NSUIntegerMax; }
+- (BOOL)allowsWeakReference { return YES; }
+- (BOOL)retainWeakReference { return YES; }
+@end
 @implementation NSDate
 + (id)allocWithZone:(NSZone *)z { static id p; if (self != [NSDate class]) return [super allocWithZone:z]; if (!p) p = class_createInstance([MXEPlaceholderDate class], 0); return p; }
 + (BOOL)supportsSecureCoding { return YES; }
@@ -415,12 +447,13 @@ static NSString *path_of(NSURL *u) { return [(id)CFURLCopyScheme((CFURLRef)u) au
 - (CFTypeID)_cfTypeID { return CFDateGetTypeID(); }
 - (Class)classForCoder { return [NSDate class]; }
 - (BOOL)isEqual:(id)o { return o == self || ([o isKindOfClass:[NSDate class]] && [self isEqualToDate:o]); }
-- (NSUInteger)hash { double t = [self timeIntervalSinceReferenceDate]; return (NSUInteger)(long long)t; }
+// The same number as CFDate.c computes, for dates of both kinds can be equal.
+- (NSUInteger)hash { return (NSUInteger)(float)floor([self timeIntervalSinceReferenceDate]); }
 - (NSString *)description { return [self descriptionWithLocale:nil]; }
 @end
 @implementation MXEPlaceholderDate
 PLACEHOLDER_OBJECT
-- (id)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)t { return (id)CFDateCreate(DEFAULT, t); }
+- (id)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)t { id small = small_date(t); return small ? small : (id)CFDateCreate(DEFAULT, t); }
 @end
 @implementation __NSCFDate
 CF_OBJECT

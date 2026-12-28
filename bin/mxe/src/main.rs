@@ -8,13 +8,16 @@
 
 use anyos_std::{env, format, fs, println, process, String, Vec};
 
+mod crash;
 mod desktop;
 mod dock;
 mod get;
+mod handover;
 mod install;
 mod keys;
 mod microphone;
 mod shared;
+mod unpacked;
 mod window;
 
 anyos_std::entry!(main);
@@ -61,6 +64,14 @@ fn environment() -> Vec<String> {
     if fs::stat(&home, &mut [0u32; 7]) != 0 {
         fs::mkdir(&home);
     }
+    // Every home folder of macOS has these. Many programs make only their own
+    // folder in them and give up when that fails.
+    for folder in ["Library", "Library/Application Support", "Library/Caches", "Library/Preferences", "Library/Logs"] {
+        let folder = format!("{}/{}", home, folder);
+        if fs::stat(&folder, &mut [0u32; 7]) != 0 {
+            fs::mkdir(&folder);
+        }
+    }
     let mut list = Vec::from([
         format!("HOME={}", home),
         format!("USER={}", user),
@@ -71,10 +82,6 @@ fn environment() -> Vec<String> {
         format!("LANG={}.UTF-8", locale(anyos_std::i18n::lang())),
     ]);
     list.push(format!("TERM={}", variable("TERM").unwrap_or_else(|| "xterm-256color".into())));
-    if variable("MXE_METAL").is_none() {
-        // As long as Metal draws with the processor, Qt is faster without the detour.
-        list.push("QT_QUICK_BACKEND=software".into());
-    }
     for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_METAL", "MXE_PROFILE", "MXE_ROOT", "MXE_TOLERANT", "NO_COLOR"] {
         if let Some(value) = variable(name) {
             list.push(format!("{}={}", name, value));
@@ -105,13 +112,22 @@ fn run(words: &[&str]) -> u32 {
     if let Some(name) = name {
         env.push(format!("MXE_DISPLAY={}", name));
     }
+    let home: String = env.iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/").into();
+    let report = crash::Report::of(words[0], &home);
+    if let Some(report) = &report {
+        env.push(format!("MXE_REPORT={}", report.path()));
+    }
     let env: Vec<&str> = env.iter().map(|e| e.as_str()).collect();
     let tid = process::mxe_spawn(words, &env);
     if tid == 0 || tid == u32::MAX {
         println!("mxe: cannot start {}", words[0]);
         return 126;
     }
-    desktop::serve(tid, words[0], listener)
+    let status = desktop::serve(tid, words[0], listener, &home);
+    if let Some(report) = report {
+        report.show(status);
+    }
+    status
 }
 
 /// For `Launch` inside a bundle: the bundle and the files to open. The loader
@@ -134,16 +150,34 @@ fn launched(line: &str) -> Option<(String, String)> {
     (rest.is_empty() || rest.starts_with(' ')).then(|| (dir.into(), rest.trim().into()))
 }
 
+/// `launch "BUNDLE" /FILE`: the path is the rest of the line as it is, with its
+/// spaces and quotation marks.
+fn opened(line: &str) -> Option<(&str, &str)> {
+    let (app, file) = line.strip_prefix("launch \"")?.split_once("\" ")?;
+    let file = file.trim_start();
+    file.starts_with('/').then_some((app, file))
+}
+
 /// Hands over to the installed `mxe`, so that copies need no update.
 fn launch(dir: &str, files: &str) -> ! {
     let tid = process::spawn_here("/System/bin/mxe", &format!("mxe launch \"{}\" {}", dir, files));
     process::exit(if tid == 0 || tid == u32::MAX { 126 } else { process::waitpid(tid) })
 }
 
+/// The folder of the user.
+fn home() -> String {
+    environment().iter().find_map(|e| e.strip_prefix("HOME=")).unwrap_or("/").into()
+}
+
 /// Starts an installed application from the desktop, where nobody can read
-/// what it prints.
+/// what it prints. A document goes to the application that runs already.
 fn start(app: &str, files: &[&str]) -> Result<u32, String> {
     let program = install::program(app)?;
+    if let [file] = files {
+        if file.starts_with('/') && handover::offer(&home(), program.split("/Contents/").next().unwrap_or(app), file) {
+            return Ok(0);
+        }
+    }
     let mut args = Vec::from([program.as_str()]);
     args.extend_from_slice(files);
     let status = run(&args);
@@ -165,13 +199,20 @@ fn main() {
     // The Finder passes one whole path after argv[0], spaces included.
     let raw = process::args(&mut buf);
     if raw.starts_with('/') {
+        // A bundle that MXE has installed starts, everything else is looked at.
+        if install::program(raw).is_ok() {
+            process::exit(start(raw, &[]).unwrap_or(1))
+        }
         return window::show(raw);
     }
-    // The tokenizer returns one char for each byte of the command line.
-    let words: Vec<String> = anyos_std::args::tokenize(raw)
-        .iter()
-        .map(|w| String::from_utf8_lossy(&w.chars().map(|c| c as u8).collect::<Vec<u8>>()).into_owned())
-        .collect();
+    if let Some((app, file)) = opened(raw) {
+        match start(app, &[file]) {
+            Ok(status) => process::exit(status),
+            Err(message) => println!("mxe: {}", message),
+        }
+        process::exit(1)
+    }
+    let words = anyos_std::args::tokenize(raw);
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let result = match words[..] {
         ["run", _, ..] => process::exit(run(&words[1..])),

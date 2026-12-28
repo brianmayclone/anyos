@@ -12,6 +12,7 @@ libtls = { path = "../../libs/libtls" }
 libprint = { path = "../../libs/libprint" }
 libdmg = { path = "../../libs/libdmg" }
 libmxecore = { path = "../../libs/libmxecore" }
+libopen = { path = "../../libs/libopen" }
 
 [profile.dev]
 panic = "abort"

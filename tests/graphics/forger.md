@@ -315,6 +315,9 @@ lake, stokes a steam engine and drives it round, first from the cab, then seen
 from outside. `forger_train` covers laying, slopes, switches, coupling, coal and
 derailing, `forger_net` a guest who drives and another one who rides along.
 
+`--showcase --hull` walks against a coach and rides along on its roof, with the
+place beside or above it in the log every second.
+
 ## Houses, mines and power lines
 
 `--showcase --home` builds a furnished house, a generator with a line of
@@ -334,6 +337,9 @@ about two seconds first, and a prop put up in that time holds it.
 `--showcase --farm` shows a pasture with a shed, hay, grown animals and young
 ones, and one that is tied to the fence. With `--reload-at=6` the herd is saved
 and loaded, the log compares food, wool, age and ropes before and after.
+
+`--showcase --gate` calls a helper out of that pasture through its shut gate and
+prints every second where it is and whether the gate is open.
 
 `forger_farm` checks the rules: a fence holds everybody and an open gate lets
 them out, a rope pulls and holds over an edge, hungry animals walk to a bale and
@@ -517,6 +523,20 @@ Where two materials meet, `mesh/ground.rs` tells the shader the second one and
 its share at every corner, and noise draws the border. `forger_visuals` checks
 that both sides see the same share and that no floor, ceiling or wall of a cave
 looks out of a slope. The processor renderer still shows straight borders.
+
+`--showcase --prints` walks through snow and looks back at the own prints. They
+are dents in the shade of their rim, left and right in turn. `forger_life` checks
+who leaves them where and how long they stay.
+
+`--showcase --litter` throws tools and small blocks on the ground. They have to
+lie on a side, tools on their broad one, and `forger_physics` checks the same on
+level ground and on a slope.
+
+## Leaves
+
+`mesh/foliage.rs` makes the single leaves of a chunk, `render/foliage.rs` keeps
+them for the chunks around the eye and draws a part of them that grows with
+nearness. They throw no shadow. `--bare` leaves them out, to compare what they cost.
 
 ## Learning helpers and night walkers
 

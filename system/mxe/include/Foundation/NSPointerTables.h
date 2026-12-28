@@ -11,9 +11,10 @@ typedef NS_OPTIONS(NSUInteger, NSPointerFunctionsOptions) {
     NSPointerFunctionsCopyIn = 1 << 16
 };
 typedef NSPointerFunctionsOptions NSMapTableOptions, NSHashTableOptions;
-static const NSPointerFunctionsOptions NSMapTableStrongMemory = 0, NSMapTableCopyIn = 1 << 16, NSMapTableWeakMemory = 5,
-    NSMapTableObjectPointerPersonality = 2 << 8, NSHashTableStrongMemory = 0, NSHashTableCopyIn = 1 << 16,
-    NSHashTableWeakMemory = 5, NSHashTableObjectPointerPersonality = 2 << 8;
+static const NSPointerFunctionsOptions NSMapTableStrongMemory = NSPointerFunctionsStrongMemory, NSMapTableCopyIn = NSPointerFunctionsCopyIn,
+    NSMapTableWeakMemory = NSPointerFunctionsWeakMemory, NSMapTableObjectPointerPersonality = NSPointerFunctionsObjectPointerPersonality,
+    NSHashTableStrongMemory = NSPointerFunctionsStrongMemory, NSHashTableCopyIn = NSPointerFunctionsCopyIn,
+    NSHashTableWeakMemory = NSPointerFunctionsWeakMemory, NSHashTableObjectPointerPersonality = NSPointerFunctionsObjectPointerPersonality;
 struct mxe_table;
 
 @interface NSMapTable<Key, Item> : NSObject <NSCopying, NSFastEnumeration> { struct mxe_table *_table; }
@@ -50,4 +51,19 @@ struct mxe_table;
 - (void)unionHashTable:(NSHashTable<Item> *)t;
 - (void)minusHashTable:(NSHashTable<Item> *)t;
 - (void)intersectHashTable:(NSHashTable<Item> *)t;
+@end
+
+@interface NSPointerArray : NSObject <NSCopying, NSFastEnumeration>
+- (instancetype)initWithOptions:(NSPointerFunctionsOptions)o;
++ (NSPointerArray *)pointerArrayWithOptions:(NSPointerFunctionsOptions)o;
++ (NSPointerArray *)strongObjectsPointerArray;
++ (NSPointerArray *)weakObjectsPointerArray;
+@property NSUInteger count;
+@property (readonly, copy) NSArray *allObjects;
+- (void *)pointerAtIndex:(NSUInteger)i;
+- (void)addPointer:(void *)p;
+- (void)insertPointer:(void *)p atIndex:(NSUInteger)i;
+- (void)removePointerAtIndex:(NSUInteger)i;
+- (void)replacePointerAtIndex:(NSUInteger)i withPointer:(void *)p;
+- (void)compact;
 @end

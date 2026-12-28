@@ -44,8 +44,19 @@ static void zoom(void) {
     NSRect small = NSMakeRect(100, 100, 300, 200); NSWindow *w = [[NSWindow alloc] initWithContentRect:small styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:YES]; w.releasedWhenClosed = NO; small = w.frame;
     CHECK(!w.isZoomed); [w zoom:nil]; CHECK(w.isZoomed && NSEqualRects(w.frame, NSScreen.mainScreen.visibleFrame)); [w zoom:nil]; CHECK(!w.isZoomed && NSEqualRects(w.frame, small));
 }
+// A browser asks an event for its window when the page has answered, and the window may be gone by then.
+static void outlived(void) {
+    NSEvent *key, *click; __weak NSWindow *seen; NSInteger number;
+    @autoreleasepool {
+        NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:0 backing:NSBackingStoreBuffered defer:YES]; w.releasedWhenClosed = NO; [w orderFront:nil]; seen = w; number = w.windowNumber;
+        key = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:1 windowNumber:number context:nil characters:@"q" charactersIgnoringModifiers:@"q" isARepeat:NO keyCode:12];
+        click = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(5, 5) modifierFlags:0 timestamp:1 windowNumber:number context:nil eventNumber:0 clickCount:1 pressure:1];
+        CHECK(number > 0 && key.window == w && click.window == w); [w close];
+    }
+    CHECK(!seen && !key.window && !click.window && key.windowNumber == number); [NSApp sendEvent:key]; [NSApp sendEvent:click]; CHECK(click.CGEvent != NULL);
+}
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; errors(); launch(); gone(); zoom();
+    [NSApplication sharedApplication]; errors(); launch(); gone(); zoom(); outlived();
     NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagShift timestamp:12.5 windowNumber:0 context:nil characters:@"\u00c4" charactersIgnoringModifiers:@"\u00c4" isARepeat:YES keyCode:39];
     CGEventRef c = e.CGEvent; UniChar text[4]; unsigned long n = 0; CGEventKeyboardGetUnicodeString(c, 4, &n, text);
     CHECK(CFGetTypeID(c) == CGEventGetTypeID() && CGEventGetType(c) == kCGEventKeyDown && CGEventGetFlags(c) == kCGEventFlagMaskShift && CGEventGetTimestamp(c) == 12500000000);

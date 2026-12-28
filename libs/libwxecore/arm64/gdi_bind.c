@@ -43,9 +43,6 @@ int IsWindow(Handle window) {
 
 int GetClientRect(Handle window, Rect *rect) { return WxeGetClientRect(window, rect); }
 Color GetSysColor(int index) { return WxeGetSysColor(index); }
-int SetPixelV(Handle dc, int x, int y, Color color) {
-    return SetPixel(dc, x, y, color) != UINT32_MAX;
-}
 int FillRect(Handle dc, const Rect *rect, Handle brush) {
     if (brush && brush <= 31) brush = GetSysColorBrush((int)brush - 1);
     return WxeFillRect(dc, rect, brush);

@@ -126,6 +126,40 @@ fn a_door_opens_as_a_whole_and_drops_once() {
     assert_eq!(at(&s, 3, Y, 0), AIR);
 }
 
+/// Gates could be put up but never opened.
+#[test]
+fn a_gate_opens_and_shuts() {
+    let mut s = table();
+    assert!(put(&mut s, 0, Y, 0, PADDOCK));
+    assert!(s.world.is_solid(0, Y, 0));
+    assert!(s.touch([0, Y, 0]));
+    assert!(!s.world.is_solid(0, Y, 0));
+    assert!(s.touch([0, Y, 0]));
+    assert!(s.world.is_solid(0, Y, 0));
+}
+
+/// The whole game: a helper is called out of a pasture.
+#[test]
+fn a_helper_comes_out_of_the_pasture_and_leaves_it_shut() {
+    let mut s = table();
+    for i in -5..=5 {
+        for (x, z) in [(i, -5), (i, 5), (-5, i), (5, i)] {
+            put(&mut s, x, Y, z, if (x, z) == (2, 5) { PADDOCK } else { FENCE });
+        }
+    }
+    let id = s.life.add(life::Species::Helper, [0.5, Y as f32, 0.5]).id;
+    s.life.creatures.iter_mut().find(|c| c.id == id).unwrap().master = 1;
+    let who = life::Person { id: 1, pos: [0.5, Y as f32, 11.0], ahead: [0.0, 0.0, -1.0], hand: AIR, mortal: false };
+    let mut opened = false;
+    for _ in 0..(15.0 / DT) as usize {
+        s.step(&[who], false, DT);
+        opened |= !s.world.is_solid(2, Y, 5);
+    }
+    let pos = s.life.creatures.iter().find(|c| c.id == id).unwrap().pos;
+    assert!(opened && pos[2] > 6.5, "{pos:?}");
+    assert!(s.world.is_solid(2, Y, 5));
+}
+
 #[test]
 fn a_bed_needs_two_places_and_a_floor() {
     let mut s = table();
@@ -282,4 +316,28 @@ fn a_prop_that_slips_no_longer_holds() {
     dig(&mut s, 0, 30, 0);
     run(&mut s, 8.0);
     assert_eq!(at(&s, 0, 33, 0), AIR);
+}
+
+#[test]
+fn a_helper_walks_around_a_train_and_not_through_it() {
+    let mut s = table();
+    let mut lay = |x: i32, id: block::Id| {
+        let [a, b, c] = middle([x, Y, 0]);
+        s.put([x, Y, 0], id, [a - 2.0, b, c])
+    };
+    assert!((-14..=14).all(|x| lay(x, RAIL)));
+    assert!([0, 3, -3].into_iter().all(|x| lay(x, COACH)));
+    run(&mut s, 0.1);
+    assert_eq!(s.rails.seen.len(), 3);
+    let id = s.life.add(life::Species::Helper, [0.5, Y as f32, -3.5]).id;
+    s.life.creatures.iter_mut().find(|c| c.id == id).unwrap().master = 1;
+    let who = life::Person { id: 1, pos: [0.5, Y as f32, 7.0], ahead: [0.0, 0.0, -1.0], hand: AIR, mortal: false };
+    let pos = |s: &Sim| s.life.creatures.iter().find(|c| c.id == id).unwrap().pos;
+    for _ in 0..(25.0 / DT) as usize {
+        s.step(&[who], false, DT);
+        let p = pos(&s);
+        let inside = s.rails.seen.iter().any(|c| (p[0] - c.pos[0]).abs() < 1.1 && (p[2] - c.pos[2]).abs() < 0.6);
+        assert!(!inside, "{p:?}");
+    }
+    assert!(pos(&s)[2] > 2.0, "{:?}", pos(&s));
 }

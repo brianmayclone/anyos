@@ -128,9 +128,11 @@ fn in_order(ms: u64, graphics: bool) -> Result<Calm, Stuck> {
     for file in &extent::GATES {
         gates.push(gate("file", file, ms)?);
     }
+    // A thread that maps a file has this list already when it wants the VFS.
+    let mapped = step(ms, mapped::try_files).ok_or(("mapped files", None))?;
     let vfs = step(ms, || VFS.try_lock()).ok_or_else(|| ("VFS", VFS.owner()))?;
     let lists: [Box<dyn Drop>; 3] = [
-        Box::new(step(ms, mapped::try_files).ok_or(("mapped files", None))?),
+        Box::new(mapped),
         Box::new(step(ms, file_pages::try_files).ok_or(("file pages", None))?),
         Box::new(step(ms, cache::try_directories).ok_or(("directory cache", None))?),
     ];

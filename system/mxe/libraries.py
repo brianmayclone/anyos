@@ -36,7 +36,7 @@ filesystem/path fstream functional future hash ios ios.instantiations iostream l
 mutex_destructor new_handler new_helpers optional ostream print random random_shuffle regex ryu/d2fixed
 ryu/d2s ryu/f2s shared_mutex stdexcept string strstream system_error thread typeinfo valarray variant vector
 verbose_abort""".split()
-OBJC = [HERE / "objc" / s for s in (f"messenger-{ARCH}.S", "runtime.mm", "arc.mm")]
+OBJC = [HERE / "objc" / s for s in (f"messenger-{ARCH}.S", "runtime.mm", "arc.mm", "swift.mm")]
 
 DISPATCH = [HERE / "dispatch" / s for s in ("queue.mm", "source.mm", "log.mm")]
 OBJECTIVE = ["-fobjc-runtime=macosx-11", "-fno-objc-arc", "-fobjc-weak", "-fexceptions", "-fobjc-exceptions", "-fblocks"]
@@ -79,7 +79,7 @@ ICU = """-DU_ATTRIBUTE_DEPRECATED= -DU_SHOW_CPLUSPLUS_API=1 -DU_SHOW_INTERNAL_AP
 CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF
 -DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
-CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource messageport orderedset references filedescriptor".split()
+CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource messageport orderedset references filedescriptor usernotification".split()
 # On macOS the files are below `Versions`, with links to them. Here they have the
 # places of the links, and the loader knows both.
 FRAMEWORKS = "/System/Library/Frameworks"
@@ -94,7 +94,10 @@ UMBRELLAS = {
     "MetalKit": ["Metal"],
     "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
 }
-QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl", "metal"]}
+# Where the identifier of a framework is not its name.
+IDENTIFIERS = {"OpenGL": "opengl", "Security": "security", "IOKit": "framework.IOKit", "CoreAudio": "audio.CoreAudio", "AudioToolbox": "audio.toolbox.AudioToolbox",
+               "AudioUnit": "audio.units.AudioUnit"}
+QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "film", "layer", "gl", "metal", "displaylink", "kinds"]}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -175,7 +178,7 @@ class Builder:
             *objects, *arguments, "-o", out)
         if ".framework/" in install_name:
             # Programs look for frameworks by these identifiers.
-            entries = {"CFBundleIdentifier": f"com.apple.{out.name}", "CFBundleName": out.name, "CFBundleExecutable": out.name,
+            entries = {"CFBundleIdentifier": f"com.apple.{IDENTIFIERS.get(out.name, out.name)}", "CFBundleName": out.name, "CFBundleExecutable": out.name,
                        "CFBundlePackageType": "FMWK", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleVersion": "1"}
             (out.parent / "Resources").mkdir(exist_ok=True)
             (out.parent / "Resources/Info.plist").write_bytes(plistlib.dumps(entries))
@@ -190,6 +193,16 @@ class Builder:
             source.unlink(missing_ok=True)
         write(source, f'.section __TEXT,__const\n.globl _icudt76_dat\n.balign 16\n_icudt76_dat:\n.incbin "{data}"\n')
         return source
+
+    def protocols(self, framework):
+        """Programs look protocols up by name. The compiler keeps only those in a library that it uses itself."""
+        text = "".join(p.read_text() for p in sorted((HERE / "include" / framework).glob("*.h")))
+        names = sorted(set(re.findall(r"^@protocol +(\w+)\b(?!\s*[;,])", text, re.M)))
+        path = self.work / f"protocols-{framework}.m"
+        new = f"#import <{framework}/{framework}.h>\n__attribute__((used)) static void all(void) {{ static Protocol *volatile p; " + " ".join(f"p = @protocol({n});" for n in names) + " }\n"
+        if not path.exists() or path.read_text() != new:
+            path.write_text(new)
+        return path
 
     def symbols(self):
         """An assembler file with pictures of anyOS under the names of macOS:
@@ -222,7 +235,7 @@ class Builder:
 
     def system_more(self):
         party = HERE.parent.parent / "third_party"
-        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "systemlog.c")], [*self.system, "-fno-builtin"])
+        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "swift.c", "systemlog.c", "notify.c", "rights.c", "processes.c")], [*self.system, "-fno-builtin"])
         bear = party / "bearssl"
         more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
         more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",
@@ -260,7 +273,8 @@ class Builder:
         foundation = self.objects("corefoundation", [*sorted(self.cf.glob("*.c")),
                                   *(HERE / f"foundation/{s}.m" for s in CF_CLASSES)], flags)
         foundation += self.objects("corefoundation", [HERE / f"foundation/invoke-{ARCH}.S"], [])
-        kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), [*flags, "-I", HERE.parent.parent / "third_party/curl/include"])
+        party = HERE.parent.parent / "third_party"
+        kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), [*flags, "-I", party / "curl/include", "-I", HERE / "xml", "-I", party / "libxml2/include"])
         graphics = self.objects("graphics", sorted((HERE / "graphics").glob("*.c")), flags)
         imageio = self.objects("imageio", sorted((HERE / "imageio").glob("*.c")), flags)
         # CoreText has the classes of AppKit for fonts and paragraphs in it.
@@ -268,10 +282,12 @@ class Builder:
         text = self.objects("text", sorted(s for e in ("c", "m") for s in (HERE / "text").glob(f"*.{e}")), plain)
         appkit = self.objects("appkit", sorted(s for e in ("c", "m") for s in (HERE / "appkit").glob(f"*.{e}")), plain)
         appkit += self.objects("appkit", [self.symbols()], [])
-        party = HERE.parent.parent / "third_party"
+        kit += self.objects("foundation", [self.protocols("Foundation")], flags)
+        appkit += self.objects("appkit", [self.protocols("AppKit")], plain)
         zlib = self.objects("zlib", sorted((party / "zlib").glob("*.c")), ["-DHAVE_UNISTD_H", "-DHAVE_STDARG_H", *self.system])
         flags = ["-w", "-D_FILE_OFFSET_BITS=64", *self.system]
         bzip2 = self.objects("bzip2", [party / f"bzip2/{n}.c" for n in ("blocksort", "bzlib", "compress", "crctable", "decompress", "huffman", "randtable")], flags)
+        self.program("/usr/bin/sw_vers", self.objects("programs", [HERE / "programs/sw_vers.c"], self.system))
         self.program("/usr/bin/bzip2", bzip2 + self.objects("bzip2", [party / "bzip2/bzip2.c"], flags))
         ssl = party / "bearssl"
         ssl = self.objects("bearssl", sorted((ssl / "src").rglob("*.c")), ["-fvisibility=hidden", "-I", ssl / "inc", "-I", ssl / "src", *self.system])
@@ -295,6 +311,7 @@ class Builder:
         small = {f.stem: self.objects("small", [f, *sorted((HERE / "small" / f.stem).glob("*.m"))], plain) for f in sorted((HERE / "small").glob("*.m"))}
         small["Accelerate"] += self.matrices()
         quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
+        quartz["QuartzCore"] += self.objects("quartz", [self.protocols("QuartzCore")], plain)
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
@@ -310,7 +327,9 @@ class Builder:
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
         self.link("/usr/lib/libbz2.1.0.dylib", bzip2, system)
         self.link("/usr/lib/libbsm.0.dylib", single["bsm"], system)
+        self.link("/usr/lib/libsandbox.1.dylib", single["sandbox"], system)
         self.link("/usr/lib/libcups.2.dylib", single["cups"], system)
+        self.link("/usr/lib/libcompression.dylib", single["compression"], zlib, system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
         self.link("/usr/lib/libncurses.5.4.dylib", terminal, system)
         xml = self.link("/usr/lib/libxml2.2.dylib", xml, zlib, system)
@@ -375,6 +394,9 @@ class Builder:
         parts = self.objects("toybox-lib", [toybox / "main.c", *sorted((toybox / "lib").glob("*.c"))], flags)
         parts += self.objects("toybox", sorted(toybox.glob("toys/*/*.c")), flags)
         self.program("/usr/bin/toybox", parts)
+        # After all libraries, for it changes the list of what libSystem has.
+        parts = self.objects("programs", [HERE / "programs/open.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", "-fconstant-cfstrings"])
+        self.program("/usr/bin/open", parts, appkit, kit, core, objc)
 
     def matrices(self):
         """BLAS and LAPACK. The archive holds original files of CLAPACK."""
@@ -404,11 +426,11 @@ class Builder:
         self.link("/usr/lib/system/libmxe_codec.dylib", parts, "-exported_symbol", "_mxe_aac_*", "-dead_strip", self.libsystem(parts))
         write(self.root / "usr/share/licenses/ffmpeg/COPYING.LGPLv2.1", (archive.parent / "COPYING.LGPLv2.1").read_text())
 
-    def program(self, place, objects):
+    def program(self, place, objects, *libraries):
         out = self.root / place.lstrip("/")
         out.parent.mkdir(parents=True, exist_ok=True)
         run("ld64.lld", "-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-syslibroot", self.root,
-            *objects, self.libsystem(objects, []), "-o", out)
+            *objects, *libraries, self.libsystem(objects, list(libraries)), "-o", out)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)
@@ -424,8 +446,21 @@ class Builder:
             "-o", out / "libcxx-test.dylib")
         run("ld64.lld", *common, "-rpath", "@executable_path", program, out / "libcxx-test.dylib", cxx, system,
             "-o", out / "cxx")
+        first, later = self.objects("test", [source / "first-library.cpp", source / "later-library.cpp"], flags)
+        run("ld64.lld", "-dylib", *common, "-undefined", "dynamic_lookup", "-install_name", "@rpath/first-test.dylib", first, "-o", out / "first-test.dylib")
+        run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/later-test.dylib", out / "first-test.dylib", later, self.libsystem([later], [cxx, abi]), "-o", out / "later-test.dylib")
+        for n, folder in enumerate(("", "plugin/")):
+            (out / folder).mkdir(exist_ok=True)
+            part = self.objects("test", [source / "twice-library.cpp"], [*flags, f"-DCOPY={n}"])
+            run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/twice-test.dylib", *part, self.libsystem(part, [cxx, abi]), "-o", out / f"{folder}twice-test.dylib")
+        part = self.objects("test", [source / "plugin-library.cpp"], flags)
+        run("ld64.lld", "-dylib", *common, "-rpath", "@loader_path/plugin", "-rpath", "@loader_path", *part, out / "plugin/twice-test.dylib", self.libsystem(part, [cxx, abi]), "-o", out / "plugin-test.dylib")
         slow = self.objects("test", [source / "slow-library.cpp"], flags)
         run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/slow-test.dylib", *slow, cxx, self.libsystem(slow, [cxx, abi]), "-o", out / "slow-test.dylib")
+        gone, broken = self.objects("test", [source / "gone-library.cpp", source / "broken-library.cpp"], flags)
+        absent = self.work / "gone-test.dylib"
+        run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/gone-test.dylib", gone, self.libsystem([gone], [cxx, abi]), "-o", absent)
+        run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/broken-test.dylib", broken, absent, self.libsystem([broken], [cxx, abi]), "-o", out / "broken-test.dylib")
         parts = self.objects("test", [source / "objc-library.mm", source / "objc.mm"], [*flags, *arc])
         system = self.libsystem(parts, [cxx, abi, objc])
         run("ld64.lld", *common, "-ObjC", *parts, objc, cxx, system, "-o", out / "objc")
@@ -447,8 +482,8 @@ class Builder:
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
         services = self.root / f"{FRAMEWORKS}/ApplicationServices.framework/ApplicationServices".lstrip("/")
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "events", "layers", "surfaces", "cells", "values", "drag", "print", "opengl"):
-            extra = [services] if name == "print" else [self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")] if name == "opengl" else []
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "events", "layers", "surfaces", "cells", "values", "drag", "print", "opengl", "opener"):
+            extra = [services] if name in ("print", "shapes") else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("WebKit", "Carbon", "Security")] if name == "pieces" else [self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")] if name == "opengl" else []
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, *extra, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit, *extra]), "-o", out / name)
         metal = self.root / f"{FRAMEWORKS}/Metal.framework/Metal".lstrip("/")
@@ -475,13 +510,14 @@ class Builder:
         run("ld64.lld", *common, *parts, appkit, *sound, *films, core, objc, self.libsystem(parts, [cxx, abi, objc, core, appkit, *sound, *films]), "-o", out / "record")
         video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
         parts = self.objects("test", [source / "video.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
-        run("ld64.lld", *common, *parts, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video]), "-o", out / "video")
+        shared = self.root / f"{FRAMEWORKS}/IOSurface.framework/IOSurface".lstrip("/")
+        run("ld64.lld", *common, *parts, video, shared, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video, shared]), "-o", out / "video")
         film = [video, *(self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreMedia", "VideoToolbox"))]
         parts = self.objects("test", [source / "film.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "film")
         parts = self.objects("test", [source / "encode.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "encode")
-        for name in ("network", "remote", "service", "undo", "xpc"):
+        for name in ("network", "remote", "service", "undo", "xmltree", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
         services = self.root / f"{FRAMEWORKS}/CoreServices.framework/CoreServices".lstrip("/")
@@ -491,17 +527,21 @@ class Builder:
         media = self.root / f"{FRAMEWORKS}/CoreMedia.framework/CoreMedia".lstrip("/")
         parts = self.objects("test", [source / "places.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
         run("ld64.lld", *common, *parts, security, services, media, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security, services, media]), "-o", out / "places")
-        parts = self.objects("test", [source / "keychain.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
-        run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / "keychain")
+        for name in ("keychain", "trust"):
+            parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
+            run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / name)
+        asked = [security, services, self.root / "usr/lib/libcups.2.dylib", *(self.root / f"{FRAMEWORKS}/{n}".lstrip("/") for n in ("HIServices.framework/HIServices", "HIToolbox.framework/HIToolbox"))]
+        parts = self.objects("test", [source / "refusals.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants", "-Wno-multichar"])
+        run("ld64.lld", *common, *parts, *asked, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *asked]), "-o", out / "refusals")
         party = HERE.parent.parent / "third_party"
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
-        libs = [self.root / f"usr/lib/lib{n}.dylib" for n in ("xml2.2", "xslt.1", "exslt.0", "expat.1", "sqlite3", "ffi")]
+        libs = [self.root / f"usr/lib/lib{n}.dylib" for n in ("xml2.2", "xslt.1", "exslt.0", "expat.1", "sqlite3", "ffi", "compression")]
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "expat/lib", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
-        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "ports", "zones", "quick"):
+        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "ports", "zones", "quick", "limit"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

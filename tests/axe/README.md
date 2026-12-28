@@ -659,6 +659,13 @@ anew with it, also the one behind. The log ends with `LOOK_TEST_OK`. The next st
 8 dB, switching it off has to bring it back, and the loudness enhancer has to raise it by about
 10 dB. The log ends with `EFFECTS_TEST_OK`.
 
+## Names of the Internet
+
+`names.cpp` lets eight threads ask for the same name at once, 300 times. Android's C library then uses memory that
+it has already given back. The replacement in `bin/axe/runtime/native/names.cpp` lets one thread ask at a time. Build
+the test with the NDK and run it in the unpacked Android tree with `libaxe.so` preloaded, as its first lines
+describe. It ends with `NAMES_OK`, without the library with a fault.
+
 ## Apps that behave badly
 
 - `insist/` asks for a permission after every refusal, forever. The log says after five seconds how
@@ -690,6 +697,15 @@ lists what only programs of the system ask.
 `uses/` does more than 50 things that many apps do, such as asking for contacts, encrypting with a key of the system,
 drawing a PDF or opening a page of the settings. Expected: `USES_TEST_OK`. A step fails with an exception or
 if it takes longer than six seconds.
+
+## Web pages and videos
+
+`canvas/` shows a web page that draws in six ways and reads the window back. Four of them have to appear:
+`CANVAS_OK`. The other two are known gaps.
+
+`pictures/` fills a buffer in each of the two formats of decoders and cameras with four colors and
+has a shader read them through Vulkan: `PICTURES_OK`. `corners.comp` is built with `glslc
+--target-env=vulkan1.1 -mfmt=c` into the array `corners_comp` in `corners.comp.h`.
 
 ## Downloads and certificates
 

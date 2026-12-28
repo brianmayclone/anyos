@@ -69,6 +69,7 @@ static void memory(void) {
   char out[37]; memset_pattern16(out, "0123456789abcdef", 37); CHECK(!memcmp(out + 32, "01234", 5));
   CHECK(sysconf(29) == 4096 && sysconf(58) >= 1);
   int cpus = 0; size_t n = 4; CHECK(sysctlbyname("hw.ncpu", &cpus, &n, 0, 0) == 0 && n == 4 && cpus == sysconf(58));
+  { int virtual = -1; n = 4; CHECK(sysctlbyname("kern.hv_vmm_present", &virtual, &n, 0, 0) == 0 && n == 4 && (virtual == 0 || virtual == 1)); n = 4; }
   CHECK(sysctlbyname("no.such", 0, &n, 0, 0) == -1 && errno == 2);
   { int own[4] = {1, 14, 1, getpid()}; _Alignas(8) char info[700]; n = sizeof info; CHECK(sysctl(own, 4, info, &n, 0, 0) == 0 && n == 648 && *(int *)(info + 40) == getpid() && *(int *)(info + 560) == getppid() && !(*(int *)(info + 32) & 0x800)); }
   { int number[2]; size_t two = 2; CHECK(sysctlnametomib("kern.ostype", number, &two) == 0 && two == 2 && number[0] == 1 && number[1] == 1); CHECK(sysctlnametomib("no.such", number, &two) == -1); }
@@ -244,6 +245,9 @@ static void processes(char *self) {
     t.lflag &= ~0x108ul; t.cc[16] = 1; CHECK(tcsetattr(terminal, 0, &t) == 0);
     CHECK(tcgetattr(terminal, &t) == 0 && !(t.lflag & 0x108) && t.cc[16] == 1);
   }
+  char side[128] = ""; int other = -1; /* TIOCPTYGRANT, TIOCPTYUNLK, TIOCPTYGNAME */
+  if (terminal >= 0) CHECK(!ioctl(terminal, 0x20007454) && !ioctl(terminal, 0x20007452) && !ioctl(terminal, 0x40807453, side) && !strcmp(side, ptsname(terminal)) && (other = open(side, 2)) >= 0 && isatty(other));
+  close(other);
   int (*length)(const char *) = dlsym((void *)-2, "strlen"); CHECK(length && length("four") == 4);
   CHECK(!dlsym((void *)-2, "no_such_function") && dlerror() && !dlerror());
   CHECK(!dlopen("/no/such.dylib", 1) && dlerror());
@@ -256,6 +260,9 @@ int main(int argc, char **argv, char **envp, char **apple) {
   CHECK(constructed);
   if (argc > 1 && !strcmp(argv[1], "child")) { atexit(at_exit); printf("%s %s", argv[0], getenv("MXE_TEST")); exit(3); }
   CHECK(apple[0] && !memcmp(apple[0], "executable_path=", 16));
+  // The three lists lie behind each other.
+  int n = 0; while (envp[n]) n++;
+  CHECK(!argv[argc] && envp == argv + argc + 1 && apple == envp + n + 1 && getenv("PATH"));
   files(); memory(); text(); threads(); signals(); events(); network(); processes(argv[0]);
   printf("%d checks, %d failures\n", checks, failures);
   return failures != 0;

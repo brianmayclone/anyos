@@ -36,7 +36,9 @@ fn program(command: &mut Command) -> Program {
 struct Folder(PathBuf);
 impl Folder {
     fn new(name: &str) -> Self {
-        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        // Often in memory. The desk waits for the disk at every step, which
+        // takes seconds while something else is being built.
+        let path = std::env::temp_dir().join(format!("assistdesk-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("secret"), "desk\n").unwrap();
         Self(path)
@@ -195,14 +197,21 @@ fn guesses_close_a_ticket() {
     until("waiting", || visit(&desk.1, 0)["events"][0][1] == "waiting");
     let last = if number.ends_with('0') { "1" } else { "0" };
     let wrong = format!("{}{last}", &number[..number.len() - 1]);
-    std::thread::scope(|s| {
-        for n in 1..=5 {
-            let (relay, wrong) = (&relay.1, &wrong);
-            s.spawn(move || assert!(pair(relay, wrong, n).is_none()));
+    // On a busy computer some time out before they count as a guess.
+    for round in 0..8 {
+        std::thread::scope(|s| {
+            for n in 1..=5 {
+                let (relay, wrong) = (&relay.1, &wrong);
+                s.spawn(move || assert!(pair(relay, wrong, 10 * round + n).is_none()));
+            }
+        });
+        if visit(&desk.1, 0)["over"] != Value::Null {
+            break;
         }
-    });
+    }
     until("closed", || visit(&desk.1, 0)["over"] == "guesses");
-    assert!(pair(&relay.1, number, 9).is_none());
+    assert_eq!(visit(&desk.1, 0)["wrong"], 5);
+    assert!(pair(&relay.1, number, 99).is_none());
 }
 
 #[test]
@@ -280,7 +289,7 @@ fn the_tools_of_the_session() {
         serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
     };
     ask("initialize", json!({ "protocolVersion": "2025-06-18" }));
-    assert_eq!(ask("tools/list", json!({}))["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(ask("tools/list", json!({}))["tools"].as_array().unwrap().len(), 15);
     let mut tool = |name: &str, arguments: Value| ask("tools/call", json!({ "name": name, "arguments": arguments }));
     let text = |v: Value| v["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text(tool("devices", json!({}))).contains("00:1f.3 8086:1234 0001:0002 040300 01 no driver"));
@@ -288,10 +297,19 @@ fn the_tools_of_the_session() {
     assert_eq!(tool("config", json!({ "device": "$(id)" }))["isError"], true);
     assert_eq!(tool("shell", json!({ "command": "id" }))["isError"], true);
     assert_eq!(tool("table", json!({ "name": "MSDM" }))["isError"], true);
+    // Everything on the list has to be decided before the visit can finish.
+    assert!(text(tool("work", json!({}))).contains("00:1f.3 | "));
+    let finish = tool("say", json!({ "phase": "finished" }));
+    assert_eq!(finish["isError"], true);
+    assert!(text(finish).contains("Still open: 00:1f.3"));
+    assert_eq!(tool("decide", json!({ "device": "00:1f.3", "state": "works" }))["isError"], true);
+    assert_eq!(tool("decide", json!({ "device": "00:1f.3", "state": "given-up", "text": "This version tries no drivers." }))["isError"], false);
+    assert!(text(tool("work", json!({}))).contains("Nothing is open."));
     answering.join().unwrap();
     drop(input);
     tools.wait().unwrap();
     assert_eq!(visit(&desk.1, 0)["devices"], json!({ "all": 1, "free": 1 }));
+    assert_eq!(visit(&desk.1, 0)["work"]["items"][0]["state"], "given-up");
 }
 
 /// With a real session, for looking at it: ASSIST_CLAUDE names the program,

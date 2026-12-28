@@ -32,6 +32,7 @@ pub struct NetworkNamespace {
     pub(super) ping: Spinlock<Vec<super::icmp::PingReply>>,
     pub(super) ping6: Spinlock<Vec<super::icmpv6::Ping6Reply>>,
     pub(super) next_udp: AtomicU32,
+    /// 0 until the first connection.
     pub(super) next_port: Spinlock<u16>,
     pub(super) hints: [AtomicU16; tcp::CONN_HASH_SIZE],
     pub(super) last_check: AtomicU32,
@@ -88,7 +89,7 @@ impl NetworkNamespace {
             ping: Spinlock::new(Vec::new()),
             ping6: Spinlock::new(Vec::new()),
             next_udp: AtomicU32::new(0),
-            next_port: Spinlock::new(49152),
+            next_port: Spinlock::new(0),
             hints: [const { AtomicU16::new(u16::MAX) }; tcp::CONN_HASH_SIZE],
             last_check: AtomicU32::new(0),
             active_opens: AtomicU64::new(0),

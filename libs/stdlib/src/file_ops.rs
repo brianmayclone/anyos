@@ -56,7 +56,10 @@ fn full(path: &str) -> core::result::Result<String, String> {
     }
     let mut cwd = [0u8; 512];
     let len = fs::getcwd(&mut cwd) as usize;
-    let cwd = cwd.get(..len).and_then(|cwd| core::str::from_utf8(cwd).ok()).unwrap_or("/");
+    let cwd = cwd.get(..len).and_then(|cwd| core::str::from_utf8(cwd).ok());
+    let Some(cwd) = cwd.or(path.starts_with('/').then_some("/")) else {
+        return Err(String::from("the current folder is not known"));
+    };
     let path = absolute(path, cwd.trim_end_matches('\0'));
     if path.len() > PATH_MAX {
         return Err(format!("path is too long: '{}'", path));

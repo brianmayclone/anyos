@@ -4,8 +4,11 @@
 //! only sees the address returned by `__error`, which it asks for on every
 //! access. That call moves a pending Linux number into the variable of the
 //! program, so functions of musl need no wrapper for this purpose.
+//!
+//! Go asks for the address once for each thread and then only reads. So calls of
+//! the system, which end in `__syscall_ret`, also store their number at once.
 use std::cell::UnsafeCell;
-use std::ffi::{c_char, c_int, CStr};
+use std::ffi::{c_char, c_int, c_long, c_ulong, CStr};
 
 thread_local!(static VALUE: UnsafeCell<c_int> = const { UnsafeCell::new(0) });
 
@@ -42,7 +45,14 @@ pub unsafe extern "C" fn __error() -> *mut c_int {
 /// Records a Linux error number and returns -1.
 pub fn fail(linux: c_int) -> c_int {
     unsafe { *libc::__errno_location() = linux };
+    VALUE.with(|v| unsafe { *v.get() = to_mac(linux) });
     -1
+}
+
+/// Takes the place of the function in musl through which all its system calls return.
+#[no_mangle]
+pub extern "C" fn __syscall_ret(result: c_ulong) -> c_long {
+    if result > -4096i64 as c_ulong { fail(-(result as i64) as c_int) as c_long } else { result as c_long }
 }
 
 /// For functions that return the error instead of setting it.

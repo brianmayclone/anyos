@@ -103,6 +103,32 @@ static void reuse(HWND parent) {
     int both = below ? 2 : 1;
     CHECK(DestroyWindow(fresh) && told == both && last == both && !IsWindow(fresh));
 }
+// Siblings: all windows hear WM_DESTROY before the first one is told that it is
+// gone. The panes of an editor use each other until then.
+static int panes_told, panes_gone;
+static LRESULT CALLBACK pane_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_DESTROY) {
+        ++panes_told;
+        CHECK(!panes_gone);
+    }
+    if (m == WM_NCDESTROY) {
+        CHECK(panes_told == 6 && !GetWindow(h, GW_CHILD));
+        ++panes_gone;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+static void siblings(void) {
+    HINSTANCE self = GetModuleHandleW(NULL);
+    HWND frame = CreateWindowExW(0, L"DestroyPane", L"Frame", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 300, 200, NULL, NULL, self, NULL);
+    CHECK(frame);
+    HWND pane[5];
+    for (int i = 0; i < 5; ++i) {
+        pane[i] = CreateWindowExW(0, L"DestroyPane", L"", WS_CHILD | WS_VISIBLE, i * 20, 0, 20, 50, i == 3 ? pane[0] : frame, NULL, self, NULL);
+        CHECK(pane[i]);
+    }
+    CHECK(DestroyWindow(frame) && panes_told == 6 && panes_gone == 6);
+    for (int i = 0; i < 5; ++i) CHECK(!IsWindow(pane[i]));
+}
 int main(void) {
     WNDCLASSW c = {.lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"DestroyTree"};
     CHECK(RegisterClassW(&c));
@@ -143,6 +169,9 @@ int main(void) {
         reuse(NULL);
         reuse(HWND_MESSAGE);
     }
+    c.lpfnWndProc = pane_proc, c.lpszClassName = L"DestroyPane";
+    CHECK(RegisterClassW(&c));
+    siblings();
     puts("destroy tree PASS");
     return 0;
 }

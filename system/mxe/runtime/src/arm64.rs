@@ -28,6 +28,7 @@ pub fn active() -> bool {
 pub const AVAILABLE: bool = cfg!(mxe_arm64);
 pub fn activate() {
     ACTIVE.store(true, Relaxed);
+    crate::sys::pages::tell();
     crate::sys::signal::catch_steps();
     // The translator has a handler as well, which takes the lock of the cache.
     // The one registered last runs first: other threads must have stopped by
@@ -319,9 +320,9 @@ unsafe fn create() -> &'static Thread {
     }
     const GUARD: usize = 64 << 10;
     let size = crate::sys::pthread::stack_size().max(512 << 10).next_multiple_of(16 << 10);
-    let base = libc::mmap(std::ptr::null_mut(), size + GUARD, libc::PROT_READ | libc::PROT_WRITE,
+    let base = crate::sys::areas::mmap(std::ptr::null_mut(), size + GUARD, libc::PROT_READ | libc::PROT_WRITE,
         libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0);
-    if base == libc::MAP_FAILED || libc::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
+    if base == libc::MAP_FAILED || crate::sys::areas::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
         crate::fail(format_args!("no memory for a stack"));
     }
     let t = place.write(Thread {
@@ -350,7 +351,7 @@ pub unsafe fn leave() {
             let _making = MAKING.read();
             a64_destroy((*t).cpu);
         }
-        libc::munmap((*t).stack.0 as *mut c_void, (*t).stack.1);
+        crate::sys::areas::munmap((*t).stack.0 as *mut c_void, (*t).stack.1);
         drop(Box::from_raw(t));
     }
 }
@@ -536,13 +537,14 @@ unsafe fn run(t: &Thread, function: u64) {
         }
         if crate::sys::signal::waiting() {
             t.running.store(false, SeqCst);
-            interrupted(t);
+            crate::sys::signal::each_waiting(|signal| faults::start_handler(t, crate::sys::signal::Fault::sent(signal)));
             continue;
         }
         let why = a64_run(t.cpu);
         t.running.store(false, SeqCst);
         let fault = if why == STOPPED || why == NO_CODE { None } else { crate::sys::signal::Fault::of(why == FAULT, why == BREAKPOINT, t.x(PC)) };
-        if crate::sys::signal::waiting() {
+        // The next round starts the handlers, except when this code is done.
+        if why != STOPPED && crate::sys::signal::waiting() {
             interrupted(t);
         }
         let pc = t.x(PC);
@@ -568,8 +570,8 @@ unsafe fn run(t: &Thread, function: u64) {
     }
 }
 
-/// Runs the handlers of signals that arrived within translated code. That code
-/// expects no call there: all its registers, the flags and the 128 bytes below
+/// Runs the handlers of signals that arrived within translated code, where the
+/// program cannot go on at another place. That code expects no call there: all its registers, the flags and the 128 bytes below
 /// the stack pointer stay as they are.
 unsafe fn interrupted(t: &Thread) {
     let x: [u64; PC + 1] = std::array::from_fn(|n| t.x(n));
@@ -634,6 +636,15 @@ pub unsafe fn call(function: usize, arguments: &[usize]) -> usize {
     f(a(0), a(1), a(2), a(3))
 }
 
+/// The same on the stack that `choose` gives for the one in use.
+pub unsafe fn call_on(choose: impl Fn(usize) -> usize, function: usize, arguments: &[usize]) {
+    let t = current();
+    let sp = t.x(SP);
+    t.set(SP, choose(sp as usize) as u64);
+    call(function, arguments);
+    t.set(SP, sp);
+}
+
 // ---- functions of the program that the host calls
 
 const ARENA_SIZE: usize = 64 << 20;
@@ -644,13 +655,13 @@ pub fn native_pages(count: usize) -> usize {
     let mut used = ARENA_USED.lock().unwrap();
     unsafe {
         if ARENA.load(Relaxed) == 0 {
-            let at = libc::mmap(std::ptr::null_mut(), ARENA_SIZE, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0);
+            let at = crate::sys::areas::mmap(std::ptr::null_mut(), ARENA_SIZE, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0);
             assert!(at != libc::MAP_FAILED, "out of memory");
             ARENA.store(at as usize, Relaxed);
         }
         let at = ARENA.load(Relaxed) + *used;
         *used += count * 4096;
-        assert!(*used <= ARENA_SIZE && libc::mprotect(at as *mut c_void, count * 4096, libc::PROT_READ | libc::PROT_WRITE) == 0, "out of memory");
+        assert!(*used <= ARENA_SIZE && crate::sys::areas::mprotect(at as *mut c_void, count * 4096, libc::PROT_READ | libc::PROT_WRITE) == 0, "out of memory");
         at
     }
 }
@@ -685,7 +696,7 @@ pub fn callable(function: usize) -> usize {
             unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), at as *mut u8, code.len()) };
             thunks.free.push(at);
         }
-        unsafe { libc::mprotect(page as *mut c_void, 4096, libc::PROT_READ | libc::PROT_EXEC) };
+        unsafe { crate::sys::areas::mprotect(page as *mut c_void, 4096, libc::PROT_READ | libc::PROT_EXEC) };
     }
     let at = thunks.free.pop().unwrap();
     unsafe { ((at + 4096) as *mut [usize; 2]).write([function, mxe_enter_guest as *const () as usize]) };
@@ -805,7 +816,7 @@ const LISTS: &[(&str, &str, usize)] = &[
     ("printf", "vprintf", 1), ("fprintf", "vfprintf", 2), ("sprintf", "vsprintf", 2), ("snprintf", "vsnprintf", 3),
     ("asprintf", "vasprintf", 2), ("dprintf", "vdprintf", 2), ("scanf", "vscanf", 1), ("fscanf", "vfscanf", 2),
     ("sscanf", "vsscanf", 2), ("snprintf_l", "vsnprintf_l", 4), ("asprintf_l", "vasprintf_l", 3),
-    ("fprintf_l", "vfprintf_l", 3), ("sscanf_l", "vsscanf_l", 3), ("__snprintf_chk", "__vsnprintf_chk", 5),
+    ("fprintf_l", "vfprintf_l", 3), ("printf_l", "vprintf_l", 2), ("sprintf_l", "vsprintf_l", 3), ("sscanf_l", "vsscanf_l", 3), ("__snprintf_chk", "__vsnprintf_chk", 5),
     ("__sprintf_chk", "__vsprintf_chk", 4), ("warn", "vwarn", 1), ("warnx", "vwarnx", 1), ("err", "verr", 2),
     ("errx", "verrx", 2), ("syslog", "vsyslog", 2),
     ("wprintf", "vwprintf", 1), ("fwprintf", "vfwprintf", 2), ("swprintf", "vswprintf", 3),
@@ -892,6 +903,19 @@ pub fn registers() -> [u64; 33] {
     std::array::from_fn(|n| unsafe { t.x(n) })
 }
 
+/// The last three places that the program goes back to from here.
+pub fn callers() -> [usize; 3] {
+    let mut last = [0; 3];
+    let mut count = 0;
+    if !CURRENT.get().is_null() {
+        each_call(|call| {
+            last[count] = call;
+            count += 1;
+            count < 3
+        });
+    }
+    last
+}
 pub fn place(address: usize) -> String {
     match crate::dyld::describe(address) {
         Some(text) => text,
@@ -911,11 +935,16 @@ pub fn calls(most: usize) -> Vec<usize> {
 /// The same without memory of its own, for a signal. `more` says whether to go on.
 pub fn each_call(mut more: impl FnMut(usize) -> bool) {
     let t = current();
-    let (mut frame, low, high) = unsafe { (t.x(29) as usize, t.stack.0, t.stack.0 + t.stack.1 - 16) };
+    let mut frame = unsafe { t.x(29) as usize };
+    // Two words before the frame are read as well.
+    let within = |frame: usize| move |(start, size): (usize, usize)| (start + 16..(start + size).saturating_sub(15)).contains(&frame);
+    let stacks = [t.stack, crate::sys::signal::other_stack()];
     let mut go = more(unsafe { t.x(LINK) } as usize);
-    while go && frame % 8 == 0 && (low..high).contains(&frame) {
+    while go && frame % 8 == 0 && stacks.into_iter().any(within(frame)) {
         let [next, back] = unsafe { *(frame as *const [usize; 2]) };
-        go = more(back) && next > frame;
+        // What a signal interrupted may have another stack.
+        let low = unsafe { crate::sys::signal::interrupted(frame as *const usize) }.unwrap_or(frame + 1);
+        go = more(back) && next >= low;
         frame = next;
     }
 }
@@ -928,9 +957,13 @@ fn list_calls() -> String {
 /// For a fault: where the program was, as far as that is known. In one piece, as
 /// several threads may report at once.
 pub fn report() {
+    crate::report::tell(&whereabouts());
+}
+/// The same as a text.
+pub fn whereabouts() -> String {
     let t = CURRENT.get();
     if t.is_null() {
-        return;
+        return String::new();
     }
     unsafe {
         let mut text = format!("mxe: thread {} of process {} was near {}\n", libc::gettid(), libc::getpid(), place((*t).x(PC) as usize));
@@ -938,6 +971,6 @@ pub fn report() {
             let list: Vec<String> = (from..(from + 8).min(31)).map(|n| format!("x{n}={:x}", (*t).x(n))).collect();
             text += &format!("mxe:   {}\n", list.join(" "));
         }
-        eprint!("{text}{}", list_calls());
+        text + &list_calls()
     }
 }

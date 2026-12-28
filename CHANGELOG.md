@@ -4,25 +4,57 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.7338 (2026-12-28)
+
+Focus: Extend. More Windows, Mac and Linux programs work, and more games ([how releases follow each other](docs/releases.md)).
+
+- **Menus of many Linux programs open with the mouse again**, such as in VLC, KDevelop and Mixxx. Every click arrived twice, so the menu closed at once.
+- **Windows programs made with Qt 6**, such as the password manager KeePassXC: text no longer appears as empty boxes, the main window is no longer empty, and they can save.
+- **Audacity 4 for Windows starts.** You can create sound, play it, save a project and export it.
+- **Windows programs that still had files open when they ended could block the whole system.** Nothing could be read or written until a restart. This also was why the main window of Microsoft Teams stopped answering after its sign-in window was closed.
+- **Windows programs that sleep without an end no longer keep a processor busy.**
 - **Windows programs can record from the microphone.** anyOS asks first and names the program. Until you allow it, and after you refuse, the program only gets silence. OBS Studio for Windows recorded a test tone this way.
 - **Windows and Linux programs can record what the computer plays**, such as the desktop audio in OBS Studio. anyOS asks for this separately.
 - **Video Player plays the sound of videos.** The picture follows the sound, and the controls have a button and a slider for the volume. The up and down arrow keys change it, too.
 - **Windows programs made with Qt**, such as OBS Studio: dialogs open in the middle of their window, and the white edge at the right and at the bottom is gone.
 - **Questions about the microphone, the camera or the screen stay open** when the program that asks brings up its own window. Before, the question closed at once and only a small dot remained.
 - **Question for rights:** an app that you installed only for yourself is no longer called “not installed”. The question names its folder.
+- **Forger:** pasture gates can be opened. Until now they stayed shut, whatever you did. Your helper opens doors and gates on its way and shuts them again behind its back, so that no animal runs away. Doors sound from where they are, whoever moves them.
+- **Forger:** animals on a rope no longer hop on the spot beside a fence, and turn around where the rope ends. Helpers, villagers and other players put their feet down when they stop, instead of standing with one leg in the air.
+- **Forger:** sand, grass, rock and snow run into each other softly also where three of them meet. Before, there were hard zigzag edges on slopes.
+- **Forger:** where a cave comes to the surface in the desert, the sand runs down into a hollow. Before, there were sharp triangular holes.
+- **Forger:** nobody walks through trains any more, and animals, villagers and helpers go around them. A moving one pushes you aside, you can ride on its roof, and whoever gets off stands on the platform or beside the vehicle.
+- **Forger:** things that were dropped tip over and lie flat on the ground, also on a slope. Before, they hovered above it on one edge.
+- **Forger:** tufts of grass are made of slim bent blades in the colour of the meadow. Before, they were a few broad dark leaves.
+- **Forger:** people, villagers and helpers leave footprints in snow, sand, earth and grass. In snow they stay until new snow falls, grass gets up again soon. Prints of animals are dents in the ground now, not reddish marks on top of it.
+- **Forger:** froth on rivers is made of small round bubbles that drift apart and burst. Before, it was pale rectangles.
+- **Forger:** trees have single leaves and twigs. The closer you come, the more of them stand out of the crowns, the light
+  runs around a crown without hard edges, and a spruce ends in a point. Needs a graphics card with 3D.
+- **Forger:** cacti beside steep slopes are no longer drawn as cubes with a hole below them, temples in a slope keep
+  their edges, and twigs that lie on a slope have no gap any more.
+- **Forger:** layers of sandstone run level around a slope instead of meeting at hard angles.
 - **Forger:** snow, grass and earth creep over the edge of the old paths in the villages. Before, they ended there in straight lines. What you pave yourself keeps its edges.
-- **App Store:** 78 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100 and Minetest. 108 Linux programs are marked now.
+- **App Store:** 112 more Linux programs that were tried in anyOS are marked as tested, with a description and what does not work. Among them are Krita, OBS Studio, FileZilla, Geany, Meld, Warzone 2100, Battle for Wesnoth, Ardour, LibreCAD and Shotcut. 142 Linux programs are marked now.
+- **Dock and menu bar:** programs with a long name show their icon and their
+  name again.
+- **Linux programs:** Battle for Wesnoth and other programs that start through a
+  shell now appear in the applications.
 - **Forger:** very steep rock faces no longer show dark jagged stripes. In rain and snow they get wet and white like the land around them.
 - **Forger:** the walkers of the night keep away from light and fall to dust in it. A torch in the hand drives them off as well. They no longer enter houses, not even through an open door, do not strike through walls, notice you from less far away and lose interest after a while. The first nights of a world bring only a few of them, and they strike less hard. Who was struck down is left alone for half a minute.
 - **Forger:** food on the spit and the wood that is left in a campfire are saved with the world. In narrow tunnels the outside view changes to the seat instead of ending up inside the car. During the campaign, the line with the keys also names J for the diary.
 - **Forger:** with a graphics card, shadows reach 76 blocks instead of 42, and 110 with the shadow quality "Sharp". "Soft" and pictures from the processor stay as they were.
 - **Forger:** gravel and sand on steep slopes and walls, above all under water, are no longer drawn out into long streaks. The net of sunlight on the bed of a lake fades on upright walls instead of running down them in white lines.
 - **Forger:** a hint that is given again replaces the same one still on the screen, so the keys no longer stand there twice after boarding a raft.
+- **Forger:** the sandy shore of a pond you build runs up to the blocks around it. It no longer drops to the bed in sharp points where something built stands beside the water. Upright walls of sandstone and rock run into each other softly, and sandstone there no longer looks like grey rock.
+- **Forger:** single dark triangles no longer stand out on steep mountains, and the ground at the foot of a tree gets as light, wet and white as the land around it. Both counted as lying under a roof.
 - **OpenGL programs** can ask for a larger shadow map with `gl_shadow_set_map_size` (1024, 2048 or 4096). A processor stays at 1024.
 - **More files open at once:** Linux programs that ask for it can have 8192 files open instead of 1024. Programs with very many files leave some to the others.
 - **Installing Linux programs:** the question for an administrator names the packages.
 - **Question for an administrator:** its window grows with the scale of the display. Before, it stayed tiny at 200 %.
 - **A double click opens Linux downloads.** A `.deb` package is installed with everything it needs, an AppImage or another Linux program starts, after a window has asked you. For `.rpm` packages and programs for other processors the window says why they cannot be used. Documents from your own folders cannot be opened with Linux programs this way yet.
+- **Linux programs on an installed anyOS have sound over PulseAudio and all their symbols in the menu bar.** Before, programs that play only this way, such as Ardour, had no sound, and programs that know only the newer kind of symbol had none in the menu bar. The reason: the installer copied the helpers of anyOS for this without the right to run them. An update repairs this on existing installations, too. From now on, updates also bring new versions of these helpers; before, only a new installation did.
+- **Linux packages no longer replace files of others whose names differ only in capital letters.** With GnuCash, for example, a package came along whose command `HEAD` replaced the command `head`. The next installation of a Linux program brings a lost `head` back.
+- **More Linux programs tried on an installed anyOS:** Ardour, Hedgewars, KStars, LibreCAD, MeshLab, Mixxx, PrusaSlicer, SolveSpace and SuperTux work. FlightGear needs a graphics card. LyX and Rosegarden start only in part; the compatibility list says why.
 - **Linux programs offer your Linux home folder for saving.** Kate and other programs with options in their start command began in the folder `/`, where nothing can be saved.
 - **More Linux programs appear in the launcher**, such as Stellarium. Before, they were installed but had no icon there.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
@@ -37,12 +69,22 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf:** parts of pages that load later find each other again. Scripts did not see elements that another script had added a moment before, so advertisements came twice or menus were cut off, for example at Notepad++.
 - **Surf:** texts in tables of very old pages have their proper size, for example at 7-Zip, and progress bars cut with `clip-path: rect(…)` show how far they are.
 - **Surf:** pages that send you on with `window.location = …` now do so. Until now you stayed on the empty page in between, for example at the download of Godot.
+- **Surf:** questions about cookies made with TrustArc show their text and their buttons, as at Oracle and MySQL. They were empty.
+- **Surf:** pages that wait until a script of theirs has been loaded go on now. Surf reported this only for scripts that other scripts had added.
+- **Surf:** pages that use the icons of Font Awesome with React work, such as the one of the Heroic Games Launcher, and so do the pages of LMMS and Microsoft Learn.
+- **Surf:** icons and logos have their proper size and place on more pages, among them those of LMMS, OBS Studio and PeaZip.
+- **Surf:** the page of IrfanView has its wide layout. Surf skipped rules for wide windows when a comment stood inside their condition.
+- **Surf:** background pictures that fill their area are sharp. They were kept too small when they were wider or higher than the area.
 - **Surf:** pictures and texts that a page centres by half the height of a flexible column sit in their place, and pages that use the old name `-webkit-flex` show their menus. Seen on the download page of Opera.
 - **Surf:** pages with very large scripts no longer close the tab or mix up names. The download page of Discord did.
 - **Surf:** an error in an `async` function of a page no longer stops the code that called it. The download page of TeamViewer showed an error message because of this.
 - **Surf:** text that a page has made transparent is no longer visible, and half-transparent text is paler. This removes stray marks beside headings.
 - **Surf:** style rules for one language apply, and tables that a page has centred keep their text on the left.
+- **Windows games with Direct3D 11 in 32 bits** get their own graphics path. It uses a virtual graphics card with Vulkan, or the processor when there is none. Before, only 64-bit programs had Direct3D 11 with shaders. The PSP emulator PPSSPP runs this way. We tested it with a virtual card and without one, not yet with a real graphics card.
+- **Windows programs that prepare text in the background** show it. Before, labels stayed empty or had coarse letters when the part of the program that draws them had no window of its own. Text in recordings of OBS Studio for Windows is smooth now.
 - **The system log is complete.** Messages of the kernel no longer stop shortly after the start.
+- **Remote Driver Assistance:** the developer can ask for more details about a device during a visit, such as how the firmware describes a touchpad. **This version still only reads and does not try any drivers.** Trying drivers is built and comes with a Testing version: each driver is signed for one visit and one device, and if the computer crashes, it starts again without that driver. A visit now ends after five restarts in a row without a connection to the developer, no longer after five restarts altogether, or after ten crashes. If anyOS itself stops during a visit, the computer starts again by itself.
+- **Connections after a crash or a loss of power** no longer wait ten seconds. The other computer still had the old ones open, and anyOS began with the same port numbers again. It now begins with a random one.
 - **One clipboard for Linux programs and anyOS.** What you copy in a Linux program can be pasted in anyOS, in other Linux programs and the other way round, with its formatting where the program offers it. It stays after the Linux program was closed. Linux programs see what you copied elsewhere only when you turn to them, not in the background. Passwords that a password manager marks as such stay out of the clipboard history. Pictures go between windows of the same Linux program only, and texts over 64 KB stay in Linux.
 - **Asking for the time no longer holds up the other processors.** anyOS read the slow hardware clock each time a program asked. It now uses its own clock, which it sets when it starts, when it wakes up and through the network.
 - **USB sticks and other USB 2 devices are found on more computers.** The driver for USB 3
@@ -54,9 +96,13 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   ([#2390](https://github.com/brianmayclone/anyos/issues/2390)).
 - **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type.
 - **The setup of Microsoft Office shows its progress** and says when it is finished. Started by an administrator from the Terminal of another user, it stayed invisible before.
+- **Word and PowerPoint open documents through "Browse".** The dialog to choose a file did not appear before, without any message.
 - **Word no longer closes by itself** after a click on "OK" in the dialog about its new look, which every new user sees at the first start.
 - **Files survive a power failure.** If the power goes while anyOS writes, a file has its old or its new content. Before, files could show parts of deleted ones or lose their end, and folders could be damaged. What a program wrote in the last seconds without saving it for good can still be missing. In rare cases a little space stays marked as used although no file needs it. Not covered yet: a power failure at the very moment a file is renamed, and files with several names (hard links) if a name is longer than 210 characters or another system wrote it.
 - **Used USB sticks** no longer look full although there is room on them. When a program closes a file on a stick, anyOS begins within about a second to bring it there completely. Please still eject the stick before you pull it out.
+- **WinMerge, Notepad3, HandBrake (command line) and DB Browser for SQLite work** as Windows programs. WinMerge compares and merges two texts, and DB Browser creates a database.
+- **Saving under a new name works in Windows programs made with Qt.** They did not accept a file that did not exist yet.
+- **Windows programs draw overlapping parts of their windows in the right order.** Text fields such as that of Notepad3 stayed empty before. Several programs also close without an error now.
 - **7-Zip works as a file manager.** It shows its menus, folders and files with icons, sizes and dates, sorts by a click on a column, and closes without an error. Other Windows programs with such lists gain from this as well.
 - **Windows programs with C++ errors inside of each other** no longer end at the first one.
 - **Windows of Windows programs:** a window that moves while it opens no longer looks one title bar higher than it is. Clicks went wrong until then. Programs that restore the place of their window have their menu in the menu bar.
@@ -83,6 +129,25 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Terminal:** a command that failed stops a chain with `&&`. Before, `cd folder && rm *` went on in the wrong folder when the folder was missing. `$?` holds the real result, also after `ls` for a missing file.
 - **Terminal and scripts:** Ctrl+D ends the input of every program, for example of `cat > note.txt`. When `lxe apt` or `apkg` asks whether to go on, it means no. A program whose output goes to a file can still ask for input. A Windows program starts by its path alone, such as `./tool.exe`.
 - **anyOS Studio, debugger:** if a program crashes while it is being debugged, Studio says why in words.
+- **More Mac apps start:** Thunderbird, Krita and Prism Launcher. VLC no longer fails at its first start.
+- **Mac apps and your files:** Mac apps are offered for the documents they can open, such as DaVinci projects. If the app already runs, the document opens there. An app that lies unpacked in a folder can be installed with a double click.
+- **Mac apps for Apple processors:** apps that ask which parts of their memory are loaded no longer damage their own data. Apps made of several processes no longer wait forever after they sent very many messages at once.
+- **Mac apps:** a request that the desktop cannot fulfil no longer closes the app, and a question beside an open file dialog can be answered.
+- **Mac apps for Apple processors:** text and buttons that belong in the middle or at the right edge are there. The two were swapped before.
+- **Mac apps:** apps built with Electron load pages from the internet. Before, their network part found no server and gave up each secure connection.
+- **Mac apps from makers without an Apple certificate:** some of them, such as QOwnNotes, were refused as changed although they were complete.
+- **Long paths:** files in deeply nested folders can be copied, renamed and deleted when their path has more than 256 characters. FreeCAD for Mac could not be installed because of this.
+- **Mac apps:** lists to choose from open in apps built with Electron and in browsers. Before, a click on them did nothing.
+- **Mac apps:** messages show their warning, stop, information or question sign. In many apps the place was black.
+- **Mac apps:** a file that an app wants to show opens its folder in the Finder. If an app asks to open a program, the Finder asks you first.
+- **Mac apps with a protected part, such as browsers:** that part can reach the internet if the app allows it, but neither this computer's own services nor its network settings.
+- **More Mac apps:** Shotcut, LosslessCut, MarkText, Joplin, QOwnNotes, VSCodium and draw.io work in anyOS: videos were cut and exported, texts, notes and diagrams written and saved. The App Store has them. VSCodium needs 8 GB of memory.
+- **OBS Studio for Mac records:** version 33.0.3 records video files with their sound and the microphone, after anyOS has asked you. Text stays invisible, and the screen, windows and cameras cannot be recorded yet. The App Store has it beside the Linux version.
+- **Mac apps:** lists and menus of apps built with Qt react to the mouse, and their windows with 3D or video show a picture. Warnings have their text and buttons.
+- **Mac apps:** apps built with Electron, such as draw.io, no longer end with an error when you quit them with the keyboard.
+- **Games made with Unity:** Windows games that wait for the screen in the older way show their picture. Alex Kidd in Miracle World DX from Steam stayed grey before. Games with the overlay of Steam no longer end when they look for input devices. (#2437)
+- **Microsoft Teams no longer crashes on its sign-in page.**
+- **Windows games:** Age of Mythology: Extended Edition from Steam starts and plays, with saving and loading. In our test in a virtual machine with a fast graphics card it reached 16 to 31 pictures per second at 1920×1080, depending on the map.
 
 ## 0.5.6915 (2026-12-27)
 

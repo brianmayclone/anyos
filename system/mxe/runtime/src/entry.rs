@@ -26,29 +26,41 @@ pub unsafe fn run(program: dyld::Start, path: &str, args: Vec<CString>) -> ! {
         &*v.leak()
     };
     let argc = args.len();
-    let argv = leak(args);
+    // Without a graphics card Qt Quick is faster without the detour over Metal. A
+    // program that uses Metal itself expects that Qt does so as well.
+    let chosen = ["MXE_METAL", "QT_QUICK_BACKEND"].iter().any(|n| std::env::var_os(n).is_some());
+    if !chosen && !dyld::program_uses("/System/Library/Frameworks/Metal.framework/") {
+        std::env::set_var("QT_QUICK_BACKEND", "software");
+    }
     // The kernel passes the executable path to the program this way.
     let apple = leak(vec![CString::new(format!("executable_path={path}")).unwrap_or_default()]);
+    // Arguments, environment and the rest lie behind each other, each list with a
+    // null at its end. Go looks for the later ones behind the arguments.
+    let mut block = leak(args).to_vec();
+    let mut env = environ;
+    while !(*env).is_null() {
+        block.push(*env);
+        env = env.add(1);
+    }
+    block.push(std::ptr::null());
+    let after = block.len();
+    block.extend_from_slice(apple);
+    let block: &'static [*const c_char] = block.leak();
+    let (argv, envp, apple) = (&block[..], &block[argc + 1..], &block[after..]);
     *vectors() = Vectors { argc: argc as c_int, argv: argv.as_ptr(), apple: apple.as_ptr() };
 
+    crate::sys::misc::PROGNAME = crate::sys::misc::getprogname();
     dyld::run_initializers();
     match program {
         dyld::Start::Main(main) => {
-            let r = crate::arm64::call(main, &[argc, argv.as_ptr() as usize, environ as usize, apple.as_ptr() as usize]);
+            let r = crate::arm64::call(main, &[argc, argv.as_ptr() as usize, envp.as_ptr() as usize, apple.as_ptr() as usize]);
             libc::exit(r as c_int)
         }
         dyld::Start::Raw(_) if crate::arm64::active() => crate::fail(format_args!("this kind of program is not supported")),
         dyld::Start::Raw(start) => {
             // argc, argv, NULL, envp, NULL, apple, NULL
             let mut stack = vec![argc as usize];
-            stack.extend(argv.iter().map(|p| *p as usize));
-            let mut env = environ;
-            while !(*env).is_null() {
-                stack.push(*env as usize);
-                env = env.add(1);
-            }
-            stack.push(0);
-            stack.extend(apple.iter().map(|p| *p as usize));
+            stack.extend(block.iter().map(|p| *p as usize));
             // Keep the vector at the top of the real stack, 16-byte aligned.
             #[cfg(target_arch = "aarch64")]
             std::arch::asm!(

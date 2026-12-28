@@ -21,13 +21,28 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 
 @implementation NSCell (Drawing)
 - (NSControl *)_owner { NSView *v = [self controlView]; return [v isKindOfClass:[NSControl class]] && [(NSControl *)v cell] == self ? (NSControl *)v : nil; }
-- (NSDictionary *)_style { NSMutableParagraphStyle *p = [[[NSMutableParagraphStyle alloc] init] autorelease]; [p setAlignment:[self alignment]]; NSLineBreakMode m = [self lineBreakMode]; [p setLineBreakMode:m > NSLineBreakByClipping ? m : NSLineBreakByTruncatingTail]; NSColor *c = [self isEnabled] ? [self respondsToSelector:@selector(textColor)] ? [(id)self textColor] : nil : [NSColor disabledControlTextColor]; NSFont *f = [self font]; return [NSDictionary dictionaryWithObjectsAndKeys:f ? f : [NSFont systemFontOfSize:13], NSFontAttributeName, c ? c : [NSColor controlTextColor], NSForegroundColorAttributeName, p, NSParagraphStyleAttributeName, nil]; }
-- (NSAttributedString *)_words { id v = [self objectValue]; return [v isKindOfClass:[NSAttributedString class]] ? v : [[[NSAttributedString alloc] initWithString:[self stringValue] attributes:[self _style]] autorelease]; }
-- (void)_write:(NSAttributedString *)s in:(NSRect)r { if (![s length]) return; CGFloat h = ceil([s size].height); if (h < r.size.height) { r.origin.y += floor((r.size.height - h) / 2); r.size.height = h; } [s drawInRect:r]; }
+- (NSTextAlignment)_side { NSControl *o = [self _owner]; return [o respondsToSelector:@selector(alignment)] ? [o alignment] : [self alignment]; }
+- (NSDictionary *)_style { NSMutableParagraphStyle *p = [[[NSMutableParagraphStyle alloc] init] autorelease]; [p setAlignment:[self _side]]; NSLineBreakMode m = [self lineBreakMode]; [p setLineBreakMode:m > NSLineBreakByClipping ? m : NSLineBreakByTruncatingTail]; NSColor *c = [self isEnabled] ? [self respondsToSelector:@selector(textColor)] ? [(id)self textColor] : nil : [NSColor disabledControlTextColor]; if (!c && [[self _owner] respondsToSelector:@selector(textColor)]) c = [(id)[self _owner] textColor]; NSFont *f = [self font]; if (!f && [[self _owner] respondsToSelector:@selector(font)]) f = [(id)[self _owner] font]; return [NSDictionary dictionaryWithObjectsAndKeys:f ? f : [NSFont systemFontOfSize:13], NSFontAttributeName, c ? c : [NSColor controlTextColor], NSForegroundColorAttributeName, p, NSParagraphStyleAttributeName, nil]; }
+- (NSAttributedString *)_words { id v = [self objectValue]; return [v isKindOfClass:[NSAttributedString class]] ? with_defaults(v, [self _style]) : [[[NSAttributedString alloc] initWithString:[self stringValue] attributes:[self _style]] autorelease]; }
+- (void)_write:(NSAttributedString *)s in:(NSRect)r { if (![s length]) return; CGFloat h = ceil([s boundingRectWithSize:NSMakeSize(r.size.width, 1e6) options:NSStringDrawingUsesLineFragmentOrigin].size.height); if (h < r.size.height) { r.origin.y += floor((r.size.height - h) / 2); r.size.height = h; } [s drawInRect:r]; }
 - (NSRect)drawingRectForBounds:(NSRect)r { return [self isBezeled] ? NSInsetRect(r, 5, 3) : [self isBordered] ? NSInsetRect(r, 1, 1) : r; }
 - (NSRect)titleRectForBounds:(NSRect)r { return [self drawingRectForBounds:r]; } - (NSRect)imageRectForBounds:(NSRect)r { return [self drawingRectForBounds:r]; }
-- (NSSize)cellSize { NSControl *o = [self _owner]; if (o) { NSSize s = [o intrinsicContentSize]; if (s.width >= 0 && s.height >= 0) return s; } NSSize s = [[self _words] size]; return NSMakeSize(ceil(s.width) + 4, ceil(s.height) + ([self isBezeled] ? 6 : 0)); } - (NSSize)cellSizeForBounds:(NSRect)r { return [self cellSize]; }
-- (void)drawInteriorWithFrame:(NSRect)r inView:(NSView *)v { id o = [self objectValue]; if ([o isKindOfClass:[NSImage class]]) { [(NSImage *)o drawInRect:[self imageRectForBounds:r]]; return; } [self _write:[self _words] in:[self titleRectForBounds:r]]; }
+- (NSSize)cellSize { NSControl *o = [self _owner]; if (o) { NSSize s = [o intrinsicContentSize]; if (s.width >= 0 && s.height >= 0) return s; } NSSize s = [[self _words] size]; return NSMakeSize(ceil(s.width) + 4, ceil(s.height) + ([self isBezeled] ? 6 : 0)); } 
+- (NSAttributedString *)_wrapped:(NSAttributedString *)w {
+  NSMutableAttributedString *m = [[w mutableCopy] autorelease]; NSMutableParagraphStyle *p = [[[NSMutableParagraphStyle alloc] init] autorelease]; [p setAlignment:[self _side]];
+  [m addAttribute:NSParagraphStyleAttributeName value:p range:NSMakeRange(0, [m length])]; return m;
+}
+// Words that wrap get higher where there is less room.
+- (NSSize)cellSizeForBounds:(NSRect)r {
+  NSSize s = [self cellSize]; id v = [self objectValue]; if (s.width <= r.size.width || r.size.width < 8 || [v isKindOfClass:[NSImage class]] || [self isKindOfClass:[NSButtonCell class]]) return s;
+  NSAttributedString *w = [self _words]; if (![w length]) return s;
+  NSParagraphStyle *p = [v isKindOfClass:[NSAttributedString class]] ? [v attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL] : nil;
+  if (p ? [p lineBreakMode] > NSLineBreakByCharWrapping : ![self wraps]) return s;
+  if (!p) w = [self _wrapped:w];
+  NSSize t = [w boundingRectWithSize:NSMakeSize(r.size.width - 4, 1e6) options:NSStringDrawingUsesLineFragmentOrigin].size;
+  return NSMakeSize(fmin(r.size.width, ceil(t.width) + 4), fmin(r.size.height, ceil(t.height) + ([self isBezeled] ? 6 : 0)));
+}
+- (void)drawInteriorWithFrame:(NSRect)r inView:(NSView *)v { id o = [self objectValue]; if ([o isKindOfClass:[NSImage class]]) { [(NSImage *)o drawInRect:[self imageRectForBounds:r]]; return; } NSAttributedString *w = [self _words]; r = [self titleRectForBounds:r]; if ([w length] && ![o isKindOfClass:[NSAttributedString class]] && [self wraps] && r.size.height >= 2 * [w size].height) w = [self _wrapped:w]; [self _write:w in:r]; }
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { [self drawInteriorWithFrame:r inView:v]; }
 - (void)highlight:(BOOL)y withFrame:(NSRect)r inView:(NSView *)v { [self setHighlighted:y]; [self drawWithFrame:r inView:v]; }
 - (BOOL)startTrackingAt:(NSPoint)p inView:(NSView *)v { return YES; } - (BOOL)continueTracking:(NSPoint)p at:(NSPoint)q inView:(NSView *)v { return YES; } - (void)stopTracking:(NSPoint)p at:(NSPoint)q inView:(NSView *)v mouseIsUp:(BOOL)y { }
@@ -36,6 +51,7 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { if ([self isBezeled] || [self isBordered]) control_paint(r, KIND_TEXTFIELD, 0, look(self), 0, NO); else if ([self drawsBackground] && [self backgroundColor]) { [[self backgroundColor] set]; NSRectFill(r); } [self drawInteriorWithFrame:r inView:v]; }
 @end
 
+@interface NSButtonCell (Steps) - (NSAttributedString *)attributedTitle; - (NSRect)drawTitle:(NSAttributedString *)s withFrame:(NSRect)r inView:(NSView *)v; - (void)drawImage:(NSImage *)i withFrame:(NSRect)r inView:(NSView *)v; @end
 // What a button is only its control knows, if it has one.
 @implementation NSButtonCell (Drawing)
 - (int)_part { NSControl *o = [self _owner]; if ([o isKindOfClass:[NSButton class]]) return [o _part]; int k = [self _sort]; return k == NSButtonTypeSwitch ? KIND_CHECKBOX : k == NSButtonTypeRadio ? KIND_RADIO : KIND_BUTTON; }
@@ -47,8 +63,8 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 - (NSRect)titleRectForBounds:(NSRect)r { if ([self _choice]) { CGFloat w = fmin(24, r.size.width); r.origin.x += w; r.size.width -= w; return r; } return NSInsetRect(r, 6, 2); }
 - (void)drawBezelWithFrame:(NSRect)r inView:(NSView *)v { if ([self _choice] || ![self _edged]) return; NSButton *b = [self _button]; BOOL lit = [b ? [b keyEquivalent] : [self keyEquivalent] isEqual:@"\r"] || ([self _on] && b && [b _stays]); control_paint(r, KIND_BUTTON, 0, [self _look], lit ? argb([NSColor controlAccentColor]) : 0, NO); }
 - (void)drawInteriorWithFrame:(NSRect)r inView:(NSView *)v {
-  NSButton *b = [self _button]; NSString *t = b ? [b title] : [self title]; NSImage *i = b ? [b image] : [self image]; if ([self _choice]) control_paint(NSMakeRect(r.origin.x, r.origin.y, fmin(24, r.size.width), r.size.height), [self _part], [self _on] != 0, [self _look], 0, NO); else if (i) { NSSize s = [i size]; BOOL alone = ![t length] || (b && [b imagePosition] == NSImageOnly); [i drawInRect:NSMakeRect(alone ? NSMidX(r) - s.width / 2 : r.origin.x + 6, NSMidY(r) - s.height / 2, s.width, s.height)]; if (alone) return; r.origin.x += s.width + 6; r.size.width -= s.width + 6; }
-  if (![t length]) return; NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:[self _style]]; if (![self _choice]) { NSMutableParagraphStyle *p = [[[d objectForKey:NSParagraphStyleAttributeName] mutableCopy] autorelease]; [p setAlignment:NSTextAlignmentCenter]; [d setObject:p forKey:NSParagraphStyleAttributeName]; } [self _write:[[[NSAttributedString alloc] initWithString:t attributes:d] autorelease] in:[self titleRectForBounds:r]];
+  NSButton *b = [self _button]; NSString *t = b ? [b title] : [self title]; NSImage *i = b ? [b image] : [self image]; if ([self _choice]) control_paint(NSMakeRect(r.origin.x, r.origin.y, fmin(24, r.size.width), r.size.height), [self _part], [self _on] != 0, [self _look], 0, NO); else if (i) { NSSize s = [i size]; BOOL alone = ![t length] || (b && [b imagePosition] == NSImageOnly); [self drawImage:i withFrame:NSMakeRect(alone ? NSMidX(r) - s.width / 2 : r.origin.x + 6, NSMidY(r) - s.height / 2, s.width, s.height) inView:v]; if (alone) return; r.origin.x += s.width + 6; r.size.width -= s.width + 6; }
+  if (![t length]) return; NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:[self _style]]; if (![self _choice]) { NSMutableParagraphStyle *p = [[[d objectForKey:NSParagraphStyleAttributeName] mutableCopy] autorelease]; [p setAlignment:NSTextAlignmentCenter]; [d setObject:p forKey:NSParagraphStyleAttributeName]; } NSAttributedString *own = b ? [b _ownTitle] : [self attributedTitle]; [self drawTitle:own ? with_defaults(own, d) : [[[NSAttributedString alloc] initWithString:t attributes:d] autorelease] withFrame:[self titleRectForBounds:r] inView:v];
 }
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { [self drawBezelWithFrame:r inView:v]; [self drawInteriorWithFrame:r inView:v]; }
 @end

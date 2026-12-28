@@ -664,7 +664,7 @@ fn terminate_same_pd_threads_for_fault(
 
 /// The record owns the request. Only publish readiness after CR3 changed.
 fn complete_fault_retirement(retirement: Retirement) {
-    crate::syscall::windows::cleanup_process(retirement.pd);
+    crate::syscall::windows::cleanup_ended_process(retirement.pd);
     crate::task::env::cleanup(retirement.pd);
     retirement.switched();
 }
@@ -695,6 +695,27 @@ fn wait_for_linux_workers(tid: u32) {
         }
         super::sleep_until(now.wrapping_add(1));
     }
+}
+
+/// Close what a Windows program left open, if the caller is its last thread.
+/// This can wait for the disk with a file system locked. An ended thread never
+/// continues, so it would keep that lock and nobody could use a file again.
+fn close_windows_files(tid: u32) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
+        if !matches!(super::current_thread_abi(), WindowsI386 | WindowsX86_64) {
+            return;
+        }
+        // Drop the scheduler again at once, the rest may wait.
+        let last = lock_without_abrupt_children(tid).as_ref()
+            .and_then(|sched| sched.last_pd_to_retire(sched.find_idx(tid)?));
+        if let Some(pd) = last {
+            crate::syscall::windows::close_files(pd.as_u64());
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = tid;
 }
 
 /// Lock the scheduler for the end of the caller. Another thread may start a
@@ -741,6 +762,11 @@ pub fn exit_current(mut code: u32) {
         drop(pins);
     }
     wait_for_linux_workers(tid);
+    #[cfg(target_arch = "x86_64")]
+    if let Some(pd) = super::current_exit_info().1 {
+        crate::syscall::windows::thread_ends(pd.as_u64(), code);
+    }
+    close_windows_files(tid);
     let parent_tid;
     let waiter;
     let abi_tag: u32;
@@ -890,7 +916,7 @@ pub fn exit_current(mut code: u32) {
     // Children have their own reaper records. Submit only the parent's PD.
     // Those who wait for a Windows program go on after this.
     if let Some(pd) = pd_to_destroy {
-        crate::syscall::windows::cleanup_process(pd.as_u64());
+        crate::syscall::windows::cleanup_ended_process(pd.as_u64());
         crate::task::env::cleanup(pd.as_u64());
         let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
         crate::arch::hal::switch_page_table(kernel_cr3);
@@ -1268,6 +1294,7 @@ pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
         // ended thread that waits never continues. Whoever waits for this
         // thread may also rely on its files being closed.
         cleanup_thread_resources(tid);
+        close_windows_files(tid);
         return end_thread(tid, None, || lock_without_abrupt_children(tid));
     }
     end_thread(tid, crate::fs::vfs::calm(), || SCHEDULER.lock())
@@ -1382,7 +1409,7 @@ fn end_thread(
         return 0;
     }
     if let Some(pd) = pd_to_destroy {
-        crate::syscall::windows::cleanup_process(pd.as_u64());
+        crate::syscall::windows::cleanup_ended_process(pd.as_u64());
         crate::task::env::cleanup(pd.as_u64());
         let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
         crate::arch::hal::switch_page_table(kernel_cr3);

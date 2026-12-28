@@ -16,7 +16,7 @@ pub(crate) mod firmware;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 pub(crate) mod spare;
 pub(crate) mod native;
-#[cfg(target_arch = "x86_64")]
+#[cfg_attr(target_arch = "aarch64", path = "service_arm64.rs")]
 pub(crate) mod service;
 pub(crate) mod service_fences;
 #[cfg(target_arch = "x86_64")]

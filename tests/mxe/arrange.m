@@ -61,6 +61,42 @@ static void scrolling(void) {
 - (NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)w { return self.mine; }
 @end
 
+// Electron leaves its hidden mode in orderWindow:relativeTo:, which every way to show a window calls but one.
+@interface Ordered : NSWindow { @public int shown, gone; } @end
+@implementation Ordered
+- (void)orderWindow:(NSWindowOrderingMode)m relativeTo:(NSInteger)n { if (m == NSWindowOut) gone++; else shown++; [super orderWindow:m relativeTo:n]; }
+@end
+// A page takes every key that it is asked about. It is asked about shortcuts only, and through its window.
+@interface Page : NSView { @public int asked, pressed; } @end
+@implementation Page
+- (BOOL)acceptsFirstResponder { return YES; } - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e { return YES; }
+- (BOOL)performKeyEquivalent:(NSEvent *)e { asked++; return YES; } - (void)keyDown:(NSEvent *)e { pressed++; }
+@end
+@interface Asking : NSWindow { @public int asked; } @end
+@implementation Asking
+- (BOOL)performKeyEquivalent:(NSEvent *)e { asked++; return [super performKeyEquivalent:e]; }
+@end
+static void shortcuts(void) {
+  Asking *w = [[Asking alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
+  Page *p = [[Page alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; w.contentView = p; [w makeKeyAndOrderFront:nil]; [w makeFirstResponder:p];
+  for (int i = 0; i < 2; i++) [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:i ? NSEventModifierFlagCommand : 0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0]];
+  CHECK(w->asked == 1 && p->asked == 1 && p->pressed == 1); [w close];
+}
+// The window of an alert is asked for before the alert has its text and its buttons.
+static NSUInteger texts(NSView *v, NSString *t) { NSUInteger n = 0; for (NSView *x in v.subviews) n += [x isKindOfClass:[NSTextField class]] && [((NSTextField *)x).stringValue isEqual:t]; return n; }
+static void alerts(void) {
+  NSAlert *a = [NSAlert new]; a.window.title = @"Title"; NSView *v = a.window.contentView; a.messageText = @"Save it?"; a.informativeText = @"It is new."; [a addButtonWithTitle:@"Save"]; [a addButtonWithTitle:@"Discard"];
+  for (int i = 0; i < 2; i++) { [a layout]; CHECK(a.window.contentView == v && a.buttons.count == 2 && [a.buttons[1] superview] == v && texts(v, @"Save it?") == 1 && texts(v, @"It is new.") == 1 && !texts(v, @"Alert") && v.subviews.count == 4); }
+}
+static void ordering(void) {
+  shortcuts(); alerts();
+  Ordered *w = [[Ordered alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
+  CHECK(w.occlusionState == 0x2000);
+  [w makeKeyAndOrderFront:nil]; CHECK(w->shown == 1 && w.visible && w.occlusionState == (0x2000 | NSWindowOcclusionStateVisible));
+  [w orderOut:nil]; CHECK(w->gone == 1 && !w.visible); [w orderFront:nil]; [w orderBack:nil]; CHECK(w->shown == 3 && w.visible);
+  [w orderOut:nil]; [w orderFrontRegardless]; CHECK(w->shown == 3 && w.visible); [w close];
+}
+
 static void support(void) {
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
     NSTextField *f = [NSTextField labelWithString:@"text"];
@@ -144,8 +180,18 @@ static void controllers(void) {
     [w orderOut:nil]; CHECK([a.story isEqual:@"aAdD"]);
 }
 
+@interface Strip : NSView { @public int resets; } @end
+@implementation Strip
+- (void)resetCursorRects { resets++; }
+@end
+
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); groups(); offers(); controllers();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers();
+    Strip *asked = [[Strip alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+    [w.contentView addSubview:asked]; [w resetCursorRects]; CHECK(asked->resets == 1);
+    const CGFloat top = NSMaxY([[NSScreen mainScreen] visibleFrame]); CHECK(NSMaxY([w constrainFrameRect:NSMakeRect(5, top, 90, 90) toScreen:[NSScreen mainScreen]]) == top);
+    // This program is not linked with Metal.
+    CHECK(getenv("MXE_METAL") || !strcmp(getenv("QT_QUICK_BACKEND") ?: "", "software"));
     printf("arrange: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 } }

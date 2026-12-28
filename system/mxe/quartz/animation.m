@@ -4,7 +4,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <mach/mach_time.h>
 #define NAME(k, v) NSString *const k = @v;
-NAME(kCAMediaTimingFunctionLinear, "linear") NAME(kCAMediaTimingFunctionEaseIn, "easeIn") NAME(kCAMediaTimingFunctionEaseOut, "easeOut") NAME(kCAMediaTimingFunctionEaseInEaseOut, "easeInEaseOut") NAME(kCAMediaTimingFunctionDefault, "default") NAME(kCAFillModeForwards, "forwards") NAME(kCAFillModeBackwards, "backwards") NAME(kCAFillModeBoth, "both") NAME(kCAFillModeRemoved, "removed") NAME(kCATransitionFade, "fade")
+NAME(kCAMediaTimingFunctionLinear, "linear") NAME(kCAMediaTimingFunctionEaseIn, "easeIn") NAME(kCAMediaTimingFunctionEaseOut, "easeOut") NAME(kCAMediaTimingFunctionEaseInEaseOut, "easeInEaseOut") NAME(kCAMediaTimingFunctionDefault, "default") NAME(kCAFillModeForwards, "forwards") NAME(kCAFillModeBackwards, "backwards") NAME(kCAFillModeBoth, "both") NAME(kCAFillModeRemoved, "removed") NAME(kCATransitionFade, "fade") NAME(kCATransitionMoveIn, "moveIn") NAME(kCATransitionPush, "push") NAME(kCATransitionReveal, "reveal") NAME(kCATransitionFromRight, "fromRight") NAME(kCATransitionFromLeft, "fromLeft") NAME(kCATransitionFromTop, "fromTop") NAME(kCATransitionFromBottom, "fromBottom")
 CFTimeInterval CACurrentMediaTime(void) { mach_timebase_info_data_t t; mach_timebase_info(&t); return (double)mach_absolute_time() * t.numer / t.denom / 1e9; }
 @interface CAMediaTimingFunction : NSObject { float _p[4]; }
 @end
@@ -57,10 +57,48 @@ CFTimeInterval CACurrentMediaTime(void) { mach_timebase_info_data_t t; mach_time
 @implementation CAAnimationGroup
 - (void)dealloc { [_animations release]; [super dealloc]; }
 @end
+NSString *const kCATransactionDisableActions = @"kCATransactionDisableActions", *const kCATransactionAnimationDuration = @"animationDuration", *const kCATransactionAnimationTimingFunction = @"animationTimingFunction", *const kCATransactionCompletionBlock = @"completionBlock";
 @interface CATransaction : NSObject
 @end
 @implementation CATransaction
+// Layers change at once. The settings are only kept to be read again.
+static _Thread_local BOOL still; static _Thread_local CFTimeInterval duration = .25;
+// The same settings by name.
++ (void)setValue:(id)v forKey:(NSString *)k {
+  if ([k isEqualToString:kCATransactionDisableActions]) [self setDisableActions:[v boolValue]];
+  else if ([k isEqualToString:kCATransactionAnimationDuration]) [self setAnimationDuration:[v doubleValue]];
+  else if ([k isEqualToString:kCATransactionAnimationTimingFunction]) [self setAnimationTimingFunction:v];
+  else if ([k isEqualToString:kCATransactionCompletionBlock]) [self setCompletionBlock:v];
+}
++ (id)valueForKey:(NSString *)k {
+  if ([k isEqualToString:kCATransactionDisableActions]) return [NSNumber numberWithBool:[self disableActions]];
+  if ([k isEqualToString:kCATransactionAnimationDuration]) return [NSNumber numberWithDouble:[self animationDuration]];
+  return nil;
+}
 static NSRecursiveLock *all(void) { static NSRecursiveLock *l; static dispatch_once_t o; dispatch_once(&o, ^{ l = [[NSRecursiveLock alloc] init]; }); return l; }
+// What runs around the next commit, which comes after this turn of the main
+// queue: before the layout, before the commit and after it.
+enum { PHASES = 3 };
+static NSMutableArray *around[PHASES];
+static void commit_all(void) {
+  for (int i = 0; i < PHASES; i++) {
+    NSArray *now; @synchronized([CATransaction class]) { now = around[i]; around[i] = nil; }
+    for (void (^f)(void) in now) f();
+    [now release];
+  }
+}
++ (void)addCommitHandler:(void (^)(void))f forPhase:(int)p {
+  if (!f || p < 0 || p >= PHASES) return;
+  BOOL first = YES; void (^kept)(void) = [f copy];
+  @synchronized(self) {
+    for (int i = 0; i < PHASES; i++) if (around[i]) first = NO;
+    if (!around[p]) around[p] = [[NSMutableArray alloc] init];
+    [around[p] addObject:kept];
+  }
+  [kept release];
+  if (first) dispatch_async(dispatch_get_main_queue(), ^{ commit_all(); });
+}
 + (void)lock { [all() lock]; } + (void)unlock { [all() unlock]; }
-+ (void)begin { } + (void)commit { } + (void)flush { } + (void)setDisableActions:(BOOL)y { } + (void)setAnimationDuration:(CFTimeInterval)t { } + (void)setCompletionBlock:(void (^)(void))b { if (b) dispatch_async(dispatch_get_main_queue(), b); }
++ (void)begin { } + (void)commit { } + (void)flush { } + (void)setDisableActions:(BOOL)y { still = y; } + (BOOL)disableActions { return still; } + (void)setAnimationDuration:(CFTimeInterval)t { duration = t; } + (CFTimeInterval)animationDuration { return duration; }
++ (void)setAnimationTimingFunction:(CAMediaTimingFunction *)f { } + (CAMediaTimingFunction *)animationTimingFunction { return nil; } + (void)setCompletionBlock:(void (^)(void))b { if (b) dispatch_async(dispatch_get_main_queue(), b); }
 @end

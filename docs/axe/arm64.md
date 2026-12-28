@@ -190,12 +190,21 @@ They needed the following additions:
   A signal that arrives in translated code waits for the end of the block. The
   signals its handler wants blocked are then blocked by the bridge, or handlers
   would pile up until the signal stack is full.
+  Signals also wait while the thread holds a lock of the bridge or is in `malloc`,
+  because the handler may need both, and while its registers are saved or taken back.
 - The child of `vfork` shares the memory of its parent, and with it the registers of
   the translated code. `vfork` is therefore a `fork`. Python uses it to start programs.
 - Apps may bring ARM64 programs and start them as processes. `libaxe.so` notices this
   in the `exec` and `posix_spawn` functions and starts `/system/bin/axe-arm64` instead,
   which runs the program in the bridge. GoDroid plays with GNU Go this way.
   A program that makes the system call itself is not covered.
+
+MXE, the layer for macOS programs, uses the same library. It added two things:
+
+- Instructions that sign and check pointers work as on a processor without this
+  feature: nothing is signed, and the jumps and returns that check first just go on.
+- The time counters `CNTVCT_EL0`, `CNTPCTSS_EL0` and `CNTVCTSS_EL0` run at 1 GHz like
+  `CNTPCT_EL0`. `tests/axe/arm64/signed.c` tests both.
 
 ## Open
 

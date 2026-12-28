@@ -1609,7 +1609,7 @@ static void __CFLocaleGetMeasurementSystemGuts(CFLocaleRef locale, bool user, UM
     UMeasurementSystem output = UMS_SI;    // Default is Metric
     bool done = false;
 #if TARGET_OS_MAC
-    if (user) {
+    if (user && locale->_prefs) {
         CFTypeRef metricPref = CFDictionaryGetValue(locale->_prefs, _metricUnitsKey);
         CFTypeRef measurementPref = CFDictionaryGetValue(locale->_prefs, _measurementUnitsKey);
         done = __CFLocaleGetMeasurementSystemForPreferences(metricPref, measurementPref, &output);
@@ -1664,7 +1664,7 @@ static bool __CFLocaleCopyTemperatureUnit(CFLocaleRef locale, bool user, CFTypeR
     bool celsius = true;    // Default is Celsius
     bool done = false;
 #if TARGET_OS_MAC
-    if (user) {
+    if (user && locale->_prefs) {
         CFTypeRef temperatureUnitPref = CFDictionaryGetValue(locale->_prefs, _temperatureUnitKey);
         done = _CFLocaleGetTemperatureUnitForPreferences(temperatureUnitPref, &celsius);
     }

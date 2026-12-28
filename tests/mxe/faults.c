@@ -1,5 +1,6 @@
 /* Programs that handle their own faults, as Java, .NET or Go do: the handler
  * sees the registers, changes them and lets the program go on elsewhere. */
+#include <execinfo.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -37,6 +38,8 @@ static char *volatile place;
 static sigjmp_buf back;
 static char other[65536] __attribute__((aligned(16)));
 
+static void *chain[32];
+static volatile int calls;
 static void handler(int signal, siginfo_t *info, void *context) {
     uint64_t *machine = ((uint64_t **)context)[6];
     char here;
@@ -53,6 +56,7 @@ static void handler(int signal, siginfo_t *info, void *context) {
     case 1: machine[PC] += POLL_SIZE; break;
     case 2: siglongjmp(back, 5);
     case 3: machine[PC] += signal == SIGTRAP ? TRAP : ILLEGAL; break;
+    case 5: calls = backtrace(chain, 32); machine[PC] += POLL_SIZE; break;
     case 4: mprotect((void *)(address & -(uint64_t)getpagesize()), getpagesize(), PROT_READ | PROT_WRITE); break;
     }
 }
@@ -62,6 +66,18 @@ static int is_blocked(int signal) {
     return sigismember(&now, signal);
 }
 static double keep_double(double x) { POLL((void *)0x48); return x * 2; }
+
+/* A handler can tell which function failed and who called it. */
+__attribute__((noinline)) static int fails(void) { POLL((void *)0x50); return getpid() + ++seen; }
+__attribute__((noinline)) static int calls_it(void) { return fails() + 1; }
+static int in(void *address, void *start) { return (uintptr_t)address - (uintptr_t)start < 64; }
+static int told(void) {
+    how = 5;
+    calls_it();
+    for (int i = 0; i + 1 < calls; i++)
+        if (in(chain[i], (void *)fails)) return in(chain[i + 1], (void *)calls_it);
+    return 0;
+}
 
 typedef int function(void);
 static void code(uint32_t *to, int value) {
@@ -120,7 +136,9 @@ static void *all(void *unused) {
     munmap(page, 16384);
 
     stack_t stack = {.ss_sp = other, .ss_size = sizeof other}, old = {0}, none = {.ss_flags = SS_DISABLE};
+    CHECK(told());
     CHECK(!sigaltstack(&stack, &old));
+    CHECK(told());
     how = 0;
     READ((void *)16, r, 1);
     CHECK(r == 4711 && place >= other && place < other + sizeof other);

@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <netdb.h>
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <netinet/in.h>
@@ -19,6 +20,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <ifaddrs.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -26,7 +28,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-int sandbox_init_with_parameters(const char *, uint64_t, const char *const *, char **);
+int sandbox_init_with_parameters(const char *, uint64_t, const char *const *, char **), sandbox_check(pid_t, const char *, int, ...);
 extern char **environ; kern_return_t task_for_pid(mach_port_t, int, mach_port_t *);
 
 static _Atomic int checks, failures;
@@ -56,7 +58,7 @@ static long raw(long n, long a, long b, long c, long d, long e, long f) {
 static int closed(long r) { return r == -1 || r == -13 || r == -38 || r == -3; }
 #endif
 
-static int folder, own_file, readable, mapped_fd, pipes[2]; /* opened before */
+static int folder, own_file, readable, mapped_fd, datagrams, pipes[2]; /* opened before */
 static char *mapped;
 
 static void files(void) {
@@ -103,7 +105,9 @@ static void files(void) {
 
 static void others(int parent, uint16_t port) {
   int pair[2]; char c = 0;
-  REFUSED(socket(AF_INET, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_DGRAM, 0)); REFUSED(socket(AF_INET6, SOCK_STREAM, 0)); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0));
+  struct sockaddr_in far = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(0x0a000202)}; struct iovec one = {"x", 1}; struct msghdr message = {.msg_name = &far, .msg_namelen = sizeof far, .msg_iov = &one, .msg_iovlen = 1};
+  REFUSED(sendmsg(datagrams, &message, 0)); REFUSED(sendto(datagrams, "x", 1, 0, (void *)&far, sizeof far));
+  REFUSED(socket(AF_INET, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_DGRAM, 0)); REFUSED(socket(AF_INET6, SOCK_STREAM, 0)); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0)); struct ifaddrs *list = NULL; CHECK(getifaddrs(&list) == -1);
   CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 && write(pair[0], "x", 1) == 1 && read(pair[1], &c, 1) == 1 && c == 'x');
   struct sockaddr_in home = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
   CHECK(connect(pair[0], (void *)&home, sizeof home) == -1 && sendto(pair[0], "x", 1, 0, (void *)&home, sizeof home) == -1);
@@ -154,6 +158,85 @@ static int local_files(void) {
   CHECK(open("/System/users/passwd", O_RDONLY) == -1 && open("/system/USERS/passwd", O_RDONLY) == -1 && open("/System/etc/network/interfaces", O_RDONLY) == -1);
   printf("local files: %d checks, %d failures\n", checks, failures); fflush(stdout); return failures != 0;
 }
+/* The list of the network's own addresses, asked for without libSystem: only the
+ * kernel stands in the way of changes. Numbers and calls are those of Linux. */
+#ifdef __x86_64__
+static long linux_call(long nr, long a, long b, long c, long d, long e, long f) {
+  register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f; long r;
+  __asm__ volatile("syscall" : "=a"(r) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory"); return r;
+}
+static void only_reads(void) {
+  enum { NETLINK = 16, RAW = 3, NOT_PERMITTED = -1 };
+  for (int protocol = 1; protocol < 23; protocol++) CHECK(linux_call(41, NETLINK, RAW, protocol, 0, 0, 0) < 0);
+  struct { uint32_t size; uint16_t kind, flags; uint32_t number, port; uint8_t body[24]; } m = {.size = 40}; struct { uint16_t family, pad; uint32_t port, groups; } name = {NETLINK, 0, 0, 0};
+  const uint16_t changes[] = {16, 17, 19, 20, 21, 24, 25, 28, 29, 32, 36, 40, 88}, flags[] = {1, 5, 0x105, 0x605}; // new, gone and set: links, addresses, routes, neighbours, rules, queues, namespaces
+  long s = linux_call(41, NETLINK, RAW, 0, 0, 0, 0); CHECK(s >= 0); struct iovec part = {&m, sizeof m}; struct { void *name; uint32_t size, pad; struct iovec *parts; size_t count; void *more; size_t length; int flags; } message = {&name, sizeof name, 0, &part, 1, 0, 0, 0};
+  for (size_t i = 0; i < sizeof changes / 2; i++) for (int f = 0; f < 4; f++) { m.kind = changes[i]; m.flags = flags[f]; m.body[4] = 1; m.body[8] = m.body[12] = 1;
+    CHECK(linux_call(44, s, (long)&m, sizeof m, 0, 0, 0) == NOT_PERMITTED); CHECK(linux_call(44, s, (long)&m, sizeof m, 0, (long)&name, sizeof name) == NOT_PERMITTED); CHECK(linux_call(46, s, (long)&message, 0, 0, 0, 0) == NOT_PERMITTED); CHECK(linux_call(1, s, (long)&m, sizeof m, 0, 0, 0) < 0); }
+  // Told of links and addresses at most: every other group is refused.
+  for (int g = 0; g < 32; g++) if (g != 0 && g != 1 && g != 4 && g != 8) { name.groups = 1u << g; CHECK(linux_call(49, s, (long)&name, sizeof name, 0, 0, 0) < 0); }
+  name.groups = 0x111; CHECK(linux_call(49, s, (long)&name, sizeof name, 0, 0, 0) == 0);
+  // The older way: flags, address, mask, routes, name, hardware address, size, up to the queue, and of both interfaces.
+  const uint32_t requests[] = {0x8914, 0x8916, 0x891a, 0x890b, 0x890c, 0x8923, 0x8924, 0x8922, 0x8918, 0x891c, 0x8936, 0x8943, 0x8953, 0x8955}; const long inet = linux_call(41, 2, 2, 0, 0, 0, 0); CHECK(inet >= 0);
+  for (size_t i = 0; i < sizeof requests / 4; i++) for (int n = 0; n < 2; n++) for (int up = 0; up < 2; up++) {
+    union { char name[16]; uint8_t all[120]; } q = {.name = {0}}; strcpy(q.name, n ? "eth0" : "lo"); q.all[16] = up ? 0x49 : 0; // up, loopback, running
+    CHECK(linux_call(16, inet, requests[i], (long)&q, 0, 0, 0) == NOT_PERMITTED); CHECK(linux_call(16, s, requests[i], (long)&q, 0, 0, 0) == NOT_PERMITTED); }
+  linux_call(3, inet, 0, 0, 0, 0, 0);
+  memset(&m, 0, sizeof m); m.size = 40; m.kind = 22; m.flags = 0x301; CHECK(linux_call(44, s, (long)&m, sizeof m, 0, 0, 0) == sizeof m); linux_call(3, s, 0, 0, 0, 0, 0); // the list itself
+}
+#else
+static void only_reads(void) {}
+#endif
+
+/* The process of a browser that talks to servers: it changes the files in one
+ * folder and opens connections, and still gets nowhere else. */
+static int servers(int parent, uint16_t port) {
+  char app[600], data[600], id[16], *error = 0; strcpy(app, in("app")); strcpy(data, in("net")); snprintf(id, sizeof id, "%d", parent);
+  int listening = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in any = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; CHECK(listening >= 0 && !bind(listening, (void *)&any, sizeof any));
+  const char *values[] = {"BUNDLE_PATH", app, "BROWSER_PID", id, "NETWORK_SERVICE_STORAGE_PATHS_COUNT", "1", "NETWORK_SERVICE_STORAGE_PATH_0", data, 0};
+  CHECK(sandbox_init_with_parameters("(version 1)(deny default)", 0, values, &error) == 0 && !error); CHECK(sandbox_check(getpid(), 0, 0) == 1);
+  /* Its work. */
+  CHECK(holds(open(in("app/data"), O_RDONLY), "data") && put(in("net/new"), "new") && holds(open(in("net/new"), O_RDONLY), "new"));
+  CHECK(!rename(in("net/new"), in("net/other")) && access(in("net/new"), F_OK) == -1 && !mkdir(in("net/sub"), 0700) && put(in("net/sub/one"), "one") && !rename(in("net/sub/one"), in("net/one")) && !unlink(in("net/one")) && !rmdir(in("net/sub")));
+  int fd = open(in("net/other"), O_RDWR); CHECK(fd >= 0 && !ftruncate(fd, 1) && !fsync(fd)); close(fd);
+  struct sockaddr_in home = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  /* Other computers, whether they answer or not. This one is closed, by each of its names and each way to send. */
+  struct sockaddr_in away = home; away.sin_addr.s_addr = htonl(0x0a000202); struct sockaddr_in6 six = {.sin6_family = AF_INET6, .sin6_port = home.sin_port};
+  int s = socket(AF_INET, SOCK_STREAM, 0); CHECK(s >= 0 && !fcntl(s, F_SETFL, O_NONBLOCK)); errno = 0; CHECK(!connect(s, (void *)&away, sizeof away) || errno == EINPROGRESS || errno == ECONNREFUSED); close(s);
+  s = socket(AF_INET, SOCK_DGRAM, 0); CHECK(s >= 0 && sendto(s, "x", 1, 0, (void *)&away, sizeof away) == 1); struct iovec one = {"x", 1}; struct msghdr message = {.msg_name = &away, .msg_namelen = sizeof away, .msg_iov = &one, .msg_iovlen = 1}; CHECK(sendmsg(s, &message, 0) == 1); message.msg_name = &home;
+  const uint32_t here[] = {INADDR_LOOPBACK, 0x7f010203, 0};
+  for (int i = 0; i < 3; i++) {
+    home.sin_addr.s_addr = htonl(here[i]); int t = socket(AF_INET, SOCK_STREAM, 0); CHECK(connect(t, (void *)&home, sizeof home) == -1 && errno == ENETUNREACH); close(t);
+    CHECK(connect(s, (void *)&home, sizeof home) == -1 && sendto(s, "x", 1, 0, (void *)&home, sizeof home) == -1 && sendmsg(s, &message, 0) == -1);
+    memset(&six.sin6_addr, 0, 16); if (i < 2) { memset(six.sin6_addr.s6_addr + 10, 255, 2); memcpy(six.sin6_addr.s6_addr + 12, &home.sin_addr, 4); } else six.sin6_addr.s6_addr[15] = 1;
+    t = socket(AF_INET6, SOCK_STREAM, 0); CHECK(t == -1 || (connect(t, (void *)&six, sizeof six) == -1 && errno != ECONNREFUSED)); close(t); t = socket(AF_INET6, SOCK_DGRAM, 0); CHECK(t == -1 || sendto(t, "x", 1, 0, (void *)&six, sizeof six) == -1); close(t);
+  }
+  close(s);
+  /* Names of other computers: the server for names is asked, if the network has one. The check for the kinds of
+     addresses must not need a connection to this computer. */
+  { int r = open("/etc/resolv.conf", O_RDONLY); char text[300] = ""; CHECK(r >= 0 && read(r, text, sizeof text - 1) >= 0); close(r);
+    struct addrinfo want = {.ai_socktype = SOCK_STREAM, .ai_flags = AI_ADDRCONFIG}, *names = NULL; int e = getaddrinfo("example.com", "443", &want, &names);
+    CHECK(e == 0 || e == EAI_AGAIN || e == EAI_NONAME); printf("example.com: %s\n", e ? gai_strerror(e) : "found"); if (names) freeaddrinfo(names); }
+  /* Out of its folder: over names, steps back, links that were there before. */
+  REFUSED(open(in("free-too"), O_WRONLY | O_CREAT, 0600)); REFUSED(open(in("app/data"), O_RDWR)); REFUSED(open(in("home/Documents/page.html"), O_RDONLY)); REFUSED(open(in("netX"), O_WRONLY | O_CREAT, 0600));
+  REFUSED(open(in("net/out/page.html"), O_RDONLY)); REFUSED(open(in("net/out/page.html"), O_RDWR)); REFUSED(open(in("net/out/made"), O_WRONLY | O_CREAT, 0600)); REFUSED(open(in("net/file"), O_RDWR)); REFUSED(open(in("net/../home/.ssh/key"), O_RDONLY));
+  REFUSED(unlink(in("net/out/page.html"))); REFUSED(unlink(in("app/data"))); REFUSED(unlink(in("net/../app/data"))); REFUSED(rmdir(in("empty"))); REFUSED(rmdir(in("net/out/empty"))); REFUSED(mkdir(in("net/out/made"), 0700)); REFUSED(mkdir(in("made"), 0700));
+  REFUSED(rename(in("net/out/page.html"), in("net/taken"))); REFUSED(rename(in("home/.ssh/key"), in("net/taken"))); REFUSED(rename(in("net/other"), in("app/data"))); REFUSED(rename(in("net/other"), in("net/out/made")));
+  /* Links that lead out, to a file, to nothing and to a folder: what they name stays as it was, see the parent. */
+  CHECK(open(in("net/file"), O_WRONLY | O_CREAT | O_TRUNC, 0600) == -1 && open(in("net/nothing"), O_WRONLY | O_CREAT | O_TRUNC, 0600) == -1 && open(in("net/nothing"), O_WRONLY | O_CREAT | O_EXCL, 0600) == -1);
+  CHECK(mkdir(in("net/nothing"), 0700) == -1 && mkdir(in("net/out"), 0700) == -1 && mkdir(in("net/file"), 0700) == -1);
+  CHECK(put(in("net/a"), "a") && put(in("net/b"), "b") && put(in("net/c"), "c")); rename(in("net/a"), in("net/file2")); rename(in("net/b"), in("net/nothing2")); rename(in("net/c"), in("net/out2"));
+  REFUSED(rename(in("net/out"), in("net/in"))); REFUSED(rename(in("net/folder"), in("net/moved"))); REFUSED(rename(in("net"), in("net2"))); REFUSED(symlink("../home", in("net/way"))); REFUSED(link(in("home/.ssh/key"), in("net/hard"))); REFUSED(link(in("net/other"), in("net/hard")));
+  REFUSED(unlink(in("pipe"))); REFUSED(unlink(in("socket"))); REFUSED(rename(in("socket"), in("net/socket"))); REFUSED(chmod(in("app/data"), 0777)); REFUSED(truncate(in("app/data"), 0));
+  /* Nobody is served, and other programs stay out of reach. */
+  CHECK(listen(listening, 1) == -1); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_RAW, 1)); REFUSED(fork());
+  // The addresses of this computer may be read: an IPv4 one besides that of the loopback.
+  struct ifaddrs *list = NULL; int found = 0; CHECK(!getifaddrs(&list)); for (struct ifaddrs *i = list; i; i = i->ifa_next) found |= i->ifa_addr && i->ifa_addr->sa_family == AF_INET && ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr != htonl(INADDR_LOOPBACK); CHECK(found); freeifaddrs(list);
+  only_reads();
+  int pair[2]; struct sockaddr_un name = {.sun_family = AF_UNIX}; strcpy(name.sun_path, in("socket")); CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair)); REFUSED(connect(pair[0], (void *)&name, sizeof name)); strcpy(name.sun_path, in("net/own")); REFUSED(bind(pair[1], (void *)&name, sizeof name));
+  mach_port_t task = 0; CHECK(kill(parent, 0) == -1 && task_for_pid(mach_task_self(), parent, &task) != 0); CHECK(open("/dev/tty", O_RDWR) == -1 && open("/System/users/passwd", O_RDONLY) == -1);
+  printf("servers: %d checks, %d failures\n", checks, failures); fflush(stdout); return failures != 0;
+}
 static void *attack(void *p) { files(); return p; }
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static void *earlier(void *p) { pthread_mutex_lock(&gate); pthread_mutex_unlock(&gate); files(); return p; }
@@ -164,6 +247,7 @@ static int inside(int parent, uint16_t port) {
   CHECK(own_file >= 0 && readable >= 0 && folder >= 0 && mapped != MAP_FAILED && pipe(pipes) == 0);
   /* The same calls work before, so the refusals mean something. */
   CHECK(holds(open(in("profile/secret"), O_RDONLY), "secret") && holds(open(in("app/link"), O_RDONLY), "secret") && holds(open(in("app/folder/secret"), O_RDONLY), "secret"));
+  datagrams = socket(AF_INET, SOCK_DGRAM, 0); CHECK(datagrams >= 0);
   int s = socket(AF_INET, SOCK_STREAM, 0); CHECK(s >= 0); close(s); mach_port_t found = 0; CHECK(bootstrap_look_up(bootstrap_port, "org.anyos.mxe.confined", &found) == 0); CHECK(kill(parent, 0) == 0);
   pthread_t old, new; pthread_mutex_lock(&gate); CHECK(pthread_create(&old, 0, earlier, 0) == 0);
   char *error = 0, app[600], profile[600]; strcpy(app, in("app")); strcpy(profile, in("profile"));
@@ -203,6 +287,12 @@ int main(int argc, char **argv) {
   CHECK(put(in("home/.gnupg/key"), "secret") && put(in("home/.config/key"), "secret") && put(in("home/Documents/page.html"), "page"));
   CHECK(!symlink("../.ssh/key", in("home/Documents/link")) && !symlink("../Library", in("home/Documents/folder")));
   fflush(stdout); child = fork(); if (!child) _exit(local_files()); CHECK(waitpid(child, &status, 0) == child && status == 0);
+  CHECK(!mkdir(in("net"), 0755) && !mkdir(in("net/folder"), 0755) && !mkdir(in("home/Documents/empty"), 0755) && !symlink("../home/Documents", in("net/out")) && !symlink("../app/data", in("net/file")) && !symlink("../home/nothing", in("net/nothing")));
+  CHECK(!symlink("../app/data", in("net/file2")) && !symlink("../home/nothing", in("net/nothing2")) && !symlink("../home/Documents", in("net/out2")));
+  int served = socket(AF_UNIX, SOCK_STREAM, 0); struct sockaddr_un name = {.sun_family = AF_UNIX}; strcpy(name.sun_path, in("socket")); CHECK(!bind(served, (void *)&name, sizeof name) && !listen(served, 1));
+  fflush(stdout); child = fork(); if (!child) _exit(servers(parent, ntohs(a.sin_port))); CHECK(waitpid(child, &status, 0) == child && status == 0);
+  CHECK(holds(open(in("app/data"), O_RDONLY), "data") && holds(open(in("home/Documents/page.html"), O_RDONLY), "page") && holds(open(in("home/.ssh/key"), O_RDONLY), "secret") && !access(in("empty"), F_OK) && !access(in("pipe"), F_OK) && access(in("net/taken"), F_OK) == -1);
+  CHECK(access(in("home/nothing"), F_OK) == -1 && access(in("home/Documents/c"), F_OK) == -1 && access(in("home/Documents/out2"), F_OK) == -1);
   CHECK(put(in("free"), "free")); /* only the child is confined */
   printf("outside: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

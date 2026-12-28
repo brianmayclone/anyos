@@ -92,6 +92,7 @@ exclude = [
   "tools/surf-host",
   "tools/preptool",
   "tools/assistdesk",
+  "tools/assistsign",
   "tools/anymail-host",
   "tools/test262-runner",
 ]

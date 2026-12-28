@@ -29,7 +29,7 @@ typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) { NSViewNotSizable, NS
 - (void)resizeSubviewsWithOldSize:(NSSize)s; - (void)resizeWithOldSuperviewSize:(NSSize)s; - (void)layout; - (void)layoutSubtreeIfNeeded;
 - (void)drawRect:(NSRect)r; - (void)display; - (void)displayIfNeeded; @property (strong, nullable) CALayer *layer; - (CALayer *)makeBackingLayer; @property (readonly) BOOL wantsUpdateLayer; - (void)updateLayer;
 - (void)setNeedsDisplayInRect:(NSRect)r;
-- (void)viewWillMoveToWindow:(nullable NSWindow *)w; - (void)viewDidMoveToWindow; - (void)viewWillMoveToSuperview:(nullable NSView *)v; - (void)viewDidMoveToSuperview; - (void)didAddSubview:(NSView *)v; - (void)willRemoveSubview:(NSView *)v; - (void)viewDidHide; - (void)viewDidUnhide; - (void)viewWillStartLiveResize; - (void)viewDidEndLiveResize;
+- (void)viewWillMoveToWindow:(nullable NSWindow *)w; - (void)viewDidMoveToWindow; - (void)viewDidChangeBackingProperties; - (void)viewWillMoveToSuperview:(nullable NSView *)v; - (void)viewDidMoveToSuperview; - (void)didAddSubview:(NSView *)v; - (void)willRemoveSubview:(NSView *)v; - (void)viewDidHide; - (void)viewDidUnhide; - (void)viewWillStartLiveResize; - (void)viewDidEndLiveResize;
 - (void)invalidateIntrinsicContentSize; - (void)updateTrackingAreas; - (void)resetCursorRects;
 @end
 APPKIT_EXTERN NSNotificationName const NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification;
@@ -41,6 +41,8 @@ typedef NS_ENUM(NSUInteger, NSBackingStoreType) { NSBackingStoreRetained, NSBack
 - (BOOL)windowShouldClose:(NSWindow *)w; - (BOOL)windowShouldZoom:(NSWindow *)w toFrame:(NSRect)r; - (NSRect)windowWillUseStandardFrame:(NSWindow *)w defaultFrame:(NSRect)r; - (void)windowWillClose:(NSNotification *)n; - (void)windowDidResize:(NSNotification *)n; - (NSSize)windowWillResize:(NSWindow *)w toSize:(NSSize)s;
 - (void)windowDidBecomeKey:(NSNotification *)n; - (void)windowDidResignKey:(NSNotification *)n; - (void)windowDidBecomeMain:(NSNotification *)n; - (void)windowDidResignMain:(NSNotification *)n; - (void)windowDidMove:(NSNotification *)n;
 @end
+typedef NS_ENUM(NSInteger, NSWindowOrderingMode) { NSWindowAbove = 1, NSWindowBelow = -1, NSWindowOut = 0 };
+typedef NS_OPTIONS(NSUInteger, NSWindowOcclusionState) { NSWindowOcclusionStateVisible = 1u << 1 };
 @interface NSWindow : NSResponder
 - (instancetype)initWithContentRect:(NSRect)r styleMask:(NSWindowStyleMask)m backing:(NSBackingStoreType)b defer:(BOOL)d;
 + (NSRect)frameRectForContentRect:(NSRect)r styleMask:(NSWindowStyleMask)m; + (NSRect)contentRectForFrameRect:(NSRect)r styleMask:(NSWindowStyleMask)m;
@@ -68,6 +70,8 @@ typedef NS_ENUM(NSUInteger, NSBackingStoreType) { NSBackingStoreRetained, NSBack
 - (void)makeKeyAndOrderFront:(nullable id)s; - (void)orderFront:(nullable id)s; - (void)orderFrontRegardless; - (void)orderBack:(nullable id)s; - (void)orderOut:(nullable id)s; - (void)makeKeyWindow; - (void)makeMainWindow;
 - (void)close; - (void)performClose:(nullable id)s; - (void)center; - (void)setFrame:(NSRect)r display:(BOOL)d; - (void)setFrame:(NSRect)r display:(BOOL)d animate:(BOOL)a; - (void)setContentSize:(NSSize)s; - (void)setFrameOrigin:(NSPoint)p; - (void)setFrameTopLeftPoint:(NSPoint)p;
 - (void)sendEvent:(NSEvent *)e; - (void)display; - (void)displayIfNeeded; - (NSPoint)mouseLocationOutsideOfEventStream; - (NSRect)convertRectToScreen:(NSRect)r; - (NSRect)convertRectFromScreen:(NSRect)r; - (NSPoint)convertPointToScreen:(NSPoint)p; - (NSPoint)convertPointFromScreen:(NSPoint)p;
+@property (readonly) NSWindowOcclusionState occlusionState;
+- (void)orderWindow:(NSWindowOrderingMode)m relativeTo:(NSInteger)other;
 @end
 @interface NSPanel : NSWindow
 @end

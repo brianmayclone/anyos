@@ -500,6 +500,47 @@ CRT int64_t llrint(double x) {
     return x >= -0x1p63 && x < 0x1p63 ? (int64_t)x : INT64_MIN;
 }
 CRT int64_t llrintf(float x) { return llrint(x); }
+#ifndef _M_IX86
+CRT float rintf(float x) { return (float)nearbyint(x); }
+// The exponent of the leading digit, also of numbers with less than all digits.
+CRT double logb(double x) {
+    uint64_t bits = (Real){.x = x}.bits & ~SIGN;
+    if (bits >= INF) return x * x; // infinity, NaN
+    if (!bits) {
+        *_errno() = 34;
+        return -__builtin_inf();
+    }
+    return bits >> 52 ? (int)(bits >> 52) - 1023 : -1011 - __builtin_clzll(bits);
+}
+CRT float logbf(float x) { return (float)logb(x); }
+CRT int64_t llround(double x) {
+    x = round(x);
+    if (x >= -0x1p63 && x < 0x1p63) return (int64_t)x;
+    *_errno() = 33;
+    return INT64_MIN;
+}
+// The rest with the smallest amount, for the nearest whole quotient. Between
+// two of them the even one counts.
+CRT double remainder(double x, double y) {
+    if (x != x || y != y) return x + y;
+    double most = __builtin_fabs(y), rest = __builtin_fabs(x);
+    if (!most || rest > 0x1.fffffffffffffp1023) {
+        *_errno() = 33;
+        return __builtin_nan("");
+    }
+    if (most <= 0x1.fffffffffffffp1022) rest = fmod(rest, most + most);
+    if (most < 0x1p-1021) { // half of it could not be written
+        if (rest + rest > most) {
+            rest -= most;
+            if (rest + rest >= most) rest -= most;
+        }
+    } else if (rest > most / 2) {
+        rest -= most;
+        if (rest >= most / 2) rest -= most;
+    }
+    return __builtin_signbit(x) ? -rest : rest;
+}
+#endif
 // FP_INFINITE 1, FP_NAN 2, FP_NORMAL -1, FP_SUBNORMAL -2, FP_ZERO 0.
 CRT short _ldclass(double x) {
     uint64_t bits = (Real){.x = x}.bits & ~SIGN;

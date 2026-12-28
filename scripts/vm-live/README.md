@@ -155,6 +155,10 @@ The desk itself listens only on this computer and has no sign-in. The page asks
 it on behalf of the owner: numbers of tickets are only shown, and tickets only
 made or ended, after the PIN.
 
+If the anyOS on the other computer can load drivers, the card of the visit has
+"Allow drivers". It names the devices and what can happen, also needs the PIN,
+and can be taken back. Without it the desk refuses every driver.
+
 ## Private HTTPS with Tailscale Serve
 
 Run a second listener under the same OS user as the preview producers.

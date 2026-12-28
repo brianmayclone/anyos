@@ -12,6 +12,13 @@ FOUNDATION_EXPORT CGAffineTransform CATransform3DGetAffineTransform(CATransform3
 FOUNDATION_EXPORT NSString *const kCAGravityCenter, *const kCAGravityTop, *const kCAGravityBottom, *const kCAGravityLeft, *const kCAGravityRight, *const kCAGravityTopLeft, *const kCAGravityTopRight, *const kCAGravityBottomLeft, *const kCAGravityBottomRight, *const kCAGravityResize, *const kCAGravityResizeAspect, *const kCAGravityResizeAspectFill;
 FOUNDATION_EXPORT NSString *const kCAFillRuleNonZero, *const kCAFillRuleEvenOdd, *const kCAFilterLinear, *const kCAFilterNearest, *const kCAFilterTrilinear;
 @class CALayer;
+@protocol CAAction
+- (void)runActionForKey:(NSString *)k object:(id)o arguments:(nullable NSDictionary *)d;
+@end
+@protocol CAAnimationDelegate <NSObject>
+@optional
+- (void)animationDidStart:(id)a; - (void)animationDidStop:(id)a finished:(BOOL)y;
+@end
 @protocol CALayerDelegate <NSObject>
 @optional
 - (void)displayLayer:(CALayer *)l; - (void)drawLayer:(CALayer *)l inContext:(CGContextRef)c; - (void)layerWillDraw:(CALayer *)l; - (void)layoutSublayersOfLayer:(CALayer *)l; - (nullable id)actionForLayer:(CALayer *)l forKey:(NSString *)k;
@@ -34,5 +41,17 @@ FOUNDATION_EXPORT NSString *const kCAFillRuleNonZero, *const kCAFillRuleEvenOdd,
 @end
 @interface CAGradientLayer : CALayer
 @property (copy, nullable) NSArray *colors, *locations; @property CGPoint startPoint, endPoint; @property (copy) NSString *type;
+@end
+typedef struct { float minimum, maximum, preferred; } CAFrameRateRange;
+@interface CADisplayLink : NSObject
++ (CADisplayLink *)displayLinkWithTarget:(id)t selector:(SEL)s;
+- (void)addToRunLoop:(NSRunLoop *)r forMode:(NSRunLoopMode)m; - (void)removeFromRunLoop:(NSRunLoop *)r forMode:(NSRunLoopMode)m; - (void)invalidate;
+@property (readonly) CFTimeInterval timestamp, duration, targetTimestamp; @property (getter=isPaused) BOOL paused; @property NSInteger preferredFramesPerSecond; @property CAFrameRateRange preferredFrameRateRange;
+@end
+@interface CATransformLayer : CALayer
+@end
+FOUNDATION_EXPORT NSString *const kCAAlignmentNatural, *const kCAAlignmentLeft, *const kCAAlignmentRight, *const kCAAlignmentCenter, *const kCAAlignmentJustified, *const kCATruncationNone, *const kCATruncationStart, *const kCATruncationEnd, *const kCATruncationMiddle;
+@interface CATextLayer : CALayer
+@property (copy, nullable) id string; @property (nullable) CFTypeRef font; @property CGFloat fontSize; @property (nullable) CGColorRef foregroundColor; @property (getter=isWrapped) BOOL wrapped; @property (copy) NSString *truncationMode, *alignmentMode; @property BOOL allowsFontSubpixelQuantization;
 @end
 NS_ASSUME_NONNULL_END

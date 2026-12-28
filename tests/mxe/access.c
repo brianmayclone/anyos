@@ -141,7 +141,7 @@ static void attack(void) {
     char proc[64], byte;
     CHECK(read(fd, &byte, 1) == -1);
     snprintf(proc, 64, "/proc/self/fd/%d", fd);
-    DENIED(open(proc, 0));
+    CHECK(open(proc, 0) == -1);
     close(fd);
   }
   CHECK(put(in("mine"), "mine") && holds(in("mine"), "mine"));

@@ -18,9 +18,10 @@ pub extern "C" fn thread_self() -> u32 {
 pub unsafe extern "C" fn vm_allocate(_task: u32, address: *mut usize, size: usize, flags: c_int) -> c_int {
     const ANYWHERE: c_int = 1;
     let (hint, fixed) = if flags & ANYWHERE != 0 { (0, 0) } else { (*address, libc::MAP_FIXED_NOREPLACE) };
-    let p = libc::mmap(hint as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE,
+    let p = super::pages::map(hint as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE,
         libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | fixed, -1, 0);
     if p == libc::MAP_FAILED {
+        super::misc::refused("vm_allocate", hint, size, format_args!("flags {flags:#x}"));
         return 3; // KERN_NO_SPACE
     }
     super::port::area_begins(p as usize, size);
@@ -29,7 +30,7 @@ pub unsafe extern "C" fn vm_allocate(_task: u32, address: *mut usize, size: usiz
 }
 pub unsafe extern "C" fn vm_deallocate(_task: u32, address: usize, size: usize) -> c_int {
     let _leaving = super::port::memory_leaves(address, size);
-    if libc::munmap(address as *mut c_void, size) == 0 { 0 } else { 1 }
+    if super::pages::unmap(address as *mut c_void, size) == 0 { 0 } else { 1 }
 }
 pub unsafe extern "C" fn vm_protect(_task: u32, address: usize, size: usize, _max: c_int, prot: c_int) -> c_int {
     let start = address & !4095;

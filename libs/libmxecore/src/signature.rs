@@ -43,6 +43,8 @@ const ISSUER: &[u8] = b"\x06\x0a\x2a\x86\x48\x86\xf7\x63\x64\x06\x02\x06";
 const BAD: Error = Error::Damaged("signature");
 const CHANGED: Error = Error::Damaged("the program was changed after signing");
 const DEPTH: u32 = 6;
+/// Flag of a signature that the linker made.
+const LINKER: u32 = 0x2_0000;
 
 fn be32(data: &[u8], at: usize) -> Result<u32> {
     let bytes = data.get(at..).and_then(|d| d.get(..4)).ok_or(BAD)?;
@@ -124,9 +126,29 @@ struct Check<'a> {
     read: Read<'a>,
 }
 
+/// The hashes of a requirement that is nothing but a list of them, as nested
+/// code without a developer has it: `cdhash H"…" or cdhash H"…"`.
+fn listed(requirement: &str) -> Vec<[u8; 20]> {
+    let one = |part: &str| {
+        let digits = part.strip_prefix("cdhash H\"")?.strip_suffix('"')?.as_bytes();
+        let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        let mut hash = [0; 20];
+        if digits.len() != 40 {
+            return None;
+        }
+        for (byte, pair) in hash.iter_mut().zip(digits.chunks(2)) {
+            *byte = digit(pair[0])? << 4 | digit(pair[1])?;
+        }
+        Some(hash)
+    };
+    requirement.split(" or ").map(one).collect::<Option<_>>().unwrap_or_default()
+}
+
 /// What a nested item must match.
 struct Expected<'a> {
     hash: &'a [u8],
+    /// The hashes of all architectures, where the seal lists them.
+    listed: Vec<[u8; 20]>,
     signer: &'a Signature,
 }
 
@@ -215,19 +237,21 @@ impl Check<'_> {
             Err(_) if layout.is_none() && !self.volume.nodes[program].signature.is_empty() => parts.push(self.beside(program)?),
             Err(_) => return Err(Error::Unsupported("nested code without a signature")),
         }
-        let single = parts.len() == 1;
+        // Without any signature it is a program that nobody signed. A bundle that
+        // was signed, or code inside one, does not become that by losing it.
+        if expected.is_none() && seal.is_none() && parts.iter().all(Option::is_none) {
+            return Ok(Signature::None);
+        }
         let mut signer: Option<Signature> = None;
         for part in parts {
             let Some((hash, found)) = part else {
-                if expected.is_some() || seal.is_some() || !single {
-                    return Err(Error::Damaged("a part of the program is not signed"));
-                }
-                return Ok(Signature::None);
+                return Err(Error::Damaged("a part of the program is not signed"));
             };
-            // The seal names one architecture. The others need the same signer.
+            // The seal names one architecture. The others are in its list or
+            // need the same signer.
             if let Some(e) = &expected {
                 let same = matches!((&found, e.signer), (Signature::Developer { team: a, .. }, Signature::Developer { team: b, .. }) if a == b);
-                if hash != e.hash && !same {
+                if hash != e.hash && !e.listed.contains(&hash) && !same {
                     return Err(Error::Damaged("nested code was replaced"));
                 }
             }
@@ -291,6 +315,13 @@ impl Check<'_> {
             let at = be32(&blob, 16 + i * 8)? as usize;
             let len = be32(&blob, at.checked_add(4).ok_or(BAD)?)? as usize;
             items.push((be32(&blob, 12 + i * 8)?, part(&blob, at, len)?));
+        }
+        // The linker for Apple Silicon marks every program, since the processor
+        // of a Mac asks for it. That covers the code but not the bundle.
+        let first = items.iter().find(|i| i.0 == 0).map(|i| i.1).ok_or(BAD)?;
+        if info.is_some() && be32(first, 12)? & LINKER != 0 && !items.iter().any(|i| i.0 == 0x10000 && i.1.len() > 8) {
+            self.judge(file, start, place, &items, None, None)?;
+            return Ok(None);
         }
         self.judge(file, start, place, &items, info, seal).map(Some)
     }
@@ -418,7 +449,8 @@ impl Check<'_> {
                     return Err(FILE);
                 }
             } else if let Some(hash) = entry.get("cdhash").and_then(Value::data) {
-                self.code(node, Some(Expected { hash, signer }), depth + 1)?;
+                let listed = entry.get("requirement").and_then(Value::text).map_or(Vec::new(), listed);
+                self.code(node, Some(Expected { hash, listed, signer }), depth + 1)?;
             } else if let Some(hash) = entry.get("hash2").and_then(Value::data) {
                 if kind != Kind::File || self.file_hash(node)? != hash {
                     return Err(FILE);
@@ -602,4 +634,29 @@ fn developer(leaf: &Certificate, certs: &[Certificate], purpose: &[u8]) -> Optio
     }
     // Organisation and organisational unit.
     Some(Signature::Developer { name: leaf.field(10)?, team: leaf.field(11)? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed;
+    use alloc::{format, string::String};
+
+    #[test]
+    fn only_a_plain_list_of_hashes_counts() {
+        let (a, b) = ("48aeb6476766f03ff3694e1aa914f3dfc0788e0b", "4F5489eefa3b899d967d916ef6d323c463dc3730");
+        let two = listed(&format!("cdhash H\"{a}\" or cdhash H\"{b}\""));
+        assert_eq!((two.len(), two[0][0], two[1][0], two[1][19]), (2, 0x48, 0x4f, 0x30));
+        assert_eq!(listed(&format!("cdhash H\"{a}\"")).len(), 1);
+        for other in [
+            String::new(),
+            format!("cdhash H\"{a}\" and cdhash H\"{b}\""),
+            format!("! cdhash H\"{a}\""),
+            format!("cdhash H\"{a}\" or anchor apple"),
+            format!("identifier x and (cdhash H\"{a}\" or cdhash H\"{b}\")"),
+            format!("cdhash H\"{}\"", &a[2..]),
+            format!("cdhash H\"{}zz\"", &a[2..]),
+        ] {
+            assert!(listed(&other).is_empty(), "{other}");
+        }
+    }
 }

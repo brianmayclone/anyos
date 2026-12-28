@@ -233,6 +233,25 @@ pub fn find_app_bundle_by_name(name: &str) -> Option<String> {
     None
 }
 
+/// Letters of a program's name that the list of processes keeps.
+const PROCESS_NAME: usize = 23;
+
+/// Like `find_app_bundle_by_name`, for a name from the list of processes, which
+/// cuts off long ones. A cut name only counts if it fits a single app.
+pub fn find_app_bundle_by_process_name(name: &str) -> Option<String> {
+    let exact = find_app_bundle_by_name(name);
+    if exact.is_some() || name.len() < PROCESS_NAME {
+        return exact;
+    }
+    let mut fitting = collect_app_bundles().into_iter().filter(|path| {
+        path.rsplit('/').next().and_then(|folder| folder.strip_suffix(".app"))
+            .and_then(|stem| stem.get(..name.len()))
+            .is_some_and(|start| start.eq_ignore_ascii_case(name))
+    });
+    let first = fitting.next()?;
+    fitting.next().is_none().then_some(first)
+}
+
 /// Read the display name from a .app bundle's Info.conf.
 /// Falls back to the folder name minus ".app" if Info.conf is missing or has no `name=` key.
 pub fn app_bundle_name(bundle_path: &str) -> String {

@@ -19,6 +19,7 @@ mod world;
 use block::*;
 use math::*;
 use physics::craft::Refusal;
+use physics::hull;
 use physics::layer::Halt;
 use physics::rail::{self, ends, shape, Spot};
 use physics::train::{Call, Rails, Use};
@@ -427,4 +428,69 @@ fn the_line_to_the_north_is_followed_from_mark_to_mark() {
         // The line to the east is not mistaken for it.
         assert_eq!((0..60).find_map(|_| rail::Inspector::default().go(&w, 40_000)), Some(0));
     }
+}
+
+/// Somebody walks, and vehicles do with them what they do in the game.
+fn walk(y: &Yard, feet: V3, speed: V3, steps: usize) -> V3 {
+    (0..steps).fold(feet, |p, _| add(p, scale(add(speed, hull::meet(&y.r.seen, p, DT).shove), DT)))
+}
+
+#[test]
+fn nobody_walks_through_a_vehicle() {
+    let mut y = Yard::new();
+    y.line(10, -10);
+    for kind in [LOCO, COACH, HOPPER] {
+        let id = y.car(kind, [0, Y, 0]).unwrap();
+        let [x, h, z] = y.r.seen[0].pos;
+        for side in [-1.0, 1.0] {
+            let end = walk(&y, [x + side * 3.0, h, z], [-side * 5.0, 0.0, 0.0], 120);
+            assert!((end[0] - x) * side > 0.65, "{kind} {end:?}");
+            // Along it one goes on.
+            let end = walk(&y, [x + side * 0.9, h, z + 1.2], [-side, 0.0, -4.0], 36);
+            assert!((end[0] - x) * side > 0.65 && end[2] < z - 1.1, "{kind} {end:?}");
+        }
+        assert_eq!(hull::meet(&y.r.seen, [x + 1.0, h, z], DT), hull::Contact::default());
+        // Built around somebody, it lets them go.
+        assert_eq!(hull::meet(&y.r.seen, [x, h, z], DT).shove, [0.0; 3]);
+        y.r.take(id);
+        y.r.step(&mut y.w, |_| true, DT);
+    }
+}
+
+#[test]
+fn a_moving_vehicle_pushes_aside_and_its_top_takes_along() {
+    let mut y = Yard::new();
+    y.line(10, -10);
+    y.car(COACH, [0, Y, 0]).unwrap();
+    y.r.seen[0].speed = 6.0;
+    let [x, h, z] = y.r.seen[0].pos;
+    let shove = hull::meet(&y.r.seen, [x + 0.2, h, z - 1.0], DT).shove;
+    assert!(shove[0] > 1.0 && shove[2].abs() < 0.01, "{shove:?}");
+    let (top, way) = hull::meet(&y.r.seen, [x, h + 1.95, z], DT).floor.unwrap();
+    assert!((top - h - 1.94).abs() < 0.02 && (way[2] + 6.0).abs() < 0.01, "{top} {way:?}");
+}
+
+#[test]
+fn who_gets_off_stands_beside_the_vehicle() {
+    let mut y = Yard::new();
+    y.line(10, -10);
+    y.car(COACH, [0, Y, 0]).unwrap();
+    let car = y.r.seen[0].clone();
+    let off = |y: &Yard| hull::alight(&y.w, &y.r.seen, car.point([0.18, 0.02, 0.45]));
+    let at = off(&y);
+    assert!((at[0] - car.pos[0]).abs() > 0.8 && at[1] < car.pos[1] + 0.3, "{at:?}");
+    // On the platform, if there is one.
+    for z in -4..=4 {
+        y.w.set_block(-1, Y, z, STONE);
+        y.w.set_block(-2, Y, z, STONE);
+    }
+    let at = off(&y);
+    assert!(at[0] < car.pos[0] - 0.8 && at[1] >= (Y + 1) as f32 - 0.05, "{at:?}");
+    // On a narrow bridge nobody falls down.
+    for (x, z) in (-30..=30).flat_map(|x| (-40..=40).map(move |z| (x, z))).filter(|p| p.0 != 0) {
+        (Y - 1..=Y).for_each(|h| y.w.set_block(x, h, z, AIR));
+        (Y - 6..Y).for_each(|h| y.w.set_block(x, h, z, AIR));
+    }
+    let at = off(&y);
+    assert!((at[0] - car.pos[0]).abs() < 0.3, "{at:?}");
 }

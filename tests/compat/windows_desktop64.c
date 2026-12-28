@@ -126,6 +126,18 @@ static U management(void) {
     row = NULL;
     if (CALL(rows, 4, int, U, void **, U *)(rows, -1, 1, &row, &got) != 1 || got) return 27; // WBEM_S_FALSE at the end
     CALL(rows, 2)(rows);
+    // Unity reads the maker of the graphics card from here without a check.
+    if (query(services, L"SELECT * FROM Win32_VideoController", &rows) || !rows) return 34;
+    if (CALL(rows, 4, int, U, void **, U *)(rows, -1, 1, &row, &got) || got != 1 || !row) return 35;
+    v = (Variant){0};
+    if (CALL(row, 4, const W *, int, Variant *, int *, int *)(row, L"PNPDeviceID", 0, &v, NULL, NULL) || v.type != 8 ||
+        !v.text) return 36;
+    static const W place[] = L"PCI\\VEN_";
+    for (U i = 0; place[i]; ++i) if (v.text[i] != place[i]) return 37;
+    SysFreeString(v.text);
+    CALL(row, 2)(row);
+    CALL(rows, 2)(rows);
+    row = rows = NULL;
     // The namespace of the drivers has the firmware tables and nothing else.
     if (connect(locator, L"ROOT\\WMI", &drivers) || !drivers) return 28;
     if (query(drivers, L"SELECT * FROM MSSMBios_RawSMBiosTables", &rows) || !rows) return 31;

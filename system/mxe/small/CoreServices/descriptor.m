@@ -31,3 +31,13 @@ OSErr AEGetDescData(const Descriptor *d, void *to, long room) {
   if (length) memcpy(to, *d->data, length < room ? length : room);
   return 0;
 }
+
+// Events between programs do not come here, and none can be sent. The handlers
+// for them may be there; what the desktop opens reaches a program through AppKit.
+enum { NOT_HANDLED = -1708, NOT_FOUND = -1701 };
+OSErr AEInstallEventHandler(uint32_t kind, uint32_t id, void *f, void *x, Boolean system) { return f ? 0 : WRONG; }
+OSErr AERemoveEventHandler(uint32_t kind, uint32_t id, void *f, Boolean system) { return 0; }
+OSStatus AEProcessEvent(void *e) { return NOT_HANDLED; }
+OSErr AECreateAppleEvent(uint32_t kind, uint32_t id, const Descriptor *to, int16_t back, int32_t number, Descriptor *out) { if (out) *out = (Descriptor){'null', NULL}; return NOT_HANDLED; }
+OSErr AEPutParamDesc(Descriptor *e, uint32_t key, const Descriptor *d) { return NOT_HANDLED; }
+OSErr AEGetParamDesc(const Descriptor *e, uint32_t key, uint32_t kind, Descriptor *out) { if (out) *out = (Descriptor){'null', NULL}; return NOT_FOUND; }

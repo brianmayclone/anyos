@@ -1,4 +1,5 @@
 // NSFileManager, folders by their purpose, and properties of files.
+#include <dlfcn.h>
 #import "../private.h"
 #import <Foundation/NSFiles.h>
 #include <dirent.h>
@@ -20,8 +21,8 @@ NSFileAttributeType const NSFileTypeDirectory = @"NSFileTypeDirectory", NSFileTy
     NSFileTypeBlockSpecial = @"NSFileTypeBlockSpecial", NSFileTypeUnknown = @"NSFileTypeUnknown";
 #define KEY(name) NSURLResourceKey const NSURL##name = @"NSURL" #name;
 KEY(NameKey) KEY(LocalizedNameKey) KEY(IsRegularFileKey) KEY(IsDirectoryKey) KEY(IsSymbolicLinkKey) KEY(IsAliasFileKey) KEY(IsVolumeKey) KEY(IsPackageKey) KEY(IsApplicationKey) KEY(IsHiddenKey) KEY(IsReadableKey) KEY(IsWritableKey) KEY(IsExecutableKey) KEY(CreationDateKey) KEY(ContentAccessDateKey)
-KEY(ContentModificationDateKey) KEY(AttributeModificationDateKey) KEY(LinkCountKey) KEY(TypeIdentifierKey) KEY(FileSizeKey) KEY(TotalFileSizeKey) KEY(FileAllocatedSizeKey) KEY(TotalFileAllocatedSizeKey) KEY(FileResourceTypeKey) KEY(IsExcludedFromBackupKey)
-KEY(QuarantinePropertiesKey) KEY(VolumeTotalCapacityKey) KEY(VolumeAvailableCapacityKey) KEY(VolumeNameKey) KEY(VolumeIsReadOnlyKey)
+KEY(ContentModificationDateKey) KEY(AttributeModificationDateKey) KEY(LinkCountKey) KEY(TypeIdentifierKey) KEY(ContentTypeKey) KEY(FileSizeKey) KEY(TotalFileSizeKey) KEY(FileAllocatedSizeKey) KEY(TotalFileAllocatedSizeKey) KEY(FileResourceTypeKey) KEY(IsExcludedFromBackupKey)
+KEY(QuarantinePropertiesKey) KEY(VolumeTotalCapacityKey) KEY(VolumeAvailableCapacityKey) KEY(VolumeAvailableCapacityForImportantUsageKey) KEY(VolumeAvailableCapacityForOpportunisticUsageKey) KEY(VolumeNameKey) KEY(VolumeIsReadOnlyKey)
 NSURLResourceKey const NSURLParentDirectoryURLKey = @"NSURLParentDirectoryURLKey", NSURLVolumeURLKey = @"NSURLVolumeURLKey", NSURLPathKey = @"_NSURLPathKey";
 #define TYPE(name) NSURLFileResourceType const NSURLFileResourceType##name = @"NSURLFileResourceType" #name;
 TYPE(Regular) TYPE(Directory) TYPE(SymbolicLink) TYPE(NamedPipe) TYPE(CharacterSpecial) TYPE(BlockSpecial) TYPE(Socket) TYPE(Unknown)
@@ -272,6 +273,15 @@ static BOOL is_free(NSString *b, NSError **e) { struct stat s; if (lstat(PATH(b)
 
 // ---- Properties of a URL. Nothing is remembered: each call asks the file.
 
+// The kind of a file as UniformTypeIdentifiers knows it, which lies above this library.
+@interface NSObject (MXETypes) + (id)typeWithIdentifier:(NSString *)n; + (id)typeWithFilenameExtension:(NSString *)x; - (NSString *)identifier; @end
+static id type_of(NSString *name, mode_t m) {
+  Class c = NSClassFromString(@"UTType");
+  if (!c && dlopen("/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers", RTLD_LAZY)) c = NSClassFromString(@"UTType");
+  const BOOL folder = S_ISDIR(m), whole = folder && is_package(name);
+  id t = S_ISLNK(m) || (folder && !whole) ? nil : [c typeWithFilenameExtension:[name pathExtension]];
+  return t ? t : [c typeWithIdentifier:S_ISLNK(m) ? @"public.symlink" : whole ? @"com.apple.package" : folder ? @"public.folder" : @"public.data"];
+}
 static id property(NSURL *u, NSString *k, const struct stat *s) {
   NSString *p = [u path], *n = [p lastPathComponent]; mode_t m = s->st_mode;
 #define IS(name) [k isEqualToString:NSURL##name]
@@ -294,6 +304,8 @@ static id property(NSURL *u, NSString *k, const struct stat *s) {
   if (IS(AttributeModificationDateKey)) return date(s->st_ctimespec);
   if (IS(LinkCountKey)) return big(s->st_nlink);
   if (IS(PathKey)) return p;
+  if (IS(ContentTypeKey)) return type_of(n, m);
+  if (IS(TypeIdentifierKey)) return [type_of(n, m) identifier];
   if (IS(ParentDirectoryURLKey)) return [p isEqualToString:@"/"] ? nil : [u URLByDeletingLastPathComponent];
   if (IS(FileSizeKey) || IS(TotalFileSizeKey)) return S_ISDIR(m) ? nil : big((unsigned long long)s->st_size);
   if (IS(FileAllocatedSizeKey) || IS(TotalFileAllocatedSizeKey)) return S_ISDIR(m) ? nil : big((unsigned long long)s->st_blocks * 512);
@@ -307,7 +319,7 @@ static id property(NSURL *u, NSString *k, const struct stat *s) {
     if (IS(VolumeURLKey)) return [NSURL fileURLWithPath:[NSString stringWithUTF8String:f.f_mntonname] isDirectory:YES];
     if (IS(VolumeNameKey)) return [[NSString stringWithUTF8String:f.f_mntonname] lastPathComponent];
     if (IS(VolumeTotalCapacityKey)) return big(f.f_blocks * f.f_bsize);
-    if (IS(VolumeAvailableCapacityKey)) return big(f.f_bavail * f.f_bsize);
+    if (IS(VolumeAvailableCapacityKey) || IS(VolumeAvailableCapacityForImportantUsageKey) || IS(VolumeAvailableCapacityForOpportunisticUsageKey)) return big(f.f_bavail * f.f_bsize);
     if ([k isEqual:@"NSURLVolumeLocalizedNameKey"]) return !strcmp(f.f_mntonname, "/") ? @"anyOS" : [[NSString stringWithUTF8String:f.f_mntonname] lastPathComponent];
     if ([k isEqual:@"NSURLVolumeSupportsCaseSensitiveNamesKey"] || [k isEqual:@"NSURLVolumeIsLocalKey"] || [k isEqual:@"NSURLVolumeIsBrowsableKey"] || [k isEqual:@"NSURLVolumeIsInternalKey"]) return flag(YES);
     if ([k isEqual:@"NSURLVolumeIsRemovableKey"] || [k isEqual:@"NSURLVolumeIsEjectableKey"]) return flag(NO);

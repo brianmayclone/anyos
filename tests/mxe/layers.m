@@ -54,6 +54,10 @@ static void shared(void) {
   CHECK(IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @0, (id)kIOSurfaceHeight: @4}) == NULL); CHECK(IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfaceBytesPerRow: @100}) == NULL); CHECK(IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfaceAllocSize: @1}) == NULL);
   IOSurfaceRef s = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA')}); CHECK(s && IOSurfaceGetWidth(s) == 40 && IOSurfaceGetBytesPerRow(s) == 192);
   CHECK(IOSurfaceGetPixelFormat(s) == 'BGRA');
+  // A picture of a film: white above, black below.
+  IOSurfaceRef film = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfacePixelFormat: @((uint32_t)'420v'), (id)kIOSurfacePlaneInfo: @[@{(id)kIOSurfacePlaneWidth: @40, (id)kIOSurfacePlaneHeight: @40}, @{(id)kIOSurfacePlaneWidth: @20, (id)kIOSurfacePlaneHeight: @20, (id)kIOSurfacePlaneBytesPerElement: @2}]}); CHECK(film);
+  size_t wide = IOSurfaceGetBytesPerRowOfPlane(film, 0); memset(IOSurfaceGetBaseAddressOfPlane(film, 0), 235, wide * 20); memset((char *)IOSurfaceGetBaseAddressOfPlane(film, 0) + wide * 20, 16, wide * 20); memset(IOSurfaceGetBaseAddressOfPlane(film, 1), 128, IOSurfaceGetBytesPerRowOfPlane(film, 1) * 20);
+  CALayer *shown = [CALayer layer]; shown.frame = CGRectMake(0, 0, 40, 40); shown.contents = (__bridge id)film; draw(shown); PIXEL(5, 5, 0xffffffff); PIXEL(5, 35, 0xff000000); CFRelease(film);
   uint32_t seed = 0, now = 0; IOSurfaceLock(s, 0, &seed); uint8_t *m = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (int y = 0; y < 40; y++) for (int x = 0; x < 40; x++) ((uint32_t *)(m + y * row))[x] = y < 20 ? 0xffff0000 : 0xff00ff00; IOSurfaceUnlock(s, 0, &now); CHECK(now != seed);
   IOSurfaceIncrementUseCount(s); CHECK(IOSurfaceIsInUse(s)); IOSurfaceDecrementUseCount(s); CHECK(!IOSurfaceIsInUse(s)); IOSurfaceSetValue(s, CFSTR("a"), CFSTR("b")); CFTypeRef v = IOSurfaceCopyValue(s, CFSTR("a")); CHECK(v && CFEqual(v, CFSTR("b"))); CFRelease(v);
   CALayer *l = [CALayer layer]; l.frame = CGRectMake(0, 0, 40, 40); l.contents = (__bridge id)s; draw(l); PIXEL(5, 5, 0xffff0000); PIXEL(5, 35, 0xff00ff00); l.geometryFlipped = YES; draw(l); PIXEL(5, 5, 0xffff0000); PIXEL(5, 35, 0xff00ff00);
@@ -73,4 +77,52 @@ static void views(void) {
   NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(5, 5, 30, 20)]; CHECK(v.layer == nil); v.wantsLayer = YES; CALayer *l = v.layer; CHECK(l && l.delegate == (id)v && CGSizeEqualToSize(l.bounds.size, CGSizeMake(30, 20))); [v setFrameSize:NSMakeSize(12, 13)]; CHECK(CGSizeEqualToSize(l.bounds.size, CGSizeMake(12, 13)));
   Filled *f = [[Filled alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; w.contentView = f; CHECK(f.layer.geometryFlipped); [f.layer layoutIfNeeded]; int n = f.displays; [f setNeedsDisplay:YES]; [f.layer displayIfNeeded]; CHECK(f.displays == n + 1);
 }
-int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }
+// Qt sets the scale of its layer only when AppKit tells of it: once the view is in a window.
+@interface Scaled : NSView { @public int told; }
+@end
+@implementation Scaled
+- (void)viewDidChangeBackingProperties { told += self.window != nil; self.layer.contentsScale = self.window.backingScaleFactor; }
+@end
+static void scaled(void) {
+  Scaled *v = [[Scaled alloc] initWithFrame:NSMakeRect(0, 0, 20, 10)]; v.wantsLayer = YES; v.layer.contentsScale = 0; NSView *over = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)]; [over addSubview:v]; CHECK(v->told == 0);
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; [w.contentView addSubview:over]; CHECK(v->told == 1 && v.layer.contentsScale == w.backingScaleFactor);
+  [over removeFromSuperview]; CHECK(v->told == 1); [w close];
+}
+// Programs such as Zed draw when the screen shows the next picture.
+@interface Pictures : NSObject { @public int seen; CADisplayLink *last; }
+@end
+@implementation Pictures
+- (void)next:(CADisplayLink *)l { seen++; last = l; }
+@end
+static void pictures(void) {
+  Pictures *p = [Pictures new]; NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; CADisplayLink *l = [v displayLinkWithTarget:p selector:@selector(next:)]; void (^turn)(double) = ^(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; };
+  [l addToRunLoop:NSRunLoop.currentRunLoop forMode:NSDefaultRunLoopMode]; turn(.5); CHECK(p->seen >= 10 && p->seen <= 32 && p->last == l); CHECK(l.timestamp > 0 && l.targetTimestamp > l.timestamp && fabs(l.duration - 1.0 / 60) < 1e-6);
+  l.paused = YES; int n = p->seen; turn(.1); CHECK(p->seen == n); l.paused = NO; turn(.2); CHECK(p->seen > n); [l invalidate]; n = p->seen; turn(.1); CHECK(p->seen == n);
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; NSWindowTabGroup *g = w.tabGroup; CHECK(g && g == w.tabGroup && g.windows.count == 1 && g.selectedWindow == w && !g.tabBarVisible && !w.tabbedWindows); [w close];
+  NSMenuItem *i = [NSMenuItem new]; CHECK(i.allowsAutomaticKeyEquivalentLocalization); i.allowsAutomaticKeyEquivalentLocalization = NO; CHECK(!i.allowsAutomaticKeyEquivalentLocalization && i.allowsAutomaticKeyEquivalentMirroring);
+}
+static int ink(CALayer *l, int from, int to) { // columns with something in them
+  const int w = l.bounds.size.width, h = l.bounds.size.height; uint8_t *px = calloc(w * h, 4); CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(px, w, h, 8, w * 4, s, kCGImageAlphaPremultipliedLast); [l drawInContext:c]; int n = 0;
+  for (int x = from; x < to; x++) for (int y = 0; y < h; y++) if (px[(y * w + x) * 4 + 3]) { n++; break; } CGContextRelease(c); CGColorSpaceRelease(s); free(px); return n; }
+static void kinds(void) {
+  CATextLayer *t = [CATextLayer layer]; t.bounds = CGRectMake(0, 0, 200, 40); CHECK(t.fontSize == 36 && !t.wrapped && [t.alignmentMode isEqual:kCAAlignmentNatural]); CHECK(ink(t, 0, 200) == 0); t.string = @"HH"; t.fontSize = 20;
+  const int left = ink(t, 0, 60); CHECK(left > 10 && !ink(t, 100, 200)); t.alignmentMode = kCAAlignmentRight; CHECK(ink(t, 140, 200) > 10 && !ink(t, 0, 100)); t.string = @"HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH"; t.truncationMode = kCATruncationEnd; CHECK(ink(t, 0, 200) > 120);
+  CATransformLayer *place = [CATransformLayer layer]; place.contents = @"no"; CHECK(!place.contents);
+  NSTabViewController *c = [NSTabViewController new]; NSViewController *a = [NSViewController new], *b = [NSViewController new]; a.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; b.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; a.title = @"One"; b.title = @"Two";
+  [c addChildViewController:a]; [c addTabViewItem:[NSTabViewItem tabViewItemWithViewController:b]]; CHECK(c.tabViewItems.count == 2 && c.childViewControllers.count == 2 && c.selectedTabViewItemIndex == 0 && a.view.superview == c.view); c.selectedTabViewItemIndex = 1; CHECK(b.view.superview == c.view && !a.view.superview && [c.title isEqual:@"Two"] && [c.tabViewItems[0].label isEqual:@"One"]);
+  [c removeChildViewControllerAtIndex:0]; CHECK(c.tabViewItems.count == 1 && !a.parentViewController);
+  NSScrubber *s = [[NSScrubber alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)]; [s registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"t"]; NSScrubberTextItemView *v = [s makeItemWithIdentifier:@"t" owner:nil]; v.title = @"x"; CHECK([v.title isEqual:@"x"] && s.selectedIndex == -1 && s.scrubberLayout.scrubber == s);
+}
+// Chromium learns this way when its picture has been shown.
+@interface CATransaction : NSObject
++ (void)addCommitHandler:(void (^)(void))f forPhase:(int)p;
+@end
+static void phases(void) {
+  NSMutableString *order = [NSMutableString string]; __block BOOL again = NO;
+  [CATransaction addCommitHandler:^{ [order appendString:@"after "]; [CATransaction addCommitHandler:^{ again = YES; } forPhase:2]; } forPhase:2];
+  [CATransaction addCommitHandler:^{ [order appendString:@"layout "]; } forPhase:0]; [CATransaction addCommitHandler:^{ [order appendString:@"commit "]; } forPhase:1];
+  CHECK(!order.length);
+  for (int i = 0; i < 100 && !again; i++) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+  CHECK([order isEqual:@"layout commit after "]); CHECK(again);
+}
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); scaled(); pictures(); kinds(); phases(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

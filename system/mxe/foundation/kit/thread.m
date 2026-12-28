@@ -70,7 +70,14 @@ NAME
 
 NSNotificationName const NSWillBecomeMultiThreadedNotification = @"NSWillBecomeMultiThreadedNotification", NSDidBecomeSingleThreadedNotification = @"NSDidBecomeSingleThreadedNotification", NSThreadWillExitNotification = @"NSThreadWillExitNotification";
 static pthread_key_t current; static NSThread *first; static BOOL several;
-static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER; // protects `_loop`
+// A message for another thread, and what a source knows: whose messages, in which mode.
+@interface MXEErrand : NSObject { @public void (^work)(void); NSArray *modes; } @end
+@implementation MXEErrand - (void)dealloc { [work release]; [modes release]; [super dealloc]; } @end
+@interface MXEErrands : NSObject { @public NSThread *thread; NSString *mode; } @end
+@implementation MXEErrands - (void)dealloc { [thread release]; [mode release]; [super dealloc]; } @end
+@interface NSThread (Errands) - (void)_errandsIn:(NSString *)mode; @end
+static void errands(void *info) { MXEErrands *of = [(MXEErrands *)info retain]; @try { [of->thread _errandsIn:of->mode]; } @finally { [of release]; } }
+static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER; // protects `_loop`, `_errands` and `_sources`
 enum { NEW, STARTED, RUNNING, DONE };
 @interface NSThread (MXEThread)
 - (void)_run;
@@ -101,7 +108,7 @@ static void ended(void *t) { [(NSThread *)t _end]; [(NSThread *)t release]; }
 - (id)init { if ((self = [super init])) { _stack = 512 << 10; _priority = 0.5; _quality = NSQualityOfServiceDefault; } return self; }
 - (id)initWithTarget:(id)o selector:(SEL)s object:(id)a { if ((self = [self init])) { _target = [o retain]; _selector = s; _argument = [a retain]; } return self; }
 - (id)initWithBlock:(void (^)(void))b { if ((self = [self init])) _block = [b copy]; return self; }
-- (void)dealloc { [_target release]; [_argument release]; [_block release]; [_values release]; [_name release]; [super dealloc]; }
+- (void)dealloc { [_errands release]; [_sources release]; [_target release]; [_argument release]; [_block release]; [_values release]; [_name release]; [super dealloc]; }
 - (NSString *)description { return [NSString stringWithFormat:@"%@{number = %d, name = %@}", [super description], _main ? 1 : 0, _main && !_name ? @"main" : _name]; }
 - (NSMutableDictionary *)threadDictionary { @synchronized(self) { if (!_values) _values = [[NSMutableDictionary alloc] init]; return _values; } }
 - (double)threadPriority { return _priority; }
@@ -128,7 +135,9 @@ static void *enter(void *p) { NSThread *t = p; pthread_setspecific(current, t); 
 }
 - (void)_end {
   @autoreleasepool { [[NSNotificationCenter defaultCenter] postNotificationName:NSThreadWillExitNotification object:self]; }
-  pthread_mutex_lock(&guard); _loop = NULL; pthread_mutex_unlock(&guard); __atomic_store_n(&_state, DONE, __ATOMIC_RELEASE);
+  pthread_mutex_lock(&guard); _loop = NULL; NSArray *left = _errands; NSDictionary *sources = _sources; _errands = nil; _sources = nil; pthread_mutex_unlock(&guard);
+  for (id r in [sources allValues]) CFRunLoopSourceInvalidate((CFRunLoopSourceRef)r);
+  [sources release]; [left release]; __atomic_store_n(&_state, DONE, __ATOMIC_RELEASE);
 }
 - (void)start {
   int was = NEW; if (_main || !__atomic_compare_exchange_n(&_state, &was, STARTED, NO, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) _MXERaise(NSInvalidArgumentException, @"*** -[NSThread start]: attempt to start the thread again");
@@ -137,13 +146,57 @@ static void *enter(void *p) { NSThread *t = p; pthread_setspecific(current, t); 
   [self retain]; int e = pthread_create(&t, &a, enter, self); pthread_attr_destroy(&a);
   if (e) { [self release]; __atomic_store_n(&_state, NEW, __ATOMIC_RELEASE); _MXERaise(NSInternalInconsistencyException, @"*** -[NSThread start]: no thread: error %d", e); }
 }
+// A message for a thread arrives through a source of its run loop, one per mode: running the loop
+// once has to return after it, which a block of the loop does not do. A source goes with its last message.
 - (BOOL)_perform:(void (^)(void))b modes:(NSArray *)modes {
   // A started thread gets its run loop in a moment.
   for (;;) {
-    pthread_mutex_lock(&guard); CFRunLoopRef l = _loop ? (CFRunLoopRef)CFRetain(_loop) : NULL; pthread_mutex_unlock(&guard);
-    if (l) { CFRunLoopPerformBlock(l, (CFTypeRef)modes, b); CFRunLoopWakeUp(l); CFRelease(l); return YES; }
+    pthread_mutex_lock(&guard); CFRunLoopRef l = _loop ? (CFRunLoopRef)CFRetain(_loop) : NULL;
+    if (l) {
+      if (!_errands) { _errands = [[NSMutableArray alloc] init]; _sources = [[NSMutableDictionary alloc] init]; }
+      MXEErrand *e = [[MXEErrand alloc] init]; e->work = [b copy]; e->modes = [modes copy]; [_errands addObject:e]; [e release];
+      for (NSString *m in modes) {
+        CFRunLoopSourceRef r = (CFRunLoopSourceRef)[_sources objectForKey:m];
+        if (!r) {
+          MXEErrands *of = [[MXEErrands alloc] init]; of->thread = [self retain]; of->mode = [m copy];
+          CFRunLoopSourceContext c = {0, of, CFRetain, CFRelease, NULL, NULL, NULL, NULL, NULL, errands};
+          r = CFRunLoopSourceCreate(NULL, 0, &c); [of release];
+          [_sources setObject:(id)r forKey:m]; CFRunLoopAddSource(l, r, (CFStringRef)m); CFRelease(r);
+        }
+        CFRunLoopSourceSignal(r);
+      }
+    }
+    pthread_mutex_unlock(&guard);
+    if (l) { CFRunLoopWakeUp(l); CFRelease(l); return YES; }
     if (__atomic_load_n(&_state, __ATOMIC_ACQUIRE) != STARTED) return NO;
     usleep(100);
+  }
+}
+// The sources of these modes that no message needs any more. The caller holds the lock and releases them without it.
+- (NSArray *)_unneeded:(NSArray *)modes {
+  NSMutableArray *gone = [[NSMutableArray alloc] init];
+  for (NSString *m in modes) {
+    BOOL needed = NO; for (MXEErrand *e in _errands) if ([e->modes containsObject:m]) { needed = YES; break; }
+    id r = [_sources objectForKey:m]; if (!r) continue;
+    // A message may run the loop itself, which then has to see the next ones.
+    if (needed) { CFRunLoopSourceSignal((CFRunLoopSourceRef)r); continue; }
+    [gone addObject:r]; [_sources removeObjectForKey:m];
+  }
+  return gone;
+}
+- (void)_errandsIn:(NSString *)mode {
+  // Messages that arrive meanwhile wait for the next round.
+  pthread_mutex_lock(&guard); NSUInteger most = [_errands count]; pthread_mutex_unlock(&guard);
+  while (most--) {
+    MXEErrand *next = nil; NSArray *gone = nil;
+    pthread_mutex_lock(&guard);
+    for (MXEErrand *e in _errands) if ([e->modes containsObject:mode]) { next = [e retain]; break; }
+    if (next) { [_errands removeObjectIdenticalTo:next]; gone = [self _unneeded:next->modes]; }
+    pthread_mutex_unlock(&guard);
+    if (!next) return;
+    for (id r in gone) CFRunLoopSourceInvalidate((CFRunLoopSourceRef)r);
+    [gone release];
+    @try { next->work(); } @finally { [next release]; }
   }
 }
 @end

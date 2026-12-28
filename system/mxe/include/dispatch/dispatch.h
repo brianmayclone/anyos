@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include <time.h>
+#include <pthread/qos.h>
 #if defined(__OBJC__) && !defined(DISPATCH_PLAIN)
 #include <objc/NSObject.h>
 @protocol OS_dispatch_object <NSObject>

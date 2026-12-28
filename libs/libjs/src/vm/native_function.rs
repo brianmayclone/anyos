@@ -16,6 +16,9 @@ use crate::value::*;
 /// Function.prototype.call(thisArg, ...args)
 pub fn function_call(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let func = vm.current_this.clone();
+    if is_function_prototype(vm, &func) {
+        return JsValue::Undefined;
+    }
     if !func.is_function() {
         return refuse(vm, "call", &func);
     }
@@ -29,9 +32,18 @@ pub fn function_call(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     invoke_with_this(vm, &func, &this_arg, &call_args)
 }
 
+/// %Function.prototype% is a function itself that accepts anything and
+/// returns undefined.
+fn is_function_prototype(vm: &Vm, value: &JsValue) -> bool {
+    matches!(value, JsValue::Object(object) if alloc::rc::Rc::ptr_eq(object, &vm.function_proto))
+}
+
 /// Function.prototype.apply(thisArg, argsArray)
 pub fn function_apply(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let func = vm.current_this.clone();
+    if is_function_prototype(vm, &func) {
+        return JsValue::Undefined;
+    }
     if !func.is_function() {
         return refuse(vm, "apply", &func);
     }
@@ -278,4 +290,23 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
         }
         _ => super::native_proxy::forward(vm, func, this_val.clone(), args),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_prototype_of_functions_can_be_called() {
+    let mut engine = crate::JsEngine::new();
+    let result = engine.eval("[Function.prototype.call(1), Function.prototype.apply(null, [2]), Function.prototype(3), \
+        Function.prototype.call(class {}) === Function.prototype.call({})].join()");
+    assert_eq!(result.to_js_string(), ",,,true");
+}
+
+#[cfg(test)]
+#[test]
+fn a_bound_function_calls_its_own_self() {
+    let mut engine = crate::JsEngine::new();
+    let result = engine.eval("const walk = function step(sign, n) { return n ? sign + step(sign, n - 1) : ''; }.bind(null, '+');\
+        const who = function me() { return [me, arguments.callee]; }, bound = who.bind().bind();\
+        [walk(3), bound()[0] === who, bound()[1] === who].join()");
+    assert_eq!(result.to_js_string(), "+++,true,true");
 }

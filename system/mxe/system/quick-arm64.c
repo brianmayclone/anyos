@@ -101,11 +101,11 @@ int pthread_mutex_unlock(void *at) {
 
 // Values of the thread: TPIDRRO_EL0 points to them, and to the thread itself.
 // As in pthread.rs.
-enum { FIRST_KEY = 256, SLOTS = 768 };
+enum { FIRST_FIXED = 10, SLOTS = 768 };
 INLINE uintptr_t *block(void) { uintptr_t *p; __asm__("mrs %0, TPIDRRO_EL0" : "=r"(p)); return p; }
 void *pthread_self(void) { return block(); }
 void *pthread_getspecific(unsigned long key) { return key < SLOTS ? (void *)block()[key] : 0; }
-int pthread_setspecific(unsigned long key, const void *value) { if (key < FIRST_KEY || key >= SLOTS) return 22; block()[key] = (uintptr_t)value; return 0; }
+int pthread_setspecific(unsigned long key, const void *value) { if (key < FIRST_FIXED || key >= SLOTS) return 22; block()[key] = (uintptr_t)value; return 0; }
 // musl writes 2 behind the mark of macOS when the function has run.
 int pthread_once(void *once, void (*f)(void)) { return __atomic_load_n((int *)once + 2, __ATOMIC_ACQUIRE) == 2 ? 0 : mxe_once(once, f); }
 

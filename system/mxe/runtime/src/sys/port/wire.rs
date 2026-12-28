@@ -10,8 +10,9 @@ use std::sync::Arc;
 const MAGIC: u32 = 0x6d78_6531;
 const HEAD: usize = 24;
 const SLOT: usize = 24;
-/// Larger packets go through a file in memory.
-const DIRECT: usize = 32 << 10;
+/// Larger packets go through a file in memory. The kernel of anyOS takes no
+/// larger ones (`UNIX_PACKET_MAX`).
+const DIRECT: usize = 16 << 10;
 const MOST_DESCRIPTORS: usize = 250;
 const MOST_BYTES: usize = 256 << 20;
 pub const COMPLEX: u32 = 0x8000_0000;
@@ -251,7 +252,7 @@ impl Space {
             THREAD => self.add_thing(Thing::Thread(id as c_int, value as c_int)),
             MEMORY => first.map_or(0, |f| {
                 super::memory_is_elsewhere(&f);
-                self.add_thing(Thing::Memory(super::Memory { file: Arc::new(f), offset: id, size: value }))
+                self.add_thing(Thing::Memory(super::Memory { file: Arc::new(above(f)), offset: id, size: value }))
             }),
             FILE => first.map_or(0, |f| self.add_thing(Thing::File(Arc::new(f)))),
             SEMAPHORE => first.map_or(0, |f| self.add_semaphore(f, value as usize)),
@@ -327,10 +328,12 @@ impl Space {
                         let piece = memory.get(..size)?;
                         memory = &memory[size..];
                         put(m, at, new_memory(piece)?);
+                        put(m, at + 8, OWN);
                     }
                     Part::Rights(at, count, kind) => {
                         let list: Vec<u8> = names.by_ref().take(count).flat_map(|n| n.to_ne_bytes()).collect();
                         put(m, at, new_memory(&list)?);
+                        put(m, at + 8, OWN);
                         put(m, at + 10, arrived(kind) as u8);
                     }
                 }
@@ -367,12 +370,14 @@ impl Space {
     }
 }
 
+/// The mark of memory that goes away with its message, as all does that arrives.
+pub const OWN: u8 = 1;
 /// New memory of the program with these bytes.
 pub unsafe fn new_memory(bytes: &[u8]) -> Option<usize> {
     if bytes.is_empty() {
         return Some(0);
     }
-    let p = libc::mmap(std::ptr::null_mut(), bytes.len(), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+    let p = crate::sys::pages::fresh(bytes.len());
     if p == libc::MAP_FAILED {
         return None;
     }
@@ -381,7 +386,13 @@ pub unsafe fn new_memory(bytes: &[u8]) -> Option<usize> {
 }
 pub fn memory_file(name: &std::ffi::CStr) -> Option<OwnedFd> {
     let fd = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
-    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    (fd >= 0).then(|| above(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+/// On macOS shared memory takes no descriptor. Here it gets one beyond those
+/// that programs expect for their own files, as `select` knows only 1024.
+pub fn above(file: OwnedFd) -> OwnedFd {
+    let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 1024) };
+    if fd >= 0 { unsafe { OwnedFd::from_raw_fd(fd) } } else { file }
 }
 
 pub enum Sent {

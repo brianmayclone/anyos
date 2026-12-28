@@ -1,7 +1,7 @@
 // Interface files. The compact format has four tables: objects, names of
 // keys, values and names of classes. An object is a class and a run of values.
 // Files for older systems are keyed archives, which become the same tables.
-#import "view.h"
+#import "nib.h"
 
 typedef struct { uint32_t type, first, count; } Object;
 typedef struct { uint32_t key; uint8_t kind; union { int64_t n; double d; struct { const uint8_t *at; uint32_t size; } bytes; } v; } Value;
@@ -14,7 +14,7 @@ enum { VALUE_INT8, VALUE_INT16, VALUE_INT32, VALUE_INT64, VALUE_NO, VALUE_YES, V
 - (void)setValue:(id)v forUndefinedKey:(NSString *)k { } - (id)valueForUndefinedKey:(NSString *)k { return nil; }
 @end
 
-@interface MXENib : NSCoder { @public NSData *_data; NSBundle *_bundle; NSString *_table; id _owner; Object *_objects; Value *_values; uint32_t _objectCount, _valueCount, _here; NSMutableDictionary *_keys; NSMutableArray *_classes, *_windows, *_made; id *_ready; uint8_t *_state; NSMutableArray *_kept; }
+@interface MXENib : NSCoder { @public NSData *_data; NSBundle *_bundle; NSString *_table; id _owner; NSDictionary *_outside; Object *_objects; Value *_values; uint32_t _objectCount, _valueCount, _here; NSMutableDictionary *_keys; NSMutableArray *_classes, *_windows, *_made; id *_ready; uint8_t *_state; NSMutableArray *_kept; }
 @end
 @interface NSObject (MXENib)
 - (void)_connect;
@@ -25,7 +25,7 @@ static BOOL debugging(void) { static int d = -1; if (d < 0) d = getenv("MXE_DEBU
 
 @implementation MXENib
 - (id)initWithData:(NSData *)d { if ((self = [super init])) { _data = [d retain]; _keys = [[NSMutableDictionary alloc] init]; _classes = [[NSMutableArray alloc] init]; _windows = [[NSMutableArray alloc] init]; _made = [[NSMutableArray alloc] init]; if (![self _read]) { [self release]; return nil; } } return self; }
-- (void)dealloc { if (_ready) for (uint32_t i = 0; i < _objectCount; i++) [_ready[i] release]; free(_ready); free(_state); free(_objects); free(_values); [_data release]; [_keys release]; [_classes release]; [_windows release]; [_made release]; [_table release]; [_bundle release]; [_kept release]; [super dealloc]; }
+- (void)dealloc { [_outside release]; if (_ready) for (uint32_t i = 0; i < _objectCount; i++) [_ready[i] release]; free(_ready); free(_state); free(_objects); free(_values); [_data release]; [_keys release]; [_classes release]; [_windows release]; [_made release]; [_table release]; [_bundle release]; [_kept release]; [super dealloc]; }
 // Every number of the file is checked, files come from anywhere.
 - (BOOL)_read {
   const uint8_t *b = [_data bytes]; size_t n = [_data length], p; if (n > 8 && !memcmp(b, "bplist00", 8)) return [self _readArchive]; if (n < 50 || memcmp(b, "NIBArchive", 10)) return NO; uint32_t h[8]; for (int i = 0; i < 8; i++) h[i] = word(b, 18 + (size_t)i * 4); for (int i = 0; i < 8; i += 2) if (h[i] > n || h[i + 1] > n) return NO;
@@ -68,7 +68,11 @@ static BOOL is(id v, Class c) { return [v isKindOfClass:c]; }
 - (Value *)_value:(NSString *)k of:(uint32_t)o { NSNumber *i = [_keys objectForKey:k]; if (!i) return NULL; uint32_t key = [i unsignedIntValue]; Value *v = _values + _objects[o].first; for (uint32_t c = _objects[o].count; c--; v++) if (v->key == key) return v; return NULL; }
 - (NSString *)_text:(NSString *)k of:(uint32_t)o { Value *v = [self _value:k of:o]; id s = v && v->kind == VALUE_OBJECT ? [self _object:(uint32_t)v->v.n] : nil; return [s isKindOfClass:[NSString class]] ? s : nil; }
 
-static Class known(NSString *a, NSString *b) { Class c = a ? NSClassFromString(a) : Nil; return c ? c : b ? NSClassFromString(b) : Nil; }
+static Class known(NSString *a, NSString *b) {
+  Class c = a ? NSClassFromString(a) : Nil;
+  if ([b hasPrefix:@"IBNS"]) b = [b substringFromIndex:2];
+  return c ? c : b ? NSClassFromString(b) : Nil;
+}
 - (id)_object:(uint32_t)i {
   if (_state[i]) return _ready[i]; NSString *type = [_classes objectAtIndex:_objects[i].type]; _state[i] = 1; uint32_t before = _here; id made = nil; _here = i;
 #define IS(name) [type isEqual:@name]
@@ -82,6 +86,7 @@ static Class known(NSString *a, NSString *b) { Class c = a ? NSClassFromString(a
   else if (IS("NSCustomObject")) { NSString *n = [self _text:@"NSClassName" of:i]; Class c = known(n, nil); if ([n isEqual:@"FirstResponder"]) made = nil; else if ([c isSubclassOfClass:[NSApplication class]]) made = [[NSApplication sharedApplication] retain]; else { if (!c && debugging()) NSLog(@"interface file: no class %@", n); made = [[c ? c : [MXEUnknown class] alloc] init]; [_made addObject:made]; } }
   else if (IS("NSCustomView")) { Class c = known([self _text:@"NSClassName" of:i], @"NSView"); NSSize s = [self decodeSizeForKey:@"NSFrameSize"]; NSRect r = [self containsValueForKey:@"NSFrame"] ? [self decodeRectForKey:@"NSFrame"] : NSMakeRect(0, 0, s.width, s.height); made = [[c alloc] initWithFrame:r]; _ready[i] = made; [made _nib:self]; [_made addObject:made]; }
   else if (IS("NSCustomResource") && [[self _text:@"NSClassName" of:i] isEqual:@"NSImage"]) { NSString *n = [self _text:@"NSResourceName" of:i]; made = [[[self _text:@"NSCatalogName" of:i] isEqual:@"system"] ? [NSImage imageWithSystemSymbolName:n accessibilityDescription:nil] : [NSImage imageNamed:n] retain]; }
+  else if (IS("NSNibExternalObjectPlaceholder")) { NSString *n = [self _text:@"NSExternalObjectPlaceholderIdentifier" of:i]; made = n ? [[_outside objectForKey:n] retain] : nil; }
   else if (IS("NSCustomResource") || IS("NSButtonImageSource") || IS("IBClassReference")) made = nil;
   else {
     NSString *n = type; Class c = IS("NSClassSwapper") ? known([self _text:@"NSClassName" of:i], [self _text:@"NSOriginalClassName" of:i]) : known(type, nil); if (!c) { if (debugging()) NSLog(@"interface file: no class %@", n); c = [self _value:@"NSvFlags" of:i] ? [NSView class] : [MXEUnknown class]; }
@@ -174,6 +179,7 @@ static int64_t whole(Value *v) { return !v || v->kind == VALUE_BYTES || v->kind 
 @implementation NSObject (NSNibAwaking)
 - (void)awakeFromNib { }
 @end
+int nibs_loading;
 @implementation NSNib { NSData *_data; NSBundle *_bundle; NSString *_name; }
 - (id)initWithNibData:(NSData *)d bundle:(NSBundle *)b { if ((self = [super init])) { _data = [d retain]; _bundle = [b ? b : [NSBundle mainBundle] retain]; } return self; }
 - (id)initWithNibNamed:(NSString *)n bundle:(NSBundle *)b {
@@ -182,7 +188,9 @@ static int64_t whole(Value *v) { return !v || v->kind == VALUE_BYTES || v->kind 
 }
 - (id)initWithCoder:(NSCoder *)c { return [self initWithNibData:[c decodeObjectForKey:@"NSNibFileData"] bundle:nil]; } - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_data forKey:@"NSNibFileData"]; }
 - (void)dealloc { [_data release]; [_bundle release]; [_name release]; [super dealloc]; }
-- (BOOL)instantiateWithOwner:(id)o topLevelObjects:(NSArray **)t { @autoreleasepool { MXENib *n = [[[MXENib alloc] initWithData:_data] autorelease]; if (!n) { NSLog(@"The interface file %@ has a format that MXE cannot read.", _name); return NO; } n->_owner = o; n->_bundle = [_bundle retain]; n->_table = [_name copy]; NSArray *top = nil; BOOL r = [n _build:t ? &top : NULL]; [top retain]; if (t) *t = top; } if (t) [*t autorelease]; return YES; }
+- (BOOL)instantiateWithOwner:(id)o topLevelObjects:(NSArray **)t { return [self _instantiateWithOwner:o objects:t outside:nil]; }
+- (BOOL)_instantiateWithOwner:(id)o objects:(NSArray **)t outside:(NSDictionary *)outside { nibs_loading++; @try { return [self _instantiate:o objects:t outside:outside]; } @finally { if (!--nibs_loading) menu_changed(); } }
+- (BOOL)_instantiate:(id)o objects:(NSArray **)t outside:(NSDictionary *)outside { @autoreleasepool { MXENib *n = [[[MXENib alloc] initWithData:_data] autorelease]; if (!n) { NSLog(@"The interface file %@ has a format that MXE cannot read.", _name); return NO; } n->_owner = o; n->_outside = [outside retain]; n->_bundle = [_bundle retain]; n->_table = [_name copy]; NSArray *top = nil; BOOL r = [n _build:t ? &top : NULL]; [top retain]; if (t) *t = top; } if (t) [*t autorelease]; return YES; }
 - (BOOL)instantiateNibWithOwner:(id)o topLevelObjects:(NSArray **)t { return [self instantiateWithOwner:o topLevelObjects:t]; }
 @end
 @implementation NSBundle (NSNibLoading)
@@ -196,12 +204,26 @@ static char controller_key;
 - (NSWindowController *)windowController { return objc_getAssociatedObject(self, &controller_key); }
 - (void)setWindowController:(NSWindowController *)c { objc_setAssociatedObject(self, &controller_key, c, OBJC_ASSOCIATION_ASSIGN); }
 @end
-@implementation NSWindowController { NSWindow *_window; NSString *_nib; id _owner, _document; BOOL _loaded; }
+@implementation NSWindowController { NSWindow *_window; NSViewController *_content; NSString *_nib; id _owner, _document; BOOL _loaded; }
 - (id)initWithWindow:(NSWindow *)w { if ((self = [super init])) { _loaded = w != nil; _owner = self; if (w) [self setWindow:w]; } return self; } - (id)init { return [self initWithWindow:nil]; }
+- (id)initWithCoder:(NSCoder *)c {
+  if (!(self = [super initWithCoder:c])) return nil;
+  _owner = self;
+  NSWindow *w = [c decodeObjectForKey:@"IBWindowTemplate"];
+  if (!w) return self;
+  [self setWindow:w];
+  _content = [[c decodeObjectForKey:@"IBWindowTemplateContentViewController"] retain];
+  return self;
+}
+// The view of the content is loaded only now, as its controller has all outlets.
+- (void)_settle {
+  if (_content && ![_window contentViewController]) [_window setContentViewController:_content];
+  [_content release]; _content = nil;
+}
 - (id)initWithWindowNibName:(NSString *)n owner:(id)o { if ((self = [self initWithWindow:nil])) { _nib = [n copy]; _owner = o; } return self; } - (id)initWithWindowNibName:(NSString *)n { return [self initWithWindowNibName:n owner:self]; }
-- (void)dealloc { if ([_window nextResponder] == self) [_window setNextResponder:nil]; if ([_window windowController] == self) [_window setWindowController:nil]; [_window release]; [_nib release]; [super dealloc]; }
+- (void)dealloc { if ([_window nextResponder] == self) [_window setNextResponder:nil]; if ([_window windowController] == self) [_window setWindowController:nil]; [_window release]; [_nib release]; [_content release]; [super dealloc]; }
 - (NSString *)windowNibName { return _nib; } - (id)document { return _document; } - (void)setDocument:(id)d { _document = d; } - (BOOL)isWindowLoaded { return _loaded; }
 - (void)windowWillLoad { } - (void)windowDidLoad { } - (void)loadWindow { _loaded = YES; NSNib *n = [[[NSNib alloc] initWithNibNamed:_nib bundle:[NSBundle bundleForClass:[_owner class]]] autorelease]; if (!n) n = [[[NSNib alloc] initWithNibNamed:_nib bundle:nil] autorelease]; [n instantiateWithOwner:_owner topLevelObjects:NULL]; }
-- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
+- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; if (w) _loaded = YES; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
 - (void)showWindow:(id)s { [[self window] makeKeyAndOrderFront:s]; } - (void)close { [_window close]; }
 @end

@@ -52,6 +52,16 @@ EXPORT int GetVersionExW(unsigned *info) {
   return 0;
 }
 
+// The build number carries the mark of a release build.
+EXPORT void RtlGetNtVersionNumbers(unsigned *major, unsigned *minor, unsigned *build) {
+  unsigned info[69] = {sizeof info};
+  if (!GetVersionExW(info))
+    return;
+  if (major) *major = info[1];
+  if (minor) *minor = info[2];
+  if (build) *build = info[3] | 0xf0000000u;
+}
+
 // SHLWAPI ordinal 437 reports the existing Win64 NT compatibility level.
 // WXE has no Windows edition, Windows domain membership or terminal server.
 EXPORT int IsOS(unsigned feature) {

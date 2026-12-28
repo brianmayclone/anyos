@@ -8,6 +8,8 @@
   NSEventType _type; NSEventModifierFlags _flags; NSTimeInterval _time; NSWindow *_window; NSInteger _number, _clicks, _button, _one, _two; NSTrackingArea *_area; NSPoint _at; CGFloat _dx, _dy; NSString *_text, *_plain; BOOL _again; unsigned short _code; short _subtype; NSView *_view;
 }
 - (void)_control;
+// Nothing once they are gone.
+- (NSView *)_view; - (void)_setWindow:(NSWindow *)w view:(NSView *)v;
 + (NSEvent *)_watched:(NSEvent *)e;
 @end
 @interface NSResponder () { @public NSResponder *_next; }
@@ -80,6 +82,9 @@ PRIVATE NSMutableArray *open_windows(void); // all windows, not retained
 PRIVATE void redraw_later(void);
 PRIVATE void cell_follows(NSControl *o, id value);
 PRIVATE void control_paint(NSRect r, int kind, int value, int look, uint32_t color, BOOL upright); // into the current context
+PRIVATE NSAttributedString *with_defaults(NSAttributedString *s, NSDictionary *style);
+@interface NSButton (Titled) - (NSAttributedString *)_ownTitle; @end // nil without a look of its own
+PRIVATE NSColor *colour_of(id text); // nil for the usual one
 @interface NSCell (Parts)
 - (nullable NSControl *)_owner; - (int)_look; - (int)_sort; - (BOOL)_edged; - (nullable NSButton *)_button;
 @end
@@ -88,6 +93,7 @@ PRIVATE void control_paint(NSRect r, int kind, int value, int look, uint32_t col
 @end
 PRIVATE BOOL own(NSView *v, SEL s, Class base); // whether a subclass has its own method
 PRIVATE void menu_changed(void);
+PRIVATE extern int nibs_loading;  // interface files that are being read
 PRIVATE void popups_follow(void); // after changes of their menus
 PRIVATE NSEventModifierFlags modifiers(int m);
 PRIVATE void control_set(NSView *v, int what, int64_t value);
@@ -100,7 +106,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 @interface NSMenu (Nib)
 - (BOOL)_isMain;
 @end
-@interface NSControl () { @public __weak id _target; id _value; SEL _action; BOOL _disabled, _continuous, _refuses; NSFont *_font; NSTextAlignment _alignment; NSUInteger _size; }
+@interface NSControl () { @public __weak id _target; id _value; SEL _action; BOOL _disabled, _continuous, _refuses; NSFont *_font; NSFormatter *_formatter; NSTextAlignment _alignment; NSUInteger _size; }
 - (CGFloat)_tall; // the height for the size of the control
 - (int)_part; // the control, unless the subclass draws by itself
 - (void)_type;
@@ -144,6 +150,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 @end
 void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y); // from the upper left corner of the window without its title, negative: at the pointer
 void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p); // in coordinates of the window
+void popup_wait(NSMenu *m, NSWindow *w, NSPoint p); // the same, and returns when the menu is gone
 @interface NSTableView (Rows)
 - (void)_decide; // grid or views
 - (void)_fill;
@@ -163,4 +170,5 @@ void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p); // in coordinates
 // Before and after the views of a tree come into sight or leave it (viewcontroller.m).
 void controllers_will_show(NSView *v, BOOL y);
 void controllers_did_show(NSView *v, BOOL y);
+NSView *frame_of_content(NSView *v); // what lies around the content of a window, nil for other views
 @interface NSWindow (MXEGestures) - (void)_gestures:(NSEvent *)e; @end

@@ -359,3 +359,8 @@ static NSPredicate *parse(NSString *f, va_list *v, NSArray *a) { Parser p = {f, 
 @implementation NSMutableSet (NSPredicateSupport)
 - (void)filterUsingPredicate:(NSPredicate *)p { [self setSet:[self filteredSetUsingPredicate:p]]; }
 @end
+
+@implementation NSString (NSLikePatterns)
+- (BOOL)isLike:(NSString *)p { return p && like(self, p); }
+- (BOOL)isCaseInsensitiveLike:(NSString *)p { return p && like(fold(self, NSCaseInsensitivePredicateOption), fold(p, NSCaseInsensitivePredicateOption)); }
+@end

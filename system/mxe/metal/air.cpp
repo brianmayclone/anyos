@@ -517,6 +517,7 @@ private:
     if (what == "dot") return i.getArgOperand(0)->getType()->isVectorTy() ? set(i, sv::Dot, {a(0), a(1)}) : set(i, sv::FMul, {a(0), a(1)});
     if (what == "exp10") return same(i, math(29, y, {s.value(sv::FMul, y, {a(0), every(3.321928095f, t)})})); if (what == "log10") return set(i, sv::FMul, {math(30, y, {a(0)}), every(0.301029996f, t)});
     if (what == "sinpi" || what == "cospi" || what == "tanpi") return same(i, math(what == "sinpi" ? 13 : what == "cospi" ? 14 : 15, y, {s.value(sv::FMul, y, {a(0), every(3.14159265f, t)})}));
+    if (what == "fmod") return set(i, sv::FRem, {a(0), a(1)});
     if (what == "length_squared") { Id v = a(0); return set(i, sv::Dot, {v, v}); }
     if (what == "isnan") return set(i, sv::IsNan, {a(0)}); if (what == "isinf") return set(i, sv::IsInf, {a(0)}); if (what == "any") return set(i, sv::Any, {a(0)}); if (what == "all") return set(i, sv::All, {a(0)});
     if (number_) {

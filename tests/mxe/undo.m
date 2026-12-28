@@ -51,6 +51,12 @@ static void undo(void) {
 }
 
 static void tables(void) {
+    NSPointerArray *weak = [NSPointerArray weakObjectsPointerArray]; NSString *lasting = [[NSMutableString alloc] initWithString:@"lasting"];
+    @autoreleasepool { NSObject *gone = [[NSObject alloc] init]; [weak addPointer:(__bridge void *)gone]; [weak addPointer:(__bridge void *)lasting]; [weak insertPointer:NULL atIndex:0]; CHECK(weak.count == 3 && weak.allObjects.count == 2); gone = nil; }
+    CHECK(weak.count == 3 && ![weak pointerAtIndex:1] && [weak pointerAtIndex:2] == (__bridge void *)lasting); [weak compact]; CHECK(weak.count == 1 && [weak.allObjects isEqual:@[@"lasting"]]);
+    NSPointerArray *plain = [NSPointerArray pointerArrayWithOptions:NSPointerFunctionsOpaqueMemory | NSPointerFunctionsOpaquePersonality]; for (long n = 1; n < 40; n++) [plain addPointer:(void *)n];
+    [plain removePointerAtIndex:0]; [plain replacePointerAtIndex:0 withPointer:(void *)77]; plain.count = 39; CHECK(plain.count == 39 && [plain pointerAtIndex:0] == (void *)77 && [plain pointerAtIndex:37] == (void *)39 && ![plain pointerAtIndex:38]);
+    CHECK([[[plain copy] description] length] && [[plain copy] count] == 39);
     NSMapTable *m = [NSMapTable strongToWeakObjectsMapTable]; NSHashTable *h = [NSHashTable weakObjectsHashTable];
     NSObject *kept = [NSObject new];
     @autoreleasepool {

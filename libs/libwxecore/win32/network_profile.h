@@ -69,3 +69,26 @@ static u32 __stdcall cost_flag(Object *o, u8 *out) {
     *out = 0;
     return 0;
 }
+// IConnectionProfile2. Every adapter is presented as Ethernet, like in
+// GetIfEntry2: neither a cellular nor a Wi-Fi connection (cost_flag), so
+// there are no details, no provider and no signal, and no domain.
+static u32 __stdcall network_none(Object *o, void **out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = NULL;
+    return 0;
+}
+static u32 __stdcall network_domain(Object *o, u32 *out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = 0; // None
+    return 0;
+}
+static u32 __stdcall network_history(Object *o, int64_t start, int64_t end, u32 step, uint64_t states, void **out) {
+    (void)step; (void)states;
+    return network_usage(o, start, end, out);
+}
+static u32 __stdcall network_intervals(Object *o, int64_t start, int64_t end, uint64_t states, void **out) {
+    (void)states;
+    return network_usage(o, start, end, out);
+}

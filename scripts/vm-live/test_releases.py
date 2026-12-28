@@ -118,11 +118,17 @@ class Page(Requests):
         ticket = dict(note="Dell", hours=8)
         self.assertEqual(self.post("remote/ticket", ticket)[0], 409)
         self.assertEqual(self.post("remote/end", dict(id="a1"))[0], 409)
+        drivers = dict(id="a1", allowed=True)
+        self.assertEqual(self.post("remote/drivers", drivers)[0], 409)
         self.assertEqual(self.desk.got, [])
         cookie = self.post("sign-in", dict(pin="246810"))[1]
         self.assertEqual(self.post("remote/ticket", ticket, cookie)[0], 200)
         self.assertEqual(self.post("remote/end", dict(id="a1"), cookie)[0], 200)
         self.assertEqual(self.desk.got, [("/api/ticket", "1", ticket), ("/api/end", "1", dict(id="a1"))])
+        self.desk.got.clear()
+        self.assertEqual(self.post("remote/drivers", drivers, cookie)[0], 200)
+        self.assertEqual(self.post("remote/drivers", dict(id="a1", allowed="yes"), cookie)[0], 200)
+        self.assertEqual(self.desk.got, [("/api/drivers", "1", drivers), ("/api/drivers", "1", dict(id="a1", allowed=False))])
         self.assertEqual(self.post("remote/ticket", dict(note="third", hours=8), cookie)[0], 409)
 
     def test_number_only_after_the_pin(self):

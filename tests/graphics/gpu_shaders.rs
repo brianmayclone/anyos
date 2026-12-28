@@ -168,7 +168,10 @@ fn rich_programs_translate_and_fit_one_submission() {
     let [layered_vs, layered_fs] = rich::layered();
     assert!(!layered_fs.contains("texture2D(uTexture") && !layered_fs.contains("0.0625, 0.2") && layered_vs.contains("vLocal = "));
     assert_eq!(layered_fs.matches("texture2DArray(").count(), 5);
-    assert_eq!(layered_fs.matches("vLocal.x").count(), 2);
+    assert_eq!(layered_fs.matches("vLocal.x").count(), 3);
+    // Layers of sandstone are level, so they never depend on the side of a face.
+    let strata = layered_fs.lines().find(|l| l.contains("vec2 strata =")).unwrap();
+    assert!(strata.contains("- vLocal.y") && !strata.contains("side") && layered_fs.contains("grit = strata;"));
     for (name, vs, fs) in [
         ("layered", &layered_vs[..], &layered_fs[..]),
         ("terrain", rich::VS_TERRAIN, rich::FS_TERRAIN),

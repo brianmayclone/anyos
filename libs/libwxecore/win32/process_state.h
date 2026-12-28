@@ -91,25 +91,3 @@ EXPORT u32 RegisterApplicationRecoveryCallback(void *callback, void *context, u3
 }
 EXPORT u32 UnregisterApplicationRecoveryCallback(void) { return 0; }
 
-size_t wcstombs(char *, const u16 *, size_t);
-// The number written includes the final zero. EINVAL 22, ERANGE 34.
-EXPORT int wcstombs_s(size_t *written, char *out, size_t room, const u16 *text, size_t limit) {
-    if (written) *written = 0;
-    if (!text || (out && !room) || (!out && room)) return 22;
-    if (out) *out = 0;
-    size_t need = wcstombs(NULL, text, 0);
-    if (need == ~(size_t)0) return 42;
-    if (!out) {
-        if (written) *written = need + 1;
-        return 0;
-    }
-    // With _TRUNCATE as much as fits is a success with its own code.
-    int cut = limit == ~(size_t)0;
-    size_t want = need < limit ? need : limit;
-    if (want >= room && !cut) return 34;
-    size_t n = wcstombs(out, text, want < room ? want : room - 1);
-    if (n > room - 1) n = room - 1;
-    out[n] = 0;
-    if (written) *written = n + 1;
-    return cut && want >= room ? 80 : 0;
-}

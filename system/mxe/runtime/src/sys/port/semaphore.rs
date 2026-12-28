@@ -25,7 +25,7 @@ pub struct Semaphore {
     offset: usize,
 }
 fn map(file: OwnedFd) -> Option<Arena> {
-    let p = unsafe { libc::mmap(std::ptr::null_mut(), ARENA, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
+    let p = unsafe { crate::sys::areas::mmap(std::ptr::null_mut(), ARENA, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
     (p != libc::MAP_FAILED).then(|| Arena { file: Arc::new(file), address: p as usize })
 }
 impl Semaphore {

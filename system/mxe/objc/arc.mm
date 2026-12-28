@@ -60,7 +60,8 @@ static Part &part(const void *o) { static Part *all = new Part[64]; return all[(
 // ---- counting
 
 constexpr uintptr_t LIMIT = UINTPTR_MAX >> COUNT_SHIFT, HALF = (LIMIT + 1) / 2;
-static bool simple(const void *o, bool *meta) { State *s = state(class_of(o)); *meta = s->meta; return !s->custom_counting; }
+// Small values are counted as little as classes are.
+static bool simple(const void *o, bool *meta) { if (__builtin_expect(small(o), 0)) return !(*meta = true); State *s = state(class_of(o)); *meta = s->meta; return !s->custom_counting; }
 
 static void retain_plain(void *o) {
   auto &isa = ((Object *)o)->isa;
@@ -141,6 +142,7 @@ void objc_autoreleasePoolPop(void *token) { own_pool(); if (token) drain((size_t
 void *_objc_autoreleasePoolPush(void) { return objc_autoreleasePoolPush(); }
 void _objc_autoreleasePoolPop(void *t) { objc_autoreleasePoolPop(t); }
 static id autorelease_root(id x) { own_pool().objects.push_back((__bridge void *)x); return x; }
+id _objc_rootAutorelease(id x) { return x ? autorelease_root(x) : x; }
 id objc_autorelease(id x) {
   void *o = (__bridge void *)x; bool meta;
   if (!o) return x;
@@ -168,7 +170,6 @@ id objc_opt_self(id x) { return send<id>(x, SEL_OF("self")); }
 Class objc_opt_class(id x) { return send<Class>(x, SEL_OF("class")); }
 BOOL objc_opt_isKindOfClass(id x, Class c) { return x && send<BOOL>(x, SEL_OF("isKindOfClass:"), c); }
 BOOL objc_opt_respondsToSelector(id x, SEL s) { return x && send<BOOL>(x, SEL_OF("respondsToSelector:"), s); }
-Class objc_loadClassref(Class *c) { return (Class)(__bridge id)(void *)(*(uintptr_t *)c & ~(uintptr_t)1); }
 
 // ---- weak references
 }  // extern "C"
@@ -240,7 +241,7 @@ void objc_setAssociatedObject(id x, const void *key, id value, objc_AssociationP
   {
     auto &p = part(o); Guard g(p.lock);
     if (value) {
-      if (!object_isClass(x)) attach(x);
+      if (!small(o) && !object_isClass(x)) attach(x);
       old = std::exchange(p.associated[o][key], {(__bridge void *)value, policy});
     } else if (auto f = p.associated.find(o); f != p.associated.end()) {
       if (auto e = f->second.find(key); e != f->second.end()) { old = e->second; f->second.erase(e); }

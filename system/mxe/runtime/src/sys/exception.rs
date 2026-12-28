@@ -1,8 +1,8 @@
 //! Faults as messages to a port, which a thread asks for with
 //! `thread_set_exception_ports`. SpiderMonkey needs this for WebAssembly. The
-//! thread waits while the receiver reads and changes its registers. Only the
-//! ports of threads exist: those of the whole process belong to programs that
-//! report crashes, which get no reports here.
+//! thread waits while the receiver reads and changes its registers. The ports of
+//! the whole process are only kept and told: they belong to programs that
+//! report crashes, and the report of a crash is made by MXE.
 use super::port::{mach_msg, mig_get_reply_port, RECEIVE};
 use super::{get, put, signal};
 use std::cell::Cell;
@@ -126,13 +126,8 @@ pub unsafe extern "C" fn thread_set_exception_ports(thread: u32, mask: u32, port
     }
     0
 }
-pub unsafe extern "C" fn thread_get_exception_ports(
-    thread: u32, mask: u32, masks: *mut u32, count: *mut u32, ports: *mut u32, behaviors: *mut u32, flavors: *mut c_int,
-) -> c_int {
-    if thread != libc::gettid() as u32 {
-        return FAILURE;
-    }
-    let all = TARGETS.get();
+/// Writes the ports of the kinds in `mask` to the lists of the caller.
+unsafe fn tell(all: &[Option<Target>; KINDS], mask: u32, masks: *mut u32, count: *mut u32, ports: *mut u32, behaviors: *mut u32, flavors: *mut c_int) {
     let found = all.iter().enumerate().filter_map(|(kind, t)| t.filter(|_| mask >> kind & 1 != 0).map(|t| (kind, t)));
     let mut n = 0;
     for (kind, t) in found.take(*count as usize) {
@@ -143,7 +138,47 @@ pub unsafe extern "C" fn thread_get_exception_ports(
         n += 1;
     }
     *count = n as u32;
+}
+pub unsafe extern "C" fn thread_get_exception_ports(
+    thread: u32, mask: u32, masks: *mut u32, count: *mut u32, ports: *mut u32, behaviors: *mut u32, flavors: *mut c_int,
+) -> c_int {
+    if thread != libc::gettid() as u32 {
+        return FAILURE;
+    }
+    tell(&TARGETS.get(), mask, masks, count, ports, behaviors, flavors);
     0
+}
+
+static OF_PROCESS: Mutex<[Option<Target>; KINDS]> = Mutex::new([None; KINDS]);
+
+pub unsafe extern "C" fn task_set_exception_ports(task: u32, mask: u32, port: u32, behavior: u32, flavor: c_int) -> c_int {
+    if task != super::mach::TASK_SELF {
+        return FAILURE;
+    }
+    let mut all = OF_PROCESS.lock().unwrap_or_else(|e| e.into_inner());
+    for (_, t) in all.iter_mut().enumerate().filter(|(kind, _)| mask >> kind & 1 != 0) {
+        *t = (port != 0).then_some(Target { port, behavior, flavor });
+    }
+    0
+}
+pub unsafe extern "C" fn task_get_exception_ports(
+    task: u32, mask: u32, masks: *mut u32, count: *mut u32, ports: *mut u32, behaviors: *mut u32, flavors: *mut c_int,
+) -> c_int {
+    if task != super::mach::TASK_SELF {
+        return FAILURE;
+    }
+    tell(&OF_PROCESS.lock().unwrap_or_else(|e| e.into_inner()), mask, masks, count, ports, behaviors, flavors);
+    0
+}
+/// Sets the ports and tells those before.
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn task_swap_exception_ports(
+    task: u32, mask: u32, port: u32, behavior: u32, flavor: c_int, masks: *mut u32, count: *mut u32, ports: *mut u32, behaviors: *mut u32, flavors: *mut c_int,
+) -> c_int {
+    match task_get_exception_ports(task, mask, masks, count, ports, behaviors, flavors) {
+        0 => task_set_exception_ports(task, mask, port, behavior, flavor),
+        failed => failed,
+    }
 }
 
 /// Only threads that wait for the answer to a fault show their registers.

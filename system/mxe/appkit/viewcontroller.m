@@ -1,6 +1,6 @@
 // Controllers of a view: they load it, follow it in the chain of responders
 // and hear when it comes into sight.
-#import "view.h"
+#import "nib.h"
 
 @interface NSViewController (MXEStages) - (void)_willShow:(BOOL)y; - (void)_didShow:(BOOL)y; @end
 
@@ -13,15 +13,36 @@ void controllers_did_show(NSView *v, BOOL y) { if (!v) return; if (v->_controlle
 - (void)_follow:(NSResponder *)r { if (_controller) { _next = _controller; _controller->_next = r; } else _next = r; }
 @end
 
-@implementation NSViewController { NSView *_view; NSString *_nib, *_title; NSBundle *_bundle; id _object; NSSize _size; NSMutableArray *_children, *_shown; NSViewController *_parent, *_presenting; id _frame; int _stage; }
+@implementation NSViewController { NSView *_view; NSString *_nib, *_title; NSBundle *_bundle; NSString *_folder; NSDictionary *_outside; id _object; NSSize _size; NSMutableArray *_children, *_shown; NSViewController *_parent, *_presenting; id _frame; int _stage; }
 - (id)initWithNibName:(NSString *)n bundle:(NSBundle *)b { if ((self = [super init])) { _nib = [n copy]; _bundle = [b retain]; } return self; } - (id)init { return [self initWithNibName:nil bundle:nil]; }
+- (id)initWithCoder:(NSCoder *)c {
+  if (!(self = [super initWithCoder:c])) return nil;
+  _nib = [[c decodeObjectForKey:@"NSNibName"] copy];
+  _title = [[c decodeObjectForKey:@"NSTitle"] copy];
+  // Objects of the scene that its view refers to. This one is among them and must not keep itself.
+  NSMutableDictionary *d = [NSMutableDictionary dictionary];
+  NSDictionary *named = [c decodeObjectForKey:@"NSExternalObjectsTableForViewLoading"];
+  for (NSString *k in named) { id o = [named objectForKey:k]; [d setObject:o == self ? (id)[NSNull null] : o forKey:k]; }
+  _outside = [d copy];
+  return self;
+}
+- (void)_from:(NSStoryboard *)s { [_folder release]; _folder = [[s _folder] copy]; if (!_bundle) _bundle = [[s _bundle] retain]; }
 - (void)dealloc {
   if (_view && _view->_controller == self) { _view->_controller = nil; if (_view->_next == self) _view->_next = _next; }
   for (NSViewController *c in _children) c->_parent = nil;
   for (NSViewController *c in _shown) c->_presenting = nil;
-  [_children release]; [_shown release]; [_frame release]; [_view release]; [_nib release]; [_title release]; [_bundle release]; [_object release]; [super dealloc]; }
+  [_children release]; [_shown release]; [_folder release]; [_outside release]; [_frame release]; [_view release]; [_nib release]; [_title release]; [_bundle release]; [_object release]; [super dealloc]; }
 - (NSString *)nibName { return _nib; } - (NSBundle *)nibBundle { return _bundle; } - (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; } - (id)representedObject { return _object; } - (void)setRepresentedObject:(id)o { [_object autorelease]; _object = [o retain]; } - (BOOL)isViewLoaded { return _view != nil; }
-- (void)loadView { NSString *n = _nib ? _nib : NSStringFromClass([self class]); NSNib *x = [[[NSNib alloc] initWithNibNamed:n bundle:_bundle ? _bundle : [NSBundle bundleForClass:[self class]]] autorelease]; [x instantiateWithOwner:self topLevelObjects:NULL]; if (!_view) [self setView:[[[NSView alloc] initWithFrame:NSZeroRect] autorelease]]; }
+- (NSNib *)_viewNib {
+  if (_folder) return _nib ? [[[NSNib alloc] initWithNibNamed:[_folder stringByAppendingPathComponent:_nib] bundle:_bundle] autorelease] : nil;
+  return [[[NSNib alloc] initWithNibNamed:_nib ? _nib : NSStringFromClass([self class]) bundle:_bundle ? _bundle : [NSBundle bundleForClass:[self class]]] autorelease];
+}
+- (void)loadView {
+  NSMutableDictionary *d = [NSMutableDictionary dictionary];
+  for (NSString *k in _outside) { id o = [_outside objectForKey:k]; [d setObject:o == [NSNull null] ? self : o forKey:k]; }
+  [[self _viewNib] _instantiateWithOwner:self objects:NULL outside:d];
+  if (!_view) [self setView:[[[NSView alloc] initWithFrame:NSZeroRect] autorelease]];
+}
 - (NSView *)view { if (!_view) { [self loadView]; [self viewDidLoad]; } return _view; } - (void)setView:(NSView *)v {
   if (v == _view) return;
   if (_view && _view->_controller == self) { _view->_controller = nil; if (_view->_next == self) _view->_next = _next; }

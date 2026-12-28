@@ -64,7 +64,7 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) { NSBinarySearchingFirs
 - (instancetype)initWithArray:(NSArray<Item> *)a;
 - (instancetype)initWithArray:(NSArray<Item> *)a copyItems:(BOOL)copy;
 + (NSArray<Item> *)arrayWithContentsOfFile:(NSString *)path;
-+ (NSArray<Item> *)arrayWithContentsOfURL:(NSURL *)url;
++ (NSArray<Item> *)arrayWithContentsOfURL:(NSURL *)url; + (nullable NSArray<Item> *)arrayWithContentsOfURL:(NSURL *)url error:(NSError **)e;
 - (NSArray<Item> *)initWithContentsOfFile:(NSString *)path;
 - (NSArray<Item> *)initWithContentsOfURL:(NSURL *)url;
 @end
@@ -142,7 +142,7 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) { NSBinarySearchingFirs
 - (instancetype)initWithDictionary:(NSDictionary<Key, Item> *)d copyItems:(BOOL)copy;
 - (instancetype)initWithObjects:(NSArray<Item> *)o forKeys:(NSArray<Key<NSCopying>> *)k;
 + (NSDictionary<Key, Item> *)dictionaryWithContentsOfFile:(NSString *)path;
-+ (NSDictionary<Key, Item> *)dictionaryWithContentsOfURL:(NSURL *)url;
++ (NSDictionary<Key, Item> *)dictionaryWithContentsOfURL:(NSURL *)url; + (nullable NSDictionary<Key, Item> *)dictionaryWithContentsOfURL:(NSURL *)url error:(NSError **)e;
 - (NSDictionary<Key, Item> *)initWithContentsOfFile:(NSString *)path;
 - (NSDictionary<Key, Item> *)initWithContentsOfURL:(NSURL *)url;
 + (id)sharedKeySetForKeys:(NSArray *)k;

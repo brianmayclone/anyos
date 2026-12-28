@@ -189,21 +189,8 @@ EXPORT uintptr_t CreateNamedPipeA(const char *name, u32 open, u32 mode, u32 coun
 // CRT helpers without a counterpart in the PE32+ runtime so far
 EXPORT int iswascii(u16 c) { return c < 128; }
 EXPORT int iswupper(u16 c) { return c >= 'A' && c <= 'Z'; }
-EXPORT char *strtok_s(char *text, const char *separators, char **cursor) {
-    if (!separators || !cursor || (!text && !*cursor)) {
-        *_errno() = 22;
-        return 0;
-    }
-    u32 set[8] = {0};
-    for (const u8 *s = (const u8 *)separators; *s; ++s) set[*s / 32] |= 1u << *s % 32;
-    u8 *at = (u8 *)(text ? text : *cursor);
-    while (*at && set[*at / 32] >> *at % 32 & 1) ++at;
-    char *first = (char *)at;
-    while (*at && !(set[*at / 32] >> *at % 32 & 1)) ++at;
-    if (*at) *at++ = 0;
-    *cursor = (char *)at;
-    return *first ? first : 0;
-}
+EXPORT int iswlower(u16 c) { return c >= 'a' && c <= 'z'; }
+EXPORT int iswcntrl(u16 c) { return c < 32 || (c >= 127 && c < 160); }
 static int new_mode;
 EXPORT int _set_new_mode(int mode) {
     if (mode & ~1) {

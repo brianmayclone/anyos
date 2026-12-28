@@ -4,7 +4,7 @@
 // class still says what it is. The native part is in derived64.h.
 #pragma once
 #define BASE_CLASSES(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15) X(16)
-enum { LIST_CLASS = 3, BASE_COUNT = 14, CONTROL_EXTRA = 64 };
+enum { LIST_CLASS = 3, SCROLL_CLASS = 4, BASE_COUNT = 14, CONTROL_EXTRA = 64 };
 typedef uintptr_t (*BaseProc)(uintptr_t, u32, uintptr_t, uintptr_t);
 extern int wxe_control_index(uintptr_t cls, int wide);
 extern void wxe_classic_class(const u16 *name);
@@ -12,6 +12,7 @@ extern const void *wxe_control_name(int index, int wide);
 extern uintptr_t wxe_control_proc(uintptr_t, u32, uintptr_t, uintptr_t, int wide);
 extern uintptr_t wxe_list_proc_w(uintptr_t, u32, uintptr_t, uintptr_t);
 extern uintptr_t wxe_list_proc_a(uintptr_t, u32, uintptr_t, uintptr_t);
+extern uintptr_t wxe_scroll_control_proc(uintptr_t, u32, uintptr_t, uintptr_t);
 extern uintptr_t LoadCursorW(uintptr_t, const u16 *);
 
 // The first window of a derived class tells which control it calls.
@@ -41,7 +42,7 @@ static const BaseProc base_procs[2][BASE_COUNT] = {{BASE_CLASSES(BASE_A)}, {BASE
 // Which control a window procedure belongs to, or -1.
 int wxe_base_class(uintptr_t proc) {
     for (int i = 0; i < BASE_COUNT; ++i)
-        if (i != LIST_CLASS && (proc == (uintptr_t)base_procs[0][i] || proc == (uintptr_t)base_procs[1][i])) return i;
+        if (i != LIST_CLASS && i != SCROLL_CLASS && (proc == (uintptr_t)base_procs[0][i] || proc == (uintptr_t)base_procs[1][i])) return i;
     return -1;
 }
 
@@ -57,12 +58,13 @@ static int query_control(Handle instance, uintptr_t key, int wide, Extended *inf
     if (base < 0) return 0;
     // The arrow cursor, no icon, no background: controls paint themselves.
     // CS_GLOBALCLASS | CS_DBLCLKS, and redraw on resize for those of USER32.
-    int list = base == LIST_CLASS;
+    int list = base == LIST_CLASS, bar = base == SCROLL_CLASS;
     *info = (Extended){.size = sizeof *info, .style = base == 0 || base == 4 || base == 5 ? 0x408b : 0x4088,
-                       .proc = list ? (Handle)(wide ? wxe_list_proc_w : wxe_list_proc_a) : (Handle)base_procs[!!wide][base],
-                       .window_extra = list ? 8 : CONTROL_EXTRA, .instance = instance,
+                       .proc = bar ? (Handle)wxe_scroll_control_proc : list ? (Handle)(wide ? wxe_list_proc_w : wxe_list_proc_a)
+                                                        : (Handle)base_procs[!!wide][base],
+                       .window_extra = list || bar ? 8 : CONTROL_EXTRA, .instance = instance,
                        .cursor = LoadCursorW(0, (const u16 *)32512), .name = (Handle)wxe_control_name(base, wide)};
-    if (!list) __atomic_store_n(&queried_control, base + 1, __ATOMIC_RELAXED);
+    if (!list && !bar) __atomic_store_n(&queried_control, base + 1, __ATOMIC_RELAXED);
     return 1;
 }
 

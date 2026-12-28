@@ -42,7 +42,7 @@ impl Icons {
         if let Some((_, pixels)) = self.0.iter().find(|(known, _)| *known == name) {
             return Some(pixels.clone());
         }
-        let program = icons::find_app_bundle_by_name(&name).unwrap_or_else(|| alloc::format!("/System/bin/{name}"));
+        let program = icons::find_app_bundle_by_process_name(&name).unwrap_or_else(|| alloc::format!("/System/bin/{name}"));
         let pixels = load(&icons::app_icon_path(&program)).or_else(|| load(icons::DEFAULT_APP_ICON))?;
         if self.0.len() == 16 {
             self.0.remove(0);

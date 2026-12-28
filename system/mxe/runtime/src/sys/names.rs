@@ -50,8 +50,19 @@ fn exists(path: &CStr) -> bool {
     unsafe { libc::lstat(path.as_ptr(), s.as_mut_ptr()) == 0 }
 }
 
+/// macOS has no `/proc` and no `/sys`. Programs that also run on Linux look there
+/// first, and would find MXE instead of themselves. The name in place of these
+/// leads nowhere.
+fn foreign(path: &[u8]) -> Option<CString> {
+    let below = |folder: &[u8]| path.strip_prefix(folder).is_some_and(|rest| matches!(rest.first(), None | Some(b'/')));
+    (below(b"/proc") || below(b"/sys")).then(|| CString::new([b"/.not-on-macos", path].concat()).ok()).flatten()
+}
+
 /// The name under which this file exists, or the one for a new file.
 pub fn find(path: &CStr) -> Cow<'_, CStr> {
+    if let Some(path) = foreign(path.to_bytes()) {
+        return Cow::Owned(path);
+    }
     if path.to_bytes().is_ascii() {
         return Cow::Borrowed(path);
     }
@@ -89,11 +100,17 @@ pub unsafe fn with<T>(path: *const c_char, f: impl FnOnce(*const c_char) -> T) -
     }
 }
 
-/// With `MXE_DEBUG=1`, names the files that a program may not use as it wants.
+/// With `MXE_DEBUG=1`, names the files that a program may not use as it wants, with 2 all of them.
 unsafe fn told<T>(path: &CStr, f: impl FnOnce(*const c_char) -> T) -> T {
     let error = libc::__errno_location();
     let before = std::mem::replace(&mut *error, 0);
     let result = f(path.as_ptr());
+    let each = crate::NAME_FILES.load(std::sync::atomic::Ordering::Relaxed);
+    if each && matches!(*error, 0 | libc::ENOENT) {
+        let missing = *error;
+        eprintln!("mxe: {}{}", path.to_string_lossy(), if missing == 0 { "" } else { ": not found" });
+        *error = missing;
+    }
     match *error {
         0 => *error = before,
         libc::ENOENT => {}

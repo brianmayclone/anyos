@@ -195,6 +195,7 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 .placed span{display:block;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .plain{min-height:36px;padding:0 14px;border-radius:10px;background:#343743;font-size:13.5px;font-weight:600;flex:none}
 .plain:hover{background:#404453}
+.plain.yes,.plain.yes:hover{background:var(--accent);color:#101116}
 /* Remote assistance */
 #remote{padding-bottom:40px;max-width:1000px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px 20px;margin-top:16px}
@@ -208,6 +209,10 @@ body[data-view=chat] #usage:not([hidden])+#status{margin-left:10px}
 .visit .number{font-size:clamp(28px,7vw,42px);font-weight:650;letter-spacing:.02em;font-variant-numeric:tabular-nums;margin:12px 0 2px}
 .visit .show{margin:14px 0 8px}
 .visit .quiet{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.visit .drivers{display:grid;gap:8px;justify-items:start;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.visit .drivers p{margin:0}
+.visit .drivers ul{margin:0;padding-left:20px;font-size:14px;overflow-wrap:anywhere}
+.visit .drivers .row{display:flex;gap:8px;flex-wrap:wrap}
 .visit .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 .visit .facts div{overflow-wrap:anywhere}
 .visit .facts span{display:block;color:var(--muted);font-size:13px}

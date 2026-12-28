@@ -23,6 +23,10 @@ enum { TEXT = 'utxt', NUMBER = 'long', TRUTH = 'bool', LIST = 'list', RECORD = '
     return d;
 }
 
++ (id)descriptorWithFileURL:(NSURL *)u { return [[[self alloc] _initWith:[u absoluteString] type:'furl'] autorelease]; }
+- (NSURL *)fileURLValue { if (_type != 'furl') return nil; return [NSURL URLWithString:_value]; }
+- (NSData *)data { return [[self stringValue] dataUsingEncoding:NSUTF8StringEncoding]; }
+- (NSAppleEventDescriptor *)coerceToDescriptorType:(DescType)t { if (t == _type) return self; return t == TEXT || t == 'furl' ? [[[[self class] alloc] _initWith:[self stringValue] type:t] autorelease] : nil; }
 - (DescType)descriptorType { return _type; }
 - (NSString *)stringValue { return _type == TRUTH ? ([_value boolValue] ? @"true" : @"false") : [_value description]; }
 - (SInt32)int32Value { return [_value intValue]; }
@@ -60,6 +64,13 @@ static NSNumber *both(AEEventClass c, AEEventID i) { return [NSNumber numberWith
 - (void)removeEventHandlerForEventClass:(AEEventClass)c andEventID:(AEEventID)i { [_handlers removeObjectForKey:both(c, i)]; }
 - (NSAppleEventDescriptor *)currentAppleEvent { return nil; }
 - (NSAppleEventDescriptor *)currentReplyAppleEvent { return nil; }
+// The documents to open, as addresses of files.
+- (BOOL)_openFiles:(NSArray *)files {
+  MXEEventHandler *h = [_handlers objectForKey:both('aevt', 'odoc')]; if (!h) return NO;
+  NSAppleEventDescriptor *e = [[[NSAppleEventDescriptor alloc] init] autorelease], *r = [[[NSAppleEventDescriptor alloc] init] autorelease], *all = [NSAppleEventDescriptor listDescriptor];
+  for (NSString *f in files) [all insertDescriptor:[NSAppleEventDescriptor descriptorWithFileURL:[NSURL fileURLWithPath:f]] atIndex:0];
+  [e setParamDescriptor:all forKeyword:'----']; [h->object performSelector:h->action withObject:e withObject:r]; return YES;
+}
 // AppKit hands over an address that the program was started with.
 - (BOOL)_open:(NSString *)address {
   MXEEventHandler *h = [_handlers objectForKey:both('GURL', 'GURL')]; if (!h) return NO; NSAppleEventDescriptor *e = [[[NSAppleEventDescriptor alloc] init] autorelease], *r = [[[NSAppleEventDescriptor alloc] init] autorelease];

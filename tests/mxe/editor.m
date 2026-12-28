@@ -14,6 +14,12 @@ enum { CHANGE = 2, FOCUS = 4, BLUR };
 @end
 static void use(NSView *v, int what, int from, int to, NSString *t) { Event e = {.kind = 11, .v = {what, 0, 0, from, to}}; [v _used:&e text:t]; }
 
+// Hands out what a nib holds.
+@interface Kept : NSCoder { @public NSDictionary *has; }
+@end
+@implementation Kept
+- (BOOL)allowsKeyedCoding { return YES; } - (BOOL)containsValueForKey:(NSString *)k { return has[k] != nil; } - (id)decodeObjectForKey:(NSString *)k { return has[k]; } - (double)decodeDoubleForKey:(NSString *)k { return [has[k] doubleValue]; } - (NSInteger)decodeIntegerForKey:(NSString *)k { return [has[k] integerValue]; }
+@end
 @interface Writer : NSObject <NSTextViewDelegate> { @public int begun, changed, ended, chosen; NSRange range; NSString *with; BOOL refuses, says; NSTextView *log; }
 @end
 @implementation Writer
@@ -54,6 +60,9 @@ int main(int argc, char **argv) { @autoreleasepool {
 
   // Size, containers, scroll view
   v.string = @"A line that is much too long for the width of this view, which makes several of it."; CGFloat h = [v.layoutManager usedRectForTextContainer:v.textContainer].size.height; CHECK(h > 60); [v setFrameSize:NSMakeSize(2000, 100)]; CHECK([v.layoutManager usedRectForTextContainer:v.textContainer].size.height < h / 2); [v sizeToFit]; CHECK(v.frame.size.height < 40 && v.frame.size.width == 2000);
+  // The parts of a text in a nib know when another one is gone, in any order.
+  { NSLayoutManager *m; NSTextContainer *c; @autoreleasepool { NSTextStorage *t = [[NSTextStorage alloc] initWithString:@"from a nib"]; Kept *k = [Kept new]; k->has = @{@"NSTextStorage": t}; m = [[NSLayoutManager alloc] initWithCoder:k]; CHECK(m.textStorage == t && [t.layoutManagers isEqual:@[m]]);
+      k->has = @{@"NSLayoutManager": m, @"NSWidth": @120}; c = [[NSTextContainer alloc] initWithCoder:k]; CHECK(c.layoutManager == m && [m.textContainers isEqual:@[c]]); k->has = nil; } CHECK(m.textStorage == nil); @autoreleasepool { m = nil; } CHECK(c.layoutManager == nil); }
   NSTextStorage *s = [[NSTextStorage alloc] initWithString:@"shared"]; NSLayoutManager *m = [NSLayoutManager new]; [s addLayoutManager:m]; NSTextContainer *c = [[NSTextContainer alloc] initWithSize:NSMakeSize(100, 1e7)]; [m addTextContainer:c]; NSTextView *k = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50) textContainer:c]; CHECK([k.string isEqual:@"shared"] && k.textStorage == s);
   NSScrollView *box = [NSTextView scrollableTextView]; box.frame = NSMakeRect(0, 0, 300, 200); CHECK([box.documentView isKindOfClass:NSTextView.class] && box.documentView.frame.size.height == box.contentSize.height); CHECK([[[NSText alloc] initWithFrame:NSZeroRect] isKindOfClass:NSTextView.class]);
   printf("editor: %d checks, %d failures\n", checks, failures); return failures != 0;

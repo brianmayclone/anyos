@@ -1,4 +1,5 @@
 // The application: its loop, events, menus and the clipboard.
+#import "storyboard.h"
 #import "pulse.h"
 #import "view.h"
 #import "pasteboard.h"
@@ -14,14 +15,16 @@ void NSBeep(void) { }
 NSEventModifierFlags modifiers(int m) { return (m & 1 ? NSEventModifierFlagShift : 0) | (m & 2 ? NSEventModifierFlagCommand : 0) | (m & 4 ? NSEventModifierFlagOption : 0); }
 static NSPoint pointer; static NSUInteger buttons; static uint32_t held; // the canvas under the left button
 @implementation NSEvent
-- (void)dealloc { [_text release]; [_plain release]; [super dealloc]; } - (id)copyWithZone:(NSZone *)z { return [self retain]; }
-- (NSEventType)type { return _type; } - (NSEventModifierFlags)modifierFlags { return _flags; } - (NSTimeInterval)timestamp { return _time; } - (NSWindow *)window { return _window; } - (NSInteger)windowNumber { return _number; } - (NSInteger)clickCount { return _clicks; } - (NSInteger)buttonNumber { return _button; } - (NSInteger)data1 { return _one; } - (NSInteger)data2 { return _two; } - (NSPoint)locationInWindow { return _at; } - (short)subtype { return _subtype; }
+- (void)dealloc { objc_destroyWeak(&_window); objc_destroyWeak(&_view); [_text release]; [_plain release]; [super dealloc]; } - (id)copyWithZone:(NSZone *)z { return [self retain]; }
+// A program may keep an event longer than its window lives: browsers ask it again when a page has answered.
+- (NSWindow *)window { return objc_loadWeak(&_window); } - (NSView *)_view { return objc_loadWeak(&_view); } - (void)_setWindow:(NSWindow *)w view:(NSView *)v { objc_storeWeak(&_window, w); objc_storeWeak(&_view, v); }
+- (NSEventType)type { return _type; } - (NSEventModifierFlags)modifierFlags { return _flags; } - (NSTimeInterval)timestamp { return _time; } - (NSInteger)windowNumber { return _number; } - (NSInteger)clickCount { return _clicks; } - (NSInteger)buttonNumber { return _button; } - (NSInteger)data1 { return _one; } - (NSInteger)data2 { return _two; } - (NSPoint)locationInWindow { return _at; } - (short)subtype { return _subtype; }
 - (CGFloat)deltaX { return _dx; } - (CGFloat)deltaY { return _dy; } - (CGFloat)deltaZ { return 0; } - (CGFloat)scrollingDeltaX { return _dx; } - (CGFloat)scrollingDeltaY { return _dy; } - (BOOL)hasPreciseScrollingDeltas { return NO; } - (NSUInteger)phase { return 0; } - (NSUInteger)momentumPhase { return 0; }
 - (NSString *)characters { return _text; } - (NSString *)charactersIgnoringModifiers { return _plain; } - (BOOL)isARepeat { return _again; } - (unsigned short)keyCode { return _code; }
 + (BOOL)isSwipeTrackingFromScrollEventsEnabled { return NO; }
 + (NSPoint)mouseLocation { return pointer; } + (NSUInteger)pressedMouseButtons { return buttons; } + (NSEventModifierFlags)modifierFlags { return [[NSApp currentEvent] modifierFlags]; } + (NSTimeInterval)doubleClickInterval { return .5; }
-+ (NSEvent *)otherEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(NSGraphicsContext *)c subtype:(short)u data1:(NSInteger)a data2:(NSInteger)b { NSEvent *e = [[[NSEvent alloc] init] autorelease]; e->_type = t; e->_at = p; e->_flags = f; e->_time = s; e->_number = w; e->_window = [NSApp windowWithWindowNumber:w]; e->_subtype = u; e->_one = a; e->_two = b; return e; }
-+ (NSEvent *)mouseEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(NSGraphicsContext *)c eventNumber:(NSInteger)n clickCount:(NSInteger)k pressure:(float)q { NSEvent *e = [self otherEventWithType:t location:p modifierFlags:f timestamp:s windowNumber:w context:c subtype:0 data1:0 data2:0]; e->_clicks = k; e->_view = [e->_window contentView]; e->_button = t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp || t == NSEventTypeRightMouseDragged ? 1 : t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp || t == NSEventTypeOtherMouseDragged ? 2 : 0; return e; }
++ (NSEvent *)otherEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(NSGraphicsContext *)c subtype:(short)u data1:(NSInteger)a data2:(NSInteger)b { NSEvent *e = [[[NSEvent alloc] init] autorelease]; e->_type = t; e->_at = p; e->_flags = f; e->_time = s; e->_number = w; [e _setWindow:[NSApp windowWithWindowNumber:w] view:nil]; e->_subtype = u; e->_one = a; e->_two = b; return e; }
++ (NSEvent *)mouseEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(NSGraphicsContext *)c eventNumber:(NSInteger)n clickCount:(NSInteger)k pressure:(float)q { NSEvent *e = [self otherEventWithType:t location:p modifierFlags:f timestamp:s windowNumber:w context:c subtype:0 data1:0 data2:0]; e->_clicks = k; NSWindow *of = [e window]; [e _setWindow:of view:[of contentView]]; e->_button = t == NSEventTypeRightMouseDown || t == NSEventTypeRightMouseUp || t == NSEventTypeRightMouseDragged ? 1 : t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp || t == NSEventTypeOtherMouseDragged ? 2 : 0; return e; }
 + (NSEvent *)keyEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(NSGraphicsContext *)c characters:(NSString *)k charactersIgnoringModifiers:(NSString *)i isARepeat:(BOOL)r keyCode:(unsigned short)n { NSEvent *e = [self otherEventWithType:t location:p modifierFlags:f timestamp:s windowNumber:w context:c subtype:0 data1:0 data2:0]; e->_text = [k copy]; e->_plain = [i copy]; e->_again = r; e->_code = n; return e; }
 // The Ctrl key stands for Command. Where no menu wants the key, it is Control:
 // editors and terminals live from it.
@@ -42,7 +45,7 @@ static NSEvent *key_event(const Event *e, NSWindow *w) {
   BOOL alone = !c && (code == 255 || code == 56 || code == 58 || code == 59 || code == 60); return [NSEvent keyEventWithType:alone ? NSEventTypeFlagsChanged : e->v[0] ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint modifierFlags:modifiers(e->v[3]) | (c >= 0xF700 && c < 0xF900 ? NSEventModifierFlagFunction : 0) timestamp:(uint32_t)e->v[4] / 1000. windowNumber:[w windowNumber] context:nil characters:letter(c) charactersIgnoringModifiers:letter(plain) isARepeat:NO keyCode:(unsigned short)code];
 }
 static NSEvent *mouse_event(const Event *e, NSView *v) {
-  static NSTimeInterval last; static NSPoint where; static NSInteger clicks; NSEvent *n = [[[NSEvent alloc] init] autorelease]; BOOL wheel = e->kind == EVENT_SCROLL; int x = wheel ? e->v[0] : e->v[1], y = wheel ? e->v[1] : e->v[2], m = wheel ? e->v[3] : e->v[3] >> 8, b = wheel ? 0 : e->v[3] & 255; n->_time = (uint32_t)e->v[4] / 1000.; n->_flags = modifiers(m); MXEHoldModifiers(n->_flags); n->_window = v->_window; n->_number = [v->_window windowNumber]; n->_view = v; n->_button = b > 1 ? b - 1 : 0;
+  static NSTimeInterval last; static NSPoint where; static NSInteger clicks; NSEvent *n = [[[NSEvent alloc] init] autorelease]; BOOL wheel = e->kind == EVENT_SCROLL; int x = wheel ? e->v[0] : e->v[1], y = wheel ? e->v[1] : e->v[2], m = wheel ? e->v[3] : e->v[3] >> 8, b = wheel ? 0 : e->v[3] & 255; n->_time = (uint32_t)e->v[4] / 1000.; n->_flags = modifiers(m); MXEHoldModifiers(n->_flags); [n _setWindow:v->_window view:v]; n->_number = [v->_window windowNumber]; n->_button = b > 1 ? b - 1 : 0;
   NSRect o = v->_bounds; CGFloat kx = v->_frame.size.width > 0 ? o.size.width / v->_frame.size.width : 1, ky = v->_frame.size.height > 0 ? o.size.height / v->_frame.size.height : 1; n->_at = [v convertPoint:NSMakePoint(o.origin.x + x * kx, [v isFlipped] ? o.origin.y + y * ky : NSMaxY(o) - y * ky) toView:nil]; NSPoint s = [v->_window convertRectToScreen:NSMakeRect(n->_at.x, n->_at.y, 0, 0)].origin; n->_dx = s.x - pointer.x; n->_dy = pointer.y - s.y; pointer = s;
   if (wheel) { n->_type = NSEventTypeScrollWheel; n->_dx = 0; n->_dy = e->v[2]; return n; } int kind = b <= 1 ? 0 : b == 2 ? 1 : 2; static const NSEventType types[3][3] = {{NSEventTypeLeftMouseUp, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged}, {NSEventTypeRightMouseUp, NSEventTypeRightMouseDown, NSEventTypeRightMouseDragged}, {NSEventTypeOtherMouseUp, NSEventTypeOtherMouseDown, NSEventTypeOtherMouseDragged}}; n->_type = e->v[0] == 2 && !b ? NSEventTypeMouseMoved : types[kind][e->v[0] % 3];
   if (e->v[0] == 1) { if (!kind) held = e->window; clicks = n->_time - last < .5 && hypot(s.x - where.x, s.y - where.y) < 4 ? clicks + 1 : 1; last = n->_time; where = s; buttons |= 1u << kind; } else if (e->v[0] == 0) buttons &= ~(1u << kind); n->_clicks = e->v[0] == 2 ? 0 : clicks; return n;
@@ -60,9 +63,12 @@ void menu_changed(void) { if (asking) return; menus = YES; redraw_later(); }
 // already then, so the items are asked again shortly after the program did something,
 // and after input the menus are told that they open.
 static BOOL check_due, opening;
-static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { send_menu(NO); } }
+// Asks the program for its menus. What goes wrong there ends the question, not the work that waits for it.
+static BOOL telling;
+static void ask_menu(BOOL always) { @try { send_menu(always); } @catch (NSException *e) { asking = telling = NO; NSLog(@"A menu could not be read: %@", [e reason]); } }
+static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { ask_menu(NO); } }
 static void check_later(void) { if (check_due || asking) return; check_due = YES; CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + .3, 0, 0, 0, check_menu, NULL); CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes); CFRelease(t); }
-static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; pulse_drawn(); if (menus) { menus = NO; popups_follow(); send_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
+static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; pulse_drawn(); if (menus) { menus = NO; popups_follow(); ask_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
 // The connection cannot be read again from inside of its own callback, but an
 // action may well open a message that waits. So all of them take their turn
 // in the queue.
@@ -78,6 +84,7 @@ static void received(const Event *event, const char *text) { opening = YES; chec
   if (e->kind == EVENT_PRINTED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[MXEPrintDialog class]]) [(MXEPrintDialog *)w _printed:t event:&copy]; }); return; }
   if (e->kind == EVENT_PICKED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[NSSavePanel class]]) [(NSSavePanel *)w _picked:t]; }); return; }
   for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if ([w windowNumber] == (NSInteger)e->window) { [[w retain] autorelease]; if (e->kind == EVENT_KEY) [queue addObject:key_event(e, w)]; else later(^{ [w _event:&copy]; }); return; }
+  if (e->kind == EVENT_OPEN) { NSString *t = [NSString stringWithUTF8String:text]; if (t) later(^{ [(id)NSApp _openFiles:[NSArray arrayWithObject:t]]; }); return; }
   if (e->kind == EVENT_CLOSE && !e->window) { [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0]; return; }
   NSView *v = [parts() objectForKey:[NSNumber numberWithUnsignedInt:e->window]]; if (!v) return; [[v retain] autorelease]; if (e->kind == EVENT_MOUSE || e->kind == EVENT_SCROLL) { NSEvent *n = mouse_event(e, v), *l = [queue lastObject]; if (l && ![l isKindOfClass:[Turn class]] && l->_type == n->_type && l->_view == v && (n->_type == NSEventTypeMouseMoved || n->_type == NSEventTypeLeftMouseDragged)) { n->_dx += l->_dx; n->_dy += l->_dy; [queue removeLastObject]; } [queue addObject:n]; } else if (e->kind == EVENT_CONTROL) { NSString *s = [NSString stringWithUTF8String:text]; later(^{ if (!v->_number) return; NSWindow *m = [NSApp modalWindow]; if (m && v->_window != m) [v _describe]; else [v _used:&copy text:s]; }); }
 } }
@@ -90,11 +97,15 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 @interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
 - (void)_modalFirst;
 @end
+@interface NSAppleEventManager (MXEDocuments) - (BOOL)_openFiles:(NSArray *)files; @end
 @interface NSView (MXEKeys) - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e; @end
 // A shortcut that no menu takes becomes one with Control, as terminals expect
 // it. Browsers look at the Command key themselves and say so, programs with Qt
 // have shortcuts that are in no menu. Going through tabs is a shortcut with
 // Control in all of them.
+// Views of web pages take every key that they are asked about. On a Mac nobody asks them about
+// plain ones, and those that a page leaves over would go round in circles.
+static BOOL may_be_shortcut(NSWindow *w, NSEvent *e) { return [e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagFunction) || ![[w firstResponder] respondsToSelector:@selector(_wantsKeyDownForEvent:)]; }
 static BOOL takes_command(NSWindow *w, NSEvent *e) { id r = [w firstResponder]; if ([e keyCode] == 48) return NO; if ([NSStringFromClass([r class]) hasPrefix:@"QNSView"]) return YES; return [r respondsToSelector:@selector(_wantsKeyDownForEvent:)] && [r _wantsKeyDownForEvent:e]; }
 @implementation NSApplication
 static NSApplicationActivationPolicy first_policy; // from before there was an application
@@ -128,10 +139,18 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
   if (_ready) return; _ready = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillFinishLaunchingNotification object:self];
   later(^{ [self _launched]; }); later(^{ [self _activate]; });
 }
+// The documents of the start, and those that the user opens later. An own handler
+// of the program comes first, then the newest of the methods that it has.
+- (void)_openFiles:(NSArray *)files {
+  if ([[NSAppleEventManager sharedAppleEventManager] _openFiles:files]) return;
+  if ([_delegate respondsToSelector:@selector(application:openURLs:)]) { NSMutableArray *a = [NSMutableArray array]; for (NSString *f in files) [a addObject:[NSURL fileURLWithPath:f]]; [_delegate application:self openURLs:a]; }
+  else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files];
+  else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f];
+}
 - (void)_launched {
   NSMutableArray *files = [NSMutableArray array]; NSArray *a = [[NSProcessInfo processInfo] arguments]; NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
   if (![d objectForKey:@"NSTreatUnknownArgumentsAsOpen"] || [d boolForKey:@"NSTreatUnknownArgumentsAsOpen"]) for (NSUInteger i = 1; i < [a count]; i++) if ([[a objectAtIndex:i] hasPrefix:@"/"]) [files addObject:[a objectAtIndex:i]];
-  if ([files count]) { if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files]; else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f]; }
+  if ([files count]) [self _openFiles:files];
   else if (![_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] || [_delegate applicationShouldOpenUntitledFile:self]) { if ([_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) [_delegate applicationOpenUntitledFile:self]; }
   [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidFinishLaunchingNotification object:self];
 }
@@ -155,7 +174,7 @@ static CFRunLoopSourceRef posted(void) { static CFRunLoopSourceRef s; static dis
     if (r == kCFRunLoopRunFinished && !over) return nil; if (_code != NSModalResponseContinue && _modal) return nil; }
 }
 - (void)postEvent:(NSEvent *)e atStart:(BOOL)y { [e retain]; void (^add)(void) = ^{ [queue insertObject:e atIndex:y ? 0 : [queue count]]; [e release]; CFRunLoopSourceSignal(posted()); }; if ([NSThread isMainThread]) add(); else CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, add); CFRunLoopWakeUp(CFRunLoopGetMain()); }
-- (void)sendEvent:(NSEvent *)e { pulse_event(e->_type, [e window], _modal); e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if ([w->_content performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
+- (void)sendEvent:(NSEvent *)e { pulse_event(e->_type, [e window], _modal); e = [NSEvent _watched:e]; if (!e) return; NSWindow *w = [[[e window] retain] autorelease]; if (w) [[w->_content retain] autorelease]; if (_modal && w && w != _modal) return; if ([e type] == NSEventTypeKeyDown) { if (may_be_shortcut(w, e) && [w performKeyEquivalent:e]) return; if ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagFunction) && [_menu performKeyEquivalent:e]) return; if (!takes_command(w, e)) [e _control]; } [w sendEvent:e]; }
 - (id)targetForAction:(SEL)a { NSWindow *w = [self keyWindow]; for (NSResponder *r = [w firstResponder]; r; r = [r nextResponder]) if ([r respondsToSelector:a]) return r; if ([w respondsToSelector:a]) return w; if ([[w delegate] respondsToSelector:a]) return [w delegate]; if ([self respondsToSelector:a]) return self; return [_delegate respondsToSelector:a] ? _delegate : nil; }
 - (id)targetForAction:(SEL)a to:(id)t from:(id)s { return t ? t : [self targetForAction:a]; }
 - (BOOL)sendAction:(SEL)a to:(id)t from:(id)s { if (!a) return NO; if (!t) t = [self targetForAction:a]; if (![t respondsToSelector:a]) return NO; [t performSelector:a withObject:s]; return YES; }
@@ -183,7 +202,8 @@ static void modal_said(const char *what, NSWindow *w, NSInteger code) { if (gete
 - (void)orderFrontStandardAboutPanel:(id)s { NSDictionary *i = [[NSBundle mainBundle] infoDictionary]; NSAlert *a = [[[NSAlert alloc] init] autorelease]; NSString *n = [i objectForKey:@"CFBundleName"], *v = [i objectForKey:@"CFBundleShortVersionString"], *c = [i objectForKey:@"NSHumanReadableCopyright"]; a.messageText = n ? n : [[NSProcessInfo processInfo] processName]; a.informativeText = [NSString stringWithFormat:@"%@%@%@", v ? [@"Version " stringByAppendingString:v] : @"", v && c ? @"\n" : @"", c ? c : @""]; [a runModal]; }
 - (void)_menu:(int)n { if (n < 1 || (NSUInteger)n > [_shown count]) return; NSMenuItem *i = [_shown objectAtIndex:(NSUInteger)n - 1]; [i _validate]; if (![i isEnabled]) return; [self sendAction:[i action] to:[i target] from:i]; menu_changed(); }
 @end
-int NSApplicationMain(int argc, const char *argv[]) { @autoreleasepool { NSString *n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSPrincipalClass"]; Class c = n ? NSClassFromString(n) : Nil; [c ? c : [NSApplication class] sharedApplication]; n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSMainNibFile"]; if ([n length] && ![[NSBundle mainBundle] loadNibNamed:n owner:NSApp topLevelObjects:NULL]) NSLog(@"The interface file %@ could not be loaded.", n); } [NSApp run]; return 0; }
+int NSApplicationMain(int argc, const char *argv[]) { @autoreleasepool { NSString *n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSPrincipalClass"]; Class c = n ? NSClassFromString(n) : Nil; [c ? c : [NSApplication class] sharedApplication]; n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSMainNibFile"]; if ([n length] && ![[NSBundle mainBundle] loadNibNamed:n owner:NSApp topLevelObjects:NULL]) NSLog(@"The interface file %@ could not be loaded.", n);
+  n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSMainStoryboardFile"]; if ([n length] && !storyboard_start()) NSLog(@"The storyboard %@ could not be loaded.", n); } [NSApp run]; return 0; }
 
 // ---- Menus
 @implementation NSMenuItem { @public NSString *_title, *_key; NSEventModifierFlags _mask; SEL _action; __weak id _target; id _object; NSMenu *_sub, *_menu; NSInteger _tag; NSControlStateValue _state; BOOL _disabled, _hidden, _line; }
@@ -247,8 +267,22 @@ void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y) {
   NSMutableData *b = [NSMutableData data]; number(b, (uint32_t)x); number(b, (uint32_t)y); const char *t = [s UTF8String]; [b appendBytes:t length:strlen(t)]; display_send(22, (uint32_t)[w windowNumber], [b bytes], [b length]);
 }
 void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p) { popup_menu(m, skip, w, (int)fmax(0, p.x), (int)fmax(0, [[w contentView] frame].size.height + w->_top - p.y)); }
-static void popup_used(int n) { NSMenu *m = [[popped retain] autorelease]; NSMenuItem *i = n > 0 && (NSUInteger)n <= [offered count] ? [[[offered objectAtIndex:(NSUInteger)n - 1] retain] autorelease] : nil; if ([m.delegate respondsToSelector:@selector(menuDidClose:)]) [m.delegate performSelector:@selector(menuDidClose:) withObject:m]; if (i.submenu) { popup_menu(i.submenu, 0, [NSApp windowWithWindowNumber:opened.window], opened.x, opened.y); return; } if (i && !i.separatorItem && i.enabled) { [NSApp sendAction:i.action to:i.target from:i]; menu_changed(); } }
+static void popup_used(int n) { if (!n && ![offered count]) return; NSMenu *m = [[popped retain] autorelease]; NSMenuItem *i = n > 0 && (NSUInteger)n <= [offered count] ? [[[offered objectAtIndex:(NSUInteger)n - 1] retain] autorelease] : nil; if ([m.delegate respondsToSelector:@selector(menuDidClose:)]) [m.delegate performSelector:@selector(menuDidClose:) withObject:m]; if (i.submenu) { popup_menu(i.submenu, 0, [NSApp windowWithWindowNumber:opened.window], opened.x, opened.y); return; } [offered release]; offered = nil; if (i && !i.separatorItem && i.enabled) { [NSApp sendAction:i.action to:i.target from:i]; menu_changed(); } }
+// As on macOS the program waits until the menu is gone. Clicks and keys belong to the menu.
+void popup_wait(NSMenu *m, NSWindow *w, NSPoint p) {
+  popup_below(m, 0, w, p);
+  while (display.online && [offered count] && [w isVisible]) @autoreleasepool {
+    NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+    if (!e) continue;
+    const NSEventType t = [e type];
+    // The window gets no click while the menu is there, so it is gone.
+    if (t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown) { popup_used(0); [NSApp postEvent:e atStart:YES]; }
+    else if (t != NSEventTypeKeyDown && t != NSEventTypeKeyUp && !((1ull << t) & (NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp | NSEventMaskLeftMouseDragged | NSEventMaskMouseMoved | NSEventMaskScrollWheel))) [NSApp sendEvent:e];
+  }
+}
 static void send_menu(BOOL always) {
+  // While its interface is loaded, a program may show a question. Its menus are not ready then.
+  if (nibs_loading) return;
   static NSData *last;
   NSMenu *m = [NSApp mainMenu]; if (!m) return; NSMutableData *d = [NSMutableData data]; NSMutableArray *shown = [NSMutableArray array]; asking = YES; telling = !always && opening; if (!always) opening = NO; number(d, 0x4D454E55); number(d, 0); uint32_t n = 0; for (NSMenuItem *i in [m itemArray]) { if (!i.submenu || i.hidden) continue; NSString *t = [i.submenu.title length] ? i.submenu.title : i.title; if (!n) { NSString *own = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"]; t = [own isKindOfClass:[NSString class]] && [own length] ? own : [t length] ? t : [[NSProcessInfo processInfo] processName]; } label(d, t); NSUInteger at = [d length]; number(d, 0); in_menu = 0; uint32_t k = items(d, i.submenu, shown, 0); [d replaceBytesInRange:NSMakeRange(at, 4) withBytes:&k]; n++; } [d replaceBytesInRange:NSMakeRange(4, 4) withBytes:&n]; asking = telling = NO;
   NSApplication *a = NSApp; [a->_shown release]; a->_shown = [shown retain]; if (!always && [d isEqualToData:last]) return; [last release]; last = [d copy]; for (NSWindow *w in open_windows()) if (w->_exists && [w canBecomeKeyWindow]) display_send(MESSAGE_MENU, (uint32_t)[w windowNumber], [d bytes], [d length]);

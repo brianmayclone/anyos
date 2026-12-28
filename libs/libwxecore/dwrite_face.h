@@ -54,6 +54,10 @@ static DwGlyph dw_glyph(Object *o, unsigned id) {
     DwSfnt *f = dw_sfnt(o);
     return f ? sf_metrics(f, id) : dw_glyphs[id];
 }
+static int glyph_pixels(int units, int em) {
+    int64_t n = (int64_t)units * em;
+    return (int)((n + (n < 0 ? -1024 : 1024)) / 2048);
+}
 #ifndef DW_NO_GDI
 // GDI and DirectWrite expose the same installed face. Keep its cmap and
 // design metrics in this translation unit instead of duplicating the tables.
@@ -91,10 +95,6 @@ __declspec(dllexport) unsigned GetFontUnicodeRanges(Handle dc, unsigned *out) {
     return bytes;
 }
 typedef struct { int a; unsigned b; int c; } GdiABC;
-static int glyph_pixels(int units, int em) {
-    int64_t n = (int64_t)units * em;
-    return (int)((n + (n < 0 ? -1024 : 1024)) / 2048);
-}
 static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_t *ids,
                         GdiABC *out, int characters) {
     Handle font = GetCurrentObject(dc, 6);

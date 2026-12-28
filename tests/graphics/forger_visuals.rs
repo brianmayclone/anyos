@@ -291,13 +291,20 @@ fn plants_are_sparse_stable_and_disappear_when_covered() {
         mesh.vertices,
         mesh::build_chunk_mesh(&scene, -1, 0).vertices
     );
-    assert!((64..192).contains(&(mesh.detail_vertex_count / 18)));
+    assert!((2500..7000).contains(&mesh.detail_vertex_count), "{}", mesh.detail_vertex_count);
     let detail =
         (mesh.solid_vertex_count - mesh.detail_vertex_count) as usize * mesh::FLOATS_PER_VERTEX;
     for v in mesh.vertices[detail..].chunks_exact(mesh::FLOATS_PER_VERTEX) {
-        assert!((-16.0..0.0).contains(&v[0]) && (0.0..16.0).contains(&v[2]));
-        assert!((2.0..2.6).contains(&v[1]));
+        // Long blades lean a little over the edge of their cell.
+        assert!((-16.4..0.4).contains(&v[0]) && (-0.4..16.4).contains(&v[2]));
+        assert!((1.98..2.8).contains(&v[1]));
         assert!(v[3] < 0.0 && v[7] > 0.0);
+    }
+    // Slim blades, no broad leaves with a picture of a meadow.
+    for t in mesh.vertices[detail..].chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+        let p = |i: usize| core::array::from_fn(|k| t[i % 3 * mesh::FLOATS_PER_VERTEX + k]);
+        let least = (0..3).map(|i| math::length(math::sub(p(i), p(i + 1)))).fold(f32::MAX, f32::min);
+        assert!(least < 0.05, "{least}");
     }
     let chunk = scene.chunks.get_mut(&(-1, 0)).unwrap();
     for x in 0..16 {
@@ -1185,4 +1192,234 @@ fn no_tile_is_drawn_out_into_streaks() {
     }
     println!("{steep} steep and {level} level faces");
     assert!(steep > 100 && level > 5000);
+}
+
+/// Upright walls turn from sandstone into rock as softly as the land above.
+/// Each cell showed only its own kind, with straight borders in between.
+#[test]
+fn sandstone_and_rock_share_the_borders_of_a_wall() {
+    use std::collections::BTreeMap;
+    let slot = |v: f32| (v + 0.02).floor() as usize;
+    let mut borders: BTreeMap<([i32; 3], [i32; 2]), Vec<f32>> = BTreeMap::new();
+    for (land, seed) in [(3, 42), (4, 7)] {
+        let mut scene = world::World::with_land(seed, land);
+        let (x, _, z) = scene.spawn();
+        let (cx, cz) = ((x as i32).div_euclid(16), (z as i32).div_euclid(16));
+        scene.ensure_chunks_around(x as i32, z as i32, 9);
+        for (i, k) in (-7..=7).flat_map(|i| (-7..=7).map(move |k| (i, k))) {
+            let out = mesh::build_chunk_mesh(&scene, cx + i, cz + k);
+            for p in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|p| p[3] < 0.0 && p[7] == 0.0 && (0.0100001..0.085).contains(&p[9])) {
+                let own = (-p[3] * textures::ATLAS_COLS as f32) as usize + (p[4] * textures::ATLAS_ROWS as f32) as usize * textures::ATLAS_COLS;
+                let code = (p[9] - 0.01) / 0.0007;
+                let share = (code - slot(code) as f32) / 0.9;
+                assert_ne!(own, textures::slot(block::SANDSTONE), "looks like rock");
+                let sand = |s: usize| (s == textures::slot(block::SAND)) as u32 as f32;
+                if (p[1] - p[1].round()).abs() < 0.001 {
+                    let at = [p[0], p[1], p[2]].map(|v| v.round() as i32);
+                    borders.entry((at, [p[6] as i32, p[8] as i32])).or_default().push(sand(own) * (1.0 - share) + sand(slot(code)) * share);
+                }
+            }
+        }
+        scene.chunks.clear();
+    }
+    let (mut mixed, mut torn) = (0, 0);
+    for all in borders.values().filter(|a| a.iter().any(|s| *s > 0.1 && *s < 0.9)) {
+        mixed += 1;
+        torn += all.iter().any(|s| (s - all[0]).abs() > 0.05) as u32;
+    }
+    println!("{mixed} borders, {torn} torn");
+    assert!(mixed > 20 && torn * 10 < mixed, "{mixed} {torn}");
+}
+
+/// The length of a normal tells how a tile lies on a steep face. It must not
+/// move the place its light is asked for, or whole triangles stand out dark.
+#[test]
+fn light_does_not_jump_between_the_faces_of_a_slope() {
+    use std::collections::BTreeMap;
+    let mut scene = world::World::with_land(42, 3);
+    let (x, _, z) = scene.spawn();
+    let (cx, cz) = ((x as i32).div_euclid(16), (z as i32).div_euclid(16));
+    scene.ensure_chunks_around(x as i32, z as i32, 7);
+    // Points of the open land, the light from every face that has them.
+    let mut points: BTreeMap<[i32; 3], Vec<f32>> = BTreeMap::new();
+    for (i, k) in (-5..=5).flat_map(|i| (-5..=5).map(move |k| (i, k))) {
+        let out = mesh::build_chunk_mesh(&scene, cx + i, cz + k);
+        for p in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|p| p[3] < 0.0 && p[7] > 0.0 && (0.0100001..0.085).contains(&p[9])) {
+            points.entry([p[0], p[1], p[2]].map(|c| (c * 32.0).round() as i32)).or_default().push(p[5]);
+        }
+    }
+    let shared = points.values().filter(|l| l.len() > 1).count();
+    let torn = points.values().filter(|l| l.iter().any(|v| (v - l[0]).abs() > 0.05)).count();
+    println!("{shared} points, {torn} torn");
+    assert!(shared > 10_000 && torn * 500 < shared, "{torn} of {shared}");
+}
+
+/// Across an edge of a cell both sides show the same materials with the same
+/// shares, also where three or more of them meet.
+#[test]
+fn no_border_is_torn_where_three_materials_meet() {
+    use std::collections::BTreeMap;
+    for (land, seed) in [(3, 42), (4, 7)] {
+        let mut scene = world::World::with_land(seed, land);
+        let (x, z) = scene.start;
+        scene.ensure_chunks_around(x, z, 7);
+        // Share of every tile at both ends of the edges between two cells.
+        let mut edges: BTreeMap<[[i32; 3]; 2], Vec<[BTreeMap<i32, i32>; 2]>> = BTreeMap::new();
+        for (i, k) in (-5..=5).flat_map(|i| (-5..=5).map(move |k| (i, k))) {
+            let out = mesh::build_chunk_mesh(&scene, x.div_euclid(16) + i, z.div_euclid(16) + k);
+            for face in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
+                let p: Vec<&[f32]> = face.chunks_exact(mesh::FLOATS_PER_VERTEX).collect();
+                if p.iter().any(|v| v[3] >= 0.0 || v[7] <= 0.0 || !(0.0100001..0.085).contains(&v[9])) {
+                    continue;
+                }
+                let own = {
+                    let mid = [3, 4].map(|c| (p[0][c] + p[1][c] + p[2][c]) / 3.0);
+                    (-mid[0] * textures::ATLAS_COLS as f32).floor() as i32 + (mid[1] * textures::ATLAS_ROWS as f32).floor() as i32 * textures::ATLAS_COLS as i32
+                };
+                let seen = |v: &[f32]| {
+                    let code = (v[9] - 0.01) / 0.0007;
+                    let other = (code + 0.02).floor();
+                    let share = ((code - other) / 0.9 * 100.0).round() as i32;
+                    let mut shares = BTreeMap::new();
+                    *shares.entry(own).or_insert(0) += 100 - share;
+                    *shares.entry(other as i32).or_insert(0) += share;
+                    shares.retain(|_, s| *s > 2);
+                    shares
+                };
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let whole = |v: &[f32]| v[0].fract() == 0.0 && v[2].fract() == 0.0;
+                    let straight = (p[a][0] - p[b][0]).abs() + (p[a][2] - p[b][2]).abs() == 1.0;
+                    if !whole(p[a]) || !whole(p[b]) || !straight {
+                        continue;
+                    }
+                    let mut ends = [a, b].map(|n| ([0, 1, 2].map(|c| (p[n][c] * 64.0).round() as i32), seen(p[n])));
+                    ends.sort();
+                    let [(from, one), (to, two)] = ends;
+                    edges.entry([from, to]).or_default().push([one, two]);
+                }
+            }
+        }
+        let shared = edges.values().filter(|e| e.len() == 2).count();
+        let torn = edges.values().filter(|e| e.len() == 2 && (0..2).any(|n| {
+            let (a, b) = (&e[0][n], &e[1][n]);
+            a.keys().chain(b.keys()).any(|t| (a.get(t).unwrap_or(&0) - b.get(t).unwrap_or(&0)).abs() > 4)
+        })).count();
+        assert!(shared > 10_000);
+        assert_eq!(torn, 0, "land {land}, {shared} edges");
+    }
+}
+
+/// Caves lay sandstone bare below the sand. That is ground like any other,
+/// while the temples made of it keep their steps.
+#[test]
+fn bare_sandstone_is_ground_and_a_temple_is_not() {
+    let mut scene = world::World::with_land(42, 3);
+    scene.ensure_chunks_around(45, -226, 2);
+    let bare: Vec<[i32; 2]> = (30..60).flat_map(|x| (-240..-212).map(move |z| [x, z])).filter(|&[x, z]| scene.get_block(x, scene.height(x, z), z) == block::SANDSTONE || {
+        let top = (1..scene.top(x, z) + 1).rev().find(|&y| scene.is_solid(x, y, z)).unwrap();
+        scene.get_block(x, top, z) == block::SANDSTONE
+    }).collect();
+    assert!(bare.len() > 5, "{bare:?}");
+    for [x, z] in bare {
+        assert!(relief::Column::of(&scene, x, z).cell().is_some(), "{x}, {z}");
+    }
+    let (x0, z0) = scene.start;
+    let sites: Vec<_> = (0..13 * 13).filter_map(|i| scene.site(x0 + (i % 13 - 6) * 192, z0 + (i / 13 - 6) * 192)).filter(|s| s.kind != land::Kind::Village).collect();
+    let temples = || sites.iter().filter(|s| s.kind == land::Kind::Temple).take(5);
+    assert!(temples().count() == 5);
+    // Also where a slope reached above the steps before.
+    for (site, half) in temples().map(|s| (s, 10)).chain(sites.iter().filter(|s| s.kind == land::Kind::Tower).take(3).map(|s| (s, 3))) {
+        let [x, _, z] = site.pos;
+        scene.ensure_chunks_around(x, z, 2);
+        for (dx, dz) in (-half..=half).flat_map(|i| (-half..=half).map(move |k| (i, k))) {
+            assert_eq!(relief::Column::of(&scene, x + dx, z + dz), relief::Column::Cut, "{:?} at {x}, {z}: {dx}, {dz}", site.kind);
+        }
+    }
+}
+
+/// Faces of a crown that meet in a corner have almost the same normal there,
+/// so that no edge of a block shows. A spruce ends in a point.
+#[test]
+fn crowns_are_round_and_spruces_are_pointed() {
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for (x, z) in (5..8).flat_map(|x| (5..8).map(move |z| (x, z))) {
+        (4..7).for_each(|y| chunk.set(x, y, z, block::NEEDLES));
+    }
+    chunk.set(6, 7, 6, block::NEEDLES);
+    scene.chunks.insert((0, 0), chunk);
+    let m = mesh::build_chunk_mesh(&scene, 0, 0);
+    let mut at = std::collections::BTreeMap::<[u32; 3], Vec<[f32; 3]>>::new();
+    let mut top: Vec<[f32; 3]> = Vec::new();
+    for v in m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        at.entry([0, 1, 2].map(|k| v[k].to_bits())).or_default().push(math::normalize([v[6], v[7], v[8]]));
+        if v[1] > 7.3 {
+            top.push([v[0], v[1], v[2]]);
+        }
+    }
+    let worst = at.values().filter(|n| n.len() >= 3).flat_map(|n| n.iter().map(|a| math::dot(*a, n[0]))).fold(1.0, f32::min);
+    assert!(worst > 0.55, "{worst}");
+    assert!(!top.is_empty() && top.iter().all(|p| (p[0] - 6.5).abs() < 0.12 && (p[2] - 6.5).abs() < 0.12), "{top:?}");
+}
+
+/// Leaves stand on the crowns, look outwards, and any part of them is spread
+/// over all of the crowns.
+#[test]
+fn leaves_cover_the_crowns_evenly() {
+    use mesh::foliage::{leaves, CORNERS, EACH};
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for (x, y, z) in (2..5).flat_map(|x| (4..7).flat_map(move |y| (2..5).map(move |z| (x, y, z)))) {
+        chunk.set(x, y, z, block::LEAVES);
+        chunk.set(x + 8, y, z + 8, block::NEEDLES);
+    }
+    scene.chunks.insert((0, 0), chunk);
+    let all = leaves(&scene, 0, 0);
+    const N: usize = mesh::FLOATS_PER_VERTEX;
+    assert_eq!(all.len(), 2 * 54 * EACH * CORNERS * N);
+    assert_eq!(all, leaves(&scene, 0, 0));
+    let mut left = 0;
+    for (i, leaf) in all.chunks_exact(CORNERS * N).enumerate() {
+        let p = |k: usize| [leaf[k * N], leaf[k * N + 1], leaf[k * N + 2]];
+        let n = [leaf[6], leaf[7], leaf[8]];
+        let from = if p(0)[0] < 7.0 { [3.5, 5.5, 3.5] } else { [11.5, 5.5, 11.5] };
+        let away = math::sub(p(0), from);
+        assert!((0..3).all(|k| away[k].abs() < 2.2), "{away:?}");
+        assert!(math::dot(n, away) > 0.0, "looks inwards");
+        assert!(leaf[3] < 0.0 && leaf[9] > 0.4);
+        left += (i < 54 && p(0)[0] < 7.0) as usize;
+    }
+    assert!((14..40).contains(&left), "{left} of the first 54 on one crown");
+    scene.chunks.insert((0, 0), world::Chunk::new());
+    assert!(leaves(&scene, 0, 0).is_empty());
+}
+
+/// A cactus beside a steep slope is still a cactus, and no hole opens there.
+#[test]
+fn cacti_grow_on_steep_slopes() {
+    for at in [[116, 72, -482], [145, 70, -463]] {
+        let mut w = world::World::with_land(42, 3);
+        w.ensure_chunks_around(at[0], at[2], 3);
+        assert_eq!(w.get_block(at[0], at[1], at[2]), block::CACTUS);
+        assert!((1..=2).any(|up| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(i, k)| w.is_solid(at[0] + i, at[1] + up, at[2] + k))) , "no steep slope");
+        let m = mesh::build_chunk_mesh(&w, at[0] >> 4, at[2] >> 4);
+        // The block had four corners around its top, the plant has a dome.
+        let foot = [at[0] as f32, at[2] as f32];
+        let block = m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] > at[1] as f32 + 1.0 && [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].iter().any(|(i, k)| v[0] == foot[0] + i && v[2] == foot[1] + k) && v[6].abs() + v[8].abs() > 0.99 && v[9] == 0.0).count();
+        let around = holes(&w, at, 6000);
+        tell(&w, &around);
+        assert!(around.is_empty() && block == 0, "{} holes, {block} corners", around.len());
+    }
+}
+
+/// Twigs that lie on a slope are closed on the side of the ground, which sinks
+/// away there.
+#[test]
+fn crowns_on_the_ground_are_closed() {
+    let mut w = world::World::with_land(42, 3);
+    w.ensure_chunks_around(136, 76, 2);
+    assert_eq!([135, 136].map(|x| w.get_block(x, 76, 76)), [block::SNOW, block::NEEDLES]);
+    let m = mesh::build_chunk_mesh(&w, 8, 4);
+    let side = m.vertices.chunks_exact(3 * mesh::FLOATS_PER_VERTEX).filter(|t| t[9] > 0.4 && t.chunks_exact(mesh::FLOATS_PER_VERTEX).all(|v| (v[0] - 136.0).abs() < 0.4 && (75.6..77.4).contains(&v[1]) && (75.6..77.4).contains(&v[2]))).count();
+    assert_eq!(side, 2);
 }

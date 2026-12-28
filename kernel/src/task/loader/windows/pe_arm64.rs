@@ -33,6 +33,7 @@ fn first_thread(
     list: u64,
     imports: &mut WxeLoadContext,
 ) -> Result<(u64, u64), &'static str> {
+    crate::syscall::windows::arm64::shared_data::show(pd)?;
     let stack = (top & !0xF) - 32;
     let module = ensure_wxe_module_loaded(imports, pd, "ntdll.dll")?;
     let exit = resolve_export_by_name(imports, pd, module, "WxeProcessExit", 0)?;

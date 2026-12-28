@@ -24,5 +24,11 @@ double _Complex ctanh(double _Complex z); float _Complex ctanhf(float _Complex z
 double _Complex ccos(double _Complex z); float _Complex ccosf(float _Complex z);
 double _Complex csin(double _Complex z); float _Complex csinf(float _Complex z);
 double _Complex ctan(double _Complex z); float _Complex ctanf(float _Complex z);
+double _Complex casin(double _Complex z); float _Complex casinf(float _Complex z);
+double _Complex cacos(double _Complex z); float _Complex cacosf(float _Complex z);
+double _Complex catan(double _Complex z); float _Complex catanf(float _Complex z);
+double _Complex casinh(double _Complex z); float _Complex casinhf(float _Complex z);
+double _Complex cacosh(double _Complex z); float _Complex cacoshf(float _Complex z);
+double _Complex catanh(double _Complex z); float _Complex catanhf(float _Complex z);
 double _Complex cpow(double _Complex z, double _Complex w); float _Complex cpowf(float _Complex z, float _Complex w);
 __END_DECLS

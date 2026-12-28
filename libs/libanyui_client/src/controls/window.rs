@@ -163,6 +163,14 @@ impl Window {
         (lib().set_modal)(self.container.ctrl.id, owner.container.ctrl.id);
     }
 
+    /// Let modal windows block their owner only, not every window of the
+    /// program. For programs that decide themselves which windows take input.
+    pub fn block_owners_only(on: bool) {
+        if let Some(block) = lib().block_owners_only {
+            block(on as u32);
+        }
+    }
+
     /// Fill the work area as with the green button, or return to the size
     /// before. `on_maximized` and `on_resize` report when it has happened.
     pub fn set_maximized(&self, on: bool) {

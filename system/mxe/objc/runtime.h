@@ -26,7 +26,7 @@ struct ProtocolData {
   // Present if `size` covers them.
   const char **extended_types; const char *demangled; PropertyList *class_properties;
 };
-enum { RO_META = 1, RO_ROOT = 2, RO_HAS_CXX = 4 };
+enum { RO_META = 1, RO_ROOT = 2, RO_HAS_CXX = 4, RO_SWIFT_COMPLETES = 64 };
 struct ClassData {
   uint32_t flags, start, size, reserved; const uint8_t *layout; const char *name; MethodList *methods; ProtocolList *protocols;
   IvarList *ivars; const uint8_t *weak_layout; PropertyList *properties;
@@ -68,11 +68,22 @@ constexpr uintptr_t ATTACHED = 1ull << CLASS_BITS, CLASS_MASK = ATTACHED - 1;
 constexpr uintptr_t DEALLOCATING = ATTACHED << 1, MORE = ATTACHED << 2, ONE = ATTACHED << 3;
 constexpr unsigned COUNT_SHIFT = CLASS_BITS + 3;
 
+// Small values can live in the pointer itself, without memory: one bit marks such
+// a pointer, four name its class, and 59 are the value. Swift's library knows
+// which bit it is on each processor.
+#if __arm64__
+constexpr uintptr_t SMALL = 1ull << 63; constexpr int SMALL_CLASS = 59;
+#else
+constexpr uintptr_t SMALL = 1; constexpr int SMALL_CLASS = 1;
+#endif
+extern "C" struct ClassObject *mxe_small_classes[16];
+inline bool small(const void *o) { return (uintptr_t)o & SMALL; }
+
 inline Object *raw(id o) { return (Object *)(__bridge void *)o; }
 inline ClassObject *raw(Class c) { return (ClassObject *)(__bridge void *)c; }
 inline Class cls(ClassObject *c) { return (__bridge Class)(void *)c; }
 inline id object(const void *o) { return (__bridge id)(void *)o; }
-inline ClassObject *class_of(const void *o) { return (ClassObject *)(((Object *)o)->isa.load(std::memory_order_relaxed) & CLASS_MASK); }
+inline ClassObject *class_of(const void *o) { if (__builtin_expect(small(o), 0)) return mxe_small_classes[(uintptr_t)o >> SMALL_CLASS & 15]; return (ClassObject *)(((Object *)o)->isa.load(std::memory_order_relaxed) & CLASS_MASK); }
 
 // Usable before any constructor has run.
 struct Lock {
@@ -82,6 +93,14 @@ struct Lock {
 };
 extern constinit Lock lock;  // protects classes, selectors and protocols
 State *realize(ClassObject *);
+State *realize_now(ClassObject *);  // without asking Swift before
+ClassObject *class_named(const char *);  // as its image calls it
+void move_categories(ClassObject *from, ClassObject *to);
+// swift.mm. `shown` is a name as programs see it, `stored` as an image has it, or empty.
+std::string swift_shown(const char *name), swift_stored(const char *name, bool protocol);
+Class swift_class(const char *name);
+const char *swift_name(ClassObject *), *image_of(Class);
+void copied(Class from, Class to), prepare(ClassObject *);
 inline State *state(ClassObject *c) {
   State *s = c->state.load(std::memory_order_acquire);
   return __builtin_expect(s && s->complete.load(std::memory_order_acquire), 1) ? s : realize(c);

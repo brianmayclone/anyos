@@ -1,5 +1,6 @@
 // Tables whose keys and values may also be weak references or plain pointers.
 #import "../private.h"
+#import "pointers.h"
 
 typedef struct slot { struct slot *next; NSUInteger hash; void *key, *value; } Slot;
 struct mxe_table { Slot **rows; NSUInteger size, used; NSPointerFunctionsOptions keys, values; };
@@ -20,16 +21,15 @@ static BOOL same(NSPointerFunctionsOptions o, const void *a, const void *b) {
     if (KIND(o) == NSPointerFunctionsObjectPersonality) return [(id)a isEqual:(id)b];
     return KIND(o) == NSPointerFunctionsCStringPersonality && !strcmp(a, b);
 }
-static void put(NSPointerFunctionsOptions o, void **to, const void *p) {
+void pointer_put(NSPointerFunctionsOptions o, void **to, const void *p) {
     if (weak(o)) objc_initWeak((id *)to, (id)p);
     else if (object(o)) *to = o & NSPointerFunctionsCopyIn ? [(id)p copy] : [(id)p retain];
     else *to = (void *)p;
 }
-// Objects come back autoreleased, a weak one that is gone as nil.
-static void *take(NSPointerFunctionsOptions o, void **from) {
+void *pointer_take(NSPointerFunctionsOptions o, void **from) {
     return weak(o) ? [objc_loadWeakRetained((id *)from) autorelease] : object(o) ? [[(id)*from retain] autorelease] : *from;
 }
-static void drop(NSPointerFunctionsOptions o, void **at) {
+void pointer_drop(NSPointerFunctionsOptions o, void **at) {
     if (weak(o)) objc_destroyWeak((id *)at);
     else if (object(o)) [(id)*at release];
 }
@@ -39,20 +39,20 @@ static Table *make(NSPointerFunctionsOptions k, NSPointerFunctionsOptions v) {
     t->keys = k; t->values = v; t->size = 16; t->rows = calloc(t->size, sizeof *t->rows);
     return t;
 }
-static void discard(Table *t, Slot *s) { drop(t->keys, &s->key); drop(t->values, &s->value); free(s); }
+static void discard(Table *t, Slot *s) { pointer_drop(t->keys, &s->key); pointer_drop(t->values, &s->value); free(s); }
 static Slot **find(Table *t, const void *key) {
     NSUInteger h = hash(t->keys, key);
     Slot **at = &t->rows[h & (t->size - 1)];
-    for (; *at; at = &(*at)->next) if ((*at)->hash == h && same(t->keys, take(t->keys, &(*at)->key), key)) break;
+    for (; *at; at = &(*at)->next) if ((*at)->hash == h && same(t->keys, pointer_take(t->keys, &(*at)->key), key)) break;
     return at;
 }
-static void *get(Table *t, const void *key) { Slot *s = key || !object(t->keys) ? *find(t, key) : NULL; return s ? take(t->values, &s->value) : NULL; }
+static void *get(Table *t, const void *key) { Slot *s = key || !object(t->keys) ? *find(t, key) : NULL; return s ? pointer_take(t->values, &s->value) : NULL; }
 static void erase(Table *t, const void *key) {
     Slot **at = find(t, key), *s = *at;
     if (s) { *at = s->next; t->used--; discard(t, s); }
 }
 // Entries whose key or value is gone.
-static BOOL gone(Table *t, Slot *s) { return (weak(t->keys) && !take(t->keys, &s->key)) || (weak(t->values) && !take(t->values, &s->value)); }
+static BOOL gone(Table *t, Slot *s) { return (weak(t->keys) && !pointer_take(t->keys, &s->key)) || (weak(t->values) && !pointer_take(t->values, &s->value)); }
 static void sweep(Table *t) {
     if (!weak(t->keys) && !weak(t->values)) return;
     @autoreleasepool {
@@ -81,13 +81,13 @@ static void set(Table *t, const void *key, const void *value) {
     if (s) {
         void *old = s->value;
         if (weak(t->values)) { objc_destroyWeak((id *)&s->value); objc_initWeak((id *)&s->value, (id)value); }
-        else { put(t->values, &s->value, value); drop(t->values, &old); }
+        else { pointer_put(t->values, &s->value, value); pointer_drop(t->values, &old); }
         return;
     }
     s = calloc(1, sizeof *s);
     s->hash = hash(t->keys, key);
-    put(t->keys, &s->key, key);
-    put(t->values, &s->value, value);
+    pointer_put(t->keys, &s->key, key);
+    pointer_put(t->values, &s->value, value);
     *at = s;
     t->used++;
 }
@@ -98,7 +98,7 @@ static void clear(Table *t) {
 static void destroy(Table *t) { if (t) { clear(t); free(t->rows); free(t); } }
 static void each(Table *t, void (^b)(void *key, void *value)) {
     for (NSUInteger i = 0; i < t->size; i++) for (Slot *s = t->rows[i]; s; s = s->next) {
-        void *k = take(t->keys, &s->key), *v = take(t->values, &s->value);
+        void *k = pointer_take(t->keys, &s->key), *v = pointer_take(t->values, &s->value);
         if ((k || !weak(t->keys)) && (v || !weak(t->values))) b(k, v);
     }
 }
@@ -153,7 +153,7 @@ static NSUInteger next(Table *t, NSFastEnumerationState *s, id __unsafe_unretain
 - (id)copyWithZone:(NSZone *)z { NSHashTable *t = [[[self class] alloc] init]; destroy(t->_table); t->_table = copy(_table); return t; }
 + (id)hashTableWithOptions:(NSPointerFunctionsOptions)o { return [[[self alloc] initWithOptions:o capacity:0] autorelease]; }
 + (id)weakObjectsHashTable { return [self hashTableWithOptions:NSHashTableWeakMemory]; }
-- (id)member:(id)o { Slot *s = o ? *find(_table, o) : NULL; return s ? take(_table->keys, &s->key) : nil; }
+- (id)member:(id)o { Slot *s = o ? *find(_table, o) : NULL; return s ? pointer_take(_table->keys, &s->key) : nil; }
 - (BOOL)containsObject:(id)o { return [self member:o] != nil; }
 - (void)addObject:(id)o { if (o && !*find(_table, o)) set(_table, o, NULL); }
 - (void)removeObject:(id)o { if (o) erase(_table, o); }

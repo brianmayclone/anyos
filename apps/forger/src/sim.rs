@@ -524,6 +524,7 @@ impl Sim {
         self.life.winter = self.weather.season >= 3.0;
         self.life.village.indoors = self.weather.kind == crate::weather::Kind::Storm && self.weather.front > 0.3;
         self.life.litter = self.bodies.lying().collect();
+        self.life.cars.clone_from(&self.rails.seen);
         out.append(&mut self.words);
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
@@ -873,12 +874,12 @@ impl Sim {
         self.circuit.stoke(&mut self.world, at, coal)
     }
 
-    /// Flip a switch, open a door or light a charge.
+    /// Flip a switch, open a door or a gate, or light a charge.
     pub fn touch(&mut self, at: Cell) -> bool {
         if block::item(self.world.get_block(at[0], at[1], at[2])) == block::RAIL {
             return !self.rails.cells(&self.world).contains(&at) && rail::throw(&mut self.world, at);
         }
-        if let Some(set) = block::set(self.world.get_block(at[0], at[1], at[2])).filter(|s| s.item == block::DOOR) {
+        if let Some(set) = block::set(self.world.get_block(at[0], at[1], at[2])).filter(|s| matches!(s.item, block::DOOR | block::PADDOCK)) {
             for [x, y, z] in whole(&self.world, at) {
                 if let Some(half) = block::set(self.world.get_block(x, y, z)) {
                     self.world.set_block(x, y, z, block::set_cell(block::Set { open: !set.open, ..half }));
@@ -918,6 +919,11 @@ impl Sim {
                 if block::portions(id).is_some() {
                     self.bodies.chips(block::HAY, middle([x, y, z]), 8, 1.4);
                     self.world.set_block(x, y, z, block::nibbled(id));
+                }
+            }
+            Deed::Latch(at, open) => {
+                if block::set(self.world.get_block(at[0], at[1], at[2])).is_some_and(|s| s.open != open) {
+                    self.touch(at);
                 }
             }
             Deed::Strike { person, damage, from } => out.push(Effect::Strike { person, damage, from }),

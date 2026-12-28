@@ -76,6 +76,11 @@ The translator, `libs/liba64`, is shared with AXE
   start, or the kept code would not fit.
 - Before a `fork`, all other threads leave translated code. The child would
   otherwise inherit locks of the translator that nobody releases.
+- Dates (`NSDate`) usually live in the pointer itself, as on macOS: one bit marks
+  such a pointer, four name the class, 59 hold the value (`system/mxe/objc/runtime.h`,
+  `__NSTaggedDate` in `foundation/value.m`). Programs such as kitty keep dates
+  without counting references and crash otherwise. Code that reads the first word
+  of an object has to ask `small()` or `MXE_IS_SMALL` before.
 - `setjmp`, thread-local variables and the messenger of Objective-C are written
   in ARM64 assembly, since they work with registers of the program.
 - Loops over many pixels belong into the runtime (`runtime/src/sys/pixels.rs`),
@@ -105,7 +110,8 @@ coverage. CoreGraphics gets them in blocks and only adds the colour.
 ## Metal
 
 In progress. With `MXE_METAL=0` programs see no Metal device.
-Qt Quick draws without Metal, except with `MXE_METAL=1`.
+Qt Quick draws without Metal, except with `MXE_METAL=1` or if the program itself
+is linked with Metal, like Shotcut for its preview.
 Metal is mapped to Vulkan, so the graphics driver of anyOS does the work. MXE never
 runs shaders as processor code by itself.
 
@@ -166,6 +172,11 @@ Without a graphics card the threads of Lavapipe run at a lower priority than the
 program, so its sound goes first.
 
 ## Films
+
+A picture that a program wants to share (`kCVPixelBufferIOSurfacePropertiesKey`) lies
+in an `IOSurface`, also if it consists of planes for brightness and color. Browsers
+hand it to another process this way. A pool gives a surface out again when nobody
+uses it. As contents of a layer the host turns it into pixels (`system/mxe/quartz/film.m`).
 
 VideoToolbox decodes H.264, HEVC and ProRes with FFmpeg and encodes H.264 with
 [OpenH264](../../third_party/openh264) and ProRes with FFmpeg. Both are built into

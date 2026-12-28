@@ -32,6 +32,9 @@ static NSMutableAttributedString *from_rtf(NSData *d) {
 
 @implementation NSFontManager { __weak id _target, _delegate; SEL _action; NSFont *_chosen; }
 + (NSFontManager *)sharedFontManager { static NSFontManager *m; if (!m) m = [[self alloc] init]; return m; } - (id)target { return _target; } - (void)setTarget:(id)t { _target = t; } - (id)delegate { return _delegate; } - (void)setDelegate:(id)d { _delegate = d; } - (SEL)action { return _action; } - (void)setAction:(SEL)a { _action = a; } - (NSFont *)selectedFont { return _chosen; } - (void)setSelectedFont:(NSFont *)f isMultiple:(BOOL)y { [_chosen autorelease]; _chosen = [f retain]; }
+- (NSArray *)availableFonts {
+  NSMutableArray *all = [NSMutableArray array]; for (NSString *family in [self availableFontFamilies]) for (NSArray *one in [self availableMembersOfFontFamily:family]) [all addObject:[one objectAtIndex:0]]; return all;
+}
 - (NSArray *)availableFontFamilies { return [(NSArray *)CTFontManagerCopyAvailableFontFamilyNames() autorelease]; } - (NSFont *)convertFont:(NSFont *)f { return f; } - (NSFont *)convertFont:(NSFont *)f toSize:(CGFloat)s { NSFont *n = [NSFont fontWithName:[f fontName] size:s]; return n ? n : f; }
 - (NSFont *)_font:(NSFont *)f on:(CTFontSymbolicTraits)on of:(CTFontSymbolicTraits)of { CTFontRef n = CTFontCreateCopyWithSymbolicTraits((CTFontRef)f, 0, NULL, on, of); return n ? [(NSFont *)n autorelease] : f; }
 static CTFontSymbolicTraits traits(NSFontTraitMask t) { return (t & NSItalicFontMask ? kCTFontItalicTrait : 0) | (t & NSBoldFontMask ? kCTFontBoldTrait : 0) | (t & NSFixedPitchFontMask ? kCTFontMonoSpaceTrait : 0); }

@@ -792,7 +792,7 @@ pub(super) fn wxe_set_current_dir_w(path_ptr: u64) -> u64 {
     let Some(native) = dos_path_to_native(&path) else {
         return 0;
     };
-    if crate::fs::vfs::stat(&native).is_err() {
+    if native.len() >= crate::task::thread::CWD_ROOM || crate::fs::vfs::stat(&native).is_err() {
         return 0;
     }
     let tid = crate::task::scheduler::current_tid();

@@ -28,62 +28,43 @@ fn sys_err(v: u32) -> u32 {
     }
 }
 
+/// Longest path in bytes. The kernel accepts longer ones, programs of other
+/// systems rarely have them.
+pub const PATH_MAX: usize = 1023;
+/// Room for a path and the null byte after it.
+pub type PathBuffer = [u8; PATH_MAX + 1];
+/// Stands for a path that is too long. The folder cannot exist, so every call
+/// fails. A shortened path would name another file.
+const NO_PATH: &[u8] = b"/\x01path too long/file";
+const NO_FOLDER: &[u8] = b"/\x01no folder/";
+
 /// Resolve a path into a null-terminated absolute path in `buf`.
 /// Handles ".", "./relative", and bare relative paths by prepending CWD.
 /// Returns the length of the resolved path (not including the null terminator).
-pub fn prepare_path(path: &str, buf: &mut [u8; 257]) -> usize {
-    if path.is_empty() || path.starts_with('/') {
-        let len = path.len().min(256);
-        buf[..len].copy_from_slice(&path.as_bytes()[..len]);
-        buf[len] = 0;
-        return len;
-    }
-
-    // Relative path — get CWD
-    let mut cwd = [0u8; 256];
-    let cwd_len = syscall2(SYS_GETCWD, cwd.as_mut_ptr() as u64, 256);
-    let cwd_len = if (cwd_len as i32) >= 0 {
-        cwd_len as usize
+pub fn prepare_path(path: &str, buf: &mut PathBuffer) -> usize {
+    let mut cwd = [0u8; PATH_MAX + 1];
+    let (folder, rest): (&[u8], &str) = if path.is_empty() || path.starts_with('/') {
+        (b"", path)
     } else {
-        0
+        let len = syscall2(SYS_GETCWD, cwd.as_mut_ptr() as u64, cwd.len() as u64) as i32;
+        // Without its folder the name could mean a file in another one. A
+        // full buffer may hold only the beginning.
+        let folder: &[u8] = if len > 0 && (len as usize) < PATH_MAX { &cwd[..len as usize] } else { NO_FOLDER };
+        (folder, if path == "." { "" } else { path.strip_prefix("./").unwrap_or(path) })
     };
-    if cwd_len == 0 {
-        cwd[0] = b'/';
-    }
-    let cwd_len = if cwd_len == 0 { 1 } else { cwd_len };
-
-    // "." alone means just CWD
-    if path == "." {
-        let len = cwd_len.min(256);
-        buf[..len].copy_from_slice(&cwd[..len]);
-        buf[len] = 0;
-        return len;
-    }
-
-    // Build: cwd + "/" + relative_part
-    let mut pos = 0;
-    for i in 0..cwd_len.min(255) {
-        buf[pos] = cwd[i];
-        pos += 1;
-    }
-    if pos > 0 && buf[pos - 1] != b'/' {
-        buf[pos] = b'/';
-        pos += 1;
-    }
-    let rel = if path.starts_with("./") {
-        &path.as_bytes()[2..]
+    let between = !folder.is_empty() && !folder.ends_with(b"/") && path != ".";
+    let parts = if folder.len() + between as usize + rest.len() > PATH_MAX {
+        [NO_PATH, b"", b""]
     } else {
-        path.as_bytes()
+        [folder, if between { b"/" } else { b"" }, rest.as_bytes()]
     };
-    for &b in rel {
-        if pos >= 256 {
-            break;
-        }
-        buf[pos] = b;
-        pos += 1;
+    let mut len = 0;
+    for part in parts {
+        buf[len..len + part.len()].copy_from_slice(part);
+        len += part.len();
     }
-    buf[pos] = 0;
-    pos
+    buf[len] = 0;
+    len
 }
 
 pub fn write(fd: u32, buf: &[u8]) -> u32 {
@@ -146,7 +127,7 @@ pub fn set_fd_nonblock(fd: u32, nonblock: bool) {
 }
 
 pub fn open(path: &str, flags: u32) -> u32 {
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut buf);
     sys_err(syscall3(SYS_OPEN, buf.as_ptr() as u64, flags as u64, 0))
 }
@@ -161,7 +142,7 @@ pub fn close(fd: u32) -> u32 {
 /// Read directory entries. Returns number of entries (or u32::MAX on error).
 /// Each entry is 64 bytes: [type:u8, name_len:u8, pad:u16, size:u32, name:56bytes]
 pub fn readdir(path: &str, buf: &mut [u8]) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     sys_err(syscall3(
         SYS_READDIR,
@@ -178,7 +159,7 @@ pub const READDIR_LONG_ENTRY_SIZE: usize = 264;
 /// Each entry is 264 bytes:
 /// [type:u8, flags:u8, name_len:u16, size:u32, name:256bytes].
 pub fn readdir_long(path: &str, buf: &mut [u8]) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     sys_err(syscall3(
         SYS_READDIR_LONG,
@@ -192,7 +173,7 @@ pub fn readdir_long(path: &str, buf: &mut [u8]) -> u32 {
 /// Writes [type:u32, size:u32, flags:u32, uid:u32, gid:u32, mode:u32, mtime:u32] to buf.
 /// flags: bit 0 = is_symlink
 pub fn stat(path: &str, stat_buf: &mut [u32; 7]) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     sys_err(syscall2(
         SYS_STAT,
@@ -210,7 +191,7 @@ pub fn lstat(path: &str, stat_buf: &mut [u32; 7]) -> u32 {
 
 /// Like lstat, but distinguishes a missing path from an I/O failure.
 pub fn lstat_result(path: &str, stat_buf: &mut [u32; 7]) -> error::Result<u32> {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     error::Error::from_syscall(syscall2(
         SYS_LSTAT,
@@ -225,7 +206,7 @@ pub fn full_size(path: &str, short: u32) -> u64 {
     if short != u32::MAX {
         return short as u64;
     }
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     file_size(path_buf.as_ptr() as u64, 0).unwrap_or(short as u64)
 }
@@ -248,12 +229,15 @@ fn file_size(target: u64, how: u64) -> Option<u64> {
 /// `target` is the path the symlink points to.
 /// `link_path` is where the symlink will be created.
 pub fn symlink(target: &str, link_path: &str) -> u32 {
-    let mut target_buf = [0u8; 257];
-    let tlen = target.len().min(256);
+    let mut target_buf = [0u8; PATH_MAX + 1];
+    let tlen = target.len();
+    if tlen > PATH_MAX {
+        return u32::MAX;
+    }
     target_buf[..tlen].copy_from_slice(&target.as_bytes()[..tlen]);
     target_buf[tlen] = 0;
 
-    let mut link_buf = [0u8; 257];
+    let mut link_buf = [0u8; PATH_MAX + 1];
     prepare_path(link_path, &mut link_buf);
 
     sys_err(syscall2(
@@ -265,7 +249,7 @@ pub fn symlink(target: &str, link_path: &str) -> u32 {
 
 /// Read the target of a symbolic link. Returns bytes written, or u32::MAX on error.
 pub fn readlink(path: &str, buf: &mut [u8]) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     sys_err(syscall3(
         SYS_READLINK,
@@ -277,14 +261,14 @@ pub fn readlink(path: &str, buf: &mut [u8]) -> u32 {
 
 /// Create a directory. Returns 0 on success, u32::MAX on error.
 pub fn mkdir(path: &str) -> u32 {
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut buf);
     sys_err(syscall1(SYS_MKDIR, buf.as_ptr() as u64))
 }
 
 /// Like `mkdir`, but says what is wrong.
 pub fn create_folder(path: &str) -> error::Result<()> {
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut buf);
     match syscall1(SYS_MKDIR, buf.as_ptr() as u64) {
         // The rights of the folder around it.
@@ -295,7 +279,7 @@ pub fn create_folder(path: &str) -> error::Result<()> {
 
 /// Delete a file. Returns 0 on success, u32::MAX on error.
 pub fn unlink(path: &str) -> u32 {
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut buf);
     sys_err(syscall1(SYS_UNLINK, buf.as_ptr() as u64))
 }
@@ -303,9 +287,8 @@ pub fn unlink(path: &str) -> u32 {
 /// Deletes a file, or a folder with everything in it. Links are deleted, not
 /// followed. Goes on after an error and returns false if something is left.
 pub fn remove_tree(path: &str) -> bool {
-    // Longer paths are cut off and would name something else.
     let mut stat = [0u32; 7];
-    if path.len() > 255 || lstat(path, &mut stat) != 0 {
+    if lstat(path, &mut stat) != 0 {
         return false;
     }
     if stat[0] == 1 && stat[2] & 1 == 0 {
@@ -323,8 +306,8 @@ pub fn remove_tree(path: &str) -> bool {
 
 /// Rename (move) a file or directory. Returns 0 on success, u32::MAX on error.
 pub fn rename(old_path: &str, new_path: &str) -> u32 {
-    let mut old_buf = [0u8; 257];
-    let mut new_buf = [0u8; 257];
+    let mut old_buf = [0u8; PATH_MAX + 1];
+    let mut new_buf = [0u8; PATH_MAX + 1];
     prepare_path(old_path, &mut old_buf);
     prepare_path(new_path, &mut new_buf);
     sys_err(syscall2(
@@ -336,7 +319,7 @@ pub fn rename(old_path: &str, new_path: &str) -> u32 {
 
 /// Truncate a file to zero length. Returns 0 on success, u32::MAX on error.
 pub fn truncate(path: &str) -> u32 {
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut buf);
     sys_err(syscall1(SYS_TRUNCATE, buf.as_ptr() as u64))
 }
@@ -391,7 +374,7 @@ pub fn getcwd(buf: &mut [u8]) -> u32 {
 
 /// Change current working directory. Returns 0 on success, u32::MAX on error.
 pub fn chdir(path: &str) -> u32 {
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut buf);
     sys_err(syscall1(SYS_CHDIR, buf.as_ptr() as u64))
 }
@@ -404,9 +387,9 @@ pub fn isatty(fd: u32) -> u32 {
 /// Mount an ISO file, for the current user and only to read. `target` is a new
 /// name in /Volumes. Returns the POSIX error number if that is not possible.
 pub fn mount_image(target: &str, file: &str) -> Result<(), u32> {
-    let (mut target_buf, mut file_buf) = ([0u8; 257], [0u8; 257]);
+    let (mut target_buf, mut file_buf) = ([0u8; PATH_MAX + 1], [0u8; PATH_MAX + 1]);
     // A shortened path would name another file.
-    if target.len() > 256 || !file.starts_with('/') || file.len() > 256 {
+    if target.len() > PATH_MAX || !file.starts_with('/') || file.len() > PATH_MAX {
         return Err(22);
     }
     target_buf[..target.len()].copy_from_slice(target.as_bytes());
@@ -423,7 +406,7 @@ pub fn mount_image(target: &str, file: &str) -> Result<(), u32> {
 /// `fs_type`: filesystem type (0=fat, 1=iso9660)
 /// Returns 0 on success, u32::MAX on error.
 pub fn mount(mount_path: &str, device: &str, fs_type: u32) -> u32 {
-    let mut mp_buf = [0u8; 257];
+    let mut mp_buf = [0u8; PATH_MAX + 1];
     prepare_path(mount_path, &mut mp_buf);
 
     // Device string is NOT a file path — do not resolve relative to CWD.
@@ -445,7 +428,7 @@ pub fn mount(mount_path: &str, device: &str, fs_type: u32) -> u32 {
 /// `mount_path`: the mount point to unmount (e.g. "/mnt/cdrom0")
 /// Returns 0 on success, u32::MAX on error.
 pub fn umount(mount_path: &str) -> u32 {
-    let mut buf = [0u8; 257];
+    let mut buf = [0u8; PATH_MAX + 1];
     prepare_path(mount_path, &mut buf);
     sys_err(syscall1(SYS_UMOUNT, buf.as_ptr() as u64))
 }
@@ -484,7 +467,7 @@ pub struct StatFs {
 /// Get filesystem statistics for a mount point (e.g. "/", "/mnt/cdrom0").
 /// Returns `None` if the path is not a valid mount point.
 pub fn statfs(path: &str) -> Option<StatFs> {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     let mut out = [0u8; 24];
     let ret = syscall3(
@@ -516,7 +499,7 @@ pub fn chmod_unix(path: &str, bits: u16) -> u32 {
 /// result of `posix::encode`. For Unix bits use [`chmod_unix`].
 /// Returns 0 on success.
 pub fn chmod(path: &str, mode: u16) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     sys_err(syscall2(SYS_CHMOD, path_buf.as_ptr() as u64, mode as u64))
 }
@@ -525,14 +508,14 @@ pub fn chmod(path: &str, mode: u16) -> u32 {
 /// Only the owner and root may do it. A symbolic link is not followed.
 /// Returns 0 on success.
 pub fn set_modified(path: &str, seconds: u32) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     sys_err(syscall2(SYS_SET_FILE_TIME, path_buf.as_ptr() as u64, seconds as u64))
 }
 
 /// Change file owner (root only). Returns 0 on success.
 pub fn chown(path: &str, uid: u16, gid: u16) -> u32 {
-    let mut path_buf = [0u8; 257];
+    let mut path_buf = [0u8; PATH_MAX + 1];
     prepare_path(path, &mut path_buf);
     sys_err(syscall3(
         SYS_CHOWN,
@@ -626,7 +609,7 @@ impl File {
         let fd = open(path, 0);
         if fd == u32::MAX {
             // Re-do the syscall to get the actual errno
-            let mut buf = [0u8; 257];
+            let mut buf = [0u8; PATH_MAX + 1];
             prepare_path(path, &mut buf);
             let raw = syscall3(SYS_OPEN, buf.as_ptr() as u64, 0, 0);
             return Err(error::Error::from_errno(-(raw as i32) as u32));
@@ -639,7 +622,7 @@ impl File {
         let flags = O_WRITE | O_CREATE | O_TRUNC;
         let fd = open(path, flags);
         if fd == u32::MAX {
-            let mut buf = [0u8; 257];
+            let mut buf = [0u8; PATH_MAX + 1];
             prepare_path(path, &mut buf);
             let raw = syscall3(SYS_OPEN, buf.as_ptr() as u64, flags as u64, 0);
             return Err(error::Error::from_errno(-(raw as i32) as u32));
@@ -651,7 +634,7 @@ impl File {
     pub fn open_with(path: &str, flags: u32) -> error::Result<File> {
         let fd = open(path, flags);
         if fd == u32::MAX {
-            let mut buf = [0u8; 257];
+            let mut buf = [0u8; PATH_MAX + 1];
             prepare_path(path, &mut buf);
             let raw = syscall3(SYS_OPEN, buf.as_ptr() as u64, flags as u64, 0);
             return Err(error::Error::from_errno(-(raw as i32) as u32));

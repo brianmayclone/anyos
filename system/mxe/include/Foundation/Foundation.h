@@ -19,6 +19,7 @@
 #include <Foundation/NSFormats.h>
 #include <Foundation/NSAttributed.h>
 #include <Foundation/NSNetwork.h>
+#include <Foundation/NSURLConnection.h>
 #import <Foundation/NSScanner.h>
 #include <Foundation/NSConnection.h>
 #import <Foundation/NSProgress.h>
@@ -32,4 +33,6 @@
 #import <Foundation/NSIndexPath.h>
 #import <Foundation/NSXPCConnection.h>
 #import <Foundation/NSURLComponents.h>
+#import <Foundation/NSXMLNode.h>
+#import <Foundation/NSXMLParser.h>
 #endif

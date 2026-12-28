@@ -62,6 +62,7 @@ typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) { NSTableViewDropOn, NSTab
 - (void)tableViewSelectionDidChange:(NSNotification *)n;
 @end
 @interface NSTableView : NSControl
+- (NSRect)rectOfColumn:(NSInteger)c; - (NSRect)frameOfCellAtColumn:(NSInteger)c row:(NSInteger)r;
 @property (assign, nullable) id<NSTableViewDataSource> dataSource;
 @property (assign, nullable) id<NSTableViewDelegate> delegate;
 @property (readonly, copy) NSArray<NSTableColumn *> *tableColumns;

@@ -33,3 +33,5 @@ CFTypeRef SCDynamicStoreCreate(CFAllocatorRef a, CFStringRef n, void *call, void
 CFStringRef SCDynamicStoreCopyComputerName(CFTypeRef s, CFStringEncoding *e) { if (e) *e = kCFStringEncodingUTF8; return (CFStringRef)[[[NSProcessInfo processInfo] hostName] copy]; } CFStringRef SCDynamicStoreCopyLocalHostName(CFTypeRef s) { return SCDynamicStoreCopyComputerName(s, NULL); }
 const CFStringRef kSCPropNetProxiesGopherEnable = CFSTR("GopherEnable"), kSCPropNetProxiesGopherPort = CFSTR("GopherPort"), kSCPropNetProxiesGopherProxy = CFSTR("GopherProxy");
 const CFStringRef kSCPropNetProxiesFTPPassive = CFSTR("FTPPassive");
+const CFStringRef kSCDynamicStorePropNetPrimaryInterface = CFSTR("PrimaryInterface"), kSCEntNetInterface = CFSTR("Interface"), kSCPropNetProxiesProxyAutoDiscoveryEnable = CFSTR("ProxyAutoDiscoveryEnable");
+const char *SCErrorString(int e) { return e ? "Failed!" : "Success!"; }

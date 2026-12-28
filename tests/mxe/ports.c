@@ -100,10 +100,82 @@ static void wakeups(void) {
     CHECK(n == 40); close(q); mach_port_mod_refs(mach_task_self(), p, MACH_PORT_RIGHT_RECEIVE, -1);
 }
 
+// What becomes of the memory that a message points to.
+typedef struct { mach_msg_header_t head; uint32_t parts; Block block; } Far;
+static Far far(mach_port_t to, void *at, int gives) {
+    return (Far){.head = {.msgh_bits = MAKE_SEND | 0x80000000, .msgh_size = sizeof(Far), .msgh_remote_port = to, .msgh_id = 9}, .parts = 1, .block = {.at = at, .free = (uint8_t)gives, .copy = 1, .type = 1, .size = 40000}};
+}
+static int there(void *p) { char c; uint64_t n = 0; return mach_vm_read_overwrite(mach_task_self(), (uint64_t)(uintptr_t)p, 1, (uint64_t)(uintptr_t)&c, &n) == 0; }
+static void memory(void) {
+    char *p = mmap(NULL, 40000, 3, MAP_ANON | MAP_PRIVATE, -1, 0); memset(p, 5, 40000); char room[256]; Far *in = (Far *)room;
+    // Nobody receives: the memory stays with the sender, also when the message is cleaned up.
+    mach_port_t gone = receiver(), to = gone; mach_port_insert_right(mach_task_self(), gone, gone, MAKE_SEND); mach_port_mod_refs(mach_task_self(), gone, MACH_PORT_RIGHT_RECEIVE, -1);
+    Far m = far(to, p, 0); m.head.msgh_bits = COPY_SEND | 0x80000000; CHECK(mach_msg(&m.head, MACH_SEND_MSG, sizeof m, 0, 0, 0, 0) == 0x10000003); mach_msg_destroy(&m.head); CHECK(there(p) && there(p + 39999) && p[39999] == 5);
+    // It arrives as a copy that belongs to the receiver.
+    mach_port_t here = receiver(); m = far(here, p, 0); CHECK(mach_msg(&m.head, MACH_SEND_MSG, sizeof m, 0, 0, 0, 0) == 0 && there(p)); CHECK(next(here, room, sizeof room, 1000) == 9);
+    char *copy = in->block.at; CHECK(copy != p && in->block.free == 1 && in->block.size == 40000 && copy[39999] == 5); mach_msg_destroy(&in->head); CHECK(!there(copy) && there(p));
+    // Given away, it leaves the sender.
+    m = far(here, p, 1); CHECK(mach_msg(&m.head, MACH_SEND_MSG, sizeof m, 0, 0, 0, 0) == 0 && next(here, room, sizeof room, 1000) == 9 && in->block.free == 1 && ((char *)in->block.at)[0] == 5); mach_msg_destroy(&in->head); CHECK(!there(p) && !there(in->block.at));
+}
+// Who is told about room asks before the queue is full, or after a message was
+// refused. In both cases the answer comes when somebody has read, not before.
+static void room(void) {
+  char r[256]; mach_port_t to = receiver(), note = receiver(), old = 0; const mach_port_t me = mach_task_self(); mach_port_insert_right(me, to, to, MAKE_SEND);
+  for (int late = 0; late < 2; late++) {
+    if (!late) CHECK(mach_port_request_notification(me, to, SEND_POSSIBLE, 0, note, MAKE_ONCE, &old) == 0 && !old);
+    CHECK(next(note, r, sizeof r, 20) == -0x10004003);
+    int sent = 0, e = 0; while (sent < 100 && !(e = small(to, COPY_SEND, 0, 0, 9, 0))) sent++; CHECK(sent == 5 && e == 0x10000004);
+    if (late) CHECK(mach_port_request_notification(me, to, SEND_POSSIBLE, 0, note, MAKE_ONCE, &old) == 0 && !old);
+    CHECK(next(note, r, sizeof r, 20) == -0x10004003); CHECK(next(to, r, sizeof r, 100) == 5); CHECK(next(note, r, sizeof r, 1000) == SEND_POSSIBLE);
+    while (next(to, r, sizeof r, 0) == 5) {}
+  }
+  CHECK(mach_port_request_notification(me, to, SEND_POSSIBLE, 1, note, MAKE_ONCE, &old) == 0 && next(note, r, sizeof r, 1000) == SEND_POSSIBLE);
+}
+
+// The same between processes. The reader begins late.
+static int reader(const char *name) {
+  char r[256]; mach_port_t service = 0, mine = receiver(); if (bootstrap_look_up(bootstrap_port, name, &service) || one(service, mine, MAKE_SEND, 1)) return 1;
+  usleep(300000); while (next(mine, r, sizeof r, 1000) == 5) {} return 0;
+}
+static void far_room(char *self) {
+  char name[64], r[256]; snprintf(name, sizeof name, "org.anyos.room.%d", getpid()); mach_port_t service = 0, note = receiver(), old = 0; CHECK(bootstrap_check_in(bootstrap_port, name, &service) == 0);
+  char *words[] = {self, "reader", name, NULL}; int child = 0, status = 1; CHECK(posix_spawn(&child, self, NULL, NULL, words, *_NSGetEnviron()) == 0);
+  CHECK(next(service, r, sizeof r, 5000) == 6); const mach_port_t to = ((One *)r)->right.name;
+  CHECK(mach_port_request_notification(mach_task_self(), to, SEND_POSSIBLE, 0, note, MAKE_ONCE, &old) == 0 && !old); CHECK(next(note, r, sizeof r, 20) == -0x10004003);
+  int sent = 0, e = 0; while (sent < 100000 && !(e = small(to, COPY_SEND, 0, 0, 9, 0))) sent++; CHECK(sent >= 5 && e == 0x10000004);
+  // Another request must not take the first one away.
+  CHECK(mach_port_request_notification(mach_task_self(), to, DEAD_NAME, 0, note, MAKE_ONCE, &old) == 0 && !old);
+  CHECK(next(note, r, sizeof r, 5000) == SEND_POSSIBLE); CHECK(small(to, COPY_SEND, 0, 0, 9, 0) == 0);
+  CHECK(waitpid(child, &status, 0) == child && status == 0); CHECK(next(note, r, sizeof r, 5000) == DEAD_NAME);
+}
+
+// A queue made for one wait. What it watched goes with it.
+static void short_queues(void) {
+    mach_port_t p = receiver(); int first = dup(0), last; close(first);
+    for (int i = 0; i < 50; i++) {
+        int q = kqueue(); struct kevent e; EV_SET(&e, p, PORT_FILTER, EV_ADD, 0, 0, NULL);
+        if (kevent(q, &e, 1, NULL, 0, NULL) != 0 || close(q) != 0) CHECK(!"a queue for one wait");
+    }
+    last = dup(0); CHECK(last == first); close(last);
+    CHECK(close(-1) == -1);
+}
+
+// Shared memory takes no descriptor on a Mac, and a browser makes more pieces at once than a process may have open files.
+static void many(void) {
+    extern kern_return_t task_name_for_pid(mach_port_t, int, mach_port_t *); mach_port_t own = 0, parent = 1; int named = 0;
+    CHECK(task_name_for_pid(mach_task_self(), getpid(), &own) == 0 && pid_for_task(own, &named) == 0 && named == getpid() && task_name_for_pid(mach_task_self(), getppid(), &parent) == 5 && !parent);
+    enum { MANY = 1500 }; static mach_port_t piece[MANY]; int made = 0, good = 0, low = open("/dev/null", 0); close(low);
+    for (int i = 0; i < MANY; i++) { uint64_t size = 16384; made += mach_make_memory_entry_64(mach_task_self(), &size, 0, 0x20003, &piece[i], 0) == 0; }
+    if (made != MANY) printf("ports: %d of %d pieces of shared memory\n", made, MANY);
+    CHECK(made == MANY); int next = open("/dev/null", 0); CHECK(next == low); close(next);
+    for (int i = 0; i < made; i++) { uint64_t at = 0; if (mach_vm_map(mach_task_self(), &at, 16384, 0, VM_FLAGS_ANYWHERE, piece[i], 0, 0, 3, 3, 0)) continue; *(int *)at = i; good += *(int *)at == i; munmap((void *)at, 16384); }
+    CHECK(good == MANY); for (int i = 0; i < made; i++) mach_port_deallocate(mach_task_self(), piece[i]);
+}
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc > 2) return reader(argv[2]);
     if (argc > 1) return other(argv[1]);
-    wakeups();
+    wakeups(); short_queues(); memory(); many(); room(); far_room(argv[0]);
     char name[64]; snprintf(name, sizeof name, "org.anyos.test.ports.%d", getpid()); mach_port_t service = 0, none = 0;
     CHECK(bootstrap_look_up(bootstrap_port, name, &none) == 1102); CHECK(bootstrap_check_in(bootstrap_port, name, &service) == 0);
     pid_t child = 0; char *args[] = {argv[0], name, NULL}; CHECK(posix_spawn(&child, argv[0], NULL, NULL, args, *_NSGetEnviron()) == 0);
@@ -122,17 +194,23 @@ int main(int argc, char **argv) {
     uint64_t at = 0; CHECK(mach_vm_map(mach_task_self(), &at, 8192, 0xffff, VM_FLAGS_ANYWHERE, entry, 0, 0, 3, 3, 0) == 0 && !(at & 0xffff) && !strcmp((char *)at, "from the child"));
     // Another entry of the same memory, with which nobody can write.
     mach_port_t look = 0; uint64_t size = 8192, seen = 0; CHECK(mach_make_memory_entry_64(mach_task_self(), &size, 0, 1, &look, entry) == 0);
-    CHECK(mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 3, 3, 0) != 0 && mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 1, 1, 0) == 0);
+    CHECK(mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 3, 3, 0) == 17 && mach_vm_map(mach_task_self(), &seen, 8192, 0, VM_FLAGS_ANYWHERE, look, 0, 0, 1, 1, 0) == 0);
     strcpy((char *)at, "from the parent"); CHECK(!strcmp((char *)seen, "from the parent")); CHECK(semaphore_signal(s) == 0); CHECK(write(file, "piped", 5) == 5); close(file);
     CHECK(small(once, MOVE_ONCE, 0, 0, 1, -1) == 0); CHECK(once != to && small(once, MOVE_ONCE, 0, 0, 1, 0) == 0x10000003);
     mach_port_t moved = receiver(); mach_port_insert_right(mach_task_self(), moved, moved, MAKE_SEND); CHECK(small(moved, COPY_SEND, 0, 0, 3, -1) == 0);
     CHECK(one(to, moved, MOVE_RECEIVE, 2) == 0); CHECK(small(moved, COPY_SEND, 0, 0, 4, -1) == 0);
     CHECK(next(service, room, sizeof room, 5000) == 5 && in->value == 5); usleep(50000); CHECK(mach_port_deallocate(mach_task_self(), moved) == 0);
     CHECK(one(to, to, COPY_SEND, 0) == 0); inside(task, to, service); CHECK(next(service, room, sizeof room, 5000) == 5); int result = in->value; checks += result / 100; failures += result % 100; CHECK(result >= 1700);
+    // Who asked before the receive right went to another process still hears of its end.
+    mach_port_t gone = receiver(), told = receiver(), before = 0; mach_port_insert_right(mach_task_self(), gone, gone, MAKE_SEND);
+    CHECK(mach_port_request_notification(mach_task_self(), gone, DEAD_NAME, 0, told, MAKE_ONCE, &before) == 0 && !before); CHECK(one(to, gone, MOVE_RECEIVE, 2) == 0); CHECK(next(told, room, sizeof room, 50) == -0x10004003);
+    // The kernel takes packets of 16 KB. Larger messages find another way.
+    static struct { mach_msg_header_t head; char body[24000]; } wide; wide.head.msgh_bits = COPY_SEND; wide.head.msgh_size = sizeof wide; wide.head.msgh_remote_port = to; wide.head.msgh_id = 9;
+    CHECK(mach_msg(&wide.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof wide, 0, 0, 5000, 0) == 0);
     // The queue of a port that nobody reads is full at some time, but not at once.
     int sent = 0, r = 0; while (sent < 100000 && !(r = small(to, COPY_SEND, 0, 0, 9, 0))) sent++; CHECK(sent >= 5 && r == 0x10000004);
     mach_port_t note = receiver(), old = 0; CHECK(mach_port_request_notification(mach_task_self(), to, DEAD_NAME, 0, note, MAKE_ONCE, &old) == 0);
     CHECK(next(note, room, sizeof room, 50) == -0x10004003); kill(child, SIGKILL); int status = 0; waitpid(child, &status, 0);
-    CHECK(next(note, room, sizeof room, 5000) == DEAD_NAME); CHECK(small(to, COPY_SEND, 0, 0, 9, 0) == 0x10000003); mach_port_t none2 = 0; CHECK(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &none2) == 0x10000003);
+    CHECK(next(told, room, sizeof room, 5000) == DEAD_NAME); CHECK(next(note, room, sizeof room, 5000) == DEAD_NAME); CHECK(small(to, COPY_SEND, 0, 0, 9, 0) == 0x10000003); mach_port_t none2 = 0; CHECK(mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &none2) == 0x10000003);
     printf("ports: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

@@ -166,6 +166,13 @@ sse2_math pow
 sse2_math exp
 sse2_math log
 sse2_math log10
+sse2_math sqrt
+sse2_math sin
+sse2_math cos
+sse2_math tan
+sse2_math asin
+sse2_math acos
+sse2_math atan
 
 ; Immutable WNDPROC entries. Only replace HWND, preserving the original
 ; stack, return address and remaining arguments for the stdcall dispatcher.

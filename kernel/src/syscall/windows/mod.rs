@@ -59,6 +59,7 @@ pub(crate) use threads::{register_module, register_plugin, register_plugin32, Th
 pub(crate) mod hives;
 pub(crate) mod registry;
 mod registry_watch;
+mod rename;
 pub(crate) mod appv;
 mod resources;
 mod object_path;
@@ -437,7 +438,89 @@ pub(crate) fn window_news(op: u32, seen: u32, ms: u32) -> u32 {
     ui::host_news::dispatch(op, seen, ms)
 }
 
+/// What a program still held when it ended. Closing it can wait for the disk.
+struct Remains {
+    pd: u64,
+    process: Option<WxeProcessState>,
+}
+
+/// For the reaper, from threads that must not wait any more.
+static REMAINS: Spinlock<Vec<Remains>> = Spinlock::new(Vec::new());
+
+impl Remains {
+    fn can_wait(&self) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        if debugger::owns(self.pd)
+            || self.process.as_ref().is_some_and(|p| !p.views.is_empty() || p.handles.has_sections())
+        {
+            return true;
+        }
+        self.process.as_ref().is_some_and(|p| p.open_files.iter().any(Option::is_some))
+    }
+
+    fn release(self) {
+        // Dropping the last section reference can close a VFS descriptor.
+        // Some names go with the handles.
+        let names = self.process.as_ref().map_or(Vec::new(), |process| sharing::names_to_delete(&process.open_files));
+        drop(self.process);
+        delete_names(names);
+        #[cfg(target_arch = "x86_64")]
+        debugger::owner_ended(self.pd);
+    }
+}
+
+fn delete_names(names: Vec<String>) {
+    for name in names {
+        let _ = crate::fs::vfs::shm::unlink(&name);
+    }
+}
+
+/// The last thread of a program closes its files here while it still runs, so
+/// that whoever waits for the program finds them closed.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn close_files(pd: u64) {
+    let (files, views, sections) = {
+        let mut table = WXE_PROCESSES.lock();
+        let Some(process) = table.iter_mut().find(|proc| proc.pd == pd) else { return };
+        (core::mem::take(&mut process.open_files), core::mem::take(&mut process.views),
+            process.handles.take_sections())
+    };
+    let names = sharing::names_to_delete(&files);
+    drop((files, views, sections));
+    delete_names(names);
+    debugger::owner_ended(pd);
+}
+
+/// A thread of a program ends itself.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn thread_ends(pd: u64, code: u32) {
+    handles::record_thread(pd, code);
+}
+
+/// Forget a process. Only for callers that may wait.
 pub fn cleanup_process(pd: u64) {
+    detach_process(pd).release();
+}
+
+/// The same for a thread that has ended or recovers from a crash. It never
+/// continues after it has waited, and would keep a lock of the file system.
+/// So the reaper closes what `close_files` has not closed before.
+pub(crate) fn cleanup_ended_process(pd: u64) {
+    let remains = detach_process(pd);
+    if remains.can_wait() {
+        REMAINS.lock().push(remains);
+    } else {
+        remains.release();
+    }
+}
+
+/// Only for the reaper, before it gives the address spaces to new processes.
+pub(crate) fn release_remains() {
+    let remains = core::mem::take(&mut *REMAINS.lock());
+    remains.into_iter().for_each(Remains::release);
+}
+
+fn detach_process(pd: u64) -> Remains {
     rpc::cleanup(pd);
     activation::cleanup(pd);
     registry_watch::cleanup(pd);
@@ -449,19 +532,13 @@ pub fn cleanup_process(pd: u64) {
         handles::record_times(pd);
         samples::ended(pd);
     }
-    // Dropping the last section reference can close a VFS descriptor.
-    let removed = {
+    let process = {
         let mut table = WXE_PROCESSES.lock();
         table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i))
     };
-    // The end of the program closes its handles, and some names go with them.
-    let names = removed.as_ref().map_or(Vec::new(), |process| sharing::names_to_delete(&process.open_files));
-    drop(removed);
-    for name in names {
-        let _ = crate::fs::vfs::shm::unlink(&name);
-    }
     // After the removal nobody can address the windows of this process.
     ui::peers::finish_process(pd);
+    Remains { pd, process }
 }
 
 // Keep the first requests and periodic samples for each hot service.
@@ -1442,7 +1519,13 @@ fn nt_delay_execution(_alertable: u64, delay_interval_ptr: u64) -> u32 {
         if ticks_100ns != 0 && ms == 0 {
             ms = 1;
         }
-        crate::syscall::handlers::sys_sleep(ms.min(u32::MAX as u64) as u32);
+        // A deadline further away than half the range of the clock would count
+        // as passed, and INFINITE is such a time. So sleep hour by hour.
+        while ms != 0 && !crate::task::scheduler::user_retirement_requested() {
+            let part = ms.min(3_600_000);
+            crate::syscall::handlers::sys_sleep(part as u32);
+            ms -= part;
+        }
         STATUS_SUCCESS
     } else {
         STATUS_NOT_SUPPORTED
@@ -1764,7 +1847,7 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         .map(|(start, end, initial, prot, mapped)| {
             (start, end, initial, prot, if mapped { 0x40000 } else { MEM_PRIVATE })
         });
-    let region = region.or_else(|| sections::query_fixed(pd, page));
+    let region = region.or_else(|| sections::query_fixed(pd, page).or_else(|| shared_region(page)));
     // The PE loader maps the user stack eagerly, outside the private
     // reservation allocator. Use kernel-owned limits, never the writable
     // TEB fields. Exclude the guard and each worker's TLS/TEB storage.
@@ -3677,7 +3760,7 @@ fn stack_arg(regs: &SyscallRegs, one_based_arg: u32) -> Option<u64> {
     read_user_u64(regs.rsp.checked_add(offset)?)
 }
 #[cfg(target_arch = "aarch64")]
-use arm64::{argument as stack_arg, PROCESSOR};
+use arm64::{argument as stack_arg, shared_data::region as shared_region, PROCESSOR};
 #[cfg(target_arch = "x86_64")]
 /// PROCESSOR_ARCHITECTURE_AMD64 and PROCESSOR_AMD_X8664
 const PROCESSOR: (u8, u32) = (9, 8664);
@@ -3736,4 +3819,10 @@ fn align_up(value: u64, align: u64) -> u64 {
         .checked_add(align - 1)
         .map(|v| v & !(align - 1))
         .unwrap_or(u64::MAX)
+}
+
+/// The page of shared_data.rs exists only on ARM64 so far.
+#[cfg(target_arch = "x86_64")]
+fn shared_region(_: u64) -> Option<(u64, u64, u32, u32, u32)> {
+    None
 }

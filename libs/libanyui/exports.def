@@ -23,6 +23,7 @@ EXPORTS
     anyui_quit
     anyui_remove
     anyui_bring_to_front
+    anyui_move_behind
     anyui_destroy_window
     anyui_set_padding
     anyui_set_margin
@@ -316,6 +317,7 @@ anyui_marshal_set_text
     anyui_set_modal
     anyui_clear_modal
     anyui_keep_above
+    anyui_block_owners_only
     anyui_set_maximized
     anyui_add_status_icon
     anyui_remove_status_icon

@@ -419,6 +419,7 @@ dependencies = [
  "libimage",
  "libmacho",
  "libpdf",
+ "libtls",
 ]
 
 [[package]]

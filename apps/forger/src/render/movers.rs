@@ -42,9 +42,14 @@ pub struct Movers {
     things: BTreeMap<block::Id, Vec<f32>>,
     pub(super) skin: super::skin::Skin,
     ropes: super::beasts::Ropes,
+    pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
-    tracks: super::wildlife::Tracks,
+    tracks: crate::prints::Tracks,
+    then: u32,
+    /// Direction to the sun, and what the sky does to prints.
+    pub sun: V3,
+    pub sky: crate::prints::Sky,
 }
 
 /// A tile of the atlas, or a part of it, in the order u0, v0, u1, v1.
@@ -102,9 +107,22 @@ impl Movers {
             for v in mesh.chunks_exact_mut(FLOATS_PER_VERTEX) {
                 (0..3).for_each(|k| v[k] = (v[k] - (low[k] + high[k]) * 0.5) * wide / most);
             }
+            // What is flat lies on its broad side.
+            let thin = |k: usize| high[k] - low[k];
+            if thin(0).min(thin(2)) < thin(1) * 0.6 {
+                let side = if thin(0) < thin(2) { 0 } else { 2 };
+                for v in mesh.chunks_exact_mut(FLOATS_PER_VERTEX) {
+                    for at in [0, 6] {
+                        (v[at + 1], v[at + side]) = (v[at + side], -v[at + 1]);
+                    }
+                }
+            }
             mesh
         });
-        self.shape(&mesh, pos, turn, half);
+        // Its lowest point is just above what it lies on, flat things would
+        // sink into the ground here and there.
+        let low = mesh.chunks_exact(FLOATS_PER_VERTEX).map(|v| turn.apply([v[0], v[1], v[2]])[1]).fold(0.0, f32::min);
+        self.shape(&mesh, add(pos, [0.0, 0.03 - half * (0.94 + low), 0.0]), turn, half);
         self.things.insert(id, mesh);
     }
 
@@ -133,6 +151,7 @@ impl Movers {
             let pull = archery.pull(p.id);
             self.person(p, pull, crate::angling::dives(world, p.pos), now);
         }
+        self.footing.sweep(now);
         let mut hands = alloc::vec![me];
         hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));
         self.ropes.step(world, creatures, &hands, now);
@@ -145,9 +164,11 @@ impl Movers {
         self.gear(&tackle, angling, rods);
         self.tackle = tackle;
         let mut tracks = core::mem::take(&mut self.tracks);
-        tracks.step(world, creatures, now);
+        let dt = now.wrapping_sub(self.then).min(250) as f32 * 0.001;
+        self.then = now;
+        tracks.step(world, creatures, &hands, self.sky, dt);
         self.prints(&tracks.prints);
-        self.prints(&super::wildlife::trail(world, &life.trail));
+        self.prints(&crate::prints::trail(world, &life.trail));
         self.tracks = tracks;
         self.archers(archery, life, bowmen);
         self.machines(world, lifts, now);
@@ -182,13 +203,9 @@ impl Movers {
             let (pos, part) = match c.kind {
                 Kind::Loose => (c.pos, 1.0),
                 Kind::Chip => (c.pos, 0.25),
-                // Things float a little to be seen.
-                Kind::Item => {
-                    let wave = libgl_client::sin((now % 6284) as f32 * 0.003 + c.pos[0]);
-                    (add(c.pos, [0.0, 0.07 + wave * 0.04, 0.0]), 1.0)
-                }
+                Kind::Item => (c.pos, 1.0),
             };
-            if c.kind == Kind::Item && c.id >= block::PICKAXE && !(block::CONCRETE_WET..=block::AMBER_GLASS).contains(&c.id) {
+            if c.kind == Kind::Item && block::is_thing(c.id) {
                 self.thing(c.id, pos, &c.turn, c.half);
                 continue;
             }

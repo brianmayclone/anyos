@@ -159,6 +159,11 @@ pub fn rsdp_phys() -> Option<u64> {
 
 /// A checked copy of the n-th table with this signature.
 pub fn table(signature: &[u8; 4], n: usize) -> Option<Vec<u8>> {
+    if signature == b"DSDT" {
+        // Only the FADT knows where it is.
+        let fadt = *FADT.lock();
+        return dsdt(&fadt?).filter(|_| n == 0);
+    }
     let hint = u32::try_from(rsdp_phys()?).ok()?;
     let (_, addresses) = root_entries(hint)?;
     addresses
@@ -167,6 +172,12 @@ pub fn table(signature: &[u8; 4], n: usize) -> Option<Vec<u8>> {
         .filter(|(_, header)| header.starts_with(signature))
         .nth(n)
         .and_then(|(phys, header)| read_sdt(phys, &header, MAX_SDT_SIZE))
+}
+
+fn dsdt(fadt: &Fadt) -> Option<Vec<u8>> {
+    let phys = if fadt.x_dsdt != 0 { fadt.x_dsdt } else { u64::from(fadt.dsdt) };
+    let header = read_sdt_header(phys)?;
+    header.starts_with(b"DSDT").then(|| read_sdt(phys, &header, MAX_SDT_SIZE))?
 }
 
 /// Read the ACPI root table and discover firmware resources during boot.
@@ -231,12 +242,7 @@ pub fn init(rsdp_hint: u32) {
         fadt.pm_tmr_blk,
         fadt.sci_interrupt
     );
-    let dsdt_phys = if fadt.x_dsdt != 0 { fadt.x_dsdt } else { u64::from(fadt.dsdt) };
-    let Some(header) = read_sdt_header(dsdt_phys) else { return };
-    if &header[..4] != b"DSDT" {
-        return;
-    }
-    let Some(dsdt) = read_sdt(dsdt_phys, &header, MAX_SDT_SIZE) else { return };
+    let Some(dsdt) = dsdt(&fadt) else { return };
     inspect_aml_table(&dsdt);
     *S5_TYPES.lock() = parse_s5_sleep_types(&dsdt);
 

@@ -16,8 +16,10 @@ RETIRED_PROGRAMS = {"aslctl", "asld", "aslconsoled", "aslfsd", "aslnetd", "aslob
 
 # CMake leaves out parts whose tools are missing. A release needs them all.
 PARTS = (
-    *(f"System/share/wxe/{name}.dll" for name in ("d3d9", "d3d11", "vulkan", "d3d12", "d3d12core", "opengl32")),
+    *(f"System/share/wxe/{name}.dll" for name in (
+        "d3d9", "d3d11", "vulkan", "d3d11_32", "dxgi_32", "vulkan_32", "d3d12", "d3d12core", "opengl32")),
     "System/share/lxe/vulkan/libvulkan_anyos.so",
+    *(f"System/share/lxe/helpers/{name}" for name in ("lxe-user", "lxe-tray", "lxe-tray-session", "lxe-sound", "lxe-secrets")),
     "System/bin/graphics-service",
     "System/mxe/bin/mxe-host",
     "System/axe/system/bin/activity",

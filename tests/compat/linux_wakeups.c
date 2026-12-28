@@ -2,7 +2,8 @@
 // Threads that wait in read, poll, select or epoll sleep until something
 // happens. Every change has to wake them, well before the safety net of 100 ms.
 // linux_wakeups: check. linux_wakeups few: the same with 60 instead of 300
-// threads, for a guest with little memory. linux_wakeups speed: times of a round trip.
+// threads, for a guest with little memory. linux_wakeups over: with 600, more
+// than fit into it, so that pthread_create fails. linux_wakeups speed: times of a round trip.
 // linux_wakeups idle SECONDS [mixed|many]: threads that wait for nothing, with
 // pipes and eventfds, with a TCP connection among them, or for 200 eventfds.
 // linux_wakeups killed COUNT: end processes that wait.
@@ -394,8 +395,8 @@ static void killed(int count) {
 
 // Many threads wait for one eventfd. Those of killed processes come first, so
 // that the kernel has to find and remove what they left.
-enum { MANY = 300 };
-static int many = MANY; // fewer in a small guest, each has a kernel stack
+enum { MOST = 600 };
+static int many = 300; // fewer in a small guest, each has a kernel stack
 static int many_fd, many_ready, many_stay, many_free, many_awake;
 static double many_last, many_wrote;
 static pthread_mutex_t many_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -422,7 +423,7 @@ static void many_start(pthread_t *t) {
     pause_ms(50);
 }
 static double many_round(int kill_first) {
-    static pthread_t t[MANY];
+    static pthread_t t[MOST];
     if (kill_first) {
         int ready[2];
         char c;
@@ -659,6 +660,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "few")) many = 60;
+    if (argc > 1 && !strcmp(argv[1], "over")) many = MOST;
     check();
     if (failures) { printf("linux_wakeups: %d too late\n", failures); return 1; }
     puts("linux_wakeups OK");

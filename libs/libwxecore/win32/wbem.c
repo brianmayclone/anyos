@@ -373,7 +373,11 @@ static int video_row(Item *o, u32 row) {
     text(o, L"Name", d.text);
     text(o, L"Caption", d.text);
     text(o, L"Description", d.text);
-    text(o, L"PNPDeviceID", d.id[0] ? d.id : 0);
+    // The device itself has the number of its place behind the name.
+    u32 n = 0;
+    while (d.id[n]) ++n;
+    if (n) d.id[n] = '\\', d.id[n + 1] = '0', d.id[n + 2] = 0;
+    text(o, L"PNPDeviceID", n ? d.id : 0);
     text(o, L"DriverVersion", 0);
     return 1;
 }

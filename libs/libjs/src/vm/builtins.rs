@@ -2094,6 +2094,11 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
         Some(address) if vm.module_registry.contains_key(address) || vm.module_sources.contains_key(address) => address,
         _ => specifier,
     };
+    if lookup_key.starts_with("data:") && !vm.module_sources.contains_key(lookup_key) {
+        if let Some(text) = vm.data_module.and_then(|read| read(lookup_key)) {
+            vm.module_sources.insert(lookup_key.into(), alloc::rc::Rc::new(text));
+        }
+    }
     if let Some(ns) = vm.module_registry.get(lookup_key) {
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {

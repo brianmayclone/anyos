@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 
 pub static mut STACK_GUARD: usize = 0;
 #[repr(transparent)]
-pub struct Stream(pub *mut libc::FILE);
+pub struct Stream(pub *mut super::stream::File);
 pub static mut STDIN: Stream = Stream(std::ptr::null_mut());
 pub static mut STDOUT: Stream = Stream(std::ptr::null_mut());
 pub static mut STDERR: Stream = Stream(std::ptr::null_mut());
@@ -16,10 +16,10 @@ pub fn init() {
         static stderr: *mut libc::FILE;
     }
     unsafe {
-        super::stream::standard(stdin, stdout, stderr);
-        STDIN = Stream(stdin);
-        STDOUT = Stream(stdout);
-        STDERR = Stream(stderr);
+        let [input, output, errors] = super::stream::standard([stdin, stdout, stderr]);
+        STDIN = Stream(input);
+        STDOUT = Stream(output);
+        STDERR = Stream(errors);
         let mut guard = 0usize;
         libc::getrandom((&raw mut guard).cast(), 8, 0);
         // A zero byte stops string functions from copying the guard.
@@ -51,15 +51,30 @@ pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c
     let fd = if flags & ANON != 0 { -1 } else { fd };
     const FIXED: c_int = 0x10;
     let _leaving = (flags & FIXED != 0).then(|| super::port::memory_leaves(at as usize, len));
-    let p = libc::mmap(at, len, protection(prot), map_flags(flags), fd, offset);
+    let p = super::pages::map(at, len, protection(prot), map_flags(flags), fd, offset);
     if p != libc::MAP_FAILED && fd < 0 && prot & 7 == 3 {
         super::port::area_begins(p as usize, len);
     }
+    if p == libc::MAP_FAILED {
+        refused("mmap", at as usize, len, format_args!("rights {prot}, flags {flags:#x}, file {fd} at {offset:#x}"));
+    }
     p
+}
+/// Tells of a call for memory that failed, if messages are wanted. Leaves the error as it is.
+pub fn refused(what: &str, at: usize, len: usize, more: std::fmt::Arguments) {
+    if crate::debug() {
+        let error = std::io::Error::last_os_error();
+        eprintln!("mxe: {what} of {len:#x} bytes at {at:#x} failed: {error}; {more}");
+        unsafe { *libc::__errno_location() = error.raw_os_error().unwrap_or(0) };
+    }
 }
 pub unsafe extern "C" fn munmap(at: *mut c_void, len: usize) -> c_int {
     let _leaving = super::port::memory_leaves(at as usize, len);
-    libc::munmap(at, len)
+    let r = super::pages::unmap(at, len);
+    if r != 0 {
+        refused("munmap", at as usize, len, format_args!("both must be whole pages"));
+    }
+    r
 }
 /// Translated code is only read, never executed.
 pub fn protection(prot: c_int) -> c_int {
@@ -69,7 +84,11 @@ pub unsafe extern "C" fn mprotect(at: *mut c_void, len: usize, prot: c_int) -> c
     if prot & 7 != 3 && at as usize != 0 && (at as usize).checked_add(len).is_some() {
         super::port::area_ends(at as usize, len);
     }
-    libc::mprotect(at, len, protection(prot))
+    let r = crate::sys::areas::mprotect(at, len, protection(prot));
+    if r != 0 {
+        refused("mprotect", at as usize, len, format_args!("rights {prot}"));
+    }
+    r
 }
 pub extern "C" fn code_is_new(at: usize, len: usize) {
     #[cfg(target_arch = "aarch64")]
@@ -91,6 +110,28 @@ pub unsafe extern "C" fn vsprintf_chk(out: *mut c_char, _flag: c_int, room: usiz
     let n = vsnprintf_chk(out, room.min(i32::MAX as usize), 0, usize::MAX, format, args);
     check(n.max(0) as usize + 1, room);
     n
+}
+/// macOS has kept only a small place for programs that still ask for memory
+/// this way. They take it from elsewhere when it is used up.
+pub unsafe extern "C" fn sbrk(more: c_int) -> *mut c_void {
+    const ROOM: usize = 4 << 20;
+    static PLACE: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+    let mut place = PLACE.lock().unwrap_or_else(|e| e.into_inner());
+    if place.0 == 0 {
+        let at = mmap(std::ptr::null_mut(), ROOM, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | ANON, -1, 0);
+        if at as isize == -1 {
+            return at;
+        }
+        *place = (at as usize, 0);
+    }
+    let used = place.1 as i64 + more as i64;
+    if !(0..=ROOM as i64).contains(&used) {
+        errno::fail(libc::ENOMEM);
+        return -1isize as *mut c_void;
+    }
+    let old = place.0 + place.1;
+    place.1 = used as usize;
+    old as *mut c_void
 }
 /// What `if (@available(macOS 11, *))` asks: pairs of a platform and a version
 /// as 0xMMMMmmpp. All that name macOS have to be there.
@@ -136,7 +177,17 @@ pub unsafe extern "C" fn dup(from: c_int) -> c_int {
     r
 }
 pub unsafe extern "C" fn mincore(at: *mut c_void, len: usize, out: *mut u8) -> c_int {
-    libc::mincore(at, len, out)
+    // One byte for each page of the program, which can be several of the kernel.
+    let page = super::pages::size();
+    let mut parts = [0u8; 16];
+    let count = page / 4096;
+    for i in 0..len.div_ceil(page) {
+        if libc::mincore(at.cast::<u8>().add(i * page).cast(), page, parts.as_mut_ptr()) != 0 {
+            return -1;
+        }
+        *out.add(i) = parts[..count].iter().fold(0, |all, part| all | part);
+    }
+    0
 }
 pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int {
     let advice = match advice {
@@ -149,7 +200,11 @@ pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> 
     if advice == libc::MADV_FREE && super::port::metal_holds(start, at as usize + len - start) {
         return 0;
     }
-    libc::madvise(start as *mut c_void, at as usize + len - start, advice)
+    let r = crate::sys::areas::madvise(start as *mut c_void, at as usize + len - start, advice);
+    if r != 0 {
+        refused("madvise", at as usize, len, format_args!("advice {advice}"));
+    }
+    r
 }
 pub unsafe extern "C" fn msync(at: *mut c_void, len: usize, flags: c_int) -> c_int {
     let flags = super::bits(flags as u32, &[(1, libc::MS_ASYNC as u32), (2, libc::MS_INVALIDATE as u32), (0x10, libc::MS_SYNC as u32)]);
@@ -312,6 +367,8 @@ pub extern "C" fn get_environ() -> *mut c_void {
     }
     (&raw mut environ).cast()
 }
+/// For programs that read the name themselves; filled in before they run.
+pub static mut PROGNAME: *const c_char = c"".as_ptr();
 pub unsafe extern "C" fn getprogname() -> *const c_char {
     let argv = (*crate::entry::vectors()).argv;
     if argv.is_null() || (*argv).is_null() {
@@ -351,4 +408,13 @@ pub extern "C" fn none() -> *const c_void {
 
 pub extern "C" fn fd_set_fits(fd: c_int, _set: *const c_void, unlimited: c_int) -> c_int {
     (fd >= 0 && (fd < 1024 || unlimited != 0)) as c_int
+}
+
+/// How urgent reading and writing are. All of it is equal here, which is what
+/// a program is told: `IOPOL_DEFAULT`.
+pub extern "C" fn getiopolicy_np(_kind: c_int, _scope: c_int) -> c_int {
+    0
+}
+pub extern "C" fn setiopolicy_np(_kind: c_int, _scope: c_int, _policy: c_int) -> c_int {
+    0
 }

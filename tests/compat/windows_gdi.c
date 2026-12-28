@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Native unit test for the freestanding raster code with an in-memory display.
+#include <stdarg.h>
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -128,6 +129,13 @@ int WxeLayerPixels(Handle id, int x, int y, unsigned w, unsigned h, int sx, int 
   return 1;
 }
 int WxeGetDisplayCaps(int index, ...) {
+  if (index == CAP_CARD) {
+    va_list more;
+    va_start(more, index);
+    const unsigned which = va_arg(more, unsigned);
+    va_end(more);
+    return which == 0 ? 0x10501af4 : which == 1 ? 0x11001af4 : 1;
+  }
   return index == 88 ? 144 : index == 8 ? 1024 : index == 10 ? 768 : 0;
 }
 static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param) {
@@ -374,6 +382,7 @@ int main(void) {
   assert(EnumDisplayDevicesW(device.name, 0, &device, 1) && device.flags == 3 && device.name[13] == 'M');
   assert(!EnumDisplayDevicesW(0, 1, &device, 0) && !EnumDisplayDevicesW(device.name, 0, &device, 0));
   assert(EnumDisplayDevicesA(0, 0, &ansi, 0) && !strcmp(ansi.name, "\\\\.\\DISPLAY1") && !ansi.key[0]);
+  assert(!strcmp(ansi.id, "PCI\\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01"));
   ansi.bytes = 423;
   assert(!EnumDisplayDevicesA(0, 0, &ansi, 0) && !EnumDisplayDevicesW(0, 0, 0, 0));
   const uint16_t monitor[] = {'D','I','S','P','L','A','Y',0};

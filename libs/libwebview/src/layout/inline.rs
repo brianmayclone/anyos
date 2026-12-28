@@ -136,6 +136,18 @@ fn push_generated_fragment(
         out.push(InlineFragment { width, height, drift: 0, layout_box: icon, breaks_after: false });
         return;
     }
+    // Generated blocks split the line like others.
+    if super::block::generates_box(ps) && super::block::is_block_pseudo(ps) {
+        if let Some(mut block) = super::block::build_pseudo_element_box(ps, available, images, viewport_w) {
+            let width = block.width + block.margin.left + block.margin.right;
+            let height = (block.height + block.margin.top + block.margin.bottom).max(0);
+            block.x += block.margin.left;
+            block.y += block.margin.top;
+            block.box_type = BoxType::InlineBlock;
+            out.push(InlineFragment { width, height, drift: 0, layout_box: block, breaks_after: true });
+        }
+        return;
+    }
     let breaks = !matches!(ps.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap);
     if breaks && ps.display != Display::None && ps.generated.content.as_deref().is_some_and(|text| text.contains('\n')) {
         for (index, part) in ps.generated.content.as_deref().unwrap_or_default().split('\n').enumerate() {

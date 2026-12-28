@@ -75,3 +75,14 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef s, size_t i, CFD
 static void put(CFMutableDictionaryRef d, CFStringRef k, int v) { CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &v); CFDictionarySetValue(d, k, n); CFRelease(n); }
 CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef s, CFDictionaryRef o) { if (!s || !s->count) return NULL; CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); put(d, kCGImagePropertyFileSize, (int)CFDataGetLength(s->data)); return d; }
 CFDictionaryRef CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef s, size_t i, CFDictionaryRef o) { if (!s || i >= s->count) return NULL; CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); put(d, kCGImagePropertyPixelWidth, (int)s->parts[i].w); put(d, kCGImagePropertyPixelHeight, (int)s->parts[i].h); put(d, kCGImagePropertyDepth, 8); if (s->parts[i].dots) { put(d, kCGImagePropertyDPIWidth, (int)s->parts[i].dots); put(d, kCGImagePropertyDPIHeight, (int)s->parts[i].dots); } CFDictionarySetValue(d, kCGImagePropertyColorModel, CFSTR("RGB")); return d; }
+
+// Declared by CoreGraphics. The pictures keep their own colors and are smooth when drawn larger, whatever is asked for.
+static CGImageRef from(CGDataProviderRef p, CFStringRef type) {
+    if (!p) return NULL;
+    CGImageSourceRef s = CGImageSourceCreateWithDataProvider(p, NULL); if (!s) return NULL;
+    CFStringRef is = CGImageSourceGetType(s);
+    CGImageRef i = is && CFEqual(is, type) ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
+    CFRelease(s); return i;
+}
+CGImageRef CGImageCreateWithJPEGDataProvider(CGDataProviderRef p, const CGFloat *decode, bool smooth, CGColorRenderingIntent intent) { return from(p, CFSTR("public.jpeg")); }
+CGImageRef CGImageCreateWithPNGDataProvider(CGDataProviderRef p, const CGFloat *decode, bool smooth, CGColorRenderingIntent intent) { return from(p, CFSTR("public.png")); }

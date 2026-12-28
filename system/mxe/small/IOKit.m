@@ -5,7 +5,6 @@
 const mach_port_t kIOMasterPortDefault = 0, kIOMainPortDefault = 0;
 int IOPMAssertionCreateWithName(CFStringRef t, uint32_t l, CFStringRef n, uint32_t *id) { static uint32_t next; if (id) *id = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED); return 0; }
 int IOPMAssertionRelease(uint32_t id) { return 0; }
-mach_port_t IORegisterForSystemPower(void *x, void **port, void *callback, mach_port_t *n) { if (port) *port = NULL; if (n) *n = 0; return 0; }
 int IOAllowPowerChange(mach_port_t p, long n) { return 0; }
 int IOCancelPowerChange(mach_port_t p, long n) { return 0; }
 // Input devices and keys: an empty list.

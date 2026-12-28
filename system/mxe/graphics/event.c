@@ -2,6 +2,17 @@
 // cannot have.
 #include <CoreGraphics/CoreGraphics.h>
 int CGSMainConnectionID(void) { return 0; }
+int CGSDefaultConnectionForThread(void) { return 0; }
+// There is one space with all windows. Terminals ask for it to find their window again.
+uint64_t CGSGetActiveSpace(int c) { return 1; }
+CFArrayRef CGSCopySpacesForWindows(int c, int which, CFArrayRef windows) {
+  const uint64_t space = 1; CFNumberRef n = CFNumberCreate(NULL, kCFNumberSInt64Type, &space);
+  CFArrayRef a = CFArrayCreate(NULL, (const void **)&n, windows && CFArrayGetCount(windows) ? 1 : 0, &kCFTypeArrayCallBacks); CFRelease(n); return a;
+}
+void CGSAddWindowsToSpaces(int c, CFArrayRef windows, CFArrayRef spaces) { }
+int CGSSetWindowBackgroundBlurRadius(int c, uint32_t w, int r) { return 0; } // no blur behind windows of others
+// The desktop takes the name of a program from its bundle.
+int CPSSetProcessName(const void *process, const char *name) { return 0; }
 int CGAcquireDisplayFadeReservation(float seconds, uint32_t *token) { if (token) *token = 0; return 1000; }
 int CGReleaseDisplayFadeReservation(uint32_t token) { return 0; }
 int CGDisplayFade(uint32_t token, float seconds, float from, float to, float r, float g, float b, int wait) { return 1000; }

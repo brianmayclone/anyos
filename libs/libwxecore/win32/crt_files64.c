@@ -107,6 +107,31 @@ CRT intptr_t _findfirst(const char *pattern, FoundA *out) {
     give(&found, out);
     return search;
 }
+// The same with a size of 64 bits.
+typedef struct { u32 attributes; int64_t created, accessed, modified, size; char name[260]; } FoundA64;
+_Static_assert(offsetof(FoundA64, name) == 40, "struct __finddata64_t");
+static int give64(const Found *in, FoundA64 *out) {
+    out->attributes = in->attributes;
+    out->created = in->created, out->accessed = in->accessed, out->modified = in->modified;
+    out->size = in->size;
+    return WideCharToMultiByte(0, 0, in->name, -1, out->name, sizeof out->name, NULL, NULL) ? 0 : failed(22);
+}
+CRT int _findnext64(intptr_t search, FoundA64 *out) {
+    Found found;
+    if (!out || search == -1) return failed(22);
+    return _wfindnext64(search, &found) ? failed(2) : give64(&found, out);
+}
+CRT intptr_t _findfirst64(const char *pattern, FoundA64 *out) {
+    Found found;
+    if (!out) return failed(22);
+    u16 *name = widened(pattern);
+    if (!name) return -1;
+    const intptr_t search = _wfindfirst64(name, &found);
+    free(name);
+    if (search == -1) return failed(2);
+    give64(&found, out);
+    return search;
+}
 // From the current position on. The waiting kinds try ten times, once a second.
 CRT int _locking(int fd, int kind, int32_t bytes) {
     const int64_t at = _lseeki64(fd, 0, 1);

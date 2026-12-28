@@ -31,3 +31,18 @@ static NSMutableDictionary *own; // filters of the program: their makers by name
 + (id)contextWithOptions:(NSDictionary *)o { return nil; } + (id)context { return nil; } + (id)contextWithMTLDevice:(id)d { return nil; } + (id)contextWithMTLDevice:(id)d options:(NSDictionary *)o { return nil; } + (id)contextWithCGContext:(void *)c options:(NSDictionary *)o { return nil; }
 + (id)contextWithCGLContext:(void *)c pixelFormat:(void *)p colorSpace:(void *)s options:(NSDictionary *)o { return nil; } - (id)initWithOptions:(NSDictionary *)o { [self release]; return nil; }
 @end
+NAME(kCIAttributeClass, "CIAttributeClass") NAME(kCICategoryGenerator, "CICategoryGenerator") const int kCIFormatARGB8 = 23;
+// A picture is a recipe here that nobody can draw, so none is made.
+@interface CIImage : NSObject @end
+@implementation CIImage + (id)imageWithCGImage:(void *)i { return nil; } + (id)imageWithData:(NSData *)d { return nil; } + (id)imageWithContentsOfURL:(NSURL *)u { return nil; } + (id)imageWithCVPixelBuffer:(void *)b { return nil; } + (id)imageWithCVImageBuffer:(void *)b { return nil; } + (id)emptyImage { return nil; } - (id)initWithCGImage:(void *)i { [self release]; return nil; } - (id)initWithData:(NSData *)d { [self release]; return nil; } - (id)initWithCVPixelBuffer:(void *)b { [self release]; return nil; } @end
+@interface CIVector : NSObject { double _v[4]; size_t _n; } @end
+@implementation CIVector
++ (id)vectorWithValues:(const double *)v count:(size_t)n { CIVector *c = [[[self alloc] init] autorelease]; c->_n = n; for (size_t i = 0; i < n && i < 4; i++) c->_v[i] = v[i]; return c; }
++ (id)vectorWithX:(double)x { return [self vectorWithValues:&x count:1]; } + (id)vectorWithX:(double)x Y:(double)y { double v[] = {x, y}; return [self vectorWithValues:v count:2]; } + (id)vectorWithX:(double)x Y:(double)y Z:(double)z { double v[] = {x, y, z}; return [self vectorWithValues:v count:3]; } + (id)vectorWithX:(double)x Y:(double)y Z:(double)z W:(double)w { double v[] = {x, y, z, w}; return [self vectorWithValues:v count:4]; }
+- (double)X { return _v[0]; } - (double)Y { return _v[1]; } - (double)Z { return _v[2]; } - (double)W { return _v[3]; } - (size_t)count { return _n; } - (double)valueAtIndex:(size_t)i { return i < 4 ? _v[i] : 0; }
+@end
+@interface CIColor : NSObject @property (readonly) double red, green, blue, alpha; @end
+@implementation CIColor
+- (id)initWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a { if ((self = [super init])) { _red = r; _green = g; _blue = b; _alpha = a; } return self; }
++ (id)colorWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a { return [[[self alloc] initWithRed:r green:g blue:b alpha:a] autorelease]; } + (id)colorWithRed:(double)r green:(double)g blue:(double)b { return [self colorWithRed:r green:g blue:b alpha:1]; }
+@end

@@ -17,12 +17,14 @@ typedef unsigned char Byte;
 API void ExitProcess(U);
 #include "windows_bcrypt.h"
 #include "windows_ecdsa.h"
+#include "windows_cng_functions.h"
 #ifdef _WIN64
 #include "windows_cng64.h"
 #endif
 void mainCRTStartup(void) {
     int status = test_bcrypt();
     if (!status) status = test_ecdsa();
+    if (!status) status = test_cng_functions();
 #ifdef _WIN64
     if (!status) status = test_cng64();
 #endif
@@ -31,7 +33,7 @@ void mainCRTStartup(void) {
 EOF
 exports=(BCryptHash@28 BCryptDuplicateHash@20 BCryptDeriveKeyPBKDF2@40
          BCryptOpenAlgorithmProvider@16 BCryptCloseAlgorithmProvider@8 BCryptCreateHash@28
-         BCryptHashData@16 BCryptFinishHash@16 BCryptDestroyHash@4 BCryptGetProperty@24 BCryptGenRandom@16)
+         BCryptEnumContextFunctions@20 BCryptFreeBuffer@4 BCryptHashData@16 BCryptFinishHash@16 BCryptDestroyHash@4 BCryptGetProperty@24 BCryptGenRandom@16)
 keys=(BCryptGenerateKeyPair@16 BCryptFinalizeKeyPair@8 BCryptExportKey@28 BCryptImportKeyPair@28
       BCryptSignHash@32 BCryptVerifySignature@28 BCryptDestroyKey@4)
 for bits in 32 64; do
@@ -40,7 +42,7 @@ for bits in 32 64; do
         arch=i386; target=i686; machine=x86; exit=ExitProcess@4
     else
         arch=i386:x86-64; target=x86_64; machine=x64; exit=ExitProcess
-        exports=("${exports[@]:0:9}")
+        exports=("${exports[@]:0:11}")
         exports=("${exports[@]%@*}")
         keys=("${keys[@]%@*}")
         printf '%s\n' 'LIBRARY ncrypt.dll' EXPORTS BCryptGetProperty BCryptGenRandom \

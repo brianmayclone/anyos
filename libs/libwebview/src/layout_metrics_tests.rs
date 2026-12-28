@@ -3864,3 +3864,61 @@ fn a_sticky_box_can_be_moved_by_a_transform() {
     view.execute_js(&[String::from("document.title = getComputedStyle(document.getElementById('b')).color")]);
     assert_eq!(view.get_title().as_deref(), Some("rgb(17, 17, 17)"));
 }
+
+/// Font Awesome gives its icons `height="1em"` and sets the font by a class.
+#[test]
+fn drawings_sized_in_em_follow_their_own_font() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html(r#"<!DOCTYPE html><style>body{font-size:14px}.x3{font-size:3em}.h{height:9px}</style>
+        <svg class=x3 height="1em" viewBox="0 0 5 10"></svg><svg class=x3 height="2em" width="1em" viewBox="0 0 5 10"></svg>
+        <svg style="font-size:20px" height="1em" viewBox="0 0 5 10"></svg><svg class="x3 h" height="1em" viewBox="0 0 5 10"></svg>
+        <svg class=x3 height="30" viewBox="0 0 5 10"></svg><svg height="1em" viewBox="0 0 5 10"></svg>"#);
+    page.eval_js_for_devtools("[...document.querySelectorAll('svg')].map(e => { const r = e.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height) }).join(' ')");
+    assert_eq!(page.js_console().last().unwrap(), "< 21x42 42x84 10x20 5x9 15x30 7x14");
+}
+
+/// `align` of a row or a row group counts for its cells and moves their blocks.
+#[test]
+fn rows_align_the_blocks_of_their_cells() {
+    let mut page = WebView::new_headless(800, 600);
+    page.set_html_no_js(r#"<style>body{margin:0}td{padding:0}</style><table style="width:600px" cellspacing=0>
+        <tr align=center><td><div id=a style="width:100px">x</div><table id=b style="width:200px;text-align:left"><tr><td>x</table></tr>
+        <tbody align=right><tr><td><div id=c style="width:50px">y</div></table>"#);
+    assert_eq!(["a", "b", "c"].map(|id| rect(&page, id).0), [250, 200, 550]);
+}
+
+/// A generated block in an inline element splits its line and is shown.
+#[test]
+fn inline_elements_show_their_generated_blocks() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js(r#"<style>body{margin:0}i:before{content:"";display:block;width:20px;height:20px;margin:0 0 3px 4px;background:red}
+        .t:after{content:"";display:block;height:5px}</style><div id=a><i></i></div><div id=b><i></i></div><div id=c><span class=t>x</span></div><div id=d>x</div>"#);
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|id| rect(&page, id));
+    assert_eq!([a.3, b.1, b.3, c.3], [23, 23, 23, d.3 + 5]);
+}
+
+/// `content: url()` replaces an element, also one without a source.
+#[test]
+fn pictures_named_by_content_are_wanted_and_shown() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js(r#"<style>.k{content:url("https://example.test/k.png")}</style><img class=k id=a alt=Logo><div class=k id=b>t</div>"#);
+    assert_eq!(page.style_image_urls().filter(|(_, src, _)| *src == "https://example.test/k.png").count(), 2);
+    page.add_image("https://example.test/k.png", vec![0xFF00FF00; 60 * 20], 60, 20);
+    page.relayout();
+    assert_eq!(["a", "b"].map(|id| { let r = rect(&page, id); (r.2, r.3) }), [(60, 20); 2]);
+}
+
+/// Comments may stand anywhere before a block, also inside of a condition.
+#[test]
+fn comments_in_conditions_and_selectors_are_left_out() {
+    let mut page = WebView::new_headless(800, 600);
+    page.set_html_no_js(r#"<style>div{width:10px}
+        @media screen and
+        /*(min-width: 9992px)*/
+        (min-width: 40em) { #a { width: 20px } }
+        @media /* , { } */ (max-width: 90em) { #b { width: 30px } }
+        @supports /* no */ (display: flex) { #c { width: 40px } }
+        #d/* one { */.x, /* two */ #e { width: 50px }</style>
+        <div id=a></div><div id=b></div><div id=c></div><div id=d class=x></div><div id=e></div>"#);
+    assert_eq!(["a", "b", "c", "d", "e"].map(|id| rect(&page, id).2), [20, 30, 40, 50, 50]);
+}

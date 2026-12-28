@@ -7,14 +7,17 @@ NAMED(NSControlTextDidBeginEditingNotification, "NSControlTextDidBeginEditingNot
 
 @implementation NSControl
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _tag = 0; _alignment = NSTextAlignmentNatural; } return self; }
-- (void)dealloc { [_value release]; [_font release]; [super dealloc]; }
+- (void)dealloc { [_value release]; [_font release]; [_formatter release]; [super dealloc]; }
 VALUE(id, target, setTarget, _target) VALUE(SEL, action, setAction, _action) VALUE(BOOL, isContinuous, setContinuous, _continuous)
 - (BOOL)isEnabled { return !_disabled; } - (void)setEnabled:(BOOL)y { _disabled = !y; control_set(self, SET_ENABLED, y); [self setNeedsDisplay:YES]; } - (BOOL)acceptsFirstResponder { return !_disabled && !_refuses; }
 - (BOOL)refusesFirstResponder { return _refuses; } - (void)setRefusesFirstResponder:(BOOL)y { _refuses = y; }
 - (NSFont *)font { return _font ? _font : [NSFont systemFontOfSize:13]; } - (void)setFont:(NSFont *)f { [_font autorelease]; _font = [f copy]; [self _type]; [self setNeedsDisplay:YES]; }
 - (NSTextAlignment)alignment { return _alignment; } - (void)setAlignment:(NSTextAlignment)a { _alignment = a; control_set(self, SET_ALIGNMENT, a == NSTextAlignmentCenter ? 1 : a == NSTextAlignmentRight ? 2 : 0); }
-- (id)objectValue { return _value; } - (void)setObjectValue:(id)v { if (v != _value) { [_value autorelease]; _value = [v copy]; } cell_follows(self, _value); [self _show]; [self setNeedsDisplay:YES]; }
-- (NSString *)stringValue { return !_value ? @"" : [_value isKindOfClass:[NSString class]] ? _value : [_value isKindOfClass:[NSAttributedString class]] ? [_value string] : [_value description]; } - (void)setStringValue:(NSString *)s { [self setObjectValue:s ? s : @""]; }
+- (NSFormatter *)formatter { return _formatter; } - (void)setFormatter:(NSFormatter *)f { if (f == _formatter) return; [_formatter autorelease]; _formatter = [f retain]; [self _show]; [self setNeedsDisplay:YES]; }
+// What was typed is text. A formatter says what it stands for.
+- (id)objectValue { id o = nil; return _formatter && [_value isKindOfClass:[NSString class]] && [_formatter getObjectValue:&o forString:_value errorDescription:NULL] ? o : _value; }
+- (void)setObjectValue:(id)v { if (v != _value) { [_value autorelease]; _value = [v copy]; } cell_follows(self, _value); [self _show]; [self setNeedsDisplay:YES]; }
+- (NSString *)stringValue { NSString *t = _formatter && _value && ![_value isKindOfClass:[NSString class]] ? [_formatter stringForObjectValue:_value] : nil; if (t) return t; return !_value ? @"" : [_value isKindOfClass:[NSString class]] ? _value : [_value isKindOfClass:[NSAttributedString class]] ? [_value string] : [_value description]; } - (void)setStringValue:(NSString *)s { [self setObjectValue:s ? s : @""]; }
 - (NSAttributedString *)attributedStringValue { return [_value isKindOfClass:[NSAttributedString class]] ? _value : [[[NSAttributedString alloc] initWithString:[self stringValue]] autorelease]; } - (void)setAttributedStringValue:(NSAttributedString *)s { [self setObjectValue:s]; }
 - (double)doubleValue { return [_value respondsToSelector:@selector(doubleValue)] ? [_value doubleValue] : [[self stringValue] doubleValue]; } - (void)setDoubleValue:(double)d { [self setObjectValue:[NSNumber numberWithDouble:d]]; }
 - (float)floatValue { return (float)[self doubleValue]; } - (void)setFloatValue:(float)f { [self setDoubleValue:f]; } - (NSInteger)integerValue { return (NSInteger)[self doubleValue]; } - (void)setIntegerValue:(NSInteger)n { [self setObjectValue:[NSNumber numberWithInteger:n]]; } - (int)intValue { return (int)[self integerValue]; } - (void)setIntValue:(int)n { [self setIntegerValue:n]; }
@@ -25,7 +28,8 @@ VALUE(id, target, setTarget, _target) VALUE(SEL, action, setAction, _action) VAL
 - (NSInteger)sendActionOn:(NSUInteger)m { return 0; }
 - (void)sizeToFit { NSSize s = [self intrinsicContentSize]; [self setFrameSize:NSMakeSize(s.width < 0 ? _frame.size.width : s.width, s.height < 0 ? _frame.size.height : s.height)]; }
 // libanyui has the system font in several cuts, and one for code.
-- (void)_type { if (!_font) return; CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)_font); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([_font pointSize])); }
+- (void)_type { if (!_font) { if ([self _kind] == KIND_LABEL) control_set(self, SET_FONT_SIZE, 13); return; } // as it is measured
+  CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)_font); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([_font pointSize])); }
 - (int)_part { return KIND_VIEW; } - (void)_show { }
 - (int)_kind { return [self _draws] ? KIND_VIEW : [self _part]; }
 - (BOOL)_draws { return own(self, @selector(drawRect:), [NSControl class]); } - (void)drawRect:(NSRect)r { [[self cell] drawWithFrame:_bounds inView:self]; }
@@ -61,10 +65,10 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_pad:(BOOL)y { _padded = y; } - (NSRect)_seen { return _padded && _translates ? NSInsetRect(_frame, 5, 1) : _frame; }
 - (BOOL)_stays { return _type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle || _type == NSButtonTypeOnOff; }
 - (void)_show {
-  int k = [self _part]; if (k != KIND_BUTTON && k != KIND_ICON_BUTTON) { control_set(self, SET_STATE, _state != 0); return; } BOOL on = _state && [self _stays], lit = (on && !_second) || [_key isEqual:@"\r"]; if (lit || [self _stays]) control_set(self, SET_COLOR, lit ? argb([NSColor controlAccentColor]) : 0); if (k != KIND_ICON_BUTTON || !_number) return;
+  int k = [self _part]; if (k != KIND_BUTTON && k != KIND_ICON_BUTTON) { control_set(self, SET_STATE, _state != 0); return; } BOOL on = _state && [self _stays], lit = (on && !_second && !(_plain && [self _pictured])) || [_key isEqual:@"\r"]; if ((lit || [self _stays]) && [self _kind] == k) control_set(self, SET_COLOR, lit ? argb([NSColor controlAccentColor]) : 0); if (k != KIND_ICON_BUTTON || !_number) return;
   control_set(self, SET_FLAT, _plain || [self _low]); NSColor *c = lit ? [NSColor whiteColor] : _tint; NSSize s = NSMakeSize(_frame.size.width - (_plain ? 0 : 4), _frame.size.height - (_plain ? 0 : 4)); control_picture(self, 0, 0, NO, picture_data(on && _second ? _second : _image, s, c));
 }
-- (void)_describe { _made = [self _part]; [super _describe]; }
+- (void)_describe { _made = [self _part]; [super _describe]; NSColor *c = colour_of([self _ownTitle]); if (c) control_set(self, SET_TEXT_COLOR, argb(c)); }
 // Radio buttons with the same action in the same view belong together.
 - (void)_chosen { if (_type != NSButtonTypeRadio || !_state) return; for (NSView *v in [_superview subviews]) if (v != self && [v isKindOfClass:[NSButton class]] && ((NSButton *)v)->_type == NSButtonTypeRadio && ((NSButton *)v)->_action == _action && ((NSButton *)v)->_state) [(NSButton *)v setState:NSControlStateValueOff]; }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CLICK && e->v[0] != ACTION_CHANGE) return; if (_type == NSButtonTypeSwitch || _type == NSButtonTypeRadio) { _state = e->v[1] != 0; [self _chosen]; } else if (_type == NSButtonTypePushOnPushOff || _type == NSButtonTypeToggle || _type == NSButtonTypeOnOff) [self setState:!_state]; [self sendAction:_action to:_target]; }
@@ -80,18 +84,19 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) { _state = e->v[1] != 0; [self sendAction:_action to:_target]; } }
 @end
 
-@interface NSTextField () { @public NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
+@interface NSTextField () { @public NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled, _toned; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
 @end
 @implementation NSTextField
 - (void)dealloc { [_hint release]; [_colour release]; [_back release]; [super dealloc]; }
 + (id)labelWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; f->_fixed = f->_unselectable = f->_bare = f->_clear = YES; [f setStringValue:s]; [f sizeToFit]; return f; } + (id)labelWithAttributedString:(NSAttributedString *)s { NSTextField *f = [self labelWithString:[s string]]; [f setAttributedStringValue:s]; [f sizeToFit]; return f; } + (id)wrappingLabelWithString:(NSString *)s { NSTextField *f = [self labelWithString:s]; f->_wraps = YES; f->_unselectable = NO; return f; } + (id)textFieldWithString:(NSString *)s { NSTextField *f = [[[self alloc] initWithFrame:NSZeroRect] autorelease]; [f setStringValue:s]; [f sizeToFit]; return f; }
-- (NSString *)placeholderString { return _hint; } - (void)setPlaceholderString:(NSString *)s { [_hint autorelease]; _hint = [s copy]; control_text(self, TEXT_PLACEHOLDER, s); } - (NSColor *)textColor { return _colour ? _colour : [NSColor controlTextColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; if (c) control_set(self, SET_TEXT_COLOR, argb(c)); } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; }
+- (NSString *)placeholderString { return _hint; } - (void)setPlaceholderString:(NSString *)s { [_hint autorelease]; _hint = [s copy]; control_text(self, TEXT_PLACEHOLDER, s); } - (NSColor *)textColor { return _colour ? _colour : [NSColor controlTextColor]; } - (void)setTextColor:(NSColor *)c { [_colour autorelease]; _colour = [c copy]; [self _tone]; } - (NSColor *)backgroundColor { return _back ? _back : [NSColor textBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_back autorelease]; _back = [c copy]; }
 - (BOOL)isEditable { return !_fixed; } - (void)setEditable:(BOOL)y { [self _change:^{ _fixed = !y; }]; } - (BOOL)isSelectable { return !_unselectable; } - (void)setSelectable:(BOOL)y { _unselectable = !y; } - (BOOL)isBordered { return !_bare; } - (void)setBordered:(BOOL)y { [self _change:^{ _bare = !y; }]; } - (BOOL)isBezeled { return !_bare; } - (void)setBezeled:(BOOL)y { [self setBordered:y]; } - (BOOL)drawsBackground { return !_clear; } - (void)setDrawsBackground:(BOOL)y { _clear = !y; } VALUE(id, delegate, setDelegate, _delegate) VALUE(BOOL, allowsEditingTextAttributes, setAllowsEditingTextAttributes, _styled)
 // A label and a field are different controls.
 - (void)_change:(void (^)(void))b { int k = [self _kind]; b(); if (_number && k != [self _kind]) { [self _forget]; [self _realize]; } else control_set(self, SET_READ_ONLY, _fixed); }
 - (BOOL)acceptsFirstResponder { return !_fixed && !_disabled && !_refuses; }
 - (int)_part { return _fixed && _bare ? KIND_LABEL : KIND_TEXTFIELD; } - (NSString *)_startText { return [self _shown:_shownFor = _frame.size.width]; }
-- (void)_show { [self invalidateIntrinsicContentSize]; if (!_editing) control_text(self, TEXT_TEXT, [self _startText]); }
+- (void)_show { [self invalidateIntrinsicContentSize]; if (!_editing) control_text(self, TEXT_TEXT, [self _startText]); [self _tone]; }
+- (void)_tone { NSColor *c = colour_of(_value); if (!c) c = _colour; if (c || _toned) control_set(self, SET_TEXT_COLOR, c ? argb(c) : 0); _toned = c != nil; }
 - (void)_nib:(NSCoder *)c { [super _nib:c]; _single = [c decodeBoolForKey:@"NSControlUsesSingleLineMode"]; _break = (NSLineBreakMode)[c decodeIntegerForKey:@"NSControlLineBreakMode"]; _wraps = [c containsValueForKey:@"NSControlLineBreakMode"] && _break <= NSLineBreakByCharWrapping && !_single; }
 // The label of the desktop begins a new line only where the text does.
 - (NSString *)_shown:(CGFloat)w {
@@ -103,7 +108,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; if (_wraps && !_editing && _frame.size.width != _shownFor && [self _part] == KIND_LABEL) control_text(self, TEXT_TEXT, [self _startText]); }
 - (NSLineBreakMode)lineBreakMode { return _break; } - (void)setLineBreakMode:(NSLineBreakMode)m { _break = m; if (m > NSLineBreakByCharWrapping) _wraps = NO; [self _show]; } - (BOOL)usesSingleLineMode { return _single; } - (void)setUsesSingleLineMode:(BOOL)y { _single = y; if (y) _wraps = NO; [self _show]; } - (NSInteger)maximumNumberOfLines { return _lines; } - (void)setMaximumNumberOfLines:(NSInteger)n { _lines = n; if (n == 1) _wraps = NO; [self _show]; }
 - (CGFloat)preferredMaxLayoutWidth { return _most; } - (void)setPreferredMaxLayoutWidth:(CGFloat)w { _most = w; [self invalidateIntrinsicContentSize]; }
-- (void)_describe { [super _describe]; if (_hint) control_text(self, TEXT_PLACEHOLDER, _hint); if (_colour) control_set(self, SET_TEXT_COLOR, argb(_colour)); if (_fixed) control_set(self, SET_READ_ONLY, 1); [self setAlignment:_alignment]; }
+- (void)_describe { [super _describe]; if (_hint) control_text(self, TEXT_PLACEHOLDER, _hint); [self _tone]; if (_fixed) control_set(self, SET_READ_ONLY, 1); [self setAlignment:_alignment]; }
 - (NSSize)intrinsicContentSize { NSSize s = [[self stringValue] sizeWithAttributes:[NSDictionary dictionaryWithObject:[self font] forKey:NSFontAttributeName]]; if (_wraps && _most > 0 && s.width + 4 > _most && [self _part] == KIND_LABEL) return NSMakeSize(_most, [self _heightFor:_most]); return [self _part] == KIND_LABEL ? NSMakeSize(ceil(s.width) + 4, ceil(s.height)) : NSMakeSize(-1, [self _tall]); }
 - (void)selectText:(id)s { [_window makeFirstResponder:self]; control_set(self, SET_SELECTION, (int64_t)MIN([[self stringValue] length], 65535) << 16); }
 - (void)_note:(NSString *)n call:(SEL)s { NSNotification *o = [NSNotification notificationWithName:n object:self]; if ([_delegate respondsToSelector:s]) [_delegate performSelector:s withObject:o]; [[NSNotificationCenter defaultCenter] postNotification:o]; }
@@ -157,24 +162,11 @@ VALUE(CGFloat, cornerRadius, setCornerRadius, _radius) VALUE(CGFloat, borderWidt
 - (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; control_text(self, TEXT_TEXT, _place ? t : @""); }  - (NSUInteger)titlePosition { return _place; } - (void)setTitlePosition:(NSUInteger)p { _place = p; }
 - (NSView *)contentView { return _inner; } - (void)setContentView:(NSView *)v { if (v == _inner) return; [_inner removeFromSuperview]; [_inner release]; _inner = [v retain]; if (!v) return; [v setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [v setFrame:_type == 4 ? NSMakeRect(0, 0, _frame.size.width, _frame.size.height) : NSInsetRect(NSMakeRect(0, 0, _frame.size.width, fmax(0, _frame.size.height - 16)), 8, 6)]; [self addSubview:v]; }
 - (int)_kind { return _type == 2 ? KIND_DIVIDER : _type == 4 ? KIND_VIEW : KIND_GROUP; } - (NSString *)_startText { return _title; }
+// As large as what lies in it, with the edge that it has now.
+- (void)sizeToFit {
+  NSRect all = NSZeroRect; for (NSView *v in [_inner subviews]) all = NSUnionRect(all, [v frame]); if (NSIsEmptyRect(all)) return;
+  const NSSize in = [_inner frame].size; [self setFrameSize:NSMakeSize(NSMaxX(all) + _frame.size.width - in.width, NSMaxY(all) + _frame.size.height - in.height)];
+}
 @end
 
 // ---- Messages
-
-@implementation NSAlert { NSString *_message, *_more; NSAlertStyle _style; NSView *_extra; NSMutableArray *_buttons; NSPanel *_panel; NSButton *_quiet; id _watcher; BOOL _asks, _helps; void (^_then)(NSModalResponse); }
-// "Do not show this again"
-- (BOOL)showsSuppressionButton { return _asks; } - (void)setShowsSuppressionButton:(BOOL)y { _asks = y; } - (NSButton *)suppressionButton { if (!_quiet) { _quiet = [[NSButton checkboxWithTitle:@"Don\u2019t show this message again" target:nil action:NULL] retain]; [_quiet sizeToFit]; } return _quiet; }
-- (id)init { if ((self = [super init])) { _message = @"Alert"; _more = @""; _buttons = [[NSMutableArray alloc] init]; } return self; } - (void)dealloc { [_message release]; [_more release]; [_extra release]; [_quiet release]; [_buttons release]; [_panel release]; [_then release]; [super dealloc]; }
-+ (NSAlert *)alertWithError:(NSError *)e { NSAlert *a = [[[self alloc] init] autorelease]; a.messageText = [e localizedDescription]; NSString *r = [e localizedRecoverySuggestion]; if (r) a.informativeText = r; return a; }
-- (NSString *)messageText { return _message; } - (void)setMessageText:(NSString *)t { [_message autorelease]; _message = [t copy]; } - (NSString *)informativeText { return _more; } - (void)setInformativeText:(NSString *)t { [_more autorelease]; _more = [t copy]; } VALUE(NSAlertStyle, alertStyle, setAlertStyle, _style) VALUE(BOOL, showsHelp, setShowsHelp, _helps) VALUE(id, delegate, setDelegate, _watcher) - (void)layout { [self window]; } - (NSView *)accessoryView { return _extra; } - (void)setAccessoryView:(NSView *)v { [_extra autorelease]; _extra = [v retain]; } - (NSArray *)buttons { return [NSArray arrayWithArray:_buttons]; } - (void)setIcon:(id)i { }
-- (NSButton *)addButtonWithTitle:(NSString *)t { NSButton *b = [NSButton buttonWithTitle:t target:nil action:NULL]; NSInteger n = (NSInteger)[_buttons count]; [b setTag:NSAlertFirstButtonReturn + n]; if (!n) [b setKeyEquivalent:@"\r"]; else if ([t isEqual:@"Cancel"]) [b setKeyEquivalent:@"\033"]; [_buttons addObject:b]; return b; }
-static NSArray *wrapped(NSString *s, NSFont *f, CGFloat w) { NSMutableArray *a = [NSMutableArray array]; if (![s length]) return a; CTTypesetterRef t = CTTypesetterCreateWithAttributedString((CFAttributedStringRef)[[[NSAttributedString alloc] initWithString:s attributes:[NSDictionary dictionaryWithObject:f forKey:NSFontAttributeName]] autorelease]); NSUInteger i = 0; while (i < [s length]) { CFIndex n = CTTypesetterSuggestLineBreak(t, (CFIndex)i, w); if (n < 1) break; [a addObject:[[s substringWithRange:NSMakeRange(i, (NSUInteger)n)] stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]]]; i += (NSUInteger)n; } CFRelease(t); return a; }
-- (NSWindow *)window {
-  if (_panel) return _panel; if (![_buttons count]) [self addButtonWithTitle:@"OK"]; CGFloat w = 420, y = 20, wide = 0; for (NSButton *b in _buttons) wide += [b frame].size.width + 10; w = fmax(w, wide + 30); if (_extra) w = fmax(w, [_extra frame].size.width + 48); NSFont *bold = [NSFont boldSystemFontOfSize:15], *plain = [NSFont systemFontOfSize:13]; NSArray *one = wrapped(_message, bold, w - 56), *two = wrapped(_more, plain, w - 56); CGFloat h = 20 + 30 + 20 + 22 * [one count] + ([two count] ? 8 + 19 * [two count] : 0) + (_extra ? [_extra frame].size.height + 14 : 0) + (_asks ? 36 : 0) + 20;
-  _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, w, h) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES]; [_panel setReleasedWhenClosed:NO]; NSView *v = [_panel contentView]; CGFloat x = w - 24; for (NSButton *b in _buttons) { NSSize s = [b frame].size; x -= s.width; [b setFrameOrigin:NSMakePoint(x, y)]; x -= 10; if (![b target]) { [b setTarget:self]; [b setAction:@selector(_pressed:)]; } [v addSubview:b]; } y += 30 + 20; if (_asks) { [[self suppressionButton] setFrameOrigin:NSMakePoint(24, y)]; [v addSubview:_quiet]; y += 36; } if (_extra) { [_extra setFrameOrigin:NSMakePoint(24, y)]; [v addSubview:_extra]; y += [_extra frame].size.height + 14; }
-  y = h - 20; for (int k = 0; k < 2; k++) { if (k && [two count]) y -= 8; for (NSString *t in k ? two : one) { NSTextField *l = [NSTextField labelWithString:t]; [l setFont:k ? plain : bold]; y -= k ? 19 : 22; [l setFrame:NSMakeRect(24, y, w - 48, k ? 19 : 22)]; [v addSubview:l]; } } return _panel;
-}
-- (void)_pressed:(NSButton *)b { NSModalResponse r = [b tag]; if (!_then) { [NSApp stopModalWithCode:r]; return; } void (^f)(NSModalResponse) = _then; _then = nil; if ([_panel sheetParent]) [[_panel sheetParent] endSheet:_panel returnCode:r]; [_panel orderOut:nil]; f(r); [f release]; [self release]; }
-- (NSModalResponse)runModal { NSModalResponse r = [NSApp runModalForWindow:[self window]]; [_panel close]; return r; }
-- (void)beginSheetModalForWindow:(NSWindow *)w completionHandler:(void (^)(NSModalResponse))h { [self retain]; [_then release]; _then = h ? [h copy] : [^(NSModalResponse r) { } copy]; [self window]; if (w) [w beginSheet:_panel completionHandler:nil]; else { [_panel center]; [_panel makeKeyAndOrderFront:nil]; } }
-@end

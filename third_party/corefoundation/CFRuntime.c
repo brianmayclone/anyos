@@ -750,6 +750,7 @@ CF_PRIVATE void _CFAssertMismatchedTypeID(CFTypeID expected, CFTypeID actual) {
 }
 
 CF_INLINE CFTypeID __CFGenericTypeID_inline(const void *cf) {
+    if (__builtin_expect(MXE_IS_SMALL(cf), 0)) return _kCFRuntimeIDNotAType; // MXE
     return __CFTypeIDFromInfo(atomic_load(&(((CFRuntimeBase *)cf)->_cfinfoa)));
 }
 

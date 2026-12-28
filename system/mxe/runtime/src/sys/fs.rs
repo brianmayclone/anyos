@@ -451,9 +451,18 @@ pub unsafe extern "C" fn fstatvfs(fd: c_int, out: *mut u8) -> c_int {
 const COPY_STAT: u32 = 2;
 const COPY_DATA: u32 = 8;
 
-/// Copies contents, and the mode if asked to. Access lists and extended
+/// What a program can ask about a copy.
+#[repr(C)]
+pub struct CopyState {
+    copied: i64,
+}
+
+/// Copies contents, and mode and times if asked to. Access lists and extended
 /// attributes stay behind.
-pub unsafe extern "C" fn fcopyfile(from: c_int, to: c_int, _state: *mut c_void, flags: u32) -> c_int {
+pub unsafe extern "C" fn fcopyfile(from: c_int, to: c_int, state: *mut CopyState, flags: u32) -> c_int {
+    if let Some(state) = state.as_mut() {
+        state.copied = 0;
+    }
     if flags & COPY_DATA != 0 {
         let mut buffer = vec![0u8; 128 * 1024];
         loop {
@@ -475,6 +484,9 @@ pub unsafe extern "C" fn fcopyfile(from: c_int, to: c_int, _state: *mut c_void, 
                 }
                 left = &left[n.max(0) as usize..];
             }
+            if let Some(state) = state.as_mut() {
+                state.copied += n as i64;
+            }
         }
     }
     if flags & COPY_STAT != 0 {
@@ -482,15 +494,30 @@ pub unsafe extern "C" fn fcopyfile(from: c_int, to: c_int, _state: *mut c_void, 
         if libc::fstat(from, &mut s) != 0 || libc::fchmod(to, s.st_mode & 0o7777) != 0 {
             return -1;
         }
+        let time = |tv_sec, tv_nsec| libc::timespec { tv_sec, tv_nsec };
+        libc::futimens(to, [time(s.st_atime, s.st_atime_nsec), time(s.st_mtime, s.st_mtime_nsec)].as_ptr());
     }
     0
 }
-/// Nothing asks for the progress of a copy yet, so the state is empty.
-pub unsafe extern "C" fn copyfile_state_alloc() -> *mut c_void {
-    libc::calloc(1, 16)
+pub unsafe extern "C" fn copyfile_state_alloc() -> *mut CopyState {
+    libc::calloc(1, std::mem::size_of::<CopyState>()).cast()
 }
-pub unsafe extern "C" fn copyfile_state_free(state: *mut c_void) -> c_int {
-    libc::free(state);
+pub unsafe extern "C" fn copyfile_state_free(state: *mut CopyState) -> c_int {
+    libc::free(state.cast());
+    0
+}
+pub unsafe extern "C" fn copyfile_state_get(state: *mut CopyState, what: u32, value: *mut c_void) -> c_int {
+    const COPIED: u32 = 8;
+    const WAS_CLONED: u32 = 10;
+    if state.is_null() || value.is_null() {
+        return super::errno::fail(libc::EINVAL);
+    }
+    match what {
+        COPIED => *value.cast() = (*state).copied,
+        // Files cannot share their contents, so each copy is one of its own.
+        WAS_CLONED => *value.cast() = false,
+        _ => return super::errno::fail(libc::EINVAL),
+    }
     0
 }
 /// Rights of a symbolic link have no meaning here.

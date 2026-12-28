@@ -74,7 +74,7 @@ fn parse_at_rule_ast(
                 *cursor += 1;
             }
             CssTokenKind::Semicolon if paren_depth == 0 => {
-                let prelude = slice_trimmed(input, prelude_start, prelude_end);
+                let prelude = prelude_text(input, prelude_start, prelude_end);
                 *cursor += 1;
                 return Some(CssAtRuleNode {
                     name,
@@ -83,7 +83,7 @@ fn parse_at_rule_ast(
                 });
             }
             CssTokenKind::OpenBrace if paren_depth == 0 => {
-                let prelude = slice_trimmed(input, prelude_start, prelude_end);
+                let prelude = prelude_text(input, prelude_start, prelude_end);
                 let block = parse_block_node_ast(input, tokens, cursor)?;
                 return Some(CssAtRuleNode {
                     name,
@@ -100,7 +100,7 @@ fn parse_at_rule_ast(
 
     Some(CssAtRuleNode {
         name,
-        prelude: slice_trimmed(input, prelude_start, prelude_end),
+        prelude: prelude_text(input, prelude_start, prelude_end),
         block: None,
     })
 }
@@ -129,7 +129,7 @@ fn parse_qualified_rule_ast(
                 *cursor += 1;
             }
             CssTokenKind::OpenBrace if paren_depth == 0 => {
-                let prelude = slice_trimmed(input, prelude_start, prelude_end);
+                let prelude = prelude_text(input, prelude_start, prelude_end);
                 let block = parse_block_node_ast(input, tokens, cursor)?;
                 return Some(CssQualifiedRuleNode { prelude, block });
             }
@@ -203,4 +203,32 @@ pub(crate) fn cssom_rules(input: &str, strict: bool) -> Option<Vec<&str>> {
         }
     }
     Some(rules)
+}
+
+/// The part before the block, without the comments in it.
+fn prelude_text(input: &str, start: usize, end: usize) -> String {
+    let text = slice_trimmed(input, start, end);
+    if !text.contains("/*") {
+        return text;
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut kept, mut at, mut quote) = (0, 0, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 1,
+            mark if quote != 0 => quote = if mark == quote { 0 } else { quote },
+            mark @ (b'"' | b'\'') => quote = mark,
+            b'/' if bytes.get(at + 1) == Some(&b'*') => {
+                out.push_str(&text[kept..at]);
+                at = text[at + 2..].find("*/").map_or(bytes.len(), |length| at + length + 4);
+                kept = at;
+                continue;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    out.push_str(&text[kept..]);
+    String::from(out.trim())
 }

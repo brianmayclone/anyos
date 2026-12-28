@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Range, page and position of the scroll bars of a window.
 #include "window_table.h"
+#include "scroll_control.h"
 DISPATCH_IMPORT int __stdcall InvalidateRect(uintptr_t, const int *, int);
 
 static int fail(u32 e) {
@@ -50,12 +51,18 @@ static int scroll_info(uintptr_t h, u32 bar, ScrollInfo *info, int set, int redr
             info->max = s->max;
         }
         if (mask & SC_PAGE) info->page = s->page;
-        if (mask & SC_TRACK) info->track = s->pos;
+        if (mask & SC_TRACK) info->track = s->dragged ? s->track : s->pos;
     }
     if (set || (mask & SC_POS)) info->pos = s->pos;
     wxe_window_unlock();
     if (set && redraw) InvalidateRect(h, NULL, 0);
     return 1;
+}
+void wxe_scroll_track(uintptr_t h, u32 bar, int dragged, int position) {
+    wxe_window_lock();
+    ScrollState *s = wxe_window_scroll(h, bar);
+    if (s) s->dragged = dragged, s->track = position;
+    wxe_window_unlock();
 }
 int WIN(GetScrollInfo, 12) GetScrollInfo(uintptr_t h, u32 bar, ScrollInfo *info) {
     return scroll_info(h, bar, info, 0, 0, NULL);

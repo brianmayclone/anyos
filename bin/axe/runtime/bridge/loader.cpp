@@ -403,6 +403,7 @@ Library* load_guest(const std::string& path, std::vector<std::pair<Library*, Dyn
     if (end > zero && mmap(at(zero), end - zero, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0) == MAP_FAILED) return give_up(": no memory");
     if (p.p_flags & PF_X) {
       set_guest_code(begin, p.p_memsz, true);
+      const SignalsWait wait;
       std::unique_lock guard(code_lock);
       if (!(p.p_flags & PF_W)) library_code[begin] = begin + p.p_filesz;
     }
@@ -566,12 +567,14 @@ const char* load_error() {
 }
 
 bool is_guest(u64 address) {
+  const SignalsWait wait;
   std::shared_lock guard(code_lock);
   auto it = code.upper_bound(address);
   return it != code.begin() && address < (--it)->second;
 }
 
 bool is_library_code(u64 address) {
+  const SignalsWait wait;
   std::shared_lock guard(code_lock);
   auto it = library_code.upper_bound(address);
   return it != library_code.begin() && address < (--it)->second;
@@ -579,6 +582,7 @@ bool is_library_code(u64 address) {
 
 void set_guest_code(u64 start, size_t length, bool executable) {
   const u64 end = start + length;
+  const SignalsWait wait;
   std::unique_lock guard(code_lock);
   auto it = code.lower_bound(start);
   if (it != code.begin() && std::prev(it)->second > start) --it;
@@ -594,11 +598,13 @@ void set_guest_code(u64 start, size_t length, bool executable) {
 }
 
 void discard_code(u64 start, size_t length) {
+  const SignalsWait wait;
   std::lock_guard guard(thread_lock);
   for (Thread* t : threads) a64_discard(t->cpu, start, length);
 }
 
 void add_thread(Thread* t) {
+  const SignalsWait wait;
   std::lock_guard guard(thread_lock);
   threads.insert(t);
 }
@@ -606,6 +612,7 @@ void add_thread(Thread* t) {
 void replace_cpu(Thread& t, a64_cpu* cpu) {
   a64_cpu* old;
   {
+    const SignalsWait wait;
     std::lock_guard guard(thread_lock);
     old = t.cpu;
     t.cpu = cpu;
@@ -616,6 +623,7 @@ void replace_cpu(Thread& t, a64_cpu* cpu) {
 }
 
 void remove_thread(Thread* t) {
+  const SignalsWait wait;
   std::lock_guard guard(thread_lock);
   threads.erase(t);
 }

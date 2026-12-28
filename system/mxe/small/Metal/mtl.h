@@ -75,7 +75,7 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @property (copy) NSString *label;
 - (id)initWith:(uint64_t)h device:(id)d; - (id)device;
 @end
-@interface MXEBuffer : MXEMetalObject { @public void *_bytes; uint64_t _length, _address; void (^_done)(void *, NSUInteger); void *_theirs; NSUInteger _options; }
+@interface MXEBuffer : MXEMetalObject { @public void *_bytes; uint64_t _length, _address; void (^_done)(void *, NSUInteger); void *_theirs, *_surface; NSUInteger _options; }
 - (void *)contents; - (NSUInteger)length;
 @end
 @interface MXETexture : MXEMetalObject { @public MXEMetalTexture made; MXETexture *_parent; MXEBuffer *_buffer; NSUInteger _options, _offset, _row, _level, _slice; }
@@ -83,6 +83,7 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @interface MTLFunctionConstantValues : NSObject <NSCopying> { @public NSMutableDictionary *_values; } // an expression for a name or for "#INDEX"
 @end
 extern MXEMetalTexture MXETextureOf(MTLTextureDescriptor *d);
+extern void MXESurfacesBegin(NSArray *buffers), MXESurfacesEnd(NSArray *buffers); // the card works on pictures that others can see
 extern id MXEFunctionConstant(NSString *line);
 @interface MXELibrary : MXEMetalObject { @public NSMutableDictionary *_functions; NSDictionary *_constants; NSString *_source; id _options; }
 - (id)initWithBytes:(NSData *)d device:(id)v error:(NSError **)e; - (id)initWithSource:(NSString *)s options:(id)o device:(id)v error:(NSError **)e;
@@ -95,7 +96,7 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXECommandQueue : MXEMetalObject { @public dispatch_queue_t _after, _before; }
 @end
-@interface MXECommandBuffer : MXEMetalObject { @public MXECommandQueue *_queue; NSMutableArray *_kept, *_scheduled, *_completed, *_shown, *_waits, *_signals; dispatch_group_t _done; NSUInteger _status; BOOL _open; }
+@interface MXECommandBuffer : MXEMetalObject { @public MXECommandQueue *_queue; NSMutableArray *_kept, *_scheduled, *_completed, *_shown, *_waits, *_signals, *_surfaces; dispatch_group_t _done; NSUInteger _status; BOOL _open; }
 - (id)initWithQueue:(MXECommandQueue *)q; - (void)keep:(id)o;
 @end
 @interface MXEEncoder : MXEMetalObject { @public MXECommandBuffer *_commands; }

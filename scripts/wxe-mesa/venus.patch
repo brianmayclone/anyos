@@ -398,15 +398,16 @@
 
 --- a/src/virtio/vulkan/vn_renderer.h
 +++ b/src/virtio/vulkan/vn_renderer.h
-@@ -26,6 +26,7 @@
+@@ -26,6 +26,8 @@
     /* for internal use only */
     size_t mmap_size;
     void *mmap_ptr;
 +   HANDLE shared;
++   bool own; // only this instance uses it, so it ends with it
  };
 
  /*
-@@ -55,6 +56,7 @@
+@@ -55,6 +57,7 @@
 
     bool has_dma_buf_import;
     bool has_external_sync;
@@ -414,7 +415,7 @@
     bool has_implicit_fencing;
     bool has_guest_vram;
 
-@@ -233,11 +235,6 @@
+@@ -233,11 +236,6 @@
                     const VkAllocationCallbacks *alloc,
                     struct vn_renderer **renderer)
  {

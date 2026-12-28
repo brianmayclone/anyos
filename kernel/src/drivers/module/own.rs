@@ -328,6 +328,12 @@ pub fn remove(name: &str) -> i32 {
     })
 }
 
+/// A driver with this name belongs to anyOS or to the owner.
+#[cfg(feature = "visit-drivers")]
+pub(super) fn known(name: &str) -> bool {
+    taken(name) || super::shipped().iter().any(|n| n == name) || with(|drivers| drivers.iter().any(|d| d.entry.name == name))
+}
+
 /// Name, state and reason of each, separated by tabs.
 pub fn list() -> String {
     let line = |d: &Driver| {

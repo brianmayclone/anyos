@@ -12,7 +12,7 @@ fn character(code: u32) -> Option<char> {
 }
 
 /// Android key code of a character on the main block.
-pub(super) fn plain(code: u32) -> Option<i32> {
+pub fn plain(code: u32) -> Option<i32> {
     Some(match character(code)?.to_ascii_lowercase() {
         c @ 'a'..='z' => 29 + c as i32 - 'a' as i32,
         c @ '0'..='9' => 7 + c as i32 - '0' as i32,
@@ -22,7 +22,7 @@ pub(super) fn plain(code: u32) -> Option<i32> {
 }
 
 /// Android key code of a sign in a shortcut, such as Ctrl and plus to enlarge a page.
-pub(super) fn sign(code: u32) -> Option<i32> {
+pub fn sign(code: u32) -> Option<i32> {
     Some(match character(code)? {
         ',' => 55,
         '.' => 56,

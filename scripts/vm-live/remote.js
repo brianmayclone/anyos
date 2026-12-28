@@ -3,7 +3,7 @@
 // computers of others, so everything is set as text and never as HTML.
 const remote = {key:'', timer:0, signed:null};
 const visitEvents = {waiting:'Ticket is ready', paired:'The number is right, the computer is known', wrong:'A wrong number was entered',
-  connected:'Computer connected', restarts:'Computer restarts', broken:'Connection rejected', over:'Ended'};
+  connected:'Computer connected', tries:'A driver is tried', restarts:'Computer restarts', broken:'Connection rejected', over:'Ended'};
 const visitEnds = {'ended here':'Ended by you','ended there':'Ended by the tester',time:'The time is over',size:'The amount of data is used up',guesses:'Too many wrong numbers'};
 const visitIcons = {
   wait:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', on:'<circle cx="12" cy="12" r="9"/><path d="m8 12.500 3 3L16.500 9"/>',
@@ -14,6 +14,29 @@ function visitIcon(name) {
   svg.setAttribute('viewBox','0 0 24 24');
   svg.innerHTML = visitIcons[name];
   return svg;
+}
+// Whether the session may try drivers there. Older versions of anyOS cannot.
+function visitDrivers(visit,card) {
+  const box = make('div','drivers'), set = allowed => answer(card,'remote/drivers',{id:visit.id,allowed},changed);
+  if (visit.drivers) {
+    box.append(make('p','','Drivers may be tried on this computer.'),
+      make('p','quiet','If you take this back, no new ones start. Those that are loaded stay until the computer restarts or the visit ends.'),
+      act('plain','Take back',() => set(false)));
+    return box;
+  }
+  const ask = act('plain','Allow drivers',() => {
+    const devices = (visit.work?.items || []).filter(d => d.state === 'open');
+    const list = make('ul','',...devices.slice(0,20).map(d => make('li','',d.about || d.device)));
+    if (devices.length > 20) list.append(make('li','',(devices.length-20)+' more'));
+    // Keeps the card as it is while this is open.
+    box.dataset.sure = 'yes';
+    box.replaceChildren(make('p','','Claude writes drivers and tries them on this computer until you take it back or the visit ends. '+
+      'The computer can crash and restart, and files on it can be damaged.'),
+      make('p','quiet',devices.length ? 'For these devices:' : 'The devices are not known yet. It holds for all that still need a driver.'),list,
+      make('div','row',act('plain','Cancel',() => { delete box.dataset.sure; box.replaceChildren(ask); }),act('plain yes','Allow',() => { delete box.dataset.sure; set(true); })));
+  });
+  box.append(ask);
+  return box;
 }
 function visitCard(visit) {
   const [icon,state] = visit.over ? ['over',visitEnds[visit.over] || 'Ended'] : visit.connected ? ['on','Connected'] :
@@ -40,6 +63,7 @@ function visitCard(visit) {
   if (visit.used > 1e5) fact('Transferred',(visit.used/1048576).toFixed(1)+' MB');
   if (visit.crashed) fact('Crashed with',visit.crashed);
   card.append(facts);
+  if (!visit.over && visit.tries) card.append(visitDrivers(visit,card));
   if (visit.trouble) card.append(make('p','quiet',visit.trouble));
   if (visit.events?.length) card.append(make('ol','',...visit.events.slice(-6).reverse().map(([at,what]) =>
     make('li','',make('time','',clock(at/1000)),visitEvents[what] || what))));

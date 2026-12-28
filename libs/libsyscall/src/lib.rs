@@ -422,12 +422,17 @@ pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
     }
 }
 
+/// The path with a null byte after it. A shortened path would name another
+/// file, so there is none for one that is too long.
+fn whole_path(path: &[u8]) -> Option<[u8; 1024]> {
+    let mut buf = [0u8; 1024];
+    buf[..1023].get_mut(..path.len())?.copy_from_slice(path);
+    Some(buf)
+}
+
 /// Open a file by path. Returns fd on success, `u32::MAX` on error.
 pub fn open(path: &str, flags: u32) -> u32 {
-    let mut buf = [0u8; 257];
-    let len = path.len().min(256);
-    buf[..len].copy_from_slice(&path.as_bytes()[..len]);
-    buf[len] = 0;
+    let Some(buf) = whole_path(path.as_bytes()) else { return u32::MAX };
     let ret = syscall3(SYS_OPEN, buf.as_ptr() as u64, flags as u64, 0);
     if is_err_ret(ret) {
         u32::MAX
@@ -438,10 +443,7 @@ pub fn open(path: &str, flags: u32) -> u32 {
 
 /// Open a file from a byte slice path. Returns fd on success, `u32::MAX` on error.
 pub fn open_bytes(path: &[u8]) -> u32 {
-    let mut buf = [0u8; 257];
-    let len = path.len().min(256);
-    buf[..len].copy_from_slice(&path[..len]);
-    buf[len] = 0;
+    let Some(buf) = whole_path(path) else { return u32::MAX };
     let ret = syscall3(SYS_OPEN, buf.as_ptr() as u64, 0, 0);
     if is_err_ret(ret) {
         u32::MAX
@@ -535,11 +537,8 @@ pub fn getenv(name: &[u8], value: &mut [u8]) -> u32 {
 
 /// Load/map a shared library by path. Returns base address, or 0 on failure.
 pub fn dll_load(path: &[u8]) -> u64 {
-    let mut buf = [0u8; 257];
-    let len = path.len().min(256);
-    buf[..len].copy_from_slice(&path[..len]);
-    buf[len] = 0;
-    syscall2(SYS_DLL_LOAD, buf.as_ptr() as u64, len as u64)
+    let Some(buf) = whole_path(path) else { return 0 };
+    syscall2(SYS_DLL_LOAD, buf.as_ptr() as u64, path.len() as u64)
 }
 
 /// Read directory entries.
@@ -572,10 +571,7 @@ pub fn mkdir(path: &str) -> u32 {
 
 /// Create a directory (byte slice path, must be null-terminated or will be). Returns 0 on success.
 pub fn mkdir_bytes(path: &[u8]) -> u32 {
-    let mut buf = [0u8; 257];
-    let len = path.len().min(256);
-    buf[..len].copy_from_slice(&path[..len]);
-    buf[len] = 0;
+    let Some(buf) = whole_path(path) else { return u32::MAX };
     let ret = syscall1(SYS_MKDIR, buf.as_ptr() as u64);
     if (ret as i64) < 0 {
         u32::MAX
@@ -591,10 +587,7 @@ pub fn getcwd(buf: &mut [u8]) -> u32 {
 
 /// Stat a file by path. Returns 0 on success.
 pub fn stat(path: &str, stat_buf: &mut [u32; 7]) -> u32 {
-    let mut buf = [0u8; 257];
-    let len = path.len().min(256);
-    buf[..len].copy_from_slice(&path.as_bytes()[..len]);
-    buf[len] = 0;
+    let Some(buf) = whole_path(path.as_bytes()) else { return u32::MAX };
     let ret = syscall2(SYS_STAT, buf.as_ptr() as u64, stat_buf.as_mut_ptr() as u64);
     if (ret as i64) < 0 {
         u32::MAX

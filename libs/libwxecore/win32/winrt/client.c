@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "client.h"
+#include "key_credentials.h"
 #include "text.h"
 #include "web_ids.h"
 typedef uintptr_t Handle;
@@ -443,7 +444,7 @@ u32 rt_client_activation(const u16 *name, u32 length, const RtId *id, void **out
 }
 u32 rt_web_activation(const u16 *name, u32 length, const RtId *id, void **out) {
     static u32 (*const areas[])(const u16 *, u32, const RtId *, void **) = {rt_client_activation, rt_message_activation,
-        rt_content_activation, rt_headers_activation, rt_streams_activation};
+        rt_content_activation, rt_headers_activation, rt_streams_activation, rt_key_credentials_activation};
     u32 e = 0x80040154u;
     for (u32 i = 0; e == 0x80040154u && i < sizeof areas / sizeof *areas; ++i) e = areas[i](name, length, id, out);
     return e;

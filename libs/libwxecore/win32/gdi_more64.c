@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PE32+: frames of regions, masked copies, states of drawn items.
+// PE32+: frames of regions, masked copies.
 #include "calls64.h"
 
 typedef struct { u32 size; int width, height; u16 planes, bits; u32 compression, bytes; int unused[4]; } BitmapHeader;
@@ -19,10 +19,6 @@ Handle CreateDIBSection(Handle, const void *, u32, void **, Handle, u32);
 Handle SelectObject(Handle, Handle);
 int DeleteDC(Handle);
 int BitBlt(Handle, int, int, int, int, Handle, int, int, u32);
-int DrawTextW(Handle, const u16 *, int, Rect *, u32);
-int DrawIconEx(Handle, int, int, Handle, int, int, u32, Handle, u32);
-u32 SetTextColor(Handle, u32);
-int SetBkMode(Handle, int);
 DISPATCH_IMPORT int ClientToScreen(Handle, Point *);
 DISPATCH_IMPORT int GetClientRect(Handle, Rect *);
 
@@ -124,23 +120,3 @@ EXPORT Handle AddFontMemResourceEx(const void *data, u32 size, void *reserved, u
     return (Handle)fail_with(50);
 }
 EXPORT int RemoveFontMemResourceEx(Handle font) { return (void)font, fail_with(6); }
-
-EXPORT int DrawStateW(Handle dc, Handle brush, void *callback, intptr_t data, uintptr_t extra, int x, int y, int w, int h, u32 flags) {
-    enum { COMPLEX, TEXT, PREFIX, ICON, BITMAP, DISABLED = 0x20 };
-    u32 kind = flags & 15;
-    (void)brush;
-    if (kind == TEXT || kind == PREFIX) {
-        Rect box = {x, y, w ? x + w : x + 32767, h ? y + h : y + 32767};
-        if (!data) return fail_with(87);
-        int mode = SetBkMode(dc, 1);
-        u32 color = flags & DISABLED ? SetTextColor(dc, GetSysColor(17)) : 0;
-        int ok = DrawTextW(dc, (const u16 *)data, extra ? (int)extra : -1, &box, 0x20 | (kind == TEXT ? 0x800 : 0));
-        if (flags & DISABLED) SetTextColor(dc, color);
-        SetBkMode(dc, mode);
-        return ok != 0;
-    }
-    if (kind == ICON) return DrawIconEx(dc, x, y, (Handle)data, w, h, 0, 0, 3);
-    if (kind == COMPLEX && callback)
-        return ((int (*)(Handle, intptr_t, uintptr_t, int, int))callback)(dc, data, extra, w, h);
-    return fail_with(kind == BITMAP ? 50 : 87);
-}

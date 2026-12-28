@@ -2836,6 +2836,7 @@ dependencies = [
  "libdmg",
  "libhttp_client",
  "libmxecore",
+ "libopen",
  "libprint",
  "libsyscall",
  "libtls",

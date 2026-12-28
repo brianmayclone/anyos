@@ -35,6 +35,7 @@
 - (NSURL *)URLByAppendingPathComponent:(NSString *)c isDirectory:(BOOL)d;
 - (NSURL *)URLByAppendingPathExtension:(NSString *)e;
 @property (readonly, copy) NSURL *URLByDeletingLastPathComponent, *URLByDeletingPathExtension, *URLByStandardizingPath, *URLByResolvingSymlinksInPath;
++ (nullable NSURL *)URLByResolvingAliasFileAtURL:(NSURL *)u options:(NSUInteger)o error:(NSError **)e;
 @end
 
 typedef NSString *NSLocaleKey;

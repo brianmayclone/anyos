@@ -115,6 +115,8 @@ static NSString *path_of(CFURLRef u) { return CFURLCanBeDecomposed(u) ? AUTO(CFU
 - (NSURL *)URLByDeletingPathExtension { return AUTO(CFURLCreateCopyDeletingPathExtension(DEFAULT, [self _cfurl])); }
 static NSURL *with_path(NSURL *u, NSString *p) { return [p isEqualToString:[u path]] ? u : [NSURL fileURLWithPath:p isDirectory:[u hasDirectoryPath]]; }
 - (NSURL *)URLByStandardizingPath { return [self isFileURL] ? with_path(self, [[self path] stringByStandardizingPath]) : self; }
+// Alias files of the Finder are not known, so a file stands for itself.
++ (NSURL *)URLByResolvingAliasFileAtURL:(NSURL *)u options:(NSUInteger)o error:(NSError **)e { return [u checkResourceIsReachableAndReturnError:e] ? [u URLByResolvingSymlinksInPath] : nil; }
 - (NSURL *)URLByResolvingSymlinksInPath { return [self isFileURL] ? with_path(self, [[self path] stringByResolvingSymlinksInPath]) : self; }
 // Removes `.` and `..` from the path.
 - (NSURL *)standardizedURL {

@@ -41,7 +41,6 @@ SHEET(NSBeginAlertSheet, NSAlertStyleWarning) SHEET(NSBeginInformationalAlertShe
 - (NSInteger)userInterfaceLayoutDirection { return 0; } - (void)setUserInterfaceLayoutDirection:(NSInteger)d { }
 @end
 @implementation NSButtonCell (NSOldButtons)
-- (void)setButtonType:(NSButtonType)t { [[self _button] setButtonType:t]; } - (void)setBezelStyle:(NSUInteger)b { [[self _button] setBezelStyle:b]; }
 - (BOOL)showsBorderOnlyWhileMouseInside { return NO; } - (void)setShowsBorderOnlyWhileMouseInside:(BOOL)y { }
 @end
 @implementation NSApplication (NSPresentation)
@@ -91,4 +90,128 @@ static char wish;
 @end
 @implementation NSView (NSOldDrawing)
 - (BOOL)lockFocusIfCanDraw { if (![self window] || [self isHiddenOrHasHiddenAncestor]) return NO; [self lockFocus]; return YES; } - (void)getRectsBeingDrawn:(const NSRect **)r count:(NSInteger *)n { static NSRect all; all = [self visibleRect]; if (r) *r = &all; if (n) *n = 1; }
+@end
+
+// Colours of the system panel without their opacity.
+@implementation NSColor (NSOldPanel)
+static BOOL ignores_alpha = YES;
++ (BOOL)ignoresAlpha { return ignores_alpha; }
++ (void)setIgnoresAlpha:(BOOL)y { ignores_alpha = y; }
+@end
+
+// ---- Places and marks that have newer names
+
+static char movable, main_button;
+@implementation NSWindow (NSOldPlaces)
+- (NSPoint)convertBaseToScreen:(NSPoint)p { return [self convertPointToScreen:p]; }
+- (NSPoint)convertScreenToBase:(NSPoint)p { return [self convertPointFromScreen:p]; }
+- (BOOL)isMovable { return !objc_getAssociatedObject(self, &movable); }
+- (void)setMovable:(BOOL)y { objc_setAssociatedObject(self, &movable, y ? nil : @"no", OBJC_ASSOCIATION_RETAIN); }
+// Return presses this button.
+- (NSButtonCell *)defaultButtonCell { return objc_getAssociatedObject(self, &main_button); }
+- (void)setDefaultButtonCell:(NSButtonCell *)c {
+  NSButtonCell *old = [self defaultButtonCell];
+  if (c == old) return;
+  NSButton *a = (NSButton *)[old controlView], *b = (NSButton *)[c controlView];
+  if ([a isKindOfClass:[NSButton class]] && [[a keyEquivalent] isEqual:@"\r"]) [a setKeyEquivalent:@""];
+  if ([b isKindOfClass:[NSButton class]]) [b setKeyEquivalent:@"\r"];
+  objc_setAssociatedObject(self, &main_button, c, OBJC_ASSOCIATION_RETAIN);
+}
+@end
+@implementation NSMenu (NSOldMenus)
+- (NSInteger)indexOfItemWithTarget:(id)t andAction:(SEL)a {
+  NSInteger n = 0;
+  for (NSMenuItem *i in [self itemArray]) { if ([i target] == t && (!a || [i action] == a)) return n; n++; }
+  return -1;
+}
+@end
+@implementation NSPopUpButton (NSOldMenus)
+- (NSString *)itemTitleAtIndex:(NSInteger)i { return [[self itemAtIndex:i] title]; }
+- (NSInteger)indexOfItemWithTarget:(id)t andAction:(SEL)a { return [[self menu] indexOfItemWithTarget:t andAction:a]; }
+@end
+@implementation NSImage (NSOldImages)
+- (BOOL)scalesWhenResized { return YES; } - (void)setScalesWhenResized:(BOOL)y { }
+- (NSImageRep *)bestRepresentationForDevice:(NSDictionary *)d { const NSSize s = [self size]; return [self bestRepresentationForRect:NSMakeRect(0, 0, s.width, s.height) context:nil hints:nil]; }
+- (NSUInteger)cacheMode { return 0; } - (void)setCacheMode:(NSUInteger)m { }
+@end
+
+// ---- Heads of tables. The desktop draws them.
+
+static char marked;
+@implementation NSTableHeaderView (NSOldHeads)
+- (NSRect)headerRectOfColumn:(NSInteger)c { NSRect r = [[self tableView] rectOfColumn:c]; r.origin.y = 0; r.size.height = 28; return r; }
+- (NSInteger)columnAtPoint:(NSPoint)p { return [[self tableView] columnAtPoint:NSMakePoint(p.x, 0)]; }
+@end
+@implementation NSTableView (NSOldTables)
+- (NSTableColumn *)highlightedTableColumn { return objc_getAssociatedObject(self, &marked); }
+- (void)setHighlightedTableColumn:(NSTableColumn *)c { objc_setAssociatedObject(self, &marked, c, OBJC_ASSOCIATION_RETAIN); }
+- (BOOL)canDragRowsWithIndexes:(NSIndexSet *)s atPoint:(NSPoint)p { return YES; }
+@end
+@implementation NSTableHeaderCell (NSSortMarks)
+- (NSRect)sortIndicatorRectForBounds:(NSRect)r { return NSMakeRect(NSMaxX(r) - 14, NSMidY(r) - 3, 8, 6); }
+- (void)drawSortIndicatorWithFrame:(NSRect)r inView:(NSView *)v ascending:(BOOL)up priority:(NSInteger)n {
+  if (n) return;
+  const NSRect m = [self sortIndicatorRectForBounds:r];
+  const BOOL top = up == [v isFlipped];
+  NSBezierPath *p = [NSBezierPath bezierPath];
+  [p moveToPoint:NSMakePoint(NSMinX(m), top ? NSMaxY(m) : NSMinY(m))]; [p lineToPoint:NSMakePoint(NSMidX(m), top ? NSMinY(m) : NSMaxY(m))]; [p lineToPoint:NSMakePoint(NSMaxX(m), top ? NSMaxY(m) : NSMinY(m))];
+  [[NSColor secondaryLabelColor] setStroke]; [p stroke];
+}
+@end
+@implementation NSTableView (NSOldDrawing)
+// The desktop draws both.
+- (void)highlightSelectionInClipRect:(NSRect)r { }
+- (void)drawBackgroundInClipRect:(NSRect)r { }
+@end
+
+// ---- Small questions to views, cells and the workspace
+
+@implementation NSView (NSOldQuestions)
+- (BOOL)mouseDownCanMoveWindow { return ![self isOpaque]; }
+- (BOOL)shouldDelayWindowOrderingForEvent:(NSEvent *)e { return NO; }
+- (BOOL)needsPanelToBecomeKey { return [self acceptsFirstResponder]; }
+- (void)scrollClipView:(NSClipView *)c toPoint:(NSPoint)p { [c scrollToPoint:p]; }
+- (CGFloat)boundsRotation { return 0; }
+// Views stand upright here.
+- (void)setBoundsRotation:(CGFloat)a { }
+@end
+@implementation NSBox (NSContentFrames)
+- (void)setFrameFromContentFrame:(NSRect)r {
+  const NSRect f = [self frame], c = [[self contentView] frame];
+  [self setFrame:NSMakeRect(r.origin.x - c.origin.x, r.origin.y - c.origin.y, r.size.width + f.size.width - c.size.width, r.size.height + f.size.height - c.size.height)];
+}
+@end
+@implementation NSCell (NSExpansion)
+- (NSRect)expansionFrameWithFrame:(NSRect)r inView:(NSView *)v { return NSZeroRect; }
+- (void)drawWithExpansionFrame:(NSRect)r inView:(NSView *)v { [self drawInteriorWithFrame:r inView:v]; }
+@end
+@implementation NSImageRep (NSOneFile)
++ (id)imageRepWithContentsOfFile:(NSString *)p { return [[self imageRepsWithContentsOfFile:p] firstObject]; }
++ (id)imageRepWithContentsOfURL:(NSURL *)u { return [u isFileURL] ? [self imageRepWithContentsOfFile:[u path]] : nil; }
+@end
+@interface NSObject (MXETypesByName)
++ (id)typeWithIdentifier:(NSString *)s;
+- (BOOL)conformsToType:(id)t;
+@end
+@implementation NSWorkspace (NSOldTypes)
+- (BOOL)type:(NSString *)a conformsToType:(NSString *)b { 
+  if ([a isEqual:b]) return a != nil;
+  Class types = NSClassFromString(@"UTType");
+  id one = a ? [types typeWithIdentifier:a] : nil, two = b ? [types typeWithIdentifier:b] : nil;
+  return one && two && [one conformsToType:two];
+}
+- (BOOL)openURLs:(NSArray *)a withAppBundleIdentifier:(NSString *)i options:(NSUInteger)o additionalEventParamDescriptor:(id)d launchIdentifiers:(NSArray **)l {
+  if (l) *l = nil;
+  BOOL good = [a count] > 0;
+  for (NSURL *u in a) good &= [self openURL:u];
+  return good;
+}
+@end
+@implementation NSBitmapImageRep (NSPlanes)
+- (BOOL)isPlanar { return NO; }
+@end
+@implementation NSBundle (NSOldNibs)
+// The table names the owner.
+- (BOOL)loadNibFile:(NSString *)n externalNameTable:(NSDictionary *)t withZone:(NSZone *)z { return [self loadNibNamed:[n stringByDeletingPathExtension] owner:[t objectForKey:@"NSOwner"] topLevelObjects:NULL]; }
++ (BOOL)loadNibFile:(NSString *)n externalNameTable:(NSDictionary *)t withZone:(NSZone *)z { return [[NSBundle mainBundle] loadNibFile:n externalNameTable:t withZone:z]; }
 @end

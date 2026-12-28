@@ -12,7 +12,7 @@ mod defs;
 pub mod handlers;
 pub(crate) mod linux;
 pub mod table;
-#[cfg(target_arch = "x86_64")]
+#[cfg_attr(target_arch = "aarch64", path = "vulkan_arm64.rs")]
 mod vulkan;
 mod word;
 /// Where the registry of Windows programs lies. Only the kernel gets there.

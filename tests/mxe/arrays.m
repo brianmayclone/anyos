@@ -32,6 +32,13 @@ static void transforms(void) {
   // In place, with a plan for longer ones.
   Pair in[32], out[32]; for (int i = 0; i < 32; i++) in[i] = (Pair){noise(), noise()}; Split s = {re, im}; void *plan = vDSP_create_fftsetup(8, 0); vDSP_ctoz(in, 2, &s, 1, 32); vDSP_fft_zrip(plan, &s, 1, 6, 1); vDSP_fft_zrip(plan, &s, 1, 6, -1); vDSP_ztoc(&s, 1, out, 2, 32);
   float d = 0; for (int i = 0; i < 32; i++) d = fmaxf(d, fmaxf(fabsf(out[i].re / 128 - in[i].re), fabsf(out[i].im / 128 - in[i].im))); CHECK(d < 1e-5f); vDSP_destroy_fftsetup(plan);
+  { // In double precision, against the sum of the definition, and back.
+    typedef struct { double *re, *im; } Parts; extern void *vDSP_create_fftsetupD(N, int); extern void vDSP_destroy_fftsetupD(void *), vDSP_fft_zriptD(void *, const Parts *, S, const Parts *, N, int), vDSP_ctozD(const void *, S, const Parts *, S, N), vDSP_ztocD(const Parts *, S, void *, S, N), vDSP_zvmagsD(const Parts *, S, double *, S, N);
+    double x[64], back[64], r[32], m[32], power[32], off = 0; for (int i = 0; i < 64; i++) x[i] = noise(); Parts z = {r, m}; void *setup = vDSP_create_fftsetupD(6, 0); vDSP_ctozD(x, 2, &z, 1, 32); vDSP_fft_zriptD(setup, &z, 1, &z, 6, 1);
+    for (int k = 1; k < 32; k++) { double a = 0, b = 0; for (int i = 0; i < 64; i++) { a += x[i] * cos(2 * M_PI * k * i / 64); b -= x[i] * sin(2 * M_PI * k * i / 64); } off = fmax(off, fmax(fabs(r[k] - 2 * a), fabs(m[k] - 2 * b))); }
+    CHECK(off < 1e-12); vDSP_zvmagsD(&z, 1, power, 1, 32); CHECK(power[5] == r[5] * r[5] + m[5] * m[5]);
+    vDSP_fft_zriptD(setup, &z, 1, &z, 6, -1); vDSP_ztocD(&z, 1, back, 2, 32); off = 0; for (int i = 0; i < 64; i++) off = fmax(off, fabs(back[i] / 128 - x[i])); CHECK(off < 1e-14); vDSP_destroy_fftsetupD(setup);
+  }
 }
 
 static void filters(void) {
@@ -45,8 +52,18 @@ static void filters(void) {
   float c[3]; vDSP_conv((float[]){1, 2, 3, 4, 5}, 1, (float[]){1, 10, 100}, 1, c, 1, 3, 3); CHECK(c[0] == 321 && c[1] == 432 && c[2] == 543); const float turned[] = {1, 10, 100}; vDSP_conv((float[]){1, 2, 3, 4, 5}, 1, turned + 2, -1, c, 1, 3, 3); CHECK(c[0] == 123 && c[2] == 345);
 }
 
+typedef struct { void *data; N height, width; size_t row; } Picture;
+long vImageBufferFill_ARGB8888(const Picture *, const uint8_t *, uint32_t); long vImageLookupTable_Planar8toPlanarF(const Picture *, const Picture *, const float *, uint32_t);
+long vImagePermuteChannels_ARGB8888(const Picture *, const Picture *, const uint8_t *, uint32_t); long vImagePremultiplyData_RGBA8888(const Picture *, const Picture *, uint32_t);
+static void pictures(void) {
+  // The bytes behind a row stay as they are.
+  uint8_t a[24]; memset(a, 9, 24); Picture p = {a, 2, 2, 12}; CHECK(!vImageBufferFill_ARGB8888(&p, (uint8_t[]){1, 2, 3, 4}, 0) && a[0] == 1 && a[7] == 4 && a[8] == 9 && a[12] == 1 && a[23] == 9);
+  CHECK(!vImagePermuteChannels_ARGB8888(&p, &p, (uint8_t[]){3, 2, 1, 0}, 0) && a[0] == 4 && a[3] == 1 && a[8] == 9); CHECK(vImagePermuteChannels_ARGB8888(&p, &(Picture){a, 3, 2, 12}, (uint8_t[]){3, 2, 1, 0}, 0) < 0);
+  uint8_t c[4] = {255, 100, 0, 128}; Picture q = {c, 1, 1, 4}; CHECK(!vImagePremultiplyData_RGBA8888(&q, &q, 0) && c[0] == 128 && c[1] == 50 && c[3] == 128);
+  float table[256], out[2]; for (int i = 0; i < 256; i++) table[i] = i / 255.f; CHECK(!vImageLookupTable_Planar8toPlanarF(&(Picture){(uint8_t[]){0, 255}, 1, 2, 2}, &(Picture){out, 1, 2, 8}, table, 0) && out[0] == 0 && out[1] == 1);
+}
 int main(void) {
-  transforms(); filters();
+  transforms(); filters(); pictures();
   float a[] = {3, 1, 2}, m; N at[] = {0, 1, 2}, w; vDSP_vsorti(a, at, NULL, 3, 1); CHECK(at[0] == 1 && at[1] == 2 && at[2] == 0); vDSP_vsort(a, 3, -1); CHECK(a[0] == 3 && a[2] == 1); vDSP_maxvi((float[]){1, 0, 7, 0, 5, 0}, 2, &m, &w, 3); CHECK(m == 7 && w == 2);
   float p[4], t[6]; vDSP_mmul((float[]){1, 2, 3, 4, 5, 6}, 1, (float[]){1, 0, 0, 1, 1, 1}, 1, p, 1, 2, 2, 3); CHECK(p[0] == 4 && p[1] == 5 && p[2] == 10 && p[3] == 11); vDSP_mtrans((float[]){1, 2, 3, 4, 5, 6}, 1, t, 1, 3, 2); CHECK(t[0] == 1 && t[1] == 4 && t[2] == 2 && t[5] == 6);
   float q[2], back[2]; vDSP_polar((float[]){3, 4}, 2, q, 2, 1); vDSP_rect(q, 2, back, 2, 1); CHECK(q[0] == 5 && fabsf(back[0] - 3) < 1e-5f && fabsf(back[1] - 4) < 1e-5f);

@@ -77,3 +77,5 @@ UInt64 AudioGetCurrentHostTime(void) { return mach_absolute_time(); } UInt64 Aud
 OSStatus AudioDeviceDuck(UInt32 d, float level, const void *from, float seconds) { return 0; } // others stay as loud as they are
 // The older calls for listeners. The devices of anyOS stay the same while a program runs.
 OSStatus AudioDeviceAddPropertyListener(UInt32 d, UInt32 channel, Boolean input, UInt32 what, void *f, void *x) { return 0; } OSStatus AudioDeviceRemovePropertyListener(UInt32 d, UInt32 channel, Boolean input, UInt32 what, void *f) { return 0; }
+// The call before AudioDeviceCreateIOProcID. Programs that still know it have the newer one, too.
+OSStatus AudioDeviceAddIOProc(UInt32 d, Proc f, void *x) { return 'unop'; } OSStatus AudioDeviceRemoveIOProc(UInt32 d, Proc f) { return 'unop'; }

@@ -3,12 +3,14 @@
 #define KEEP(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { [field autorelease]; field = [v retain]; [self _pass:@#get]; }
 #define PLAIN(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 
+@interface NSTabViewItem (MXE) - (void)_fill; @end
 @interface NSTabView (MXE) - (void)_changed:(NSTabViewItem *)i view:(NSView *)old; @end
 @implementation NSTabViewItem { @public id _identifier; NSString *_label; NSView *_view; NSTabView *_owner; }
 - (id)initWithIdentifier:(id)i { if ((self = [super init])) { _identifier = [i retain]; _label = @""; } return self; } - (id)init { return [self initWithIdentifier:nil]; } - (void)dealloc { [_identifier release]; [_label release]; [_view release]; [super dealloc]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [self initWithIdentifier:[c decodeObjectForKey:@"NSIdentifier"]])) { NSString *l = [c decodeObjectForKey:@"NSLabel"]; if (l) _label = [l copy]; _view = [[c decodeObjectForKey:@"NSView"] retain]; } return self; } - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_label forKey:@"NSLabel"]; }
 KEEP(id, identifier, setIdentifier, _identifier) PLAIN(NSTabView *, tabView, _setOwner, _owner)
-// The page may come after the tab was chosen.
+// The page may come after the tab was chosen, that of a controller when it is first seen.
+- (void)_fill { if (!_view && [self viewController]) _view = [[[self viewController] view] retain]; }
 - (NSView *)view { return _view; } - (void)setView:(NSView *)v { if (v == _view) return; NSView *old = _view; _view = [v retain]; [_owner _changed:self view:old]; [old release]; }
 KEEP(NSString *, label, setLabel, _label) - (void)_pass:(NSString *)k { [_owner _changed:self view:_view]; }
 @end
@@ -40,5 +42,19 @@ PLAIN(id, delegate, setDelegate, _delegate) - (NSArray *)tabViewItems { return [
 }
 - (void)_place:(NSView *)v { if (!v) return; [v setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [v setFrame:[self contentRect]]; [self addSubview:v]; }
 - (void)_changed:(NSTabViewItem *)i view:(NSView *)old { control_text(_bar, TEXT_TEXT, [_bar _startText]); [_bar _show]; if (i != _chosen || old == i->_view) return; [old removeFromSuperview]; [self _place:i->_view]; }
-- (void)selectTabViewItem:(NSTabViewItem *)i { if (!i || i == _chosen) return; [[_chosen view] removeFromSuperview]; _chosen = i; [self _place:i->_view]; [_bar _show]; if ([_delegate respondsToSelector:@selector(tabView:didSelectTabViewItem:)]) [_delegate performSelector:@selector(tabView:didSelectTabViewItem:) withObject:self withObject:i]; }
+- (void)selectTabViewItem:(NSTabViewItem *)i { if (!i || i == _chosen) return; [[_chosen view] removeFromSuperview]; _chosen = i; [i _fill]; [self _place:i->_view]; [_bar _show]; if ([_delegate respondsToSelector:@selector(tabView:didSelectTabViewItem:)]) [_delegate performSelector:@selector(tabView:didSelectTabViewItem:) withObject:self withObject:i]; }
+@end
+@implementation NSTabView (NSTabPlaces)
+// The bar shows the tabs with the same width.
+- (NSTabViewItem *)tabViewItemAtPoint:(NSPoint)p {
+  const NSRect c = [self contentRect];
+  const NSUInteger n = [[self tabViewItems] count];
+  const CGFloat w = [self bounds].size.width;
+  if (!n || p.y < NSMaxY(c) || p.y >= [self bounds].size.height || p.x < 0 || p.x >= w) return nil;
+  return [[self tabViewItems] objectAtIndex:MIN(n - 1, (NSUInteger)(p.x * n / w))];
+}
+@end
+@implementation NSTabViewItem (NSLabels)
+- (NSSize)sizeOfLabel:(BOOL)cut { return [[self label] sizeWithAttributes:[NSDictionary dictionaryWithObject:[NSFont systemFontOfSize:13] forKey:NSFontAttributeName]]; }
+- (void)drawLabel:(BOOL)cut inRect:(NSRect)r { [[self label] drawInRect:r withAttributes:[NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:13], NSFontAttributeName, [NSColor controlTextColor], NSForegroundColorAttributeName, nil]]; }
 @end

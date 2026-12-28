@@ -1,6 +1,6 @@
 //! Terminals and `ioctl`.
 use super::{bits, bits_back, errno, get, put};
-use std::ffi::c_int;
+use std::ffi::{c_char, c_int};
 
 const INPUT: &[(u32, u32)] = &[
     (0x1, libc::IGNBRK), (0x2, libc::BRKINT), (0x4, libc::IGNPAR), (0x8, libc::PARMRK),
@@ -94,6 +94,13 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: u64, arg: usize) -> c_int {
         0x4004_667f => libc::FIONREAD as _,
         0x2000_6601 => return libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC),
         0x2000_6602 => return libc::fcntl(fd, libc::F_SETFD, 0),
+        // The three steps of a new terminal: rights, lock, name of its other side.
+        0x2000_7454 => return libc::grantpt(fd),
+        0x2000_7452 => return libc::unlockpt(fd),
+        0x4080_7453 => {
+            let failed = libc::ptsname_r(fd, arg as *mut c_char, 128);
+            return if failed == 0 { 0 } else { errno::fail(failed) };
+        }
         0x2000_7461 => libc::TIOCSCTTY as _,
         0x2000_7471 => libc::TIOCNOTTY as _,
         0x4004_7477 => libc::TIOCGPGRP as _,

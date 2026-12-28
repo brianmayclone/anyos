@@ -15,9 +15,6 @@ struct Template {
 }
 static TEMPLATES: Mutex<Vec<Template>> = Mutex::new(Vec::new());
 
-/// Reserved slots of the thread data, one per image with such variables.
-const FIRST_SLOT: usize = 96;
-const SLOTS: usize = 160;
 
 #[cfg(target_arch = "x86_64")]
 global_asm!(
@@ -121,7 +118,7 @@ extern "C" {
 unsafe extern "C" fn allocate(slot: usize) -> usize {
     let (start, size) = {
         let templates = TEMPLATES.lock().unwrap();
-        let t = &templates[slot - FIRST_SLOT];
+        let t = &templates[slot - pthread::FIRST_IMAGE];
         (t.start, t.size)
     };
     let mut block = std::ptr::null_mut();
@@ -135,7 +132,7 @@ unsafe extern "C" fn allocate(slot: usize) -> usize {
 
 /// Frees the blocks of a finished thread.
 pub unsafe fn release() {
-    for slot in FIRST_SLOT..FIRST_SLOT + SLOTS {
+    for slot in pthread::FIRST_IMAGE..pthread::FIRST_IMAGE + pthread::IMAGES {
         libc::free(pthread::slot(slot) as *mut _);
         pthread::set_slot(slot, 0);
     }
@@ -159,10 +156,10 @@ pub fn register(loaded: &Loaded, get: usize) -> Result<(), String> {
     let start = data.iter().map(|s| s.addr).min().unwrap_or(0);
     let end = data.iter().map(|s| s.addr + s.size).max().unwrap_or(0);
     let mut templates = TEMPLATES.lock().unwrap();
-    if templates.len() == SLOTS {
+    if templates.len() == pthread::IMAGES {
         return Err("too many libraries with thread-local variables".into());
     }
-    let slot = FIRST_SLOT + templates.len();
+    let slot = pthread::FIRST_IMAGE + templates.len();
     templates.push(Template { start: loaded.slide.wrapping_add(start as usize), size: (end - start) as usize });
     for s in descriptors {
         let at = loaded.slide.wrapping_add(s.addr as usize) as *mut usize;

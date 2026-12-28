@@ -1,6 +1,7 @@
 // Small helpers of the services for files and programs.
+#import "CoreServices/dynamictypes.h"
 #import <Foundation/Foundation.h>
-extern const CFStringRef kUTTagClassFilenameExtension, kUTTagClassMIMEType, kUTTagClassOSType; // typenames.m
+extern const CFStringRef kUTTagClassFilenameExtension, kUTTagClassMIMEType, kUTTagClassOSType, kUTTagClassNSPboardType; // typenames.m
 #define NAME(k, v) const CFStringRef k = CFSTR(v);
 NAME(kLSQuarantineTypeKey, "LSQuarantineType") NAME(kLSQuarantineAgentNameKey, "LSQuarantineAgentName") NAME(kLSQuarantineOriginURLKey, "LSQuarantineOriginURL") NAME(kLSQuarantineDataURLKey, "LSQuarantineDataURL") NAME(kLSQuarantineTypeWebDownload, "LSQuarantineTypeWebDownload") NAME(kLSQuarantineTypeOtherDownload, "LSQuarantineTypeOtherDownload")
 OSStatus CSBackupSetItemExcluded(CFURLRef u, Boolean y, Boolean by) { return 0; }
@@ -11,8 +12,20 @@ Boolean UTTypeEqual(CFStringRef a, CFStringRef b) { return a && b && CFStringCom
 @end
 static id type(CFStringRef n) { return [NSClassFromString(@"UTType") typeWithIdentifier:(id)n]; }
 Boolean UTTypeConformsTo(CFStringRef a, CFStringRef b) { return UTTypeEqual(a, b) || [type(a) conformsToType:type(b)]; }
-CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef k, CFStringRef v, CFStringRef above) { Class c = NSClassFromString(@"UTType"); return (CFStringRef)[[(CFEqual(k, kUTTagClassMIMEType) ? [c typeWithMIMEType:(id)v] : [c typeWithFilenameExtension:(id)v]) identifier] copy]; }
-CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef n, CFStringRef k) { return (CFStringRef)[(CFEqual(k, kUTTagClassMIMEType) ? [type(n) preferredMIMEType] : [type(n) preferredFilenameExtension]) copy]; }
+// The names of the clipboard before types had identifiers.
+static NSString *clipboard_type(NSString *v) {
+  NSDictionary *d = @{@"NSStringPboardType": @"public.utf8-plain-text", @"NSRTFPboardType": @"public.rtf", @"NSTIFFPboardType": @"public.tiff", @"Apple PDF pasteboard type": @"com.adobe.pdf", @"Apple PNG pasteboard type": @"public.png", @"Apple HTML pasteboard type": @"public.html", @"NeXT Rich Text Format v1.0 pasteboard type": @"public.rtf", @"NeXT TIFF v4.0 pasteboard type": @"public.tiff", @"NSURLPboardType": @"public.url"};
+  return [d objectForKey:v];
+}
+CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef k, CFStringRef v, CFStringRef above) {
+  if (!k || !v) return NULL; Class c = NSClassFromString(@"UTType");
+  NSString *n = CFEqual(k, kUTTagClassMIMEType) ? [[c typeWithMIMEType:(id)v] identifier] : CFEqual(k, kUTTagClassFilenameExtension) ? [[c typeWithFilenameExtension:(id)v] identifier] : CFEqual(k, kUTTagClassNSPboardType) ? clipboard_type((id)v) : nil;
+  return (CFStringRef)(n ? [n copy] : dynamic_type((id)k, (id)v));
+}
+CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef n, CFStringRef k) {
+  if (!n || !k) return NULL; NSString *t = CFEqual(k, kUTTagClassMIMEType) ? [type(n) preferredMIMEType] : CFEqual(k, kUTTagClassFilenameExtension) ? [type(n) preferredFilenameExtension] : nil;
+  return (CFStringRef)[(t ? t : dynamic_tag((id)n, (id)k)) copy];
+}
 
 // Encodings of the Text Encoding Converter. Its numbers are those of
 // CFStringEncoding; variant 2 of Unicode means decomposed characters.
@@ -31,7 +44,7 @@ OSStatus LocaleRefGetPartString(void *l, UInt32 parts, unsigned long room, char 
 }
 OSStatus AESendMessage(const void *e, void *reply, SInt32 mode, long timeout) { return -600; } // no such process
 CFURLRef LSCopyDefaultApplicationURLForURL(CFURLRef u, UInt32 r, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -10814, NULL); return NULL; } CFURLRef LSCopyDefaultApplicationURLForContentType(CFStringRef t, UInt32 r, CFErrorRef *e) { return LSCopyDefaultApplicationURLForURL(NULL, r, e); } // the desktop opens it
-OSStatus GetIconRef(SInt16 v, UInt32 c, UInt32 t, void **out) { if (out) *out = NULL; return -2580; } OSStatus ReleaseIconRef(void *i) { return 0; }
+
 // Layouts have the documented format of `UCKeyboardLayout`, see HIToolbox.m. No key is dead.
 OSStatus UCKeyTranslate(const void *l, UInt16 k, UInt16 a, UInt32 m, UInt32 t, UInt32 o, UInt32 *dead, unsigned long room, unsigned long *n, UniChar *out) {
   if (n) *n = 0; if (!l || !n || (room && !out)) return -50; const uint8_t *b = l;
@@ -86,3 +99,16 @@ CFArrayRef LSCopyApplicationURLsForURL(CFURLRef u, UInt32 roles) { return NULL; 
 OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef s, CFStringRef id) { return -10822; }
 OSType UTGetOSTypeFromString(CFStringRef s) { uint8_t c[4] = {0}; CFIndex n = 0; if (!s || CFStringGetLength(s) != 4 || CFStringGetBytes(s, CFRangeMake(0, 4), kCFStringEncodingMacRoman, 0, false, c, 4, &n) != 4) return 0; return (OSType)c[0] << 24 | (OSType)c[1] << 16 | (OSType)c[2] << 8 | c[3]; }
 CFStringRef UTCreateStringForOSType(OSType t) { const uint8_t c[4] = {(uint8_t)(t >> 24), (uint8_t)(t >> 16), (uint8_t)(t >> 8), (uint8_t)t}; return CFStringCreateWithBytes(NULL, c, 4, kCFStringEncodingMacRoman, false); }
+// Text for a number of the system, as the lists of errors of the documentation name them.
+const char *GetMacOSStatusErrorString(OSStatus e) {
+  static const struct { OSStatus number; const char *name; } known[] = {{0, "noErr"}, {-34, "dskFulErr"}, {-35, "nsvErr"}, {-36, "ioErr"}, {-37, "bdNamErr"}, {-38, "fnOpnErr"}, {-39, "eofErr"}, {-43, "fnfErr"}, {-47, "fBsyErr"}, {-48, "dupFNErr"},
+    {-50, "paramErr"}, {-54, "permErr"}, {-61, "wrPermErr"}, {-108, "memFullErr"}, {-120, "dirNFErr"}, {-128, "userCanceledErr"}, {-600, "procNotFound"}, {-1701, "errAEDescNotFound"}, {-1708, "errAEEventNotHandled"}, {-9870, "eventParameterNotFoundErr"}, {-9874, "eventNotHandledErr"}};
+  for (size_t i = 0; i < sizeof known / sizeof *known; i++) if (known[i].number == e) return known[i].name;
+  return "";
+}
+const char *GetMacOSStatusCommentString(OSStatus e) { return ""; }
+#define ITEM(k) const CFStringRef k = CFSTR(#k);
+ITEM(kMDItemBitsPerSample) ITEM(kMDItemColorSpace) ITEM(kMDItemCreator) ITEM(kMDItemHasAlphaChannel) ITEM(kMDItemHeadline) ITEM(kMDItemLayerNames) ITEM(kMDItemPixelCount) ITEM(kMDItemPixelHeight) ITEM(kMDItemPixelWidth) ITEM(kMDItemProfileName) ITEM(kMDItemResolutionHeightDPI) ITEM(kMDItemResolutionWidthDPI)
+OSStatus LSSharedFileListItemResolve(CFTypeRef i, UInt32 f, CFURLRef *u, void *r) { if (u) *u = NULL; return -43; }
+// Between the parts of a browser: whether its helpers appear in the list of programs.
+OSStatus _LSSetApplicationLaunchServicesServerConnectionStatus(uint64_t flags, bool (^allow)(CFDictionaryRef)) { return 0; } void _CSCheckFixDisable(void) { }

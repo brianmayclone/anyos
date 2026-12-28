@@ -1461,7 +1461,7 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
         "value" if super::read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("textarea") => {
             match super::live_attribute(vm, this_node_id(vm), "value") {
                 JsValue::String(typed) => JsValue::String(typed),
-                _ => JsValue::String(read_text_content(vm, this_node_id(vm)).into()),
+                _ => JsValue::String(live_descendant_text(vm, &vm.current_this.clone()).into()),
             }
         }
         "type" if super::read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("button") => {
@@ -1619,11 +1619,15 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
             vm.current_this.delete_property(&reflected_storage_name(&name));
             return reflected_set(vm, &[JsValue::String(value.to_js_string().into())], "textContent".into());
         }
-        if !matches!(tag.as_str(), "TITLE" | "TEXTAREA") {
-            let context = crate::dom::Tag::from_str(&tag.to_ascii_lowercase());
-            let nodes = components::parse_nodes(vm, &value.to_js_string(), context);
-            return el_replace_children(vm, &nodes);
+        if matches!(tag.as_str(), "TITLE" | "TEXTAREA") {
+            // Only character references count. Pages decode them this way.
+            vm.current_this.delete_property(&reflected_storage_name(&name));
+            let text = crate::html::decode_text(&value.to_js_string());
+            return reflected_set(vm, &[JsValue::String(text.into())], "textContent".into());
         }
+        let context = crate::dom::Tag::from_str(&tag.to_ascii_lowercase());
+        let nodes = components::parse_nodes(vm, &value.to_js_string(), context);
+        return el_replace_children(vm, &nodes);
     }
     if name == "outerHTML" {
         // The parsed nodes take the place of the element right away.

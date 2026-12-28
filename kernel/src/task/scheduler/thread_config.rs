@@ -88,6 +88,18 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
             sched.threads[idx].linux_job = job;
         }
         let thread = &mut sched.threads[idx];
+        // Shared memory of Mac programs takes a descriptor for each piece. What
+        // such a program starts besides others of its kind has the usual limit.
+        let mac = abi == AbiPersonality::MacX86_64;
+        if mac || thread.abi == AbiPersonality::MacX86_64 {
+            let mut table = thread.fd_table.lock();
+            // What a program chose itself stays.
+            if !mac {
+                table.limit = table.hard_limit.min(crate::fs::fd_table::MAX_FDS);
+            } else if table.limit == crate::fs::fd_table::MAX_FDS {
+                table.limit = table.hard_limit;
+            }
+        }
         thread.abi = abi;
         if abi.is_linux() {
             thread.linux_identity.init_fs();
@@ -881,7 +893,9 @@ pub fn thread_owner(tid: u32) -> Option<(u16, u16)> {
 }
 
 /// Set the current working directory for a thread. Linux tasks made with
-/// CLONE_FS, such as all threads of a program, have one folder together.
+/// CLONE_FS, such as all threads of a program, have one folder together. A
+/// folder that does not fit is replaced by one that cannot exist: shortened it
+/// would be another one, and relative names would mean the files there.
 pub fn set_thread_cwd(tid: u32, cwd: &str) {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SET_THREAD_CWD);
     let mut guard = SCHEDULER.lock();
@@ -890,8 +904,9 @@ pub fn set_thread_cwd(tid: u32, cwd: &str) {
         None => return,
     };
     let Some(changed) = sched.threads.iter().position(|t| t.tid == tid) else { return };
-    let bytes = cwd.as_bytes();
-    let len = bytes.len().min(511);
+    let fits = cwd.len() < crate::task::thread::CWD_ROOM;
+    let bytes = if fits { cwd.as_bytes() } else { b"/\x01no folder" };
+    let len = bytes.len();
     let shared = sched.threads[changed].linux_identity.fs_sharers();
     for (i, thread) in sched.threads.iter_mut().enumerate() {
         if i == changed || (shared.is_some() && thread.linux_identity.fs_sharers() == shared) {

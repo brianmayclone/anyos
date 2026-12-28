@@ -11,6 +11,7 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewRootImpl;
+import android.webkit.WebView;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -21,11 +22,12 @@ import java.util.WeakHashMap;
 /**
  * TextureViews in windows that are drawn in software. Android gives such a view
  * a layer only with a graphics driver. Here the layer is ours (textures.cpp),
- * and the parent draws the picture as the finished drawing of the view.
+ * and the parent draws the picture as the finished drawing of the view. Web pages
+ * get their pictures from Pages.
  */
 final class Textures {
     private static final int DRAWN = 0x8000; // View.PFLAG_DRAWING_CACHE_VALID
-    private static final Map<View, List<TextureView>> found = new WeakHashMap<>();
+    private static final Map<View, List<View>> found = new WeakHashMap<>();
     private static final Map<TextureView, Picture> pictures = new WeakHashMap<>();
     private static final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
     private static HardwareRenderer renderer;
@@ -44,21 +46,21 @@ final class Textures {
         found.put(top, new ArrayList<>());
         final java.lang.ref.WeakReference<View> ref = new java.lang.ref.WeakReference<>(top);
         top.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            List<TextureView> list = found.get(ref.get());
+            List<View> list = found.get(ref.get());
             if (list == null) return;
             list.clear();
             collect(ref.get(), list);
-            for (TextureView v : list) show(v);
+            for (View v : list) show(v);
         });
         top.getViewTreeObserver().addOnPreDrawListener(() -> {
-            List<TextureView> list = found.get(ref.get());
-            if (list != null) for (TextureView v : list.toArray(new TextureView[0])) show(v);
+            List<View> list = found.get(ref.get());
+            if (list != null) for (View v : list.toArray(new View[0])) show(v);
             return true;
         });
     }
 
-    private static void collect(View v, List<TextureView> out) {
-        if (v instanceof TextureView) out.add((TextureView) v);
+    private static void collect(View v, List<View> out) {
+        if (v instanceof TextureView || v instanceof WebView) out.add(v);
         if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) collect(((ViewGroup) v).getChildAt(i), out);
     }
 
@@ -84,11 +86,20 @@ final class Textures {
         renderer = (HardwareRenderer) sun.misc.Unsafe.getUnsafe().allocateInstance(HardwareRenderer.class);
     }
 
-    private static void show(TextureView v) {
+    private static void show(View v) {
         int w = v.getWidth(), h = v.getHeight();
         if (w <= 0 || h <= 0 || !v.isAttachedToWindow() || !v.isShown()) return;
         try {
             if (renderer == null) prepare();
+            if (v instanceof TextureView) show((TextureView) v, w, h);
+            else give(v, Pages.picture((WebView) v, (flags.getInt(v) & DRAWN) == 0));
+        } catch (ReflectiveOperationException e) {
+            android.util.Log.w("AXE", e);
+        }
+    }
+
+    private static void show(TextureView v, int w, int h) {
+        try {
             TextureLayer l = (TextureLayer) layer.get(v);
             if (l == null) {
                 long own = create();
@@ -158,8 +169,14 @@ final class Textures {
                 new Canvas(p.shown).drawBitmap(p.frame, m, smooth);
             }
         }
-        p.shown.setDensity(v.getResources().getDisplayMetrics().densityDpi);
-        cache.set(v, p.shown);
+        give(v, p.shown);
+    }
+
+    /** Let the parent draw this picture in place of the view. Without one the view draws itself. */
+    private static void give(View v, Bitmap picture) throws ReflectiveOperationException {
+        if (picture != null) picture.setDensity(v.getResources().getDisplayMetrics().densityDpi);
+        cache.set(v, picture);
+        if (picture == null) return;
         flags.setInt(v, flags.getInt(v) | DRAWN);
     }
 }

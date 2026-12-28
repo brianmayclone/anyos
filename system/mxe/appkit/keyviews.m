@@ -24,4 +24,22 @@ static void collect(NSView *v, NSMutableArray *all) {
     const NSUInteger n = [all count];
     for (NSUInteger i = 0; i < n; i++) [[all objectAtIndex:i] setNextKeyView:[all objectAtIndex:(i + 1) % n]];
 }
+// To the next or the previous view that takes keys, as the tab key does.
+- (void)_from:(NSView *)v back:(BOOL)back {
+    NSView *next = back ? [v previousValidKeyView] : [v nextValidKeyView];
+    if (next) [self makeFirstResponder:next];
+}
+- (NSUInteger)keyViewSelectionDirection { return 0; }
+- (void)selectNextKeyView:(id)sender {
+    id v = [self firstResponder];
+    [self _from:[v isKindOfClass:[NSView class]] ? v : [self contentView] back:NO];
+}
+- (void)selectPreviousKeyView:(id)sender {
+    id v = [self firstResponder];
+    [self _from:[v isKindOfClass:[NSView class]] ? v : [self contentView] back:YES];
+}
+@end
+
+@implementation NSView (NSKeyViews)
+- (BOOL)canBecomeKeyView { return [self acceptsFirstResponder] && [self window] && ![self isHiddenOrHasHiddenAncestor]; }
 @end

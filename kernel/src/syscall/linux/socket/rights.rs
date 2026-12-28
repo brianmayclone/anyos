@@ -167,7 +167,11 @@ pub(super) fn send(
     packet: bool,
 ) -> Result<u64, i32> {
     let mut data = Vec::new();
-    let capacity = anon_pipe::capacity(tx).map_or(anon_pipe::PIPE_BUF_SIZE, |n| n as usize);
+    let capacity = if packet {
+        anon_pipe::UNIX_PACKET_MAX
+    } else {
+        anon_pipe::capacity(tx).map_or(anon_pipe::PIPE_BUF_SIZE, |n| n as usize)
+    };
     for (p, n) in vectors(msg, true, packet, capacity)? {
         let bytes = handlers::helpers::copy_user_bytes(p, n, n).ok_or(EFAULT)?;
         data.extend_from_slice(&bytes);
@@ -182,6 +186,7 @@ pub(super) fn send(
         anon_pipe::INTERRUPTED => Err(EINTR),
         u32::MAX => Err(32),
         0 if !data.is_empty() => Err(EAGAIN),
+        anon_pipe::FULL => Err(EAGAIN),
         n => Ok(n as u64),
     }
 }

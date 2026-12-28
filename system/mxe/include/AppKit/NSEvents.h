@@ -57,6 +57,7 @@ enum { NSUpArrowFunctionKey = 0xF700, NSDownArrowFunctionKey, NSLeftArrowFunctio
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(id)a;
 - (BOOL)application:(id)a openFile:(NSString *)f;
 - (void)application:(id)a openFiles:(NSArray<NSString *> *)f;
+- (void)application:(id)a openURLs:(NSArray<NSURL *> *)u;
 - (void)applicationDidBecomeActive:(NSNotification *)n;
 - (void)applicationDidResignActive:(NSNotification *)n;
 @end
@@ -127,6 +128,7 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 @end
 
 @interface NSScreen : NSObject
+@property (readonly, copy) NSDictionary<NSString *, id> *deviceDescription;
 @property (class, readonly, copy) NSArray<NSScreen *> *screens;
 @property (class, readonly, nullable) NSScreen *mainScreen;
 @property (readonly) NSRect frame, visibleFrame;

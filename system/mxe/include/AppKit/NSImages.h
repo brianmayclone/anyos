@@ -50,7 +50,11 @@ typedef NSString *NSBitmapImageRepPropertyKey;
 + (nullable NSGraphicsContext *)graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)r;
 @end
 
+#if defined(__x86_64__)
 typedef NS_ENUM(NSInteger, NSImageResizingMode) { NSImageResizingModeStretch, NSImageResizingModeTile };
+#else
+typedef NS_ENUM(NSInteger, NSImageResizingMode) { NSImageResizingModeTile, NSImageResizingModeStretch };
+#endif
 @interface NSImage : NSObject <NSCopying, NSSecureCoding>
 + (nullable NSImage *)imageNamed:(NSImageName)n;
 + (nullable instancetype)imageWithSystemSymbolName:(NSString *)n accessibilityDescription:(nullable NSString *)d;

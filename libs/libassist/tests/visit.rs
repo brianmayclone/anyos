@@ -146,8 +146,9 @@ fn requests() -> Vec<Request> {
         Request::Log(u64::MAX),
         Request::Load { permit: vec![1], signature: vec![2; 384], driver: vec![3; 5000] },
         Request::Status,
-        Request::Unload,
+        Request::Unload("card-reader".into()),
         Request::Restart,
+        Request::Graphics("i915".into()),
         Request::End,
     ];
     all.extend(Phase::ALL.map(|p| Request::Say(p, (p as u8 % 2 == 0).then_some(500))));

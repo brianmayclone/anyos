@@ -93,8 +93,10 @@ impl Space {
             control(libc::EPOLL_CTL_DEL, fd.as_raw_fd(), 0, 0);
         }
     }
-    /// Asks the thread to tell when the receiver is gone or, once, has room.
-    pub fn observe(&mut self, name: u32, room: bool) {
+    /// Asks the thread to tell when the receiver is gone and, if somebody wants
+    /// to know, once when there is room.
+    pub fn observe(&mut self, name: u32) {
+        let room = self.wants_room(name);
         let Some(o) = self.ports.get(&name).and_then(|p| p.outward.as_ref()) else { return };
         let (fd, token) = (o.fd.clone(), o.token);
         let bits = if room { libc::EPOLLOUT | libc::EPOLLONESHOT } else { 0 };

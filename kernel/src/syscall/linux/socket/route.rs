@@ -425,6 +425,10 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     if entry.protocol == AUDIT {
         return audit_user(id, entry.stream_key, kind, flags, &buf);
     }
+    // A confined program reads the list and changes nothing, whoever it runs as.
+    if !matches!(kind, RTM_GETLINK | RTM_GETADDR) && crate::task::confinement::current().is_some() {
+        return linux_err(EPERM);
+    }
     let mut single = flags == 1 || flags == 5; // NLM_F_REQUEST, optional NLM_F_ACK
     if kind == RTM_NEWADDR && flags & !0x600 == 5 {
         // NLM_F_CREATE and NLM_F_EXCL. A private loopback always has its

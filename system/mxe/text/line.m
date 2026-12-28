@@ -35,6 +35,18 @@ TYPE_ID(CTTextTab)
   }
   return self;
 }
+// AppKit's numbers, see NSTextAlignment.
+- (id)initWithTextAlignment:(NSInteger)a location:(CGFloat)at options:(NSDictionary *)o {
+#if defined(__x86_64__)
+  const NSInteger right = 1;
+#else
+  const NSInteger right = 2;
+#endif
+  if ((self = [self initWithType:a == 1 || a == 2 ? a == right ? 1 : 2 : 0 location:at]) && o) { [_options release]; _options = [o copy]; }
+  return self;
+}
+- (CGFloat)location { return _location; }
+- (NSDictionary *)options { return _options; }
 - (NSUInteger)tabStopType { return _alignment == kCTTextAlignmentRight ? 1 : _alignment == kCTTextAlignmentCenter ? 2 : 0; }
 - (BOOL)isEqual:(id)o { return o == self || ([o isKindOfClass:[NSTextTab class]] && ((NSTextTab *)o)->_location == _location && ((NSTextTab *)o)->_alignment == _alignment); }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeDouble:_location forKey:@"NSLocation"]; [c encodeInt:_alignment forKey:@"NSAlignment"]; }
