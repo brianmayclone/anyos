@@ -20,8 +20,7 @@ extern unsigned GetTempPathW(unsigned, uint16_t *);
 EXPORT unsigned GetTempPath2W(unsigned n, uint16_t *p) { return GetTempPathW(n, p); }
 EXPORT void DebugBreak(void) { __asm__ volatile("brk #0xf000"); }
 
-// Keep optional advapi32 out of the kernel32 import graph. The shared NLS
-// routines use the desktop language when no per-user override is available.
+// Only programs using token handles need advapi32.
 extern void *GetModuleHandleW(const uint16_t *);
 extern void *GetProcAddress(void *, const char *);
 extern unsigned GetLastError(void);
@@ -32,13 +31,6 @@ static void *advapi(const char *name) {
     void *result = module ? GetProcAddress(module, name) : 0;
     SetLastError(error);
     return result;
-}
-long RegGetValueW(uintptr_t h, const uint16_t *key, const uint16_t *name,
-                  unsigned flags, unsigned *type, void *data, unsigned *bytes) {
-    typedef long (*Get)(uintptr_t, const uint16_t *, const uint16_t *, unsigned,
-                        unsigned *, void *, unsigned *);
-    Get get = (Get)advapi("RegGetValueW");
-    return get ? get(h, key, name, flags, type, data, bytes) : 2;
 }
 int close_token(void *h) {
     typedef int (*Close)(void *);

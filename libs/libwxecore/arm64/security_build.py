@@ -37,7 +37,7 @@ def registry_support(src):
     )).replace('"pause"', '"yield"')
 
 
-def build(work, src, cc, run, thunks, dll):
+def build(work, src, cc, run, thunks, dll, registry):
     shared = src / 'win32'
     arm = src / 'arm64'
     temp = work / 'security'
@@ -67,8 +67,28 @@ def build(work, src, cc, run, thunks, dll):
     # and the kernel's process and thread restrictions as in token.c.
     token = token.replace(section(token, '    if (wxe_rpc_thread_identity(out)) {',
                                   '    *level = *thread_level()'), '')
+    token += '''
+__declspec(dllimport) int WxeProcessDetail(uintptr_t, unsigned, unsigned *);
+int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3, out); }
+'''
     select('security-token', TOKEN + ' close_token', token)
     select('security-random', RANDOM, adapt('random.c'))
+    # All three public libraries share the handle table in kernel32.
+    thunks(work, 'reg_aliases', registry, local='Adv_')
+    aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
+    dll('advapi32', 'reg_aliases security-token security-random',
+        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token ' + RANDOM, ['kernel32', 'ntdll'])
+    # Only the RNG entry point is retained. BearSSL types in the common
+    # translation unit require string declarations, not a linked provider.
+    (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
+    select('security-bcrypt', 'BCryptGenRandom', adapt('bcrypt.c'))
+    dll('bcrypt', 'security-bcrypt', 'BCryptGenRandom', ['advapi32'])
+
+
+def build_registry(work, src, cc, run):
+    shared = src / 'win32'
+    arm = src / 'arm64'
+    temp = work
     (temp / 'security_shared.h').write_text(registry_support(src))
     registry = (src / 'registry.c').read_text()
     api = (shared / 'registry_api.h').read_text()
@@ -78,10 +98,3 @@ def build(work, src, cc, run, thunks, dll):
         section(registry, 'long API(RegSetValueExA,', '// Delegate legacy enumeration'),
     )))
     run(*cc, '-I', temp, arm / 'security.c', '-o', work / 'security.obj')
-    dll('advapi32', 'security security-token security-random',
-        TOKEN + ' WxeCloseToken=close_token ' + RANDOM, ['kernel32', 'ntdll'])
-    # Only the RNG entry point is retained. BearSSL types in the common
-    # translation unit require string declarations, not a linked provider.
-    (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
-    select('security-bcrypt', 'BCryptGenRandom', adapt('bcrypt.c'))
-    dll('bcrypt', 'security-bcrypt', 'BCryptGenRandom', ['advapi32'])

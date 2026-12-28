@@ -62,7 +62,7 @@ def contracts(repo, expected, available):
     source = (repo / 'kernel/src/task/loader/windows/api_set.rs').read_text()
     hosts = re.findall(r'\("([\w-]+)", "(\w+)\.dll"\)', source)
     for dll, name in expected:
-        match = re.fullmatch(r'api-ms-win-(.+)-l([1-3])-([0-4])-\d{1,2}', dll)
+        match = re.fullmatch(r'api-ms-win-(.+)-l([1-3])-([1-4])-\d{1,2}', dll)
         if not match:
             continue
         family, major, minor = match.groups()

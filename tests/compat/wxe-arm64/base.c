@@ -22,7 +22,7 @@ static int test(void) {
     if (!SystemTimeToFileTime(now, &ticks) || !FileTimeToSystemTime(&ticks, back)) return 10;
     for (unsigned i = 0; i != 8; ++i) if (now[i] != back[i]) return 11;
     unsigned n = GetTempPathW(260, temp);
-    if (!n || n >= 260 || temp[n] || !GetDriveTypeW(L"C:\\")) return 12;
+    if (!n || n >= 260 || temp[n] || GetDriveTypeW(L"C:\\") < 2) return 12;
     if (CompareStringW(0x409, 1, L"TeSt", -1, L"test", -1) != 2) return 13;
     unsigned version[69] = {276};
     if (!GetVersionExW(version) || version[1] != 10 || !version[3]) return 14;

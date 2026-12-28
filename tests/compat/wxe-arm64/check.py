@@ -36,6 +36,7 @@ for line in (REPO / "libs/libwxecore/arm64/services.txt").read_text().splitlines
         number, name = line.split()
         SERVICE_MAP["Wxe" + name.lstrip("+")] = int(number, 16)
 KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExceptionFilter"})
+KERNEL.update({"memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
 CRT = {"ntdll.dll": RAW, "kernel32.dll": set("""
     AcquireSRWLockExclusive CloseHandle CreateFileW EnterCriticalSection ExitProcess FlsAlloc
     FlsFree FlsGetValue FlsSetValue FlushFileBuffers GetCurrentThreadId GetEnvironmentVariableW
@@ -187,14 +188,6 @@ IMPORTS = {
             GetDriveTypeW GetTempPathW GetVersionExW MapViewOfFile SystemTimeToFileTime
             UnmapViewOfFile""".split()),
     },
-    "advapi32.dll": {
-        "kernel32.dll": set("""
-            ExpandEnvironmentStringsW GetLastError GetProcessHeap HeapAlloc HeapFree
-            MultiByteToWideChar SetLastError Sleep WideCharToMultiByte""".split()),
-        "ntdll.dll": set("""
-            RtlUpcaseUnicodeChar WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail
-            WxeRandomStrong WxeRegistryStore WxeRestrict memset""".split()),
-    },
     "bcrypt.dll": {
         "advapi32.dll": {"SystemFunction036"},
     },
@@ -282,6 +275,24 @@ IMPORTS = {
     "wxe-version.exe": {
         "version.dll": {"GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW"},
         "kernel32.dll": {"ExitProcess", "GetModuleFileNameW"},
+    },
+    "advapi32.dll": {
+        "kernel32.dll": set("""
+            GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
+            RegCreateKeyExW RegCreateKeyW RegDeleteKeyA RegDeleteKeyExA RegDeleteKeyExW
+            RegDeleteKeyW RegDeleteValueA RegDeleteValueW RegFlushKey RegGetValueA
+            RegGetValueW RegOpenCurrentUser RegOpenKeyA RegOpenKeyExA RegOpenKeyExW
+            RegOpenKeyW RegQueryValueA RegQueryValueExA RegQueryValueExW RegQueryValueW
+            RegSetValueExA RegSetValueExW SetLastError Sleep""".split()),
+        "ntdll.dll": set("""
+            WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
+    },
+    "wxe-files.exe": {
+        "kernel32.dll": set("""
+            CloseHandle CompareFileTime CopyFileW CreateFileW DeleteFileW ExitProcess
+            GetCurrentDirectoryA GetFileTime GetLogicalDriveStringsA GetLogicalDriveStringsW
+            GetSystemDirectoryW GetTempFileNameW GetTempPathW GetWindowsDirectoryA MoveFileW
+            ReadFile WriteFile""".split()),
     },
     "wxe-ntdll.exe": {"ntdll.dll": {"NtTerminateProcess"}},
     "wxe-seh.exe": {

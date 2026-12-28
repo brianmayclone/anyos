@@ -10,15 +10,13 @@ typedef uint16_t Unit;
 #define EXPORT __declspec(dllexport)
 IMPORT unsigned WxeRegistryStore(const void *);
 IMPORT int WxeCurrentPrincipal(unsigned *);
-IMPORT int WxeProcessDetail(Handle, unsigned, unsigned *);
 IMPORT Unit RtlUpcaseUnicodeChar(Unit);
-IMPORT Handle GetProcessHeap(void);
-IMPORT void *HeapAlloc(Handle, unsigned, size_t);
-IMPORT int HeapFree(Handle, unsigned, void *);
-IMPORT unsigned GetLastError(void);
-IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
+extern Handle GetProcessHeap(void);
+extern void *HeapAlloc(Handle, unsigned, size_t);
+extern int HeapFree(Handle, unsigned, void *);
+extern unsigned GetLastError(void);
+extern unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 
-int wxe_process_owner(Handle h, unsigned *out) { return WxeProcessDetail(h, 3, out); }
 #define registry_store WxeRegistryStore
 #define wxe_uppercase RtlUpcaseUnicodeChar
 #include "security_shared.h"
@@ -220,5 +218,5 @@ static long get_value(Handle h, const Unit *name, unsigned flags, unsigned *type
 }
 
 #define API(name, n) EXPORT
-#define OS IMPORT
+#define OS extern
 #include "security_values.h"
