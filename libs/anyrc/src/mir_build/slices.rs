@@ -216,7 +216,7 @@ pub(super) fn add_lengths(body: &mut MirBody, typeck: &TypeckResult) {
             if let TyKind::FnDef(id, substs) = &func.ty {
                 let params = typeck.fn_sigs.get(id).map(|(params, _)| params.as_slice()).unwrap_or(&[]);
                 for (operand, param) in args.iter_mut().zip(params) {
-                    let expected = subst_ty(param, substs);
+                    let expected = typeck.instance_ty(param, substs);
                     complete(&mut locals, layouts, operand, &expected, Span::dummy(), &mut statements);
                 }
             }

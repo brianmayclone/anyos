@@ -932,10 +932,18 @@ impl<'a> TypeChecker<'a> {
     }
 
     pub(super) fn resolve_generic_assoc_binding(&self, ty: TyKind) -> TyKind {
-        let TyKind::Projection(self_ty, Some(trait_def_id), assoc_name) = &ty else {
+        let TyKind::Projection(self_ty, trait_def_id, assoc_name) = &ty else {
             return ty;
         };
-        let TyKind::Param(param_idx) = self.shallow_resolve(self_ty.as_ref().clone()) else {
+        let owner = self.shallow_resolve(self_ty.as_ref().clone());
+        let TyKind::Param(param_idx) = owner else {
+            let known = self.assoc_type_impls.iter().find(|known| {
+                known.assoc_name == *assoc_name && known.self_ty == owner
+                    && trait_def_id.is_none_or(|id| known.trait_def_id == id || known.trait_def_id == DefId(u32::MAX))
+            });
+            return known.map_or(ty, |known| known.assoc_ty.clone());
+        };
+        let Some(trait_def_id) = trait_def_id else {
             return ty;
         };
         self.current_generic_assoc_bindings

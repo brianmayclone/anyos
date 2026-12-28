@@ -133,6 +133,8 @@ pub struct TypeckResult {
     /// Associated types: (trait DefId, assoc_type_name) -> concrete TyKind
     /// Populated from impl blocks: `impl Trait for Foo { type Item = Bar; }`
     pub assoc_types: HashMap<(DefId, Symbol), TyKind>,
+    /// The types that `impl Trait for Type` names: type, name, meaning.
+    pub named_types: Vec<(TyKind, Symbol, TyKind)>,
     /// Trait bounds on generic params: maps generic param DefId -> list of trait DefIds
     pub generic_param_bounds: HashMap<u32, Vec<DefId>>,
     /// Default trait method bodies: method DefId -> true if body exists in trait def
@@ -640,6 +642,10 @@ impl<'a> TypeChecker<'a> {
             trait_names: core::mem::take(&mut self.trait_names),
             impl_self_ty_by_method: core::mem::take(&mut self.impl_self_ty_by_method),
             assoc_types: core::mem::take(&mut self.assoc_types),
+            named_types: core::mem::take(&mut self.assoc_type_impls)
+                .into_iter()
+                .map(|known| (known.self_ty, known.assoc_name, known.assoc_ty))
+                .collect(),
             generic_param_bounds: HashMap::new(),
             trait_default_methods: core::mem::take(&mut self.trait_default_methods),
             copy_types: core::mem::take(&mut self.copy_types),
@@ -981,20 +987,6 @@ impl<'a> TypeChecker<'a> {
                         self.expr_types.insert(expr.id, expected.clone());
                         return expected.clone();
                     }
-                }
-            }
-            if args.is_empty() && method_str == "?" {
-                if let Some(result_expected) = self.result_of(expected.clone()) {
-                    let recv_ty = self.check_expr_with_expected(recv, &result_expected);
-                    self.unify(&result_expected, &recv_ty, recv.span);
-                    self.expr_types.insert(expr.id, expected.clone());
-                    return expected.clone();
-                }
-                if let Some(option_expected) = self.option_of(expected.clone()) {
-                    let recv_ty = self.check_expr_with_expected(recv, &option_expected);
-                    self.unify(&option_expected, &recv_ty, recv.span);
-                    self.expr_types.insert(expr.id, expected.clone());
-                    return expected.clone();
                 }
             }
         }
@@ -2066,18 +2058,6 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
 
-                if method_str == "?" && args.is_empty() {
-                    if let Some(inner_option_ty) = self.option_inner_ty(&inner_ty) {
-                        return inner_option_ty;
-                    }
-                    if let TyKind::Adt(def_id, substs) = &inner_ty {
-                        if self.is_result_def(*def_id) && substs.len() == 2 {
-                            return substs[0].clone();
-                        }
-                    }
-                    return self.fresh_infer(InferKind::General);
-                }
-
                 let inner_is_string_like = matches!(&inner_ty, TyKind::Str)
                     || matches!(&inner_ty, TyKind::Adt(def_id, _) if self.is_string_def(*def_id));
                 if matches!(&inner_ty, TyKind::RawPtr(_, _)) {
@@ -2386,25 +2366,11 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
 
+                // The place that takes the value decides what it becomes.
                 if method_str == "try_into" && args.is_empty() {
-                    let array_len = match &recv.kind {
-                        HirExprKind::Index(_, idx) => self.const_range_len(idx),
-                        _ => match &inner_ty {
-                            TyKind::Array(_, n) => Some(*n),
-                            _ => None,
-                        },
-                    };
-                    let elem_ty = match &inner_ty {
-                        TyKind::Slice(elem) | TyKind::Array(elem, _) => Some(elem.as_ref().clone()),
-                        _ => None,
-                    };
-                    if let (Some(len), Some(elem_ty)) = (array_len, elem_ty) {
-                        if let Some(result_ty) =
-                            self.result_of(TyKind::Array(Box::new(elem_ty), len))
-                        {
-                            return result_ty;
-                        }
-                        return self.fresh_infer(InferKind::General);
+                    let target = self.fresh_infer(InferKind::General);
+                    if let Some(result) = self.result_of2(target, TyKind::Unit) {
+                        return result;
                     }
                 }
 
@@ -2856,8 +2822,15 @@ impl<'a> TypeChecker<'a> {
             }
 
             HirExprKind::Try(inner) => {
-                self.check_expr(inner);
-                self.fresh_infer(InferKind::General)
+                let ty = self.check_expr(inner);
+                match self.shallow_resolve(ty) {
+                    TyKind::Adt(id, args)
+                        if !args.is_empty() && (self.is_option_def(id) || self.is_result_def(id)) =>
+                    {
+                        args[0].clone()
+                    }
+                    _ => self.fresh_infer(InferKind::General),
+                }
             }
 
             HirExprKind::For(pat, iter, body, _) => {

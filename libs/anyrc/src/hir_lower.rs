@@ -292,6 +292,9 @@ impl<'a> LoweringContext<'a> {
                 ),
                 *span,
             ),
+            ast::Expr::MethodCall(inner, name, _, _, span) if self.interner.resolve(*name) == "?" => {
+                (HirExprKind::Try(Box::new(self.lower_expr(inner))), *span)
+            }
             ast::Expr::MethodCall(recv, name, tys, args, span) => (
                 HirExprKind::MethodCall(
                     Box::new(self.lower_expr(recv)),

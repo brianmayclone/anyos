@@ -602,6 +602,13 @@ impl<'a> TypeChecker<'a> {
                     self.push_generic_scope(&ib.generics.params);
                 let saved_self_ty = self.current_self_ty.clone();
                 self.current_self_ty = Some(self.hir_ty_to_ty(&ib.self_ty));
+                let saved_assoc_types = core::mem::take(&mut self.current_impl_assoc_types);
+                for sub in &ib.items {
+                    if let HirItemKind::TypeAlias(HirTypeAlias { name, ty: Some(ty), .. }) = &sub.kind {
+                        let ty = self.hir_ty_to_ty(ty);
+                        self.current_impl_assoc_types.insert(*name, ty);
+                    }
+                }
                 for sub in &ib.items {
                     if let HirItemKind::Fn(f) = &sub.kind {
                         self.impl_self_ty_by_method.insert(
@@ -733,6 +740,7 @@ impl<'a> TypeChecker<'a> {
                         self.collect_item(sub);
                     }
                 }
+                self.current_impl_assoc_types = saved_assoc_types;
                 self.current_self_ty = saved_self_ty;
                 self.pop_generic_scope(
                     old_generics,

@@ -10,7 +10,6 @@ use crate::diagnostics::Span;
 use crate::hir::*;
 use crate::mir::*;
 use crate::prelude::*;
-use crate::trait_lookup::subst_ty;
 use crate::typeck::TyKind;
 use anyos_std::collections::HashMap;
 
@@ -69,8 +68,8 @@ impl<'a> MirBuilder<'a> {
         let signature = self.typeck.closure_defs.get(&expr.id).and_then(|id| self.typeck.fn_sigs.get(id));
         let (types, result) = match signature {
             Some((params, result)) => {
-                let params: Vec<TyKind> = params.iter().map(|ty| subst_ty(ty, self.substs)).collect();
-                (params, subst_ty(result, self.substs))
+                let params: Vec<TyKind> = params.iter().map(|ty| self.typeck.instance_ty(ty, self.substs)).collect();
+                (params, self.typeck.instance_ty(result, self.substs))
             }
             None => (Vec::new(), TyKind::Unit),
         };

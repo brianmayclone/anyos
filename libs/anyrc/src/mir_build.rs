@@ -2,6 +2,8 @@ mod closures;
 mod compare;
 mod instance;
 mod patterns;
+mod question;
+mod try_into;
 mod slices;
 
 use crate::prelude::*;
@@ -386,7 +388,7 @@ impl<'a> MirBuilder<'a> {
 
         // Local _0 = return place
         let ret_ty = match typeck.fn_sigs.get(&func.def_id) {
-            Some((_, ret)) => subst_ty(ret, substs),
+            Some((_, ret)) => typeck.instance_ty(ret, substs),
             None => builder.get_fn_ret_ty(func),
         };
         builder.alloc_local(ret_ty, None, Span::dummy());
@@ -397,7 +399,7 @@ impl<'a> MirBuilder<'a> {
             .typeck
             .fn_sigs
             .get(&func.def_id)
-            .map(|(params, _)| params.iter().map(|ty| subst_ty(ty, substs)).collect::<Vec<_>>())
+            .map(|(params, _)| params.iter().map(|ty| typeck.instance_ty(ty, substs)).collect::<Vec<_>>())
             .unwrap_or_default();
         for (i, param) in func.params.iter().enumerate() {
             let ty = param_tys
@@ -465,7 +467,7 @@ impl<'a> MirBuilder<'a> {
         self.typeck
             .expr_types
             .get(&expr.id)
-            .map(|ty| subst_ty(ty, self.substs))
+            .map(|ty| self.typeck.instance_ty(ty, self.substs))
             .unwrap_or(TyKind::Error)
     }
 
@@ -613,27 +615,6 @@ impl<'a> MirBuilder<'a> {
                 "SeqCst" => Some(4),
                 _ => None,
             };
-        }
-        None
-    }
-
-    fn enum_option_result_owner(&self, enum_def_id: DefId) -> Option<String> {
-        if self.type_def_name_is(enum_def_id, "Option") {
-            return Some(String::from("Option"));
-        }
-        if self.type_def_name_is(enum_def_id, "Result") {
-            return Some(String::from("Result"));
-        }
-        let variants = self.typeck.enum_variants.get(&enum_def_id)?;
-        if variants.len() == 2 {
-            let first = self.interner.resolve(variants[0].0);
-            let second = self.interner.resolve(variants[1].0);
-            if first == "None" && second == "Some" {
-                return Some(String::from("Option"));
-            }
-            if first == "Ok" && second == "Err" {
-                return Some(String::from("Result"));
-            }
         }
         None
     }
@@ -2004,6 +1985,12 @@ impl<'a> MirBuilder<'a> {
                     }
                 }
 
+                if method_str == "try_into" && args.is_empty() {
+                    if let Some(value) = self.lower_try_into(expr, recv) {
+                        return value;
+                    }
+                }
+
                 if let Some(value) = self.lower_slice_method(expr, recv, &method_str, args) {
                     return value;
                 }
@@ -2115,53 +2102,6 @@ impl<'a> MirBuilder<'a> {
                         .then(|| self.typeck.trait_method_of(&inner_ty, *method_name))
                         .flatten()
                 });
-
-                if method_str == "map" {
-                    let result_owner = match self.get_expr_ty(expr) {
-                        TyKind::Adt(def_id, _) => self
-                            .typeck
-                            .type_def_to_name
-                            .get(&def_id)
-                            .map(|sym| {
-                                self.interner
-                                    .resolve(*sym)
-                                    .rsplit("::")
-                                    .next()
-                                    .unwrap_or("")
-                                    .to_string()
-                            })
-                            .or_else(|| self.enum_option_result_owner(def_id)),
-                        _ => None,
-                    };
-                    let receiver_owner = match &inner_ty {
-                        TyKind::Adt(def_id, _) => self.enum_option_result_owner(*def_id),
-                        _ => None,
-                    };
-                    if let Some(owner @ ("Option" | "Result")) =
-                        result_owner.as_deref().or(receiver_owner.as_deref())
-                    {
-                        let fn_sym = self.interner.intern(&format!("{owner}::map"));
-                        let mut all_args = vec![self.lower_expr(recv)];
-                        for a in args {
-                            all_args.push(self.lower_expr(a));
-                        }
-
-                        let ty = self.get_expr_ty(expr);
-                        let dest = self.alloc_temp(ty, expr.span);
-                        let next_block = self.push_block();
-                        self.terminate(Terminator::Call {
-                            func: Operand::Constant(Constant {
-                                ty: TyKind::FnDef(UNKNOWN_FN, vec![]),
-                                value: ConstValue::FnItem(fn_sym),
-                            }),
-                            args: all_args,
-                            dest: Place::local(dest),
-                            target: next_block,
-                        });
-                        self.current_block = next_block;
-                        return Operand::Copy(Place::local(dest));
-                    }
-                }
 
                 if let Some(method_did) = method_def_id {
                     let fn_name = self
@@ -2778,70 +2718,7 @@ impl<'a> MirBuilder<'a> {
                 value: ConstValue::Unit,
             }),
 
-            HirExprKind::Try(inner) => {
-                // Desugar `expr?` to:
-                //   match expr {
-                //     Ok(val) / Some(val) => val,
-                //     Err(e) => return Err(e),  / None => return None,
-                //   }
-                let inner_op = self.lower_expr(inner);
-                let inner_ty = self.get_expr_ty(inner);
-
-                // Store the scrutinee in a temp
-                let scrutinee = self.alloc_temp(inner_ty.clone(), expr.span);
-                self.emit_assign(Place::local(scrutinee), Rvalue::Use(inner_op), expr.span);
-
-                // Read discriminant (field 0 of the enum)
-                let disc = self.alloc_temp(TyKind::Int(IntTy::I64), expr.span);
-                self.emit_assign(
-                    Place::local(disc),
-                    Rvalue::Discriminant(Place::local(scrutinee)),
-                    expr.span,
-                );
-
-                let ok_block = self.push_block();
-                let err_block = self.push_block();
-                let after_block = self.push_block();
-
-                // `Ok` is the first variant of Result, `Some` the second one of Option.
-                let good = match &inner_ty {
-                    TyKind::Adt(id, _) if self.type_def_name_is(*id, "Option") => 1,
-                    _ => 0,
-                };
-                self.terminate(Terminator::SwitchInt {
-                    operand: Operand::Copy(Place::local(disc)),
-                    targets: vec![(good, ok_block)],
-                    default: err_block,
-                });
-
-                // Ok/Some block: extract value (field 1)
-                self.current_block = ok_block;
-                let result_ty = self.get_expr_ty(expr);
-                let val = self.alloc_temp(result_ty.clone(), expr.span);
-                self.emit_assign(
-                    Place::local(val),
-                    Rvalue::Use(Operand::Copy(Place {
-                        local: scrutinee,
-                        projections: vec![Projection::Field(1)],
-                    })),
-                    expr.span,
-                );
-                self.terminate(Terminator::Goto(after_block));
-
-                // Err/None block: early return with the error variant
-                self.current_block = err_block;
-                // Return the scrutinee as-is (it's already the Err/None variant)
-                let ret_place = Place::local(Local(0)); // _0 = return place
-                self.emit_assign(
-                    ret_place,
-                    Rvalue::Use(Operand::Copy(Place::local(scrutinee))),
-                    expr.span,
-                );
-                self.terminate(Terminator::Return);
-
-                self.current_block = after_block;
-                Operand::Copy(Place::local(val))
-            }
+            HirExprKind::Try(inner) => self.lower_question(expr, inner),
         }
     }
 

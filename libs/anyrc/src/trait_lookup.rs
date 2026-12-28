@@ -24,6 +24,7 @@ pub fn subst_ty(ty: &TyKind, substs: &[TyKind]) -> TyKind {
         TyKind::Adt(id, tys) => TyKind::Adt(*id, all(tys)),
         TyKind::FnDef(id, tys) => TyKind::FnDef(*id, all(tys)),
         TyKind::FnPtr(params, ret) => TyKind::FnPtr(all(params), inner(ret)),
+        TyKind::Projection(of, id, name) => TyKind::Projection(inner(of), *id, *name),
         _ => ty.clone(),
     }
 }
@@ -43,6 +44,36 @@ pub fn is_concrete(ty: &TyKind) -> bool {
 }
 
 impl TypeckResult {
+    /// A type inside of an instance: with the real types of its parameters,
+    /// and `T::Name` as the type that this name stands for.
+    pub fn instance_ty(&self, ty: &TyKind, substs: &[TyKind]) -> TyKind {
+        self.with_named_types(subst_ty(ty, substs))
+    }
+
+    fn with_named_types(&self, ty: TyKind) -> TyKind {
+        let all = |tys: Vec<TyKind>| tys.into_iter().map(|ty| self.with_named_types(ty)).collect::<Vec<_>>();
+        let inner = |ty: Box<TyKind>| Box::new(self.with_named_types(*ty));
+        match ty {
+            TyKind::Projection(of, id, name) => {
+                let of = inner(of);
+                let known = self.named_types.iter().find(|(owner, known, _)| *known == name && *owner == *of);
+                match known {
+                    Some((_, _, meaning)) => meaning.clone(),
+                    None => TyKind::Projection(of, id, name),
+                }
+            }
+            TyKind::Ref(to, m) => TyKind::Ref(inner(to), m),
+            TyKind::RawPtr(to, m) => TyKind::RawPtr(inner(to), m),
+            TyKind::Array(of, n) => TyKind::Array(inner(of), n),
+            TyKind::Slice(of) => TyKind::Slice(inner(of)),
+            TyKind::Tuple(tys) => TyKind::Tuple(all(tys)),
+            TyKind::Adt(id, tys) => TyKind::Adt(id, all(tys)),
+            TyKind::FnDef(id, tys) => TyKind::FnDef(id, all(tys)),
+            TyKind::FnPtr(params, result) => TyKind::FnPtr(all(params), inner(result)),
+            other => other,
+        }
+    }
+
     /// The function that an `impl Trait for owner` has under this name.
     pub fn trait_method_of(&self, owner: &TyKind, name: Symbol) -> Option<DefId> {
         // Several traits may fit; the first one written wins, every time.
