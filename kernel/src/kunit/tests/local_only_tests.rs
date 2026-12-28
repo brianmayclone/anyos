@@ -4,6 +4,7 @@ use crate::net::tcp::own::listener_for;
 use crate::net::tcp::tcb::{Tcb, TcpState};
 use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
 use crate::task::launch::Launch;
+use crate::net::udp_audience::Audience;
 use crate::task::linux_identity::{started_by, takes_connection, works_for, DESKTOP_USER};
 use crate::task::restriction::{Limits, Restriction, ADMINISTRATORS, FULL};
 use alloc::vec::Vec;
@@ -22,6 +23,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "shown_address", run: shown_address },
         TestCase { name: "programs_of_a_user", run: programs_of_a_user },
         TestCase { name: "change_of_account", run: change_of_account },
+        TestCase { name: "udp", run: udp },
     ],
 };
 
@@ -199,4 +201,24 @@ fn change_of_account(ctx: &mut TestContext) {
     ctx.expect_true(!descends(0, [0, 0, 1001, 1001]), "su to another account");
     ctx.expect_true(!descends(1001, [0, 0, 0, 1001]), "programs of root between them");
     ctx.expect_true(!started_by(0, 9, 5, |tid| (tid > 1).then(|| (tid - 1, 0, false))), "another start chain");
+}
+
+fn udp(ctx: &mut TestContext) {
+    let (server, here) = (IpAddr::V4(OUTSIDE), IpAddr::V4(LAN));
+    let mut port = Audience::new(1001);
+    ctx.expect_true(port.admits(Some(1001), here, FROM), "a program of the same user");
+    ctx.expect_true(!port.admits(Some(1002), here, FROM), "a program of another user");
+    ctx.expect_true(!port.admits(None, here, FROM), "the address of this computer from outside");
+    ctx.expect_true(!port.admits(None, server, 53), "another computer");
+    port.asks(1002, Some(server), 53);
+    ctx.expect_true(!port.admits(None, server, 53), "asked by another user");
+    port.asks(1001, Some(server), 53);
+    ctx.expect_true(port.admits(None, server, 53) && port.admits(Some(1002), server, 53), "an answer");
+    ctx.expect_true(!port.admits(None, server, 54) && !port.admits(None, here, 53), "not an answer");
+    port.asks(1001, None, 5353);
+    ctx.expect_true(port.admits(None, server, 5353) && !port.admits(None, server, 5354), "answers of a group");
+    for other in 0..64 {
+        port.asks(1001, Some(here), 1000 + other);
+    }
+    ctx.expect_true(!port.admits(None, server, 53) && port.admits(None, here, 1063), "only the last ones");
 }

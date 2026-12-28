@@ -684,7 +684,8 @@ arguments, failed launches and failed waits return 1.
 With `--local-only` the program and everything that it starts take only TCP
 connections of the same user on this computer. That fits tools that open a port
 without a password, for example debuggers. All addresses then become 127.0.0.1
-or ::1. Connections that the program opens itself are not restricted. If the
+or ::1. Connections that the program opens itself are not restricted. With UDP
+it also gets answers from where it has sent something before. If the
 rule cannot be set, the program does not start.
 
 ## Running Linux applications without root

@@ -5,6 +5,7 @@
 use crate::net::namespace::{self, NetworkNamespace};
 use super::ipv4::Ipv4Packet;
 use super::types::{IpAddr, Ipv4Addr, Ipv6Addr};
+use super::udp_audience::{self, Audience};
 use alloc::collections::BTreeMap;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -33,16 +34,19 @@ pub(super) struct PortConfig {
     broadcast: bool,
     timeout_ms: u32,
     owner_tid: u32,
+    /// Set if the program is only for its own user.
+    audience: Option<Audience>,
 }
 
 impl PortConfig {
-    fn new(tid: u32) -> Self {
+    fn new(tid: u32, audience: Option<Audience>) -> Self {
         PortConfig {
             queue: VecDeque::new(),
             arrivals: 0,
             broadcast: false,
             timeout_ms: 0,
             owner_tid: tid,
+            audience,
         }
     }
 }
@@ -74,6 +78,7 @@ pub fn bind_ephemeral() -> Option<u16> {
     const FIRST: u32 = 49152;
     const SPAN: u32 = 60999 - FIRST + 1;
     let stack = namespace::current();
+    let audience = Audience::of_current();
     let mut ports = stack.udp.lock();
     let map = ports.as_mut()?;
     let start = stack.next_udp.load(Ordering::Relaxed);
@@ -81,7 +86,7 @@ pub fn bind_ephemeral() -> Option<u16> {
         let offset = (start + step) % SPAN;
         let port = (FIRST + offset) as u16;
         if let Entry::Vacant(slot) = map.entry(port) {
-            slot.insert(PortConfig::new(0));
+            slot.insert(PortConfig::new(0, audience));
             stack.next_udp.store(offset + 1, Ordering::Relaxed);
             return Some(port);
         }
@@ -92,16 +97,48 @@ pub fn bind_ephemeral() -> Option<u16> {
 /// Bind to a UDP port with an explicit owner TID. Used by internal callers.
 pub fn bind_with_tid(port: u16, tid: u32) -> bool {
     let stack = &*namespace::current();
+    let audience = Audience::of_current();
     let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if map.contains_key(&port) {
             return false; // already bound
         }
-        map.insert(port, PortConfig::new(tid));
+        map.insert(port, PortConfig::new(tid, audience));
         true
     } else {
         false
     }
+}
+
+/// Whether the running program may use a port by its number. Descriptors do
+/// not need this.
+pub fn open_to_current(port: u16) -> bool {
+    if !udp_audience::used() {
+        return true;
+    }
+    let user = crate::task::scheduler::current_thread_uid();
+    let stack = &*namespace::current();
+    let ports = stack.udp.lock();
+    let audience = ports.as_ref().and_then(|map| map.get(&port)).and_then(|cfg| cfg.audience.as_ref());
+    audience.is_none_or(|a| a.belongs_to(user))
+}
+
+/// Remember whom the port of the running program has asked, None for a group.
+fn asks(stack: &NetworkNamespace, from: u16, ip: Option<IpAddr>, port: u16) {
+    if !udp_audience::used() {
+        return;
+    }
+    let user = crate::task::scheduler::current_thread_uid();
+    let mut ports = stack.udp.lock();
+    if let Some(audience) = ports.as_mut().and_then(|map| map.get_mut(&from)).and_then(|cfg| cfg.audience.as_mut()) {
+        audience.asks(user, ip, port);
+    }
+}
+
+/// The user who sends a packet that has not left this computer. Such packets
+/// are delivered by the sending thread itself.
+fn sender(local: bool) -> Option<u16> {
+    (local && udp_audience::used()).then(crate::task::scheduler::current_thread_uid)
 }
 
 /// Unbind a UDP port
@@ -203,6 +240,8 @@ pub fn send_unchecked(dst_ip: Ipv4Addr, src_port: u16, dst_port: u16, data: &[u8
     udp.push(0); // Checksum (0 = disabled for now)
     udp.extend_from_slice(data);
 
+    let group = dst_ip == Ipv4Addr::BROADCAST || dst_ip.is_multicast() || dst_ip.is_broadcast_for(stack.config().mask);
+    asks(stack, src_port, (!group).then_some(IpAddr::V4(dst_ip)), dst_port);
     super::ipv4::send_ipv4_in(stack, dst_ip, super::ipv4::PROTO_UDP, &udp)
 }
 
@@ -296,8 +335,8 @@ pub fn recv_timeout(port: u16, timeout_ticks: u32) -> Option<UdpDatagram> {
     }
 }
 
-/// Handle an incoming UDP packet
-pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>) {
+/// Handle an incoming UDP packet. `local`: a program here has just sent it.
+pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>, local: bool) {
     let data = pkt.payload;
     if data.len() < UDP_HEADER_LEN {
         return;
@@ -321,10 +360,12 @@ pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>) {
 
     let payload = &data[UDP_HEADER_LEN..(length as usize)];
 
+    let sender = sender(local);
     let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&dst_port) {
-            if cfg.queue.len() < MAX_QUEUE_LEN {
+            let admitted = cfg.audience.as_ref().is_none_or(|a| a.admits(sender, IpAddr::V4(pkt.src), src_port));
+            if admitted && cfg.queue.len() < MAX_QUEUE_LEN {
                 cfg.arrivals += 1;
                 cfg.queue.push_back(UdpDatagram {
                     interface: 0,
@@ -395,6 +436,7 @@ pub fn send_v6_hop(dst_ip:Ipv6Addr,src_port:u16,dst_port:u16,data:&[u8],hop:u8)-
     udp[6] = (cksum >> 8) as u8;
     udp[7] = (cksum & 0xFF) as u8;
 
+    asks(stack, src_port, (!dst_ip.is_multicast()).then_some(IpAddr::V6(dst_ip)), dst_port);
     super::ipv6::send_ipv6_hop(stack, dst_ip, super::ipv6::PROTO_UDP, &udp,hop)
 }
 
@@ -419,10 +461,12 @@ pub fn handle_udp_v6(stack: &NetworkNamespace, pkt: &super::ipv6::Ipv6Packet<'_>
 
     let payload = &data[UDP_HEADER_LEN..(length as usize)];
 
+    let sender = sender(pkt.interface == 2);
     let mut ports = stack.udp.lock();
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&dst_port) {
-            if cfg.queue.len() < MAX_QUEUE_LEN {
+            let admitted = cfg.audience.as_ref().is_none_or(|a| a.admits(sender, IpAddr::V6(pkt.src), src_port));
+            if admitted && cfg.queue.len() < MAX_QUEUE_LEN {
                 cfg.arrivals += 1;
                 cfg.queue.push_back(UdpDatagram {
                     interface: pkt.interface,

@@ -339,7 +339,7 @@ fn handle_ipv4_in(stack: &NetworkNamespace, data: &[u8], link: Option<(MacAddr, 
     match pkt.protocol {
         PROTO_ICMP => super::icmp::handle_icmp(stack, &pkt),
         PROTO_TCP => super::tcp::handle_tcp(stack, &pkt),
-        PROTO_UDP => super::udp::handle_udp(stack, &pkt),
+        PROTO_UDP => super::udp::handle_udp(stack, &pkt, link.is_none()),
         _ => {}
     }
 }

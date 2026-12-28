@@ -997,7 +997,7 @@ pub fn sys_udp_bind(port: u32) -> u32 {
 /// sys_udp_unbind - Unbind a UDP port.
 /// arg1=port. Returns 0.
 pub fn sys_udp_unbind(port: u32) -> u32 {
-    if port > 65535 {
+    if port > 65535 || !crate::net::udp::open_to_current(port as u16) {
         return u32::MAX;
     }
     crate::net::udp::unbind(port as u16);
@@ -1071,6 +1071,9 @@ pub fn sys_udp_recvfrom(port: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     }
 
     let port16 = port as u16;
+    if !crate::net::udp::open_to_current(port16) {
+        return u32::MAX;
+    }
     let timeout_ms = crate::net::udp::get_timeout_ms(port16);
 
     let dgram = if timeout_ms == 0 {
@@ -1173,6 +1176,9 @@ fn udp_recvfrom_v6_impl(port: u32, buf_ptr: u64, buf_len: u32, scoped: bool, wan
     }
 
     let port16 = port as u16;
+    if !crate::net::udp::open_to_current(port16) {
+        return u32::MAX;
+    }
     let timeout_ms = crate::net::udp::get_timeout_ms(port16);
     let dgram = if timeout_ms == 0 {
         crate::net::poll();
