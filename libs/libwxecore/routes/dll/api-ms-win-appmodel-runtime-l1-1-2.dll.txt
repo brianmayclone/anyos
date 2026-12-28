@@ -5,3 +5,4 @@ GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
 GetCurrentPackageId=forward:wxegdi.dll!GetCurrentPackageId
 GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
 GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
+FindPackagesByPackageFamily=forward:wxegdi.dll!FindPackagesByPackageFamily

@@ -4,3 +4,4 @@ WindowFromAccessibleObject=forward:wxegdi.dll!WindowFromAccessibleObject
 LresultFromObject=forward:wxegdi.dll!LresultFromObject
 ObjectFromLresult=forward:wxegdi.dll!ObjectFromLresult
 AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow
+CreateStdAccessibleProxyW=forward:wxegdi.dll!CreateStdAccessibleProxyW

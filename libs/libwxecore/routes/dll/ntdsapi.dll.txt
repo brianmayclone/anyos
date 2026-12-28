@@ -1,0 +1,1 @@
+DsClientMakeSpnForTargetServerW=forward:wxegdi.dll!DsClientMakeSpnForTargetServerW

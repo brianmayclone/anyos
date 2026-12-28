@@ -61,6 +61,8 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/user_environment.h");
     println!("cargo:rerun-if-changed=win32/environment.h");
     println!("cargo:rerun-if-changed=win32/service_dispatch.h");
+    println!("cargo:rerun-if-changed=win32/service_config.h");
+    println!("cargo:rerun-if-changed=win32/service_recovery.h");
     println!("cargo:rerun-if-changed=win32/dpnhpast.h");
     println!("cargo:rerun-if-changed=win32/winsock_ordinals.h");
     println!("cargo:rerun-if-changed=win32/winsock_messages.h");
@@ -165,6 +167,11 @@ fn main() {
     println!("cargo:rerun-if-changed=dwrite_analysis.h");
     println!("cargo:rerun-if-changed=unicode_text.h");
     println!("cargo:rerun-if-changed=unicode_text.inc");
+    println!("cargo:rerun-if-changed=unicode_normal_tables.inc");
+    println!("cargo:rerun-if-changed=unicode_script_tables.inc");
+    println!("cargo:rerun-if-changed=win32/uia_ids.inc");
+    println!("cargo:rerun-if-changed=win32/uri.h");
+    println!("cargo:rerun-if-changed=win32/uri_parts.h");
     println!("cargo:rerun-if-changed=dwrite_face.h");
     println!("cargo:rerun-if-changed=dwrite_file.h");
     println!("cargo:rerun-if-changed=dwrite_outline.h");
@@ -227,6 +234,8 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/gdiplus_types.h");
     println!("cargo:rerun-if-changed=win32/storage/storage_com.h");
     println!("cargo:rerun-if-changed=open_dialog.h");
+    println!("cargo:rerun-if-changed=win32/item_array.h");
+    println!("cargo:rerun-if-changed=win32/hlink.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("msvcrt.bin");
@@ -820,6 +829,30 @@ fn build_graphics() {
         "image_list_object",
         "edit_lines",
         "path_prepare",
+        "kernel_calls64",
+        "property_memory",
+        "auth_identity",
+        "gdi_calls64",
+        "user_calls64",
+        "file_assoc64",
+        "url_features64",
+        "account_calls64",
+        "optional_services64",
+        "credential_prompt64",
+        "media_type",
+        "hlink_text",
+        "hlink",
+        "hlink_browse",
+        "hlink_calls",
+        "rpc_names64",
+        "media_calls64",
+        "uia_lookup",
+        "uri",
+        "uri_parts",
+        "item_array",
+        "normalize",
+        "item_lists",
+        "text_scripts",
         "path_cch",
         "file_changes",
         "file_streams",
@@ -855,6 +888,7 @@ fn build_graphics() {
         "webbrowser",
         "ole_embed",
         "ole_create",
+        "ole_data",
         "credentials",
         "data_protection",
         "access_check",
@@ -897,7 +931,7 @@ fn build_graphics() {
             | "embedded_opentype" | "font_embedding" | "crypt" | "cert_usage" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "event_trace" | "msdelta" | "bcrypt" | "bcrypt_ecdsa" | "cng_functions"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check" | "property_keys" | "property_description"
             | "window_station"
-            | "toolhelp" | "display_driver" | "multimedia_tasks" | "video_capture" | "media_foundation" | "text_cache" | "paths_ansi" | "wave_out" | "multimedia_timers" | "indirect_string" | "keyboard_dll" | "key_map" | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser" | "ole_embed" | "ole_create" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "msvcrt_names64" | "crt_files64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "crt_multibyte64" | "crt_exec64" | "crt_stream64" | "remote_thread64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gdi_drawing64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "persist_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_proxy" | "typelib_record" | "resource_write" | "placeholder" | "safer" | "file_rights" | "privileges" | "object_list" | "console_input" | "console_events" | "error_report" | "buffered_paint" | "dib_mirror" | "theme_queries" | "flat_scrollbars" | "session_windows" | "stock_icon_info" | "image_list_object" | "path_prepare" | "path_cch" | "pe_resources" | "resource_update" | "edit_lines" | "text_extents64" | "ansi_dialogs64" | "serial_port64" | "file_changes" | "file_streams" => {
+            | "toolhelp" | "display_driver" | "multimedia_tasks" | "video_capture" | "media_foundation" | "text_cache" | "paths_ansi" | "wave_out" | "multimedia_timers" | "indirect_string" | "keyboard_dll" | "key_map" | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser" | "ole_embed" | "ole_create" | "ole_data" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "msvcrt_names64" | "crt_files64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "crt_multibyte64" | "crt_exec64" | "crt_stream64" | "remote_thread64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gdi_drawing64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "persist_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_proxy" | "typelib_record" | "resource_write" | "placeholder" | "safer" | "file_rights" | "privileges" | "object_list" | "console_input" | "console_events" | "error_report" | "buffered_paint" | "dib_mirror" | "theme_queries" | "flat_scrollbars" | "session_windows" | "stock_icon_info" | "image_list_object" | "path_prepare" | "path_cch" | "kernel_calls64" | "property_memory" | "uia_lookup" | "auth_identity" | "gdi_calls64" | "user_calls64" | "file_assoc64" | "url_features64" | "account_calls64" | "optional_services64" | "credential_prompt64" | "media_type" | "hlink_text" | "hlink" | "hlink_browse" | "hlink_calls" | "rpc_names64" | "media_calls64" | "uri" | "uri_parts" | "item_array" | "normalize" | "item_lists" | "text_scripts" | "pe_resources" | "resource_update" | "edit_lines" | "text_extents64" | "ansi_dialogs64" | "serial_port64" | "file_changes" | "file_streams" => {
                 format!("win32/{source}.c")
             }
             name if ["storage/", "winrt/", "gdiplus/", "metafile/"].iter().any(|dir| name.starts_with(dir)) => format!("win32/{source}.c"),
@@ -977,7 +1011,9 @@ fn build_graphics() {
                 "AcquireCredentialsHandleA", "AcquireCredentialsHandleW", "FreeCredentialsHandle",
                 "InitializeSecurityContextA", "InitializeSecurityContextW", "DeleteSecurityContext",
                 "QueryContextAttributesA", "QueryContextAttributesW", "FreeContextBuffer",
-                "EncryptMessage", "DecryptMessage", "ApplyControlToken"] {
+                "EncryptMessage", "DecryptMessage", "ApplyControlToken",
+                "SspiEncodeStringsAsAuthIdentity", "SspiEncodeAuthIdentityAsStrings", "SspiCopyAuthIdentity",
+                "SspiZeroAuthIdentity", "SspiFreeAuthIdentity", "SspiLocalFree", "SspiPrepareForCredWrite"] {
                 dll.arg(format!("/export:{name}=wxegdi.{name}"));
             }
         }
@@ -986,6 +1022,9 @@ fn build_graphics() {
             println!("cargo:rerun-if-changed=win32/sound_mixer.h");
             dll.arg("wave_out.obj");
             dll.args(["/export:timeSetEvent=wxegdi.timeSetEvent", "/export:timeKillEvent=wxegdi.timeKillEvent"]);
+            for name in ["waveInGetNumDevs", "waveInOpen", "mciSendStringW", "mciGetErrorStringW", "mmioOpenW", "mmioClose", "mmioDescend", "waveInClose", "waveInStart", "waveInStop", "waveInReset", "waveInPrepareHeader", "waveInUnprepareHeader", "waveInAddBuffer"] {
+                dll.arg(format!("/export:{name}=wxegdi.{name}"));
+            }
             // Both APIs expose the low 32 bits of monotonic milliseconds.
             dll.arg("/export:timeGetTime=kernel32.GetTickCount");
         }
@@ -1342,9 +1381,14 @@ fn build_powershell(dir: &std::path::Path) {
 fn build_service_starter(dir: &std::path::Path) {
     println!("cargo:rerun-if-changed=win32/services.c");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
-    std::fs::write(dir.join("starter.def"), "LIBRARY advapi32.dll\nEXPORTS\nRegOpenKeyExW\nRegEnumKeyExW\nRegQueryValueExW\nRegCloseKey\nOpenSCManagerW\nOpenServiceW\nStartServiceW\nCloseServiceHandle\n").unwrap();
+    std::fs::write(dir.join("starter.def"), "LIBRARY advapi32.dll\nEXPORTS\nRegOpenKeyExW\nRegEnumKeyExW\nRegQueryValueExW\nRegCloseKey\nOpenSCManagerW\nOpenServiceW\nStartServiceW\nCloseServiceHandle\nQueryServiceConfig2W\n").unwrap();
     assert!(Command::new(&linker).current_dir(dir)
         .args(["/lib", "/machine:x64", "/def:starter.def", "/out:starter.lib"])
+        .status().expect("linking WXE service starter imports").success());
+    let base = "WxeService GetLastError GetTickCount64 Sleep CreateProcessW CloseHandle CreateMutexW ExitProcess";
+    std::fs::write(dir.join("starter-base.def"), format!("LIBRARY kernel32.dll\nEXPORTS\n{}\n", base.replace(' ', "\n"))).unwrap();
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/lib", "/machine:x64", "/def:starter-base.def", "/out:starter-base.lib"])
         .status().expect("linking WXE service starter imports").success());
     assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
         .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding",
@@ -1354,7 +1398,7 @@ fn build_service_starter(dir: &std::path::Path) {
         .status().expect("compiling service starter").success());
     assert!(Command::new(&linker).current_dir(dir)
         .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
-               "/timestamp:0", "/out:services.exe", "starter.obj", "starter.lib", "kernel32.lib"])
+               "/timestamp:0", "/out:services.exe", "starter.obj", "starter.lib", "starter-base.lib"])
         .status().expect("linking service starter").success());
 }
 

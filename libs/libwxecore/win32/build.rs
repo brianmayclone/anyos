@@ -189,6 +189,7 @@ pub fn build() {
         "timer",
         "timer_queue",
         "wer",
+        "media_type",
         "scrollbar",
         "sax",
         "sax_attributes",
@@ -400,6 +401,15 @@ pub fn build() {
         "webbrowser",
         "ole_embed",
         "ole_create",
+        "ole_data",
+        "normalize",
+        "item_lists",
+        "text_scripts",
+        "property_memory",
+        "auth_identity",
+        "uia_lookup",
+        "uri",
+        "uri_parts",
         "strings",
         "aligned",
         "stdio",
@@ -430,7 +440,7 @@ pub fn build() {
                     "-c",
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
-                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode" | "web_services" | "xmllite" | "webbrowser" | "ole_embed" | "ole_create").then_some("-mrtd"))
+                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode" | "web_services" | "xmllite" | "webbrowser" | "ole_embed" | "ole_create" | "ole_data").then_some("-mrtd"))
                 // Clang 18 does not take SSE2 for granted on this target.
                 .args((unit == "memory_blocks").then_some("-msse2"))
                 .arg("-I")
@@ -557,6 +567,7 @@ pub fn build() {
                 "timer32.obj",
                 "timer_queue32.obj",
                 "wer32.obj",
+                "media_type32.obj",
                 "scrollbar32.obj",
                 "sax32.obj",
                 "sax_attributes32.obj",
@@ -997,6 +1008,15 @@ pub fn build() {
                 "webbrowser32.obj",
                 "ole_embed32.obj",
                 "ole_create32.obj",
+                "ole_data32.obj",
+                "normalize32.obj",
+                "item_lists32.obj",
+                "text_scripts32.obj",
+                "property_memory32.obj",
+                "auth_identity32.obj",
+                "uia_lookup32.obj",
+                "uri32.obj",
+                "uri_parts32.obj",
                 "strings32.obj",
                 "aligned32.obj",
                 "stdio32.obj",

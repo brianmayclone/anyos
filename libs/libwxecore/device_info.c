@@ -69,6 +69,24 @@ EXPORT int SetupDiGetDevicePropertyW(Set *set, void *device, const void *key, U 
     if (needed) *needed = 0;
     return nothing(set, INVALID_PARAMETER);
 }
+EXPORT int SetupDiGetDeviceRegistryPropertyW(Set *set, void *device, U property, U *type, void *out, U size, U *needed) {
+    (void)device, (void)property, (void)type, (void)out, (void)size;
+    if (needed) *needed = 0;
+    return nothing(set, INVALID_PARAMETER);
+}
+EXPORT int SetupDiGetDeviceInterfacePropertyW(Set *set, void *interface, const void *key, U *type, void *out, U size,
+                                              U *needed, U flags) {
+    return SetupDiGetDevicePropertyW(set, interface, key, type, out, size, needed, flags);
+}
+EXPORT int SetupDiGetDeviceInstanceIdW(Set *set, void *device, Unit *out, U size, U *needed) {
+    (void)device, (void)out, (void)size;
+    if (needed) *needed = 0;
+    return nothing(set, INVALID_PARAMETER);
+}
+EXPORT int SetupDiDeleteDeviceInfo(Set *set, void *device) { return (void)device, nothing(set, INVALID_PARAMETER); }
+EXPORT int SetupDiDeleteDeviceInterfaceData(Set *set, void *interface) {
+    return (void)interface, nothing(set, INVALID_PARAMETER);
+}
 EXPORT Handle SetupDiOpenDevRegKey(Set *set, void *device, U scope, U profile, U type, U access) {
     (void)device, (void)scope, (void)profile, (void)type, (void)access;
     nothing(set, INVALID_PARAMETER);

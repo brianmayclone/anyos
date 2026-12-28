@@ -84,7 +84,6 @@ extern int __stdcall GetOpenFileNameW(void *);
 extern int __stdcall GetSaveFileNameW(void *);
 extern u32 __stdcall GetPrivateProfileStringA(const char *, const char *, const char *, char *, u32, const char *);
 extern int __stdcall WritePrivateProfileStringA(const char *, const char *, const char *, const char *);
-extern u32 __stdcall WNetGetConnectionW(const u16 *, u16 *, u32 *);
 extern u32 __stdcall CreateNamedPipeW(const u16 *, u32, u32, u32, u32, u32, u32, const void *);
 extern void *malloc(size_t);
 extern void free(void *);
@@ -177,12 +176,16 @@ int WIN(GetSaveFileNameA, 4) GetSaveFileNameA(u32 *n) { return choose_file_a(n, 
 
 #define WIN_INI "C:\\Windows\\win.ini"
 u32 __stdcall GetPrivateProfileIntA(const char *, const char *, u32, const char *);
+u32 __stdcall GetPrivateProfileStringW(const u16 *, const u16 *, const u16 *, u16 *, u32, const u16 *);
 u32 __stdcall GetPrivateProfileIntW(const u16 *, const u16 *, u32, const u16 *);
 u32 WIN(GetProfileIntA, 12) GetProfileIntA(const char *section, const char *key, u32 fallback) {
     return GetPrivateProfileIntA(section, key, fallback, WIN_INI);
 }
 u32 WIN(GetProfileIntW, 12) GetProfileIntW(const u16 *section, const u16 *key, u32 fallback) {
     return GetPrivateProfileIntW(section, key, fallback, L"" WIN_INI);
+}
+u32 WIN(GetProfileStringW, 20) GetProfileStringW(const u16 *section, const u16 *key, const u16 *fallback, u16 *out, u32 cap) {
+    return GetPrivateProfileStringW(section, key, fallback, out, cap, L"" WIN_INI);
 }
 u32 WIN(GetProfileStringA, 20) GetProfileStringA(const char *section, const char *key, const char *fallback, char *out, u32 cap) {
     return GetPrivateProfileStringA(section, key, fallback, out, cap, WIN_INI);
@@ -196,19 +199,6 @@ u32 WIN(CreateNamedPipeA, 32) CreateNamedPipeA(const char *name, u32 open, u32 m
     int ok = 1;
     const u16 *path = wide(name, w, 260, &ok);
     return ok ? CreateNamedPipeW(path, open, mode, count, out, in, timeout, attrs) : (fail(123), UINT32_MAX);
-}
-
-// No drive letter is a network connection, and no provider lists servers.
-u32 WIN(WNetGetConnectionA, 12) WNetGetConnectionA(const char *local, char *remote, u32 *length) {
-    u16 w[8];
-    int ok = 1;
-    (void)remote;
-    const u16 *name = wide(local, w, 8, &ok);
-    return ok ? WNetGetConnectionW(name, NULL, length) : 1200; // ERROR_BAD_DEVICE
-}
-u32 WIN(WNetGetUniversalNameA, 16) WNetGetUniversalNameA(const char *path, u32 level, void *out, u32 *size) {
-    (void)out;
-    return !path || !size || level < 1 || level > 2 ? 87 : 2250; // ERROR_NOT_CONNECTED
 }
 
 // ---- Services without an implementation behind them

@@ -1315,14 +1315,20 @@ fn build_export_section(
                 "ILRemoveLastID" => 17,
                 "ILClone" => 18,
                 "ILCloneFirst" => 19,
+                "ILIsEqual" => 21,
+                "ILIsParent" => 23,
+                "ILFindChild" => 24,
                 "ILCombine" => 25,
+                "SHRestricted" => 100,
                 "ILGetSize" => 152,
                 "ILGetNext" => 153,
                 "ILFree" => 155,
+                "ILCreateFromPathW" => 190,
                 "SHCreateDirectory" => 165,
                 "SHChangeNotification_Lock" => 644,
                 "SHChangeNotification_Unlock" => 645,
                 "IsUserAnAdmin" => 680,
+                "SHGetImageList" => 727,
                 _ => 4096 + idx,
             } - 1;
         }
@@ -1354,6 +1360,40 @@ fn build_export_section(
                 "GetWindowSubclass" => 411,
                 "RemoveWindowSubclass" => 412,
                 "DefSubclassProc" => 413,
+                _ => 4096 + idx,
+            } - 1;
+        }
+    } else if dll_name.eq_ignore_ascii_case("hlink.dll") {
+        // Office imports all of these by ordinal.
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "HlinkCreateFromMoniker" => 3,
+                "HlinkCreateFromString" => 4,
+                "HlinkCreateFromData" => 5,
+                "HlinkCreateBrowseContext" => 6,
+                "HlinkClone" => 7,
+                "HlinkNavigateToStringReference" => 8,
+                "HlinkOnNavigate" => 9,
+                "HlinkNavigate" => 10,
+                "HlinkUpdateStackItem" => 11,
+                "HlinkOnRenameDocument" => 12,
+                "HlinkResolveMonikerForData" => 14,
+                "HlinkResolveStringForData" => 15,
+                "HlinkParseDisplayName" => 18,
+                "HlinkQueryCreateFromData" => 20,
+                "HlinkSetSpecialReference" => 21,
+                "HlinkGetSpecialReference" => 22,
+                "HlinkCreateShortcut" => 23,
+                "HlinkResolveShortcut" => 24,
+                "HlinkIsShortcut" => 25,
+                "HlinkResolveShortcutToString" => 26,
+                "HlinkCreateShortcutFromString" => 27,
+                "HlinkGetValueFromParams" => 28,
+                "HlinkCreateShortcutFromMoniker" => 29,
+                "HlinkResolveShortcutToMoniker" => 30,
+                "HlinkTranslateURL" => 31,
+                "HlinkCreateExtensionServices" => 32,
+                "HlinkPreprocessMoniker" => 33,
                 _ => 4096 + idx,
             } - 1;
         }

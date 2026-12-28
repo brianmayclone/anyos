@@ -11,3 +11,4 @@ UiaRaiseTextEditTextChangedEvent=forward:wxegdi.dll!UiaRaiseTextEditTextChangedE
 UiaDisconnectProvider=forward:wxegdi.dll!UiaDisconnectProvider
 UiaDisconnectAllProviders=forward:wxegdi.dll!UiaDisconnectAllProviders
 UiaReturnRawElementProvider=forward:wxegdi.dll!UiaReturnRawElementProvider
+UiaLookupId=forward:wxegdi.dll!UiaLookupId

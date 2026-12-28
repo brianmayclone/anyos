@@ -30,6 +30,12 @@ u32 WIN(EnableTraceEx, 48)
     (void)source, (void)session, (void)level, (void)any, (void)all, (void)property, (void)filter;
     return provider && enable <= 1 ? NO_SESSION : 87;
 }
+u32 WIN(EnableTraceEx2, 44)
+    EnableTraceEx2(uint64_t session, const void *provider, u32 control, unsigned char level, uint64_t any, uint64_t all,
+                   u32 timeout, const void *parameters) {
+    (void)session, (void)level, (void)any, (void)all, (void)timeout, (void)parameters;
+    return provider && control <= 2 ? NO_SESSION : 87;
+}
 uint64_t WIN(OpenTraceA, 4) OpenTraceA(void *file) {
     SetLastError(file ? NOT_SUPPORTED : 87);
     return UINT64_MAX; // INVALID_PROCESSTRACE_HANDLE

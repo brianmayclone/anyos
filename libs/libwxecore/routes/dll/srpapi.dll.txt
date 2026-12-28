@@ -1,0 +1,4 @@
+SrpGetEnterpriseIds=forward:wxegdi.dll!SrpGetEnterpriseIds
+SrpGetEnterprisePolicy=forward:wxegdi.dll!SrpGetEnterprisePolicy
+SrpEnablePermissiveModeFileEncryption=forward:wxegdi.dll!SrpEnablePermissiveModeFileEncryption
+SrpDisablePermissiveModeFileEncryption=forward:wxegdi.dll!SrpDisablePermissiveModeFileEncryption

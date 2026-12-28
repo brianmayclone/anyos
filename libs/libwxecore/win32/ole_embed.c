@@ -28,6 +28,9 @@ long RegOpenKeyExW(uintptr_t, const u16 *, u32, u32, uintptr_t *);
 long RegQueryValueExW(uintptr_t, const u16 *, u32 *, u32 *, void *, u32 *);
 long RegEnumKeyExW(uintptr_t, u32, u16 *, u32 *, u32 *, u16 *, u32 *, void *);
 long RegCloseKey(uintptr_t);
+long RegCreateKeyExW(uintptr_t, const u16 *, u32, const u16 *, u32, u32, const void *, uintptr_t *, u32 *);
+long RegSetValueExW(uintptr_t, const u16 *, u32, u32, const void *, u32);
+long RegDeleteKeyW(uintptr_t, const u16 *);
 void CoTaskMemFree(void *);
 void *GlobalFree(void *);
 int DeleteObject(uintptr_t);
@@ -247,6 +250,25 @@ u32 WIN(CoGetTreatAsClass, 8) CoGetTreatAsClass(const void *class_id, void *resu
     free(text);
     if (!hr) __builtin_memcpy(result, found, 16);
     return hr;
+}
+// Lets one class stand in for another. The class itself, or none, ends that.
+u32 WIN(CoTreatAsClass, 8) CoTreatAsClass(const void *class_id, const void *other) {
+    static const u8 none[16];
+    enum { WRITE = 0x20006, WRITE_FAILED = 0x80040151u }; // REGDB_E_WRITEREGDB
+    if (!class_id || !other) return BAD_ARG;
+    uintptr_t key = open_class(class_id, NULL), below;
+    if (!key) return NOT_REGISTERED;
+    long error;
+    if (!__builtin_memcmp(other, none, 16) || !__builtin_memcmp(other, class_id, 16)) {
+        error = RegDeleteKeyW(key, u"TreatAs");
+        if (error == 2) error = 0; // it stood for itself already
+    } else if (!(error = RegCreateKeyExW(key, u"TreatAs", 0, NULL, 0, WRITE, NULL, &below, NULL))) {
+        u16 text[40];
+        error = RegSetValueExW(below, NULL, 0, 1, text, (u32)StringFromGUID2(other, text, 40) * 2);
+        RegCloseKey(below);
+    }
+    RegCloseKey(key);
+    return error ? WRITE_FAILED : 0;
 }
 
 // ---- enumerators over a private copy ----

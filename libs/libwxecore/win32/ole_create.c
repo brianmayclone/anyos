@@ -5,15 +5,23 @@
 // because the handler that stands in for such a server does not exist.
 #include "dispatcher.h"
 typedef struct { u16 clipboard; void *device; u32 aspect; int32_t index; u32 medium; } Format;
+typedef struct { u32 medium; void *data, *release; } Medium;
 u32 CoCreateInstance(const void *, void *, u32, const void *, void **);
 u32 ReadClassStg(void *, void *);
 u32 WriteClassStg(void *, const void *);
 u32 OleRun(void *);
+u32 OleLoadFromStream(void *, const void *, void **);
+u32 CreateFileMoniker(const u16 *, void **);
+u32 GetClassFile(const u16 *, void *);
+u32 RegisterClipboardFormatW(const u16 *);
+void ReleaseStgMedium(Medium *);
 
-enum { NO_INTERFACE = 0x80004002, POINTER = 0x80004003, BAD_ARG = 0x80070057, IN_PROCESS = 1 | 2 };
+enum { NO_INTERFACE = 0x80004002, POINTER = 0x80004003, BAD_ARG = 0x80070057, IN_PROCESS = 1 | 2,
+       NO_FORMAT = 0x80040064, ON_STREAM = 4, ON_STORAGE = 8 };
 enum { RENDER_NONE, RENDER_DRAW, RENDER_FORMAT, RENDER_AS_IS };
 #define SHARED(first) {first, 0, 0xc0, 0x46000000}
-static const u32 id_storage[4] = SHARED(0x10a), id_data[4] = SHARED(0x10e), id_object[4] = SHARED(0x112),
+static const u32 id_unknown[4] = SHARED(0), id_moniker[4] = SHARED(0xf), id_file[4] = SHARED(0x10b),
+                 id_storage[4] = SHARED(0x10a), id_data[4] = SHARED(0x10e), id_object[4] = SHARED(0x112),
                  id_link[4] = SHARED(0x11d), id_cache[4] = SHARED(0x11e), class_link[4] = SHARED(0x300);
 
 #define METHOD(object, index, ...) ((u32 (*)(void *, ##__VA_ARGS__))(*(void *const *const *)(object))[index])
@@ -100,7 +108,6 @@ static u32 make(const void *class_id, const void *iid, void *source, const Wante
     *out = NULL;
     if (!class_id || !iid || !storage || w->render > RENDER_AS_IS || (w->render == RENDER_FORMAT && !w->format))
         return BAD_ARG;
-    static const u32 id_unknown[4] = SHARED(0);
     void *object = NULL;
     u32 hr = CoCreateInstance(class_id, NULL, IN_PROCESS, id_unknown, &object);
     if (bad(hr)) return hr;
@@ -164,5 +171,97 @@ u32 WIN(OleSave, 12) OleSave(void *persist, void *storage, int same) {
     if (!bad(hr)) hr = WriteClassStg(storage, class_id);
     if (!bad(hr)) hr = METHOD(persist, 7, void *, int)(persist, storage, same);
     if (!bad(hr)) hr = METHOD(storage, 9, u32)(storage, 0);
+    return hr;
+}
+
+// ---- from a data object, that is the clipboard or something dragged ----
+// The formats whose data is a storage with the object in it.
+static u32 fetch_storage(void *data, void *storage) {
+    static const u16 *const names[] = {L"Embed Source", L"Embedded Object"};
+    u32 hr = NO_FORMAT;
+    for (int i = 0; i < 2 && bad(hr); ++i) {
+        const Format format = {(u16)RegisterClipboardFormatW(names[i]), NULL, 1, -1, ON_STORAGE};
+        Medium medium = {ON_STORAGE, storage, NULL};
+        hr = METHOD(data, 4, const Format *, Medium *)(data, &format, &medium);
+        if (!bad(hr)) break;
+        medium = (Medium){0, NULL, NULL};
+        hr = METHOD(data, 3, const Format *, Medium *)(data, &format, &medium);
+        if (bad(hr)) continue;
+        hr = medium.medium == ON_STORAGE && medium.data
+                 ? METHOD(medium.data, 7, u32, const void *, void *, void *)(medium.data, 0, NULL, NULL, storage)
+                 : NO_FORMAT;
+        ReleaseStgMedium(&medium);
+    }
+    return hr;
+}
+static u32 finish(void *object, const void *iid, const Wanted *w, u32 hr, void **out) {
+    if (!bad(hr)) hr = prepare(object, w);
+    if (!bad(hr)) hr = METHOD(object, 0, const void *, void **)(object, iid, out);
+    if (bad(hr)) *out = NULL;
+    drop(object);
+    return hr;
+}
+u32 WIN(OleCreateFromData, 28) OleCreateFromData(void *data, const void *iid, u32 render, const Format *format,
+                                                 void *site, void *storage, void **out) {
+    Wanted w = {render, 1, NULL, format, NULL, NULL};
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!data || !iid || !storage || render > RENDER_AS_IS || (render == RENDER_FORMAT && !format)) return BAD_ARG;
+    void *object = NULL;
+    u32 hr = fetch_storage(data, storage);
+    if (!bad(hr)) hr = OleLoad(storage, id_unknown, site, &object);
+    return bad(hr) ? hr : finish(object, iid, &w, hr, out);
+}
+u32 WIN(OleCreateFromFile, 32) OleCreateFromFile(const void *ignored, const u16 *file, const void *iid, u32 render,
+                                                 const Format *format, void *site, void *storage, void **out) {
+    Wanted w = {render, 1, NULL, format, NULL, NULL};
+    (void)ignored; // always CLSID_NULL, the file says what it is
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!file || !iid || !storage || render > RENDER_AS_IS || (render == RENDER_FORMAT && !format)) return BAD_ARG;
+    u32 class_id[4];
+    void *object = NULL;
+    u32 hr = GetClassFile(file, class_id);
+    if (!bad(hr)) hr = CoCreateInstance(class_id, NULL, IN_PROCESS, id_unknown, &object);
+    if (bad(hr)) return hr;
+    void *loader = query(object, id_file), *persist = query(object, id_storage);
+    hr = loader && persist ? METHOD(loader, 5, const u16 *, u32)(loader, file, 0) : NO_INTERFACE;
+    if (!bad(hr)) {
+        hr = OleSave(persist, storage, 0);
+        u32 done = METHOD(persist, 8, void *)(persist, storage);
+        if (!bad(hr)) hr = done;
+    }
+    drop(persist);
+    drop(loader);
+    if (!bad(hr)) hr = settle(object, site, NULL, 6);
+    return finish(object, iid, &w, hr, out);
+}
+u32 WIN(OleCreateLinkToFile, 28) OleCreateLinkToFile(const u16 *file, const void *iid, u32 render, const Format *format,
+                                                     void *site, void *storage, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!file || !iid || !storage) return BAD_ARG;
+    void *name = NULL;
+    u32 hr = CreateFileMoniker(file, &name);
+    if (!bad(hr)) hr = OleCreateLink(name, iid, render, format, site, storage, out);
+    drop(name);
+    return hr;
+}
+u32 WIN(OleCreateLinkFromData, 28) OleCreateLinkFromData(void *data, const void *iid, u32 render, const Format *format,
+                                                         void *site, void *storage, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!data || !iid || !storage) return BAD_ARG;
+    const Format source = {(u16)RegisterClipboardFormatW(L"Link Source"), NULL, 1, -1, ON_STREAM};
+    Medium medium = {0, NULL, NULL};
+    void *name = NULL;
+    u32 hr = METHOD(data, 3, const Format *, Medium *)(data, &source, &medium);
+    if (bad(hr)) return hr;
+    hr = medium.medium == ON_STREAM && medium.data
+             ? METHOD(medium.data, 5, int64_t, u32, uint64_t *)(medium.data, 0, 0, NULL) : NO_FORMAT;
+    if (!bad(hr)) hr = OleLoadFromStream(medium.data, id_moniker, &name);
+    ReleaseStgMedium(&medium);
+    if (!bad(hr)) hr = name ? OleCreateLink(name, iid, render, format, site, storage, out) : NO_FORMAT;
+    drop(name);
     return hr;
 }

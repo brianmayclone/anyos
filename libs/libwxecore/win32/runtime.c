@@ -1150,7 +1150,8 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "msi.dll") || equals(name, "cabinet.dll") || equals(name, "wintrust.dll") ||
          equals(name, "bcrypt.dll") || equals(name, "ncrypt.dll") || equals(name, "bcryptprimitives.dll") ||
          equals(name, "msdelta.dll") ||
-         equals(name, "rstrtmgr.dll") || equals(name, "wtsapi32.dll") || equals(name, "wer.dll") ||
+         equals(name, "rstrtmgr.dll") || equals(name, "wtsapi32.dll") || equals(name, "wer.dll") || equals(name, "msdmo.dll") ||
+         equals(name, "mpr.dll") || equals(name, "sensapi.dll") || equals(name, "wintypes.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
@@ -2014,7 +2015,7 @@ void *WIN(HeapReAlloc, 16) HeapReAlloc(u32 heap, u32 flags, void *p, u32 n) {
     return realloc(p, n);
 }
 void *WIN(LocalAlloc, 8) LocalAlloc(u32 flags, u32 n) {
-    if (flags & ~0x40u) {
+    if (flags & ~0x42u) { // LMEM_MOVEABLE | LMEM_ZEROINIT
         SetLastError(50);
         return NULL;
     }
@@ -2030,6 +2031,16 @@ void *WIN(LocalLock, 4) LocalLock(void *p) {
 int WIN(LocalUnlock, 4) LocalUnlock(void *p) {
     SetLastError(p && HeapSize(GetProcessHeap(), 0, p) != UINT32_MAX ? 158 : 6); // ERROR_NOT_LOCKED
     return 0;
+}
+
+u32 WIN(LocalSize, 4) LocalSize(void *p) {
+    u32 bytes = p ? HeapSize(GetProcessHeap(), 0, p) : UINT32_MAX;
+    if (bytes != UINT32_MAX) return bytes;
+    return SetLastError(6), 0;
+}
+u32 WIN(LocalFlags, 4) LocalFlags(void *p) {
+    if (p && HeapSize(GetProcessHeap(), 0, p) != UINT32_MAX) return 0;
+    return SetLastError(6), 0x8000; // LMEM_INVALID_HANDLE
 }
 
 // A fixed block only grows with LMEM_MOVEABLE, which may change the pointer.

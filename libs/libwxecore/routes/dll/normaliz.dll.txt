@@ -1,2 +1,4 @@
 IdnToAscii=forward:wxegdi.dll!IdnToAscii
 IdnToUnicode=forward:wxegdi.dll!IdnToUnicode
+NormalizeString=forward:wxegdi.dll!NormalizeString
+IsNormalizedString=forward:wxegdi.dll!IsNormalizedString

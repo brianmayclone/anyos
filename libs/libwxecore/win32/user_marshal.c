@@ -42,6 +42,30 @@ static uintptr_t limit_of(const u32 *flags) {
 static int inside(uintptr_t at, uintptr_t bytes, uintptr_t end) { return at <= end && bytes <= end - at; }
 #define ALIGN(x, n) (((x) + (n) - 1) & ~(uintptr_t)((n) - 1))
 
+// A window goes by its number, which is the same for every program.
+enum { BY_NUMBER = 0x48746457 }; // WDT_INPROC_CALL
+u32 WIN(HWND_UserSize, 12) HWND_UserSize(u32 *flags, u32 start, uintptr_t *window) {
+    (void)flags, (void)window;
+    return (u32)ALIGN(start, 4) + 8;
+}
+uintptr_t WIN(HWND_UserMarshal, 12) HWND_UserMarshal(u32 *flags, uint8_t *at, uintptr_t *window) {
+    (void)flags;
+    at = (uint8_t *)ALIGN((uintptr_t)at, 4);
+    const u32 words[2] = {BY_NUMBER, (u32)*window};
+    __builtin_memcpy(at, words, 8);
+    return (uintptr_t)at + 8;
+}
+uintptr_t WIN(HWND_UserUnmarshal, 12) HWND_UserUnmarshal(u32 *flags, uint8_t *data, uintptr_t *window) {
+    const uintptr_t at = ALIGN((uintptr_t)data, 4);
+    u32 words[2];
+    if (!inside(at, 8, limit_of(flags))) return 0;
+    __builtin_memcpy(words, (const void *)at, 8);
+    if (words[0] != BY_NUMBER) return 0;
+    *window = words[1];
+    return at + 8;
+}
+void WIN(HWND_UserFree, 8) HWND_UserFree(u32 *flags, uintptr_t *window) { (void)flags, (void)window; }
+
 // FLAGGED_WORD_BLOB behind its conformance
 u32 WIN(BSTR_UserSize, 12) BSTR_UserSize(u32 *flags, u32 start, u16 **s) {
     (void)flags;
