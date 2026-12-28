@@ -5,7 +5,6 @@ use super::*;
 use crate::arch::arm64::exceptions::ExceptionFrame;
 use crate::task::scheduler;
 
-pub(crate) mod host;
 mod translated;
 
 /// PROCESSOR_ARCHITECTURE_ARM64. The old processor type is zero.

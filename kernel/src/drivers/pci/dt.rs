@@ -246,7 +246,15 @@ pub(crate) use tests::{test_interrupt_map, test_ranges};
 impl Host {
     /// QEMU virt's fixed root apertures. The ACPI description is restricted
     /// to this board until generic AML _CRS and _PRT evaluation is available.
-    pub(crate) fn virt(ecam: u64, coherent: bool, dma_supported: bool) -> Self {
+    pub(crate) fn virt(ecam: u64, last: u8, coherent: bool, dma_supported: bool) -> Option<Self> {
+        let window = |cpu, size, wide| Range { pci: cpu, cpu, size, wide, io: false, prefetch: false };
+        let mut ranges = alloc::vec![window(0x1000_0000, 0x2eff_0000, false)];
+        match (ecam, last) {
+            (0x40_1000_0000, 255) => ranges.push(window(0x80_0000_0000, 0x80_0000_0000, true)),
+            // A processor or hypervisor with few address bits has no upper part.
+            (0x3f00_0000, 15) => {}
+            _ => return None,
+        }
         let mut interrupts = Vec::new();
         for slot in 0..4 {
             for pin in 1..=4 {
@@ -256,13 +264,10 @@ impl Host {
                 });
             }
         }
-        let window = |cpu, size, wide| Range { pci: cpu, cpu, size, wide, io: false, prefetch: false };
-        Self {
-            ecam, first: 0, last: 255, coherent, dma_supported, take_storage: true,
-            ranges: alloc::vec![window(0x1000_0000, 0x2eff_0000, false),
-                                window(0x80_0000_0000, 0x80_0000_0000, true)],
+        Some(Self {
+            ecam, first: 0, last, coherent, dma_supported, take_storage: true, ranges,
             mask: [0x1800, 0, 0, 7], interrupts, msi_mask: 0xffff, msi_map: Vec::new(),
-        }
+        })
     }
 
     pub(crate) fn add_msi(&mut self, first: u32, end: u32, its: u64, device: u32) {

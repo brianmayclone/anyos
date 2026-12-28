@@ -153,7 +153,7 @@ pub(super) fn set_entry(entry: u64) -> u64 {
     if entry % 4 != 0 || !helpers::is_valid_user_ptr(entry, 4) {
         return u64::from(super::STATUS_INVALID_PARAMETER);
     }
-    if !super::arm64::host::contains(entry) {
+    if !super::host::contains(entry) {
         return u64::from(super::STATUS_ACCESS_DENIED);
     }
     let Some(pd) = current_process_pd() else { return u64::from(super::STATUS_INVALID_HANDLE) };

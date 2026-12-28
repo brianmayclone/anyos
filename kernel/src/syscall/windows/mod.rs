@@ -21,6 +21,7 @@ pub(crate) mod arm64;
 #[cfg(target_arch = "aarch64")]
 #[path = "registers_arm64.rs"]
 mod registers;
+pub(crate) mod host;
 mod atoms;
 pub(crate) mod background;
 mod codepage;
@@ -332,8 +333,7 @@ struct WxeProcessState {
     main_guard: alloc::sync::Arc<faults::StackGuard>,
     /// Exception dispatcher of a PE32+ process, looked up at the first fault
     exception_entry: u64,
-    #[cfg(target_arch = "aarch64")]
-    host: arm64::host::Host,
+    host: host::Host,
     /// `WxeLibraryCall` of ntdll, looked up at the first call
     library_entry: u64,
     find_slots: Vec<Option<files::CrtSearch>>,
@@ -423,7 +423,6 @@ pub fn register_process(init: WxeProcessInit) {
         workers: threads::Workers::default(),
         main_guard,
         exception_entry: 0,
-        #[cfg(target_arch = "aarch64")]
         host: Default::default(),
         library_entry: 0,
         find_slots: Vec::new(),
@@ -1752,7 +1751,6 @@ fn image_region(pd: u64, address: u64) -> Option<(u64, u64)> {
             return Some((module.base, end));
         }
     }
-    #[cfg(target_arch = "aarch64")]
     if let Some(program) = process.host.program(address) {
         return Some(program);
     }
@@ -1889,7 +1887,6 @@ fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
         if let Some((start, end)) = process.pool.bounds(page) {
             return Some((start, end, 4, 4, MEM_PRIVATE));
         }
-        #[cfg(target_arch = "aarch64")]
         if let Some((start, end)) = process.host.stack(page) {
             return Some((start, end, 4, 4, MEM_PRIVATE));
         }

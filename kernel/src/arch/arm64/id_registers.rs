@@ -137,7 +137,7 @@ pub(super) fn answer(frame: &mut super::exceptions::ExceptionFrame, esr: u64) ->
         return false;
     }
     // On Windows only the translator for x64 asks, which runs without DLLs.
-    if !crate::task::scheduler::current_thread_abi().is_linux() && !crate::syscall::windows::arm64::host::present() {
+    if !crate::task::scheduler::current_thread_abi().is_linux() && !crate::syscall::windows::host::present() {
         return false;
     }
     let read = if class == 0x18 {
