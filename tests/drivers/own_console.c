@@ -132,13 +132,11 @@ static void run(char *word)
 
 void _start(void)
 {
-	char start = '0', *at = plan;
+	/* The test on the host counts, because a crash can come before this. */
+	static char count[32];
+	char *at = plan;
 	call(VERBOSE, 1, 0, 0);
-	load("/start", &start, 1);
-	int fd = call(OPEN, (long)"/start", 1 | 4 | 8, 0);
-	start++;
-	call(WRITE, fd, (long)&start, 1);
-	call(CLOSE, fd, 0, 0);
+	char start = count[load("/start", count, sizeof count) - 1];
 	load("/plan", plan, sizeof plan - 1);
 	for (int skip = start - '1'; skip && *at; at++)
 		skip -= *at == '\n';
