@@ -151,21 +151,63 @@ fail:
 
 // Build the binding plan once. Only pipelines containing a resource table
 // require a scratch copy of the encoder state at draw/dispatch time.
-typedef struct { NSUInteger buffer, offset, kind, slot; } Binding;
-NSData *MXEArgumentBindings(MXEFunction *f) {
-  if (!f || !f->_arguments) return nil;
-  NSMutableData *plan = nil;
-  for (NSNumber *key in f->_arguments) {
-    NSArray *row = [f->_arguments objectForKey:key];
-    for (NSUInteger j = 4; j + 3 < [row count]; j += 4) {
-      NSUInteger code = [[row objectAtIndex:j+3] integerValue];
-      Binding b = {[key unsignedIntegerValue], [[row objectAtIndex:j+1] integerValue], code & 3, code >> 2};
-      if (b.kind < Image || b.buffer >= 31 || b.slot >= (b.kind == Image ? 128 : 16)) continue;
-      if (!plan) plan = [NSMutableData data];
+typedef struct {
+  NSUInteger buffer, offset, kind, slot;
+  NSUInteger depth, pointer[2];
+} Binding;
+
+static void collectBindings(MXEFunction *f, NSMutableData *plan, NSArray *row, NSString *path, Binding b) {
+  for (NSUInteger j = 4; j + 3 < [row count]; j += 4) {
+    NSUInteger code = [[row objectAtIndex:j+3] integerValue];
+    b.offset = [[row objectAtIndex:j+1] integerValue];
+    b.kind = code & 3;
+    b.slot = code >> 2;
+    if (b.kind == Address && b.depth < 2 && f->_children) {
+      NSString *child = [NSString stringWithFormat:@"%@.%@", path, [row objectAtIndex:j]];
+      NSArray *fields = [f->_children objectForKey:child];
+      if (!fields) continue;
+      Binding next = b;
+      next.pointer[next.depth++] = b.offset;
+      collectBindings(f, plan, fields, child, next);
+    } else if (b.kind >= Image && b.slot < (b.kind == Image ? 128 : 16)) {
       [plan appendBytes:&b length:sizeof b];
     }
   }
-  return plan;
+}
+
+NSData *MXEArgumentBindings(MXEFunction *f) {
+  if (!f || !f->_arguments) return nil;
+  NSMutableData *plan = [NSMutableData data];
+  for (NSNumber *key in f->_arguments) {
+    Binding b = {.buffer = [key unsignedIntegerValue]};
+    if (b.buffer < 31) collectBindings(f, plan, [f->_arguments objectForKey:key], [key stringValue], b);
+  }
+  return [plan length] ? plan : nil;
+}
+
+// The shader sees GPU addresses. On the CPU match them only against buffers
+// retained by the command buffer (bindings or useResource:usage:). Never
+// convert a shader address directly into an Objective-C or CPU pointer.
+static MXEMetalObject *resourceAt(MXECommandBuffer *commands, MXEBuffer *table, NSUInteger relative, Binding b) {
+  for (NSUInteger i = 0; i < b.depth; i++) {
+    if (!table->_bytes || relative > table->_length || b.pointer[i] > table->_length - relative ||
+        table->_length - relative - b.pointer[i] < sizeof(uint64_t)) return nil;
+    uint64_t address;
+    memcpy(&address, (char *)table->_bytes + relative + b.pointer[i], sizeof address);
+    if (!address) return nil;
+    MXEBuffer *target = nil;
+    for (MXEBuffer *candidate in commands->_kept) {
+      if (![candidate isKindOfClass:[MXEBuffer class]] || !candidate->_address ||
+          address < candidate->_address || address - candidate->_address >= candidate->_length) continue;
+      target = candidate;
+      if (target->_resources) break;
+    }
+    if (!target) return nil;
+    table = target;
+    relative = address - target->_address;
+  }
+  if (relative > table->_length || b.offset >= table->_length - relative) return nil;
+  return [table->_resources objectForKey:@(relative + b.offset)];
 }
 
 MXEMetalState *MXEBoundState(MXEStateEncoder *e, MXEMetalState *scratch) {
@@ -182,8 +224,7 @@ MXEMetalState *MXEBoundState(MXEStateEncoder *e, MXEMetalState *scratch) {
       MXEMetalObject *resource = nil;
       if (table && slot.object == table->handle && slot.offset >= table->_heapOffset) {
         NSUInteger relative = slot.offset - table->_heapOffset;
-        if (relative <= table->_length && b.offset < table->_length - relative)
-          resource = [table->_resources objectForKey:@(relative + b.offset)];
+        resource = resourceAt(e->_commands, table, relative, b);
       }
       // Different encoders may interpret the same bytes differently. Never
       // forward a texture handle as a sampler or a sampler as an image.

@@ -243,6 +243,9 @@ program. Stage the matching mxe-host and Metal framework together.
 * Select among three RGB textures dynamically. Reverse the texture order
   and change the table offset for the descriptor-based encoder. Verify
   all channels of the six samples and the guard in each pass.
+* Follow a root pointer through a sampler table to a texture array in a
+  separate buffer. Use one, two and three active elements with the same
+  shader and verify the resulting colors.
 
 For additional diagnostics on synchronization, heap placement and argument
 tables, see the [optional probes](../../mxe/probes/README.md).

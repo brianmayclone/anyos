@@ -146,20 +146,25 @@ data into a private aggregate and fills in resources from separate Vulkan
 bindings. The framework tracks each texture and sampler by buffer and byte
 offset. Copying raw bytes therefore does not transfer their bindings.
 
-A fixed-size top-level texture array occupies consecutive field IDs starting
-at the declared `[[id]]`. Each element needs a free Vulkan binding. The MSL
+A fixed-size texture array occupies consecutive field IDs starting at
+the declared `[[id]]`. Each element needs a free Vulkan binding. The MSL
 compiler turns runtime indexing of the array into a choice between those
-bindings. The test covers `array<texture2d<float>, 3>` sampled in a compute
-shader. This path does not provide a runtime-sized descriptor array.
+bindings. A trailing array can have a smaller active prefix: size the
+descriptor at runtime and supply the active count to the shader. Allocate
+the full compiled table size even when only a prefix is active.
 
-For a pointer to a table of numeric fields and buffer addresses, the
-reflected parent encoder supplies child and grandchild encoders. Table paths
-keep sibling IDs distinct. The compiler limits expansion of wide pointer
-trees to 1024 nested layouts per argument. Rebuild both mxe-host and the
-Metal framework for these layouts.
+The reflected parent supplies child and grandchild encoders, including
+textures and samplers in constant tables. Table paths keep sibling IDs
+distinct. Submit each indirectly referenced buffer with `useResource:usage:`
+before drawing or dispatching. Resource lookup matches GPU addresses to
+CPU-visible buffers retained by the command buffer. The encoder reads the
+table while recording, so changes made later by GPU code cannot update its
+bindings. The compiler limits expansion of wide pointer trees to 1024 nested
+layouts per argument. Rebuild both mxe-host and the Metal framework for
+these layouts.
 
-Remaining gaps include GPU-generated ICBs, textures and samplers inside
-child tables, reflection in precompiled libraries, tessellation, texture buffers,
+Remaining gaps include GPU-generated ICBs, runtime-sized descriptor arrays,
+reflection in precompiled libraries, tessellation, texture buffers,
 function constants in compiled libraries, tile functions for targets with several
 samples, and `MetalPerformanceShaders`.
 

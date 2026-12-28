@@ -119,6 +119,25 @@ uint64_t tableResources(ASTContext &c, QualType type, QualType &element) {
   return count && resource(element) ? count : 0;
 }
 
+// A table carrying a pointer to a resource table needs a private wrapper
+// too, even if it has no direct texture fields of its own.
+bool needsBindings(ASTContext &c, QualType type, unsigned depth) {
+  const auto *r = type->getAsCXXRecordDecl();
+  if (!r || !r->isCompleteDefinition() || !r->isStandardLayout() || r->isUnion() ||
+      r->getNumBases() || c.getTypeSize(type) > 4096 * 8) return false;
+  for (auto *f : r->fields()) {
+    QualType t = f->getType(), element;
+    if (tableResources(c, t, element)) return true;
+    if (depth < 2 && t->isPointerType() && t->getPointeeType().isConstQualified() &&
+        t->getPointeeType()->isRecordType()) {
+      Piece field;
+      label(c, *f, field);
+      if (field.what == "id" && needsBindings(c, t->getPointeeType(), depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
 /// Which places of buffers, textures and samplers are taken. What has no number gets the next free one.
 struct Places {
   bool kernel = false;
@@ -132,7 +151,8 @@ struct Places {
 };
 
 /// One argument of an entry function, or a member of a structure that brings several.
-bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &where, Places &places, Parameter &a, std::string &error) {
+bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &where, Places &places, Parameter &a, std::string &error,
+              unsigned depth = 0, std::string path = {}) {
   Piece w; label(c, d, w); QualType to = t->isPointerType() ? t->getPointeeType() : t.getNonReferenceType(); auto size = c.getTypeInfoInChars(to->isVoidType() ? c.CharTy : to); a.bytes = uint64_t(size.Width.getQuantity()); a.align = uint64_t(size.Align.getQuantity()); a.type = to.getUnqualifiedType().getAsString(); a.pointer = t->isPointerType();
   int given = -1; if (!w.words.empty()) StringRef(w.words[0]).getAsInteger(10, given); bool near = llvm::is_contained(w.also, "threadgroup"), direct = t->isPointerType() || t->isReferenceType(); const CXXRecordDecl *own = metal(to.getUnqualifiedType()); QualType in; uint64_t many = several(c, to, in);
   if (w.what == "id" && own) given = -1; // Field IDs do not specify physical bindings.
@@ -162,7 +182,8 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
   }
   else if (direct) {
     a.form = Form::Buffer;
-    a.place = given >= 0 ? given : places.next(places.buffers, 1);
+    // Nested IDs are not physical buffer indices. Only the root consumes one.
+    a.place = depth ? 0 : (given >= 0 ? given : places.next(places.buffers, 1));
     a.writes = !to.isConstQualified();
     a.arguments = argumentLayout(c, to);
     auto *r = to->getAsCXXRecordDecl();
@@ -170,10 +191,8 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
     // copy the ordinary fields from its buffer before inserting the resource
     // bindings into the shader's private aggregate. Keep the original table
     // immutable and limit the per-invocation temporary.
-    if (t->isReferenceType() && to.isConstQualified() && a.arguments.empty() &&
-        r && r->isCompleteDefinition() && r->isStandardLayout() && !r->isUnion() &&
-        !r->getNumBases() && a.bytes <= 4096 &&
-        llvm::any_of(r->fields(), [&](auto *f) { QualType t; return tableResources(c, f->getType(), t); })) {
+    if (!depth) path = std::to_string(a.place);
+    if (t->isReferenceType() && to.isConstQualified() && needsBindings(c, to, depth)) {
       const auto &layout = c.getASTRecordLayout(r);
       std::string row = std::to_string(a.bytes) + "," + std::to_string(a.align);
       std::vector<Parameter> fields;
@@ -217,11 +236,22 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
             return false;
           }
           mixed = true;
+          if (depth < 2 && type->isPointerType() && type->getPointeeType().isConstQualified() &&
+              needsBindings(c, type->getPointeeType(), depth + 1)) {
+            Parameter child;
+            auto ref = c.getLValueReferenceType(type->getPointeeType());
+            auto slot = std::to_string(id);
+            if (!argument(c, *f, ref, where, reserved, child, error, depth + 1, path + "." + slot)) return false;
+            child.offset = offset;
+            a.children.push_back((depth ? "nested," : "child,") + path + "," + slot + "," + child.arguments);
+            a.children.insert(a.children.end(), child.children.begin(), child.children.end());
+            fields.push_back(std::move(child));
+          }
           row += "," + std::to_string(id) + "," + std::to_string(offset) +
                  "," + std::to_string(c.getTypeSize(type) / 8) + (type->isPointerType() ? ",1" : ",0");
         }
       }
-      if (mixed) {
+      if (mixed && !depth) {
         Parameter table = a;
         table.form = Form::Table;
         table.pieces = {w};
@@ -232,7 +262,7 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
       a.members = std::move(fields);
       places = std::move(reserved);
     }
-    if (!a.arguments.empty()) children(c, r, std::to_string(a.place), 1, a.children);
+    if (!a.arguments.empty() && depth < 2) children(c, r, path, depth + 1, a.children);
   }
   else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
   else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + where + " comes from"; return false; } a.form = Form::Value; }
