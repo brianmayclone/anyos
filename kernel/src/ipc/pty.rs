@@ -172,9 +172,14 @@ pub fn create_redirected(input_pipe: u32, output_pipe: u32, fd: u32) -> u32 {
 
 /// A terminal that only shows what is written, over a pipe that others write
 /// to as well: the errors of a program whose output goes to the next one. No
-/// program is in it, and it goes with the pipe.
+/// program is in it, and it goes with the pipe. Line ends stay as they are,
+/// like those of the output, and a shell can put the errors into a file.
 pub fn create_errors(output_pipe: u32) -> u32 {
-    add(0, output_pipe)
+    let id = add(0, output_pipe);
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id && id != 0) {
+        pty.termios.oflag &= !ONLCR;
+    }
+    id
 }
 
 /// Standard descriptors for a program in this terminal.

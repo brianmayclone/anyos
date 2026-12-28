@@ -19,6 +19,7 @@ use libshellcommon;
 use libterminal::*;
 
 mod closing;
+mod substitution;
 mod console;
 
 anyos_std::entry!(main);
@@ -2582,6 +2583,7 @@ impl Shell {
 
         // Parse output redirects
         let (line, mut redirect) = parse_redirects(&expanded_line, &self.cwd);
+        substitution::show_errors(buf);
         if let Err(path) = anyos_std::shell::open_redirect(&mut redirect) {
             buf.current_fg = COLOR_FG;
             buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
@@ -2596,6 +2598,7 @@ impl Shell {
 
         if let Some((key, val)) = anyos_std::shell::assignment(line.trim()) {
             anyos_std::env::set(&key, &val);
+            substitution::show_errors(buf);
             if let Some(captured) = buf.capture.take() {
                 if let Some(ref mut redir) = redirect {
                     write_redirect(redir, &captured);
@@ -2618,15 +2621,14 @@ impl Shell {
 
         let mut parts = line.splitn(2, ' ');
         let cmd = parts.next().unwrap_or("");
-        let raw_args = parts.next().unwrap_or("");
         // Commands of the shell itself end at once, also with "&" behind them.
-        let raw_args = match raw_args.strip_suffix('&') {
-            Some(rest) if !rest.ends_with('\\') => rest.trim_end(),
-            _ => raw_args,
-        };
+        let (cmd_line, background) = anyos_std::shell::split_background(&line);
 
-        // POSIX-style expansions: tilde (~) and glob (*, ?, [...])
-        let tokens = expand_args(raw_args, &self.cwd);
+        // POSIX-style expansions: tilde (~) and glob (*, ?, [...]). Once for
+        // the whole line, as `$(command)` runs here.
+        let mut tokens = anyos_std::shell::expand_line(cmd_line, &self.cwd);
+        let command = if tokens.is_empty() { String::new() } else { tokens.remove(0) };
+        substitution::show_errors(buf);
         let expanded_args_buf = tokens.join(" ");
         let args = expanded_args_buf.as_str();
 
@@ -2826,17 +2828,7 @@ impl Shell {
                     return (true, None, None);
                 }
 
-                // Check for background suffix: "cmd &"
-                let (cmd_line, background) = if line.ends_with(" &") || line.ends_with("\t&") {
-                    (&line[..line.len() - 2], true)
-                } else if line.ends_with('&') && line.len() > 1 {
-                    (&line[..line.len() - 1], true)
-                } else {
-                    (line.as_str(), false)
-                };
-
-                // Re-parse cmd and args from the (possibly trimmed) line
-                let (command, mut bg_tokens) = anyos_std::shell::expand_command(cmd_line, &self.cwd);
+                let mut bg_tokens = tokens;
                 let mut bg_cmd = command.as_str();
                 if bg_cmd.is_empty() {
                     // Only a variable without a value
@@ -3216,7 +3208,9 @@ impl Shell {
         input: Option<Vec<u8>>,
         buf: &mut TerminalBuffer,
     ) -> Option<ForegroundProcess> {
-        match anyos_std::shell::run_pipeline_err(line, &self.cwd, &mut self.pipe_counter, input) {
+        let started = anyos_std::shell::run_pipeline_err(line, &self.cwd, &mut self.pipe_counter, input);
+        substitution::show_errors(buf);
+        match started {
             Ok(r) => Some(ForegroundProcess {
                 filter_progress: false,
                 tid: r.last_tid,
@@ -3711,7 +3705,9 @@ impl libshellcommon::ScriptExecutor for TerminalScriptExecutor<'_> {
     }
 
     fn expand_words(&mut self, words: &str) -> Vec<String> {
-        expand_args(words, &self.shell.cwd)
+        let words = expand_args(words, &self.shell.cwd);
+        substitution::show_errors(self.buf);
+        words
     }
 
     fn error(&mut self, message: &str) {
@@ -6708,6 +6704,7 @@ fn main() {
         return;
     }
     anyos_std::i18n::init();
+    substitution::init();
 
     // Create a well-known keyboard pipe that pager programs (more, less) can
     // open by name to receive user keypresses even when their stdin is a pipe.

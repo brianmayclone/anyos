@@ -759,7 +759,15 @@ fn redraw_prompt_line(buf: &mut TerminalBuffer, shell: &libshellcommon::interpre
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
+/// Errors of commands in `$(command)`, shown once the line has started
+static mut SUBSTITUTION_ERRORS: Vec<u8> = Vec::new();
+
+fn substitution_errors() -> &'static mut Vec<u8> {
+    unsafe { &mut *core::ptr::addr_of_mut!(SUBSTITUTION_ERRORS) }
+}
+
 fn main() {
+    anyos_std::shell::on_substitution_errors(|errors| substitution_errors().extend_from_slice(errors));
     // Load environment from /System/env and collect aliases
     let alias_defs = libshellcommon::load_dotenv();
 
@@ -903,6 +911,7 @@ fn main() {
                         let mut out = BufOutput { buf: &mut buf };
                         shell.resume_pending_chain(&mut out, &mut app_builtins)
                     };
+                    buf.feed(&core::mem::take(substitution_errors()));
                     let mut chain_needs_fg = false;
                     for action in chain_actions {
                         match action {
@@ -1238,6 +1247,7 @@ fn main() {
                                     let mut out = BufOutput { buf: &mut buf };
                                     shell.execute(&mut out, &mut app_builtins)
                                 };
+                                buf.feed(&core::mem::take(substitution_errors()));
 
                                 // Handle clear_screen flag from builtins
                                 if app_builtins.clear_flag {

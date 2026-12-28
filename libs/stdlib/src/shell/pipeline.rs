@@ -13,6 +13,8 @@ pub struct PipelineResult {
     pub others: Vec<u32>,
     /// Display pipe ID: the output of the last process and the errors of all.
     pub display_pipe: u32,
+    /// The errors of all programs if they are kept apart, otherwise 0.
+    pub errors_pipe: u32,
     /// Intermediate pipe IDs (must be closed when the pipeline exits).
     pub extra_pipes: Vec<u32>,
     /// Input of the first command. Call `pump` while the pipeline runs.
@@ -112,6 +114,27 @@ pub fn run_pipeline_err(
     pipe_counter: &mut u32,
     input: Option<Vec<u8>>,
 ) -> Result<PipelineResult, PipelineError> {
+    start(line, cwd, pipe_counter, input, false)
+}
+
+/// Like [`run_pipeline`] for a shell whose own output and errors can go to
+/// different places. The caller reads and closes `errors_pipe` too.
+pub fn run_pipeline_apart(
+    line: &str,
+    cwd: &str,
+    pipe_counter: &mut u32,
+    input: Option<Vec<u8>>,
+) -> Option<PipelineResult> {
+    start(line, cwd, pipe_counter, input, true).ok()
+}
+
+fn start(
+    line: &str,
+    cwd: &str,
+    pipe_counter: &mut u32,
+    input: Option<Vec<u8>>,
+    apart: bool,
+) -> Result<PipelineResult, PipelineError> {
     let segments: Vec<&str> = split_pipe_segments(line);
     if segments.len() < 2 {
         return Err(PipelineError::Command(String::from("pipeline")));
@@ -137,6 +160,8 @@ pub fn run_pipeline_err(
     let first_stdin = input.pipe;
 
     let display_pipe = pipes[n - 1];
+    let errors_pipe = if apart { create_job_pipe() } else { 0 };
+    let shown = if apart { errors_pipe } else { display_pipe };
     let mut last_tid = 0u32;
     let mut others = Vec::new();
 
@@ -159,8 +184,8 @@ pub fn run_pipeline_err(
                 match redirect.as_mut().filter(|redirect| !redirect.errors) {
                     Some(redirect) => write_redirect(redirect, text),
                     None => {
-                        let shown = if outputs.output_shown { display_pipe } else { pipes[i] };
-                        ipc::pipe_write(shown, text.as_bytes());
+                        let target = if outputs.output_shown { shown } else { pipes[i] };
+                        ipc::pipe_write(target, text.as_bytes());
                     }
                 }
                 ipc::pipe_set_eof(pipes[i]);
@@ -184,12 +209,12 @@ pub fn run_pipeline_err(
         let (path, full_args) = program(path, full_args);
 
         let stdin_pipe = if i > 0 { pipes[i - 1] } else { first_stdin };
-        let stdout_pipe = if outputs.output_shown { display_pipe } else { pipes[i] };
+        let stdout_pipe = if outputs.output_shown { shown } else { pipes[i] };
 
         // Plain byte streams (no PTY): a PTY would echo the upstream data
         // back into this stage's output and translate "\n" to "\r\n".
         // The next command reads the output only, errors are for the user.
-        let errors = if i + 1 < n && !outputs.errors_on { display_pipe } else { 0 };
+        let errors = if (apart || i + 1 < n) && !outputs.errors_on { shown } else { 0 };
         let tid = match &mut redirect {
             Some(redirect) => spawn_into_files(&path, &full_args, stdout_pipe, stdin_pipe, true, redirect, errors),
             None if errors != 0 => process::spawn_stage(&path, &full_args, stdout_pipe, stdin_pipe, errors),
@@ -204,6 +229,7 @@ pub fn run_pipeline_err(
                 ipc::pipe_close(p);
             }
             ipc::pipe_close(first_stdin);
+            ipc::pipe_close(errors_pipe);
             return Err(PipelineError::Command(String::from(cmd)));
         }
         if stdout_pipe != pipes[i] {
@@ -221,6 +247,7 @@ pub fn run_pipeline_err(
             ipc::pipe_close(p);
         }
         ipc::pipe_close(first_stdin);
+        ipc::pipe_close(errors_pipe);
         return Err(PipelineError::Command(String::from("pipeline")));
     }
 
@@ -230,6 +257,7 @@ pub fn run_pipeline_err(
         last_tid,
         others,
         display_pipe,
+        errors_pipe,
         extra_pipes,
         input,
     })

@@ -82,3 +82,17 @@ fn quotes_keep_the_result_a_variable() {
     assert_eq!(words(r#""code $?" $? '$?' "\$?""#), "code 0|0|$?|$?");
     assert_eq!(words(r#""why?" "a*" "$x?""#), "why?|a*|?");
 }
+
+#[test]
+fn the_end_of_a_line_says_whether_it_runs_in_the_background() {
+    assert_eq!(shell::split_background("sleep 5 &"), ("sleep 5", true));
+    assert_eq!(shell::split_background("sleep 5&"), ("sleep 5", true));
+    assert_eq!(shell::split_background("echo a \\&"), ("echo a \\&", false));
+    assert_eq!(shell::split_background("&"), ("&", false));
+}
+
+#[test]
+fn a_pipeline_expands_its_words_later() {
+    assert_eq!(shell::expand_line("echo '$HOME' \"a b\"", "/"), ["echo", "$HOME", "a b"]);
+    assert_eq!(shell::expand_line("echo $(date) | cat", "/").join(" "), "echo $(date) | cat");
+}
