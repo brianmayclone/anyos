@@ -3,7 +3,7 @@
 // CF_TEXT, CF_OEMTEXT and CF_UNICODETEXT. Included by clipboard64.h.
 #pragma once
 enum { CF_ANSI = 1, CF_OEM = 7, CF_UNICODE = 13 };
-enum { CLIP_READ, CLIP_WRITE, CLIP_UNITS = 65536 };
+enum { CLIP_READ, CLIP_WRITE, CLIP_READ_FILES, CLIP_WRITE_FILES, CLIP_UNITS = 65536 };
 #ifdef _M_IX86
 static u32 WxeClipboardText(u32 write, void *text, u32 units) {
     return wxe_call(0x18c, write, (u32)text, units, 0);
