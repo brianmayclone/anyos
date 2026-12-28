@@ -131,6 +131,9 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @interface NSButtonCell (Drawing)
 - (void)drawBezelWithFrame:(NSRect)r inView:(nullable NSView *)v;
 @end
+@interface NSWindow (NSDefaultButton)
+@property (strong, nullable) NSButtonCell *defaultButtonCell;
+@end
 @interface NSControl (NSCells)
 @property (strong, nullable) NSFormatter *formatter;
 @property (strong, nullable) NSCell *cell;

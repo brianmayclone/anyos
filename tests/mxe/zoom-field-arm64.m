@@ -180,6 +180,165 @@ static int fieldLifetime(void) {
     return 0;
 }
 
+static BOOL awaitField(const char *marker, BOOL (^ready)(void)) {
+    puts(marker);
+    fflush(stdout);
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (!ready() && end.timeIntervalSinceNow > 0) {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate dateWithTimeIntervalSinceNow:.1] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+    return ready();
+}
+
+static int tabInput(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *number = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 70, 300, 30)];
+    NSTextField *name = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 20, 300, 30)];
+    [window.contentView addSubview:number];
+    [window.contentView addSubview:name];
+    number.formatter = [NSNumberFormatter new];
+    number.objectValue = @12;
+    name.stringValue = @"seed";
+    window.initialFirstResponder = number;
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (!awaitField("tab ready", ^BOOL{ return window.firstResponder == name; }) ||
+        ![number.objectValue isEqual:@42] || number.undoManager != window.undoManager) return 210;
+    if (!awaitField("tab reverse", ^BOOL{ return window.firstResponder == number; }) ||
+        ![name.stringValue isEqual:@"a"] || name.undoManager != window.undoManager) return 211;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass && !awaitField("tab again", ^BOOL{ return window.firstResponder == number; })) return 215;
+        if (!awaitField("tab invalid", ^BOOL{ return [number.stringValue isEqual:@"x"]; })) return 212;
+        NSUndoManager *editing = number.undoManager;
+        // The next character proves that desktop focus agrees with AppKit.
+        if (!awaitField("tab reject", ^BOOL{
+            return [number.stringValue isEqual:@"7"] || [name.stringValue isEqual:@"7"];
+        }) || window.firstResponder != number || ![name.stringValue isEqual:@"a"] ||
+            number.undoManager != editing || !editing.canUndo) return 213;
+        if (!awaitField("tab corrected", ^BOOL{ return window.firstResponder == name; }) ||
+            ![number.objectValue isEqual:@7] || editing.canUndo) return 214;
+    }
+    [window close];
+    return 0;
+}
+
+@interface FormTarget : NSObject
+@property NSInteger saves, cancels, submissions;
+@end
+@implementation FormTarget
+- (void)submit:(id)sender { self.submissions++; }
+- (void)save:(id)sender { self.saves++; }
+- (void)cancel:(id)sender { self.cancels++; }
+@end
+
+static int formInput(const char *mode) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 240)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextField *number = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 175, 320, 30)];
+    NSTextField *name = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 105, 320, 30)];
+    number.formatter = [NSNumberFormatter new];
+    number.objectValue = @12;
+    name.stringValue = @"seed";
+    NSTextField *disabled = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 140, 150, 30)];
+    NSTextField *hidden = [[NSTextField alloc] initWithFrame:NSMakeRect(190, 140, 150, 30)];
+    disabled.enabled = NO;
+    hidden.hidden = YES;
+    FormTarget *target = [FormTarget new];
+    NSButton *save = [NSButton buttonWithTitle:@"Save" target:target action:@selector(save:)];
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:target action:@selector(cancel:)];
+    save.frame = NSMakeRect(120, 35, 120, 30);
+    cancel.frame = NSMakeRect(245, 35, 100, 30);
+    BOOL local = !strcmp(mode, "form-local");
+    BOOL cell = local || !strcmp(mode, "form-cell");
+    BOOL nested = !strcmp(mode, "form-nested");
+    if (!cell) save.keyEquivalent = @"\r";
+    cancel.keyEquivalent = @"\033";
+    if (nested) {
+        NSView *upper = [[NSView alloc] initWithFrame:NSMakeRect(0, 100, 360, 140)];
+        NSView *lower = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 100)];
+        NSView *buttons = [[NSView alloc] initWithFrame:lower.bounds];
+        [window.contentView addSubview:upper];
+        [window.contentView addSubview:lower];
+        [lower addSubview:buttons];
+        for (NSView *v in @[number, name, disabled, hidden]) {
+            v.frame = NSOffsetRect(v.frame, 0, -100);
+            [upper addSubview:v];
+        }
+        [buttons addSubview:cancel];
+        [buttons addSubview:save];
+    } else {
+        for (NSView *v in @[number, disabled, hidden, name, save, cancel]) [window.contentView addSubview:v];
+    }
+    if (cell) window.defaultButtonCell = (NSButtonCell *)save.cell;
+    if (nested || !strcmp(mode, "form-order")) {
+        number.nextKeyView = disabled;
+        disabled.nextKeyView = hidden;
+        hidden.nextKeyView = save;
+        save.nextKeyView = name;
+        name.nextKeyView = cancel;
+        cancel.nextKeyView = number;
+    }
+    window.initialFirstResponder = number;
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 180, NSMidY(screen) + 148)];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (!strcmp(mode, "form-mouse")) {
+        if (!awaitField("form mouse", ^BOOL{ return [number.stringValue isEqual:@"x"]; })) return 220;
+        if (!awaitField("form reject", ^BOOL{ return [number.stringValue isEqual:@"8"] ||
+            [name.stringValue isEqual:@"8"]; }) || window.firstResponder != number ||
+            ![name.stringValue isEqual:@"seed"]) return 221;
+        if (!awaitField("form change", ^BOOL{ return [name.stringValue isEqual:@"n"]; }) ||
+            window.firstResponder != name || ![number.objectValue isEqual:@8]) return 222;
+        if (!awaitField("form previous", ^BOOL{ return [number.stringValue isEqual:@"x"]; })) return 223;
+        if (!awaitField("form block", ^BOOL{ return target.saves || [number.stringValue isEqual:@"7"]; }) ||
+            window.firstResponder != number || target.saves) return 224;
+        if (!awaitField("form click", ^BOOL{ return target.saves == 1; }) ||
+            window.firstResponder != save || ![number.objectValue isEqual:@7]) return 225;
+    } else if (nested || !strcmp(mode, "form-order")) {
+        if (!awaitField("form order", ^BOOL{ return window.firstResponder == save; })) return 226;
+        if (!awaitField("form space", ^BOOL{ return target.saves == 1; })) return 227;
+        if (!awaitField("form next", ^BOOL{ return window.firstResponder == name; })) return 228;
+        if (!awaitField("form back", ^BOOL{ return window.firstResponder == save; })) return 229;
+        if (!awaitField("form skip", ^BOOL{ return window.firstResponder == number; })) return 230;
+        if (nested) {
+            if (!awaitField("form last", ^BOOL{ return window.firstResponder == cancel; })) return 241;
+            if (!awaitField("form wrap", ^BOOL{ return window.firstResponder == number; })) return 242;
+        }
+    } else if (cell) {
+        if (window.defaultButtonCell != save.cell || ![save.keyEquivalent isEqual:@"\r"]) return 233;
+        number.target = target;
+        number.action = @selector(submit:);
+        if (local) submit(number, @"42");
+        else if (!awaitField("form own", ^BOOL{ return target.submissions == 1; })) return 234;
+        if (target.saves || target.submissions != 1 || ![number.objectValue isEqual:@42]) return 235;
+        number.action = NULL;
+        if (local) submit(number, @"7");
+        else if (!awaitField("form cell", ^BOOL{ return target.saves == 1; })) return 236;
+        if (target.saves != 1 || target.submissions != 1 || ![number.objectValue isEqual:@7]) return 237;
+        window.defaultButtonCell = (NSButtonCell *)cancel.cell;
+        if (save.keyEquivalent.length || ![cancel.keyEquivalent isEqual:@"\r"]) return 238;
+        if (local) submit(number, @"8");
+        else if (!awaitField("form swap", ^BOOL{ return target.cancels == 1; })) return 239;
+        window.defaultButtonCell = nil;
+        if (local) submit(number, @"8");
+        if (cancel.keyEquivalent.length || target.cancels != 1 || target.saves != 1 ||
+            target.submissions != 1 || ![number.objectValue isEqual:@8]) return 240;
+    } else {
+        if (!awaitField("form default", ^BOOL{ return target.saves == 1; }) ||
+            ![number.objectValue isEqual:@42]) return 231;
+        if (!awaitField("form cancel", ^BOOL{ return target.cancels == 1; }) ||
+            target.saves != 1) return 232;
+    }
+    [window close];
+    return 0;
+}
+
 static int zoom(void) {
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];
     NSView *page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
@@ -205,7 +364,9 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
         [NSApplication sharedApplication];
-        int result = !strcmp(argv[1], "field-lifetime") ? fieldLifetime() :
+        int result = !strncmp(argv[1], "form-", 5) ? formInput(argv[1]) :
+                     !strcmp(argv[1], "tab-input") ? tabInput() :
+                     !strcmp(argv[1], "field-lifetime") ? fieldLifetime() :
                      !strcmp(argv[1], "scroll-zoom") ? zoom() : amount(!strcmp(argv[1], "amount-input"));
         if (!result) printf("PASS %s\n", argv[1]);
         return result;

@@ -86,6 +86,7 @@ mod property {
     pub const SCROLL_Y: u32 = 21;
     /// Row times 256 plus column.
     pub const EDIT_CELL: u32 = 22;
+    pub const TAB_INDEX: u32 = 23;
     pub const TEXT: u32 = 1;
     pub const PLACEHOLDER: u32 = 2;
     pub const ITEMS: u32 = 3;
@@ -494,9 +495,13 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
     };
     match kind {
         ui::KIND_CANVAS | ui::KIND_VIEW | ui::KIND_LABEL | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER | ui::KIND_SPINNER | ui::KIND_PROGRESS_BAR => {}
-        ui::KIND_BUTTON => control.on_event(ui::EVENT_CLICK, used(action::CLICK)),
+        ui::KIND_BUTTON => {
+            control.on_event(ui::EVENT_FOCUS, used(action::FOCUS));
+            control.on_event(ui::EVENT_CLICK, used(action::CLICK));
+        }
         ui::KIND_ICON_BUTTON => {
             ui::IconButton::from_id(control.id()).set_centered(true);
+            control.on_event(ui::EVENT_FOCUS, used(action::FOCUS));
             control.on_event(ui::EVENT_CLICK, used(action::CLICK));
         }
         _ => {
@@ -606,6 +611,7 @@ fn set(p: &Part, what: u32, value: u32) {
         property::FONT_SIZE => c.set_font_size(value.clamp(6, 200)),
         property::FONT => c.set_font(value.min(4)),
         property::FOCUS => c.focus(),
+        property::TAB_INDEX => c.set_tab_index(value),
         property::FRONT => c.bring_to_front(),
         property::READ_ONLY if field => c.set_textfield_read_only(value != 0),
         property::READ_ONLY if p.kind == ui::KIND_TEXT_AREA => c.set_textarea_read_only(value != 0),

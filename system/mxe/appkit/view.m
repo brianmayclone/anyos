@@ -82,7 +82,42 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (void)rightMouseDown:(NSEvent *)e { NSMenu *m = [self menuForEvent:e]; if (m) [NSMenu popUpContextMenu:m withEvent:e forView:self]; else [super rightMouseDown:e]; }
 - (NSString *)toolTip { return _toolTip; } - (void)setToolTip:(NSString *)t { if (t != _toolTip) { [_toolTip release]; _toolTip = [t copy]; } control_text(self, TEXT_TOOLTIP, t); }
 - (NSString *)identifier { return _identifier; } - (void)setIdentifier:(NSString *)t { if (t != _identifier) { [_identifier release]; _identifier = [t copy]; } }
-- (NSView *)nextKeyView { return _nextKey; } - (void)setNextKeyView:(NSView *)v { _nextKey = v; }
+// The desktop handles Tab before delivering key events. A key loop may
+// alternate between controls in different branches of the same view tree.
+static void queue_key_order(NSView *root) {
+  if (!root) return;
+  while (root->_superview) root = root->_superview;
+  if (root->_orderKeys) return;
+  root->_orderKeys = YES;
+  redraw_later();
+}
+static void collect_keys(NSView *v, NSMutableArray *links) {
+  control_set(v, SET_TAB_INDEX, 0);
+  if ([v nextKeyView]) [links addObject:v];
+  for (NSView *child in v->_subviews) collect_keys(child, links);
+}
+static void key_order(NSView *root) {
+  root->_orderKeys = NO;
+  NSMutableArray *links = [NSMutableArray array];
+  collect_keys(root, links);
+  NSMutableSet *seen = [NSMutableSet set];
+  NSUInteger index = 1;
+  for (NSView *start in links) {
+    for (NSView *v = start; v && [v isDescendantOf:root] && ![seen containsObject:v]; v = [v nextKeyView]) {
+      [seen addObject:v];
+      // Containers keep the same parent rank so that their children can
+      // interleave. The desktop skips disabled and hidden controls.
+      if ([v isKindOfClass:[NSControl class]] || [v acceptsFirstResponder])
+        control_set(v, SET_TAB_INDEX, index++);
+    }
+  }
+}
+- (NSView *)nextKeyView { return _nextKey; }
+- (void)setNextKeyView:(NSView *)v {
+  if (_nextKey == v) return;
+  _nextKey = v;
+  if (_number) queue_key_order(_superview);
+}
 - (NSSize)intrinsicContentSize { return NSMakeSize(-1, -1); } - (NSSize)_plainFit { NSSize s = [self intrinsicContentSize]; return NSMakeSize(s.width < 0 ? _frame.size.width : s.width, s.height < 0 ? _frame.size.height : s.height); }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return NO; }
 
@@ -121,7 +156,7 @@ static void stretch(CGFloat *at, CGFloat *size, CGFloat old, CGFloat now, BOOL l
 - (void)resizeWithOldSuperviewSize:(NSSize)s { if (!_mask || !_translates) return; NSRect r = _frame; NSSize now = _superview->_bounds.size; stretch(&r.origin.x, &r.size.width, s.width, now.width, _mask & NSViewMinXMargin, (_mask & NSViewWidthSizable) != 0, (_mask & NSViewMaxXMargin) != 0); stretch(&r.origin.y, &r.size.height, s.height, now.height, (_mask & NSViewMinYMargin) != 0, (_mask & NSViewHeightSizable) != 0, (_mask & NSViewMaxYMargin) != 0); [self setFrame:r]; }
 - (void)layout { } - (BOOL)needsLayout { return _needsLayout; } - (void)setNeedsLayout:(BOOL)y { _needsLayout = y; if (y) redraw_later(); }
 - (void)layoutSubtreeIfNeeded { [self _settle]; [self _layout]; [self _settle]; }
-- (void)_layout { if (_needsLayout) { _needsLayout = NO; [self layout]; } if (_island) [self _settle]; for (NSView *v in [self subviews]) [v _layout]; if (_island) [self _settle]; }
+- (void)_layout { if (_orderKeys) key_order(self); if (_needsLayout) { _needsLayout = NO; [self layout]; } if (_island) [self _settle]; for (NSView *v in [self subviews]) [v _layout]; if (_island) [self _settle]; }
 static CGAffineTransform to_parent(NSView *v) { // from the coordinates of a view to those of the one above
   CGFloat kx = v->_bounds.size.width > 0 ? v->_frame.size.width / v->_bounds.size.width : 1, ky = v->_bounds.size.height > 0 ? v->_frame.size.height / v->_bounds.size.height : 1; BOOL up = v->_superview ? [v->_superview isFlipped] : NO; if ([v isFlipped] == up) return CGAffineTransformMake(kx, 0, 0, ky, v->_frame.origin.x - v->_bounds.origin.x * kx, v->_frame.origin.y - v->_bounds.origin.y * ky); return CGAffineTransformMake(kx, 0, 0, -ky, v->_frame.origin.x - v->_bounds.origin.x * kx, v->_frame.origin.y + v->_frame.size.height + v->_bounds.origin.y * ky);
 }
@@ -174,6 +209,7 @@ static void placed(NSView *v, int out[4]) { NSRect f = [v _seen]; NSView *p = v-
   // Mouse events come from a canvas as well, so views that want them get one too.
   static const char *mouse[] = {"mouseDown:", "mouseUp:", "mouseDragged:", "mouseMoved:", "rightMouseDown:", "scrollWheel:"}; [self layer]; BOOL wants = kind == KIND_VIEW && ([self _draws] || [self _fillsLayer] || (_layer && ![_layer _empty]) || _context || own(self, @selector(menuForEvent:), [NSView class])); for (int i = 0; i < 6 && kind == KIND_VIEW && !wants; i++) wants = own(self, sel_registerName(mouse[i]), [NSView class]);
   if (wants || _drawable) [self _needCanvas];
+  if (_nextKey) queue_key_order(_superview);
   _empty = [self _isEmpty]; if (_hidden || _empty) control_set(self, SET_VISIBLE, 0); if (_toolTip) control_text(self, TEXT_TOOLTIP, _toolTip); [self _describe]; if ([_window firstResponder] == self) control_set(self, SET_FOCUS, 1);
 }
 // The desktop removes everything inside together with a view.
