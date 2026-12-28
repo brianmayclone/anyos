@@ -903,7 +903,6 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
             handlers::deliver_pending_signal_default();
             return r;
         }
-        #[cfg(target_arch = "x86_64")]
         SYS_PROTECT_CODE => {
             let r = handlers::sys_protect_code(arg1_64, arg2_64, arg3_64 != 0);
             handlers::deliver_pending_signal_default();

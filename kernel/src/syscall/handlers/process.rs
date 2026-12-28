@@ -828,7 +828,6 @@ pub fn sys_munmap64(addr: u64, size: u64) -> u64 {
 /// sys_protect_code - Make pages from the high mmap region executable and
 /// read-only, or writable and not executable. Programs that generate machine
 /// code never need both at once.
-#[cfg(target_arch = "x86_64")]
 pub fn sys_protect_code(addr: u64, size: u64, execute: bool) -> u64 {
     use crate::memory::user_vmap::MMAP64_BASE;
     const LIMIT: u64 = 0x0000_4000_0000_0000;
