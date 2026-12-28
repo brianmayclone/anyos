@@ -466,6 +466,9 @@ An endless land with villages, weather and seasons, drawn through libgl
   to the name alone, and is kept in `names.txt` beside the world. `trust`,
   `distrust` and `stop` stay with the owner, and trusted players cannot send
   away or ban each other
+- Type `/give ` to see item names. Type part of a localized or English name
+  and press Tab to complete it. Without a player name the items go into your
+  inventory. The count defaults to one
 - The campaign with several players: one story for all, told by the host or a
   server. Everybody has talks and races of their own, answers count for all
 - New worlds have volcanoes and, deep below them, lakes of lava. A volcano

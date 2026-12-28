@@ -1105,6 +1105,27 @@ fn thing(name: &str) -> Option<block::Id> {
 }
 
 #[test]
+fn give_completes_inventory_names_before_the_count() {
+    use net::commands::fitting_items;
+    let german = |name| match name {
+        "Stone" => "Stein",
+        "Sandstone" => "Sandstein",
+        "Bucket" => "Eimer",
+        "Bucket of water" => "Eimer mit Wasser",
+        other => other,
+    };
+    assert_eq!(fitting_items("", german, 3), ["Grass", "Dirt", "Stein"]);
+    assert_eq!(fitting_items("  STEI", german, 1), ["Stein"]);
+    assert_eq!(fitting_items("stone", german, 1), ["Stone"]);
+    assert_eq!(fitting_items("eimer M", german, 10), ["Eimer mit Wasser"]);
+    assert_eq!(fitting_items("bucket of ", german, 10), ["Bucket of water"]);
+    assert_eq!(fitting_items("bucket  of   w", german, 10), ["Bucket of water"]);
+    assert_eq!(fitting_items("sand", german, 2), ["Sand", "Sandstein"]);
+    assert!(fitting_items("Stein 12", german, 10).is_empty());
+    assert!(fitting_items("Stein 12 Ada", german, 10).is_empty());
+}
+
+#[test]
 fn commands_are_understood() {
     use net::commands::*;
     use net::orders::Order as O;
@@ -1164,6 +1185,17 @@ fn commands_wait_for_somebody_who_may_allow_them() {
     g.guests[a].client.send(ToServer::Command("who".into()));
     g.run(5);
     assert_eq!(g.server.asked.len(), 2);
+}
+
+#[test]
+fn give_without_a_name_goes_to_the_player_in_solo_play() {
+    use net::commands::*;
+    let mut sim = Sim::new(World::new(1));
+    for (text, id, count) in [("give Stein ", block::STONE, 1), ("give Alte Kiste 12 ", block::BRICK, 12)] {
+        let host = Host { name: "Host", at: [5.5, 90.0, 5.5], lies: false };
+        let command = read(text, &thing).unwrap();
+        assert_eq!(carry_out(&command, net::server::HOST, Some(host), &mut sim, None).1, Some(Deed::Gets(id, count)));
+    }
 }
 
 #[test]
