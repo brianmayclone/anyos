@@ -339,6 +339,16 @@ The 10.29 s stereo AAC-LC file at 44.1 kHz started with two seconds of
 silence. Both channels contained the simulated tone in the next eight
 full seconds (1,000–1,002 Hz).
 
+For the name collision test we moved the original bundle aside and
+created a synthetic `Audio Recorder.app` with `id=org.example.other`
+and `exec=Other`. The file `Other` contained only a test marker.
+Reinstalling the same version with `axe install` created
+`Audio Recorder (com.dimowner.audiorecorder).app` with the expected
+package ID, version 2.6.0 and `exec=Launch`. The original name still
+held the synthetic entry with its metadata and marker intact. The
+recorder's app data marker also survived. We did not open either
+entry in this test.
+
 ### Recording decisions for installed apps
 
 Use a fresh installation from the release ISO. Record the ISO checksum,
