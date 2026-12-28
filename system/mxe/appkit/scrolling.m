@@ -51,8 +51,11 @@ static CGFloat needed(CGFloat from, CGFloat length, CGFloat at, CGFloat room) {
 }
 @end
 @implementation NSScrollView (NSScrollerLook)
-// The bars follow by themselves.
-- (void)reflectScrolledClipView:(NSClipView *)c {}
+- (void)reflectScrolledClipView:(NSClipView *)c {
+  if (c != [self contentView]) return;
+  [self verticalScroller];
+  [self horizontalScroller];
+}
 NUMBERED(NSInteger, scrollerKnobStyle, setScrollerKnobStyle, numberWithInteger, integerValue, 0)
 @end
 
