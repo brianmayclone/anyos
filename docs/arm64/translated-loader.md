@@ -247,3 +247,35 @@ stack guards, a handled guest fault, worker stop during wait, suspended
 creation and cleanup on failed attach. Compare a native ARM64 control
 process concurrently. Retain the two-TEB alternative if the native runtime
 cannot operate without Windows ARM64 TLS or unwinding.
+
+### Decided for the first version
+
+The second design is the one to build. These points are fixed:
+
+* **Fault delivery stays in the Windows layer.** The translator runs on
+  Linux with ordinary signals, so LXE needs no entry of its own.
+  `faults/arm64.rs::dispatch` uses the registered entry and the recovery
+  stack instead of the export of ntdll and the stack of the program.
+* **Native ARM64 programs and x86-64 keep their path.** Changes of shared
+  loader code are commits of their own, moves apart from new behavior.
+* **No loops.** A fault while the entry already runs, or a recovery stack
+  that is too small, ends the process with a clear message.
+* **Memory of the translator.** VirtualFree, VirtualProtect and
+  UnmapViewOfFile refuse it. VirtualQuery shows it as occupied. The module
+  list and Toolhelp do not show it. It avoids addresses that programs
+  without relocations need.
+* **Origin.** The native program comes only from the system folder and is
+  checked like every other system file. Without it the start of an AMD64
+  program still fails with error 216.
+* **Registration.** The kernel accepts the entry once, and only from this
+  native program. This prevents mistakes. It is no security boundary, as
+  everything runs in one process.
+* **Guard page of the guest stack** (0x319 and stack growth): measured at
+  the RSP of the guest, never at the native SP. Due with threads (2b).
+* **Stopping and ending single threads** goes through `x86_stop`. Until
+  then 0x318 refuses modes 0 and 3 for translated programs. Service 0x0002
+  only ends the calling thread. If it ever ends others, the same rule holds.
+
+Before the first foreign program: executable views of sections, one
+translator shared by all processes, a search of the generated code for X18
+and `svc`, and stopping and ending of threads.
