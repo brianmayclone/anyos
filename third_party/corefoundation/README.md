@@ -12,6 +12,7 @@ replace each other. These files were changed; most changes are marked with
 
 - `CFArray.c`, `CFData.c`, `CFNumber.c`, `CFString.c`, `CFRuntime.c`: classes and messages
 - `CFBundle.c`: finds the bundles of loaded frameworks
+- `CFBundle_Locale.c`: a program appears in the language of the user
 - `CFTimeZone.c`: zones from the data of ICU
 - `CFStringEncodings.c`: file names keep their accents composed
 - `CFLocaleKeys.c`: older names of constants

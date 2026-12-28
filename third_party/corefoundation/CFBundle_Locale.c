@@ -579,10 +579,16 @@ static void _CFBundleFlushUserLanguagesCache(void) {
 }
 
 CF_PRIVATE CFArrayRef _CFBundleCopyUserLanguages() {
+    // MXE: the language of the desktop, or the own one of a program. Read
+    // without the lock, as preferences may ask for the main bundle.
+    CFArrayRef preferencesArray = (CFArrayRef)CFPreferencesCopyAppValue(CFSTR("AppleLanguages"), kCFPreferencesCurrentApplication);
+    if (preferencesArray && (CFGetTypeID(preferencesArray) != CFArrayGetTypeID() || CFArrayGetCount(preferencesArray) == 0)) {
+        CFRelease(preferencesArray);
+        preferencesArray = NULL;
+    }
     os_unfair_lock_lock(&_CFBundleUserLanguagesLock);
     
     if (_CFBundleUserLanguages == NULL) {
-        CFArrayRef preferencesArray = NULL;
         if (__CFAppleLanguages) {
             CFDataRef data;
             CFIndex length = strlen((const char *)__CFAppleLanguages);
@@ -605,8 +611,8 @@ CF_PRIVATE CFArrayRef _CFBundleCopyUserLanguages() {
             CFRelease(_CFBundleUserLanguages);
             _CFBundleUserLanguages = NULL;
         }
-        if (preferencesArray) CFRelease(preferencesArray);
     }
+    if (preferencesArray) CFRelease(preferencesArray);
     
     
     CFArrayRef result = NULL;

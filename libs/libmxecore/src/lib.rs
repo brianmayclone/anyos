@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod catalog;
 pub mod documents;
 pub mod icon;
+pub mod language;
 pub mod shared;
 pub mod signature;
 

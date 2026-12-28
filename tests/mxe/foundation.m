@@ -447,10 +447,29 @@ static void small_dates(void) {
   BOOL thrown = NO; @try { [(id)d length]; } @catch (NSException *e) { thrown = [e.reason containsString:@"length"]; } CHECK(thrown); CHECK([d description].length > 10 && ([NSString stringWithFormat:@"%@", d]).length > 10);
 }
 
+/* An application with translations appears in the language of the desktop. */
+static void languages(const char *self) {
+  NSArray *all = @[@"af", @"de", @"en", @"en_GB", @"pt_BR", @"pt_PT", @"zh_CN", @"zh_TW"];
+  NSString *(^best)(NSString *) = ^(NSString *l) { return [NSBundle preferredLocalizationsFromArray:all forPreferences:@[l]].firstObject; };
+  CHECK(([best(@"de-CH") isEqual:@"de"] && [best(@"pt-BR") isEqual:@"pt_BR"] && [best(@"zh-TW") isEqual:@"zh_TW"] && [best(@"en-US") isEqual:@"en"]));
+  NSFileManager *files = [NSFileManager defaultManager]; NSString *app = [NSTemporaryDirectory() stringByAppendingPathComponent:@"Languages.app"], *program = [app stringByAppendingString:@"/Contents/MacOS/Languages"];
+  [files removeItemAtPath:app error:NULL]; for (NSString *l in all) CHECK(([files createDirectoryAtPath:[app stringByAppendingFormat:@"/Contents/Resources/%@.lproj", l] withIntermediateDirectories:YES attributes:nil error:NULL]));
+  CHECK(([files createDirectoryAtPath:[program stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL] && [files copyItemAtPath:@(self) toPath:program error:NULL]));
+  CHECK(([@{@"CFBundleIdentifier": @"org.example.Languages", @"CFBundleExecutable": @"Languages"} writeToFile:[app stringByAppendingString:@"/Contents/Info.plist"] atomically:YES]));
+  for (NSArray *pair in @[@[@"de_AT.UTF-8", @"de"], @[@"pt_BR.UTF-8", @"pt_BR"], @[@"en_US.UTF-8", @"en"], @[@"ja_JP.UTF-8", @"en"]]) {
+    NSTask *t = [NSTask new]; NSPipe *out = [NSPipe pipe]; NSMutableDictionary *e = [[NSProcessInfo processInfo].environment mutableCopy]; e[@"LANG"] = pair[0];
+    t.launchPath = program; t.arguments = @[@"language"]; t.environment = e; t.standardOutput = out; [t launch]; NSString *said = [[NSString alloc] initWithData:[out.fileHandleForReading readDataToEndOfFile] encoding:NSUTF8StringEncoding]; [t waitUntilExit];
+    CHECK(([said isEqual:pair[1]])); if (![said isEqual:pair[1]]) printf("%s: %s\n", [pair[0] UTF8String], said.UTF8String);
+  }
+  [files removeItemAtPath:app error:NULL];
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "echo")) return echo(argv);
+  if (argc == 2 && !strcmp(argv[1], "locale")) @autoreleasepool { printf("locale %s, %s first\n", [[NSLocale currentLocale].localeIdentifier UTF8String], [[NSLocale preferredLanguages].firstObject UTF8String]); return 0; }
+  if (argc == 2 && !strcmp(argv[1], "language")) @autoreleasepool { printf("%s", [[NSBundle mainBundle].preferredLocalizations.firstObject UTF8String]); return 0; }
   setvbuf(stdout, NULL, _IONBF, 0);
-  @autoreleasepool { small_dates(); strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); beats(); one_timer(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
+  @autoreleasepool { languages(argv[0]); puts("languages"); small_dates(); strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); beats(); one_timer(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
   { uint32_t old[1][2] = {{1, 0x000a0e00}}, far[1][2] = {{1, 0x00630000}}, two[2][2] = {{2, 0x00630000}, {1, 0x000b0000}}; CHECK(_availability_version_check(1, old) && !_availability_version_check(1, far) && _availability_version_check(2, two));
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; { NSError *bad = nil; CHECK([[NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"] error:&bad] isEqual:d] && !bad);
       CHECK(![NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@"/nothing/here"] error:&bad] && bad.code == 260); bad = nil; CHECK(![NSArray arrayWithContentsOfURL:[NSURL fileURLWithPath:@"/System/Library/CoreServices/SystemVersion.plist"] error:&bad] && bad); }
