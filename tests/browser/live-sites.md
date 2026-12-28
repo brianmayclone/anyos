@@ -64,3 +64,13 @@ changes. These were signed-out checks in QEMU.
 | #2523 window checks | Passed again on two local ports, including opening the child and navigating the parent in one click, reloading the parent and receiving the child's reply. The earlier loopback result applies to the 0.5 guest. |
 | #2524 SVG rendering | The main page, a same-origin frame and a frame on a second port each showed four blue circles and hid three. After a class change each showed one blue circle in the second row. Pixel samples matched in all three documents. |
 | #2524 public test widget | The black dots disappeared and the wordmark was legible. The ready and success callbacks fired. The image after 24 seconds still showed a green ring, with no clear success label. This test used the public test key and does not establish that a real challenge works. |
+
+For the #2524 comparison, each Surf build ran in both light and dark mode
+on a fresh overlay of the same anyOS 0.6.7900 image. The local pages
+matched byte for byte. The public test widget loaded its script live.
+Both builds drew the main page correctly in both themes.
+
+| Surf bundle | Same-origin frame and frame on a different port | Public test widget after 24 seconds |
+| --- | --- | --- |
+| 0.5.5414 with #2523 | One blue and six black circles. Two black circles remained in the second row after the class change. | Black dots covered part of the widget in both themes. Both callbacks fired. |
+| 0.6.7874 with #2524 | Four blue circles. Only the second circle in the second row remained visible and was blue. | No black dots in either theme. Both callbacks fired, but a green ring remained. |
