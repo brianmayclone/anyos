@@ -295,6 +295,7 @@ def main():
     args = parser.parse_args()
     os.umask(0o022)  # The same rights in every checkout.
     import build_a64  # which needs this module
+    import axe_start_image
     import build_axe_lavapipe as lavapipe
     import build_axe_services as services
     args.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -376,6 +377,7 @@ def main():
         listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK, *lavapipe.SOURCES, *services.SOURCES))
                           + f"dynarmic\t{build_a64.DYNARMIC[1]}\t{build_a64.DYNARMIC[0]}\n"
                           + "\t".join((build_a64.BOOST[0], build_a64.BOOST[2], build_a64.BOOST[1])) + "\n" + mark)
+    axe_start_image.check(dest / "tree/system/framework/x86_64")
     print(f"AXE: {sum(1 for p in dest.rglob('*') if p.is_file())} files ready", flush=True)
 
 
