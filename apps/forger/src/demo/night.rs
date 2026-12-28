@@ -1,7 +1,7 @@
 //! Two players share a night: the guest lies down first and gets up again,
 //! then the host lies and waits, and with the second one the night passes.
 
-use super::{Demo, Scene};
+use super::{Demo, Scene, FORGER};
 use crate::block;
 use crate::net::client::{Client, News};
 use crate::net::protocol::ToServer;
@@ -9,8 +9,6 @@ use crate::net::visit::{Came, Visit};
 use crate::sim::Sim;
 use crate::state::GameState;
 use crate::world::World;
-
-const FORGER: &str = "/Applications/Forger.app/Forger";
 
 /// A room with two beds, and somebody who comes for the night.
 pub fn night(s: &mut GameState) -> Demo {

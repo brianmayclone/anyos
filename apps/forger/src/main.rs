@@ -273,7 +273,7 @@ fn main() {
         return;
     }
     if opts.split_whitespace().any(|arg| arg == "--outage") {
-        anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --outage-watch");
+        anyos_std::process::spawn_here(demo::FORGER, "Forger --outage-watch");
         anyos_std::process::sleep(2500);
     }
     // --crowd=12 --join=127.0.0.1 --password=...: a server full of guests.
@@ -296,7 +296,7 @@ fn main() {
         }
         // --visitors: three guests who keep trying to come in.
         if opts.split_whitespace().any(|arg| arg == "--visitors") {
-            anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --crowd-watch=3");
+            anyos_std::process::spawn_here(demo::FORGER, "Forger --crowd-watch=3");
         }
         if opts.split_whitespace().any(|arg| arg == "--together") {
             demo::together::begin();
