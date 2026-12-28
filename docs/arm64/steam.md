@@ -318,62 +318,6 @@ backing for two views and fex.patch fixes their spacing at 128 MiB.
 Disable translation when this contract cannot be met. No ability to
 create executable section views is assumed here.
 
-#### Linux host archive evidence
-
-scripts/build_x86run.py 84–93 combines adapter and host objects and the
-static dependencies with ar -M. Inspected local ARM64 archive SHA-256
-`26753c338cb6ba672dc40a86218e511bc3409e2070d3ac3c93118f7cb2e1d184`.
-Its 166 members reference 1,512 distinct undefined names before resolving
-members against each other. Subtracting globally defined names leaves
-194. A relocatable link retaining all 11 public x86_ functions leaves
-170 undefined names. The four unresolved softfloat_* names from the
-archive scan disappear in this second check. Neither count is a final
-executable link result.
-
-```sh
-export LC_ALL=C
-llvm-ar t libx86run.a | wc -l
-llvm-nm -uj libx86run.a | sed '/:$/d;/^$/d' | sort -u > undef
-llvm-nm -gj --defined-only libx86run.a | sort -u > defs
-comm -23 undef defs > external
-ld.lld -r --gc-sections $(awk '/^x86_/ {print "-u " $1}' defs) libx86run.a -o used.o
-llvm-nm -uj used.o | sort -u | llvm-cxxfilt
-```
-
-Examples surviving the partial link include mmap, mremap, madvise,
-memfd_create, ftruncate, mprotect, munmap, __clear_cache, pthread_mutex_lock,
-pthread_rwlock_rdlock, std::condition_variable::wait, both std::chrono
-clocks, gettid, __errno_location, getcpu, uname, prctl, syscall, openat,
-pread, pwrite, flock, stderr, fwrite, _setjmp and _longjmp. The C++ ABI
-also needs exception and RTTI support, allocation, locales, strings,
-streams, compiler atomics and unwinding. Trace remaining file and system
-calls to their call sites before deciding which optional features to omit.
-The host target explicitly includes range-v3 headers in CMakeLists.txt.
-
-#### ARM64 WXE name comparison
-
-Compared the 170 partial-link references above with the named exports
-of 30 ARM64 DLLs from the local comdlg32 trial build based on 67f7de9d2.
-Excluded the five wxe-* fixtures. There are 22 exact names and 148
-absences. This is a spelling check across DLLs. It cannot establish
-calling convention, data layout or object format compatibility. In
-particular, avoid passing a Linux FILE pointer to a Windows CRT.
-
-| Group | Exact matches | Missing names |
-| --- | --- | --- |
-| C runtime, allocation and math | abort, atan2, calloc, cos, exp2, fmod, free, log2, malloc, memchr, memcpy, memmove, memset, realloc, remainder, sin, strcmp, strlen, tan | __isoc23_strtoll, __isoc23_strtoull, aligned_alloc, bcmp, malloc_usable_size, memalign, posix_memalign, sincos, valloc |
-| Files, paths and diagnostics | fflush, fputc, fwrite | __overflow, access, close, fflush_unlocked, flock, flockfile, fstat, ftruncate, funlockfile, getdents64, lseek, mkdir, open, openat, pread, pwrite, stat, stderr, stdout, unlinkat, write |
-| Address space and publication | None | __clear_cache, madvise, memfd_create, mmap, mprotect, mremap, munmap |
-| Threading and host queries | None | __errno_location, __libc_single_threaded, getcpu, getpid, gettid, nanosleep, prctl, pthread_mutex_lock, pthread_mutex_unlock, pthread_rwlock_rdlock, pthread_rwlock_unlock, pthread_rwlock_wrlock, syscall, uname |
-| Compiler, unwinding and jumps | None | _Unwind_Resume, __aarch64_cas16_acq_rel, __aarch64_cas1_acq_rel, __aarch64_cas4_acq_rel, __aarch64_cas8_acq_rel, __aarch64_ldadd4_acq_rel, __aarch64_ldadd8_acq_rel, __aarch64_ldadd8_relax, __aarch64_swp4_acq_rel, __cxa_allocate_exception, __cxa_atexit, __cxa_begin_catch, __cxa_end_catch, __cxa_free_exception, __cxa_pure_virtual, __cxa_throw, __dso_handle, __dynamic_cast, __netf2, __trunctfsf2, __udivti3, __unordtf2, _longjmp, _setjmp |
-| C++ ABI | None | All 73 mangled names beginning with `_Z` (see the partial-link command above) |
-
-Use native services for the host table below. WXE sections fail the
-executable-view requirement in this revision. Without a verified host
-provider, keep translation disabled on this WXE path. The Linux proof
-can continue separately. An anyOS result on the Linux ABI does not
-demonstrate support in the Windows section API.
-
 #### Code memory under Windows
 
 The main branch adds views of sections that can be executed. Two separate
@@ -403,85 +347,29 @@ The adapter for WXE makes these calls, in this order:
 Small helpers of 16 KiB are private memory. They are written once, before
 `VirtualProtect(PAGE_EXECUTE_READ)`.
 
-#### LLVM libc++ host service mapping
+#### One block for all hosts
 
-The separate local LLVM libc++ inventory (174 names in fex/bare/need.txt,
-28 December) includes locale, wide text and condition variables. Keep it
-separate from the 170-name GNU link above. The Windows calls below are
-candidate backends. The local ARM64 kernel32 export list includes the
-thread, lock, time, conversion and virtual memory calls below. Each
-adapter still needs tests for the specified semantics.
+The translator is one block of ARM64 code, `x86run.elf`, with its own C and
+C++ runtime. It is the same for WXE, LXE and MXE and asks its host for
+everything through the table in
+[x86run_system.h](../../libs/libx86run/include/x86run_system.h).
 
-| Input family | Proposed mapping and limits |
-| --- | --- |
-| pthread_self, gettid, getpid, pthread_join, pthread_detach | Give each native worker a durable record with GetCurrentThreadId and a real handle. GetCurrentProcessId identifies the process. WaitForSingleObject joins, then read the pointer-sized result from the record. CloseHandle exactly once on join or detach. Keep detached records alive through exit. |
-| pthread_key_create, pthread_getspecific, pthread_setspecific, __errno_location | Use FlsAlloc, FlsGetValue and FlsSetValue for worker state with explicit destructor passes at thread exit. Reserve a separate errno slot. Check fiber switching before relying on FLS for thread identity. |
-| pthread_mutex*, pthread_rwlock* | Use exclusive SRW locks for normal mutexes, critical sections for recursive ones. Validate mutex attributes and try-lock errors. Track shared or exclusive acquisition per owner because pthread_rwlock_unlock omits the mode required by ReleaseSRWLockShared or ReleaseSRWLockExclusive. Account for repeated read locks. |
-| pthread_cond_* | InitializeConditionVariable, SleepConditionVariableSRW or SleepConditionVariableCS with matching mutex, WakeConditionVariable and WakeAllConditionVariable. Convert absolute deadlines to remaining milliseconds rounded up, recheck after wakes, and reject destruction while busy. |
-| clock_gettime, nanosleep | QueryPerformanceCounter and QueryPerformanceFrequency for monotonic time. GetSystemTimePreciseAsFileTime for realtime with epoch conversion. Use a relative waitable timer for sleep. Verify clock rate on multiple cores and report unsupported interruption semantics. |
-| mmap, munmap, mprotect, __clear_cache | VirtualAlloc, VirtualFree, VirtualProtect and FlushInstructionCache for private code. Track reservation bases and subranges. Treat memfd_create plus shared aliases as a separate section requirement. Do not silently substitute private copies. Defer mremap and madvise until their flags are known. |
-| malloc family, aligned_alloc, memalign, posix_memalign, valloc, malloc_usable_size | Use one allocator with alignment metadata and checked arithmetic. Preserve the underlying HeapAlloc pointer for HeapSize and HeapFree. Never pass an adjusted address to HeapReAlloc. |
-| mbr*, mbs*, mbtowc, wcr*, wcsnrtombs, btowc, wctob | Keep per-stream partial sequences. Use MultiByteToWideChar and WideCharToMultiByte for complete UTF-8 input and explicitly convert UTF-16 surrogate pairs to Linux 32-bit wide characters. Test invalid and incomplete sequences separately. |
-| locale*, *locale, *_l, cat*, str*, wcs*, wmem*, ctype, printf and scanf families | Start with the C locale and private thread-local locale objects. Keep collation, classification, numeric parsing, wide formats and variadic decoding in the source ABI. Reject unsupported locales. Do not pass an ELF va_list to Windows. |
-| open*, stat family, directory, file and stdio operations | Maintain a descriptor table over CreateFileW, ReadFile, WriteFile and CloseHandle. Preserve positional I/O offsets and directory-relative resolution. Keep FILE, stdout and stderr inside the source runtime. Defer flock until cross-handle semantics are verified. |
-| sysconf, getrlimit, uname, prctl, syscall, dladdr, dl_iterate_phdr | Expose only reviewed host queries. Inventory operation numbers first. PE modules cannot stand in for ELF program headers. |
-| Math, memory primitives, compiler helpers, __cxa_atexit, jumps and abort | Link matching target runtime routines. Keep binary128 helpers and jump buffers private to the producing ABI. Run shutdown callbacks before releasing the runtime. |
+* The block has no system call and uses neither X18 nor TPIDR_EL0. The build
+  looks for them in the finished code and fails if there is one.
+* C++ comes from LLVM, C functions from musl and helpers for arithmetic from
+  compiler-rt. Memory, locks, printing and time are our own files in `runtime`.
+* The names of its functions stay in `x86run.symbols` with the same build ID.
+* Without memory it prints a message and ends the program.
+* A thread that somebody wants to end is stopped with `x86_stop` first. It
+  ends outside of the block, where it holds no lock of the translator.
+* `x86_fault` returns `X86_BROKEN` if the block itself failed.
 
-#### Proposed C boundary
+`tests/compat/x86run-arm64` marks X18 and looks at it in every function the
+translator calls, in the fault handler and after it returned.
 
-Keep on_call and executable in x86_config. Supply a separate versioned
-host table at process creation. The owner keeps it alive until the last
-thread exits. Status returns use zero for success and a defined host error
-otherwise. The host supplies page size, feature bits and timing units in
-a versioned capability structure. The following declarations are design
-notes only.
-
-```c
-struct x86_host_caps;
-struct x86_host_ops {
-    uint32_t version, bytes;
-    void *user;
-    int (*map)(void *, size_t, unsigned, void **);
-    int (*protect)(void *, void *, size_t, unsigned);
-    int (*unmap)(void *, void *, size_t);
-    int (*code_pair)(void *, size_t, size_t, void **rx, void **rw);
-    void (*release_pair)(void *, void *rx, void *rw, size_t);
-    int (*publish)(void *, void *rx, void *rw, size_t);
-    int (*wait32)(void *, uint32_t *, uint32_t expected, uint64_t deadline_ns);
-    void (*wake32)(void *, uint32_t *, unsigned count);
-    void *(*thread_get)(void *);
-    int (*thread_set)(void *, void *);
-    uint64_t (*clock_ns)(void *, unsigned which);
-    void (*log_bytes)(void *, unsigned level, const char *, size_t);
-    int (*features)(void *, struct x86_host_caps *);
-};
-```
-
-Use host-local atomics and locks. Wait only while the value still matches,
-rechecking on wake or interruption. Use monotonic deadlines. Keep the
-host thread slot distinct from guest TLS. The existing x86_fault entry
-remains the caller's fault interface. No C++ exception crosses the C ABI.
-
-| Service | WXE native ARM64 | LXE native ARM64 | MXE native ARM64 host |
-| --- | --- | --- | --- |
-| Ordinary pages | NtAllocateVirtualMemory, NtProtectVirtualMemory, NtFreeVirtualMemory | mmap, mprotect, munmap | Host libc mapping functions with MXE address tracking |
-| Paired code and publication | Section views blocked as above. Require verified instruction synchronization. | Check memfd_create, ftruncate and shared mappings on the target, then cache synchronization | Verify the same Linux host contract in the MXE process. Guest Mach mappings remain separate. |
-| Lock wait and wake | WaitOnAddress and WakeByAddressSingle/All | pthreads and futex | Host pthreads and futex |
-| Thread data | TlsAlloc, TlsGetValue, TlsSetValue | Host TLS or pthread keys | Native runtime TLS independent of Mach thread data |
-| Time and diagnostics | QueryPerformanceCounter with frequency conversion, native diagnostic sink | clock_gettime and stderr | Host clock and MXE logger |
-| Host capabilities | GetSystemInfo and validated ARM64 feature queries | Native CPU features and page-size query | Native ARM64 capabilities before guest feature translation |
-
-The inspected Linux archive references glibc-specific symbols such as
-__isoc23_strtoll and __libc_single_threaded and GNU libstdc++ symbols
-including std::__cxx11. Use a matching ARM64 GNU C/C++ toolchain for
-the LXE proof. [build-mxe-guest.py](../../scripts/arm64/build-mxe-guest.py)
-builds a static aarch64-unknown-linux-gnu MXE host. Test static host
-libstdc++, compiler runtime and unwinder with that libc, independently
-of Darwin libc++. For WXE, a native ARM64 PE rebuild needs a compatible
-host CRT, C++ library, ABI and unwind implementation. Evaluate a matched
-libc++ and libc++abi port with the native CRT. No such link is established.
-Guest AMD64 ucrtbase and msvcp cannot supply native ARM64 dependencies.
-The callback table alone cannot replace compiler runtime or libc symbols.
+Open: programs do not share the pages of the block yet, since the loader
+copies it. WXE and MXE need a table and a loader of their own. The generated
+code is not searched for X18, the tests only notice a change of it.
 
 ### Stage 2a — AMD64 console program on ARM64
 
@@ -531,7 +419,19 @@ In [wxedll.rs](../../libs/libwxecore/src/wxedll.rs), append_syscall moves
 RCX into R10, puts the WXE number in EAX and emits x64 SYSCALL (0F 05).
 Handle that instruction as a guest service event. The number space is
 specific to anyOS WXE. Low NT services and private 0x02xx services both
-occur here. Validate each supported service and its arguments explicitly.
+occur here.
+
+All services go through one kernel call for translated programs. It gets a
+pointer to the guest registers RAX, R10, RDX, R8, R9 and RSP. The kernel
+copies them, builds the registers its services know from x86-64, and uses the
+common table. There is no second list of services. The kernel trusts these
+values no more than those of a program on x86-64.
+
+* Arguments from the fifth on lie at RSP + 40. `arm64::argument` reads those
+  of native programs from X4 to X7 and SP, so it has to know the kind of call.
+* The process has to report itself as AMD64. `PROCESSOR` is fixed today.
+* Threads, CONTEXT, exceptions, NtContinue and the entry of the library
+  need code of their own, since they replace registers of the translator.
 
 * Synchronous WriteFile uses 0x02ba. R10 holds the handle, RDX the buffer,
   R8D the length, R9 the writable DWORD count pointer and guest
@@ -544,13 +444,8 @@ occur here. Validate each supported service and its arguments explicitly.
 * exit_process_stub selects NtTerminateProcess (0x0001), with the current
   process pseudo-handle in R10 and status in EDX. A successful exit ends
   the process. Include cleanup calls in the observed service trace.
-* Marshal approved events through the native WXE ABI. X8 selects the
-  service and X0–X7 hold arguments one through eight. For a synchronous
-  write, X4 must come from the checked guest stack slot. Preserve the
-  native stack and X18. Return the result to guest RAX, with guest
-  continuation state and last error synchronized. See the
-  [native ABI](../arm64-wxe-abi.md) and
-  [ARM64 dispatcher](../../kernel/src/syscall/windows/arm64.rs).
+* Return the result to guest RAX. X18 of the host thread and the GS base of
+  the guest both point to the thread environment block.
 
 #### Loader decisions to review
 
@@ -627,10 +522,8 @@ before TID reuse and destroy the process after the last thread exits.
    [faults/x86.rs](../../kernel/src/syscall/windows/faults/x86.rs)
    describe and prepare as the reference. For vector 14 report
    0xc0000005 with access kind (read 0, write 1, execute 8) and the
-   failing guest address. At e657b3d30, fault.cpp sets event.error to
-   zero for access faults. Preserve the access kind separately from
-   the host fault before leaving the handler. A blanket read diagnosis
-   would misreport writes. Keep host_pc out of the guest record.
+   failing guest address. `event.error` has the bits of an x86 page
+   fault. Keep host_pc out of the guest record.
 3. For INT3 report 0x80000003 at the breakpoint instruction. The native
    x86 path subtracts one from a post-INT3 RIP. First test the saved RIP
    of a known one-byte breakpoint. The existing host.c INT3 test at
