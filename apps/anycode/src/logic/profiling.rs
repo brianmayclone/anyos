@@ -90,7 +90,8 @@ pub fn run(program: &str, arguments: &str, memory: bool) {
     } else {
         None
     };
-    let recording = format!("{}/anycode-{}.profile", s.config.temp_dir.trim_end_matches('/'), process::getpid());
+    let Some(folder) = super::temp_folder::ask() else { return };
+    let recording = format!("{folder}/anycode-{}.profile", process::getpid());
     let kind = match (&project.driver, &project.app) {
         (Some(_), _) => Kind::Driver,
         (_, Some(_)) => Kind::Native,

@@ -16,7 +16,9 @@ use super::{
 
 pub fn new_text_file() {
     let s = app();
-    let (_idx, ref p) = s.file_mgr.add_untitled(&s.config.temp_dir);
+    // Only a name: the text is not written before the user chooses a place.
+    let folder = crate::logic::temp_folder::get().or_else(anyos_std::user_dirs::home).unwrap_or_default();
+    let (_idx, ref p) = s.file_mgr.add_untitled(&folder);
     s.editor_view.create_editor(p, None, &s.config);
     let count = s.file_mgr.count();
     s.editor_view.set_active(count - 1);

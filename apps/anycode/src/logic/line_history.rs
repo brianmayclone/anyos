@@ -104,7 +104,8 @@ pub fn open_commit() {
 pub fn commit_arrived(output: &str, bad: bool) {
     let s = app();
     let id = core::mem::take(&mut s.git_argument);
-    let file = path::join(&s.config.temp_dir, &format!("{}.diff", id.get(..8).unwrap_or("commit")));
+    let Some(folder) = super::temp_folder::ask() else { return };
+    let file = path::join(&folder, &format!("{}.diff", id.get(..8).unwrap_or("commit")));
     if bad || !file_manager::write_file(&file, output.as_bytes()) {
         return s.status.set_analysis_status(t("Git could not do this."));
     }

@@ -368,7 +368,7 @@ fn handle(kind: Kind, event: Event) {
             let text = result.ok().and_then(|r| r.as_str().map(String::from)).filter(|t| !t.is_empty());
             match text.map_or(Ok(None), |text| super::java_library::store(&context.path, &text)) {
                 Ok(Some(file)) => open_at(&file, context.position),
-                Err(()) => s.status.set_analysis_status(t("There is no safe place for temporary files. Restart the computer.")),
+                Err(()) => super::temp_folder::say_unsafe(),
                 Ok(None) => s.status.set_analysis_status(t("Nothing found")),
             }
         }
