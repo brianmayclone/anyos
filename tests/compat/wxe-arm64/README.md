@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 35 DLLs (including five fixtures) and 63 freestanding PE32+ tests.
+The first command builds 35 DLLs (including five fixtures) and 64 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -18,7 +18,7 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
-Run each EXE as a separate process. Skip wxe-loopback.exe outside real.py. Expect **42** unless the table
+Run each EXE as a separate process. Use real.py for wxe-loopback.exe and image.py --file-dialogs for wxe-pickers.exe. Expect **42** unless the table
 specifies another exit code. The shared Windows probes return zero on success
 and a source line number on failure. For the window probe start
 the compositor and install a matching ARM64 /System/bin/wxeui and
@@ -72,6 +72,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-refused.exe | Expect STATUS_DLL_INIT_FAILED before entry |
 | wxe-calls.exe | Stack arguments, invalid addresses and unknown service numbers |
 | wxe-traps.exe | ARM64 assertion and division exception dispatch |
+| wxe-pickers.exe | Select an existing file and supply a new name in the desktop file dialogs |
 | wxe-unaligned.exe | Optional STLR/LDAPR round trips at offsets 14 and 62. Exit 77 skips CPUs without RCpc. Exit 78 indicates alignment faults under this CPU and OS combination. Require 42 when unaligned RCpc is supported. |
 | wxe-ntdll.exe | Native termination |
 | wxe-threads.exe | Thread return, TEB and handle lifetime |
@@ -164,7 +165,16 @@ The test checks dimensions, STM_GETIMAGE and STM_GETICON, rejects the
 wrong image type and verifies bitmap release when the dialog closes.
 The COMDLG32 cases check null open and save requests and their error
 code for both encodings. Hooks accept the color and font dialogs at
-initialization. Manual file selection and font interaction remain untested.
+initialization. Use the following separate run to drive the native file pickers.
+
+```sh
+python3 -B tests/compat/wxe-arm64/image.py --file-dialogs
+```
+
+The guest opens input.txt from a private test folder. Save As receives
+the name output without an extension. The probe checks the returned
+paths, titles, offsets and default extension. It never writes the chosen
+file. Interactive font editing remains untested.
 
 The GDI+ probe compares every pixel of a filled rectangle and a line,
 including the untouched row padding. Text rendering must put ink near
