@@ -274,12 +274,16 @@ def amount_input(guest):
     time.sleep(.2)
     guest.send("mouse_button 0")
     time.sleep(.3)
-    for key in ("x", "ret", "ctrl-a", "4", "2", "ret"):
+    for key in ("ctrl-a", "x", "ret", "ctrl-a", "4", "2", "ret"):
         guest.key(key)
         time.sleep(.25)
+    guest.wait(b"amount undo", 15)
+    guest.key("ctrl-y")
+    guest.wait(b"amount redo", 15)
+    guest.key("ctrl-shift-y")
     if b"PASS amount-input" not in guest.wait(guest.done, 20):
         raise RuntimeError("formatted numeric field did not submit exactly once")
-    print("PASS guest zoom geometry and numeric text field", flush=True)
+    print("PASS guest zoom geometry, numeric text field, undo and redo", flush=True)
 
 
 def large_input(guest):
