@@ -307,6 +307,105 @@ together. Reject mismatches and unsupported mixed images before mapping.
   image header. Keep inherited handles, working directory, environment,
   pipe lifetimes and wait status consistent across changes of architecture.
 
+### Host services for libx86run
+
+**Open prerequisite for WXE.** At d9818d509 the section implementation
+keeps all views non-executable. See [sections.rs](../../kernel/src/syscall/windows/sections.rs)
+428–459, 488–497 and 613. The ARM64 DLLs expose CreateFileMappingW and
+MapViewOfFileEx, but those names alone cannot satisfy the paired code
+mapping contract. At e657b3d30, libx86run/src/memory.cpp requires shared
+backing for two views and fex.patch fixes their spacing at 128 MiB.
+Disable translation when this contract cannot be met. No ability to
+create executable section views is assumed here.
+
+#### Linux host archive evidence
+
+scripts/build_x86run.py 84–93 combines adapter and host objects and the
+static dependencies with ar -M. Inspected local ARM64 archive SHA-256
+`26753c338cb6ba672dc40a86218e511bc3409e2070d3ac3c93118f7cb2e1d184`.
+Its 166 members reference 1,512 distinct undefined names before resolving
+members against each other. Subtracting globally defined names leaves
+194. A relocatable link retaining all 11 public x86_ functions leaves
+170 undefined names. The four unresolved softfloat_* names from the
+archive scan disappear in this second check. Neither count is a final
+executable link result.
+
+```sh
+export LC_ALL=C
+llvm-ar t libx86run.a | wc -l
+llvm-nm -uj libx86run.a | sed '/:$/d;/^$/d' | sort -u > undef
+llvm-nm -gj --defined-only libx86run.a | sort -u > defs
+comm -23 undef defs > external
+ld.lld -r --gc-sections $(awk '/^x86_/ {print "-u " $1}' defs) libx86run.a -o used.o
+llvm-nm -uj used.o | sort -u | llvm-cxxfilt
+```
+
+Examples surviving the partial link include mmap, mremap, madvise,
+memfd_create, ftruncate, mprotect, munmap, __clear_cache, pthread_mutex_lock,
+pthread_rwlock_rdlock, std::condition_variable::wait, both std::chrono
+clocks, gettid, __errno_location, getcpu, uname, prctl, syscall, openat,
+pread, pwrite, flock, stderr, fwrite, _setjmp and _longjmp. The C++ ABI
+also needs exception and RTTI support, allocation, locales, strings,
+streams, compiler atomics and unwinding. Trace remaining file and system
+calls to their call sites before deciding which optional features to omit.
+The host target explicitly includes range-v3 headers in CMakeLists.txt.
+
+#### Proposed C boundary
+
+Keep on_call and executable in x86_config. Supply a separate versioned
+host table at process creation. The owner keeps it alive until the last
+thread exits. Status returns use zero for success and a defined host error
+otherwise. The host supplies page size, feature bits and timing units in
+a versioned capability structure. The following declarations are design
+notes only.
+
+```c
+struct x86_host_caps;
+struct x86_host_ops {
+    uint32_t version, bytes;
+    void *user;
+    int (*map)(void *, size_t, unsigned, void **);
+    int (*protect)(void *, void *, size_t, unsigned);
+    int (*unmap)(void *, void *, size_t);
+    int (*code_pair)(void *, size_t, size_t, void **rx, void **rw);
+    void (*release_pair)(void *, void *rx, void *rw, size_t);
+    int (*publish)(void *, void *rx, void *rw, size_t);
+    int (*wait32)(void *, uint32_t *, uint32_t expected, uint64_t deadline_ns);
+    void (*wake32)(void *, uint32_t *, unsigned count);
+    void *(*thread_get)(void *);
+    int (*thread_set)(void *, void *);
+    uint64_t (*clock_ns)(void *, unsigned which);
+    void (*log_bytes)(void *, unsigned level, const char *, size_t);
+    int (*features)(void *, struct x86_host_caps *);
+};
+```
+
+Use host-local atomics and locks. Wait only while the value still matches,
+rechecking on wake or interruption. Use monotonic deadlines. Keep the
+host thread slot distinct from guest TLS. The existing x86_fault entry
+remains the caller's fault interface. No C++ exception crosses the C ABI.
+
+| Service | WXE native ARM64 | LXE native ARM64 | MXE native ARM64 host |
+| --- | --- | --- | --- |
+| Ordinary pages | NtAllocateVirtualMemory, NtProtectVirtualMemory, NtFreeVirtualMemory | mmap, mprotect, munmap | Host libc mapping functions with MXE address tracking |
+| Paired code and publication | Section views blocked as above. Require verified instruction synchronization. | Check memfd_create, ftruncate and shared mappings on the target, then cache synchronization | Verify the same Linux host contract in the MXE process. Guest Mach mappings remain separate. |
+| Lock wait and wake | WaitOnAddress and WakeByAddressSingle/All | pthreads and futex | Host pthreads and futex |
+| Thread data | TlsAlloc, TlsGetValue, TlsSetValue | Host TLS or pthread keys | Native runtime TLS independent of Mach thread data |
+| Time and diagnostics | QueryPerformanceCounter with frequency conversion, native diagnostic sink | clock_gettime and stderr | Host clock and MXE logger |
+| Host capabilities | GetSystemInfo and validated ARM64 feature queries | Native CPU features and page-size query | Native ARM64 capabilities before guest feature translation |
+
+The inspected Linux archive references glibc-specific symbols such as
+__isoc23_strtoll and __libc_single_threaded and GNU libstdc++ symbols
+including std::__cxx11. Use a matching ARM64 GNU C/C++ toolchain for
+the LXE proof. [build-mxe-guest.py](../../scripts/arm64/build-mxe-guest.py)
+builds a static aarch64-unknown-linux-gnu MXE host. Test static host
+libstdc++, compiler runtime and unwinder with that libc, independently
+of Darwin libc++. For WXE, a native ARM64 PE rebuild needs a compatible
+host CRT, C++ library, ABI and unwind implementation. Evaluate a matched
+libc++ and libc++abi port with the native CRT. No such link is established.
+Guest AMD64 ucrtbase and msvcp cannot supply native ARM64 dependencies.
+The callback table alone cannot replace compiler runtime or libc symbols.
+
 ### Stage 2a — AMD64 console program on ARM64
 
 Use a freestanding PE32+ CUI fixture with a custom entry point and three
