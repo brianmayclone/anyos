@@ -65,6 +65,37 @@ In another Mines run, clicks based on the visible numbers cleared a
 9 × 9 board. The game displayed **COMPLETED!** and marked all ten mines.
 Pressing N started a new round with a covered board.
 
+## Steam game checks on 28 December 2026
+
+The two runs below used Steam downloads from that day in four-core virtual
+machines. Both used Direct3D 11 over Vulkan on an RTX 5090 at 1920 × 1080.
+Kernel logging was enabled. The frame rates describe those runs only.
+
+Earlier launch logs for both games identify the guest kernel as anyOS
+0.5.7316. The later gameplay records describe development builds with
+system files from around 0.5.7324 and experimental kernel and WXE changes.
+The exact kernel and WXE revisions for the timed runs and the Steam build
+IDs were not recorded. These measurements do not establish compatibility
+with the 0.6.7867 release.
+
+### Bad Company 2
+
+[Battlefield: Bad Company 2](https://github.com/brianmayclone/anyos/issues/2463)
+installed through Steam and launched from the library twice. In Operation
+Aurora the player moved, crouched, aimed, was spotted and continued from
+a checkpoint. Sound worked and the resolution could be changed in the menu.
+With high graphics settings and a build running on the host, gameplay
+reached 48–97 fps and cutscenes 97–171 fps. Multiplayer was untested.
+
+### Slaps And Beans
+
+[Bud Spencer & Terence Hill: Slaps And Beans](https://github.com/brianmayclone/anyos/issues/2464)
+installed through Steam and launched repeatedly. The player chose a
+character, finished the first fight using the keyboard and opened the
+pause menu. Sound worked. The observed 72–198 fps range includes both
+the fight and cutscenes. Saving, controllers and two-player mode were
+untested. The game was uninstalled afterwards.
+
 ## Slaps And Beans 2
 
 On 28 December 2026, [Steam app 2142330](https://github.com/brianmayclone/anyos/issues/2548),
