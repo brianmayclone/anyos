@@ -17,7 +17,6 @@ mod console;
 mod foreground;
 mod keys;
 mod panes;
-mod pattern;
 mod profile;
 mod recovery;
 mod render;
@@ -113,7 +112,6 @@ fn main() {
     let active_profile = find_default_profile(&profiles);
     let init_w = active_profile.win_w;
     let init_h = active_profile.win_h;
-    let init_font_size = active_profile.font_size;
     let init_defaults = SessionDefaults {
         font_size: active_profile.font_size,
         color_prompt: active_profile.color_prompt,

@@ -189,27 +189,6 @@ fn render_scrollbar(canvas: &TerminalSurface, buf: &TerminalBuffer, rect: Rect, 
     }
 }
 
-/// Compute scrollbar geometry for hit-testing: returns (track_x, track_y, track_h, thumb_y, thumb_h).
-fn scrollbar_geometry(buf: &TerminalBuffer, rect: Rect) -> (u16, u16, u32, u32, u32) {
-    let track_x = (rect.x + rect.w).saturating_sub(SCROLLBAR_WIDTH as u16);
-    let track_y = rect.y;
-    let track_h = rect.h as u32;
-    let total_lines = buf.lines.len();
-    if total_lines <= buf.visible_rows {
-        return (track_x, track_y, track_h, 0, track_h);
-    }
-    let thumb_h = ((buf.visible_rows as u32 * track_h) / total_lines as u32)
-        .max(SCROLLBAR_MIN_THUMB_H)
-        .min(track_h);
-    let scrollable = total_lines - buf.visible_rows;
-    let thumb_y = if scrollable > 0 {
-        (buf.scroll_offset as u32 * (track_h - thumb_h)) / scrollable as u32
-    } else {
-        0
-    };
-    (track_x, track_y, track_h, thumb_y, thumb_h)
-}
-
 /// Render a single pane's terminal content into a Canvas pixel buffer.
 fn render_pane_to_canvas(
     canvas: &TerminalSurface,
@@ -586,7 +565,6 @@ pub(crate) fn render_to_canvas(app: &TerminalApp, canvas: &anyui::Canvas) {
     let area = app.content_area();
     let tab = &app.tabs[app.active_tab];
     let layout = tab.root.layout(area);
-
 
     // Track active pane's font metrics for search/status bars
     let mut active_cell_h: u16 = DEFAULT_CELL_H;

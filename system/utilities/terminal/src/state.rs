@@ -82,10 +82,6 @@ impl TerminalApp {
         &self.tabs[self.active_tab]
     }
 
-    fn active_tab_mut(&mut self) -> &mut Tab {
-        &mut self.tabs[self.active_tab]
-    }
-
     pub(crate) fn active_session(&self) -> Option<&Session> {
         let tab = self.active_tab();
         tab.root.find_session(tab.active_pane_id)
@@ -423,17 +419,4 @@ impl TerminalApp {
         let bg = self.active_profile.color_bg;
         self.active_profile.color_bg = (alpha << 24) | (bg & 0x00FFFFFF);
     }
-}
-
-/// Helper: get the pane rect for a specific pane in the active tab.
-fn get_pane_rect(app: &TerminalApp, pane_id: PaneId) -> Rect {
-    let area = app.content_area();
-    let tab = &app.tabs[app.active_tab];
-    let layout = tab.root.layout(area);
-    for (id, rect) in layout {
-        if id == pane_id {
-            return rect;
-        }
-    }
-    area
 }

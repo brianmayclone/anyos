@@ -124,28 +124,6 @@ impl PaneNode {
         }
     }
 
-    /// Collect all sessions in this subtree.
-    fn collect_sessions(&self) -> Vec<&Session> {
-        let mut out = Vec::new();
-        self.collect_sessions_inner(&mut out);
-        out
-    }
-
-    fn collect_sessions_inner<'a>(&'a self, out: &mut Vec<&'a Session>) {
-        match self {
-            PaneNode::Leaf { session, .. } => out.push(session),
-            PaneNode::HSplit { left, right, .. }
-            | PaneNode::VSplit {
-                top: left,
-                bottom: right,
-                ..
-            } => {
-                left.collect_sessions_inner(out);
-                right.collect_sessions_inner(out);
-            }
-        }
-    }
-
     /// Layout: assign rects to each pane. Returns Vec<(PaneId, Rect)>.
     pub(crate) fn layout(&self, area: Rect) -> Vec<(PaneId, Rect)> {
         let mut result = Vec::new();

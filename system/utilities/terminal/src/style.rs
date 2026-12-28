@@ -1,8 +1,5 @@
 //! Sizes, colours and the colour themes of the terminal.
 
-
-const DEFAULT_CELL_W: u16 = 8;
-
 pub(crate) const DEFAULT_CELL_H: u16 = 16;
 
 pub(crate) const TEXT_PAD: u16 = 4;
@@ -30,8 +27,6 @@ pub(crate) const COLOR_SEARCH_CURRENT_BG: u32 = 0xFFFF9900;
 pub(crate) const SCROLLBAR_WIDTH: u32 = 10;
 
 pub(crate) const SCROLLBAR_THUMB_COLOR: u32 = 0xFF606060;
-
-const SCROLLBAR_THUMB_HOVER_COLOR: u32 = 0xFF808080;
 
 pub(crate) const SCROLLBAR_MIN_THUMB_H: u32 = 20;
 

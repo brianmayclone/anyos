@@ -12,17 +12,6 @@ pub(crate) fn load_dotenv() -> Vec<(String, String)> {
     alias_defs.into_iter().map(|a| (a.name, a.value)).collect()
 }
 
-/// Resolve a bare command name via PATH — delegates to anyos_std::shell.
-fn resolve_from_path(cmd: &str) -> Option<String> {
-    anyos_std::shell::resolve_from_path(cmd)
-}
-
-/// Resolve a bare command name to a GUI app bundle if one exists under
-/// /Applications/ (case-insensitive stem match).
-fn resolve_from_applications(cmd: &str) -> Option<String> {
-    anyos_std::shell::resolve_from_applications(cmd)
-}
-
 /// Full command resolution: PATH → /Applications/ → /System/bin/ fallback.
 pub(crate) fn resolve_cmd(cmd: &str, cwd: &str) -> String {
     anyos_std::shell::resolve_cmd_path(cmd, cwd)

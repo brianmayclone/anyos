@@ -394,7 +394,6 @@ impl Shell {
                     let tid = job.tid;
                     let cmd = job.command.clone();
                     let was_stopped = job.stopped;
-                    let has_pipe = job.pipe_id != 0;
                     let pipe_id = job.pipe_id;
                     let stdin_pipe = job.stdin_pipe;
                     let extra_pipes = job.extra_pipes.clone();
