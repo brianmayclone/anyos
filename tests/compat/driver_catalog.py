@@ -23,6 +23,11 @@ def unique(pairs):
     return result
 
 
+def anchor(key):
+    """Where a driver is in the rendered index, also for links from other pages"""
+    return "driver-" + key.replace(".", "-")
+
+
 def validate(records):
     if not isinstance(records, list) or not records:
         raise ValueError("expected a nonempty array")
@@ -122,13 +127,11 @@ def render(records):
                   "| Driver | Basis | Bus | Present | In image | Redistribution | Tested | Stable |",
                   "| --- | --- | --- | --- | --- | --- | --- | --- |"]
         for r in rows:
-            anchor = r["id"].replace(".", "-")
-            lines.append(f"| [{cell(r['name'])}](#driver-{anchor}) | {BASES[r['basis']]} | "
+            lines.append(f"| [{cell(r['name'])}](#{anchor(r["id"])}) | {BASES[r['basis']]} | "
                          f"{r['bus'].upper()} | {flag(r['present'])} | {flag(r['shipped'])} | "
                          f"{flag(r['redistributable'])} | {r['tested']} | {flag(r['stable'])} |")
         for r in rows:
-            anchor = r["id"].replace(".", "-")
-            lines += ["", f'<a id="driver-{anchor}"></a>', f"### {cell(r['name'])}", "", cell(r["scope"]), ""]
+            lines += ["", f'<a id="{anchor(r["id"])}"></a>', f"### {cell(r['name'])}", "", cell(r["scope"]), ""]
             for field, title in (("models", "Models"), ("devices", "Device IDs"), ("classes", "Class codes")):
                 if r[field]:
                     lines.append(f"- **{title}** " + ", ".join(f"`{cell(v)}`" for v in r[field]))

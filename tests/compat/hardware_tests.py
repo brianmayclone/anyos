@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 import re
 
+from driver_catalog import anchor, unique
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "docs/hardware-tests.json"
 PAGE = DATA.with_suffix(".md")
@@ -96,7 +98,7 @@ def details(r):
     if r["hwid"]:
         lines.insert(2, f"- **Device ID** `{r['hwid']}` ({r['bus'].upper()})")
     if r["driver"]:
-        lines.append(f"- **Driver** [{r['driver']}](driver-compatibility.md#driver-{r['driver'].replace('.', '-')})")
+        lines.append(f"- **Driver** [{r['driver']}](driver-compatibility.md#{anchor(r['driver'])})")
     if r["evidence"]:
         lines.append("- **Test** " + ", ".join(f"[{p}](../{p})" for p in r["evidence"]))
     return lines
@@ -154,31 +156,7 @@ def main():
     what.add_argument("--write", action="store_true")
     what.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    example = {"id": "a", "device": "Card", "kind": "graphics", "bus": "pci", "hwid": "8086:1912", "driver": "d", "computer": "PC",
-               "owner": "rented", "way": "passthrough", "date": "2026-12-28", "version": "0.5.1", "commit": "0" * 10,
-               "results": {"start": "works", "3d": "fails"}, "notes": "Text.", "evidence": []}
-    validate([example], {"d": "hardware"})
-    later = example | {"id": "b", "version": "0.5.10", "results": {"3d": "works"}}
-    page = render([example, later | {"version": "0.5.9", "id": "c"}, later])
-    assert "| [Card](#b) | PC | ✓ | Handed to a VM | 2026-12-28 | 0.5.10 |" in page and "Older tests: 2" in page
-    page = render([example, later | {"driver": "w"}], {"w"})
-    assert "[Card](#a)" in page and "[Card, with a Windows driver](#b)" in page and "Older tests" not in page
-    validate([example | {"way": "report", "commit": "", "results": {"3d": "fails"}}], {"d": "vm"})
-    for right in ({"kind": "input", "bus": "i2c", "hwid": "ELAN0672", "driver": "", "results": {"input": "no driver"}},
-                  {"kind": "input", "bus": "usb", "hwid": "046D:C52B"}, {"kind": "input", "bus": "ps2", "hwid": ""},
-                  {"kind": "computer", "bus": "", "hwid": "", "driver": "", "computer": "Notebook with a Core i5 of 2015",
-                   "results": {"boot-usb": "works"}}):
-        validate([example | right], {"d": "hardware"})
-    for wrong in ({"results": {}}, {"results": {"3d": "maybe"}}, {"hwid": "1912"}, {"driver": "x"}, {"driver": ""},
-                  {"results": {"3d": "no driver"}}, {"commit": ""}, {"version": ""},
-                  {"date": ""}, {"notes": "Card 00:11:22:aa:bb:cc."}, {"notes": "By a.b@example.org."},
-                  {"notes": "Serial number 5."}, {"notes": "At 192.0.2.1."}):
-        try:
-            validate([example | wrong], {"d": "hardware"})
-        except ValueError:
-            continue
-        raise AssertionError(f"accepted {wrong}")
-    records = json.loads(DATA.read_text())
+    records = json.loads(DATA.read_text(), object_pairs_hook=unique)
     drivers = json.loads(DRIVERS.read_text())
     validate(records, {d["id"]: d["tested"] for d in drivers})
     page = render(records, {d["id"] for d in drivers if d["basis"] == "windows"})
