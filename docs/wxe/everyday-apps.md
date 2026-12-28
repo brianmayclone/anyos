@@ -166,6 +166,17 @@ to New Boston with the shuttle and the balance from before departure.
 The game logged 31 warnings about `uuid` attributes in that session.
 Both launches ended with status 0.
 
+#### Display updates during flight
+
+A separate run used four virtual CPUs, 4 GiB of RAM and the same WXE
+build without VirGL. QEMU traced `virtio_gpu_cmd_res_flush` requests.
+Only rectangles covering the entire 1280 × 800 display counted. The idle
+desktop produced none in six seconds. Three eight-second samples recorded
+34 full-screen requests in the menu, 25 while drifting and 23 after thrust.
+That gives about 4.25 updates per second in the menu and 2.9–3.1 in flight.
+These counts measure guest display requests. They cannot establish how
+many distinct frames the game rendered.
+
 #### Missing pilot save identifiers
 
 For [issue #2553](https://github.com/brianmayclone/anyos/issues/2553),
