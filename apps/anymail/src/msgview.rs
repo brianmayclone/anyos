@@ -254,6 +254,7 @@ fn show_tab(idx: usize) {
             page.set_visible(i + 1 == idx);
         }
     }
+    crate::ui::events::update_delete(crate::app());
 }
 
 fn close_tab_at(idx: usize) {

@@ -161,6 +161,28 @@ pub(crate) fn bind_grid(
     });
 }
 
+/// Positions include separators. Copy has no handler. Both deletion commands
+/// share on_delete, whose behavior depends on the active mailbox.
+fn row_items(single: bool, trash: bool) -> String {
+    let t = anyos_std::i18n::t;
+    let enabled = |yes| if yes { "" } else { "\x1d" };
+    format!(
+        concat!(
+            "{}|{}|@mail-forward\x1f{}|{}|-|{}|{}|{}|",
+            "{}{}|{}{}|\x1d{}|{}|-|",
+            "{}|{}|{}|{}|{}|{}|-|{}{}|{}{}"
+        ),
+        t("Reply"), t("Reply All"), t("Forward"), t("Edit as New"),
+        t("Mark as Read"), t("Mark as Unread"), t("Toggle Star"),
+        enabled(single), t("Mark as Junk"), enabled(single), t("Move to Archive"),
+        t("Copy to Folder..."), t("Create Filter from Message..."),
+        t("Open in New Tab"), t("Open in New Window"), t("View Source"),
+        t("Export Message..."), t("Columns..."), t("Snooze..."),
+        enabled(single && !trash), t("Move to Trash"),
+        enabled(single && trash), t("Delete Permanently"),
+    )
+}
+
 fn on_context_action(index: u32) {
     match index {
         0 => open_compose(ComposeMode::Reply),
@@ -184,16 +206,16 @@ fn on_context_action(index: u32) {
             }
         }
         8 => on_mark_junk(),
-        9 => on_delete(),  // Move to Trash
-        10 => on_archive(), // Move to Archive
-        12 => on_delete(),  // Delete Permanently
-        13 => create_filter_from_selected(),
-        15 => open_selected(OpenKind::Tab),
-        16 => open_selected(OpenKind::Window),
-        17 => open_selected(OpenKind::Source),
-        18 => export_selected_message(),
-        19 => open_column_chooser(),
-        20 => snooze::start(),
+        9 => on_archive(),
+        11 => create_filter_from_selected(),
+        13 => open_selected(OpenKind::Tab),
+        14 => open_selected(OpenKind::Window),
+        15 => open_selected(OpenKind::Source),
+        16 => export_selected_message(),
+        17 => open_column_chooser(),
+        18 => snooze::start(),
+        20 if app().current_folder != "Trash" => on_delete(),
+        21 if app().current_folder == "Trash" => on_delete(),
         _ => {}
     }
 }
@@ -447,6 +469,8 @@ pub(crate) fn refresh_grid() {
     } else {
         super::sidebar::folder_title(a.current_folder.rsplit('/').next().unwrap_or(""))
     };
+    super::events::update_delete(a);
+    a.row_menu.set_text(&row_items(a.current_account != usize::MAX, a.current_folder == "Trash"));
     a.mailbox_title.set_text(folder);
     a.msg_grid.set_row_count(count as u32);
 

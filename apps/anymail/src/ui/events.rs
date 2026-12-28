@@ -15,7 +15,7 @@ use super::{
 use libanyui_client as anyui;
 use libanyui_client::Widget;
 
-pub(crate) fn install_menu(win: &anyui::Window) {
+pub(crate) fn install_menu(win: &anyui::Window) -> anyui::MenuBar {
     let t = anyos_std::i18n::t;
     let mut mb = anyui::MenuBarBuilder::new()
         .menu(t("File"))
@@ -31,14 +31,14 @@ pub(crate) fn install_menu(win: &anyui::Window) {
         .item_with_icon(12, t("Forward message"), 0, "mail-forward")
         .item(19, t("Edit as New"), 0)
         .separator()
-        .item(13, t("Delete"), 0)
-        .separator()
         .item(14, t("Open in New Tab"), 0)
         .item(15, t("Open in New Window"), 0)
         .item(16, t("View Source"), 0)
         .item(18, t("Export Message..."), 0)
         .item(31, t("Save Attachment..."), 0)
         .item(17, t("Close Tab"), 0)
+        .separator()
+        .item(13, t("Delete"), anyui::MENU_FLAG_DISABLED)
         .end_menu()
         .menu(t("View"))
         .item(40, t("Layout: Folders | List above Preview"), 0)
@@ -55,7 +55,6 @@ pub(crate) fn install_menu(win: &anyui::Window) {
         .menu(t("Tools"))
         .item(20, t("Account Settings"), 0)
         .item(28, t("Add Account"), 0)
-        .item(29, t("Remove Account"), 0)
         .item(21, t("Address Book"), 0)
         .separator()
         .item(22, t("Filters"), 0)
@@ -64,6 +63,8 @@ pub(crate) fn install_menu(win: &anyui::Window) {
         .separator()
         .item(25, t("Local Storage"), 0)
         .item(27, t("Log Viewer"), 0)
+        .separator()
+        .item(29, t("Remove Account"), 0)
         .end_menu();
     anyui::set_about_text(
         "anyMail\nVersion 1.0\n\nThe mail client of anyOS.\nIMAP, POP3, SMTP, Exchange (EWS) and Microsoft 365 (Graph).\nMultiple accounts, OAuth2, offline storage, filter rules,\nsearch, address book and HTML mail.\n\nTest account: test@anyos (local test mail server).\n\nCopyright (c) 2024-2026 Mike Strathmann",
@@ -103,6 +104,15 @@ pub(crate) fn install_menu(win: &anyui::Window) {
         27 => logview::open(),
         _ => {}
     });
+    menu_bar
+}
+
+/// Delete targets the selected mailbox rows, never the active message tab.
+pub(crate) fn update_delete(a: &crate::state::AppState) {
+    let enabled = a.current_account < a.config.accounts.len()
+        && a.selected_msg_idx.is_some_and(|i| i < a.messages.len())
+        && !msgview::tab_in_front();
+    a.menu_bar.update_item(13, if enabled { 0 } else { anyui::MENU_FLAG_DISABLED });
 }
 
 pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {

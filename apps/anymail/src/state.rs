@@ -60,6 +60,8 @@ pub(crate) struct AppState {
     pub(crate) filter_attach: anyui::Button,
     pub(crate) category_summary: anyui::Label,
     pub(crate) folder_tree: anyui::TreeView,
+    pub(crate) menu_bar: anyui::MenuBar,
+    pub(crate) row_menu: anyui::ContextMenu,
     pub(crate) msg_grid: anyui::DataGrid,
     /// Id of the preview pane (`ui::msgpane`).
     pub(crate) preview_pane: usize,

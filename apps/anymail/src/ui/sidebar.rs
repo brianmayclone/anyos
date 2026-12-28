@@ -14,9 +14,10 @@ use libanyui_client as anyui;
 fn folder_menu() -> anyui::ContextMenu {
     let t = anyos_std::i18n::t;
     anyui::ContextMenu::new(&anyos_std::format!(
-        "{}|@refresh\x1f{}|-|@edit\x1f{}|-|{}|{}|-|{}|{}|{}|{}",
-        t("Refresh Folder"), t("Check Mail"), t("Compose"), t("Add Account"), t("Remove Account"),
-        t("New Folder..."), t("Delete Folder"), t("Move Folder Up"), t("Move Folder Down"),
+        "{}|@refresh\x1f{}|-|@edit\x1f{}|-|{}|-|{}|{}|{}|-|{}|{}",
+        t("Refresh Folder"), t("Check Mail"), t("Compose"), t("Add Account"),
+        t("New Folder..."), t("Move Folder Up"), t("Move Folder Down"),
+        t("Delete Folder"), t("Remove Account"),
     ))
 }
 
@@ -86,11 +87,11 @@ pub(crate) fn bind(folder_tree: &anyui::TreeView, folder_ctx_menu: &anyui::Conte
         1 => on_get_mail(),
         3 => open_compose(ComposeMode::New),
         5 => open_account_add(),
-        6 => confirm_remove_account(),
-        8 => folder_mgmt::new_folder_dialog(),
-        9 => folder_mgmt::delete_current(),
-        10 => folder_mgmt::move_current(-1),
-        11 => folder_mgmt::move_current(1),
+        7 => folder_mgmt::new_folder_dialog(),
+        8 => folder_mgmt::move_current(-1),
+        9 => folder_mgmt::move_current(1),
+        11 => folder_mgmt::delete_current(),
+        12 => confirm_remove_account(),
         _ => {}
     });
 }

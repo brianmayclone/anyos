@@ -1074,30 +1074,7 @@ fn main() {
     win.add(&main_split);
 
     // ── Context menu for message grid ──────────────────────────────────
-    // Index = position in this list (separators count); see `on_context_action`.
-    let ctx_items = format!(
-        "{}|{}|@mail-forward\x1f{}|{}|-|{}|{}|{}|{}|{}|{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}",
-        t("Reply"),
-        t("Reply All"),
-        t("Forward"),
-        t("Edit as New"),
-        t("Mark as Read"),
-        t("Mark as Unread"),
-        t("Toggle Star"),
-        t("Mark as Junk"),
-        t("Move to Trash"),
-        t("Move to Archive"),
-        t("Copy to Folder..."),
-        t("Delete Permanently"),
-        t("Create Filter from Message..."),
-        t("Open in New Tab"),
-        t("Open in New Window"),
-        t("View Source"),
-        t("Export Message..."),
-        t("Columns..."),
-        t("Snooze...")
-    );
-    let ctx_menu = anyui::ContextMenu::new(&ctx_items);
+    let ctx_menu = anyui::ContextMenu::new("");
     msg_grid.set_context_menu(&ctx_menu);
 
     // ── Initialize state ───────────────────────────────────────────────
@@ -1123,6 +1100,8 @@ fn main() {
             category_summary: category_summary.clone(),
             folder_tree: folder_tree.clone(),
             msg_grid: msg_grid.clone(),
+            row_menu: ctx_menu.clone(),
+            menu_bar: ui::events::install_menu(&win),
             preview_pane,
             status_label: status_label.clone(),
             btn_new: btn_new.clone(),
@@ -1158,8 +1137,6 @@ fn main() {
             notify_armed: false,
         });
     }
-
-    ui::events::install_menu(&win);
 
     // ── Populate folder tree ───────────────────────────────────────────
     populate_folder_tree();
@@ -1309,10 +1286,12 @@ fn on_message_selected(row: u32) {
         a.selected_msg_idx = None;
         a.current_full_msg = None;
         ui::msgpane::clear(a.preview_pane);
+        ui::events::update_delete(a);
         return;
     }
 
     a.selected_msg_idx = Some(idx);
+    ui::events::update_delete(a);
     let msg = &a.messages[idx];
 
     // Load the full message for the preview pane.
