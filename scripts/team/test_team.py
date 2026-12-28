@@ -151,6 +151,30 @@ class Tests(unittest.TestCase):
         self.assertGreater(time.monotonic() - begin, 0.8)
         self.assertEqual(list((self.team.state / "heavy").glob("*.json")), [])
 
+    def test_heavy_jobs_start_in_the_order_of_arrival(self):
+        folder = self.team.state / "heavy"
+        folder.mkdir(exist_ok=True)
+        said = self.team.state / "said"
+        code = ("import sys; from pathlib import Path; import team; team.PLACES = 1; "
+                "sys.exit(team.heavy(Path(sys.argv[1]), sys.argv[2], ['sh', '-c', f'echo {sys.argv[2]} >>{sys.argv[3]}; sleep 0.3'], 0.05))")
+        def start(name, count):
+            job = subprocess.Popen([sys.executable, "-c", code, self.team.state, name, said], cwd=Path(team.__file__).parent, stderr=subprocess.DEVNULL)
+            while len(team.waiting(folder)) + len(team.heavy_jobs(self.team.state)) < count:
+                time.sleep(0.01)
+            return job
+        with (folder / "0.lock").open("w") as busy:
+            team.fcntl.flock(busy, team.fcntl.LOCK_EX)
+            gone = start("gone", 1)
+            jobs = [start(name, i) for i, name in enumerate(("a", "a", "b", "c"), 2)]
+            gone.kill()
+            gone.wait()
+            team.write(folder / "0.json", dict(name="a", what="", time=0))  # a has a place already
+            time.sleep(0.2)
+        self.assertEqual([job.wait() for job in jobs], [0] * 4)
+        order = said.read_text().split()
+        self.assertEqual((order[0], sorted(order), order.index("b") < order.index("c")), ("b", ["a", "a", "b", "c"], True))
+        self.assertEqual(list(folder.glob("*.wait")), [])
+
     def test_what_the_owner_typed_is_not_marked(self):
         self.team.send("the page", "Codex Tests", "Ja.", owner=True)
         self.assertEqual(team.shown(self.team.take("Codex Tests")), "Ja.")

@@ -207,32 +207,65 @@ def load_now(state, seconds=3):
     top = sorted((item for item in busy.items() if item[1] >= 0.5), key=lambda item: -item[1])
     lines = [f"{os.cpu_count()} processors, load {os.getloadavg()[0]:.0f}, programs wait {crowded():.0f} % of the time"]
     lines += [f"  {count:5.1f} processors  {name}" for name, count in top[:12]]
-    running = [job for path in sorted((state / "heavy").glob("*.json")) if (job := load(path, None))]
-    lines += [f"  heavy job of {job['name']} since {time.strftime('%H:%M', time.localtime(job['time']))}: {job['what']}" for job in running]
+    lines += [f"  heavy job of {job['name']} since {time.strftime('%H:%M', time.localtime(job['time']))}: {job['what']}" for job in heavy_jobs(state)]
+    line = waiting(state / "heavy")
+    lines += [f"  waiting in line: {len(line)}"] if line else []
     return "\n".join(lines)
 
 
+def heavy_jobs(state):
+    return [job for path in sorted((state / "heavy").glob("*.json")) if (job := load(path, None))]
+
+
+def waiting(folder):
+    """Those who wait for a place: first who has none yet, then by arrival. One that has ended leaves the line."""
+    busy = {job["name"] for path in folder.glob("*.json") if (job := load(path, None))}
+    line = []
+    for path in folder.glob("*.wait"):
+        try:
+            with path.open() as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    path.unlink(missing_ok=True)  # nobody holds it any more
+                except BlockingIOError:
+                    line.append((file.read() in busy, path.name))
+        except FileNotFoundError:
+            continue
+    return [name for _, name in sorted(line)]
+
+
 def heavy(state, name, command, pause=5):
-    """Waits for one of the places, then for a calmer computer, but not for ever."""
+    """Waits for one of the places, in the order of arrival. Who has a place already lets others go first."""
     folder = state / "heavy"
     folder.mkdir(exist_ok=True, mode=0o700)
+    mine = folder / f"{time.time_ns():020}-{os.getpid()}.wait"
+    draft = mine.with_suffix(".new")
+    turn = draft.open("w")
+    fcntl.flock(turn, fcntl.LOCK_EX)
+    turn.write(name)
+    turn.flush()
+    draft.rename(mine)  # nobody sees it before it is held
     told, lock = False, None
-    while not lock:
-        for number in range(PLACES):
-            file = (folder / f"{number}.lock").open("w")
-            try:
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                lock = file
-                break
-            except BlockingIOError:
-                file.close()
-        else:
-            if not told:
-                print(f"All {PLACES} places for heavy jobs are taken. Waiting for one.", file=sys.stderr, flush=True)
-                told = True
-            time.sleep(pause)
-    note = folder / f"{number}.json"
-    write(note, dict(name=name, what=" ".join(command)[:120], time=time.time()))
+    try:
+        while not lock:
+            for number in range(PLACES) if waiting(folder)[:1] == [mine.name] else ():
+                file = (folder / f"{number}.lock").open("w")
+                try:
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock = file
+                    break
+                except BlockingIOError:
+                    file.close()
+            else:
+                if not told:
+                    print(f"All {PLACES} places for heavy jobs are taken. Waiting in line.", file=sys.stderr, flush=True)
+                    told = True
+                time.sleep(pause)
+        note = folder / f"{number}.json"
+        write(note, dict(name=name, what=" ".join(command)[:120], time=time.time()))
+    finally:
+        mine.unlink(missing_ok=True)
+        turn.close()
     try:
         return subprocess.call(["nice", "-n", "10", *command])
     finally:

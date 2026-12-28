@@ -10,7 +10,7 @@ It needs Python only. Its files are in `~/.local/state/anyos-team`.
 | `team.py wait NAME` | Ends when there is post for NAME, and shows it |
 | `team.py start NAME --folder F --brief FILE` | A new Codex session |
 | `team.py load` | How busy the computer is, and with whose work |
-| `team.py heavy NAME -- COMMAND` | Runs a build or a long test when one of five places is free |
+| `team.py heavy NAME -- COMMAND` | Runs a build or a long test when a place is free, in the order of arrival. Who has a place already lets others go first |
 | `team.py disk [--trim]` | Free space. One run of `fstrim` for all, at most every three hours |
 | `team.py run` | The service that carries the post |
 
