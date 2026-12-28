@@ -9,6 +9,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Computers without UEFI can start anyOS from a drive that is not the first one.
 - The system log now also contains what the kernel printed before the log service started.
 
+- **A second screen shows everything at once.** Typed text, the blinking text cursor and other changes in a window on the second screen appeared only when something changed on the first one. The second screen now also draws only what changed instead of the whole picture.
+- **Menus, lists and dialogs open on the screen of their window.** With two screens they opened on the first one.
+- **The menu of text fields speaks your language.** Cut, Copy, Paste and Select All were always in English.
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
 - **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.

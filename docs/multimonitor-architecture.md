@@ -261,6 +261,20 @@ Verified working configurations during development:
 | `--virgl --displays 2 --kvm` | SDL+GL | Same as SDL but with GL passthrough |
 | `--virtio --displays 4 --kvm` | SDL | Stress test (vgamem auto-scaled to 128 MiB) |
 
+## Changes and places on the other screens
+
+- **Every screen has its own changed part** (`Output::damage`). The compositor
+  repaints and sends only this part. A screen beside the primary one never
+  waits for a change on the primary. Frosted glass is made from the picture
+  around it, so a part that touches it grows until all of the glass is in.
+  `tests/compositor_pixels.rs` compares many random changes with a complete
+  repaint.
+- **Windows without a wish** open on the screen where their program is used,
+  otherwise on the primary one (`initial_window_bounds`).
+- **Menus, lists and dialogs of libanyui** stay on the screen of their window
+  (`libs/libanyui/src/screens.rs`). Menu bar and Dock take room on the primary
+  screen only.
+
 ## Phase status
 
 The phases mirror the layered diagram — each phase produces something
