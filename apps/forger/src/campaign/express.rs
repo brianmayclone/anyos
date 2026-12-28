@@ -1,7 +1,7 @@
 //! The fast train in the story: how fast it goes under the wire, and the
 //! ride against the clock.
 
-use super::stage::{engine, line, say, Line, Stage};
+use super::stage::{engine, line, say, Stage};
 
 use crate::block;
 use crate::math::floor;

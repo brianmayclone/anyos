@@ -3,19 +3,19 @@
 use crate::block;
 use crate::state::GameState;
 
+/// The game itself, for scenes that need a server or more guests.
+pub const FORGER: &str = "/Applications/Forger.app/Forger";
+
 pub mod lastrail;
 pub mod light;
 #[path = "demo/siege.rs"]
 pub mod siege;
 #[path = "demo/shadows.rs"]
 pub mod shadows;
-#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/night.rs"]
 pub mod night;
-#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/together.rs"]
 pub mod together;
-#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "demo/crowd.rs"]
 pub mod crowd;
 #[path = "demo/fog.rs"]
@@ -207,7 +207,6 @@ enum Scene {
     /// The people of the campaign in a row.
     Cast([i32; 3]),
     /// The bed of the host.
-    #[cfg(any(target_os = "none", feature = "native"))]
     Night([i32; 3]),
     Siege([i32; 3]),
     Shadows(bool),
@@ -572,12 +571,10 @@ impl Demo {
             Scene::Glasshouse => {
                 return self.each(second, |second, new| glasshouse::work(s, second, new));
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             Scene::Together => {
                 together::work(s, second, second != self.stage);
                 self.stage = second;
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             Scene::Night(bed) => {
                 night::work(s, second, second != self.stage, bed);
                 self.stage = second;
@@ -682,7 +679,6 @@ pub fn zoo(s: &mut GameState) {
 
 /// A server and another guest on this machine, to play with both.
 pub fn company(alone: bool) {
-    const FORGER: &str = "/Applications/Forger.app/Forger";
     crate::net::keys::keep("server.conf", "title = Runas Welt\nworld = Test\nsurvival = no\npassword = Eikdal1903\ninternet = yes\ngreeting = Willkommen in Eikdal!\nwait = 5\ntries = 2\n");
     anyos_std::process::spawn_here(FORGER, "Forger --server");
     anyos_std::process::sleep(2500);
@@ -701,7 +697,6 @@ pub fn company(alone: bool) {
 
 /// A server that falls over and comes back, for guests to live through.
 pub fn outage() {
-    const FORGER: &str = "/Applications/Forger.app/Forger";
     let server = anyos_std::process::spawn_here(FORGER, "Forger --server --world=Outage --creative");
     anyos_std::process::sleep(26_000);
     anyos_std::println!("forger: server killed, {}", anyos_std::process::kill(server));
@@ -713,7 +708,7 @@ pub fn outage() {
 
 /// A guest of the game in this process.
 pub fn visitor() {
-    anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --join=127.0.0.1 --aboard --fps-log");
+    anyos_std::process::spawn_here(FORGER, "Forger --join=127.0.0.1 --aboard --fps-log");
 }
 
 /// The village next to where players begin: around it, or at the first

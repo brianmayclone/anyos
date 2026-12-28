@@ -4,6 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Network cables on Realtek adapters (RTL8168, RTL8111):** anyOS now takes the adapter over from the firmware completely and sets its buffers and flow control. Without that an adapter could receive an address and then stay silent. Tested with a model of the adapter, not yet with a real one.
+- **Windows drivers, such as those for Wi-Fi, start on more computers:** Some firmware leaves its memory protection for devices switched on. anyOS now switches it off in an orderly way instead of refusing the driver, and Device Manager names the exact reason if something is still in the way.
+- Computers without UEFI can start anyOS from a drive that is not the first one.
+- The system log now also contains what the kernel printed before the log service started.
+
 - **Programs that draw with Vulkan no longer stop now and then** in a virtual machine with a graphics card. The program and the graphics card could wait for each other.
 - **64-bit Windows games with Direct3D 11 use the graphics card** in a virtual machine whose card offers Vulkan. Until now the processor drew them. Without such a card, or if the card cannot do what a game needs, everything works as before on the processor. Direct3D 12 still uses the processor.
 - **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.
@@ -15,6 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs in the Terminal can react to Ctrl+C and to the closing window**, for example to finish and save. Without that they end, as on Windows.
 - **App Store:** KDevelop, GNOME Builder and VLC for Linux are marked as tested. With the two development environments the App Store also installs the compiler and the tools they need to build a project.
 - **Planned tasks (`crontab`) get all of their arguments and start at the next minute.** Before, the first argument was lost, and new tasks waited up to five minutes. `crontab -e` opens the list of tasks instead of an empty file. `crontab -r` and a new list really remove the earlier tasks.
+- **`tar` and `zip` keep the folders of the names you give them.** Until now, only the last part was stored, so two folders with the same name became one and files could get lost. Both also return an error if a file could not be added.
 - **File manager `ac`:** editing opens the chosen file instead of an empty one.
 - **Terminal:** Ctrl+click on a web address opens it in Surf again.
 - **Some Linux programs that come as one single file can start other programs again.** This affects programs that were built with the C library musl, for example many written in Rust. Before, starting failed with "Function not implemented".
@@ -30,6 +36,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **On some notebooks the firmware can now finish setting up the controller for keys, battery and lid.** anyOS made the registers it needs available too late. Checked in a virtual machine so far.
 - **New driver part for the wired network of many computers from 2011 to 2013** (Intel 82579, in business notebooks and desktops of Dell, HP and Lenovo, for example). Checked against a model of the chip only, not on a real computer yet.
 - **Touchpads of small notebooks from 2016 to 2020** with Intel Celeron and Pentium (Apollo Lake, Gemini Lake) may now be found. Not yet checked on such a notebook.
+- **USB works at every socket of older computers.** Computers from before about 2015 have several USB controllers of the same kind, and anyOS only used one of each. A device plugged in while the computer runs can also no longer block all of USB on the oldest kind of controller, and plugging in very often no longer uses up the addresses. Checked in a virtual machine with six controllers.
+- **USB keyboards and mice may now work on computers with the first Intel Core i processors**, from about 2009 to 2012. Their USB sockets are behind a built-in hub that anyOS could only use for fast devices such as sticks. Also corrected how anyOS hands transfers to USB 2 controllers that can address more than 4 GB. Checked against a model of the controller and the hub, not yet on such a computer.
+- **USB 3 sockets of computers with Intel chipsets from 2012 to 2015 may now reach USB 3 speed.** They belong to the older USB 2 controller until the system hands them over, which anyOS did not do. Checked against a model only.
 - **The editor Geany for Windows works** from the setup to the icon on the desktop. Other Windows programs made with GTK should benefit too: letters no longer appear as boxes, shortcuts such as Ctrl+A work, and their windows for opening and saving files appear.
 - **Windows programs written in Go start** instead of ending with an error at once. In 64 bit they can also work with files and folders and start other programs. Network connections do not work yet.
 - **Pipelines in the Terminal show the errors of every program.** In `a | b`, errors of `a` went into the input of `b` and could get lost. `2>&1` and `>&2` work there too, and Ctrl+C ends all programs of the pipeline, not only the last one.
@@ -41,6 +50,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** lakes and rivers mirror the real trees, houses and shores around them, also those on the far side, instead of rough blocks. This needs a graphics card with 3D; with ray tracing the water stays as it was.
 - **Safer keyring:** if a saved password cannot be removed, the program says so. A message after signing in tells you if the keyring cannot read its key; anyOS never makes a new key while saved passwords exist.
 - **Installed Mac programs keep their passwords in the anyOS keyring.** Before, they were forgotten when the program ended. Each program only finds its own, and each user as well.
+- **Surf runs WebAssembly**, the format for fast programs within pages. Code that runs often becomes machine code. Vector instructions (SIMD) and threads are still missing, so some programs do not start yet.
+- **Surf:** the sign-in page of Discord appears, with the code for signing in with a phone. Before, it stayed blank.
+- **Surf:** pages can encrypt and sign with RSA keys (`crypto.subtle`), as for sign-in and encrypted messages.
+- **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
 
 ## 0.5.7339 (2026-12-28)
 

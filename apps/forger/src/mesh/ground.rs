@@ -311,7 +311,7 @@ impl Ground {
     }
 
     /// Take over a face if it belongs to a slope.
-    pub fn take(&self, world: &World, out: &mut Vec<f32>, [x, y, z]: [i32; 3], cell: MaskCell) -> bool {
+    pub(super) fn take(&self, world: &World, out: &mut Vec<f32>, [x, y, z]: [i32; 3], cell: MaskCell) -> bool {
         let Some(slope) = self.slope(x, z) else {
             let rim = cell.face == 0 && self.paved[((z - self.from[1] + 1) as usize) * WIDE + (x - self.from[0] + 1) as usize] == Some(y);
             if rim {

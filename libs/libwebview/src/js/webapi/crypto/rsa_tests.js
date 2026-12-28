@@ -1,0 +1,43 @@
+(async function () {
+  // A key made for this test with another implementation.
+  const known = {"spki":"30820122300d06092a864886f70d01010105000382010f003082010a0282010100b94c7d7d5cfbb1007181b9edd5cb0bdbec7630bc62d26f3ff3f14fea88c3cc5c3dbd4f687358157659c1c514f50d6ac5577659d412999b8607518faa9626afb8cb9f77af54edeb43e1045659718af7ccf4d5d519199f4f7f8ecc320c146cb3144a7ff39d9a840da09ed05d8094ed58749bcf50fce8693cf47b60e5c0d8b407d7e4a146b8e13da46fe09d76463e0662818a9d4ba9cf25bd6892af8af6d6e6957832807f206b114b4b11f3d6c8433492793ed3d4d12e64b1f3917d0c7212dee3e65fc387e5c64423538f125638f54a8e3183abd8c59f2265269781ca140af9d5f5bc35dc57219d2cd55960e4ea5de1756c2792aabd61c6b144cd743471a31629cb0203010001",
+    "pkcs8":"308204bf020100300d06092a864886f70d0101010500048204a9308204a50201000282010100b94c7d7d5cfbb1007181b9edd5cb0bdbec7630bc62d26f3ff3f14fea88c3cc5c3dbd4f687358157659c1c514f50d6ac5577659d412999b8607518faa9626afb8cb9f77af54edeb43e1045659718af7ccf4d5d519199f4f7f8ecc320c146cb3144a7ff39d9a840da09ed05d8094ed58749bcf50fce8693cf47b60e5c0d8b407d7e4a146b8e13da46fe09d76463e0662818a9d4ba9cf25bd6892af8af6d6e6957832807f206b114b4b11f3d6c8433492793ed3d4d12e64b1f3917d0c7212dee3e65fc387e5c64423538f125638f54a8e3183abd8c59f2265269781ca140af9d5f5bc35dc57219d2cd55960e4ea5de1756c2792aabd61c6b144cd743471a31629cb020301000102820100414fb415893e0f7bbc0640fe12f27fea12d4efc59ec1544402dc05d281451e154f0f985b14f8b18be70414ce97b714709d2cd2699ceab6760dc352338abbf508da0089a36b78768994d8be04c5aff93aacfb67a272b503c4ce94ab793583c0b500b34baf3bc49ab707f32259cd6440decd024c25f057138c8aa63324ff5ca93c7628d63e0ec8807b54cdb7d410f93aef4ec009df5e9158a626f06c1b257b8a6176dba07de447964833f05d6932422c04be53afc952b4e04cec7c685a94b4e0eaec8a77a5d38d730a318f038f499a00aee06eeb5d7c9c7ce42dd15349d70971189c8d981175823faf49145f2ca7b4126028f019880ebeb85ade00259e10d5e7dd02818100e2c22be6f15a411568664ae0fb9b1dd043e3427f1239ca7b57a60ac3b68aa51c892ad37ed82e40143f17b368dbd9b3b96accd4980008cc2e260410f43adbaaf55178890cecb13ac25cbad2b6431edfe4f77d6885a17a3a4ad14b27af521978199c4522de24a22b9fdc76989fefdeeeb536116cadea07b5536b11c35cadc280cd02818100d131a31d1bfc1c3610e494d1f4033cedc49bdf9a63a2192d8bffda5c4d6b2104034ff85c4e21a03e242634419430cdaee82fea8a552c5642bb5e3dfb29f7d29d16fd05c5370d36bc6690d795a258df41db73805213e655a9ab02eaaec592e772ca21c1f4a6bd62491f89b7820c6e7ada91f2e08895d22232dde77f2e964b74f702818100c4da883e5efc594ffa68034d39603a0b9943eb7061242671d96f5e1cf5957b2d40af1b181d1859acb9f11b6146aac1e98f9bee5b5e7c44b5336f88405df06183c28c7f7de6e51cfbaa80cd7848e0bec20950a7b28ab28f7470296c743933bf1d8c9a4060d530abea85fbb717f1a779577b6eb9086a08f3134dfa07bda763196902818100baae45159107a6554935f2e8798cfa2e64a9851d4d94364bc3078b619b64e28da6371337ac31adc246982141f470a8dc512f9169e9202bca59527c954a9a7144e662dd6764fd51bf46f832aac1b9f561dbe872b6cc335c7690b9859c798be32738e26f275834e124c81429c2d03d373d1dc9543e0f14fa97d216e81436e3177902818100b123c6acb6e7877529c82a10edc58b0a2f70cb8a78a9655e003c4c2c7cf7e345f1d6c10744eb313cec616445b102021d724313f5cd3fb3026ece77310f32bd1f2f44b0e40276fe180ff84db68f7bc435f73569ed4417626dde41e2a85e7a9a8f8fb496a77a9bc93c019de07d9810b7bf0d33bee609f578e5de88d9122d739c58",
+    "sealed":"4b8f5d717a9c92d9079facfb23148175938a98d247e5bdc8f522fa99a2c9021b8d9ef08a94c1313244a1e63c5944703dfa7aa73dcb1e594f6b1a366ecb16dc0fdccaf8ecbeaa33f6ffbc04b0cbd04196045d2de0db555e33d3b7bd278dc818b135d66ee3a203d25fbad4bb1d77f90b66c197da18a1b70f68f499a4d512842b0edb144ea62939d3e6c2dd4d64c130e2e6c2f81e2474d25f01a39c9b25593f012b2b38ffc31fde6694e1599c3f3b24622059096762ee3a79f9e8eb913c7e117472e291d672721463adca7088867e7f7774f367c57d58072f6b606f1b913a4fe584b398cb36344cbb13e39ae2fb6dd604fe4f5e5ab58c659a2147975fd4abac6e54",
+    "pss":"a9427373c6da1bb46c70c5b5032cfe3de8a5a1074a914877c7949be78513ac634e87d7a3338bdf7da30b3894c27c45adcdd13417bb74b4ce3ca3656f84d8ddc27eb42834efdf8b152a77086e842277ad230f834bf8fb8eecea88a71b893132623842b7c822e7658440b13fb6f3656cbf23da81659676f8558da147dbf4b39095ebd51fdb874ad4b1d98c235aeeed34567787b11ceff0eddf288f688d7ac5257cae4637a1249d4d441a2d632b17be3b71751f129f733e040acf722f8887dfacdb2142dd7ff6b380bb92e7f5474f00218db033df4d8f284bc8b30b28178d34a958143c829ffe09891a04b0470bc31d0a20dd3eebb3aa569153f2bd2d8cd1c5e69d"};
+  const s = crypto.subtle, text = (t) => new TextEncoder().encode(t);
+  const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
+  const un = (h) => Uint8Array.from(h.match(/../g), (p) => parseInt(p, 16));
+  const say = (name, value) => console.log(name + '=' + value);
+  const error = async (work) => { try { await work(); return 'none'; } catch (e) { return e.name; } };
+  const oaep = { name: 'RSA-OAEP', hash: 'SHA-256' }, label = text('label');
+  const secret = await s.importKey('pkcs8', un(known.pkcs8), oaep, true, ['decrypt', 'unwrapKey']);
+  const open = await s.importKey('spki', un(known.spki), oaep, true, ['encrypt', 'wrapKey']);
+  say('foreign', hex(await s.decrypt({ name: 'rsa-oaep', label }, secret, un(known.sealed))));
+  say('label', await error(() => s.decrypt('RSA-OAEP', secret, un(known.sealed))));
+  say('same', [hex(await s.exportKey('pkcs8', secret)) === known.pkcs8, hex(await s.exportKey('spki', open)) === known.spki]);
+  say('jwk', JSON.stringify(Object.entries(await s.exportKey('jwk', secret)).sort()));
+  say('algorithm', [open.algorithm.name, open.algorithm.modulusLength, open.algorithm.publicExponent, open.algorithm.hash.name, open.type, open.usages]);
+  for (const hash of ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512']) {
+    const old = { name: 'RSASSA-PKCS1-v1_5', hash }, pss = { name: 'RSA-PSS', hash }, how = { name: 'RSA-PSS', saltLength: 32 };
+    const signer = await s.importKey('pkcs8', un(known.pkcs8), old, false, ['sign']), checker = await s.importKey('spki', un(known.spki), old, true, ['verify']);
+    const sign = await s.sign(old.name, signer, text('abc'));
+    say('old ' + hash, [hex(sign), await s.verify(old.name, checker, sign, text('abc')), await s.verify(old.name, checker, sign, text('abd')), (await s.exportKey('jwk', checker)).alg]);
+    const signer2 = await s.importKey('pkcs8', un(known.pkcs8), pss, false, ['sign']), checker2 = await s.importKey('jwk', await s.exportKey('jwk', await s.importKey('spki', un(known.spki), pss, true, ['verify'])), pss, true, ['verify']);
+    const sign2 = await s.sign(how, signer2, text('abc'));
+    say('pss ' + hash, [sign2.byteLength, await s.verify(how, checker2, sign2, text('abc')), await s.verify(how, checker2, sign2, text('abd')), await s.verify({ name: 'RSA-PSS', saltLength: 20 }, checker2, sign2, text('abc'))]);
+    const own = { name: 'RSA-OAEP', hash }, one = await s.importKey('jwk', { ...await s.exportKey('jwk', secret), alg: undefined, key_ops: undefined }, own, false, ['decrypt']);
+    say('oaep ' + hash, hex(await s.decrypt(own, one, await s.encrypt(own, await s.importKey('spki', un(known.spki), own, false, ['encrypt']), text('secret')))));
+  }
+  const foreign = await s.importKey('spki', un(known.spki), { name: 'RSA-PSS', hash: 'SHA-384' }, false, ['verify']);
+  say('foreign pss', await s.verify({ name: 'RSA-PSS', saltLength: 20 }, foreign, un(known.pss), text('abc')));
+  const pair = await s.generateKey({ name: 'RSA-OAEP', modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['decrypt', 'encrypt', 'wrapKey', 'unwrapKey']);
+  say('new', [pair.publicKey.usages, pair.privateKey.usages, pair.publicKey.extractable, pair.privateKey.extractable, pair.privateKey.algorithm.modulusLength,
+    hex(await s.decrypt('RSA-OAEP', pair.privateKey, await s.encrypt('RSA-OAEP', pair.publicKey, text('hi'))))]);
+  const aes = await s.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']), wrapped = await s.wrapKey('raw', aes, pair.publicKey, 'RSA-OAEP');
+  const back = await s.unwrapKey('raw', wrapped, pair.privateKey, 'RSA-OAEP', 'AES-GCM', true, ['encrypt']);
+  say('wrapped', [wrapped.byteLength, hex(await s.exportKey('raw', back)) === hex(await s.exportKey('raw', aes))]);
+  say('errors', [await error(() => s.exportKey('pkcs8', pair.privateKey)), await error(() => s.exportKey('pkcs8', pair.publicKey)),
+    await error(() => s.importKey('spki', un(known.spki), oaep, true, ['decrypt'])), await error(() => s.importKey('spki', un(known.pkcs8), oaep, true, ['encrypt'])),
+    await error(() => s.encrypt('RSA-OAEP', open, new Uint8Array(200))), await error(() => s.sign('RSA-OAEP', secret, text('x'))),
+    await error(async () => s.importKey('jwk', { ...await s.exportKey('jwk', open), alg: 'RS256' }, oaep, true, ['encrypt']))]);
+})().then(() => console.log('end'), (e) => console.log('failed ' + e.name + ' ' + e.message));

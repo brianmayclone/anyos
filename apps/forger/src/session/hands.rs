@@ -9,7 +9,10 @@ use crate::net::server::{HOST, turned};
 use crate::physics::Cell;
 use crate::physics::craft::Refusal;
 use crate::state::GameState;
-use super::{Session, entry::refuse, finds::show_find, place, ride::board, ride::moor, say};
+use super::entry::refuse;
+use super::finds::show_find;
+use super::ride::{board, moor};
+use super::{Session, place, say};
 
 /// Why a machine stands still, or that it runs.
 fn inspect(s: &mut GameState, at: Cell, id: block::Id) -> bool {
@@ -349,7 +352,6 @@ pub fn dig(s: &mut GameState, at: Cell) {
 /// Put the block in hand into a free cell.
 pub fn put(s: &mut GameState, at: Cell) {
     let Some(id) = s.inventory.selected_block() else { return };
-    let [x, y, z] = at;
     if block::is_vehicle(id) {
         let by = place(s);
         match &mut s.session {

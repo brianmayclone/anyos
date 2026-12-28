@@ -38,3 +38,19 @@ fn the_own_name_does_not_change() {
         "function,7function,truefunction,function,function,function,TypeError,TypeError,TypeError,TypeError,\
          function900,10,TypeError,TypeError,number");
 }
+
+#[test]
+fn functions_are_named_after_their_key() {
+    assert_eq!(run(r#"
+        const key = 'k', sign = Symbol('s'), bare = Symbol();
+        const o = { [key]: () => 1, [key + 1]: class {}, [sign]: function () {}, 5: () => 1, 0x10: class {},
+            [key + 2]: function own() {}, [key + 3]: class { static name = 'mine' }, [bare]: () => 1,
+            get [key + 4]() { return 1 }, set [key + 4](v) {}, [key + 5]() {} };
+        const both = Object.getOwnPropertyDescriptor(o, 'k4');
+        class C { [key]() {} static [sign]() {} get [key + 6]() { return 1 } static set [key + 7](v) {} }
+        [o.k.name, o.k1.name, o[sign].name, o[5].name, o[16].name, o.k2.name, o.k3.name, o[bare].name === '',
+            both.get.name, both.set.name, o.k5.name, new C().k.name, C[sign].name,
+            Object.getOwnPropertyDescriptor(C.prototype, 'k6').get.name,
+            Object.getOwnPropertyDescriptor(C, 'k7').set.name].join()"#),
+        "k,k1,[s],5,16,own,mine,true,get k4,set k4,k5,k,[s],get k6,set k7");
+}

@@ -168,13 +168,13 @@ impl Board {
     pub(super) fn write(&self, o: &mut Out) {
         let story = &self.story[..self.story.len().min(PACK)];
         o.u16(story.len() as u16);
-        story.iter().for_each(|b| drop(o.u8(*b)));
+        story.iter().for_each(|b| _ = o.u8(*b));
         let rows = &self.rows[..self.rows.len().min(ROWS)];
         o.u16(rows.len() as u16);
-        rows.iter().for_each(|r| drop(o.u8(r.task).u8(r.need).u32(r.has).u32(r.all)));
+        rows.iter().for_each(|r| _ = o.u8(r.task).u8(r.need).u32(r.has).u32(r.all));
         let marks = &self.marks[..self.marks.len().min(MARKS)];
         o.u8(marks.len() as u8);
-        marks.iter().for_each(|(at, name)| drop(o.u32(at[0] as u32).u32(at[1] as u32).text(name, TEXT)));
+        marks.iter().for_each(|(at, name)| _ = o.u32(at[0] as u32).u32(at[1] as u32).text(name, TEXT));
         for time in [self.record, self.dash] {
             o.u8(time.is_some() as u8).u16(time.unwrap_or(0));
         }

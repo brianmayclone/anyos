@@ -3,7 +3,8 @@
 //! belong to the PTY of the program, and the window ends with them.
 use anyos_std::{ipc, process, String, Vec};
 
-use super::{fit, read_child, ForegroundProcess, Session};
+use crate::foreground::{fit, read_child, ForegroundProcess};
+use crate::session::Session;
 
 pub struct Request {
     output: u32,

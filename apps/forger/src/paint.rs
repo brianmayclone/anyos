@@ -10,15 +10,13 @@ pub const ACCENT: u32 = 0xFFF0A338;
 pub const TEXT: u32 = 0xFFFFFFFF;
 pub const QUIET: u32 = 0xFFB9C1C8;
 
-/// In browsers the finished picture stays on the graphics card. The canvas is
-/// clear then, and the page lays it over the picture.
-pub const APART: bool = cfg!(target_family = "wasm");
-
 pub struct Painter<'a> {
     pub canvas: &'a Canvas,
     to: *mut u32,
     pub w: i32,
     pub h: i32,
+    /// Whether the canvas is laid over the picture and may be seen through.
+    clear: bool,
 }
 
 fn alpha(color: u32) -> f32 {
@@ -37,7 +35,7 @@ impl<'a> Painter<'a> {
     pub fn new(canvas: &'a Canvas) -> Self {
         let to = canvas.get_buffer();
         let (w, h) = if to.is_null() { (0, 0) } else { (canvas.get_stride() as i32, canvas.get_height() as i32) };
-        Self { canvas, to, w, h }
+        Self { canvas, to, w, h, clear: libgl_client::picture_stays() }
     }
 
     fn blend(&self, x: i32, y: i32, color: u32, a: u32) {
@@ -50,7 +48,7 @@ impl<'a> Painter<'a> {
             let old = *at;
             let part = |s: u32| ((color >> s & 255) * a + (old >> s & 255) * (255 - a)) / 255 << s;
             // On clear ground the colours are weakened already, their cover adds up.
-            let cover = if APART { a + (old >> 24) * (255 - a) / 255 } else { 255 };
+            let cover = if self.clear { a + (old >> 24) * (255 - a) / 255 } else { 255 };
             *at = cover << 24 | part(16) | part(8) | part(0);
         }
     }

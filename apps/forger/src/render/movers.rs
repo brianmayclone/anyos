@@ -8,7 +8,6 @@ use super::bowmen::Bowman;
 use crate::angling::Angling;
 use crate::block;
 use crate::session::Shown;
-use crate::life::Creature;
 use crate::math::*;
 use crate::mesh::{self, FLOATS_PER_VERTEX};
 use crate::physics::bodies::{Bodies, Body, Kind};

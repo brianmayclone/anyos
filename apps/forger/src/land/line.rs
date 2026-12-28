@@ -271,6 +271,7 @@ impl Leg {
     }
 
     /// Blocks on the ground, in tunnels and on bridges.
+    #[allow(dead_code)] // Tests ask it.
     pub fn ways(&self) -> [usize; 3] {
         [Way::Ground, Way::Tunnel, Way::Bridge].map(|w| self.beds.iter().filter(|b| b.1 == w).count())
     }
@@ -340,6 +341,7 @@ pub struct Bed {
 
 impl Bed {
     /// Highest block below the rails.
+    #[allow(dead_code)] // Tests ask it.
     pub fn top(&self) -> i32 {
         self.y
     }

@@ -11,7 +11,9 @@ use crate::net::server::Server;
 use crate::net::visit::{Came, Visit};
 use crate::physics::craft::Refusal;
 use crate::state::{AppMode, GameState};
-use super::{Session, finds::angled, finds::show_find, own, ride::board, say, shake, strike, talk::answer, talk::told};
+use super::finds::{angled, show_find};
+use super::talk::{answer, told};
+use super::{Session, own, say, shake, strike};
 
 fn house_file(s: &GameState) -> String {
     alloc::format!("worlds/{}/host.conf", s.current_world_id)

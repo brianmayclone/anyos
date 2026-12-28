@@ -2,6 +2,7 @@
 mod ciphers;
 mod curves;
 mod digest;
+mod rsa;
 #[cfg(all(test, feature = "host"))]
 mod tests;
 
@@ -20,6 +21,7 @@ pub(in crate::js) fn native(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let text = |at: usize| args.get(at).map(JsValue::to_js_string).unwrap_or_default();
     let number = |at: usize| args.get(at).map_or(0., JsValue::to_number) as u32;
     let bytes = |at: usize| args.get(at).and_then(buffer_bytes).unwrap_or_default();
+    let salt = |at: usize| args.get(at).filter(|value| !matches!(value, JsValue::Undefined)).map(|_| number(at) as usize);
     let name = text(1);
     let result = match text(0).as_str() {
         "digest" => digest::digest(&name, &bytes(2)),
@@ -27,6 +29,19 @@ pub(in crate::js) fn native(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "equal" => return JsValue::Bool(ciphers::equal(&bytes(2), &bytes(3))),
         "pbkdf2" => ciphers::pbkdf2(&name, &bytes(2), &bytes(3), number(4), number(5) as usize),
         "hkdf" => ciphers::hkdf(&name, &bytes(2), &bytes(3), &bytes(4), number(5) as usize),
+        "rsa-key" => rsa::generate(number(2), &bytes(3)),
+        "rsa-public" => rsa::public_of(&bytes(2)),
+        "rsa-read" => rsa::read(&name, &bytes(2)),
+        "rsa-write" => rsa::write(&name, &bytes(2)),
+        "rsa-part" => rsa::part(&bytes(2), number(3) as usize),
+        "rsa-build" => rsa::build(&(2..args.len()).map(bytes).collect::<Vec<_>>()),
+        "rsa-encrypt" => rsa::encrypt(&name, &bytes(2), &bytes(3), bytes(4)),
+        "rsa-decrypt" => rsa::decrypt(&name, &bytes(2), &bytes(3), bytes(4)),
+        "rsa-sign" => rsa::sign(&name, &bytes(2), &bytes(3), salt(4)),
+        "rsa-verify" => {
+            let valid = rsa::verify(&name, &bytes(2), &bytes(3), &bytes(4), salt(5));
+            return JsValue::Bool(valid == Some(true));
+        }
         "encrypt" => match name.as_str() {
             "AES-GCM" => ciphers::gcm_seal(&bytes(2), &bytes(3), &bytes(5), &bytes(4), number(6) as usize / 8),
             "AES-CBC" => ciphers::cbc(&bytes(2), &bytes(3), &bytes(4), true),

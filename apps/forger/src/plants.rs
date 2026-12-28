@@ -13,7 +13,7 @@ pub mod glass;
 #[path = "plants/trees.rs"]
 pub mod trees;
 
-use trees::{Shoot, Trees};
+use trees::Trees;
 
 /// Seconds between two looks at all plants. Several change at once then,
 /// which spares the picture.

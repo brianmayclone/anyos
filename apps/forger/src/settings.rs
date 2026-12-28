@@ -3,7 +3,6 @@
 //! for picture or sound is decided where it is used.
 
 use alloc::string::String;
-use anyos_std::json::Value;
 use libconf_schema::{default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,10 +162,7 @@ fn schema() -> ServiceSchema<'static> {
 /// A name for somebody who has not chosen one yet. It is kept, so that the
 /// next server knows them by the same.
 fn first_name() -> String {
-    #[cfg(any(target_os = "none", feature = "native"))]
     let been = crate::net::keys::read(crate::net::keys::PLAYER).is_some();
-    #[cfg(not(any(target_os = "none", feature = "native")))]
-    let been = false;
     let mut buf = [0u8; 64];
     let len = anyos_std::env::get("USER", &mut buf) as usize;
     let login = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");

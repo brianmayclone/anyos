@@ -109,6 +109,7 @@ impl Chunks {
         self.order.len()
     }
 
+    #[allow(dead_code)] // Goes with len.
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
     }

@@ -13,11 +13,12 @@ fn usage() {
 }
 
 /// Add a file to the writer.
-fn add_file(writer: &libzip_client::ZipWriter, path: &str, archive_name: &str, compress: bool) {
+fn add_file(writer: &libzip_client::ZipWriter, path: &str, archive_name: &str, compress: bool) -> bool {
     match anyos_std::fs::read_to_vec(path) {
         Ok(data) => {
             if writer.add_file(archive_name, &data, compress) {
                 anyos_std::println!("  adding: {}", archive_name);
+                return true;
             } else {
                 anyos_std::println!("  error adding: {}", archive_name);
             }
@@ -26,34 +27,35 @@ fn add_file(writer: &libzip_client::ZipWriter, path: &str, archive_name: &str, c
             anyos_std::println!("zip: cannot read '{}'", path);
         }
     }
+    false
 }
 
 /// Add a directory recursively.
-fn add_dir_recursive(writer: &libzip_client::ZipWriter, path: &str, prefix: &str, compress: bool) {
-    let dir_name = if prefix.is_empty() {
-        format!("{}/", basename(path))
-    } else {
-        format!("{}{}/", prefix, basename(path))
-    };
-
-    writer.add_dir(&dir_name);
-    anyos_std::println!("  adding: {}", dir_name);
-
-    if let Ok(entries) = anyos_std::fs::read_dir(path) {
-        for entry in entries {
-            let child_path = format!("{}/{}", path, entry.name);
-            let archive_name = format!("{}{}", dir_name, entry.name);
-
-            if entry.is_dir() {
-                add_dir_recursive(writer, &child_path, &dir_name, compress);
-            } else {
-                add_file(writer, &child_path, &archive_name, compress);
-            }
-        }
+fn add_dir_recursive(writer: &libzip_client::ZipWriter, path: &str, name: &str, compress: bool) -> bool {
+    // The current folder has no entry of its own.
+    let prefix = if name.is_empty() { String::new() } else { format!("{}/", name) };
+    let mut ok = true;
+    if !prefix.is_empty() {
+        ok = writer.add_dir(&prefix);
+        anyos_std::println!("  adding: {}", prefix);
     }
+    let Ok(entries) = anyos_std::fs::read_dir(path) else {
+        anyos_std::println!("zip: cannot read '{}'", path);
+        return false;
+    };
+    for entry in entries {
+        let child = format!("{}/{}", path.trim_end_matches('/'), entry.name);
+        let stored = format!("{}{}", prefix, entry.name);
+        ok &= if entry.is_dir() {
+            add_dir_recursive(writer, &child, &stored, compress)
+        } else {
+            add_file(writer, &child, &stored, compress)
+        };
+    }
+    ok
 }
 
-use anyos_std::path::basename;
+use libzip_client::names::stored;
 
 fn main() {
     if !libzip_client::init() {
@@ -89,6 +91,7 @@ fn main() {
         }
     };
 
+    let mut ok = true;
     for i in 1..args.pos_count {
         let path = args.positional[i];
 
@@ -97,12 +100,12 @@ fn main() {
         if anyos_std::fs::stat(path, &mut stat_buf) == 0 && stat_buf[0] == 1 {
             // Directory
             if recursive {
-                add_dir_recursive(&writer, path, "", compress);
+                ok &= add_dir_recursive(&writer, path, stored(path), compress);
             } else {
                 anyos_std::println!("zip: '{}' is a directory (use -r to recurse)", path);
             }
         } else {
-            add_file(&writer, path, basename(path), compress);
+            ok &= add_file(&writer, path, stored(path), compress);
         }
     }
 
@@ -110,5 +113,9 @@ fn main() {
         anyos_std::println!("zip: created '{}'", archive_path);
     } else {
         anyos_std::println!("zip: failed to write '{}'", archive_path);
+        ok = false;
+    }
+    if !ok {
+        anyos_std::process::exit(1);
     }
 }

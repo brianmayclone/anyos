@@ -4,7 +4,7 @@
 
 #![no_std]
 #![no_main]
-#![allow(unused, dead_code, static_mut_refs)]
+#![allow(static_mut_refs)]
 
 anyos_std::entry!(main);
 
@@ -26,7 +26,6 @@ mod credits;
 mod fire;
 mod frost;
 mod files;
-#[cfg(any(target_os = "none", feature = "native"))]
 mod saver;
 mod game;
 mod hearth;
@@ -76,6 +75,7 @@ mod story;
 #[path = "render/surface.rs"]
 mod surface;
 mod survival;
+#[allow(dead_code)] // The tool that paints them uses more of it.
 mod textures;
 #[cfg_attr(not(target_family = "wasm"), path = "touch/none.rs")]
 mod touch;
@@ -88,7 +88,7 @@ use inventory::Inventory;
 use player::Player;
 use render::Renderer;
 use settings::GameSettings;
-use state::{world_query, AppMode, GameState, STATE};
+use state::{AppMode, GameState, STATE};
 use world::World;
 
 pub(crate) fn capture_mouse(s: &mut GameState) {
@@ -147,12 +147,9 @@ pub(crate) fn place_targeted_block(s: &mut GameState) {
 
 pub(crate) fn save_if_needed(s: &GameState) {
     // Never two at the same file, and the newest last.
-    #[cfg(any(target_os = "none", feature = "native"))]
-    {
-        saver::settle();
-        if let session::Session::Host { door, .. } = &s.session {
-            door.flush();
-        }
+    saver::settle();
+    if let session::Session::Host { door, .. } = &s.session {
+        door.flush();
     }
     if let Some(snapshot) = state::snapshot(s) {
         save::save_world_snapshot(&snapshot);
@@ -162,20 +159,15 @@ pub(crate) fn save_if_needed(s: &GameState) {
 /// Save now and then while the game goes on. False if the last time has not
 /// ended yet.
 pub(crate) fn save_beside(s: &mut GameState) -> bool {
-    #[cfg(any(target_os = "none", feature = "native"))]
-    {
-        if saver::busy() {
-            return false;
-        }
-        if saver::outcome() == Some(false) {
-            session::say(s, "", anyos_std::i18n::t("The world could not be saved. Is the disk full?"));
-        }
-        if let Some(snapshot) = state::snapshot(s) {
-            saver::begin(snapshot);
-        }
+    if saver::busy() {
+        return false;
     }
-    #[cfg(not(any(target_os = "none", feature = "native")))]
-    save_if_needed(s);
+    if saver::outcome() == Some(false) {
+        session::say(s, "", anyos_std::i18n::t("The world could not be saved. Is the disk full?"));
+    }
+    if let Some(snapshot) = state::snapshot(s) {
+        saver::begin(snapshot);
+    }
     true
 }
 
@@ -282,11 +274,10 @@ fn main() {
         return;
     }
     if opts.split_whitespace().any(|arg| arg == "--outage") {
-        anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --outage-watch");
+        anyos_std::process::spawn_here(demo::FORGER, "Forger --outage-watch");
         anyos_std::process::sleep(2500);
     }
     // --crowd=12 --join=127.0.0.1 --password=...: a server full of guests.
-    #[cfg(any(target_os = "none", feature = "native"))]
     {
         let of = |name: &str| opts.split_whitespace().find_map(|arg| arg.strip_prefix(name));
         if let Some(count) = of("--crowd-watch=") {
@@ -306,7 +297,7 @@ fn main() {
         }
         // --visitors: three guests who keep trying to come in.
         if opts.split_whitespace().any(|arg| arg == "--visitors") {
-            anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --crowd-watch=3");
+            anyos_std::process::spawn_here(demo::FORGER, "Forger --crowd-watch=3");
         }
         if opts.split_whitespace().any(|arg| arg == "--together") {
             demo::together::begin();
@@ -382,11 +373,8 @@ fn main() {
     preview_world.load_start();
 
     let keys: Vec<(i32, i32)> = preview_world.chunks.keys().copied().collect();
-    let mut total_verts: u32 = 0;
     for (cx, cz) in &keys {
         let m = mesh::build_chunk_mesh(&preview_world, *cx, *cz);
-        let vc = m.vertex_count;
-        total_verts += vc;
         renderer.upload_chunk(*cx, *cz, m);
         splash::tick();
         if let Some(chunk) = preview_world.chunks.get_mut(&(*cx, *cz)) {
@@ -556,7 +544,6 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--grid") {
                 s.demo = Some(demo::grid(s));
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             if opts.split_whitespace().any(|arg| arg == "--night") {
                 s.demo = Some(demo::night::night(s));
             }
@@ -842,7 +829,6 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--aboard") {
                 s.demo = Some(demo::Demo::passenger());
             }
-            #[cfg(any(target_os = "none", feature = "native"))]
             if opts.split_whitespace().any(|arg| arg == "--together") {
                 s.demo = Some(demo::together::scene());
             }

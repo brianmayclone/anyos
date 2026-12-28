@@ -9,7 +9,8 @@ use crate::net::server::{HOST, turned};
 use crate::physics::Cell;
 use crate::physics::train::{Call, Seen, Use};
 use crate::state::GameState;
-use super::{Session, entry::refuse, own, place, say};
+use super::entry::refuse;
+use super::{Session, own, place, say};
 
 /// Take the wheel. The bow is where the player looks.
 pub(super) fn board(s: &mut GameState, at: Cell) {

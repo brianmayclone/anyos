@@ -113,6 +113,7 @@ impl MaskCell {
     }
 }
 
+#[allow(dead_code)] // Tests look at the parts.
 pub struct ChunkMesh {
     /// Light below ground, for what moves there. `None` in open land.
     pub sky: Option<skylight::Sky>,

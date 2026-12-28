@@ -22,10 +22,12 @@ import chat
 import releases
 import lab
 import remote
+import resting
 import usage
 
 ROOT = runtime()
 ID = r"[0-9a-f]{20}"
+OLD = 60  # seconds after which a picture is not shown any more
 
 
 def cards(selected=None):
@@ -57,6 +59,11 @@ def cards(selected=None):
         except (OSError, KeyError, ValueError, TypeError):
             continue
     return sorted(items, key=lambda x: (not x["running"], x["group"], x["name"], x["id"]))
+
+
+def fresh(item):
+    """Old pictures are not shown. A desktop that just started has none yet."""
+    return item["running"] if item["age"] is None else item["age"] < OLD
 
 
 def stream_info(key):
@@ -115,7 +122,18 @@ class Handler(BaseHTTPRequestHandler):
                 cache = "private, max-age=86400, immutable"  # never changes
             elif path == "/api/vms":
                 (ROOT / "watching").touch()
-                payload, kind = json.dumps({"vms": cards()}).encode(), "application/json"
+                items = cards()
+                if rest := getattr(self.server, "resting", None):
+                    rest.keep(items, ROOT)
+                    items += rest.cards(items)
+                items = [item for item in items if fresh(item)]
+                payload, kind = json.dumps({"vms": items}).encode(), "application/json"
+            elif match := re.fullmatch(r"/resting/(" + ID + r")", path):
+                rest = getattr(self.server, "resting", None)
+                found = rest and rest.picture(match[1])
+                if not found:
+                    return self.send_error(404)
+                payload, kind = found
             elif match := re.fullmatch(r"/api/focus/(" + ID + r")", path):
                 key = match[1]
                 items = cards(key)
@@ -345,6 +363,7 @@ def main():
         if args.chat:
             server.chat = chat.Chat(lambda: chat.transcripts(HERE.parents[1]), args.private)
             server.chat.start()
+            server.resting = resting.Resting(server.chat)
             server.usage = usage.Usage()
         ROOT.mkdir(mode=0o700, exist_ok=True)
         # Multiple listeners may serve the same preview producers.

@@ -255,18 +255,28 @@ fn file_size(path: &str) -> u32 {
 
 // ─── Kernel messages ────────────────────────────────────────────────────────
 
+/// Exists once the service ran since the computer started.
+const STARTED: &str = "/tmp/logd-started";
+
 struct KernelMessages {
     reader: kernel_messages::Reader,
     buf: Vec<u8>,
 }
 
 impl KernelMessages {
-    /// What the kernel printed before is not logged again.
+    /// Begins with the start of the computer. After a restart of the service
+    /// alone, what the kernel printed before is not logged again.
     fn new() -> Self {
         // As large as the buffer of the kernel.
         let mut buf = alloc::vec![0u8; 32 * 1024];
-        let n = anyos_std::sys::dmesg(&mut buf) as usize;
-        KernelMessages { reader: kernel_messages::Reader::new(&buf[..n.min(buf.len())]), buf }
+        let mut read = 0;
+        // Every start of the computer empties the folder.
+        if anyos_std::fs::File::open(STARTED).is_ok() {
+            read = (anyos_std::sys::dmesg(&mut buf) as usize).min(buf.len());
+        } else {
+            let _ = anyos_std::fs::write_bytes(STARTED, b"");
+        }
+        KernelMessages { reader: kernel_messages::Reader::new(&buf[..read]), buf }
     }
 
     fn poll_new(&mut self) -> &[u8] {

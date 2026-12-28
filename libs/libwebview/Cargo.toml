@@ -10,16 +10,20 @@ libanyui_client = { path = "../libanyui_client" }
 libfont_client = { path = "../libfont_client" }
 libpublicsuffix = { path = "../libpublicsuffix" }
 libjs = { path = "../libjs" }
+libwasm = { path = "../libwasm" }
 # The calculations of `crypto.subtle`.
 libtls = { path = "../libtls" }
 libzip = { path = "../libzip", features = ["embedded"] }
 libmailcrypt = { path = "../libmailcrypt" }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
+rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
+sha1 = { version = "0.11", default-features = false, features = ["oid"] }
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
 
 [features]
 debug_surf = []
-host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libdns/host", "libtls/host"]
+host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/host", "libwasm/host", "libdns/host", "libtls/host"]
 
 [lib]
 name = "libwebview"

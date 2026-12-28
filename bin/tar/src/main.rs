@@ -29,14 +29,15 @@ fn ensure_parent_dirs(path: &str) {
     }
 }
 
-use anyos_std::path::basename;
+use libzip_client::names::stored;
 
 /// Add a file to the tar writer.
-fn add_file(writer: &libzip_client::TarWriter, path: &str, archive_name: &str) {
+fn add_file(writer: &libzip_client::TarWriter, path: &str, archive_name: &str) -> bool {
     match anyos_std::fs::read_to_vec(path) {
         Ok(data) => {
             if writer.add_file(archive_name, &data) {
                 anyos_std::println!("a {}", archive_name);
+                return true;
             } else {
                 anyos_std::println!("tar: error adding '{}'", archive_name);
             }
@@ -45,31 +46,32 @@ fn add_file(writer: &libzip_client::TarWriter, path: &str, archive_name: &str) {
             anyos_std::println!("tar: cannot read '{}'", path);
         }
     }
+    false
 }
 
 /// Add a directory recursively.
-fn add_dir_recursive(writer: &libzip_client::TarWriter, path: &str, prefix: &str) {
-    let dir_name = if prefix.is_empty() {
-        format!("{}/", basename(path))
-    } else {
-        format!("{}{}/", prefix, basename(path))
-    };
-
-    writer.add_dir(&dir_name);
-    anyos_std::println!("a {}", dir_name);
-
-    if let Ok(entries) = anyos_std::fs::read_dir(path) {
-        for entry in entries {
-            let child_path = format!("{}/{}", path, entry.name);
-            let archive_name = format!("{}{}", dir_name, entry.name);
-
-            if entry.is_dir() {
-                add_dir_recursive(writer, &child_path, &dir_name);
-            } else {
-                add_file(writer, &child_path, &archive_name);
-            }
-        }
+fn add_dir_recursive(writer: &libzip_client::TarWriter, path: &str, name: &str) -> bool {
+    // The current folder has no entry of its own.
+    let prefix = if name.is_empty() { String::new() } else { format!("{}/", name) };
+    let mut ok = true;
+    if !prefix.is_empty() {
+        ok = writer.add_dir(&prefix);
+        anyos_std::println!("a {}", prefix);
     }
+    let Ok(entries) = anyos_std::fs::read_dir(path) else {
+        anyos_std::println!("tar: cannot read '{}'", path);
+        return false;
+    };
+    for entry in entries {
+        let child = format!("{}/{}", path.trim_end_matches('/'), entry.name);
+        let stored = format!("{}{}", prefix, entry.name);
+        ok &= if entry.is_dir() {
+            add_dir_recursive(writer, &child, &stored)
+        } else {
+            add_file(writer, &child, &stored)
+        };
+    }
+    ok
 }
 
 fn main() {
@@ -132,15 +134,16 @@ fn main() {
             }
         };
 
+        let mut ok = true;
         for i in 0..args.pos_count {
             let path = args.positional[i];
 
             // Check if it's a directory
             let mut stat_buf = [0u32; 7];
             if anyos_std::fs::stat(path, &mut stat_buf) == 0 && stat_buf[0] == 1 {
-                add_dir_recursive(&writer, path, "");
+                ok &= add_dir_recursive(&writer, path, stored(path));
             } else {
-                add_file(&writer, path, basename(path));
+                ok &= add_file(&writer, path, stored(path));
             }
         }
 
@@ -148,6 +151,10 @@ fn main() {
             anyos_std::println!("tar: created '{}'", archive_path);
         } else {
             anyos_std::println!("tar: failed to write '{}'", archive_path);
+            ok = false;
+        }
+        if !ok {
+            anyos_std::process::exit(1);
         }
     } else {
         // List or extract — open archive
@@ -155,7 +162,7 @@ fn main() {
             Some(r) => r,
             None => {
                 anyos_std::println!("tar: cannot open '{}'", archive_path);
-                return;
+                anyos_std::process::exit(1);
             }
         };
 
@@ -199,6 +206,7 @@ fn main() {
 
             if errors > 0 {
                 anyos_std::println!("tar: {} extracted, {} errors", extracted, errors);
+                anyos_std::process::exit(1);
             }
         }
     }

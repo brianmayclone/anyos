@@ -10,10 +10,9 @@
 //! Calls and returns exchange the frame and go on in the code of the other
 //! function. The machine stack does not grow with them.
 
-mod asm;
 mod compile;
 mod leaf;
-mod memory;
+use libmachine::{asm, memory};
 mod site;
 
 use crate::bytecode::Chunk;

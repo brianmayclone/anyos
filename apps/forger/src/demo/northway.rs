@@ -3,7 +3,6 @@
 
 use super::{lastrail, Demo, Scene};
 use crate::block;
-use crate::campaign::survey;
 use crate::math::*;
 use crate::state::GameState;
 use crate::story::choices::NORTH;

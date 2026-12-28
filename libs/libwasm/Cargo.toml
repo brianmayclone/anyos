@@ -1,0 +1,15 @@
+[package]
+name = "libwasm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "libwasm"
+crate-type = ["rlib"]
+
+
+[features]
+host = ["libmachine/host"]
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+libmachine = { path = "../libmachine" }

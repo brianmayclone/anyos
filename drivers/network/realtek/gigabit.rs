@@ -1,4 +1,6 @@
-//! RTL8168, RTL8111 and RTL810x. Order of steps after OpenBSD's re.c.
+//! RTL8168, RTL8111 and RTL810x. Order of steps after OpenBSD's re.c, how the
+//! 8168G and later ones are taken from the firmware after Realtek's driver for
+//! FreeBSD.
 use super::registers::*;
 
 const TX_POLL: u32 = 0x38;
@@ -8,6 +10,23 @@ const PORT: u32 = 0x60;
 const MISC: u32 = 0xf0;
 const SAVING: u32 = 0x82;
 const EARLY_TX: u32 = 0xec;
+const TX_FETCH: u32 = 0x57;
+/// Window to the registers of the network side.
+const ERI_DATA: u32 = 0x70;
+const ERI: u32 = 0x74;
+/// Window to the registers of the controller inside.
+const MAC_CPU: u32 = 0xb0;
+const POWER: u32 = 0xd0;
+const LISTS: u32 = 0xd2;
+const FIFO: u32 = 0xd3;
+const CONFIG2: u32 = 0x53;
+const CONFIG3: u32 = 0x54;
+const LEDS: u32 = 0x1b;
+const BUSY: u32 = 1 << 31;
+/// The firmware holds the chip to manage or wake the computer.
+const FIRMWARE: u8 = 0x80;
+const LISTS_READY: u16 = 0x0200;
+const TX_AUTO: u32 = 1 << 7;
 /// Received, receive error, link change, bus error.
 const EVENTS: u16 = 0x8000 | 0x20 | 0x02 | 0x01;
 const TX_IDLE: u32 = 1 << 11;
@@ -21,6 +40,10 @@ pub struct Chip {
     /// Reports when everything has been sent.
     reports_idle: bool,
     gate: bool,
+    /// 8168EP and 8168FP, with a manager of their own.
+    managed: bool,
+    /// 8168H
+    h: bool,
     port_power: bool,
     port_sleeps: bool,
     statistics_off: bool,
@@ -42,6 +65,8 @@ impl Chip {
             0x4c00_0000 | 0x5000_0000 | 0x5080_0000 | 0x5400_0000 | 0x5480_0000 | 0x5c80_0000 => {
                 (c.stop, c.reports_idle, c.port_sleeps, c.statistics_off) = (true, true, true, true);
                 c.gate = true;
+                c.managed = matches!(tx_config & 0x7c80_0000, 0x5000_0000 | 0x5480_0000);
+                c.h = tx_config & 0x7c80_0000 == 0x5400_0000;
                 c.early_off = 0x0800;
             }
             // 8105E, 8402, 8106E
@@ -79,6 +104,105 @@ impl Chip {
         ready.then_some(value)
     }
 
+    fn mac_read<B: Bus>(bus: &mut B, reg: u16) -> u16 {
+        bus.write32(MAC_CPU, u32::from(reg >> 1) << 16);
+        bus.read32(MAC_CPU) as u16
+    }
+    fn mac_write<B: Bus>(bus: &mut B, reg: u16, value: u16) {
+        bus.write32(MAC_CPU, BUSY | u32::from(reg >> 1) << 16 | u32::from(value));
+    }
+    fn mac<B: Bus>(bus: &mut B, reg: u16, clear: u16, set: u16) {
+        let value = Self::mac_read(bus, reg) & !clear | set;
+        Self::mac_write(bus, reg, value);
+    }
+
+    fn eri<B: Bus>(bus: &mut B, reg: u32, clear: u32, set: u32) {
+        const ALL: u32 = 0xf << 12;
+        bus.write32(ERI, ALL | reg);
+        if !bus.until(100, 100, |b| b.read32(ERI) & BUSY != 0) {
+            return;
+        }
+        let value = bus.read32(ERI_DATA) & !clear | set;
+        bus.write32(ERI_DATA, value);
+        bus.write32(ERI, BUSY | ALL | reg);
+        bus.until(100, 100, |b| b.read32(ERI) & BUSY == 0);
+    }
+
+    /// Take the chip from the firmware, which may keep it for waking up or
+    /// managing the computer. Until then it answers only for a while or not
+    /// at all.
+    fn take_over<B: Bus>(bus: &mut B) {
+        bus.change32(MISC, 0, RX_GATE);
+        bus.change8(COMMAND, TX_ON | RX_ON, 0);
+        bus.wait_us(1000);
+        bus.change8(FIFO, FIRMWARE, 0);
+        Self::mac(bus, 0xe8de, 0x4000, 0);
+        bus.until(42, 100, |b| b.read16(LISTS) & LISTS_READY != 0);
+        Self::mac(bus, 0xe8de, 0, 0x8000);
+        bus.until(42, 100, |b| b.read16(LISTS) & LISTS_READY != 0);
+    }
+
+    /// Buffers, flow control and filters, which a reset does not set.
+    fn prepare<B: Bus>(&self, bus: &mut B) {
+        // Switch off changes a previous system has loaded into the chip.
+        Self::mac_write(bus, 0xfc38, 0);
+        for reg in (0xfc28..0xfc38).step_by(2) {
+            Self::mac_write(bus, reg, 0);
+        }
+        bus.wait_us(3000);
+        Self::mac_write(bus, 0xfc26, 0);
+
+        if self.h {
+            Self::mac(bus, 0xd400, 0x0001, 0);
+            Self::mac(bus, 0xe63e, 0x000e, 0);
+            Self::mac(bus, 0xe63e, 0, 0x0001);
+            Self::mac(bus, 0xe63e, 0x0001, 0);
+            Self::mac_write(bus, 0xc094, 0);
+            Self::mac_write(bus, 0xc09e, 0);
+            Self::mac_write(bus, 0xe098, 0x0aa2);
+        }
+        // How full the receive buffer may get before the partner has to pause
+        // and when it may go on.
+        let (go_on, pause) = if self.managed { (0x2f, 0x5f) } else { (0x38, 0x48) };
+        Self::eri(bus, 0xd4, 0, 0x1f80);
+        Self::eri(bus, 0xc8, u32::MAX, 0x0008_0002);
+        Self::eri(bus, 0xcc, 0xffff, go_on);
+        Self::eri(bus, 0xd0, 0xffff, pause);
+        Self::eri(bus, 0xe8, u32::MAX, 0x0010_0006);
+        // Start the filter for received frames anew.
+        Self::eri(bus, 0xdc, 0x01, 0);
+        Self::eri(bus, 0xdc, 0, if self.h { 0x1d } else { 0x01 });
+        if self.h {
+            Self::mac_write(bus, 0xe054, 0);
+            Self::eri(bus, 0x5f0, 0x0f0f, 0);
+        } else {
+            Self::eri(bus, 0x5f0, 0xffff, 0x4f87);
+        }
+        Self::eri(bus, 0x2fc, 0x07, if self.managed { 0x03 } else { 0x01 });
+        // No energy saving on the line: it costs time and breaks some switches.
+        Self::eri(bus, 0x1b0, 0x1003, 0);
+        if self.h {
+            Self::mac(bus, 0xe056, 0x00f0, 0);
+            Self::mac(bus, 0xe052, 0xe008, 0x8000);
+            Self::mac(bus, 0xd420, 0x0fff, 0x045f);
+            Self::mac(bus, 0xe0d6, 0x01ff, 0x017f);
+            Self::mac_write(bus, 0xc142, 0xffff);
+        }
+        bus.change8(LEDS, 0x07, 0);
+        bus.change8(LOCK, 0, UNLOCKED);
+        // Do not sleep deeply while no cable is connected.
+        bus.change8(CONFIG3, 0x01, 0);
+        if !self.managed {
+            bus.change8(CONFIG2, 0, 0x20);
+        }
+        bus.change8(LOCK, UNLOCKED, 0);
+        if !self.managed {
+            bus.write8(TX_FETCH, 4);
+            Self::mac_write(bus, 0xc140, 0xffff);
+            bus.change8(POWER, 0, 0x40);
+        }
+    }
+
     /// End all memory accesses.
     pub fn stop<B: Bus>(&self, bus: &mut B) -> Result<()> {
         bus.write16(MASK, 0);
@@ -108,7 +232,13 @@ impl Chip {
         if !usable(mac) {
             return Err("no network address");
         }
+        if self.gate {
+            Self::take_over(bus);
+        }
         self.stop(bus)?;
+        if self.gate {
+            self.prepare(bus);
+        }
         if self.port_power {
             bus.change8(PORT_POWER, 0, 0x80);
         }
@@ -123,7 +253,7 @@ impl Chip {
         if self.gate {
             bus.change32(MISC, RX_GATE, 0);
         }
-        bus.write32(TX_CONFIG, 0x0300_0700);
+        bus.write32(TX_CONFIG, 0x0300_0700 | if self.gate { TX_AUTO } else { 0 });
         bus.write8(EARLY_TX, 16);
         let receive = 0xe700 | self.early_off;
         bus.write32(RX_CONFIG, receive);

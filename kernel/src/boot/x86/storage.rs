@@ -227,6 +227,15 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
                 .map(|d| d.disk_id)
                 .min()
         })
+        .or_else(|| {
+            // Without UEFI the loader left the first sector of its drive.
+            let mut sector = [0; 512];
+            devices.iter()
+                .filter(|d| d.partition.is_none() && d.read_sector(0, &mut sector)
+                    && crate::boot_info::is_start_sector(&sector))
+                .map(|d| d.disk_id)
+                .min()
+        })
         .unwrap_or(0);
 
     // Collect all data-carrying partitions on the boot disk in MBR order.

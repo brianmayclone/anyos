@@ -12,7 +12,7 @@ use crate::net::hosting::Plan;
 use crate::net::rules::Rules;
 use crate::paint::*;
 use crate::session::Session;
-use crate::settings::{DayLength, GameSettings};
+use crate::settings::GameSettings;
 use crate::state::{AppMode, GameState};
 
 #[path = "menu/about.rs"]
@@ -27,7 +27,7 @@ mod keys;
 mod settings;
 #[path = "menu/view.rs"]
 mod view;
-use view::{Input, View, ROW};
+use view::{Input, View};
 
 const LEFT: i32 = 44;
 const PANEL_W: i32 = 520;

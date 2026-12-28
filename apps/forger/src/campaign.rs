@@ -185,7 +185,7 @@ pub struct Storm {
 
 /// What the campaign has counted itself.
 #[derive(Clone, Copy, Default)]
-struct Seen {
+pub struct Seen {
     joined: i32,
     homes: u16,
     blown: bool,

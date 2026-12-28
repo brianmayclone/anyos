@@ -8,7 +8,6 @@ use anyos_std::i18n::t;
 
 use crate::land::atlas::Atlas;
 use crate::land::hoard::{name, Chart};
-use crate::campaign::survey;
 use crate::campaign::{self, targets};
 use crate::land::{self, dice, Origin};
 use crate::math::*;

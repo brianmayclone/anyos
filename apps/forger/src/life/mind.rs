@@ -75,6 +75,7 @@ impl Mind {
         self.way.last().is_some_and(|next| self.stuck < 0.6 || next[1] as f32 <= height + 0.3)
     }
 
+    #[allow(dead_code)] // Tests ask it.
     pub fn rests(&self) -> bool {
         self.rest > 0.0
     }

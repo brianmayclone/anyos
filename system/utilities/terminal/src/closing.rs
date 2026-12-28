@@ -3,7 +3,8 @@
 //! meanwhile, or a full pipe would stop them.
 use anyos_std::{ipc, process, sys, Vec};
 
-use super::{ForegroundProcess, Session, READ};
+use crate::foreground::{ForegroundProcess, READ};
+use crate::session::Session;
 
 /// As on Windows.
 const PATIENCE_MS: u32 = 5000;

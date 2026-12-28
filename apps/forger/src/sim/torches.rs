@@ -27,11 +27,6 @@ pub struct Torches {
     wait: f32,
 }
 
-/// Whether rain comes down on a cell.
-pub fn exposed(world: &World, [x, y, z]: Cell) -> bool {
-    world.top(x, z) <= y
-}
-
 /// Whether the water around stands higher than the flame, at the crest of a wave.
 fn washed(world: &World, [x, y, z]: Cell) -> bool {
     if !(SEA_LEVEL - 1..=SEA_LEVEL + 3).contains(&y) || world.seen(x, y, z) != world.get_block(x, y, z) {

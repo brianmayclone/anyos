@@ -81,7 +81,6 @@ pub struct Body {
 pub struct Impact {
     pub pos: V3,
     pub speed: f32,
-    pub id: block::Id,
 }
 
 pub struct Bodies {
@@ -254,7 +253,7 @@ impl Bodies {
             let mut cube = self.cubes[i].clone();
             let hit = cube.fly(world, dt);
             if hit > 4.0 && cube.kind == Kind::Loose {
-                self.impacts.push(Impact { pos: cube.pos, speed: hit, id: cube.id });
+                self.impacts.push(Impact { pos: cube.pos, speed: hit });
                 self.chips(cube.id, cube.pos, 3, 2.0);
             }
             // Sand that came to rest on the edge of a heap slips on.
@@ -317,7 +316,7 @@ impl Bodies {
         let mut heavy = LOOSE.saturating_sub(self.count(Kind::Loose));
         let mut parts: Vec<(V3, block::Id)> = body.parts.iter().map(|&(c, id)| (body.place(c), id)).collect();
         parts.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
-        self.impacts.push(Impact { pos: add(body.pivot, body.moved), speed, id: parts[0].1 });
+        self.impacts.push(Impact { pos: add(body.pivot, body.moved), speed });
         for (n, (pos, id)) in parts.into_iter().enumerate() {
             if block::is_leaves(id) && body.tips.is_some() {
                 self.chips(id, pos, 3, 2.5);

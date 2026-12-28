@@ -63,6 +63,8 @@ Affected files:
 - `libs/libsvg/` / `libs/libsvg_client/` -- SVG rasterizer
 - `libs/libjs/` -- JavaScript engine
 - `libs/libregex/` -- The regular expressions of libjs alone, for programs and libraries without JavaScript
+- `libs/libwasm/` -- WebAssembly: checks modules and runs them, interpreted and as machine code
+- `libs/libmachine/` -- x86-64 assembler and executable memory (shared by libjs and libwasm)
 - `libs/libfasttext/` -- Length, search and comparison of C strings, sixteen bytes at a time (C, used by MXE)
 - `libs/libraster/` -- Turns outlines into rows of coverage (C, used by MXE)
 - `libs/libwebview/` -- HTML/CSS/JS rendering engine
@@ -147,6 +149,7 @@ Affected files:
 - `docs/libjs-api.md` -- JavaScript engine API
 - `docs/libwebview-api.md` -- HTML/CSS/JS rendering engine API
 - `docs/graphics-api.md` -- One interface for 3D, 2D and compute, kernel calls and renderers
+- `docs/libwasm.md` -- WebAssembly engine: use, structure, limits
 - `docs/libtpm.md` -- Security chip (TPM 2.0) for virtual machines
 - `docs/libgl-api.md` -- OpenGL ES 2.0 3D engine API
 - `docs/libm-api.md` -- Hardware-accelerated math API

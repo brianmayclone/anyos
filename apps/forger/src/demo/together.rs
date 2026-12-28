@@ -3,7 +3,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use super::{Demo, Scene};
+use super::{Demo, Scene, FORGER};
 use crate::block;
 use crate::life::path;
 use crate::life::village::NAMES;
@@ -13,7 +13,6 @@ use crate::net::server::Absent;
 use crate::state::GameState;
 use crate::world::World;
 
-const FORGER: &str = "/Applications/Forger.app/Forger";
 /// Second in which the server is told to stop.
 const STOPS: u32 = 52;
 

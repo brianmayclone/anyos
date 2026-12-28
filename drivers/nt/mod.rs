@@ -243,7 +243,7 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     if !idle || (!wanted.is_empty() && !safe_to_start()) {
         let why = match idle {
             true => "left out once after two failed starts",
-            false => "DMA remapping is active or unknown",
+            false => Remappers::obstacle(acpi),
         };
         crate::serial_println!("NT driver: none started, {}", why);
         for (p, _) in &wanted {

@@ -50,7 +50,7 @@ def run(args, work):
                 time.sleep(.1)
             sock.connect(str(monitor))
             guest = Guest(proc, sock, log, False)
-            guest.login(False, standard_user=True)
+            guest.login(False, standard_user=not args.root)
             guest.send('device_add usb-kbd,id=kbd,bus=usb.0,port=1')
             guest.wait(rb'registered Keyboard', 6)
             time.sleep(.2)
@@ -93,6 +93,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--root', action='store_true', help='for an image without a standard user')
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--firmware', default='/usr/share/OVMF/OVMF_CODE_4M.fd')
     with tempfile.TemporaryDirectory() as directory:

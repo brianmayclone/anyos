@@ -5,7 +5,6 @@ use crate::block;
 use crate::inventory::Inventory;
 use crate::mesh;
 use crate::player;
-use crate::save;
 use crate::state::{AppMode, MiningTarget, STATE};
 use libgl_client as gl;
 
@@ -624,7 +623,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
         return;
     }
 
-    if crate::paint::APART {
+    if libgl_client::picture_stays() {
         s.canvas.clear(0);
         draw_overlay_if_needed(s, draw_hud);
         s.renderer.phases.mark(7);

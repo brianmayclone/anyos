@@ -36,7 +36,13 @@ mod system {
 mod system {
     use anyos_std::process;
     pub fn map(size: usize) -> *mut u8 {
-        process::mmap(size)
+        let at = process::mmap(size);
+        // Writable until `publish`.
+        if !at.is_null() && !protect(at, size, false) {
+            unmap(at, size);
+            return core::ptr::null_mut();
+        }
+        at
     }
     pub fn protect(at: *mut u8, size: usize, execute: bool) -> bool {
         process::protect_code(at, size, execute)
@@ -46,7 +52,7 @@ mod system {
     }
 }
 
-pub(super) struct Block {
+pub struct Block {
     start: *mut u8,
     size: usize,
     used: Cell<usize>,
@@ -83,7 +89,7 @@ impl Block {
 }
 
 /// Code of one function. The block lives as long as any of its functions.
-pub(super) struct Code {
+pub struct Code {
     pub start: *const u8,
     offset: usize,
     block: Rc<Block>,
@@ -100,7 +106,7 @@ pub struct Arena {
 
 impl Arena {
     /// Store code. It can run once `request` says so.
-    pub(super) fn add(&mut self, code: &[u8]) -> Option<Code> {
+    pub fn add(&mut self, code: &[u8]) -> Option<Code> {
         let need = code.len().checked_add(15)? & !15;
         let fits = |block: &Rc<Block>| block.size - block.used.get() >= need;
         if !self.block.as_ref().is_some_and(fits) {
@@ -138,7 +144,8 @@ impl Arena {
 
     /// Whether the code can run. Each time it can not, it becomes more urgent.
     /// None means never.
-    pub(super) fn request(&mut self, code: &Code, patience: u32) -> Option<bool> {
+    #[inline]
+    pub fn request(&mut self, code: &Code, patience: u32) -> Option<bool> {
         if code.offset >= code.block.executable.get() && !code.block.refused.get() {
             self.missed += 1;
             if self.missed <= patience {
@@ -197,5 +204,41 @@ mod tests {
         assert_eq!(arena.request(&fourth, 9), Some(true));
         assert_eq!(arena.request(&large, 9), Some(false));
         assert_eq!(run(&fourth), 4);
+    }
+
+    /// The rights of the page at `at`, as the system lists them.
+    #[cfg(target_os = "linux")]
+    fn rights(at: *const u8) -> std::string::String {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let line = maps.lines().find(|line| {
+            let (start, end) = line.split(' ').next().unwrap().split_once('-').unwrap();
+            let number = |text| usize::from_str_radix(text, 16).unwrap();
+            (number(start)..number(end)).contains(&(at as usize))
+        });
+        line.unwrap().split(' ').nth(1).unwrap()[..3].into()
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn no_page_is_writable_and_executable() {
+        let mut arena = Arena::default();
+        let mut codes = std::vec::Vec::new();
+        for round in 0..40 {
+            // Several sizes, so that blocks end and new ones begin.
+            codes.push(arena.add(&std::vec![0xc3; 1 + round * 1777]).unwrap());
+            assert_eq!(rights(codes[round].start), "rw-");
+            if round % 3 == 0 {
+                assert_eq!(arena.request(&codes[round], 0), Some(true));
+            }
+            for code in &codes {
+                let runs = code.offset < code.block.executable.get();
+                for page in (0..code.block.size).step_by(PAGE) {
+                    // SAFETY: the page lies within the block.
+                    let rights = rights(unsafe { code.block.start.add(page) });
+                    assert_eq!(rights, if page < code.block.executable.get() { "r-x" } else { "rw-" });
+                }
+                assert_eq!(rights(code.start), if runs { "r-x" } else { "rw-" });
+            }
+        }
     }
 }

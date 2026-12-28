@@ -215,6 +215,11 @@ class Chat:
         agents.sort(key=lambda a: a["name"].lower())
         return dict(run=self.run, ready=self.ready, latest=latest, more=more, agents=agents, messages=part)
 
+    def looked_at(self):
+        """The time and the name of the last picture of each session"""
+        with self.lock:
+            return {m["agent"]: (m["time"], m["picture"]) for m in self.messages if m.get("picture")}
+
     def questions(self):
         found = [s.question for s in list(self.sessions.values()) if s.question]
         return sorted(found, key=lambda q: q["time"])

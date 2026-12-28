@@ -34,7 +34,6 @@ pub(super) fn probe(dev: &UsbDevice, iface: &UsbInterface, desc: Vec<u8>) -> boo
         || dev.interfaces.len() != 1
         || dev.address == 0
         || dev.address >= 127
-        || dev.controller == ControllerType::Ehci
         || !matches!(dev.speed, UsbSpeed::Full | UsbSpeed::Low)
         || (iface.class, iface.subclass, iface.protocol, iface.alternate) != (3, 0, 0, 0)
         || !(0x81..=0x8f).contains(&ep.address)
