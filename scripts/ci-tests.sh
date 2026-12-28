@@ -7,6 +7,8 @@ set -euo pipefail
 [[ -n ${GITHUB_ACTIONS:-} ]] || bash scripts/ci-compile.sh
 version=$(python3 scripts/version.py)
 mkdir -p build/ci-tests
+cc -std=gnu11 -ffreestanding -O2 tests/drivers/linux_base.c -o build/ci-tests/linux_base
+build/ci-tests/linux_base
 failed=()
 # Tests inside the sources. Those in tests/ are found by themselves.
 for file in \

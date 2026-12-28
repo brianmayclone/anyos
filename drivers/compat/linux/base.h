@@ -147,6 +147,9 @@ extern void lx_build_bug(void) __attribute__((error("violated build condition"))
 #define DIV_ROUND_DOWN_ULL(n, d) ((u64)(n) / (d))
 #define DIV_ROUND_UP_ULL(n, d) (((u64)(n) + (d) - 1) / (d))
 #define DIV_ROUND_CLOSEST(x, d) ({ typeof(x) _x = (x); typeof(d) _d = (d); ((typeof(x))-1 > 0 || (_x > 0) == (_d > 0)) ? (_x + _d / 2) / _d : (_x - _d / 2) / _d; })
+static inline u64 DIV_ROUND_CLOSEST_ULL(u64 value, u64 divisor) {
+    return value / divisor + (value % divisor >= divisor - divisor / 2);
+}
 #define ALIGN(x, a) (((x) + (typeof(x))(a) - 1) & ~((typeof(x))(a) - 1))
 #define ALIGN_DOWN(x, a) ((x) & ~((typeof(x))(a) - 1))
 #define IS_ALIGNED(x, a) (((x) & ((typeof(x))(a) - 1)) == 0)
@@ -374,6 +377,7 @@ void lx_sleep_us(u64 us);  /* polls the device while waiting */
 #define msleep(m) lx_sleep_us((u64)(m) * 1000)
 #define cond_resched() do { } while (0)
 #define ktime_get() ((ktime_t)(lx_now_us() * 1000))
+#define ktime_get_ns() ((u64)ktime_get())
 #define ktime_get_boottime_ns() (lx_now_us() * 1000)
 #define ktime_ms_delta(a, b) (((a) - (b)) / 1000000)
 #define ktime_to_us(a) ((a) / 1000)
