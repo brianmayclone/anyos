@@ -32,7 +32,7 @@ pub extern "C" fn run() {
     loop {
         let found = super::poll_primary_rx();
         // Acknowledgements and repeated segments are due as well.
-        super::poll();
+        super::maintain(&super::namespace::current());
         let ticks = (pace.next(found) * timer_frequency_hz() / 1000).max(1);
         sleep_until(timer_current_ticks().wrapping_add(ticks as u32));
     }
