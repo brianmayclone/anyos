@@ -1,3 +1,7 @@
+//! Turns a chunk of the world into triangles: which faces are seen, how the
+//! land slopes, and the light in every corner. The modules below draw what is not
+//! a cube. No OpenGL; `render` uploads the result.
+
 extern crate alloc;
 
 use alloc::vec::Vec;

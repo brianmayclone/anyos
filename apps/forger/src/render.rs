@@ -1,3 +1,7 @@
+//! The picture: chunks, water, sky, shadows and everything that moves, through
+//! OpenGL ES 2.0 with a graphics card or the processor. Reads the world and never
+//! changes it. The time of day comes from `clock`.
+
 extern crate alloc;
 
 use alloc::collections::BTreeMap;

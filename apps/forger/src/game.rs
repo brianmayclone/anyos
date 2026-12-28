@@ -1,3 +1,6 @@
+//! One step and one picture of the running game: input, session, world around
+//! the player, sound, and what the renderer and the pages get to see.
+
 use crate::block;
 use crate::inventory::Inventory;
 use crate::mesh;

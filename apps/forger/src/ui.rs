@@ -1,3 +1,7 @@
+//! What lies over the picture while playing: the bar with things, health, bag,
+//! map and pages. Every page is a module of its own. It shows the state and
+//! answers what was clicked; deeds are carried out by `session`.
+
 use anyos_std::i18n::{t, tf};
 use alloc::format;
 

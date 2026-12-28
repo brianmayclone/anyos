@@ -1,3 +1,6 @@
+//! The programs for the basic picture, which also run on the processor.
+//! `gpu_shaders` has those that need a graphics card.
+
 pub const VS_BLOCK: &str = "attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;

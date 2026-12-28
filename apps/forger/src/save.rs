@@ -1,3 +1,7 @@
+//! Worlds in files: list, create, load and store, and reading older formats. A
+//! file is replaced as a whole, never written in place. The parts below know how
+//! their own area is written.
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;

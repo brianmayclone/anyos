@@ -1,3 +1,7 @@
+//! Paints the tiles of all blocks and things. A tool does this while anyOS is
+//! built, `materials` loads the result; the game itself paints only what is
+//! missing. No OpenGL.
+
 extern crate alloc;
 
 use crate::block;

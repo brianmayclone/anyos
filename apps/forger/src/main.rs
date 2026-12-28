@@ -1,3 +1,7 @@
+//! Start of the game: options, window, keys and mouse, and the timer that calls
+//! `game`. The same file is the entry for the server and for the versions outside
+//! of anyOS.
+
 #![no_std]
 #![no_main]
 #![allow(unused, dead_code, static_mut_refs)]

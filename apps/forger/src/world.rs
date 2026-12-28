@@ -1,3 +1,8 @@
+//! The cells of the world: chunks that are made from the seed or changed by
+//! players, the lists of lamps, machines and others that rules look for, and the
+//! state of snow, ice, waves and floods. Knows nothing about creatures, physics,
+//! picture or network.
+
 use crate::block;
 use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::land;

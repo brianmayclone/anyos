@@ -1,3 +1,6 @@
+//! The running game at this machine: world, player, session, windows and what
+//! is open now. Enters and leaves worlds and collects what has to be saved.
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
