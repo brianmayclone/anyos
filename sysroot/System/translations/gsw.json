@@ -1,4 +1,8 @@
 {
+  "Your Linux programs cannot start yet, because a program still uses files in their folder. All files are still there. Close it or restart the computer.": "Dini Linux-Programm chönd no nöd starte, will es Programm no Dateie i ihrem Ordner bruucht. Alli Dateie sind no da. Beänd s Programm oder start de Computer neu.",
+  "LXE prepares your Linux folder once.": "LXE bereitet din Linux-Ordner einmalig vor.",
+  "Your app will open afterwards.": "Dis Programm gaat nochher uf.",
+  "Your Linux programs cannot start, because their folder could not be prepared. All files are still there. Free some space, check the disk and restart the computer.": "Dini Linux-Programm chönd nöd starte, will ihre Ordner nöd het chöne vorbereitet werde. Alli Dateie sind no da. Mach Platz, prüef de Dateträger und start de Computer neu.",
   "The installation was cancelled.": "D Installation isch abbroche worde.",
   "The application could not be written. The disk may be full or damaged.": "D App het nöd chöne gschribe werde. Villicht isch s Laufwerk voll oder beschädigt.",
   "The package cannot be opened.": "S Paket laht sich nöd ufmache.",

@@ -1969,6 +1969,11 @@ fn new_owner(st: Owner, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
     if same && (owner == caller || (uid, gid) == (u32::MAX, u32::MAX)) {
         return Ok(None);
     }
+    if (new.0 != owner && !process::may_use_admin(&[new.0.into()], true))
+        || (new.1 != st.gid && !process::may_use_admin(&[new.1.into()], false))
+    {
+        return Err(EPERM);
+    }
     let may_join = new.1 == st.gid || new.1 == group
         || scheduler::linux_group_member(new.1 as u32).unwrap_or(false);
     if scheduler::linux_capable(CAP_CHOWN) || (st.uid == caller && new.0 == caller && may_join) {

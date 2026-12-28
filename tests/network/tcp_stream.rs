@@ -37,6 +37,9 @@ mod task {
         pub fn process_leader_tid() -> u32 {
             1
         }
+        pub fn current_thread_uid() -> u16 {
+            0
+        }
         pub fn try_wake_thread(_: u32) -> bool {
             true
         }

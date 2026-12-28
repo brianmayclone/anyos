@@ -196,6 +196,16 @@ fn find(path: &str) -> Option<Arc<FilePages>> {
         .find(|f| f.path.lock().as_deref().is_some_and(|p| p.eq_ignore_ascii_case(path)))
 }
 
+/// Whether a program can store into pages of such a file, also after closing
+/// it. A file with several names can be any.
+pub(super) fn written_by_programs(wanted: impl Fn(&str) -> bool) -> bool {
+    any() && FILES.lock().known.iter().filter_map(Weak::upgrade).any(|file| {
+        file.path.lock().as_deref().is_some_and(|path| {
+            wanted(path) || file.stores.load(Ordering::Acquire) && crate::fs::exfat::links::object_id(path).is_some()
+        })
+    })
+}
+
 /// Path and position of an open file that can have shared pages.
 fn source(slot: FileDescriptor) -> Option<(String, u64)> {
     let vfs = vfs_lock();

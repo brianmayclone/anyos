@@ -100,6 +100,15 @@ impl RuntimeState {
         if self.exclusive && self.writer_tid != 0 && self.writer_tid != tid {
             return format!("BUSY\twriter={}\n", self.writer_tid);
         }
+        if account(tid).is_some_and(|(uid, _)| uid == 0) {
+            use liblxecore::homes::administrator::{waiting, Wait, FAILED_TEXT, IN_USE_TEXT};
+            match waiting() {
+                Some(Wait::Moving) => return String::from("BUSY\tpreparing\n"),
+                Some(Wait::Failed) => return format!("ERR\t{FAILED_TEXT}\n"),
+                Some(Wait::InUse) => return format!("ERR\t{IN_USE_TEXT}\n"),
+                None => {}
+            }
+        }
         if !contains_tid(&self.active_runs, tid) {
             liblxecore::runtime::refresh_settings(&self.config);
             self.prepare_home(tid);
@@ -144,6 +153,11 @@ impl RuntimeState {
         self.cleanup_dead_leases();
         if self.writer_tid != 0 && self.writer_tid != tid {
             return format!("BUSY\twriter={}\n", self.writer_tid);
+        }
+        use liblxecore::homes::administrator::Wait;
+        // Nobody replaces the environment under the change of the owner.
+        if matches!(liblxecore::homes::administrator::waiting(), Some(Wait::Moving | Wait::InUse)) {
+            return String::from("BUSY\tpreparing\n");
         }
         if self
             .active_runs

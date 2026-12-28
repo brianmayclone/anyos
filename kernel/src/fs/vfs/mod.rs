@@ -54,6 +54,8 @@ mod types;
 pub(crate) mod tmpfs;
 pub(crate) mod dos;
 pub(crate) mod windows_shared;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod linux_home;
 
 use self::path::{dev_name, enter_submount, find_submount, is_dev_path, resolve_exfat_path, split_parent_name};
 pub use self::types::{Filesystem, FsError, FsType, StatFs, StatResult};

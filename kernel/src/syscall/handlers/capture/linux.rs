@@ -9,6 +9,8 @@ use crate::task::{linux_identity::DESKTOP_USER, scheduler};
 /// See `protected::system_image`.
 const LXE: u32 = 4;
 const LXEGUI: u32 = 21;
+/// Also LXE while the App Store runs it
+const STORE: u32 = 2;
 /// Takes the rights of root away, see bin/lxe/linux/user.c.
 const LAUNCHER: &str = "/usr/local/bin/lxe-user";
 const ROOT: &str = "/System/var/lxe/rootfs";
@@ -16,15 +18,24 @@ const ROOT: &str = "/System/var/lxe/rootfs";
 /// The caller starts a Linux program that does not run yet.
 pub(crate) fn started(tid: u32, path: &str, args: &str) {
     let session = sys_desktop_session(0);
-    if starts_for(session, scheduler::current_thread_uid(), scheduler::current_system_image(), path, args) {
+    let (uid, image) = (scheduler::current_thread_uid(), scheduler::current_system_image());
+    if launches(uid, image, path, args) {
+        scheduler::set_for_administrator(tid);
+    }
+    if starts_for(session, uid, image, path, args) {
         scheduler::set_desktop_session(tid, session);
     }
 }
 
 fn starts_for(session: u32, uid: u16, image: u32, path: &str, args: &str) -> bool {
+    session != 0 && session as u16 == 0 && image != STORE && launches(uid, image, path, args)
+}
+
+/// Whether the tools of LXE start a program of root without its rights.
+fn launches(uid: u16, image: u32, path: &str, args: &str) -> bool {
     // A program with a window starts through /usr/bin/env.
     let launcher = path.strip_prefix(ROOT) == Some(LAUNCHER) || args.split(' ').any(|word| word == LAUNCHER);
-    session != 0 && session as u16 == 0 && uid == 0 && matches!(image, LXE | LXEGUI) && launcher
+    uid == 0 && matches!(image, LXE | LXEGUI | STORE) && launcher
 }
 
 /// Whether the user of this desktop can be asked for the calling thread.
@@ -68,12 +79,13 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         ctx.expect_true(starts_for(session, uid, image, path, args) == right, name);
     }
     for (right, session, uid, noted, name) in [
-        (true, FIRST, 1000, FIRST, "the program of root is asked for"),
-        (false, FIRST, 1000, 0, "a real account 1000 is not"),
-        (false, NEXT, 1000, FIRST, "not after signing in again"),
-        (false, 0, 1000, 0, "not without a desktop"),
+        (true, FIRST, DESKTOP_USER, FIRST, "the program of root is asked for"),
+        (false, FIRST, DESKTOP_USER, 0, "not without the note"),
+        (false, FIRST, 1000, FIRST, "a real account 1000 is not"),
+        (false, NEXT, DESKTOP_USER, FIRST, "not after signing in again"),
+        (false, 0, DESKTOP_USER, 0, "not without a desktop"),
         (false, FIRST, 1001, FIRST, "not as another user"),
-        (false, FIRST | 1001, 1000, FIRST, "not on the desktop of an account"),
+        (false, FIRST | 1001, DESKTOP_USER, FIRST, "not on the desktop of an account"),
         (true, FIRST | 1001, 1001, 0, "programs of the account itself"),
         (true, FIRST, 0, 0, "programs of root itself"),
     ] {
@@ -81,12 +93,12 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     }
     let mut program = LinuxIdentity::initial();
     program.set_desktop_session(FIRST);
-    program.uid_transition([0; 3], [1000; 3]);
+    program.uid_transition([0; 3], [DESKTOP_USER; 3]);
     program.exec();
     ctx.expect_true(program.forked().desktop_session() == FIRST, "kept without the rights of root, by exec and children");
-    ctx.expect_true(program.nest(1000, 1000).is_some_and(|c| c.desktop_session() == 0), "not in a container");
-    program.uid_transition([1000; 3], [1000, 1001, 1000]);
+    ctx.expect_true(program.nest(DESKTOP_USER, DESKTOP_USER).is_some_and(|c| c.desktop_session() == 0), "not in a container");
+    program.uid_transition([DESKTOP_USER; 3], [DESKTOP_USER, 1001, DESKTOP_USER]);
     ctx.expect_true(program.desktop_session() == 0, "gone with another user");
-    program.uid_transition([1000, 1001, 1000], [1000; 3]);
+    program.uid_transition([DESKTOP_USER, 1001, DESKTOP_USER], [DESKTOP_USER; 3]);
     ctx.expect_true(program.desktop_session() == 0, "and does not return");
 }

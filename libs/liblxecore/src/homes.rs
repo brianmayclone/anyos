@@ -5,11 +5,14 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::fs;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+pub mod administrator;
+
 const DIRECTORY: u32 = 1;
 /// The mode of folders without an explicit one. Everybody can write there.
 const OPEN: u32 = 0xFFF;
-/// Programs of root run as this ordinary user, see bin/lxe/linux/user.c.
-const DESKTOP_USER: u16 = 1000;
+/// Programs of root run as this user. No account can have its number, see
+/// `linux_admin` in the kernel.
+pub const ADMINISTRATOR: u16 = 59999;
 
 fn folder(path: &str) -> Option<[u32; 7]> {
     let mut st = [0u32; 7];
@@ -34,7 +37,7 @@ pub fn prepare(config: &LxeConfig, uid: u16, gid: u16) {
         return;
     }
     let home = format!("{}/home", config.rootfs);
-    let owner = if uid == 0 { (DESKTOP_USER, DESKTOP_USER) } else { (uid, gid) };
+    let owner = if uid == 0 { (ADMINISTRATOR, ADMINISTRATOR) } else { (uid, gid) };
     hand_over(format!("{home}/lxe-{uid}"), owner);
     // Android programs of root make their folder with the rights of root.
     if uid != 0 {
@@ -60,7 +63,7 @@ pub fn usable(config: &LxeConfig, uid: u16) -> bool {
 /// Whether the folder of an account in `/home` is there. That of root belongs
 /// to the user as whom its programs run.
 pub(crate) fn ready(config: &LxeConfig, uid: u16) -> bool {
-    let owner = if uid == 0 { DESKTOP_USER } else { uid };
+    let owner = if uid == 0 { ADMINISTRATOR } else { uid };
     folder(&format!("{}/home/lxe-{uid}", config.rootfs)).is_some_and(|st| private(&st, owner))
 }
 
@@ -164,7 +167,7 @@ fn hand_over(path: String, (uid, gid): (u16, u16)) {
             anyos_std::println!("lxed: cannot create {}", path);
             return;
         }
-    } else if st[0] != DIRECTORY || st[2] & 1 != 0 || st[3] != 0 {
+    } else if st[0] != DIRECTORY || st[2] & 1 != 0 || st[3] != 0 || (uid == ADMINISTRATOR && administrator::unfinished(&st)) {
         return;
     }
     // Also completes a folder left behind by an interrupted start.

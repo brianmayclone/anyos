@@ -96,6 +96,11 @@ fn stage(path: &str, data: &[u8], mode: u16) -> Option<()> {
     (ok && protected(path, FileType::Regular) && vfs::read_file_to_vec(path).ok()? == data)
         .then_some(())
 }
+/// Replace a file that only administrators read. The caller has the guard.
+pub(super) fn store(path: &str, data: &[u8]) -> Option<()> {
+    prepare()?;
+    publish(path, data, 0xF00)
+}
 fn publish(path: &str, data: &[u8], mode: u16) -> Option<()> {
     if !missing(path) && !protected(path, FileType::Regular) {
         return None;
@@ -193,7 +198,7 @@ pub fn configure(id: u16, netbios: &str, text: &str) -> Option<u16> {
     syntax::Profile::parse(text, name)?;
     let create = id == 0;
     let uid = if create { next_uid() } else { id };
-    if uid < 1000 || uid == u16::MAX || GROUPS.lock().iter().any(|g| g.used && g.gid == uid) {
+    if uid < 1000 || uid == u16::MAX || linux_admin::reserved(name, uid, uid) || GROUPS.lock().iter().any(|g| g.used && g.gid == uid) {
         return None;
     }
     let home = format!("/Users/{name}");

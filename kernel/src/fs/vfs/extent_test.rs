@@ -247,6 +247,26 @@ pub(crate) fn remount(image: Vec<u8>) -> Result<(), FsError> {
 pub(crate) fn on_test_volume<T>(run: impl FnOnce() -> T) -> Option<T> {
     on_test_disk(read, write, run)
 }
+/// The same with the volume also as the system volume "/". `None` if there is
+/// a real one.
+pub(crate) fn on_test_root<T>(run: impl FnOnce() -> T) -> Option<T> {
+    on_test_volume(|| {
+        {
+            let mut vfs = vfs_lock();
+            let state = vfs.as_mut()?;
+            if state.root_fs().is_some() { return None; }
+            let driver = state.mounted_exfat.iter().find(|(path, _)| path == MOUNT).map(|(_, driver)| Arc::clone(driver))?;
+            state.exfat_fs = Some(driver);
+            state.mount_points.push(MountPoint { path: String::from("/"), fs_type: FsType::ExFat, device_id: DISK as u32, owner: 0, way: Vec::new() });
+        }
+        let result = run();
+        if let Some(state) = vfs_lock().as_mut() {
+            state.exfat_fs = None;
+            state.mount_points.retain(|mount| mount.path != "/");
+        }
+        Some(result)
+    }).flatten()
+}
 /// The same with other functions for the disk
 pub(crate) fn on_test_disk<T>(
     read: fn(u8, u32, u32, &mut [u8]) -> bool, write: fn(u8, u32, u32, &[u8]) -> bool, run: impl FnOnce() -> T,

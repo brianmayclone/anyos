@@ -41,7 +41,10 @@ fn main() {
     };
 
     let mut runtime = RuntimeState::new();
+    let mut moving = false;
     if first_start {
+        // First of all, so that nobody gets into the folder any more.
+        moving = liblxecore::homes::administrator::begin(&runtime.config);
         // Requests wait in the pipe meanwhile.
         liblxecore::runtime::forget_last_run(&runtime.config);
     }
@@ -62,6 +65,8 @@ fn main() {
     // Dropping the handle would wait for the thread.
     let _cleaning = first_start.then(|| process::Thread::spawn_with_stack(clean_up, 1 << 20, "lxed-cleanup"));
 
+    let _moving = moving.then(|| process::Thread::spawn_with_stack(finish_move, 1 << 20, "lxed-home"));
+
     let mut buf = [0u8; 1024];
     let mut rounds = 0u32;
     loop {
@@ -74,6 +79,10 @@ fn main() {
         }
         process::sleep(25);
     }
+}
+
+fn finish_move() {
+    liblxecore::homes::administrator::finish(&liblxecore::config::LxeConfig::load());
 }
 
 fn clean_up() {
