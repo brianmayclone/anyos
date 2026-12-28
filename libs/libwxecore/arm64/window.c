@@ -377,8 +377,10 @@ API int ShowWindow(H h, int cmd) {
     }
     return was;
 }
+extern void wxe_focus_activation(H, H);
 API H DefWindowProcW(H h, u32 msg, H w, H l) {
     switch (msg) {
+    case 0x06: wxe_focus_activation(h, w); break; // WM_ACTIVATE
     case 0x47: window_placed(h, l); break;
     case 0x81: return 1;
     case 0x84: return 1; // HTCLIENT

@@ -12,6 +12,7 @@ UI = {
     'SetWindowTextA': 'SET_TEXT_A', 'SetWindowTextW': 'SET_TEXT_W',
     'GetWindowTextA': 'GET_TEXT_A', 'GetWindowTextW': 'GET_TEXT_W',
     'GetWindowTextLengthA': 'TEXT_LENGTH_A', 'GetWindowTextLengthW': 'TEXT_LENGTH_W',
+    'SetFocus': 'SET_FOCUS', 'GetFocus': 'GET_FOCUS',
     'RaiseWindow': 'BRING_TO_TOP', 'OpenFileNameW': 'OPEN_FILE_W',
     'SaveFileNameW': 'SAVE_FILE_W', 'DialogError': 'DIALOG_ERROR',
     'WindowRelation': 'WINDOW_RELATION', 'EnableWindow': 'ENABLE_WINDOW',
@@ -36,7 +37,7 @@ FORWARD = {
     'UnregisterClassW': 'UNREGISTER_W', 'UnregisterClassA': 'UNREGISTER_A',
     'GetWindowRect': 'GET_WINDOW_RECT', 'GetSystemMetrics': 'METRICS',
     'GetParent': 'GET_PARENT', 'IsWindowVisible': 'IS_VISIBLE',
-    'GetDlgItem': 'GET_DLG_ITEM', 'SetFocus': 'SET_FOCUS', 'GetFocus': 'GET_FOCUS',
+    'GetDlgItem': 'GET_DLG_ITEM',
     'GetDpiForWindow': 'WINDOW_DPI', 'GetDpiForSystem': 'SYSTEM_DPI',
     'ClientToScreen': 'CLIENT_TO_SCREEN', 'ScreenToClient': 'SCREEN_TO_CLIENT',
     'GetCursorPos': 'CURSOR_POS', 'GetSysColor': 'SYSTEM_COLOR',
@@ -145,6 +146,12 @@ def window_queries(work, src):
         text = (shared / file).read_text()
         start = text.index(first)
         return text[start:text.index(after, start)]
+
+    # ARM64 does not expose CBT hooks. Keep the shared focus state machine
+    # and its reentrancy checks around application callbacks.
+    focus = (shared / 'focus64.h').read_text()
+    focus = focus.replace('    if (h != old && run_hook(CBT_HOOK, CBT_FOCUS, h, old)) return 0;', '')
+    (work / 'focus.h').write_text(focus)
 
     # Only the read-only peer metadata query is needed for class and owner
     # lookups. The kernel checks the caller and resolves the window handle.

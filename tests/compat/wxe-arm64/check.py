@@ -221,6 +221,17 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-focus.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW DestroyWindow GetFocus IsWindow RegisterClassW SetFocus""".split()),
+    },
+    "wxe-messagerect.exe": {
+        "kernel32.dll": set("CreateThread ExitProcess GetExitCodeThread WaitForSingleObject".split()),
+        "user32.dll": set("""
+            ClientToScreen CreateWindowExW DestroyWindow GetClientRect GetWindowRect
+            LoadCursorW ScreenToClient""".split()),
+    },
     "wxe-timerthread.exe": {
         "kernel32.dll": set("CreateThread ExitProcess GetExitCodeThread GetLastError Sleep WaitForSingleObject".split()),
         "user32.dll": set("CreateWindowExW DestroyWindow GetMessageW KillTimer PeekMessageW SetTimer".split()),
