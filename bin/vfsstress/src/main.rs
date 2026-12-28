@@ -2566,7 +2566,7 @@ fn format_and_mount_scratch(cfg: &Config) -> Result<u32, &'static str> {
     let _ = fs::umount(&cfg.scratch_mount);
     mkdir_parents(&cfg.scratch_mount);
 
-    let mkfs_args = format!("--device {} --label vfsstress", cfg.scratch_device);
+    let mkfs_args = format!("mkfs.exfat --device {} --label vfsstress", cfg.scratch_device);
     let mkfs_tid = process::spawn("/System/sbin/mkfs.exfat", &mkfs_args);
     if mkfs_tid == u32::MAX {
         return Err("spawn-mkfs");
@@ -2592,7 +2592,7 @@ fn scratch_fs_type_id(cfg: &Config) -> Result<u32, &'static str> {
 
 fn run_scratch_fsck(cfg: &Config) -> Result<(), &'static str> {
     let device_id = parse_u32(&cfg.scratch_device).ok_or("scratch-device-id")?;
-    let args = format!("--device {} --json", device_id);
+    let args = format!("fsck.exfat --device {} --json", device_id);
     let tid = process::spawn("/System/sbin/fsck.exfat", &args);
     if tid == u32::MAX {
         return Err("spawn-fsck");

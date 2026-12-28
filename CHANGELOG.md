@@ -13,6 +13,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **32-bit and 64-bit Windows programs see the same system settings in the registry**, as on Windows. What 32-bit programs stored there earlier is taken over once. If you go back to an older version of anyOS, its 32-bit programs see their settings from before the update, but not what changed since.
 - **Windows programs in the Terminal can react to Ctrl+C and to the closing window**, for example to finish and save. Without that they end, as on Windows.
 - **App Store:** KDevelop, GNOME Builder and VLC for Linux are marked as tested. With the two development environments the App Store also installs the compiler and the tools they need to build a project.
+- **Planned tasks (`crontab`) get all of their arguments and start at the next minute.** Before, the first argument was lost, and new tasks waited up to five minutes. `crontab -e` opens the list of tasks instead of an empty file. `crontab -r` and a new list really remove the earlier tasks.
+- **File manager `ac`:** editing opens the chosen file instead of an empty one.
+- **Terminal:** Ctrl+click on a web address opens it in Surf again.
 - **The administrator has `Documents` and `Downloads` right after signing in.** In 0.5.7339 they only appeared when the Finder or Surf was opened, and the Finder showed them in its sidebar the second time.
 - **Long downloads in Windows programs no longer stop after 30 seconds.** The limit now counts only while no data arrives.
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.

@@ -86,6 +86,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                             opt / f"held{version}.deb"], check=True, stdout=subprocess.DEVNULL)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
     shutil.copyfile(HERE / "tools.sh", opt / "tools.sh")
+    shutil.copyfile(HERE / "planned_tasks.sh", opt / "planned_tasks.sh")
     shutil.copyfile(HERE / "linux_restart.sh", opt / "linux_restart.sh")
     shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
@@ -1018,6 +1019,9 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 if not args.pressure:
                     guest.passes(b"linux_exec_shared: PASS", "lxe run /opt/linux_exec_shared",
                                  "processes of one program share its file pages")
+                if not reboot:
+                    guest.passes(b"planned_tasks: PASS", "sh /System/var/lxe/rootfs/opt/planned_tasks.sh",
+                                 "planned tasks are replaced, start at once and get all arguments", 150)
                 guest.passes(b"linux_crash_wait: PASS", "lxe run /opt/linux_crash_wait",
                              "wait4, waitid and SIGCHLD for a crashed child")
                 guest.passes(b"linux_crash_writers: PASS", "lxe run /opt/linux_crash_writers",

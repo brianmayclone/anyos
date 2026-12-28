@@ -531,14 +531,15 @@ fn action_edit(state: &mut AppState, buf: &mut TermBuf) {
         Err(_) => return,
     };
 
+    if fs::stat(path).is_some_and(|info| info.is_dir) {
+        return;
+    }
     // Restore terminal, spawn vi, then re-enter TUI mode
     term::leave_tui_mode();
     let mut rbuf = TermBuf::new();
     term::clear_screen(&mut rbuf);
     rbuf.flush();
 
-    // Build args string: path is passed directly as the argument
-    // anyos_std::process::spawn(exe, args: &str)
     spawn_and_wait("/System/bin/vi", path);
 
     term::enter_tui_mode();
@@ -777,8 +778,9 @@ fn exec_file(state: &mut AppState, buf: &mut TermBuf, path: &str) {
 
 fn spawn_and_wait(exe: &str, args: &str) {
     input::without_keys(|| {
-        let tid = anyos_std::process::spawn(exe, args);
-        if tid != u32::MAX {
+        let line = anyos_std::format!("{} {}", fs::path_basename(exe), args);
+        let tid = anyos_std::process::spawn_here(exe, line.trim_end());
+        if tid != 0 && tid != u32::MAX {
             anyos_std::process::waitpid(tid);
         }
     });

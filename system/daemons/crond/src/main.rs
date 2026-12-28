@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use anyos_std::ipc;
 use anyos_std::users;
 use libconf::{ConfClient, ConfTarget, ConfValue, RegistryScope};
-use libconf_schema::{default_int, default_string, manifest, ServiceSchema};
+use libconf_schema::{default_int, default_string, manifest, migration_string, ServiceSchema};
 use libsvc::ServiceLifecycle;
 
 anyos_std::entry!(main);
@@ -17,20 +17,22 @@ const PIPE_NAME: &str = "crond";
 const POLL_INTERVAL_MS: u32 = 1_000;
 const RELOAD_INTERVAL_MIN: u32 = 5;
 const CROND_DIRS: &[&str] = &["config", "jobs", "jobs/roots"];
+const ROOTS_COMMAND: &str = "/System/bin/sysupdate roots";
 const CROND_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/poll_interval_ms", POLL_INTERVAL_MS as i64),
     default_int("config/reload_interval_min", RELOAD_INTERVAL_MIN as i64),
     // Trusted authorities. The program itself asks only once a day.
     default_int("jobs/roots/minute", 23),
-    default_string("jobs/roots/command", "/System/bin/sysupdate sysupdate roots"),
+    default_string("jobs/roots/command", ROOTS_COMMAND),
 ];
 const CROND_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/crond",
     RegistryScope::System,
-    1,
+    2,
     CROND_DIRS,
     CROND_DEFAULTS,
-    &[],
+    // Up to 0.5.7339 commands had to repeat the name of the program.
+    &[migration_string(2, "jobs/roots/command", ROOTS_COMMAND)],
 );
 const CROND_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("crond", &CROND_MANIFEST);
 
@@ -354,11 +356,9 @@ fn get_current_time() -> CurrentTime {
 
 fn execute_command(cmd: &str) {
     let cmd = cmd.trim();
-    let (program, args) = match cmd.find(' ') {
-        Some(pos) => (&cmd[..pos], cmd[pos + 1..].trim_start()),
-        None => (cmd, ""),
-    };
-    let pid = anyos_std::process::spawn(program, args);
+    // The arguments begin with the name of the program.
+    let program = cmd.split(' ').next().unwrap_or(cmd);
+    let pid = anyos_std::process::spawn(program, cmd);
     if pid == u32::MAX {
         anyos_std::println!("crond: failed to execute: {}", cmd);
     }
@@ -373,10 +373,13 @@ fn handle_control(pipe_id: u32) -> Option<&'static str> {
     let cmd = core::str::from_utf8(&buf[..n as usize])
         .unwrap_or("")
         .trim();
-    match cmd {
-        "reload" => Some("reload"),
-        "stop" => Some("stop"),
-        _ => None,
+    // Two orders sent shortly after each other arrive as one text.
+    if cmd.ends_with("stop") {
+        Some("stop")
+    } else if cmd.ends_with("reload") {
+        Some("reload")
+    } else {
+        None
     }
 }
 
