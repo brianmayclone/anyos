@@ -2,6 +2,11 @@
 mod common;
 
 common::runs! {
+    hex_predicate = 1, r#"
+        fn check<F: Fn(&u8) -> bool>(value: u8, test: F) -> bool { test(&value) }
+        #[no_mangle] pub extern "C" fn probe() -> u32 {
+            (check(b'F', u8::is_ascii_hexdigit) && !check(b'g', u8::is_ascii_hexdigit)) as u32
+        }"#;
     wrapping = 1, r#"
         #[no_mangle] pub extern "C" fn probe() -> u32 { let a: u8 = 250; let b: i8 = -128; (a.wrapping_add(10) == 4 && b.wrapping_neg() == -128 && a.wrapping_mul(2) == 244) as u32 }"#;
     absolute = 12350, r#"

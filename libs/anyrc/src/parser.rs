@@ -259,9 +259,12 @@ impl<'a> Parser<'a> {
         loop {
             // Postfix operators
             if let Some(post_bp) = self.postfix_bp() {
-                if matches!(self.current().kind, TokenKind::LParen)
+                // A slice pattern may start the next arm after a block without a comma.
+                let starts_slice = stmt_boundary && self.at_exact(&TokenKind::LBracket);
+                let separated_paren = self.at_exact(&TokenKind::LParen)
+                    && self.current().span.start() > self.prev_span.end();
+                if (starts_slice || separated_paren)
                     && self.expr_can_end_stmt_without_semicolon(&lhs)
-                    && self.current().span.start() > self.prev_span.end()
                 {
                     break;
                 }
