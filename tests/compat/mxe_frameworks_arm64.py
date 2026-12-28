@@ -3,11 +3,13 @@
 
 The session test serves one request on loopback. The panel test expects no
 display and verifies cancellation without interactive file selection.
-With --kernel, QEMU also exercises both native anyOS file dialogs.
+The full table suite runs locally with the system fonts. With --kernel,
+QEMU checks table window presentation and both native anyOS file dialogs.
 """
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import time
 import subprocess
@@ -21,10 +23,10 @@ sys.path.insert(0, str(repo / "system/mxe"))
 import libraries
 
 
-CASES = ("gcd", "session", "panel")
+CASES = ("gcd", "session", "panel", "tables", "table-suite")
 
 
-def build(root, work, output):
+def build(root, work, output, suite):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
     flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
@@ -33,19 +35,27 @@ def build(root, work, output):
     libs = [frameworks / f"{name}.framework" / name for name in ("AppKit", "Foundation")]
     libs.append(root / "usr/lib/libobjc.A.dylib")
     with builder.pool:
-        objects = builder.objects("probe", [repo / "tests/mxe/frameworks-arm64.m"], flags)
-        libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
-                      "11.0", "11.0", "-syslibroot", root, *objects, *libs,
-                      builder.libsystem(objects, libs), "-o", output)
+        programs = [("frameworks-arm64.m", output)]
+        if suite:
+            programs.append(("table.m", work / "table-suite"))
+        for source, binary in programs:
+            objects = builder.objects("probe", [repo / "tests/mxe" / source], flags)
+            libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
+                          "11.0", "11.0", "-syslibroot", root, *objects, *libs,
+                          builder.libsystem(objects, libs), "-o", binary)
 
 
 def desktop(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
-    for name in ("gcd", "session"):
+    for name in ("gcd", "session", "tables"):
         data = guest.command("mxe run /probe " + name, 120)
         if b"spawn: '/System/mxe/bin/mxe-host'" not in data or f"PASS {name}".encode() not in data:
             raise RuntimeError(f"missing guest result for {name}")
+        if name == "tables":
+            owner = re.search(rb"spawn: '/System/bin/mxe' -> T(\d+) ", data)
+            if not owner or not re.search(rb"first_present tid=" + owner[1] + rb" win=\d+ size=430x170\b", data):
+                raise RuntimeError("no table window presented by this MXE process")
         print(f"PASS guest {name}", flush=True)
 
     guest.enter("mxe run /probe picker")
@@ -89,7 +99,7 @@ def main():
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
     cli.add_argument("--case", choices=CASES)
     base = Path("build/arm64")
-    cli.add_argument("--kernel", type=Path, help="also test GCD, loopback and file selections on a disposable disk")
+    cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
     cli.add_argument("--mkimage", type=Path, default=base / "tools/mkimage")
     args = cli.parse_args()
@@ -100,19 +110,26 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         program = (args.emit or work / "probe-arm64").resolve()
-        build(root, work, program)
+        cases = [args.case] if args.case else CASES
+        build(root, work, program, "table-suite" in cases)
         failed = []
-        for name in [args.case] if args.case else CASES:
+        for name in cases:
+            suite = name == "table-suite"
+            binary = work / "table-suite" if suite else program
             cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
                    "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
                    "--setenv", "MXE_ROOT", "/mxe", "--ro-bind", root, "/mxe",
-                   "--ro-bind", host, "/host", "--ro-bind", program, "/probe",
+                   "--setenv", "MXE_FONTS", "/fonts", "--ro-bind", repo / "sysroot/System/fonts", "/fonts",
+                   "--ro-bind", host, "/host", "--ro-bind", binary, "/probe",
                    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-                   "--chdir", "/tmp", "--", "/host", "/probe", name]
+                   "--chdir", "/tmp", "--", "/host", "/probe"]
+            if not suite:
+                cmd.append(name)
             try:
                 result = subprocess.run(cmd, check=True, timeout=15, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE)
-                if f"PASS {name}".encode() not in result.stdout.splitlines():
+                expected = rb"[1-9][0-9]* checks, 0 failures" if suite else f"PASS {name}".encode()
+                if not any(re.fullmatch(expected, line) for line in result.stdout.splitlines()):
                     raise RuntimeError(f"missing result for {name}: {result.stdout!r}")
                 print(f"PASS {name}", flush=True)
             except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
