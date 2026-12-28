@@ -154,7 +154,6 @@ size 2200 bin/kstress/src/main.rs
 size 3100 bin/lxegui/src/x11.rs
 size 2100 bin/lxegui/src/x11/protocol.rs
 size 6500 bin/vfsstress/src/main.rs
-size 1900 bin/vi/src/main.rs
 size 1700 bin/wxeui/src/controls.rs
 size 1700 bootloader/uefi/src/main.rs
 size 2000 buildsystem/mkimage/src/exfat.c
