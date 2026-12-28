@@ -186,7 +186,7 @@ this round. The other seven apps ran from staged APKs.
 | Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✗** Earlier test on anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. The app closed without a window both without a camera and with an emulated USB camera. The system denied camera access to AXE in both Store runs (#2556). The cause of the exit is unknown. The Store confirmed removal. |
 | Caravella | 2.7.1 | x86-64 | ✓ | **✓** Flutter. Created a group, added an expense of 12 euros and saw the new total. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
-| Clock You | 13.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Opened the stopwatch view and reopened the app. Timing was not tested. The Store confirmed removal. |
+| Clock You | 13.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Reopened the app. In a follow-up test the stopwatch ran and paused at 4.78 s. Accuracy was not measured. The Store confirmed removal. |
 | Cofi | 1.22.3 | x86-64 | ✓ | **✓** Started the timer of a coffee recipe, it went on to the next step by itself. |
 | Constanza | 1.2.1 | x86-64 | ✓ | **✓** Added a habit, it was in the list of today. |
 | Converter NOW | 4.7.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Converted 1 km to 1,000 m and reopened the app. Only length was tested. The Store confirmed removal. |
@@ -258,7 +258,7 @@ this round. The other seven apps ran from staged APKs.
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Léon - The URL Cleaner | 76 | x86-64 | ✓ | **✓** Removed the tracking part of an address. |
 | MapFlip | 1.5.6 | x86-64 | ✓ | **✓** Turned a link of Apple Maps into coordinates. |
-| Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Editing was not tested in this run. |
+| Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. In a follow-up test QuickNote displayed the text typed after restart. Saving and reopening that text were not tested. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
 | MeteoCompare | 1.28.0 | x86-64 | ✓ | **✓** Searched a town and compared the forecasts of nine weather models. |
@@ -329,7 +329,7 @@ this round. The other seven apps ran from staged APKs.
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened the sign-in page. No sign-in. |
 | Twig | 1.19.1 | x86-64 | ✓ | **?** Showed the folders of the app memory. It is not clear if a new folder was made. |
-| VLC | 3.7.2 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Both starts showed the introduction. Playback was not tested in this run. |
+| VLC | 3.7.2 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. After skipping the introduction, the empty video library was visible again on restart. Playback was not tested in this run. |
 | Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Saved a 15 s mono AAC-LC file at 48 kHz in Documents, listed it and played it to the end. The simulated microphone tone began after permission. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✓** Searched, opened the article of the day with its pictures and scrolled in it. |

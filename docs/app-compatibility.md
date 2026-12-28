@@ -433,7 +433,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Termux 0.119.0-beta.3](axe/apps.md) | Android · AXE | ? | ✗ | The setup stops because two of its files differ only in letter case. |
 | [Thunderbird: Free Your Inbox 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to the page for a new account. |
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
-| [VLC 3.7.2](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Both starts showed the introduction. Playback was not tested in this run. |
+| [VLC 3.7.2](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. After skipping the introduction, the empty video library was visible again on restart. Playback was not tested in this run. |
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ✓ | ✓ | Played a live video with picture and used its controls. |
@@ -542,7 +542,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |
 | [Key Mapper 4.7.2-foss](axe/apps.md) | Android · AXE | ? | ? | Opened the list of key maps. The access it needs is not available. |
-| [Markor 2026.10.0](axe/apps.md) | Android · AXE | ✓ | ✓ | Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Editing was not tested in this run. |
+| [Markor 2026.10.0](axe/apps.md) | Android · AXE | ✓ | ✓ | Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. In a follow-up test QuickNote displayed the text typed after restart. Saving and reopening that text were not tested. |
 | [Neo Store 1.3.3](axe/apps.md) | Android · AXE | ? | ? | Opened the setup. No app was installed. |
 | [Nextcloud Notes 35.1.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No account was added. |
 | [qBitController 2.3.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a server. No server was added. |
@@ -657,7 +657,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Agora 2.4.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction to the chat. Asking a question needs a key of an AI service, which was not tried. |
 | [ArrowLoop 3.4.0](axe/apps.md) | Android · AXE | ? | ✗ | Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
 | [BeatBridge 1.0.89](axe/apps.md) | Android · AXE | ? | ✗ | Closes itself at once with a message, because AXE offers no Bluetooth to apps. |
-| [Clock You 13.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Opened the stopwatch view and reopened the app. Timing was not tested. The Store confirmed removal. |
+| [Clock You 13.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Reopened the app. In a follow-up test the stopwatch ran and paused at 4.78 s. Accuracy was not measured. The Store confirmed removal. |
 | [Cofi 1.22.3](axe/apps.md) | Android · AXE | ? | ✓ | Started the timer of a coffee recipe, it went on to the next step by itself. |
 | [Cryptomator 3.2.0](axe/apps.md) | Android · AXE | ? | ? | Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
 | [KnightLoader 3.2.2](axe/apps.md) | Android · AXE | ? | ? | Opened its start page. It needs a server of its own for downloads. |
