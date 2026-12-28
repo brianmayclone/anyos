@@ -5295,6 +5295,35 @@
     "firmware": ""
   },
   {
+    "id": "input.amd-i2c-psp",
+    "name": "AMD FCH I2C bus requiring firmware permission",
+    "category": "input",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "AMDI0019"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Negative probe only (#22, #1858). Two emulated buses on VM 0.6.7900, without an AMD PSP. Kernel 0.6.7995 read 11 controller registers at 0xFEDC4000 before finding that permission was unavailable. Kernel 0.6.8007 made no register reads or writes there. The adjacent AMDI0010 at 0xFEDC3000 still served its 06CB:CE00 touchpad. Only the host model checks denial and a single restore for two clients after a simulated power loss. No successful AMDI0019 input, real PSP or hardware resume tested.",
+    "source": "kernel/src/drivers/input/i2c_hid/bus.rs",
+    "evidence": [
+      "tests/drivers/i2c_several.py",
+      "tests/drivers/i2c_several_pads.asl",
+      "tests/drivers/i2c_pad.py",
+      "tests/drivers/i2c_sleep.rs",
+      "tests/drivers/amd_pad.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "input.amd-pad",
     "name": "AMD I2C touchpad arbitration",
     "category": "input",
@@ -5314,10 +5343,11 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Companion controller for shared I2C access. Requires matching platform and ACPI resources. Concurrent controllers share one arbiter. Host fixtures cover mailbox ownership and failed releases. Multiple controllers sharing PSP arbitration have not been tested together. The dual AMDI0010 VM test does not use this arbiter. No general PSP service. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Companion controller for shared I2C access. Requires matching platform and ACPI resources. Concurrent controllers share one arbiter. Host fixtures cover mailbox ownership and failed releases. For AMDI0019, the host resume model checks zero controller accesses on denial and one restore for two clients after permission, even when the first client fails (#22, #1858). Multiple controllers sharing PSP arbitration have not been tested together. The dual AMDI0010 VM test does not use this arbiter. No general PSP service. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/input/amd_platform.rs",
     "evidence": [
-      "tests/drivers/amd_pad.rs"
+      "tests/drivers/amd_pad.rs",
+      "tests/drivers/i2c_sleep.rs"
     ],
     "basis": "anyos",
     "shipped": true,

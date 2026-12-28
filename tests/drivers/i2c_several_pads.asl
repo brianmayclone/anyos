@@ -39,7 +39,11 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "PADS", 1)
         }
         Device (I2C9) {
 #ifdef AMD
+#ifdef NO_PSP
+            Name (_HID, "AMDI0019")
+#else
             Name (_HID, "AMDI0010")
+#endif
             Name (_CRS, ResourceTemplate () {
                 Memory32Fixed (ReadWrite, 0xFEDC4000, 0x1000)
             })

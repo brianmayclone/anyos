@@ -8,10 +8,12 @@ that never answers, and a second touchpad that has to be polled.
 For two functions of the same Skylake PCI device, add -D SKYLAKE to
 iasl and --skylake to this script. On an AMD host use -D AMD and --amd
 for two AMDI0010 controllers with dedicated interrupts. Add --elan to
-use the 04F3:313A HID fixture on the second bus.
+use the 04F3:313A HID fixture on the second bus. For an AMDI0019 bus
+without a PSP, use -D AMD -D NO_PSP and --amd --no-psp instead.
 It proves nothing about real hardware. See i2c_pad.py for the emulation."""
 import argparse
 import json
+import os
 from contextlib import ExitStack
 from pathlib import Path
 import socket
@@ -74,6 +76,7 @@ def run(args, work, stack):
         model = subprocess.Popen(
             [sys.executable, HERE / 'i2c_pad.py', '--id', ids[i],
              '--socket', path, '--control-socket', control, *options],
+            env=dict(os.environ, PADLOG='1') if args.no_psp and i == 1 else None,
             stdout=out,
         )
         stack.callback(stop, model)
@@ -141,7 +144,9 @@ def run(args, work, stack):
                 check(f'AMD FCH at {base:#x} address=0x2c'.encode() in log.read_bytes(),
                       f'missing ACPI controller at {base:#x}')
         found = log.read_bytes().count(b'I2C-HID touchpad initialized')
-        check(found == 2, f'{found} of 2 touchpads work')
+        if args.no_psp:
+            controls = controls[:1]
+        check(found == len(controls), f'{found} touchpads instead of {len(controls)}')
         if args.elan:
             trace = log.with_name(f'{log.stem}-pad1.log').read_text()
             start = trace.index('pad reset')
@@ -151,7 +156,7 @@ def run(args, work, stack):
             check('pad report 22 00 35 03 23 00 05 00 05 03 00 precision' in trace[mode:],
                   'missing ELAN finger and button switches')
             print('PASS ELAN power sequence, mode and switches', flush=True)
-        print('PASS both touchpads next to a silent device', flush=True)
+        print(f'PASS {found} touchpad(s) next to a silent device', flush=True)
         back = ('touch 3900 3900', 'move -3600 -3600', 'lift') * 4
         order(controls[0], *back)
         home = corner(guest, 'home')
@@ -163,7 +168,7 @@ def run(args, work, stack):
             check(corner(guest, 'away') != home, f'touchpad {i} does not move the pointer')
             order(control, *back)
             check(corner(guest, 'back') == home, f'touchpad {i} does not move the pointer back')
-        print('PASS both ignore a palm, resume without a jump and move the pointer', flush=True)
+        print('PASS palm rejection, motion and return', flush=True)
         if args.amd:
             trace = log.read_bytes().splitlines()
             for irq in (21, 22):
@@ -171,7 +176,14 @@ def run(args, work, stack):
                       f'missing GSI {irq}')
             check(not any(b'I2C-HID:' in line and b'polling' in line for line in trace),
                   'AMD touchpad fell back to polling')
-            print('PASS both AMD lines without polling fallback', flush=True)
+            if args.no_psp:
+                model_log = log.with_name(f'{log.stem}-pad1.log').read_text()
+                check('controller attached' in model_log, 'missing AMDI0019 model')
+                accesses = [line for line in model_log.splitlines() if ' r ' in line or ' w ' in line]
+                check(not accesses, f'AMDI0019 MMIO without PSP: {accesses[:4]}')
+                print('PASS no AMDI0019 MMIO without PSP', flush=True)
+            else:
+                print('PASS both AMD lines without polling fallback', flush=True)
         check(b'panic' not in log.read_bytes().lower(), 'panic')
     errors = guest_diagnostics(log.read_bytes())
     check(not errors, str(errors))
@@ -180,6 +192,7 @@ def run(args, work, stack):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the second bus')
+    parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
     platform = parser.add_mutually_exclusive_group()
     platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')
     platform.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
@@ -188,5 +201,8 @@ if __name__ == '__main__':
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--firmware', default='/usr/share/OVMF/OVMF_CODE_4M.fd')
+    args = parser.parse_args()
+    if args.no_psp and (not args.amd or args.elan):
+        parser.error('--no-psp requires --amd and excludes --elan')
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
-        run(parser.parse_args(), Path(directory), stack)
+        run(args, Path(directory), stack)

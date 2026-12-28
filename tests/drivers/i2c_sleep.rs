@@ -71,3 +71,50 @@ fn unusable_controllers_are_not_remembered_or_touched() {
     chip.regs.insert(0x204, 0);
     assert!(remember(&mut chip, true).is_none());
 }
+
+#[allow(dead_code)]
+#[path = "../../drivers/input/amd_pad.rs"]
+mod amd;
+#[path = "../../kernel/src/drivers/input/i2c_hid/bus/native.rs"]
+mod native;
+
+struct Port {
+    deny: bool,
+    requested: bool,
+}
+
+impl amd::Doorbell for Port {
+    fn status(&mut self) -> u32 {
+        (1 << 31) | if self.requested && self.deny { 3 } else { 0 }
+    }
+    fn issue(&mut self, release: bool) {
+        self.requested = !release;
+    }
+    fn pause(&mut self) {}
+}
+
+#[test]
+fn two_clients_restore_once_inside_a_grant_after_resume() {
+    let mut chip = Chip::new(false);
+    let snapshot = remember(&mut chip, false).unwrap();
+    chip.regs.clear();
+    let mut bus = native::Native::new(chip, true);
+    let mut restores = 0;
+    let mut accesses = 0;
+    for deny in [true, false] {
+        let mut arbiter = amd::Arbiter::new(Port { deny, requested: false });
+        for client in [0x15, 0x2c] {
+            let ok = arbiter.transfer(|| {
+                accesses += 1;
+                let controller = bus.access(|c| {
+                    restores += 1;
+                    assert!(revive(c, &snapshot));
+                });
+                assert_eq!(controller.read(0x14), 552);
+                client == 0x2c // the first client does not respond
+            });
+            assert_eq!(ok, !deny && client == 0x2c);
+        }
+        assert_eq!((restores, accesses), if deny { (0, 0) } else { (1, 2) });
+    }
+}

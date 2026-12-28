@@ -20,10 +20,13 @@ enum Place {
 // the transaction lock and the failure state after an uncertain release.
 type Arbiter = Arc<Mutex<amd_pad::Arbiter<amd_platform::Port>>>;
 
+mod native;
+use native::Native;
+
 struct Bus {
     place: Place,
     /// None if a driver from Windows has the controller
-    own: Option<Mutex<Controller>>,
+    own: Option<Mutex<Native<Controller>>>,
     arbiter: Option<Arbiter>,
     pci: Option<pci::PciDevice>,
     bound: AtomicBool,
@@ -78,7 +81,6 @@ impl Use {
                 (controller(&pci)?, Some(pci))
             }
         };
-        restore(place, &mut controller);
         let arbiter = if t.arbitrated {
             t.amd_base?;
             Some(match open.iter().find_map(|b| b.arbiter.as_ref()) {
@@ -86,9 +88,10 @@ impl Use {
                 None => Arc::new(Mutex::new(amd_platform::Port::open()?)),
             })
         } else {
+            restore(place, &mut controller);
             None
         };
-        let own = Some(Mutex::new(controller));
+        let own = Some(Mutex::new(Native::new(controller, arbiter.is_some())));
         let bus = Arc::new(Bus { place, own, arbiter, pci, bound: AtomicBool::new(false) });
         open.push(bus.clone());
         Some(Self(Some(bus)))
@@ -100,8 +103,11 @@ impl Use {
             let Place::Pci(slot, function) = bus.place else { return None };
             return spb::transfer((0, slot, function), address, hz, tx, rx).then_some(());
         };
-        let mut controller = own.lock();
-        let mut op = || designware::transfer(&mut *controller, address, hz, tx, rx);
+        let mut native = own.lock();
+        let mut op = || {
+            let controller = native.access(|c| restore(bus.place, c));
+            designware::transfer(controller, address, hz, tx, rx)
+        };
         match &bus.arbiter {
             Some(port) => port.lock().transfer(op),
             None => op(),
