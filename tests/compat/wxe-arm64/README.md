@@ -37,7 +37,8 @@ fonts, ANSI list box messages, DIB palettes, blits and clipping.
 The measuretext probe exercises DrawText on memory and hidden list box
 DCs. The window probe checks list box registration by name and atom,
 ANSI and Unicode item text, sorting, item data and multiple selection.
-ANSI string conversion is tested on an unsubclassed list box.
+The subclass callback re-enters the list with a Unicode LB_GETTEXT while
+forwarding an ANSI LB_GETTEXT through DefSubclassProc. Both buffers are checked.
 
 The four shared GDI+ probes cover quality settings, paths and gradients,
 text layout and window graphics. The separate windows_gdip_codecs.c

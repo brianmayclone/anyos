@@ -270,6 +270,17 @@ static void placement(HANDLE host) {
 
 IMPORT LRESULT SendMessageA(HANDLE, DWORD, WPARAM, LPARAM);
 
+static unsigned list_calls;
+static LRESULT list_intercept(HANDLE h, DWORD m, WPARAM w, LPARAM l, WPARAM id, WPARAM data) {
+    if (m == 0x189 && w == 1) { // Re-enter the same list with a Unicode LB_GETTEXT.
+        WCHAR nested[8] = {0};
+        ++list_calls;
+        if (SendMessageW(h, m, 0, (LPARAM)nested) != 5 || nested[1] != 'l' || nested[5])
+            ExitProcess(175);
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+
 static void list_boxes(HANDLE parent, HANDLE module) {
     enum { ADD = 0x180, DROP = 0x182, SELECT = 0x185, CURRENT = 0x186,
            GET_CURRENT = 0x188, TEXT = 0x189, COUNT = 0x18b, SELECTION = 0x191,
@@ -284,6 +295,11 @@ static void list_boxes(HANDLE parent, HANDLE module) {
     if (SendMessageW(list, TEXT, 0, (LPARAM)wide) != 5 || wide[0] != 'A' || wide[5] ||
         SendMessageA(list, TEXT, 1, (LPARAM)ansi) != 4 || ansi[0] != 'B' || ansi[4] ||
         SendMessageA(list, FIND_EXACT, -1, (LPARAM)"BETA") != 1) ExitProcess(172);
+    char forwarded[16] = {0};
+    if (!SetWindowSubclass(list, list_intercept, 35, 0) ||
+        SendMessageA(list, TEXT, 1, (LPARAM)forwarded) != 4 ||
+        list_calls != 1 || forwarded[1] != 'e' || forwarded[3] != 'a' || forwarded[4] ||
+        !RemoveWindowSubclass(list, list_intercept, 35)) ExitProcess(176);
     if (SendMessageW(list, CURRENT, 1, 0) != 1 || SendMessageW(list, SET_DATA, 1, REQUEST) ||
         SendMessageW(list, DROP, 0, 0) != 1 || SendMessageW(list, GET_CURRENT, 0, 0) ||
         SendMessageW(list, DATA, 0, 0) != REQUEST || !DestroyWindow(list)) ExitProcess(173);

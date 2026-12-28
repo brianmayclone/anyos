@@ -38,7 +38,7 @@ H SendMessageW(H,u32,H,H);
 typedef struct {
     H h, proc, front, user, instance, parent, id;
     u32 serial, tid, style, ex, bytes, atom;
-    int erased, destroying, wide;
+    int erased, destroying, wide, list_ansi;
     u32 framed, framed_ex, caption, size_known, size_state, size_sent;
     int told[4];
     H modal_result, dialog_font, font, image;
@@ -268,16 +268,32 @@ static int standalone_static(H h) {
 #include "../win32/edit_lines.h"
 extern void wxe_register_list_box(void);
 extern H wxe_list_proc(void);
-extern H wxe_list_ansi(H, u32, H, H);
+int wxe_list_is_ansi(H h) {
+    enter();
+    Window64 *b = binding(h);
+    int ansi = b && b->list_ansi;
+    leave();
+    return ansi;
+}
 H wxe_dispatch(H h, u32 msg, H w, H l, int ansi) {
     if (!h || wxe_owner(h) != me()) return 0;
     WindowProc64 proc = (WindowProc64)WxeWindowProc(h);
-    if (proc && ansi && msg >= 0x180 && msg <= 0x1a9) {
+    if (proc && msg >= 0x180 && msg <= 0x1a9) {
+        // Keep the caller's encoding until DefSubclassProc reaches the list.
+        // Nested sends can switch encoding or destroy and replace the window.
         enter();
         Window64 *b = binding(h);
-        int list = b && b->proc == wxe_list_proc() && !b->subclasses;
+        u32 serial = b && b->proc == wxe_list_proc() ? b->serial : 0;
+        int saved = serial ? b->list_ansi : 0;
+        if (serial) b->list_ansi = ansi;
         leave();
-        if (list) return wxe_list_ansi(h, msg, w, l);
+        if (serial) {
+            H result = proc(h, msg, w, l);
+            enter();
+            if (b->serial == serial) b->list_ansi = saved;
+            leave();
+            return result;
+        }
     }
     if (proc) return proc(h, msg, w, l);
     if (standalone_static(h)) return wxe_class_proc(h, msg, w, l);

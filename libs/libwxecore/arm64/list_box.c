@@ -49,14 +49,20 @@ static void legacy_box(H dc, int x, int y, int w, int h, u32 color) {
 #define LEGACY_CALL
 #include "../win32/list_box.h"
 
+int wxe_list_is_ansi(H);
+static H list_receiver(H h, u32 m, H w, H l) {
+    if (m >= 0x180 && m <= 0x1a9 && wxe_list_is_ansi(h))
+        return list_proc_a(h, m, w, l);
+    return list_proc_w(h, m, w, l);
+}
+
 void wxe_register_list_box(void) {
     static u32 registered;
     if (__atomic_load_n(&registered, __ATOMIC_ACQUIRE)) return;
     // CS_GLOBALCLASS | CS_DBLCLKS, one pointer of instance storage.
-    H wc[10] = {80 | ((H)0x4008 << 32), (H)list_proc_w, (H)8 << 32,
+    H wc[10] = {80 | ((H)0x4008 << 32), (H)list_receiver, (H)8 << 32,
                 0, 0, 0, 16, 0, (H)L"ListBox", 0};
     if (RegisterClassExW(wc)) __atomic_store_n(&registered, 1, __ATOMIC_RELEASE);
 }
 
-H wxe_list_ansi(H h, u32 m, H w, H l) { return list_proc_a(h, m, w, l); }
-H wxe_list_proc(void) { return (H)list_proc_w; }
+H wxe_list_proc(void) { return (H)list_receiver; }
