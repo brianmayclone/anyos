@@ -1,0 +1,2 @@
+CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
+CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream

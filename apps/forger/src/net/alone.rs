@@ -47,7 +47,7 @@ pub fn run(options: &str) -> bool {
     let (name, survival) = (rules.world.as_str(), rules.survival);
     let known = save::load_world_summaries().into_iter().find(|w| w.name == name || w.id == name);
     let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525).wrapping_add(1013904223);
-    let Some(summary) = known.or_else(|| if rules.story { crate::campaign::create(name, seed) } else { save::create_world(name, seed, survival) }) else {
+    let Some(summary) = known.or_else(|| if rules.story { crate::theatre::create(name, seed) } else { save::create_world(name, seed, survival) }) else {
         anyos_std::println!("forger: the world could not be created");
         return false;
     };

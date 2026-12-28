@@ -1,0 +1,16 @@
+CreateURLMoniker=forward:wxegdi.dll!CreateURLMoniker
+UrlMkGetSessionOption=forward:wxegdi.dll!UrlMkGetSessionOption
+UrlMkSetSessionOption=forward:wxegdi.dll!UrlMkSetSessionOption
+ObtainUserAgentString=forward:wxegdi.dll!ObtainUserAgentString
+FindMimeFromData=forward:wxegdi.dll!FindMimeFromData
+CopyStgMedium=forward:wxegdi.dll!CopyStgMedium
+ReleaseBindInfo=forward:wxegdi.dll!ReleaseBindInfo
+CreateURLMonikerEx=forward:wxegdi.dll!CreateURLMonikerEx
+RegisterBindStatusCallback=forward:wxegdi.dll!RegisterBindStatusCallback
+RevokeBindStatusCallback=forward:wxegdi.dll!RevokeBindStatusCallback
+CoInternetParseUrl=forward:wxegdi.dll!CoInternetParseUrl
+CoInternetCompareUrl=forward:wxegdi.dll!CoInternetCompareUrl
+CoInternetQueryInfo=forward:wxegdi.dll!CoInternetQueryInfo
+CoInternetGetSession=forward:wxegdi.dll!CoInternetGetSession
+MkParseDisplayNameEx=forward:wxegdi.dll!MkParseDisplayNameEx
+CoInternetCreateSecurityManager=forward:wxegdi.dll!CoInternetCreateSecurityManager

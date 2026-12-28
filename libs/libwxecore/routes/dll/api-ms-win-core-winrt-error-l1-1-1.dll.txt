@@ -1,0 +1,1 @@
+RoOriginateLanguageException=forward:wxegdi.dll!RoOriginateLanguageException

@@ -1,0 +1,3 @@
+ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
+ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToData
+CheckSumMappedFile=forward:wxegdi.dll!CheckSumMappedFile

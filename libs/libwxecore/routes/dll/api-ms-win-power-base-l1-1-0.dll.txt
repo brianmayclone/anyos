@@ -1,0 +1,2 @@
+PowerDeterminePlatformRoleEx=win32:power:role-ex
+CallNtPowerInformation=win32:power:query

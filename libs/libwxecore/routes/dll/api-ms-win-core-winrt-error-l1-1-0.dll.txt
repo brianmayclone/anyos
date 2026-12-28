@@ -1,0 +1,6 @@
+GetRestrictedErrorInfo=forward:wxegdi.dll!GetRestrictedErrorInfo
+SetRestrictedErrorInfo=forward:wxegdi.dll!SetRestrictedErrorInfo
+RoOriginateErrorW=forward:wxegdi.dll!RoOriginateErrorW
+RoOriginateError=forward:wxegdi.dll!RoOriginateError
+RoTransformError=forward:wxegdi.dll!RoTransformError
+RoFailFastWithErrorContext=forward:wxegdi.dll!RoFailFastWithErrorContext

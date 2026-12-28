@@ -19,6 +19,7 @@ name = "libjs"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libmachine",
 ]
 
 [[package]]
@@ -26,6 +27,13 @@ name = "libjs_tests"
 version = "0.1.0"
 dependencies = [
  "libjs",
+]
+
+[[package]]
+name = "libmachine"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]

@@ -1,0 +1,1 @@
+SystemFunction036=forward:wxegdi.dll!SystemFunction036

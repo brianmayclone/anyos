@@ -11,7 +11,7 @@ pub const SMALL: usize = 4096;
 const APPLE: usize = 16384;
 
 pub fn size() -> usize {
-    if crate::arm64::active() { APPLE } else { SMALL }
+    if cfg!(target_arch = "aarch64") || crate::arm64::active() { APPLE } else { SMALL }
 }
 /// `getpagesize`.
 pub extern "C" fn for_programs() -> c_int {

@@ -29,6 +29,7 @@ import net_build
 import nt_files_build
 import ole_build
 import automation_build
+import routes
 import shell_build
 from ui_build import build_ui, ui_services, build_layouts
 from kernel_build import KERNEL, kernel, contracts, contract_probe
@@ -39,7 +40,7 @@ cc = ['clang', '-target', target, '-O2', '-ffreestanding', '-fno-builtin',
 cxx = [*cc, '-std=c++17', '-fexceptions', '-fcxx-exceptions', '-nostdinc++']
 link = ['lld-link', '/machine:arm64', '/nodefaultlib', '/timestamp:0',
         '/opt:ref,noicf', '/threads:2', '/subsystem:console']
-manifest = re.findall(r'^([\w.-]+)\.dll!([^=\s]+)=(\S+)', (src / 'src/rootfs.rs').read_text(), re.M)
+manifest = re.findall(r'^([\w.-]+)\.dll!([^=\s]+)=(\S+)', routes.table(src), re.M)
 memory = 'memcpy memmove memset memchr memcmp'
 crt = memory + ''' strlen wcslen strcpy strcmp strncmp malloc calloc free realloc _msize _exit
 _errno _set_errno _recalloc strtod strtof strtold wcstod wcstof atof _copysign
@@ -292,6 +293,7 @@ def build_probes(work, images):
     probes['variant'] = ['oleaut32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
     probes['combase'] = ['combase', 'kernel32']
+    probes['gdiplus'] = ['gdiplus', 'kernel32']
     probes['keyboard'] = ['user32', 'kernel32']
     probes['shell'] = ['shfolder', 'shell32', 'ole32', 'kernel32']
     probes['paths'] = ['shlwapi', 'kernel32']

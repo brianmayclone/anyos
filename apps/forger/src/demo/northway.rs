@@ -64,9 +64,9 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
                 // Somebody asks which way it shall be.
                 lastrail::tell(s, second);
             } else if second % 12 == 11 {
-                crate::campaign::choose(s, 1);
+                crate::theatre::choose(s, 1);
             }
-            if s.sheet.is_none() && s.campaign.as_ref().is_some_and(|c| c.story.way(NORTH).is_some()) && !crate::campaign::ways(s).is_empty() {
+            if s.sheet.is_none() && s.campaign.as_ref().is_some_and(|c| c.story.way(NORTH).is_some()) && !crate::theatre::ways(s).is_empty() {
                 s.sheet = Some(crate::ui::chart::Sheet::open(s));
             }
         }

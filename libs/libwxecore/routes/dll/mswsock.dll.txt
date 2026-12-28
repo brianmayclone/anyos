@@ -1,0 +1,2 @@
+AcceptEx=forward:ws2_32.dll!WxeAcceptEx
+GetAcceptExSockaddrs=forward:ws2_32.dll!WxeGetAcceptExSockaddrs

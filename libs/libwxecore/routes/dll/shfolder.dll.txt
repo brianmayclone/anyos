@@ -1,0 +1,2 @@
+SHGetFolderPathA=forward:wxegdi.dll!SHGetFolderPathA
+SHGetFolderPathW=forward:wxegdi.dll!SHGetFolderPathW

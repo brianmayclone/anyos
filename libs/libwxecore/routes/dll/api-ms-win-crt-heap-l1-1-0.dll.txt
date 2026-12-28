@@ -1,0 +1,12 @@
+_aligned_malloc=forward:wxegdi.dll!_aligned_malloc
+_aligned_free=forward:wxegdi.dll!_aligned_free
+malloc=ucrt:malloc
+_msize=forward:wxegdi.dll!_msize
+calloc=ucrt:calloc
+realloc=ucrt:realloc
+free=ucrt:free
+_recalloc=forward:wxegdi.dll!_recalloc
+_set_new_mode=forward:wxegdi.dll!_set_new_mode
+_query_new_mode=forward:wxegdi.dll!_query_new_mode
+_callnewh=forward:wxegdi.dll!_callnewh
+_aligned_realloc=forward:wxegdi.dll!_aligned_realloc

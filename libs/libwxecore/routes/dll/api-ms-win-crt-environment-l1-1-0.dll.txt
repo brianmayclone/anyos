@@ -1,0 +1,11 @@
+getenv=forward:wxegdi.dll!getenv
+_wdupenv_s=forward:wxegdi.dll!_wdupenv_s
+_wgetcwd=forward:wxegdi.dll!_wgetcwd
+_wgetenv=forward:wxegdi.dll!_wgetenv
+_wputenv=forward:wxegdi.dll!_wputenv
+_wputenv_s=forward:wxegdi.dll!_wputenv_s
+_putenv_s=forward:wxegdi.dll!_putenv_s
+_getcwd=forward:wxegdi.dll!_getcwd
+_wgetdcwd=forward:wxegdi.dll!_wgetdcwd
+getenv_s=forward:wxegdi.dll!getenv_s
+_wgetenv_s=forward:wxegdi.dll!_wgetenv_s

@@ -20,7 +20,7 @@ fn voice(who: Speaker) -> Voice {
     }
 }
 
-pub(super) fn speaker(voice: Voice) -> Option<Speaker> {
+pub fn speaker(voice: Voice) -> Option<Speaker> {
     Some(match voice {
         Voice::Letter => Speaker::Letter,
         Voice::Cast(n) => Speaker::Cast(*Who::ALL.get(n as usize)?),

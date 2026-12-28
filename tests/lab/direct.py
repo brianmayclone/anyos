@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""An image that starts a graphics module by itself on a computer without
+keyboard and monitor, see "Direct start" in docs/hardware-lab.md.
+
+    python3 tests/lab/direct.py --output DIR [--driver i915] [--screen HDMI-A-1]
+    python3 tests/drivers/no_monitor.py --image DIR/anyos-bios.qcow2 --bios --output build/no-monitor
+
+DIR gets one image for computers that start by BIOS, one for UEFI, and a
+manifest. It is the system from build/sysroot with the usual sign-in. Left out:
+Android, macOS, speech models and test programs, they only make the transfer
+longer. The driver writes much more than usual into System/logs/system.log.
+
+These images are for tests and never for others: they skip the start menu.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from graphics import ROOT, commit
+
+LEFT_OUT = ("System/axe", "System/mxe", "System/Library/Models", "System/var/lxe/rootfs/opt",
+            "System/Drivers/modules", "System/Drivers/firmware/amdgpu")
+TITLES = {"i915": ("anyOS (Intel 3D driver test)", "bootlog gpu=i915"), "amdgpu": ("anyOS (AMD 3D driver test)", "bootlog gpu=amdgpu")}
+
+
+def loader(work, build, params, module):
+    """The UEFI loader, built beside the normal one"""
+    target = build / "uefi-direct"
+    env = os.environ | {"RUSTFLAGS": "-Awarnings", "ANYOS_DRIVER_MODULES": f"{module};", "ANYOS_START_ENTRY": params}
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--manifest-path", ROOT / "bootloader/uefi/Cargo.toml",
+                    "--target-dir", target, "--target", "x86_64-unknown-uefi", "-Zbuild-std=core,alloc",
+                    "-Zbuild-std-features=compiler-builtins-mem"], cwd=ROOT, env=env, check=True)
+    return shutil.copy(target / "x86_64-unknown-uefi/release/anyos-uefi-boot.efi", work / "bootx64.efi")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--build", type=Path, default=ROOT / "build")
+    parser.add_argument("--driver", choices=TITLES, default="i915")
+    parser.add_argument("--screen", default="memory", help="use this connector although no monitor answers there, such as HDMI-A-1")
+    parser.add_argument("--quiet", action="store_true", help="the driver writes no more than usual")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    build, out = args.build.resolve(), args.output.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    title, params = TITLES[args.driver]
+    module = build / f"amdgpu/{args.driver}.mod"
+    with tempfile.TemporaryDirectory(prefix="direct-", dir=build) as work:
+        work = Path(work)
+        root = work / "sysroot"
+        # Hard links: nothing is copied, and nothing in build/sysroot changes.
+        left_out = {build / "sysroot" / name for name in LEFT_OUT}
+        shutil.copytree(build / "sysroot", root, symlinks=True, copy_function=os.link,
+                        ignore=lambda folder, names: [n for n in names if Path(folder, n) in left_out])
+        modules, settings = root / "System/Drivers/modules", root / "System/etc"
+        modules.mkdir(parents=True)
+        shutil.copy(module, modules)
+        shutil.copy(module.with_suffix(".licences.txt"), modules)
+        for name, text in (("screen", args.screen), ("desktop", "1"), *(() if args.quiet else (("debug", "1"),))):
+            (settings / f"linuxkpi-{name}").write_text(text)
+        (work / "boot.cfg").write_text(f"timeout=3\ndefault=0\n\n[{title}]\nkernel=0\nparams={params}\n")
+        common = [build / "buildsystem/mkimage", "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
+                  "--image-size", "4096", "--sysroot", root, "--reset"]
+        kinds = {"bios": ["--stage1", build / "stage1.bin", "--stage2", build / "stage2.bin", "--fs-start", "128",
+                          "--boot-cfg", work / "boot.cfg", "--boot-logo", ROOT / "kernel/src/graphics/boot_logo.bin",
+                          "--boot-font", build / "boot_font.bin"],
+                 "uefi": ["--uefi", "--bootloader", loader(work, build, params, module.name)]}
+        for kind, options in kinds.items():
+            raw = work / f"{kind}.img"
+            with (out / f"{kind}.log").open("w") as log:
+                subprocess.run([*common, "--output", raw, *options], stdout=log, stderr=log, check=True)
+            image = out / f"anyos-{kind}.qcow2"
+            subprocess.run(["qemu-img", "convert", "-c", "-W", "-O", "qcow2", raw, image], check=True)
+            raw.unlink()
+            print(image, image.stat().st_size >> 20, "MiB")
+    (out / "manifest.json").write_text(json.dumps({"commit": commit()}) + "\n")
+
+
+if __name__ == "__main__":
+    main()

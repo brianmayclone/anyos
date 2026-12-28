@@ -1,0 +1,2 @@
+QueryPerformanceCounter=forward:kernelbase.dll!QueryPerformanceCounter
+QueryPerformanceFrequency=forward:kernelbase.dll!QueryPerformanceFrequency

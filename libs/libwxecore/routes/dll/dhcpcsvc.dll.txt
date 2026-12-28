@@ -1,0 +1,3 @@
+DhcpCApiInitialize=forward:wxegdi.dll!DhcpCApiInitialize
+DhcpCApiCleanup=forward:wxegdi.dll!DhcpCApiCleanup
+DhcpRequestParams=forward:wxegdi.dll!DhcpRequestParams

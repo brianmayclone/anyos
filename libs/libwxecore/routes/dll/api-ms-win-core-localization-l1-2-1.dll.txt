@@ -1,0 +1,12 @@
+GetLocaleInfoEx=forward:wxegdi.dll!GetLocaleInfoEx
+GetLocaleInfoW=forward:wxegdi.dll!GetLocaleInfoW
+LCMapStringEx=forward:wxegdi.dll!LCMapStringEx
+CompareStringEx=forward:wxegdi.dll!CompareStringEx
+CompareStringW=forward:wxegdi.dll!CompareStringW
+EnumSystemLocalesEx=forward:wxegdi.dll!EnumSystemLocalesEx
+GetUserDefaultLocaleName=forward:wxegdi.dll!GetUserDefaultLocaleName
+GetSystemDefaultLocaleName=forward:wxegdi.dll!GetSystemDefaultLocaleName
+IsValidLocaleName=forward:wxegdi.dll!IsValidLocaleName
+ResolveLocaleName=forward:wxegdi.dll!ResolveLocaleName
+LCIDToLocaleName=forward:wxegdi.dll!LCIDToLocaleName
+LocaleNameToLCID=forward:wxegdi.dll!LocaleNameToLCID

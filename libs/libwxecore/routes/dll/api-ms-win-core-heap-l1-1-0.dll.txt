@@ -1,0 +1,6 @@
+HeapLock=forward:wxegdi.dll!HeapLock
+HeapUnlock=forward:wxegdi.dll!HeapUnlock
+GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
+HeapAlloc=forward:kernelbase.dll!HeapAlloc
+HeapSize=forward:kernelbase.dll!HeapSize
+HeapFree=forward:kernelbase.dll!HeapFree

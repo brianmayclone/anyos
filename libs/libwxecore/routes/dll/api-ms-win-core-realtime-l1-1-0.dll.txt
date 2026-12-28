@@ -1,0 +1,1 @@
+QueryUnbiasedInterruptTime=forward:wxegdi.dll!QueryUnbiasedInterruptTime

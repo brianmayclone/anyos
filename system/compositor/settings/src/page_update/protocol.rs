@@ -26,6 +26,8 @@ pub struct Decoder {
     line: String,
     overflow: bool,
     result: Option<Reply>,
+    /// Bytes that have to become free first
+    missing: Option<u64>,
     pub progress: Option<u32>,
 }
 
@@ -56,6 +58,9 @@ impl Decoder {
     }
 
     fn end_line(&mut self) {
+        if let Some(bytes) = self.line.strip_prefix("SPACE MISSING ").filter(|_| !self.overflow) {
+            self.missing = bytes.trim_end().parse().ok();
+        }
         if !self.overflow && self.line.starts_with("UPDATE ") && self.parse().is_none() {
             self.result = Some(Reply::Error("protocol".into()));
         }
@@ -99,6 +104,9 @@ impl Decoder {
     pub fn finish(mut self, install: Option<&str>, exit: u32) -> Reply {
         self.end_line();
         match self.result {
+            Some(Reply::Error(code)) if code == "storage" && self.missing.is_some() => {
+                Reply::Error(alloc::format!("storage {}", self.missing.unwrap_or(0)))
+            }
             Some(error @ Reply::Error(_)) => error,
             Some(Reply::Done(v)) if install == Some(v.as_str()) && exit == 0 => Reply::Done(v),
             Some(result @ (Reply::Available(_) | Reply::Current(_) | Reply::NoRelease))
@@ -305,6 +313,18 @@ mod tests {
             (
                 "UPDATE ERROR storage\nUPDATE NONE",
                 Reply::Error("storage".into()),
+            ),
+            (
+                "SPACE MISSING 1048577\r\nUPDATE ERROR storage",
+                Reply::Error("storage 1048577".into()),
+            ),
+            (
+                "SPACE MISSING much\nUPDATE ERROR storage",
+                Reply::Error("storage".into()),
+            ),
+            (
+                "SPACE MISSING 5\nUPDATE ERROR network",
+                Reply::Error("network".into()),
             ),
         ] {
             let mut d = Decoder::default();

@@ -1,0 +1,1 @@
+D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1

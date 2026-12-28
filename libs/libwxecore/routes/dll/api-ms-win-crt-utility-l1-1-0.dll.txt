@@ -1,0 +1,11 @@
+_swab=forward:wxegdi.dll!_swab
+qsort=forward:wxegdi.dll!qsort
+rand=forward:wxegdi.dll!rand
+srand=forward:wxegdi.dll!srand
+rand_s=forward:wxegdi.dll!rand_s
+labs=forward:wxegdi.dll!labs
+_byteswap_ulong=forward:wxegdi.dll!_byteswap_ulong
+_byteswap_uint64=forward:wxegdi.dll!_byteswap_uint64
+_abs64=forward:wxegdi.dll!_abs64
+bsearch=forward:wxegdi.dll!bsearch
+qsort_s=forward:wxegdi.dll!qsort_s

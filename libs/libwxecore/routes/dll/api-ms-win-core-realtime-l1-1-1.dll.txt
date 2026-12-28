@@ -1,0 +1,3 @@
+QueryUnbiasedInterruptTimePrecise=forward:wxegdi.dll!QueryUnbiasedInterruptTimePrecise
+QueryInterruptTimePrecise=forward:wxegdi.dll!QueryInterruptTimePrecise
+QueryInterruptTime=forward:wxegdi.dll!QueryInterruptTime

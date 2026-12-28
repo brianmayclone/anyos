@@ -170,7 +170,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
         }
         Some(_) => {}
         None if wanted => {
-            let dark = crate::rest::dark(clock::hour(anyos_std::sys::uptime_ms()));
+            let dark = crate::rest::dark(clock::hour(crate::outside::uptime()));
             let Some(c) = &mut s.campaign else { return };
             (c.night.told, c.night.out) = (false, 0.0);
             c.night.wait = if dark { c.night.wait - dt } else { WAITS };

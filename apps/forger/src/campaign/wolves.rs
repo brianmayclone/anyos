@@ -97,7 +97,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
     let Some(well) = world.lines.north().and_then(|n| n.village).map(|v| v.pos) else { return };
     if w.way.is_empty() {
         w.way = way(world, well);
-        anyos_std::println!("forger: wolves go {:?}", w.way);
+        crate::outside::note(format_args!("forger: wolves go {:?}", w.way));
     }
     let count = c.story.counted(need) as usize;
     w.rest = (w.rest - dt).max(0.0);
@@ -158,13 +158,13 @@ pub fn tick(s: &mut Stage, dt: f32) {
             let first = !core::mem::replace(&mut w.told, true);
             if w.pasture.is_none() && length(sub(middle(well), at)) < AWAKE {
                 w.pasture = pasture(world, well);
-                anyos_std::println!("forger: sheep at {:?}", w.pasture);
+                crate::outside::note(format_args!("forger: sheep at {:?}", w.pasture));
             }
             let Some(yard) = w.pasture.filter(|y| length(sub(middle(*y), at)) < AWAKE && world.is_loaded(y[0], y[2])) else {
                 w.raid = None;
                 return;
             };
-            let dark = crate::rest::dark(clock::hour(anyos_std::sys::uptime_ms()));
+            let dark = crate::rest::dark(clock::hour(crate::outside::uptime()));
             let sheep = life.creatures.iter().filter(|m| matches!(m.mind.errand, Some(Errand::Flock(_))) && !m.is_down()).count();
             if w.raid.is_none() {
                 for k in sheep..SHEEP {

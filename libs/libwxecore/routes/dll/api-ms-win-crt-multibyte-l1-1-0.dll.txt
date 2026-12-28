@@ -1,0 +1,6 @@
+_mbschr=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbschr
+_mbspbrk=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbspbrk
+_mbsnbcpy=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcpy
+_mbsnbcmp=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcmp
+_setmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_setmbcp
+_getmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_getmbcp

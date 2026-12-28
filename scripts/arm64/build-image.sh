@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the ARM64 data disk (the kernel is loaded separately).
-# scripts/arm64/build-image.sh [--all] [--reset] [--axe DIR] [--output FILE]
+# scripts/arm64/build-image.sh [--all] [--reset] [--axe DIR] [--mxe DIR] [--output FILE]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 exec python3 - "$@" <<'PY'
@@ -23,10 +23,16 @@ parser = argparse.ArgumentParser(
 parser.add_argument("--all", action="store_true", help="include all ARM64 programs and app bundles")
 parser.add_argument("--reset", action="store_true", help="replace disk contents including guest changes")
 parser.add_argument("--axe", type=Path, help="add the Android tree that build-axe-tree.py has built here")
+parser.add_argument("--mxe", type=Path, help="include the native runtime tree built by build-mxe-guest.py")
 parser.add_argument("--output", type=Path, help="write this disk instead of build/arm64/anyos.img")
 args = parser.parse_args()
 if args.axe and not (args.axe / "enter").is_file():
     parser.error(f"{args.axe} has no Android tree")
+if args.mxe:
+    for name in ("bin/mxe-check", "mxe/bin/mxe-host", "mxe/root-arm64/usr/lib/system/libmxe_quick.dylib",
+                 "mxe/root-arm64/usr/lib/system/libmxe_jump.dylib", *(f"mxe/tests/case{i}.macho" for i in range(6))):
+        if not (args.mxe / "System" / name).is_file():
+            parser.error(f"{args.mxe} has no System/{name}. Run scripts/arm64/build-mxe-guest.py first.")
 out = Path("build/arm64").resolve()
 tools = out / "tools"
 tools.mkdir(parents=True, exist_ok=True)
@@ -65,6 +71,8 @@ packages = {t["name"]: p["name"] for p in meta["packages"] for t in p["targets"]
 programs = {"System/compositor/compositor": "compositor"}
 apps = {}
 small = set("wxe wxelaunch lxe wxeui axe axelaunch amid confd textmode_console svc sh ls cat echo pwd ps sysinfo free uptime uname mkdir cp mv rm touch date reboot dmesg env kill sleep id whoami".split())
+if args.mxe:
+    small.add("mxe")
 for service in Path("sysroot/System/etc/svc").iterdir():
     if service.is_file():
         small.update(re.findall(r"^exec=/System/bin/([\w.-]+)", service.read_text(), re.M))
@@ -174,6 +182,12 @@ def stage(root):
         store.mkdir(exist_ok=True, parents=True)
         for file in ("catalog.tsv", "debian.tsv", "android.tsv", "android-icons.tsv"):
             shutil.copy2(Path("apps/store") / file, store)
+    if args.mxe:
+        # Keep the loader, its framework tree and the Mach-O fixtures together.
+        # Only the smoke runner comes from this tree. Build the CLI with anyOS.
+        system = args.mxe / "System"
+        shutil.copytree(system / "mxe", root / "System/mxe", dirs_exist_ok=True, symlinks=True)
+        shutil.copy2(system / "bin/mxe-check", root / "System/bin")
     if args.axe:
         rootfs = root / "System/var/lxe/rootfs"
         for folder in ("proc", "tmp", "dev"):

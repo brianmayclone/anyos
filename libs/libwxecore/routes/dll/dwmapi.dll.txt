@@ -1,0 +1,11 @@
+DwmSetWindowAttribute=win32:unsupported
+DwmIsCompositionEnabled=forward:wxegdi.dll!DwmIsCompositionEnabled
+DwmGetColorizationColor=forward:wxegdi.dll!DwmGetColorizationColor
+DwmFlush=forward:wxegdi.dll!DwmFlush
+DwmGetCompositionTimingInfo=forward:wxegdi.dll!DwmGetCompositionTimingInfo
+DwmInvalidateIconicBitmaps=forward:wxegdi.dll!DwmInvalidateIconicBitmaps
+DwmSetIconicThumbnail=forward:wxegdi.dll!DwmSetIconicThumbnail
+DwmGetWindowAttribute=forward:wxegdi.dll!DwmGetWindowAttribute
+DwmEnableBlurBehindWindow=forward:wxegdi.dll!DwmEnableBlurBehindWindow
+DwmExtendFrameIntoClientArea=forward:wxegdi.dll!DwmExtendFrameIntoClientArea
+DwmDefWindowProc=forward:wxegdi.dll!DwmDefWindowProc

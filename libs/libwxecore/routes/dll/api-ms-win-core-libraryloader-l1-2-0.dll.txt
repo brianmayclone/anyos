@@ -1,0 +1,8 @@
+GetModuleHandleW=forward:kernelbase.dll!GetModuleHandleW
+GetProcAddress=forward:kernelbase.dll!GetProcAddress
+LoadLibraryW=forward:kernelbase.dll!LoadLibraryW
+SetDefaultDllDirectories=forward:kernelbase.dll!SetDefaultDllDirectories
+AddDllDirectory=forward:kernelbase.dll!AddDllDirectory
+RemoveDllDirectory=forward:kernelbase.dll!RemoveDllDirectory
+LoadLibraryExW=forward:kernelbase.dll!LoadLibraryExW
+LoadLibraryExA=forward:kernelbase.dll!LoadLibraryExA

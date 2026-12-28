@@ -113,7 +113,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
             if !world.modifications.contains_key(&(p[0], p[1], p[2])) {
                 world.lay(&yard.cells());
             }
-            anyos_std::println!("forger: lower houses at {:?} towards {:?}", yard.middle(), yard.out());
+            crate::outside::note(format_args!("forger: lower houses at {:?} towards {:?}", yard.middle(), yard.out()));
         }
     }
     let news = if flood { night(s, dt) } else { None };

@@ -1,0 +1,4 @@
+SLPersistApplicationPolicies=forward:wxegdi.dll!SLPersistApplicationPolicies
+SLLoadApplicationPolicies=forward:wxegdi.dll!SLLoadApplicationPolicies
+SLGetApplicationPolicy=forward:wxegdi.dll!SLGetApplicationPolicy
+SLUnloadApplicationPolicies=forward:wxegdi.dll!SLUnloadApplicationPolicies

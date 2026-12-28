@@ -1,0 +1,4 @@
+EnumDisplayMonitors=forward:user32.dll!EnumDisplayMonitors
+GetSystemMetrics=forward:user32.dll!GetSystemMetrics
+GetMonitorInfoW=forward:user32.dll!GetMonitorInfoW
+SystemParametersInfoW=forward:user32.dll!SystemParametersInfoW
