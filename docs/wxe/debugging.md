@@ -114,6 +114,12 @@ Every WXE change that touches shared kernel paths should be checked against:
 The WXE code should add branches at ABI selection points, not modify LXE
 handlers to carry Windows behavior.
 
+## Exit codes after a crash
+
+A parent learns from `GetExitCodeProcess` why a child has ended: the code of
+the exception nobody handled, or `0xc0000409` after `int 29h`, with which a
+program stops itself at once. This works for 32-bit parents, too.
+
 ## Processor exceptions and stack overflows
 
 A fault in ring 3 that demand paging and an attached debugger decline reaches

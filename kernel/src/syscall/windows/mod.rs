@@ -999,7 +999,9 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
             // Validate parentage before consulting UI state. Never hold the
             // process table lock across a scheduler call.
             let release = nr == 0x02a0 && a3 != 0;
-            return match crate::task::scheduler::poll_windows_child(a1 as u32, release) {
+            let state = crate::task::scheduler::poll_windows_child(a1 as u32, release)
+                .or_else(|| faults::child_code(a1 as u32).map(Some));
+            return match state {
                 Some(Some(code)) if release || write_user_u32(a2, code) => 1,
                 Some(None) if nr == 0x02db => {
                     let idle = WXE_PROCESSES.lock().iter().any(|p| {
