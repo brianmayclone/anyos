@@ -172,7 +172,6 @@ size 3700 apps/diff/src/main.rs
 size 2000 apps/gldemo/src/main.rs
 size 1800 apps/mdview/src/main.rs
 size 2300 apps/surf/src/http.rs
-size 2800 apps/surf/src/net_worker.rs
 size 2300 apps/surf/src/resources.rs
 size 2300 bin/agit/src/main.rs
 size 2000 bin/avm/src/vm.rs
