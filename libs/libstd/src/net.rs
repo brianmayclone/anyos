@@ -70,7 +70,7 @@ impl Ipv6Addr {
 
 impl fmt::Display for Ipv6Addr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "::1") // Simplified
+        core::net::Ipv6Addr::from(self.segments).fmt(f)
     }
 }
 

@@ -224,6 +224,7 @@ fn test_ipv6_parse_valid(ctx: &mut TestContext) {
         let parsed = Ipv6Addr::parse(s);
         if let Some(ip) = ctx.expect_some(parsed, "valid IPv6 parses to Some") {
             ctx.expect_eq(ip.as_bytes(), expected, "parsed IPv6 bytes match");
+            ctx.expect_true(alloc::format!("{ip}") == *s, "written as it was read");
         }
     }
 }

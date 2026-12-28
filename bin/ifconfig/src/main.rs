@@ -310,55 +310,8 @@ fn is_ipv6_set(addr: &[u8]) -> bool {
 }
 
 fn print_ipv6(addr: &[u8]) {
-    // Find longest run of zero 16-bit groups for :: compression
-    let mut groups = [0u16; 8];
-    for i in 0..8 {
-        groups[i] = ((addr[i * 2] as u16) << 8) | (addr[i * 2 + 1] as u16);
-    }
-
-    // Find best zero-run for :: compression
-    let mut best_start = 8usize;
-    let mut best_len = 0usize;
-    let mut cur_start = 0usize;
-    let mut cur_len = 0usize;
-    for i in 0..8 {
-        if groups[i] == 0 {
-            if cur_len == 0 {
-                cur_start = i;
-            }
-            cur_len += 1;
-        } else {
-            if cur_len > best_len && cur_len >= 2 {
-                best_start = cur_start;
-                best_len = cur_len;
-            }
-            cur_len = 0;
-        }
-    }
-    if cur_len > best_len && cur_len >= 2 {
-        best_start = cur_start;
-        best_len = cur_len;
-    }
-
-    let mut first = true;
-    let mut i = 0;
-    while i < 8 {
-        if i == best_start && best_len > 0 {
-            if i == 0 {
-                anyos_std::print!("::");
-            } else {
-                anyos_std::print!("::");
-            }
-            i += best_len;
-            first = i >= 8;
-            continue;
-        }
-        if !first {
-            anyos_std::print!(":");
-        }
-        anyos_std::print!("{:x}", groups[i]);
-        first = false;
-        i += 1;
+    if let Ok(bytes) = <[u8; 16]>::try_from(addr) {
+        anyos_std::print!("{}", core::net::Ipv6Addr::from(bytes));
     }
 }
 
