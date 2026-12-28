@@ -140,10 +140,12 @@ MXEMetalState *MXEBoundState(MXEStateEncoder *encoder, MXEMetalState *scratch);
 @public
   id _made;
   MXEBuffer *_backing;
+  NSHashTable *_members;
   NSUInteger _pages, *_references, _used;
 }
 - (NSUInteger)type;
 - (void)_back:(NSUInteger)n at:(NSUInteger)at;
+- (NSArray *)_liveResources;
 @end
 @interface MXEDevice : NSObject
 @end

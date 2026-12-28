@@ -43,7 +43,7 @@ static NSUInteger pitch(MTLTextureDescriptor *d) {
 }
 
 @implementation MXEHeap
-- (void)dealloc { [_backing release]; free(_references); [_made release]; [super dealloc]; }
+- (void)dealloc { [_members release]; [_backing release]; free(_references); [_made release]; [super dealloc]; }
 - (NSUInteger)size { return [_made size]; }
 - (NSUInteger)usedSize { @synchronized (self) { return _used; } }
 - (NSUInteger)currentAllocatedSize { return [self size]; }
@@ -96,7 +96,16 @@ static NSUInteger pitch(MTLTextureDescriptor *d) {
 - (id)_give:(MXEMetalObject *)o size:(NSUInteger)n at:(NSUInteger)at {
   if (!o) { [self _back:n at:at]; return nil; }
   o->_heap = [self retain]; o->_taken = n; o->_heapOffset = at;
+  // Views retain their heap. Keep only weak references in the reverse
+  // direction so merely tracking allocations cannot prevent reuse.
+  @synchronized (self) {
+    if (!_members) _members = [[NSHashTable weakObjectsHashTable] retain];
+    [_members addObject:o];
+  }
   return o;
+}
+- (NSArray *)_liveResources {
+  @synchronized (self) { return [_members allObjects]; }
 }
 - (MXEBuffer *)_storage {
   @synchronized (self) {

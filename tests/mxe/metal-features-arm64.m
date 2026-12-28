@@ -16,7 +16,20 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 + (id)renderPassDescriptor;
 @property (readonly) NSArray *colorAttachments;
 @end
+typedef struct { NSUInteger size, align; } HeapSize;
+@interface MTLHeapDescriptor : NSObject
+@property NSUInteger type, size, storageMode, hazardTrackingMode;
+@end
 @protocol Metal <NSObject>
+- (HeapSize)heapBufferSizeAndAlignWithLength:(NSUInteger)n options:(NSUInteger)o;
+- (HeapSize)heapTextureSizeAndAlignWithDescriptor:(id)d;
+- (id)newHeapWithDescriptor:(id)d;
+- (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o offset:(NSUInteger)b;
+- (id)newFence;
+- (void)updateFence:(id)f;
+- (void)waitForFence:(id)f;
+- (void)useHeap:(id)h;
+- (void)useHeaps:(const id __unsafe_unretained *)heaps count:(NSUInteger)n;
 - (id)newSamplerStateWithDescriptor:(id)d;
 - (void)setSupportArgumentBuffers:(BOOL)v;
 - (void)setSAddressMode:(NSUInteger)v;
@@ -133,6 +146,15 @@ vertex float4 column(uint i [[vertex_id]], constant uint &x [[buffer(0)]]) {
 }
 fragment float4 paint(constant uint &channel [[buffer(0)]]) {
     return float4(channel == 0 ? 1 : 0, channel == 1 ? 1 : 0, channel == 2 ? 1 : 0, 1);
+}
+struct Chain {
+    constant uint *input [[id(0)]];
+    device uint *output [[id(1)]];
+    uint round [[id(2)]];
+};
+kernel void advance(constant Chain &c [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    uint index = (i * 17u + c.round * 7u) & 127u;
+    c.output[i] = (c.input[index] ^ (i + c.round * 101u)) * 13u + c.round;
 }
 kernel void histogram(device uint *out [[buffer(0)]], device atomic_uint *totals [[buffer(1)]],
                       threadgroup uint *tile [[threadgroup(0)]],
@@ -413,6 +435,66 @@ static int checkNested(id<Metal> device, id<Metal> library, id<Metal> queue) {
     return 0;
 }
 
+static int checkChain(id<Metal> device, id<Metal> library, id<Metal> queue) {
+    enum { N = 128, Steps = 4, Untracked = 1 << 8, Bytes = (N+4)*4 };
+    id<Metal> fn = [library newFunctionWithName:@"advance"];
+    NSError *error = nil;
+    id<Metal> state = [device newComputePipelineStateWithFunction:fn error:&error];
+    id<Metal> args = [fn newArgumentEncoderWithBufferIndex:0];
+    CHECK(state && [args encodedLength] <= 64 && [args encodedLength] >= 20);
+    HeapSize layout = [device heapBufferSizeAndAlignWithLength:Bytes options:Untracked];
+    CHECK(layout.size >= Bytes);
+    MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
+    desc.storageMode = 0;
+    desc.hazardTrackingMode = 1;
+    desc.type = 1;
+    desc.size = layout.size*(Steps+1);
+    id<Metal> heap = [device newHeapWithDescriptor:desc];
+    id<Metal> data[Steps+1], table = [device newBufferWithLength:Steps*64 options:0];
+    id<Metal> fences[] = {[device newFence], [device newFence]};
+    CHECK(heap && [table contents] && fences[0] && fences[1]);
+    uint32_t reference[Steps+1][N];
+    for (unsigned j = 0; j <= Steps; ++j) {
+        data[j] = [heap newBufferWithLength:Bytes options:Untracked offset:j*layout.size];
+        CHECK([data[j] contents]);
+        memset([data[j] contents], 0x5a, Bytes);
+        for (unsigned i = 0; i < N; ++i) {
+            unsigned from = (17*i + 7*j) % N;
+            reference[j][i] = j ? (reference[j-1][from] ^ (i + 101*j))*13u + j : 0x81234567u + 31*i;
+        }
+    }
+    memcpy((uint32_t *)[data[0] contents]+2, reference[0], N*4);
+    id<Metal> commands = [queue commandBuffer];
+    for (unsigned j = 0; j < Steps; ++j) {
+        [args setArgumentBuffer:table offset:j*64];
+        [args setBuffer:data[j] offset:8 atIndex:0];
+        [args setBuffer:data[j+1] offset:8 atIndex:1];
+        uint32_t *round = [args constantDataAtIndex:2];
+        CHECK(round);
+        *round = j+1;
+        id<Metal> enc = [commands computeCommandEncoder];
+        if (j) [enc waitForFence:fences[(j-1)%2]];
+        [enc setComputePipelineState:state];
+        [enc useHeap:heap];
+        [enc useResource:data[j+1] usage:2];
+        [enc setBuffer:table offset:j*64 atIndex:0];
+        [enc dispatchThreads:(GroupSize){N,1,1} threadsPerThreadgroup:(GroupSize){32,1,1}];
+        if (j+1 < Steps) [enc updateFence:fences[j%2]];
+        [enc endEncoding];
+    }
+    [commands commit];
+    [commands waitUntilCompleted];
+    CHECK([commands status] == 4);
+    for (unsigned j = 0; j <= Steps; ++j) {
+        const uint32_t *p = [data[j] contents];
+        CHECK(!memcmp(p+2, reference[j], N*4));
+        CHECK(p[0] == 0x5a5a5a5a && p[1] == 0x5a5a5a5a &&
+              p[N+2] == 0x5a5a5a5a && p[N+3] == 0x5a5a5a5a);
+    }
+    puts("PASS fenced compute chain, 4 encoders, 2 fences, 512 results and 20 guards");
+    return 0;
+}
+
 static int checkHistogram(id<Metal> device, id<Metal> library, id<Metal> queue) {
     id<Metal> f = [library newFunctionWithName:@"histogram"];
     NSError *error = nil;
@@ -575,6 +657,71 @@ static int checkPalette(id<Metal> device, id<Metal> library, id<Metal> queue) {
         for (unsigned i = 24; i < 28; i++) CHECK(((uint32_t *)[result contents])[i] == UINT32_MAX);
     }
     puts("PASS nested sampler and texture array, 1-3 active entries");
+    // A Tier 2 access pattern on CPU-encoded tables. The middle and leaf
+    // are not bound directly. Heap declarations must expose their resources.
+    HeapSize layout = [device heapBufferSizeAndAlignWithLength:128 options:0];
+    CHECK(layout.align && layout.size >= 128 && !(layout.size % layout.align));
+    MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
+    desc.storageMode = 0;
+    desc.type = 1;
+    desc.size = 4*layout.size;
+    id<Metal> buffers = [device newHeapWithDescriptor:desc];
+    id<Metal> guard = [buffers newBufferWithLength:128 options:0 offset:0];
+    table = [buffers newBufferWithLength:128 options:0 offset:layout.size];
+    middle = [buffers newBufferWithLength:128 options:0 offset:2*layout.size];
+    leaf = [buffers newBufferWithLength:128 options:0 offset:3*layout.size];
+    CHECK([guard contents] && [table contents] && [middle contents] && [leaf contents]);
+    memset([guard contents], 0x5a, 128);
+    [root setArgumentBuffer:table offset:64];
+    [root setBuffer:middle offset:32 atIndex:150];
+    [brush setArgumentBuffer:middle offset:32];
+    [brush setBuffer:leaf offset:16 atIndex:4];
+    [brush setSamplerState:sampler atIndex:0];
+    [colorsEncoder setArgumentBuffer:leaf offset:16];
+    uint32_t *entries = [brush constantDataAtIndex:2], *rotation = [colorsEncoder constantDataAtIndex:1];
+    CHECK(entries && rotation);
+    *entries = 3;
+    *rotation = 2;
+
+    desc.type = 0;
+    desc.size = 3*[device heapTextureSizeAndAlignWithDescriptor:d].size;
+    id<Metal> images = [device newHeapWithDescriptor:desc];
+    for (unsigned i = 0; i < 3; i++) {
+        textures[i] = [images newTextureWithDescriptor:d];
+        CHECK(textures[i]);
+        [textures[i] replaceRegion:(Box){0,0,0,{1,1,1}} mipmapLevel:0 withBytes:colors+i bytesPerRow:4];
+        [colorsEncoder setTexture:textures[i] atIndex:8+i];
+    }
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        memset([result contents], 0xff, 16*7);
+        id<Metal> commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+        [enc setComputePipelineState:pipeline];
+        if (!mode) {
+            [enc useResource:middle usage:1];
+            [enc useResource:leaf usage:1];
+            for (unsigned i = 0; i < 3; ++i) [enc useResource:textures[i] usage:1];
+        } else if (mode == 1) {
+            [enc useHeap:buffers];
+            [enc useHeap:images];
+        } else {
+            id __unsafe_unretained heaps[] = {images,buffers};
+            [enc useHeaps:heaps count:2];
+        }
+        [enc setBuffer:table offset:64 atIndex:0];
+        [enc setBuffer:result offset:0 atIndex:1];
+        [enc dispatchThreads:(GroupSize){6,1,1} threadsPerThreadgroup:(GroupSize){3,1,1}];
+        [enc endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        CHECK([commands status] == 4);
+        const float *out = [result contents];
+        for (unsigned i = 0; i < 6; ++i) for (unsigned c = 0; c < 4; ++c)
+            CHECK(out[4*i+c] == (float)(c == 3 || c == (i+2)%3));
+        for (unsigned i = 24; i < 28; i++) CHECK(((uint32_t *)[result contents])[i] == UINT32_MAX);
+        for (unsigned i = 0; i < 128; i++) CHECK(((uint8_t *)[guard contents])[i] == 0x5a);
+    }
+    puts("PASS heap argument tables, useResource, useHeap and useHeaps, 18 RGBA values and guards");
+
     return 0;
 }
 
@@ -884,6 +1031,7 @@ int main(void) {
         CHECK(!checkNested(device, library, queue));
         CHECK(!checkPalette(device, library, queue));
         CHECK(!checkHistogram(device, library, queue));
+        CHECK(!checkChain(device, library, queue));
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;
