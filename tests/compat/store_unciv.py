@@ -23,7 +23,12 @@ def exercise(guest, socket, game="unciv"):
         store = Store(guest, mouse)
         click = store.click
         store.open()
-        store.install(game)
+        packages = {
+            "unciv": "com.unciv.app",
+            "feudal": "de.sesu8642.feudaltactics",
+            "shattered": "com.shatteredpixel.shatteredpixeldungeon",
+        }
+        store.install(game, packages[game])
         store.launch(120)
         time.sleep(10)
         guest.screenshot("language" if game == "unciv" else "start")

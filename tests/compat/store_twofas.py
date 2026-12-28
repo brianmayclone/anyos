@@ -46,7 +46,7 @@ def exercise(guest, socket, second_service=False):
         store = Store(guest, mouse)
         click = store.click
         store.open()
-        store.install("2fas")
+        store.install("2fas", "com.twofasapp")
         store.launch()
         time.sleep(4)
         guest.screenshot("welcome")

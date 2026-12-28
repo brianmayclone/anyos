@@ -24,7 +24,7 @@ def exercise(guest, socket):
     with pointer(guest, socket) as mouse:
         store = Store(guest, mouse)
         store.open()
-        log = store.install("aegis")
+        log = store.install("aegis", "com.beemdevelopment.aegis")
         check(b"Checking the publisher" in log and b"AXE_FINDER_PUBLISHED com.beemdevelopment.aegis" in log,
               "the package must be checked before it is installed")
         store.launch()

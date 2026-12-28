@@ -39,7 +39,7 @@ class Store:
         time.sleep(2)
         guest.screenshot("catalog")
 
-    def install(self, search):
+    def install(self, search, package):
         """Install the first hit. Returns the log since the click."""
         guest = self.guest
         self.click(*SEARCH)
@@ -55,7 +55,9 @@ class Store:
         guest.screenshot("pressed")
         log = guest.wait(rb"AXE-PROGRESS [0-9]+ Receiving package data", 90)
         guest.screenshot("install")
-        log += guest.wait(CATALOG, 240)
+        # Updating one catalog row does not print the full catalog again.
+        published = rb"AXE_FINDER_PUBLISHED " + re.escape(package.encode()) + rb"\r?\n"
+        log += guest.wait(published, 240)
         time.sleep(2)
         guest.screenshot("installed")
         return log
