@@ -4,7 +4,7 @@
 //! of a few slices.
 use alloc::vec::Vec;
 
-use super::spans::{inset, RoundedBox, SolidColor, Span};
+use super::spans::{fit, inset, RoundedBox, SolidColor, Span};
 
 type Rect = (i32, i32, i32, i32);
 
@@ -88,7 +88,7 @@ impl Blur {
             }
         };
         add(round, straight, (0, 0));
-        for (from, to, radii, upper) in [(top, round, (tl, tr), true), (straight, bottom, (bl, br), false)] {
+        for (from, to) in [(top, round), (straight.max(round), bottom)] {
             let (from, to) = (from.max(middle - self.reach), to.min(middle + self.reach));
             if from >= to {
                 continue;
@@ -97,9 +97,18 @@ impl Blur {
             for i in 0..count {
                 let (a, b) = (from + (to - from) * i / count, from + (to - from) * (i + 1) / count);
                 let centre = (a + b) / 2;
-                let edge = i64::from(if upper { centre - top } else { bottom - 1 - centre });
-                let cut = |radius: i32| if edge < i64::from(radius) * 8 { inset(radius, edge) as i32 } else { 0 };
-                add(a, b, (cut(radii.0), cut(radii.1)));
+                // A corner may reach past the middle of its side.
+                let cut = |upper: i32, lower: i32| {
+                    let (above, below) = (i64::from(centre - top), i64::from(bottom - 1 - centre));
+                    if above < i64::from(upper) * 8 {
+                        inset(upper, above) as i32
+                    } else if below < i64::from(lower) * 8 {
+                        inset(lower, below) as i32
+                    } else {
+                        0
+                    }
+                };
+                add(a, b, (cut(tl, bl), cut(tr, br)));
             }
         }
     }
@@ -123,7 +132,7 @@ pub(super) fn paint(buf: *mut u32, stride: u32, buf_h: u32, rect: Rect, clip: Re
     }
     let place = |(left, top, width, height): Rect, radii: [i32; 4]| RoundedBox {
         rect: (x + left, y + top, width.max(0), height.max(0)),
-        radii: radii.map(|r| r.clamp(0, width.min(height).max(0) / 2)),
+        radii: fit(radii, width, height),
     };
     let shape = place(shadow.shape, shadow.radii);
     let around = place(shadow.around, shadow.around_radii);

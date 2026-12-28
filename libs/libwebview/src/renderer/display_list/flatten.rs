@@ -164,12 +164,11 @@ impl DisplayList {
     }
 
     fn border_radii_for_rect(&self, bx: &LayoutBox, w: i32, h: i32) -> [i32; 4] {
-        [
-            Self::resolve_radius_for_rect(bx.border_top_left_radius, w, h),
-            Self::resolve_radius_for_rect(bx.border_top_right_radius, w, h),
-            Self::resolve_radius_for_rect(bx.border_bottom_right_radius, w, h),
-            Self::resolve_radius_for_rect(bx.border_bottom_left_radius, w, h),
-        ]
+        let radii = [
+            bx.border_top_left_radius, bx.border_top_right_radius,
+            bx.border_bottom_right_radius, bx.border_bottom_left_radius,
+        ];
+        crate::renderer::raster::spans::fit(radii.map(|radius| Self::resolve_radius_for_rect(radius, w, h)), w, h)
     }
 
     /// Commands that touch these rows, in paint order.

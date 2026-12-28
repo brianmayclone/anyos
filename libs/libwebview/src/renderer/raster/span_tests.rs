@@ -142,26 +142,35 @@ fn coverage(x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> u32 {
     if x < 0 || y < 0 || x >= w || y >= h {
         return 0;
     }
-    for ((dx, dy), radius) in [
-        (x, y),
-        (w - 1 - x, y),
-        (w - 1 - x, h - 1 - y),
-        (x, h - 1 - y),
-    ]
-    .into_iter()
-    .zip(radii)
-    {
-        if dx < radius && dy < radius {
-            return (0..64)
-                .filter(|i| {
-                    let u = (radius - dx) * 16 - 2 * (i % 8) - 1;
-                    let v = (radius - dy) * 16 - 2 * (i / 8) - 1;
-                    u * u + v * v <= (radius * 16).pow(2)
-                })
-                .count() as u32;
-        }
+    // Samples count from the left and from the top. Opposite corners can
+    // both reach a pixel.
+    let corners = [(x, y, false, false), (w - 1 - x, y, true, false), (w - 1 - x, h - 1 - y, true, true), (x, h - 1 - y, false, true)];
+    (0..64)
+        .filter(|i| {
+            corners.iter().zip(radii).all(|(&(dx, dy, right, low), radius)| {
+                let (column, row) = (if right { 7 - i % 8 } else { i % 8 }, if low { 7 - i / 8 } else { i / 8 });
+                let u = (radius - dx) * 16 - 2 * column - 1;
+                let v = (radius - dy) * 16 - 2 * row - 1;
+                dx >= radius || dy >= radius || u * u + v * v <= (radius * 16).pow(2)
+            })
+        })
+        .count() as u32
+}
+
+#[test]
+fn oversized_corners_shrink_by_a_common_share() {
+    use super::spans::fit;
+    for (radii, (w, h), fitted) in [
+        ([10, 20, 30, 40], (100, 100), [10, 20, 30, 40]),
+        ([100, 0, 0, 0], (100, 100), [100, 0, 0, 0]),
+        ([20, 20, 0, 0], (90, 30), [20, 20, 0, 0]),
+        ([999; 4], (80, 30), [15; 4]),
+        ([60, 30, 0, 0], (60, 200), [40, 20, 0, 0]),
+        ([100, 0, 100, 0], (100, 100), [100, 0, 100, 0]),
+        ([-3, 5, 0, 0], (0, 10), [0; 4]),
+    ] {
+        assert_eq!(fit(radii, w, h), fitted, "{radii:?} in {w}x{h}");
     }
-    64
 }
 
 fn reference_pixel(fg: u32, bg: u32, opacity: u8) -> u32 {
@@ -240,7 +249,7 @@ fn clipped_panels_and_borders_match_scalar_composition() {
         let radii = if trial % 5 == 0 {
             [0; 4]
         } else {
-            raw_radii.map(|r| r.clamp(0, w.min(h) / 2))
+            super::spans::fit(raw_radii, w, h)
         };
         let [top, right, bottom, left] = widths.map(|n| n.max(0));
         let inner = [
@@ -403,7 +412,7 @@ fn cropped_images_preserve_all_four_corner_samples() {
                                 let mut coverage = 0u32;
                                 for (sx, sy) in [(25, 25), (25, 75), (75, 25), (75, 75)] {
                                     coverage += rounded_rect_sample_inside(
-                                        px, py, sx, sy, x, y, dw, dh, radii,
+                                        px, py, sx, sy, x, y, dw, dh, super::spans::fit(radii, dw, dh),
                                     ) as u32;
                                 }
                                 let color = filtered_reference(&image, px - x, py - y, dw, dh);

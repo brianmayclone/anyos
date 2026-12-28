@@ -51,6 +51,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **The overview of windows and their keys (Ctrl+Escape) fits on small and strongly enlarged screens.** Its title now appears in the language of the user.
 - **Selecting several rows of a table with Shift starts at the right row.** After a program had cleared or changed the selection, the range still began at a row clicked before.
 - **`awk` understands programs with text in quotes, such as `awk '{ print $1, "km" }'`.** It read everything after the first quote as text. Programs can also come from a file with `-f`. `strings` and `dd` accept file names with spaces.
+- Surf: round corners look right in more places: quarter circles, tabs that are
+  round only at the top, and pictures inside a frame with round corners.
 
 ## 0.5.7570 (2026-12-28)
 

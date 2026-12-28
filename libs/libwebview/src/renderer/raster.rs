@@ -14,7 +14,7 @@ pub(super) mod border_image;
 pub(super) mod shadow;
 pub(super) mod text_shadow;
 mod turned;
-mod spans;
+pub(super) mod spans;
 
 fn draw_ahem_string_buf(
     buf: *mut u32,
@@ -767,25 +767,12 @@ pub(super) fn rounded_clip_contains(clip: &RoundedClip, doc_x: i32, doc_y: i32) 
 
     let local_x = doc_x - x;
     let local_y = doc_y - y;
-    let max_r = (w.min(h) / 2).max(0);
-    let tl = clip.radii[0].clamp(0, max_r);
-    let tr = clip.radii[1].clamp(0, max_r);
-    let br = clip.radii[2].clamp(0, max_r);
-    let bl = clip.radii[3].clamp(0, max_r);
-
-    if tl > 0 && local_x < tl && local_y < tl {
-        return inside_corner(local_x, local_y, tl, tl, tl);
-    }
-    if tr > 0 && local_x >= w - tr && local_y < tr {
-        return inside_corner(local_x, local_y, w - tr - 1, tr, tr);
-    }
-    if br > 0 && local_x >= w - br && local_y >= h - br {
-        return inside_corner(local_x, local_y, w - br - 1, h - br - 1, br);
-    }
-    if bl > 0 && local_x < bl && local_y >= h - bl {
-        return inside_corner(local_x, local_y, bl, h - bl - 1, bl);
-    }
-    true
+    // Opposite corners can both reach a pixel.
+    let [tl, tr, br, bl] = clip.radii;
+    (local_x >= tl || local_y >= tl || inside_corner(local_x, local_y, tl, tl, tl))
+        && (local_x < w - tr || local_y >= tr || inside_corner(local_x, local_y, w - tr - 1, tr, tr))
+        && (local_x < w - br || local_y < h - br || inside_corner(local_x, local_y, w - br - 1, h - br - 1, br))
+        && (local_x >= bl || local_y < h - bl || inside_corner(local_x, local_y, bl, h - bl - 1, bl))
 }
 
 fn inside_corner(px: i32, py: i32, cx: i32, cy: i32, r: i32) -> bool {
@@ -1723,8 +1710,8 @@ pub(super) fn blit_fitted_image(
     // A fitted bitmap can extend outside the element or occupy only its center.
     // Keep the corner mask anchored to the original box across tile boundaries.
     let (bx, by, bw, bh_mask) = mask_rect;
-    let radius = radii.iter().copied().max().unwrap_or(0)
-        .clamp(0, bw.min(bh_mask).saturating_add(1) / 2);
+    let radii = spans::fit(radii, bw, bh_mask);
+    let radius = radii.iter().copied().max().unwrap_or(0);
     if src_w as u64 * src_h as u64 > src.len() as u64 { return; }
     let scaled = dw as u32 != src_w || dh as u32 != src_h;
     // Large reductions need an area filter. A single bilinear texture lookup
@@ -1802,13 +1789,14 @@ pub(super) fn blit_fitted_image(
 
 }
 
+/// How much of a pixel is inside, in quarters. The corners fit the sides.
 fn rounded_rect_coverage(px: i32, py: i32, x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> u32 {
     let u = px.saturating_sub(x);
     let v = py.saturating_sub(y);
     if u < 0 || v < 0 || u >= w || v >= h {
         return 0;
     }
-    let r = radii.iter().copied().max().unwrap_or(0).clamp(0, w.min(h).saturating_add(1) / 2);
+    let r = radii.iter().copied().max().unwrap_or(0);
     if u.min(w - 1 - u) >= r || v.min(h - 1 - v) >= r {
         return 4;
     }
@@ -1836,7 +1824,6 @@ fn rounded_rect_sample_inside(
     if w <= 0 || h <= 0 {
         return false;
     }
-    let max_r = (w.min(h).max(0) as i64 * 100) / 2;
     let lx = (px - x) as i64 * 100 + sample_x as i64;
     let ly = (py - y) as i64 * 100 + sample_y as i64;
     let ww = w as i64 * 100;
@@ -1845,32 +1832,12 @@ fn rounded_rect_sample_inside(
         return false;
     }
 
-    let tl = (radii[0].max(0) as i64 * 100).min(max_r);
-    let tr = (radii[1].max(0) as i64 * 100).min(max_r);
-    let br = (radii[2].max(0) as i64 * 100).min(max_r);
-    let bl = (radii[3].max(0) as i64 * 100).min(max_r);
-
-    if tl > 0 && lx < tl && ly < tl {
-        let dx = lx - tl;
-        let dy = ly - tl;
-        return dx * dx + dy * dy <= tl * tl;
-    }
-    if tr > 0 && lx >= ww - tr && ly < tr {
-        let dx = lx - (ww - tr);
-        let dy = ly - tr;
-        return dx * dx + dy * dy <= tr * tr;
-    }
-    if br > 0 && lx >= ww - br && ly >= hh - br {
-        let dx = lx - (ww - br);
-        let dy = ly - (hh - br);
-        return dx * dx + dy * dy <= br * br;
-    }
-    if bl > 0 && lx < bl && ly >= hh - bl {
-        let dx = lx - bl;
-        let dy = ly - (hh - bl);
-        return dx * dx + dy * dy <= bl * bl;
-    }
-    true
+    let [tl, tr, br, bl] = radii.map(|radius| i64::from(radius) * 100);
+    let near = |dx: i64, dy: i64, radius: i64| dx * dx + dy * dy <= radius * radius;
+    (lx >= tl || ly >= tl || near(lx - tl, ly - tl, tl))
+        && (lx < ww - tr || ly >= tr || near(lx - (ww - tr), ly - tr, tr))
+        && (lx < ww - br || ly < hh - br || near(lx - (ww - br), ly - (hh - br), br))
+        && (lx >= bl || ly < hh - bl || near(lx - bl, ly - (hh - bl), bl))
 }
 
 #[cfg(all(test, feature = "host"))]
