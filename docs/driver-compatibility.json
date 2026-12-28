@@ -5265,6 +5265,35 @@
     "firmware": ""
   },
   {
+    "id": "input.amd-i2c",
+    "name": "AMD FCH I2C touchpad controllers",
+    "category": "input",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "AMDI0010"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Exact ACPI hardware ID on an AMD CPU with a writable aligned 4 KiB window at 0xFEDC2000 through 0xFEDC5000. Kernel 0.6.7995 on VM 0.6.7900 (Q35, --amd --elan) used two simulated controllers at 0xFEDC3000 and 0xFEDC4000. Both served address 0x2C (06CB:CE00 and 04F3:313A) despite a silent target at 0x15 on the first bus. With only one Q35 route configured, one pad fell back to polling. After configuring both routes, GSI 21 and 22 worked without polling fallback. Both pads passed single-contact motion and palm checks. No AMDI0019, PSP arbitration, GPIO or physical notebook tested in this VM (#22, #1858).",
+    "source": "drivers/input/amd_i2c.h",
+    "evidence": [
+      "tests/drivers/i2c_several.py",
+      "tests/drivers/i2c_several_pads.asl",
+      "tests/drivers/i2c_pad.py",
+      "tests/drivers/elan_touchpad.hex",
+      "tests/drivers/precision.hex"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "input.amd-pad",
     "name": "AMD I2C touchpad arbitration",
     "category": "input",
@@ -5284,7 +5313,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Companion controller for shared I2C access. Requires matching platform and ACPI resources. Concurrent controllers share one arbiter. Host fixtures cover mailbox ownership and failed releases. Multiple AMD controllers have not been tested together. No general PSP service. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Companion controller for shared I2C access. Requires matching platform and ACPI resources. Concurrent controllers share one arbiter. Host fixtures cover mailbox ownership and failed releases. Multiple controllers sharing PSP arbitration have not been tested together. The dual AMDI0010 VM test does not use this arbiter. No general PSP service. Suspend to RAM: implemented, not run on a device yet.",
     "source": "drivers/input/amd_platform.rs",
     "evidence": [
       "tests/drivers/amd_pad.rs"

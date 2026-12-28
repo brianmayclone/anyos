@@ -6,7 +6,9 @@ that never answers, and a second touchpad that has to be polled.
     i2c_several.py --disk IMAGE --aml DIR/pads.aml --log LOG
 
 For two functions of the same Skylake PCI device, add -D SKYLAKE to
-iasl and --skylake to this script. Both use the same synthetic HID reports.
+iasl and --skylake to this script. On an AMD host use -D AMD and --amd
+for two AMDI0010 controllers with dedicated interrupts. Add --elan to
+use the 04F3:313A HID fixture on the second bus.
 It proves nothing about real hardware. See i2c_pad.py for the emulation."""
 import argparse
 import json
@@ -66,9 +68,12 @@ def run(args, work, stack):
     for i, control in enumerate(controls):
         path = work / f'pad{i}'
         out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
+        options = ['--plain'] if args.amd else []
+        if args.elan and i == 1:
+            options.append('--elan')
         model = subprocess.Popen(
             [sys.executable, HERE / 'i2c_pad.py', '--id', ids[i],
-             '--socket', path, '--control-socket', control] + (['--elan'] if args.elan and i == 1 else []),
+             '--socket', path, '--control-socket', control, *options],
             stdout=out,
         )
         stack.callback(stop, model)
@@ -115,6 +120,15 @@ def run(args, work, stack):
         # until its route is off.
         guest.send('o /4 0xcf8 0x8000f868')
         guest.send('o /1 0xcfd 0x80')
+        if args.amd:
+            # Slot 6 uses the next Q35 route (PIRQ G, GSI 22).
+            guest.send('o /1 0xcfe 0x80')
+            # Back the ACPI windows with the two QEMU register models.
+            guest.send('stop')
+            for slot, base in ((0x15, 0xfedc3000), (0x16, 0xfedc4000)):
+                guest.send(f'o /4 0xcf8 {0x80000010 | slot << 11:#x}')
+                guest.send(f'o /4 0xcfc {base:#x}')
+            guest.send('cont')
         guest.offset = 0
         guest.login(False)
         check(b'[OK] Intel HDA initialized' in log.read_bytes(), 'HDA did not start')
@@ -122,6 +136,10 @@ def run(args, work, stack):
             for fn, ident in enumerate(ids):
                 check(f'PCI 00:15.{fn} 8086:{ident}'.encode() in log.read_bytes(),
                       f'missing PCI function {fn} ({ident})')
+        if args.amd:
+            for base in (0xfedc3000, 0xfedc4000):
+                check(f'AMD FCH at {base:#x} address=0x2c'.encode() in log.read_bytes(),
+                      f'missing ACPI controller at {base:#x}')
         found = log.read_bytes().count(b'I2C-HID touchpad initialized')
         check(found == 2, f'{found} of 2 touchpads work')
         if args.elan:
@@ -146,6 +164,14 @@ def run(args, work, stack):
             order(control, *back)
             check(corner(guest, 'back') == home, f'touchpad {i} does not move the pointer back')
         print('PASS both ignore a palm, resume without a jump and move the pointer', flush=True)
+        if args.amd:
+            trace = log.read_bytes().splitlines()
+            for irq in (21, 22):
+                check(any(f'I2C-HID: interrupt GSI {irq}'.encode() in line for line in trace),
+                      f'missing GSI {irq}')
+            check(not any(b'I2C-HID:' in line and b'polling' in line for line in trace),
+                  'AMD touchpad fell back to polling')
+            print('PASS both AMD lines without polling fallback', flush=True)
         check(b'panic' not in log.read_bytes().lower(), 'panic')
     errors = guest_diagnostics(log.read_bytes())
     check(not errors, str(errors))
@@ -153,8 +179,10 @@ def run(args, work, stack):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the polled bus')
-    parser.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
+    parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the second bus')
+    platform = parser.add_mutually_exclusive_group()
+    platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')
+    platform.add_argument('--skylake', action='store_true', help='A160 and A161 with SSDT built using -D SKYLAKE')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--aml', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
