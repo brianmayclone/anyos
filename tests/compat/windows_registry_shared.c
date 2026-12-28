@@ -234,6 +234,10 @@ static void cursor(uintptr_t parent, const W *program, W mode) {
             WriteFile(GetStdHandle((U)-11), line, sizeof line - 1, &written, 0);
         }
     }
+    char marker[] = "registry cursor ?\n";
+    marker[sizeof marker - 3] = (char)mode;
+    U written;
+    WriteFile(GetStdHandle((U)-11), marker, sizeof marker - 1, &written, 0);
     // Distinguish a cached old name followed by a name from the replacement.
     if (!again && repeat[0] == 'B' && !repeat[1] && !first && restart[0] == 'C' && !restart[1])
         ExitProcess(mode == 'b' && observed[0] == 'D' ? 1003 : values ? 1002 : 1001);

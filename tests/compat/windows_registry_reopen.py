@@ -23,7 +23,7 @@ def cases():
                 yield f"rs{parent}.exe", f"{mode}c:/{name}", name
 
 
-def verify(output, parent, child):
+def verify(output, parent, argument, child):
     # A mistyped argument can run a different test in the same executable.
     starts = re.findall(rb"wxe spawn: '[^']*/([^'/]+)' -> T(\d+) \((pe32\+?),", output)
     expected = [parent, child] if child else [parent]
@@ -36,7 +36,15 @@ def verify(output, parent, child):
         check(re.findall(pattern, output) == [b"0"], "missing successful child exit")
     exits = re.findall(rb"wxe run: process (\d+) exited with (\d+)\s", output)
     check(len(exits) == 1 and exits[0][0] == pid, f"unexpected parent exit {exits}")
-    return int(exits[0][1])
+    code = int(exits[0][1])
+    if child:
+        mode = {"@": "c", "@@": "v", "@=": "b"}[argument.split("c:/")[0]]
+        marker = f"cursor {mode}"
+    else:
+        marker = f"reopen bits {64 if '64' in parent else 32:06d}"
+    markers = re.findall(rb"^registry (cursor .|reopen bits [0-9]+)\r?$", output, re.MULTILINE)
+    check(markers == [marker.encode()], f"expected {marker}, got {markers}, exit {code}")
+    return code
 
 
 def main():
@@ -61,7 +69,7 @@ def main():
         for parent, argument, child in cases():
             guest.offset = guest.log.stat().st_size
             command = f"wxe run {DRIVE}/{parent} {argument}"
-            code = verify(guest.command(command, 120), parent, child)
+            code = verify(guest.command(command, 120), parent, argument, child)
             print(parent, argument, "exit", code, flush=True)
             if code:
                 failures[parent, argument] = code

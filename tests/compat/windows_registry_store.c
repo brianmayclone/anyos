@@ -186,6 +186,7 @@ static void reopen(void) {
         tell("new query: ", readback);
         if (!readback) tell("new value: ", result);
     }
+    tell("registry reopen bits ", 8 * sizeof(H));
     CHECK(query == 1018);
     CHECK(set == 1018);
     CHECK(unchanged);
