@@ -344,15 +344,6 @@ impl Player {
     pub fn is_flying(&self) -> bool {
         physics::is_flying(self.body_id)
     }
-
-    pub fn scroll_block(&mut self, delta: i32) {
-        let min = 1i32;
-        let max = block::BLOCK_COUNT as i32 - 1;
-        let range = max - min + 1;
-        let mut cur = self.selected_block as i32 - min;
-        cur = ((cur + delta) % range + range) % range;
-        self.selected_block = (cur + min) as block::Id;
-    }
 }
 
 /// Somebody on the deck of a ship at anchor goes up and down with it.

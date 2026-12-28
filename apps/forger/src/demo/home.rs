@@ -10,7 +10,6 @@ use crate::state::GameState;
 const NORTH: V3 = [0.0, 0.0, -1.0];
 const SOUTH: V3 = [0.0, 0.0, 1.0];
 const EAST: V3 = [1.0, 0.0, 0.0];
-const WEST: V3 = [-1.0, 0.0, 0.0];
 /// Depth of the mine.
 const DEEP: i32 = 22;
 

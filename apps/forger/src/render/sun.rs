@@ -2,12 +2,9 @@
 //! brightness. Only numbers, no OpenGL calls.
 
 use libgl_client as gl;
-use crate::clock::day_phase;
 use crate::weather::Weather;
 
 pub(super) const SUN_VISIBLE_SIZE: f32 = 0.9985;
-
-pub(super) const SUN_HIDDEN_SIZE: f32 = 2.0;
 
 pub(super) struct SunState {
     pub(super) dir: [f32; 3],
@@ -26,14 +23,6 @@ pub(super) struct SunState {
     /// Where a storm front comes from, where it begins and ends.
     pub(super) front: [f32; 4],
     pub(super) front_color: [f32; 3],
-}
-
-pub struct SunDebugInfo {
-    pub day_progress: f32,
-    pub hour: u32,
-    pub minute: u32,
-    pub elevation_deg: f32,
-    pub dir: [f32; 3],
 }
 
 /// Linearly interpolate two RGB colors.
@@ -146,33 +135,6 @@ pub(super) fn overcast(sun: &mut SunState, weather: &Weather) {
     // Below it all air is as dark as the clouds, also what water mirrors.
     sun.sky_horizon = lerp3(sun.sky_horizon, sun.front_color, gloom);
     sun.brightness = (sun.brightness * (1.0 - 0.3 * shut) * (1.0 - 0.30 * gloom) + weather.flash * 0.3).min(1.0);
-}
-
-pub fn compute_sun_debug(now_ms: u32) -> SunDebugInfo {
-    let day_progress = day_phase(now_ms);
-    let sun = compute_sun_state(day_progress);
-
-    // Map the cycle to a civil clock where sunrise starts at 06:00.
-    let clock_hours = (day_progress * 24.0 + 6.0) % 24.0;
-    let total_minutes = (clock_hours * 60.0) as u32;
-    let hour = (total_minutes / 60) % 24;
-    let minute = total_minutes % 60;
-    let sun_angle_deg = day_progress * 360.0;
-    let elevation_deg = if sun_angle_deg <= 90.0 {
-        sun_angle_deg
-    } else if sun_angle_deg <= 270.0 {
-        180.0 - sun_angle_deg
-    } else {
-        sun_angle_deg - 360.0
-    };
-
-    SunDebugInfo {
-        day_progress,
-        hour,
-        minute,
-        elevation_deg,
-        dir: sun.dir,
-    }
 }
 
 /// Compute sky colors, sun color, and block brightness from sun elevation (-1..1).

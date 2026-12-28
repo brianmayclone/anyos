@@ -12,6 +12,7 @@ use super::lamps::COUNT;
 use crate::mesh::{Kind, Ranges, FLOATS_PER_VERTEX};
 use libgl_client as gl;
 
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 /// Everything about a picture. Directions have the length one.
 pub struct View {
     pub eye: [f32; 3],

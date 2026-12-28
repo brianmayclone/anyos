@@ -5,7 +5,6 @@ use crate::block;
 use crate::inventory::Inventory;
 use crate::mesh;
 use crate::player;
-use crate::save;
 use crate::state::{AppMode, MiningTarget, STATE};
 use libgl_client as gl;
 

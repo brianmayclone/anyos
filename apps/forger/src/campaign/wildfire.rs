@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 
 use super::floor3;
 use crate::block;
-use crate::math::*;
 use crate::physics::Cell;
 use crate::story::tasks::Need;
 use crate::world::{World, SEA_LEVEL};

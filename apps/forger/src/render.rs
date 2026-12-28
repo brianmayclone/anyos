@@ -7,11 +7,10 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
-use crate::clock::day_phase;
-use crate::materials::{Pictures, Reader};
+use crate::materials::Reader;
 use crate::weather::Weather;
 use crate::world::World;
-use crate::mesh::{ChunkMesh, Kind, FLOATS_PER_VERTEX};
+use crate::mesh::ChunkMesh;
 
 #[path = "render/frame.rs"]
 mod frame;
@@ -120,13 +119,10 @@ pub mod focus;
 pub mod enlarge;
 #[path = "render/post.rs"]
 mod post;
-use crate::surface;
-use alloc::string::String;
 use alloc::vec::Vec;
-use program::{blend_moving, compile_program, texture, tiles};
+use program::{blend_moving, compile_program, texture};
 use sun::{SunState, smoothstep};
 use water::{Atmosphere, SurfaceMap, Water};
-pub use sun::compute_sun_debug;
 
 struct ChunkBuffer {
     vbo: u32,

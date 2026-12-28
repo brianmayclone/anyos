@@ -8,6 +8,7 @@ pub use libgl_client::{enlarge, enlarge_maker as maker, enlarge_size as size, Sm
 
 #[cfg(not(feature = "native"))]
 mod nothing {
+    #[allow(dead_code)]
     pub struct Small {
         pub color: u32,
         pub about: u32,

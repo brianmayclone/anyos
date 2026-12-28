@@ -5,7 +5,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use super::{dice, places, unit, wild, Lines, Region};
+use super::{dice, unit, wild, Lines, Region};
 use crate::block::{self, Id, AIR};
 use crate::math::{sin_cos, sqrt};
 use crate::world::SEA_LEVEL;

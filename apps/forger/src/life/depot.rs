@@ -11,7 +11,6 @@ use crate::world::World;
 pub const HALL: u16 = 1;
 pub const STORE: u16 = 2;
 pub const SHED: u16 = 4;
-pub const PARTS: u32 = 3;
 
 /// Free cells such a room has at least, and at most.
 const ROOMY: usize = 40;

@@ -4,7 +4,7 @@
 
 #![no_std]
 #![no_main]
-#![allow(unused, dead_code, static_mut_refs)]
+#![allow(static_mut_refs)]
 
 anyos_std::entry!(main);
 
@@ -75,6 +75,7 @@ mod story;
 #[path = "render/surface.rs"]
 mod surface;
 mod survival;
+#[allow(dead_code)] // The tool that paints them uses more of it.
 mod textures;
 #[cfg_attr(not(target_family = "wasm"), path = "touch/none.rs")]
 mod touch;
@@ -87,7 +88,7 @@ use inventory::Inventory;
 use player::Player;
 use render::Renderer;
 use settings::GameSettings;
-use state::{world_query, AppMode, GameState, STATE};
+use state::{AppMode, GameState, STATE};
 use world::World;
 
 pub(crate) fn capture_mouse(s: &mut GameState) {
@@ -372,11 +373,8 @@ fn main() {
     preview_world.load_start();
 
     let keys: Vec<(i32, i32)> = preview_world.chunks.keys().copied().collect();
-    let mut total_verts: u32 = 0;
     for (cx, cz) in &keys {
         let m = mesh::build_chunk_mesh(&preview_world, *cx, *cz);
-        let vc = m.vertex_count;
-        total_verts += vc;
         renderer.upload_chunk(*cx, *cz, m);
         splash::tick();
         if let Some(chunk) = preview_world.chunks.get_mut(&(*cx, *cz)) {

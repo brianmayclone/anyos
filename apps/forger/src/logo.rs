@@ -132,6 +132,7 @@ pub fn both(atlas: &Atlas) -> [Vec<u32>; 2] {
     [draw(atlas, 1), draw(atlas, 2)]
 }
 
+#[allow(dead_code)] // For the tool that paints the textures.
 pub fn pack(logos: &[Vec<u32>; 2]) -> Vec<u8> {
     let [small, large] = logos.each_ref().map(|l| l.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<u8>>());
     store::pack(&[&small, &large])

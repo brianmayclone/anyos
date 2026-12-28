@@ -105,6 +105,7 @@ impl Research {
     }
 
     /// Topics somebody can work on now.
+    #[allow(dead_code)] // Tests ask it.
     pub fn open(&self) -> impl Iterator<Item = &'static Study> + '_ {
         STUDIES.iter().filter(|s| !self.knows(s.topic) && s.after.iter().all(|t| self.knows(*t)))
     }

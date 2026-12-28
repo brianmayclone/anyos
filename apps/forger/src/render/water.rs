@@ -6,7 +6,7 @@ use alloc::string::String;
 use libgl_client as gl;
 use crate::surface;
 use super::shaders::*;
-use super::program::{compile_program, texture};
+use super::program::compile_program;
 use super::sun::SunState;
 use super::{gpu_shaders, traced};
 

@@ -32,7 +32,7 @@ pub fn wolves(s: &mut GameState, way: u8) -> Demo {
     for id in [TORCH, BOW] {
         s.inventory.add_block(id);
     }
-    (0..12).for_each(|_| drop(s.inventory.add_block(MEAT)));
+    (0..12).for_each(|_| _ = s.inventory.add_block(MEAT));
     s.vitals.survival = false;
     demo
 }

@@ -352,7 +352,6 @@ pub fn dig(s: &mut GameState, at: Cell) {
 /// Put the block in hand into a free cell.
 pub fn put(s: &mut GameState, at: Cell) {
     let Some(id) = s.inventory.selected_block() else { return };
-    let [x, y, z] = at;
     if block::is_vehicle(id) {
         let by = place(s);
         match &mut s.session {

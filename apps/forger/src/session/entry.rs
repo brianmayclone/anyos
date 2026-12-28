@@ -12,7 +12,6 @@ use crate::net::visit::{Came, Visit};
 use crate::physics::craft::Refusal;
 use crate::state::{AppMode, GameState};
 use super::finds::{angled, show_find};
-use super::ride::board;
 use super::talk::{answer, told};
 use super::{Session, own, say, shake, strike};
 

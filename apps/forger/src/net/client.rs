@@ -5,7 +5,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::protocol::*;
-use super::server::turned;
 use crate::angling::{fish::Fish, Line};
 use crate::block;
 use crate::life::Creature;
@@ -397,9 +396,6 @@ impl Client {
 }
 
 impl Other {
-    pub fn ahead(&self) -> V3 {
-        turned(self.yaw)
-    }
 }
 
 fn unpacked(t: [i8; 6]) -> Turn {

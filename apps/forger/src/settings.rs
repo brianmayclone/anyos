@@ -3,7 +3,6 @@
 //! for picture or sound is decided where it is used.
 
 use alloc::string::String;
-use anyos_std::json::Value;
 use libconf_schema::{default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
