@@ -374,6 +374,31 @@ provider, keep translation disabled on this WXE path. The Linux proof
 can continue separately. An anyOS result on the Linux ABI does not
 demonstrate support in the Windows section API.
 
+#### Code memory under Windows
+
+The main branch adds views of sections that can be executed. Two separate
+views are certain, one to write and one to execute. One view with both is
+not. The memory belongs to one process, without a name and not inherited.
+The adapter for WXE makes these calls, in this order:
+
+1. `CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE,
+   0, size, NULL)`. The pages must only take memory once they are used.
+   The first piece has 16 MiB, each later one twice as much, up to 128 MiB.
+2. `VirtualAlloc(NULL, 128 MiB + size, MEM_RESERVE, PAGE_NOACCESS)` and
+   `VirtualFree(place, 0, MEM_RELEASE)` to find a free range. If another
+   thread takes it before the next step, all starts again.
+3. `MapViewOfFileEx(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, size,
+   place)` for the code.
+4. `MapViewOfFileEx(section, FILE_MAP_WRITE, 0, 0, size, place + 128 MiB)`
+   to write it. The distance is part of the generated code.
+5. `CloseHandle(section)`. The views keep the memory.
+6. `VirtualProtect(last page of the view to write, 4096, PAGE_NOACCESS)`.
+7. After each change `FlushInstructionCache` for the address of the code.
+8. `UnmapViewOfFile` for both views, once no thread runs in there.
+
+Small helpers of 16 KiB are private memory. They are written once, before
+`VirtualProtect(PAGE_EXECUTE_READ)`.
+
 #### Proposed C boundary
 
 Keep on_call and executable in x86_config. Supply a separate versioned
@@ -745,7 +770,12 @@ that end with a conditional jump, and continues with the same result.
   which FEX only knows by the identity of the core. A virtual machine may
   hide that, so libx86run always uses `LDAPR`.
 * The kernel sets `SCTLR_EL1.nAA` like Windows does. Ordered accesses may
-  then cross 16 bytes without a fault. Linux does not set it.
+  then cross 16 bytes without a fault. This differs from Linux on purpose,
+  where such an access of a program ends with SIGBUS. Processors without
+  this ability still fault and take the way through `x86_fault`.
+* Across 16 bytes such an access is ordered, but no longer in one piece.
+  Usual x86 processors keep it in one piece within a cache line. Only
+  accesses with `LOCK` stay in one piece everywhere.
 
 Middle of 15 runs on the same computer, 10 million rounds, in ms. Prism ran
 on Windows, the others in virtual machines, anyOS with WHPX.
@@ -758,8 +788,9 @@ on Windows, the others in virtual machines, anyOS with WHPX.
 | loads and stores | 5.2 | 5.1 | 3.7 | 3.8 |
 | unaligned | 4.2 | 3.9 | 36.7 | 4.6 |
 
-* Our two thread test `order` never saw stores or loads in the wrong order
-  under Prism, but millions of times in plain ARM64 code.
+* Two threads never saw stores or loads in the wrong order in two runs of
+  300 million rounds under Prism, but over 70 million times in plain ARM64
+  code. This suggests that Prism keeps the order, but does not prove it.
 * Fixed addresses below 0x10000000 are refused to position-independent
   programs by LXE, but usual x86 programs start at 0x400000.
 
