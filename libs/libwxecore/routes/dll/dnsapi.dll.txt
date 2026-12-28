@@ -1,0 +1,5 @@
+DnsQuery_A=forward:wxegdi.dll!DnsQuery_A
+DnsQuery_W=forward:wxegdi.dll!DnsQuery_W
+DnsQuery_UTF8=forward:wxegdi.dll!DnsQuery_UTF8
+DnsFree=forward:wxegdi.dll!DnsFree
+DnsRecordListFree=forward:wxegdi.dll!DnsRecordListFree

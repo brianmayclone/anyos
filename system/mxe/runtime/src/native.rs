@@ -18,7 +18,9 @@ pub fn place(address: usize) -> String {
 
 /// Programs for Apple processors use atomic instructions that the oldest arm64
 /// processors do not know. Say so instead of failing inside a library.
+/// They also read the size of a page from variables.
 pub fn require_processor() {
+    crate::sys::pages::tell();
     let known = unsafe { libc::getauxval(libc::AT_HWCAP) };
     let missing: Vec<&str> = [(libc::HWCAP_ATOMICS, "LSE"), (libc::HWCAP_LRCPC, "LRCPC")]
         .into_iter().filter(|(bit, _)| known & bit == 0).map(|(_, name)| name).collect();

@@ -1,0 +1,6 @@
+CreateStdAccessibleObject=forward:wxegdi.dll!CreateStdAccessibleObject
+AccessibleChildren=forward:wxegdi.dll!AccessibleChildren
+WindowFromAccessibleObject=forward:wxegdi.dll!WindowFromAccessibleObject
+LresultFromObject=forward:wxegdi.dll!LresultFromObject
+ObjectFromLresult=forward:wxegdi.dll!ObjectFromLresult
+AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow

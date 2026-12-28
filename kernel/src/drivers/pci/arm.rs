@@ -58,6 +58,14 @@ pub(super) fn reachable(bus: u8, seen: &[PciDevice]) -> bool {
     }))
 }
 
+pub(super) fn read32(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
+    super::config_access(bus, device, function, offset & !3, 4, None).unwrap_or(u32::MAX)
+}
+
+pub(super) fn write32(bus: u8, device: u8, function: u8, offset: u8, value: u32) {
+    let _ = super::config_access(bus, device, function, offset & !3, 4, Some(value));
+}
+
 /// Called under CONFIG_ACCESS. Map one bus on first use, including high ECAM.
 pub(super) fn access(bus: u8, dev: u8, fun: u8, reg: u8, width: u8, value: Option<u32>) -> Option<u32> {
     let h = host()?;

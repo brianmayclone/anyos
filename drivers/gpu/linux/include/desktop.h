@@ -22,4 +22,9 @@ int card_copy_stop(void *state);
 int card_hold_picture(struct drm_gem_object *picture, bool hold);
 
 struct drm_client_buffer;
-void desktop_copies(struct drm_client_buffer *); /* desktop.c */
+struct drm_client_dev;
+struct drm_framebuffer;
+struct ak_display_copy;
+struct ak_display_copy desktop_functions(struct drm_framebuffer *picture); /* desktop.c */
+void desktop_copies(struct drm_client_buffer *);
+void desktop_test(struct drm_client_dev *); /* desktop_test.c */

@@ -1,0 +1,3 @@
+TF_CreateInputProcessorProfiles=forward:wxegdi.dll!TF_CreateInputProcessorProfiles
+TF_CreateThreadMgr=forward:wxegdi.dll!TF_CreateThreadMgr
+TF_GetThreadMgr=forward:wxegdi.dll!TF_GetThreadMgr

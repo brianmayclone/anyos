@@ -1,0 +1,2 @@
+DecodePointer=forward:kernel32.dll!DecodePointer
+EncodePointer=forward:kernel32.dll!EncodePointer

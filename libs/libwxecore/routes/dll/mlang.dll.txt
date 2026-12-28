@@ -1,0 +1,11 @@
+ConvertINetString=forward:wxegdi.dll!ConvertINetString
+ConvertINetStringInIStream=forward:wxegdi.dll!ConvertINetStringInIStream
+ConvertINetMultiByteToUnicode=forward:wxegdi.dll!ConvertINetMultiByteToUnicode
+ConvertINetUnicodeToMultiByte=forward:wxegdi.dll!ConvertINetUnicodeToMultiByte
+IsConvertINetStringAvailable=forward:wxegdi.dll!IsConvertINetStringAvailable
+LcidToRfc1766A=forward:wxegdi.dll!LcidToRfc1766A
+LcidToRfc1766W=forward:wxegdi.dll!LcidToRfc1766W
+Rfc1766ToLcidA=forward:wxegdi.dll!Rfc1766ToLcidA
+Rfc1766ToLcidW=forward:wxegdi.dll!Rfc1766ToLcidW
+DllGetClassObject=forward:wxegdi.dll!MLangGetClassObject
+DllCanUnloadNow=forward:wxegdi.dll!MLangCanUnloadNow

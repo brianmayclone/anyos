@@ -1,0 +1,3 @@
+GetPackageFamilyName=forward:wxegdi.dll!GetPackageFamilyName
+GetPackageFullName=forward:wxegdi.dll!GetPackageFullName
+GetApplicationUserModelId=forward:wxegdi.dll!GetApplicationUserModelId

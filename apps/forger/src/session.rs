@@ -165,7 +165,7 @@ pub fn step(s: &mut GameState) {
     rattle(s);
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
-    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival && !crate::campaign::reads(s) }];
+    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival && !crate::theatre::reads(s) }];
     s.sim.shielded.clear();
     s.sim.shielded.extend(s.vitals.suit.then_some(HOST));
     match &mut session {
@@ -217,7 +217,7 @@ pub fn step(s: &mut GameState) {
         if core::mem::take(&mut server.morning) {
             crate::clock::set_day(server.day_seconds, crate::rest::MORNING);
         }
-        crate::campaign::serve(s, server);
+        crate::theatre::serve(s, server);
         let (lies, night) = server.night(HOST);
         crate::slumber::hear(s, lies, night);
         for (name, notice) in core::mem::take(&mut server.news) {

@@ -1,0 +1,4 @@
+AvSetMmThreadCharacteristicsA=forward:wxegdi.dll!AvSetMmThreadCharacteristicsA
+AvSetMmThreadCharacteristicsW=forward:wxegdi.dll!AvSetMmThreadCharacteristicsW
+AvSetMmThreadPriority=forward:wxegdi.dll!AvSetMmThreadPriority
+AvRevertMmThreadCharacteristics=forward:wxegdi.dll!AvRevertMmThreadCharacteristics

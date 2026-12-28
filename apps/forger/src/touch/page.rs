@@ -56,7 +56,7 @@ pub extern "C" fn forger_tap(x: i32, y: i32) -> u32 {
     }
     if !s.backpack && answers(s) > 0 {
         // The keys with numbers do the same.
-        return row_at(x, y).filter(|i| *i < answers(s)).is_some_and(|i| crate::typed(s, 0, '1' as u32 + i)) as u32;
+        return row_at(x, y).filter(|i| *i < answers(s)).is_some_and(|i| crate::input::typed(s, 0, '1' as u32 + i)) as u32;
     }
     if s.lessons.next().is_some_and(|(_, lesson)| !s.backpack && ui::lesson::inside(s.canvas_w, lesson, x, y)) {
         s.lessons.done = crate::lessons::ALL;

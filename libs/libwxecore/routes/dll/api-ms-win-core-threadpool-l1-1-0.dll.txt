@@ -1,0 +1,4 @@
+CloseThreadpoolWork=forward:kernel32.dll!CloseThreadpoolWork
+CreateThreadpoolWork=forward:kernel32.dll!CreateThreadpoolWork
+SubmitThreadpoolWork=forward:kernel32.dll!SubmitThreadpoolWork
+WaitForThreadpoolWorkCallbacks=forward:kernel32.dll!WaitForThreadpoolWorkCallbacks

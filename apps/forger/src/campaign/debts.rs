@@ -79,7 +79,7 @@ pub fn places(c: &Campaign, lines: &Lines) -> Vec<[i32; 2]> {
 
 pub fn tick(s: &mut Stage, dt: f32) {
     let at = place(s);
-    let dark = crate::rest::dark(clock::hour(anyos_std::sys::uptime_ms()));
+    let dark = crate::rest::dark(clock::hour(crate::outside::uptime()));
     let sim = &mut *s.sim;
     let (world, life) = (&sim.world, &mut sim.life);
     let Some(c) = &mut s.campaign else { return };
@@ -94,7 +94,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
         let Some(well) = world.lines.village(STOP) else { return };
         if length(sub(middle(well), at)) < AWAKE && world.is_loaded(well[0], well[2]) {
             d.door = door(world, well);
-            anyos_std::println!("forger: debts door {:?}", d.door);
+            crate::outside::note(format_args!("forger: debts door {:?}", d.door));
         }
     }
     let Some(spot) = d.door else { return };

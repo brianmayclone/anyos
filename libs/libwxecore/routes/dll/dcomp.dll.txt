@@ -1,0 +1,3 @@
+DCompositionCreateDevice=forward:wxegdi.dll!DCompositionCreateDevice
+DCompositionCreateDevice2=forward:wxegdi.dll!DCompositionCreateDevice2
+DCompositionCreateDevice3=forward:wxegdi.dll!DCompositionCreateDevice2

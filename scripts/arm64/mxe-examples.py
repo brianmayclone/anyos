@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build two SDK-free ARM64 Mach-O examples against a local MXE framework tree.
+"""Build SDK-free ARM64 Mach-O examples against a local MXE framework tree.
 
-Run either file with mxe-host and MXE_ROOT pointing to the same tree.
-Expected exit 0 with 'MXE Foundation ARM64 OK' or 'MXE AppKit ARM64 OK'.
+Run each file with mxe-host and MXE_ROOT pointing to the same tree.
+Each example exits 0 on success.
 AppKit checks window state and closes automatically. Visible output needs
 the desktop connection provided by anyOS.
 """
@@ -27,6 +27,10 @@ def build(root, out, work):
     frameworks = root / "System/Library/Frameworks"
     out.mkdir(parents=True, exist_ok=True)
     with builder.pool:
+        pages = builder.objects("examples", [repo / "tests/mxe/pages-arm64.c"], builder.system)
+        libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
+                      "11.0", "11.0", "-syslibroot", root, *pages, builder.libsystem(pages),
+                      "-o", out / "pages-arm64")
         for name, uses in [("foundation-arm64", ["Foundation"]),
                            ("appkit-arm64", ["AppKit", "Foundation"])]:
             source = repo / "tests/mxe" / f"{name}.m"

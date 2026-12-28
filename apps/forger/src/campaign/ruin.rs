@@ -53,7 +53,7 @@ pub fn tick(s: &mut Stage) {
         return;
     }
     let cells = ruin.cells(&|x, z| paper.height(x, z), &|[x, y, z]| paper.get_block(x, y, z));
-    anyos_std::println!("forger: the plant stands at {:?}, {} cells", ruin.middle, cells.len());
+    crate::outside::note(format_args!("forger: the plant stands at {:?}, {} cells", ruin.middle, cells.len()));
     world.lay(&cells);
     c.site.paper = None;
 }

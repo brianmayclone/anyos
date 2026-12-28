@@ -3,6 +3,7 @@
 import key_tables
 import re
 from gdi_build import build_gdi
+import gdiplus_build
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
@@ -52,6 +53,8 @@ def build_ui(work, src, cc, run, thunks, dll):
     window_queries(work, src)
     exports = build_gdi(work, src, cc)
     dll('gdi32', 'gdi', exports, ['kernel32', 'ntdll'])
+    plus = gdiplus_build.build(work, src, cc, run)
+    dll('gdiplus', 'gdiplus', plus, ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     # Select registration and class storage from the shared PE32+ unit.
     # This excludes derived x86 controls and their desktop dependencies.
     version = re.search(r'clang version (\d+)', run('clang', '--version'))[1]

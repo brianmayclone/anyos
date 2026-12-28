@@ -15,14 +15,14 @@ static DAY_START: AtomicU32 = AtomicU32::new(65536 / 8);
 pub fn set_day(seconds: u32, hour: f32) {
     let length = seconds.clamp(10, 86400) * 1000;
     DAY_LENGTH_MS.store(length, Ordering::Relaxed);
-    let passed = (anyos_std::sys::uptime_ms() % length) as f32 / length as f32;
+    let passed = (crate::outside::uptime() % length) as f32 / length as f32;
     let start = (hour / 24.0 + 1.75 - passed) * 65536.0;
     DAY_START.store(start as u32 % 65536, Ordering::Relaxed);
 }
 /// Change the length of a day and stay at the present hour.
 pub fn set_day_length(seconds: u32) {
     if DAY_LENGTH_MS.load(Ordering::Relaxed) != seconds * 1000 {
-        let now = day_phase(anyos_std::sys::uptime_ms());
+        let now = day_phase(crate::outside::uptime());
         set_day(seconds, now * 24.0 + 6.0);
     }
 }

@@ -1,0 +1,3 @@
+# Direct2D software targets use the native WXE GDI surfaces.
+D2D1CreateFactory=forward:wxegdi.dll!D2D1CreateFactory
+D2D1MakeRotateMatrix=crt:leaf

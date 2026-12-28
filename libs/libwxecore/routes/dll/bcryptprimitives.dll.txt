@@ -1,0 +1,1 @@
+ProcessPrng=forward:wxegdi.dll!ProcessPrng

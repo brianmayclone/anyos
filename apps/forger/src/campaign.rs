@@ -1,13 +1,11 @@
-//! The story in the world: what it keeps while it is played, and how the game
-//! at this machine takes part. The rules stand in `story`, `course` runs them.
+//! The story in the world: what it keeps while it is played. The rules stand in
+//! `story`, `course` runs them. How the game at this machine takes part is in
+//! `theatre`.
 
 #[path = "campaign/board.rs"]
 pub mod board;
 #[path = "campaign/shared.rs"]
 pub mod shared;
-#[cfg(not(test))]
-#[path = "campaign/window.rs"]
-mod window;
 #[path = "campaign/course.rs"]
 pub mod course;
 #[path = "campaign/stage.rs"]
@@ -109,7 +107,7 @@ pub struct Tale {
     pub who: Speaker,
     pub task: Option<&'static Task>,
     pub since: u32,
-    from: V3,
+    pub from: V3,
 }
 
 /// The story of a world, and what goes along with it while it is played.
@@ -238,7 +236,7 @@ pub struct Seen {
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), express: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), coast: Default::default(), whose: 0, apart: Vec::new(), round: 0, board: None, pinned: None, then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), wildfire: Default::default(), rescue: Default::default(), debts: Default::default(), wolves: Default::default(), second: Default::default(), express: Default::default(), ambition: Default::default(), branch: Default::default(), bonds: Default::default(), post: Default::default(), coast: Default::default(), whose: 0, apart: Vec::new(), round: 0, board: None, pinned: None, then: crate::outside::uptime() }
     }
 
     /// Put the part of this player in place.
@@ -269,13 +267,11 @@ impl Campaign {
         self.apart.retain(|(who, _)| here.contains(who));
     }
 
-    fn seen(&self) -> Seen {
+    pub fn seen(&self) -> Seen {
         Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds, rescued: self.rescue.saved, smuggled: self.debts.runs, trail: self.wolves.found, culled: self.wolves.shot, raids: self.wolves.kept, led: self.wolves.led, shed: self.second.free, second: self.second.home, record: self.second.won, copied: self.ambition.copied, street: self.ambition.street, skill: self.ambition.skill, branch: self.branch.done, cargo: self.branch.cargo, posted: self.post.done, glass: self.errands.glass, swift: self.express.speed as u16, dash: self.express.won, icefish: self.coast.fish, frozen: self.coast.walked as u16, beacon: self.coast.light, voyage: self.coast.trip.map_or(0, |t| t.far as u16), home: self.coast.home }
     }
 }
 
-#[cfg(not(test))]
-pub use window::*;
 
 fn floor3(p: V3) -> [i32; 3] {
     p.map(floor)

@@ -31,7 +31,7 @@ pub fn begin() {
 /// A world in which the first task is done, and this player has been there
 /// before with what Jorin waits for.
 fn prepare() -> Option<()> {
-    let summary = crate::campaign::create("Eikdal", 42)?;
+    let summary = crate::theatre::create("Eikdal", 42)?;
     let mut snapshot = crate::save::load_world(&summary.id)?;
     let mut told = snapshot.story.as_ref()?.pack();
     told[0] |= 1;
@@ -67,7 +67,7 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool) {
     s.player.forward = false;
     if (9..STOPS).contains(&second) && TALKS.load(Ordering::Relaxed) < 3 {
         if new && second == 9 {
-            crate::campaign::close(s);
+            crate::theatre::close(s);
         }
         let Some((_, pos)) = jorin else { return };
         let way = sub(pos, at);

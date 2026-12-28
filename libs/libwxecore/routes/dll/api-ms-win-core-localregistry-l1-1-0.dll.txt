@@ -1,0 +1,3 @@
+RegCloseKey=forward:advapi32.dll!RegCloseKey
+RegOpenKeyExW=forward:advapi32.dll!RegOpenKeyExW
+RegQueryValueExW=forward:advapi32.dll!RegQueryValueExW

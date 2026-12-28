@@ -1,0 +1,1 @@
+GetScaleFactorForMonitor=forward:wxegdi.dll!GetScaleFactorForMonitor

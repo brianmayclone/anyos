@@ -1,0 +1,13 @@
+MiniDumpWriteDump=forward:wxegdi.dll!MiniDumpWriteDump
+SymInitialize=forward:wxegdi.dll!SymInitialize
+SymSetOptions=forward:wxegdi.dll!SymSetOptions
+SymGetOptions=forward:wxegdi.dll!SymGetOptions
+SymCleanup=forward:wxegdi.dll!SymCleanup
+SymGetModuleBase64=forward:wxegdi.dll!SymGetModuleBase64
+SymFromAddr=forward:wxegdi.dll!SymFromAddr
+SymFunctionTableAccess64=forward:wxegdi.dll!SymFunctionTableAccess64
+SymGetSearchPathW=forward:wxegdi.dll!SymGetSearchPathW
+SymSetSearchPathW=forward:wxegdi.dll!SymSetSearchPathW
+SymGetLineFromAddr64=forward:wxegdi.dll!SymGetLineFromAddr64
+StackWalk64=forward:wxegdi.dll!StackWalk64
+ImageNtHeader=forward:wxegdi.dll!ImageNtHeader

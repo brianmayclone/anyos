@@ -1,0 +1,10 @@
+AddVectoredExceptionHandler=forward:wxegdi.dll!AddVectoredExceptionHandler
+RemoveVectoredExceptionHandler=forward:wxegdi.dll!RemoveVectoredExceptionHandler
+AddVectoredContinueHandler=forward:wxegdi.dll!AddVectoredContinueHandler
+RemoveVectoredContinueHandler=forward:wxegdi.dll!RemoveVectoredContinueHandler
+RaiseException=forward:kernel32.dll!RaiseException
+SetErrorMode=forward:kernel32.dll!SetErrorMode
+SetUnhandledExceptionFilter=forward:kernel32.dll!SetUnhandledExceptionFilter
+UnhandledExceptionFilter=forward:kernel32.dll!UnhandledExceptionFilter
+GetLastError=forward:kernelbase.dll!GetLastError
+SetLastError=forward:kernelbase.dll!SetLastError

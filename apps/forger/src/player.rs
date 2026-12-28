@@ -17,7 +17,7 @@ pub fn floor(x: f32) -> i32 {
     }
 }
 
-pub const EYE_HEIGHT: f32 = 1.62;
+pub use crate::gait::EYE_HEIGHT;
 pub const PLAYER_WIDTH: f32 = 0.6;
 pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const WALK_SPEED: f32 = 4.317;

@@ -1,0 +1,8 @@
+CallNtPowerInformation=win32:power:query
+PowerDeterminePlatformRole=win32:power:role
+PowerDeterminePlatformRoleEx=win32:power:role-ex
+PowerGetActiveScheme=forward:wxegdi.dll!PowerGetActiveScheme
+PowerReadFriendlyName=forward:wxegdi.dll!PowerReadFriendlyName
+GetPwrCapabilities=forward:wxegdi.dll!GetPwrCapabilities
+PowerSettingRegisterNotification=forward:wxegdi.dll!PowerSettingRegisterNotification
+PowerSettingUnregisterNotification=forward:wxegdi.dll!PowerSettingUnregisterNotification

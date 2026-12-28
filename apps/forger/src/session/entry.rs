@@ -133,8 +133,8 @@ pub fn read(s: &mut GameState) {
                 News::Night { lies, night } => crate::slumber::hear(s, lies, night),
                 News::Said { from, text } => say(s, &from, &text),
                 News::Speech(speech) => answer(s, speech),
-                News::Story(board) => crate::campaign::hang(s, board),
-                News::Cue(cue) => crate::campaign::perform(s, cue),
+                News::Story(board) => crate::theatre::hang(s, board),
+                News::Cue(cue) => crate::theatre::perform(s, cue),
                 News::Cannot(why) => refuse(s, why),
                 News::Angled(what) => angled(s, what),
                 News::Word(word) => told(s, word),
@@ -167,7 +167,7 @@ pub(super) fn refuse(s: &mut GameState, why: Refusal) {
 
 /// Leave a world whatever it is.
 pub fn leave(s: &mut GameState) {
-    crate::save_if_needed(s);
+    crate::state::save_if_needed(s);
     close(s);
     s.in_world = false;
     s.chat = None;

@@ -143,8 +143,30 @@ IMPORTS = {
         "kernel32.dll": {"ExitProcess"},
         "ntdll.dll": {"RtlCaptureContext", "RtlRestoreContext", "__C_specific_handler"},
     },
+    "wxe-gdiplus.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "gdiplus.dll": set("""
+            GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 GdipGetImageGraphicsContext
+            GdipGraphicsClear GdipBitmapGetPixel GdipCreateSolidFill GdipCreatePen1 GdipFillRectangleI
+            GdipDrawLineI GdipGetGenericFontFamilySansSerif GdipCreateFont GdipDrawString GdipDeleteFont
+            GdipDeleteFontFamily GdipDeletePen GdipDeleteBrush GdipDeleteGraphics GdipDisposeImage""".split()),
+    },
+    "gdiplus.dll": {
+        "kernel32.dll": {"MultiByteToWideChar", "WideCharToMultiByte"},
+        "ntdll.dll": {"memcmp", "memcpy", "memset"},
+        "ucrtbase.dll": {"atan2", "cos", "free", "malloc", "pow", "sin", "sqrt"},
+        "gdi32.dll": set("""
+            CloseEnhMetaFile CombineRgn CopyEnhMetaFileW CreateCompatibleDC CreateDIBSection
+            CreateFontIndirectW CreateRectRgn CreateSolidBrush DeleteDC DeleteEnhMetaFile DeleteObject
+            DrawTextW EnumFontFamiliesExW ExtSelectClipRgn GdiComment GdiFlush GetCurrentObject GetDC
+            GetDeviceCaps GetEnhMetaFileBits GetEnhMetaFileHeader GetObjectW GetRegionData GetStockObject
+            GetTextFaceW PolyPolygon ReleaseDC RestoreDC SaveDC SelectObject SetBkMode SetPolyFillMode
+            SetStretchBltMode SetTextAlign SetTextColor StretchDIBits wxe_bitmap_pixels wxe_dc_begin
+            wxe_dc_end wxe_dc_pixels wxe_dc_valid wxe_meta_extend""".split()),
+    },
     "gdi32.dll": {
         "kernel32.dll": set("""
+            CloseHandle CreateFileW DeleteFileW WriteFile
             GetCurrentThreadId GetProcessHeap HeapAlloc HeapFree MultiByteToWideChar
             SetLastError Sleep WideCharToMultiByte""".split()),
         "ntdll.dll": set("""
