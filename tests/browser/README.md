@@ -595,3 +595,9 @@ PCM frames. The AC97 capture measured 439.83 Hz over 6.000 s.
 
 The matching durations do not measure the offset between sound and
 picture. The local test does not establish YouTube playback.
+
+A separate `--seek` run on the same setup paused at 1.075 s and sought
+to 3 s. During a 300 ms check the timeline stayed at 3 s and the AC97
+output stayed below the silence threshold. Playback resumed and reached
+the six-second mark with 123 frames presented, none dropped and a maximum
+gap of 71 ms. The capture contained 4.139 s of tone at 439.68 Hz.
