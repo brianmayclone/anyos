@@ -201,14 +201,14 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
-    #[cfg(target_arch = "aarch64")]
-    if !READY {
-        return Err("wxe: Windows programs cannot start on this processor yet");
-    }
     let mut data = image::program(path)?;
     let mut info = inspect_pe_inner(&data, true, true)?;
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
+    }
+    #[cfg(target_arch = "aarch64")]
+    if !info.console && !WITH_WINDOWS {
+        return Err("wxe: programs with windows cannot start on this processor yet");
     }
 
     // An IL-only program has no native 64-bit code of its own. As in Windows

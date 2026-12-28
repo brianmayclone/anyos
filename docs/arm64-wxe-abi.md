@@ -192,6 +192,8 @@ Instruktion (`0xc000001d`) und Stacküberlauf (`0xc00000fd`).
 Bei BRK bleibt die Adresse der auslösenden ARM64-Instruktion erhalten.
 `brk #0xf001` ist eine verletzte Annahme (`0xc0000420`), `brk #0xf004` eine
 Division durch null (`0xc0000094`), die der Compiler selbst prüft.
+Diese beiden Nummern folgen Wine, das Bit `0x10` von `ContextFlags` (X18)
+folgt mingw-w64. Beides ist nicht im Wortlaut einer Quelle von Microsoft geprüft.
 
 Für WXE erhält `KiUserExceptionDispatcher` in X0 einen Zeiger auf
 `EXCEPTION_RECORD64` und in X1 einen Zeiger auf den ARM64-Kontext. Beide
