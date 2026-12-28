@@ -261,3 +261,38 @@ fn old_worlds_still_open() {
         assert_eq!(snapshot.animals.len(), old.animals.len());
     }
 }
+
+#[test]
+fn older_worlds_keep_the_first_original_and_upgrade_on_save() {
+    let path = save::world_file_path("old");
+    let backup = save::original_path("old", 1);
+    let old = br#"{"seed":71,"modifications":[{"x":-3,"y":68,"z":2,"id":1}]}"#;
+    fs::write_bytes(&path, old).unwrap();
+    let world = load_world("old").unwrap();
+    assert_eq!(world.summary.name, "old");
+    assert_eq!((world.summary.seed, world.summary.land), (71, 0));
+    assert_eq!(world.player.hour, 8.5);
+    assert_eq!(world.modifications[&(-3, 68, 2)], 1);
+    assert_eq!(text("old").as_bytes(), old);
+    assert_eq!(fs::read_to_string(&backup).unwrap().as_bytes(), old);
+
+    fs::write_bytes(&path, br#"{"format":1,"seed":72}"#).unwrap();
+    assert_eq!(load_world("old").unwrap().summary.seed, 72);
+    assert!(save_world_snapshot(&world));
+    let saved = json::Value::parse(&text("old")).unwrap();
+    assert_eq!(saved["format"].as_u64(), Some(2));
+    assert_eq!(saved["blocks"].as_str(), Some("-3,68,2,1;"));
+    assert_eq!(load_world("old").unwrap().modifications, world.modifications);
+    assert_eq!(fs::read_to_string(&backup).unwrap().as_bytes(), old);
+}
+
+#[test]
+fn damaged_and_future_worlds_are_left_alone() {
+    let path = save::world_file_path("unknown");
+    for input in [r#"{"seed":"#, r#"{"format":3,"seed":42}"#] {
+        fs::write_bytes(&path, input.as_bytes()).unwrap();
+        assert!(load_world("unknown").is_none());
+        assert_eq!(text("unknown"), input);
+        assert!(fs::read_to_string(&save::original_path("unknown", 1)).is_err());
+    }
+}
