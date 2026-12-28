@@ -46,14 +46,19 @@ def loader(work, build, params, module):
 
 
 def add_programs(root, linux, driver):
-    """A service that runs the tests once the card is ready"""
+    """The tests run by themselves once the card is ready. Only known services
+    are started, so they take the place of one that no test needs."""
     rootfs = root / "System/var/lxe/rootfs"
     shutil.rmtree(rootfs, ignore_errors=True)
     shutil.copytree(linux, rootfs, symlinks=True)
     linux_program(ROOT / "tests/drivers" / BUFFERS[driver], rootfs / "usr/bin/buffers")
-    linux_program(ROOT / "tests/drivers/run_client.c", rootfs / "usr/bin/run-tests")
+    linux_program(ROOT / "tests/drivers/run_client.c", root / "System/bin/client")
+    service = root / "System/bin/contactsd"
+    service.unlink()  # a hard link into build/sysroot
+    subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
+                    "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none", "-DLINUX", "-DQUIET",
+                    ROOT / "tests/drivers/idle.S", "-o", service], check=True)
     (rootfs / "commands").write_text("\n".join(["output /graphics-test.log", "/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *PROGRAMS]) + "\n")
-    (root / "System/etc/svc/graphics-test").write_text("exec=/System/bin/lxe\nargs=/usr/bin/run-tests\nwants=logd,lxed\nafter=logd,lxed\n")
 
 
 def main():

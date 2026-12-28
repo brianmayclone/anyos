@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT
  * Stands in for the text console so that the kernel keeps running. With
  * BRIGHTNESS it asks for this percentage every second, with LINUX it starts
- * the Linux program /System/bin/client first. With SLEEP it suspends the
+ * the Linux program /System/bin/client first, whose output goes to the serial
+ * port unless QUIET is set. With SLEEP it suspends the
  * computer after this number of seconds and starts the program again. The
  * brightness is left alone from then on. */
 	.globl _start
@@ -10,9 +11,11 @@ _start:
 	movl $SLEEP, %r12d
 #endif
 #ifdef LINUX
+#ifndef QUIET
 	movl $283, %eax		/* SYS_SET_SERIAL_VERBOSE, for its output */
 	movl $1, %ebx
 	syscall
+#endif
 2:	movl $710, %eax		/* SYS_LXE_SPAWN */
 	movl $client, %ebx
 	movl $client, %r10d

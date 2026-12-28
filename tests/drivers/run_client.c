@@ -5,7 +5,7 @@
  * program after "& " goes on running while the next lines follow 3 s later.
  * The others are ended after ten minutes, or after 90 seconds from a line
  * "limit 90" on, so that the next ones run too. After a line "output /file"
- * everything goes into that file, which is written to the disk each time. */
+ * everything goes into that file, which is written to the disk after each line. */
 #include "linux_program.h"
 #define MAX_WORDS 24
 
@@ -81,7 +81,7 @@ void _start(void)
 			for (limit = 0, line += 6; *line; line++)
 				limit = limit * 10 + *line - '0';
 		else if (line[0] == 'o' && line[6] == ' ') {
-			fd = OK("output", SYS(open, line + 7, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_SYNC, 0644));
+			fd = OK("output", SYS(open, line + 7, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644));
 			SYS(dup2, fd, 1, 0);
 		} else
 			run(line);
