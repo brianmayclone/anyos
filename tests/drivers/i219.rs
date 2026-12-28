@@ -58,6 +58,8 @@ struct Model {
     resets: u32,
     keeps_address: bool,
     keeps_queues: bool,
+    /// A reset never ends.
+    stuck: bool,
 }
 impl Model {
     fn new() -> Self {
@@ -80,6 +82,7 @@ impl Model {
             resets: 0,
             keeps_address: true,
             keeps_queues: false,
+            stuck: false,
         };
         m.write(0x5400, 0x44332202);
         m.write(0x5404, 0x80006655);
@@ -110,6 +113,10 @@ impl Bus for Model {
             assert!(!self.master, "reset during transfers");
             assert_ne!(self.read(EXTCNF) & 32, 0);
             self.resets += 1;
+            if self.stuck {
+                self.words[(CTRL / 4) as usize] = value;
+                return;
+            }
             if !self.keeps_queues {
                 for reg in (RCTL..0x5000).step_by(4).filter(|r| *r != EXTCNF) {
                     self.words[(reg / 4) as usize] = 0;
@@ -287,6 +294,13 @@ fn refuse_an_adapter_that_does_not_stop() {
     m.ignore = Some(RCTL);
     m.keeps_queues = true;
     assert!(prepare(&mut m).is_err());
+    // The reset never ends. The firmware gets the PHY back all the same.
+    let mut m = Model::new();
+    m.words[(RCTL / 4) as usize] = 2;
+    m.write(EXTCNF, 0x80);
+    m.stuck = true;
+    assert_eq!(prepare(&mut m), Err("PCH reset did not finish"));
+    assert_eq!((m.resets, m.read(EXTCNF)), (1, 0x80));
 }
 #[test]
 fn skip_resets_in_progress_and_invalid_receive_addresses() {
@@ -680,6 +694,40 @@ fn timing_waits_for_the_firmware() {
     nic.bus.write(EXTCNF, 0);
     nic.poll(&mut Vec::new());
     assert!(nic.bus.commands.len() > commands);
+}
+#[test]
+fn timing_waits_for_remote_management_as_long_as_it_takes() {
+    let mut nic = running();
+    nic.bus.write(EXTCNF, 0x20);
+    let commands = nic.bus.commands.len();
+    for _ in 0..10_000 {
+        nic.poll(&mut Vec::new());
+    }
+    assert_eq!(nic.bus.commands.len(), commands);
+    nic.bus.write(EXTCNF, 0);
+    nic.poll(&mut Vec::new());
+    assert!(nic.bus.commands.len() > commands);
+}
+#[test]
+fn a_dead_phy_is_asked_three_times_until_the_link_changes() {
+    let mut nic = running();
+    nic.bus.fault = Some(0);
+    let commands = nic.bus.commands.len();
+    for _ in 0..1000 {
+        nic.poll(&mut Vec::new());
+        // The firmware may use the PHY in between.
+        nic.bus.write(EXTCNF, 0x20);
+        nic.poll(&mut Vec::new());
+        nic.bus.write(EXTCNF, 0);
+    }
+    assert_eq!(nic.bus.commands.len(), commands + 3);
+    let status = nic.bus.read(STATUS);
+    nic.bus.write(STATUS, 0);
+    nic.poll(&mut Vec::new());
+    nic.bus.write(STATUS, status);
+    nic.bus.fault = None;
+    nic.poll(&mut Vec::new());
+    assert!(nic.bus.commands.len() > commands + 4);
 }
 #[test]
 fn core_ultra_sleeps_less_deeply() {

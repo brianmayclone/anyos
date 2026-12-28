@@ -6,6 +6,8 @@ use core::{
 };
 
 pub const N: usize = 64;
+/// Each attempt at a dead PHY takes up to 96 ms.
+const TUNE_TRIES: u8 = 3;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Descriptor {
@@ -203,12 +205,14 @@ impl<B: Bus> Controller<B> {
             return;
         }
         let (link, failed) = self.tuned;
-        if link == status & LINK || failed == u8::MAX {
+        if link == status & LINK || failed == TUNE_TRIES {
             return;
         }
         self.tuned = match tune(&mut self.bus, status) {
             Ok(true) => (status & LINK, 0),
-            _ => (link, failed + 1),
+            // Remote management uses the PHY right now, which is no failure.
+            Ok(false) => (link, failed),
+            Err(_) => (link, failed + 1),
         };
     }
 
