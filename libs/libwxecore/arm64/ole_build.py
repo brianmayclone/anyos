@@ -22,8 +22,6 @@ def build(work, src, cc, run, thunks, dll):
     run(*cc, '-I', work, src / 'arm64/ole.c', '-o', work / 'ole.obj')
     # In-process server references remain pinned across apartment teardown.
     apartment = (src / 'apartment.c').read_text().replace('movq %%gs:0x30, %0', 'mov %0, x18')
-    apartment = apartment.replace('void wxe_com_leave(int mta);',
-                                  'static void wxe_com_leave(int mta) { (void)mta; }')
     unit = work / 'apartments.c'
     unit.write_text(apartment)
     shared(work, src, cc, run, 'ole_shared', ['strings', str(unit.with_suffix(''))], APARTMENT + GUID)
@@ -32,7 +30,9 @@ def build(work, src, cc, run, thunks, dll):
     dll('ole32', 'ole activation ole_shared streams',
         ' '.join(APARTMENT + GUID + [f'{name}=Stream_{name}' for name in streams]),
         ['kernel32', 'ntdll', 'ucrtbase'])
-    aliases = APARTMENT + GUID + ["CoCreateInstance", "CoCreateInstanceEx", "CoGetClassObject"] + 'CoCreateGuid CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CLSIDFromString IIDFromString'.split()
+    classes = ('CoRegisterClassObject CoRevokeClassObject CoSuspendClassObjects CoResumeClassObjects '
+               'CoAddRefServerProcess CoReleaseServerProcess').split()
+    aliases = classes + APARTMENT + GUID + ["CoCreateInstance", "CoCreateInstanceEx", "CoGetClassObject"] + 'CoCreateGuid CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CLSIDFromString IIDFromString'.split()
     thunks(work, 'ole_aliases', aliases, local='Ole_')
     shared(work, src, cc, run, 'winrt', ['win32/winrt'], STRINGS)
     dll('combase', 'winrt ole_aliases', ' '.join([f'{name}=Ole_{name}' for name in aliases] + STRINGS), ['ole32', 'kernel32', 'ntdll'])

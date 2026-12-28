@@ -362,6 +362,8 @@ IMPORTS = {
     },
     "combase.dll": {
         "ole32.dll": set("""
+            CoRegisterClassObject CoRevokeClassObject CoSuspendClassObjects CoResumeClassObjects
+            CoAddRefServerProcess CoReleaseServerProcess
             CLSIDFromString CoCreateGuid CoCreateInstance CoCreateInstanceEx CoGetClassObject CoDecrementMTAUsage CoGetApartmentType
             CoIncrementMTAUsage CoInitialize CoInitializeEx CoRegisterMessageFilter
             CoTaskMemAlloc CoTaskMemFree CoTaskMemRealloc CoUninitialize GetErrorInfo
@@ -464,7 +466,7 @@ IMPORTS = {
             CreateStreamOnHGlobal FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadId
             GetHGlobalFromStream GetProcessHeap HeapAlloc HeapFree HeapReAlloc
             RegOpenKeyExW RegCloseKey RegGetValueW LoadLibraryW FreeLibrary GetProcAddress""".split()),
-        "ntdll.dll": {"WxeCreateGuid"},
+        "ntdll.dll": {"WxeCreateGuid", "WxeRestrict"},
     },
     "shlwapi.dll": {
         "kernel32.dll": set("""
@@ -478,6 +480,13 @@ IMPORTS = {
             VariantClear VariantCopy VariantCopyInd VariantInit""".split()),
     },
     "wxe-factory.dll": {},
+    "wxe-classes.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "ole32.dll": set("""
+            CoInitializeEx CoUninitialize CoRegisterClassObject CoRevokeClassObject CoGetClassObject
+            CoSuspendClassObjects CoResumeClassObjects CoAddRefServerProcess CoReleaseServerProcess
+            CoCreateInstanceEx""".split()),
+    },
     "wxe-activate.exe": {
         "kernel32.dll": {"ExitProcess"},
         "advapi32.dll": {"RegCreateKeyExW", "RegSetValueExW", "RegCloseKey", "RegDeleteKeyW", "RegDeleteValueW"},

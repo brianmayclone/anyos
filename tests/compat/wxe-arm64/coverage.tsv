@@ -2,7 +2,7 @@ DLL	missing_before	missing_after	resolved	link_scripts
 advapi32.dll	269	186	83	50
 api-ms-win-appmodel-runtime-l1-1-0.dll	10	10	0	0
 api-ms-win-appmodel-runtime-l1-1-2.dll	12	12	0	0
-api-ms-win-core-com-l1-1-0.dll	26	12	14	0
+api-ms-win-core-com-l1-1-0.dll	26	6	20	0
 api-ms-win-core-console-l1-1-0.dll	3	0	3	0
 api-ms-win-core-debug-l1-1-0.dll	4	0	4	0
 api-ms-win-core-errorhandling-l1-1-0.dll	8	0	8	0
@@ -106,7 +106,7 @@ ncrypt.dll	24	24	0	3
 netapi32.dll	24	24	0	1
 normaliz.dll	2	2	0	2
 ntdll.dll	140	128	12	17
-ole32.dll	123	94	29	24
+ole32.dll	123	88	35	24
 oleacc.dll	6	6	0	0
 osppc.dll	4	4	0	0
 powrprof.dll	8	8	0	0

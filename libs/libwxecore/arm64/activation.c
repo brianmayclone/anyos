@@ -42,15 +42,5 @@ static long registration(const uint16_t *key, uint16_t *path, uint16_t *model) {
 
 #include "activation_server.h"
 
-u32 WIN(CoGetClassObject, 20)
-CoGetClassObject(const Guid *id, u32 context, void *server, const Guid *iid, void **out) {
-    if (!out) return BAD_PTR;
-    *out = NULL;
-    if (!id || !iid || !context) return INVALID_ARG;
-    if (server || !(context & INPROC_SERVER)) return NOT_IMPL;
-    int type, qualifier;
-    u32 hr = CoGetApartmentType(&type, &qualifier);
-    if (hr) return hr;
-    return inproc_class(id, iid, out, type == 1 ? 0 : GetCurrentThreadId());
-}
+#include "activation_classes.h"
 #include "activation_create.h"

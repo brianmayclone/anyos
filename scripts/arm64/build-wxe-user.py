@@ -268,6 +268,10 @@ def build_probes(work, images):
     factory = work / 'wxe-factory.dll'
     run(*link, '/dll', '/noentry', '/base:0x1c0000000', '/out:' + str(factory), obj)
     images[factory.stem] = factory
+    # Exercise the shared class table without the separate HKCR machine fixture.
+    classes = (tests.parent / 'windows_class_objects.c').read_text()
+    (work / 'class_probe.h').write_text(classes[:classes.index('static void classes_root(void)')])
+    probes['classes'] = ['ole32', 'kernel32']
     probes['activate'] = ['ole32', 'advapi32', 'kernel32']
     probes['crtthread'] = ['ucrtbase', 'kernel32']
     probes['variant'] = ['oleaut32', 'kernel32']
