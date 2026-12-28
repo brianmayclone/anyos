@@ -42,13 +42,20 @@ static int startup(void) {
 
 static int child(void) {
     const char *raw = *__p__acmdln();
-    while (*raw && !same(raw, " one \"t o\"")) ++raw;
-    if (!*raw || raw == *__p__acmdln() || **__p__acmdln() != '"' || raw[-1] != '"') return 24;
     char **a = *__p___argv();
     W **w = *__p___wargv();
     if (*__p___argc() != 3) return 21;
-    if (!a[0] || !a[1] || a[1][0] != 'o' || a[1][3] || a[2][1] != ' ' || a[2][3] || a[3]) return 22;
-    if (!w[0] || !w[1] || w[1][0] != 'o' || w[1][3] || w[2][1] != ' ' || w[2][3] || w[3]) return 23;
+    if (!a[0] || !a[1] || !a[2] || !same(a[1], "one") || !same(a[2], "t o") || a[3]) return 22;
+    if (!w[0] || !w[1] || !w[2] || w[1][0] != 'o' || w[1][3] || w[2][1] != ' ' || w[2][3] || w[3]) return 23;
+    // The loader quotes the resolved image name when it contains whitespace.
+    int quoted = 0;
+    for (const char *p = a[0]; *p; ++p)
+        if (*p == ' ' || *p == '\t') quoted = 1;
+    if (quoted && *raw++ != '"') return 24;
+    for (const char *p = a[0]; *p; ++p)
+        if (*raw++ != *p) return 25;
+    if (quoted && *raw++ != '"') return 26;
+    if (!same(raw, " one \"t o\"")) return 27;
     return 0;
 }
 void mainCRTStartup(void) {

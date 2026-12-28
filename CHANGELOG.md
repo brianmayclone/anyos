@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Endless Sky 0.11.4 for Windows reaches the main menu.** The 64-bit C runtime now supplies the full command line requested at startup (#2538).
+
 - `dmesg` retries short writes so that pipes and redirected files receive the full kernel log (#2545).
 
 - 64-bit Windows programs using [Direct3D 12](docs/wxe/directx.md#direct3d-12-for-pe32) can use Venus in a VM and fall back to CPU rendering. Matching a specific DXGI adapter remains unverified (#2339, #2446).

@@ -545,6 +545,31 @@ The first CRT goal is small console programs, not full MSVC compatibility.
 `ucrtbase.dll` and `vcruntime140.dll` should start as explicit subsets and
 grow only when a real console program needs more exports.
 
+### Win64 CRT startup checks
+
+`__p__acmdln` returns the address of a writable pointer to the full narrow
+command line, including the resolved executable name and the quoted arguments.
+Assigning a different pointer or null persists across calls and leaves
+`GetCommandLineA` unchanged.
+
+Run `bash tests/compat/build-pe-ucrt-arguments.sh arguments.exe lead.exe`
+and start each executable without arguments. The first launches a child
+with the arguments `one "t o"`. It checks the raw text
+and both argument arrays. The second checks that `_ismbblead` resolves
+and returns zero for the tested bytes after switching to UTF-8 and then
+CP1252. It checks each switch with `_getmbcp`. WXE does not support DBCS
+code pages here.
+
+On 28 December 2026 both probes returned zero in a 4 GiB x86-64 VM on
+anyOS 0.6.7900 (`22acbee0c433`) with WXE from `b8ed8eb7e9` (#2538).
+An earlier test returned 24 because it required quotes around a path
+without spaces. The loader quotes paths containing spaces. The corrected
+probe compared the full command line against the resolved path and the
+argument text. It passed as both `arguments.exe` and `arguments test.exe`.
+To repeat the latter, run `wxe run -- /System/bin/arguments test.exe`.
+A separate Win64 probe completed 64 UUID round trips through RPCRT4.
+This does not verify how applications write UUIDs to save files.
+
 ## Api-Set DLLs
 
 Modern Windows binaries import api-set DLL names rather than concrete DLLs.
