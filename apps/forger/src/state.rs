@@ -164,6 +164,110 @@ pub extern "C" fn world_query(x: i32, y: i32, z: i32) -> bool {
     unsafe { STATE.as_ref().map_or(false, |s| crate::relief::blocks(&s.sim.world, x, y, z)) }
 }
 
+/// What a new state is made of.
+pub struct Parts {
+    pub window: libanyui_client::Window,
+    pub canvas: libanyui_client::Canvas,
+    pub size: [u32; 2],
+    pub menu: Menu,
+    pub settings: GameSettings,
+    pub lessons: crate::lessons::Lessons,
+    pub icons: crate::icons::Icons,
+    pub renderer: Renderer,
+    /// The land behind the start page.
+    pub world: World,
+    pub fps_log: bool,
+    pub quiet: crate::quiet::Quiet,
+}
+
+impl GameState {
+    /// The game at its start page.
+    pub fn new(parts: Parts) -> Self {
+        let Parts { window, canvas, size: [canvas_w, canvas_h], menu, settings, lessons, icons, renderer, world, fps_log, quiet } = parts;
+        Self {
+            beacons: Default::default(),
+            canvas,
+            window,
+            menu,
+            app_mode: AppMode::MainMenu,
+            settings,
+            world_summaries: crate::save::load_world_summaries(),
+            current_world_id: String::new(),
+            current_world_name: String::new(),
+            canvas_w,
+            canvas_h,
+            fb_w: canvas_w,
+            fb_h: canvas_h,
+            render_divisor: 1,
+            shadows: false,
+            sim: Sim::new(world),
+            session: Session::Alone,
+            absent: Vec::new(),
+            search: None,
+            day_seconds: 600,
+            talk: Vec::new(),
+            sheet: None,
+            diary: None,
+            deal: None,
+            goals: crate::goals::Goals::default(),
+            campaign: None,
+            goals_in: 0,
+            lessons,
+            lift_hints: 0,
+            chat: None,
+            orders: false,
+            held: Default::default(),
+            rest: Default::default(),
+            abed: None,
+            night: Default::default(),
+            feast: 0,
+            struck: 0.0,
+            rattle: 0.0,
+            hit_at: 0,
+            shake: 0.0,
+            icons,
+            sound: Some(crate::audio::Sound::new()),
+            demo: None,
+            renderer,
+            player: Player::new_uninit(),
+            inventory: Inventory::new(),
+            fps_log,
+            quiet,
+            fps_frame_count: 0,
+            fps_worst: 0,
+            fps_begin: 0,
+            home: None,
+            page: 0,
+            lab: None,
+            topic: 0,
+            alarm: 0,
+            ring_news: None,
+            outside: false,
+            chase: Default::default(),
+            sway: Default::default(),
+            frost: Default::default(),
+            on_lift: false,
+            fps_last_ms: anyos_std::sys::uptime_ms(),
+            fps_display: 0,
+            upscale_buffer: alloc::vec![0u32; (canvas_w * canvas_h) as usize],
+            clock: crate::survival::Clock::default(),
+            vitals: crate::survival::Vitals::new(false),
+            backpack: false,
+            inventory_key_down: false,
+            fly_key_down: false,
+            rescue_notice: 0,
+            mouse_captured: false,
+            fullscreen: false,
+            in_world: false,
+            preview_height: 0.0,
+            mining_active: false,
+            mining_target: None,
+            mining_progress: 0.0,
+            autosave_at_ms: anyos_std::sys::uptime_ms().wrapping_add(4000),
+        }
+    }
+}
+
 pub fn apply_settings(s: &mut GameState) {
     // Phones may need less than what was chosen.
     let set = crate::touch::spared(&s.settings);
@@ -368,4 +472,30 @@ pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {
         pitch: s.player.pitch,
         flying: s.player.is_flying(),
     })
+}
+
+pub fn save_if_needed(s: &GameState) {
+    // Never two at the same file, and the newest last.
+    crate::saver::settle();
+    if let Session::Host { door, .. } = &s.session {
+        door.flush();
+    }
+    if let Some(snapshot) = snapshot(s) {
+        crate::save::save_world_snapshot(&snapshot);
+    }
+}
+
+/// Save now and then while the game goes on. False if the last time has not
+/// ended yet.
+pub fn save_beside(s: &mut GameState) -> bool {
+    if crate::saver::busy() {
+        return false;
+    }
+    if crate::saver::outcome() == Some(false) {
+        crate::session::say(s, "", anyos_std::i18n::t("The world could not be saved. Is the disk full?"));
+    }
+    if let Some(snapshot) = snapshot(s) {
+        crate::saver::begin(snapshot);
+    }
+    true
 }

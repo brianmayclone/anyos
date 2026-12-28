@@ -473,7 +473,7 @@ fn change(s: &mut GameState, new: GameSettings) {
 }
 
 pub fn pause(s: &mut GameState) {
-    crate::save_if_needed(s);
+    crate::state::save_if_needed(s);
     s.app_mode = AppMode::Paused;
     refresh_menu_state(s);
 }
@@ -483,7 +483,7 @@ pub fn show_keys(s: &mut GameState) {
     crate::game::learn(s, crate::lessons::Deed::Keys);
     let from = s.app_mode;
     if from == AppMode::InGame {
-        crate::save_if_needed(s);
+        crate::state::save_if_needed(s);
     }
     s.app_mode = AppMode::Keys;
     refresh_menu_state(s);
@@ -503,7 +503,7 @@ pub fn show_house(s: &mut GameState) {
 fn resume(s: &mut GameState) {
     s.app_mode = AppMode::InGame;
     refresh_menu_state(s);
-    crate::capture_mouse(s);
+    crate::input::capture_mouse(s);
 }
 
 /// One step back, as the escape key and the buttons do it.
@@ -544,7 +544,7 @@ fn join(s: &mut GameState, address: &str) {
 /// A game with others is over, or never began.
 pub fn ended(s: &mut GameState, why: &str) {
     if s.in_world {
-        crate::release_mouse(s);
+        crate::input::release_mouse(s);
         crate::session::leave(s);
         refresh_menu_state(s);
     }

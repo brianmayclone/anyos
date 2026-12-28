@@ -89,11 +89,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     }
     if id == block::WORKBENCH {
         (s.backpack, s.lab, s.page) = (true, None, 1);
-        crate::release_mouse(s);
+        crate::input::release_mouse(s);
         return true;
     }
     if matches!(id, block::LAB | block::DESK | block::PANEL | block::CONSOLE) {
-        crate::release_mouse(s);
+        crate::input::release_mouse(s);
         (s.backpack, s.lab) = (true, Some(at));
         return true;
     }

@@ -167,7 +167,7 @@ pub(super) fn refuse(s: &mut GameState, why: Refusal) {
 
 /// Leave a world whatever it is.
 pub fn leave(s: &mut GameState) {
-    crate::save_if_needed(s);
+    crate::state::save_if_needed(s);
     close(s);
     s.in_world = false;
     s.chat = None;

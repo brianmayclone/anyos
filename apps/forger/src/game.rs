@@ -595,7 +595,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {
         return;
     }
-    if crate::save_beside(s) {
+    if crate::state::save_beside(s) {
         s.autosave_at_ms = now.wrapping_add(15_000);
     }
 }
