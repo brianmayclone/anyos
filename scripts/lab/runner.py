@@ -118,7 +118,7 @@ def command_for(job, test, folder, work, overlay):
                "-qmp", f"unix:{work / 'qmp'},server=on,wait=off",
                "-drive", f"if=pflash,readonly=on,format=raw,file={job['firmware']}",
                "-drive", f"if=none,id=os,format=qcow2,cache=unsafe,file={overlay}",
-               "-device", "ide-hd,drive=os,bus=ide.0"]
+               "-device", "ide-hd,drive=os,bus=ide.0,bootindex=0"]
     for address in devices:
         command += ["-device", f"vfio-pci,host={address}"]
     files = str(Path(job.get("files_at", ".")).resolve())
