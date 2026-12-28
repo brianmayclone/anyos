@@ -5,7 +5,7 @@ typedef unsigned int u32;
 typedef unsigned long long u64;
 
 enum { CALCULATE, CALLS, TRAP, REPAIR, ODD, CHANGE, SEGMENT, WRITE, READ, COUNT, PART /* and the number of the part */ };
-enum { PARTS = 6 };
+enum { PARTS = 9 };
 enum { CALL_EXIT = 100, CALL_ADD, CALL_FORGET };
 enum { CELLS = 1 << 16 };
 

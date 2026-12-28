@@ -2,7 +2,7 @@
 """Runs our own x86 programs with libx86run on this ARM64 Linux host or in anyOS.
 
 check.py [--library DIR] [--time]
-check.py [--library DIR] --image build/arm64/anyos.img [--kernel KERNEL] [--log FILE]
+check.py [--library DIR] [--time] --image build/arm64/anyos.img [--kernel KERNEL] [--log FILE]
 DIR is the output of scripts/build_x86run.py and is built when missing.
 """
 import argparse
@@ -23,7 +23,7 @@ SCRIPT = """SECTIONS { . = 0x10000000; .all : { *(.text.start) *(.text*) *(.roda
 GUESTS = {"64": ("x86_64-linux-gnu", "elf_x86_64", []), "32": ("i686-linux-gnu", "elf_i386", ["-msse2", "-mfpmath=sse"])}
 RUNS = (("64",), ("32",), ("64", "unordered"))
 WARNINGS = ("-O2", "-Wall", "-Werror")
-EXIT = rb"(?s)x86run/host' -> T(\d+) .*?lxe exit: tid=\1 parent=\d+ code=(\d+)"
+START = rb"x86run/host' -> T(\d+) "
 
 
 def run(*command):
@@ -33,13 +33,14 @@ def run(*command):
 def build(work, library, out):
     (work / "guest.ld").write_text(SCRIPT)
     for bits, (target, emulation, flags) in GUESTS.items():
-        run("clang", f"--target={target}", *flags, *WARNINGS, "-ffreestanding", "-fno-pic", "-fno-stack-protector",
-            "-c", HERE / "guest.c", "-o", work / "guest.o")
-        run("ld.lld", "-m", emulation, "-T", work / "guest.ld", "-e", "_start", work / "guest.o", "-o", work / "guest.elf")
+        for source in ("guest", "parts"):
+            run("clang", f"--target={target}", *flags, *WARNINGS, "-ffreestanding", "-fno-pic", "-fno-stack-protector",
+                "-c", HERE / f"{source}.c", "-o", work / f"{source}.o")
+        run("ld.lld", "-m", emulation, "-T", work / "guest.ld", "-e", "_start", work / "guest.o", work / "parts.o", "-o", work / "guest.elf")
         run("llvm-objcopy", "-O", "binary", work / "guest.elf", out / f"guest{bits}.bin")
     # Position independent, since the guest has the usual place of programs.
     run("clang", *WARNINGS, "-fPIE", "-I", library, "-c", HERE / "host.c", "-o", work / "host.o")
-    run("clang", *WARNINGS, "-fPIE", "-c", HERE / "guest.c", "-o", work / "native.o")
+    run("clang", *WARNINGS, "-fPIE", "-c", HERE / "parts.c", "-o", work / "native.o")
     run("clang++", "-static-pie", work / "host.o", work / "native.o", library / "libx86run.a", "-o", out / "host")
 
 
@@ -71,8 +72,10 @@ def in_anyos(work, options):
     def programs(guest):
         image.sign_in(guest)
         for bits, *more in RUNS:
-            guest.enter(" ".join(("lxe run /opt/x86run/host", f"/opt/x86run/guest{bits}.bin", bits, *more)))
-            code = re.search(EXIT, guest.wait(EXIT, 180))[2]
+            guest.enter(" ".join(("lxe run /opt/x86run/host", f"/opt/x86run/guest{bits}.bin", bits, *more, *(["time"] if options.time else []))))
+            thread = re.search(START, guest.wait(START, 30))[1]
+            ended = rb"lxe exit: tid=" + thread + rb" parent=\d+ code=(\d+)"
+            code = re.search(ended, guest.wait(ended, 180))[1]
             print("PASS" if code == b"0" else "FAIL", f"{bits} bit {' '.join(more)} in anyOS, exit {int(code)}", flush=True)
             failed.append(code != b"0")
             time.sleep(1)

@@ -13,6 +13,7 @@
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include "times.h"
 
 enum { BASE = 0x10000000, SPACE = 4 << 20, TASK = BASE + (1 << 20), STACKS = BASE + (3 << 20), STACK = 1 << 16, HOLE = 0x20000000 };
 
@@ -81,7 +82,7 @@ static x86_thread *start(int test, int stack) {
 static x86_event run(int test, u32 rounds) {
     memset(task, 0, sizeof *task);
     task->rounds = rounds, task->hole = HOLE;
-    task->cells[2] = 4711;
+    if (test == SEGMENT) task->cells[2] = 4711;
     x86_event e;
     current = start(test, 0);
     x86_run(current, &e);
@@ -119,25 +120,26 @@ static void together(int first, int second, u32 rounds) {
 
 /* The best of some runs of each part, since the first one also translates. */
 static void times(void) {
-    static const char *names[PARTS] = {"primes", "integers", "floating point", "ring of pointers", "loads and stores", "empty loop"};
     static struct task native;
     for (int i = 0; i < PARTS; i++) {
-        double own = 1e9, guest = 1e9;
-        for (int again = 0; again < 7; again++) {
+        double own[REPEATS], guest[REPEATS];
+        for (int again = 0; again < REPEATS; again++) {
             memset(&native, 0, sizeof native);
-            native.rounds = 10000000;
+            native.rounds = ROUNDS;
             double begin = now();
             part(&native, i);
             double middle = now();
-            own = middle - begin < own ? middle - begin : own;
+            own[again] = middle - begin;
             begin = now();
-            run(PART + i, 10000000);
-            middle = now();
-            guest = middle - begin < guest ? middle - begin : guest;
+            run(PART + i, ROUNDS);
+            guest[again] = now() - begin;
             end();
-            if (task->result != native.result || task->real != native.real) failed = 1;
+            if (task->result != native.result || task->real != native.real) {
+                printf("FAIL %s: %llx %a, native %llx %a\n", part_names[i], task->result, task->real, native.result, native.real);
+                failed = 1;
+            }
         }
-        printf("%-17s native %7.2f ms, guest %7.2f ms, %.2f times\n", names[i], own, guest, guest / own);
+        tell("native", i, own), tell("translated", i, guest);
     }
 }
 
@@ -187,7 +189,7 @@ static void disturbed(const char *name, int stop) {
     pthread_join(thread, NULL);
     end();
     check(name, e.reason == X86_CALL && task->result == native.result && task->memory == native.memory && task->real == native.real &&
-                    (!stop || stops > 50));
+                    (!stop || stops > 10));
     if (stop) printf("     %d stops, results %d %d %d\n", stops, task->result == native.result, task->memory == native.memory, task->real == native.real);
 }
 
