@@ -55,11 +55,110 @@ static int trace(Path *p, const Bitmap *b, float left, float top) {
     return status;
 }
 
+u32 wxe_advance(const void *, u32);
+int wxe_outline(const void *, u32, float, float, float, Path *, int (*)(Path *, float, float, u8));
+static int emit_point(Path *p, float x, float y, u8 kind) {
+    return gp_path_add(p, (PointF){x,y}, kind);
+}
+static u32 codepoint(const u16 *s, int *i, int n) {
+    u32 ch = s[(*i)++];
+    if (ch >= 0xd800 && ch <= 0xdbff && *i < n && s[*i] >= 0xdc00 && s[*i] <= 0xdfff)
+        ch = 0x10000 + (ch - 0xd800)*1024 + s[(*i)++] - 0xdc00;
+    return ch;
+}
+
+typedef struct { int begin, end, dots; float width; } TextLine;
+
+static int prefix(const u16 *s, int start, int end, const void *face, float scale,
+                  float limit, int word, float *width) {
+    int i = start, split = start;
+    float used = 0, at_split = 0;
+    while (i < end) {
+        int before = i;
+        u32 ch = codepoint(s, &i, end);
+        if (ch == ' ' && before > start) split = before, at_split = used;
+        float next = used + scale*wxe_advance(face, ch);
+        if (limit >= 0 && next > limit) {
+            if (word && split > start) { *width = at_split; return split; }
+            *width = used;
+            return before;
+        }
+        used = next;
+    }
+    *width = used;
+    return i;
+}
+
+// DrawString, MeasureString and AddPathString use the same UTF-16 breaks.
+int gp_private_text(Path *p, const FontFamily *family, const u16 *s, int n, float em,
+                    const RectF *area, const StringFormat *format, RectF *bounds, int *fit, int *lines) {
+    if (n < 0) for (n = 0; s[n]; ++n) {}
+    if (!(em > 0 && em <= MAX_SIDE) || n > 1<<20) return INVALID;
+    if (!format) format = &gdip_default_format;
+    float scale = em / family->em, width = 0, step = family->spacing*scale;
+    float limit = area->w > 0 ? area->w : -1;
+    TextLine *rows = malloc(((size_t)n+1)*sizeof *rows);
+    if (!rows) return NO_MEMORY;
+    int pos = 0, used = 0, stop = 0;
+    while (pos < n && (!(area->h > 0) || (used+1)*step <= area->h)) {
+        if (stop <= pos) {
+            stop = pos;
+            while (stop < n && s[stop] != '\r' && s[stop] != '\n') ++stop;
+        }
+        TextLine *r = rows + used;
+        *r = (TextLine){.begin = pos};
+        int last = (format->flags & NO_WRAP) || (area->h > 0 && (used+2)*step > area->h);
+        int word = format->trimming == 2 || format->trimming == 4;
+        r->end = prefix(s, pos, stop, family->face, scale, limit, !last || word, &r->width);
+        int full = r->end < stop;
+        if (last && format->trimming >= 3 && (full || stop < n)) {
+            float dot = scale*wxe_advance(family->face, '.');
+            while (r->dots < 3 && (limit < 0 || (r->dots+1)*dot <= limit)) ++r->dots;
+            float room = limit < 0 ? -1 : limit-r->dots*dot;
+            r->end = prefix(s, pos, stop, family->face, scale, room, word, &r->width);
+            r->width += r->dots*dot;
+        }
+        if (r->end == pos && full && !r->dots) break;
+        if (r->width > width) width = r->width;
+        ++used;
+        pos = r->end;
+        if (last) break;
+        if (pos == stop) {
+            if (pos < n && s[pos] == '\r') ++pos;
+            if (pos < n && s[pos] == '\n') ++pos;
+        } else while (pos < stop && s[pos] == ' ') ++pos;
+    }
+    if (fit) *fit = pos;
+    if (lines) *lines = used;
+    float height = used*step;
+    float y = area->y + format->line_align*(area->h-height)/2;
+    if (bounds) *bounds = (RectF){area->x + format->align*(area->w-width)/2,y,width,height};
+    int count = p ? p->count : 0, status = OK;
+    for (int j = 0; p && j < used && !status; ++j) {
+        TextLine r = rows[j];
+        float x = area->x + format->align*(area->w-r.width)/2;
+        int i = r.begin;
+        while (i < r.end || r.dots > 0) {
+            u32 ch;
+            if (i < r.end) ch = codepoint(s,&i,r.end);
+            else { ch = '.'; --r.dots; }
+            status = wxe_outline(family->face, ch, x, y + j*step + family->ascent*scale, scale, p, emit_point);
+            if (status) break;
+            x += scale*wxe_advance(family->face, ch);
+        }
+    }
+    free(rows);
+    if (status) p->count = count;
+    else if (p && p->count > count) p->fresh = 1;
+    return status;
+}
+
 int GdipAddPathString(Path *p, const u16 *s, int n, const FontFamily *family, int style,
                       float em, const RectF *area, const StringFormat *format) {
     if (!p || !s || !family || !area || !(em > 0 && em <= MAX_SIDE) || n < -1 ||
         !(area->w >= 0 && area->w <= MAX_SIDE && area->h >= 0 && area->h <= MAX_SIDE)) return INVALID;
     if (!n || !*s) return OK;
+    if (family->face) return gp_private_text(p, family, s, n, em, area, format, NULL, NULL, NULL);
     Font font = {*family, em, style, PIXEL, 1};
     RectF local = {0, 0, area->w, area->h}, bounds;
     Bitmap metrics = {.dpi_x = 96, .dpi_y = 96};

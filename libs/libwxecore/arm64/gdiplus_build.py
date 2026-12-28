@@ -41,6 +41,9 @@ def build(work, src, cc, run):
 def jpeg(work, src, run):
     folder = work / 'jpeg'
     folder.mkdir(exist_ok=True)
+    for name in ('ttf.rs', 'variation.rs', 'cff.rs'):
+        (folder / name).symlink_to((src.parent / 'libfont/src' / name).resolve())
+    (folder / 'glyphs.rs').symlink_to((src / 'arm64/glyphs.rs').resolve())
     lib = src.parent / 'libimage/src'
     for name in ('jpeg.rs', 'jpeg', 'jpeg_tables.rs', 'types.rs',
                  'gif.rs', 'lzw.rs', 'tiff.rs', 'deflate.rs'):

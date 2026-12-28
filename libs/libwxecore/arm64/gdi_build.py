@@ -12,6 +12,7 @@ CloseEnhMetaFile CopyEnhMetaFileW DeleteEnhMetaFile GetEnhMetaFileBits GetEnhMet
 EnumFontFamiliesExW ExtSelectClipRgn GdiComment PolyPolygon SetPolyFillMode
 wxe_resource_bitmap wxe_checkbox_bitmap wxe_bitmap_pixels wxe_dc_begin wxe_dc_end wxe_dc_pixels wxe_dc_valid wxe_meta_extend
 CreateCompatibleDC CreateDCW CreateDCA DeleteDC SaveDC RestoreDC GdiFlush
+StartDocW StartPage EndPage EndDoc AbortDoc
 GetDeviceCaps GetStockObject GetObjectType GetObjectW GetObjectA
 SelectObject GetCurrentObject DeleteObject
 CreateCompatibleBitmap CreateBitmap CreateBitmapIndirect CreateDIBitmap

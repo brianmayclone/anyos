@@ -15,7 +15,15 @@ _Static_assert(sizeof(LogicalFont) == 92, "LOGFONTW");
 typedef struct {
     u16 name[32];
     int em, ascent, descent, spacing; // in units of the design
+#ifdef _M_ARM64
+    const void *face;
+#endif
 } FontFamily;
+#ifdef _M_ARM64
+const void *wxe_face_new(const void *, size_t);
+void wxe_face_keep(const void *);
+void wxe_face_drop(const void *);
+#endif
 typedef struct {
     FontFamily family;
     float size;

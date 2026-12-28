@@ -195,6 +195,19 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The path-region probe builds two nested ellipses with alternate fill.
+It deletes the path, translates a cloned region and checks points and
+rectangles inside the ring, in its hole and across its edge. After freeing
+the region, it compares clip visibility with the filled bitmap on a grid.
+
+The ARM64 virtual printer accepts `CreateDCW(L"WINSPOOL", L"anyOS EMF", 0, 0)`.
+StartDocW requires an explicit new output filename in DOCINFOW and no
+datatype or flags. StartPage records one A4 page at 96 dpi. Select drawing
+objects after StartPage. EndPage seals the EMF in memory and EndDoc writes
+it with CREATE_NEW. The probe checks invalid transitions, abort, an occupied
+filename and playback of the saved rectangle into a DIB. Multiple pages,
+physical devices, DEVMODE options and spooling are unsupported.
+
 The ARM64-only GdipAddPathString and GdipAddPathStringI exports trace
 closed polygon contours around the existing GDI bitmap glyphs at the
 requested size. They preserve holes but lack the original font splines
@@ -231,8 +244,14 @@ Private font collections accept single-face SFNT files and memory
 buffers with Unicode family names and head/hhea metrics. The guest probe
 uses the repository's JetBrains Mono NL face, checks deduplication,
 rejects a truncated directory and keeps family handles alive after the
-source and collection are released. These exports provide metadata and
-font creation. Drawing still uses the GDI font mapper. Private outlines,
+source and collection are released. The private face retains owned font bytes through libfont. The test
+compares DrawString with a filled glyph path after releasing the collection
+and original handles, checks eight closed contours and cubic segments for
+“BO8” and verifies its advance and line height. Private layout supports
+word wrapping, explicit line breaks, height limits and character or word
+trimming with optional ellipses. The probe compares wrapped and trimmed
+bitmaps with explicit CRLF and three-dot strings. Shaping, path-specific
+ellipses and clipping ink at layout edges remain unsupported.
 TTC files and per-style metrics are outside this implementation.
 
 The text probe measures a two-line wrap and a one-line height limit.

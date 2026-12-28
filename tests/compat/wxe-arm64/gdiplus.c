@@ -231,6 +231,42 @@ API int GdipDrawImageRectI(void *, void *, int, int, int, int);
 API int GdipRecordMetafileI(void *, int, const int *, int, const uint16_t *, void **);
 API int GdipGetHemfFromMetafile(void *, void **);
 API int GdipGetMetafileHeaderFromEmf(void *, U *);
+API void *CreateDCW(const uint16_t *, const uint16_t *, void *, void *);
+API int GetDeviceCaps(void *, int);
+API int StartDocW(void *, const void *);
+API int StartPage(void *);
+API int EndPage(void *);
+API int AbortDoc(void *);
+API int EndDoc(void *);
+API void *GetEnhMetaFileW(const uint16_t *);
+API void *CreateSolidBrush(U);
+API int Rectangle(void *, int, int, int, int);
+
+static void print_page(void *target, U *dst, const int *frame) {
+    uint16_t dir[260], name[260];
+    U n = GetTempPathW(260, dir);
+    CHECK(303, n && n < 260 && GetTempFileNameW(dir, L"emf", 0, name));
+    struct { int size; const uint16_t *title, *output, *type; U flags; } info =
+        {sizeof info, L"sample", name, 0, 0};
+    void *dc = CreateDCW(L"WINSPOOL", L"anyOS EMF", 0, 0);
+    CHECK(304, dc && GetDeviceCaps(dc, 2) == 2 && GetDeviceCaps(dc, 8) == 794);
+    CHECK(305, StartPage(dc) < 0 && StartDocW(target, &info) < 0);
+    CHECK(306, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && EndPage(dc) > 0);
+    CHECK(307, EndDoc(dc) < 0 && !GetEnhMetaFileW(name) && DeleteFileW(name));
+    CHECK(308, StartDocW(dc, &info) > 0 && StartPage(dc) > 0 && AbortDoc(dc) > 0);
+    CHECK(309, !DeleteFileW(name) && StartDocW(dc, &info) > 0 && StartDocW(dc, &info) < 0);
+    CHECK(310, StartPage(dc) > 0 && StartPage(dc) < 0 && EndDoc(dc) < 0);
+    void *brush = CreateSolidBrush(0xff), *old = SelectObject(dc, brush);
+    CHECK(311, brush && old && Rectangle(dc, 100, 100, 700, 1000));
+    CHECK(312, SelectObject(dc, old) == brush && DeleteObject(brush));
+    CHECK(313, EndPage(dc) > 0 && StartPage(dc) < 0 && EndDoc(dc) > 0 && DeleteDC(dc));
+    void *emf = GetEnhMetaFileW(name);
+    CHECK(314, emf && DeleteFileW(name));
+    for (int i = 0; i < W * H; ++i) dst[i] = 0xffffff;
+    CHECK(315, PlayEnhMetaFile(target, emf, frame) && DeleteEnhMetaFile(emf));
+    CHECK(316, (dst[H / 2 * W + W / 2] & 0xffffff) == 0xff0000 && dst[0] == 0xffffff);
+}
+
 
 static void metafile(void) {
     const int frame[] = {0, 0, W, H};
@@ -269,6 +305,7 @@ static void metafile(void) {
         }
         CHECK(147, DeleteEnhMetaFile(emf) && !GdipDisposeImage(meta));
     }
+    print_page(dc, bits, frame);
     CHECK(148, SelectObject(dc, old) == bitmap && DeleteObject(bitmap) && DeleteDC(dc));
 }
 
@@ -571,6 +608,48 @@ API int GdipCreateRegionRectI(const int *, void **);
 API int GdipCombineRegionRectI(void *, const int *, int);
 API int GdipSetClipRegion(void *, void *, int);
 API int GdipDeleteRegion(void *);
+API int GdipAddPathEllipseI(void *, int, int, int, int);
+API int GdipCreateRegionPath(void *, void **);
+API int GdipCloneRegion(void *, void **);
+API int GdipTranslateRegionI(void *, int, int);
+API int GdipFillRegion(void *, void *, void *);
+API int GdipIsVisiblePathPointI(void *, int, int, void *, int *);
+API int GdipIsVisibleRegionPointI(void *, int, int, void *, int *);
+API int GdipIsVisibleRegionPoint(void *, float, float, void *, int *);
+API int GdipIsVisibleRegionRectI(void *, int, int, int, int, void *, int *);
+API int GdipIsVisibleRegionRect(void *, float, float, float, float, void *, int *);
+API int GdipIsVisiblePointI(void *, int, int, int *);
+API int GdipIsVisibleRectI(void *, int, int, int, int, int *);
+
+static void path_region(void *g, void *brush) {
+    void *path, *region, *copy;
+    int hit;
+    // Alternate fill leaves the small central ellipse empty.
+    CHECK(317, !GdipCreatePath(0, &path) && !GdipAddPathEllipseI(path, 8, 4, 64, 32));
+    CHECK(318, !GdipAddPathEllipseI(path, 32, 12, 16, 16));
+    CHECK(319, !GdipIsVisiblePathPointI(path, 16, 20, g, &hit) && hit);
+    CHECK(320, !GdipIsVisiblePathPointI(path, 40, 20, g, &hit) && !hit);
+    CHECK(321, !GdipCreateRegionPath(path, &region) && !GdipDeletePath(path));
+    CHECK(322, !GdipCloneRegion(region, &copy) && !GdipTranslateRegionI(copy, 12, 0));
+    CHECK(323, !GdipIsVisibleRegionPointI(region, 16, 20, 0, &hit) && hit);
+    CHECK(324, !GdipIsVisibleRegionPointI(copy, 16, 20, g, &hit) && !hit);
+    CHECK(325, !GdipIsVisibleRegionPoint(region, 8.5f, 4.5f, g, &hit) && !hit);
+    CHECK(326, !GdipIsVisibleRegionRectI(region, 38, 18, 4, 4, g, &hit) && !hit);
+    CHECK(327, !GdipIsVisibleRegionRect(region, 3.5f, 18, 8, 4, 0, &hit) && hit);
+    CHECK(328, !GdipDeleteRegion(region) && !GdipGraphicsClear(g, 0xffffffff));
+    CHECK(329, !GdipFillRegion(g, brush, copy));
+    CHECK(330, pixels[20][28] == 0xffff0000 && pixels[20][52] == 0xffffffff);
+    CHECK(331, !GdipSetClipRegion(g, copy, 0) && !GdipDeleteRegion(copy));
+    CHECK(332, !GdipIsVisibleRectI(g, 16, 18, 8, 4, &hit) && hit);
+    CHECK(333, !GdipIsVisibleRectI(g, 50, 18, 4, 4, &hit) && !hit);
+    for (int y = 1; y < H; y += 3)
+        for (int x = 1; x < W; x += 3) {
+            CHECK(334, !GdipIsVisiblePointI(g, x, y, &hit));
+            CHECK(335, !!hit == (pixels[y][x] == 0xffff0000));
+        }
+    CHECK(336, !GdipResetClip(g));
+}
+
 API int GdipCreateImageAttributes(void **);
 API int GdipSetImageAttributesColorMatrix(void *, U, int, const float *, const float *, U);
 API int GdipDisposeImageAttributes(void *);
@@ -635,6 +714,44 @@ API int GdipGetCellAscent(void *, int, uint16_t *);
 API int GdipGetCellDescent(void *, int, uint16_t *);
 API int GdipGetLineSpacing(void *, int, uint16_t *);
 
+API int GdipGetPointCount(void *, int *);
+API int GdipGetPathTypes(void *, unsigned char *, int);
+API int GdipCloneFont(void *, void **);
+static void private_wrap(void *g, void *font, void *brush) {
+    // At 12 px each glyph advances 7.2 px. Fit five in the 37 px box.
+    RectF box = {4, 1, 37, 36}, measured;
+    static U mask[H][PITCH];
+    int fit, lines;
+    void *fmt;
+    CHECK(287, !GdipCreateStringFormat(0, 0, &fmt) && !GdipSetStringFormatAlign(fmt, 1));
+    CHECK(288, !GdipMeasureString(g, L"BO8 BO8", -1, font, &box, fmt, &measured, &fit, &lines));
+    CHECK(289, fit == 7 && lines == 2 && measured.w > 21.59f && measured.w < 21.61f);
+    CHECK(290, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO8 BO8", -1, font, &box, fmt, brush));
+    int upper = 0, lower = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            mask[y][x] = pixels[y][x];
+            if (pixels[y][x] == 0xffff0000) {
+                if (y < 17) ++upper;
+                else ++lower;
+            }
+        }
+    CHECK(291, upper && lower && !GdipGraphicsClear(g, 0xffffffff));
+    CHECK(292, !GdipDrawString(g, L"BO8\r\nBO8", -1, font, &box, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(293, mask[y][x] == pixels[y][x]);
+    CHECK(294, !GdipSetStringFormatFlags(fmt, 0x1000) && !GdipSetStringFormatTrimming(fmt, 3));
+    CHECK(295, !GdipMeasureString(g, L"BO8BO8", -1, font, &box, fmt, &measured, &fit, &lines));
+    CHECK(296, fit == 2 && lines == 1 && measured.w > 35.99f && measured.w < 36.01f);
+    CHECK(297, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO8BO8", -1, font, &box, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) mask[y][x] = pixels[y][x];
+    CHECK(298, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO...", -1, font, &box, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(299, mask[y][x] == pixels[y][x]);
+    CHECK(300, !GdipDeleteStringFormat(fmt));
+}
+
 static void private_fonts(void) {
     static unsigned char data[512*1024];
     const uint16_t *file = L"C:\\test\\private.ttf";
@@ -663,8 +780,42 @@ static void private_fonts(void) {
     CHECK(269, !GdipGetCellAscent(family, 0, &value) && value == 1020);
     CHECK(270, !GdipGetCellDescent(family, 0, &value) && value == 300);
     CHECK(271, !GdipGetLineSpacing(family, 0, &value) && value == 1320);
-    CHECK(272, !GdipCreateFont(family, 16, 0, 2, &font) && !GdipDeleteFontFamily(family));
-    CHECK(273, !GdipDeleteFont(font));
+    void *path, *copy, *image, *g, *brush;
+    RectF box = {4, 2, 88, 38}, measured;
+    void *small;
+    CHECK(301, !GdipCreateFont(family, 12, 0, 2, &small));
+    CHECK(272, !GdipCreateFont(family, 27, 0, 2, &font) && !GdipCloneFont(font, &copy));
+    CHECK(273, !GdipDeleteFont(font) && !GdipCreatePath(1, &path));
+    CHECK(274, !GdipAddPathString(path, L"BO8", 3, family, 0, 27, &box, 0) && !GdipDeleteFontFamily(family));
+    unsigned char types[1024];
+    CHECK(275, !GdipGetPointCount(path, &count) && count > 0 && count <= 1024);
+    CHECK(276, !GdipGetPathTypes(path, types, count));
+    int closed = 0, curves = 0;
+    for (int i = 0; i < count; ++i) {
+        closed += !!(types[i] & 128);
+        curves += (types[i] & 7) == 3;
+    }
+    // JetBrains Mono NL has 3, 2 and 3 contours, each glyph advances 600/1000 em.
+    CHECK(277, closed == 8 && curves > 0 && curves % 3 == 0);
+    CHECK(278, !GdipCreateBitmapFromScan0(W, H, 4*PITCH, ARGB32, *pixels, &image));
+    CHECK(279, !GdipGetImageGraphicsContext(image, &g) && !GdipCreateSolidFill(0xffff0000, &brush));
+    CHECK(280, !GdipMeasureString(g, L"BO8", -1, copy, &box, 0, &measured, 0, 0));
+    CHECK(281, measured.w > 48.59f && measured.w < 48.61f && measured.h > 35.63f && measured.h < 35.65f);
+    CHECK(282, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO8", 3, copy, &box, 0, brush));
+    CHECK(283, !GdipDeleteFont(copy));
+    static U mask[H][PITCH];
+    int ink = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            mask[y][x] = pixels[y][x];
+            ink += mask[y][x] == 0xffff0000;
+        }
+    CHECK(284, ink > 100 && !GdipGraphicsClear(g, 0xffffffff) && !GdipFillPath(g, brush, path));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(285, mask[y][x] == pixels[y][x]);
+    private_wrap(g, small, brush);
+    CHECK(302, !GdipDeleteFont(small));
+    CHECK(286, !GdipDeletePath(path) && !GdipDeleteBrush(brush) && !GdipDeleteGraphics(g) && !GdipDisposeImage(image));
 }
 
 void mainCRTStartup(void) {
@@ -693,6 +844,7 @@ void mainCRTStartup(void) {
     curved_clip(g, brush);
     winding(g);
     transformed(g, brush, pen);
+    path_region(g, brush);
     region_colors(g, brush);
 
     // Like windows_gdip_text.c, allow different glyph outlines but require

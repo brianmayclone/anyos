@@ -5,9 +5,16 @@
 // SetDIBitsToDevice calls instead update the selected DC's pixels.
 #define FillRect WxeFillRect
 #define SetDIBitsToDevice WxeSetDIBitsToDevice
+#define CreateDCW ScreenCreateDCW
+#define GetDeviceCaps ScreenGetDeviceCaps
+#define DeleteDC ReleaseGdiDC
 #include "../gdi.c"
 #undef SetDIBitsToDevice
 #undef FillRect
+#undef CreateDCW
+#undef GetDeviceCaps
+#undef DeleteDC
+#include "print.h"
 
 typedef Handle (*Background)(Handle);
 typedef void (*Erased)(Handle, int);

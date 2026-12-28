@@ -3,6 +3,10 @@
 #include "dispatcher.h"
 #include "gdiplus_font.h"
 #include "gdiplus_text.h"
+#ifdef _M_ARM64
+#include "gdiplus/graphics.h"
+int gp_private_text(Path *, const FontFamily *, const u16 *, int, float, const RectF *, const StringFormat *, RectF *, int *, int *);
+#endif
 
 typedef struct { int left, top, right, bottom; } Rect;
 uintptr_t __stdcall CreateCompatibleDC(uintptr_t);
@@ -68,6 +72,11 @@ GdipMeasureString(Graphics *g, const u16 *text, int n, const Font *font, const R
     if (!g || !text || !font || !area || !out) return INVALID;
     const StringFormat *f = format ? format : &gdip_default_format;
     n = length_of(text, n);
+#ifdef _M_ARM64
+    if (font->family.face) {
+        return gp_private_text(NULL, &font->family, text, n, gdip_font_pixels(font, 96), area, f, out, fitted, lines);
+    }
+#endif
     uintptr_t dc = CreateCompatibleDC(0), gdi = dc ? gdip_gdi_font(font, g) : 0;
     uintptr_t old = gdi ? SelectObject(dc, gdi) : 0;
     if (old) {
@@ -106,6 +115,16 @@ GdipDrawString(Graphics *g, const u16 *text, int n, const Font *font, const Rect
     const StringFormat *f = format ? format : &gdip_default_format;
     n = length_of(text, n);
     if (!n || !(brush->argb >> 24) || g->private_target) return OK;
+#ifdef _M_ARM64
+    if (font->family.face) {
+        Path path;
+        gp_path_init(&path, FILL_WINDING);
+        int result = gp_private_text(&path, &font->family, text, n, gdip_font_pixels(font, 96), area, f, NULL, NULL, NULL);
+        if (!result && path.count) result = gp_fill_path(g, &path, brush);
+        gp_path_free(&path);
+        return result;
+    }
+#endif
     uintptr_t dc = 0, gdi = gdip_gdi_font(font, g);
     if (!gdi) return NO_MEMORY;
 #ifdef _M_IX86

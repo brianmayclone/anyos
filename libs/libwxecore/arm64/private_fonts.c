@@ -28,6 +28,7 @@ int GdipDeletePrivateFontCollection(Collection **slot) {
     Entry *e = (*slot)->first;
     while (e) {
         Entry *next = e->next;
+        wxe_face_drop(e->family.face);
         free(e);
         e = next;
     }
@@ -47,7 +48,7 @@ int GdipGetFontCollectionFamilyList(const Collection *c, int size, FontFamily **
     for (Entry *e = c->first; e && n < size; e = e->next) {
         int status = GdipCloneFontFamily(&e->family, list+n);
         if (status) {
-            while (n) free(list[--n]);
+            while (n) { --n; wxe_face_drop(list[n]->face); free(list[n]); }
             return status;
         }
         ++n;
@@ -122,6 +123,8 @@ int GdipPrivateAddMemoryFont(Collection *c, const void *data, int length) {
     if (find_family(c, f.name)) return OK;
     Entry *e = malloc(sizeof *e);
     if (!e) return NO_MEMORY;
+    f.face = wxe_face_new(data, size);
+    if (!f.face) { free(e); return NOT_TRUETYPE; }
     *e = (Entry){f, NULL};
     if (c->last) c->last->next = e;
     else c->first = e;

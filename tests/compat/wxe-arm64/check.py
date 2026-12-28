@@ -185,14 +185,19 @@ IMPORTS = {
         "kernel32.dll": {"CreateFileW", "ReadFile", "WriteFile", "CloseHandle", "ExitProcess", "DeleteFileW", "GetTempFileNameW", "GetTempPathW"},
         "gdi32.dll": set("""
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
+            CreateDCW GetDeviceCaps StartDocW StartPage EndPage AbortDoc EndDoc GetEnhMetaFileW CreateSolidBrush Rectangle
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
+            GdipGetPointCount GdipGetPathTypes GdipCloneFont
             GdipNewPrivateFontCollection GdipDeletePrivateFontCollection GdipPrivateAddFontFile
             GdipPrivateAddMemoryFont GdipGetFontCollectionFamilyCount GdipGetFontCollectionFamilyList
             GdipCreateFontFamilyFromName GdipGetFamilyName GdipGetEmHeight GdipGetCellAscent
             GdipGetCellDescent GdipGetLineSpacing
             GdipSaveImageToStream GdipLoadImageFromStream
             GdipCreateRegionRectI GdipCombineRegionRectI GdipSetClipRegion GdipDeleteRegion
+            GdipAddPathEllipseI GdipCreateRegionPath GdipCloneRegion GdipTranslateRegionI GdipFillRegion
+            GdipIsVisiblePathPointI GdipIsVisibleRegionPointI GdipIsVisibleRegionPoint
+            GdipIsVisibleRegionRectI GdipIsVisibleRegionRect GdipIsVisiblePointI GdipIsVisibleRectI
             GdipCreateImageAttributes GdipSetImageAttributesColorMatrix GdipDisposeImageAttributes
             GdipCreateMatrix GdipScaleMatrix GdipRotateMatrix GdipTranslateMatrix
             GdipSetWorldTransform GdipResetWorldTransform GdipDeleteMatrix
@@ -218,7 +223,7 @@ IMPORTS = {
             MultiByteToWideChar WideCharToMultiByte SetEndOfFile HeapAlloc GetProcessHeap SetFilePointerEx
             GetFileSizeEx FindResourceW Sleep FlushFileBuffers SizeofResource GetLastError ReadFile
             CloseHandle HeapFree CreateFileW HeapReAlloc WriteFile LoadResource""".split()),
-        "ntdll.dll": {"memcmp", "memcpy", "memset"},
+        "ntdll.dll": {"memcmp", "memcpy", "memmove", "memset"},
         "ucrtbase.dll": {"atan2", "cos", "calloc", "free", "malloc", "pow", "sin", "sqrt"},
         "gdi32.dll": set("""
             CreateEnhMetaFileW GetEnhMetaFileW SetEnhMetaFileBits

@@ -104,11 +104,17 @@ int WIN(GdipGetGenericFontFamilyMonospace, 4) GdipGetGenericFontFamilyMonospace(
 int WIN(GdipCloneFontFamily, 8) GdipCloneFontFamily(const FontFamily *family, FontFamily **out) {
     if (!family || !out) return INVALID;
     if (!(*out = malloc(sizeof **out))) return NO_MEMORY;
+#ifdef _M_ARM64
+    wxe_face_keep(family->face);
+#endif
     **out = *family;
     return OK;
 }
 int WIN(GdipDeleteFontFamily, 4) GdipDeleteFontFamily(FontFamily *family) {
     if (!family) return INVALID;
+#ifdef _M_ARM64
+    wxe_face_drop(family->face);
+#endif
     free(family);
     return OK;
 }
@@ -138,6 +144,9 @@ DESIGN_VALUE(GdipGetLineSpacing, spacing)
 // ---- Fonts
 static int font_new(const Font *font, Font **out) {
     if (!(*out = malloc(sizeof **out))) return NO_MEMORY;
+#ifdef _M_ARM64
+    wxe_face_keep(font->family.face);
+#endif
     **out = *font;
     return OK;
 }
@@ -179,6 +188,9 @@ int WIN(GdipCreateFontFromDC, 8) GdipCreateFontFromDC(uintptr_t dc, Font **out) 
 int WIN(GdipCloneFont, 8) GdipCloneFont(const Font *font, Font **out) { return font && out ? font_new(font, out) : INVALID; }
 int WIN(GdipDeleteFont, 4) GdipDeleteFont(Font *font) {
     if (!font) return INVALID;
+#ifdef _M_ARM64
+    wxe_face_drop(font->family.face);
+#endif
     free(font);
     return OK;
 }
