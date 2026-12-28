@@ -442,6 +442,11 @@ fn reported(tid: u32) -> Option<(u64, u64)> {
     })
 }
 
+/// Does the thread wait with an exception that a debugger has to answer?
+pub(super) fn reports(tid: u32) -> bool {
+    reported(tid).is_some()
+}
+
 /// Registers of a thread that waits with an exception. None for any other.
 pub(super) fn registers(tid: u32, fpu: &mut [u8; 512]) -> Option<Option<Regs>> {
     let (pd, at) = reported(tid)?;

@@ -26,17 +26,6 @@ static u32 count_thread(u32 thread, int on) {
 }
 u32 WIN(SuspendThread, 4) SuspendThread(u32 thread) { return count_thread(thread, 1); }
 u32 WIN(ResumeThread, 4) ResumeThread(u32 thread) { return count_thread(thread, 0); }
-// No kernel service reads or changes the registers of another thread.
-int WIN(GetThreadContext, 8) GetThreadContext(u32 thread, void *context) {
-    (void)thread;
-    (void)context;
-    return fail(NOT_IMPLEMENTED);
-}
-int WIN(SetThreadContext, 8) SetThreadContext(u32 thread, const void *context) {
-    (void)thread;
-    (void)context;
-    return fail(NOT_IMPLEMENTED);
-}
 int WIN(TerminateThread, 8) TerminateThread(u32 thread, u32 code) {
     (void)thread;
     (void)code;
