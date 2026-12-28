@@ -186,6 +186,9 @@ IMPORTS = {
             CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC PlayEnhMetaFile
             DeleteEnhMetaFile""".split()),
         "gdiplus.dll": set("""
+            GdipCreateMatrix GdipScaleMatrix GdipRotateMatrix GdipTranslateMatrix
+            GdipSetWorldTransform GdipResetWorldTransform GdipDeleteMatrix
+            GdipAddPathArcI GdipAddPathString GdipAddPathStringI
             GdipAddPathRectangleI GdipSetPathFillMode GdipCreateLineBrushFromRect
             GdipCreatePathGradientFromPath GdipSetPathGradientCenterColor
             GdipSetPixelOffsetMode GdipFlattenPath
