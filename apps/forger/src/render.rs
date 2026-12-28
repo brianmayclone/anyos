@@ -103,6 +103,8 @@ mod flesh;
 mod beasts;
 #[path = "render/dents.rs"]
 mod dents;
+#[path = "render/froth.rs"]
+mod froth;
 #[path = "render/wildlife.rs"]
 mod wildlife;
 #[path = "render/spray.rs"]
