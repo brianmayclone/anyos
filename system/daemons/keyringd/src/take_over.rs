@@ -26,13 +26,14 @@ pub trait Folders {
 }
 
 /// `only_one` tells whether no other app can own the old records. If there is
-/// one, it keeps them. False means that the disk gave an error: the app must
+/// one, nothing moves, now or later: nobody can tell whose they are, and the
+/// user enters the password again. False means that the disk gave an error: the app must
 /// not write anything yet, or its older records would never follow.
-pub fn take_over(disk: &mut impl Folders, from: &str, to: &str, only_one: impl FnOnce() -> bool) -> bool {
+pub fn take_over(disk: &mut impl Folders, from: &str, to: &str, only_one: impl FnOnce() -> Option<bool>) -> bool {
     match disk.there(to) {
         None => return false,
         Some(true) => {
-            finish(disk, from, to, only_one);
+            finish(disk, from, to);
             return true;
         }
         Some(false) => {}
@@ -40,6 +41,12 @@ pub fn take_over(disk: &mut impl Folders, from: &str, to: &str, only_one: impl F
     match disk.there(from) {
         None => return false,
         Some(false) => return true,
+        Some(true) => {}
+    }
+    match only_one() {
+        None => return false,
+        // The empty folder keeps this answer, also if the other app is removed.
+        Some(false) => return disk.make(to),
         Some(true) => {}
     }
     let part = format!("{to}{PART}");
@@ -63,7 +70,7 @@ pub fn take_over(disk: &mut impl Folders, from: &str, to: &str, only_one: impl F
         disk.remove_folder(&part);
         return false;
     }
-    finish(disk, from, to, only_one);
+    finish(disk, from, to);
     true
 }
 
@@ -77,17 +84,15 @@ fn copy_all(disk: &mut impl Folders, from: &str, part: &str) -> Option<bool> {
 }
 
 /// The new folder is complete. What fails here is done with the next request.
-fn finish(disk: &mut impl Folders, from: &str, to: &str, only_one: impl FnOnce() -> bool) {
+fn finish(disk: &mut impl Folders, from: &str, to: &str) {
     let mark = format!("{to}/{MARK}");
     if disk.there(&mark) != Some(true) {
         return;
     }
-    if only_one() {
-        let (Some(old), Some(new)) = (disk.records(from), disk.records(to)) else { return };
-        for record in old.iter().filter(|record| new.contains(record)) {
-            if !disk.remove(&format!("{from}/{record}")) {
-                return;
-            }
+    let (Some(old), Some(new)) = (disk.records(from), disk.records(to)) else { return };
+    for record in old.iter().filter(|record| new.contains(record)) {
+        if !disk.remove(&format!("{from}/{record}")) {
+            return;
         }
     }
     disk.remove(&mark);

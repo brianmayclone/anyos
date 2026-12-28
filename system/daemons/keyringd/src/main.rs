@@ -138,10 +138,11 @@ fn former_name(app: &str) -> Option<&str> {
 
 /// Whether exactly one installed app had this name for older versions. With a
 /// second one, nobody can tell whose records they are.
-fn only_one(former: &str) -> bool {
+/// `None` if the disk does not say.
+fn only_one(former: &str) -> Option<bool> {
     let meant = |name: &str| safe(name) == former;
-    if anyos_std::fs::lstat_result(&format!("/System/bin/{former}"), &mut [0; 7]).is_ok() { return false; }
-    let Ok(places) = anyos_std::fs::read_dir("/Applications") else { return false };
+    if anyos_std::fs::lstat_result(&format!("/System/bin/{former}"), &mut [0; 7]).is_ok() { return Some(false); }
+    let places = anyos_std::fs::read_dir("/Applications").ok()?;
     let mut apps = Vec::new();
     for entry in places {
         let path = format!("/Applications/{}", entry.name);
@@ -149,7 +150,7 @@ fn only_one(former: &str) -> bool {
             apps.push(path);
         } else if entry.is_dir() {
             // A folder with applications, such as Management
-            let Ok(inside) = anyos_std::fs::read_dir(&path) else { return false };
+            let inside = anyos_std::fs::read_dir(&path).ok()?;
             apps.extend(inside.filter(|e| e.name.ends_with(".app")).map(|e| format!("{path}/{}", e.name)));
         }
     }
@@ -159,7 +160,7 @@ fn only_one(former: &str) -> bool {
         let folder = app.rsplit('/').next().and_then(|name| name.strip_suffix(".app"));
         id.or(folder).is_some_and(meant)
     });
-    same.count() == 1
+    Some(same.count() == 1)
 }
 
 /// Who sent a request. The kernel checked that the sender told its own number.

@@ -109,26 +109,42 @@ impl Folders for Disk {
     }
 }
 
-fn complete(disk: &Disk, old: &[&str]) {
+/// The app with the same former name keeps all of it, the new one gets nothing.
+fn untouched(disk: &Disk) {
+    assert_eq!(disk.secrets(OLD), ["one", "two", "damaged", "four"]);
+    assert!(disk.secrets(NEW).is_empty());
+}
+
+fn complete(disk: &Disk) {
     assert_eq!(disk.secrets(NEW), ["one", "two", "four"]);
-    assert_eq!(disk.secrets(OLD), old);
+    assert_eq!(disk.secrets(OLD), ["damaged"]);
     assert!(disk.all.keys().all(|path| !path.contains("/.") && !path.contains(".new")), "nothing is left over: {:?}", disk.all);
 }
 
 #[test]
 fn moves_everything_that_can_be_read() {
     let mut disk = Disk::new();
-    assert!(take_over(&mut disk, OLD, NEW, || true));
-    complete(&disk, &["damaged"]);
+    assert!(take_over(&mut disk, OLD, NEW, || Some(true)));
+    complete(&disk);
 }
 
 #[test]
 fn leaves_the_records_of_another_app() {
     let mut disk = Disk::new();
-    assert!(take_over(&mut disk, OLD, NEW, || false));
-    complete(&disk, &["one", "two", "damaged", "four"]);
-    // It is asked only once: what the other app stores later is its own.
+    assert!(take_over(&mut disk, OLD, NEW, || Some(false)));
+    untouched(&disk);
+    // It is asked only once, also if the other app is gone later.
     assert!(take_over(&mut disk, OLD, NEW, || panic!()));
+    untouched(&disk);
+}
+
+#[test]
+fn waits_until_the_disk_tells_which_apps_there_are() {
+    let mut disk = Disk::new();
+    assert!(!take_over(&mut disk, OLD, NEW, || None));
+    untouched(&disk);
+    assert!(take_over(&mut disk, OLD, NEW, || Some(true)));
+    complete(&disk);
 }
 
 #[test]
@@ -138,22 +154,32 @@ fn every_step_can_be_the_last() {
             let mut steps = 0;
             loop {
                 let mut disk = Disk { left: Some(steps), power, ..Disk::new() };
-                let done = take_over(&mut disk, OLD, NEW, || only_one);
+                let done = take_over(&mut disk, OLD, NEW, || Some(only_one));
                 let reached = disk.left.is_none();
                 let mut disk = disk.healthy();
+                if !only_one {
+                    untouched(&disk);
+                    assert!(take_over(&mut disk, OLD, NEW, || Some(false)));
+                    untouched(&disk);
+                    if !reached {
+                        break;
+                    }
+                    steps += 1;
+                    continue;
+                }
                 for secret in ["one", "two", "four"] {
                     assert!(disk.secrets(OLD).contains(&secret) || disk.secrets(NEW).contains(&secret), "step {steps} loses {secret}");
                 }
                 assert!(disk.secrets(NEW).is_empty() || disk.secrets(NEW).len() == 3, "step {steps} shows a part");
                 assert!(!done || disk.secrets(NEW).len() == 3, "step {steps} is no success");
-                assert!(take_over(&mut disk, OLD, NEW, || only_one));
-                complete(&disk, if only_one { &["damaged"] } else { &["one", "two", "damaged", "four"] });
+                assert!(take_over(&mut disk, OLD, NEW, || Some(only_one)));
+                complete(&disk);
                 if !reached {
                     break;
                 }
                 steps += 1;
             }
-            assert!(steps > 10);
+            assert!(steps > if only_one { 10 } else { 2 });
         }
     }
 }
@@ -164,12 +190,12 @@ fn a_half_folder_is_thrown_away() {
     for first in 4..9 {
         for second in 0..12 {
             let mut disk = Disk { left: Some(first), power: true, ..Disk::new() };
-            take_over(&mut disk, OLD, NEW, || true);
+            take_over(&mut disk, OLD, NEW, || Some(true));
             let mut disk = Disk { left: Some(second), ..disk.healthy() };
-            take_over(&mut disk, OLD, NEW, || true);
+            take_over(&mut disk, OLD, NEW, || Some(true));
             let mut disk = disk.healthy();
-            assert!(take_over(&mut disk, OLD, NEW, || true));
-            complete(&disk, &["damaged"]);
+            assert!(take_over(&mut disk, OLD, NEW, || Some(true)));
+            complete(&disk);
         }
     }
 }
@@ -177,10 +203,10 @@ fn a_half_folder_is_thrown_away() {
 #[test]
 fn nothing_to_move() {
     let mut disk = Disk::default();
-    assert!(take_over(&mut disk, OLD, NEW, || true) && disk.all.is_empty());
+    assert!(take_over(&mut disk, OLD, NEW, || Some(true)) && disk.all.is_empty());
     disk.all.insert(format!("{OLD}/"), String::new());
     disk.all.insert(format!("{OLD}/63"), "damaged".into());
-    assert!(take_over(&mut disk, OLD, NEW, || true));
+    assert!(take_over(&mut disk, OLD, NEW, || Some(true)));
     assert_eq!(disk.secrets(NEW).len(), 0);
     assert!(!disk.all.contains_key(&format!("{NEW}/")) && disk.all.len() == 2);
 }

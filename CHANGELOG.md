@@ -34,6 +34,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **A Windows service that crashes starts again** if its settings ask for that, after the pause they name. After the first installation of such a service this works from the next restart of anyOS.
 - **`wxe schtasks` in the Terminal understands Windows paths with a backslash.**
 - **A deleted file with a long name does not come back damaged after a power failure.** Before, half of its name could remain. Parts of deleted names can now stay in the folder instead. They do no harm, but a check of the disk on Linux (`fsck.exfat`) can report them as `unknown entry type 0xc1`.
+- **Apps whose name contains spaces or other special characters keep their passwords.** They move to a safer place when the app is started for the first time. If two installed apps have almost the same name, such as "My App" and "My_App", nobody can tell whose password it is. Then the app asks for it once more.
 
 ## 0.5.7570 (2026-12-28)
 
