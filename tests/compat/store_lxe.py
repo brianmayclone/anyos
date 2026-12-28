@@ -151,7 +151,7 @@ def main():
                 guest.enter("app store")
                 guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
                 time.sleep(1)
-                guest.key("ret")
+                guest.allow()
                 guest.wait(rb"first_present tid=.*size=964x\d+")
                 time.sleep(1)
                 if args.package == "xboard":
@@ -171,7 +171,7 @@ def main():
                     click(*action)
                     guest.wait(rb"PERM_NEEDED for '/Applications/[Xx][Bb]oard.app'")
                     time.sleep(.8)
-                    guest.key("ret")
+                    guest.allow()
                     guest.wait(rb"execve: .*linux='/usr/games/xboard'")
                     guest.wait(rb"execve: .*linux='/usr/games/fairymax'")
                     time.sleep(5)
@@ -218,7 +218,7 @@ def main():
                     # The question may open seconds later on a busy host.
                     guest.wait(rb"first_present tid=\d+ win=\d+ size=400x\d+", 60)
                     time.sleep(.8)
-                    guest.key("ret")
+                    guest.allow()
                     guest.wait(rb"execve: .*linux='/usr/bin/" + package, 120)
                     guest.wait(rb"first_present tid=\d+ win=\d+ size=", 120)
                     for shot in range(3):
@@ -309,7 +309,7 @@ def main():
                 if args.package == "claude-code":
                     guest.wait(rb"PERM_NEEDED for '/Applications/Claude Code.app'")
                     time.sleep(.8)
-                    guest.key("ret")
+                    guest.allow()
                     started = guest.wait(rb"execve: .*linux='/usr/bin/claude'|home directory unavailable", 60)
                     check(b"unavailable" not in started, "no private home folder")
                     time.sleep(20)
@@ -321,14 +321,14 @@ def main():
                 if args.package == "code":
                     guest.wait(rb"PERM_NEEDED for '/Applications/Visual Studio Code.app'")
                     time.sleep(.8)
-                    guest.key("ret")
+                    guest.allow()
                     guest.wait(rb"execve: .*linux='/usr/share/code/code'", 180)
                     guest.wait(rb"first_present tid=\d+ win=\d+ size=1024x669", 180)
                     wait_for_code(guest)
                     return
                 guest.wait(rb"PERM_NEEDED for '/Applications/Screen Magnifier.app'")
                 time.sleep(.8)
-                guest.key("ret")
+                guest.allow()
                 guest.wait(rb"execve: .*linux='/usr/bin/xzoom'")
                 guest.wait(rb"first_present tid=.*size=320x240")
                 guest.screenshot("launched")

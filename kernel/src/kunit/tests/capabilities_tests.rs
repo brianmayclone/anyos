@@ -48,6 +48,15 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_decision_file,
         },
         TestCase {
+            name: "app_identifier",
+            run: crate::task::app_id::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "mac_program_place",
+            run: crate::task::loader::test_mac_program,
+        },
+        TestCase {
             name: "cap_default_subset",
             run: test_cap_default,
         },

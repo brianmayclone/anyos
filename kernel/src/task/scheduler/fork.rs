@@ -22,6 +22,7 @@ pub struct ForkSnapshot {
     pub user_gs_base: u64,
     pub capabilities: crate::task::capabilities::CapSet,
     pub app_id: [u8; 64],
+    pub origin: Option<alloc::sync::Arc<str>>,
     pub system_image: u32,
     pub uid: u16,
     pub gid: u16,
@@ -69,6 +70,7 @@ pub fn current_thread_fork_snapshot() -> Option<ForkSnapshot> {
         user_gs_base: thread.user_gs_base,
         capabilities: thread.capabilities,
         app_id: thread.app_id,
+        origin: thread.origin.clone(),
         // The child goes on with the same code. Programs of other systems never
         // act for the tool that started them.
         system_image: if thread.abi == crate::task::abi::AbiPersonality::AnyOs { thread.system_image } else { 0 },

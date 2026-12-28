@@ -7,10 +7,10 @@ use crate::camera::Camera;
 use crate::microphone::Microphone;
 use crate::nearby::{self, Nearby};
 use crate::running::Running;
-use anyos_std::i18n::t;
+use anyos_std::{audio::Asker, i18n::t};
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
-use anyos_std::{format, fs, println, process, sys, String, Vec};
-use core::sync::atomic::{AtomicBool, Ordering};
+use anyos_std::{format, fs, println, process, sys, Box, String, Vec};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use libanyui_client::{self as ui, dpi};
 
 mod awake;
@@ -314,6 +314,16 @@ fn notice_of(file: &str) -> Option<u32> {
     file.strip_prefix(NOTICE)?.parse().ok()
 }
 
+/// Name and package of the only app of this process. It is written once, before
+/// the app starts, and stays until the end.
+static ASKER: AtomicPtr<String> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Whom the user is asked about when the app wants to record something.
+pub fn asker() -> Asker<'static> {
+    // SAFETY: null, or from the leaked box in `run`, which nobody changes.
+    unsafe { ASKER.load(Ordering::Acquire).as_ref() }.map_or(Asker::Myself, |text| Asker::Named(text))
+}
+
 /// Show an app until it ends. The package was verified by the caller. `icon`
 /// is an .ico file for the time until the app shows its own picture. The app
 /// starts with the document `file`, if there is one, or with the files after
@@ -380,6 +390,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     if tid == 0 || tid == u32::MAX {
         return Err(crate::apps::NO_RUNTIME.into());
     }
+    ASKER.store(Box::into_raw(Box::new(format!("{title}\n{package}"))), Ordering::Release);
     unsafe {
         APP = Some(State {
             window,

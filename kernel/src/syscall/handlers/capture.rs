@@ -7,7 +7,7 @@
 //! indicator. A video with sound therefore asks twice.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
 use crate::drivers::usb::{guest, xhci::microphone};
-use crate::task::{abi::AbiPersonality, scheduler};
+use crate::task::scheduler;
 use alloc::vec::Vec;
 use crate::{drivers::audio::{hda::input, mixer}, sync::spinlock::Spinlock};
 
@@ -17,6 +17,8 @@ use crate::drivers::usb::xhci::camera;
 #[path = "capture/synthetic.rs"]
 mod camera;
 
+#[path = "capture/asker.rs"]
+pub(crate) mod asker;
 #[path = "capture/linux.rs"]
 pub(crate) mod linux;
 #[path = "capture/screen.rs"]
@@ -31,7 +33,7 @@ struct Identity {
 struct Request {
     owner: Identity,
     id: u32,
-    name: [u8; 32],
+    asker: asker::Asker,
     active: bool,
     updated: u32,
     camera: Option<camera::Device>,
@@ -54,6 +56,9 @@ const SCREEN: usize = 2;
 /// What all programs play together
 const SOUND: usize = 3;
 const PLACES: [usize; 4] = [MICROPHONE, CAMERA, SCREEN, SOUND];
+
+/// Number, thread, name and place of a request, for the monitor
+const ANSWER: usize = 8 + asker::NAME + asker::PLACE;
 
 const SOUND_ASK: u32 = 29;
 const SOUND_READ: u32 = 30;
@@ -216,13 +221,10 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         tid: scheduler::current_tid(),
         pd: scheduler::current_thread_page_directory()?.as_u64(),
     };
-    let name = if matches!(cmd, 11 | 18 | screen::ASK | SOUND_ASK) {
-        match scheduler::current_thread_abi() {
-            AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386 => scheduler::process_leader_name(),
-            _ => scheduler::current_thread_name(),
-        }
+    let asker = if matches!(cmd, 11 | 18 | screen::ASK | SOUND_ASK) {
+        Some(asker::Asker::current(arg, value)?)
     } else {
-        [0; 32]
+        None
     };
     let selected_mic = if cmd == 11 && !input::available() {
         Some(microphone::select()?)
@@ -295,7 +297,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         state.requests[place] = Some(Request {
             owner: caller,
             id,
-            name,
+            asker: asker?,
             active: false,
             updated: now,
             camera: selected,
@@ -383,13 +385,14 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             Some(0)
         }
         14 if caller == broker => {
-            let mut buf = [0; 40];
+            let mut buf = [0; ANSWER];
             buf[..4].copy_from_slice(&r.id.to_le_bytes());
             buf[4..8].copy_from_slice(&r.owner.tid.to_le_bytes());
-            buf[8..].copy_from_slice(&r.name);
+            let (name, place_of) = buf[8..].split_at_mut(asker::NAME);
+            r.asker.fill(name, place_of);
             let mode = 1 + u32::from(r.active) + 2 * place as u32;
             drop(state);
-            copy_to_user_bytes(arg, &buf, 40).then_some(mode)
+            copy_to_user_bytes(arg, &buf, ANSWER).then_some(mode)
         }
         15 if caller == broker => {
             if value == 0 {
@@ -524,7 +527,7 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     let grant = || {
         let mut state = lock();
         state.requests[SCREEN] = Some(Request {
-            owner, id: ID, name: [0; 32], active: true, updated: 0, camera: None, visible: true,
+            owner, id: ID, asker: asker::Asker { name: Default::default(), place: Default::default() }, active: true, updated: 0, camera: None, visible: true,
             stream: None, microphone: None, recording: None,
         });
         state

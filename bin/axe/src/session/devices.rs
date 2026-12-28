@@ -11,7 +11,7 @@ pub(super) fn listen() {
     let mut sound = [0; 4096];
     while app().output.len() < 65536 {
         let a = app();
-        match a.microphone.poll(&a.name, &mut sound) {
+        match a.microphone.poll(&mut sound) {
             Some(News::Sound(n)) => {
                 send(event::SOUND, n as i32, 0, 0, 0);
                 a.output.extend_from_slice(&sound[..n]);
@@ -33,7 +33,7 @@ pub(super) fn watch() {
     if a.output.len() >= 65536 {
         return;
     }
-    a.camera.poll(&a.name, |news| match news {
+    a.camera.poll(|news| match news {
         camera::News::Picture { data, format, width, height } => {
             send(event::PICTURE, data.len() as i32, format as i32, width as i32, height as i32);
             app().output.extend_from_slice(data);

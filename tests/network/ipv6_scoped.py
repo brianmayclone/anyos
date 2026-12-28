@@ -90,7 +90,7 @@ def main():
                 launched=guest.wait(rb"PERM_NEEDED for |spawn: '/Applications/anysonar.app' -> T(\d+) ")
                 if b'PERM_NEEDED for ' in launched:
                     guest.wait(rb'\[permdialog\] entering event loop',12)
-                    time.sleep(.7);guest.key('ret')
+                    time.sleep(.7);guest.allow()
                     launched=guest.wait(rb"spawn: '/Applications/anysonar.app' -> T(\d+) ")
                 tid=re.search(rb'-> T(\d+) ',launched)[1]
                 guest.wait(rb'first_present tid='+tid+rb'\b|win=\d+ size=984x\d+',20)

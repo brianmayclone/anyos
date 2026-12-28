@@ -1059,9 +1059,10 @@ fn activate_instance(tid: u32) {
 }
 
 fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, kind: Stdio) -> u32 {
-    let Some(owned_path) = read_user_str_safe(path_ptr).map(String::from) else { return u32::MAX; };
-    let clean = crate::fs::path::of_program(&owned_path);
-    let path = &*clean;
+    // The question about an app and its start have to mean the same place.
+    let Some(owned_path) = read_user_str_safe(path_ptr)
+        .map(|path| crate::task::app_id::real_path(&crate::fs::path::of_program(path))) else { return u32::MAX; };
+    let path = owned_path.as_str();
     let args = if args_ptr != 0 {
         unsafe { read_user_str(args_ptr) }
     } else {
@@ -1125,7 +1126,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 && !live_cd
             {
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = config.id.as_deref().unwrap_or(name);
+                let app_id = &config.app_id(path);
 
                 use crate::task::capabilities::Decision;
                 let decision = crate::task::permissions::read_decision(uid, app_id);
@@ -1134,7 +1135,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 let can_ask = super::is_sessionhost(crate::task::scheduler::current_tid());
                 if decision.map_or(true, |d| can_ask && d.leaves_open(declared)) {
                     // Not asked about everything yet — store pending info and return PERM_NEEDED
-                    let app_name = config.name.as_deref().unwrap_or(name);
+                    let app_name = config.name.as_deref().unwrap_or(app_id);
                     // An earlier decision follows: what it grants and what was asked.
                     let caps_hex = match decision {
                         Some(Decision { granted, asked: Some(asked) }) => {
@@ -1161,7 +1162,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             {
                 // Only auto-granted caps — auto-create empty permission file
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = config.id.as_deref().unwrap_or(name);
+                let app_id = &config.app_id(path);
                 if crate::task::permissions::read_stored_perms(uid, app_id).is_none() {
                     crate::task::permissions::write_stored_perms(uid, app_id, 0, 0);
                 }
@@ -1533,6 +1534,9 @@ pub(crate) fn sys_fork_scoped(
     scheduler::set_thread_capabilities(child_tid, snap.capabilities);
     scheduler::set_system_image(child_tid, snap.system_image);
     scheduler::set_thread_app_id(child_tid, core::str::from_utf8(&snap.app_id[..snap.app_id.iter().position(|b| *b == 0).unwrap_or(snap.app_id.len())]).unwrap_or(""));
+    if let Some(origin) = &snap.origin {
+        scheduler::set_thread_origin(child_tid, origin.clone());
+    }
     scheduler::set_thread_identity(child_tid, snap.uid, snap.gid);
     scheduler::set_process_linux_ids(
         child_tid,
@@ -1726,6 +1730,9 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     scheduler::set_thread_capabilities(child_tid, snap.capabilities);
     scheduler::set_system_image(child_tid, snap.system_image);
     scheduler::set_thread_app_id(child_tid, core::str::from_utf8(&snap.app_id[..snap.app_id.iter().position(|b| *b == 0).unwrap_or(snap.app_id.len())]).unwrap_or(""));
+    if let Some(origin) = &snap.origin {
+        scheduler::set_thread_origin(child_tid, origin.clone());
+    }
     scheduler::set_thread_identity(child_tid, snap.uid, snap.gid);
     scheduler::set_process_linux_ids(
         child_tid,

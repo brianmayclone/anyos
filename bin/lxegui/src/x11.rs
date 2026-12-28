@@ -2387,7 +2387,7 @@ impl Display {
             73 if b.len() >= 8 && id(b, 4) == ROOT => {
                 let mut picture = Vec::new();
                 record::image(
-                    fd, SEQUENCE.load(Ordering::Relaxed), b, self.desktop.screen, &self.application, &mut picture,
+                    fd, SEQUENCE.load(Ordering::Relaxed), b, self.desktop.screen, &self.program, &mut picture,
                 );
                 send(fd, &picture)?;
             }
@@ -2540,7 +2540,7 @@ fn shared_memory(
     };
     if root {
         let d = &mut *displays[0];
-        record::image(fd, seq, &core, d.desktop.screen, &d.application, picture);
+        record::image(fd, seq, &core, d.desktop.screen, &d.program, picture);
     } else {
         let d = &mut *displays[owner.ok_or("missing drawable")?];
         d.shared.pull(id(b, 4), &mut d.tree);

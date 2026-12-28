@@ -118,7 +118,7 @@ def cold_restart(args, disk, socket):
                 guest.wait(rb"PERM_NEEDED for '.*/Applications/2FAS Auth.app'", 25)
                 time.sleep(2)
                 guest.screenshot("permission")
-                guest.key("ret")
+                guest.allow()
         else:
             guest.enter("axe open com.twofasapp")
         guest.wait(rb"AXE_WINDOW_READY", 90)

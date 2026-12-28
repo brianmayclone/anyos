@@ -75,6 +75,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   around one of the search results, and disabled arrows were black.
 - Surf: borders without a colour of their own have the colour of the text, for
   example on buttons. Lines and borders with depth have the right shades.
+- **Apps whose name contains spaces or other special characters keep their passwords.** They move to a safer place when the app is started for the first time. If two installed apps have almost the same name, such as "My App" and "My_App", nobody can tell whose password it is. Then the app asks for it once more.
 
 ## 0.5.7570 (2026-12-28)
 

@@ -46,3 +46,53 @@ pub(crate) fn spawn_mac(
         Err("MXE: x86-64 required")
     }
 }
+
+/// Where the program is that the host of macOS programs loads with these
+/// arguments, `HOST [--argv0 NAME] PROGRAM ...`. The host gets the path without
+/// links, so it cannot load another file than the one that is meant here. The
+/// program still sees the name that it was started with.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn mac_program(argv: &mut Vec<String>, envp: &[String]) -> String {
+    let mut cwd = [0u8; 512];
+    let len = crate::task::scheduler::current_thread_cwd(&mut cwd);
+    mac_program_in(core::str::from_utf8(&cwd[..len]).unwrap_or("/"), argv, envp)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn mac_program_in(cwd: &str, argv: &mut Vec<String>, envp: &[String]) -> String {
+    const NAMED: &str = "--argv0";
+    if argv.len() < 2 {
+        return MXE_HOST.into(); // it only says how to use it
+    }
+    if argv[1] != NAMED || argv.len() < 4 {
+        let name = argv[1].clone();
+        argv.splice(1..1, [NAMED.into(), name]);
+    }
+    let whole = |path: &str| if path.starts_with('/') { path.into() } else { alloc::format!("{cwd}/{path}") };
+    argv[3] = crate::task::app_id::real_path(&whole(&argv[3]));
+    // With other libraries it is not the program that decides what happens.
+    let libraries = envp.iter().find_map(|e| e.strip_prefix("MXE_ROOT="));
+    libraries.map_or_else(|| argv[3].clone(), |folder| crate::task::app_id::real_path(&whole(folder)))
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "kunit"))]
+pub(crate) fn test_mac_program(ctx: &mut crate::kunit::TestContext) {
+    let (good, own) = ("/Applications/Good.app/Contents/MacOS/Good", "/Users/a/tool");
+    for (words, env, place, last) in [
+        (&["h", good, "x"][..], "", good, good),
+        (&["h", "--argv0", good, own, "x"], "", own, own),
+        (&["h", "--argv0", good], "", "/Users/a/--argv0", "/Users/a/--argv0"),
+        (&["h", "--argv0"], "", "/Users/a/--argv0", "/Users/a/--argv0"),
+        (&["h", "tool"], "", own, own),
+        (&["h", "../a/./tool"], "", own, own),
+        (&["h", good], "MXE_ROOT=/Users/a/lib", "/Users/a/lib", good),
+        (&["h", good], "MXE_ROOT=lib", "/Users/a/lib", good),
+        (&["h", good], "MXE_ROOT=", "/Users/a", good),
+    ] {
+        let mut argv: Vec<String> = words.iter().map(|w| (*w).into()).collect();
+        let found = mac_program_in("/Users/a", &mut argv, &[env.into()]);
+        ctx.expect_true(found == place && argv[1] == "--argv0" && argv[3] == last, "the file that the host loads");
+    }
+    let mut argv = alloc::vec!["h".into()];
+    ctx.expect_true(mac_program_in("/", &mut argv, &[]) == MXE_HOST && argv.len() == 1, "nothing to load");
+}

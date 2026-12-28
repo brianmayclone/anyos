@@ -24,6 +24,8 @@ mod linux;
 pub(crate) use linux::spawn_android;
 mod macos;
 pub(crate) use macos::{spawn_mac, MXE_HOST};
+#[cfg(all(target_arch = "x86_64", feature = "kunit"))]
+pub(crate) use macos::test_mac_program;
 mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{
@@ -1167,6 +1169,10 @@ fn load_and_run_with_args_abi_stdio(
         return linux::load_and_run_with_args_stdio(path, name, args, stdio);
     }
 
+    // From here on, what is loaded, what belongs to it and the identifier all
+    // come from one place. A link could lead elsewhere between two of them.
+    let path = &*super::app_id::real_path(path);
+
     // .app bundle resolution
     let resolved_path: alloc::string::String;
     let bundle_cwd: Option<alloc::string::String>;
@@ -1226,15 +1232,7 @@ fn load_and_run_with_args_abi_stdio(
         };
 
         // Extract app_id for permission lookup (id field from Info.conf, or folder name)
-        bundle_app_id = if let Some(ref cfg) = config {
-            if let Some(ref id) = cfg.id {
-                Some(id.clone())
-            } else {
-                Some(alloc::string::String::from(name))
-            }
-        } else {
-            Some(alloc::string::String::from(name))
-        };
+        bundle_app_id = Some(super::app_id::of(path, config.as_ref().and_then(|cfg| cfg.id.as_deref())));
 
         resolved_path.as_str()
     } else {
@@ -1476,8 +1474,9 @@ fn load_and_run_with_args_abi_stdio(
     };
     let caps = if account.is_some() { crate::task::users::driver_visit::capabilities(caps) } else { caps };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
-    let immutable_app_id = bundle_app_id.as_deref().unwrap_or(name);
-    crate::task::scheduler::set_thread_app_id(tid, immutable_app_id);
+    let immutable_app_id = bundle_app_id.unwrap_or_else(|| super::app_id::of(path, None));
+    crate::task::scheduler::set_thread_app_id(tid, &immutable_app_id);
+    crate::task::scheduler::set_thread_origin(tid, path.into());
     let image = crate::fs::vfs::system_image(load_path);
     crate::task::scheduler::set_system_image(tid, image);
 

@@ -31,6 +31,18 @@ pub(crate) fn name(path: &str) -> Result<String, FsError> {
     resolve(path, false)
 }
 
+/// How much of `path` names the root that absolute links there start at: that
+/// of the Linux programs, or of the volume. No link leads above it.
+pub(crate) fn link_root(path: &str) -> usize {
+    if below(path, LINUX) {
+        return LINUX.len();
+    }
+    if !matches!(tmpfs::route(path), tmpfs::Route::Native) {
+        return 0;
+    }
+    vfs_lock().as_ref().and_then(|vfs| links::volume(vfs, path)).map_or(0, |(mount, _)| mount.len())
+}
+
 fn resolve(path: &str, last: bool) -> Result<String, FsError> {
     let unchanged = || Ok(String::from(path));
     if scheduler::current_thread_abi() != AbiPersonality::AnyOs || !matches!(tmpfs::route(path), tmpfs::Route::Native) {
@@ -173,4 +185,6 @@ pub(super) fn areas() -> bool {
         && area("/Users/a").is_none()
         && ["/dev/null", "/Volumes/a", "/proc", "/MNT/a"].iter().all(|place| elsewhere(place))
         && !elsewhere("/device/a")
+        && link_root("/System/var/lxe/rootfs/usr/bin/x") == LINUX.len()
+        && link_root("/System/var/lxe/rootfs2/x") == 0
 }

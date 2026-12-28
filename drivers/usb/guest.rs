@@ -460,7 +460,7 @@ fn ask(number: u64) -> Option<u32> {
         return None;
     }
     let owner = scheduler::current_tid();
-    let machine = scheduler::current_thread_name();
+    let machine = crate::syscall::handlers::capture::asker::short();
     let mut lending = LENDING.lock();
     let open = |s: &Session| s.owner == owner && s.state == State::Asked;
     let now = get_ticks();

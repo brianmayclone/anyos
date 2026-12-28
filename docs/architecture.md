@@ -1225,7 +1225,7 @@ anyOS enforces a runtime permission system similar to macOS/Android for `.app` b
 - **Sensitive capabilities** (require user consent): Filesystem, Network, Audio, Display, Device, Process, System, Hypervisor, Print, Compositor
 - **Auto-granted capabilities** (infrastructure, no prompt): DLL, Thread, SHM, Event, Pipe
 - **Other capabilities**: Manage_Perms, Debug and Camera. Camera only allows a program to ask: the desktop asks the user each time
-- **Permission storage**: `/System/users/perm/{uid}/{app_id}` files containing `granted=0x{hex}`
+- **Permission storage**: `/System/users/perm/{uid}/{app_id}` files containing `granted=0x{hex}`. In `/Applications` and `/System` the app is known by the `id` of its `Info.conf`, anywhere else by the path of its bundle. The keyring keeps passwords under the same identifier, see `kernel/src/task/app_id.rs`
 
 **First-launch flow:**
 

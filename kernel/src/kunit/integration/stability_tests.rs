@@ -109,6 +109,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "capture_asker",
+            run: crate::syscall::handlers::capture::asker::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "recordings_wait_for_the_device_without_a_lock",
             run: crate::syscall::handlers::capture::test,
         },

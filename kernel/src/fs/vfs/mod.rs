@@ -10,7 +10,8 @@ pub(crate) mod protected;
 pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
-pub(crate) use protected::{shared_library, system_image, RDPD, SCREENSHOT, VNCD};
+pub(crate) use protected::{fixed_place, shared_library, system_image, RDPD, SCREENSHOT, VNCD};
+pub(crate) use protected::{AXE_HOST, LXEGUI, MXE_HOST_TOOL};
 pub(crate) use protected::{DOCK, DRIVER_ASSISTANCE, NOTIFYD, SESSIONHOST, VDAGENT};
 mod mounts;
 pub(crate) mod nameless;
@@ -36,6 +37,7 @@ mod unplug;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod follow;
+pub(crate) use follow::link_root;
 pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;

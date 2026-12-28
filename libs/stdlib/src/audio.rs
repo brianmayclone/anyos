@@ -247,10 +247,38 @@ fn convert_wav(wav: &WavInfo) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// For whom a program asks the user. The question names the file that runs, so
+/// a program cannot choose what it says. Only the hosts of programs of other
+/// systems can ask for one of those, for everybody else this changes nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Asker<'a> {
+    Myself,
+    /// The process of a macOS program
+    Process(u32),
+    /// The path of a Linux program inside of Linux, or name and package of an
+    /// Android app with a line break between them
+    Named(&'a str),
+}
+
+impl Asker<'_> {
+    pub(crate) fn words(self) -> (u64, u64) {
+        match self {
+            Asker::Myself => (0, 0),
+            Asker::Process(tid) => (tid as u64, 0),
+            Asker::Named(text) => (text.as_ptr() as u64, text.len() as u64),
+        }
+    }
+}
+
 /// Ask for a single recording session on the calling thread. The desktop
 /// user must allow it before the first samples are available.
 pub fn request_capture() -> bool {
-    syscall2(SYS_AUDIO_CTL, 11, 0) == 0
+    request_capture_for(Asker::Myself)
+}
+
+pub fn request_capture_for(asker: Asker) -> bool {
+    let (text, length) = asker.words();
+    syscall3(SYS_AUDIO_CTL, 11, text, length) == 0
 }
 
 /// PCM S16LE stereo, 48 kHz. Pending consent or an empty ring returns
@@ -275,10 +303,14 @@ pub enum Recorded {
     Unavailable,
 }
 
-/// Record on this thread, whose name the desktop shows when it asks the user.
+/// Record on this thread. The desktop asks the user and names this program.
 /// `heard` gets PCM S16LE stereo, 48 kHz, once the user has allowed it.
-pub fn record(wanted: impl Fn() -> bool, mut heard: impl FnMut(&[u8])) -> Recorded {
-    if !request_capture() {
+pub fn record(wanted: impl Fn() -> bool, heard: impl FnMut(&[u8])) -> Recorded {
+    record_for(Asker::Myself, wanted, heard)
+}
+
+pub fn record_for(asker: Asker, wanted: impl Fn() -> bool, mut heard: impl FnMut(&[u8])) -> Recorded {
+    if !request_capture_for(asker) {
         return Recorded::Unavailable;
     }
     let mut sound = [0; 4096];
@@ -300,6 +332,8 @@ pub struct CaptureRequest {
     pub id: u32,
     pub tid: u32,
     pub name: [u8; 32],
+    /// Where the program is, empty for what administrators have installed
+    pub place: [u8; 88],
     pub active: bool,
     pub source: CaptureSource,
 }
@@ -316,7 +350,7 @@ pub enum CaptureSource {
 pub fn capture_requests() -> [Option<CaptureRequest>; 4] {
     use CaptureSource::*;
     [(40, Microphone), (41, Camera), (42, Screen), (43, Sound)].map(|(place, source)| {
-        let mut b = [0u8; 40];
+        let mut b = [0u8; 128];
         let status = syscall3(SYS_AUDIO_CTL, 14, b.as_mut_ptr() as u64, place);
         if !(1..=8).contains(&status) {
             return None;
@@ -324,7 +358,8 @@ pub fn capture_requests() -> [Option<CaptureRequest>; 4] {
         Some(CaptureRequest {
             id: u32::from_le_bytes(b[0..4].try_into().ok()?),
             tid: u32::from_le_bytes(b[4..8].try_into().ok()?),
-            name: b[8..].try_into().ok()?,
+            name: b[8..40].try_into().ok()?,
+            place: b[40..].try_into().ok()?,
             active: status % 2 == 0,
             source,
         })

@@ -249,6 +249,7 @@ pub struct Child {
 | `screen_record::request` | `fn request() -> bool` | Ask the user for a recording of the screen. |
 | `screen_record::read` | `fn read(out: &mut [u32]) -> Option<Picture>` | The current picture: `Waiting`, `Ready` or `TooSmall`. None once it was refused or ended. |
 | `screen_record::stop` | `fn stop()` | End the recording. |
+| `screen_record::request_for` | `fn request_for(asker: audio::Asker) -> bool` | Like `request`, for a program of another system. Only its host can do that: `Asker::Process(tid)` for a macOS program, `Asker::Named(text)` for a Linux program or an Android app. `camera::request_for`, `audio::request_capture_for` and `audio::record_for` work in the same way. |
 | `set_critical` | `fn set_critical()` | Mark current thread as critical (won't be killed by OOM). |
 | `random` | `fn random(buf: &mut [u8]) -> u32` | Fill buffer with random bytes (max 256). Returns bytes written. |
 | `serial_verbose` | `fn serial_verbose() -> bool` | Whether verbose serial output is enabled. It slows programs down that start many others. |
@@ -1064,7 +1065,7 @@ Runtime per-user, per-app permission management. Used by the PermissionDialog an
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `perm_check` | `fn perm_check(app_id: &str, uid: u16) -> u32` | Check stored permissions. Returns granted bitmask or `u32::MAX` if not found. `uid=0` uses caller's uid. |
+| `perm_check` | `fn perm_check(app_id: &str, uid: u16) -> u32` | Check stored permissions. For a bundle outside `/Applications` and `/System`, `app_id` is its path, also in the calls below. Returns granted bitmask or `u32::MAX` if not found. `uid=0` uses caller's uid. |
 | `perm_store` | `fn perm_store(app_id: &str, granted: u32, uid: u16) -> bool` | Store granted permissions. Returns true on success. `uid=0` uses caller's uid. |
 | `perm_decide` | `fn perm_decide(app_id: &str, granted: u32, asked: u32, uid: u16) -> bool` | The same after a question about `asked`. An app that declares others later asks again. |
 | `perm_list` | `fn perm_list(buf: &mut [u8]) -> u32` | List all apps with stored permissions. Writes `"app_id\x1Fgranted_hex\n"` entries. Returns entry count. |

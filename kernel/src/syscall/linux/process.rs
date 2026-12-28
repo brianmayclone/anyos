@@ -665,6 +665,8 @@ fn resolve_linux_exec_target(
                     return Err(EACCES);
                 }
             }
+            // The program is named by the path that it was loaded with.
+            resolved = crate::task::app_id::real_path(&resolved);
             crate::task::loader::LinuxImage::open(&resolved).map_err(exec_loader_errno)?
         };
         let Some((interpreter, interpreter_arg)) = parse_shebang(data.prefix()) else {

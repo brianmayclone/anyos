@@ -289,6 +289,13 @@ class Guest:
         # after enough capital letters, Shift stays pressed.
         time.sleep(self.delay * (key.count("-") + 1))
 
+    def allow(self):
+        """Answer the question for the rights of an app. "Don't Allow" is
+        selected, and nothing counts in the first half second."""
+        time.sleep(1)
+        self.key("tab")
+        self.key("ret")
+
     def enter(self, text):
         self.text(text)
         self.key("ret")
