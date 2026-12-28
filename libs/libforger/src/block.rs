@@ -99,28 +99,34 @@ const WHEATS: Id = 83;
 pub const RIPE: u8 = 6;
 
 /// How far a number is behind the first of its row.
+#[inline]
 fn past(id: Id, first: Id) -> Option<u8> {
     id.checked_sub(first).and_then(|n| u8::try_from(n).ok())
 }
 
 /// How far wheat has grown, 0 to `RIPE`.
+#[inline]
 pub fn wheat(id: Id) -> Option<u8> {
     past(id, WHEATS).filter(|n| *n <= RIPE)
 }
 
+#[inline]
 pub fn wheat_cell(stage: u8) -> Id {
     WHEATS + stage.min(RIPE) as Id
 }
 
+#[inline]
 pub fn is_field(id: Id) -> bool {
     matches!(id, FIELD | WET_FIELD)
 }
 
+#[inline]
 pub fn is_sapling(id: Id) -> bool {
     matches!(id, SAPLING | PINE_SAPLING | YOUNG_OAK | YOUNG_PINE)
 }
 
 /// Something that grows on the ground and that nobody bumps into.
+#[inline]
 pub fn is_plant(id: Id) -> bool {
     is_sapling(id) || wheat(id).is_some()
 }
@@ -137,6 +143,7 @@ pub const AMBER_GLASS: Id = 94;
 const LATER: core::ops::RangeInclusive<Id> = CONCRETE_WET..=AMBER_GLASS;
 const LATER_NAMES: [&str; 5] = ["Wet concrete", "Concrete", "Red glass", "Green glass", "Amber glass"];
 
+#[inline]
 pub fn is_glass(id: Id) -> bool {
     matches!(id, GLASS | RED_GLASS..=AMBER_GLASS)
 }
@@ -147,6 +154,7 @@ pub const LIFT: Id = 95;
 pub const BELT: Id = 199;
 const BELTS: [Id; 4] = [BELT, 200, 214, 215];
 
+#[inline]
 pub fn is_machine(id: Id) -> bool {
     matches!(id, WATER_WHEEL | LIFT | RAM | TAP) || BELTS.contains(&id)
 }
@@ -227,6 +235,7 @@ const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
 /// Core of a reactor in any state.
+#[inline]
 pub fn is_core(id: Id) -> bool {
     matches!(id, CORE | CORE_ON | MELT)
 }
@@ -318,6 +327,7 @@ pub enum Logs {
     Ashes,
 }
 
+#[inline]
 pub fn logs(id: Id) -> Option<Logs> {
     match id {
         CAMPFIRE => Some(Logs::Fresh),
@@ -379,6 +389,7 @@ pub struct Set {
     pub open: bool,
 }
 
+#[inline]
 pub fn set(id: Id) -> Option<Set> {
     let of = |item, n: Id, second, open| Some(Set { item, direction: (n & 3) as u8, second, open });
     match id {
@@ -395,6 +406,7 @@ pub fn set(id: Id) -> Option<Set> {
     }
 }
 
+#[inline]
 pub fn set_cell(set: Set) -> Id {
     let (d, second) = ((set.direction & 3) as Id, set.second as Id);
     match set.item {
@@ -412,19 +424,23 @@ pub fn set_cell(set: Set) -> Id {
 }
 
 /// Pieces of coal in a generator.
+#[inline]
 pub fn fuel(id: Id) -> Option<u8> {
     if id == GENERATOR { Some(0) } else { past(id, FUEL).filter(|n| (1..=TANK).contains(n)) }
 }
 
+#[inline]
 pub fn fueled(pieces: u8) -> Id {
     if pieces == 0 { GENERATOR } else { FUEL + pieces.min(TANK) as Id }
 }
 
+#[inline]
 pub fn is_pole(id: Id) -> bool {
     matches!(id, POLE | POLE_ON)
 }
 
 /// Portions left in a bale of hay.
+#[inline]
 pub fn portions(id: Id) -> Option<u8> {
     match id {
         HAY => Some(4),
@@ -434,6 +450,7 @@ pub fn portions(id: Id) -> Option<u8> {
 }
 
 /// A bale after a meal.
+#[inline]
 pub fn nibbled(id: Id) -> Id {
     match portions(id) {
         Some(4) => BALES,
@@ -449,6 +466,7 @@ pub fn is_carried(id: Id) -> bool {
 }
 
 /// What keeps animals from going on, though it is only one block high.
+#[inline]
 pub fn is_barrier(id: Id) -> bool {
     match item(id) {
         FENCE => true,
@@ -464,31 +482,37 @@ pub fn yields(id: Id) -> bool {
 }
 
 /// Things with a shape of their own when they lie around, no small blocks.
+#[inline]
 pub fn is_thing(id: Id) -> bool {
     id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id)
 }
 
 /// Things with a shape of their own that stand in a room.
+#[inline]
 pub fn is_furniture(id: Id) -> bool {
     matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION)
 }
 
 /// Not a full cube.
+#[inline]
 pub fn is_shaped(id: Id) -> bool {
     is_slim(id) || is_furniture(id) || is_field(id)
 }
 
 /// A gate in the world: which one, where it looks and whether it is on.
+#[inline]
 pub fn gate_cell(kind: Id, direction: u8, on: bool) -> Id {
     GATES + (kind - GATE_AND) * 8 + (direction & 3) as Id * 2 + on as Id
 }
 
+#[inline]
 pub fn gate(id: Id) -> Option<(Id, u8, bool)> {
     let n = id.checked_sub(GATES).filter(|n| *n < 32)?;
     Some((GATE_AND + n / 8, (n / 2 % 4) as u8, n % 2 == 1))
 }
 
 /// A cell after a turn to the right by quarters.
+#[inline]
 pub fn turned(id: Id, quarters: u8) -> Id {
     if let Some(s) = set(id) {
         return set_cell(Set { direction: s.direction + quarters, ..s });
@@ -502,26 +526,31 @@ pub const RAMP: u8 = 10;
 pub const PIECES: u8 = 8;
 
 /// The piece of a ramp that goes up to side `to`.
+#[inline]
 pub fn rail_ramp(to: usize, piece: u8) -> u8 {
     RAMP + to as u8 * PIECES + piece
 }
 
 /// Shape of the rail in a cell.
+#[inline]
 pub fn rail(id: Id) -> Option<u8> {
     let first = past(id, RAILS).filter(|n| *n < FIRST_RAILS);
     first.or_else(|| past(id, RAMPS).filter(|n| *n < 32).map(|n| n + FIRST_RAILS))
 }
 
+#[inline]
 pub fn rail_cell(shape: u8) -> Id {
     let shape = shape % RAIL_SHAPES;
     if shape < FIRST_RAILS { RAILS + shape as Id } else { RAMPS + (shape - FIRST_RAILS) as Id }
 }
 
+#[inline]
 pub fn is_vehicle(id: Id) -> bool {
     matches!(id, LOCO | COACH | HOPPER | LAYER | EXPRESS | SALOON)
 }
 
 /// Vehicles with a place for a driver.
+#[inline]
 pub fn is_engine(id: Id) -> bool {
     matches!(id, LOCO | EXPRESS)
 }
@@ -530,11 +559,13 @@ pub fn is_engine(id: Id) -> bool {
 pub const WIRE_SPAN: i32 = 24;
 
 /// The head of an overhead mast: the side its arm goes to.
+#[inline]
 pub fn gantry(id: Id) -> Option<u8> {
     past(id, GANTRY_HEAD).filter(|d| *d < 4)
 }
 
 /// The material a cell is made of.
+#[inline]
 pub fn item(id: Id) -> Id {
     match id {
         CABLE_ON => CABLE,
@@ -563,6 +594,7 @@ pub fn item(id: Id) -> Id {
 }
 
 /// Whether a cell can hold this.
+#[inline]
 pub fn known(id: Id) -> bool {
     (id as usize) < BLOCK_COUNT && !is_carried(id)
         || rail(id).is_some()
@@ -576,15 +608,18 @@ pub fn known(id: Id) -> bool {
 }
 
 /// Small things on the ground that nobody bumps into.
+#[inline]
 pub fn is_slim(id: Id) -> bool {
     matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE)
 }
 
+#[inline]
 pub fn is_leaves(id: Id) -> bool {
     matches!(id, LEAVES | NEEDLES)
 }
 
 /// Parts of a circuit.
+#[inline]
 pub fn is_electric(id: Id) -> bool {
     matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT | CORE | MELT | PUMP | TURBINE | STATION | HEART | COOLER | HEATER | STILL | SUBSTATION)
 }
@@ -674,6 +709,7 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Pine sapling",
 ];
 
+#[inline]
 pub fn is_solid(id: Id) -> bool {
     match item(id) {
         AIR | WATER | LADDER | BED | CHAIR | CAMPFIRE | WATER_WHEEL => false,
@@ -682,14 +718,17 @@ pub fn is_solid(id: Id) -> bool {
     }
 }
 
+#[inline]
 pub fn is_transparent(id: Id) -> bool {
     matches!(id, AIR | WATER | LEAVES | NEEDLES) || is_glass(id) || is_shaped(id)
 }
 
+#[inline]
 pub fn is_light_source(id: Id) -> bool {
     matches!(id, TORCH | LAMP_ON | MELT | BOILER_ON | CAMPS..ASHES)
 }
 
+#[inline]
 pub fn translucency(id: Id) -> f32 {
     match id {
         WATER => 1.0,
@@ -703,11 +742,13 @@ pub fn is_collectible(id: Id) -> bool {
     ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS | SALOON) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
+#[inline]
 pub fn is_breakable(id: Id) -> bool {
     // A closed chest is opened first.
     known(id) && !matches!(id, AIR | WATER | BEDROCK | MELT | JOURNAL | CHEST..CHESTS_OPEN)
 }
 
+#[inline]
 pub fn material_kind(id: Id) -> MaterialKind {
     match item(id) {
         AIR => MaterialKind::Utility,

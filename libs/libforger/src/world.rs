@@ -88,6 +88,7 @@ fn hash(mut x: u32) -> u32 {
     (x >> 16) ^ x
 }
 
+#[inline]
 fn chunk_coord(v: i32) -> i32 {
     if v < 0 {
         (v + 1) / 16 - 1
@@ -96,10 +97,12 @@ fn chunk_coord(v: i32) -> i32 {
     }
 }
 
+#[inline]
 fn local_coord(v: i32) -> usize {
     (((v % 16) + 16) % 16) as usize
 }
 
+#[inline]
 fn index(x: usize, y: usize, z: usize) -> usize {
     (y * CHUNK_Z + z) * CHUNK_X + x
 }
@@ -154,6 +157,7 @@ impl Chunk {
     }
 
     /// Look for loose sand on top of a column that has changed.
+    #[inline]
     fn heap(&mut self, x: usize, z: usize) {
         let i = z * 16 + x;
         let natural = self.natural[i] as usize;
@@ -166,14 +170,17 @@ impl Chunk {
             .map_or(0, |y| y as u8);
     }
 
+    #[inline]
     fn surface(&self, i: usize) -> u8 {
         crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))))
     }
 
+    #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> block::Id {
         self.blocks.get(index(x, y, z)).copied().unwrap_or(block::AIR)
     }
 
+    #[inline]
     pub fn set(&mut self, x: usize, y: usize, z: usize, id: block::Id) {
         let at = index(x, y, z);
         if at >= self.blocks.len() {
@@ -333,6 +340,7 @@ impl World {
         }
     }
 
+    #[inline]
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> block::Id {
         if y < 0 || y >= CHUNK_Y as i32 {
             return block::AIR;
@@ -347,17 +355,20 @@ impl World {
 
     /// Highest cell of soft ground in a column: a heap of sand, or the ground as
     /// the land was made. Zero below buildings and outside of the chunks.
+    #[inline]
     pub fn natural(&self, x: i32, z: i32) -> i32 {
         let i = local_coord(z) * 16 + local_coord(x);
         self.chunks.get(&(chunk_coord(x), chunk_coord(z))).map_or(0, |c| if c.poured[i] > 0 { c.poured[i] } else { c.natural[i] } as i32)
     }
 
     /// Whether the top of a column is a heap of sand or the like.
+    #[inline]
     pub fn is_poured(&self, x: i32, z: i32) -> bool {
         self.chunks.get(&(chunk_coord(x), chunk_coord(z))).is_some_and(|c| c.poured[local_coord(z) * 16 + local_coord(x)] > 0)
     }
 
     /// Highest cell of a column that is not empty, zero outside the chunks.
+    #[inline]
     pub fn top(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunks.get(&(chunk_coord(x), chunk_coord(z))) else {
             return 0;
@@ -402,6 +413,7 @@ impl World {
     }
 
     /// Whether the land at a place is loaded.
+    #[inline]
     pub fn known(&self, x: i32, z: i32) -> bool {
         self.chunks.contains_key(&(chunk_coord(x), chunk_coord(z)))
     }
@@ -567,6 +579,7 @@ impl World {
         }
     }
 
+    #[inline]
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
         block::is_solid(self.get_block(x, y, z))
     }
@@ -581,6 +594,7 @@ impl World {
     }
 
     /// Whether the ground around a column is there yet.
+    #[inline]
     pub fn is_loaded(&self, x: i32, z: i32) -> bool {
         self.chunks.contains_key(&(chunk_coord(x), chunk_coord(z)))
     }

@@ -22,6 +22,7 @@ pub struct Chunks {
     quick: Vec<(Key, u32)>,
 }
 
+#[inline]
 fn place((x, z): Key) -> usize {
     (z as usize % SIDE) * SIDE + x as usize % SIDE
 }
@@ -50,6 +51,7 @@ impl Chunks {
         self.find(*key).and_then(|at| self.store[at].as_mut())
     }
 
+    #[inline]
     pub fn contains_key(&self, key: &Key) -> bool {
         self.find(*key).is_some()
     }

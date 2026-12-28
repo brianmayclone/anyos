@@ -40,6 +40,7 @@ impl Cover {
 impl World {
     /// The cell of a roof under the open sky, if the column has one. Low walls
     /// and floors belong to the ground.
+    #[inline]
     pub fn roof(&self, x: i32, z: i32) -> Option<i32> {
         let top = self.chunks.get(&(chunk_coord(x), chunk_coord(z)))?.max_y as i32;
         let y = (0..=top).rev().find(|&y| self.get_block(x, y, z) != block::AIR)?;
@@ -66,6 +67,7 @@ impl World {
     }
 
     /// Height of the snow on the roof of a column.
+    #[inline]
     pub fn cap(&self, x: i32, y: i32, z: i32) -> f32 {
         let bare = self.cover.thaw && self.cover.gone(x, z) && self.eave(x, y, z).is_some();
         if bare { 0.0 } else { self.cover.height() }
