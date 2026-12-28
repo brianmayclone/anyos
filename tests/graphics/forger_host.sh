@@ -17,6 +17,11 @@ export d
     n=$(basename "{}" .rs)
     if [ "$n" = libgpu ]; then
         (cd /tmp && nice cargo +stable test --release -j2 --target-dir "$d/libgpu" --manifest-path "$OLDPWD/libs/libgpu/Cargo.toml" --lib)
+    elif [ "$n" = forger_player ]; then
+        nice rustc +stable --edition 2021 -O -Awarnings --crate-name libphysics --crate-type rlib \
+            --cfg "feature=\"host\"" libs/libphysics/src/lib.rs -o "$d/libphysics.rlib" &&
+        nice rustc +stable --edition 2021 -O --test "{}" -o "$d/$n" -Awarnings \
+            --extern libphysics="$d/libphysics.rlib" && "$d/$n"
     else
         nice rustc +stable --edition 2021 -O --test "{}" -o "$d/$n" -Awarnings && "$d/$n"
     fi > "$d/$n.log" 2>&1 && r=ok || r=FAILED
