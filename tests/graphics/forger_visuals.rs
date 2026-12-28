@@ -291,13 +291,20 @@ fn plants_are_sparse_stable_and_disappear_when_covered() {
         mesh.vertices,
         mesh::build_chunk_mesh(&scene, -1, 0).vertices
     );
-    assert!((64..192).contains(&(mesh.detail_vertex_count / 18)));
+    assert!((2500..7000).contains(&mesh.detail_vertex_count), "{}", mesh.detail_vertex_count);
     let detail =
         (mesh.solid_vertex_count - mesh.detail_vertex_count) as usize * mesh::FLOATS_PER_VERTEX;
     for v in mesh.vertices[detail..].chunks_exact(mesh::FLOATS_PER_VERTEX) {
-        assert!((-16.0..0.0).contains(&v[0]) && (0.0..16.0).contains(&v[2]));
-        assert!((2.0..2.6).contains(&v[1]));
+        // Long blades lean a little over the edge of their cell.
+        assert!((-16.4..0.4).contains(&v[0]) && (-0.4..16.4).contains(&v[2]));
+        assert!((1.98..2.8).contains(&v[1]));
         assert!(v[3] < 0.0 && v[7] > 0.0);
+    }
+    // Slim blades, no broad leaves with a picture of a meadow.
+    for t in mesh.vertices[detail..].chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+        let p = |i: usize| core::array::from_fn(|k| t[i % 3 * mesh::FLOATS_PER_VERTEX + k]);
+        let least = (0..3).map(|i| math::length(math::sub(p(i), p(i + 1)))).fold(f32::MAX, f32::min);
+        assert!(least < 0.05, "{least}");
     }
     let chunk = scene.chunks.get_mut(&(-1, 0)).unwrap();
     for x in 0..16 {

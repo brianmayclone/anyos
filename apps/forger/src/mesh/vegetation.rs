@@ -264,27 +264,48 @@ pub(super) fn floor(out: &mut Vec<f32>, [x, y, z]: [i32; 3], ground: block::Id) 
     }
 }
 
+/// A tuft of slim blades that grow up and bend outwards.
 fn meadow(out: &mut Vec<f32>, ground: &super::ground::Ground, [x, y, z]: [i32; 3], seed: u32) {
     let cx = x as f32 + 0.24 + unit(seed, 0) * 0.52;
     let cz = z as f32 + 0.24 + unit(seed, 8) * 0.52;
-    let base = ground.height(cx, y, cz);
-    let tall = seed % 7 == 0;
-    let height = (0.13 + unit(seed, 16) * 0.16) * if tall { 1.65 } else { 1.0 };
-    let tile = if tall { block::LEAVES } else { block::GRASS };
-    let (u0, v0, u1, v1) = textures::block_uv(tile);
-    for i in 0..6 {
-        let [dx, dz] = RING[(i * 3 + (seed as usize & 7)) % 8];
-        let width = if tall { 0.069 } else { 0.034 };
-        let reach = 0.10 + unit(seed, i as u32 * 4) * 0.15;
-        let h = height * (0.6 + unit(seed, 24 - i as u32 * 3) * 0.5);
-        let root = [cx + dx * 0.07, base, cz + dz * 0.07];
-        let tip = [cx + dx * reach, base + h, cz + dz * reach];
+    let base = ground.height(cx, y, cz) - 0.01;
+    let tall = seed % 5 == 0;
+    let height = if tall { 0.34 + unit(seed, 16) * 0.3 } else { 0.13 + unit(seed, 16) * 0.16 };
+    let (u0, v0, u1, v1) = textures::block_uv(block::GRASS);
+    for i in 0..if tall { 17 } else { 6 } {
+        let own = hash(seed as i32, i, 3);
+        let [dx, dz] = {
+            let [a, b] = RING[((i * 3 + (seed & 7) as i32) % 8) as usize];
+            let [c, d] = RING[((i * 3 + 1 + (seed & 7) as i32) % 8) as usize];
+            let k = unit(own, 0) * 0.9;
+            [a + (c - a) * k, b + (d - b) * k]
+        };
+        let h = height * (0.55 + unit(own, 8) * 0.55);
+        // The ones in the middle stand upright.
+        let reach = (0.05 + unit(own, 16) * 0.55) * h.max(0.16);
+        let start = 0.015 + unit(own, 4) * if tall { 0.13 } else { 0.05 };
+        let wide = if tall { 0.018 } else { 0.019 };
+        // One colour out of the meadow for each blade.
+        let (u, v) = (u0 + (u1 - u0) * (0.1 + 0.75 * unit(own, 12)), v0 + (v1 - v0) * (0.1 + 0.7 * unit(own, 20)));
+        let (du, dv) = ((u1 - u0) * 0.03, (v1 - v0) * 0.12);
         let normal = [-dx * 0.32, 1.0, -dz * 0.32];
-        // Spread the fan in all directions with the bright tips facing up.
-        for (s, u) in [(1.0, -u0), (-1.0, -u1)] {
-            let p = [root[0] + dz * s * width, base, root[2] - dx * s * width];
-            push_vertex(out, p, (u, v1), 0.44, normal, 0.35);
+        let at = |out: &mut Vec<f32>, far: f32, up: f32, side: f32, light: f32| {
+            let p = [cx + dx * far + dz * side, base + up, cz + dz * far - dx * side];
+            push_vertex(out, p, (-(u + du * (0.5 + 0.5 * side / wide)), v + dv * (1.0 - up / h)), light, normal, 0.35);
+        };
+        if !tall {
+            for (far, up, side, light) in [(start, 0.0, wide, 0.5), (start, 0.0, -wide, 0.5), (start + reach, h, 0.0, 1.2)] {
+                at(out, far, up, side, light);
+            }
+            continue;
         }
-        push_vertex(out, tip, (-(u0 + u1) * 0.5, v0), 1.25, normal, 0.35);
+        let (bend, waist) = ((start + reach * 0.32, h * 0.6), wide * 0.8);
+        for (far, up, side, light) in [
+            (start, 0.0, wide, 0.5), (start, 0.0, -wide, 0.5), (bend.0, bend.1, -waist, 0.95),
+            (start, 0.0, wide, 0.5), (bend.0, bend.1, -waist, 0.95), (bend.0, bend.1, waist, 0.95),
+            (bend.0, bend.1, waist, 0.95), (bend.0, bend.1, -waist, 0.95), (start + reach, h, 0.0, 1.2),
+        ] {
+            at(out, far, up, side, light);
+        }
     }
 }
