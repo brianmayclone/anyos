@@ -208,19 +208,19 @@ impl Controllers {
 
 #[inline]
 fn rd32(base: u64, off: u32) -> u32 {
-    unsafe { core::ptr::read_volatile((base + off as u64) as *const u32) }
+    unsafe { crate::arch::hal::device::read_register((base + off as u64) as *const u32) }
 }
 
 #[inline]
 fn wr32(base: u64, off: u32, v: u32) {
     crate::arch::hal::device::before_mmio();
-    unsafe { core::ptr::write_volatile((base + off as u64) as *mut u32, v) }
+    unsafe { crate::arch::hal::device::write_register((base + off as u64) as *mut u32, v) }
 }
 
 #[inline]
 fn wr64(base: u64, off: u32, v: u64) {
     crate::arch::hal::device::before_mmio();
-    unsafe { core::ptr::write_volatile((base + off as u64) as *mut u64, v) }
+    unsafe { crate::arch::hal::device::write_register((base + off as u64) as *mut u64, v) }
 }
 
 #[inline]

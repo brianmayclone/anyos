@@ -4,7 +4,8 @@ use super::{gicd_read, gicr_read, gicr_write, is_initialized, pci, GICD_TYPER, G
 use super::super::generic_timer::elapsed;
 use crate::memory::{address::PhysAddr, physical, physmap};
 use crate::sync::spinlock::Spinlock;
-use core::ptr::{read_volatile, write_volatile};
+use core::ptr::write_volatile;
+use crate::arch::hal::device::{read_register, write_register};
 
 const VALID: u64 = 1 << 63;
 const SHAREABLE: u64 = 1 << 10;
@@ -107,11 +108,11 @@ enum State {
 static ITS: Spinlock<State> = Spinlock::new(State::Cold);
 
 fn read64(reg: usize) -> u64 {
-    unsafe { read_volatile(reg as *const u64) }
+    unsafe { read_register(reg as *const u64) }
 }
 
 fn write64(reg: usize, value: u64) {
-    unsafe { write_volatile(reg as *mut u64, value); }
+    unsafe { write_register(reg as *mut u64, value); }
 }
 
 // Negotiate a flat Device or Collection table. BASER page size can be
@@ -149,7 +150,7 @@ impl Its {
             return None;
         }
         let typer = read64(base + 8);
-        let ctl = unsafe { read_volatile(base as *const u32) };
+        let ctl = unsafe { read_register(base as *const u32) };
         let rctl = unsafe { gicr_read(0, 0) };
         if typer & 1 == 0
             || (typer >> 8) & 31 < 7
@@ -192,8 +193,8 @@ impl Its {
             core::arch::asm!("dsb sy", options(nostack));
             gicr_write(0, 0, rctl | 1);
             wait(|| gicr_read(0, 0) & 9 == 1)?;
-            write_volatile(base as *mut u32, ctl | 1);
-            wait(|| read_volatile(base as *const u32) & 1 != 0)?;
+            write_register(base as *mut u32, ctl | 1);
+            wait(|| read_register(base as *const u32) & 1 != 0)?;
         }
         its.command([0x09, 0, VALID | target, 0])?; // MAPC collection 0
         its.sync()?;

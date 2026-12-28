@@ -6,6 +6,7 @@
 //!
 //! After initialization, registers the framebuffer via `drivers::framebuffer::update()`.
 
+use crate::arch::hal::device::write_register;
 use core::ptr;
 use crate::arch::arm64::uefi::RamFb;
 
@@ -395,7 +396,7 @@ fn send_cmd_raw(gpu: &mut VirtioGpu, cmd_size: usize, resp_size: usize) -> bool 
     // Notify via MMIO (DSB + write to QueueNotify register)
     unsafe {
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
-        ptr::write_volatile((gpu.base + 0x050) as *mut u32, 0);
+        write_register((gpu.base + 0x050) as *mut u32, 0);
     }
 
     let mut timeout = 5_000_000u32;
@@ -432,7 +433,7 @@ fn send_cursor_cmd_raw(gpu: &mut VirtioGpu, cmd_size: usize, resp_size: usize) -
 
     unsafe {
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
-        ptr::write_volatile((gpu.base + 0x050) as *mut u32, 1);
+        write_register((gpu.base + 0x050) as *mut u32, 1);
     }
 
     let mut timeout = 5_000_000u32;

@@ -1,5 +1,6 @@
 //! ARM64 access to the common PCI enumerator. Only a direct, coherent DMA
 //! domain may bus-master. The initial storage path supports one root endpoint.
+use crate::arch::hal::device::{read_register, write_register};
 use super::{capability, config_access, dt, ecam, PciDevice};
 use crate::arch::arm64::{gic, pte};
 use crate::memory::{address::{PhysAddr, VirtAddr}, virtual_mem};
@@ -72,12 +73,12 @@ pub(super) fn access(bus: u8, dev: u8, fun: u8, reg: u8, width: u8, value: Optio
     // Exact-width transactions avoid acknowledging unrelated W1C bits.
     unsafe {
         match (width, value) {
-            (1, None) => return Some((addr as *const u8).read_volatile().into()),
-            (2, None) => return Some((addr as *const u16).read_volatile().into()),
-            (4, None) => return Some((addr as *const u32).read_volatile()),
-            (1, Some(v)) => (addr as *mut u8).write_volatile(v as u8),
-            (2, Some(v)) => (addr as *mut u16).write_volatile(v as u16),
-            (4, Some(v)) => (addr as *mut u32).write_volatile(v),
+            (1, None) => return Some(read_register(addr as *const u8).into()),
+            (2, None) => return Some(read_register(addr as *const u16).into()),
+            (4, None) => return Some(read_register(addr as *const u32)),
+            (1, Some(v)) => write_register(addr as *mut u8, v as u8),
+            (2, Some(v)) => write_register(addr as *mut u16, v as u16),
+            (4, Some(v)) => write_register(addr as *mut u32, v),
             _ => return None,
         }
         core::arch::asm!("dsb oshst", options(nostack, preserves_flags));
@@ -240,13 +241,13 @@ fn msix(p: &PciDevice, its: u64, id: u32, handler: fn(u8), vector: u8) -> Option
     config(p,cap+2,2,Some(ctl | 0xc000))?;
     unsafe {
         let first = base as *mut u32;
-        for i in 0..entries { first.add(4*i+3).write_volatile(1); }
-        first.write_volatile(doorbell as u32);
-        first.add(1).write_volatile((doorbell >> 32) as u32);
-        first.add(2).write_volatile(data);
+        for i in 0..entries { write_register(first.add(4*i+3), 1); }
+        write_register(first, doorbell as u32);
+        write_register(first.add(1), (doorbell >> 32) as u32);
+        write_register(first.add(2), data);
         core::arch::asm!("dsb oshst", options(nostack,preserves_flags));
-        first.add(3).write_volatile(0);
-        first.add(3).read_volatile();
+        write_register(first.add(3), 0);
+        read_register(first.add(3));
     }
     config(p,cap+2,2,Some((ctl | 0x8000) & !0x4000))?;
     if config(p,cap+2,2,None)? & 0xc000 == 0x8000 { return Some(()); }

@@ -4,6 +4,7 @@
 //! Uses Linux evdev-compatible event format (EV_KEY, EV_REL, EV_ABS).
 //! Stores events in ring buffers accessible by the compositor/shell.
 
+use crate::arch::hal::device::{read_register, write_register};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -273,12 +274,12 @@ fn input_irq_handler() {
         if let Some(ref mut dev) = devices[i] {
             // Acknowledge interrupt
             let base = dev.base;
-            let status = unsafe { ptr::read_volatile((base + 0x060) as *const u32) };
+            let status = unsafe { read_register((base + 0x060) as *const u32) };
             if status == 0 {
                 continue;
             }
             unsafe {
-                ptr::write_volatile((base + 0x064) as *mut u32, status);
+                write_register((base + 0x064) as *mut u32, status);
             }
 
             // Process completed events
@@ -300,7 +301,7 @@ fn input_irq_handler() {
 
             // Notify device that we re-posted buffers
             unsafe {
-                ptr::write_volatile((base + 0x050) as *mut u32, 0);
+                write_register((base + 0x050) as *mut u32, 0);
             }
         }
     }

@@ -18,6 +18,7 @@ pub mod input;
 pub mod storage;
 pub mod virtqueue;
 
+use crate::arch::hal::device::{read_register, write_register};
 use core::ptr;
 
 // ---------------------------------------------------------------------------
@@ -106,14 +107,14 @@ impl VirtioMmioDevice {
     /// Read a 32-bit MMIO register.
     #[inline]
     pub fn read_reg(&self, offset: usize) -> u32 {
-        unsafe { ptr::read_volatile((self.base + offset) as *const u32) }
+        unsafe { read_register((self.base + offset) as *const u32) }
     }
 
     /// Write a 32-bit MMIO register.
     #[inline]
     pub fn write_reg(&self, offset: usize, val: u32) {
         unsafe {
-            ptr::write_volatile((self.base + offset) as *mut u32, val);
+            write_register((self.base + offset) as *mut u32, val);
         }
     }
 
@@ -290,13 +291,13 @@ impl VirtioMmioDevice {
 
     /// Read a single byte from device config at the given byte offset.
     pub fn read_config_u8(&self, offset: usize) -> u8 {
-        unsafe { ptr::read_volatile((self.base + VIRTIO_MMIO_CONFIG + offset) as *const u8) }
+        unsafe { read_register((self.base + VIRTIO_MMIO_CONFIG + offset) as *const u8) }
     }
 
     /// Write a single byte to device config at the given byte offset.
     pub fn write_config_u8(&self, offset: usize, val: u8) {
         unsafe {
-            ptr::write_volatile((self.base + VIRTIO_MMIO_CONFIG + offset) as *mut u8, val);
+            write_register((self.base + VIRTIO_MMIO_CONFIG + offset) as *mut u8, val);
         }
     }
 }
@@ -313,17 +314,17 @@ pub fn probe_all() -> alloc::vec::Vec<VirtioMmioDevice> {
         let phys = VIRTIO_MMIO_PHYS_BASE + slot * VIRTIO_MMIO_SLOT_SIZE;
         let base = phys_to_mmio_virt(phys);
 
-        let magic = unsafe { ptr::read_volatile(base as *const u32) };
+        let magic = unsafe { read_register(base as *const u32) };
         if magic != VIRTIO_MAGIC {
             continue;
         }
 
-        let version = unsafe { ptr::read_volatile((base + VIRTIO_MMIO_VERSION) as *const u32) };
+        let version = unsafe { read_register((base + VIRTIO_MMIO_VERSION) as *const u32) };
         if version < 1 {
             continue;
         }
 
-        let dev_id = unsafe { ptr::read_volatile((base + VIRTIO_MMIO_DEVICE_ID) as *const u32) };
+        let dev_id = unsafe { read_register((base + VIRTIO_MMIO_DEVICE_ID) as *const u32) };
         if dev_id == 0 {
             continue;
         }

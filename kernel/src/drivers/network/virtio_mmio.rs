@@ -1,5 +1,6 @@
 //! VirtIO network adapter without PCI, for the `virt` machine of QEMU.
 
+use crate::arch::hal::device::{read_register, write_register};
 use super::{register, NetworkDriver};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -61,21 +62,21 @@ impl VirtioNet {
     fn notify_rx(&self) {
         unsafe {
             core::arch::asm!("dsb sy", options(nostack, preserves_flags));
-            ptr::write_volatile((self.base + 0x050) as *mut u32, 0);
+            write_register((self.base + 0x050) as *mut u32, 0);
         }
     }
 
     fn notify_tx(&self) {
         unsafe {
             core::arch::asm!("dsb sy", options(nostack, preserves_flags));
-            ptr::write_volatile((self.base + 0x050) as *mut u32, 1);
+            write_register((self.base + 0x050) as *mut u32, 1);
         }
     }
 
     fn ack_interrupt(&self) -> u32 {
-        let status = unsafe { ptr::read_volatile((self.base + 0x060) as *const u32) };
+        let status = unsafe { read_register((self.base + 0x060) as *const u32) };
         unsafe {
-            ptr::write_volatile((self.base + 0x064) as *mut u32, status);
+            write_register((self.base + 0x064) as *mut u32, status);
         }
         status
     }

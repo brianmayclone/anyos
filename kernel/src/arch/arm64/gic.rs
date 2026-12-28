@@ -4,6 +4,7 @@
 //! - GICD: 0x0800_0000 (Distributor)
 //! - GICR: 0x080A_0000 (Redistributor, per-CPU)
 
+use crate::arch::hal::device::{read_register, write_register};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 mod its;
@@ -48,27 +49,27 @@ static LAST_IAR: AtomicU32 = AtomicU32::new(1023);
 /// Write to a GICD register.
 #[inline]
 unsafe fn gicd_write(offset: usize, val: u32) {
-    core::ptr::write_volatile((GICD_BASE + offset) as *mut u32, val);
+    write_register((GICD_BASE + offset) as *mut u32, val);
 }
 
 /// Read from a GICD register.
 #[inline]
 unsafe fn gicd_read(offset: usize) -> u32 {
-    core::ptr::read_volatile((GICD_BASE + offset) as *const u32)
+    read_register((GICD_BASE + offset) as *const u32)
 }
 
 /// Write to a GICR register for the given CPU.
 #[inline]
 unsafe fn gicr_write(cpu: usize, offset: usize, val: u32) {
     let addr = GICR_BASE + cpu * GICR_STRIDE + offset;
-    core::ptr::write_volatile(addr as *mut u32, val);
+    write_register(addr as *mut u32, val);
 }
 
 /// Read from a GICR register for the given CPU.
 #[inline]
 unsafe fn gicr_read(cpu: usize, offset: usize) -> u32 {
     let addr = GICR_BASE + cpu * GICR_STRIDE + offset;
-    core::ptr::read_volatile(addr as *const u32)
+    read_register(addr as *const u32)
 }
 
 /// Initialize the GICv3 distributor (BSP only, called once).
@@ -115,13 +116,13 @@ pub fn init_cpu(cpu: usize) {
         // Wake up redistributor
         let waker_offset = 0x14; // GICR_WAKER
         let waker =
-            core::ptr::read_volatile((GICR_BASE + cpu * GICR_STRIDE + waker_offset) as *const u32);
-        core::ptr::write_volatile(
+            read_register((GICR_BASE + cpu * GICR_STRIDE + waker_offset) as *const u32);
+        write_register(
             (GICR_BASE + cpu * GICR_STRIDE + waker_offset) as *mut u32,
             waker & !(1 << 1), // Clear ProcessorSleep
         );
         // Wait for ChildrenAsleep to clear
-        while core::ptr::read_volatile((GICR_BASE + cpu * GICR_STRIDE + waker_offset) as *const u32)
+        while read_register((GICR_BASE + cpu * GICR_STRIDE + waker_offset) as *const u32)
             & (1 << 2)
             != 0
         {

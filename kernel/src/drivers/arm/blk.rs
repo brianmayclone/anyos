@@ -4,6 +4,7 @@
 //! Each I/O operation uses one descriptor chain: header → data → status. The
 //! data has a descriptor for each page, as its frames can lie anywhere.
 
+use crate::arch::hal::device::write_register;
 use core::ptr;
 
 use crate::memory::address::VirtAddr;
@@ -262,7 +263,7 @@ fn request(req_type: u32, sector: u64, buf: &mut [u8]) -> bool {
     let dev_base = blk.base;
     unsafe {
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
-        ptr::write_volatile((dev_base + 0x050) as *mut u32, 0);
+        write_register((dev_base + 0x050) as *mut u32, 0);
     }
 
     // Poll for completion using a tick-based timeout.

@@ -47,7 +47,7 @@ pub fn register_intx(intid: u32, handler: fn(u8), vector: u8) -> bool {
             gicd_write(cfg, gicd_read(cfg) & !(3 << (2 * (intid % 16))));
             let aff = gicr_read(0, 0x0c) as u64;
             let target = (aff & 0x00ff_ffff) | ((aff & 0xff00_0000) << 8);
-            core::ptr::write_volatile((GICD_BASE + 0x6000 + intid as usize * 8) as *mut u64, target);
+            crate::arch::hal::device::write_register((GICD_BASE + 0x6000 + intid as usize * 8) as *mut u64, target);
         }
         line.intid = intid;
         line.routes[0] = Some(Route { handler, vector });

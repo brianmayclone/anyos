@@ -3,6 +3,7 @@
 //! The kernel uses a fixed higher-half MMIO mapping for the PL011 so the UART
 //! remains accessible after switching user TTBR0/page tables.
 
+use crate::arch::hal::device::{read_register, write_register};
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -27,14 +28,14 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 #[inline]
 unsafe fn write_reg(offset: usize, val: u32) {
     let addr = PL011_BASE + offset;
-    core::ptr::write_volatile(addr as *mut u32, val);
+    write_register(addr as *mut u32, val);
 }
 
 /// Read a 32-bit value from a PL011 register.
 #[inline]
 unsafe fn read_reg(offset: usize) -> u32 {
     let addr = PL011_BASE + offset;
-    core::ptr::read_volatile(addr as *const u32)
+    read_register(addr as *const u32)
 }
 
 /// Initialize the PL011 UART.

@@ -276,11 +276,11 @@ unsafe fn read_completion(slot: *const Completion, phase: bool) -> Option<Comple
 
 impl Drive {
     fn read32(&self, at: u64) -> u32 {
-        unsafe { ((self.registers + at) as *const u32).read_volatile() }
+        unsafe { hal::device::read_register((self.registers + at) as *const u32) }
     }
     fn write32(&self, at: u64, value: u32) {
         hal::device::before_mmio();
-        unsafe { ((self.registers + at) as *mut u32).write_volatile(value) }
+        unsafe { hal::device::write_register((self.registers + at) as *mut u32, value) }
     }
     // NVMe allows 64-bit registers to be used as two of 32 bits.
     fn read64(&self, at: u64) -> u64 {
@@ -1031,7 +1031,7 @@ fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
     let map = |pages| own::map_registers(pci, phys, pages);
     let first = map(1)?;
     let cap = {
-        let word = |at| u64::from(unsafe { ((first + at) as *const u32).read_volatile() });
+        let word = |at| u64::from(unsafe { hal::device::read_register((first + at) as *const u32) });
         word(REG_CAP) | word(REG_CAP + 4) << 32
     };
     let stride = 4u64 << (cap >> 32 & 0xF);
