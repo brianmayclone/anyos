@@ -282,6 +282,18 @@ def amount_input(guest):
     print("PASS guest zoom geometry and numeric text field", flush=True)
 
 
+def large_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe large-input")
+    for marker, key in ((b"ready", "end"), (b"bottom", "up"), (b"previous", "home")):
+        guest.wait(b"large " + marker, 40 if key == "end" else 15)
+        guest.key(key)
+    if b"PASS large-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("keyboard scrolling in split pane failed")
+    print("PASS guest End/Up/Home within scrollable split pane", flush=True)
+
+
 def sort_input(guest, tree=False):
     from mxe_native_arm64 import image
     image.sign_in(guest)
@@ -356,6 +368,7 @@ def paste_windows(guest):
 
 
 GUEST_CASES = {"paste-windows": paste_windows,
+               "large-input": large_input,
                "outline-sort": lambda guest: sort_input(guest, tree=True),
                "tab-drop": lambda guest: window_input(guest, same_window=True),
                "sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,

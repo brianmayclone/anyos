@@ -140,10 +140,11 @@ static int picker(void) {
 @end
 
 @interface ScrollingRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@property NSInteger count;
 @end
 
 @implementation ScrollingRows
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return 100; }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return self.count ?: 100; }
 - (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 320, 20)];
     cell.textField = [NSTextField labelWithString:[NSString stringWithFormat:@"Item %ld", (long)row]];
@@ -210,6 +211,48 @@ static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
         if (event) [NSApp sendEvent:event];
     }
     return done();
+}
+
+// A tall document in one pane must track selection without moving the other pane.
+static int largeInput(void) {
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, 640, 200);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:frame];
+    split.vertical = YES;
+    NSScrollView *list = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)];
+    list.hasVerticalScroller = YES;
+    NSView *detail = [[NSView alloc] initWithFrame:list.frame];
+    [split addSubview:list];
+    [split addSubview:detail];
+    [window.contentView addSubview:split];
+    [split adjustSubviews];
+    __attribute__((objc_precise_lifetime)) ScrollingRows *rows = [ScrollingRows new];
+    rows.count = 1000;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:list.bounds];
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"item"]];
+    table.headerView = nil;
+    table.rowHeight = 20;
+    table.intercellSpacing = NSZeroSize;
+    table.dataSource = rows;
+    table.delegate = rows;
+    list.documentView = table;
+    [table reloadData];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:table];
+    [window display];
+    NSRect right = detail.frame;
+    if (!awaitInput("large ready", ^BOOL{ return table.selectedRow == 999; })) return 220;
+    if (!NSContainsRect(list.documentVisibleRect, [table rectOfRow:999]) ||
+        list.verticalScroller.doubleValue != 1) return 221;
+    if (!awaitInput("large bottom", ^BOOL{ return table.selectedRow == 998; })) return 222;
+    if (!awaitInput("large previous", ^BOOL{ return table.selectedRow == 0; })) return 223;
+    if (list.documentVisibleRect.origin.y || list.verticalScroller.doubleValue ||
+        !NSEqualRects(right, detail.frame)) return 224;
+    [window close];
+    return 0;
 }
 
 @interface SortSource : NSObject <NSTableViewDataSource, NSOutlineViewDataSource>
@@ -1058,6 +1101,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "panel-input")) result = panelInput();
         if (!strcmp(argv[1], "window-input")) result = windowInput(NO);
         if (!strcmp(argv[1], "tab-drop")) result = windowInput(YES);
+        if (!strcmp(argv[1], "large-input")) result = largeInput();
         if (!strcmp(argv[1], "sort-input")) result = sortInput(NO);
         if (!strcmp(argv[1], "outline-sort")) result = sortInput(YES);
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
