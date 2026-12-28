@@ -44,6 +44,7 @@ pub struct Movers {
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
+    pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
     then: u32,
     /// Direction to the sun, and what the sky does to prints.
@@ -155,6 +156,7 @@ impl Movers {
         hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));
         self.ropes.step(world, creatures, &hands, now);
         self.ropes.draw(&mut self.vertices);
+        self.fly(now);
         for f in &angling.shoal.fish {
             self.fish(f);
         }

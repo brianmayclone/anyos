@@ -52,7 +52,7 @@ pub struct Ground {
 fn paving(world: &World, [x, z]: [i32; 2]) -> Option<i32> {
     let lands = || (0..9).filter(|&i| i != 4).map(|i| [x + i % 3 - 1, z + i / 3 - 1]);
     let laid = |y: i32| {
-        let open = matches!(world.get_block(x, y + 1, z), block::AIR | block::TORCH);
+        let open = matches!(world.get_block(x, y + 1, z), block::AIR | block::TORCH | block::FLOWERS..=block::TANSY);
         open && world.get_block(x, y, z) == block::COBBLESTONE && !world.modifications.contains_key(&(x, y, z))
     };
     let near = world.height(x, z);

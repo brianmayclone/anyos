@@ -66,6 +66,8 @@ pub mod fog;
 #[cfg(feature = "scenes")]
 pub mod garden;
 #[cfg(feature = "scenes")]
+pub mod meadow;
+#[cfg(feature = "scenes")]
 pub mod glasshouse;
 #[cfg(feature = "scenes")]
 pub mod guests;

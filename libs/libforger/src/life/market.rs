@@ -47,7 +47,7 @@ impl Trade {
             Self::Smith => (&[(block::IRON_ORE, 0.25), (block::COAL_ORE, 0.3)], &[(block::RAIL, 1.4), (block::WHEEL, 0.15)]),
             Self::Mason => (&[(block::CLAY, 0.3)], &[(block::BRICK, 1.0), (block::COBBLESTONE, 0.6)]),
             Self::Glazier => (&[(block::SAND, 0.7), (block::COAL_ORE, 0.1)], &[(block::GLASS, 0.4)]),
-            Self::Herder => (&[(block::HAY, 0.2)], &[(block::WOOL, 0.5), (block::HIDE, 0.15)]),
+            Self::Herder => (&[(block::HAY, 0.2)], &[(block::WOOL, 0.5), (block::HIDE, 0.15), (block::HONEY, 0.12)]),
             Self::Electrician => (&[(block::IRON_ORE, 0.1), (block::GLASS, 0.1)], &[(block::LAMP, 0.2), (block::CABLE, 0.8), (block::BATTERY, 0.05)]),
         }
     }
@@ -60,7 +60,7 @@ impl Trade {
 }
 
 /// Everything villages deal in: value of one, and how many are plenty.
-pub const GOODS: [(block::Id, f32, f32); 27] = [
+pub const GOODS: [(block::Id, f32, f32); 29] = [
     (block::WHEAT, 1.5, 60.0),
     (block::HAY, 2.0, 24.0),
     (block::BREAD, 3.0, 40.0),
@@ -88,6 +88,8 @@ pub const GOODS: [(block::Id, f32, f32); 27] = [
     (block::SALT, 4.0, 10.0),
     (block::FERTILIZER, 4.0, 10.0),
     (block::SOAP, 6.0, 8.0),
+    (block::HONEY, 6.0, 10.0),
+    (block::CANDLE, 1.5, 24.0),
 ];
 
 /// Trades in one village.

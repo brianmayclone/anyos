@@ -520,7 +520,7 @@ impl Life {
 /// Free cell above the surface of a column on dry land.
 pub fn ground(world: &World, x: i32, z: i32) -> Option<i32> {
     let mut y = world.top(x, z);
-    while y > SEA_LEVEL && matches!(world.get_block(x, y, z), block::AIR | block::LEAVES | block::NEEDLES | block::WOOD_LOG | block::TORCH) {
+    while y > SEA_LEVEL && matches!(world.get_block(x, y, z), block::AIR | block::LEAVES | block::NEEDLES | block::WOOD_LOG | block::TORCH | block::FLOWERS..=block::TANSY) {
         y -= 1;
     }
     let free = !world.is_solid(x, y + 1, z) && !world.is_solid(x, y + 2, z);

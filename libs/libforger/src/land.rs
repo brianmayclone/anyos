@@ -32,6 +32,8 @@ pub mod mine;
 pub mod town;
 #[path = "land/karst.rs"]
 pub mod karst;
+#[path = "land/flora.rs"]
+pub mod flora;
 #[path = "land/river.rs"]
 pub mod river;
 
@@ -47,6 +49,8 @@ pub use places::{houses, near, Kind, Site, SQUARE};
 /// same when newer ways follow. 0 is the land of the first worlds.
 /// 2 has railways, and villages far apart.
 /// 3 has chambers below the old towers, and chests.
+/// 5 has volcanoes, and lava in deep caves.
+/// 6 has wild flowers and nests of bees.
 /// 7 has caves of limestone, see `land/karst.rs`.
 pub const NEWEST: u8 = 7;
 /// The land of the campaign: like 3, but somebody has taken up the rails, a
@@ -204,6 +208,11 @@ impl Lines {
     }
 }
 
+/// What kind of land a place belongs to.
+pub fn region(seed: u32, x: i32, z: i32) -> Region {
+    wild(seed, x, z).region
+}
+
 /// A good place to begin: dry and not far from a village.
 pub fn start(lines: &Lines) -> (i32, i32) {
     let Some(site) = line::first(lines.of).filter(|_| lines.of.land >= line::SINCE) else { return beside_a_village(lines.of) };
@@ -277,6 +286,9 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
         chunk.keep_walls();
     }
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
+    if lines.of.land >= flora::SINCE {
+        bloom(seed, [cx, cz], &|lx, lz| *at(lx, lz), chunk);
+    }
 }
 
 fn ground(o: Origin, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, shallow: bool, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
@@ -429,6 +441,26 @@ fn plant(o: Origin, x0: i32, z0: i32, at: &dyn Fn(i32, i32) -> Column, site: Opt
                 Growth::Oak => oak(chunk, base, tree.tall),
             }
         }
+    }
+}
+
+/// Flowers on open ground, and a nest at one of the oaks.
+fn bloom(seed: u32, [cx, cz]: [i32; 2], at: &dyn Fn(i32, i32) -> Column, chunk: &mut Chunk) {
+    let mut nest = None;
+    for (lx, lz) in (0..16).flat_map(|lx| (0..16).map(move |lz| (lx, lz))) {
+        let (x, z, c) = (cx * 16 + lx, cz * 16 + lz, at(lx, lz));
+        let get = |[x, y, z]: [i32; 3]| if (0..16).contains(&x) && (0..16).contains(&z) { chunk.get(x as usize, y as usize, z as usize) } else { block::STONE };
+        let above = get([lx, c.height + 1, lz]);
+        if above == block::WOOD_LOG && nest.is_none() && flora::homely(seed, cx, cz) {
+            nest = flora::perch(&get, [lx, c.height + 1, lz], dice(seed, x, z, 66));
+        }
+        if above == block::AIR && matches!(get([lx, c.height, lz]), block::GRASS | block::SNOW) && flora::grows(seed, x, z, c.region) {
+            chunk.set(lx as usize, c.height as usize + 1, lz as usize, flora::kind(seed, x, z, c.region, c.height));
+        }
+    }
+    if let Some([x, y, z]) = nest {
+        chunk.set(x as usize, y as usize, z as usize, block::NEST + block::COMBS as block::Id);
+        chunk.nest = Some([cx * 16 + x, y, cz * 16 + z]);
     }
 }
 

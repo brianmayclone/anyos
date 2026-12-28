@@ -386,7 +386,7 @@ fn structure(id: block::Id, u: f32, v: f32) -> (f32, f32) {
             let strand = noise(u, v, 90, 9, 440) + 0.5 * noise(u, v, 50, 5, 441);
             (strand * 17.0, strand * 1.2)
         }
-        WOOL => (noise(u, v, 40, 40, 450) * 10.0 + grain * 6.0, noise(u, v, 40, 40, 450)),
+        id if id == WOOL || block::dyed(id).is_some() => (noise(u, v, 40, 40, 450) * 10.0 + grain * 6.0, noise(u, v, 40, 40, 450)),
         SKIN | METAL | HUSK | DARK => (grain * 2.5, 0.0),
         block::SANDSTONE | block::CACTUS => (grain * 9.0 + noise(u, v, 50, 50, 460) * 5.0, grain * 0.5),
         _ => (0.0, 0.0),

@@ -167,6 +167,7 @@ pub fn step(s: &mut GameState) {
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
     let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival && !crate::theatre::reads(s) }];
+    s.sim.hour = hour;
     s.sim.shielded.clear();
     s.sim.shielded.extend(s.vitals.suit.then_some(HOST));
     s.sim.armoured.clear();

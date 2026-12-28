@@ -117,6 +117,9 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--garden") {
         s.demo = Some(demo::garden::garden(s));
     }
+    if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--meadow" | "--meadow=night" | "--meadow=bare")) {
+        s.demo = Some(demo::meadow::meadow(s, arg.ends_with("night"), arg.ends_with("bare")));
+    }
     if has(opts, "--lab") {
         s.demo = Some(demo::chemistry::lab(s));
     }

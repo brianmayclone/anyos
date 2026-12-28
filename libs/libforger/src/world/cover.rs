@@ -43,7 +43,7 @@ impl World {
     #[inline]
     pub fn roof(&self, x: i32, z: i32) -> Option<i32> {
         let top = self.chunks.get(&(chunk_coord(x), chunk_coord(z)))?.max_y as i32;
-        let y = (0..=top).rev().find(|&y| self.get_block(x, y, z) != block::AIR)?;
+        let y = (0..=top).rev().find(|&y| !matches!(self.get_block(x, y, z), id if id == block::AIR || block::is_flower(id)))?;
         let id = self.seen(x, y, z);
         let full = block::is_solid(id) && !block::is_transparent(id);
         // Hills are not roofs, only what somebody built.

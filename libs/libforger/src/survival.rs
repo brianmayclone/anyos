@@ -156,6 +156,7 @@ pub fn food(id: crate::block::Id) -> Option<f32> {
         crate::block::GRILLED => Some(45.0),
         crate::block::MEAT => Some(8.0),
         crate::block::BREAD => Some(35.0),
+        crate::block::HONEY => Some(40.0),
         crate::block::ROAST => Some(60.0),
         // To wash wounds with.
         crate::block::SOAP => Some(25.0),

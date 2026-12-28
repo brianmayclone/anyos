@@ -128,7 +128,7 @@ pub fn is_sapling(id: Id) -> bool {
 /// Something that grows on the ground and that nobody bumps into.
 #[inline]
 pub fn is_plant(id: Id) -> bool {
-    is_sapling(id) || wheat(id).is_some()
+    is_sapling(id) || is_flower(id) || wheat(id).is_some()
 }
 
 /// Concrete as it is poured, and hard. See `lab/concrete.rs`.
@@ -278,6 +278,90 @@ pub fn is_grown(id: Id) -> bool {
     matches!(id, GLOWCAP..=ICICLE | CRYSTAL..=CASCADE)
 }
 
+
+/// Wild flowers, see `plants/flowers.rs`. Every one gives a dye.
+pub const FLOWERS: Id = 320;
+pub const POPPY: Id = FLOWERS;
+pub const CORNFLOWER: Id = FLOWERS + 1;
+pub const DANDELION: Id = FLOWERS + 2;
+pub const DAISY: Id = FLOWERS + 3;
+pub const LAVENDER: Id = FLOWERS + 4;
+pub const MARIGOLD: Id = FLOWERS + 5;
+pub const FOXGLOVE: Id = FLOWERS + 6;
+pub const SUNFLOWER: Id = FLOWERS + 7;
+pub const IRIS: Id = FLOWERS + 8;
+pub const HEATHER: Id = FLOWERS + 9;
+pub const EDELWEISS: Id = FLOWERS + 10;
+pub const BELLFLOWER: Id = FLOWERS + 11;
+pub const TULIP: Id = FLOWERS + 12;
+pub const TANSY: Id = FLOWERS + 13;
+pub const FLOWER_KINDS: Id = 14;
+const FLOWERS_END: Id = FLOWERS + FLOWER_KINDS;
+/// Powder of flowers in eight colours, and wool dyed with it, in the same
+/// order: red, orange, yellow, green, blue, violet, pink, white.
+pub const DYES: Id = FLOWERS_END;
+pub const DYE_KINDS: Id = 8;
+const DYES_END: Id = DYES + DYE_KINDS;
+pub const WOOLS: Id = DYES_END;
+const WOOLS_END: Id = WOOLS + DYE_KINDS;
+pub const RED: Id = 0;
+pub const ORANGE: Id = 1;
+pub const YELLOW: Id = 2;
+pub const GREEN: Id = 3;
+pub const BLUE: Id = 4;
+pub const VIOLET: Id = 5;
+pub const PINK: Id = 6;
+pub const WHITE: Id = 7;
+/// A box for bees, see `life/bees.rs`: empty, and with a colony that has
+/// filled none to three of its combs. The same for a wild nest at a tree.
+pub const HIVE: Id = WOOLS_END;
+pub const HIVES: Id = HIVE + 1;
+pub const NEST: Id = HIVES + 4;
+const NESTS_END: Id = NEST + 4;
+/// Full combs of a colony at most.
+pub const COMBS: u8 = 3;
+pub const HONEY: Id = NESTS_END;
+pub const WAX: Id = HONEY + 1;
+pub const CANDLE: Id = HONEY + 2;
+/// To catch insects, and what is in it then.
+pub const NET: Id = HONEY + 3;
+pub const SWARM: Id = HONEY + 4;
+pub const GLOWWORM: Id = HONEY + 5;
+/// Glowworms in a glass. Rain does not put it out.
+pub const LANTERN: Id = HONEY + 6;
+
+#[inline]
+pub fn is_flower(id: Id) -> bool {
+    (FLOWERS..FLOWERS_END).contains(&id)
+}
+
+/// The colour of a dye.
+#[inline]
+pub fn dye(id: Id) -> Option<Id> {
+    (DYES..DYES_END).contains(&id).then(|| id - DYES)
+}
+
+/// The colour of dyed wool.
+#[inline]
+pub fn dyed(id: Id) -> Option<Id> {
+    (WOOLS..WOOLS_END).contains(&id).then(|| id - WOOLS)
+}
+
+/// Full combs where bees live.
+#[inline]
+pub fn combs(id: Id) -> Option<u8> {
+    match id {
+        HIVES..NEST => Some((id - HIVES) as u8),
+        NEST..NESTS_END => Some((id - NEST) as u8),
+        _ => None,
+    }
+}
+
+/// The same home of bees with so many full combs.
+#[inline]
+pub fn with_combs(id: Id, combs: u8) -> Id {
+    (if item(id) == NEST { NEST } else { HIVES }) + combs.min(COMBS) as Id
+}
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -388,6 +472,10 @@ pub fn burning(logs: u8) -> Id {
     CAMPS + logs.clamp(1, LOGS) as Id - 1
 }
 
+const FLOWER_NAMES: [&str; FLOWER_KINDS as usize] = ["Poppy", "Cornflower", "Dandelion", "Daisy", "Lavender", "Marigold", "Foxglove", "Sunflower", "Water iris", "Heather", "Edelweiss", "Bellflower", "Tulip", "Tansy"];
+const DYE_NAMES: [&str; DYE_KINDS as usize] = ["Red dye", "Orange dye", "Yellow dye", "Green dye", "Blue dye", "Violet dye", "Pink dye", "White dye"];
+const WOOL_NAMES: [&str; DYE_KINDS as usize] = ["Red wool", "Orange wool", "Yellow wool", "Green wool", "Blue wool", "Violet wool", "Pink wool", "White wool"];
+
 /// The name of a material.
 pub fn name(id: Id) -> &'static str {
     static NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread", "Cement"];
@@ -443,6 +531,18 @@ pub fn name(id: Id) -> &'static str {
         FERN => return "Fern",
         CASCADE => return "Waterfall",
         PAINTING..CAVES_END => return "Cave painting",
+        id if is_flower(id) => return FLOWER_NAMES[(id - FLOWERS) as usize],
+        id if dye(id).is_some() => return DYE_NAMES[(id - DYES) as usize],
+        id if dyed(id).is_some() => return WOOL_NAMES[(id - WOOLS) as usize],
+        HIVE => return "Beehive",
+        NEST => return "Wild bees' nest",
+        HONEY => return "Honey",
+        WAX => return "Beeswax",
+        CANDLE => return "Candle",
+        NET => return "Insect net",
+        SWARM => return "Bee swarm",
+        GLOWWORM => return "Firefly",
+        LANTERN => return "Firefly lantern",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -531,7 +631,7 @@ pub fn nibbled(id: Id) -> Id {
 
 /// Things to carry that never stand in the world.
 pub fn is_carried(id: Id) -> bool {
-    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | DROPS | SUIT | BUCKET | BUCKET_FULL | GOODS..GOODS_END | CHITIN..=ARMOUR)
+    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | DROPS | SUIT | BUCKET | BUCKET_FULL | GOODS..GOODS_END | CHITIN..=ARMOUR | DYES..DYES_END | HONEY | WAX | NET..=GLOWWORM)
 }
 
 /// Size of an empty skin.
@@ -553,19 +653,19 @@ pub fn is_barrier(id: Id) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: Id) -> bool {
-    !matches!(id, DRIPSTONE..CAVES_END | CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, DRIPSTONE..CAVES_END | CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | NEST..NESTS_END | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own when they lie around, no small blocks.
 #[inline]
 pub fn is_thing(id: Id) -> bool {
-    id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id)
+    id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id) && dyed(id).is_none()
 }
 
 /// Things with a shape of their own that stand in a room.
 #[inline]
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION | SHED..=SHED_HUGE | DRIPSTONE | CRYSTAL)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION | SHED..=SHED_HUGE | DRIPSTONE | CRYSTAL | HIVE | NEST | CANDLE | LANTERN)
 }
 
 /// Not a full cube.
@@ -659,6 +759,8 @@ pub fn item(id: Id) -> Id {
         YOUNG_OAK => SAPLING,
         YOUNG_PINE => PINE_SAPLING,
         id if wheat(id).is_some() => WHEAT,
+        HIVES..NEST => HIVE,
+        NEST..NESTS_END => NEST,
         id if set(id).is_some() => set(id).map_or(id, |s| s.item),
         id if fuel(id).is_some() => GENERATOR,
         BALES..BALES_END => HAY,
@@ -678,14 +780,14 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..CAVES_END)
+        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..CAVES_END | WOOLS..NESTS_END | CANDLE | LANTERN)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
 /// Small things on the ground that nobody bumps into.
 #[inline]
 pub fn is_slim(id: Id) -> bool {
-    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE)
+    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE | FLOWERS..FLOWERS_END | CANDLE | LANTERN)
 }
 
 #[inline]
@@ -800,7 +902,7 @@ pub fn is_transparent(id: Id) -> bool {
 
 #[inline]
 pub fn is_light_source(id: Id) -> bool {
-    matches!(id, TORCH | LAMP_ON | MELT | GLOWCAP | BOILER_ON | CAMPS..ASHES)
+    matches!(id, TORCH | LAMP_ON | MELT | GLOWCAP | CANDLE | LANTERN | BOILER_ON | CAMPS..ASHES)
 }
 
 #[inline]
@@ -814,7 +916,7 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR | LIMESTONE..=GLOWCAP) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR | LIMESTONE..=GLOWCAP | FLOWERS..=HIVE | HONEY..=LANTERN) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 #[inline]
@@ -832,11 +934,11 @@ pub fn material_kind(id: Id) -> MaterialKind {
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
         WATER => MaterialKind::Liquid,
-        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT | SHED..=SHED_HUGE | MOSS | GLOWCAP | FERN => MaterialKind::Plant,
+        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT | SHED..=SHED_HUGE | MOSS | GLOWCAP | FERN | FLOWERS..WOOLS_END => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET | SANDBAG | GUANO => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL => MaterialKind::Wood,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL | HIVE | NEST => MaterialKind::Wood,
         LOCO | COACH | HOPPER | LAYER..=PIPE | EXPRESS | SALOON | GANTRY | SUBSTATION | GENERATOR | BOILER | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
-        TORCH | GLASS | RED_GLASS..=AMBER_GLASS | STALACTITE..=ICICLE | CRYSTAL | BONES => MaterialKind::Fragile,
+        TORCH | CANDLE | LANTERN | GLASS | RED_GLASS..=AMBER_GLASS | STALACTITE..=ICICLE | CRYSTAL | BONES => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
     }
@@ -860,6 +962,22 @@ pub fn break_time_seconds(id: Id, tool: ToolKind) -> Option<f32> {
         }
     };
     Some(time)
+}
+
+/// The colours of dyes and of everything dyed.
+pub const TONES: [(f32, f32, f32); DYE_KINDS as usize] = [(0.78, 0.13, 0.12), (0.92, 0.46, 0.10), (0.95, 0.80, 0.16), (0.24, 0.55, 0.20), (0.18, 0.32, 0.78), (0.50, 0.24, 0.70), (0.92, 0.50, 0.66), (0.94, 0.94, 0.92)];
+
+/// The colour a flower gives.
+pub const fn flower_dye(id: Id) -> Id {
+    match id {
+        POPPY | TULIP => RED,
+        MARIGOLD => ORANGE,
+        DANDELION | SUNFLOWER | TANSY => YELLOW,
+        CORNFLOWER | IRIS => BLUE,
+        LAVENDER | BELLFLOWER => VIOLET,
+        FOXGLOVE | HEATHER => PINK,
+        _ => WHITE,
+    }
 }
 
 /// Block face color (R, G, B) for HW rendering without textures.
@@ -904,6 +1022,15 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         CHITIN | ARMOUR => (0.36, 0.20, 0.12),
         GEL => (0.42, 0.78, 0.62),
         BANDAGE => (0.92, 0.88, 0.80),
+        id if is_flower(id) => TONES[flower_dye(id) as usize],
+        id if dye(id).or(dyed(id)).is_some() => TONES[dye(id).or(dyed(id)).unwrap_or(0) as usize],
+        HIVE => (0.78, 0.60, 0.34),
+        NEST => (0.66, 0.50, 0.28),
+        HONEY | GLOWWORM => (0.92, 0.62, 0.12),
+        WAX | CANDLE => (0.94, 0.84, 0.56),
+        NET => (0.88, 0.88, 0.84),
+        SWARM => (0.42, 0.30, 0.12),
+        LANTERN => (0.70, 0.92, 0.36),
         SUIT => (0.86, 0.70, 0.24),
         JOURNAL => (0.52, 0.38, 0.24),
         SLAG => (0.80, 0.34, 0.12),

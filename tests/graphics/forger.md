@@ -440,6 +440,20 @@ trees and bare earth, and lets everything grow fourteen times as fast. The rules
 are in `forger_plants.rs`. Checked in anyOS over VirGL: 43 to 57 frames a second
 at 800x600. Not checked: sowing with the mouse, and a field seen by a guest.
 
+## Flowers, bees and insects
+
+`forger_insects.rs` checks the rules: where flowers and nests are, dyes, how bees gather,
+divide, sting and help wheat, when each insect flies, and what a net catches.
+`--showcase --land=6 --seed=42 --meadow` shows all flowers, hives and a nest,
+`--meadow=night` the fireflies and lanterns, and `--meadow=bare` the same place without
+flowers and insects, to compare.
+
+Checked in anyOS on 28 December 2026 over VirGL with Mesa on the processor: the pictures at
+noon and at night. Without a 3D card, on a busy host at 400x300, `--meadow` had 7 to 8
+frames a second and so had `--meadow=bare`; drawing the land near the eye took longer
+with the dense beds. Not checked: a shared graphics card, the sounds, the net and the
+honey with a mouse, and a guest.
+
 ## Tokamak
 
 `forger_tokamak.rs` checks the rules alone: cooling, lighting, the balance after the
