@@ -49,8 +49,11 @@ void mainCRTStartup(void) {
         name[sizeof(name) / sizeof(*name) - 9 + i] = L"0123456789abcdef"[pid & 15];
         pid >>= 4;
     }
-    // PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, local message mode.
+    // PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, local message mode. Node says
+    // \\?\pipe, the client \\.\pipe. Both mean the same pipe.
+    name[2] = '?';
     Handle server = CreateNamedPipeW(name, 0x40000003, 14, 1, 4096, 4096, 5000, 0);
+    name[2] = '.';
     if (!server || server == UINTPTR_MAX) ExitProcess(61);
     Handle port = CreateIoCompletionPort(server, 0, KEY, 1);
     if (!port) ExitProcess(62);

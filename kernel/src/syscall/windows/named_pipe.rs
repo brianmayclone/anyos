@@ -146,7 +146,7 @@ pub(super) fn lookup(h: u64) -> Option<Arc<End>> {
 
 pub(super) fn local(path: &str) -> bool {
     path.get(..9)
-        .is_some_and(|p| p.eq_ignore_ascii_case(r"\\.\pipe\"))
+        .is_some_and(|p| [r"\\.\pipe\", r"\\?\pipe\"].iter().any(|start| p.eq_ignore_ascii_case(start)))
 }
 
 /// Steps of a connection for the verbose log. Transfers appear only if they fail.
