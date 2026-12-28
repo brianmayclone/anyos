@@ -77,3 +77,24 @@ fn shared_reference_cannot_be_reborrowed_as_mutable() {
         );
     }
 }
+
+#[test]
+fn format_receiver_access_is_distinct_from_borrowing_its_binding() {
+    use anyrc::driver::{compile, CompileOptions, CrateType, EmitKind};
+    let opts = CompileOptions {
+        crate_type: CrateType::Lib,
+        emit: EmitKind::Obj,
+        ..Default::default()
+    };
+    for (source, message) in [
+        (r#"fn f<W: core::fmt::Write>(dst: &W) { let _ = write!(dst, "x"); }"#,
+         "cannot write through a shared reference"),
+        (r#"fn f<W: core::fmt::Write>(dst: W) { let _ = writeln!(dst, "x"); }"#,
+         "cannot write to an immutable binding"),
+        ("fn f<W>(dst: &mut W) { let _ = &mut dst; }",
+         "cannot write to an immutable binding"),
+    ] {
+        let errors = compile(source, "probe.rs", &opts).expect_err("invalid borrow accepted");
+        assert!(errors.iter().any(|e| e.message.contains(message)), "{errors:?}");
+    }
+}

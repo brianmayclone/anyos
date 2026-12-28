@@ -2231,7 +2231,7 @@ impl<'a> MirBuilder<'a> {
                     self.current_block = next_block;
                     Operand::Copy(Place::local(dest))
                 } else if let Some((fn_name, method_wants_mut)) =
-                    self.known_alloc_method_call(&inner_ty, *method_name)
+                    self.known_builtin_method_call(&inner_ty, *method_name)
                 {
                     let recv_op = match &recv_ty {
                         TyKind::Ref(_, _) => {
@@ -3341,11 +3341,15 @@ impl<'a> MirBuilder<'a> {
         0
     }
 
-    fn known_alloc_method_call(
+    fn known_builtin_method_call(
         &self,
         receiver_ty: &TyKind,
         method_name: Symbol,
     ) -> Option<(String, bool)> {
+        let method = self.interner.resolve(method_name);
+        if method == "core::fmt::Write::write_fmt" {
+            return Some((method.to_string(), true));
+        }
         let TyKind::Adt(def_id, _) = receiver_ty else {
             return None;
         };
@@ -3368,7 +3372,6 @@ impl<'a> MirBuilder<'a> {
             type_name_owned.as_str()
         };
         let type_name = type_name.rsplit("::").next().unwrap_or(type_name);
-        let method = self.interner.resolve(method_name);
         let full_name = match type_name {
             "String" => match method {
                 "len" | "is_empty" | "as_str" | "as_bytes" | "clear" | "push_str" | "push"

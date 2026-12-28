@@ -2017,6 +2017,10 @@ impl<'a> TypeChecker<'a> {
             HirExprKind::MethodCall(recv, method_name, type_args, args) => {
                 let recv_ty = self.check_expr(recv);
                 let method_str = self.interner.resolve(*method_name);
+                if let ("core::fmt::Write::write_fmt", [argument]) = (method_str, args.as_slice()) {
+                    self.check_writable_receiver(recv);
+                    return self.check_format_arguments(argument);
+                }
                 if let (TyKind::RawPtr(_, access), "cast", [target], []) =
                     (self.shallow_resolve(recv_ty.clone()), method_str, type_args.as_slice(), args.as_slice())
                 {

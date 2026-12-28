@@ -451,24 +451,26 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        let args_ty = self.check_expr(&args[1]);
+        self.expr_types
+            .insert(callee.id, TyKind::FnDef(UNKNOWN_FN, vec![]));
+        Some(self.check_format_arguments(&args[1]))
+    }
+
+    pub(super) fn check_format_arguments(&mut self, argument: &HirExpr) -> TyKind {
+        let args_ty = self.check_expr(argument);
         if let Some(arguments_def_id) = self
             .resolve_qualified_type_path("core::fmt::Arguments")
             .or_else(|| self.lookup_intrinsic_def_by_path("Arguments"))
         {
             let expected_args_ty = TyKind::Adt(arguments_def_id, vec![]);
             if self.ty_matches_for_candidate(&expected_args_ty, &args_ty) {
-                self.unify(&expected_args_ty, &args_ty, args[1].span);
+                self.unify(&expected_args_ty, &args_ty, argument.span);
             }
         }
 
-        self.expr_types
-            .insert(callee.id, TyKind::FnDef(UNKNOWN_FN, vec![]));
-        Some(
-            self.resolve_qualified_type_alias("core::fmt::Result")
-                .or_else(|| self.resolve_qualified_type_alias("std::fmt::Result"))
-                .unwrap_or(TyKind::Unit),
-        )
+        self.resolve_qualified_type_alias("core::fmt::Result")
+            .or_else(|| self.resolve_qualified_type_alias("std::fmt::Result"))
+            .unwrap_or(TyKind::Unit)
     }
 
     fn infer_trait_self_from_expected_ret(
