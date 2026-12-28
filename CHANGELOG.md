@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **32-bit Windows programs can place and turn off text input** with an input method, as 64-bit programs could before.
 - **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
 - **FileZilla for Windows starts.** The portable version can filter files in a local folder.
+- **Logseq for the Mac no longer ends while you type.** It asked for a check of the spelling that anyOS did not know.
 - **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
 - **Windows programs show their own icon in the Dock** also when their window names none, and 64-bit programs also when they set it later. They had a general picture until now. Their name is there too, also if another program started them.
 - **Accounts on one computer cannot change each other's temporary files.** What a program leaves in `/tmp` can only be changed, renamed or deleted by the account that it belongs to. The history of notifications, reports of crashed programs and opened attachments of anyMail can only be read by their account. `sstore` keeps its values for each account.

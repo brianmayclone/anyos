@@ -131,4 +131,19 @@ NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CF
 + (BOOL)isAutomaticTextReplacementEnabled { return NO; }
 - (void)dismissCorrectionIndicatorForView:(NSView *)v { }
 - (void)showCorrectionIndicatorOfType:(NSInteger)t primaryString:(NSString *)p alternativeStrings:(NSArray *)a forStringInRect:(NSRect)r view:(NSView *)v completionHandler:(void (^)(NSString *))done { if (done) done(nil); }
+// The answer comes later and on another thread, so the program knows the number by then.
+static NSInteger spelling_later(void (^answer)(NSInteger)) {
+  static _Atomic NSInteger last; NSInteger number = ++last;
+  if (answer) dispatch_async(dispatch_get_global_queue(0, 0), ^{ @autoreleasepool { answer(number); } });
+  return number;
+}
+- (NSInteger)requestCheckingOfString:(NSString *)s range:(NSRange)r types:(uint64_t)t options:(NSDictionary *)o inSpellDocumentWithTag:(NSInteger)tag completionHandler:(void (^)(NSInteger, NSArray *, id, NSInteger))done {
+  return spelling_later(done ? ^(NSInteger number) { done(number, [NSArray array], nil, -1); } : (void (^)(NSInteger))nil);
+}
+- (NSInteger)requestCandidatesForSelectedRange:(NSRange)r inString:(NSString *)s types:(uint64_t)t options:(NSDictionary *)o inSpellDocumentWithTag:(NSInteger)tag completionHandler:(void (^)(NSInteger, NSArray *))done {
+  return spelling_later(done ? ^(NSInteger number) { done(number, [NSArray array]); } : (void (^)(NSInteger))nil);
+}
+- (NSArray *)checkString:(NSString *)s range:(NSRange)r types:(uint64_t)t options:(NSDictionary *)o inSpellDocumentWithTag:(NSInteger)tag orthography:(id *)w wordCount:(NSInteger *)n { if (w) *w = nil; if (n) *n = -1; return [NSArray array]; }
+// There is no window with suggestions either.
+- (NSPanel *)spellingPanel { return nil; } - (void)updateSpellingPanelWithMisspelledWord:(NSString *)w { }
 @end
