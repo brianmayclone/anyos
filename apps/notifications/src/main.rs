@@ -13,7 +13,10 @@ anyos_std::entry!(main);
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const HISTORY_FILE: &str = "/tmp/.notification_history.json";
+/// Only the account itself can read it, see `private_temp`.
+fn history_file() -> Option<String> {
+    Some(anyos_std::format!("{}/notifications.json", anyos_std::user_dirs::private_temp()?))
+}
 const POLL_INTERVAL_MS: u32 = 2000;
 const NUM_COLS: usize = 3;
 const MAX_PREVIEW_LEN: usize = 120;
@@ -62,7 +65,7 @@ fn read_file(path: &str) -> Option<Vec<u8>> {
 // ── Load notification history ───────────────────────────────────────────────
 
 fn load_notifications() -> Vec<NotifEntry> {
-    let data = match read_file(HISTORY_FILE) {
+    let data = match history_file().and_then(|file| read_file(&file)) {
         Some(d) => d,
         None => return Vec::new(),
     };
@@ -195,7 +198,9 @@ fn clear_all() {
     let mut root = anyos_std::json::Value::new_object();
     root.set("notifications", anyos_std::json::Value::new_array());
     let json = root.to_json_string_pretty();
-    let _ = anyos_std::fs::write_bytes(HISTORY_FILE, json.as_bytes());
+    if let Some(file) = history_file() {
+        let _ = anyos_std::fs::write_bytes(&file, json.as_bytes());
+    }
     populate_grid(s);
     hide_detail();
     s.status_label
@@ -232,7 +237,9 @@ fn save_history(s: &AppState) {
     }
     root.set("notifications", arr);
     let json = root.to_json_string_pretty();
-    let _ = anyos_std::fs::write_bytes(HISTORY_FILE, json.as_bytes());
+    if let Some(file) = history_file() {
+        let _ = anyos_std::fs::write_bytes(&file, json.as_bytes());
+    }
 }
 
 fn refresh() {

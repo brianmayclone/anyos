@@ -251,7 +251,7 @@ def main():
                 good &= look("unlocked")
             if args.fault:
                 time.sleep(25)  # after 10 s the driver itself deals with a card that hangs
-            guest.enter("cat /tmp/.notification_history.json")
+            guest.enter("cat /tmp/user-0/notifications.json")
             time.sleep(2)
             guest.enter("echo still here")
             time.sleep(1)

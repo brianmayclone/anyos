@@ -4,6 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Accounts on one computer cannot change each other's temporary files.** What a program leaves in `/tmp` can only be changed, renamed or deleted by the account that it belongs to. The history of notifications, reports of crashed programs and opened attachments of anyMail can only be read by their account. `sstore` keeps its values for each account.
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.

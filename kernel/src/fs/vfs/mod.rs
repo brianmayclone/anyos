@@ -1450,8 +1450,9 @@ fn execute_detached_open(
                         exfat.folder(parent_path)?
                     };
                     let pc = exfat.folder_for_new(&folder, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new(plan.fs_id == 3))?;
-                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode.unwrap_or(0xFFF))
+                    let mode = folder.mode_of_new(mode);
+                    exfat.create_file_with_mode(pc, filename, Some(mode), folder.owner_of_new(plan.fs_id == 3))?;
+                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode)
                 }
                 Err(e) => return Err(e),
             };
@@ -2088,6 +2089,14 @@ impl ResolvedEntry {
     /// Whether the caller may add or remove names in this folder.
     pub(crate) fn accepts_change(&self, needed: u16) -> bool {
         enter::permits(self, needed)
+    }
+
+    /// The rights of something new in this folder. Native programs name none,
+    /// and it is open to all. In a folder that everybody shares, like `/tmp`,
+    /// only its owner may change it, as the sticky bit already keeps its name.
+    pub(crate) fn mode_of_new(&self, mode: Option<u16>) -> u16 {
+        use crate::fs::permissions::{posix::sticky, DEFAULT_MODE};
+        mode.unwrap_or(if sticky(self.mode) { 0xF11 } else { DEFAULT_MODE })
     }
 
     /// Whom a new name in this folder belongs to. What LXE installs belongs to
@@ -2733,7 +2742,7 @@ fn open_backing(
                         let (parent_path, filename) = split_parent_name(relative_path)?;
                         let folder = exfat.folder(parent_path)?;
                         let pc = exfat.folder_for_new(&folder, filename)?;
-                        exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new(false))?;
+                        exfat.create_file_with_mode(pc, filename, Some(folder.mode_of_new(mode)), folder.owner_of_new(false))?;
                         (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                     }
                     Err(e) => return Err(e),
@@ -2824,7 +2833,7 @@ fn open_backing(
                     let (parent_path, filename) = split_parent_name(path)?;
                     let pr = path::write_parent(exfat, parent_path, filename)?;
                     let pc = exfat.folder_for_new(&pr, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode, pr.owner_of_new(true))?;
+                    exfat.create_file_with_mode(pc, filename, Some(pr.mode_of_new(mode)), pr.owner_of_new(true))?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
                 Err(e) => return Err(e),

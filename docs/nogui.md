@@ -307,7 +307,7 @@ See [bootloader.md](bootloader.md) for the `boot.cfg` format reference.
 
 The session store provides simple key-value persistence for shell scripts across commands, without modifying the process environment.
 
-Backing file: `/tmp/.sstore` (plain text, `KEY=VALUE\n` per line).
+Backing file: `/tmp/user-<uid>/store`, which only the account itself can read (plain text, `KEY=VALUE\n` per line).
 
 | Command | Usage | Description |
 |---------|-------|-------------|

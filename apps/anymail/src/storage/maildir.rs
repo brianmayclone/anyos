@@ -54,8 +54,8 @@ pub fn prepare_base_dir(preferred: Option<&str>, fallback: &str) -> Option<Strin
     if candidates.iter().all(|path| path != fallback) {
         candidates.push(String::from(fallback));
     }
-    if candidates.iter().all(|path| path != "/tmp/.anymail") {
-        candidates.push(String::from("/tmp/.anymail"));
+    if let Some(folder) = anyos_std::user_dirs::private_temp() {
+        candidates.push(alloc::format!("{folder}/.anymail"));
     }
 
     for candidate in candidates {

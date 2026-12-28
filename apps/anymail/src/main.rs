@@ -790,7 +790,7 @@ fn main() {
         .read_external_ref("state/mail_store_ref")
         .filter(|path| !path.is_empty());
     let base_dir = storage::maildir::prepare_base_dir(stored_ref.as_deref(), &default_base_dir)
-        .unwrap_or_else(|| String::from("/tmp/.anymail"));
+        .unwrap_or(default_base_dir);
     applog::init(&base_dir);
     extras::init(&base_dir);
     secure::init(&base_dir);

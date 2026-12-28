@@ -176,7 +176,30 @@ fn volumes(tid: u32) -> Result<[bool; 4], FsError> {
     Ok([owner, hidden, unmount, places])
 }
 
-fn run() -> Result<[bool; 18], FsError> {
+/// A folder that everybody shares. What native programs create there without
+/// naming rights can only be changed by its owner.
+fn shared(tid: u32) -> Result<bool, FsError> {
+    let (sticky, plain) = (folder("shared", posix::encode(0o1777, true))?, folder("plain", 0xFFF)?);
+    let mut right = true;
+    for (path, mode) in [(&sticky, 0xF11), (&plain, 0xFFF)] {
+        scheduler::set_thread_identity(tid, OWNER, OWNER);
+        let (new, dir) = (format!("{path}/new"), format!("{path}/dir"));
+        close(open(&new, CREATE)?)?;
+        mkdir(&dir)?;
+        mkdir_with_mode(&format!("{path}/named"), Some(0xF33))?;
+        right &= lstat(&new)?.mode == mode && lstat(&dir)?.mode == mode && lstat(&format!("{path}/named"))?.mode == 0xF33;
+        scheduler::set_thread_identity(tid, CALLER, CALLER);
+        let open_to_all = mode == 0xFFF;
+        right &= opens(&new, FileFlags::READ_ONLY).is_ok()
+            && opens(&new, WRITE).is_ok() == open_to_all
+            && opens(&format!("{dir}/new"), CREATE).is_ok() == open_to_all
+            && rename(&new, &format!("{path}/taken")).is_ok() == open_to_all;
+    }
+    scheduler::set_thread_identity(tid, 0, 0);
+    Ok(right)
+}
+
+fn run() -> Result<[bool; 19], FsError> {
     let private = folder("private", 0xF00)?;
     let linux = folder("linux", posix::encode(0o700, true))?;
     let passage = folder("passage", posix::encode(0o711, true))?;
@@ -224,7 +247,7 @@ fn run() -> Result<[bool; 18], FsError> {
     scheduler::set_thread_identity(tid, 0, 0);
     let [a, b, c, d, e, f] = refused;
     let [g, h, i, j] = volumes(tid)?;
-    Ok([a, b, c, d, e, f, through, open_to_all, linked, missing, kernel, own, homes()?, places(), g, h, i, j])
+    Ok([a, b, c, d, e, f, through, open_to_all, linked, missing, kernel, own, homes()?, places(), g, h, i, j, shared(tid)?])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -247,6 +270,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "a volume in a closed folder for others",
         "only the owner unmounts, the folder keeps its name",
         "where users may mount",
+        "new files in a folder that everybody shares",
     ];
     match on_test_volume(run) {
         Some(Ok(checks)) => for (ok, name) in checks.into_iter().zip(names) { ctx.expect_true(ok, name); },
