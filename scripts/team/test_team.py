@@ -135,7 +135,7 @@ class Tests(unittest.TestCase):
         code = ("import sys; from pathlib import Path; import team; "
                 "sys.exit(team.heavy(Path(sys.argv[1]), 'x', ['sleep', '0.4'], 0.05))")
         begin = time.monotonic()
-        jobs = [subprocess.Popen([sys.executable, "-c", code, self.team.state], stderr=subprocess.DEVNULL) for _ in range(team.PLACES + 1)]
+        jobs = [subprocess.Popen([sys.executable, "-c", code, self.team.state], cwd=Path(team.__file__).parent, stderr=subprocess.DEVNULL) for _ in range(team.PLACES + 1)]
         self.assertEqual([job.wait() for job in jobs], [0] * len(jobs))
         self.assertGreater(time.monotonic() - begin, 0.8)
         self.assertEqual(list((self.team.state / "heavy").glob("*.json")), [])
