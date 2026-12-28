@@ -131,3 +131,119 @@ views. Trace the first guest PC separately from the EXE entry. Repeat
 with a failing initializer, a wrong-machine DLL and a suspended child.
 These are proposed checks. No executable or kernel change accompanies
 this document.
+
+## Second design — one guest DLL namespace and an import-free ARM64 bootstrap
+
+Keep the first design above for comparison. In this alternative the
+kernel maps a self-contained native program alongside the guest image.
+It contains the translator, the startup loop and the host service table.
+No ARM64 ntdll, CRT or other native DLL participates in process startup.
+AMD64 DLLs still follow the guest lookup and initialization rules above.
+This is a proposal. It adds no service numbers or running loader.
+
+### Ownership and entry
+
+* The kernel validates the bootstrap as an independent ARM64 image.
+  Check the final linked artifact for imports, TLS initializers, relocation
+  requirements and compiler helpers. An empty source dependency list does
+  not prove an import-free binary. Reserve its address ranges before mapping
+  guest modules. Keep it out of the guest PEB loader list.
+* Adapt the existing `windows.rs::load_pe_image_into_pd` and
+  `windows/tls.rs::install` paths to produce the guest image, DLLs, TLS,
+  PEB, TEB and a read-only list of initialization records. The native
+  startup loop consumes those records as guest addresses. It never uses
+  `wxe_attach` to call them directly. Keep dynamic loading under the same
+  guest resolution policy to avoid two competing module inventories.
+* Replace `pe_arm64.rs::first_thread` for translated launches with a
+  pending native bootstrap entry and a private native stack. Pass a
+  descriptor to that entry. The current `arm64.rs::start_registers`
+  obtains the first argument and link from the stack. Supply a native
+  termination landing point and keep the guest entry in the descriptor.
+* Use one guest TEB per thread. X18 and emulated GS base both identify
+  it. StackBase, StackLimit and DeallocationStack describe the guest
+  stack only. Store the native reservation, guard, saved SP, recovery
+  stack, execution phase, stop request and guest register checkpoint
+  outside the TEB. The kernel must retain authoritative native bounds
+  independently of user-writable data. Do not infer native SP from GS.
+* Only Windows-facing operations update guest LastError. The private
+  native service interface returns explicit status. This avoids
+  synchronizing two error slots and prevents a diagnostic or allocator
+  operation from changing a successful guest call's last error.
+
+### Fault and stop delivery
+
+In `faults.rs` classify by the saved native PC, fault address, thread
+phase and current stack bounds. The kernel must have a registered
+native recovery entry and an independently usable recovery stack before
+the first guest instruction. Preserve a minimal fault record and resume
+at that native entry. A fault in a translated block needs a precise guest
+PC and a recoverable register checkpoint. Only then construct the AMD64
+exception record and CONTEXT and enter the guest dispatcher through
+translation. Distinguish guest stack growth from native stack exhaustion.
+A failure inside the bootstrap, an unknown block or a nested failure in
+recovery terminates with diagnostics instead of fabricating a guest fault.
+
+A suspend request in `threads.rs::suspend` sets a pending flag and wakes a
+blocked worker. A translated block boundary or interruptible host call
+publishes a coherent guest checkpoint and acknowledges the stop. Park
+without holding loader or cache locks. Handle a request between checking
+the flag and sleeping with an expected-value wait. Bound the latency of
+long blocks and report a timeout when a safe stop cannot be reached.
+An arbitrary suspended ARM64 frame does not supply guest CONTEXT.
+Keep context editing and debugger exception delivery unavailable until
+the corresponding guest operations are implemented.
+
+### Thread lifetime
+
+For a child thread allocate its guest TEB, TLS vector and stack, then
+the private native record and stack. Create a blocked native worker at
+the same bootstrap, publish its identity and initial guest state, and
+honor CREATE_SUSPENDED before any callback. On first resume run guest
+thread-attach notifications in loader order and enter the guest start
+routine with a translated return continuation. On normal exit perform
+guest detach notifications and TLS cleanup, publish the guest exit code
+and signal waiters. The reaper releases native stack storage only after
+the worker has stopped executing. A failed initialization must unwind
+only completed steps. Forced termination cannot rely on user callbacks.
+
+### Which table operations require a native SVC?
+
+The table below gives the minimum host boundary for this design. A row
+marked direct needs kernel participation, possibly through an existing
+native primitive. It does not imply a dedicated new syscall per name.
+Keep it separate from the translated Windows service frame described in
+[translated-services.md](translated-services.md).
+
+| Operation | Boundary | Contract and limitation |
+| --- | --- | --- |
+| allocate | Direct for reservations | Obtain aligned address ranges and committed pages. Suballocate small objects locally. Account for both stacks and include release in the lifetime contract. |
+| map | Direct | Map an authorized backing object, validate offsets and lengths, return the actual range and provide a matching unmap operation. |
+| protect | Direct | Change page permissions under the process memory policy. Synchronize guest mapping changes with translation invalidation. |
+| clear | Local for zero fill | Clear owned writable memory locally. If clear means instruction-cache synchronization, make that a distinct operation with a documented visibility guarantee. |
+| map_code | Direct for executable mappings | Require platform-controlled publication, no simultaneously writable and executable view, and instruction-cache synchronization before another worker can enter the code. Retire a mapping only after its readers leave. |
+| wait | Direct when blocking | Compare a word and park atomically with a deadline. Report value changes, timeout and interruption distinctly. |
+| wake | Direct for parked workers | Wake the requested number of waiters on the same process-local key. A local fast path is sufficient when no worker is parked. |
+| thread | Direct | Create blocked workers at the designated native entry, implement stop notification and exit, and preserve guest identity and completion status. |
+| time | Local when supported | Read a coherent monotonic shared clock with its frequency. Use a native query when that clock is unavailable or the caller needs a different time domain. |
+| log | Direct for output | Format locally and pass a bounded message to the diagnostic sink. Recovery must not depend on allocation or a guest DLL. |
+| fail | Direct for final exit | Record the original fault and exit through a non-returning host operation even if the guest stack is unusable. |
+
+### Trade-offs and acceptance criteria
+
+One DLL namespace removes mixed-machine export lookup. Sharing the TEB
+also means native libraries cannot assume ARM64 TEB stack fields, TLS,
+unwinding or exception handlers. Audit generated stack probes, allocation,
+compiler intrinsics, C++ startup and unwinding in the final bootstrap.
+Guest and translator still share an address space. A private user-space
+record does not establish a protection boundary. Kernel ownership of
+scheduling state, validated memory operations and fault routing remains
+necessary. A single native recovery entry also creates a dependency on
+precise guest-state reconstruction at each faultable instruction.
+
+Prefer this design for a first console prototype only after an import
+inspection and a successful native bootstrap return test. Then verify
+guest TLS order, LastError preservation across a host allocation, distinct
+stack guards, a handled guest fault, worker stop during wait, suspended
+creation and cleanup on failed attach. Compare a native ARM64 control
+process concurrently. Retain the two-TEB alternative if the native runtime
+cannot operate without Windows ARM64 TLS or unwinding.
