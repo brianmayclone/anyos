@@ -507,6 +507,28 @@ the selection, using the same approval as above for `WiFi-Test-bb-ss-f`
 2 for pending, 3 for selected on this boot, or a negative error.
 Selection says nothing about a successful connection.
 
+### One local i915 test boot on x86-64
+
+`devioctl(9, 0x071C, arg)` requires `CAP_DEVICE` and a 12-byte buffer.
+Bytes 0–2 are the PCI bus, slot and function. Byte 3 is the operation.
+Bytes 4–11 hold an unsigned little-endian request number.
+
+* Query with all bytes zero. Result 0 means unavailable. Results 1, 2 and
+  3 also return the PCI address and the result in byte 3. They mean available,
+  pending and selected for this boot respectively. Only pending has a nonzero
+  request number. Selection precedes linking and does not prove display output.
+* Operation 1 requests one test with number zero. Operation 2 cancels only
+  the stored address and number, even after the card disappears. Both return
+  0 on success. Only driverctl may change the choice, with install or removal
+  approval respectively for `i915-Test-bb-ss-f-nnnnnnnnnnnnnnnn` in lower-case hex.
+* Negative results include −16 for a conflicting or stale request and −5 for
+  uncertain storage. Recheck the selection after an error.
+
+The only candidate is a single Intel display function 8086:9B41, function 0.
+The next persistent boot must durably clear the request before the trial.
+A changed board, revision, address, module or conflicting boot option skips it.
+Setup and temporary overlays leave the stored request alone.
+
 ### Bluetooth on x86-64
 
 `devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command

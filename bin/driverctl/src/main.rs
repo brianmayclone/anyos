@@ -15,6 +15,9 @@ Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl retry NAME         Load a driver of a visit again that was switched off
        driverctl wifi-test BUS SLOT FUNCTION   Test once on the next boot (decimal)
        driverctl wifi-cancel BUS SLOT FUNCTION Cancel a pending test
+       driverctl i915-status        Show the one-boot selection and request number
+       driverctl i915-test BUS SLOT FUNCTION   Test the supplied i915 module once
+       driverctl i915-cancel BUS SLOT FUNCTION NUMBER   Cancel that request (decimal)
        driverctl list               Show the installed drivers
        driverctl log NAME           Show what a driver printed
 
@@ -39,6 +42,12 @@ fn main() {
         ["remove", name] => remove(name),
         ["retry", name] => retry(name),
         ["list"] => list(),
+        ["i915-status"] => graphics_status(),
+        ["i915-test", bus, slot, function] => graphics_change(bus, slot, function, None),
+        ["i915-cancel", bus, slot, function, number] => {
+            let Ok(number) = number.parse() else { process::exit(1) };
+            graphics_change(bus, slot, function, Some(number))
+        }
         [verb @ ("wifi-test" | "wifi-cancel"), bus, slot, function] => {
             let (Ok(bus), Ok(slot), Ok(function)) = (bus.parse(), slot.parse(), function.parse()) else {
                 process::exit(1)
@@ -264,5 +273,38 @@ fn output(name: &str, start: u32) {
         if let Some(text) = rest.strip_prefix(tag.as_str()).filter(|_| recent) {
             println!("{}", text);
         }
+    }
+}
+
+fn graphics_status() -> bool {
+    use anyos_std::graphics_trial::{status, State};
+    match status() {
+        Ok(None) => println!("i915 unavailable"),
+        Ok(Some(([b, s, f], state))) => match state {
+            State::Available => println!("i915 available {b} {s} {f}"),
+            State::Pending(number) => println!("i915 pending {b} {s} {f} {number}"),
+            State::Selected => println!("i915 selected {b} {s} {f}"),
+        },
+        Err(code) => return fail("Cannot verify the i915 test request.", code),
+    }
+    true
+}
+
+fn graphics_change(bus: &str, slot: &str, function: &str, cancel: Option<u64>) -> bool {
+    let (Ok(b), Ok(s), Ok(f)) = (bus.parse(), slot.parse::<u8>(), function.parse::<u8>()) else {
+        return false;
+    };
+    if s >= 32 || f != 0 { return false; }
+    match anyos_std::graphics_trial::change([b, s, f], cancel) {
+        Ok(()) => true,
+        Err(-16) => {
+            println!("error: Conflicting or outdated request. Check driverctl i915-status.");
+            false
+        }
+        Err(-5) => {
+            println!("error: Could not verify the request on disk. Check before restarting.");
+            false
+        }
+        Err(code) => fail("Could not change the i915 test request.", code),
     }
 }
