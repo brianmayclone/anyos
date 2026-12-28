@@ -165,7 +165,8 @@ def exercise(guest, args):
             metal_motion(guest, mode)
     if args.metal_features:
         out = guest.command("mxe run /System/mxe/tests/metal-features-arm64", 150)
-        for name in (b"MTLIndirectCommandBuffer", b"MTLArgumentEncoder", b"PASS indirect dispatch", b"PASS argument encoders"):
+        for name in (b"MTLIndirectCommandBuffer", b"MTLArgumentEncoder", b"PASS indirect dispatch",
+                     b"PASS argument encoders", b"PASS compute ICB"):
             match = re.search(name + rb"[^\r\n]+", out)
             if not match:
                 raise RuntimeError(f"missing Metal feature probe {name.decode()}")
@@ -205,7 +206,7 @@ def main():
     cli.add_argument("--metal-window", action="store_true", help="check the CAMetalLayer image on the desktop")
     cli.add_argument("--metal-motion", action="store_true", help="time CADisplayLink across a window resize")
     cli.add_argument("--metal-profile", action="store_true", help="compare full and cached Orbit drawing")
-    cli.add_argument("--metal-features", action="store_true", help="probe indirect commands and argument buffers")
+    cli.add_argument("--metal-features", action="store_true", help="verify compute ICBs, indirect dispatch and argument encoders")
     cli.add_argument("--metal-events", action="store_true", help="test heap allocations and Metal event ordering")
     cli.add_argument("--screenshot", type=Path, help="save a PNG of the Metal window")
     args = cli.parse_args()

@@ -91,7 +91,7 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; NSDictionary *_constants; NSMutableDictionary *_arguments; }
 @end
-@interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; NSUInteger tiles; }  // tiles: 0 not for them, 2 with a thread for each pixel
+@interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; BOOL _indirect; NSUInteger tiles; }  // tiles: 0 not for them, 2 with a thread for each pixel
 @end
 @interface MXEDepthState : MXEMetalObject { @public uint32_t compare, write, tested; MXEMetalStencil front, back; }
 @end
@@ -110,7 +110,11 @@ extern id MXEFunctionConstant(NSString *line);
 @interface MXERenderEncoder : MXEStateEncoder
 - (id)initWithCommands:(MXECommandBuffer *)c pass:(MTLRenderPassDescriptor *)p;
 @end
-@interface MXEComputeEncoder : MXEStateEncoder
+@interface MXEComputeEncoder : MXEStateEncoder { @public BOOL _indirect; }
+- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)setComputePipelineState:(MXEPipelineState *)p;
+- (void)dispatchThreadgroups:(MTLSize)n threadsPerThreadgroup:(MTLSize)g;
+- (void)dispatchThreads:(MTLSize)t threadsPerThreadgroup:(MTLSize)g;
 @end
 @interface MTLSharedEventListener : NSObject { @public dispatch_queue_t _queue; }
 @end

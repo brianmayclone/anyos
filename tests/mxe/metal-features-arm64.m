@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Distinguish MTLIndirectCommandBuffer from ordinary indirect dispatch,
-// and a Metal argument encoder from an address table written by the CPU.
+// Check compute ICBs independently of ordinary indirect dispatch,
+// and compare descriptor and shader layouts with a hand-written table.
 #import <Foundation/Foundation.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +19,21 @@ typedef struct { NSUInteger width, height, depth; } GroupSize;
 - (void)setArgumentBuffer:(id)b startOffset:(NSUInteger)o arrayElement:(NSUInteger)i;
 - (void *)constantDataAtIndex:(NSUInteger)i;
 - (BOOL)supportIndirectCommandBuffers;
+- (void)setSupportIndirectCommandBuffers:(BOOL)v;
+- (void)setComputeFunction:(id)f;
+- (id)newComputePipelineStateWithDescriptor:(id)d options:(NSUInteger)o reflection:(id *)r error:(NSError **)e;
+- (void)setCommandTypes:(NSUInteger)types;
+- (void)setMaxKernelBufferBindCount:(NSUInteger)n;
+- (void)setInheritBuffers:(BOOL)v;
+- (void)setInheritPipelineState:(BOOL)v;
+- (id)newIndirectCommandBufferWithDescriptor:(id)d maxCommandCount:(NSUInteger)n options:(NSUInteger)o;
+- (NSUInteger)size;
+- (id)indirectComputeCommandAtIndex:(NSUInteger)i;
+- (void)resetWithRange:(NSRange)range;
+- (void)setKernelBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)concurrentDispatchThreadgroups:(GroupSize)n threadsPerThreadgroup:(GroupSize)g;
+- (void)concurrentDispatchThreads:(GroupSize)n threadsPerThreadgroup:(GroupSize)g;
+- (void)executeCommandsInBuffer:(id)b withRange:(NSRange)range;
 - (id)newLibraryWithSource:(NSString *)source options:(id)options error:(NSError **)error;
 - (id)newFunctionWithName:(NSString *)name;
 - (id)newComputePipelineStateWithFunction:(id)function error:(NSError **)error;
@@ -68,11 +83,17 @@ int main(void) {
         id<Metal> queue = [device newCommandQueue], buffer = [queue commandBuffer];
         id<Metal> encoder = [buffer computeCommandEncoder];
         CHECK(encoder);
+        CHECK(![pipeline supportIndirectCommandBuffers]);
+        id<Metal> config = [NSClassFromString(@"MTLComputePipelineDescriptor") new];
+        [config setComputeFunction:function];
+        [config setSupportIndirectCommandBuffers:YES];
+        id<Metal> indirect = [device newComputePipelineStateWithDescriptor:config options:0 reflection:NULL error:&error];
+        CHECK([indirect supportIndirectCommandBuffers]);
         printf("MTLIndirectCommandBuffer descriptor=%d create=%d execute=%d pipeline=%d\n",
                NSClassFromString(@"MTLIndirectCommandBufferDescriptor") != nil,
                [device respondsToSelector:NSSelectorFromString(@"newIndirectCommandBufferWithDescriptor:maxCommandCount:options:")],
                [encoder respondsToSelector:NSSelectorFromString(@"executeCommandsInBuffer:withRange:")],
-               [pipeline supportIndirectCommandBuffers]);
+               [indirect supportIndirectCommandBuffers]);
         printf("MTLArgumentEncoder support=%u descriptor=%d device=%d function=%d\n",
                (unsigned)[device argumentBuffersSupport], NSClassFromString(@"MTLArgumentDescriptor") != nil,
                [device respondsToSelector:NSSelectorFromString(@"newArgumentEncoderWithArguments:")],
@@ -144,6 +165,50 @@ int main(void) {
             CHECK(!memcmp([table contents], &address, sizeof address));
         }
         puts("PASS argument encoders descriptor+MSL, offsets and guards");
+        // Two independent slots, one reset command, one out-of-range slot,
+        // and a second ICB inheriting the caller's original bindings.
+        id<Metal> desc = [NSClassFromString(@"MTLIndirectCommandBufferDescriptor") new];
+        [desc setCommandTypes:1];
+        CHECK(![device newIndirectCommandBufferWithDescriptor:desc maxCommandCount:4 options:0]);
+        [desc setCommandTypes:32|64];
+        [desc setMaxKernelBufferBindCount:2];
+        id<Metal> icb = [device newIndirectCommandBufferWithDescriptor:desc maxCommandCount:4 options:0];
+        CHECK([icb size] == 4 && ![icb indirectComputeCommandAtIndex:4]);
+        [desc setInheritBuffers:YES];
+        [desc setInheritPipelineState:YES];
+        id<Metal> inherited = [device newIndirectCommandBufferWithDescriptor:desc maxCommandCount:1 options:0];
+        GroupSize threads = {16,1,1}, groups1 = {1,1,1};
+        [[inherited indirectComputeCommandAtIndex:0] concurrentDispatchThreads:threads threadsPerThreadgroup:threads];
+        for (unsigned i = 0; i < 4; ++i) {
+            id<Metal> c = [icb indirectComputeCommandAtIndex:i];
+            [c setComputePipelineState:indirect];
+            [c setKernelBuffer:table offset:i == 3 ? 16 : 0 atIndex:0];
+            [c setKernelBuffer:result offset:64*(i == 1 ? 0 : i == 3 ? 1 : 3) atIndex:1];
+            if (i == 1) [c concurrentDispatchThreads:threads threadsPerThreadgroup:threads];
+            else [c concurrentDispatchThreadgroups:groups1 threadsPerThreadgroup:threads];
+        }
+        [icb resetWithRange:NSMakeRange(2,1)];
+        memset(out, 0xff, (Count+1)*4);
+        buffer = [queue commandBuffer];
+        encoder = [buffer computeCommandEncoder];
+        [encoder setComputePipelineState:indirect];
+        [encoder useResource:data usage:1];
+        [encoder setBuffer:table offset:0 atIndex:0];
+        [encoder setBuffer:result offset:128 atIndex:1];
+        [encoder executeCommandsInBuffer:icb withRange:NSMakeRange(1,3)];
+        [encoder executeCommandsInBuffer:inherited withRange:NSMakeRange(0,1)];
+        [encoder endEncoding];
+        [buffer commit];
+        [buffer waitUntilCompleted];
+        CHECK([buffer status] == 4);
+        for (unsigned i = 0; i < 16; ++i) {
+            CHECK(out[i] == 3*values[i] + bias);
+            CHECK(out[16+i] == 3*values[i+1] + 456);
+            CHECK(out[32+i] == 3*values[i] + bias);
+            CHECK(out[48+i] == UINT32_MAX);
+        }
+        CHECK(out[Count] == UINT32_MAX);
+        puts("PASS compute ICB groups+threads, range, reset and inheritance");
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;
