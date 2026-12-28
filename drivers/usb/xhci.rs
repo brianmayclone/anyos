@@ -166,14 +166,13 @@ impl Controllers {
     }
 
     fn new_address(&self) -> ResultHC<u8> {
-        let preferred = alloc_address();
+        let preferred = next_address();
         (preferred..=127).chain(1..preferred)
             .find(|&a| self.ports[a as usize] == 0)
             .ok_or("xHCI: USB address exhausted")
     }
 
-    /// For a slot that is given up at once. Other controllers count through
-    /// the addresses only once, so this must not use one up.
+    /// For a slot that is given up at once
     fn spare_address(&self) -> ResultHC<u8> {
         (1..=127).rev().find(|&a| self.ports[a as usize] == 0).ok_or("xHCI: USB address exhausted")
     }

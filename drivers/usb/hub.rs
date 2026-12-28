@@ -4,7 +4,7 @@
 //! and runs the standard USB enumeration sequence for each.
 
 use super::{
-    alloc_address, hid_control_transfer, parse_config, register_device, ControllerType,
+    hid_control_transfer, parse_config, register_device, ControllerType,
     SetupPacket, UsbDevice, UsbInterface, UsbSpeed, DESC_CONFIG, DESC_DEVICE, DIR_DEVICE_TO_HOST,
     DIR_HOST_TO_DEVICE, REQ_GET_DESCRIPTOR, REQ_SET_ADDRESS, REQ_SET_CONFIGURATION,
 };
@@ -199,18 +199,38 @@ fn attach(hub: &HubDevice, port: u8) -> Result<u8, &'static str> {
         register_device(dev);
         Ok(key)
     } else {
-        enumerate_port(hub.controller, hub.usb_addr, port, speed);
-        Ok((hub.usb_addr << 4) | port)
+        let fast = |speed| speed == UsbSpeed::High;
+        if !super::roots::ROUTES.lock().behind(hub.usb_addr, port, fast(hub.speed), fast(speed)) {
+            return Err("the hub is gone");
+        }
+        enumerate_port(hub.controller, hub.usb_addr, port, speed)
     }
 }
 
-/// An address of zero identifies a host controller's root hub.
+/// Set up the device that `roots::ROUTES` has at address 0. A `hub_addr` of
+/// zero stands for the controller itself. Returns the key of the device.
 pub(super) fn enumerate_port(
     controller: ControllerType,
     hub_addr: u8,
     hub_port: u8,
     speed: UsbSpeed,
-) {
+) -> Result<u8, &'static str> {
+    let taken = super::address_taken;
+    let address = super::roots::ROUTES.lock().free(taken).ok_or("no USB address left")?;
+    let result = enumerate_at(controller, hub_addr, hub_port, speed, address);
+    if result.is_err() {
+        super::roots::ROUTES.lock().forget(address);
+    }
+    result
+}
+
+fn enumerate_at(
+    controller: ControllerType,
+    hub_addr: u8,
+    hub_port: u8,
+    speed: UsbSpeed,
+    new_addr: u8,
+) -> Result<u8, &'static str> {
     // Step 1: GET_DESCRIPTOR to address 0 (first 8 bytes for max packet size)
     let setup_dev8 = SetupPacket {
         bm_request_type: DIR_DEVICE_TO_HOST,
@@ -219,14 +239,15 @@ pub(super) fn enumerate_port(
         w_index: 0,
         w_length: 8,
     };
-    let data8 = match hid_control_transfer(0, controller, speed, 8, &setup_dev8, true, 8) {
+    let first = if speed == UsbSpeed::High { 64 } else { 8 };
+    let data8 = match hid_control_transfer(0, controller, speed, first, &setup_dev8, true, 8) {
         Ok(d) if d.len() >= 8 => d,
         _ => {
             crate::serial_verbose_println!(
                 "  Hub: downstream port {} — GET_DESCRIPTOR(8) failed",
                 hub_port
             );
-            return;
+            return Err("no device descriptor");
         }
     };
     let max_packet = data8[7] as u16;
@@ -235,11 +256,10 @@ pub(super) fn enumerate_port(
             "  Hub: downstream port {} — invalid EP0 max packet",
             hub_port
         );
-        return;
+        return Err("invalid packet size");
     }
 
     // Step 2: SET_ADDRESS
-    let new_addr = alloc_address();
     let setup_addr = SetupPacket {
         bm_request_type: DIR_HOST_TO_DEVICE,
         b_request: REQ_SET_ADDRESS,
@@ -249,8 +269,9 @@ pub(super) fn enumerate_port(
     };
     if hid_control_transfer(0, controller, speed, max_packet, &setup_addr, false, 0).is_err() {
         crate::serial_verbose_println!("  Hub: downstream port {} — SET_ADDRESS failed", hub_port);
-        return;
+        return Err("no answer to SET_ADDRESS");
     }
+    super::roots::ROUTES.lock().settle(new_addr);
     crate::arch::x86::pit::delay_ms(5);
 
     // Step 3: GET_DESCRIPTOR full (18 bytes)
@@ -276,7 +297,7 @@ pub(super) fn enumerate_port(
                 "  Hub: device {} — full device descriptor failed",
                 new_addr
             );
-            return;
+            return Err("incomplete device descriptor");
         }
     };
 
@@ -307,12 +328,12 @@ pub(super) fn enumerate_port(
         Ok(d) if d.len() >= 4 => d,
         _ => {
             crate::serial_verbose_println!("  Hub: device {} — config header failed", new_addr);
-            return;
+            return Err("no configuration");
         }
     };
     let total_len = u16::from_le_bytes([cfg_header[2], cfg_header[3]]);
     if total_len < 9 {
-        return;
+        return Err("invalid configuration");
     }
     let total_len = total_len.min(if controller == ControllerType::Ohci {
         4096
@@ -340,7 +361,7 @@ pub(super) fn enumerate_port(
         Ok(d) if d.len() == total_len as usize => d,
         _ => {
             crate::serial_verbose_println!("  Hub: device {} — full config failed", new_addr);
-            return;
+            return Err("incomplete configuration");
         }
     };
 
@@ -371,7 +392,7 @@ pub(super) fn enumerate_port(
     .is_err()
     {
         crate::serial_verbose_println!("  Hub: device {} — SET_CONFIGURATION failed", new_addr);
-        return;
+        return Err("no answer to SET_CONFIGURATION");
     }
 
     // Determine class
@@ -391,8 +412,8 @@ pub(super) fn enumerate_port(
         interfaces.first().map(|i| i.protocol).unwrap_or(0)
     };
 
-    // Encode port as (hub_addr << 4) | hub_port to distinguish from root ports
-    let encoded_port = (hub_addr << 4) | (hub_port & 0x0F);
+    // As in xhci.rs, numbers from 128 are devices behind hubs.
+    let encoded_port = if hub_addr == 0 { hub_port } else { 128 | new_addr };
 
     let usb_dev = UsbDevice {
         address: new_addr,
@@ -424,6 +445,7 @@ pub(super) fn enumerate_port(
     );
 
     register_device(usb_dev);
+    Ok(encoded_port)
 }
 
 // ── Probe ────────────────────────────────────────
@@ -514,7 +536,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     true
 }
 
-fn detach(port: u8, controller: ControllerType) {
+pub(super) fn detach(port: u8, controller: ControllerType) {
     disconnect(port, controller);
     if controller == ControllerType::Xhci {
         super::xhci::detach(port);

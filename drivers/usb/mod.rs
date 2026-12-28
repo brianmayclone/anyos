@@ -16,6 +16,8 @@ pub(crate) mod guest;
 pub mod hub;
 pub mod media;
 pub mod ohci;
+mod roots;
+mod route;
 pub mod storage;
 mod synaptics;
 mod uas;
@@ -96,15 +98,15 @@ pub struct UsbEndpoint {
 // ── Global Device List ───────────────────────────
 
 static USB_DEVICES: Spinlock<Vec<UsbDevice>> = Spinlock::new(Vec::new());
-static NEXT_ADDRESS: Spinlock<u8> = Spinlock::new(1);
 
-pub fn alloc_address() -> u8 {
-    let mut addr = NEXT_ADDRESS.lock();
-    let a = *addr;
-    if a < 127 {
-        *addr = a + 1;
-    }
-    a
+/// A device of any controller uses this address.
+fn address_taken(address: u8) -> bool {
+    USB_DEVICES.lock().iter().any(|d| d.address == address)
+}
+
+/// For xHCI, which looks for a free one itself from here on.
+fn next_address() -> u8 {
+    roots::ROUTES.lock().free(address_taken).unwrap_or(1)
 }
 
 pub fn register_device(mut dev: UsbDevice) {
@@ -369,6 +371,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         gamepad::disconnect(&dev);
         hid::disconnect(&dev);
         if controller == ControllerType::Ohci { ohci::disconnect(dev.address); }
+        if controller != ControllerType::Xhci { roots::ROUTES.lock().forget(dev.address); }
         audio::disconnect(&dev);
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
         super::nt::usb::gone(&dev);
@@ -793,18 +796,17 @@ pub fn init(pci: &PciDevice) -> bool {
     match pci.prog_if {
         0x00 => {
             crate::serial_verbose_println!("  USB: UHCI controller detected (prog_if=0x00)");
-            uhci::init_controller(pci);
+            uhci::init_controller(pci)
         }
         0x20 => {
             crate::serial_verbose_println!("  USB: EHCI controller detected (prog_if=0x20)");
-            ehci::init_controller(pci);
+            ehci::init_controller(pci)
         }
-        0x10 => return ohci::init_controller(pci),
+        0x10 => ohci::init_controller(pci),
         0x30 => {
             crate::serial_verbose_println!("  USB: xHCI controller detected (prog_if=0x30)");
-            return xhci::init_controller(pci);
+            xhci::init_controller(pci)
         }
-        _ => return false,
+        _ => false,
     }
-    true
 }

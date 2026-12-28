@@ -4245,10 +4245,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "USB host controller probe and enumeration. Any number of controllers. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/uhci.rs",
     "evidence": [
-      "tests/drivers/uhci_interrupt.rs"
+      "tests/drivers/uhci_interrupt.rs",
+      "tests/drivers/usb_several.py",
+      "tests/drivers/usb_sockets.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4268,11 +4270,15 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "USB host controller probe and enumeration. Any number of controllers. Keyboard, mouse and storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ohci.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/ohci.py",
+      "tests/drivers/usb_several.py",
+      "tests/drivers/usb_sockets.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -4293,10 +4299,12 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "USB host controller probe and enumeration. Any number of controllers. Storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ehci.rs",
     "evidence": [
-      "tests/drivers/fat_sticks.py"
+      "tests/drivers/fat_sticks.py",
+      "tests/drivers/usb_several.py",
+      "tests/drivers/usb_sockets.rs"
     ],
     "basis": "anyos",
     "shipped": true,

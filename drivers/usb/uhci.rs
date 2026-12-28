@@ -8,6 +8,7 @@ mod hci;
 mod interrupt;
 pub(crate) use hci::Pipes;
 
+use super::roots::{self, Hosts, Sockets};
 use super::*;
 use crate::arch::x86::pit::delay_ms;
 use crate::arch::x86::port::{inl, inw, outl, outw};
@@ -84,18 +85,15 @@ struct UhciController {
     qh_phys: u64,
     td_pool_phys: u64,
     data_buf_phys: u64,
-    port_connected: [bool; 2],
     interrupt: interrupt::Slots,
 }
 
-static UHCI_CTRL: crate::sync::spinlock::Spinlock<Option<UhciController>> =
-    crate::sync::spinlock::Spinlock::new(None);
+static HOSTS: Hosts<Spinlock<UhciController>> = Hosts::new();
 
-/// Called outside enumeration, which can run with UHCI_CTRL already locked.
 /// The poll thread is the sole owner of these asynchronous queues.
-pub(crate) fn bluetooth_pipes() -> Option<Pipes> {
-    let ctrl = UHCI_CTRL.try_lock()?;
-    let ctrl = ctrl.as_ref()?;
+pub(crate) fn bluetooth_pipes(address: u8) -> Option<Pipes> {
+    let host = HOSTS.of(address)?;
+    let ctrl = host.try_lock()?;
     Some(Pipes::new(ctrl.qh_phys, ctrl.data_buf_phys))
 }
 
@@ -453,7 +451,7 @@ fn bulk_transfer_inner(
     Ok(total)
 }
 
-/// Public bulk transfer. Locks UHCI_CTRL internally.
+/// Public bulk transfer. Locks the controller internally.
 pub fn bulk_transfer(
     dev_addr: u8,
     endpoint: u8,
@@ -462,221 +460,10 @@ pub fn bulk_transfer(
     data_phys: u64,
     len: usize,
 ) -> Result<usize, &'static str> {
-    let guard = UHCI_CTRL.lock();
-    let ctrl = guard.as_ref().ok_or("UHCI not initialized")?;
-    bulk_transfer_inner(ctrl, dev_addr, endpoint, max_packet, toggle, data_phys, len)
+    let host = HOSTS.of(dev_addr).ok_or("UHCI not initialized")?;
+    let ctrl = host.lock();
+    bulk_transfer_inner(&ctrl, dev_addr, endpoint, max_packet, toggle, data_phys, len)
 }
-
-// ── Device Enumeration ──────────────────────────
-
-fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
-    // Step 1: GET_DESCRIPTOR (first 8 bytes) to address 0
-    let setup = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 8,
-    };
-
-    match control_transfer(ctrl, 0, speed, &setup, true, 8, 8) {
-        Ok(n) if n >= 8 => {}
-        Ok(_) => {
-            crate::serial_verbose_println!("  UHCI: port {} — short device descriptor", port);
-            return;
-        }
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  UHCI: port {} — GET_DESCRIPTOR(8) failed: {}",
-                port,
-                e
-            );
-            return;
-        }
-    }
-
-    let mut desc_buf = [0u8; 18];
-    read_transfer_data(ctrl, &mut desc_buf, 8);
-    let max_packet = desc_buf[7] as u16;
-    if max_packet == 0 {
-        crate::serial_verbose_println!("  UHCI: port {} — invalid max packet size 0", port);
-        return;
-    }
-
-    // Step 2: SET_ADDRESS
-    let new_addr = alloc_address();
-    let setup_addr = SetupPacket {
-        bm_request_type: DIR_HOST_TO_DEVICE,
-        b_request: REQ_SET_ADDRESS,
-        w_value: new_addr as u16,
-        w_index: 0,
-        w_length: 0,
-    };
-
-    if let Err(e) = control_transfer(ctrl, 0, speed, &setup_addr, false, 0, max_packet) {
-        crate::serial_verbose_println!("  UHCI: port {} — SET_ADDRESS failed: {}", port, e);
-        return;
-    }
-    delay_ms(20);
-
-    // Step 3: GET_DESCRIPTOR (full 18 bytes) at new address
-    let setup_full = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 18,
-    };
-
-    match control_transfer(ctrl, new_addr, speed, &setup_full, true, 18, max_packet) {
-        Ok(n) if n >= 18 => {}
-        Ok(n) => {
-            crate::serial_verbose_println!(
-                "  UHCI: device {} — short descriptor ({} bytes)",
-                new_addr,
-                n
-            );
-            return;
-        }
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  UHCI: device {} — GET_DESCRIPTOR(18) failed: {}",
-                new_addr,
-                e
-            );
-            return;
-        }
-    }
-
-    read_transfer_data(ctrl, &mut desc_buf, 18);
-    let dev_desc: DeviceDescriptor =
-        unsafe { core::ptr::read_unaligned(desc_buf.as_ptr() as *const _) };
-
-    // Step 4: GET_DESCRIPTOR (config, header first)
-    let setup_cfg = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_CONFIG,
-        w_index: 0,
-        w_length: 9,
-    };
-
-    let total_len = match control_transfer(ctrl, new_addr, speed, &setup_cfg, true, 9, max_packet) {
-        Ok(n) if n >= 9 => {
-            let mut hdr = [0u8; 9];
-            read_transfer_data(ctrl, &mut hdr, 9);
-            u16::from_le_bytes([hdr[2], hdr[3]])
-        }
-        _ => {
-            crate::serial_verbose_println!(
-                "  UHCI: device {} — config descriptor header failed",
-                new_addr
-            );
-            return;
-        }
-    };
-
-    // Step 5: GET_DESCRIPTOR (full config)
-    let config_len = total_len.min(256);
-    let setup_cfg_full = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_CONFIG,
-        w_index: 0,
-        w_length: config_len,
-    };
-
-    let mut config_buf = [0u8; 256];
-    match control_transfer(
-        ctrl,
-        new_addr,
-        speed,
-        &setup_cfg_full,
-        true,
-        config_len,
-        max_packet,
-    ) {
-        Ok(n) if n >= 9 => {
-            read_transfer_data(ctrl, &mut config_buf, n);
-        }
-        _ => {
-            crate::serial_verbose_println!(
-                "  UHCI: device {} — full config descriptor failed",
-                new_addr
-            );
-            return;
-        }
-    }
-
-    let interfaces = parse_config(&config_buf[..config_len as usize]);
-
-    // Step 6: SET_CONFIGURATION
-    let config_val = config_buf[5]; // bConfigurationValue
-    let setup_setcfg = SetupPacket {
-        bm_request_type: DIR_HOST_TO_DEVICE,
-        b_request: REQ_SET_CONFIGURATION,
-        w_value: config_val as u16,
-        w_index: 0,
-        w_length: 0,
-    };
-
-    if let Err(e) = control_transfer(ctrl, new_addr, speed, &setup_setcfg, false, 0, max_packet) {
-        crate::serial_verbose_println!(
-            "  UHCI: device {} — SET_CONFIGURATION failed: {}",
-            new_addr,
-            e
-        );
-        return;
-    }
-
-    // Determine device class from device descriptor or first interface
-    let dev_class = if dev_desc.b_device_class != 0 {
-        dev_desc.b_device_class
-    } else {
-        interfaces.first().map(|i| i.class).unwrap_or(0)
-    };
-
-    let dev_subclass = if dev_desc.b_device_sub_class != 0 {
-        dev_desc.b_device_sub_class
-    } else {
-        interfaces.first().map(|i| i.subclass).unwrap_or(0)
-    };
-
-    let dev_protocol = if dev_desc.b_device_protocol != 0 {
-        dev_desc.b_device_protocol
-    } else {
-        interfaces.first().map(|i| i.protocol).unwrap_or(0)
-    };
-
-    // Register USB device
-    let usb_dev = UsbDevice {
-        address: new_addr,
-        speed,
-        port,
-        controller: ControllerType::Uhci,
-        max_packet_size: max_packet,
-        vendor_id: dev_desc.id_vendor,
-        product_id: dev_desc.id_product,
-        usb_version: dev_desc.bcd_usb,
-        device_revision: dev_desc.bcd_device,
-        device_class: [
-            dev_desc.b_device_class,
-            dev_desc.b_device_sub_class,
-            dev_desc.b_device_protocol,
-        ],
-        ep0_descriptor_size: dev_desc.b_max_packet_size0,
-        class: dev_class,
-        subclass: dev_subclass,
-        protocol: dev_protocol,
-        num_configs: dev_desc.b_num_configurations,
-        interfaces,
-        config_raw: config_buf[..config_len as usize].to_vec(),
-    };
-
-    register_device(usb_dev);
-}
-
-// ── Port Reset + Scan ───────────────────────────
 
 fn reset_port(io_base: u16, port_reg: u16) -> bool {
     // Set port reset
@@ -689,7 +476,7 @@ fn reset_port(io_base: u16, port_reg: u16) -> bool {
     reg_write16(io_base, port_reg, val & !PORT_PR);
     delay_ms(10);
 
-    // Clear status change bits
+    // The reset itself can look like a change.
     let val = reg_read16(io_base, port_reg);
     reg_write16(io_base, port_reg, val | PORT_CSC | PORT_PEC);
 
@@ -704,56 +491,38 @@ fn reset_port(io_base: u16, port_reg: u16) -> bool {
     val & PORT_PE != 0
 }
 
-fn scan_ports(ctrl: &UhciController) {
-    let ports = [REG_PORTSC1, REG_PORTSC2];
-
-    for (i, &port_reg) in ports.iter().enumerate() {
-        let status = reg_read16(ctrl.io_base, port_reg);
-
-        if status & PORT_CCS == 0 {
-            crate::serial_verbose_println!("  UHCI: port {} — no device", i + 1);
-            continue;
+impl Sockets for Spinlock<UhciController> {
+    fn look(&self, port: u8) -> Option<(bool, bool)> {
+        let (io_base, register) = (self.lock().io_base, REG_PORTSC1 + 2 * u16::from(port));
+        let status = reg_read16(io_base, register);
+        if status & (PORT_CSC | PORT_PEC) != 0 {
+            reg_write16(io_base, register, status);
         }
-
-        let speed = if status & PORT_LSDA != 0 {
-            UsbSpeed::Low
-        } else {
-            UsbSpeed::Full
-        };
-
-        crate::serial_verbose_println!(
-            "  UHCI: port {} — device connected ({})",
-            i + 1,
-            if speed == UsbSpeed::Low {
-                "Low-Speed"
-            } else {
-                "Full-Speed"
-            }
-        );
-
-        if !reset_port(ctrl.io_base, port_reg) {
-            crate::serial_verbose_println!(
-                "  UHCI: port {} — reset failed (port not enabled)",
-                i + 1
-            );
-            continue;
+        Some((status & PORT_CCS != 0, status & PORT_CSC != 0))
+    }
+    fn reset(&self, port: u8) -> Option<UsbSpeed> {
+        let (io_base, register) = (self.lock().io_base, REG_PORTSC1 + 2 * u16::from(port));
+        if !reset_port(io_base, register) {
+            return None;
         }
-
-        delay_ms(10);
-        enumerate_device(ctrl, (i + 1) as u8, speed);
+        let low = reg_read16(io_base, register) & PORT_LSDA != 0;
+        Some(if low { UsbSpeed::Low } else { UsbSpeed::Full })
     }
 }
 
 // ── Controller Init ─────────────────────────────
 
-pub fn init_controller(pci: &PciDevice) {
+pub fn init_controller(pci: &PciDevice) -> bool {
     // BAR4 = I/O base for UHCI
     let bar4 = pci.bars[4];
     if bar4 == 0 {
         crate::serial_verbose_println!("  UHCI: BAR4 is zero, cannot initialize");
-        return;
+        return false;
     }
     let io_base = (bar4 & 0xFFFC) as u16;
+    if HOSTS.any(|h| h.lock().io_base == io_base) {
+        return true;
+    }
 
     crate::serial_verbose_println!(
         "  UHCI: controller at I/O {:#06x}, IRQ {}",
@@ -803,7 +572,7 @@ pub fn init_controller(pci: &PciDevice) {
         Some(p) => p.as_u64(),
         None => {
             crate::serial_verbose_println!("  UHCI: failed to allocate frame list");
-            return;
+            return false;
         }
     };
 
@@ -812,7 +581,7 @@ pub fn init_controller(pci: &PciDevice) {
         Some(p) => p.as_u64(),
         None => {
             crate::serial_verbose_println!("  UHCI: failed to allocate QH/TD pool");
-            return;
+            return false;
         }
     };
 
@@ -821,13 +590,13 @@ pub fn init_controller(pci: &PciDevice) {
         Some(p) => p.as_u64(),
         None => {
             crate::serial_verbose_println!("  UHCI: failed to allocate data buffer");
-            return;
+            return false;
         }
     };
 
     let Some(interrupt_page) = physical::alloc_contiguous(1) else {
         crate::serial_verbose_println!("  UHCI: failed to allocate interrupt queues");
-        return;
+        return false;
     };
     let interrupt = unsafe { interrupt::Slots::new(interrupt_page.as_u64()) };
 
@@ -874,94 +643,28 @@ pub fn init_controller(pci: &PciDevice) {
     let sts = reg_read16(io_base, REG_USBSTS);
     if sts & STS_HALTED != 0 {
         crate::serial_verbose_println!("  UHCI: controller failed to start (STS={:#06x})", sts);
-        return;
+        return false;
     }
 
     crate::serial_verbose_println!("  UHCI: controller running");
 
-    let mut ctrl = UhciController {
+    let ctrl = UhciController {
         io_base,
         frame_list_phys,
         qh_phys,
         td_pool_phys,
         data_buf_phys,
-        port_connected: [false; 2],
         interrupt,
     };
-
-    // Store controller in UHCI_CTRL BEFORE scan_ports — hub::probe() called
-    // during enumeration needs UHCI_CTRL to be set for hid_control_transfer().
-    // scan_ports uses a local COPY so it doesn't hold the lock — hub::probe can
-    // safely re-acquire it for its own control transfers.
-    let ctrl_copy = ctrl;
-    *UHCI_CTRL.lock() = Some(ctrl);
-
-    scan_ports(&ctrl_copy);
-
-    // Record which ports have devices connected
-    {
-        let mut guard = UHCI_CTRL.lock();
-        let ctrl = guard.as_mut().unwrap();
-        let ports = [REG_PORTSC1, REG_PORTSC2];
-        for (i, &port_reg) in ports.iter().enumerate() {
-            let status = reg_read16(ctrl.io_base, port_reg);
-            ctrl.port_connected[i] = status & PORT_CCS != 0;
-        }
+    roots::add(ControllerType::Uhci, HOSTS.add(Spinlock::new(ctrl)), 2) && {
+        poll_ports();
+        true
     }
 }
 
 /// Poll UHCI ports for hot-plug events. Called periodically from the USB poll thread.
 pub fn poll_ports() {
-    let mut guard = UHCI_CTRL.lock();
-    let ctrl = match guard.as_mut() {
-        Some(c) => c,
-        None => return,
-    };
-
-    let ports = [REG_PORTSC1, REG_PORTSC2];
-    for (i, &port_reg) in ports.iter().enumerate() {
-        let status = reg_read16(ctrl.io_base, port_reg);
-        let connected = status & PORT_CCS != 0;
-        let was_connected = ctrl.port_connected[i];
-
-        if connected && !was_connected {
-            // New device connected
-            crate::serial_verbose_println!("  UHCI: hot-plug — device connected on port {}", i + 1);
-            ctrl.port_connected[i] = true;
-
-            // Clear status change bits
-            reg_write16(ctrl.io_base, port_reg, status | PORT_CSC | PORT_PEC);
-
-            let speed = if status & PORT_LSDA != 0 {
-                UsbSpeed::Low
-            } else {
-                UsbSpeed::Full
-            };
-
-            if reset_port(ctrl.io_base, port_reg) {
-                delay_ms(10);
-                enumerate_device(ctrl, (i + 1) as u8, speed);
-            }
-        } else if !connected && was_connected {
-            // Device disconnected
-            crate::serial_verbose_println!(
-                "  UHCI: hot-unplug — device removed from port {}",
-                i + 1
-            );
-            ctrl.port_connected[i] = false;
-
-            // Clear status change bits
-            reg_write16(ctrl.io_base, port_reg, status | PORT_CSC | PORT_PEC);
-
-            // Clean up class drivers and USB device registry
-            let port_num = (i + 1) as u8;
-            super::hub::disconnect(port_num, super::ControllerType::Uhci);
-            super::cdc_acm::disconnect(port_num, super::ControllerType::Uhci);
-            super::cdc_ecm::disconnect(port_num, super::ControllerType::Uhci);
-            super::storage::disconnect(port_num, super::ControllerType::Uhci);
-            super::remove_device(port_num, super::ControllerType::Uhci);
-        }
-    }
+    roots::poll(ControllerType::Uhci, &HOSTS);
 }
 
 // ── NAK bit (not a real error — device has no data yet) ────────────
@@ -979,14 +682,14 @@ pub fn interrupt_in_transfer(
     toggle: &mut u8,
     buf_out: &mut [u8],
 ) -> Result<usize, &'static str> {
-    let mut guard = UHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("UHCI not initialized")?;
+    let host = HOSTS.of(dev_addr).ok_or("UHCI not initialized")?;
+    let mut ctrl = host.lock();
     let now = crate::arch::x86::pit::get_ticks();
     let low = speed == UsbSpeed::Low;
     ctrl.interrupt.poll(now, dev_addr, low, endpoint, max_packet, toggle, buf_out)
 }
 
-/// Public control transfer for HID polling. Locks UHCI_CTRL internally.
+/// Public control transfer for HID polling. Locks the controller internally.
 /// Returns the data read from the device on success.
 pub fn hid_control_transfer(
     dev_addr: u8,
@@ -996,12 +699,12 @@ pub fn hid_control_transfer(
     data_len: u16,
     max_packet: u16,
 ) -> Result<alloc::vec::Vec<u8>, &'static str> {
-    let guard = UHCI_CTRL.lock();
-    let ctrl = guard.as_ref().ok_or("UHCI not initialized")?;
-    let bytes = control_transfer(ctrl, dev_addr, speed, setup, data_in, data_len, max_packet)?;
+    let host = HOSTS.of(dev_addr).ok_or("UHCI not initialized")?;
+    let ctrl = host.lock();
+    let bytes = control_transfer(&ctrl, dev_addr, speed, setup, data_in, data_len, max_packet)?;
     if data_in && bytes > 0 {
         let mut buf = alloc::vec![0u8; bytes];
-        read_transfer_data(ctrl, &mut buf, bytes);
+        read_transfer_data(&ctrl, &mut buf, bytes);
         Ok(buf)
     } else {
         Ok(alloc::vec::Vec::new())

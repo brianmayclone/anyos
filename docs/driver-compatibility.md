@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 5 · VM 40 · Host 75 · Unknown 173
+Hardware 5 · VM 41 · Host 75 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2954,7 +2954,7 @@ Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by di
 | [EHCI host controller](#driver-usb-ehci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [HID digitizer report parser](#driver-usb-digitizer) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [HID game controller](#driver-usb-gamepad) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
-| [OHCI host controller](#driver-usb-ohci) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
+| [OHCI host controller](#driver-usb-ohci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Synaptics fingerprint reader](#driver-usb-synaptics) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
 | [UHCI host controller](#driver-usb-uhci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [USB Attached SCSI](#driver-usb-uas) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
@@ -2993,12 +2993,12 @@ Recognizes idle runtime interfaces with a DFU descriptor. No firmware upload.
 <a id="driver-usb-ehci"></a>
 ### EHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Any number of controllers. Storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:20`
 - **License** MIT
 - **Source** [drivers/usb/ehci.rs](../drivers/usb/ehci.rs)
-- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py)
+- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
 
 <a id="driver-usb-digitizer"></a>
 ### HID digitizer report parser
@@ -3022,11 +3022,12 @@ Input reports for AVM game controllers. No force feedback.
 <a id="driver-usb-ohci"></a>
 ### OHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Any number of controllers. Keyboard, mouse and storage in a VM. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:10`
 - **License** MIT
 - **Source** [drivers/usb/ohci.rs](../drivers/usb/ohci.rs)
+- **Evidence** [tests/drivers/ohci.py](../tests/drivers/ohci.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
 
 <a id="driver-usb-synaptics"></a>
 ### Synaptics fingerprint reader
@@ -3041,12 +3042,12 @@ GET_VERSION on the matching command interface only. Fingerprint capture and auth
 <a id="driver-usb-uhci"></a>
 ### UHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Any number of controllers. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:00`
 - **License** MIT
 - **Source** [drivers/usb/uhci.rs](../drivers/usb/uhci.rs)
-- **Evidence** [tests/drivers/uhci_interrupt.rs](../tests/drivers/uhci_interrupt.rs)
+- **Evidence** [tests/drivers/uhci_interrupt.rs](../tests/drivers/uhci_interrupt.rs), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
 
 <a id="driver-usb-uas"></a>
 ### USB Attached SCSI

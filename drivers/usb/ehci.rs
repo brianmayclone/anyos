@@ -4,6 +4,7 @@
 //! Supports high-speed (480 Mbps) devices. Ports that fail high-speed
 //! handshake are released to companion controllers (UHCI/OHCI).
 
+use super::roots::{self, Hosts, Sockets};
 use super::*;
 use crate::arch::x86::pit::delay_ms;
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
@@ -111,11 +112,10 @@ struct EhciController {
     async_qh_phys: u64,                     // async schedule head QH (physical)
     td_pool_phys: u64,                      // qTD pool (physical)
     data_buf_phys: u64,                     // data buffer (physical)
-    port_connected: [bool; EHCI_MAX_PORTS], // per-port connection state
+    base: u64,                              // physical MMIO base
 }
 
-static EHCI_CTRL: crate::sync::spinlock::Spinlock<Option<EhciController>> =
-    crate::sync::spinlock::Spinlock::new(None);
+static HOSTS: Hosts<Spinlock<EhciController>> = Hosts::new();
 
 fn mmio_read32(base: u64, offset: u32) -> u32 {
     unsafe { core::ptr::read_volatile((base + offset as u64) as *const u32) }
@@ -498,7 +498,7 @@ fn bulk_transfer_inner(
     Ok(total)
 }
 
-/// Public bulk transfer. Locks EHCI_CTRL internally.
+/// Public bulk transfer. Locks the controller.
 pub fn bulk_transfer(
     dev_addr: u8,
     speed: UsbSpeed,
@@ -508,254 +508,47 @@ pub fn bulk_transfer(
     data_phys: u64,
     len: usize,
 ) -> Result<usize, &'static str> {
-    let guard = EHCI_CTRL.lock();
-    let ctrl = guard.as_ref().ok_or("EHCI not initialized")?;
+    let host = HOSTS.of(dev_addr).ok_or("EHCI not initialized")?;
+    let ctrl = host.lock();
     bulk_transfer_inner(
-        ctrl, dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
+        &ctrl, dev_addr, speed, endpoint, max_packet, toggle, data_phys, len,
     )
-}
-
-// ── Device Enumeration ─────────────────────────
-
-fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) -> Option<UsbDevice> {
-    let mps = match speed {
-        UsbSpeed::High => 64u16,
-        _ => 8u16,
-    };
-
-    // Step 1: GET_DESCRIPTOR (first 8 bytes) to address 0
-    let setup = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 8,
-    };
-
-    match control_transfer(ctrl, 0, speed, mps, &setup, true, 8) {
-        Ok(n) if n >= 8 => {}
-        Ok(_) => {
-            crate::serial_verbose_println!("  EHCI: port {} — short device descriptor", port);
-            return None;
-        }
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  EHCI: port {} — GET_DESCRIPTOR(8) failed: {}",
-                port,
-                e
-            );
-            return None;
-        }
-    }
-
-    let mut desc_buf = [0u8; 18];
-    read_transfer_data(ctrl, &mut desc_buf, 8);
-    let real_mps = desc_buf[7] as u16;
-    let max_packet = if real_mps > 0 { real_mps } else { mps };
-
-    // Step 2: SET_ADDRESS
-    let new_addr = alloc_address();
-    let setup_addr = SetupPacket {
-        bm_request_type: DIR_HOST_TO_DEVICE,
-        b_request: REQ_SET_ADDRESS,
-        w_value: new_addr as u16,
-        w_index: 0,
-        w_length: 0,
-    };
-
-    if let Err(e) = control_transfer(ctrl, 0, speed, max_packet, &setup_addr, false, 0) {
-        crate::serial_verbose_println!("  EHCI: port {} — SET_ADDRESS failed: {}", port, e);
-        return None;
-    }
-    delay_ms(2);
-
-    // Step 3: GET_DESCRIPTOR (full 18 bytes)
-    let setup_full = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 18,
-    };
-
-    match control_transfer(ctrl, new_addr, speed, max_packet, &setup_full, true, 18) {
-        Ok(n) if n >= 18 => {}
-        Ok(n) => {
-            crate::serial_verbose_println!(
-                "  EHCI: device {} — short descriptor ({} bytes)",
-                new_addr,
-                n
-            );
-            return None;
-        }
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  EHCI: device {} — GET_DESCRIPTOR(18) failed: {}",
-                new_addr,
-                e
-            );
-            return None;
-        }
-    }
-
-    read_transfer_data(ctrl, &mut desc_buf, 18);
-    let dev_desc: DeviceDescriptor =
-        unsafe { core::ptr::read_unaligned(desc_buf.as_ptr() as *const _) };
-
-    // Step 4: GET_DESCRIPTOR (config header)
-    let setup_cfg = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_CONFIG,
-        w_index: 0,
-        w_length: 9,
-    };
-
-    let total_len = match control_transfer(ctrl, new_addr, speed, max_packet, &setup_cfg, true, 9) {
-        Ok(n) if n >= 9 => {
-            let mut hdr = [0u8; 9];
-            read_transfer_data(ctrl, &mut hdr, 9);
-            u16::from_le_bytes([hdr[2], hdr[3]])
-        }
-        _ => {
-            crate::serial_verbose_println!(
-                "  EHCI: device {} — config descriptor header failed",
-                new_addr
-            );
-            return None;
-        }
-    };
-
-    // Step 5: GET_DESCRIPTOR (full config)
-    let config_len = total_len.min(256);
-    let setup_cfg_full = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_CONFIG,
-        w_index: 0,
-        w_length: config_len,
-    };
-
-    let mut config_buf = [0u8; 256];
-    match control_transfer(
-        ctrl,
-        new_addr,
-        speed,
-        max_packet,
-        &setup_cfg_full,
-        true,
-        config_len,
-    ) {
-        Ok(n) if n >= 9 => {
-            read_transfer_data(ctrl, &mut config_buf, n);
-        }
-        _ => {
-            crate::serial_verbose_println!(
-                "  EHCI: device {} — full config descriptor failed",
-                new_addr
-            );
-            return None;
-        }
-    }
-
-    let interfaces = parse_config(&config_buf[..config_len as usize]);
-
-    // Step 6: SET_CONFIGURATION
-    let config_val = config_buf[5];
-    let setup_setcfg = SetupPacket {
-        bm_request_type: DIR_HOST_TO_DEVICE,
-        b_request: REQ_SET_CONFIGURATION,
-        w_value: config_val as u16,
-        w_index: 0,
-        w_length: 0,
-    };
-
-    if let Err(e) = control_transfer(ctrl, new_addr, speed, max_packet, &setup_setcfg, false, 0) {
-        crate::serial_verbose_println!(
-            "  EHCI: device {} — SET_CONFIGURATION failed: {}",
-            new_addr,
-            e
-        );
-        return None;
-    }
-
-    let dev_class = if dev_desc.b_device_class != 0 {
-        dev_desc.b_device_class
-    } else {
-        interfaces.first().map(|i| i.class).unwrap_or(0)
-    };
-
-    let dev_subclass = if dev_desc.b_device_sub_class != 0 {
-        dev_desc.b_device_sub_class
-    } else {
-        interfaces.first().map(|i| i.subclass).unwrap_or(0)
-    };
-
-    let dev_protocol = if dev_desc.b_device_protocol != 0 {
-        dev_desc.b_device_protocol
-    } else {
-        interfaces.first().map(|i| i.protocol).unwrap_or(0)
-    };
-
-    let usb_dev = UsbDevice {
-        address: new_addr,
-        speed,
-        port,
-        controller: ControllerType::Ehci,
-        max_packet_size: max_packet,
-        vendor_id: dev_desc.id_vendor,
-        product_id: dev_desc.id_product,
-        usb_version: dev_desc.bcd_usb,
-        device_revision: dev_desc.bcd_device,
-        device_class: [
-            dev_desc.b_device_class,
-            dev_desc.b_device_sub_class,
-            dev_desc.b_device_protocol,
-        ],
-        ep0_descriptor_size: dev_desc.b_max_packet_size0,
-        class: dev_class,
-        subclass: dev_subclass,
-        protocol: dev_protocol,
-        num_configs: dev_desc.b_num_configurations,
-        interfaces,
-        config_raw: config_buf[..config_len as usize].to_vec(),
-    };
-
-    Some(usb_dev)
 }
 
 // ── Port Reset + Scan ──────────────────────────
 
-fn reset_port(ctrl: &EhciController, port_idx: u8) -> Option<UsbSpeed> {
+fn reset_port(op_base: u64, port_idx: u8) -> Option<UsbSpeed> {
     let port_offset = OP_PORTSC_BASE + (port_idx as u32) * 4;
 
     // Check connection
-    let portsc = mmio_read32(ctrl.op_base, port_offset);
+    let portsc = mmio_read32(op_base, port_offset);
     if portsc & PORTSC_CCS == 0 {
         return None;
     }
 
     // Clear status change bits
-    mmio_write32(ctrl.op_base, port_offset, portsc | PORTSC_CSC | PORTSC_PEC);
+    mmio_write32(op_base, port_offset, portsc | PORTSC_CSC | PORTSC_PEC);
 
     // Port reset: set PR, wait, clear PR
-    let portsc = mmio_read32(ctrl.op_base, port_offset);
-    mmio_write32(ctrl.op_base, port_offset, (portsc | PORTSC_PR) & !PORTSC_PE);
+    let portsc = mmio_read32(op_base, port_offset);
+    mmio_write32(op_base, port_offset, (portsc | PORTSC_PR) & !PORTSC_PE);
     delay_ms(50);
 
-    let portsc = mmio_read32(ctrl.op_base, port_offset);
-    mmio_write32(ctrl.op_base, port_offset, portsc & !PORTSC_PR);
+    let portsc = mmio_read32(op_base, port_offset);
+    mmio_write32(op_base, port_offset, portsc & !PORTSC_PR);
     delay_ms(10);
 
     // Check if port enabled (high-speed handshake succeeded)
-    let portsc = mmio_read32(ctrl.op_base, port_offset);
+    let portsc = mmio_read32(op_base, port_offset);
+    // The reset itself can look like a change.
+    mmio_write32(op_base, port_offset, portsc | PORTSC_CSC | PORTSC_PEC);
     if portsc & PORTSC_PE != 0 {
         // High-speed device
         Some(UsbSpeed::High)
     } else {
         // Not high-speed — release to companion controller
-        let portsc = mmio_read32(ctrl.op_base, port_offset);
-        mmio_write32(ctrl.op_base, port_offset, portsc | PORTSC_PO);
+        let portsc = mmio_read32(op_base, port_offset);
+        mmio_write32(op_base, port_offset, portsc | PORTSC_PO);
         crate::serial_verbose_println!(
             "  EHCI: port {} — not high-speed, released to companion",
             port_idx + 1
@@ -764,17 +557,30 @@ fn reset_port(ctrl: &EhciController, port_idx: u8) -> Option<UsbSpeed> {
     }
 }
 
+impl Sockets for Spinlock<EhciController> {
+    fn look(&self, port: u8) -> Option<(bool, bool)> {
+        let (op_base, offset) = (self.lock().op_base, OP_PORTSC_BASE + u32::from(port) * 4);
+        let status = mmio_read32(op_base, offset);
+        if status & (PORTSC_CSC | PORTSC_PEC) != 0 {
+            mmio_write32(op_base, offset, status);
+        }
+        // The companion has it until the device is unplugged.
+        let ours = status & PORTSC_PO == 0;
+        Some((ours && status & PORTSC_CCS != 0, status & PORTSC_CSC != 0))
+    }
+    fn reset(&self, port: u8) -> Option<UsbSpeed> {
+        let op_base = self.lock().op_base;
+        reset_port(op_base, port)
+    }
+}
+
 // ── Controller Init ────────────────────────────
 
-pub fn init_controller(pci: &PciDevice) {
+pub fn init_controller(pci: &PciDevice) -> bool {
     let bar0 = pci.bars[0];
     if bar0 == 0 {
         crate::serial_verbose_println!("  EHCI: BAR0 is zero, cannot initialize");
-        return;
-    }
-    if EHCI_CTRL.lock().is_some() {
-        crate::serial_println!("  EHCI: secondary controller left untouched");
-        return;
+        return false;
     }
     let base = (bar0 & !0xf) as u64
         | if bar0 & 6 == 4 {
@@ -782,10 +588,13 @@ pub fn init_controller(pci: &PciDevice) {
         } else {
             0
         };
+    if HOSTS.any(|h| h.lock().base == base) {
+        return true;
+    }
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
     pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
     let Some(mmio) = virtual_mem::map_mmio(PhysAddr::new(base & !4095), EHCI_MMIO_PAGES) else {
-        return;
+        return false;
     };
     let mmio_base = mmio.as_u64() + (base & 4095);
     let caplength = (mmio_read32(mmio_base, CAP_CAPLENGTH) & 0xff) as u64;
@@ -851,7 +660,7 @@ pub fn init_controller(pci: &PciDevice) {
         Some(p) => p.as_u64(),
         None => {
             crate::serial_verbose_println!("  EHCI: failed to allocate frame list");
-            return;
+            return false;
         }
     };
 
@@ -860,7 +669,7 @@ pub fn init_controller(pci: &PciDevice) {
         Some(p) => p.as_u64(),
         None => {
             crate::serial_verbose_println!("  EHCI: failed to allocate QH/qTD pool");
-            return;
+            return false;
         }
     };
 
@@ -869,7 +678,7 @@ pub fn init_controller(pci: &PciDevice) {
         Some(p) => p.as_u64(),
         None => {
             crate::serial_verbose_println!("  EHCI: failed to allocate data buffer");
-            return;
+            return false;
         }
     };
 
@@ -925,7 +734,16 @@ pub fn init_controller(pci: &PciDevice) {
     let sts = mmio_read32(op_base, OP_USBSTS);
     if sts & STS_HALTED != 0 {
         crate::serial_verbose_println!("  EHCI: controller failed to start (STS={:#010x})", sts);
-        return;
+        return false;
+    }
+
+    // Some controllers switch the power of each socket (HCSPARAMS, PPC).
+    if hcsparams & (1 << 4) != 0 {
+        for port in 0..u32::from(n_ports) {
+            let offset = OP_PORTSC_BASE + port * 4;
+            let status = mmio_read32(op_base, offset) & !(PORTSC_CSC | PORTSC_PEC);
+            mmio_write32(op_base, offset, status | PORTSC_PP);
+        }
     }
 
     // Allow ports to settle after CONFIGFLAG
@@ -940,69 +758,22 @@ pub fn init_controller(pci: &PciDevice) {
         async_qh_phys,
         td_pool_phys,
         data_buf_phys,
-        port_connected: [false; EHCI_MAX_PORTS],
+        base,
     };
 
     // Class probes issue control and bulk requests. Publish the controller
     // before probing and use the same path for cold-plug and hot-plug.
-    *EHCI_CTRL.lock() = Some(ctrl);
-    poll_ports();
-}
-
-pub fn poll_ports() {
-    for i in 0..EHCI_MAX_PORTS {
-        let mut guard = EHCI_CTRL.lock();
-        let Some(ctrl) = guard.as_mut() else {
-            return;
-        };
-        if i >= ctrl.n_ports as usize {
-            break;
-        }
-        let port_offset = OP_PORTSC_BASE + (i as u32) * 4;
-        let portsc = mmio_read32(ctrl.op_base, port_offset);
-        let connected = portsc & PORTSC_CCS != 0;
-        let was_connected = ctrl.port_connected[i];
-
-        if connected && !was_connected {
-            // New device connected
-            crate::serial_verbose_println!("  EHCI: hot-plug — device connected on port {}", i + 1);
-            ctrl.port_connected[i] = true;
-
-            // Clear status change bits (write-1-to-clear)
-            mmio_write32(ctrl.op_base, port_offset, portsc | PORTSC_CSC | PORTSC_PEC);
-
-            if let Some(speed) = reset_port(ctrl, i as u8) {
-                delay_ms(10);
-                let device = enumerate_device(ctrl, (i + 1) as u8, speed);
-                drop(guard);
-                if let Some(device) = device {
-                    register_device(device);
-                }
-            }
-        } else if !connected && was_connected {
-            // Device disconnected
-            crate::serial_verbose_println!(
-                "  EHCI: hot-unplug — device removed from port {}",
-                i + 1
-            );
-            ctrl.port_connected[i] = false;
-
-            // Clear status change bits
-            mmio_write32(ctrl.op_base, port_offset, portsc | PORTSC_CSC | PORTSC_PEC);
-
-            drop(guard);
-            // Clean up class drivers and USB device registry
-            let port_num = (i + 1) as u8;
-            super::hub::disconnect(port_num, super::ControllerType::Ehci);
-            super::cdc_acm::disconnect(port_num, super::ControllerType::Ehci);
-            super::cdc_ecm::disconnect(port_num, super::ControllerType::Ehci);
-            super::storage::disconnect(port_num, super::ControllerType::Ehci);
-            super::remove_device(port_num, super::ControllerType::Ehci);
-        }
+    roots::add(ControllerType::Ehci, HOSTS.add(Spinlock::new(ctrl)), n_ports) && {
+        poll_ports();
+        true
     }
 }
 
-/// Public control transfer for HID polling. Locks EHCI_CTRL internally.
+pub fn poll_ports() {
+    roots::poll(ControllerType::Ehci, &HOSTS);
+}
+
+/// Public control transfer for HID polling. Locks the controller.
 /// Returns the data read from the device on success.
 pub fn hid_control_transfer(
     dev_addr: u8,
@@ -1012,12 +783,12 @@ pub fn hid_control_transfer(
     data_in: bool,
     data_len: u16,
 ) -> Result<alloc::vec::Vec<u8>, &'static str> {
-    let guard = EHCI_CTRL.lock();
-    let ctrl = guard.as_ref().ok_or("EHCI not initialized")?;
-    let bytes = control_transfer(ctrl, dev_addr, speed, max_packet, setup, data_in, data_len)?;
+    let host = HOSTS.of(dev_addr).ok_or("EHCI not initialized")?;
+    let ctrl = host.lock();
+    let bytes = control_transfer(&ctrl, dev_addr, speed, max_packet, setup, data_in, data_len)?;
     if data_in && bytes > 0 {
         let mut buf = alloc::vec![0u8; bytes];
-        read_transfer_data(ctrl, &mut buf, bytes);
+        read_transfer_data(&ctrl, &mut buf, bytes);
         Ok(buf)
     } else {
         Ok(alloc::vec::Vec::new())

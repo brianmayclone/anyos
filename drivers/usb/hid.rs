@@ -340,39 +340,25 @@ pub(super) fn disconnect(dev: &UsbDevice) {
 }
 
 /// Per-device debug counters (first N events logged).
+#[derive(Clone, Copy)]
 struct PollDebug {
+    address: u8,
     ok_count: u32,
     nak_count: u32,
     err_count: u32,
     logged: bool,
 }
 
-static POLL_DEBUG: Spinlock<[PollDebug; 4]> = Spinlock::new([
-    PollDebug {
-        ok_count: 0,
-        nak_count: 0,
-        err_count: 0,
-        logged: false,
-    },
-    PollDebug {
-        ok_count: 0,
-        nak_count: 0,
-        err_count: 0,
-        logged: false,
-    },
-    PollDebug {
-        ok_count: 0,
-        nak_count: 0,
-        err_count: 0,
-        logged: false,
-    },
-    PollDebug {
-        ok_count: 0,
-        nak_count: 0,
-        err_count: 0,
-        logged: false,
-    },
-]);
+impl PollDebug {
+    const NEW: Self = Self { address: 0, ok_count: 0, nak_count: 0, err_count: 0, logged: false };
+}
+static POLL_DEBUG: Spinlock<[PollDebug; 4]> = Spinlock::new([PollDebug::NEW; 4]);
+/// A device that was plugged in later is logged like the first ones.
+fn debug_for(row: &mut PollDebug, address: u8) {
+    if row.address != address {
+        *row = PollDebug { address, ..PollDebug::NEW };
+    }
+}
 
 /// Bring the lights of the keyboards in line, one keyboard per call.
 fn update_lights() {
@@ -427,6 +413,7 @@ pub fn poll_all() {
                 // Debug: log first successful data for each device
                 if idx < 4 {
                     let mut dbg = POLL_DEBUG.lock();
+                    debug_for(&mut dbg[idx], dev.address);
                     dbg[idx].ok_count += 1;
                     if dbg[idx].ok_count <= 2 {
                         crate::serial_println!(
@@ -509,6 +496,7 @@ pub fn poll_all() {
                 // NAK or short — log summary after 500 polls (~5s)
                 if idx < 4 {
                     let mut dbg = POLL_DEBUG.lock();
+                    debug_for(&mut dbg[idx], dev.address);
                     dbg[idx].nak_count += 1;
                     if dbg[idx].nak_count == 500 && !dbg[idx].logged {
                         dbg[idx].logged = true;
@@ -528,6 +516,7 @@ pub fn poll_all() {
                 }
                 if idx < 4 {
                     let mut dbg = POLL_DEBUG.lock();
+                    debug_for(&mut dbg[idx], dev.address);
                     dbg[idx].err_count += 1;
                     if dbg[idx].err_count <= 3 {
                         crate::serial_println!(
