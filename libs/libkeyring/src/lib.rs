@@ -8,7 +8,16 @@ const PIPE: &str = "keyringd";
 static SEQ: AtomicU32 = AtomicU32::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error { Unavailable, Denied, NotFound, Invalid, Protocol }
+pub enum Error {
+    Unavailable,
+    Denied,
+    NotFound,
+    Invalid,
+    Protocol,
+    /// The record is there but cannot be read, or the disk refused a change.
+    /// Never take this for `NotFound`: a new record would replace the old one.
+    Failed,
+}
 
 pub struct Keyring { req: u32, reply: u32, reply_name: String }
 
@@ -98,6 +107,9 @@ impl Keyring {
     /// The authorities that this user added, as DER.
     pub fn authorities(&mut self) -> Result<Vec<Vec<u8>>, Error> {
         let answer = self.request("ROOTS")?;
+        if answer.split('\t').next() != Some("OK") {
+            return Err(map_error(&answer));
+        }
         answer.split('\t').skip(1).map(unhex).collect()
     }
 
@@ -155,7 +167,7 @@ fn field(text: &str) -> Result<&str, Error> {
 fn validate_name(name: &str) -> Result<(), Error> {
     if name.is_empty() || name.len() > 128 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)) { Err(Error::Invalid) } else { Ok(()) }
 }
-fn map_error(s: &str) -> Error { if s.contains("not_found") { Error::NotFound } else if s.contains("forbidden") { Error::Denied } else { Error::Protocol } }
+fn map_error(s: &str) -> Error { if s.contains("not_found") { Error::NotFound } else if s.contains("forbidden") { Error::Denied } else if s == "ERR\tio" { Error::Failed } else { Error::Protocol } }
 fn hex(data: &[u8]) -> String { const H: &[u8;16]=b"0123456789abcdef"; let mut s=String::with_capacity(data.len()*2); for &b in data { s.push(H[(b>>4) as usize] as char); s.push(H[(b&15) as usize] as char); } s }
 fn unhex(s: &str) -> Result<Vec<u8>, Error> { if s.len()%2 != 0 { return Err(Error::Protocol); } let mut out=Vec::with_capacity(s.len()/2); for p in s.as_bytes().chunks_exact(2) { let h=nyb(p[0])?; let l=nyb(p[1])?; out.push(h<<4|l); } Ok(out) }
 fn nyb(b:u8)->Result<u8,Error>{match b{b'0'..=b'9'=>Ok(b-b'0'),b'a'..=b'f'=>Ok(b-b'a'+10),b'A'..=b'F'=>Ok(b-b'A'+10),_=>Err(Error::Protocol)}}

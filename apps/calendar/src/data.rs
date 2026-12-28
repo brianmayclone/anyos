@@ -169,9 +169,13 @@ impl Data {
                 for c in arr {
                     let id = c["id"].as_i64().unwrap_or(0) as u32;
                     let legacy: String = c["pass"].as_str().unwrap_or("").into();
-                    let mut pass = crate::secrets::load(id).unwrap_or_default();
-                    let mut legacy_plain = false;
-                    if pass.is_empty() && !legacy.is_empty() {
+                    let known = crate::secrets::load(id);
+                    let mut legacy_plain = known.is_err() && !legacy.is_empty();
+                    let missing = matches!(known, Ok(None));
+                    let mut pass = known.ok().flatten().unwrap_or_default();
+                    if legacy_plain {
+                        pass = legacy;
+                    } else if missing && !legacy.is_empty() {
                         // Migrate a plaintext password from an older version.
                         pass = legacy;
                         if crate::secrets::store(id, &pass) {

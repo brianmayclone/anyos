@@ -349,7 +349,9 @@ impl Wireless {
                         }
                         self.strange.push(ap.clone());
                     }
-                    // Ask again after the next scan.
+                    // Ask again after the next scan. One that cannot be read
+                    // must not hide the others.
+                    Err(libkeyring::Error::Failed) => {}
                     Err(_) => break,
                 }
             }

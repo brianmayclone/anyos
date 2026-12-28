@@ -182,6 +182,8 @@ pub struct AiConfig {
     pub require_patch_review: bool,
     /// Custom API endpoint (for self-hosted / proxy)
     pub custom_endpoint: String,
+    /// The keyring has a key but could not tell it. Saving must not remove it.
+    pub key_unreadable: bool,
 }
 
 pub struct AiCodeContext<'a> {
@@ -215,6 +217,7 @@ impl AiConfig {
             privacy_mode: true,
             require_patch_review: true,
             custom_endpoint: String::new(),
+            key_unreadable: false,
         }
     }
 
@@ -225,7 +228,9 @@ impl AiConfig {
         };
         let _ = ai_schema().register();
         let _ = ai_schema().write_string("config/provider", provider_str);
-        if self.api_key.is_empty() {
+        if self.api_key.is_empty() && self.key_unreadable {
+            // Nobody asked to remove it.
+        } else if self.api_key.is_empty() {
             if let Ok(mut keyring) = libkeyring::Keyring::connect() {
                 let _ = keyring.delete(API_KEY_SECRET);
             }
@@ -278,9 +283,11 @@ fn load_from_confd() -> Option<AiConfig> {
         .unwrap_or(16000)
         .max(0) as u32;
     let stored_key = ai_schema().read_string("config/api_key").unwrap_or_default();
+    let mut key_unreadable = false;
     let api_key = if stored_key == KEYRING_MARKER {
-        libkeyring::Keyring::connect().and_then(|mut keyring| keyring.load(API_KEY_SECRET)).ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
+        let found = libkeyring::Keyring::connect().and_then(|mut keyring| keyring.load(API_KEY_SECRET));
+        key_unreadable = found.as_ref().is_err_and(|error| *error != libkeyring::Error::NotFound);
+        found.ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
     } else if !stored_key.is_empty() {
         if let Ok(mut keyring) = libkeyring::Keyring::connect() {
             if keyring.store(API_KEY_SECRET, stored_key.as_bytes()).is_ok()
@@ -292,6 +299,7 @@ fn load_from_confd() -> Option<AiConfig> {
     Some(AiConfig {
         provider,
         api_key,
+        key_unreadable,
         model,
         max_tokens,
         reasoning_effort: ai_schema()

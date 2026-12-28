@@ -33,6 +33,16 @@ let secret = keyring.load("accounts/work/imap")?;
 keyring.delete("accounts/work/imap")?;
 ```
 
+`Error::NotFound` means that there is no such record. `Error::Failed` means that
+there is one that cannot be read, because the disk gave an error or the record
+is damaged. A program must not take that for a missing one: it would write a new
+record over the old one. Show that the password could not be read, and only store
+again what the user typed. `delete` succeeds only if the record is gone.
+
+`keyringd` makes a master key only where none was. If the file is there but
+cannot be read, the service ends, because no record could ever be read with
+another key. `tests/keyring/damaged.py` checks all this in a guest.
+
 System settings applications may provision a root service secret with
 `store_for(service, name, value)`. `keyringd` accepts this operation only when
 the kernel-reported caller capability mask contains `SYSTEM`; ordinary clients

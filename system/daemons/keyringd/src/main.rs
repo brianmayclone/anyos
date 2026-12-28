@@ -1,14 +1,14 @@
 #![no_std]
 #![no_main]
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use libtls::crypto::chacha20poly1305;
+use record::{load, remove, store, Failed};
 
+mod record;
 mod servers;
 
 anyos_std::entry!(main);
 const ROOT: &str = "/System/keyring";
 const MASTER: &str = "/System/keyring/master.key";
-const RECORD_VERSION: u8 = 1;
 
 fn main() {
     let mut lifecycle = libsvc::ServiceLifecycle::connect("keyringd").ok();
@@ -17,7 +17,7 @@ fn main() {
     }
     let _ = anyos_std::fs::mkdir(ROOT);
     let _ = anyos_std::fs::chmod_unix(ROOT, 0o700);
-    let key = match master_key() { Some(k) => k, None => { anyos_std::println!("keyringd: no secure entropy/master key"); return; } };
+    let key = match record::master_key(ROOT, MASTER) { Some(k) => k, None => { anyos_std::println!("keyringd: the master key cannot be read or made"); return; } };
     let pipe = anyos_std::ipc::pipe_create("keyringd");
     if pipe == 0 || pipe == u32::MAX { return; }
     anyos_std::println!("keyringd: ready");
@@ -74,11 +74,11 @@ fn handle(line: &str, master: &[u8;32]) {
     let path=if verb=="PUT" {record_path(uid,&app,name)} else {record_name(uid,&app,name)}; let aad=format!("{}\0{}\0{}",uid,app,name);
     match verb {
         "PUT" => match fields.next().and_then(unhex) { Some(secret) if secret.len()<=16384 => if store(&path,master,aad.as_bytes(),&secret){send(reply,"OK")}else{send(reply,"ERR\tio")}, _=>send(reply,"ERR\tinvalid") },
-        "GET" => match load(&path,master,aad.as_bytes()).or_else(|| {
-            let app = former?;
+        "GET" => match load(&path,master,aad.as_bytes()).or_else(|failed| {
+            let (Failed::Missing, Some(app)) = (failed, former) else { return Err(failed) };
             load(&record_name(uid, app, name), master, format!("{}\0{}\0{}", uid, app, name).as_bytes())
-        }) { Some(secret)=>send(reply,&format!("OK\t{}",hex(&secret))),None=>send(reply,"ERR\tnot_found") },
-        "DEL" => { let _=anyos_std::fs::unlink(&path); if let Some(app)=former { let _=anyos_std::fs::unlink(&record_name(uid,app,name)); } send(reply,"OK") },
+        }) { Ok(secret)=>send(reply,&format!("OK\t{}",hex(&secret))),Err(failed)=>send(reply,failed.answer()) },
+        "DEL" => { let done = remove(&path) & former.is_none_or(|app| remove(&record_name(uid,app,name))); send(reply, if done { "OK" } else { "ERR\tio" }) },
         _=>send(reply,"ERR\tinvalid"),
     }
 }
@@ -96,18 +96,6 @@ fn owner(app: String, name: &str) -> (String, Option<&'static str>) {
     }
 }
 
-fn master_key()->Option<[u8;32]>{
-    if let Ok(v)=anyos_std::fs::read_to_vec(MASTER){if v.len()==32 {let mut k=[0;32];k.copy_from_slice(&v);return Some(k)}}
-    let mut k=[0u8;32]; if !anyos_std::sys::random_strong(&mut k){return None}
-    if anyos_std::fs::write_bytes(MASTER,&k).is_err(){return None} let _=anyos_std::fs::chmod_unix(MASTER, 0o600); Some(k)
-}
-fn store(path:&str,key:&[u8;32],aad:&[u8],secret:&[u8])->bool{
-    let mut nonce=[0u8;12]; if !anyos_std::sys::random_strong(&mut nonce){return false}
-    let mut body=secret.to_vec(); let mut tag=[0u8;16]; chacha20poly1305::encrypt(key,&nonce,aad,&mut body,&mut tag);
-    let mut record=Vec::with_capacity(29+body.len());record.push(RECORD_VERSION);record.extend_from_slice(&nonce);record.extend_from_slice(&tag);record.extend_from_slice(&body);
-    anyos_std::fs::write_bytes(path,&record).is_ok()
-}
-fn load(path:&str,key:&[u8;32],aad:&[u8])->Option<Vec<u8>>{let r=anyos_std::fs::read_to_vec(path).ok()?;if r.len()<29||r[0]!=RECORD_VERSION{return None}let mut n=[0;12];n.copy_from_slice(&r[1..13]);let mut t=[0;16];t.copy_from_slice(&r[13..29]);let mut b=r[29..].to_vec();if chacha20poly1305::decrypt(key,&n,aad,&mut b,&t){Some(b)}else{None}}
 /// Who sent a request. The kernel checked that the sender told its own number.
 struct Sender {
     uid: u16,
@@ -152,10 +140,10 @@ fn unhex(s:&str)->Option<Vec<u8>>{if s.len()%2!=0{return None}let mut o=Vec::wit
 fn accounts(key: &[u8; 32], uid: u16, data: &[u8]) -> Option<String> {
     let path = format!("{}/internet-{}.sealed", ROOT, uid);
     let aad = format!("internet-accounts-v1/{}", uid);
-    let old = if anyos_std::fs::stat(&path, &mut [0; 7]) == 0 {
-        String::from_utf8(load(&path, key, aad.as_bytes())?).ok()?
-    } else {
-        String::from("0\n")
+    let old = match load(&path, key, aad.as_bytes()) {
+        Ok(old) => String::from_utf8(old).ok()?,
+        Err(Failed::Missing) => String::from("0\n"),
+        Err(Failed::Unreadable) => return None,
     };
     if data == b"read" { return Some(old); }
     let (version, body) = core::str::from_utf8(data).ok()?.split_once('\n')?;
@@ -164,7 +152,7 @@ fn accounts(key: &[u8; 32], uid: u16, data: &[u8]) -> Option<String> {
     let value = format!("{}\n{}", next, body);
     let tmp = format!("{}.new", path);
     if !store(&tmp, key, aad.as_bytes(), value.as_bytes())
-        || load(&tmp, key, aad.as_bytes())?.as_slice() != value.as_bytes()
+        || load(&tmp, key, aad.as_bytes()).ok()?.as_slice() != value.as_bytes()
         || anyos_std::fs::rename(&tmp, &path) != 0
     {
         return None;
