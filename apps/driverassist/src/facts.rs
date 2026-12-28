@@ -8,6 +8,8 @@ use libassist::{
     power::Power,
 };
 
+use crate::wifi;
+
 /// The kernel keeps this much of its messages.
 const LOG: usize = 32 << 10;
 /// Enough of the last messages to find them again.
@@ -20,8 +22,11 @@ fn names() -> Vec<String> {
     let mut names = vec![String::from_utf8_lossy(buf.get(..n).unwrap_or(&[])).trim_end_matches('\0').into()];
     names.extend(fs::read_dir("/Users").into_iter().flatten().map(|entry| entry.name));
     if net::wifi_available() {
-        names.extend(net::wifi_scan_results(64).iter().map(|b| String::from_utf8_lossy(&b.ssid[..b.ssid_len]).into()));
+        names.extend(net::wifi_scan_results(128).iter().map(|b| String::from_utf8_lossy(&b.ssid[..b.ssid_len]).into()));
+        let now = net::wifi_status();
+        names.push(String::from_utf8_lossy(&now.ssid[..now.ssid_len]).into());
     }
+    names.extend(wifi::names());
     names.retain(|n: &String| n.len() > 2 && !matches!(n.as_str(), "anyos" | "anyOS" | "Shared" | "root"));
     names
 }

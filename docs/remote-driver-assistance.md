@@ -166,6 +166,13 @@ The same page is offered while the visit has no connection, because nobody is
 signed in and there is no other place to choose a network. Nothing is saved, so
 after a restart the person has to choose it again. A cable is better for a visit.
 
+The desk and the session can only have the page shown. Choosing a network and
+connecting needs the person. The kernel lets the program of the visit join and
+leave a wireless network only while nobody is signed in, and it cannot switch
+adapters. The names of all networks seen since the start are removed from
+everything that is sent, except names of one or two characters, which would take
+too much out of the messages.
+
 This works with the wireless drivers of anyOS. A driver that is tried in a visit
 cannot offer a wireless network yet. Tests use a made-up radio
 (`tests/assist/radio.rs`, build with `ASSIST_TEST_RADIO=1`), because a virtual

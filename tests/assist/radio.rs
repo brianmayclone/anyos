@@ -44,6 +44,12 @@ pub fn wifi_scan_results(_: usize) -> Vec<BssInfo> {
     all.into_iter().enumerate().map(network).collect()
 }
 pub fn wifi_join(network: &BssInfo, secret: &[u8]) -> bool {
+    // The kernel really is asked: the visit may leave a wireless network, but
+    // not switch an adapter off. The name must not reach the desk.
+    let name = core::str::from_utf8(&network.ssid[..network.ssid_len]).unwrap_or("");
+    let leaves = anyos_std::net::wifi_disconnect();
+    let adapter = anyos_std::net::disable_nic();
+    anyos_std::println!("RADIO joins {name} now, leaves {leaves:?}, adapter off {adapter:?}");
     does(if network.security == WifiSecurity::Open || secret == SECRET { 2 } else { 3 })
 }
 pub fn wifi_refusal() -> Option<WifiRefusal> {

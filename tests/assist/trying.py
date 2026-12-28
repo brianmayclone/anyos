@@ -271,6 +271,15 @@ def done(guest, qmp, desk, folder):
         click(PRIMARY)
         until("not connected", lambda: "connected" in tool("wifi", ask=False))
         guest.screenshot("joined")
+        # The kernel allows the visit to leave a wireless network, but not to
+        # switch the adapter off. The desk does not learn the name.
+        serial = guest.log.read_bytes()
+        check(serial.count(b"RADIO joins Studio now, leaves true, adapter off 4294967295") == 2, "other rights")
+        check(b"sesame" not in serial and b"wrong password" not in serial, "a password was printed")
+        said = tool("log")
+        check("RADIO joins" in said, "the messages are not sent")
+        for private in ("Studio", "Guest", "Campus", "sesame", "wrong password"):
+            check(private not in said, f"{private} was sent")
         guest.wait(rb"ASSIST Visit\(Looking", 20)
         check(tool("wifi", ask=True) == "done", "not asked again")
         guest.wait(rb"ASSIST Wireless", 20)

@@ -33,6 +33,23 @@ struct Asked {
 }
 static ASKED: Lock<Asked> = Lock::new(Asked { open: false, result: Wireless::Never });
 
+/// All networks seen since the start. The adapter forgets them with the next
+/// search, but a message about them can be sent later.
+static NAMES: Lock<Vec<String>> = Lock::new(Vec::new());
+
+/// What has to be removed from everything that is sent.
+pub fn names() -> Vec<String> {
+    NAMES.with(|n| n.clone())
+}
+fn remember(network: &BssInfo) {
+    let name = String::from_utf8_lossy(&network.ssid[..network.ssid_len]).into_owned();
+    NAMES.with(|n| {
+        if !name.is_empty() && !n.contains(&name) {
+            n.push(name);
+        }
+    });
+}
+
 pub fn available() -> bool {
     radio::wifi_available()
 }
@@ -69,6 +86,7 @@ fn name(network: &BssInfo) -> &str {
 /// Networks that can be joined with at most a password, the strongest first.
 fn networks() -> Vec<BssInfo> {
     let mut all = radio::wifi_scan_results(128);
+    all.iter().for_each(remember);
     all.sort_by_key(|n| core::cmp::Reverse(n.rssi));
     let mut out: Vec<BssInfo> = Vec::new();
     for network in all {
