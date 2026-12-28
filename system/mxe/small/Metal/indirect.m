@@ -165,6 +165,7 @@ enum { Draw = 1, Indexed = 2, Groups = 1 << 5, Threads = 1 << 6, MaxBindings = 3
   MTLIndirectCommandBufferDescriptor *d = b->descriptor;
   if (!(d.commandTypes & (Groups | Threads)) || (d.inheritPipelineState && !_indirect)) return;
   MXEMetalState saved = _state;
+  MXEArgumentState args = _args;
   BOOL indirect = _indirect;
   for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
     MXEIndirectComputeCommand *c = (id)b->commands[i];
@@ -181,7 +182,7 @@ enum { Draw = 1, Indexed = 2, Groups = 1 << 5, Threads = 1 << 6, MaxBindings = 3
     if (c->dispatch == Threads) [self dispatchThreads:c->grid threadsPerThreadgroup:c->group];
     else [self dispatchThreadgroups:c->grid threadsPerThreadgroup:c->group];
   }
-  _state = saved; _indirect = indirect;
+  _args = args; _state = saved; _indirect = indirect;
 }
 @end
 
@@ -191,6 +192,7 @@ enum { Draw = 1, Indexed = 2, Groups = 1 << 5, Threads = 1 << 6, MaxBindings = 3
   MTLIndirectCommandBufferDescriptor *d = b->descriptor;
   if (!(d.commandTypes & (Draw | Indexed)) || (d.inheritPipelineState && !_indirect)) return;
   MXEMetalState saved = _state;
+  MXEArgumentState args = _args;
   BOOL indirect = _indirect;
   for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
     MXEIndirectRenderCommand *c = (id)b->commands[i];
@@ -214,6 +216,6 @@ enum { Draw = 1, Indexed = 2, Groups = 1 << 5, Threads = 1 << 6, MaxBindings = 3
       [self drawPrimitives:c->primitive vertexStart:c->start vertexCount:c->count
              instanceCount:c->instances baseInstance:c->baseInstance];
   }
-  _state = saved; _indirect = indirect;
+  _args = args; _state = saved; _indirect = indirect;
 }
 @end

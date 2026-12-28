@@ -17,6 +17,13 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 @property (readonly) NSArray *colorAttachments;
 @end
 @protocol Metal <NSObject>
+- (id)newSamplerStateWithDescriptor:(id)d;
+- (void)setSupportArgumentBuffers:(BOOL)v;
+- (void)setSAddressMode:(NSUInteger)v;
+- (void)setTexture:(id)t atIndex:(NSUInteger)i;
+- (void)setSamplerState:(id)s atIndex:(NSUInteger)i;
+- (void)replaceRegion:(Box)r mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)n;
+- (void)dispatchThreads:(GroupSize)n threadsPerThreadgroup:(GroupSize)g;
 - (void)setVertexFunction:(id)f;
 - (void)setFragmentFunction:(id)f;
 - (NSArray *)colorAttachments;
@@ -30,6 +37,7 @@ typedef struct { NSUInteger x,y,z; GroupSize size; } Box;
 - (id)renderCommandEncoderWithDescriptor:(id)d;
 - (void)setRenderPipelineState:(id)p;
 - (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+- (void)setFragmentBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i;
 - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
 - (void)setMaxVertexBufferBindCount:(NSUInteger)n;
 - (void)setMaxFragmentBufferBindCount:(NSUInteger)n;
@@ -93,6 +101,16 @@ vertex float4 column(uint i [[vertex_id]], constant uint &x [[buffer(0)]]) {
 }
 fragment float4 paint(constant uint &channel [[buffer(0)]]) {
     return float4(channel == 0 ? 1 : 0, channel == 1 ? 1 : 0, channel == 2 ? 1 : 0, 1);
+}
+struct Images {
+    texture2d<float> image [[id(3)]];
+    sampler mode [[id(9)]];
+};
+fragment float4 paintTable(constant Images &t [[buffer(2)]]) {
+    return t.image.sample(t.mode, float2(1.25f, 0.5f));
+}
+kernel void sampleTable(constant Images &t [[buffer(2)]], device float4 *result [[buffer(0)]]) {
+    result[0] = t.image.sample(t.mode, float2(1.25f, 0.5f), level(0));
 }
 struct Table {
     const device uint *values [[id(0)]];
@@ -167,6 +185,90 @@ static int checkRender(id<Metal> device, id<Metal> library, id<Metal> queue) {
     for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 32; ++x)
         CHECK((pixels[y][x] & 0xffffff) == expected[x/8]);
     puts("PASS render ICB direct+indexed, inherited draw and clear, 256 pixels");
+    return 0;
+}
+
+static int checkResources(id<Metal> device, id<Metal> library, id<Metal> queue) {
+    id<Metal> function = [library newFunctionWithName:@"sampleTable"];
+    NSError *error = nil;
+    id<Metal> pipeline = [device newComputePipelineStateWithFunction:function error:&error];
+    CHECK(pipeline);
+    id<Metal> reflected = [function newArgumentEncoderWithBufferIndex:2];
+    id<Metal> image = [NSClassFromString(@"MTLArgumentDescriptor") new];
+    [image setIndex:3]; [image setDataType:58];
+    id<Metal> mode = [NSClassFromString(@"MTLArgumentDescriptor") new];
+    [mode setIndex:9]; [mode setDataType:59];
+    id<Metal> manual = [device newArgumentEncoderWithArguments:@[image,mode]];
+    CHECK([reflected encodedLength] == 16 && [manual encodedLength] == 16);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:2 height:1 mipmapped:NO];
+    d.usage = 1;
+    id<Metal> texture = [device newTextureWithDescriptor:d];
+    const uint32_t colors[] = {0xff0000ff, 0xff00ff00};
+    [texture replaceRegion:(Box){0,0,0,{2,1,1}} mipmapLevel:0 withBytes:colors bytesPerRow:8];
+    id<Metal> table = [device newBufferWithLength:48 options:0];
+    id<Metal> result = [device newBufferWithLength:32 options:0];
+    id<Metal> config = [NSClassFromString(@"MTLSamplerDescriptor") new];
+    [config setSupportArgumentBuffers:YES];
+    id<Metal> buffer = [queue commandBuffer], enc = [buffer computeCommandEncoder];
+    [enc setComputePipelineState:pipeline];
+    [enc useResource:texture usage:1];
+    // UV 1.25 selects the right green texel with clamp and left red with repeat.
+    for (unsigned i = 0; i < 2; i++) {
+        id<Metal> args = i ? manual : reflected;
+        [config setSAddressMode:2*i];
+        id<Metal> sampler = [device newSamplerStateWithDescriptor:config];
+        CHECK(sampler);
+        [args setArgumentBuffer:table offset:16*(i+1)];
+        CHECK(![args constantDataAtIndex:3] && ![args constantDataAtIndex:9]);
+        [args setTexture:texture atIndex:3];
+        [args setSamplerState:sampler atIndex:9];
+        [enc setBuffer:table offset:16*(i+1) atIndex:2];
+        [enc setBuffer:result offset:16*i atIndex:0];
+        [enc dispatchThreads:(GroupSize){1,1,1} threadsPerThreadgroup:(GroupSize){1,1,1}];
+    }
+    [enc endEncoding];
+    [buffer commit];
+    [buffer waitUntilCompleted];
+    CHECK([buffer status] == 4);
+    const float expected[] = {0,1,0,1, 1,0,0,1};
+    CHECK(!memcmp([result contents], expected, sizeof expected));
+    // Exercise the same tables in the fragment stage, with a different
+    // vertex buffer, then switch the table offset without rebinding it.
+    id<Metal> render = [NSClassFromString(@"MTLRenderPipelineDescriptor") new];
+    [render setVertexFunction:[library newFunctionWithName:@"column"]];
+    [render setFragmentFunction:[library newFunctionWithName:@"paintTable"]];
+    [[render colorAttachments][0] setPixelFormat:70];
+    pipeline = [device newRenderPipelineStateWithDescriptor:render error:&error];
+    CHECK(pipeline);
+    MTLTextureDescriptor *target = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:4 height:1 mipmapped:NO];
+    target.usage = 5;
+    id<Metal> frame = [device newTextureWithDescriptor:target];
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    id<Metal> attachment = pass.colorAttachments[0];
+    [attachment setTexture:frame];
+    [attachment setLoadAction:2];
+    [attachment setStoreAction:1];
+    id<Metal> cols = [device newBufferWithLength:8 options:0];
+    const uint32_t positions[] = {0, 1};
+    memcpy([cols contents], positions, sizeof positions);
+    buffer = [queue commandBuffer];
+    enc = [buffer renderCommandEncoderWithDescriptor:pass];
+    [enc setRenderPipelineState:pipeline];
+    [enc useResource:texture usage:1];
+    [enc setFragmentBuffer:table offset:16 atIndex:2];
+    for (unsigned i = 0; i < 2; i++) {
+        [enc setVertexBuffer:cols offset:4*i atIndex:0];
+        if (i) [enc setFragmentBufferOffset:32 atIndex:2];
+        [enc drawPrimitives:4 vertexStart:0 vertexCount:4 instanceCount:1 baseInstance:0];
+    }
+    [enc endEncoding];
+    [buffer commit];
+    [buffer waitUntilCompleted];
+    CHECK([buffer status] == 4);
+    uint32_t pixels[4];
+    [frame getBytes:pixels bytesPerRow:16 fromRegion:(Box){0,0,0,{4,1,1}} mipmapLevel:0];
+    CHECK(pixels[0] == colors[1] && pixels[1] == colors[0]);
+    puts("PASS texture and sampler tables, compute+fragment, clamp green and repeat red");
     return 0;
 }
 
@@ -312,6 +414,7 @@ int main(void) {
         CHECK(out[Count] == UINT32_MAX);
         puts("PASS compute ICB groups+threads, range, reset and inheritance");
         CHECK(!checkRender(device, library, queue));
+        CHECK(!checkResources(device, library, queue));
         puts("PASS indirect dispatch and manual address table, 64 values plus guard");
     }
     return 0;

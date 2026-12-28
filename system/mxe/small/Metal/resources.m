@@ -6,12 +6,14 @@
 - (void)dealloc { if (handle) CALL(FREE, handle, 0, 0, 0); [_heap _back:_taken]; [_heap release]; [_device release]; [_label release]; [super dealloc]; } - (id)device { return _device; }
 @end
 @implementation MXEBuffer
-- (void)dealloc { void (^done)(void *, NSUInteger) = _done; void *p = _theirs; NSUInteger n = _length; [super dealloc]; if (done) { done(p, n); [done release]; } } - (void *)contents { return _bytes; } - (NSUInteger)length { return _length; } - (uint64_t)gpuAddress { return _address; } - (NSUInteger)allocatedSize { return _length; } - (void)didModifyRange:(NSRange)r { }
+- (void)dealloc { [_resources release]; void (^done)(void *, NSUInteger) = _done; void *p = _theirs; NSUInteger n = _length; [super dealloc]; if (done) { done(p, n); [done release]; } } - (void *)contents { return _bytes; } - (NSUInteger)length { return _length; } - (uint64_t)gpuAddress { return _address; } - (NSUInteger)allocatedSize { return _length; } - (void)didModifyRange:(NSRange)r { }
 - (NSUInteger)resourceOptions { return _options; } - (NSUInteger)storageMode { return _options >> 4 & 15; } - (NSUInteger)cpuCacheMode { return _options & 15; } - (NSUInteger)hazardTrackingMode { return _options >> 8 & 3; } - (NSUInteger)setPurgeableState:(NSUInteger)s { return 2; } - (void)addDebugMarker:(NSString *)m range:(NSRange)r { } - (void)removeAllDebugMarkers { } - (id)heap { return _heap; } - (NSUInteger)heapOffset { return 0; } - (void)makeAliasable { } - (BOOL)isAliasable { return NO; }
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)o bytesPerRow:(NSUInteger)r {
   MXEMetalTexture m = MXETextureOf(d); MXETexture *t = [[MXETexture alloc] initWith:CALL(INSIDE, handle, &m, o, r) device:_device]; if (!t) { NSLog(@"MXE: Metal cannot make a texture in a buffer of kind %u, format %u, %u x %u, at %lu, %lu bytes per row", m.type, m.format, m.width, m.height, (unsigned long)o, (unsigned long)r); return nil; }
   t->made = m; t->_options = _options; t->_buffer = [self retain]; t->_offset = o; t->_row = r; return t;
 }
+@end
+@implementation MXESampler
 @end
 @implementation MXETexture
 - (void)dealloc { [_parent release]; [_buffer release]; [super dealloc]; }
@@ -58,6 +60,7 @@ static uint64_t number(const uint8_t *p, int n) { uint64_t v = 0; memcpy(&v, p, 
 }
 @end
 @implementation MXEPipelineState
+- (void)dealloc { [_bindings[0] release]; [_bindings[1] release]; [super dealloc]; }
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; } - (NSUInteger)threadExecutionWidth { return 32; } - (NSUInteger)staticThreadgroupMemoryLength { return 0; } - (BOOL)supportIndirectCommandBuffers { return _indirect; } - (NSUInteger)maxTotalThreadsPerThreadgroupForTile { return 1024; } - (BOOL)threadgroupSizeMatchesTileSize { return tiles == 2; } - (NSUInteger)imageblockSampleLength { return 0; }
 @end
 @implementation MXEDepthState

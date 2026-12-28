@@ -108,6 +108,7 @@ struct Places {
 bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &where, Places &places, Parameter &a, std::string &error) {
   Piece w; label(c, d, w); QualType to = t->isPointerType() ? t->getPointeeType() : t.getNonReferenceType(); auto size = c.getTypeInfoInChars(to->isVoidType() ? c.CharTy : to); a.bytes = uint64_t(size.Width.getQuantity()); a.align = uint64_t(size.Align.getQuantity()); a.type = to.getUnqualifiedType().getAsString(); a.pointer = t->isPointerType();
   int given = -1; if (!w.words.empty()) StringRef(w.words[0]).getAsInteger(10, given); bool near = llvm::is_contained(w.also, "threadgroup"), direct = t->isPointerType() || t->isReferenceType(); const CXXRecordDecl *own = metal(to.getUnqualifiedType()); QualType in; uint64_t many = several(c, to, in);
+  if (w.what == "id" && own) given = -1; // Field IDs do not specify physical bindings.
   if (w.what == "_tg_memory_" || near) { a.form = Form::Group; a.place = std::max(given, 0); if (w.what.empty()) for (const Note &n : notes(c, d)) if (n.name == "threadgroup" && !n.words.empty()) StringRef(n.words[0]).getAsInteger(10, a.place); }
   else if (own && own->getName() == "sampler") { a.form = Form::Sampler; a.place = given >= 0 ? given : places.next(places.samplers, 1); }
   else if (own && own->getName().starts_with("texture")) {
@@ -132,7 +133,49 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
     }
     return true;
   }
-  else if (direct) { a.form = Form::Buffer; a.place = given >= 0 ? given : places.next(places.buffers, 1); a.writes = !to.isConstQualified(); a.arguments = argumentLayout(c, to); }
+  else if (direct) {
+    a.form = Form::Buffer;
+    a.place = given >= 0 ? given : places.next(places.buffers, 1);
+    a.writes = !to.isConstQualified();
+    a.arguments = argumentLayout(c, to);
+    // Vulkan binds images and samplers separately. For a table made entirely
+    // of such resources, use the existing aggregate wrapper with a free
+    // binding per field. Reflection maps each table offset to its binding.
+    auto *r = to->getAsCXXRecordDecl();
+    if (t->isReferenceType() && to.isConstQualified() && a.arguments.empty() &&
+        r && r->isCompleteDefinition() && r->isStandardLayout() && !r->isUnion() &&
+        !r->getNumBases() && !r->field_empty() &&
+        llvm::all_of(r->fields(), [](auto *f) { return resource(f->getType()); })) {
+      const auto &layout = c.getASTRecordLayout(r);
+      std::string row = std::to_string(a.bytes) + "," + std::to_string(a.align);
+      std::vector<Parameter> fields;
+      Places reserved = places;
+      bool seen[256] = {};
+      for (auto *f : r->fields()) {
+        Piece field;
+        label(c, *f, field);
+        unsigned id;
+        if (field.what != "id" || field.words.size() != 1 || c.getTypeSize(f->getType()) != 64 ||
+            StringRef(field.words[0]).getAsInteger(10, id) || id >= 256 || seen[id]) break;
+        seen[id] = true;
+        bool sampler = metal(f->getType())->getName() == "sampler";
+        Parameter part;
+        if (!argument(c, *f, f->getType(), where, reserved, part, error)) return false;
+        if (part.place < 0) { error = "no free resource binding for " + field.name; return false; }
+        part.offset = layout.getFieldOffset(f->getFieldIndex()) / 8;
+        row += "," + std::to_string(id) + "," + std::to_string(part.offset) +
+               ",8," + std::to_string(4 * part.place + (sampler ? 3 : 2));
+        fields.push_back(std::move(part));
+      }
+      if (fields.size() == layout.getFieldCount()) {
+        a.form = Form::Bundle;
+        a.arguments = std::move(row);
+        a.members = std::move(fields);
+        places = std::move(reserved);
+        return true;
+      }
+    }
+  }
   else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
   else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + where + " comes from"; return false; } a.form = Form::Value; }
   else if (auto *r = to->getAsCXXRecordDecl(); r && !own && w.what.empty()) {

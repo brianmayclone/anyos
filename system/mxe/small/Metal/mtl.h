@@ -75,8 +75,10 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @property (copy) NSString *label;
 - (id)initWith:(uint64_t)h device:(id)d; - (id)device;
 @end
-@interface MXEBuffer : MXEMetalObject { @public void *_bytes; uint64_t _length, _address; void (^_done)(void *, NSUInteger); void *_theirs, *_surface; NSUInteger _options; }
+@interface MXEBuffer : MXEMetalObject { @public NSMutableDictionary *_resources; void *_bytes; uint64_t _length, _address; void (^_done)(void *, NSUInteger); void *_theirs, *_surface; NSUInteger _options; }
 - (void *)contents; - (NSUInteger)length;
+@end
+@interface MXESampler : MXEMetalObject
 @end
 @interface MXETexture : MXEMetalObject { @public MXEMetalTexture made; MXETexture *_parent; MXEBuffer *_buffer; NSUInteger _options, _offset, _row, _level, _slice; }
 @end
@@ -91,7 +93,7 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; NSDictionary *_constants; NSMutableDictionary *_arguments; }
 @end
-@interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; BOOL _indirect; NSUInteger tiles; }  // tiles: 0 not for them, 2 with a thread for each pixel
+@interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; NSData *_bindings[2]; BOOL _indirect; NSUInteger tiles; }  // tiles: 0 not for them, 2 with a thread for each pixel
 @end
 @interface MXEDepthState : MXEMetalObject { @public uint32_t compare, write, tested; MXEMetalStencil front, back; }
 @end
@@ -105,8 +107,12 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXEBlitEncoder : MXEEncoder
 @end
-@interface MXEStateEncoder : MXEEncoder { @public MXEMetalState _state; MXEMetalStage _tiles; BOOL _indirect; }  // what the functions for tiles get
+// These unowned references live in the command buffer's retained set.
+typedef struct { MXEPipelineState *pipeline; MXEBuffer *buffers[2][31]; } MXEArgumentState;
+@interface MXEStateEncoder : MXEEncoder { @public MXEArgumentState _args; MXEMetalState _state; MXEMetalStage _tiles; BOOL _indirect; }  // what the functions for tiles get
 @end
+NSData *MXEArgumentBindings(MXEFunction *function);
+MXEMetalState *MXEBoundState(MXEStateEncoder *encoder, MXEMetalState *scratch);
 @interface MXERenderEncoder : MXEStateEncoder
 - (void)setRenderPipelineState:(MXEPipelineState *)p;
 - (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;

@@ -218,11 +218,16 @@ The application inspects the warm-up image and the final image at each
 size outside the measurement. In cached mode it compares all visible
 BGRA bytes against a full redraw at the same moon position.
 
-`--metal-features` reports the presence of the descriptor classes, selectors
-and pipeline capabilities for indirect command buffers and argument encoders.
-The numeric argument-buffer tier alone does not establish encoder support.
-A separate functional check dispatches four threadgroups through a normal
-indirect buffer at a nonzero offset. It reads a manually encoded address
-and constant from a shader table, verifies 64 results and checks an extra
-guard word. This exercises the MXE buffer layout only. It does not create
-an MTLIndirectCommandBuffer or use an MTLArgumentEncoder.
+`--metal-features` runs the following checks on a native ARM64 Mach-O
+program. Stage the matching mxe-host and Metal framework together.
+
+* Dispatch four threadgroups through a normal indirect buffer at a nonzero
+  offset. Verify all 64 results and a guard word, first with a manually
+  encoded address table and then with descriptor and reflected encoders.
+* Replay compute ICBs with explicit and inherited bindings. Exercise both
+  thread and threadgroup dispatch, range selection and command reset.
+* Verify all 256 pixels of a render target containing a direct draw, an
+  indexed draw, an inherited draw and an untouched clear strip.
+* Bind a texture and sampler table with sparse IDs to compute and fragment
+  shaders. The same coordinate must return green with clamp addressing and
+  red with repeat addressing.
