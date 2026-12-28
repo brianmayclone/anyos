@@ -210,6 +210,13 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 For the native anyOS Rust compiler, see the [acargo test with itoa 1.0.19](crustc/crust-ccargo-api.md#itoa-1019-on-anyos).
 
+The native anyOS `node` 0.1.0 was tested with Express 5.3.0 in an anyOS 0.5.7397 x86-64 VM.
+Before [#2485](https://github.com/brianmayclone/anyos/issues/2485), npm installed Express but
+`require("express")` returned an object that could not be called. With the updated runtime,
+separate runs using a literal name and a name built from a variable both called `express()`.
+A further run registered a GET route for `/foo`. The test did not send an HTTP request or
+run on physical hardware.
+
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [Android Emulator 37.3.10](lxe/android-studio.md#build-and-run) | Linux · LXE | ✓ | ✓ | Installed by Android Studio. Android 17 started on an AMD processor, and an app was installed and opened. The start is slow, one start ended with an [unexplained kernel panic of the device](https://github.com/brianmayclone/anyos/issues/1968). On Intel processors it is untested. There a virtual device takes all of its memory at once, not step by step. |
