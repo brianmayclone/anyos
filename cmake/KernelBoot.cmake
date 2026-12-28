@@ -172,9 +172,19 @@ endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 # ── x86_64 kernel build ──────────────────────────────────────────────
+# Otherwise the compiler splits the kernel into parts, and every change can
+# move the borders: system calls nobody touched then take up to 7 % more or
+# fewer instructions. One part takes twice as long to build.
+option(ANYOS_KERNEL_ONE_UNIT "Compile the kernel in one piece, for releases" OFF)
+set(KERNEL_UNITS "")
+if(ANYOS_KERNEL_ONE_UNIT)
+  set(KERNEL_UNITS "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1")
+endif()
+
 add_custom_command(
   OUTPUT ${CMAKE_BINARY_DIR}/kernel/x86_64-anyos/release/anyos_kernel.elf
   COMMAND ${CMAKE_COMMAND} -E env
+    ${KERNEL_UNITS}
     "ANYOS_ASM_OBJECTS=${KERNEL_ASM_OBJECTS_STR}"
     "ANYOS_AP_TRAMPOLINE=${AP_TRAMPOLINE_BIN}"
     "ANYOS_VERSION=${ANYOS_VERSION}"
