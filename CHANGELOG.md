@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- New [clipboard probes](tests/compat/windows_clipboard_data.md) check text and file lists between Windows and anyOS, and bitmaps between Windows processes. Only text passed between processes (#2522).
+
 - The anyMail toolbar now shows Get Mail, New Message, Reply and More. The Message menu also offers Reply All, Forward, Move to Archive and Delete.
 
 - Device Manager can show the temperature of NVMe drives under Sensors. It checks once more in the background for drives that reply late (#2551).

@@ -39,3 +39,23 @@ a publication error, 20 an unavailable format, 21–24 an open, handle, size
 or lock error, 25 different bytes and 26 a close error. Native exits 1–2
 indicate bad arguments or connection failure, 20 no data or timeout, 21
 another format and 25 different bytes. Neither peer prints clipboard contents.
+
+## Guest results on 28 December 2026
+
+A fresh offline x86-64 VM with 4 GiB ran anyOS 0.6.7900
+(`22acbee0c433`, clean image) with the three probes above (#2522).
+All writers read their own bytes back. Each reader ran after the writer
+exited. The earlier format was absent in every preparation check.
+
+| Transfer | Result |
+|---|---|
+| Native text to both Windows widths | Both matched |
+| Windows text from either width to native and both Windows widths | All six matched |
+| Native URI list to either Windows width | Both reported format unavailable (20) |
+| Windows file list from either width to native | Both reported a different format (21) |
+| Windows file list between Windows processes | All four combinations reported format unavailable (20) |
+| Windows DIB between Windows processes | All four combinations reported format unavailable (20) |
+
+After each DIB writer exited, the native reader still matched the text
+set before the test. This checks stale text only. The probes did not test
+native image transfer, simultaneous readers or access to the named files.
