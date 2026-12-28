@@ -15,6 +15,29 @@ typedef int (__stdcall *TimeEx)(const W *, unsigned, const W *, const W *, W *, 
 
 static const W stamp[] = {2024, 2, 4, 29, 17, 6, 9, 0};
 
+static int boundaries(Handle fn, unsigned i) {
+    W out[12];
+    for (int j = 0; j < 12; ++j) out[j] = 0xaaaa;
+    SetLastError(701);
+    if (!i) {
+        DateEx date = (DateEx)fn;
+        if (date(L"en-US", 0, stamp, L"yyyy-MM-dd", out, 10, 0) || GetLastError() != 122) return 2;
+        if (out[10] != 0xaaaa || out[11] != 0xaaaa) return 2;
+        if (date(L"invalid-locale", 0, stamp, 0, out, 12, 0) || GetLastError() != 87) return 2;
+        SetLastError(701);
+        if (date(L"en-US", 0, stamp, 0, out, 12, L"x") || GetLastError() != 87) return 2;
+        if (date(L"de-DE", 1, stamp, 0, out, 12, 0) != 11) return 2;
+        for (int j = 0; j < 11; ++j)
+            if (out[j] != L"29.02.2024"[j]) return 2;
+    } else {
+        TimeEx time = (TimeEx)fn;
+        if (time(L"en-US", 0, stamp, L"HH:mm:ss", out, 8) || GetLastError() != 122) return 2;
+        if (out[8] != 0xaaaa || out[9] != 0xaaaa) return 2;
+        if (time(L"invalid-locale", 0, stamp, 0, out, 12) || GetLastError() != 87) return 2;
+    }
+    return 0;
+}
+
 static int check(Handle kernel, unsigned i) {
     static const char *names[] = {"GetDateFormatEx", "GetTimeFormatEx", "GetDateFormatW", "GetTimeFormatW"};
     const W *pattern = i & 1 ? L"HH:mm:ss" : L"yyyy-MM-dd";
@@ -35,7 +58,15 @@ static int check(Handle kernel, unsigned i) {
     }
     for (int j = 0; j < size; ++j)
         if (text[j] != expected[j]) return 2;
-    return text[size] != 0xaaaa ? 2 : 0;
+    if (text[size] != 0xaaaa) return 2;
+    if (i >= 2) return 0;
+    for (int j = 0; j < 12; ++j) text[j] = 0xaaaa;
+    int n = i ? ((TimeEx)fn)(0, 0, stamp, pattern, text, size)
+              : ((DateEx)fn)(0, 0, stamp, pattern, text, size, 0);
+    if (n != size || text[size] != 0xaaaa) return 2;
+    for (int j = 0; j < size; ++j)
+        if (text[j] != expected[j]) return 2;
+    return boundaries(fn, i);
 }
 
 void mainCRTStartup(void) {

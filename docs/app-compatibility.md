@@ -287,7 +287,9 @@ A [Win64 math and file search probe](wxe/dlls.md#math-errors-during-a-win64-file
 
 The [date and time probe](wxe/dlls.md#date-and-time-formatting-by-architecture) on anyOS 0.6.8213
 found both Ex functions missing on PE32 (exit 3). The W controls passed on
-both widths and PE32+ passed all four calls (exit 0, #2579).
+both widths and PE32+ passed all four calls. With WXE 0.6.8318 on the same
+base, both widths passed all four calls and the buffer and locale checks
+(exit 0, #2579).
 
 The [CRT search export probe](wxe/dlls.md#crt-search-exports-by-architecture) on anyOS 0.6.8213
 found none of nine names in either loaded PE32 CRT. The PE32 filesystem API set

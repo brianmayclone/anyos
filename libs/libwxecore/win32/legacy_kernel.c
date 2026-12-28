@@ -178,6 +178,19 @@ GetTimeFormatW(u32 locale, u32 flags, const Calendar *time, const u16 *f, u16 *o
     Text text;
     return format(&text, locale, flags, time, f, 0) ? wide_result(&text, out, cap) : 0;
 }
+u32 __stdcall LocaleNameToLCID(const u16 *, u32);
+int WIN(GetDateFormatEx, 28)
+GetDateFormatEx(const u16 *name, u32 flags, const Calendar *time, const u16 *f, u16 *out, int cap,
+                const u16 *calendar) {
+    if (calendar) return fail(87);
+    u32 locale = LocaleNameToLCID(name, 0);
+    return locale ? GetDateFormatW(locale, flags, time, f, out, cap) : 0;
+}
+int WIN(GetTimeFormatEx, 24)
+GetTimeFormatEx(const u16 *name, u32 flags, const Calendar *time, const u16 *f, u16 *out, int cap) {
+    u32 locale = LocaleNameToLCID(name, 0);
+    return locale ? GetTimeFormatW(locale, flags, time, f, out, cap) : 0;
+}
 int WIN(GetDateFormatA, 24)
 GetDateFormatA(u32 locale, u32 flags, const Calendar *time, const char *f, char *out, int cap) {
     return ansi_format(locale, flags, time, f, out, cap, 1);

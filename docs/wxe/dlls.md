@@ -642,7 +642,21 @@ Put the executables in `/System/bin`, run `wxe setup`, then run
 In table order, bits 0–3 indicate a null address with error 127.
 Bits 4–7 flag other lookup errors or failed formatting checks.
 PE32 returned 3 and PE32+ returned 0, so the combined check failed.
-This isolated test leaves the cause of the Arma 2 fault (#2454) open.
+We repeated the comparison on fresh overlays of the same guest. We replaced
+only WXE with build 0.6.8318 for the second run. Both the original probe and
+a version with extra boundary checks returned 3 on PE32 and 0 on PE32+
+before the change. All four executables returned 0 afterwards.
+
+The current probe also checks that a null locale name works with the explicit
+patterns and that a short buffer leaves the following UTF-16 units intact.
+It passed on both widths with the updated WXE. Both Ex functions returned
+error 122 for a buffer one unit short and 87 for an unknown locale.
+`GetDateFormatEx` rejected a non-null calendar argument with error 87 and
+formatted the German short date as `29.02.2024`.
+
+The PE32 Ex functions use the existing locale lookup and W formatters.
+Their 256-unit limit includes the terminator. This isolated test leaves
+the cause of the Arma 2 fault (#2454) open.
 
 ### CRT search exports by architecture
 

@@ -34,7 +34,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - The [Windows fullscreen test](docs/wxe/directx.md#fullscreen-mode-changes) now requests a display mode change when creating and resizing the swap chain (#2437).
 
-- A [date and time test](docs/wxe/dlls.md#date-and-time-formatting-by-architecture) checks both locale names and numeric locale IDs. PE32 still lacks both Ex functions (#2579).
+- 32-bit Windows programs can now use [GetDateFormatEx and GetTimeFormatEx](docs/wxe/dlls.md#date-and-time-formatting-by-architecture) to format dates and times by locale name (#2579).
 
 - A [CRT lookup test](docs/wxe/dlls.md#crt-search-exports-by-architecture) records missing PE32 search exports and checks the same names on Win64 (#2578).
 
