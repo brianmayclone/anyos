@@ -31,6 +31,13 @@ typedef struct { NSUInteger size, align; } HeapSize;
 - (id)newTextureWithDescriptor:(id)d offset:(NSUInteger)o;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o offset:(NSUInteger)b;
 - (NSUInteger)mipmapLevelCount;
+- (NSUInteger)width;
+- (NSUInteger)height;
+- (NSUInteger)depth;
+- (id)parentTexture;
+- (id)rootResource;
+- (NSUInteger)parentRelativeLevel;
+- (id)newTextureViewWithPixelFormat:(NSUInteger)f textureType:(NSUInteger)t levels:(NSRange)l slices:(NSRange)s;
 - (id)blitCommandEncoder;
 - (void)copyFromBuffer:(id)b sourceOffset:(NSUInteger)o sourceBytesPerRow:(NSUInteger)r
    sourceBytesPerImage:(NSUInteger)i sourceSize:(Extent)s toTexture:(id)t
@@ -755,6 +762,82 @@ static int partialBlits(M device, M queue, unsigned format, const char *name) {
     return 0;
 }
 
+// Linear coordinates make the filtered 2x2x2 block centers exact even in half precision.
+static Pixel viewColor(unsigned level, float x, float y, float z) {
+    return (Pixel){4*level+x/16, y/16, -0.5f+z/8, 0.125f+(x+y+z)/64};
+}
+
+static int mipViews(M device, M queue, M lib, unsigned format, const char *name) {
+    const Extent sizes[] = {{12,8,8},{6,4,4},{3,2,2},{1,1,1}};
+    MTLTextureDescriptor *d = volumeDescriptor(format,sizes[0]);
+    d.mipmapLevelCount = 4;
+    d.usage |= 16;
+    M parent = [device newTextureWithDescriptor:d];
+    M view = [parent newTextureViewWithPixelFormat:format textureType:7
+                          levels:NSMakeRange(1,2) slices:NSMakeRange(0,1)];
+    CHECK(view && [view width] == 6 && [view height] == 4 && [view depth] == 4);
+    CHECK([view mipmapLevelCount] == 2 && [view parentTexture] == parent && [view parentRelativeLevel] == 1);
+    M child = [view newTextureViewWithPixelFormat:format textureType:7
+                         levels:NSMakeRange(1,1) slices:NSMakeRange(0,1)];
+    CHECK(child && [child width] == 3 && [child height] == 2 && [child depth] == 2);
+    CHECK([child mipmapLevelCount] == 1 && [child parentTexture] == view &&
+          [child parentRelativeLevel] == 1 && [child rootResource] == parent);
+    CHECK(![view newTextureViewWithPixelFormat:format textureType:7
+                        levels:NSMakeRange(2,1) slices:NSMakeRange(0,1)]);
+    CHECK(![view newTextureViewWithPixelFormat:format textureType:7
+                        levels:NSMakeRange(0,1) slices:NSMakeRange(1,1)]);
+
+    NSError *error = nil;
+    M edit = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"editVolume"] error:&error];
+    CHECK(edit);
+    M textures[] = {parent,view,child};
+    unsigned bytes = stride(format);
+    unsigned char expected[12*8*8*16], actual[sizeof expected];
+    for (unsigned step = 0; step <= 3; step++) {
+        if (step) {
+            M commands = [queue commandBuffer];
+            if (step <= 2) {
+                M enc = [commands computeCommandEncoder];
+                [enc setComputePipelineState:edit];
+                [enc setTexture:textures[step] atIndex:0];
+                [enc dispatchThreads:sizes[step] threadsPerThreadgroup:(Extent){2,2,2}];
+                [enc endEncoding];
+            } else {
+                M blit = [commands blitCommandEncoder];
+                [blit generateMipmapsForTexture:view];
+                [blit endEncoding];
+            }
+            CHECK(complete(commands));
+        }
+        for (unsigned level = 0; level < 4; level++) {
+            Extent s = sizes[level];
+            unsigned row = s.width*bytes, plane = row*s.height;
+            Box box = {0,0,0,s};
+            for (unsigned z = 0; z < s.depth; z++) for (unsigned y = 0; y < s.height; y++)
+                for (unsigned x = 0; x < s.width; x++) {
+                    Pixel p = viewColor(level,x,y,z);
+                    if (step == 3 && level == 2)
+                        p = viewColor(1,2*x+0.5f,2*y+0.5f,2*z+0.5f);
+                    if ((level == 1 || level == 2) && step >= level)
+                        p = (Pixel){p.b,p.g,p.r,p.a};
+                    pack(expected+z*plane+y*row+x*bytes,format,p);
+                }
+            if (!step) [parent replaceRegion:box mipmapLevel:level slice:0 withBytes:expected
+                                   bytesPerRow:row bytesPerImage:plane];
+            // Parent levels 1 and 2 are view levels 0 and 1. Only 2 is visible in the child.
+            for (unsigned i = 0; i < 3; i++) {
+                if (level < i || level-i >= [textures[i] mipmapLevelCount]) continue;
+                memset(actual,0x55,sizeof actual);
+                [textures[i] getBytes:actual bytesPerRow:row bytesPerImage:plane
+                           fromRegion:box mipmapLevel:level-i slice:0];
+                CHECK(!memcmp(actual,expected,plane*s.depth));
+            }
+        }
+    }
+    printf("PASS 3D mip views %s parent=0..3 view=1..2 child=2 compute=2 blit=1\n",name);
+    return 0;
+}
+
 static int cube(M device, M queue, M library, unsigned format, const char *name) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                   width:4 height:4 mipmapped:NO];
@@ -924,6 +1007,8 @@ int main(void) {
         status |= oddMips(device,queue,lib,RGBA32F,"RGBA32Float");
         status |= partialBlits(device,queue,RGBA16F,"RGBA16Float");
         status |= partialBlits(device,queue,RGBA32F,"RGBA32Float");
+        status |= mipViews(device,queue,lib,RGBA16F,"RGBA16Float");
+        status |= mipViews(device,queue,lib,RGBA32F,"RGBA32Float");
         status |= render(device, queue, lib, 1);
         status |= render(device, queue, lib, 4);
         return status;

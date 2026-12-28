@@ -213,6 +213,15 @@ per-level patterns. Compare both complete buffers, including padding and
 guards, the full source texture and all three destination mip levels.
 Only 12 of the 36 readback voxels should change.
 
+For both float formats, expose levels 1–2 of a 12×8×8 volume through a
+6×4×4 view. A nested 3×2×2 view exposes only parent level 2. Check
+relative dimensions and reject ranges outside the view. Swap red and
+blue at relative level 0 of each view in turn, then regenerate mipmaps
+through the outer view. Compare every visible level through all three
+handles against the CPU pattern after each step. The final blit must
+replace only level 2 with the filtered block centers from level 1.
+Parent levels 0 and 3 must remain byte-identical throughout.
+
 The placement test aliases a shared buffer with a 4×4×4 or 5×4×3 texture
 at the same nonzero offset. The CPU writes the buffer. A compute shader
 swaps channels in place and another samples the result. For each float
