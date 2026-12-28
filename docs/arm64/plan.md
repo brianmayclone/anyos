@@ -169,14 +169,19 @@ The [Steam translation proposal](steam.md) separates the Windows and Linux paths
 
 ### How translated programs call our libraries
 
-As Windows does it, with [ARM64EC](https://learn.microsoft.com/windows/arm/arm64ec):
+Start by translating the AMD64 application and its AMD64 WXE DLLs
+together. Keep calls, callbacks and unwinding in the guest ABI. Translate
+PE32 applications with their own 32-bit DLLs next. At the WXE service
+boundary, validate guest pointers and marshal structures explicitly.
+Keep AMD64, i386 and ARM64 CONTEXT layouts, exception records, thread
+startup and return paths separate. The kernel sees a native ARM64 task.
+FEXCore and the guest state belong in user space behind `libs/libx86run`.
 
-- Our DLLs are native ARM64 code with the calling convention and register layout that x64 code expects. x64 programs call them through small bridges the compiler makes. Only the program itself is translated.
-- A DLL can hold both views (ARM64X), so ARM64 programs and x64 programs share one file. Clang and `lld-link` support this. 297 of 361 files compile already, see above.
-- 32-bit programs get our 32-bit DLLs, translated as well, and cross to native code at one gate. This is the same border as today (`win32/gate.asm`). It is slower than for x64, since more code is translated.
-- FEX sits below WXE as a library, not in the kernel. The kernel only provides memory, faults and thread state.
-
-The same library can later serve Intel programs in MXE and x86 programs in LXE, for example Steam for Linux, which exists for x86 only. It needs one interface, `libs/libx86run`, as a counterpart to `libs/liba64`.
+Evaluate [ARM64EC](https://learn.microsoft.com/windows/arm/arm64ec)
+and combined ARM64X libraries later, after measuring the guest DLL path.
+Test mixed calls, callbacks and exception dispatch before replacing any
+translated library. See the [translator design](steam.md) for the LXE
+adapter and the separate translation acceptance sequence.
 
 ### What it costs
 
@@ -295,7 +300,7 @@ Each stage ends with something that can be checked. x86-64 passes its tests at t
 | 4 | **Desktop.** All own programs and libraries for ARM64, network, sound, installer, updates and packages that know the processor. | Installation, first start, update and the tests of the desktop in QEMU. |
 | 5 | **LXE and AXE native.** | Terminal, `apt` and a graphical program of the ARM64 base; an ARM64 app without translator. |
 | 6 | **MXE native.** The test with 4 KiB pages comes before it. | The programs of the compatibility list that run today, without translator. |
-| 7 | **WXE, first ARM64, then x64, then x86.** Libraries as ARM64X, FEX behind `libs/libx86run`. | An ARM64 program, then an x64 program, then a 32-bit program with threads. Later .NET, Office, Visual Studio. Comparison with Prism. |
+| 7 | **WXE, first ARM64, then x64, then x86.** Translate guest DLLs first, FEX behind `libs/libx86run`. | An ARM64 program, then an x64 program, then a 32-bit program with threads. Later .NET, Office, Visual Studio. Comparison with Prism. |
 | 8 | **NVIDIA Spark.** | Starts from a stick: picture, keyboard, disk, USB, network. Then graphics. |
 | 9 | **Snapdragon X.** Device tree, first with one model. | Same as 8 for that model. |
 | 10 | **The bar.** | All rows of the table below. Then the decision about `main`. |

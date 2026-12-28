@@ -51,7 +51,9 @@ and FEXCore_Base. Inspect fmt, xxHash, FEXHeaderUtils, CodeEmitter,
 cephes_128bit and unordered_dense first. Check conditional dependencies
 such as VIXL, Zydis, dl and atomic against the actual target configuration.
 A separate static target alone does not establish a standalone link.
-Neither the link nor the proposed callbacks have been verified.
+The local integration team reports a standalone Linux host caller running
+x64 and i386 arithmetic without the Linux frontend. This smoke test leaves
+the anyOS callbacks, fault handling and application compatibility open.
 
 The following inventory records the top-level notices in the supplied
 archives. It does not cover every bundled file or determine which objects
@@ -257,8 +259,26 @@ separate Intel runtime tree. Supply the guest ELF class, `AT_PLATFORM`,
 `AT_HWCAP`, entry point, program headers and interpreter base. Keep the
 native ARM64 system and its libraries available to the translator.
 
-Decode x86-64 `syscall` and i386 `int 0x80` separately. Map syscall numbers,
-registers, return conventions and structures to LXE operations. Test the
+For translated x64, capture RAX and RDI, RSI, RDX, R10, R8, R9 at
+`syscall`. Pass the guest number, PC, arguments and resume state through a
+validated LXE adapter. The internal dispatch already uses x86-64 numbers.
+In [arm64.rs](../../kernel/src/syscall/linux/arm64.rs), `call` first checks
+filters, then converts native ARM64 numbers and open flags. A translated
+caller needs the same policy checks against the original guest ABI and
+PC, followed by canonical SyscallRegs and Linux dispatch. Avoid converting
+x64 numbers or flags a second time. Preserve restart and signal semantics.
+The existing ARM64 trap path cannot accept raw x64 numbers. This proposal
+requires a reviewed guest entry contract before enabling the adapter.
+
+For i386 `int 0x80`, extract the layout rules from
+[dispatch32](../../kernel/src/syscall/linux/i386.rs), including socketcall
+unpacking, split offsets, IPC and width-specific results. Retain the guest
+ABI checks. Separate x86 interrupt entry, selectors and TLS installation
+from portable argument handling. In the [signal implementation](../../kernel/src/syscall/handlers/signal/i386.rs),
+share the legacy and RT frame layouts and i387 conversion rules. Supply
+translated register state in place of InterruptFrame and restore through
+the translator after validating the signal frame. Keep GDT updates and
+hardware interrupt return on native x86. Test the
 i386 time and pointer layouts, TLS descriptors, futexes, clone, signal
 frames, sigreturn, shared mappings, fork and exec. Map unimplemented calls
 to the documented LXE error. Reject unsupported entry mechanisms explicitly.
@@ -282,15 +302,60 @@ Check the interpreter and every helper for architecture before execution.
   Reserve an independent low-address layout for Linux i386. Exercise null,
   end-of-page and near-4-GiB addresses and 32-bit wraparound. Reject a host
   mapping conflict instead of silently truncating a pointer.
-* Publish generated ARM64 code through a writable then executable transition
-  and the platform instruction-cache synchronization operation. On guest
-  code writes or remapping, invalidate affected blocks, stop stale incoming
-  branches and wait for executing threads to leave before reuse. Test a
-  guest JIT modifying code another thread has run. Defer disk caching.
+* Require paired code views as described below. On guest writes or remapping,
+  invalidate affected blocks, stop stale incoming branches and wait for
+  executing threads to leave before reuse. Defer disk caching.
 * Expose only tested CPUID and XSTATE combinations. Test x87 precision,
   MXCSR rounding and exceptions, SSE register preservation and any advertised
   AVX features. Record missing instructions and the first guest PC without
   collecting user data.
+
+### Code publication review for FEX 2612.1
+
+Reserve two views of one backing object at a fixed distance for each arena.
+Keep the executable view read-only and the write view non-executable.
+Use executable addresses for labels, PC-relative arithmetic, lookup maps,
+fault PCs and stored targets. Convert only a checked destination range
+to its writable counterpart. Leave ordinary scratch buffers unchanged.
+Guard both ends, retire both views together and fail closed if the host
+cannot provide the mapping or cache synchronization contract.
+
+Source review checklist under FEXCore/Source/Interface/Core unless noted.
+Check the final build against this list, including conditional paths.
+
+| Site | Destination to review |
+| --- | --- |
+| SharedCodeBufferManager.cpp 21–45 | Allocate, guard and release both views. Keep allocation offsets relative to the execution base. |
+| CodeEmitter/CodeEmitter/Buffer.h 28, 46, 56 | Route scalar emission through dcn, string copies through EmitString and padding through Align. Emitter.h 758–791 revisits labels through the same cursor. |
+| Dispatcher/Dispatcher.cpp 41–62, 721 | Give the dispatcher emitter both views. Publish its execution entry points only after synchronization. |
+| JIT/JIT.cpp 901–1117, 1139, 1184 | Keep temporary emission and tail edits in scratch. Convert the final block copy and the host-byte copy destinations. |
+| JIT/JIT.cpp 523, 534, 601, 605, 614 | Review live caller and thunk updates and the embedded HostCode field. Preserve atomic alignment, order and target address semantics. |
+| CodeCache.cpp 569–645, 706–720, 961–1001 | Review both relocation emitters, direct restoration and staging/remapping. A replacement mapping must preserve common backing. Disable restoration until tested. |
+| FEXCore/Source/Utils/ArchHelpers/Arm64.cpp 2116–2160 | Include alignment-handler updates to the faulting and adjacent instructions. |
+
+Require host-supported instruction publication across both aliases and
+all executing cores. Test initial emission, concurrent linking, unlinking,
+invalidation and teardown on real hardware. Reject execution from the
+write view and writes through the execution view.
+
+### Alignment and externally requested stops
+
+For an alignment fault in a known translated block, `x86_translate_fault`
+calls FEXCore's `HandleUnalignedAccess` with the saved host state. Apply
+its signed resume adjustment exactly once, including zero. If unhandled,
+reconstruct the guest fault without advancing the guest PC. Test an
+eight-byte access starting four bytes before a cache-line boundary,
+checking adjacent bytes, flags and a single completion. Repeat across an
+inaccessible page and require the expected guest exception.
+
+SuspendThread requests a stop and waits for a consistent guest instruction
+boundary or a reconstructible saved state. Cover a running block, a blocked
+service and a callback. Keep the PC map pinned, materialize deferred flags
+and spill integer, vector and x87 state. GetThreadContext reads that snapshot
+in the requested guest layout. SetThreadContext validates the requested
+groups and updates the snapshot. Resume through dispatch with the revised
+PC only when the suspend count reaches zero. Test nested stops, a changed
+PC and a changed register without repeating an already completed service.
 
 ## Graphics path
 
@@ -344,16 +409,21 @@ revision, CPU profile, core count, renderer, expected output, observed
 output, first failure and repeatability. Keep native ARM64 and Intel
 regression results alongside the translated runs.
 
+Stage numbers identify work items in this design. Run the shared concurrency
+checks and Windows graphics, sample and client milestones before the LXE
+track. Repeat those checks for Linux after stage 3. This ordering concerns
+translated applications only.
+
 | Stage | Evidence required to proceed |
 | --- | --- |
 | 0. Review | Pin the candidate revision, inventory dependencies and licences, and resolve or explicitly defer missing host services. |
 | 1. CPU | Repository-owned x64 and i386 fixtures agree with Intel reference registers, flags, memory and fault PCs. A disabled translator still returns WXE error 216. |
 | 2. WXE | x64 then PE32 console output and exit, a worker thread, loader callbacks, a handled fault and a child of different bitness pass. |
-| 3. LXE | Static then dynamic ELF64 and ELF32 fixtures pass, including file I/O, signals, TLS, a futex wake and child exit. |
 | 4. Concurrency | No forbidden memory outcomes or stale translated blocks in repeated real-device tests. Record iteration counts and any timeouts. |
 | 5. Graphics | Compute data, triangle pixels and presentation pass. Repeat with [D3D11](../../tests/compat/windows_d3d11.h) and later [D3D12](../../tests/compat/windows_d3d12.c) on supported routes. |
 | 6. Application | A repository-owned sample opens a window, accepts input, plays audio, saves state, restarts and exits with all helpers stopped. |
 | 7. Steam | Only after separate approval, check installer, update, helper startup and interactive sign-in independently, following the [WXE Steam test](../wxe/steam.md). Stop at empty account fields. Track Linux client results separately. |
+| 3. LXE | Static then dynamic ELF64 and ELF32 fixtures pass, including file I/O, signals, TLS, a futex wake and child exit. |
 | 8. Game | A separately approved, locally available title reaches gameplay, renders and accepts input, saves, reloads and exits. Record client dependency, frame times and memory growth. A menu alone does not pass. |
 
 Windows kernel drivers, copy protection and anti-cheat compatibility are
