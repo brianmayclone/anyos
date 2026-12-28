@@ -24,12 +24,14 @@ computer it uses KVM. On every other computer it works too, but slowly.
 
 - Both scripts take the memory in MiB, for example `start-windows.cmd 4096`.
 - Ctrl+Alt+G gives the mouse back to your computer.
+- Sign in as Admin. There is no password at first.
 - Choose "Shut Down" in the menu at the top left before you close the window.
 - What you change stays in `anyos-arm64.img`. For a fresh start, unpack it again.
 
 ## Restrictions
 
 - Only the machine `virt` of QEMU, no real computer.
+- With KVM only on processors with a GICv3, so not on a Raspberry Pi 4.
 - No network, and no updates. A new alpha is a new image.
 - Windows programs only for ARM64. Those for x86 and x64 do not run yet.
 - No Android apps in this image.

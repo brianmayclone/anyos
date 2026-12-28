@@ -11,7 +11,9 @@ out=$PWD/build/$kind
 export TMPDIR=$PWD/build/tmp ANYOS_VERSION=dev
 flags="-C force-frame-pointers=yes -Awarnings"
 case $kind in
-    arm64) target=aarch64-anyos; flags=-Awarnings; set -- --features debug_verbose "$@" ;;
+    arm64) target=aarch64-anyos; set -- --features debug_verbose "$@"
+        # No folder of the computer that builds belongs into the kernel.
+        flags="-Awarnings --remap-path-prefix=$HOME=/home --remap-path-prefix=$PWD=/src" ;;
     x86) target=x86_64-anyos ;;
     x86-compare) target=x86_64-anyos; flags="$flags -Zlocation-detail=none"
         # In several parts, a small change moves the borders between them and

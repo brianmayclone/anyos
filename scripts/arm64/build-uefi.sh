@@ -19,6 +19,7 @@ if ! command -v cargo >/dev/null && [[ -f $HOME/.cargo/env ]]; then
 fi
 (
     cd "$repo"
+    RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$PWD=/src" \
     cargo build --frozen --release -j2 --manifest-path bootloader/uefi/Cargo.toml \
         --target-dir "$target" --target aarch64-unknown-uefi \
         -Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
