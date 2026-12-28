@@ -5,6 +5,7 @@ use record::{load, remove, store, Failed};
 
 mod record;
 mod servers;
+mod take_over;
 
 anyos_std::entry!(main);
 const ROOT: &str = "/System/keyring";
@@ -68,7 +69,11 @@ fn handle(line: &str, master: Option<&[u8;32]>) {
     let verb=fields.next().unwrap_or("");
     let folder=|app:&str|format!("{}/{}/{}",ROOT,uid,app);
     if let (Some(master), Some(before)) = (master, former_name(&app)) {
-        record::take_over(&folder(before), &folder(&app), master, &format!("{}\0{}\0",uid,before), &format!("{}\0{}\0",uid,app));
+        let mut disk = record::Move { key: master, old: &format!("{}\0{}\0",uid,before), new: &format!("{}\0{}\0",uid,app) };
+        if !take_over::take_over(&mut disk, &folder(before), &folder(&app), || only_one(before)) {
+            send(reply, Failed::Unreadable.answer());
+            return;
+        }
     }
     let Some(master) = master else { send(reply, Failed::Unreadable.answer()); return };
     if verb == "STATE" { send(reply, "OK"); return; }
@@ -129,6 +134,32 @@ fn owner(app: String, name: &str) -> (String, Option<&'static str>) {
 fn former_name(app: &str) -> Option<&str> {
     let (start, digits) = app.split_once('~')?;
     (!digits.starts_with('~') && !start.is_empty() && start.len() < 30).then_some(start)
+}
+
+/// Whether exactly one installed app had this name for older versions. With a
+/// second one, nobody can tell whose records they are.
+fn only_one(former: &str) -> bool {
+    let meant = |name: &str| safe(name) == former;
+    if anyos_std::fs::lstat_result(&format!("/System/bin/{former}"), &mut [0; 7]).is_ok() { return false; }
+    let Ok(places) = anyos_std::fs::read_dir("/Applications") else { return false };
+    let mut apps = Vec::new();
+    for entry in places {
+        let path = format!("/Applications/{}", entry.name);
+        if entry.name.ends_with(".app") {
+            apps.push(path);
+        } else if entry.is_dir() {
+            // A folder with applications, such as Management
+            let Ok(inside) = anyos_std::fs::read_dir(&path) else { return false };
+            apps.extend(inside.filter(|e| e.name.ends_with(".app")).map(|e| format!("{path}/{}", e.name)));
+        }
+    }
+    let same = apps.iter().filter(|app| {
+        let info = anyos_std::fs::read_to_string(&format!("{app}/Info.conf")).unwrap_or_default();
+        let id = info.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "id").map(|(_, v)| v.trim());
+        let folder = app.rsplit('/').next().and_then(|name| name.strip_suffix(".app"));
+        id.or(folder).is_some_and(meant)
+    });
+    same.count() == 1
 }
 
 /// Who sent a request. The kernel checked that the sender told its own number.
