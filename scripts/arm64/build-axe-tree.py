@@ -74,7 +74,7 @@ def compiler(kept, work):
         file = folder / f"aarch64-linux-android34-{name}"
         file.write_text(f'''#!/bin/sh
 exec {name} --target=aarch64-linux-android34 --sysroot="{kept / NDK_ROOT}/sysroot" -resource-dir "{resources}" \\
-  --start-no-unused-arguments {library} -fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind \\
+  --start-no-unused-arguments -D__builtin_ia32_pause=__builtin_arm_yield {library} -fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind \\
   -L"{resources}/lib/linux/aarch64" --end-no-unused-arguments "$@"
 ''')
         file.chmod(0o755)
