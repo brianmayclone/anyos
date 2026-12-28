@@ -16,9 +16,10 @@ stay on their current path. A Windows game launched by a Linux client would
 also need a launch and process integration layer. Defer that combination
 until each client can start a same-platform child.
 
-The plan lists FEX as MIT and Box64 as an alternative. There is no pinned
-FEX source tree here to inspect. Before implementing, answer these questions
-for a specific revision and keep the answers with the build recipe.
+The plan lists FEX as MIT and Box64 as an alternative. The local review
+uses FEX 2612.1 at `89de358992ff7d14a789010f320d067866d9697d` (see
+the local SHA256SUMS for component revisions). Keep answers to these
+questions with the build recipe.
 
 1. Can the CPU core run as a library in an anyOS user process with our own
    memory, thread, call and fault handlers? Inventory dependencies on Linux
@@ -41,8 +42,121 @@ runtime calls. Identify which dependencies the core can omit, which need
 an anyOS adapter and which would require new host services. Record the
 licence of each retained component, including code generators and their
 outputs. The existing plan's project-level licence entry cannot settle this.
-The local tree contains no FEXCore implementation, so neither the standalone
-link nor the availability of the following callbacks is established.
+
+### Local archive review
+
+The root CMake file enters both FEXCore and Source. In
+`FEXCore/Source/CMakeLists.txt`, the static library uses an object target
+and FEXCore_Base. Inspect fmt, xxHash, FEXHeaderUtils, CodeEmitter,
+cephes_128bit and unordered_dense first. Check conditional dependencies
+such as VIXL, Zydis, dl and atomic against the actual target configuration.
+A separate static target alone does not establish a standalone link.
+Neither the link nor the proposed callbacks have been verified.
+
+The following inventory records the top-level notices in the supplied
+archives. It does not cover every bundled file or determine which objects
+will enter a final binary.
+
+| Archive | Notice file | Observed notice |
+| --- | --- | --- |
+| FEX | LICENSE | MIT |
+| cpp-optparse, unordered_dense, Zydis | LICENSE in each | MIT |
+| fmt | LICENSE | MIT terms |
+| VIXL | LICENCE | Three-clause BSD terms |
+| jemalloc_glibc | COPYING | Two-clause BSD default with file-specific exceptions |
+| xxHash | LICENSE | BSD-2-Clause for the library |
+| range-v3 | LICENSE.txt | Boost Software License 1.0 |
+| rpmalloc | LICENSE | Permission to use, copy, modify and distribute (ISC wording) |
+| Vulkan-Headers | LICENSE.md | Apache-2.0 or MIT according to file |
+| drm-headers | Individual headers | Mixed notices, including MIT and GPL-2.0 variants with Linux-syscall-note |
+
+### Core dependencies in the source tree
+
+* `FEXCore/Source/CMakeLists.txt` links FEXCore_Base to fmt, xxHash,
+  FEXHeaderUtils, CodeEmitter and cephes_128bit. The core also uses
+  unordered_dense. CodeCache.cpp includes xxhash.h. CodeEmitter is an
+  interface target with an MIT notice in CodeEmitter/Emitter.h. Retain
+  the FEX MIT notice and check individual utility headers.
+* F80Fallbacks.h uses Common/SoftFloat.h, which includes cephes_128bit.h
+  and SoftFloat-3e headers. `External/cephes/CMakeLists.txt` builds
+  cephes_128bit from the bundled 128bit sources and links softfloat_3e.
+  The two Cephes names refer to one source package and its target.
+  `External/cephes/LICENSE` describes BSD permission and reproduces
+  correspondence allowing modification. It gives no precise BSD variant.
+  Keep that evidence for review. The SoftFloat 3e notice in
+  `src/extF80_add.c` carries three-clause BSD terms.
+* VIXL links for the simulator or disassembler. Zydis depends on
+  ENABLE_ZYDIS. The build also selects dl outside MinGW, synchronization
+  on MinGW, mincore for MinGW ARM64EC and atomic for GCC.
+* Source/Common links range-v3 and cpp-optparse. The LinuxEmulation
+  CMake file adds drm-headers. None is a direct FEXCore_Base dependency.
+  Check the final link and generated headers before freezing this list.
+
+### Windows adapter inventory
+
+FEX 2612.1 contains ARM64EC and WOW64 adapters under Source/Windows.
+Four headers under include carry LGPL-2.1-or-later notices (`wine/debug.h`,
+`wine/unixlib.h`, `winnt.h` and `winternl.h`). Plan independent declarations
+for anyOS. Keep these headers outside the proposed core.
+
+The lists below compare call names in each Module.cpp and Common C/C++
+sources and headers with Defs/ntdll.def and Defs/wow64.def. The comparison
+uses llvm-readobj on ARM64 ntdll.dll built at 52880302b. It excludes CRT
+names with ambiguous providers, local Native wrappers, inline TEB access
+and pseudo-handles. Conditional paths are included. A name match does
+not verify ABI or behavior. Indirect calls require a separate link review.
+The WXE build has no wow64.dll.
+
+#### ARM64EC/Module.cpp and ntdll.dll
+
+Exported (2) — NtQueryInformationThread, NtTerminateProcess.
+
+Missing (6) — NtGetContextThread, NtSuspendThread,
+ProcessPendingCrossProcessEmulatorWork, RtlImageDirectoryEntryToData,
+RtlLocateExtendedFeature, RtlWow64SuspendThread.
+
+#### WOW64/Module.cpp and ntdll.dll
+
+Exported (6) — NtAllocateVirtualMemory, NtContinue, NtQueryInformationThread,
+NtRaiseException, NtTerminateProcess, RtlCaptureContext.
+
+Missing (6) — NtGetContextThread, NtSuspendThread, RtlWow64GetCurrentCpuArea,
+RtlWow64GetThreadContext, RtlWow64SetThreadContext, RtlWow64SuspendThread.
+
+#### WOW64/Module.cpp and wow64.dll
+
+Missing (2) — Wow64ProcessPendingCrossProcessItems, Wow64SystemServiceEx.
+
+#### Common/ and ntdll.dll
+
+Exported (18) — NtAllocateVirtualMemory, NtClose, NtCreateFile,
+NtDelayExecution, NtFreeVirtualMemory, NtOpenFile, NtProtectVirtualMemory,
+NtQueryInformationFile, NtQueryObject, NtQuerySystemInformation,
+NtQuerySystemTime, NtReadFile, NtSetInformationFile, NtTerminateProcess,
+NtTerminateThread, NtWriteFile, RtlInitUnicodeString, RtlNtStatusToDosError.
+
+Missing (60) — LdrDisableThreadCalloutsForDll, LdrGetDllFullName,
+LdrGetDllHandle, LdrGetProcedureAddress, NtAllocateVirtualMemoryEx,
+NtCreateSection, NtCreateThreadEx, NtDuplicateObject, NtFlushInstructionCache,
+NtGetCurrentProcessorNumber, NtLockFile, NtMapViewOfSection, NtOpenKeyEx,
+NtQueryAttributesFile, NtQueryValueKey, NtQueryVirtualMemory,
+NtSetInformationThread, NtUnlockFile, NtUnmapViewOfSection,
+NtWaitForSingleObject, RtlAcquirePebLock, RtlAcquireSRWLockExclusive,
+RtlAcquireSRWLockShared, RtlAllocateHeap, RtlClearBits,
+RtlCreateUnicodeStringFromAsciiz, RtlDeleteCriticalSection,
+RtlDosPathNameToNtPathName_U, RtlEnterCriticalSection, RtlFindClearBitsAndSet,
+RtlFreeAnsiString, RtlFreeUnicodeString, RtlGetCurrentDirectory_U,
+RtlImageDirectoryEntryToData, RtlImageNtHeader, RtlInitAnsiString,
+RtlInitializeConditionVariable, RtlInitializeCriticalSection,
+RtlInitializeSRWLock, RtlLeaveCriticalSection, RtlMultiByteToUnicodeN,
+RtlMultiByteToUnicodeSize, RtlQueryPerformanceCounter,
+RtlQueryPerformanceFrequency, RtlReleasePebLock, RtlReleaseSRWLockExclusive,
+RtlReleaseSRWLockShared, RtlRunOnceExecuteOnce, RtlSleepConditionVariableSRW,
+RtlTryAcquireSRWLockExclusive, RtlTryAcquireSRWLockShared,
+RtlTryEnterCriticalSection, RtlUnicodeStringToAnsiString,
+RtlUnicodeToMultiByteN, RtlUnicodeToMultiByteSize, RtlWaitOnAddress,
+RtlWakeAddressAll, RtlWakeAddressSingle, RtlWakeAllConditionVariable,
+RtlWakeConditionVariable.
 
 No downloads are part of this design. Obtain specific approval for the file,
 source and size before acquiring any dependency, runtime, client or game.
