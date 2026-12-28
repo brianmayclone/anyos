@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Build an open Linux graphics driver as an anyOS module.
 
-    scripts/build_drm_module.py [--driver amdgpu|i915] [--output DIRECTORY] [--test FILE]
+    scripts/build_drm_module.py [--driver amdgpu|i915|nouveau] [--output DIRECTORY] [--test FILE]
 
 Needs clang, git, awk and binutils on x86-64 Linux. The driver comes from
 FreeBSD's port of the Linux graphics code, the Linux functions it calls from
 FreeBSD's linuxkpi, and everything below that from drivers/linuxkpi. Both
-sources are fetched once at a fixed commit, see third_party/ORIGINS.md. Files
+sources are fetched once at a fixed commit, see third_party/ORIGINS.md. FreeBSD
+has no port of nouveau, so that comes from Linux itself, of the same version. Files
 under the GPL alone are deleted after the download. If the download fails, the
 script ends with status 75. The result is
 DIRECTORY/<driver>.mod. Cards also need the firmware files of their maker.
@@ -26,7 +27,13 @@ ROOT = Path(__file__).resolve().parents[1]
 GLUE = ROOT / "drivers/linuxkpi"
 SHARED = ROOT / "drivers/gpu/linux"
 DRIVERS = {"amdgpu": ("amd/amdgpu", ROOT / "drivers/gpu/amd/linux"),
-           "i915": ("i915", ROOT / "drivers/gpu/intel/linux")}
+           "i915": ("i915", ROOT / "drivers/gpu/intel/linux"),
+           "nouveau": (None, ROOT / "drivers/gpu/nvidia/linux")}
+LINUX_COMMIT = "38fec10eb60d687e30c8c6b5420d86e8149f7557"  # 6.14
+NOUVEAU = "drivers/gpu/drm/nouveau"
+# Displays before 2006 and parts of the Tegra processors, see left_out.c.
+NOUVEAU_LEFT_OUT = ["dispnv04/*", "nvkm/engine/device/tegra.c", "nvkm/subdev/clk/g[km]20*.c",
+                    "nvkm/subdev/instmem/gk20a.c", "nvkm/subdev/ltc/gp10b.c", "nvkm/subdev/volt/g[km]20*.c"]
 DRM_COMMIT = "a6dd136bda189c218af82fb446a7f3f7b1ae32ab"
 SYS_COMMIT = "d87a78f451fbcda85ba97cbf7622ac4568da8055"
 SYS_PATHS = """amd64/include bsm cam compat/lindebugfs compat/linuxkpi contrib/ck/include
@@ -64,7 +71,8 @@ def run(*command, **options):
 
 
 def patches(folder):
-    folders = [SHARED, *(own for _, own in DRIVERS.values())] if folder.name == "drm-kmod" else [GLUE]
+    folders = {"drm-kmod": [SHARED, *(own for main, own in DRIVERS.values() if main)],
+               "linux": [DRIVERS["nouveau"][1]]}.get(folder.name, [GLUE])
     return [p for own in folders for p in sorted((own / "patches").glob("*.patch"))]
 
 
@@ -117,6 +125,7 @@ class Build:
         self.base += [f"-ffile-prefix-map={out}=.", f"-ffile-prefix-map={ROOT}=."]
         # A new one may take the place of a header that objects were made from.
         self.own_headers = sorted(str(h) for f in (GLUE, SHARED) for h in (f / "include").rglob("*.h"))
+        self.linux = out / "linux"
         self.integer = "-msoft-float -mno-mmx -mno-sse -mno-avx".split()
 
     def generate(self):
@@ -204,13 +213,42 @@ class Build:
         flags = [f for f in flags if f.startswith(("-I", "-DI915"))]
         return sources, flags + ["-DCONFIG_" + o for o in re.findall(r'\w+(?:="?[^\s]*)?', " ".join(options()))]
 
+    def nouveau(self):
+        """Sources and flags out of Linux' own makefiles."""
+        here, options, sources = self.linux / NOUVEAU, {"CONFIG_X86"}, []
+
+        def read(path):
+            active = [True]
+            for line in re.sub(r"\\\n", " ", path.read_text()).splitlines():
+                line = line.split("#")[0].strip()
+                if m := re.match(r"ifdef (\w+)", line):
+                    active.append(m[1] in options)
+                elif re.match(r"if|else", line):
+                    sys.exit(f"{path}: {line} is not understood")
+                elif line == "endif":
+                    active.pop()
+                elif not all(active):
+                    continue
+                elif m := re.match(r"include \$\(src\)/(\S+)", line):
+                    read(here / m[1])
+                elif m := re.match(r"[\w-]+-(?:y|\$\((\w+)\))\s*[+:]?=\s*(.*)", line):
+                    if not m[1] or m[1] in options:
+                        sources.extend(o[:-2] + ".c" for o in m[2].split() if o.endswith(".o"))
+
+        read(here / "Kbuild")
+        sources = [s for s in dict.fromkeys(sources) if not any(fnmatch(s, p) for p in NOUVEAU_LEFT_OUT)]
+        flags = [f"-I{here / f}" for f in ("include", "include/nvkm", "nvkm", ".", "dispnv50")]
+        flags += ["-include", "nouveau_system.h", "-DCONFIG_PCI", "-DCONFIG_NOUVEAU_DEBUG=5",
+                  "-DCONFIG_NOUVEAU_DEBUG_DEFAULT=3", "-DCONFIG_DRM_NOUVEAU_GSP_DEFAULT=1"]
+        return [here / s for s in sources], flags
+
     def jobs(self, glue_only):
         # clang 23 stops at pointer types that older versions accept.
         quiet, name = ["-w", "-Wno-error=incompatible-pointer-types"], '-DKBUILD_MODNAME="linuxkpi"'
         if not glue_only:
             main, own = DRIVERS[self.driver]
             for part, folder in {**PARTS, self.driver: main}.items():
-                sources, flags = self.makefile(folder)
+                sources, flags = self.makefile(folder) if folder else self.nouveau()
                 sysctl = {"drm": "dri", "i915": "i915kms"}.get(part, part)
                 flags += quiet + [f'-DKBUILD_MODNAME="{part}"', f"-DLINUXKPI_PARAM_PREFIX={part}_",
                                   f"-DDRM_SYSCTL_PARAM_PREFIX=_{sysctl}"]
@@ -258,7 +296,10 @@ class Build:
     def compile(self, job):
         """Skips objects that are newer than everything they were made from."""
         part, source, flags = job
-        o = self.out / "objects" / part / (source.name + ".o")
+        name = source.name  # many files of nouveau have the same
+        if self.linux in source.parents:
+            name = str(source.relative_to(self.linux / NOUVEAU)).replace("/", "-")
+        o = self.out / "objects" / part / (name + ".o")
         o.parent.mkdir(parents=True, exist_ok=True)
         depends, made = Path(f"{o}.d"), Path(f"{o}.flags")
         wanted = "\n".join([str(source), *flags, *self.own_headers])
@@ -393,6 +434,8 @@ def main():
         fetch(build.drm, "https://github.com/freebsd/drm-kmod.git", DRM_COMMIT)
         fetch(build.sys.parent, "https://github.com/freebsd/freebsd-src.git", SYS_COMMIT,
               [f"/sys/{p}" for p in SYS_PATHS])
+        if args.driver == "nouveau":
+            fetch(build.linux, "https://github.com/torvalds/linux.git", LINUX_COMMIT, [f"/{NOUVEAU}"])
     except subprocess.CalledProcessError as error:
         if "fetch" not in error.cmd and "checkout" not in error.cmd:
             raise
@@ -403,7 +446,7 @@ def main():
     if args.test:
         jobs.append(("test", args.test.resolve(), jobs[-2][2]))
     objects, failed = [], 0
-    with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) * 3 // 4)) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("JOBS") or max(1, (os.cpu_count() or 2) * 3 // 4))) as pool:
         for o, result in pool.map(build.compile, jobs):
             objects.append(o)
             if result and (result.returncode or "/linuxkpi/src" not in str(o)) and result.stderr:
