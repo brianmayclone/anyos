@@ -8,7 +8,6 @@ def portable_crt(work, src):
     runtime = (win / 'runtime.c').read_text()
     calendar = (win / 'calendar.c').read_text()
     random = (win / 'random.c').read_text()
-    math = (win / 'math.c').read_text()
     files = (win / 'crt_files64.c').read_text()
     checked = (win / 'crt_checked.c').read_text()
     parts = [
@@ -17,8 +16,7 @@ def portable_crt(work, src):
         'size_t strlen(const char *);',
         '#define CRT __declspec(dllexport)', 'int *_errno(void);',
         'void *malloc(size_t); void *memcpy(void *, const void *, size_t);',
-        section(math, 'typedef union { double x;', '// FLT_ROUNDS'),
-        section(math, 'CRT double frexp(', 'CRT float frexpf('),
+        section((win / 'crt_names.h').read_text(), 'CRT double _chgsign(', 'static char low('),
         section(runtime, 'CRT int wcscmp(', 'CRT char *strcpy('),
         section(runtime, 'CRT char *_strdup(', 'CRT char *strchr('),
         section(runtime, 'CRT u16 *_wcsdup(', '// Keep the process subset'),
@@ -39,7 +37,7 @@ def portable_crt(work, src):
         section(runtime, 'CRT char *strncpy(', 'CRT char *strcat('),
         section(runtime, 'CRT u16 *wcscat(', 'CRT char *_strdup('),
         section(runtime, 'CRT char *strchr(', 'CRT u16 *_wcsdup('),
-        section((win / 'msvcrt_names32.c').read_text(), 'CRT u16 *wcsncpy(', 'CRT const u16 *wcsrchr('),
+        section((win / 'msvcrt_names32.c').read_text(), 'CRT u16 *wcsncpy(', 'CRT const u16 *wcspbrk('),
         section(calendar, '__declspec(dllexport) double _difftime64', '#endif'),
         section(calendar, '__declspec(dllexport) int _localtime64_s', '#include "strftime.h"'),
         section((win / 'legacy_crt.c').read_text(), 'CRT char *strncat(', 'static int member('),

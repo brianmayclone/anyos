@@ -264,6 +264,16 @@ IMPORTS = {
         ExitProcess GetLastError GetProcessHeap GetProcessHeaps HeapAlloc HeapCreate HeapDestroy HeapFree
         HeapLock HeapQueryInformation HeapReAlloc HeapSetInformation HeapSize HeapUnlock HeapValidate
         HeapWalk""".split())},
+    "wxe-math.exe": {
+        "kernel32.dll": {"ExitProcess"},
+        "ucrtbase.dll": set("""
+            _wmakepath_s _wsplitpath_s wcsncmp
+            _errno _statusfp _clearfp _dsign sqrtf logf roundf cos tan asin acos atan atan2 fmod sinf
+            atan2f pow floor ceil floorf truncf _fpclass cbrt sqrt _isnan _finite _dclass _dtest
+            _fdclass _fdsign round log log2 log2f exp2 exp2f exp""".split()),
+        "api-ms-win-crt-math-l1-1-0.dll": {"sin", "powf", "log10"},
+        "api-ms-win-crt-private-l1-1-0.dll": {"_o__aligned_malloc", "_o__aligned_free", "_o_ceilf", "_o_wcscat_s"},
+    },
     "wxe-crtthread.exe": {
         "ucrtbase.dll": {"_beginthreadex", "_endthreadex", "_errno", "__doserrno"},
         "kernel32.dll": set("""GetLastError GetCurrentThreadId WaitForSingleObject ResumeThread
@@ -574,6 +584,8 @@ def check_imports(folder):
     for image, deps in IMPORTS.items():
         for dll, names in deps.items():
             host = {"api-ms-win-core-sysinfo-l1-1-0.dll": "kernel32.dll"}.get(dll, dll)
+            if dll.startswith("api-ms-win-crt-"):
+                host = "ucrtbase.dll"
             missing = names - exports[host]
             if missing:
                 raise SystemExit(f"{image}: {dll} lacks {sorted(missing)}")
