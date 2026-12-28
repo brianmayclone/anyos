@@ -102,6 +102,12 @@ class Pad:
             self.x, self.y = numbers
             self.down = True
             self.finger(confident=name == "touch")
+        elif name in ("palm-cycle", "finger-cycle"):
+            # Queue the whole sequence before the next controller read.
+            for pos in (100, 1100, 2100):
+                self.x = self.y = pos
+                self.down = True
+                self.finger(confident=pos != 1100 or name == "finger-cycle")
         elif name == "move":
             for _ in range(20):
                 self.x += numbers[0] // 20

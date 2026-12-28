@@ -130,11 +130,9 @@ def run(args, work, stack):
         home = corner(guest, 'home')
         for i, control in enumerate(controls):
             # Keep ID 1 down throughout. Both jumps are away from the corner.
-            order(control, 'touch 100 100', 'palm 1100 1100')
-            check(corner(guest, 'palm') == home, f'touchpad {i} followed a palm')
-            order(control, 'touch 2100 2100')
-            check(corner(guest, 'resume') == home, f'touchpad {i} reused a stale origin')
-            order(control, 'move 1800 1800', 'lift')
+            order(control, 'palm-cycle')
+            check(corner(guest, 'resume') == home, f'touchpad {i} jumped across a palm')
+            order(control, 'lift', 'finger-cycle', 'lift')
             check(corner(guest, 'away') != home, f'touchpad {i} does not move the pointer')
             order(control, *back)
             check(corner(guest, 'back') == home, f'touchpad {i} does not move the pointer back')

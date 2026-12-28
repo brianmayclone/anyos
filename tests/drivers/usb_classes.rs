@@ -185,6 +185,23 @@ fn precision_click_drag_lift_palm_and_reordered_scroll() {
 }
 
 #[test]
+fn confidence_loss_resets_the_origin_even_with_the_same_contact_id() {
+    for palm in [false, true] {
+        let mut p = pointer::Pointer::parse(&ptp_descriptor()).unwrap();
+        let mut report = |a| p.decode(&frame(a, [0; 5], 1, false), (4096, 4096));
+        let mut mid = contact(1, 1100, 1100);
+        if palm {
+            mid[0] &= !2;
+        }
+        let delta = if palm { 0 } else { 1000 };
+        assert_eq!(report(contact(1, 100, 100)), Some((0, 0, 0, 0)));
+        assert_eq!(report(mid), Some((delta, delta, 0, 0)));
+        assert_eq!(report(contact(1, 2100, 2100)), Some((delta, delta, 0, 0)));
+        assert_eq!(report(contact(1, 2105, 2106)), Some((5, 6, 0, 0)));
+    }
+}
+
+#[test]
 fn separate_buttons_switches_and_several_modes_as_in_linux() {
     let base = ptp_descriptor();
     let with = |feature: &[u8]| {
