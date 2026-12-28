@@ -18,6 +18,16 @@
 | [`docs`](..) | Guides and reference |
 | [`third_party`](../../third_party) | Code of others, with its licenses |
 
+## Where does new code go?
+
+- Two programs need it: `libs`.
+- It belongs to one device: `drivers`.
+- It has a window: `apps`. It is a command: `bin`.
+- Only the kernel can do it: `kernel`.
+
+[The rules in detail](../architecture.md#where-does-new-code-go) ·
+[Where the layers for Linux, Windows, Android and macOS are](../architecture.md#where-is-what)
+
 ## Where things end up in anyOS
 
 | Path | Content |

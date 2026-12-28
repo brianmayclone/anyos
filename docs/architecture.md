@@ -6,7 +6,9 @@ This document describes the internal architecture of anyOS, from boot to desktop
 
 - [Boot Process](#boot-process)
 - [Memory Layout](#memory-layout)
+- [Where does new code go?](#where-does-new-code-go)
 - [Kernel Architecture](#kernel-architecture)
+- [Programs from other systems](#programs-from-other-systems)
 - [ARM64 Port](#arm64-port)
 - [Process Model](#process-model)
 - [Security](#security)
@@ -21,6 +23,7 @@ This document describes the internal architecture of anyOS, from boot to desktop
 - [Audio](#audio)
 - [DLL System](#dll-system)
 - [Build System Tools](#build-system-tools)
+- [Applications and commands](#applications-and-commands)
 
 ---
 
@@ -34,7 +37,7 @@ The BIOS bootloader features:
 - **INI-style `boot.cfg`** supporting multiple boot entries, kernel parameters, and chainloading to other operating systems
 - **Custom boot parameters** — `params=custom` prompts for interactive input at boot time
 
-The bootloader passes a `BootInfo` struct at `0x9000` to the kernel containing framebuffer info, E820 memory map, disk geometry, boot mode, and boot parameters (64-byte string from `boot.cfg`).
+On BIOS and UEFI, the bootloader passes a `BootInfo` struct at `0x9000` to the kernel containing framebuffer info, E820 memory map, disk geometry, boot mode, and boot parameters (64-byte string from `boot.cfg`).
 
 ### Shutdown and restart
 
@@ -70,46 +73,46 @@ See **[Bootloader Documentation](bootloader.md)** for the complete reference inc
 
 ```
 0x00000000 - 0x000FFFFF    Legacy area (BIOS, VGA, bootloader)
-0x00100000 - 0x00239FFF    Kernel code + data + BSS
-0x0023A000 - 0x003FFFFF    Kernel stack + early allocations
-0x00400000+                 Free physical frames (managed by allocator)
-0xFD000000 - 0xFDFFFFFF    VESA VBE framebuffer (MMIO, not RAM)
-0xFEBC0000 - 0xFEBFFFFF    E1000 NIC MMIO BAR
+0x00100000+                Kernel code + data + BSS, the size depends on the build
+behind it                  Free physical frames (managed by the allocator)
 ```
+
+Where devices and the screen lie depends on the computer. The kernel reads it from PCI,
+ACPI and `BootInfo`.
 
 ### Virtual Memory (Kernel)
 
 ```
-0x00000000_00000000 - 0x00000000_07FFFFFF    Identity-mapped (first 128 MiB, for DMA/legacy)
-0xFFFFFFFF_80000000 - 0xFFFFFFFF_80FFFFFF    Kernel code + data (higher-half mapping)
-0xFFFFFFFF_81000000+                         Kernel heap (grows via linked-list allocator)
-0xFFFFFFFF_D0000000 - 0xFFFFFFFF_D001FFFF    E1000 MMIO (128 KiB)
-0xFFFFFFFF_D0020000 - 0xFFFFFFFF_D005FFFF    VMware SVGA FIFO (256 KiB)
-0xFFFFFFFF_D0060000 - 0xFFFFFFFF_D0067FFF    AHCI MMIO (32 KiB)
-0xFFFFFFFF_D00A0000+                         KDRV MMIO (loadable kernel drivers)
-0xFFFFFFFF_D0120000 - 0xFFFFFFFF_D012FFFF    VMMDev MMIO (VirtualBox guest integration)
-0xFFFFFFFF_D0140000 - 0xFFFFFFFF_D0143FFF    NVMe MMIO (16 KiB)
-0xFFFFFFFF_B0000000 - 0xFFFFFFFF_BFE00000    KDRV code/data (loadable kernel driver region)
-0xFD000000 - 0xFDFFFFFF                      Framebuffer (16 MiB, mapped via 4K pages)
-PML4[510] recursive self-mapping              Page table access
+0x00000000_00000000 - 0x00000000_07FFFFFF    Identity-mapped (first 128 MiB), not in Linux, Windows, Android and macOS programs
+0xFFFFC000_00000000+                         All physical memory (memory/physmap.rs)
+0xFFFFC880_00000000+                         Kernel stacks (memory/stacks.rs)
+0xFFFFFFFF_80100000+                         Kernel code + data (kernel/link.ld)
+0xFFFFFFFF_85000000+                         Kernel heap (memory/heap.rs)
+0xFFFFFFFF_B0000000 - 0xFFFFFFFF_BFDFFFFF    Loadable kernel drivers (drivers/kdrv.rs)
+0xFFFFFFFF_C0000000+                         Pictures of virtual graphics cards and the text console
+0xFFFFFFFF_D0000000+                         Registers of devices, further ones from D0160000
+PML4[510]                                    Recursive self-mapping for access to page tables
 ```
 
 ### Virtual Memory (User Process)
 
 ```
-0x04000000 - 0x07FFFFFF    DLL/shared library mappings:
+0x04000000 - 0x07FFFFFF    Shared libraries:
                              0x04000000 = uisys.dlib
                              0x04100000 = libimage.dlib
                              0x04300000 = librender.dlib
                              0x04380000 = libcompositor.dlib
-                             0x04400000 = libanyui.so
-                             0x05000000 = libfont.so (~517 KiB, fonts via fontd SHM)
-0x08000000 - 0x080XXXXX    Program text + data + BSS (ELF64/ELF32)
-0x080XXXXX - 0x0BFEFFFF    Heap (grows via sbrk)
-0x20000000+                mmap region (base randomized ±16 MiB by ASLR)
-0x0BFF0000 - 0x0BFFFFFF    User stack (64 KiB, top randomized ±1 MiB by ASLR)
-0xFFFFFFFF80000000+         Kernel space (not accessible from Ring 3)
+                             0x04400000+ = .so libraries, in the order of loading
+0x08000000+                Program text + data + BSS, then the heap (sbrk, up to 0x6F000000)
+0x70000000 - 0xBEFFFFFF    mmap region (base moved up by at most 16 MiB by ASLR)
+0x1_00000000+              mmap region for 64-bit requests
+0x7FFE_FFFFF000            Page for the return from signal handlers
+below 0x7FFF_FFFFF000      User stack (8 MiB, top moved down by at most 1 MiB by ASLR)
+0xFFFF8000_00000000+       Kernel space (not accessible from Ring 3)
 ```
+
+The values are in `kernel/src/memory/user_vmap.rs`. They apply to native programs. The
+layers for other systems choose their own places for programs and libraries.
 
 > **ASLR**: Stack top and mmap base are randomized at each process launch using RDRAND hardware entropy (TSC-based xorshift64 fallback on CPUs without RDRAND). ET_EXEC program text remains at fixed ELF-header addresses; PIE binaries would be required for full load-address randomization.
 
@@ -123,67 +126,82 @@ PML4[510] recursive self-mapping              Page table access
 
 ---
 
+## Where does new code go?
+
+| Folder | What belongs there | What does not |
+|---|---|---|
+| [`kernel/src`](../kernel/src) | Rights, memory, processes, file systems, network, system calls | User interface. File formats that a program can read as well |
+| [`drivers`](../drivers/README.md) | Code for one device or one class of devices, grouped by kind | Managing drivers and the bus: that is `kernel/src/drivers` |
+| [`libs`](../libs) | Everything that two programs need | Knowledge of a certain app |
+| [`system`](../system) | The desktop, services, `init`, and the runtime of MXE | Programs that the system works without |
+| [`bin`](../bin) | Commands | Logic that another program needs too: that goes to `libs` |
+| [`apps`](../apps) | Programs with windows | Source files of another app |
+
+Rules for new code:
+
+- **Dependencies point down only:** apps and commands use libraries, libraries use
+  `libs/stdlib`. No library knows an app.
+- **Share through a library.** Do not include a source file of another program with
+  `#[path = "../…"]`. The kernel does this on purpose for `drivers`.
+- **Read files from outside in a program, not in the kernel,** where possible. A
+  damaged file can then end only that program. MXE reads Mach-O files this way.
+- **One file, one task.** `main.rs` only connects the parts. Keep logic apart from
+  the windows, so that it can be tested on the build computer.
+- **Begin a module with a few sentences:** its task, its limits and who uses it.
+
+These are the aims for new code. Some older parts do not follow them yet: a few
+drivers still lie in `kernel/src/drivers`, and some programs include source files of
+others.
+
+| I want to… | Start here |
+|---|---|
+| add a command | [Write a command line program](wiki/Write-a-command-line-program.md) |
+| add a program with windows | [Write a window program](wiki/Write-a-window-program.md) |
+| add a service | [Adding a New Service](services.md#adding-a-new-service) |
+| add a driver | [Drivers](wiki/Drivers.md) |
+| add a system call | `kernel/src/syscall/defs.rs` (number), `mod.rs` (dispatch), `handlers/` (code), [`table.rs`](../kernel/src/syscall/table.rs) (name), [reference](syscalls.md) |
+| change how programs of another system run | [Programs from other systems](#programs-from-other-systems) |
+
+---
+
 ## Kernel Architecture
 
 anyOS uses a **hybrid kernel** architecture. Filesystems, the TCP/IP network stack, and device drivers all run in kernel space for performance, while the compositor, GUI framework, and system services run as userspace processes communicating via IPC.
 
 ### Module Overview
 
-```
-                      +-----------+
-                      |  boot/    |  Kernel entry, staged boot flow
-                      +-----+-----+
-                            |
-    +--------+---------+----+----+--------+--------+--------+
-    |        |         |         |        |        |        |
-+---+---+ +--+--+ +---+---+ +---+--+ +---+---+ +--+--+ +--+--+
-|arch/  | |mem/ | |drivers/| |task/ | |syscall/| |ipc/ | |net/ |
-|x86_64 | |     | |        | |      | | (232)  | |     | |     |
-|arm64  | +-----+ +--------+ +------+ +--------+ +-----+ +-----+
-+-------+    |         |         |                  |        |
-    |   +----+----+ +--+--------+-+            +----+----+ +-+------+
-    |   |physical | |GPU (7)     | |scheduler| |pipes   | |TCP/IP |
-    |   |virtual  | |Network (8) | |loader   | |signals | |UDP    |
-    |   |heap     | |Storage (7) | |thread   | |shm     | |DHCP   |
-    |               |USB (3+cls) | |KDRV     | |events  | |DNS    |
-    |               |Audio (2)   | +---------+ +--------+ |ARP    |
-    |               |Bluetooth   |                        |WiFi   |
-    +--+  +--+      |Input       |                        +-------+
-    |GDT| |IDT|     |VirtIO      |
-    |TSS| |PIC|     |I2C/SMBus   |    +----------+
-    |PIT| |APIC|    |Thermal     |    |   fs/    |
-    +---+ +----+    |Watchdog    |    | exFAT    |
-                    +------------+    | FAT32    |
-                                      | NTFS(ro) |
-                                      | ISO 9660 |
-                                      | OverlayFS|
-                                      | RamFS    |
-                                      | SMBFS    |
-                                      | DevFS    |
-                                      | VFS      |
-                                      +----------+
-```
+| Folder in `kernel/src` | Task |
+|---|---|
+| `boot/` | The order of the start, for each processor type |
+| `arch/x86/`, `arch/arm64/` | Processor: tables, interrupts, timers, starting further CPUs, ACPI, virtualization |
+| `memory/` | Physical and virtual memory, heap, kernel stacks, swap, NUMA |
+| `task/` | Threads, scheduler, loaders, accounts, capabilities |
+| `syscall/` | Entry of system calls: native ones in `handlers/`, those of the layers in `linux/` and `windows/` |
+| `fs/` | File systems, block cache, partitions, the virtual file system (`vfs/`) |
+| `net/` | TCP/IP, WiFi management, network namespaces |
+| `ipc/` | Pipes, terminals, signals, shared memory, event bus, message queues |
+| `drivers/` | Managing drivers, PCI, some drivers. Most device code is in the folder [`drivers`](../drivers/README.md) at the top |
+| `graphics/` | Drawing for the console and the pictures of the start |
+| `crypto/`, `sync/` | Hashes and random numbers, locks |
+| `kunit/` | Tests inside the kernel |
 
-### Init Sequence (`boot/mod.rs`, `boot/x86.rs`)
+### Init Sequence (`boot/mod.rs`, `boot/x86/`)
 
-The kernel initializes subsystems in phases:
+The kernel initializes subsystems in this order on x86-64:
 
-1. **Serial** -- Debug output via COM1
-2. **Boot Info** -- Parse framebuffer, memory map from bootloader
-3. **GDT + TSS + IDT** -- CPU descriptor tables, interrupt handlers, TSS for Ring 0 stack
-4. **FPU/SSE** -- Enable SSE/SSE2 (CR0/CR4 flags), `fninit`, CPUID verification
-5. **PIT + TSC Calibration** -- PIT channel 2 polled calibration (no IRQ dependency)
-6. **Physical Memory** -- Frame allocator from E820/UEFI memory map
-7. **Virtual Memory** -- Page tables, kernel heap (linked-list allocator)
-8. **PCI + HAL** -- Bus enumeration, driver binding (GPU, NIC, ATA/AHCI/NVMe, HDA, USB, VMMDev)
-9. **KDRV** -- Load kernel driver bundles (`.ddv`) from `/System/Drivers/`, match PCI devices
-10. **APIC** -- Local APIC + I/O APIC setup, LAPIC timer calibrated from TSC
-11. **SMP** -- AP (Application Processor) startup via INIT-SIPI-SIPI sequence (up to 64 logical x86-64 CPUs)
-12. **SYSCALL/SYSRET** -- MSR configuration (EFER.SCE, STAR, LSTAR, SFMASK)
-13. **Scheduler** -- Mach-style multi-level priority queue (128 levels, per-CPU run queues, O(1) bitmap dispatch)
-14. **Keyboard/Mouse** -- PS/2 driver with IntelliMouse scroll wheel; VMware vmmouse / VMMDev absolute mouse
-15. **DLL Loading** -- Map boot-time DLIBs into kernel PD (uisys, libimage, librender, libcompositor); .so libraries (libanyui, libfont) loaded on demand via SYS_DLL_LOAD
-16. **Userspace** -- Load `/System/init` as first Ring 3 process, which starts the compositor
+1. **Serial port and `BootInfo`** -- debug output, framebuffer and memory map from the bootloader
+2. **Processor** -- GDT, IDT, TSS, SSE, protection against speculation, calibrating the clock with the PIT
+3. **Memory** -- frame allocator from the E820 or UEFI map, page tables, heap
+4. **Screen** -- framebuffer and early console, so that errors are visible
+5. **ACPI and interrupts** -- APIC, I/O APIC, `SYSCALL` registers, PCI configuration space
+6. **Virtualization** -- VT-x or AMD-V, if the processor has it
+7. **Early drivers** -- clock, disks, PCI devices through the HAL, keyboard and mouse
+8. **Scheduler** -- 128 priority levels, one run queue for each CPU
+9. **File systems** -- partitions, block cache, VFS, the system volume or the installer
+10. **Further drivers** -- graphics, WiFi, Windows drivers, driver bundles (`.ddv`) from `/System/Drivers/`
+11. **Further CPUs** -- up to 64 logical CPUs, then kernel modules that need all of them
+12. **System libraries** -- uisys, libimage, librender and libcompositor. Libraries as `.so` load on demand
+13. **First process** -- `/System/compositor/compositor`, which starts `/System/init`
 
 The crate root `main.rs` now acts only as the ABI entry wrapper; the actual boot orchestration lives in `kernel/src/boot/` so platform bring-up, storage discovery, and userspace launch remain structurally separated.
 
@@ -202,9 +220,9 @@ See **[nogui Mode Documentation](nogui.md)** for the complete reference.
 
 ### Userspace Init Sequence
 
-After the kernel hands off to `/System/init`, the init program:
+The compositor starts `/System/init`, which does the following:
 
-1. Recovers interrupted upgrades if needed.
+1. Finishes or recovers an interrupted upgrade if needed.
 2. Waits for `confd` readiness.
 3. Registers early system schemas such as `profile/power` and `kernel`.
 4. Applies early kernel-adjacent policy such as CPU power profile and swap.
@@ -217,6 +235,118 @@ configuration in `confd` under `system/services/`, then starts each service
 (e.g., `logd`, `networkd`, `dnsd`) with dependency resolution.
 
 See [services.md](services.md) for the full service system documentation.
+
+---
+
+## Programs from other systems
+
+Four layers run programs of other systems without a virtual machine: LXE for Linux,
+WXE for Windows, AXE for Android and MXE for macOS.
+
+### Where is what?
+
+| | LXE · Linux | WXE · Windows | AXE · Android | MXE · macOS |
+|---|---|---|---|---|
+| **Command** | [`bin/lxe`](../bin/lxe) | [`bin/wxe`](../bin/wxe) | [`bin/axe`](../bin/axe) | [`bin/mxe`](../bin/mxe) |
+| **Starter in the app's folder** | [`bin/lxelaunch`](../bin/lxelaunch) | [`bin/wxelaunch`](../bin/wxelaunch) | [`bin/axelaunch`](../bin/axelaunch) | a copy of `mxe` named `Launch` |
+| **Window host** | [`bin/lxegui`](../bin/lxegui) (X11) | [`bin/wxeui`](../bin/wxeui) | [`session.rs`](../bin/axe/src/session.rs) in `axe` | [`desktop.rs`](../bin/mxe/src/desktop.rs) in `mxe` |
+| **Library** | [`libs/liblxecore`](../libs/liblxecore) | [`libs/libwxecore`](../libs/libwxecore), [`libs/libwxeui`](../libs/libwxeui) | [`libs/libaxe`](../libs/libaxe) | [`libs/libmxecore`](../libs/libmxecore), [`libs/libmacho`](../libs/libmacho), [`libs/libdmg`](../libs/libdmg) |
+| **Kernel: loader** | [`loader/linux.rs`](../kernel/src/task/loader/linux.rs) | [`loader/windows.rs`](../kernel/src/task/loader/windows.rs) and `loader/windows/` | apps: `loader/linux.rs`; Orbit: also [`loader/android.rs`](../kernel/src/task/loader/android.rs) | `spawn_mac` in `loader/linux.rs`, only for the host |
+| **Kernel: calls** | [`syscall/linux`](../kernel/src/syscall/linux) | [`syscall/windows`](../kernel/src/syscall/windows) | apps: `syscall/linux`; Orbit: [`android.rs`](../kernel/src/syscall/linux/android.rs) in it | [`mac.rs`](../kernel/src/syscall/linux/mac.rs) in `syscall/linux` |
+| **Start call** | `lxe_spawn` | `wxe_spawn` | apps: `lxe_spawn`; Orbit: `axe_activity` | `mxe_spawn` |
+| **Runtime, source** | Debian packages, own additions in [`bin/lxe/linux`](../bin/lxe/linux) | own DLLs, C files in `libs/libwxecore` | Android system files, own parts in [`bin/axe/runtime`](../bin/axe/runtime) | [`system/mxe`](../system/mxe): the host in `runtime`, the frameworks beside it |
+| **Runtime, in anyOS** | `/System/var/lxe/rootfs` | `/System/var/wxe/drive_c` | `/opt/axe` in the Linux tree; Orbit: `/System/axe` | `/System/mxe` |
+| **Guide** | [LXE](lxe/README.md) | [WXE](wxe/README.md) | [AXE](axe/README.md) | [MXE](mxe/README.md), [design](mxe/architecture.md) |
+
+LXE has a service as well, [`lxed`](../system/daemons/lxed). It makes sure that only one
+program at a time changes the Linux tree. AXE and MXE share
+[`libs/liba64`](../libs/liba64), which translates programs for ARM64 processors.
+
+Paths beginning with `loader` are below `kernel/src/task`, those with `syscall` below
+`kernel/src`.
+
+### Two things that are easy to miss
+
+- **There is no Mach-O loader in the kernel.** The kernel only starts the MXE host, an
+  ordinary ELF program. The host reads the macOS program itself. A damaged program can
+  therefore end only its own process. [Reasons](mxe/architecture.md#decision)
+- **Android apps are Linux processes for the kernel.** Only the built-in game Orbit and
+  some tests use the loader and the calls that are named after Android.
+
+### From the double click to the first instruction
+
+All four begin in the same way:
+
+1. The Finder calls [`libs/libopen`](../libs/libopen). It finds the program for the file.
+   For `.exe`, `.deb`, `.apk` or `.dmg` this is the command of the layer.
+   See [File types](file-types.md).
+2. `libopen` asks [`sessionhost`](../system/compositor/sessionhost) to start it.
+   This service asks the user for rights if that is necessary.
+3. The command of the layer looks at the file. Packages open a window for the
+   installation. An installed program is a normal `Name.app`, and its starter calls the
+   same command again.
+
+Then the ways part. The files named here are the places to begin reading.
+
+**Linux**
+
+1. `lxe desktop-run` ([`cli.rs`](../libs/liblxecore/src/cli.rs)) reads the `.desktop` file
+   and starts `lxegui`.
+2. `lxegui` opens a display for the program and calls `lxe_spawn`.
+3. The kernel ([`loader/linux.rs`](../kernel/src/task/loader/linux.rs)) maps the ELF file and
+   the dynamic linker that it names.
+4. **First instruction:** the dynamic linker of Debian, or the program itself if it is
+   static.
+
+**Windows**
+
+1. `wxe` ([`open_document`, `launch`](../libs/libwxecore/src/cli.rs)) checks the PE file and
+   calls `wxe_spawn`.
+2. The kernel ([`loader/windows.rs`](../kernel/src/task/loader/windows.rs)) maps the program
+   and `ntdll.dll`, then every DLL that it imports. `loader/windows/pe32.rs` does this for
+   32-bit programs.
+3. For 64-bit programs, [`tls.rs`](../kernel/src/task/loader/windows/tls.rs) writes a short
+   piece of start code.
+4. **First instruction:** this start code. It calls the start functions of the DLLs, then
+   the program.
+5. The kernel starts `wxeui` when the program needs a window.
+
+**Android**
+
+1. `axe open` ([`session.rs`](../bin/axe/src/session.rs)) opens the window at once and calls
+   `lxe_spawn` for `/opt/axe/enter`.
+2. [`enter.c`](../bin/axe/runtime/launcher/enter.c) shuts the app into its own view of the
+   system: its own files, processes and user.
+3. **First instruction:** `linker64` of Android. It loads `app_process64`, which starts
+   Android's runtime and our class `org.anyos.axe.Main`.
+
+Orbit goes another way: `axe play` calls `axe_activity`, and the kernel loads the game's
+library itself (`loader/android.rs`).
+
+**macOS**
+
+1. `mxe launch` ([`main.rs`](../bin/mxe/src/main.rs)) prepares the environment and calls
+   `mxe_spawn`.
+2. The kernel (`spawn_mac` in `loader/linux.rs`) always loads the same file,
+   `/System/mxe/bin/mxe-host`, and marks the process as `MacX86_64`.
+3. **First instruction:** the host. [`dyld.rs`](../system/mxe/runtime/src/dyld.rs) in it maps
+   the Mach-O file and its libraries, [`entry.rs`](../system/mxe/runtime/src/entry.rs) jumps
+   to the program. ARM64 code goes through
+   [`arm64.rs`](../system/mxe/runtime/src/arm64.rs).
+
+### How the kernel tells them apart
+
+Each process has a personality ([`task/abi.rs`](../kernel/src/task/abi.rs)). The loader sets
+it, and `dispatch_user_syscall` in [`syscall/mod.rs`](../kernel/src/syscall/mod.rs) uses it
+to choose the list of calls.
+
+| Personality | Used for | List of calls |
+|---|---|---|
+| `AnyOs` | native programs | `syscall/mod.rs` |
+| `LinuxX86_64`, `LinuxI386` | LXE and Android apps | `syscall/linux/mod.rs`, `i386.rs` |
+| `WindowsX86_64`, `WindowsI386` | WXE | `syscall/windows/mod.rs` |
+| `AndroidX86_64` | Orbit and tests | `syscall/linux/android.rs`, a short list |
+| `MacX86_64` | the MXE host | `syscall/linux/mac.rs`, a short list |
 
 ---
 
@@ -409,10 +539,8 @@ references, and releases pages in a batch across arena boundaries.
 
 ### Ring 3 User Mode
 
-- **GDT segments**: Kernel Code (0x08), Kernel Data (0x10), User Code (0x1B), User Data (0x23), TSS (0x28)
-- **Dual syscall paths**:
-  - **SYSCALL/SYSRET** (64-bit Rust programs): RAX=number, RDI/RSI/RDX/R10/R8/R9=args. 10x faster than INT 0x80.
-  - **INT 0x80** (32-bit C/TCC programs): EAX=number, EBX-EDI=args. Compatibility mode.
+- **GDT segments** (`arch/x86/gdt.rs`): Kernel Code (0x08), Kernel Data (0x10), User Code 32 (0x18), User Data (0x20), User Code 64 (0x28), one TSS for each CPU from 0x30
+- **System calls** use `SYSCALL`/`SYSRET`, see [Calling Conventions](#calling-conventions). Native 32-bit programs no longer exist. The 32-bit code segment is for 32-bit Linux and Windows programs, `INT 0x80` for 32-bit Linux programs.
 - **TSS**: RSP0 updated on every context switch for kernel stack
 - **Per-process address spaces**: Each process gets its own PML4 with kernel entries cloned
 
@@ -420,7 +548,7 @@ references, and releases pages in a batch across arena boundaries.
 
 1. `sys_spawn(path, args)` -- Kernel reads ELF/flat binary from disk
 2. `create_user_page_directory()` -- Clone kernel PDEs, allocate user pages
-3. `load_elf()` / `load_flat()` -- Map program segments with NX flags, zero BSS
+3. `loader.rs` with `loader/elf.rs` or `loader/flat.rs` -- Map program segments with NX flags, zero BSS
 4. Thread starts at entry point in Ring 3 via `iret` (ASLR-randomised stack)
 5. `sys_exit(code)` -- Thread terminates, pages freed
 
@@ -559,8 +687,8 @@ Stack and mmap base addresses are randomized at process spawn using hardware ent
 
 | Region | Randomization | Entropy |
 |--------|--------------|---------|
-| **User stack** | ±1 MiB (256 pages) below `USER_STACK_TOP` | RDRAND (TSC fallback if CPU lacks RDRAND) |
-| **mmap base** | ±16 MiB (4096 pages) above `0x20000000` | Same |
+| **User stack** | Up to 1 MiB (256 pages) below `USER_STACK_TOP` | RDRAND (TSC fallback if CPU lacks RDRAND) |
+| **mmap base** | Up to 16 MiB (4096 pages) above `0x70000000` | Same |
 
 Implementation notes:
 - `random_page_offset(max_pages)` in `loader.rs` checks CPUID `RDRAND` before executing the instruction (executing RDRAND on a CPU without it raises `#UD`). Falls back to a TSC-based xorshift64 on CPUs that report `RDRAND=false`.
@@ -569,9 +697,9 @@ Implementation notes:
 
 ### File Descriptor Namespace
 
-- **MAX_FDS = 256**: each process may have up to 256 simultaneously open file descriptors (FDs 0–255). The per-process `FdTable` is a fixed-size array on the thread struct (3 KiB, no heap allocation).
-- **SOCKET_FD_BASE = 256**: socket FDs in libc start at 256 to avoid colliding with file FDs 0–255. This separation prevents ambiguous `read()`/`write()` routing.
-- **MAX_OPEN_FILES = 1024**: global VFS open-file table supports up to 1024 simultaneous open file slots across all processes.
+- **MAX_FDS = 1024**: open files of a process that did not ask for more. Linux programs can raise the limit to 8192, Windows programs have 8192. The table grows on demand (`fs/fd_table.rs`).
+- **MAX_OPEN_FILES = 16384**: open files of all processes together (`fs/vfs/mod.rs`).
+- **SOCKET_FD_BASE = 128**: libc64 numbers its sockets from here, so that `read()` and `write()` can tell them from files.
 - **PATH_MAX = 4096**: `read_user_str` reads up to 4096 bytes when copying path strings from user space.
 
 ---
@@ -580,9 +708,9 @@ Implementation notes:
 
 ### GPU Drivers
 
-anyOS supports seven GPU backends via the `GpuDriver` trait:
+The kernel shows the desktop through the `GpuDriver` trait:
 
-| Driver | PCI ID | Features |
+| Graphics card | PCI ID | Features |
 |--------|--------|----------|
 | **Bochs VGA** | 1234:1111 | VESA VBE, DISPI registers, page flipping (double buffer) |
 | **VMware SVGA II** | 15AD:0405 | FIFO command queue, 2D acceleration (rect fill/copy), hardware cursor, **3D via SVGA3D** |
@@ -594,41 +722,31 @@ anyOS supports seven GPU backends via the `GpuDriver` trait:
 
 GPU auto-detection happens during PCI enumeration. The compositor uses whichever driver is available, falling back to software-only rendering if no known GPU is found. The Intel, AMD, and NVIDIA drivers inherit the display mode configured by UEFI GOP or VBIOS firmware, providing a working framebuffer at native resolution without full modesetting.
 
+Newer drivers for real cards are in [`drivers/gpu`](../drivers/gpu). Their state is in the
+[driver list](driver-compatibility.md).
+
 The AMD and NVIDIA display drivers share the firmware scanout implementation.
 The kernel reports their PCI identity separately from compute support. A
 matching engine must supply device-resident weights and a working dispatch
 implementation before native compute operations become available. See the
 [compute driver interface and tests](../tests/graphics/compute.md).
 
-### GPU Driver HAL (Userspace 3D Drivers)
+### 3D graphics
 
-3D graphics acceleration uses loadable userspace `.drv` shared libraries, following the Windows ICD / Linux Mesa DRI model. This keeps complex shader compilation and state tracking in userspace — crashes don't take down the kernel.
+All 3D goes through one interface, which is Vulkan. OpenGL, Direct3D and Metal are
+translated to it. The [graphics interface](graphics-api.md) describes the path, the kernel
+calls and what works on which card.
 
-```
-App (glDrawArrays, glTexImage2D, ...)
-    │
-libgl.so  (GL API + Software Rasterizer + drv_loader)
-    │── gl_init() → SYS_GPU_QUERY_TYPE → "svga3d" / "virgl" / "none"
-    │── dl_open("/System/Drivers/gpu/{type}.drv")
-    │
-svga3d.drv  │  virgl.drv
-    │── Translate drv_* calls → device-specific command buffers
-    │── Call kernel 3D syscalls (SYS_GPU_3D_SUBMIT, etc.)
-    │
-Kernel: generic 3D syscalls → GpuDriver trait implementations
-```
+Native programs use OpenGL through `libgl`. It takes the first way that works:
 
-Each `.drv` exports 21 `extern "C"` functions (lifecycle, resources, shaders, render state, uniforms, drawing, sync). Drivers are located at `/System/Drivers/gpu/` and built from source under `drivers/gpu/`.
+1. `vulkan.drv`: OpenGL on Vulkan. This is the default with a graphics card.
+2. `svga3d.drv` or `virgl.drv`: older drivers for virtual graphics cards.
+3. The software rasterizer in `libgl`.
 
-**Kernel 3D syscalls:**
-
-| Syscall | Number | Purpose |
-|---------|--------|---------|
-| `SYS_GPU_QUERY_TYPE` | 517 | Returns GPU driver type ("svga3d", "virgl", "none") |
-| `SYS_GPU_3D_SUBMIT` | 512 | Submit command buffer (driver-specific validation) |
-| `SYS_GPU_3D_SYNC` | 514 | Wait for GPU completion |
-| `SYS_GPU_3D_SURFACE_DMA` | 515 | Upload data to GPU surface |
-| `SYS_GPU_3D_SURFACE_DMA_READ` | 516 | Download from GPU surface |
+These `.drv` files are shared libraries in `/System/Drivers/gpu/`, built from
+[`drivers/gpu`](../drivers/gpu). They run inside the program, so an error in them does not
+stop the kernel. `/System/etc/gl.conf` changes the
+[choice](graphics-api.md).
 
 ### Compositor
 
@@ -754,9 +872,9 @@ probe repeatedly opens the same file, so it includes cache hits.
 
 ### Virtual File System (VFS)
 
-- **File descriptors**: Global FD table (1024 slots), per-process open files (256 max)
+- **File descriptors**: Global table with 16384 slots, up to 1024 for each process, 8192 on request
 - **Mount points**: Runtime mount/unmount of additional filesystems
-- **Paths**: `/bin/`, `/System/`, `/Libraries/`, `/include/`, `/lib/`, `/home/`
+- **Paths**: `/System/`, `/Applications/`, `/Libraries/`, `/Users/`, `/Volumes/`
 - **Device files**: `/dev/serial`, `/dev/null`, `/dev/random`
 - **Symbolic links**: Symlink creation and resolution
 - **Block cache**: Sector-level caching for disk I/O
@@ -805,7 +923,7 @@ them into segments and computes the checksums itself. virtio-net and Intel's
 
 ### Network Drivers
 
-anyOS includes 8 NIC drivers, covering Ethernet and WiFi:
+The most common drivers for Ethernet and WiFi. The [driver list](driver-compatibility.md) names all of them:
 
 | Driver | Type | Devices | Speed |
 |--------|------|---------|-------|
@@ -999,6 +1117,7 @@ anyOS includes USB host controller drivers for all USB generations plus class dr
 | Controller | Standard | PCI Class | Features |
 |------------|----------|-----------|----------|
 | **UHCI** | USB 1.1 | 0x0C03/0x00 | 1.5/12 Mbps, polled I/O |
+| **OHCI** | USB 1.1 | 0x0C03/0x10 | 1.5/12 Mbps |
 | **EHCI** | USB 2.0 | 0x0C03/0x20 | 480 Mbps, async/periodic schedules |
 | **xHCI** | USB 3.x | 0x0C03/0x30 | 5/10 Gbps, all speeds (SS/HS/FS/LS), slot/endpoint model, command/transfer rings |
 
@@ -1095,10 +1214,10 @@ anyOS supports multi-user identity with per-process UID/GID.
 
 anyOS enforces a runtime permission system similar to macOS/Android for `.app` bundles:
 
-- **Capability bitmask**: 16 capability bits (bits 0-15) enforced at syscall dispatch
-- **Sensitive capabilities** (require user consent): Filesystem, Network, Audio, Display, Device, Process, System, Compositor
+- **Capability bitmask**: 18 capability bits (`task/capabilities.rs`) enforced at syscall dispatch
+- **Sensitive capabilities** (require user consent): Filesystem, Network, Audio, Display, Device, Process, System, Hypervisor, Print, Compositor
 - **Auto-granted capabilities** (infrastructure, no prompt): DLL, Thread, SHM, Event, Pipe
-- **Restricted capabilities**: Manage_Perms (bit 13), Debug (bit 14), Hypervisor (bit 15)
+- **Other capabilities**: Manage_Perms, Debug and Camera. Camera only allows a program to ask: the desktop asks the user each time
 - **Permission storage**: `/System/users/perm/{uid}/{app_id}` files containing `granted=0x{hex}`
 
 **First-launch flow:**
@@ -1116,9 +1235,7 @@ anyOS enforces a runtime permission system similar to macOS/Android for `.app` b
 
 ### Calling Conventions
 
-anyOS supports two syscall paths:
-
-**SYSCALL instruction (64-bit Rust programs):**
+**SYSCALL instruction (x86-64):**
 
 | Register | Purpose |
 |----------|---------|
@@ -1128,17 +1245,6 @@ anyOS supports two syscall paths:
 | RDX | Argument 3 |
 | RSI | Argument 4 |
 | RDI | Argument 5 |
-
-**INT 0x80 (32-bit C/TCC programs, compatibility mode):**
-
-| Register | Purpose |
-|----------|---------|
-| EAX | Syscall number (in) / return value (out) |
-| EBX | Argument 1 |
-| ECX | Argument 2 |
-| EDX | Argument 3 |
-| ESI | Argument 4 |
-| EDI | Argument 5 |
 
 **SVC #0 (ARM64 programs):**
 
@@ -1150,35 +1256,10 @@ anyOS supports two syscall paths:
 
 ### Syscall Categories
 
-There are **232 syscalls** organized by category:
-
-| Category | Count | Examples |
-|----------|-------|----------|
-| Process Management | 14 | exit, spawn, fork, exec, kill, sleep, sbrk, waitpid, getppid |
-| Threading | 3 | thread_create, set_priority, set_critical |
-| File I/O | 16 | read, write, open, close, readdir, stat, mkdir, symlink, rename |
-| Mount | 3 | mount, umount, list_mounts |
-| Memory | 3 | sbrk, mmap, munmap |
-| Networking | 24 | ping, dhcp, dns, tcp_*, udp_*, net_poll, net_stats |
-| Pipes/IPC | 11 | pipe_create/read/write, evt_chan_*, evt_sys_* |
-| POSIX Pipes/FD | 5 | pipe2, dup, dup2, fcntl, pipe_bytes_available |
-| Shared Memory | 4 | shm_create, shm_map, shm_unmap, shm_destroy |
-| Signals | 2 | sigaction, sigprocmask |
-| Window Manager | 13 | win_create, draw_text, blit, present |
-| Display/GPU | 8 | set_resolution, set_wallpaper, capture_screen, gpu_vram_size |
-| Compositor | 5 | map_framebuffer, gpu_command, input_poll |
-| GPU 3D | 5 | gpu_query_type, gpu_3d_submit, gpu_3d_sync, gpu_3d_surface_dma, gpu_3d_surface_dma_read |
-| Audio | 2 | audio_write, audio_ctl |
-| DLL | 2 | dll_load, set_dll_u32 |
-| Device/System | 10 | time, uptime, sysinfo, devlist, random |
-| Environment | 3 | setenv, getenv, listenv |
-| Keyboard | 3 | kbd_get_layout, kbd_set_layout, kbd_list_layouts |
-| User/Identity | 16 | getuid, authenticate, adduser, chpasswd, getppid |
-| App Permissions | 5 | perm_check, perm_store, perm_list, perm_delete, perm_pending_info |
-| Filesystem ext | 3 | chmod, chown, chdir |
-| Capabilities | 1 | get_capabilities |
-| Debug | 4 | debug_read_mem, debug_get_mem_map, debug_wait_event, thread_info_ex |
-| Hypervisor (VM) | 22 | vm_create, vcpu_create, vcpu_run, vm_set_memory, vm_map_mmio, vcpu_get/set_regs, etc. |
+There are more than 300 native system calls. The numbers are in
+[`kernel/src/syscall/defs.rs`](../kernel/src/syscall/defs.rs), the code is in
+`kernel/src/syscall/handlers/`. Linux and Windows programs have
+[lists of their own](#how-the-kernel-tells-them-apart).
 
 See [syscalls reference](syscalls.md) for the complete list with all arguments and return values.
 
@@ -1188,7 +1269,7 @@ See [syscalls reference](syscalls.md) for the complete list with all arguments a
 
 ### Design
 
-anyOS uses two shared library formats at fixed virtual addresses (0x04000000+):
+anyOS uses two shared library formats. Both lie between 0x04000000 and 0x07FFFFFF:
 
 - **DLIB (legacy)**: Built as `bin` crates with custom linker scripts. Binary format: `DLIB` magic header + `#[repr(C)]` export function pointer table. Kernel loads DLIB pages at boot, maps into every new process page directory. Client programs read function pointers from the export table at the known base address.
 - **.so (modern)**: Built as `staticlib` crates, linked by `anyld` into ELF64 ET_DYN shared objects with `.dynsym`/`.dynstr`/`.hash` sections. Loaded on demand via `SYS_DLL_LOAD` (syscall 80). Client programs resolve symbols at runtime using `dl_open`/`dl_sym` (ELF hash lookup).
@@ -1201,22 +1282,25 @@ anyOS uses two shared library formats at fixed virtual addresses (0x04000000+):
 | **libimage** | DLIB | `0x04100000` | 10 | Image/video decoding (BMP, PNG, JPEG, GIF, ICO, MJV) + scaling + BMP encoding + iconpack rendering |
 | **librender** | DLIB | `0x04300000` | 18 | 2D rendering primitives (shapes, gradients, anti-aliasing) |
 | **libcompositor** | DLIB | `0x04380000` | 16 | Window management IPC (SHM surfaces, event channels) |
-| **libanyui** | .so | `0x04400000` | 178 | anyui UI framework (44 controls, Windows Forms-style, clipboard, theming, tooltips, dialogs, icons) |
-| **libfont** | .so | `0x05000000` | 9 | TrueType font rendering (gamma-corrected greyscale + LCD subpixel AA); font data served from fontd via SHM |
+| **libanyui** | .so | -- | -- | anyui UI framework ([controls](libanyui/anyui-api.md), clipboard, theming, tooltips, dialogs, icons) |
+| **libfont** | .so | -- | -- | TrueType font rendering (gamma-corrected greyscale + LCD subpixel AA); font data served from fontd via SHM |
 | **libini** | .so | -- | 13 | INI/conf file parser (sections, typed values, iteration) |
-| **libgl** | .so | -- | -- | OpenGL ES 2.0 3D engine (software rasterizer + userspace GPU driver loading via .drv) |
-| **libhttp** | .so | -- | -- | HTTP client/server library |
+| **libgl** | .so | -- | -- | OpenGL ES, see [3D graphics](#3d-graphics) |
+| **libhttp** | .so | -- | -- | HTTP client |
 | **libm** | .so | -- | -- | Hardware-accelerated math (SSE2 + x87 FPU: sin, cos, sqrt, matrix ops) |
-| **libjs** | .so | -- | -- | JavaScript engine (ES2023 support) |
-| **libwebview** | .so | -- | -- | HTML/CSS/JS web rendering engine |
 | **libsvg** | .so | -- | -- | SVG rasterizer |
-| **libzip** | .so | -- | -- | ZIP/TAR/GZIP archive handling |
 | **libdb** | .so | -- | -- | Key-value database |
 | **libphysics** | .so | -- | -- | Physics engine |
-| **libcorevm** | .so | -- | -- | CoreVM x86 virtual machine engine (KVM backend on Linux) |
+| **libzip** | .so | -- | -- | ZIP/TAR/GZIP archive handling |
+| **libvulkan** | .so | -- | -- | Vulkan for native programs |
+| **libcorevm** | .so | -- | -- | CoreVM x86 virtual machine engine |
 | **libc64** | static | -- | -- | 64-bit C standard library |
 | **libcxx** | static | -- | -- | C++20 standard library |
 | **libcxxabi** | static | -- | -- | C++ ABI runtime (exception handling, RTTI) |
+
+Large parts such as `libwebview` and `libjs` are Rust crates that are built into the
+programs that use them. [Libraries and system calls](wiki/Libraries-and-system-calls.md)
+helps to choose.
 
 ### uisys.dlib
 
@@ -1249,7 +1333,7 @@ See [libimage API](libimage-api.md) for the complete reference.
 
 ### libfont.so
 
-TrueType font rendering with greyscale and LCD subpixel anti-aliasing. System fonts (Inter family + JetBrains Mono, ~17 MiB) are embedded in `.rodata` via `include_bytes!()`, so the font data is shared read-only across all processes — zero disk I/O at init, zero per-process memory duplication.
+TrueType font rendering with greyscale and LCD subpixel anti-aliasing. The fonts come from [fontd](#fontd--font-server-shm-based) through shared memory, so each one is in memory only once. If fontd is not running, libfont reads them from the disk.
 
 Loaded on demand via `SYS_DLL_LOAD` when first needed. Custom fonts can still be loaded from disk via `font_load()`.
 
@@ -1271,7 +1355,7 @@ See [libcompositor API](libcompositor-api.md) for the complete reference.
 
 ## Build System Tools
 
-anyOS uses four native C99 tools for the build pipeline. They are compiled at the start of each build (before any programs) and replace all Python build scripts. Each tool supports `ONE_SOURCE` single-file compilation for TCC, making them available for self-hosted builds directly on anyOS.
+anyOS uses four native C99 tools for the build pipeline, in [`buildsystem`](../buildsystem). They are compiled at the start of each build, before any programs.
 
 ### anyelf — ELF Conversion Tool
 
@@ -1279,7 +1363,7 @@ Converts ELF binaries into the formats used by the kernel and loader.
 
 | Mode | Input | Output | Description |
 |------|-------|--------|-------------|
-| `bin` | ELF64/ELF32 | flat binary | Loads PT_LOAD segments by vaddr, outputs contiguous bytes. Used for user programs. |
+| `bin` | ELF64 | flat binary | Loads PT_LOAD segments by vaddr, outputs contiguous bytes. Used for user programs. |
 | `dlib` | ELF64 | DLIB v3 | anyOS shared library format: 4096-byte header + read-only pages + `.data` template. |
 | `kdrv` | ELF64 | KDRV | Kernel driver format: 4096-byte header + code pages + data pages + exports offset. |
 
@@ -1380,107 +1464,16 @@ capabilities=filesystem,dll # Comma-separated capability list
 
 ---
 
-## Applications & Programs
+## Applications and commands
 
-### GUI Applications (`apps/`) -- 33 apps
+| Folder | What is in it | List |
+|---|---|---|
+| [`apps`](../apps) | Programs with windows | [Applications](applications.md) |
+| [`system/compositor`](../system/compositor) | The desktop: compositor, Dock, Finder, Settings, sign-in, dialogs, menu bar | [Services](services.md) |
+| [`system/daemons`](../system/daemons) | Services without windows | [Services](services.md) |
+| [`system/utilities`](../system/utilities) | Terminal, shell, Activity Monitor and other tools of the system | |
+| [`system/init`](../system/init), [`system/svc`](../system/svc) | First program after the compositor, service manager | [Services](services.md) |
+| [`system/textmode_console`](../system/textmode_console) | Console without a desktop | [nogui](nogui.md) |
+| [`bin`](../bin) | Commands, one folder for each | |
 
-| App | Description |
-|-----|-------------|
-| **anycode** | Code editor (VSCode-like, reference anyui app) |
-| **anybench** | Benchmarking tool |
-| **anymail** | Email client (IMAP/SMTP, address book, autocomplete) |
-| **anyzilla** | FTP client (FileZilla-like, dual-pane, PASV transfers) |
-| **button_demo** | Button demo |
-| **calc** | Calculator |
-| **clipman** | Clipboard history manager |
-| **clock** | Clock widget |
-| **demo_anyui** | anyui widget demo/showcase |
-| **diagnostics** | System diagnostics |
-| **diff** | Diff/merge tool (Meld-like, syntax highlighting, themes) |
-| **fontviewer** | Font browser |
-| **forger** | Application builder |
-| **ftp-settings** | FTP server settings |
-| **gldemo** | OpenGL ES 2.0 demo |
-| **iconview** | Icon viewer |
-| **imgview** | Image viewer |
-| **installer** | System installer |
-| **keyboard** | On-screen keyboard |
-| **mdview** | Markdown viewer |
-| **minesweeper** | Minesweeper game |
-| **notepad** | Simple text editor |
-| **notifications** | Notification settings |
-| **paint** | Paint application (Canvas-based) |
-| **runner** | Application launcher |
-| **screenshot** | Screenshot tool |
-| **store** | App Store |
-| **surf** | Web browser (HTML/CSS/JS via libwebview) |
-| **updater** | Opens the updates in the settings |
-| **videoplayer** | Video player |
-| **vnc-settings** | VNC server settings |
-| **webmanager** | Web management tool |
-
-### System Services (`system/`) -- 24 daemons
-
-| Service | Description |
-|---------|-------------|
-| **amid** | Anywhere Management Interface daemon (system info database) |
-| **anybout** | About dialog (system version info) |
-| **anytrace** | Interactive debugger, profiler, and process inspector |
-| **audiomon** | Audio monitoring service |
-| **compositor** | Display server / window manager |
-| **crashdialog** | Crash report dialog (displays crash info to user) |
-| **desktopd** | Desktop daemon (desktop icon management, wallpaper, session) |
-| **diskutil** | Disk utility GUI |
-| **eventviewer** | Event/log viewer GUI |
-| **finder** | File manager/browser |
-| **fontd** | Font server (loads TTF into SHM, shared across all processes) |
-| **init** | Boot initialization |
-| **inputmon** | Input device monitoring |
-| **login** | Login manager |
-| **netmon** | Network monitoring |
-| **notifyd** | Notification daemon (iOS-style banners, top-right, always-on-top) |
-| **permdialog** | Permission dialog daemon |
-| **certdialog** | Question whether to trust a server certificate |
-| **sessionhost** | Session host (user session lifecycle management) |
-| **settings** | System settings GUI |
-| **shell** | Command-line shell (job control, pipes, redirects, variables, here-docs) |
-| **taskmanager** | Task manager / activity monitor |
-| **terminal** | Terminal emulator (256-color, true-color, alternate screen, mouse tracking, hyperlinks, Unicode) |
-| **textmode_console** | Full-screen text console (for `nogui` boot mode) |
-| **wifimon** | WiFi tray icon (macOS-style WiFi menu in menu bar) |
-
-### CLI Programs (`bin/`) -- 122 programs
-
-- **Standard tools**: ls, cat, cp, mv, rm, mkdir, grep, find, head, tail, sort, uniq, wc, xargs, ln, seq, rev, strings, base64, hexdump, xxd, echo, yes, true, false, sleep, clear
-- **Editors**: nano, vi, nvi, sed, awk
-- **Archive**: tar, zip, unzip, gzip
-- **Network**: ping, ssh, scp, wget, ftp, ftpd, dhcp, dns, ifconfig, arp, netstat, httpd, vncd, curl, ntp, ntpd, wifi
-- **System**: ps, top, htop, mount, umount, eject, swapon, swapoff, sysinfo, dmesg, neofetch, stat, df, free, fdisk, devlist, reboot, sync, mode, uptime
-- **User management**: adduser, deluser, listuser, addgroup, delgroup, listgroups, passwd, su, sudo, whoami, id
-- **Version control**: git
-- **Package manager**: ami, apkg
-- **Dev tools**: jscript (JavaScript REPL), make
-- **VM**: vmd (CoreVM daemon), vmctl (CoreVM CLI controller)
-- **Process management**: kill, killall, nice, crond, crontab
-- **Service manager**: svc, logd
-- **Misc**: cal, banner, jp2a, open, play, pipes, vdagent, crust, ccargo, git, echoserver
-
----
-
-### Self-Hosting
-
-Build tool sources are installed to `/Libraries/system/buildsystem/` on the disk image. On anyOS, they can be compiled with TCC:
-
-```bash
-cd /Libraries/system/buildsystem/anyelf
-make CC=cc one    # builds anyelf with TCC in ONE_SOURCE mode
-
-cd /Libraries/system/buildsystem/mkimage
-make CC=cc one    # builds mkimage with TCC
-
-cd /Libraries/system/buildsystem/anyld
-make CC=cc one    # builds anyld with TCC
-
-cd /Libraries/system/buildsystem/mkappbundle
-make CC=cc one    # builds mkappbundle with TCC
-```
+New programs are registered in [`cmake/UserPrograms.cmake`](../cmake/UserPrograms.cmake).

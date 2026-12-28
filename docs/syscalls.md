@@ -4,9 +4,7 @@ This guide covers the native anyOS syscall interface. Syscalls are the interface
 
 ## Calling Conventions
 
-anyOS supports two syscall entry paths:
-
-### 64-bit SYSCALL (Rust programs via `anyos_std`)
+Native programs are 64-bit and use `SYSCALL`:
 
 | Register | Purpose |
 |----------|---------|
@@ -17,20 +15,7 @@ anyOS supports two syscall entry paths:
 | RSI | Argument 4 |
 | RDI | Argument 5 |
 
-Clobbers: RCX (user RIP), R11 (user RFLAGS). ~10x faster than INT 0x80.
-
-### 32-bit INT 0x80 (C programs via libc)
-
-| Register | Purpose |
-|----------|---------|
-| EAX | Syscall number (in) / return value (out) |
-| EBX | Argument 1 |
-| ECX | Argument 2 |
-| EDX | Argument 3 |
-| ESI | Argument 4 |
-| EDI | Argument 5 |
-
-Used by 32-bit compatibility mode (libc, TCC-compiled programs).
+Clobbers: RCX (user RIP), R11 (user RFLAGS). `INT 0x80` serves 32-bit Linux programs only.
 
 ### Return Values
 
@@ -628,14 +613,18 @@ Runtime per-user, per-app permission management. Apps declare capabilities in th
 | 3 | `DISPLAY` | Yes | Control display settings |
 | 4 | `DEVICE` | Yes | Access hardware devices |
 | 5 | `PROCESS` | Yes | Start and stop processes |
-| 6 | `SYSTEM` | Yes | Manage system settings |
-| 7 | `DLL` | No | Load shared libraries (auto-granted) |
-| 8 | `THREAD` | No | Create threads (auto-granted) |
-| 9 | `SHM` | No | Shared memory (auto-granted) |
-| 10 | `EVENT` | No | Event bus (auto-granted) |
-| 11 | `PIPE` | No | Named pipes (auto-granted) |
-| 12 | `COMPOSITOR` | Yes | Direct compositor access |
+| 6 | `PIPE` | No | Named pipes (auto-granted) |
+| 7 | `SHM` | No | Shared memory (auto-granted) |
+| 8 | `EVENT` | No | Event bus (auto-granted) |
+| 9 | `COMPOSITOR` | Yes | Direct compositor access |
+| 10 | `SYSTEM` | Yes | Manage system settings |
+| 11 | `DLL` | No | Load shared libraries (auto-granted) |
+| 12 | `THREAD` | No | Create threads (auto-granted) |
 | 13 | `MANAGE_PERMS` | — | Manage permission files (kernel allowlist only) |
+| 14 | `DEBUG` | — | Debug other programs |
+| 15 | `HYPERVISOR` | Yes | Create and run virtual machines |
+| 16 | `PRINT` | Yes | Print |
+| 17 | `CAMERA` | — | Ask for the camera. The desktop asks the user each time |
 
 ### Permission Flow
 
