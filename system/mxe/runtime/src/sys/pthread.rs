@@ -413,7 +413,6 @@ type Rw = libc::pthread_rwlock_t;
 wrap! { attr_storage;
     pthread_attr_destroy(Attr);
     pthread_attr_getstacksize(Attr, size: *mut usize);
-    pthread_attr_setstacksize(Attr, size: usize);
     pthread_attr_getguardsize(Attr, size: *mut usize);
     pthread_attr_setguardsize(Attr, size: usize);
 }
@@ -424,6 +423,13 @@ wrap! { inner;
     pthread_rwlock_trywrlock(Rw);
     pthread_rwlock_unlock(Rw);
     pthread_rwlock_destroy(Rw);
+}
+pub unsafe extern "C" fn pthread_attr_setstacksize(object: *mut u64, size: usize) -> c_int {
+    // The MXE limits.h minimum is 8 KiB. AArch64 glibc requires 128 KiB,
+    // even for small Darwin threads such as Node's 32 KiB watchdog.
+    #[cfg(all(target_arch = "aarch64", target_env = "gnu"))]
+    let size = if size >= 8192 { size.max(libc::PTHREAD_STACK_MIN) } else { size };
+    errno::returned(libc::pthread_attr_setstacksize(attr_storage(object), size))
 }
 pub unsafe extern "C" fn pthread_attr_init(object: *mut u64) -> c_int {
     *object = 0x5448_4441;
