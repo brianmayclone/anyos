@@ -33,7 +33,7 @@ pub struct BuildNode {
 /// Resolve the full dependency graph starting from a root directory.
 /// Walks all path-based dependencies recursively, and fetches registry
 /// dependencies from crates.io when no path is specified.
-pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
+pub fn resolve(root_dir: &str, root_features: &[String]) -> Result<Vec<BuildNode>, String> {
     let root_dir = fs::absolutize(root_dir);
 
     // Load existing Cargo.lock for version pinning
@@ -48,13 +48,8 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
 
     while let Some((dir, from_registry, requested_features, use_default_features)) = queue.pop() {
         let manifest_path = format!("{}/Cargo.toml", dir);
-        let toml_src = match fs::read_file(&manifest_path) {
-            Some(s) => s,
-            None => {
-                println!("ccargo: warning: cannot read {}", manifest_path);
-                continue;
-            }
-        };
+        let toml_src = fs::read_file(&manifest_path)
+            .ok_or_else(|| format!("cannot read {}", manifest_path))?;
         let toml_table = toml::parse(&toml_src);
         let mut mf = manifest::parse(&toml_table);
         apply_workspace_dependencies(&mut mf, &dir);
@@ -75,7 +70,7 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
             }
             if changed && mf.crate_type != CrateKind::ProcMacro {
                 let merged = nodes[existing_idx].active_features.clone();
-                queue_manifest_dependencies(&mut queue, &mf, &dir, &merged, lockfile.as_ref());
+                queue_manifest_dependencies(&mut queue, &mf, &dir, &merged, lockfile.as_ref())?;
             }
             continue;
         }
@@ -87,7 +82,13 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
         // Queue dependencies. Existing packages are still queued so their
         // feature set can be unified if this edge asks for more.
         if mf.crate_type != CrateKind::ProcMacro {
-            queue_manifest_dependencies(&mut queue, &mf, &dir, &active_features, lockfile.as_ref());
+            queue_manifest_dependencies(
+                &mut queue,
+                &mf,
+                &dir,
+                &active_features,
+                lockfile.as_ref(),
+            )?;
         }
 
         nodes.push(BuildNode {
@@ -126,7 +127,7 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
         update_lockfile(&root_dir, &nodes);
     }
 
-    nodes
+    Ok(nodes)
 }
 
 fn inject_implicit_anyos_crates(
@@ -220,7 +221,7 @@ fn queue_manifest_dependencies(
     manifest_dir: &str,
     active_features: &[String],
     lockfile: Option<&Lockfile>,
-) {
+) -> Result<(), String> {
     for dep in &manifest.dependencies {
         if !dependency_is_active(dep, active_features) {
             continue;
@@ -249,19 +250,14 @@ fn queue_manifest_dependencies(
                 registry::get_crate(&actual_name, version_req)
             };
 
-            match resolved {
-                Some((src_dir, _entry)) => {
-                    queue.push((src_dir, true, dep_requested_features, dep_default_features));
-                }
-                None => {
-                    println!(
-                        "ccargo: error: failed to resolve `{}` {}",
-                        actual_name, version_req
-                    );
-                }
-            }
+            let (src_dir, _) = resolved
+                .ok_or_else(|| format!("failed to resolve `{}` {}", actual_name, version_req))?;
+            queue.push((src_dir, true, dep_requested_features, dep_default_features));
+        } else {
+            return Err(format!("no path or version for dependency `{}`", dep.name));
         }
     }
+    Ok(())
 }
 
 fn dependency_requested_features(

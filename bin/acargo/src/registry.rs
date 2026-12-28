@@ -170,7 +170,8 @@ pub fn fetch_crate(name: &str, version: &Version) -> Option<String> {
     let crate_path = format!("{}/{}", CRATE_CACHE_DIR, crate_filename);
 
     if !fs::file_exists(&crate_path) {
-        // Download
+        // A build can download directly without a preceding fetch command.
+        fs::mkdir_p(CRATE_CACHE_DIR);
         let url = format!("{}/{}/{}", DOWNLOAD_BASE, name, crate_filename);
         println!("  Downloading {} v{}", name, ver_str);
 

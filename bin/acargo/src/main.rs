@@ -410,17 +410,20 @@ fn cmd_bench(positional: &[&str], features: &[String], target: Option<String>) {
     println!("ccargo: bench not yet implemented");
 }
 
+fn resolve_or_exit(dir: &str) -> Vec<resolve::BuildNode> {
+    resolve::resolve(dir, &[]).unwrap_or_else(|error| {
+        println!("ccargo: error: {}", error);
+        anyos_std::process::exit(1)
+    })
+}
+
 fn cmd_tree(positional: &[&str]) {
     let dir = if positional.is_empty() {
         "."
     } else {
         positional[0]
     };
-    let nodes = resolve::resolve(dir, &[]);
-    if nodes.is_empty() {
-        println!("ccargo: no packages found");
-        return;
-    }
+    let nodes = resolve_or_exit(dir);
     let root = &nodes[nodes.len() - 1];
     println!("{} v{}", root.name, root.manifest.version);
     print_tree_deps(&nodes, nodes.len() - 1, "", true);
@@ -450,7 +453,7 @@ fn cmd_fetch(positional: &[&str]) {
     println!("      Fetching dependencies for {}", dir);
     registry::init_cache();
     // Resolve triggers the fetch automatically
-    let nodes = resolve::resolve(dir, &[]);
+    let nodes = resolve_or_exit(dir);
     let reg_count = nodes.iter().filter(|n| n.from_registry).count();
     if reg_count > 0 {
         println!("      Fetched {} registry crate(s)", reg_count);
@@ -492,7 +495,7 @@ fn cmd_update(positional: &[&str]) {
 
     // Re-resolve
     registry::init_cache();
-    let nodes = resolve::resolve(dir, &[]);
+    let nodes = resolve_or_exit(dir);
     let reg_count = nodes.iter().filter(|n| n.from_registry).count();
     println!("      Updated {} registry crate(s)", reg_count);
 }
