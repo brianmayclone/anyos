@@ -53,6 +53,11 @@ def main():
     project("matching", 'local = { path = "../local" }', library=True)
     project("renamed", 'itoa = { package = "warm", path = "../warm" }', library=True)
 
+    project("app", 'helper = { path = "../helper" }')
+    project("helper", 'leaf = { path = "../leaf" }', library=True)
+    project("leaf", "", library=True)
+    project("loopback", 'loopback = { path = "." }', library=True)
+
     overlay(args.base.resolve(strict=True), disk, files)
     with boot(args, disk, fresh=True, online=True, cpus=2) as guest:
         for name in ("cold", "warm"):
@@ -96,6 +101,16 @@ def main():
         out = guest.command("cd /badpath && acargo build", expected_status=1)
         assert b"absent/Cargo.toml" in out and b"Compiling" not in out, out[-1500:]
         print("PASS missing path dependency")
+
+        expected = ["app v0.1.0", "└── helper v0.1.0", "    └── leaf v0.1.0"]
+        for command in ("cd /app && acargo tree", "acargo tree /app", "acargo tree /leaf"):
+            out = guest.command(command)
+            lines = [line.decode() for line in out.splitlines() if line.endswith(b" v0.1.0")]
+            assert lines == (["leaf v0.1.0"] if command.endswith("/leaf") else expected), lines
+            print("PASS", command)
+        out = guest.command("acargo tree /loopback", expected_status=1)
+        assert b"circular dependency" in out, out[-1500:]
+        print("PASS cyclic tree rejected")
 
 
 if __name__ == "__main__":

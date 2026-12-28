@@ -424,12 +424,17 @@ fn cmd_tree(positional: &[&str]) {
         positional[0]
     };
     let nodes = resolve_or_exit(dir);
-    let root = &nodes[nodes.len() - 1];
+    // Resolve records the requested package before queuing its dependencies.
+    // Reject cycles before traversing the graph recursively.
+    if resolve::topological_sort(&nodes).len() != nodes.len() {
+        anyos_std::process::exit(1);
+    }
+    let root = &nodes[0];
     println!("{} v{}", root.name, root.manifest.version);
-    print_tree_deps(&nodes, nodes.len() - 1, "", true);
+    print_tree_deps(&nodes, 0, "");
 }
 
-fn print_tree_deps(nodes: &[resolve::BuildNode], idx: usize, prefix: &str, last: bool) {
+fn print_tree_deps(nodes: &[resolve::BuildNode], idx: usize, prefix: &str) {
     let node = &nodes[idx];
     for (i, &dep_idx) in node.deps.iter().enumerate() {
         let is_last = i == node.deps.len() - 1;
@@ -440,7 +445,7 @@ fn print_tree_deps(nodes: &[resolve::BuildNode], idx: usize, prefix: &str, last:
             prefix, connector, dep.name, dep.manifest.version
         );
         let new_prefix = format!("{}{}", prefix, if is_last { "    " } else { "│   " });
-        print_tree_deps(nodes, dep_idx, &new_prefix, is_last);
+        print_tree_deps(nodes, dep_idx, &new_prefix);
     }
 }
 
