@@ -48,8 +48,19 @@ compression to a single thread.
 
 ## WinMerge folder comparison
 
-For [#736](https://github.com/brianmayclone/anyos/issues/736), a private
-anyOS 0.6.7900 VM (`22acbee0c433`) used the complete portable x64
+The [folder launch test](../../tests/compat/windows_winmerge.py) tracks
+[#2560](https://github.com/brianmayclone/anyos/issues/2560). Supply the
+original ZIP from the [WinMerge downloads page](https://winmerge.org/downloads/).
+
+```sh
+python3 tests/compat/windows_winmerge.py /path/to/winmerge-2.16.60.2-x64-exe.zip
+```
+
+The test checks both file opens and records the two folder exit codes.
+A nonzero exit fails the test. Inspect the screenshots to verify the
+displayed differences. Copying changes remains a separate manual step.
+
+A private anyOS 0.6.7900 VM (`22acbee0c433`) used the complete portable x64
 WinMerge 2.16.60.2 ZIP extracted under `C:/wm`. Each folder contained
 only `sample.txt`. The left file contained `fresh` and the right file
 contained `old version`, both in ASCII without a trailing newline.
