@@ -141,3 +141,6 @@ tested	prusa-slicer	PrusaSlicer	graphics	Prepare 3D models for a 3D printer.	pru
 limited	rosegarden	Rosegarden	audio	Write and arrange music. It opens, but does not play yet.	com.rosegardenmusic.rosegarden
 tested	solvespace	SolveSpace	graphics	Design parts in 2D and 3D with exact measurements.	com.solvespace.SolveSpace
 tested	supertux	SuperTux	games	Jump and run with the penguin Tux.	org.supertuxproject.SuperTux
+tested	kdevelop	KDevelop	dev	Development environment for C, C++ and other languages. A C project was built and run.	org.kde.kdevelop
+tested	gnome-builder	GNOME Builder	dev	Development environment of the GNOME desktop. A project was built and run. Lists have a black edge.	org.gnome.Builder
+tested	vlc	VLC	media	Plays videos and music. The picture opens in a window of its own.	org.videolan.vlc
