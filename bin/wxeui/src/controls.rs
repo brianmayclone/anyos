@@ -454,6 +454,7 @@ impl Controls {
                 title: next(),
                 action: next(),
                 kinds: next(),
+                drive: next(),
                 ..Default::default()
             }
             .run();

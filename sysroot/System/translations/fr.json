@@ -6901,6 +6901,7 @@
   "Choose a file name": "Choisissez un nom de fichier",
   "This file already exists": "Ce fichier existe déjà",
   "A folder has this name": "Un dossier porte déjà ce nom",
+  "This folder does not exist": "Ce dossier n'existe pas",
   "Cannot read folder": "Impossible de lire le dossier",
   "Could not create folder": "Impossible de créer le dossier",
   "Invalid or too long path": "Chemin non valide ou trop long",

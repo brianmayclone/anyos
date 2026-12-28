@@ -3673,6 +3673,7 @@
   "Choose a file name": "Dateinamen wählen",
   "This file already exists": "Diese Datei ist schon vorhanden",
   "A folder has this name": "Ein Ordner heißt schon so",
+  "This folder does not exist": "Diesen Ordner gibt es nicht",
   "Cannot read folder": "Der Ordner lässt sich nicht lesen",
   "Could not create folder": "Der Ordner ließ sich nicht anlegen",
   "Invalid or too long path": "Der Pfad ist ungültig oder zu lang",

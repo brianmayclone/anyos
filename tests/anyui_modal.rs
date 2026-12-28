@@ -2,6 +2,8 @@
 #![allow(static_mut_refs)]
 #[path = "../libs/libanyui/src/dialogs/layout.rs"]
 mod dialog_layout;
+#[path = "../libs/libanyui/src/dialogs/typed.rs"]
+mod dialog_typed;
 
 extern crate alloc;
 #[path = "../libs/libanyui/src/modal.rs"]

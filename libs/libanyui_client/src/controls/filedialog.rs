@@ -22,6 +22,9 @@ pub struct FilePanel<'a> {
     pub action: &'a str,
     /// Extensions without the dot, separated by commas.
     pub kinds: &'a str,
+    /// For Windows programs: the folder that is drive C, so that the user can
+    /// type `C:\folder\name`.
+    pub drive: &'a str,
 }
 
 impl FilePanel<'_> {
@@ -39,8 +42,8 @@ impl FilePanel<'_> {
         let flags = [self.files, self.folders, self.many, self.save, self.hidden, self.packages];
         let flags = flags.iter().enumerate().fold(0, |all, (bit, on)| all | (*on as u32) << bit);
         let wishes = alloc::format!(
-            "{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}",
-            flags, self.folder, self.name, self.title, self.action, self.kinds
+            "{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}",
+            flags, self.folder, self.name, self.title, self.action, self.kinds, self.drive
         );
         let mut buf = alloc::vec![0; if self.many { 1 << 18 } else { 1024 }];
         let n = show(self.owner, wishes.as_ptr(), wishes.len() as u32, buf.as_mut_ptr(), buf.len() as u32) as usize;

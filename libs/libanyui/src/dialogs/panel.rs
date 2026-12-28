@@ -12,7 +12,8 @@ const HIDDEN: u32 = 16;
 const PACKAGES: u32 = 32;
 
 /// Fields of the text a program sends, separated by 0x1F: flags, folder to
-/// begin in, file name, title, label of the button, extensions with commas.
+/// begin in, file name, title, label of the button, extensions with commas,
+/// the folder that the program calls drive C.
 #[derive(Default)]
 pub(crate) struct Panel {
     pub flags: u32,
@@ -21,6 +22,7 @@ pub(crate) struct Panel {
     pub title: String,
     pub action: String,
     pub kinds: Vec<String>,
+    pub drive: String,
     /// The user has seen that this file exists.
     pub replace: String,
     pub found: Vec<String>,
@@ -33,6 +35,7 @@ impl Panel {
         let mut next = || String::from(fields.next().unwrap_or(""));
         let mut panel = Self { flags, folder: next(), name: next(), title: next(), action: next(), ..Self::default() };
         panel.kinds = next().split(',').filter(|k| !k.is_empty()).map(String::from).collect();
+        panel.drive = next();
         Some(panel)
     }
 
@@ -108,6 +111,7 @@ mod tests {
         assert_eq!((&*p.complete("x"), &*p.complete("x.png")), ("x.png", "x.png"));
         let p = Panel::parse("1").unwrap();
         assert!(p.shows("x", false) && p.complete("x") == "x" && !p.is_package("A.app"));
+        assert!(p.drive.is_empty() && Panel::parse("9\x1F\x1F\x1F\x1F\x1F\x1F/w").unwrap().drive == "/w");
         assert!(Panel::parse("").is_none());
     }
 }
