@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use anyos_std::fs;
 use anyos_std::json::Value;
 
+use crate::package_names::{is_package, is_part};
 use crate::DEFAULT_NPM_REGISTRY;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -253,6 +254,9 @@ impl RegistryClient {
     }
 
     pub fn fetch_metadata(&self, package_name: &str) -> Option<PackageMetadata> {
+        if !is_package(package_name) {
+            return None;
+        }
         let url = self.package_metadata_url(package_name);
         let text = match self
             .fetch_install_metadata_text(&url)
@@ -517,7 +521,13 @@ impl PackageInstaller {
             ));
         }
 
+        // `npm:` gives a package another name. Both become folders or files.
         let registry_spec = spec.registry_spec();
+        for name in [&spec.name, &registry_spec.name] {
+            if !is_package(name) {
+                return Err(format!("{:?} is no name of a package", name));
+            }
+        }
         if self.install_system_package(layout, &registry_spec, seen, report)? {
             return Ok(());
         }
@@ -533,6 +543,9 @@ impl PackageInstaller {
                     registry_spec.name, registry_spec.version
                 )
             })?;
+        if !is_part(&version) {
+            return Err(format!("{:?} is no version of {}", version, registry_spec.name));
+        }
         let key = format!("{}@{}", spec.name, version);
         if seen.iter().any(|entry| entry == &key) {
             return Ok(());
@@ -1083,6 +1096,10 @@ fn install_bin_entries(layout: &InstallLayout, spec: &PackageSpec, metadata: &Pa
         mkdir_p(global_bin_dir);
     }
     for (name, target) in entries {
+        if !is_part(&name) {
+            anyos_std::println!("npm: {:?} of {} is no name of a command", name, spec.name);
+            continue;
+        }
         let clean_target = target.trim_start_matches("./");
         if clean_target.is_empty()
             || clean_target.starts_with('/')
@@ -1097,12 +1114,33 @@ fn install_bin_entries(layout: &InstallLayout, spec: &PackageSpec, metadata: &Pa
         let _ = fs::write_bytes(&shim_path, source.as_bytes());
         if let Some(global_bin_dir) = &layout.global_bin_dir {
             let global_shim_path = join_path(global_bin_dir, &name);
+            if !is_own_command(&global_shim_path, &layout.bin_dir) {
+                anyos_std::println!("npm: {} belongs to another program and stays", global_shim_path);
+                continue;
+            }
             let _ = fs::unlink(&global_shim_path);
             if fs::symlink(&shim_path, &global_shim_path) != 0 {
                 let _ = fs::write_bytes(&global_shim_path, source.as_bytes());
             }
         }
     }
+}
+
+/// Whether a command may be made or replaced: there is none yet, or it leads
+/// to those of the installed packages. `ls` of anyOS is not ours.
+fn is_own_command(path: &str, bin_dir: &str) -> bool {
+    let mut stat = [0u32; 7];
+    if fs::lstat(path, &mut stat) != 0 {
+        return true;
+    }
+    let mut target = [0u8; 512];
+    let len = fs::readlink(path, &mut target) as usize;
+    if stat[2] & 1 != 0 && len <= target.len() {
+        let target = core::str::from_utf8(&target[..len]).unwrap_or("");
+        return target.trim_end_matches('\0').starts_with(&format!("{}/", bin_dir));
+    }
+    // Where links are not possible, it is a file of ours.
+    fs::read_to_string(path).is_ok_and(|text| text.starts_with("require(\"../"))
 }
 
 fn installed_version_matches(package_dir: &str, version: &str) -> bool {
@@ -1118,20 +1156,30 @@ fn installed_version_matches(package_dir: &str, version: &str) -> bool {
 fn extract_npm_tarball(cache_path: &str, package_dir: &str) -> Option<()> {
     let reader = libzip_client::TarReader::open(cache_path)?;
     mkdir_p(package_dir);
+    let unpacker = libzip_client::unpack::Unpacker::new(package_dir);
+    let mut complete = true;
     for index in 0..reader.entry_count() {
         let name = reader.entry_name(index);
-        let Some(path) = npm_tar_entry_path(&name) else {
-            continue;
-        };
-        let out_path = join_path(package_dir, &path);
-        if reader.entry_is_dir(index) {
-            mkdir_p(&out_path);
+        let path = name.strip_prefix("package/").unwrap_or(&name);
+        if path.is_empty() {
             continue;
         }
-        let parent = dirname(&out_path);
-        mkdir_p(&parent);
-        let data = reader.extract(index)?;
-        fs::write_bytes(&out_path, &data).ok()?;
+        let done = if reader.entry_is_dir(index) {
+            unpacker.folder(path)
+        } else {
+            unpacker.file(path, |path| {
+                reader.extract(index).is_some_and(|data| fs::write_bytes(path, &data).is_ok())
+            })
+        };
+        if let Err(why) = done {
+            anyos_std::println!("npm: '{}' was not extracted: {}", name, why);
+            complete = false;
+        }
+    }
+    if !complete {
+        // Not to be found as an installed package next time
+        fs::remove_tree(package_dir);
+        return None;
     }
     Some(())
 }
@@ -1177,19 +1225,6 @@ fn should_mark_executable(path: &str, name: &str) -> bool {
     path.contains("/bin/")
         || path.contains("/vendor/")
         || matches!(name, "codex" | "codex.exe" | "rg" | "node" | "npm")
-}
-
-fn npm_tar_entry_path(name: &str) -> Option<String> {
-    let stripped = name.strip_prefix("package/").unwrap_or(name);
-    if stripped.is_empty()
-        || stripped.starts_with('/')
-        || stripped.contains("../")
-        || stripped == ".."
-        || stripped.starts_with("./")
-    {
-        return None;
-    }
-    Some(String::from(stripped))
 }
 
 fn mkdir_p(path: &str) {

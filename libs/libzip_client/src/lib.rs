@@ -6,10 +6,11 @@
 //! # Usage
 //! ```no_run
 //! libzip_client::init();
+//! let unpacker = libzip_client::unpack::Unpacker::new("folder");
 //! let reader = libzip_client::ZipReader::open("/path/to/file.zip").unwrap();
 //! for i in 0..reader.entry_count() {
 //!     let name = reader.entry_name(i);
-//!     reader.extract_to_file(i, &name);
+//!     unpacker.file(&name, |path| reader.extract_to_file(i, path));
 //! }
 //! ```
 
@@ -18,6 +19,7 @@
 extern crate alloc;
 pub mod names;
 pub mod squashfs;
+pub mod unpack;
 #[cfg(feature = "host")]
 extern crate std;
 

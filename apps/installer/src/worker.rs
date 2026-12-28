@@ -302,12 +302,15 @@ pub fn install_worker() {
                 };
                 if let Some(reader) = archive {
                     let count = reader.entry_count();
+                    let unpacker = libzip_client::unpack::Unpacker::new(target);
                     for j in 0..count {
                         let name = reader.entry_name(j);
-                        let path = format!("{}/{}", target, name);
-                        if reader.entry_is_dir(j) {
-                            fs::mkdir(&path);
-                        } else if !reader.extract_to_file(j, &path) {
+                        let done = if reader.entry_is_dir(j) {
+                            unpacker.folder(&name)
+                        } else {
+                            unpacker.file(&name, |path| reader.extract_to_file(j, path))
+                        };
+                        if done.is_err() {
                             fail("A file could not be extracted.");
                             return;
                         }

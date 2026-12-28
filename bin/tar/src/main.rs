@@ -18,19 +18,6 @@ fn usage() {
     anyos_std::println!("  -C  Folder to work in");
 }
 
-/// Ensure all parent directories for a path exist.
-fn ensure_parent_dirs(path: &str) {
-    let bytes = path.as_bytes();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        if bytes[pos] == b'/' && pos > 0 {
-            let dir = &path[..pos];
-            anyos_std::fs::mkdir(dir);
-        }
-        pos += 1;
-    }
-}
-
 use libzip_client::names::stored;
 
 /// Add a file to the tar writer.
@@ -186,21 +173,21 @@ fn main() {
             let mut extracted = 0u32;
             let mut errors = 0u32;
 
+            let unpacker = libzip_client::unpack::Unpacker::new(".");
+
             for i in 0..count {
                 let name = reader.entry_name(i);
-                let is_dir = reader.entry_is_dir(i);
-
-                if is_dir {
-                    anyos_std::println!("x {}", name);
-                    ensure_parent_dirs(&name);
-                    anyos_std::fs::mkdir(&name);
-                } else {
-                    anyos_std::println!("x {}", name);
-                    ensure_parent_dirs(&name);
-                    if reader.extract_to_file(i, &name) {
-                        extracted += 1;
-                    } else {
-                        anyos_std::println!("tar: error extracting '{}'", name);
+                anyos_std::println!("x {}", name);
+                let done = match reader.entry_typeflag(i) as u8 {
+                    b'1' => unpacker.hard_link(&name, &reader.entry_link_name(i)),
+                    b'2' => unpacker.symbolic_link(&name, &reader.entry_link_name(i)),
+                    _ if reader.entry_is_dir(i) => unpacker.folder(&name),
+                    _ => unpacker.file(&name, |path| reader.extract_to_file(i, path)),
+                };
+                match done {
+                    Ok(()) => extracted += 1,
+                    Err(why) => {
+                        anyos_std::println!("tar: '{}' was not extracted: {}", name, why);
                         errors += 1;
                     }
                 }

@@ -5,6 +5,7 @@ use alloc::string::String;
 use libgit::{Oid, Repository};
 
 use crate::cli;
+use crate::repo_util::checkout_failed;
 
 pub(crate) fn cmd_branch(args: &anyos_std::args::ParsedArgs, tokens: &[String]) {
     let repo = match Repository::open(".") {
@@ -90,7 +91,7 @@ pub(crate) fn cmd_checkout(args: &anyos_std::args::ParsedArgs) {
         let _ = libgit::refs::update_head(&repo, target);
         match libgit::checkout::checkout_head(&repo) {
             Ok(n) => anyos_std::println!("Switched to branch '{}' ({} files)", target, n),
-            Err(e) => anyos_std::println!("warning: checkout failed: {}", e),
+            Err(e) => checkout_failed(&e),
         }
     } else if let Some(oid) = Oid::from_hex(target) {
         // Detached HEAD

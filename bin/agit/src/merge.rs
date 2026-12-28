@@ -8,7 +8,7 @@ use libgit::{Commit, Index, Object, ObjectType, Oid, Repository};
 use libgit::index::IndexEntry;
 use libgit::tree::parse_tree;
 
-use crate::repo_util;
+use crate::repo_util::{self, checkout_failed};
 
 pub(crate) fn cmd_merge(args: &anyos_std::args::ParsedArgs) {
     if args.pos_count < 2 {
@@ -83,7 +83,7 @@ fn print_fast_forward_checkout(repo: &Repository, before: Option<Oid>, oid: Oid)
     anyos_std::println!("Fast-forward");
     match libgit::checkout::checkout_head(repo) {
         Ok(n) => anyos_std::println!(" {} file{} changed", n, if n != 1 { "s" } else { "" }),
-        Err(e) => anyos_std::println!("warning: checkout failed: {}", e),
+        Err(e) => checkout_failed(&e),
     }
 }
 
@@ -223,7 +223,7 @@ fn merge_three_way(repo: &Repository, target: &Oid) {
     }
     match libgit::checkout::checkout_head(repo) {
         Ok(_) => anyos_std::println!("Merge made by the 'simple' strategy."),
-        Err(e) => anyos_std::println!("warning: checkout failed: {}", e),
+        Err(e) => checkout_failed(&e),
     }
 }
 
