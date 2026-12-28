@@ -175,6 +175,36 @@ of an RGB10A2 texture and verifies the bytes on the underlying texture.
 The probe reports allocation of BGRA10_XR (552) separately.
 MXE currently lacks the extended-range encoding for that format.
 
+For both floating-point formats, put a linear 2D texture and a CPU-visible
+buffer at the same nonzero offset in a placement heap. Write 128 pixels
+through the buffer, swap channels in place through a compute shader and
+check the aliased bytes, row padding and neighboring allocation. The
+RGBA32Float input includes a low bit that conversion to half would lose.
+
+The 3D color lookup table uses a separate automatic heap. Upload a 4×4×4
+volume with padded rows and planes, convert it in a compute encoder, then
+generate its 2×2×2 and 1×1×1 mipmaps in a blit encoder. Compare all 73
+voxels with an analytic CPU reference. A second compute encoder verifies
+27 trilinear samples and nine explicit mip samples at clamped coordinates
+that distinguish the selected mip level from the base image.
+
+The placement test aliases a shared buffer with a 4×4×4 or 5×4×3 texture
+at the same nonzero offset. The CPU writes the buffer. A compute shader
+swaps channels in place and another samples the result. For each float
+format the test compares 124 raw voxels, 51 interpolated colors, row
+padding and both neighboring allocations. A narrow 1×4×600 allocation
+checks that the driver-reported size includes padding across heap pages.
+
+3D placement is limited to the software Vulkan path, shared storage,
+RGBA16Float or RGBA32Float, one mip level, one sample and one layer.
+Set the usage to shader read, shader write or both. Each dimension is
+limited to 2048 and driver limits also apply. The image uses the heap's
+memory directly. Vulkan must report a zero subresource offset and a
+depth pitch equal to `bufferBytesPerRow × height`. The current Lavapipe
+layout pads a height of three, so 4×3×2 is rejected on this backend.
+Rejected allocations leave no reservation. Mip generation above uses
+the automatic heap. Non-power-of-two mip generation remains untested.
+
 The render check writes RGBA16Float and RGBA32Float in one pass. It checks
 both targets at 1× and resolves both at 4×. The red values from sample IDs
 0 through 3 in the first target average to 0.625. Selecting any one sample
