@@ -1,9 +1,5 @@
 // What the loader does differently on ARM64, a part of windows.rs.
 
-/// Only console programs start. Windows need user32 and gdi32 for ARM64, and
-/// the pictures that ui.rs shares are not checked for its memory order.
-const WITH_WINDOWS: bool = false;
-
 const IMAGE_FILE_MACHINE_NATIVE: u16 = 0xaa64;
 
 const IMPORT_STUB_SIZE: usize = 20;

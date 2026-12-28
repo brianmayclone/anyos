@@ -206,10 +206,6 @@ pub(crate) fn load_and_run_with_args_x86_64(
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
     }
-    #[cfg(target_arch = "aarch64")]
-    if !info.console && !WITH_WINDOWS {
-        return Err("wxe: programs with windows cannot start on this processor yet");
-    }
 
     // An IL-only program has no native 64-bit code of its own. As in Windows
     // it becomes the main image, and the thread starts in the shim of the
