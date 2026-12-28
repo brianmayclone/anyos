@@ -5,6 +5,7 @@
 typedef uintptr_t Handle;
 #ifdef _M_IX86
 #define WxeHttpStart(in, out) wxe_call(0x2ad, in, out, 0, 0)
+static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, (uintptr_t)out, 0, 0, 0); }
 void *malloc(size_t);
 void free(void *);
 #else
@@ -12,6 +13,7 @@ DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
 DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
 DISPATCH_IMPORT u32 WxeHttpStart(u32, u32);
+DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
 static void *malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 8, n); }
 static void free(void *p) {
     if (p)
@@ -193,7 +195,8 @@ typedef struct {
     u32 status, remaining;
     u32 security, logon, retries, passport, protocols, redirect, redirects;
     // Request body: tx stays open until all of total has been written.
-    Handle tx;
+    // Then it waits in spare for the end of the answer, see http_pool.h.
+    Handle tx, spare;
     u32 total, written, saved_size;
     unsigned char *saved;
     // An asynchronous request owns one thread. It runs the operations in
@@ -238,7 +241,9 @@ static void hang_up(Http *p) {
         CloseHandle(p->tx);
     if (p->rx)
         CloseHandle(p->rx);
-    p->tx = p->rx = 0;
+    if (p->spare)
+        CloseHandle(p->spare);
+    p->tx = p->rx = p->spare = 0;
 }
 #include "http_cookies.h"
 static void dispose(Http *p) {

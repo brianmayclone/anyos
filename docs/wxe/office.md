@@ -895,6 +895,13 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
 - The receive limit counts while nothing arrives, not for the whole transfer. A
   server that goes silent ends the read with 12002, a lost connection with 12030.
   The log service gets the reason of an answer that ended early.
+- After a complete answer the connection stays open for 10 seconds, and the next
+  request of the process to that server uses it (`win32/http_pool.h`). At most
+  four are kept, each only for the account that opened it. A request other than GET
+  and HEAD always gets a new connection, because nobody knows whether a server
+  carried it out if it ends an old one at that moment. A connection with an NTLM or
+  Negotiate sign-in of the program itself is never kept. When a program closes its
+  request, the connection ends within three seconds, also if the server is silent.
 - 64-bit programs can use the classes of `Windows.Web.Http`: the client and
   its base filter, requests, responses, their headers and content, plus
   `DataReader` and `CryptographicBuffer`. They send their requests through

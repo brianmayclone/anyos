@@ -2,7 +2,7 @@
 //! pipe. No network request is made until the complete record is checked.
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
-use libhttps::{exchange_with_timeouts, Result, Timeouts};
+use libhttps::{Connection, Result, Timeouts};
 #[path = "http_certificate.rs"]
 mod certificate;
 #[path = "http_response.rs"]
@@ -41,7 +41,28 @@ fn string(len: u32, max: u32) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| "Invalid request")
 }
 
-fn request(started: &mut bool) -> Result<()> {
+/// A connection waits this long for the next request, see KEEP in http_pool.h.
+const IDLE: u32 = 15_000;
+
+/// The program closes its end of the request pipe when it gives up.
+fn wanted() -> bool {
+    anyos_std::ipc::pipe_bytes_available_fd(0) != u32::MAX - 1
+}
+fn next_request() -> bool {
+    let start = anyos_std::sys::uptime_ms();
+    loop {
+        let waited = anyos_std::sys::uptime_ms().wrapping_sub(start);
+        match anyos_std::ipc::pipe_bytes_available_fd(0) {
+            0 if waited < IDLE => anyos_std::process::sleep(if waited < 200 { 1 } else { 20 }),
+            0 | 0xffff_fffe.. => return false,
+            _ => return true,
+        }
+    }
+}
+
+/// Answer one request. Says whether the program was told that this helper
+/// stays, and gives back the connection if it can take another request.
+fn request(started: &mut bool, kept: Option<Connection>) -> Result<(bool, Option<Connection>)> {
     let mut words = [0; 12];
     for word in &mut words {
         let mut value = [0; 4];
@@ -51,7 +72,7 @@ fn request(started: &mut bool) -> Result<()> {
     let [magic, host_len, port, secure, method_len, path_len, header_len, body_len, resolve, connect, send_ms, receive] =
         words;
     if magic == certificate::MAGIC {
-        return certificate::check(&words);
+        return certificate::check(&words).map(|()| (false, None));
     }
     if magic != 0x31504857 || port == 0 || port > 65535 || secure > 1 || body_len > 16 * 1024 * 1024
     {
@@ -86,8 +107,15 @@ fn request(started: &mut bool) -> Result<()> {
         None if port == if secure != 0 { 443 } else { 80 } => host.clone(),
         None => format!("{host}:{port}"),
     };
+    // Such a sign-in counts for the connection, not for the request. Nobody
+    // else may get that connection.
+    let signs_in = headers
+        .split_terminator("\r\n")
+        .filter_map(|line| line.split_once(':'))
+        .any(|(key, value)| key.eq_ignore_ascii_case("authorization") && response::for_connection(value));
+    let kept = kept.filter(|_| !signs_in);
     let mut wire =
-        format!("{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
+        format!("{method} {path} HTTP/1.1\r\nHost: {authority}\r\n");
     for line in headers.split_terminator("\r\n") {
         let (key, value) = line.split_once(':').ok_or("Invalid request")?;
         if key.is_empty()
@@ -106,7 +134,7 @@ fn request(started: &mut bool) -> Result<()> {
         {
             return Err("Invalid request");
         }
-        // Every exchange uses its own connection and sends the whole body.
+        // The connection is ours, and the whole body is always sent.
         if ["host", "connection", "proxy-connection", "keep-alive", "expect"]
             .iter()
             .any(|k| k.eq_ignore_ascii_case(key))
@@ -124,49 +152,75 @@ fn request(started: &mut bool) -> Result<()> {
     let n = wire.len();
     wire.resize(n + body_len as usize, 0);
     read(&mut wire[n..])?;
-    exchange_with_timeouts(
-        &host,
-        port as u16,
-        secure != 0,
-        &wire,
-        Timeouts {
-            resolve,
-            connect,
-            send: send_ms,
-            receive,
-            // As on Windows only the wait for the next data is limited, unless
-            // the caller asked for more.
-            total: u32::from_le_bytes(total),
-        },
-        |recv| {
-            response::forward(
-                recv,
-                method.eq_ignore_ascii_case("HEAD"),
-                &mut send,
-                started,
-            )
-        },
-    )
+    let limits = Timeouts {
+        resolve,
+        connect,
+        send: send_ms,
+        receive,
+        // As on Windows only the wait for the next data is limited, unless
+        // the caller asked for more.
+        total: u32::from_le_bytes(total),
+    };
+    let head = method.eq_ignore_ascii_case("HEAD");
+    // The server may close a used connection at the moment the request goes
+    // out. Then nobody knows whether it was carried out, so only a request
+    // that can be repeated takes that way.
+    if head || method.eq_ignore_ascii_case("GET") {
+        if let Some(mut old) = kept {
+            if old.reuse(limits) && old.send(&wire).is_ok() {
+                let (result, first) = answer(&mut old, head, started);
+                if first > 0 || first == libhttps::TIMED_OUT || result.is_ok() || !wanted() {
+                    return result.map(|keep| (keep, keep.then_some(old)));
+                }
+            }
+        }
+    }
+    let mut connection = Connection::open(&host, port as u16, secure != 0, limits, wanted)?;
+    connection.send(&wire)?;
+    let keep = answer(&mut connection, head, started).0?;
+    Ok((keep, (keep && !signs_in).then_some(connection)))
+}
+/// Hand on one answer. The number is what the first read returned.
+fn answer(from: &mut Connection, head: bool, started: &mut bool) -> (Result<bool>, i32) {
+    let (mut first, mut last) = (None, 0);
+    let mut read = |buf: &mut [u8]| {
+        last = from.read(buf);
+        first.get_or_insert(last);
+        last
+    };
+    let result = response::forward(&mut read, head, &mut send, started);
+    let result = result.map_err(|error| if last == libhttps::TIMED_OUT { TIMEOUT } else { error });
+    (result, first.unwrap_or(0))
 }
 pub(super) fn run() {
+    let mut kept = None;
     let mut started = false;
-    if let Err(error) = request(&mut started) {
-        let code: u32 = if started {
-            // The program only learns that the connection was lost.
-            anyos_std::log::log_msg("WARN", format_args!("an HTTP answer ended early: {error}"));
-            if error == TIMEOUT { TIMED_OUT } else { u32::MAX }
-        } else {
-            match (libhttps::refusal(error), error) {
-                (Some(code), _) => certificate::internet_error(code),
-                (_, "DNS lookup failed") => 12007,
-                (_, TIMEOUT) => 12002,
-                (_, "Cannot connect to server") => 12029,
-                (_, "Connection lost") => 12030,
-                (_, "TLS handshake or authenticated write failed" | "TLS needs entropy") => 12175,
-                (_, "Invalid request") => 87,
-                _ => 12152,
-            }
-        };
-        let _ = send(&code.to_le_bytes());
-    }
+    let error = loop {
+        match request(&mut started, kept) {
+            Ok((false, _)) => return,
+            Ok((true, connection)) => kept = connection,
+            Err(error) => break error,
+        }
+        if !next_request() {
+            return;
+        }
+        started = false;
+    };
+    let code: u32 = if started {
+        // The program only learns that the connection was lost.
+        anyos_std::log::log_msg("WARN", format_args!("an HTTP answer ended early: {error}"));
+        if error == TIMEOUT { TIMED_OUT } else { u32::MAX }
+    } else {
+        match (libhttps::refusal(error), error) {
+            (Some(code), _) => certificate::internet_error(code),
+            (_, "DNS lookup failed") => 12007,
+            (_, TIMEOUT) => 12002,
+            (_, "Cannot connect to server") => 12029,
+            (_, "Connection lost") => 12030,
+            (_, "TLS handshake or authenticated write failed" | "TLS needs entropy") => 12175,
+            (_, "Invalid request") => 87,
+            _ => 12152,
+        }
+    };
+    let _ = send(&code.to_le_bytes());
 }

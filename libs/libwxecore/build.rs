@@ -45,6 +45,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/private_security.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
+    println!("cargo:rerun-if-changed=win32/http_pool.h");
     println!("cargo:rerun-if-changed=win32/web_services.h");
     println!("cargo:rerun-if-changed=win32/web_reader.h");
     println!("cargo:rerun-if-changed=win32/web_writer.h");

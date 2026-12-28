@@ -7,7 +7,7 @@ fn parse(data: &[u8], head: bool, chunk: usize) -> Result<Vec<u8>, &'static str>
     let mut blocks = data.chunks(chunk);
     let mut wire = Vec::new();
     let mut started = false;
-    response::forward(
+    let keep = response::forward(
         &mut |out| {
             let Some(block) = blocks.next() else {
                 return 0;
@@ -23,6 +23,8 @@ fn parse(data: &[u8], head: bool, chunk: usize) -> Result<Vec<u8>, &'static str>
         &mut started,
     )?;
     assert!(started);
+    // The last word says the same as the result.
+    assert_eq!(wire.ends_with(&response::KEPT.to_le_bytes()), keep);
     let mut next = wire.as_slice();
     fn word(data: &mut &[u8]) -> usize {
         let n = u32::from_le_bytes(data[..4].try_into().unwrap());
@@ -37,7 +39,7 @@ fn parse(data: &[u8], head: bool, chunk: usize) -> Result<Vec<u8>, &'static str>
     let mut body = Vec::new();
     loop {
         let n = word(&mut next);
-        if n == 0 {
+        if n == 0 || n == response::KEPT as usize {
             break;
         }
         body.extend_from_slice(&next[..n]);
@@ -45,6 +47,36 @@ fn parse(data: &[u8], head: bool, chunk: usize) -> Result<Vec<u8>, &'static str>
     }
     assert!(next.is_empty());
     Ok(body)
+}
+/// Whether the connection takes another request after this answer.
+fn kept(data: &[u8]) -> bool {
+    let mut first = Some(data);
+    let mut recv = |out: &mut [u8]| {
+        let block = first.take().unwrap_or_default();
+        out[..block.len()].copy_from_slice(block);
+        block.len() as i32
+    };
+    response::forward(&mut recv, false, &mut |_| Ok(()), &mut false).unwrap()
+}
+#[test]
+fn connections_that_stay() {
+    assert!(kept(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\na"));
+    assert!(kept(b"HTTP/1.1 204 No Content\r\n\r\n"));
+    assert!(kept(b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"));
+    assert!(!kept(b"HTTP/1.1 200 OK\r\nConnection: Upgrade, CLOSE\r\nContent-Length: 1\r\n\r\na"));
+    assert!(!kept(b"HTTP/1.0 200 OK\r\nContent-Length: 1\r\n\r\na"));
+    // No length, and more than the server announced
+    assert!(!kept(b"HTTP/1.1 200 OK\r\n\r\na"));
+    assert!(!kept(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nab"));
+}
+#[test]
+fn sign_in_of_a_connection() {
+    for value in [" NTLM TlRM", "Negotiate abc", "\tnegotiate", "ntlm"] {
+        assert!(response::for_connection(value), "{value}");
+    }
+    for value in ["Basic YTpi", " Bearer ntlm", "", "NTLMish x"] {
+        assert!(!response::for_connection(value), "{value}");
+    }
 }
 #[test]
 fn binary_and_chunked() {

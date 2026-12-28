@@ -42,10 +42,26 @@ static int read_all(Handle fd, void *data, u32 bytes) {
     }
     return 1;
 }
+// The whole body is written. The helper takes the end of this pipe as a sign
+// that nobody waits for the answer, so it stays open.
 static void finish_body(Http *p) {
-    if (p->tx)
-        CloseHandle(p->tx);
+    p->spare = p->tx;
     p->tx = 0;
+}
+#include "http_pool.h"
+static int helper(Handle *tx, Handle *rx, u32 *tid) {
+    Handle in, out;
+    if (!CreatePipe(&in, tx, NULL, 0))
+        return 0;
+    if (!CreatePipe(rx, &out, NULL, 0)) {
+        CloseHandle(in);
+        CloseHandle(*tx);
+        return 0;
+    }
+    *tid = WxeHttpStart((u32)in, (u32)out);
+    CloseHandle(in);
+    CloseHandle(out);
+    return 1;
 }
 static int start(Http *p, const void *data, u32 count) {
     if (p->access != 1) {
@@ -60,17 +76,6 @@ static int start(Http *p, const void *data, u32 count) {
         } else if (GetLastError() != 2)
             return 12078;
     }
-    Handle in, tx, rx, out;
-    if (!CreatePipe(&in, &tx, NULL, 0))
-        return 8;
-    if (!CreatePipe(&rx, &out, NULL, 0)) {
-        CloseHandle(in);
-        CloseHandle(tx);
-        return 8;
-    }
-    u32 tid = WxeHttpStart((u32)in, (u32)out);
-    CloseHandle(in);
-    CloseHandle(out);
     u32 secure = (p->flags & 0x800000) != 0, extra = (u32)length(p->authorization), skip = 0;
     char *jar = (p->disabled & 1) || header(p->headers, "Cookie", 0, &skip)
                     ? NULL : cookies_for(p->jar, p->host, p->path, (int)secure, 0, NULL);
@@ -91,21 +96,30 @@ static int start(Http *p, const void *data, u32 count) {
                   p->timeouts[2],
                   p->timeouts[3],
                   p->whole};
-    int ok = tid && write_all(tx, info, sizeof info) && write_all(tx, p->host, info[1]) &&
+    int ok = 0, warm = pool_take(p, info[2], (int)secure, &p->tx, &p->rx);
+    u32 tid = 1;
+    do {
+        // A kept helper may just have ended. Then a new one gets the request.
+        if (!warm && !helper(&p->tx, &p->rx, &tid)) {
+            p->tx = p->rx = 0;
+            free(jar);
+            return 8;
+        }
+        Handle tx = p->tx;
+        ok = tid && write_all(tx, info, sizeof info) && write_all(tx, p->host, info[1]) &&
              write_all(tx, p->method, info[4]) && write_all(tx, p->path, info[5]) &&
              write_all(tx, p->headers, info[6] - extra) &&
              write_all(tx, p->authorization, (u32)length(p->authorization)) &&
              (!jar || (write_all(tx, "Cookie: ", 8) && write_all(tx, jar, (u32)length(jar)) &&
                        write_all(tx, "\r\n", 2))) &&
              write_all(tx, data, count);
+        if (!ok)
+            hang_up(p);
+    } while (!ok && warm-- > 0);
     free(jar);
-    p->tx = tx;
-    p->rx = rx;
     p->written = count;
-    if (!ok) {
-        hang_up(p);
+    if (!ok)
         return tid ? 12030 : 5;
-    }
     if (count == p->total)
         finish_body(p);
     p->sent = 1;
@@ -257,18 +271,25 @@ static u32 receive_core(Http *p) {
     p->received = 1;
     return 0;
 }
-#define TIMED_OUT 0xfffffffeu // in place of a length, see http.rs
+// In place of a length, see http.rs and http_response.rs
+#define TIMED_OUT 0xfffffffeu
+#define KEPT 0xfffffffdu
 static u32 available(Http *p) {
     if (!p->received)
         return 12019;
     if (!p->remaining && !p->eof) {
         u32 count;
-        if (!read_all(p->rx, &count, 4) || count > 8192)
+        if (!read_all(p->rx, &count, 4))
+            return 12030;
+        if (count > 8192 && count != KEPT)
             return count == TIMED_OUT ? 12002 : 12030;
-        if (!count) {
+        if (!count || count == KEPT) {
             p->eof = 1;
-            CloseHandle(p->rx);
-            p->rx = 0;
+            if (count)
+                pool_give(p);
+            else
+                hang_up(p);
+            count = 0;
         }
         p->remaining = count;
     }
