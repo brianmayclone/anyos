@@ -27,6 +27,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Surf: websites keep their larger data when you close Surf.** What a page
   stores in its database (IndexedDB) used to be gone with the page. Deleting
   the website data in the settings deletes it as well.
+- **File dialogs of Windows programs offer the file types of the program.** You choose under `File type` in which format a file is saved, and the name gets the right ending. Windows programs that open several files at once can do so.
+- **More Windows programs find the functions they need**, among them those for links, embedded objects, web addresses and stored properties. 32-bit programs can use five more system libraries.
+- **A Windows service that crashes starts again** if its settings ask for that, after the pause they name. After the first installation of such a service this works from the next restart of anyOS.
+- **`wxe schtasks` in the Terminal understands Windows paths with a backslash.**
 
 ## 0.5.7570 (2026-12-28)
 
