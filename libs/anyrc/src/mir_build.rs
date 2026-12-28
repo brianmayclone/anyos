@@ -1,4 +1,6 @@
+mod compare;
 mod instance;
+mod patterns;
 mod slices;
 
 use crate::prelude::*;
@@ -468,6 +470,24 @@ impl<'a> MirBuilder<'a> {
 
     /// The values of all fields in the order of the type. Those that are not
     /// given come from `base`.
+    fn lower_struct_variant(
+        &mut self,
+        ty: TyKind,
+        variant: usize,
+        mut given: Vec<(Symbol, Operand)>,
+        span: Span,
+    ) -> Operand {
+        let known = self.field_names(&ty, Some(variant));
+        given.sort_by_key(|(name, _)| known.iter().position(|field| field == name));
+        let number = Constant { ty: TyKind::Int(IntTy::I64), value: ConstValue::Int(variant as i128) };
+        let mut values = vec![Operand::Constant(number)];
+        values.extend(given.into_iter().map(|(_, value)| value));
+        let TyKind::Adt(id, _) = ty else { return self.unknown_instance() };
+        let result = self.alloc_temp(ty, span);
+        self.emit_assign(Place::local(result), Rvalue::Aggregate(AggregateKind::Adt(id, variant), values), span);
+        Operand::Copy(Place::local(result))
+    }
+
     fn fields_in_order(
         &self,
         ty: &TyKind,
@@ -1130,7 +1150,7 @@ impl<'a> MirBuilder<'a> {
                             let op = self.lower_expr(init_expr);
                             self.emit_assign(Place::local(temp), Rvalue::Use(op), *span);
                         }
-                        self.bind_let_pattern(pat, Place::local(temp), &ty, *span);
+                        self.bind_names(pat, Place::local(temp), &ty, *span);
                     }
 
                     last_op = None;
@@ -1151,105 +1171,6 @@ impl<'a> MirBuilder<'a> {
         last_op
     }
 
-    fn bind_let_pattern(&mut self, pat: &HirPattern, source: Place, ty: &TyKind, span: Span) {
-        match pat {
-            HirPattern::Ident(hir_id, name, _, _, _) => {
-                let local = self.alloc_local(ty.clone(), Some(*name), span);
-                if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                    self.var_map.insert(def_id, local);
-                }
-                self.emit_stmt(Statement {
-                    kind: StatementKind::StorageLive(local),
-                    span,
-                });
-                self.emit_assign(
-                    Place::local(local),
-                    Rvalue::Use(Operand::Copy(source)),
-                    span,
-                );
-            }
-            HirPattern::Tuple(pats, _) => {
-                if let TyKind::Tuple(elem_tys) = ty {
-                    for (idx, pat) in pats.iter().enumerate() {
-                        let elem_ty = elem_tys
-                            .get(idx)
-                            .cloned()
-                            .unwrap_or(TyKind::Int(IntTy::I32));
-                        let mut projections = source.projections.clone();
-                        projections.push(Projection::Field(idx));
-                        self.bind_let_pattern(
-                            pat,
-                            Place {
-                                local: source.local,
-                                projections,
-                            },
-                            &elem_ty,
-                            span,
-                        );
-                    }
-                }
-            }
-            HirPattern::Slice(pats, _) => {
-                let elem_ty = match ty {
-                    TyKind::Array(elem_ty, _) | TyKind::Slice(elem_ty) => Some(elem_ty.as_ref()),
-                    _ => None,
-                };
-                if let Some(elem_ty) = elem_ty {
-                    for (idx, pat) in pats
-                        .iter()
-                        .filter(|p| !matches!(p, HirPattern::Rest(_)))
-                        .enumerate()
-                    {
-                        let mut projections = source.projections.clone();
-                        projections.push(Projection::Field(idx));
-                        self.bind_let_pattern(
-                            pat,
-                            Place {
-                                local: source.local,
-                                projections,
-                            },
-                            elem_ty,
-                            span,
-                        );
-                    }
-                }
-            }
-            HirPattern::Ref(inner, _, _) => {
-                if let TyKind::Ref(inner_ty, _) = ty {
-                    self.bind_let_pattern(inner, source, inner_ty, span);
-                }
-            }
-            HirPattern::RefBinding(inner, mutability, _) => {
-                let ref_ty = TyKind::Ref(Box::new(ty.clone()), *mutability);
-                if let HirPattern::Ident(hir_id, name, _, _, _) = inner.as_ref() {
-                    let local = self.alloc_local(ref_ty, Some(*name), span);
-                    if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                        self.var_map.insert(def_id, local);
-                    }
-                    self.emit_stmt(Statement {
-                        kind: StatementKind::StorageLive(local),
-                        span,
-                    });
-                    let borrow_kind = match mutability {
-                        Mutability::Immutable => BorrowKind::Shared,
-                        Mutability::Mut => BorrowKind::Mutable,
-                    };
-                    self.emit_assign(Place::local(local), Rvalue::Ref(borrow_kind, source), span);
-                } else {
-                    self.bind_let_pattern(inner, source, ty, span);
-                }
-            }
-            HirPattern::Wildcard(_)
-            | HirPattern::Rest(_)
-            | HirPattern::Literal(_, _)
-            | HirPattern::Struct(_, _, _, _)
-            | HirPattern::TupleStruct(_, _, _)
-            | HirPattern::Or(_, _)
-            | HirPattern::Range(_, _, _, _)
-            | HirPattern::Path(_) => {}
-        }
-    }
-
     /// Lower an expression, returning an Operand for the result
     fn lower_expr(&mut self, expr: &HirExpr) -> Operand {
         match &expr.kind {
@@ -1261,7 +1182,14 @@ impl<'a> MirBuilder<'a> {
                 .lower_unit_enum_variant_path(&qpath.path, expr)
                 .unwrap_or_else(|| self.lower_path(&qpath.path, expr)),
 
+            HirExprKind::Binary(op @ (BinOp::And | BinOp::Or), lhs, rhs) => {
+                self.lower_logical(*op, lhs, rhs, expr.span)
+            }
+
             HirExprKind::Binary(op, lhs, rhs) => {
+                if let Some(value) = self.lower_equality(*op, lhs, rhs, expr.span) {
+                    return value;
+                }
                 let l = self.lower_expr(lhs);
                 let r = self.lower_expr(rhs);
                 let ty = self.get_expr_ty(expr);
@@ -1877,7 +1805,12 @@ impl<'a> MirBuilder<'a> {
                 let given: Vec<(Symbol, Operand)> =
                     fields.iter().map(|f| (f.name, self.lower_expr(&f.value))).collect();
                 let base = base.as_ref().map(|base| self.lower_place(base));
-                let field_ops = self.fields_in_order(&self.get_expr_ty(expr), given, base);
+                let ty = self.get_expr_ty(expr);
+                let variant = path.segments.last().and_then(|name| self.variant_of(&ty, name.ident));
+                if let Some(variant) = variant {
+                    return self.lower_struct_variant(ty, variant, given, expr.span);
+                }
+                let field_ops = self.fields_in_order(&ty, given, base);
                 // Find struct DefId from path
                 let def_id = if !path.segments.is_empty() {
                     // Try to resolve via the type checker's path
@@ -2543,247 +2476,7 @@ impl<'a> MirBuilder<'a> {
                 }
             }
 
-            HirExprKind::Match(scrutinee, arms) => {
-                let scr_op = self.lower_expr(scrutinee);
-                let scr_ty = self.get_expr_ty(scrutinee);
-                let result_ty = self.get_expr_ty(expr);
-                let result = self.alloc_temp(result_ty, expr.span);
-
-                // For enum match: store scrutinee, get discriminant, then switch
-                let (disc_op, scr_local) = if let TyKind::Adt(_, _) = &scr_ty {
-                    let scr_tmp = self.alloc_temp(scr_ty.clone(), expr.span);
-                    self.emit_assign(Place::local(scr_tmp), Rvalue::Use(scr_op), expr.span);
-                    let disc_tmp = self.alloc_temp(TyKind::Int(IntTy::I64), expr.span);
-                    self.emit_assign(
-                        Place::local(disc_tmp),
-                        Rvalue::Discriminant(Place::local(scr_tmp)),
-                        expr.span,
-                    );
-                    (Operand::Copy(Place::local(disc_tmp)), Some(scr_tmp))
-                } else {
-                    (scr_op, None)
-                };
-
-                // Save the block where discriminant was computed
-                let switch_bb = self.current_block;
-
-                let merge_bb = self.push_block();
-                let mut targets: Vec<(u128, BlockId)> = Vec::new();
-                let mut default_bb = merge_bb;
-                let mut range_arms: Vec<(BlockId, BlockId)> = Vec::new(); // (check_bb, arm_bb)
-
-                // Check if any arm has a range pattern
-                let has_range = arms.iter().any(|a| self.is_range_pattern(&a.pat));
-
-                for arm in arms {
-                    let arm_bb = self.push_block();
-
-                    if let HirPattern::Range(lo, hi, _inclusive, span) = &arm.pat {
-                        // Range pattern: emit comparison chain
-                        let check_bb = self.push_block();
-                        range_arms.push((check_bb, arm_bb));
-
-                        self.current_block = check_bb;
-
-                        // Compare: disc_op >= lo && disc_op <= hi
-                        let in_range = if let (Some(lo_expr), Some(hi_expr)) = (lo, hi) {
-                            let lo_op = self.lower_expr(lo_expr);
-                            let hi_op = self.lower_expr(hi_expr);
-                            // ge_tmp = disc >= lo
-                            let ge_tmp = self.alloc_temp(TyKind::Bool, *span);
-                            self.emit_assign(
-                                Place::local(ge_tmp),
-                                Rvalue::BinaryOp(BinOp::Ge, disc_op.clone(), lo_op),
-                                *span,
-                            );
-                            // le_tmp = disc <= hi
-                            let le_tmp = self.alloc_temp(TyKind::Bool, *span);
-                            self.emit_assign(
-                                Place::local(le_tmp),
-                                Rvalue::BinaryOp(BinOp::Le, disc_op.clone(), hi_op),
-                                *span,
-                            );
-                            // in_range = ge && le
-                            let in_range = self.alloc_temp(TyKind::Bool, *span);
-                            self.emit_assign(
-                                Place::local(in_range),
-                                Rvalue::BinaryOp(
-                                    BinOp::And,
-                                    Operand::Copy(Place::local(ge_tmp)),
-                                    Operand::Copy(Place::local(le_tmp)),
-                                ),
-                                *span,
-                            );
-                            Operand::Copy(Place::local(in_range))
-                        } else {
-                            Operand::Constant(Constant {
-                                ty: TyKind::Bool,
-                                value: ConstValue::Bool(true),
-                            })
-                        };
-
-                        // SwitchInt on in_range: 1 → arm_bb, default → next
-                        // We'll fix up 'default' (next check or default_bb) later
-                        let placeholder_bb = self.push_block(); // placeholder for "not in range"
-                        self.blocks[check_bb.0].terminator = Terminator::SwitchInt {
-                            operand: in_range,
-                            targets: vec![(1, arm_bb)],
-                            default: placeholder_bb,
-                        };
-
-                        // placeholder_bb will be patched to point to next range check or switch/default
-                        // For now, store it -- we'll chain them below
-                    } else {
-                        let disc_val = self.pattern_discriminant(&arm.pat);
-                        if let Some(val) = disc_val {
-                            targets.push((val, arm_bb));
-                        } else {
-                            default_bb = arm_bb;
-                        }
-                    }
-
-                    self.current_block = arm_bb;
-
-                    // Bind inner pattern variables for TupleStruct patterns
-                    if let HirPattern::TupleStruct(_, inner_pats, _) = &arm.pat {
-                        for (field_idx, inner_pat) in inner_pats.iter().enumerate() {
-                            if let HirPattern::Ident(hir_id, name, _, _, _) = inner_pat {
-                                if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                                    let field_ty = TyKind::Int(IntTy::I64); // placeholder
-                                    let local = self.alloc_local(field_ty, Some(*name), expr.span);
-                                    self.var_map.insert(def_id, local);
-                                    if let Some(scr_local) = scr_local {
-                                        // Load from scrutinee's field (slot 1 + field_idx, since slot 0 is disc)
-                                        let src_place = Place {
-                                            local: scr_local,
-                                            projections: vec![Projection::Field(1 + field_idx)],
-                                        };
-                                        self.emit_assign(
-                                            Place::local(local),
-                                            Rvalue::Use(Operand::Copy(src_place)),
-                                            expr.span,
-                                        );
-                                    } else {
-                                        self.emit_assign(
-                                            Place::local(local),
-                                            Rvalue::Use(Operand::Constant(Constant {
-                                                ty: TyKind::Int(IntTy::I64),
-                                                value: ConstValue::Int(0),
-                                            })),
-                                            expr.span,
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Bind inner pattern variables for Struct patterns: `Foo { x, y }`
-                    if let HirPattern::Struct(path, field_pats, _, _) = &arm.pat {
-                        if let Some(scr_local) = scr_local {
-                            let scrutinee_ty = self.get_expr_ty(scrutinee);
-                            // Look up the struct's field ordering
-                            let field_order = self.resolve_struct_fields(&scrutinee_ty);
-                            for field_pat in field_pats {
-                                if let HirPattern::Ident(hir_id, name, _, _, _) = &field_pat.pat {
-                                    if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                                        // Find this field's index in the struct
-                                        let field_idx = field_order
-                                            .iter()
-                                            .position(|(fname, _)| *fname == field_pat.name)
-                                            .unwrap_or(0);
-                                        let field_ty = field_order
-                                            .get(field_idx)
-                                            .map(|(_, ty)| ty.clone())
-                                            .unwrap_or(TyKind::Int(IntTy::I64));
-                                        let local =
-                                            self.alloc_local(field_ty, Some(*name), expr.span);
-                                        self.var_map.insert(def_id, local);
-                                        let src_place = Place {
-                                            local: scr_local,
-                                            projections: vec![Projection::Field(field_idx)],
-                                        };
-                                        self.emit_assign(
-                                            Place::local(local),
-                                            Rvalue::Use(Operand::Copy(src_place)),
-                                            expr.span,
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Bind Ident pattern (simple binding of whole scrutinee)
-                    if let HirPattern::Ident(hir_id, name, _, _, _) = &arm.pat {
-                        if let Some(scr_local) = scr_local {
-                            if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                                let scrutinee_ty = self.get_expr_ty(scrutinee);
-                                let local = self.alloc_local(scrutinee_ty, Some(*name), expr.span);
-                                self.var_map.insert(def_id, local);
-                                self.emit_assign(
-                                    Place::local(local),
-                                    Rvalue::Use(Operand::Copy(Place::local(scr_local))),
-                                    expr.span,
-                                );
-                            }
-                        }
-                    }
-
-                    let arm_op = self.lower_expr(&arm.body);
-                    self.emit_assign(Place::local(result), Rvalue::Use(arm_op), arm.span);
-                    self.terminate(Terminator::Goto(merge_bb));
-                }
-
-                if default_bb == merge_bb && !targets.is_empty() {
-                    let last = targets.pop().unwrap();
-                    default_bb = last.1;
-                }
-
-                if has_range && !range_arms.is_empty() {
-                    // Build the final target for non-range arms (SwitchInt or just goto default)
-                    let non_range_target_bb = if targets.is_empty() {
-                        default_bb
-                    } else {
-                        let sw_bb = self.push_block();
-                        self.blocks[sw_bb.0].terminator = Terminator::SwitchInt {
-                            operand: disc_op,
-                            targets,
-                            default: default_bb,
-                        };
-                        sw_bb
-                    };
-
-                    // Chain: switch_bb → first range check → second range check → ... → non_range_target_bb
-                    self.blocks[switch_bb.0].terminator = Terminator::Goto(range_arms[0].0);
-
-                    for i in 0..range_arms.len() {
-                        let (check_bb, _arm_bb) = range_arms[i];
-                        let next = if i + 1 < range_arms.len() {
-                            range_arms[i + 1].0
-                        } else {
-                            non_range_target_bb
-                        };
-                        if let Terminator::SwitchInt {
-                            ref mut default, ..
-                        } = self.blocks[check_bb.0].terminator
-                        {
-                            let placeholder = *default;
-                            self.blocks[placeholder.0].terminator = Terminator::Goto(next);
-                        }
-                    }
-                } else {
-                    // No range patterns: use normal SwitchInt
-                    self.blocks[switch_bb.0].terminator = Terminator::SwitchInt {
-                        operand: disc_op,
-                        targets,
-                        default: default_bb,
-                    };
-                }
-
-                self.current_block = merge_bb;
-                Operand::Copy(Place::local(result))
-            }
+            HirExprKind::Match(value, arms) => self.lower_match(expr, value, arms),
 
             HirExprKind::InlineAsm(asm) => {
                 let mut mir_operands = Vec::new();
@@ -3248,10 +2941,14 @@ impl<'a> MirBuilder<'a> {
                 let err_block = self.push_block();
                 let after_block = self.push_block();
 
-                // SwitchInt: discriminant 0 = first variant (Ok/Some), 1 = second (Err/None)
+                // `Ok` is the first variant of Result, `Some` the second one of Option.
+                let good = match &inner_ty {
+                    TyKind::Adt(id, _) if self.type_def_name_is(*id, "Option") => 1,
+                    _ => 0,
+                };
                 self.terminate(Terminator::SwitchInt {
                     operand: Operand::Copy(Place::local(disc)),
-                    targets: vec![(0, ok_block)],
+                    targets: vec![(good, ok_block)],
                     default: err_block,
                 });
 
@@ -4096,61 +3793,6 @@ impl<'a> MirBuilder<'a> {
             }
         }
         Vec::new()
-    }
-
-    /// Extract discriminant value from a match arm pattern.
-    fn pattern_discriminant(&self, pat: &HirPattern) -> Option<u128> {
-        match pat {
-            HirPattern::Path(path) if path.segments.len() == 1 => {
-                let variant_name = self.interner.resolve(path.segments[0].ident);
-                match variant_name {
-                    "None" | "Ok" => Some(0),
-                    "Some" | "Err" => Some(1),
-                    _ => None,
-                }
-            }
-            HirPattern::Path(path) if path.segments.len() == 2 => {
-                let enum_name = path.segments[0].ident;
-                let variant_name = path.segments[1].ident;
-                self.resolve
-                    .variant_indices
-                    .get(&(enum_name, variant_name))
-                    .map(|&idx| idx as u128)
-            }
-            HirPattern::TupleStruct(path, _, _) if path.segments.len() == 1 => {
-                let variant_name = self.interner.resolve(path.segments[0].ident);
-                match variant_name {
-                    "None" | "Ok" => Some(0),
-                    "Some" | "Err" => Some(1),
-                    _ => None,
-                }
-            }
-            HirPattern::TupleStruct(path, _, _) if path.segments.len() == 2 => {
-                let enum_name = path.segments[0].ident;
-                let variant_name = path.segments[1].ident;
-                self.resolve
-                    .variant_indices
-                    .get(&(enum_name, variant_name))
-                    .map(|&idx| idx as u128)
-            }
-            HirPattern::Literal(lit, _) => match lit {
-                Literal::Int(v) => Some(*v as u128),
-                Literal::Bool(b) => Some(*b as u128),
-                Literal::Char(c) => Some(*c as u128),
-                _ => None,
-            },
-            HirPattern::Struct(_, _, _, _) => None, // Struct patterns always match (like wildcard)
-            HirPattern::Ident(_, _, _, _, _) => None, // Ident patterns are catch-all bindings
-            HirPattern::Wildcard(_) => None,
-            // Range patterns are handled specially in match lowering
-            HirPattern::Range(_, _, _, _) => None,
-            _ => None,
-        }
-    }
-
-    /// Check if a pattern is a range pattern
-    fn is_range_pattern(&self, pat: &HirPattern) -> bool {
-        matches!(pat, HirPattern::Range(_, _, _, _))
     }
 
     fn primitive_assoc_const_value(path: &str) -> Option<(ConstValue, TyKind)> {

@@ -64,11 +64,15 @@ impl<'a> MirBuilder<'a> {
             .get(&path)
             .or_else(of_param)
             .or_else(|| self.typeck.const_values.get(resolved?))?;
-        let value = match value {
-            ConstVal::Int(v) => ConstValue::Int(*v),
-            ConstVal::Bool(v) => ConstValue::Bool(*v),
-            ConstVal::Char(v) => ConstValue::Char(*v),
-        };
-        Some(Operand::Constant(Constant { ty: ty.clone(), value }))
+        Some(constant(value, ty))
     }
+}
+
+pub(super) fn constant(value: &ConstVal, ty: &TyKind) -> Operand {
+    let value = match value {
+        ConstVal::Int(v) => ConstValue::Int(*v),
+        ConstVal::Bool(v) => ConstValue::Bool(*v),
+        ConstVal::Char(v) => ConstValue::Char(*v),
+    };
+    Operand::Constant(Constant { ty: ty.clone(), value })
 }

@@ -700,7 +700,7 @@ impl<'a> LoweringContext<'a> {
                 *inc,
                 *span,
             ),
-            ast::Pattern::Path(p) => HirPattern::Path(self.lower_path(p)),
+            ast::Pattern::Path(p) => HirPattern::Path(self.alloc_hir_id(), self.lower_path(p)),
         }
     }
 

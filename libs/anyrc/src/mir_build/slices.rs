@@ -57,19 +57,24 @@ impl<'a> MirBuilder<'a> {
             TyKind::Slice(elem) | TyKind::Array(elem, _) => (**elem).clone(),
             _ => TyKind::Uint(UintTy::U8),
         };
-        if let TyKind::Array(_, len) = ty {
-            let start = self.address_of(place, TyKind::RawPtr(Box::new(elem.clone()), Mutability::Mut), expr.span);
-            let len = self.const_usize(len as u128);
-            return Some(Parts { start, len, elem });
+        let (start, len) = self.parts_of_place(place, &ty, expr.span)?;
+        Some(Parts { start, len, elem })
+    }
+
+    /// The address and the length of the slice, array or text at this place.
+    pub(super) fn parts_of_place(&mut self, place: Place, ty: &TyKind, span: Span) -> Option<(Operand, Operand)> {
+        if let TyKind::Array(elem, len) = ty {
+            let start = self.address_of(place, TyKind::RawPtr(elem.clone(), Mutability::Mut), span);
+            return Some((start, self.const_usize(*len as u128)));
         }
-        let whole = TyKind::Ref(Box::new(ty), Mutability::Immutable);
-        let Operand::Copy(whole) = self.address_of(place, whole, expr.span) else { return None };
+        let whole = TyKind::Ref(Box::new(ty.clone()), Mutability::Immutable);
+        let Operand::Copy(whole) = self.address_of(place, whole, span) else { return None };
         let part = |index| {
             let mut part = whole.clone();
             part.projections.push(Projection::Field(index));
             Operand::Copy(part)
         };
-        Some(Parts { start: part(0), len: part(1), elem })
+        Some((part(0), part(1)))
     }
 
     /// The address of a place as a value of the type `ty`. The address of what
@@ -106,7 +111,7 @@ impl<'a> MirBuilder<'a> {
         Some(Operand::Copy(Place::local(part)))
     }
 
-    fn element_address(&mut self, start: Operand, index: Operand, elem: &TyKind, span: Span) -> Operand {
+    pub(super) fn element_address(&mut self, start: Operand, index: Operand, elem: &TyKind, span: Span) -> Operand {
         let size = self.estimate_ty_size(elem).max(1);
         let distance = match size {
             1 => index,

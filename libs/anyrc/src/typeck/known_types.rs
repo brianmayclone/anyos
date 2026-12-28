@@ -5,6 +5,7 @@ use crate::diagnostics::Span;
 use crate::hir::*;
 use crate::intern::Symbol;
 use crate::prelude::*;
+use anyos_std::collections::HashMap;
 use super::{
     FloatTy, InferKind, IntTy, SYNTH_PARSED_ARGS_DEF_ID, SYNTH_PROC_MACRO_DELIMITER_DEF_ID,
     SYNTH_PROC_MACRO_SPACING_DEF_ID, SYNTH_PROC_MACRO_TOKEN_TREE_DEF_ID, TyKind, TypeChecker,
@@ -102,6 +103,18 @@ impl<'a> TypeChecker<'a> {
                 .unwrap_or(SYNTH_PROC_MACRO_TOKEN_TREE_DEF_ID),
             vec![],
         )
+    }
+
+    pub(super) fn variant_field_names(&self) -> HashMap<(DefId, usize), Vec<Symbol>> {
+        let mut names = HashMap::new();
+        for ((id, variant), fields) in &self.enum_variant_named_fields {
+            let known = self.enum_variant_fields.get(id);
+            let number = known.and_then(|all| all.iter().position(|(name, _)| name == variant));
+            if let Some(number) = number {
+                names.insert((*id, number), fields.iter().map(|(name, _)| *name).collect());
+            }
+        }
+        names
     }
 
     /// The fields of all types that are known.

@@ -138,6 +138,8 @@ pub struct TypeckResult {
     pub trait_default_methods: HashMap<DefId, bool>,
     /// ADTs known to be Copy through derives or impls.
     pub copy_types: HashSet<DefId>,
+    /// The names of the fields in `Variant { a, b }`, by enum and number of the variant
+    pub variant_field_names: HashMap<(DefId, usize), Vec<Symbol>>,
     /// The fields of all types, for their places in memory
     pub layouts: crate::codegen::layout::Layouts,
 }
@@ -607,6 +609,7 @@ impl<'a> TypeChecker<'a> {
 
         TypeckResult {
             layouts: self.layouts(),
+            variant_field_names: self.variant_field_names(),
             expr_types,
             local_types,
             struct_defs: core::mem::take(&mut self.struct_defs),

@@ -1527,6 +1527,15 @@ impl<'a> Resolver<'a> {
     /// Define bindings introduced by a pattern
     fn resolve_pattern_binding(&mut self, pat: &HirPattern) {
         match pat {
+            HirPattern::Ident(hir_id, name, _, None, _)
+                if self.interner.resolve(*name).starts_with(|c: char| c.is_ascii_uppercase())
+                    && self.lookup(*name, Namespace::Value).is_some() =>
+            {
+                // A variant or a constant that already exists, not a new name
+                if let Some(definition) = self.lookup(*name, Namespace::Value) {
+                    self.resolutions.insert(*hir_id, definition);
+                }
+            }
             HirPattern::Ident(hir_id, name, _, sub, _) => {
                 let did = self.alloc_synthetic_def_id();
                 self.define(*name, Namespace::Value, did);
@@ -1560,8 +1569,8 @@ impl<'a> Resolver<'a> {
                     self.resolve_pattern_binding(p);
                 }
             }
-            HirPattern::Path(path) => {
-                self.resolve_path(path, Namespace::Value, HirId(u32::MAX));
+            HirPattern::Path(id, path) => {
+                self.resolve_path(path, Namespace::Value, *id);
             }
             HirPattern::Wildcard(_)
             | HirPattern::Rest(_)
