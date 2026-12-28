@@ -7440,6 +7440,12 @@ fn rest_ready(config: &WxeConfig) -> bool {
         && PROFILE_FOLDERS.iter().all(|dir| path_exists(&join(&config.drive_c, dir)))
         && path_exists(&join(&config.drive_c, "Users/Public/Desktop"))
         && path_exists(&join(&config.drive_c, "Users/Public/Documents"))
+/// Fonts of anyOS and their names on drive C, see dwrite_installed.h.
+const FONTS: [(&str, &str); 2] = [
+    ("/System/fonts/inter-regular.ttf", "Windows/Fonts/wxe-inter.ttf"),
+    ("/System/fonts/jetbrains-mono.ttf", "Windows/Fonts/wxe-mono.ttf"),
+];
+
         && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
@@ -7463,6 +7469,7 @@ const PROFILE_FOLDERS: &[&str] = &[
     "Users/Default/AppData/Roaming/Microsoft/Windows/Printer Shortcuts",
     "Users/Default/AppData/Local/Microsoft",
     "Users/Default/AppData/Local/Microsoft/Windows",
+        && FONTS.iter().all(|(font, name)| !path_exists(font) || path_exists(&join(&config.drive_c, name)))
     "Users/Default/AppData/Local/Microsoft/Windows/INetCache",
     "Users/Default/AppData/Local/Microsoft/Windows/INetCookies",
     "Users/Default/AppData/Local/Microsoft/Windows/History",
@@ -7576,13 +7583,14 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         ok &= ensure_dir(&join(&config.drive_c, dir));
     }
 
-    // Make the installed native font available inside the Windows file
-    // namespace. Images without this optional font can still run WXE.
-    let native_font = "/System/fonts/inter-regular.ttf";
-    let guest_font = join(&config.drive_c, "Windows/Fonts/wxe-inter.ttf");
-    if path_exists(native_font) && !path_exists(&guest_font) {
-        ok &= fs::read_to_vec(native_font)
-            .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());
+    // Make the installed native fonts available inside the Windows file
+    // namespace. Images without these optional fonts can still run WXE.
+    for (native_font, name) in FONTS {
+        let guest_font = join(&config.drive_c, name);
+        if path_exists(native_font) && !path_exists(&guest_font) {
+            ok &= fs::read_to_vec(native_font)
+                .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());
+        }
     }
 
     // Icons for files whose program brings none, see win32/file_info.c.

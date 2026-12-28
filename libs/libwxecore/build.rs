@@ -156,6 +156,7 @@ fn main() {
     println!("cargo:rerun-if-changed=dwrite_typography.h");
     println!("cargo:rerun-if-changed=dwrite_raster.h");
     println!("cargo:rerun-if-changed=dwrite_fonts.h");
+    println!("cargo:rerun-if-changed=dwrite_installed.h");
     println!("cargo:rerun-if-changed=dwrite_fallback.h");
     println!("cargo:rerun-if-changed=dwrite_analysis.h");
     println!("cargo:rerun-if-changed=unicode_text.h");

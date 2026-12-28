@@ -142,6 +142,24 @@ static Hr dw_reference_by_path(Object *factory, const uint16_t *path, const uint
     dw_drop(file);
     return hr;
 }
+static Object *dw_fixed_face(void) {
+    static Object *kept;
+    static unsigned missing;
+    Object *face = __atomic_load_n(&kept, __ATOMIC_ACQUIRE), *file, *none = NULL;
+    if (face || __atomic_load_n(&missing, __ATOMIC_RELAXED)) return face;
+    Hr hr = dw_file_by_path(NULL, u"C:\\Windows\\Fonts\\wxe-mono.ttf", NULL, &file);
+    if (!hr) {
+        hr = dw_open_face(file, 0, 0, &face);
+        dw_drop(file);
+    }
+    if (hr) {
+        __atomic_store_n(&missing, 1, __ATOMIC_RELAXED);
+        return NULL;
+    }
+    if (__atomic_compare_exchange_n(&kept, &none, face, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return face;
+    dw_drop(face); // another thread was faster
+    return none;
+}
 static const void *const dw_local_methods[] = {
     dw_file_query, retain, release, dw_local_fragment, dw_local_done, dw_local_size, dw_local_written
 };
