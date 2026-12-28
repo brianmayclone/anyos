@@ -704,7 +704,8 @@ if it takes longer than six seconds.
 `CANVAS_OK`. The other two are known gaps.
 
 `pictures/` fills a buffer in each of the two formats of decoders and cameras with four colors and
-has a shader read them through Vulkan: `PICTURES_OK`. `corners.comp` is built with `glslc
+has a shader read them through Vulkan. Before that it checks that a picture whose rows are longer than it is
+wide comes without the rest: `PICTURES_OK`. `corners.comp` is built with `glslc
 --target-env=vulkan1.1 -mfmt=c` into the array `corners_comp` in `corners.comp.h`.
 
 ## Downloads and certificates

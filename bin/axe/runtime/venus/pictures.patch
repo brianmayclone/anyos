@@ -1,0 +1,217 @@
+An app shares pictures with decoders and cameras (vn_pictures.c).
+
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -130 +130 @@
+-  libvn_files += files('vn_android_axe.c')
++  libvn_files += files('vn_android_axe.c', 'vn_pictures.c')
+--- a/src/virtio/vulkan/vn_command_buffer.c
++++ b/src/virtio/vulkan/vn_command_buffer.c
+@@ -758,0 +759 @@
++   vn_picture_cmd_reset(&cmd->pictures);
+@@ -1830,0 +1832,6 @@
++   if (vn_picture_barrier_legacy(cmd, srcStageMask, dstStageMask, dependencyFlags,
++                                 memoryBarrierCount, pMemoryBarriers,
++                                 bufferMemoryBarrierCount, pBufferMemoryBarriers,
++                                 imageMemoryBarrierCount, pImageMemoryBarriers))
++      return;
++
+@@ -1847,0 +1855,3 @@
++   if (vn_picture_barrier(cmd, pDependencyInfo))
++      return;
++
+@@ -2079,0 +2090 @@
++      vn_picture_cmd_merge(&primary_cmd->pictures, &secondary_cmd->pictures);
+--- a/src/virtio/vulkan/vn_command_buffer.h
++++ b/src/virtio/vulkan/vn_command_buffer.h
+@@ -16,0 +17 @@
++#include "vn_pictures.h"
+@@ -86,0 +88 @@
++   struct vn_picture_cmd pictures;
+--- a/src/virtio/vulkan/vn_device.c
++++ b/src/virtio/vulkan/vn_device.c
+@@ -239 +239,2 @@
+-      if (!app_exts->KHR_swapchain && !app_exts->ANDROID_native_buffer && !app_exts->EXT_image_drm_format_modifier) {
++      if (!app_exts->KHR_swapchain && !app_exts->ANDROID_native_buffer &&
++          !app_exts->ANDROID_external_memory_android_hardware_buffer && !app_exts->EXT_image_drm_format_modifier) {
+@@ -250 +251,2 @@
+-      if (!app_exts->KHR_swapchain && !app_exts->ANDROID_native_buffer && !app_exts->EXT_queue_family_foreign) {
++      if (!app_exts->KHR_swapchain && !app_exts->ANDROID_native_buffer &&
++          !app_exts->ANDROID_external_memory_android_hardware_buffer && !app_exts->EXT_queue_family_foreign) {
+@@ -276,0 +279,4 @@
++         /* only the driver itself has to know this family */
++         if (app_exts->EXT_queue_family_foreign &&
++             !physical_dev->renderer_extensions.EXT_queue_family_foreign)
++            block_exts[block_count++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+--- a/src/virtio/vulkan/vn_device_memory.c
++++ b/src/virtio/vulkan/vn_device_memory.c
+@@ -347 +347 @@
+-         ? mem->base_bo->res_id
++         ? (mem->base_bo ? mem->base_bo->res_id : mem->base.id)
+--- a/src/virtio/vulkan/vn_image.c
++++ b/src/virtio/vulkan/vn_image.c
+@@ -19,0 +20 @@
++#include "vn_pictures.h"
+@@ -744,0 +746 @@
++   vn_picture_destroy(dev, img);
+@@ -1076,0 +1079,5 @@
++      /* Cr comes first in these buffers (native/buffers.cpp of AXE). */
++      if (local_info.format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
++         local_info.components.r = VK_COMPONENT_SWIZZLE_B;
++         local_info.components.b = VK_COMPONENT_SWIZZLE_R;
++      }
+--- a/src/virtio/vulkan/vn_image.h
++++ b/src/virtio/vulkan/vn_image.h
+@@ -70,0 +71,3 @@
++   /* its way between AXE and the card, see vn_pictures.h */
++   struct vn_picture *picture;
++
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -21,0 +22 @@
++#include "vn_pictures.h"
+@@ -1015,4 +1016 @@
+-#if DETECT_OS_ANDROID
+-      physical_dev->external_memory.supported_handle_types |=
+-         VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+-#else  /* DETECT_OS_ANDROID */
++#if !DETECT_OS_ANDROID
+@@ -1023,0 +1022,5 @@
++#if DETECT_OS_ANDROID
++   /* see vn_pictures.h, the renderer takes no part in it */
++   physical_dev->external_memory.supported_handle_types |=
++      VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
++#endif
+@@ -1186,0 +1190,3 @@
++   /* see vn_pictures.h */
++   exts->ANDROID_external_memory_android_hardware_buffer = true;
++   exts->EXT_queue_family_foreign = true;
+@@ -2278 +2283,0 @@
+-   bool has_format_list = false;
+@@ -2289 +2294,2 @@
+-         pnext = &local_info->external;
++         if (!is_ahb)
++            pnext = &local_info->external;
+@@ -2292 +2297,0 @@
+-         has_format_list = true;
+@@ -2321,38 +2326,3 @@
+-      assert(local_info->format.tiling !=
+-             VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT);
+-      local_info->format.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+-      if (!vn_android_get_drm_format_modifier_info(&local_info->format,
+-                                                   &local_info->modifier))
+-         return NULL;
+-
+-      dst->pNext = (void *)&local_info->modifier;
+-      dst = dst->pNext;
+-
+-      if ((info->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
+-          (!has_format_list || !local_info->list.viewFormatCount)) {
+-         /* 12.3. Images
+-          *
+-          * If tiling is VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT and flags
+-          * contains VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, then the pNext chain
+-          * must include a VkImageFormatListCreateInfo structure with non-zero
+-          * viewFormatCount.
+-          */
+-         VkImageFormatListCreateInfo *list = &local_info->list;
+-         uint32_t vcount = 0;
+-         const VkFormat *vformats =
+-            vn_android_format_to_view_formats(info->format, &vcount);
+-         if (!vformats) {
+-            /* local_info persists through the image format query call */
+-            vformats = &local_info->format.format;
+-            vcount = 1;
+-         }
+-
+-         list->sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO;
+-         list->viewFormatCount = vcount;
+-         list->pViewFormats = vformats;
+-
+-         if (!has_format_list) {
+-            dst->pNext = (void *)list;
+-            dst = dst->pNext;
+-         }
+-      }
++      /* The card sees an image of its own that is copied to and from. */
++      assert(local_info->format.tiling != VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT);
++      local_info->format.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+@@ -2751 +2720,0 @@
+-         assert(physical_dev->instance->renderer->info.has_dma_buf_import);
+@@ -2891,2 +2860 @@
+-      } else if (!physical_dev->instance->renderer->info.has_dma_buf_import) {
+-         /* AHB backed image requires renderer to support import bit */
++      } else if (!vn_picture_format_supported(pImageFormatInfo->format)) {
+@@ -3011 +2979,2 @@
+-   if (!(pExternalBufferInfo->handleType & supported_handle_types)) {
++   /* Buffers of shared memory are not offered, only pictures. */
++   if (is_ahb || !(pExternalBufferInfo->handleType & supported_handle_types)) {
+@@ -3036,26 +3005,5 @@
+-   if (is_ahb) {
+-      props->compatibleHandleTypes =
+-         VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+-      /* AHB backed buffer requires renderer to support import bit while it
+-       * also requires the renderer to must not advertise dedicated only bit
+-       */
+-      if (!(props->externalMemoryFeatures &
+-            VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) ||
+-          (props->externalMemoryFeatures &
+-           VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT)) {
+-         props->externalMemoryFeatures = 0;
+-         props->exportFromImportedHandleTypes = 0;
+-         return;
+-      }
+-      props->externalMemoryFeatures =
+-         VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT |
+-         VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT;
+-      props->exportFromImportedHandleTypes =
+-         VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+-   } else {
+-      props->compatibleHandleTypes = supported_handle_types;
+-      props->exportFromImportedHandleTypes =
+-         (props->exportFromImportedHandleTypes & renderer_handle_type)
+-            ? supported_handle_types
+-            : 0;
+-   }
++   props->compatibleHandleTypes = supported_handle_types;
++   props->exportFromImportedHandleTypes =
++      (props->exportFromImportedHandleTypes & renderer_handle_type)
++         ? supported_handle_types
++         : 0;
+--- a/src/virtio/vulkan/vn_queue.c
++++ b/src/virtio/vulkan/vn_queue.c
+@@ -1029 +1029 @@
+-vn_queue_submit(struct vn_queue_submission *submit)
++vn_queue_submit_commands(struct vn_queue_submission *submit)
+@@ -1116,0 +1117,25 @@
++   return VK_SUCCESS;
++}
++
++/* The pictures that an app shares go to the card before the commands run. When
++ * they come back, the app must not continue before they are complete.
++ */
++static VkResult
++vn_queue_submit(struct vn_queue_submission *submit)
++{
++   struct vn_queue_submission original = *submit;
++   bool out = false;
++   for (uint32_t i = 0; i < original.batch_count; i++) {
++      for (uint32_t j = 0; j < vn_get_cmd_count(&original, i); j++)
++         out |= vn_pictures_copy_in(vn_get_cmd(&original, i, j));
++   }
++   VkResult result = vn_queue_submit_commands(submit);
++   if (result != VK_SUCCESS || !out)
++      return result;
++   result = vn_QueueWaitIdle(original.queue_handle);
++   if (result != VK_SUCCESS)
++      return result;
++   for (uint32_t i = 0; i < original.batch_count; i++) {
++      for (uint32_t j = 0; j < vn_get_cmd_count(&original, i); j++)
++         vn_pictures_copy_out(vn_get_cmd(&original, i, j));
++   }
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -642,0 +643,3 @@
++   if (!vk_android_get_ugralloc())
++      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
++

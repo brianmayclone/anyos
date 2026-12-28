@@ -1,57 +1,19 @@
 Pictures of videos and cameras (YV12 and Y8Cb8Cr8_420) as images with an external format.
 Flutter shows its videos this way.
 
---- a/src/vulkan/runtime/vk_android.c
-+++ b/src/vulkan/runtime/vk_android.c
-@@ -624,6 +624,20 @@
-     * format is not in the Equivalence table.
-     */
- 
-+   /* AXE: the pictures of videos and cameras. The buffers are made in the app itself
-+    * (native/buffers.cpp) and there is no gralloc module to ask. Without a statement by the
-+    * decoder these are BT.709 for HD, BT.601 below, both with the limited range.
-+    */
-+   if (desc.format == 0x32315659 /* YV12 */ || desc.format == AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420) {
-+      external_format = desc.format == 0x32315659 ? VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM
-+                                                  : VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
-+      p->suggestedYcbcrModel = desc.height >= 720 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709
-+                                                  : VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601;
-+      p->suggestedYcbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
-+      p->suggestedXChromaOffset = VK_CHROMA_LOCATION_COSITED_EVEN;
-+      goto finish;
-+   }
-+
-    struct u_gralloc_buffer_handle gr_handle = {
-       .handle = AHardwareBuffer_getNativeHandle(buffer),
-       .pixel_stride = desc.stride,
-@@ -690,6 +704,8 @@
-     *  VK_FORMAT_FEATURE_2_COSITED_CHROMA_SAMPLES_BIT"
-     */
-    p->formatFeatures |= VK_FORMAT_FEATURE_2_MIDPOINT_CHROMA_SAMPLES_BIT_KHR;
-+   if (p->suggestedXChromaOffset == VK_CHROMA_LOCATION_COSITED_EVEN)
-+      p->formatFeatures |= VK_FORMAT_FEATURE_2_COSITED_CHROMA_SAMPLES_BIT_KHR;
- 
-    return VK_SUCCESS;
- }
---- a/src/vulkan/runtime/vk_ycbcr_conversion.c
-+++ b/src/vulkan/runtime/vk_ycbcr_conversion.c
-@@ -60,6 +60,11 @@
-    if (android_ext_info && android_ext_info->externalFormat) {
-       assert(pCreateInfo->format == VK_FORMAT_UNDEFINED);
-       state->format = android_ext_info->externalFormat;
-+      /* AXE: Cr comes first in these buffers (native/buffers.cpp). */
-+      if (state->format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
-+         state->mapping[0] = VK_COMPONENT_SWIZZLE_B;
-+         state->mapping[2] = VK_COMPONENT_SWIZZLE_R;
-+      }
-    } else {
-       /* The Vulkan 1.1.95 spec says:
-        *
 --- a/src/gallium/frontends/lavapipe/lvp_device.c
 +++ b/src/gallium/frontends/lavapipe/lvp_device.c
-@@ -2379,6 +2379,8 @@
+@@ -2378,7 +2378,16 @@
+                return result;
           } else {
              VkResult fail = VK_SUCCESS;
++#if DETECT_OS_ANDROID
++            if (image->planes_placed && mem->android_hardware_buffer) {
++               result = lvp_image_place_planes(device, image, mem->android_hardware_buffer);
++               if (result != VK_SUCCESS)
++                  return result;
++            }
++#endif
              for (unsigned plane = 0; plane < image->plane_count; plane++) {
 +               if (image->planes_placed)
 +                  offset_B = image->planes[plane].layout_offset;
@@ -60,7 +22,62 @@ Flutter shows its videos this way.
                 if (status)
 --- a/src/gallium/frontends/lavapipe/lvp_image.c
 +++ b/src/gallium/frontends/lavapipe/lvp_image.c
-@@ -79,7 +79,9 @@
+@@ -34,6 +34,54 @@
+ #include <unistd.h>
+ #endif
+ 
++#if DETECT_OS_ANDROID
++#include <vndk/hardware_buffer.h>
++
++/* The planes as AXE lays them out (native/buffers.cpp): Y, then Cr and Cb, together or apart. */
++static void
++lvp_picture_layouts(unsigned plane_count, uint32_t stride, uint32_t height, VkSubresourceLayout *layouts)
++{
++   const VkDeviceSize chroma = (VkDeviceSize)stride * height;
++   layouts[0].rowPitch = stride;
++   if (plane_count == 2) {
++      layouts[1].rowPitch = stride;
++      layouts[1].offset = chroma;
++   } else {
++      layouts[1].rowPitch = layouts[2].rowPitch = stride / 2;
++      layouts[1].offset = chroma + (VkDeviceSize)(stride / 2) * ((height + 1) / 2);
++      layouts[2].offset = chroma;
++   }
++}
++
++/* The rows of a buffer can be longer than its width tells. That is known only when it is bound. */
++VkResult
++lvp_image_place_planes(struct lvp_device *device, struct lvp_image *image, struct AHardwareBuffer *buffer)
++{
++   AHardwareBuffer_Desc desc;
++   VkSubresourceLayout layouts[3] = {0};
++   AHardwareBuffer_describe(buffer, &desc);
++   lvp_picture_layouts(image->plane_count, desc.stride, desc.height, layouts);
++   for (unsigned p = 0; p < image->plane_count; p++) {
++      struct pipe_resource template = *image->planes[p].bo;
++      struct winsys_handle whandle = {
++         .type = WINSYS_HANDLE_TYPE_UNBACKED,
++         .stride = layouts[p].rowPitch,
++         .format = image->vk.format,
++         .modifier = DRM_FORMAT_MOD_LINEAR,
++      };
++      template.next = NULL;
++      struct pipe_resource *bo = device->pscreen->resource_from_handle(
++         device->pscreen, &template, &whandle, PIPE_HANDLE_USAGE_EXPLICIT_FLUSH);
++      if (!bo)
++         return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
++      pipe_resource_reference(&image->planes[p].bo, NULL);
++      image->planes[p].bo = bo;
++      image->planes[p].layout_offset = layouts[p].offset;
++   }
++   return VK_SUCCESS;
++}
++#endif
++
+ static VkResult
+ lvp_image_create(VkDevice _device,
+                  const VkImageCreateInfo *pCreateInfo,
+@@ -79,7 +127,9 @@
     if (image->vk.create_flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT)
        image->alignment = 64 * 1024;
  
@@ -71,25 +88,16 @@ Flutter shows its videos this way.
     image->disjoint = image->plane_count > 1 &&
                       (pCreateInfo->flags & VK_IMAGE_CREATE_DISJOINT_BIT);
  
-@@ -97,12 +99,33 @@
+@@ -97,12 +147,24 @@
        android_surface = true;
     }
  
 +#if DETECT_OS_ANDROID
 +   VkSubresourceLayout picture_layouts[3] = {0};
 +   if (image->plane_count > 1 && vk_image_is_android_hardware_buffer(&image->vk)) {
-+      /* The planes as AXE lays them out (native/buffers.cpp): Y, then Cr and Cb, together or apart. */
-+      const uint32_t width = align(pCreateInfo->extent.width, 16), height = pCreateInfo->extent.height;
-+      const VkDeviceSize chroma = (VkDeviceSize)width * height;
-+      picture_layouts[0].rowPitch = width;
-+      if (image->plane_count == 2) {
-+         picture_layouts[1].rowPitch = width;
-+         picture_layouts[1].offset = chroma;
-+      } else {
-+         picture_layouts[1].rowPitch = picture_layouts[2].rowPitch = width / 2;
-+         picture_layouts[1].offset = chroma + (VkDeviceSize)(width / 2) * ((height + 1) / 2);
-+         picture_layouts[2].offset = chroma;
-+      }
++      /* Of a buffer as wide as the image, until lvp_image_place_planes() knows the real one. */
++      lvp_picture_layouts(image->plane_count, align(pCreateInfo->extent.width, 16),
++                          pCreateInfo->extent.height, picture_layouts);
 +      layouts = picture_layouts;
 +      modifier = DRM_FORMAT_MOD_LINEAR;
 +      android_surface = image->planes_placed = true;
@@ -107,7 +115,7 @@ Flutter shows its videos this way.
        const uint8_t width_scale = ycbcr_info ?
           ycbcr_info->planes[p].denominator_scales[0] : 1;
        const uint8_t height_scale = ycbcr_info ?
-@@ -169,13 +192,16 @@
+@@ -169,13 +231,16 @@
           struct winsys_handle whandle;
           whandle.type = WINSYS_HANDLE_TYPE_UNBACKED;
           whandle.layer = 0;
@@ -127,7 +135,7 @@ Flutter shows its videos this way.
           whandle.modifier = modifier;
           image->planes[p].bo = device->pscreen->resource_from_handle(device->pscreen,
                                                             &template,
-@@ -762,7 +788,7 @@
+@@ -762,7 +827,7 @@
     if (!view)
        return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
  
@@ -154,3 +162,16 @@ Flutter shows its videos this way.
     uint8_t plane_count;
     struct lvp_image_plane planes[3];
  };
+@@ -738,6 +740,12 @@
+ VkResult lvp_buffer_bind_sparse(struct lvp_device *device,
+                                 struct lvp_queue *queue,
+                                 VkSparseBufferMemoryBindInfo *bind);
++#if DETECT_OS_ANDROID
++VkResult lvp_image_place_planes(struct lvp_device *device,
++                                struct lvp_image *image,
++                                struct AHardwareBuffer *buffer);
++#endif
++
+ VkResult lvp_image_bind_opaque_sparse(struct lvp_device *device,
+                                       struct lvp_queue *queue,
+                                       VkSparseImageOpaqueMemoryBindInfo *bind);
