@@ -74,6 +74,19 @@ the search hint with an ellipsis. Both dialogs remained fully readable.
 These checks cover the interface and the saved request. They provide no
 evidence of radio operation or driver recovery on physical hardware.
 
+### Two adapters requesting the same boot (#1898)
+
+A second VM test used kernel and Device Manager 0.6.7952 on anyOS 0.6.7900.
+Two simulated AX201 functions had the same PCI and subsystem IDs at
+01:00.0 and 02:00.0. After scheduling 02:00.0 with `driverctl wifi-test 2 0 0`,
+Device Manager rejected all six attempts to schedule 01:00.0. The exFAT
+log showed a single 16-byte request. Cancelling the original request for
+02:00.0 succeeded and left the file empty.
+
+Six German screenshots showed the error and both buttons in light and
+dark mode at 100%, 150% and 200%. This tests competing requests and the
+error display. It does not simulate a disk failure or exercise a radio.
+
 ## Intel Wi-Fi installer test
 
 Use an anyOS test ISO from revision ef82c4971 or later. Press Esc during
