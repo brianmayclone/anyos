@@ -818,6 +818,7 @@ impl Volume {
             size: st.size,
             times: st.times,
             mode: st.mode,
+            owner: None,
             mount_pin: None,
             path_retired: false,
             link: None,

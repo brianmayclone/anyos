@@ -78,6 +78,9 @@ pub struct OpenFile {
     pub times: crate::fs::timestamps::FileTimes,
     /// Snapshot of the local mode for fstat, updated on chmod.
     pub(crate) mode: u16,
+    /// Owner and group, None where the file system reports none at open.
+    /// Updated on chown.
+    pub(crate) owner: Option<(u16, u16)>,
     /// An unlink or replacing rename retired this path. Metadata operations
     /// on the old descriptor must never target a newly created namesake.
     pub(crate) path_retired: bool,

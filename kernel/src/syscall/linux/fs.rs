@@ -624,14 +624,15 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                         .is_some_and(|file| tmpfs_stat(&file.node, stat_ptr, false)) { return 0; }
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
+                    let (uid, gid) = descriptor_owner(global_id);
                     write_linux_stat(
                         stat_ptr,
                         dev,
                         ino,
                         anyos_file_type(file_type),
                         size as u64,
-                        handlers::sys_getuid(),
-                        handlers::sys_getgid(),
+                        uid,
+                        gid,
                         linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
@@ -762,14 +763,15 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                         .is_some_and(|file| tmpfs_stat(&file.node, statx_ptr, true)) { return 0; }
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
+                    let (uid, gid) = descriptor_owner(global_id);
                     write_linux_statx(
                         statx_ptr,
                         dev,
                         ino,
                         anyos_file_type(file_type),
                         size as u64,
-                        handlers::sys_getuid(),
-                        handlers::sys_getgid(),
+                        uid,
+                        gid,
                         linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
@@ -1712,6 +1714,16 @@ pub(super) fn linux_fallocate(fd: u32, mode: u64, offset: u64, len: u64) -> u64 
     }
 }
 
+/// Only members of the group, or CAP_FSETID, set the set-group-ID bit. Linux
+/// leaves it out without an error.
+fn settable_mode(mode: u64, gid: u16) -> u64 {
+    use crate::task::{linux_identity::CAP_FSETID, scheduler};
+    let member = || gid == scheduler::current_thread_gid()
+        || scheduler::linux_group_member(gid as u32).unwrap_or(false)
+        || scheduler::linux_capable(CAP_FSETID);
+    if mode & 0o2000 != 0 && !member() { mode & !0o2000 } else { mode }
+}
+
 pub(super) fn linux_change_mode(path: &str, mode: u64) -> u64 {
     let path = match linux_resolve_translated_path(path, true, false) {
         Ok(path) => path,
@@ -1728,6 +1740,7 @@ pub(super) fn linux_change_mode(path: &str, mode: u64) -> u64 {
     if uid != st.uid && !crate::task::scheduler::linux_capable(crate::task::linux_identity::CAP_FOWNER) {
         return linux_err(EPERM);
     }
+    let mode = settable_mode(mode, st.gid);
     let directory = st.file_type == crate::fs::file::FileType::Directory;
     let encoded = if tmpfs::volume(&path).is_some() {
         tmpfs::encode_mode(mode as u16, directory)
@@ -1786,9 +1799,48 @@ pub(super) fn chmod_file(global_id: u32, mode: u64) -> u64 {
     }
     let path = match crate::fs::vfs::path_for_metadata(global_id, false, false) {
         Ok(path) => path,
+        Err(crate::fs::vfs::FsError::NotFound) => return chmod_nameless(global_id, mode),
         Err(e) => return linux_fs_err(e),
     };
     linux_change_mode(&path, mode)
+}
+
+/// A file that is open but has no name any more. Programs prepare a file this
+/// way before they give it a name.
+fn chmod_nameless(global_id: u32, mode: u64) -> u64 {
+    use crate::{fs::vfs::nameless, task::{linux_identity::CAP_FOWNER, scheduler}};
+    let Some((owner, _)) = nameless::rights(global_id) else {
+        return linux_err(ENOENT);
+    };
+    if owner.0 != scheduler::current_thread_uid() && !scheduler::linux_capable(CAP_FOWNER) {
+        return linux_err(EPERM);
+    }
+    nameless::set_rights(global_id, owner, posix::encode(settable_mode(mode, owner.1) as u16, false))
+        .map_or_else(linux_fs_err, |_| 0)
+}
+
+fn chown_nameless(global_id: u32, uid: u32, gid: u32) -> u64 {
+    use crate::fs::vfs::nameless;
+    let Some((owner, mode)) = nameless::rights(global_id) else {
+        return linux_err(ENOENT);
+    };
+    let owner = match new_owner(Owner { uid: owner.0, gid: owner.1 }, uid, gid) {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return 0,
+        Err(errno) => return linux_err(errno),
+    };
+    // As on Linux, the new owner does not inherit set-ID bits.
+    let mode = posix::decode(mode).map_or(mode, |mode| posix::encode(mode & !0o6000, false));
+    nameless::set_rights(global_id, owner, mode).map_or_else(linux_fs_err, |_| 0)
+}
+
+/// Owner and group that fstat reports. Where the file system stores none, the
+/// file belongs to the caller.
+fn descriptor_owner(global_id: u32) -> (u32, u32) {
+    match crate::fs::vfs::nameless::owner(global_id) {
+        Some((uid, gid)) => (visible_owner(uid), gid as u32),
+        None => (handlers::sys_getuid(), handlers::sys_getgid()),
+    }
 }
 
 pub(super) fn linux_fchmodat(dirfd: i32, path_ptr: u64, mode: u64, _flags: u64) -> u64 {
@@ -1856,9 +1908,10 @@ pub(super) fn linux_fchown(fd: u32, uid: u32, gid: u32) -> u64 {
         Ok(_) => {}
         Err(e) => return linux_fs_err(e),
     }
-    let path = match crate::fs::vfs::get_fd_path(global_id).map_err(fs_errno) {
+    let path = match crate::fs::vfs::get_fd_path(global_id) {
         Ok(path) => path,
-        Err(errno) => return linux_err(errno),
+        Err(crate::fs::vfs::FsError::NotFound) => return chown_nameless(global_id, uid, gid),
+        Err(error) => return linux_fs_err(error),
     };
     linux_chown_translated(&path, uid, gid)
 }
@@ -1878,9 +1931,16 @@ pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32, flag
     }
 }
 
+/// Owner and group as the file system stores them
+#[derive(Clone, Copy)]
+struct Owner {
+    uid: u16,
+    gid: u16,
+}
+
 /// Only CAP_CHOWN gives files away. An owner can choose one of their groups.
 /// `None`: the file already has these IDs.
-fn new_owner(st: &crate::fs::vfs::StatResult, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
+fn new_owner(st: Owner, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
     use crate::task::{linux_identity::{CAP_CHOWN, OVERFLOW}, scheduler};
     let (caller, group) = (scheduler::current_thread_uid(), scheduler::current_thread_gid());
     // Owners are stored with 16 bits. As on such file systems under Linux, a
@@ -1927,7 +1987,7 @@ pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
         Ok(st) => st,
         Err(e) => return linux_fs_err(e),
     };
-    let (uid, gid) = match new_owner(&st, uid, gid) {
+    let (uid, gid) = match new_owner(Owner { uid: st.uid, gid: st.gid }, uid, gid) {
         Ok(Some(ids)) => ids,
         Ok(None) => return 0,
         Err(errno) => return linux_err(errno),
