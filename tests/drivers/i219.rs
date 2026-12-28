@@ -348,6 +348,20 @@ fn negotiate_copper_and_observe_real_carrier() {
     assert!(!nic.link());
 }
 #[test]
+fn announces_frames_only_if_somebody_listens() {
+    for listens in [false, true] {
+        let mut nic = setup(Model::new()).unwrap();
+        nic.announces = listens;
+        nic.start().unwrap();
+        assert_eq!(nic.bus.read(0xd0), if listens { 0xd0 } else { 0 });
+        nic.bus.write(0xd0, 0);
+        nic.pause().unwrap();
+        nic.resume().unwrap();
+        assert_eq!(nic.bus.read(0xd0), if listens { 0xd0 } else { 0 });
+    }
+    assert!(received(0x80) && !received(4) && !received(0) && !received(u32::MAX));
+}
+#[test]
 fn retain_working_phy_and_verify_dma_layout() {
     let mut m = Model::new();
     m.phy[0] = 0x1000;

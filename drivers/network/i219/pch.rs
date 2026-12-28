@@ -71,8 +71,12 @@ pub const STATUS: u32 = 8;
 pub const EXT: u32 = 0x18;
 pub const MDIC: u32 = 0x20;
 pub const EXTCNF: u32 = 0xf00;
-const ICR: u32 = 0xc0;
+pub const ICR: u32 = 0xc0;
 const IMC: u32 = 0xd8;
+const IMS: u32 = 0xd0;
+const ITR: u32 = 0xc4;
+/// Frames arrived, few or no descriptors are left
+const RECEIVED: u32 = 1 << 7 | 1 << 6 | 1 << 4;
 pub const RCTL: u32 = 0x100;
 pub const TCTL: u32 = 0x400;
 pub const RX: u32 = 0x2800;
@@ -548,6 +552,17 @@ pub fn owns_queues(bus: &impl Bus, rx: u64, tx: u64, len: u32) -> bool {
                 && bus.read(q + 8) == len
                 && bus.read(q + 0x108) == 0
         })
+}
+
+/// Let the adapter announce frames, at most 20000 times a second.
+pub fn announce(bus: &mut impl Bus) {
+    bus.write(ITR, 195);
+    bus.write(IMS, RECEIVED);
+}
+
+/// For the interrupt handler. Reading the causes also allows the next one.
+pub fn received(causes: u32) -> bool {
+    causes != u32::MAX && causes & RECEIVED != 0
 }
 
 fn queue(bus: &mut impl Bus, reg: u32, base: u64, len: u32) -> Result<()> {

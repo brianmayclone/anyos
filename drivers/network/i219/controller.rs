@@ -28,6 +28,8 @@ pub struct Controller<B: Bus> {
     sent: usize,
     completed: usize,
     fragment: bool,
+    /// Frames are announced by an interrupt.
+    pub announces: bool,
     /// Link the timing was set for, and failed attempts
     tuned: (u32, u8),
 }
@@ -74,6 +76,7 @@ impl<B: Bus> Controller<B> {
             sent: 0,
             completed: 0,
             fragment: false,
+            announces: false,
             tuned: (0, 0),
         })
     }
@@ -88,6 +91,9 @@ impl<B: Bus> Controller<B> {
         if self.bus.read(RX + TAIL) != (N - 1) as u32 {
             self.enable(false);
             return Err("PCH RX doorbell readback failed");
+        }
+        if self.announces {
+            announce(&mut self.bus);
         }
         Ok(())
     }
