@@ -84,7 +84,7 @@ endif()
 if(ANYOS_KUNIT)
   list(APPEND CARGO_FEATURES_LIST "kunit")
 endif()
-# Only for Testing versions, see docs/remote-driver-assistance.md
+# On in published versions. It only reads there, see docs/remote-driver-assistance.md
 option(ANYOS_DRIVER_ASSISTANCE "Include Remote Driver Assistance" OFF)
 if(ANYOS_DRIVER_ASSISTANCE)
   list(APPEND CARGO_FEATURES_LIST "driver-visit")

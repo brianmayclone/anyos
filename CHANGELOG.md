@@ -4,6 +4,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+## 0.5.7338 (2026-12-28)
+
+Focus: Extend. More Windows, Mac and Linux programs work, and more games ([how releases follow each other](docs/releases.md)).
+
 - **Menus of many Linux programs open with the mouse again**, such as in VLC, KDevelop and Mixxx. Every click arrived twice, so the menu closed at once.
 - **Windows programs made with Qt 6**, such as the password manager KeePassXC: text no longer appears as empty boxes, the main window is no longer empty, and they can save.
 - **Audacity 4 for Windows starts.** You can create sound, play it, save a project and export it.
@@ -50,7 +54,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **A double click opens Linux downloads.** A `.deb` package is installed with everything it needs, an AppImage or another Linux program starts, after a window has asked you. For `.rpm` packages and programs for other processors the window says why they cannot be used. Documents from your own folders cannot be opened with Linux programs this way yet.
 - **Linux programs on an installed anyOS have sound over PulseAudio and all their symbols in the menu bar.** Before, programs that play only this way, such as Ardour, had no sound, and programs that know only the newer kind of symbol had none in the menu bar. The reason: the installer copied the helpers of anyOS for this without the right to run them. An update repairs this on existing installations, too. From now on, updates also bring new versions of these helpers; before, only a new installation did.
 - **Linux packages no longer replace files of others whose names differ only in capital letters.** With GnuCash, for example, a package came along whose command `HEAD` replaced the command `head`. The next installation of a Linux program brings a lost `head` back.
-- **More Linux programs tried on an installed anyOS:** Ardour, Hedgewars, KStars, LibreCAD, MeshLab, Mixxx, SolveSpace and SuperTux work. FlightGear needs a graphics card. LyX, PrusaSlicer and Rosegarden start only in part; the compatibility list says why.
+- **More Linux programs tried on an installed anyOS:** Ardour, Hedgewars, KStars, LibreCAD, MeshLab, Mixxx, PrusaSlicer, SolveSpace and SuperTux work. FlightGear needs a graphics card. LyX and Rosegarden start only in part; the compatibility list says why.
 - **Linux programs offer your Linux home folder for saving.** Kate and other programs with options in their start command began in the folder `/`, where nothing can be saved.
 - **More Linux programs appear in the launcher**, such as Stellarium. Before, they were installed but had no icon there.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
