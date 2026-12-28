@@ -50,3 +50,27 @@ needs separate ARM64 musl builds of LLVM, Clang and Mesa. The current
 `scripts/build_mxe_mesa.py` targets x86-64 musl. This probe bypasses the
 Mach-O framework, process memory imports and online MSL compiler. It
 does not exercise DaVinci Resolve.
+
+## Preparing Mesa for an ARM64 musl host
+
+On ARM64 Ubuntu, check an existing local directory of source archives.
+This runs CMake and Meson on two small, header-free C and C++ files.
+The check exits unsuccessfully if the musl headers are missing, even if
+the archive tests passed.
+
+```
+python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES"
+```
+
+Use the LLVM 19.1.7, Mesa 25.0.7 and libdrm 2.4.124 archives from AXE.
+The fourth input is Ubuntu resolute's
+`pool/universe/m/musl/musl-dev_1.2.5-3build1_arm64.deb` (615204 bytes).
+Place the four files directly in `$SOURCES`. Their SHA-256 digests are
+checked before use. The script uses local tools or unpacks trusted AXE
+host tool archives from `$SOURCES/deb` and `$SOURCES/pip` into temporary
+storage. It does not install or download packages.
+
+With all prerequisites present, add `--output build/arm64/mesa-musl`
+to request a full two-job build into a new directory. This is an
+experimental standalone build of the graphics libraries. Linking them
+into the ARM64 MXE host is still separate work.
