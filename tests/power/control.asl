@@ -36,10 +36,11 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
                     Sleep (1)
                     Return (PDAT)
                 }
+                Name (LEFT, Zero)
                 Method (_BST, 0, Serialized) {
-                    Local0 = Package (4) { One, 200, Zero, 11000 }
+                    LEFT = GPAG (2)
+                    Local0 = Package (4) { One, 200, LEFT, 11000 }
                     If (ACIN) { Local0[0] = 2 }
-                    Local0[2] = GPAG (2)
                     Return (Local0)
                 }
             }

@@ -2557,12 +2557,12 @@ Host events, capability reporting and absolute pointer input. Suspend to RAM: no
 <a id="driver-power-battery"></a>
 ### ACPI battery
 
-Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook.
+Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook. Host model for #2521: a named charge failed on 0.6.7867 and tracks changing values with the fix. No battery life measurement.
 
 - **Models** `PNP0C0A`, `PNP0C09`
 - **License** MIT
 - **Source** [kernel/src/arch/x86/acpi_pm/battery.rs](../kernel/src/arch/x86/acpi_pm/battery.rs)
-- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs), [tests/power/control.c](../tests/power/control.c), [tests/power/ec.rs](../tests/power/ec.rs)
+- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs), [tests/power/control.c](../tests/power/control.c), [tests/power/ec.rs](../tests/power/ec.rs), [tests/power/control.asl](../tests/power/control.asl)
 
 <a id="driver-power-fan"></a>
 ### ACPI fan

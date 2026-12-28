@@ -139,12 +139,23 @@ uacpi_u32 anyos_power_init(uacpi_u32 (*read)(uacpi_u8), uacpi_u32 (*write)(uacpi
     return power_bus.batteries || power_bus.adapters;
 }
 
-static uacpi_u32 power_integer(uacpi_object *obj)
+static uacpi_u32 power_integer(uacpi_namespace_node *scope, uacpi_object *obj)
 {
     uacpi_u64 value;
-    if (uacpi_object_get_integer(obj, &value) != UACPI_STATUS_OK || value >= POWER_UNKNOWN)
+    if (uacpi_object_is_aml_namepath(obj)) {
+        // Package references are relative to the battery. Read only named
+        // integers, never invoke a method or follow ordinary text.
+        uacpi_namespace_node *target;
+        uacpi_object_type type;
+        if (uacpi_object_resolve_as_aml_namepath(obj, scope, &target) != UACPI_STATUS_OK ||
+            uacpi_namespace_node_type(target, &type) != UACPI_STATUS_OK ||
+            type != UACPI_OBJECT_INTEGER ||
+            uacpi_eval_simple_integer(target, UACPI_NULL, &value) != UACPI_STATUS_OK)
+            return POWER_UNKNOWN;
+    } else if (uacpi_object_get_integer(obj, &value) != UACPI_STATUS_OK) {
         return POWER_UNKNOWN;
-    return (uacpi_u32)value;
+    }
+    return value < POWER_UNKNOWN ? (uacpi_u32)value : POWER_UNKNOWN;
 }
 
 /* Fields start and start + 2. The field after them may be left out. */
@@ -159,10 +170,10 @@ static uacpi_bool power_pair(uacpi_namespace_node *node, const char *method,
     uacpi_bool valid = uacpi_object_get_package(obj, &values) == UACPI_STATUS_OK &&
                        values.count >= minimum;
     if (valid) {
-        *a = power_integer(values.objects[start]);
-        *b = power_integer(values.objects[start + 2]);
-        *between = power_integer(values.objects[start + 1]);
-        if (after) *after = power_integer(values.objects[start + 3]);
+        *a = power_integer(node, values.objects[start]);
+        *b = power_integer(node, values.objects[start + 2]);
+        *between = power_integer(node, values.objects[start + 1]);
+        if (after) *after = power_integer(node, values.objects[start + 3]);
     }
     uacpi_object_unref(obj);
     return valid;
