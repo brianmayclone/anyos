@@ -33,7 +33,6 @@ pub(super) fn around(
 
 #[cfg(feature = "kunit")]
 pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
-    use crate::kunit_expect_eq as expect_eq;
     // Pages 10 to 12 can be written, 13 not at all, 14 belongs to a program.
     let protection = |at: u64| if (10..13).contains(&(at / PAGE_SIZE)) { 4 } else { 0 };
     let owned = |at: u64| at / PAGE_SIZE < 10 || at / PAGE_SIZE == 14;
@@ -41,10 +40,10 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
         let (start, end, kind) = around(page * PAGE_SIZE, limit * PAGE_SIZE, protection, owned);
         (start / PAGE_SIZE, end / PAGE_SIZE, kind)
     };
-    expect_eq!(ctx, ask(10, 100), (10, 13, 4));
-    expect_eq!(ctx, ask(12, 100), (10, 13, 4));
-    expect_eq!(ctx, ask(13, 100), (13, 14, NO_ACCESS));
-    expect_eq!(ctx, ask(11, 12), (10, 12, 4));
+    ctx.expect_eq(ask(10, 100), (10, 13, 4), "first writable page");
+    ctx.expect_eq(ask(12, 100), (10, 13, 4), "last writable page");
+    ctx.expect_eq(ask(13, 100), (13, 14, NO_ACCESS), "inaccessible page before an owned range");
+    ctx.expect_eq(ask(11, 12), (10, 12, 4), "end at the address limit");
     let (start, end, _) = around(1000 * PAGE_SIZE, 1 << 40, |_| 2, |_| false);
-    expect_eq!(ctx, (start / PAGE_SIZE, end / PAGE_SIZE), (1000 - REACH, 1000 + REACH));
+    ctx.expect_eq((start / PAGE_SIZE, end / PAGE_SIZE), (1000 - REACH, 1000 + REACH), "bounded search in both directions");
 }
