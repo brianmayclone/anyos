@@ -273,6 +273,12 @@ fn is_httpd_running() -> bool {
     false
 }
 
+/// Whether it accepts connections at the ports of all active sites.
+fn is_httpd_reachable() -> bool {
+    let mut active = app().sites.iter().filter(|site| site.enabled);
+    active.all(|site| anyos_std::net::program_listens("httpd", site.port))
+}
+
 fn svc(command: &str) {
     let tid = process::spawn("/System/bin/svc", &format!("svc {} httpd", command));
     if tid != 0 && tid != u32::MAX {
@@ -435,7 +441,7 @@ fn update_status() {
 
     let status_str = if !running {
         i18n::t("Stopped")
-    } else if ports.iter().all(|port| anyos_std::net::program_listens("httpd", *port)) {
+    } else if is_httpd_reachable() {
         i18n::t("Running")
     } else {
         i18n::t("Not reachable")
@@ -921,6 +927,19 @@ fn main() {
             load_site_into_form();
         }
         update_status();
+        // The server has the rights of this program, also when it was started
+        // before the user allowed the network here.
+        const NETWORK: u32 = 1 << 1; // `CAP_NETWORK` of the kernel
+        if process::get_capabilities() & NETWORK != 0 {
+            if is_httpd_running() && !is_httpd_reachable() {
+                svc("restart");
+                process::sleep(500);
+                update_status();
+            }
+        } else {
+            let reason = i18n::t("This program is not allowed to use the network, so its server accepts no connections. Allow “Internet & Network” for it in Settings under Apps, then open it again.");
+            ui::MessageBox::show(ui::MessageBoxType::Warning, reason, Some(i18n::t("OK")));
+        }
     });
 
     // ── Stop httpd ──

@@ -76,6 +76,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Surf: borders without a colour of their own have the colour of the text, for
   example on buttons. Lines and borders with depth have the right shades.
 - **Apps whose name contains spaces or other special characters keep their passwords.** They move to a safer place when the app is started for the first time. If two installed apps have almost the same name, such as "My App" and "My_App", nobody can tell whose password it is. Then the app asks for it once more.
+- **anyOS Studio lets only you reach the debuggers for Java, Node.js and Python.** Servers in a program that you debug are now reachable only from your own computer.
+- **anyOS Studio keeps its temporary files where other accounts cannot change them.**
+- **`dbgserver` and virtual machines take GDB only from your own user on this computer.** `--port` and `debug=PORT` no longer work from another computer. GDB in the Linux environment can use `--sibling-socket` or `debug=/PATH`.
+- **The settings for FTP and VNC and the Web Manager ask once whether they may use the network.** The servers that you switch on there work with the rights of these programs. Servers that already start with the computer go on without a question.
+- **The settings for FTP and VNC and the Web Manager show whether their server can really be reached.** Until now they said "active" even if another program already used the port. FTP and VNC now name this as the likely reason.
 
 ## 0.5.7570 (2026-12-28)
 
@@ -101,9 +106,6 @@ Focus: Stabilize. Network, USB and the start on real computers ([how releases fo
 - **Windows programs learn when the drive is full.** Writing and copying report a full drive instead of an unclear error, so that setup programs can say what is missing.
 - **USB devices are addressed in the same order as on Windows.** Some devices only answer when they are asked this way. The installer keeps looking for its USB stick, and if it still does not find it, its message names the step that failed. Whether this helps on the computers where the stick was not found is not confirmed yet.
 - **Remote Driver Assistance shows at the end which devices work.** The list stays until you confirm it, also after a restart. If the connection is lost, you can choose a wireless network in the same window. Its name and password stay on your computer.
-- **anyOS Studio lets only you reach the debuggers for Java, Node.js and Python.** Servers in a program that you debug are now reachable only from your own computer.
-- **anyOS Studio keeps its temporary files where other accounts cannot change them.**
-- **`dbgserver` and virtual machines take GDB only from your own user on this computer.** `--port` and `debug=PORT` no longer work from another computer. GDB in the Linux environment can use `--sibling-socket` or `debug=/PATH`.
 - **Microsoft Excel can open workbooks through its Browse button.** Before, it stopped responding. Creating a blank workbook still does nothing without a signed-in account.
 - **File dialogs understand a typed folder or path.** A folder opens, a full path is used as it is, and a folder that does not exist gives a message instead of a file in the wrong place.
 - **32-bit and 64-bit Windows programs see the same system settings in the registry**, as on Windows. What 32-bit programs stored there earlier is taken over once. If you go back to an older version of anyOS, its 32-bit programs see their settings from before the update, but not what changed since.
@@ -153,8 +155,6 @@ Focus: Stabilize. Network, USB and the start on real computers ([how releases fo
 - **The web server answers several visitors at the same time.** Until now a slow visitor kept all others waiting.
 - **FTP reports a transfer that was broken off as broken off**, on the server, in AnyZilla and in `ftp`, instead of as complete. Uploads and downloads also survive pauses of the other side.
 - **Connecting to a server that answers and closes at once works reliably.** Programs sometimes waited in vain, for example for the file list of an FTP server. Linux programs could stand still for good.
-- **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
-- **The settings for FTP and VNC and the Web Manager show whether their server can really be reached.** Until now they said "active" even if another program already used the port. FTP and VNC now name this as the likely reason.
 
 ## 0.5.7339 (2026-12-28)
 

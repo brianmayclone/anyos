@@ -15,6 +15,9 @@ use libconf_schema::{
 };
 use ui::{form, ColumnDef};
 
+/// The right to use the network, `CAP_NETWORK` of the kernel.
+const NETWORK: u32 = 1 << 1;
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const FTPD_PIPE: &str = "ftpd";
@@ -213,6 +216,8 @@ struct AppState {
     btn_edit_share: ui::Button,
     btn_remove_share: ui::Button,
     status_label: ui::Label,
+    /// The server got a second start since the last Apply.
+    restarted: bool,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -321,10 +326,8 @@ fn apply() {
     // Allowing access starts the daemon; `svc` leaves a running one alone. The
     // pipe says nothing about that, it outlives a stopped daemon.
     if ok && app().cfg.enabled {
-        let tid = process::spawn("/System/bin/svc", "svc start ftpd");
-        if tid != 0 && tid != u32::MAX {
-            let _ = process::detach(tid);
-        }
+        app().restarted = false;
+        svc("start");
     }
 
     let status = &app().status_label;
@@ -335,6 +338,13 @@ fn apply() {
         show_state(true);
     } else {
         status.set_text(i18n::t("Saved. FTP server disabled."));
+    }
+}
+
+fn svc(action: &str) {
+    let tid = process::spawn("/System/bin/svc", &format!("svc {} ftpd", action));
+    if tid != 0 && tid != u32::MAX {
+        let _ = process::detach(tid);
     }
 }
 
@@ -355,8 +365,20 @@ fn show_state(saved: bool) {
                 s.status_label.set_text(&format!("{} {}", text, port));
                 return;
             }
+            // Its server has the rights of this program, also when it was started
+            // before the user allowed the network here.
+            let allowed = process::get_capabilities() & NETWORK != 0;
+            if saved && allowed && !s.restarted {
+                s.restarted = true;
+                svc("restart");
+                show_state(true);
+                return;
+            }
             s.status_label.set_text(i18n::t("FTP is not reachable."));
-            if saved {
+            if saved && !allowed {
+                let reason = i18n::t("This program is not allowed to use the network, so its server accepts no connections. Allow “Internet & Network” for it in Settings under Apps, then open it again.");
+                ui::MessageBox::show(ui::MessageBoxType::Warning, reason, Some(i18n::t("OK")));
+            } else if saved {
                 let reason = i18n::tf("Your settings are saved, but the FTP server does not accept connections on port {}. Another program may already use this port.", &[&port]);
                 ui::MessageBox::show(ui::MessageBoxType::Warning, &reason, Some(i18n::t("OK")));
             }
@@ -582,6 +604,7 @@ fn main() {
             btn_edit_share,
             btn_remove_share,
             status_label,
+            restarted: false,
         });
     }
 

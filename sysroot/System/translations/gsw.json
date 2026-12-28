@@ -3,6 +3,7 @@
   "LXE prepares your Linux folder once.": "LXE bereitet din Linux-Ordner einmalig vor.",
   "Your app will open afterwards.": "Dis Programm gaat nochher uf.",
   "Your Linux programs cannot start, because their folder could not be prepared. All files are still there. Free some space, check the disk and restart the computer.": "Dini Linux-Programm chönd nöd starte, will ihre Ordner nöd het chöne vorbereitet werde. Alli Dateie sind no da. Mach Platz, prüef de Dateträger und start de Computer neu.",
+  "This program is not allowed to use the network, so its server accepts no connections. Allow “Internet & Network” for it in Settings under Apps, then open it again.": "Das Programm darf s Netzwerk nöd bruuche, drum nimmt sin Server kei Verbindige aa. Mach i de Iistellige d Siite „Apps“ uf, erlaub em det „Internet & Netzwerk“ und start s dänn neu.",
   "Saved. Starting the server ...": "Gspeicheret. Server wird gstartet ...",
   "FTP active on port": "FTP-Server aktiv uf Port",
   "VNC active on port": "VNC aktiv uf Port",

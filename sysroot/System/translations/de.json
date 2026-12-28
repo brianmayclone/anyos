@@ -1,4 +1,5 @@
 {
+  "This program is not allowed to use the network, so its server accepts no connections. Allow “Internet & Network” for it in Settings under Apps, then open it again.": "Dieses Programm darf das Netzwerk nicht verwenden, deshalb nimmt sein Server keine Verbindungen an. Öffne in den Einstellungen die Seite „Apps“, erlaube ihm dort „Internet & Netzwerk“ und starte es dann neu.",
   "Saved. Starting the server ...": "Gespeichert. Server wird gestartet ...",
   "FTP active on port": "FTP-Server aktiv auf Port",
   "VNC active on port": "VNC aktiv auf Port",
