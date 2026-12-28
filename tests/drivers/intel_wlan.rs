@@ -166,7 +166,12 @@ fn shared_cnvi_ids_reject_other_radios() {
     for device in [0x51f0, 0x51f1, 0x54f0, 0x7a70, 0x7af0] {
         let mut c = config(device);
         let id = candidate(device, |at| c[at as usize / 4]).unwrap();
-        assert!(identify(id, |at| if at == 0x28 { 0x370 } else { 0x10e000 }).is_err());
+        let radio = |rf| identify(id, |at| if at == 0x28 { 0x370 } else { rf });
+        assert_eq!(radio(0x10d000), Ok(Family::Ax211));
+        // SO with GF and concurrent dual-band is AX411, even when the
+        // subsystem is not one of the known Killer IDs.
+        assert!(radio(0x1010d000).is_err(), "CDB accepted on {device:04x}");
+        assert!(radio(0x10e000).is_err());
         c[11] = 0x16918086;
         assert!(candidate(device, |at| c[at as usize / 4]).is_err());
     }

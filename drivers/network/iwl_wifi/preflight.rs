@@ -218,8 +218,9 @@ pub(super) fn identify(candidate: Candidate, mut csr: impl FnMut(u32) -> u32) ->
         (Family::Ax201, 0x35, 0x10a) if rev & 15 == 1 && rf & (1 << 28) == 0 => {
             Ok(candidate.family)
         }
+        // SO-GF with CSR_HW_RFID_IS_CDB is AX411 (Linux v6.12 iwlwifi/pcie/drv.c).
+        (Family::Ax211, 0x37, 0x10d) if rf & (1 << 28) == 0 => Ok(candidate.family),
         (Family::Ax210, 0x42, 0x10d)
-        | (Family::Ax211, 0x37, 0x10d)
         | (Family::Ax200, 0x34, 0x10a)
         | (Family::Ac9260, 0x32, 0x105) => Ok(candidate.family),
         _ => Err("MAC or RF family mismatch"),
