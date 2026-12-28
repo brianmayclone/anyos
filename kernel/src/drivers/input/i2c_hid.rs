@@ -202,7 +202,8 @@ impl designware::Registers for Controller {
     }
 }
 
-/// Start addresses of all memory registers and bridge windows
+/// Start addresses of all memory registers and bridge windows, and the last
+/// page of each window
 fn used_addresses() -> Vec<u64> {
     let mut used = Vec::new();
     for d in pci::devices() {
@@ -217,7 +218,7 @@ fn used_addresses() -> Vec<u64> {
                         | if wide { u64::from(read(0x28)) << 32 } else { 0 };
                     let end = u64::from(window | 0xfffff)
                         | if wide { u64::from(read(0x2c)) << 32 } else { 0 };
-                    if base != 0 && base < end { used.push(base); }
+                    if base != 0 && base < end { used.extend([base, end & !4095]); }
                 }
                 2
             }
@@ -272,6 +273,12 @@ fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
             }
         };
         let mut controller = Controller(mapping, Some(lease), None);
+        // Nothing may answer there yet.
+        let now = unsafe { core::ptr::read_volatile((mapping.base() + 0xfc) as *const u32) };
+        if !matches!(now, 0 | u32::MAX) {
+            crate::serial_verbose_println!("I2C-HID: {:#x} is in use", address);
+            continue;
+        }
         match wake_core(&mut controller, id) {
             Ok(()) => {
                 crate::serial_verbose_println!("I2C-HID: assigned address {:#x}", address);

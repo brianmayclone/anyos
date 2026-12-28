@@ -59,6 +59,9 @@ struct Controller {
     /// The mouse says nothing any more after so many commands.
     mouse_commands: Option<usize>,
     refuses_questions: bool,
+    /// Any command for a port silences the keys for good, yet all is answered.
+    one_port: bool,
+    silenced: bool,
 }
 
 #[derive(Default)]
@@ -121,6 +124,8 @@ impl Controller {
             mouse_id: 3,
             mouse_commands: None,
             refuses_questions: false,
+            one_port: false,
+            silenced: false,
         }
     }
 
@@ -175,6 +180,7 @@ impl ps2::Io for Controller {
 
     fn write_command(&mut self, byte: u8) {
         assert!(!self.stuck && !self.disconnected);
+        self.silenced |= self.one_port && matches!(byte, 0xa7 | 0xa8 | 0xad | 0xae | 0xd4);
         match byte {
             0xad => {
                 self.keyboard_inhibited = true;
@@ -358,7 +364,8 @@ impl ps2::Io for Controller {
             }
             0xf0 => self.next_scan_set = true,
             0xed | 0xf3 => self.next_keyboard_setting = true,
-            0xf4 => self.scanning = true,
+            0xf4 => self.scanning = !self.silenced,
+            0xf2 => self.output.extend([(false, 0xab), (false, 0x41)]),
             _ => panic!("unexpected keyboard command {byte:#x}"),
         }
     }
@@ -516,6 +523,63 @@ fn firmware_keyboard_handoff_waits_for_delayed_bat() {
     assert!(devices.keyboard && io.scanning);
     assert_eq!(io.keyboard_commands, [0xff, 0xf4]);
     assert!(io.polls >= io.bat_delay);
+}
+
+/// The firmware has just used the keyboard and names no mouse port.
+fn one_port() -> Controller {
+    let mut io = Controller::new();
+    (io.config, io.keyboard_inhibited) = (0x65, false);
+    (io.mouse_present, io.aux_port_present, io.one_port) = (false, false, true);
+    // It still scans, but the model wants a quiet line for that question.
+    io.config |= 0x10;
+    io
+}
+
+#[test]
+fn keyboard_port_alone_gets_no_port_commands() {
+    // The usual ways get every answer, and still no key arrives.
+    for start in [ps2::probe as fn(&mut Controller, fn(&'static &'static str)) -> _, ps2::probe_translated_keyboard] {
+        let mut io = one_port();
+        assert!(start(&mut io, |_| {}).unwrap().keyboard);
+        assert!(!io.scanning);
+    }
+    let mut io = one_port();
+    let devices = ps2::probe_keyboard_port(&mut io, |_| {}).unwrap();
+    assert!(devices.keyboard && devices.mouse.is_none());
+    assert!(io.scanning && !io.silenced && io.output.is_empty());
+    assert_eq!(io.keyboard_commands, [0xf2, 0xf5, 0xed, 0, 0xf3, 0, 0xf4]);
+    // Interrupt and clock on, translated, the mouse port as it was
+    assert_eq!(io.config, 0x65);
+    assert_eq!(io.scan_set, 2);
+}
+
+#[test]
+fn the_choice_at_the_start_keeps_the_former_way() {
+    assert!(ps2::keyboard_port_first(true, false));
+    for (described, requested) in [(true, true), (false, true), (false, false)] {
+        assert!(!ps2::keyboard_port_first(described, requested));
+    }
+}
+
+#[test]
+fn keyboard_port_alone_leaves_the_other_ways_open() {
+    // No answer: the caller tries both ports, and that still works.
+    let mut io = one_port();
+    io.one_port = false;
+    io.lose_deactivate_ack = true;
+    assert!(ps2::probe_keyboard_port(&mut io, |_| {}).is_none());
+    io.lose_deactivate_ack = false;
+    assert!(ps2::probe(&mut io, |_| {}).unwrap().keyboard);
+    assert!(io.scanning);
+    for broken in [|io: &mut Controller| io.stuck = true, |io: &mut Controller| io.disconnected = true] {
+        let mut io = one_port();
+        broken(&mut io);
+        assert!(ps2::probe_keyboard_port(&mut io, |_| {}).is_none());
+    }
+    // Refused settings do not matter.
+    let mut io = one_port();
+    io.reject_leds = true;
+    assert!(ps2::probe_keyboard_port(&mut io, |_| {}).is_some() && io.scanning);
 }
 
 #[test]

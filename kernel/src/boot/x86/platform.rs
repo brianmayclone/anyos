@@ -280,14 +280,13 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
             // The firmware setup already delivers translated keys.
             // Leave both clocks and scanning untouched.
             Some(drivers::input::ps2::Devices { keyboard: true, mouse: None, pad: None, answers: [None; 2] })
-        } else if handoff {
-            serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX first)");
-            drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |stage| {
-                drivers::rsod::stage(stage);
-                serial_println!("[BOOT] {}", *stage);
-            })
         } else {
-            drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage)
+            start_controller(handoff, |stage| {
+                drivers::rsod::stage(stage);
+                if handoff {
+                    serial_println!("[BOOT] {}", *stage);
+                }
+            })
         };
         if devices.is_some() {
             let kind = if preserve { 1 } else if handoff { 2 } else { 3 };
@@ -340,8 +339,36 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
         unmask(12);
     }
     // A full IRQ chain can still use the timer-driven fallback.
-    drivers::input::legacy::request_late_enable(!preserve && (requested && uefi || dynamic) && detected.0);
+    drivers::input::legacy::request_late_enable(
+        !preserve && !PORT_ONLY.load(core::sync::atomic::Ordering::Relaxed)
+            && (requested && uefi || dynamic) && detected.0,
+    );
     drivers::input::legacy::service();
+}
+
+/// The keyboard was started without touching a mouse port.
+static PORT_ONLY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn start_controller(
+    handoff: bool,
+    mut stage: impl FnMut(&'static &'static str),
+) -> Option<drivers::input::ps2::Devices> {
+    use drivers::input::ps2;
+    let only = ps2::keyboard_port_first(
+        arch::x86::acpi_pm::keyboard_port_only(),
+        crate::boot::PROBE_PS2.load(core::sync::atomic::Ordering::Relaxed),
+    );
+    let devices = if only { ps2::probe_keyboard_port(&mut Ps2Io, &mut stage) } else { None };
+    PORT_ONLY.store(devices.is_some(), core::sync::atomic::Ordering::Relaxed);
+    if only {
+        crate::serial_verbose_println!("PS/2 port: no mouse port in the tables, keyboard {}",
+            if devices.is_some() { "started alone" } else { "refused, trying both ports" });
+    }
+    devices.or_else(|| if handoff {
+        ps2::probe_translated_keyboard(&mut Ps2Io, stage)
+    } else {
+        ps2::probe(&mut Ps2Io, stage)
+    })
 }
 
 /// How the start talked to the keyboard controller: 1 firmware setup left
@@ -370,11 +397,7 @@ pub(crate) fn wake_legacy_input() {
     ioapic::mask_irq(1);
     ioapic::mask_irq(12);
     drivers::input::legacy::release();
-    let devices = if kind == 2 {
-        drivers::input::ps2::probe_translated_keyboard(&mut Ps2Io, |_| {})
-    } else {
-        drivers::input::ps2::probe(&mut Ps2Io, |_| {})
-    };
+    let devices = start_controller(kind == 2, |_| {});
     let Some(devices) = devices else {
         serial_println!("[sleep] keyboard controller did not answer");
         return;

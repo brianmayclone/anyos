@@ -988,6 +988,10 @@ pub fn has_at_keyboard() -> bool {
     SUPPLIES.lock().at_keyboard
 }
 
+pub fn keyboard_port_only() -> bool {
+    SUPPLIES.lock().keyboard_port_only()
+}
+
 use core::sync::atomic::{AtomicBool, Ordering};
 static POWER_HINT: AtomicBool = AtomicBool::new(false);
 static POWER: Spinlock<Option<(u64, [u32; 5])>> = Spinlock::new(None);

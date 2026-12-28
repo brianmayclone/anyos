@@ -338,8 +338,13 @@ struct Battery {
     full: Value,
     unit: Value,
 }
+/// Many notebooks choose their I2C touchpad from a list of addresses and names.
+/// The last entry stands for "none" and names a mouse that does not exist.
+const NO_TOUCHPAD: &[u8] = b"\x0a\xff\x0a\xff\x0a\xff\x0dMSFT0003\0\x0c";
 pub struct Sources {
     pub at_keyboard: bool,
+    /// The tables name a PS/2 keyboard, a PS/2 mouse
+    named: [bool; 2],
     pub connectors: usb_c::Registry,
     fans: [Option<fan::Fan>; 16],
     batteries: [Option<Battery>; 8],
@@ -349,6 +354,7 @@ impl Sources {
     pub const fn new() -> Self {
         Self {
             at_keyboard: false,
+            named: [false; 2],
             connectors: usb_c::Registry::new(),
             fans: [None; 16],
             batteries: [None; 8],
@@ -362,6 +368,12 @@ impl Sources {
             || table.iter().fold(0u8, |a, b| a.wrapping_add(*b)) != 0
         {
             return;
+        }
+        for (named, class) in self.named.iter_mut().zip([0x03, 0x0f]) {
+            let text = [b'P', b'N', b'P', b'0', if class == 3 { b'3' } else { b'F' }];
+            *named |= table.windows(3).enumerate().any(|(i, w)| {
+                w == [0x41, 0xd0, class] && !table[..i].ends_with(NO_TOUCHPAD)
+            }) || table.windows(5).any(|w| w == text);
         }
         self.connectors.discover(&table[36..], 0);
         self.walk(&table[36..], &[], 0);
@@ -435,6 +447,10 @@ impl Sources {
             }
             self.walk(body, parent, depth + 1);
         }
+    }
+    /// The firmware has a PS/2 keyboard, but knows of no PS/2 mouse at all.
+    pub fn keyboard_port_only(&self) -> bool {
+        self.named == [true, false]
     }
     pub fn fans(&self, out: &mut [u32; 16], mut read: impl FnMut(u8) -> Option<u8>) -> usize {
         let mut count = 0;
