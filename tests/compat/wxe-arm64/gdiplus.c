@@ -92,7 +92,7 @@ static void roundtrip(void *image) {
     static _Alignas(8) unsigned char codecs[1024];
     uint16_t dir[260], name[260];
     U count = 0, bytes = 0;
-    CHECK(119, !GdipGetImageEncodersSize(&count, &bytes) && count == 2 && bytes >= 104 * count && bytes <= sizeof codecs);
+    CHECK(119, !GdipGetImageEncodersSize(&count, &bytes) && count == 3 && bytes >= 104 * count && bytes <= sizeof codecs);
     CHECK(120, !GdipGetImageEncoders(count, bytes, codecs));
     U len = GetTempPathW(260, dir);
     CHECK(121, len && len < 260);
@@ -102,9 +102,21 @@ static void roundtrip(void *image) {
         CHECK(122, GetTempFileNameW(dir, L"gdi", 0, name));
         CHECK(123 + i * 5, !GdipSaveImageToFile(image, name, codecs + 104 * i, 0));
         CHECK(124 + i * 5, !GdipLoadImageFromFile(name, &loaded) && loaded);
+        U format[4] = {0};
+        CHECK(177, !GdipGetImageRawFormat(loaded, format));
+        CHECK(178, format[0] == (i == 0 ? 0xb96b3cab : i == 1 ? 0xb96b3cae : 0xb96b3caf));
         for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x)
-                CHECK(125 + i * 5, !GdipBitmapGetPixel(loaded, x, y, &color) && color == pixels[y][x]);
+            for (int x = 0; x < W; ++x) {
+                CHECK(179, !GdipBitmapGetPixel(loaded, x, y, &color));
+                if (i != 1) CHECK(180, color == pixels[y][x]);
+                else {
+                    CHECK(181, (color >> 24) == 255);
+                    for (int shift = 0; shift < 24; shift += 8) {
+                        int diff = (int)((color >> shift) & 255) - (int)((pixels[y][x] >> shift) & 255);
+                        CHECK(182, diff >= -24 && diff <= 24);
+                    }
+                }
+            }
         CHECK(126 + i * 5, !GdipDisposeImage(loaded));
         CHECK(127 + i * 5, DeleteFileW(name));
     }

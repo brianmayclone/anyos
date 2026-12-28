@@ -21,7 +21,11 @@ typedef struct {
 } Codec;
 _Static_assert(sizeof(Codec) == (sizeof(void *) == 4 ? 76 : 104), "ImageCodecInfo ABI");
 typedef struct {
+#ifdef WXE_JPEG
+    u16 name[16], description[5], extensions[20], mime[11];
+#else
     u16 name[16], description[4], extensions[20], mime[10];
+#endif
     u8 signature[8], mask[8];
 } Text;
 typedef struct {
@@ -70,9 +74,15 @@ static int save_bmp(void *stream, const Bitmap *b) {
 static int save_png(void *stream, const Bitmap *b) {
     return wxe_save_png(stream, b->pixels, b->width, b->height, b->pitch, b->rgb);
 }
+#ifdef WXE_JPEG
+#include "../../arm64/jpeg_save.h"
+#endif
 // Windows lists BMP first and PNG last.
 static const Format formats[] = {
     {0, 0xab, 2, {L"Built-in BMP", L"BMP", L"*.BMP;*.DIB;*.RLE", L"image/bmp", "BM", {255, 255}}, save_bmp},
+#ifdef WXE_JPEG
+    {1, 0xae, 3, {L"Built-in JPEG", L"JPEG", L"*.JPG;*.JPEG;*.JPE", L"image/jpeg", {255,216,255}, {255,255,255}}, save_jpeg},
+#endif
     {6, 0xaf, 8, {L"Built-in PNG", L"PNG", L"*.PNG", L"image/png", {137, 80, 78, 71, 13, 10, 26, 10},
                   {255, 255, 255, 255, 255, 255, 255, 255}}, save_png},
 };

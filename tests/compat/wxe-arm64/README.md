@@ -65,7 +65,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
 | wxe-dialog.exe | Modal and modeless dialogs, resource IDs, ANSI and Unicode text, Enter and Escape |
-| wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text, BMP and PNG round trips, JPEG loading, metafiles and shutdown |
+| wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text, BMP, PNG and JPEG round trips, metafiles and shutdown |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
 | wxe-window.exe | Class registration, class names, ancestry, control state, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
@@ -179,9 +179,9 @@ file. Interactive font editing remains untested.
 The GDI+ probe compares every pixel of a filled rectangle and a line,
 including the untouched row padding. Text rendering must put ink near
 the origin and leave the right side unchanged. The DLL shares GDI32
-handles and uses the in-memory renderer. The probe enumerates both encoders,
+handles and uses the in-memory renderer. The probe enumerates all three encoders,
 saves to temporary files, loads each image by signature and checks every
-ARGB pixel against the original. It records a rectangle in EMF, EMF+ Only
+ARGB pixel against the original, allowing a channel error of 24 for JPEG. It records a rectangle in EMF, EMF+ Only
 and EMF+ Dual, verifies all three headers and replays the GDI records of
 EMF and Dual into a DIB. It checks pixels inside and outside the rectangle.
 For EMF+ Only it uses GdipDrawImageRectI and verifies the red fill and an
@@ -196,7 +196,9 @@ with the same offline Rust toolchain as the math library. The probe loads
 a baseline YCbCr image and a progressive grayscale image by signature,
 checks the JPEG format GUID prefix and all 64 pixels of each, and rejects
 a truncated header. The adapter limits output to 16,777,216 pixels and
-scratch space to 128 MiB. Saving still supports BMP and PNG only.
+scratch space to 128 MiB. The JPEG writer produces baseline JFIF with
+4:4:4 sampling and fixed quantization. It discards alpha. Custom encoder
+parameters such as quality are unsupported.
 
 The math probe runs the numeric checks in windows_ucrt_numbers.h and
 the path checks in windows_ucrt_strings.h. It imports functions directly
