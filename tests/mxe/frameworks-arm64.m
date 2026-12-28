@@ -323,6 +323,12 @@ static int toolbarClose(void) {
 @end
 
 @implementation NotesDocument
+- (void)makeWindowControllers {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 350, 190)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    window.title = self.displayName;
+    [self addWindowController:[[NSWindowController alloc] initWithWindow:window]];
+}
 - (NSData *)dataOfType:(NSString *)type error:(NSError **)error {
     return [self.text dataUsingEncoding:NSUTF8StringEncoding];
 }
@@ -337,6 +343,61 @@ static int toolbarClose(void) {
 - (void)undo:(id)sender { [self.undoManager undo]; }
 - (void)redo:(id)sender { [self.undoManager redo]; }
 @end
+
+static void answerPrompt(BOOL interactive, BOOL save) {
+    if (interactive) {
+        puts(save ? "prompt save" : "prompt cancel");
+        fflush(stdout);
+        return;
+    }
+    NSTimer *timer = [NSTimer timerWithTimeInterval:.05 repeats:NO block:^(NSTimer *timer) {
+        [NSApp stopModalWithCode:save ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+}
+
+static int documentWindow(BOOL interactive) {
+    [NSApplication sharedApplication];
+    char path[] = "/tmp/mxe-window-XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) return 100;
+    close(fd);
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    NSString *type = @"public.plain-text";
+    NotesDocument *doc = [[NotesDocument alloc] initWithType:type error:NULL];
+    doc.fileURL = url;
+    doc.text = @"original";
+    if (![doc writeToURL:url ofType:type error:NULL]) return 101;
+    NSDocumentController *manager = NSDocumentController.sharedDocumentController;
+    [manager addDocument:doc];
+    [doc makeWindowControllers];
+    [doc showWindows];
+    NSWindowController *controller = doc.windowControllers.firstObject;
+    NSWindow *window = controller.window;
+    if (controller.document != doc || !window.visible) return 102;
+    doc.text = @"edited";
+    [doc updateChangeCount:NSChangeDone];
+    answerPrompt(interactive, NO);
+    [window performClose:nil];
+    if (!window.visible || !doc.documentEdited || [manager documentForURL:url] != doc) return 103;
+    NotesDocument *disk = [[NotesDocument alloc] initWithContentsOfURL:url ofType:type error:NULL];
+    if (![disk.text isEqual:@"original"]) return 104;
+    answerPrompt(interactive, YES);
+    [window performClose:nil];
+    if (window.visible || doc.documentEdited || controller.document || doc.windowControllers.count ||
+        manager.documents.count) return 105;
+    NotesDocument *again = [[NotesDocument alloc] initWithContentsOfURL:url ofType:type error:NULL];
+    unlink(path);
+    if (![again.text isEqual:@"edited"] || again.documentEdited) return 106;
+    [manager addDocument:again];
+    [again makeWindowControllers];
+    [again showWindows];
+    NSWindow *second = again.windowControllers.firstObject.window;
+    if (!second.visible || second == window) return 107;
+    [second performClose:nil];
+    if (second.visible || manager.documents.count) return 108;
+    return 0;
+}
 
 static NSEvent *shortcut(NSEventModifierFlags flags) {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
@@ -435,6 +496,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "drag")) result = split(YES);
         if (!strcmp(argv[1], "toolbar-close")) result = toolbarClose();
         if (!strcmp(argv[1], "document")) result = document();
+        if (!strcmp(argv[1], "doc-window")) result = documentWindow(NO);
+        if (!strcmp(argv[1], "doc-prompt")) result = documentWindow(YES);
         if (!strcmp(argv[1], "audio")) result = audio();
         if (!result) printf("PASS %s\n", argv[1]);
         return result;

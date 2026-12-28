@@ -25,7 +25,7 @@ import libraries
 
 
 SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m"}
-CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "audio", *SUITES)
+CASES = ("gcd", "session", "panel", "tables", "split", "toolbar-close", "document", "doc-window", "audio", *SUITES)
 
 
 def build(root, work, output, cases, *, source="frameworks-arm64.m"):
@@ -81,6 +81,16 @@ def desktop(guest):
             if not owner or not re.search(rb"first_present tid=" + owner[1] + rb" win=\d+ size=430x170\b", data):
                 raise RuntimeError("no table window presented by this MXE process")
         print(f"PASS guest {name}", flush=True)
+
+    guest.enter("mxe run /probe doc-prompt")
+    for marker, key in ((b"prompt cancel", "esc"), (b"prompt save", "ret")):
+        guest.wait(marker, 30)
+        time.sleep(.8)
+        guest.key(key)
+    if b"PASS doc-prompt" not in guest.wait(guest.done, 30):
+        raise RuntimeError("document save and reopen did not finish")
+    print("PASS guest document prompts and reopen", flush=True)
+    time.sleep(.8)
 
     guest.enter("mxe run /probe picker")
     guest.wait(rb"first_present tid=\d+ win=\d+ size=784x494\b", 30)

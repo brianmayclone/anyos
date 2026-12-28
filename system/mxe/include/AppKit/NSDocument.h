@@ -1,6 +1,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 
+@class NSWindowController;
 NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSUInteger, NSDocumentChangeType) {
     NSChangeDone = 0, NSChangeUndone = 1, NSChangeCleared = 2,
@@ -22,6 +23,12 @@ typedef NS_ENUM(NSUInteger, NSDocumentChangeType) {
 - (BOOL)readFromURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error;
 - (BOOL)writeToURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error;
 - (void)updateChangeCount:(NSDocumentChangeType)change;
+@property (readonly, copy) NSArray<NSWindowController *> *windowControllers;
+- (void)makeWindowControllers;
+- (void)addWindowController:(NSWindowController *)controller;
+- (void)removeWindowController:(NSWindowController *)controller;
+- (void)showWindows;
+- (BOOL)canCloseDocument;
 - (void)close;
 @end
 NS_ASSUME_NONNULL_END
