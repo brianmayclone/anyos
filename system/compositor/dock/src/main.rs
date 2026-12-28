@@ -1342,7 +1342,7 @@ fn track_window(app_tid: u32, animate: bool) {
     );
 
     if bin_path == "/System/bin/wxeui" {
-        name = String::from("WXE");
+        name = identity::windows_program(&records, app_tid).unwrap_or_else(|| String::from("WXE"));
     }
     let icon_path = if bin_path == "/System/bin/wxeui" {
         String::from("/System/media/icons/program.ico")

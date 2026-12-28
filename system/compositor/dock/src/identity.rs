@@ -74,6 +74,15 @@ pub fn owner(records: &[u8], tid: u32) -> Option<(String, Option<LinuxLaunch>)> 
     Some((name.into(), Some(launch)))
 }
 
+/// Name of the Windows program whose windows this host shows, for programs
+/// that were not started from the desktop: their file without its ending.
+pub fn windows_program(records: &[u8], host: u32) -> Option<String> {
+    let find = |tid| records.chunks_exact(RECORD_SIZE).map(Process).find(|p| p.tid() == tid);
+    let program = find(find(host)?.parent())?;
+    let (stem, ending) = program.name().rsplit_once('.')?;
+    (!stem.is_empty() && ending.eq_ignore_ascii_case("exe")).then(|| stem.into())
+}
+
 /// Whether the parent of a window host is this program. Names are cut off.
 pub fn hosted_by(records: &[u8], host: u32, file: &str) -> bool {
     let find = |tid| records.chunks_exact(RECORD_SIZE).map(Process).find(|p| p.tid() == tid);
@@ -184,6 +193,18 @@ mod tests {
         assert_eq!(launch.score("/Applications/Bash.app", "lxe_desktop=bash.desktop"), 0);
         threads.push(record(16, 11, "other"));
         assert!(owner(&threads.concat(), 10).unwrap().1.unwrap().program.is_empty());
+    }
+
+    #[test]
+    fn a_windows_program_has_the_name_of_its_file() {
+        let data = [
+            record(20, 2, "wxe"), record(21, 20, "WINWORD.EXE"), record(22, 21, "wxeui"),
+            record(23, 20, "wxeui"), record(24, 2, ".exe"), record(25, 24, "wxeui"),
+        ].concat();
+        assert_eq!(windows_program(&data, 22).as_deref(), Some("WINWORD"));
+        assert_eq!(windows_program(&data, 23), None);
+        assert_eq!(windows_program(&data, 25), None);
+        assert_eq!(windows_program(&data, 99), None);
     }
 
     #[test]
