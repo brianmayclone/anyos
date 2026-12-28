@@ -416,3 +416,13 @@ index c4cadf4..28c3325 100644
  // Memory allocation routines to be defined externally.
  // This allows to use jemalloc for emulation while using the normal allocator
  // for host tools without building FEXCore twice.
+--- a/FEXCore/Source/Interface/IR/IR.json
++++ b/FEXCore/Source/Interface/IR/IR.json
+@@ -570,6 +570,7 @@
+       "FPR = LoadMemX87SVEOptPredicate OpSize:#RegisterSize, OpSize:#ElementSize, GPR:$Addr": {
+         "Desc": [ "Loads a value to memory using SVE predicate mask that's designed",
+                   "specifically for use in the X87 SVE Ldst optimization." ],
++        "HasSideEffects": true,
+         "DestSize": "RegisterSize",
+         "ElementSize": "ElementSize"
+       },

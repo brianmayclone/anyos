@@ -7,7 +7,8 @@ typedef unsigned long long u64;
 enum { CALCULATE, CALLS, TRAP, REPAIR, ODD, CHANGE, SEGMENT, WRITE, READ, STREAM, WATCH, COUNT, WRONG, PART /* and the number of the part */ };
 enum { UNALIGNED = 7, PARTS = 9 };
 /* What WRONG does with the page at hole. */
-enum { JUMP, LOAD, STORE, LOAD80, STORE80, COPY_FROM, COPY_TO, FILL, SAVE, LOAD16, LOCKED, ACROSS, WRONGS };
+enum { JUMP, LOAD, STORE, LOAD80, STORE80, COPY_FROM, COPY_TO, FILL, SAVE, LOAD16, LOCKED, ACROSS,
+    /* loads whose result nobody uses */ TEST_IT, COMPARE, FORGET, FORGET16, FORGET80, PROBE, WRONGS };
 enum { CALL_EXIT = 100, CALL_ADD, CALL_FORGET };
 enum { CELLS = 1 << 16 };
 

@@ -689,8 +689,8 @@ that end with a conditional jump, and continues with the same result.
 * The question whether to stop costs no measurable time.
 * On processors without LSE a compare and exchange that finds another value
   does not write. x86 always writes, so there it also fails on a read-only page.
-* A load whose result nobody uses may be left out, for example `FLD` of an 80
-  bit number followed by `FSTP ST(0)`. Then it does not fail either.
+* A load whose result nobody uses still happens, so that programs can touch
+  the pages of their stack. FEX left out those of 80 bits with SVE.
 * `LDAPUR` waits like `LDAR` on several Cortex cores (ARM erratum 3877900),
   which FEX only knows by the identity of the core. A virtual machine may
   hide that, so libx86run always uses `LDAPR`.

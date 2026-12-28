@@ -216,7 +216,8 @@ static void disturbed(const char *name, int stop) {
 /* Faults of the program stay its own, also where the translator reads or
  * writes for it. */
 static void wrong_access(int what, int access, uint64_t address, uint64_t expected, uint32_t error) {
-    static const char *const names[] = {"jump", "load", "store", "80 bit load", "80 bit store", "copy from", "copy to", "fill", "fxsave", "16 byte load", "cmpxchg8b", "locked across pages"};
+    static const char *const names[] = {"jump", "load", "store", "80 bit load", "80 bit store", "copy from", "copy to", "fill", "fxsave", "16 byte load", "cmpxchg8b", "locked across pages",
+        "test", "compare", "forgotten load", "forgotten 16 byte load", "forgotten 80 bit load", "probe"};
     memset(task, 0, sizeof *task);
     task->rounds = what, task->hole = address;
     uint32_t *before = mmap((void *)(uintptr_t)(HOLE - 4096), 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
@@ -245,7 +246,7 @@ static void wrong_access(int what, int access, uint64_t address, uint64_t expect
 
 static void wrong_accesses(void) {
     for (int what = JUMP; what < WRONGS; what++) {
-        int writes = what == STORE || what == STORE80 || what == COPY_TO || what == FILL || what == SAVE || what >= LOCKED;
+        int writes = what == STORE || what == STORE80 || what == COPY_TO || what == FILL || what == SAVE || what == LOCKED || what == ACROSS;
         uint32_t error = what == JUMP ? 0x14 : writes ? 6 : 4;
         wrong_access(what, -1, HOLE, HOLE, error);
         wrong_access(what, PROT_NONE, HOLE, HOLE, error);

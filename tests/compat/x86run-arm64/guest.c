@@ -67,6 +67,17 @@ static void wrong(struct task *t) {
     case SAVE: __asm__ volatile("fxsave (%0)" :: "r"(hole) : "memory"); break;
     case LOAD16: __asm__ volatile("movaps (%0), %%xmm0" :: "r"(hole) : "xmm0"); break;
     case ACROSS: __asm__ volatile("lock; addl $1, (%0)" :: "r"((u8 *)hole - 2) : "memory"); break;
+    case TEST_IT: __asm__ volatile("test %%eax, (%0); xor %%eax, %%eax" :: "r"(hole) : "eax"); break;
+    case COMPARE: __asm__ volatile("cmp %%ecx, (%0); xor %%eax, %%eax" :: "r"(hole) : "eax"); break;
+    case FORGET: __asm__ volatile("mov (%0), %%eax; mov $1, %%eax" :: "r"(hole) : "eax"); break;
+    case FORGET16: __asm__ volatile("movaps (%0), %%xmm0; xorps %%xmm0, %%xmm0" :: "r"(hole) : "xmm0"); break;
+    case FORGET80: __asm__ volatile("fldt (%0); fstp %%st(0)" :: "r"(hole)); break;
+    case PROBE: /* like programs for Windows touch each page of a large frame */
+        hole = (u8 *)hole - 4096;
+        __asm__ volatile("1: test %%eax, (%0); add $4096, %0; dec %1; jnz 1b" : "+r"(hole), "+r"(value) :: "cc");
+        value = 2;
+        __asm__ volatile("1: test %%eax, (%0); add $4096, %0; dec %1; jnz 1b" : "+r"(hole), "+r"(value) :: "cc");
+        break;
     case LOCKED: __asm__ volatile("lock; cmpxchg8b (%1)" : "+A"(nothing) : "r"(hole) : "memory"); break;
     }
 }
