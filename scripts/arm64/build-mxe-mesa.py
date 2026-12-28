@@ -90,7 +90,7 @@ def flags(work):
             raise SystemExit(f"missing {path}")
         if not (kernel / path.name).is_symlink():
             (kernel / path.name).symlink_to(path)
-    c = [f"--target={TRIPLE}", "-nostdlibinc", "-isystem", str(work / "musl/usr/include/aarch64-linux-musl"),
+    c = [f"-ffile-prefix-map={Path.home()}=/src", f"--target={TRIPLE}", "-nostdlibinc", "-isystem", str(work / "musl/usr/include/aarch64-linux-musl"),
          "-isystem", str(kernel)]
     cpp = [ENDLESS, "-nostdinc++", "-isystem", str(config), "-isystem", str(RUNTIMES / "libcxx/include"),
            "-isystem", str(RUNTIMES / "libcxxabi/include"), *c]
@@ -297,7 +297,8 @@ def metal_host(output, runtime, mesa, work, lib, builtins, objects, unwind, clan
     target = "aarch64-unknown-linux-musl"
     # The Rust toolchain may only have its host std. Keep all target search
     # paths local and let lld resolve the mutually dependent static archives.
-    flags = ["-Clink-self-contained=no", f"-Clinker={CLANG}", "-Ctarget-feature=+crt-static",
+    flags = [f"--remap-path-prefix={Path.home()}=/src",
+             "-Clink-self-contained=no", f"-Clinker={CLANG}", "-Ctarget-feature=+crt-static",
              "-Crelocation-model=static", "-Cstrip=debuginfo", f"-Lnative={lib}", f"-Lnative={work}"]
     flags += [f"-Clink-arg={a}" for a in ("--target=aarch64-linux-musl", "-fuse-ld=lld",
               "-nostdlib", "-static", "-Wl,--threads=3,--eh-frame-hdr", lib / "crt1.o",

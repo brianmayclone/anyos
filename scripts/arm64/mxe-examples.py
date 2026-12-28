@@ -9,6 +9,7 @@ the desktop connection provided by anyOS.
 import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -22,12 +23,13 @@ import libraries
 def build(root, out, work, metal):
     builder = libraries.Builder(repo / "third_party/llvm-runtimes", work, root, jobs=1)
     (work / "CoreFoundation").symlink_to(builder.cf / "include", target_is_directory=True)
-    flags = [*builder.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
+    system = [*builder.system, f"-ffile-prefix-map={Path.home()}=/src"]
+    flags = [*system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", work,
              "-fobjc-runtime=macosx-11", "-fobjc-arc", "-fblocks", "-fconstant-cfstrings"]
     frameworks = root / "System/Library/Frameworks"
     out.mkdir(parents=True, exist_ok=True)
     with builder.pool:
-        pages = builder.objects("examples", [repo / "tests/mxe/pages-arm64.c"], builder.system)
+        pages = builder.objects("examples", [repo / "tests/mxe/pages-arm64.c"], system)
         libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
                       "11.0", "11.0", "-syslibroot", root, *pages, builder.libsystem(pages),
                       "-o", out / "pages-arm64")
@@ -40,7 +42,9 @@ def build(root, out, work, metal):
                          ("metal", ["Metal", "CoreVideo", "Foundation", "CoreFoundation"]),
                          ("metal-layer-arm64", ["Metal", "QuartzCore", "IOSurface", "AppKit", "Foundation"])]
             bitcode = work / "shaders.bc"
-            libraries.run("llvm-as", repo / "tests/mxe/metal/shaders.ll", "-o", bitcode)
+            # llvm-as records its input filename in the generated bitcode.
+            subprocess.run(["llvm-as", "tests/mxe/metal/shaders.ll", "-o", bitcode.resolve()],
+                           cwd=repo, check=True)
             libraries.run(sys.executable, "-B", repo / "tests/mxe/metal/library.py", bitcode, out / "demo.metallib")
         for name, uses in examples:
             source = repo / "tests/mxe" / f"{name}.m"
