@@ -354,10 +354,14 @@ static int panelInput(void) {
     return 0;
 }
 
-@interface PaneActions : NSObject
-@property NSInteger steps;
+@interface PaneActions : NSObject <NSSplitViewDelegate>
+@property NSInteger steps, constraints;
 @end
 @implementation PaneActions
+- (CGFloat)splitView:(NSSplitView *)split constrainMaxCoordinate:(CGFloat)limit ofSubviewAt:(NSInteger)index {
+    self.constraints++;
+    return MIN(limit, 220);
+}
 - (void)first:(id)sender { self.steps = self.steps == 0 ? 1 : -1; }
 - (void)second:(id)sender { self.steps = self.steps == 1 ? 2 : -1; }
 @end
@@ -387,6 +391,7 @@ static int paneInput(void) {
     [split adjustSubviews];
 
     PaneActions *actions = [PaneActions new];
+    split.delegate = actions;
     NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pane"];
     [bar addItemWithTitle:@"Pane" action:NULL keyEquivalent:@""].submenu = menu;
@@ -394,6 +399,8 @@ static int paneInput(void) {
     NSMenuItem *previous = [menu addItemWithTitle:@"Previous" action:@selector(second:) keyEquivalent:@"k"];
     previous.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     previous.target = actions;
+    menu.autoenablesItems = NO;
+    previous.enabled = NO;
     NSApp.mainMenu = bar;
 
     NSRect screen = NSScreen.mainScreen.frame;
@@ -404,12 +411,16 @@ static int paneInput(void) {
     if (!awaitInput("panes ready", ^BOOL{ return [outline isItemExpanded:root] && outline.numberOfRows == 5; })) return 140;
     if (!awaitInput("panes expanded", ^BOOL{ return outline.selectedRow == 1; })) return 141;
     if (![[outline itemAtRow:outline.selectedRow] isEqual:@"Granite"]) return 142;
-    if (!awaitInput("panes selected", ^BOOL{ return ![outline isItemExpanded:root] && outline.numberOfRows == 2; })) return 143;
+    if (!awaitInput("panes selected", ^BOOL{ return outline.selectedRow == 2; })) return 149;
+    id child = [outline itemAtRow:outline.selectedRow];
+    if (![child isEqual:@"Basalt"] || [outline parentForItem:child] != root) return 150;
+    if (!awaitInput("panes keyboard", ^BOOL{ return ![outline isItemExpanded:root] && outline.numberOfRows == 2; })) return 143;
     if (NSWidth(left.frame) != 177 || NSWidth(right.frame) != 177) return 144;
-    if (!awaitInput("panes collapsed", ^BOOL{ return NSWidth(left.frame) > 225; })) return 145;
+    if (!awaitInput("panes collapsed", ^BOOL{ return actions.constraints > 0 && NSWidth(left.frame) == 220; })) return 145;
     if (NSMinX(right.frame) != NSMaxX(left.frame) + split.dividerThickness ||
-        NSMaxX(right.frame) != NSWidth(split.bounds) || NSWidth(right.frame) >= 177) return 146;
+        NSMaxX(right.frame) != NSWidth(split.bounds) || NSWidth(right.frame) != 134) return 146;
     if (!awaitInput("panes resized", ^BOOL{ return actions.steps == 1; })) return 147;
+    previous.enabled = YES;
     if (!awaitInput("panes command", ^BOOL{ return actions.steps == 2; })) return 148;
     [window close];
     return 0;
@@ -526,22 +537,23 @@ static int tables(void) {
 @end
 
 // The destination only accepts the source in this process. No general pasteboard.
-static int windowInput(void) {
+static int windowInput(BOOL sameWindow) {
     [NSApplication sharedApplication];
     NSRect frame = NSMakeRect(0, 0, 280, 240);
-    NSWindow *source = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+    NSRect sourceFrame = sameWindow ? NSMakeRect(0, 0, 600, 240) : frame;
+    NSWindow *source = [[NSWindow alloc] initWithContentRect:sourceFrame styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
-    NSWindow *destination = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+    NSWindow *destination = sameWindow ? source : [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
     source.releasedWhenClosed = destination.releasedWhenClosed = NO;
     source.title = @"Samples";
-    destination.title = @"Collection";
+    if (!sameWindow) destination.title = @"Collection";
     SampleSource *sample = [[SampleSource alloc] initWithFrame:NSMakeRect(0, 0, 280, 200)];
     [source.contentView addSubview:sample];
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"SampleTools"];
     toolbar.delegate = sample;
     source.toolbar = toolbar;
-    NSTabView *tabs = [[NSTabView alloc] initWithFrame:frame];
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSOffsetRect(frame, sameWindow ? 320 : 0, 0)];
     NSTabViewItem *overview = [[NSTabViewItem alloc] initWithIdentifier:@"overview"];
     overview.label = @"Overview";
     overview.view = [[NSView alloc] initWithFrame:tabs.contentRect];
@@ -556,22 +568,25 @@ static int windowInput(void) {
     [destination.contentView addSubview:tabs];
     NSRect screen = NSScreen.mainScreen.frame;
     [source setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 300, NSMidY(screen) + 148)];
-    [destination setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) + 20, NSMidY(screen) + 148)];
-    [destination makeKeyAndOrderFront:nil];
+    if (!sameWindow) {
+        [destination setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) + 20, NSMidY(screen) + 148)];
+        [destination makeKeyAndOrderFront:nil];
+    }
     [source makeKeyAndOrderFront:nil];
-    [destination display];
+    if (!sameWindow) [destination display];
     [source display];
     if (!source.visible || !destination.visible || tabs.selectedTabViewItem != overview ||
-        source.windowNumber == destination.windowNumber || !toolbar.visible || target.window) return 160;
+        (source.windowNumber == destination.windowNumber) != sameWindow || !toolbar.visible || target.window) return 160;
     if (!awaitInput("windows ready", ^BOOL{ return sample.actions == 1; })) return 161;
     if (!awaitInput("toolbar clicked", ^BOOL{ return tabs.selectedTabViewItem == inbox && destination.keyWindow; })) return 162;
     if (target.window != destination || overview.view.window) return 163;
     if (!awaitInput("inbox opened", ^BOOL{ return sample.finished && target.drops == 1; })) return 164;
     if (sample.operation != NSDragOperationCopy || sample.actions != 1) return 165;
-    [source close];
-    if (source.visible || !destination.visible) return 166;
-    if (!awaitInput("source closed", ^BOOL{ return tabs.selectedTabViewItem == overview && destination.keyWindow; })) return 167;
+    if (!sameWindow) [source close];
+    if (source.visible != sameWindow || !destination.visible) return 166;
+    if (!awaitInput(sameWindow ? "local drop complete" : "source closed", ^BOOL{ return tabs.selectedTabViewItem == overview && destination.keyWindow; })) return 167;
     if (target.window || overview.view.window != destination) return 168;
+    if (sameWindow && !awaitInput("overview restored", ^BOOL{ return sample.actions == 2; })) return 169;
     [destination close];
     return 0;
 }
@@ -964,7 +979,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
         if (!strcmp(argv[1], "resize-input")) result = resizeInput();
         if (!strcmp(argv[1], "panel-input")) result = panelInput();
-        if (!strcmp(argv[1], "window-input")) result = windowInput();
+        if (!strcmp(argv[1], "window-input")) result = windowInput(NO);
+        if (!strcmp(argv[1], "tab-drop")) result = windowInput(YES);
         if (!strcmp(argv[1], "sort-input")) result = sortInput();
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
