@@ -1055,6 +1055,33 @@ mod fingers {
     }
 
     #[test]
+    fn palm_cancels_tap_until_contact_ends() {
+        for width in [4, 0, 1] {
+            let mut b = Bench::new();
+            b.touch(3000, 3000, width, false);
+            b.touch(3000, 3000, 13, false);
+            // The edge of the palm can look like a finger before lift.
+            b.touch(3000, 3000, 4, false);
+            b.touch(3900, 2000, 4, false);
+            b.lift();
+            assert_eq!(b.taken(), (0, 0, 0, vec![0]));
+            b.touch(3000, 3000, 4, false);
+            b.lift();
+            assert_eq!(b.taken().3, [0, 1, 0]);
+        }
+    }
+
+    #[test]
+    fn palm_does_not_swallow_physical_buttons_or_stick_motion() {
+        let mut b = Bench::new();
+        b.touch(3000, 3000, 15, true);
+        b.send([0x84, 0x08, 0, 0xc4, 5, 3]);
+        b.touch(3000, 3000, 4, false);
+        b.lift();
+        assert_eq!(b.taken(), (5, -3, 0, vec![1, 0]));
+    }
+
+    #[test]
     fn stick_and_its_buttons() {
         let mut b = Bench::new();
         // 5 to the right and 3 up, as a mouse says it

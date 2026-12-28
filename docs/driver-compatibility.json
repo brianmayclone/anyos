@@ -4895,6 +4895,32 @@
     "firmware": ""
   },
   {
+    "id": "input.ps2-synaptics",
+    "name": "Synaptics PS/2 touchpad (optional)",
+    "category": "input",
+    "bus": "ps2",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "Synaptics PS/2 absolute mode with finger width"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Testing builds with ANYOS_PS2_SYNAPTICS only, disabled by default. Requires a Synaptics identity reply and width reporting. The host model checks taps, scrolling, physical buttons and stick input. A palm cancels a tap and suppresses finger motion until pressure drops. No notebook verification (#2034).",
+    "source": "drivers/input/synaptics.rs",
+    "evidence": [
+      "tests/drivers/ps2.rs",
+      "cmake/KernelBoot.cmake"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "input.i2c_hid",
     "name": "HID over I²C",
     "category": "input",
