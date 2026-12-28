@@ -4,7 +4,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-- **The menus of translated Windows programs are complete.** In Notepad++ in German, for example, each menu had only its own title in it.
+- **The menus of translated Windows programs are complete.** In Notepad++ in German, for example, each menu had only its own title in it, and the commands stayed English. Ticks and greyed-out commands in submenus are shown too.
 - vi no longer loses what is typed right after Escape, such as `:wq`.
 - **The setup of Git for Windows works.** The installed `git` creates repositories and commits files. Git Bash does not start yet.
 - **32-bit Windows programs can place and turn off text input** with an input method, as 64-bit programs could before.

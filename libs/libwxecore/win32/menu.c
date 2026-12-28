@@ -133,10 +133,32 @@ void wxe_init_system_menu(uintptr_t menu, u32 style) {
     leave_tree();
 }
 
-static Entry **find_item(Menu *m, u32 id, int by_position) {
+static Entry **own_item(Menu *m, u32 id, int by_position) {
     Entry **p = &m->items;
     while (*p && !(by_position ? id-- == 0 : (*p)->id == id)) p = &(*p)->next;
     return p;
+}
+// The number of a command is also looked for in the submenus. *owner becomes
+// the menu that holds the item. A title with a submenu only counts if no
+// command has the number.
+static Entry **find_command(Menu **owner, u32 id) {
+    Menu *m = *owner;
+    Entry **title = NULL, **p = &m->items;
+    for (; *p; p = &(*p)->next) {
+        if ((*p)->submenu) {
+            Menu *child = &menus[(*p)->submenu & 255];
+            Entry **found = find_command(&child, id);
+            if (*found) {
+                *owner = child;
+                return found;
+            }
+            if ((*p)->id == id && !title) title = p;
+        } else if ((*p)->id == id) return p;
+    }
+    return title ? title : p;
+}
+static Entry **find_item(Menu **owner, u32 id, int by_position) {
+    return by_position ? own_item(*owner, id, 1) : find_command(owner, id);
 }
 static int put_item(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 *text, int replace) {
     if (flags & (4 | 0x100)) { // bitmap or owner-drawn
@@ -160,7 +182,8 @@ static int put_item(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 
     *e = (Entry){.text = copy, .id = (u32)id, .type = flags & 0x4860, .state = flags & 11, .allocated = 1};
     Menu *m = lock_menu(h);
     if (!m) { free(e); return 0; }
-    Entry **p = find_item(m, before, flags & 0x400);
+    Entry **p = find_item(&m, before, flags & 0x400);
+    h = m->handle;
     if (!*p && (replace || !(flags & 0x400))) {
         leave_tree();
         free(e);
@@ -240,7 +263,7 @@ int WIN(AppendMenuA, 16) AppendMenuA(uintptr_t h, u32 flags, uintptr_t id, const
 uintptr_t WIN(GetSubMenu, 8) GetSubMenu(uintptr_t h, int index) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
-    Entry *e = *find_item(m, index, 1);
+    Entry *e = *own_item(m, index, 1);
     uintptr_t sub = e ? e->submenu : 0;
     leave_tree();
     return sub;
@@ -248,7 +271,7 @@ uintptr_t WIN(GetSubMenu, 8) GetSubMenu(uintptr_t h, int index) {
 u32 WIN(GetMenuItemID, 8) GetMenuItemID(uintptr_t h, int index) {
     Menu *m = lock_menu(h);
     if (!m) return ~0u;
-    Entry *e = *find_item(m, index, 1);
+    Entry *e = *own_item(m, index, 1);
     u32 id = e && !e->submenu ? e->id : ~0u;
     leave_tree();
     return id;
@@ -267,7 +290,7 @@ static u32 copy_label(const Entry *e, u16 *out, u32 cap) {
 int WIN(GetMenuStringW, 20) GetMenuStringW(uintptr_t h, u32 item, u16 *out, int cap, u32 flags) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
-    Entry *e = *find_item(m, item, flags & 0x400);
+    Entry *e = *find_item(&m, item, flags & 0x400);
     if (!e) { leave_tree(); SetLastError(1456); return 0; }
     int length = copy_label(e, out, cap > 0 ? (u32)cap : 0);
     leave_tree();
@@ -276,7 +299,7 @@ int WIN(GetMenuStringW, 20) GetMenuStringW(uintptr_t h, u32 item, u16 *out, int 
 u32 WIN(GetMenuState, 12) GetMenuState(uintptr_t h, u32 item, u32 flags) {
     Menu *m = lock_menu(h);
     if (!m) return ~0u;
-    Entry *e = *find_item(m, item, flags & 0x400);
+    Entry *e = *find_item(&m, item, flags & 0x400);
     if (!e) { leave_tree(); SetLastError(1456); return ~0u; }
     u32 state = e->type | e->state;
     if (e->submenu) {
@@ -290,7 +313,7 @@ u32 WIN(GetMenuState, 12) GetMenuState(uintptr_t h, u32 item, u32 flags) {
 static int update_state(uintptr_t h, u32 command, u32 flags, u32 mask) {
     Menu *m = lock_menu(h);
     if (!m) return -1;
-    Entry *e = *find_item(m, command, flags & 0x400);
+    Entry *e = *find_item(&m, command, flags & 0x400);
     int old = -1;
     if (e) {
         old = e->state & mask;
@@ -309,7 +332,7 @@ u32 WIN(CheckMenuItem, 12) CheckMenuItem(uintptr_t h, u32 command, u32 flags) {
 static int remove_item(uintptr_t h, u32 command, u32 flags, int destroy) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
-    Entry **p = find_item(m, command, flags & 0x400);
+    Entry **p = find_item(&m, command, flags & 0x400);
     Entry *e = *p;
     if (!e) { leave_tree(); SetLastError(1456); return 0; }
     *p = e->next;
@@ -353,7 +376,7 @@ int WIN(GetMenuItemInfoW, 16) GetMenuItemInfoW(uintptr_t h, u32 item, int by_pos
     }
     Menu *m = lock_menu(h);
     if (!m) return 0;
-    Entry *e = *find_item(m, item, by_position);
+    Entry *e = *find_item(&m, item, by_position);
     if (!e) { leave_tree(); SetLastError(1456); return 0; }
     u32 mask = info->mask;
     if (mask & 1) info->state = e->state;
@@ -371,7 +394,7 @@ int WIN(SetMenuItemBitmaps, 20) SetMenuItemBitmaps(uintptr_t h, u32 item, u32 fl
                                                    uintptr_t unchecked, uintptr_t checked) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
-    Entry *e = *find_item(m, item, flags & 0x400);
+    Entry *e = *find_item(&m, item, flags & 0x400);
     if (e) { e->unchecked = unchecked; e->checked = checked; }
     leave_tree();
     if (!e) SetLastError(1456);
@@ -462,7 +485,7 @@ u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
 uintptr_t wxe_menu_popup(uintptr_t h, u32 index) {
     Menu *m = lock_menu(h);
     if (!m) return UINTPTR_MAX;
-    Entry *e = *find_item(m, index, 1);
+    Entry *e = *own_item(m, index, 1);
     uintptr_t popup = e ? e->submenu : UINTPTR_MAX;
     leave_tree();
     return popup;
@@ -471,7 +494,7 @@ uintptr_t wxe_menu_popup(uintptr_t h, u32 index) {
 int wxe_menu_item(uintptr_t h, u32 index, MenuItem *out) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
-    const Entry *e = *find_item(m, index, 1);
+    const Entry *e = *own_item(m, index, 1);
     if (e) {
         *out = (MenuItem){e->id, e->type, e->state, e->submenu, e->data, {0}};
         for (u32 i = 0; i < 239 && e->text && e->text[i]; ++i) out->text[i] = e->text[i];
@@ -485,6 +508,8 @@ __declspec(dllexport) int CheckMenuRadioItem(uintptr_t h, u32 first, u32 last, u
     if (!m) return 0;
     int found = 0;
     u32 index = 0;
+    if (!(flags & 0x400)) // the menu that holds the range
+        for (u32 id = first; id <= last && !*find_command(&m, id) && id != ~0u; ++id) {}
     for (Entry *e = m->items; e; e = e->next, ++index) {
         u32 at = flags & 0x400 ? index : e->id;
         if (at < first || at > last || (e->type & 0x800)) continue;

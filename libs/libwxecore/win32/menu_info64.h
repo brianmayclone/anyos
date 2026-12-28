@@ -24,7 +24,7 @@ static int put_info(uintptr_t h, u32 item, int by_position, const MenuItemInfo *
         e = malloc(sizeof *e + ((size_t)room + 1) * sizeof(u16));
         if (!e) { SetLastError(8); return 0; }
         if (!(m = lock_menu(h))) { free(e); return 0; }
-        p = find_item(m, item, by_position);
+        p = find_item(&m, item, by_position);
         if (!*p && !insert) {
             leave_tree();
             free(e);
@@ -37,6 +37,7 @@ static int put_info(uintptr_t h, u32 item, int by_position, const MenuItemInfo *
         free(e);
         room = old;
     }
+    h = m->handle;
     u16 *copy = (u16 *)(e + 1);
     const Entry *source = insert ? NULL : *p;
     const u16 *label = text ? text : source ? source->text : L"";
@@ -147,7 +148,7 @@ int WIN(GetMenuItemInfoA, 16) GetMenuItemInfoA(uintptr_t h, u32 item, int by_pos
 int WIN(SetMenuDefaultItem, 12) SetMenuDefaultItem(uintptr_t h, u32 item, u32 by_position) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
-    Entry *chosen = item == ~0u ? NULL : *find_item(m, item, (int)by_position);
+    Entry *chosen = item == ~0u ? NULL : *own_item(m, item, (int)by_position);
     int ok = chosen || item == ~0u;
     if (ok) for (Entry *e = m->items; e; e = e->next)
         e->state = (e->state & ~(u32)MFS_DEFAULT_ITEM) | (e == chosen ? MFS_DEFAULT_ITEM : 0);
