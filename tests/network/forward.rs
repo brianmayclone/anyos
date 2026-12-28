@@ -118,7 +118,7 @@ mod namespace {
     }
 }
 mod udp {
-    pub fn handle_udp(_: &crate::namespace::NetworkNamespace, _: &crate::ipv4::Ipv4Packet) {
+    pub fn handle_udp(_: &crate::namespace::NetworkNamespace, _: &crate::ipv4::Ipv4Packet, _: bool) {
         crate::LOCAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
