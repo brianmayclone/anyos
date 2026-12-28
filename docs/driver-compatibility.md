@@ -2756,13 +2756,13 @@ No license text that allows redistribution was found in the driver package. Must
 <a id="driver-storage-vmd"></a>
 ### Intel Volume Management Device (Rapid Storage)
 
-Reaches up to four NVMe drives that the firmware hides behind Rapid Storage or VMD. An installed system started from an emulated controller. RAID volumes are not assembled, each drive appears on its own. Not tested on real hardware.
+Reaches up to four NVMe drives that the firmware hides behind Rapid Storage or VMD. An installed system started from an emulated controller. RAID volumes are not assembled, each drive appears on its own. For #2551 a local variant of the 8086:9A0B model with a hidden 144D:A80A returned 300 K on the first SMART read and one kelvin more per request, delaying each completion by at least 50 ms. On 0.6.7900 with kernel 0.6.7995, Device Manager 0.6.7997 showed 26.9 C on cold start and 27.9, 28.9 and 29.9 C after three refreshes with 12 s pauses. Not tested on real hardware.
 
 - **Models** `Intel VMD`, `Intel Rapid Storage Technology for NVMe`
 - **Device IDs** `8086:201D`, `8086:28C0`, `8086:467F`, `8086:4C3D`, `8086:7D0B`, `8086:9A0B`, `8086:A77F`, `8086:AD0B`, `8086:B06F`, `8086:B07F`, `8086:B60B`, `8086:D70B`, `8086:D73B`
 - **License** MIT
 - **Source** [drivers/storage/vmd.rs](../drivers/storage/vmd.rs)
-- **Evidence** [tests/drivers/vmd.py](../tests/drivers/vmd.py)
+- **Evidence** [tests/drivers/vmd.py](../tests/drivers/vmd.py), [tests/drivers/nvme_temperature.rs](../tests/drivers/nvme_temperature.rs)
 
 <a id="driver-storage-lsi"></a>
 ### LSI Logic Fusion-MPT SCSI and SAS
@@ -2814,7 +2814,7 @@ RAID controller. Free source that may be ported. Not part of anyOS yet.
 <a id="driver-storage-nvme"></a>
 ### NVM Express
 
-PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM. Samsung PM9A1 (144D:A80A) booted directly on 0.5.7385. With PCI passthrough on 0.5.7515, 192 MiB matched after restart. Sleep on hardware remains untested (#1966). Optional controller-wide SMART temperature (#2551) on native drives. Host model checks signed tenths, invalid readings, stale and mismatched completions, a new reading after each 12 s gap through 36 s, a 30 s maximum sample age during refresh or failure, separate drives and reset state. On anyOS 0.6.7900 with kernel 0.6.7988 the guest probe read 49.9 C from QEMU disk 0, but Device Manager initially missed the sensor. On the same 0.6.7900 guest with kernel and Device Manager 0.6.7995, the fixed QEMU reading of 49.9 C appeared on cold start and after three refreshes spaced 12 s apart (12, 24 and 36 s). On a SATA-only guest with the same versions, five thermal reads returned no NVMe entries and Device Manager showed no NVMe sensor. A host fixture schedules the follow-up from native disk transport 7 without a visible PCI function and skips NVMe/TCP transport 6. No hardware temperature evidence.
+PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM. Samsung PM9A1 (144D:A80A) booted directly on 0.5.7385. With PCI passthrough on 0.5.7515, 192 MiB matched after restart. Sleep on hardware remains untested (#1966). Optional controller-wide SMART temperature (#2551) on native drives. Host model checks signed tenths, invalid readings, stale and mismatched completions, a new reading after each 12 s gap through 36 s, a 30 s maximum sample age during refresh or failure, separate drives and reset state. On anyOS 0.6.7900 with kernel 0.6.7988 the guest probe read 49.9 C from QEMU disk 0, but Device Manager initially missed the sensor. On the same 0.6.7900 guest with kernel and Device Manager 0.6.7995, the fixed QEMU reading of 49.9 C appeared on cold start and after three refreshes spaced 12 s apart (12, 24 and 36 s). On a SATA-only guest with the same versions, five thermal reads returned no NVMe entries and Device Manager showed no NVMe sensor. A host fixture schedules the follow-up from native disk transport 7 without a visible PCI function and skips NVMe/TCP transport 6. In a separate VMD guest test (#2551), Device Manager 0.6.7997 on 0.6.7900 with kernel 0.6.7995 showed changing simulated readings from 26.9 to 34.9 C. No hardware temperature evidence.
 
 - **Models** `NVMe`, `VirtualBox NVMe`, `QEMU NVMe`
 - **Device IDs** `80EE:4E56`
