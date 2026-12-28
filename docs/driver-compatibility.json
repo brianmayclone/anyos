@@ -4882,11 +4882,14 @@
       "PS/2 mouse"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "PS/2 pointer input.",
+    "scope": "On VM 0.6.7900 with test kernel 0.6.8001 and ANYOS_PS2_SYNAPTICS enabled, the QEMU mouse retained ID 3 and IRQ12 was registered. The keyboard initialized. Probe only, no physical mouse test (#2034).",
     "source": "kernel/src/drivers/input/mouse.rs",
-    "evidence": [],
+    "evidence": [
+      "kernel/src/drivers/input/ps2.rs",
+      "tests/drivers/ps2.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",
@@ -4907,10 +4910,11 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Testing builds with ANYOS_PS2_SYNAPTICS only, disabled by default. Requires a Synaptics identity reply and width reporting. The host model checks taps, scrolling, physical buttons and stick input. A palm cancels a tap and suppresses finger motion until pressure drops. No notebook verification (#2034).",
+    "scope": "Testing builds with ANYOS_PS2_SYNAPTICS only, disabled by default. Requires a Synaptics identity reply and width reporting. The host model checks taps, scrolling, physical buttons and stick input. A palm cancels a tap and suppresses finger motion until pressure drops. A user-space probe on VM 0.6.7900 with test kernel 0.6.8001 replayed synthetic packets through the same parser. The palm caused no click or motion and the next tap worked. No Synaptics device attached in the VM or tested on a notebook (#2034).",
     "source": "drivers/input/synaptics.rs",
     "evidence": [
       "tests/drivers/ps2.rs",
+      "tests/drivers/ps2_palm.rs",
       "cmake/KernelBoot.cmake"
     ],
     "basis": "anyos",

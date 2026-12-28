@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 10 · VM 41 · Host 75 · Unknown 171
+Hardware 10 · VM 42 · Host 75 · Unknown 170
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1067,7 +1067,7 @@ DISPI display modes and HGSMI cursor and update notifications. Suspend to RAM: n
 | [Intel Serial IO I2C touchpads](#driver-input-intel-lpss) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [Notebook special keys](#driver-input-notebook-keys) | anyOS | ACPI | Yes | Yes | Yes | host | Unknown |
 | [PS/2 controller](#driver-input-ps2) | anyOS | PS2 | Yes | Yes | Yes | hardware | Unknown |
-| [PS/2 mouse](#driver-input-mouse) | anyOS | PS2 | Yes | Yes | Yes | unknown | Unknown |
+| [PS/2 mouse](#driver-input-mouse) | anyOS | PS2 | Yes | Yes | Yes | vm | Unknown |
 | [PS/2 touchpads: Synaptics, ALPS, Elantech](#driver-free-pms) | anyOS | PS2 | No | No | Yes | unknown | Unknown |
 | [Precision touchpads and touch screens](#driver-free-imt) | anyOS | ACPI | No | No | Yes | unknown | Unknown |
 | [Synaptics PS/2 touchpad (optional)](#driver-input-ps2-synaptics) | anyOS | PS2 | Yes | No | Yes | host | Unknown |
@@ -1298,11 +1298,12 @@ The built-in keyboard of a ThinkPad P15s Gen 1 works since 0.4.3186, the one of 
 <a id="driver-input-mouse"></a>
 ### PS/2 mouse
 
-PS/2 pointer input.
+On VM 0.6.7900 with test kernel 0.6.8001 and ANYOS_PS2_SYNAPTICS enabled, the QEMU mouse retained ID 3 and IRQ12 was registered. The keyboard initialized. Probe only, no physical mouse test (#2034).
 
 - **Models** `PS/2 mouse`
 - **License** MIT
 - **Source** [kernel/src/drivers/input/mouse.rs](../kernel/src/drivers/input/mouse.rs)
+- **Evidence** [kernel/src/drivers/input/ps2.rs](../kernel/src/drivers/input/ps2.rs), [tests/drivers/ps2.rs](../tests/drivers/ps2.rs)
 
 <a id="driver-free-pms"></a>
 ### PS/2 touchpads: Synaptics, ALPS, Elantech
@@ -1325,12 +1326,12 @@ Notebook input. Multi-touch reports of HID touchpads. Free source that may be po
 <a id="driver-input-ps2-synaptics"></a>
 ### Synaptics PS/2 touchpad (optional)
 
-Testing builds with ANYOS_PS2_SYNAPTICS only, disabled by default. Requires a Synaptics identity reply and width reporting. The host model checks taps, scrolling, physical buttons and stick input. A palm cancels a tap and suppresses finger motion until pressure drops. No notebook verification (#2034).
+Testing builds with ANYOS_PS2_SYNAPTICS only, disabled by default. Requires a Synaptics identity reply and width reporting. The host model checks taps, scrolling, physical buttons and stick input. A palm cancels a tap and suppresses finger motion until pressure drops. A user-space probe on VM 0.6.7900 with test kernel 0.6.8001 replayed synthetic packets through the same parser. The palm caused no click or motion and the next tap worked. No Synaptics device attached in the VM or tested on a notebook (#2034).
 
 - **Models** `Synaptics PS/2 absolute mode with finger width`
 - **License** MIT
 - **Source** [drivers/input/synaptics.rs](../drivers/input/synaptics.rs)
-- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [cmake/KernelBoot.cmake](../cmake/KernelBoot.cmake)
+- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/drivers/ps2_palm.rs](../tests/drivers/ps2_palm.rs), [cmake/KernelBoot.cmake](../cmake/KernelBoot.cmake)
 
 <a id="driver-win-touchpad-synaptics"></a>
 ### Synaptics RMI I2C touchpads
