@@ -311,6 +311,13 @@ to a generic function and correctly accepted `F` and rejected `g`.
 A second build called `n.nonexistent()` on a `u8` and discarded the result.
 The compiler reported the method name and receiver type and exited with code 1.
 
+Two more programs ran on the same VM. One checked that `3u8.checked_shl(7)`
+returned `Some(128)` and `(-8i32).checked_shr(2)` returned `Some(-2)`.
+Shifts by 8 on a `u8`, 32 on an `i32` and 65 on a `u64` returned `None`.
+A zero shift preserved the `u64` value. The other program verified that
+`false.then_some(f())` evaluated `f` once and returned `None`, and that
+`true.then_some((2, 3))` preserved both values.
+
 The [host tests](../../tools/anyrc-hosttests/tests/number_methods.rs) also
 check unknown methods on signed integers, characters, booleans and a borrowed
 integer. The diagnostic covers receivers with a known integer, character or
