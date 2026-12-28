@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**657 app and platform combinations** · 230 Linux · 68 Windows · 324 Android · 35 macOS
+**658 app and platform combinations** · 230 Linux · 69 Windows · 324 Android · 35 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -293,6 +293,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Blender 4.5.18 LTS](../tests/compat/windows_blender.py) | Windows · WXE | ? | ✓ | The portable build rendered with Cycles on the CPU and reopened an edited project in background mode. [OpenGL 4.3 with VirGL](wxe/ui.md#blender-4518-lts-for-windows) displayed the editor and default cube. [Keyboard interaction](https://github.com/brianmayclone/anyos/issues/10) remains under test. |
 | [Crysis single-player demo](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✓ | ✓ | Its [setup program](https://github.com/brianmayclone/anyos/issues/2222) installs the game, the Visual C++ 2005 runtime and DirectX. It asks once whether to go on without a Windows Firewall entry. The installed game was started from its menu and the beginning of the first level played at 1920×1080 with mouse, keyboard and sound, mostly at 24 to 44 FPS on VirGL with an RTX 5090. |
 | [DB Browser for SQLite 3.13.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Portable program. Created a database with a table and saved it. SQLite on another computer read the table. A window with three warnings has to be closed at each start, and the lower part of the letters is cut off. |
+| [FileZilla 3.72.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Setup reached the license page. In the portable x64 ZIP, opened a local folder and verified one and then two matches with Quick Search. No server connection tested. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ✓ | ✓ | The desktop program shows system information, its menu and dialogs, and its CPU benchmark ran to the end. The free edition uploads its result and shows it only on a web page, which has not been seen in anyOS yet. The Visual C++ runtime has to be in System32. The GPU benchmark is unverified. |
 | [GIMP 2.10.34](wxe/cli.md) | Windows · WXE | ? | ✗ | The console reports its version. The GUI stops at DirectWrite initialization. |
 | [Geany 2.1](wxe/everyday-apps.md) (setup, x64) | Windows · WXE | ✓ | ✓ | Installed without questions (`/S`), with its program group and an icon on the desktop. Typed text, copied and pasted it, saved, closed and reopened a file with colors and the list of symbols. Italic text is shown upright. |

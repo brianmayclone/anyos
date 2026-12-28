@@ -15,6 +15,7 @@ The results below distinguish the two paths.
 | 3 | Notepad++ 8.9.9.1 | Portable ZIP, all 221 files matched, including bundled plug-ins. | Yes | Typed two lines, saved with Ctrl+S, closed with Ctrl+W and reopened with Ctrl+O. A separate reader verified all 15 bytes including both CRLF line endings. | Tab and text visible. Menu and toolbar missing. Plug-in operations untested. |
 | 4 | PuTTY 0.85 | Portable EXE | Yes | Typed a local host label, switched from Session to Bell and back with the mouse. The label persisted. | Since then a Telnet session to a test server worked: colors, frame characters, typing, scrolling and the question before closing. Saved sessions are listed. SSH is untested. |
 | 5 | VLC 3.0.24 | Portable ZIP | Yes | Played a local H.264 video with AAC sound. The picture moved, and the sound card recorded the tone without a gap. Pause, seeking, playlist, full screen, the file dialog and a second start work. | A thin white edge stays at the bottom of the window. In full screen the controls do not appear. |
+| 7 | FileZilla 3.72.1 | Stopped at the license page. Tested the x64 ZIP separately. | Yes | Opened a six-file folder with `--local=C:/data`. Ctrl+F and `match2` left only match2.txt. Removing the 2 showed match1.txt and match2.txt. Exit 0. | No server connection tested. On `8843abd6e97d` the loader stopped before the window. Retested with [the ncrypt.dll fix](https://github.com/brianmayclone/anyos/issues/2499) in WXE. |
 | 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
 | 25 | gVim 9.2.1563 | Portable ZIP | Yes | Declined OLE registration, typed two lines, saved with `:w`, edited, saved again, reloaded with `:e` and exited with `:q` (exit 0). An independent disk reader confirmed all 12 bytes including both CRLF pairs. | The text area and status line work. Menu and toolbar are incomplete. OLE type library registration remains unsupported. |
 | 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
@@ -81,7 +82,6 @@ recorded above once the application has been exercised.
 | # | Application | Planned task |
 |---:|---|---|
 | 6 | WinSCP | Browse a local directory in the file manager. |
-| 7 | FileZilla | Open a local folder and filter its contents. |
 | 8 | KeePass | Create and reopen a disposable database with fictitious entries. |
 | 9 | Greenshot | Capture a region and save it as PNG. |
 | 10 | IrfanView | Rotate a test image and export a copy. |
