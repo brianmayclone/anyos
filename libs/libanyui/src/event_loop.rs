@@ -20,6 +20,7 @@
 mod callbacks;
 pub(crate) mod damage;
 pub(crate) mod drag;
+mod drawing;
 mod focus;
 pub(crate) mod menus;
 mod painting;
@@ -30,24 +31,20 @@ mod tree;
 use alloc::vec::Vec;
 
 use crate::{compositor, control, popup, popup_layout};
-use crate::control::{Control, ControlId, ControlKind};
+use crate::control::{ControlId, ControlKind};
 use crate::event_loop::callbacks::{
     InputSample, PendingCallback, fire_event_callback, fire_key_callback,
 };
-use crate::event_loop::damage::{
-    blit_back_buffer_scroll, clear_back_buffer_rect, collect_dirty_rects, find_scroll_blit_damage,
-    merge_pending_present_rect, scale_and_clamp_rect, scroll_chrome_rects, scroll_exposed_rects,
-    sync_rendered_scroll_offsets,
-};
+use crate::event_loop::damage::collect_damage;
 use crate::event_loop::drag::{dispatch_drag_over, maybe_begin_drag, set_drop_hover};
+use crate::event_loop::drawing::{advance_motion, draw_popup, draw_window, lay_out};
 use crate::event_loop::focus::{accepts_input, blink, cycle_focus, holds_focus, move_focus};
 use crate::event_loop::menus::{
     accept_popup, combo_row, dismiss_popup, forward_popup_key, open_dropdown,
 };
-use crate::event_loop::painting::render_tree;
 use crate::event_loop::pointer::{captured_pointer, is_point_in_control, locked_viewport_wheel};
 use crate::event_loop::tooltip::{dismiss_tooltip, show_tooltip};
-use crate::event_loop::tree::{clear_dirty, clear_tracking_for, mark_tree_dirty, remove_subtree};
+use crate::event_loop::tree::{clear_tracking_for, mark_tree_dirty, remove_subtree};
 
 /// The compositor publishes the current interval alongside the motion
 /// flags. An older desktop leaves the high half zero. Never call ConfD here.
@@ -2119,42 +2116,12 @@ pub fn run_once() -> u32 {
         return 0;
     }
 
-    if st.needs_layout {
-        for wi in 0..st.windows.len() {
-            crate::window_fit::before_layout(st, wi);
-            let win_id = st.windows[wi];
-            crate::layout::perform_layout(&mut st.controls, win_id);
-        }
-
-        // Phase 3.6: Update scroll bounds (only after layout)
-        crate::controls::scroll_view::update_scroll_bounds(&mut st.controls);
-
-        st.needs_layout = false;
-    }
+    lay_out(st);
 
     // Sample all transitions on the same clock. A normal repaint visits only
     // newly dirty controls here. Idle windows pay no control scan.
     let now = crate::syscall::uptime_ms();
-    let due = st.motion_clock.wait_ms(now) == Some(0);
-    if st.needs_repaint || due {
-        let mut active = false;
-        for ctrl in &mut st.controls {
-            let (pending, _) = crate::controls::scroll_view::bar_state(ctrl);
-            if !ctrl.visible() || (!due && !ctrl.base().dirty && !pending) {
-                continue;
-            }
-            let step = ctrl.advance_motion(now);
-            active |= step.active;
-            if crate::controls::scroll_view::bar_state(ctrl).1 {
-                st.needs_repaint = true;
-            }
-            if step.changed {
-                ctrl.base_mut().dirty = true;
-                st.needs_repaint = true;
-            }
-        }
-        st.motion_clock.finish(now, due, active);
-    }
+    advance_motion(st, now);
 
     blink(st, now);
 
@@ -2163,305 +2130,17 @@ pub fn run_once() -> u32 {
     // Walks the control tree to compute absolute positions and union dirty
     // rects — enabling selective rendering in Phase 4 (only controls that
     // intersect the dirty rect are re-rendered).
-    if st.needs_repaint {
-        for wi in 0..st.windows.len() {
-            let win_id = st.windows[wi];
-            let cw = &mut st.comp_windows[wi];
-            // New/replaced surfaces start empty. A control invalidated in
-            // this event batch must not narrow that first full repaint.
-            // Phase 4 consumes and clears damage only after painting.
-            if cw.dirty && cw.dirty_rect.is_none() {
-                continue;
-            }
-            collect_dirty_rects(&st.controls, win_id, 0, 0, cw);
-        }
-        st.needs_repaint = false;
-    }
+    collect_damage(st);
 
     // Incremental rendering: only re-render controls that intersect the dirty
     // rect, copy only the dirty region to SHM, and tell the compositor which
     // rect changed. For typical interactions (hover, click, typing) this is
     // 50-500x faster than a full-window redraw.
-    let channel_id = st.channel_id;
     for wi in 0..st.windows.len() {
-        let win_id = st.windows[wi];
-
-        let now_ms = crate::syscall::uptime_ms();
-        if st.comp_windows[wi].frame_presented
-            && now_ms.wrapping_sub(st.comp_windows[wi].last_present_ms) > FRAME_ACK_TIMEOUT_MS
-        {
-            st.comp_windows[wi].frame_presented = false;
-        }
-
-        let frame_presented = st.comp_windows[wi].frame_presented;
-        let needs_render = st.comp_windows[wi].dirty;
-        let has_pending_present =
-            st.comp_windows[wi].present_pending || st.comp_windows[wi].transition.is_some();
-
-        // No new rendering work and nothing staged for upload.
-        if !needs_render && !has_pending_present {
-            continue;
-        }
-
-        let surface_ptr = st.comp_windows[wi].surface;
-        let sw = st.comp_windows[wi].width;
-        let sh = st.comp_windows[wi].height;
-        let comp_window_id = st.comp_windows[wi].window_id;
-        let shm_id = st.comp_windows[wi].shm_id;
-        let dirty_rect = st.comp_windows[wi].dirty_rect;
-        let logical_w = st.comp_windows[wi].logical_width;
-        let logical_h = st.comp_windows[wi].logical_height;
-        let mut staged_rect = st.comp_windows[wi].pending_present_rect;
-
-        if needs_render {
-            // Clamp dirty rect in logical space (for render_tree intersection tests)
-            let logical_dr = dirty_rect
-                .map(|(dx, dy, dw, dh)| {
-                    let x0 = dx.max(0) as u32;
-                    let y0 = dy.max(0) as u32;
-                    let x1 = ((dx + dw as i32).max(0) as u32).min(logical_w);
-                    let y1 = ((dy + dh as i32).max(0) as u32).min(logical_h);
-                    (
-                        x0 as i32,
-                        y0 as i32,
-                        x1.saturating_sub(x0),
-                        y1.saturating_sub(y0),
-                    )
-                })
-                .filter(|&(_, _, w, h)| w > 0 && h > 0);
-
-            // Double-buffered rendering: draw to a local back buffer first.
-            let back_buf = st.comp_windows[wi].back_buffer.as_mut_ptr();
-            let full_surf = crate::draw::Surface::new(back_buf, sw, sh);
-
-            // Scrolling can only reuse pixels from an initialized frame.
-            let scroll_blit = logical_dr
-                .and_then(|_| find_scroll_blit_damage(&st.controls, win_id))
-                .filter(|d| {
-                    // Fractional translations change the pixel phase of glyphs
-                    // and edges. Repaint the damaged viewport for this step.
-                    let s = crate::theme::scale_factor() as i64;
-                    (d.dx as i64 * s) % 100 == 0 && (d.dy as i64 * s) % 100 == 0
-                });
-            if let Some(scroll_damage) = scroll_blit {
-                let mut scroll_present_rect = scale_and_clamp_rect(
-                    (
-                        scroll_damage.abs_x,
-                        scroll_damage.abs_y,
-                        scroll_damage.view_w,
-                        scroll_damage.view_h,
-                    ),
-                    sw,
-                    sh,
-                );
-                blit_back_buffer_scroll(back_buf, sw, sh, scroll_damage);
-
-                for rect in scroll_exposed_rects(scroll_damage).iter().flatten() {
-                    if let Some((dx, dy, dw, dh)) = scale_and_clamp_rect(*rect, sw, sh) {
-                        clear_back_buffer_rect(back_buf, sw, sh, dx, dy, dw, dh);
-                        let surf = full_surf.with_clip(dx, dy, dw, dh);
-                        render_tree(&st.controls, win_id, &surf, 0, 0, Some(*rect));
-                        scroll_present_rect =
-                            merge_pending_present_rect(scroll_present_rect, Some((dx, dy, dw, dh)));
-                    }
-                }
-
-                for rect in scroll_chrome_rects(&st.controls, scroll_damage)
-                    .iter()
-                    .flatten()
-                {
-                    if let Some((dx, dy, dw, dh)) = scale_and_clamp_rect(*rect, sw, sh) {
-                        clear_back_buffer_rect(back_buf, sw, sh, dx, dy, dw, dh);
-                        let surf = full_surf.with_clip(dx, dy, dw, dh);
-                        // The strip shows the window behind the thumb. Paint
-                        // everything that covers it, not only the scrollbar.
-                        render_tree(&st.controls, win_id, &surf, 0, 0, Some(*rect));
-                        scroll_present_rect =
-                            merge_pending_present_rect(scroll_present_rect, Some((dx, dy, dw, dh)));
-                    }
-                }
-
-                clear_dirty(&mut st.controls, win_id);
-                sync_rendered_scroll_offsets(&mut st.controls, win_id);
-                st.comp_windows[wi].dirty = false;
-                st.comp_windows[wi].dirty_rect = None;
-                staged_rect = if st.comp_windows[wi].present_pending {
-                    merge_pending_present_rect(staged_rect, scroll_present_rect)
-                } else {
-                    scroll_present_rect
-                };
-                st.comp_windows[wi].present_pending = true;
-                st.comp_windows[wi].pending_present_rect = staged_rect;
-            } else {
-                // Scale dirty rect to physical space (for Surface clip, SHM copy, present_rect)
-                let physical_dr = logical_dr.and_then(|rect| scale_and_clamp_rect(rect, sw, sh));
-
-                let surf = if let Some((dx, dy, dw, dh)) = physical_dr {
-                    full_surf.with_clip(dx, dy, dw, dh)
-                } else {
-                    full_surf
-                };
-
-                if let Some((dx, dy, dw, dh)) = physical_dr {
-                    clear_back_buffer_rect(back_buf, sw, sh, dx, dy, dw, dh);
-                } else {
-                    st.comp_windows[wi].back_buffer.fill(0x00000000);
-                }
-
-                render_tree(&st.controls, win_id, &surf, 0, 0, logical_dr);
-
-                clear_dirty(&mut st.controls, win_id);
-                sync_rendered_scroll_offsets(&mut st.controls, win_id);
-                st.comp_windows[wi].dirty = false;
-                st.comp_windows[wi].dirty_rect = None;
-                staged_rect = if st.comp_windows[wi].present_pending {
-                    merge_pending_present_rect(staged_rect, physical_dr)
-                } else {
-                    physical_dr
-                };
-                st.comp_windows[wi].present_pending = true;
-                st.comp_windows[wi].pending_present_rect = staged_rect;
-            }
-        }
-
-        // Respect compositor ACK strictly: never overwrite the SHM surface while
-        // the previous frame may still be in flight. New renders stay staged in
-        // the persistent back buffer until EVT_FRAME_ACK arrives.
-        if frame_presented
-            || !st.comp_windows[wi].present_pending && st.comp_windows[wi].transition.is_none()
-        {
-            continue;
-        }
-
-        let mut pending_rect = st.comp_windows[wi].pending_present_rect;
-        if let Some(transition) = &st.comp_windows[wi].transition {
-            let area = Some(transition.area);
-            pending_rect = if st.comp_windows[wi].present_pending {
-                merge_pending_present_rect(pending_rect, area)
-            } else {
-                area
-            };
-        }
-        let back_buf = st.comp_windows[wi].back_buffer.as_ptr();
-
-        unsafe {
-            if let Some((edges, source_scale)) = st.comp_windows[wi].clip {
-                // Clip at publication, after child controls and scrolling. Keep
-                // the original back buffer for a later unclipped presentation.
-                let dest_scale = crate::theme::scale_factor() as u64;
-                let scale = source_scale as u64;
-                let [l, t, r, b] = edges.map(|v| {
-                    (v.max(0) as u64 * dest_scale + scale / 2) / scale
-                });
-                let (dx, dy, dw, dh) = pending_rect.unwrap_or((0, 0, sw, sh));
-                let x0 = dx as usize;
-                let x1 = x0 + dw as usize;
-                let left = (l as usize).clamp(x0, x1);
-                let right = (r as usize).clamp(left, x1);
-                for y in dy as usize..dy as usize + dh as usize {
-                    let off = y * sw as usize;
-                    if y < t as usize || y >= b as usize || left == right {
-                        core::ptr::write_bytes(surface_ptr.add(off + x0), 0, x1 - x0);
-                    } else {
-                        core::ptr::write_bytes(surface_ptr.add(off + x0), 0, left - x0);
-                        core::ptr::copy_nonoverlapping(
-                            back_buf.add(off + left), surface_ptr.add(off + left), right - left,
-                        );
-                        core::ptr::write_bytes(surface_ptr.add(off + right), 0, x1 - right);
-                    }
-                }
-            } else if let Some((dx, dy, dw, dh)) = pending_rect {
-                let dx = dx as usize;
-                let dy = dy as usize;
-                let dw = dw as usize;
-                let stride = sw as usize;
-                for row in 0..dh as usize {
-                    let off = (dy + row) * stride + dx;
-                    core::ptr::copy_nonoverlapping(back_buf.add(off), surface_ptr.add(off), dw);
-                }
-            } else {
-                let pixel_count = (sw as usize) * (sh as usize);
-                core::ptr::copy_nonoverlapping(back_buf, surface_ptr, pixel_count);
-            }
-        }
-        let cw = &mut st.comp_windows[wi];
-        if let Some(transition) = &mut cw.transition {
-            let position = transition.position(crate::syscall::uptime_ms());
-            if position < 256 && cw.clip.is_none() {
-                let len = cw.back_buffer.len().min(sw as usize * sh as usize);
-                let out = unsafe { core::slice::from_raw_parts_mut(surface_ptr, len) };
-                transition.compose(&cw.back_buffer, out, sw, position);
-            } else {
-                cw.transition = None;
-            }
-        }
-
-        if let Some((dx, dy, dw, dh)) = pending_rect {
-            compositor::present_rect(
-                channel_id,
-                comp_window_id,
-                shm_id,
-                dx as u32,
-                dy as u32,
-                dw,
-                dh,
-            );
-        } else {
-            compositor::present(channel_id, comp_window_id, shm_id);
-        }
-        st.comp_windows[wi].present_pending = false;
-        st.comp_windows[wi].pending_present_rect = None;
-        st.comp_windows[wi].frame_presented = true;
-        st.comp_windows[wi].last_present_ms = crate::syscall::uptime_ms();
+        draw_window(st, wi);
     }
 
-    // Popup rendering is separate from regular windows because the popup
-    // is not tracked in comp_windows. It has its own back buffer and SHM.
-    // We use popup.dirty (not the control's dirty flag) because Phase 4's
-    // clear_dirty already cleared the menu control's flag.
-    let popup_render_info: Option<(control::ControlId, i32, u32, u32, *mut u32, u32, u32)> = {
-        if let Some(ref popup) = st.popup {
-            if popup.dirty {
-                Some((
-                    popup.menu_id,
-                    popup.margin,
-                    popup.width,
-                    popup.height,
-                    popup.surface,
-                    popup.window_id,
-                    popup.shm_id,
-                ))
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    };
-
-    if let Some((menu_id, margin, pw, ph, surface, popup_win_id, shm_id)) = popup_render_info {
-        // Clear dirty flag and back buffer
-        if let Some(ref mut p) = st.popup {
-            p.dirty = false;
-            p.back_buffer.fill(0x00000000);
-        }
-        let back_ptr = st.popup.as_mut().unwrap().back_buffer.as_mut_ptr();
-        let surf = crate::draw::Surface::new(back_ptr, pw, ph);
-
-        // Render menu directly (bypasses render_tree visibility check)
-        if let Some(idx) = control::find_idx(&st.controls, menu_id) {
-            st.controls[idx].render(&surf, margin, margin);
-        }
-
-        // Copy back buffer → SHM
-        unsafe {
-            let pixel_count = (pw as usize) * (ph as usize);
-            core::ptr::copy_nonoverlapping(back_ptr, surface, pixel_count);
-        }
-
-        // Present the popup
-        compositor::present(st.channel_id, popup_win_id, shm_id);
-    }
+    draw_popup(st);
 
     1
 }

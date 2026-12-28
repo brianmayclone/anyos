@@ -4,7 +4,9 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::control::{Control, ControlId, ControlKind, self};
+use crate::control;
+use crate::control::{Control, ControlId, ControlKind};
+use crate::state::AnyuiState;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollBlitDamage {
@@ -462,5 +464,24 @@ pub(crate) fn clear_back_buffer_rect(
         unsafe {
             core::ptr::write_bytes(back_buf.add(off), 0, count);
         }
+    }
+}
+
+/// Finds out which part of every window has to be painted again. Walks the
+/// controls only after one of them was marked.
+pub(crate) fn collect_damage(st: &mut AnyuiState) {
+    if st.needs_repaint {
+        for wi in 0..st.windows.len() {
+            let win_id = st.windows[wi];
+            let cw = &mut st.comp_windows[wi];
+            // New/replaced surfaces start empty. A control invalidated in
+            // this event batch must not narrow that first full repaint.
+            // Phase 4 consumes and clears damage only after painting.
+            if cw.dirty && cw.dirty_rect.is_none() {
+                continue;
+            }
+            collect_dirty_rects(&st.controls, win_id, 0, 0, cw);
+        }
+        st.needs_repaint = false;
     }
 }
