@@ -343,6 +343,10 @@ pub fn populate_node_prototype(proto: &JsValue) {
         String::from("replaceChild"),
         native_fn("replaceChild", el_replace_child),
     );
+    proto.set_property(
+        String::from("cloneNode"),
+        native_fn("cloneNode", el_clone_node),
+    );
     install_reflected_accessors_value(proto, NODE_REFLECTED_PROPERTIES);
 }
 
@@ -3917,6 +3921,9 @@ fn connect_fragment(vm: &mut Vm, parent: &JsValue, children: &[JsValue]) {
 }
 
 pub(super) fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if super::document::is_loose_fragment(&vm.current_this) {
+        return super::document::frag_append_child(vm, args);
+    }
     let parent = vm.current_this.clone();
     if placement::refused(vm, &parent, args.get(..1).unwrap_or(&[JsValue::Undefined])) {
         return JsValue::Undefined;
@@ -3963,6 +3970,9 @@ pub(super) fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if super::document::is_loose_fragment(&vm.current_this) {
+        return super::document::frag_remove_child(vm, args);
+    }
     if placement::missing(vm, &vm.current_this.clone(), args.first()) {
         return JsValue::Undefined;
     }
@@ -3993,6 +4003,9 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if super::document::is_loose_fragment(&vm.current_this) {
+        return super::document::frag_insert_before(vm, args);
+    }
     let parent = vm.current_this.clone();
     if placement::refused(vm, &parent, args.get(..1).unwrap_or(&[JsValue::Undefined])) {
         return JsValue::Undefined;
@@ -4086,6 +4099,9 @@ fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if super::document::is_loose_fragment(&vm.current_this) {
+        return components::fragment_clone(vm, args);
+    }
     let nid = this_node_id(vm);
     let source = vm.current_this.clone();
     let copy = components::clone_tree(vm, nid, args.first().is_some_and(JsValue::to_boolean));
