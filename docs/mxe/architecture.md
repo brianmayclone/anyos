@@ -146,6 +146,12 @@ data into a private aggregate and fills in resources from separate Vulkan
 bindings. The framework tracks each texture and sampler by buffer and byte
 offset. Copying raw bytes therefore does not transfer their bindings.
 
+A fixed-size top-level texture array occupies consecutive field IDs starting
+at the declared `[[id]]`. Each element needs a free Vulkan binding. The MSL
+compiler turns runtime indexing of the array into a choice between those
+bindings. The test covers `array<texture2d<float>, 3>` sampled in a compute
+shader. This path does not provide a runtime-sized descriptor array.
+
 For a pointer to a table of numeric fields and buffer addresses, the
 reflected parent encoder supplies child and grandchild encoders. Table paths
 keep sibling IDs distinct. The compiler limits expansion of wide pointer

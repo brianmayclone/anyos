@@ -240,6 +240,9 @@ program. Stage the matching mxe-host and Metal framework together.
   guard with nonzero parent, child and data offsets.
 * Traverse a root, child and grandchild at offsets 64, 128 and 192 in
   the same buffer. Check 16 output values and the guard word.
+* Select among three RGB textures dynamically. Reverse the texture order
+  and change the table offset for the descriptor-based encoder. Verify
+  all channels of the six samples and the guard in each pass.
 
 For additional diagnostics on synchronization, heap placement and argument
 tables, see the [optional probes](../../mxe/probes/README.md).

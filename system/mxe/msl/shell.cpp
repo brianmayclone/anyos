@@ -102,7 +102,10 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     const bool absent = p.form != Form::Pieces && p.form != Form::Bundle && p.pieces[0].absent;
     if (absent && (p.form == Form::Buffer || p.form == Form::Group)) { hands.push_back(ConstantPointerNull::get(b.getPtrTy())); continue; }
     if (p.form == Form::Buffer || p.form == Form::Group) { hands.push_back(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy())); continue; }
-    Value *a = room(p.bytes, p.align); hands.push_back(a); if (p.form == Form::Bundle || any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1));
+    auto *a = room(p.bytes, p.align); hands.push_back(a);
+    if (p.form == Form::Bundle && !p.arguments.empty())
+      a->setMetadata("mxe.resource_table", MDNode::get(c, {}));
+    if (p.form == Form::Bundle || any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1));
     p.leaves([&](const Parameter &x, uint64_t at) { fill(x, b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, at)); });
   }
   Value *r = nullptr; if (e.returns) hands.push_back(r = room(e.result_bytes, 16));
