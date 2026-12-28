@@ -6,14 +6,14 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-254 packages were tried, 75 of them games. The selection holds well-known apps
+257 packages were tried, 76 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 254 | 247 |
-| Games | 75 | 74 |
-| Apps | 179 | 173 |
+| All | 257 | 247 |
+| Games | 76 | 74 |
+| Apps | 181 | 173 |
 | Only with ARM64 code, translated | 45 | 45 |
 
 ## What the columns mean
@@ -116,6 +116,7 @@ this round. The other seven apps ran from staged APKs.
 | Idle Fantasy | 2.3.6 | x86-64 | ✓ | **✓** Created a character and sent it mining. |
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **✓** Started a journey as a war veteran and walked a few steps by keyboard. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
+| JustChess | 2.5 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Moved a pawn from e2 to e4. Reopening showed the start page. The Store confirmed removal. |
 | King Pong | 2.0.1 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
 | Lichess | 0.32.4 | ARM64 | ✓ | **✓** Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **✓** 3D. Installed a game from the online catalogue, created a world and looked around in it. |
@@ -182,11 +183,13 @@ this round. The other seven apps ran from staged APKs.
 | Caffeine Health | 3.0.0 | x86-64 | ✓ | **?** Finished the introduction and opened the overview. No drink was added yet. In a low window the first button is cut off. |
 | Calculator M3 | 1.9.0 | ARM64 | ✓ | **✓** Multiplied two numbers. In the small window of a low screen the keys leave no room for the result, a larger window shows it. |
 | Calendula | 3.0.0 | x86-64 | ✓ | **✗** Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
-| Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✗** Earlier test on anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. With no camera attached, the main activity exited without showing a window. The cause is unknown. |
+| Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✗** Earlier test on anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. The app closed without a window both without a camera and with an emulated USB camera. The system denied camera access to AXE in both Store runs (#2556). The cause of the exit is unknown. The Store confirmed removal. |
 | Caravella | 2.7.1 | x86-64 | ✓ | **✓** Flutter. Created a group, added an expense of 12 euros and saw the new total. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
+| Clock You | 13.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Opened the stopwatch view and reopened the app. Timing was not tested. The Store confirmed removal. |
 | Cofi | 1.22.3 | x86-64 | ✓ | **✓** Started the timer of a coffee recipe, it went on to the next step by itself. |
 | Constanza | 1.2.1 | x86-64 | ✓ | **✓** Added a habit, it was in the list of today. |
+| Converter NOW | 4.7.0 | ? | ? | **✓** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Converted 1 km to 1,000 m and reopened the app. Only length was tested. The Store confirmed removal. |
 | Copypus | 1.8.0 | x86-64 | ✓ | **✓** Added an entry by hand, it was in the history. |
 | CountAway | 1.3.0 | none | ✓ | **✓** Added an event, the list counts the days to it. |
 | Cryptomator | 3.2.0 | x86-64 | ✓ | **?** Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
@@ -255,7 +258,7 @@ this round. The other seven apps ran from staged APKs.
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Léon - The URL Cleaner | 76 | x86-64 | ✓ | **✓** Removed the tracking part of an address. |
 | MapFlip | 1.5.6 | x86-64 | ✓ | **✓** Turned a link of Apple Maps into coordinates. |
-| Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
+| Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Editing was not tested in this run. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
 | MeteoCompare | 1.28.0 | x86-64 | ✓ | **✓** Searched a town and compared the forecasts of nine weather models. |
@@ -279,7 +282,7 @@ this round. The other seven apps ran from staged APKs.
 | Open Camera | 1.57 | none | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Recorded 10.6 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 455 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM with the administrator account (#2218). Installed the local APK and allowed the simulated camera. The preview opened. With both apps running, anyOS asked separately for Audio Recorder’s line input. Video recording was not tested on this build. |
 | Open Keep | 6.6.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Wrote a note, it was still there after the second start. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
-| OpenMultiMaps | 1.3.0 | ? | ? | **✗** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second error dialog in the Store interrupted the removal test. |
+| OpenMultiMaps | 1.3.0 | ? | ? | **✗** anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second Store error dialog interrupted the first removal test. The Store confirmed removal on a later attempt. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **✓** Loaded the detailed map of Liechtenstein and showed a place in Vaduz. |
@@ -326,7 +329,7 @@ this round. The other seven apps ran from staged APKs.
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened the sign-in page. No sign-in. |
 | Twig | 1.19.1 | x86-64 | ✓ | **?** Showed the folders of the app memory. It is not clear if a new folder was made. |
-| VLC | 3.7.2 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. |
+| VLC | 3.7.2 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Both starts showed the introduction. Playback was not tested in this run. |
 | Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Saved a 15 s mono AAC-LC file at 48 kHz in Documents, listed it and played it to the end. The simulated microphone tone began after permission. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✓** Searched, opened the article of the day with its pictures and scrolled in it. |

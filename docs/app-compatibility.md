@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**682 app and platform combinations** · 234 Linux · 83 Windows · 329 Android · 36 macOS
+**685 app and platform combinations** · 234 Linux · 83 Windows · 332 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -395,7 +395,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [c:geo 2026.08.05](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | Finished the setup with a folder in Documents. The map showed Paris with streets and names, and dragging and zooming worked. The map comes from OpenStreetMap through the free Google services. Finding caches needs a geocaching account and was not tested. Without such an account, **Nearby** says so in a notification and the app closes itself. |
 | [WeatherNaut 2.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Loaded and showed weather for its preset place. Searching for a place was not tried. |
 | [Disc Tracker 0.28.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Added a disc, which then showed in the collection. |
-| [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK, also through the graphics interface of anyOS with a virtual card. |
+| [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK, also through the graphics interface of anyOS with a virtual card. On an anyOS 0.6.7945 VM (#2218), an administrator installed the split package. AXE refused to open it with one part missing or replaced by a duplicate of the other part. |
 | [GravityMark 1.90](axe/graphics.md) | Android · AXE | ? | ? | ARM64. Vulkan. Showed its menu. The benchmark is too heavy without a graphics processor. |
 | [Keycard Pal 1.19.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Finished the welcome screen and opened the main menu. The app needs a hardware wallet for its purpose. |
 | [Kid3 3.10.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Qt. Opened the tag editor. No file was edited. |
@@ -407,7 +407,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. Moving also works through the graphics interface of anyOS with a virtual card. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 | [Binary Eye 1.77.1](axe/apps.md) | Android · AXE | ? | ✓ | Read a QR code from the camera after anyOS had asked, and showed its text. |
-| [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ✓ | ✗ | Earlier test on anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. With no camera attached, the main activity exited without showing a window. The cause is unknown. |
+| [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ✓ | ✗ | Earlier test on anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. The app closed without a window both without a camera and with an emulated USB camera. The system denied camera access to AXE in both Store runs (#2556). The cause of the exit is unknown. The Store confirmed removal. |
 | [MuPDF viewer 1.28.5a](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ✓ | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
 | [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
@@ -433,7 +433,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Termux 0.119.0-beta.3](axe/apps.md) | Android · AXE | ? | ✗ | The setup stops because two of its files differ only in letter case. |
 | [Thunderbird: Free Your Inbox 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to the page for a new account. |
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
-| [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ✓ | anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. |
+| [VLC 3.7.2](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Both starts showed the introduction. Playback was not tested in this run. |
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ✓ | ✓ | Played a live video with picture and used its controls. |
@@ -491,7 +491,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Brogue CE Android 1.16.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Started a game and walked through the first room. |
 | [Mullvad VPN: privacy is a universal right 2026.14](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and the settings. No connection was made. |
 | [Proton VPN (non-reproducible builds) 5.22.38.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in and no connection. |
-| [OpenMultiMaps 1.3.0](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second error dialog in the Store interrupted the removal test. |
+| [OpenMultiMaps 1.3.0](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second Store error dialog interrupted the first removal test. The Store confirmed removal on a later attempt. |
 | [OpenKeychain: Easy PGP 6.0.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a key for a test person. |
 | [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ✓ | Played a film with sound that was opened from Finder. |
 | [2048 Open Fun Game 1.16.4](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. After three swipes, reopening the game restored the board at move 4 with four points. The Store confirmed removal. |
@@ -542,7 +542,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |
 | [Key Mapper 4.7.2-foss](axe/apps.md) | Android · AXE | ? | ? | Opened the list of key maps. The access it needs is not available. |
-| [Markor 2026.10.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a note and wrote in it. |
+| [Markor 2026.10.0](axe/apps.md) | Android · AXE | ✓ | ✓ | Created a note and wrote in it. anyOS 0.6.7945 VM (#2218), standard account. Installed and removed through the Store. Completed the introduction and saw the file list after reopening. Editing was not tested in this run. |
 | [Neo Store 1.3.3](axe/apps.md) | Android · AXE | ? | ? | Opened the setup. No app was installed. |
 | [Nextcloud Notes 35.1.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No account was added. |
 | [qBitController 2.3.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a server. No server was added. |
@@ -642,6 +642,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Word Hunter Pocket 1.2.7](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 | [40C3 Schedule 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Loaded the timetable of the congress and opened a talk. |
 | [GrooveForge 4.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Played notes on the keyboard with the mouse, they were in the recorded sound. |
+| [JustChess 2.5](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Moved a pawn from e2 to e4. Reopening showed the start page. The Store confirmed removal. |
 | [King Pong 2.0.1](axe/apps.md) | Android · AXE | ? | ✗ | Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
 | [LibreCrate 0.7.0](axe/apps.md) | Android · AXE | ? | ✓ | Set a password, added a PDF to the encrypted vault and showed it. |
 | [Linux Command Library 4.9.3](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a command and got the list of matches. |
@@ -656,6 +657,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Agora 2.4.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction to the chat. Asking a question needs a key of an AI service, which was not tried. |
 | [ArrowLoop 3.4.0](axe/apps.md) | Android · AXE | ? | ✗ | Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
 | [BeatBridge 1.0.89](axe/apps.md) | Android · AXE | ? | ✗ | Closes itself at once with a message, because AXE offers no Bluetooth to apps. |
+| [Clock You 13.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Opened the stopwatch view and reopened the app. Timing was not tested. The Store confirmed removal. |
 | [Cofi 1.22.3](axe/apps.md) | Android · AXE | ? | ✓ | Started the timer of a coffee recipe, it went on to the next step by itself. |
 | [Cryptomator 3.2.0](axe/apps.md) | Android · AXE | ? | ? | Went through the welcome pages. Creating a vault needs a license or the trial, which was not started. |
 | [KnightLoader 3.2.2](axe/apps.md) | Android · AXE | ? | ? | Opened its start page. It needs a server of its own for downloads. |
@@ -699,6 +701,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Yumi Co. Radio 1.1.2312](axe/apps.md) | Android · AXE | ? | ✓ | Played the station and changed the sound with the equalizer. Needs AXE from 28 December 2026, it crashed at random before. |
 | [BoxingClock 1.1.0](axe/apps.md) | Android · AXE | ? | ✓ | Started a workout, the countdown went over into the first round. The bell was not heard. |
 | [Caffeine Health 3.0.0](axe/apps.md) | Android · AXE | ? | ? | Finished the introduction and opened the overview. No drink was added yet. In a low window the first button is cut off. |
+| [Converter NOW 4.7.0](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. Converted 1 km to 1,000 m and reopened the app. Only length was tested. The Store confirmed removal. |
 | [Copypus 1.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Added an entry by hand, it was in the history. |
 | [Drink Water! 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Added a glass of water, the total and the list changed. |
 | [FluxNews 3.0.0](axe/apps.md) | Android · AXE | ? | ? | Asks for a Miniflux server first. None was available. |

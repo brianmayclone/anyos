@@ -274,9 +274,13 @@ Adding Open Camera 1.57 as an unexpected first part (`.apk.1`) made AXE
 reject the package as damaged or incomplete. We moved that part aside
 and substituted the same Open Camera APK for the base file without
 changing the installation record. AXE reported that the app had changed
-and requested reinstallation. Neither attempt opened the app. These
-checks did not cover a missing part of an installed split package or
-a new version with the same package name.
+and requested reinstallation. Neither attempt opened the app.
+
+On the same disposable VM we installed the Flicky Bee 1.3 split package
+(`org.lettucepie.flickybee`, base and two parts). Moving the first part
+aside prevented a start with “File missing”. Putting a copy of the second
+part in its place instead gave “This package is damaged or incomplete.”
+These tests did not cover an update with the same package name.
 
 ## Media collection
 
