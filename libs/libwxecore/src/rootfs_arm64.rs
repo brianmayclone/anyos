@@ -18,6 +18,7 @@ native_runtime!(
     "vcruntime140.dll",
     "oleaut32.dll",
     "gdi32.dll",
+    "gdiplus.dll",
     "user32.dll",
     "comctl32.dll",
     "shlwapi.dll",

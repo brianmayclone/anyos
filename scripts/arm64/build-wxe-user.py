@@ -292,6 +292,7 @@ def build_probes(work, images):
     probes['variant'] = ['oleaut32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
     probes['combase'] = ['combase', 'kernel32']
+    probes['gdiplus'] = ['gdiplus', 'kernel32']
     probes['keyboard'] = ['user32', 'kernel32']
     probes['shell'] = ['shfolder', 'shell32', 'ole32', 'kernel32']
     probes['paths'] = ['shlwapi', 'kernel32']
