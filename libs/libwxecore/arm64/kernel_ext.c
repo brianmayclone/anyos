@@ -101,3 +101,7 @@ int wxe_token_flags(uintptr_t h, int change, unsigned value) {
     Flags query = (Flags)advapi("WxeTokenFlags");
     return query ? query(h, change, value) : -1;
 }
+
+// FormatMessage accepts only integer and string inserts. Its shared
+// formatter still references the decimal point for floating point printf.
+int WxeDecimalPoint(const void *locale) { (void)locale; return '.'; }

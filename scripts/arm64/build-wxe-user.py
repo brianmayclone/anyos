@@ -189,8 +189,8 @@ def build(work, out, runtime_only=False):
             *('/export:' + e for e in exports.split()))
         images[name] = pe
 
-    dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
-        nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
+    dll('ntdll', 'ntdll version_check rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
+        nt + ' RtlVerifyVersionInfo wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
     rtl = ['RtlLookupFunctionEntry', 'RtlPcToFileHeader', 'RtlUnwindEx']
     thunks(work, 'kernel_rtl', rtl, local='K_')
@@ -239,6 +239,7 @@ def build_probes(work, images):
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
     probes['net'] = ['ws2_32', 'kernel32']
+    probes['loopback'] = ['ws2_32', 'kernel32']
     obj = work / 'factory.obj'
     run(*cc, tests / 'factory.c', '-o', obj)
     factory = work / 'wxe-factory.dll'

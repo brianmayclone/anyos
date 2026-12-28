@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 23 DLLs (including four fixtures) and 43 freestanding PE32+ tests.
+The first command builds 24 DLLs (including four fixtures) and 44 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -18,7 +18,7 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
-Run each EXE as a separate process. Expect **42** except for the
+Run each EXE as a separate process. Skip wxe-loopback.exe outside real.py. Expect **42** except for the
 deliberate DLL initialization failure and unhandled fiber exception below. For the window probe start
 the compositor and install a matching ARM64 /System/bin/wxeui and
 /Libraries/libanyui.so in the guest. The login screen suffices.
@@ -42,7 +42,8 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-base.exe | API set import, calendar, locale, mapping, module, process and thread queries |
 | wxe-files.exe | File operations, stream enumeration and compressed size |
 | wxe-registry.exe | Registry write and read |
-| wxe-random.exe | BCryptGenRandom |
+| wxe-random.exe | RNG, hashes, HMAC, PBKDF2 and AES-CBC decryption |
+| wxe-loopback.exe | Only with the optional curl installation on a disposable disk |
 | wxe-net.exe | TCP and UDP over IPv4 loopback and overlapped TCP completions |
 | wxe-ole.exe | GUID creation and HGLOBAL stream |
 | wxe-combase.exe | Windows Runtime string operations |
@@ -97,7 +98,7 @@ for masks and lacks the DirectWrite outline fallback above 256 px/em.
 ## Installed runtime
 
 The regular ARM64 image builder includes wxe, wxelaunch, wxeui, libanyui
-and 19 native runtime DLLs in /System/Library/WXE/arm64. The service
+and 20 native runtime DLLs in /System/Library/WXE/arm64. The service
 manager starts setup at boot. The launcher checks the installed files
 in drive C before spawning a program. Intel programs require translation.
 Neither an Intel runtime nor the probe executables are part of the image.
@@ -130,24 +131,24 @@ and do not establish full behavioral compatibility.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 364 |
-| kernelbase | 328 | 124 |
-| msvcrt | 388 | 339 |
-| ucrtbase | 260 | 216 |
+| kernel32 | 769 | 359 |
+| kernelbase | 328 | 122 |
+| msvcrt | 388 | 327 |
+| ucrtbase | 260 | 206 |
 | vcruntime140 | 15 | 10 |
-| api-ms-win-* | 764 | 347 |
-| advapi32 | 269 | 228 |
+| api-ms-win-* | 764 | 337 |
+| advapi32 | 269 | 223 |
 | ole32 | 123 | 94 |
 | shlwapi | 115 | 64 |
 | shell32 | 78 | 70 |
-| bcrypt | 22 | 21 |
+| bcrypt | 22 | 6 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4375 |
+| All manifest entries including unchanged DLLs | 5657 | 4315 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
-and 20 after for ws2_32. ARM64 exports 62 matching names plus InetPtonW.
+and 17 after for ws2_32. ARM64 exports 65 matching names plus InetPtonW.
 
 The link_scripts column counts local tests/compat/build-pe*.sh scripts
 mentioning the DLL or its import library, once per script. Across 479
@@ -165,7 +166,7 @@ The shared watch implementation supports up to 32 requests, 4096 entries
 and 24 directory levels. Event-only directory watches are unsupported.
 Console control handlers can be registered and removed. Signal delivery,
 transactional registry operations and out-of-process COM
-class activation remain unsupported. BCrypt support covers BCryptGenRandom.
+class activation remain unsupported.
 
 ## Local ARM64 applications
 
@@ -190,3 +191,17 @@ spare event handle. Timer deadlines use the performance counter, with
 millisecond wait granularity. Named and inheritable timers, APC callbacks
 and wake requests are unsupported. Priority boost settings are stored for
 the current process and have no effect on the anyOS scheduler.
+
+Use the optional cases `openssl curl` with `--fixtures .work/wxe-user`.
+OpenSSL reports its version, hashes the generated binary input and runs
+a short SHA-256 speed test. The host checks the full digest with hashlib.
+The loopback fixture runs curl without a proxy or configuration file and
+checks the HTTP response byte for byte on the guest's 127.0.0.1 interface.
+No external network is attached. These cases exercise a subset of the
+applications. Some unused imports of their private libraries remain unresolved.
+
+The ARM64 SSPI entry points enumerate an empty package list and reject
+authentication operations. There is no Schannel or HTTPS test here.
+BCrypt uses the repository's portable BearSSL implementation for hashes,
+HMAC, PBKDF2 and unpadded AES-CBC decryption. AES-GCM is unsupported.
+The CBC test checks a NIST SP 800-38A vector and rejection of GCM selection.

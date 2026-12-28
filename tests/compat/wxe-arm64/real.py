@@ -6,6 +6,7 @@ Omit the program names to try all four. Nothing from the samples directory
 is executed on the host. Only serial, mkimage and failure screenshots survive.
 """
 import argparse
+import hashlib
 from pathlib import Path
 import secrets
 import shutil
@@ -26,7 +27,11 @@ DEPENDENCIES = {
     "brotli": ("libbrotlienc", "libbrotlidec", "libbrotlicommon"),
 }
 DEFAULTS = tuple(DEPENDENCIES)
-DEPENDENCIES.update(gh=(), dotnet=())
+DEPENDENCIES.update(gh=(), dotnet=(), openssl=("libssl-4-arm64", "libcrypto-4-arm64"))
+DEPENDENCIES["curl"] = (
+    "libcurl-4", "libbrotlicommon", "libbrotlidec", "libiconv-2", "libidn2-0",
+    "libintl-8", "libpsl-5", "libssh2-1", "libunistring-5", "libz-1", "libzstd",
+)
 TEST = Path("System/var/wxe/drive_c/test")
 BUILD = Path("build/arm64")
 
@@ -37,6 +42,9 @@ def stage(work, args, prefix, payload, logs):
     for name in args.programs:
         for file in [name + ".exe", *(lib + ".dll" for lib in DEPENDENCIES[name])]:
             shutil.copyfile(args.samples / file, folder / file)
+        if name == "curl":
+            shutil.copyfile(args.fixtures / "wxe-loopback.exe", folder / "wxe-loopback.exe")
+            continue
         if name in ("gh", "dotnet"):
             continue
         if name == "xmlwf":
@@ -122,17 +130,25 @@ def exercise(guest, programs, prefix):
     finally:
         image.PROGRAMS = original
 
-    def windows(command):
+    def windows(command, expected=0):
         print("wxe " + command, flush=True)
         guest.enter("wxe " + command)
-        out = guest.finish_windows(0, timeout=60)
+        out = guest.finish_windows(expected, timeout=60)
         time.sleep(.65)
         return out
 
     for name in programs:
         src = prefix + name[:2]
         dst = src + "out"
-        if name == "gh":
+        if name == "curl":
+            windows("wxe-loopback.exe", 42)
+            print("PASS curl HTTP loopback and binary payload", flush=True)
+        elif name == "openssl":
+            if b"OpenSSL " not in windows("openssl.exe version"):
+                raise RuntimeError("Missing version output")
+            windows(f"openssl.exe dgst -sha256 -binary -out digest.bin {src}")
+            windows("openssl.exe speed -seconds 1 -bytes 1024 sha256")
+        elif name == "gh":
             if b"gh version " not in windows("gh.exe --version"):
                 raise RuntimeError("Missing version output")
             print("PASS gh --version", flush=True)
@@ -196,6 +212,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path)
     parser.add_argument("programs", nargs="*", metavar="PROGRAM", help=", ".join(DEPENDENCIES))
+    parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
     parser.add_argument("--image", type=Path, default=BUILD / "anyos.img")
     parser.add_argument("--kernel", type=Path, default=BUILD / "kernel.elf")
     parser.add_argument("--logs", type=Path, default=Path("/tmp"), help="parent of a fresh log directory")
@@ -216,6 +233,10 @@ def main():
         disk = stage(work, args, prefix, payload, logs)
         boot(work, args.kernel, logs, args.programs, prefix)
         for name in args.programs:
+            if name == "openssl":
+                if read_file(disk, TEST / "digest.bin") != hashlib.sha256(payload).digest():
+                    raise RuntimeError("SHA-256 mismatch")
+                print("PASS OpenSSL version, SHA-256 and speed", flush=True)
             if name in ("bzip2", "xz", "brotli"):
                 actual = read_file(disk, TEST / (prefix + name[:2] + "out"))
                 if actual != payload:

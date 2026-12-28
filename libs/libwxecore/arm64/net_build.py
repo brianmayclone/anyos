@@ -19,7 +19,7 @@ WSALookupServiceBeginW WSALookupServiceNextW WSALookupServiceEnd
 htons htonl ntohs ntohl inet_addr inet_ntoa inet_ntop inet_pton
 InetNtopW InetPtonW WSAAddressToStringW WSAStringToAddressW
 getaddrinfo freeaddrinfo GetAddrInfoW FreeAddrInfoW
-getnameinfo gethostbyname gethostname GetHostNameW
+getnameinfo gethostbyaddr getservbyname getservbyport gethostbyname gethostname GetHostNameW
 """.split()
 
 

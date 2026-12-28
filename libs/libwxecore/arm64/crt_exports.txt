@@ -39,3 +39,5 @@ _fstat64 _fstat64i32 _utime64 _futime64 _wutime64
 _assert _getcwd _wgetcwd _strdup _wcsdup wcscmp mbstowcs setlocale _wsetlocale
 frexp ldexp log2 _access _fullpath _mkdir mbstowcs_s wcscpy_s _getpid strtoimax strtoumax
 terminate
+_getch _kbhit freopen_s freopen _wfreopen wcstombs_s wcstombs wcscpy strftime _chmod _wchmod
+_dup2 strncat _difftime64 _localtime64_s

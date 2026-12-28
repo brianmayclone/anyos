@@ -40,6 +40,8 @@ KERNEL.update(SERVICE_MAP, {"WxeSetUnhandledExceptionFilter", "WxeUnhandledExcep
 KERNEL.update({"memset", "memcpy", "RtlUpcaseUnicodeChar", "WxeRegistryStore", "WxeCurrentPrincipal"})
 CRT = {"ntdll.dll": RAW | {"WxeRandomStrong"}, "kernel32.dll": set("""
     DeleteFileW GetFileAttributesExW GetFileInformationByHandle GetCurrentProcess
+    DuplicateHandle GetConsoleCP GetFileAttributesW PeekConsoleInputW ReadConsoleInputW
+    SetFileAttributesW SetStdHandle
     GetFullPathNameW GetCurrentProcessId GetFileAttributesA CreateDirectoryW GetCurrentDirectoryW
     GetModuleHandleA GetProcAddress
     GetProcessTimes GetSystemTimeAsFileTime SetFileTime
@@ -193,6 +195,7 @@ IMPORTS = {
                                     "NtRaiseException", "NtTerminateProcess"}},
     "bcryptprimitives.dll": {"advapi32.dll": {"ProcessPrng"}},
     "bcrypt.dll": {
+        "ntdll.dll": {"memcpy", "memset"},
         "advapi32.dll": {"SystemFunction036"},
     },
     "wxe-pool.exe": {"kernel32.dll": set("""
@@ -251,7 +254,10 @@ IMPORTS = {
         "kernel32.dll": {"CloseHandle", "ExitProcess"},
     },
     "wxe-random.exe": {
-        "bcrypt.dll": {"BCryptGenRandom"},
+        "bcrypt.dll": set("""BCryptGenRandom BCryptOpenAlgorithmProvider BCryptCloseAlgorithmProvider
+            BCryptCreateHash BCryptHashData BCryptFinishHash BCryptDestroyHash BCryptGetProperty
+            BCryptHash BCryptDuplicateHash BCryptDeriveKeyPBKDF2 BCryptSetProperty
+            BCryptGenerateSymmetricKey BCryptDecrypt BCryptDestroyKey""".split()),
         "advapi32.dll": {"SystemFunction036"},
         "kernel32.dll": {"ExitProcess"},
     },
@@ -263,6 +269,11 @@ IMPORTS = {
             PostQueuedCompletionStatus WaitForMultipleObjectsEx""".split()),
         "ntdll.dll": set("""
             WxeInetCall WxeLocalHostName WxeLookupAddress WxeNetworkInfo""".split()),
+    },
+    "wxe-loopback.exe": {
+        "kernel32.dll": set("""CreateThread CreateProcessW WaitForSingleObject GetExitCodeProcess
+            GetExitCodeThread TerminateProcess CloseHandle CreateFileW ReadFile DeleteFileW ExitProcess""".split()),
+        "ws2_32.dll": set("""WSAStartup WSACleanup socket bind listen accept send recv closesocket""".split()),
     },
     "wxe-net.exe": {
         "ws2_32.dll": set("""
@@ -293,8 +304,15 @@ IMPORTS = {
             PathRemoveFileSpecW""".split()),
         "kernel32.dll": {"ExitProcess"},
     },
+    "secur32.dll": {
+        "kernel32.dll": {"MultiByteToWideChar", "SetLastError", "WideCharToMultiByte"},
+        "ntdll.dll": {"WxeLocalHostName", "WxeLocalUserName"},
+    },
     "advapi32.dll": {
+        "secur32.dll": {"GetComputerNameW"},
         "kernel32.dll": set("""
+            CloseHandle CreateDirectoryW CreateFileW GetLastError GetSystemTimeAsFileTime
+            MultiByteToWideChar ReadFile SetEndOfFile SetFilePointer WriteFile
             GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
             RegCreateKeyExW RegCreateKeyW RegDeleteKeyA RegDeleteKeyExA RegDeleteKeyExW
             RegDeleteKeyW RegDeleteValueA RegDeleteValueW RegFlushKey RegGetValueA
@@ -302,7 +320,7 @@ IMPORTS = {
             RegOpenKeyW RegQueryValueA RegQueryValueExA RegQueryValueExW RegQueryValueW
             RegSetValueExA RegSetValueExW SetLastError Sleep""".split()),
         "ntdll.dll": set("""
-            WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
+            memcpy memset WxeCurrentPrincipal WxeLocalUserName WxeProcessDetail WxeRandomStrong WxeRestrict""".split()),
     },
     "wxe-files.exe": {
         "kernel32.dll": set("""

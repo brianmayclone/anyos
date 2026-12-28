@@ -167,3 +167,29 @@ EXPORT void RaiseException(U32 code, U32 flags, U32 count, const U64 *args) {
     RtlRaiseException(&r);
     __asm__ volatile("nop");
 }
+
+// WXE's termination service supports the current thread only.
+EXPORT int TerminateThread(HANDLE thread, DWORD code) {
+    extern DWORD GetThreadId(HANDLE);
+    if (thread == CURRENT_THREAD || GetThreadId(thread) == GetCurrentThreadId()) ExitThread(code);
+    if (GetThreadId(thread)) SetLastError(120);
+    return 0;
+}
+
+// anyOS does not page out committed memory. Verify the complete range
+// before reporting success, including ranges spanning multiple mappings.
+EXPORT int VirtualLock(void *address, U64 size) {
+    U64 at = (U64)address, end = at + size;
+    if (!at || end <= at) { SetLastError(87); return 0; }
+    while (at < end) {
+        U64 info[6];
+        if (VirtualQuery((void *)at, info, sizeof info) != sizeof info ||
+            (U32)info[4] != 0x1000 || (info[4] >> 32) & 0x101 ||
+            at < info[0] || at - info[0] >= info[3] || info[0] + info[3] <= at) {
+            SetLastError(998);
+            return 0;
+        }
+        at = info[0] + info[3];
+    }
+    return 1;
+}

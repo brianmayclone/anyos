@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Compile PE32+ identity, registry and strong random support for Windows ARM64."""
 import re
+import bcrypt_build
 
 services = dict(WxeCurrentPrincipal=0x2aa, WxeRandomStrong=0x2af, WxeRegistryStore=0x336,
                 WxeLocalUserName=0x2ab, WxeRestrict=0x31d, WxeProcessDetail=0x2dd)
@@ -62,6 +63,12 @@ def build(work, src, cc, run, thunks, dll, registry):
                 .replace('movq %%gs:0x60, %0', 'ldr %0, [x18, #0x60]').replace('"pause"', '"yield"'))
 
     (temp / 'session.h').write_text(adapt('session.h'))
+    table = section(adapt('schannel.c'), 'typedef U (*operation)(void);', '#define TABLE(')
+    (work / 'sspi_table.h').write_text(table)
+    run(*cc, '-I', work, arm / 'security_interface.c', '-o', work / 'sspi.obj')
+    dll('secur32', 'sspi', '', ['kernel32', 'ntdll'])
+    events = 'RegisterEventSourceW RegisterEventSourceA DeregisterEventSource ReportEventW ReportEventA'
+    select('events', events, adapt('event_log.c'))
     token = adapt('token.c')
     # There is no ARM64 RPC server runtime. Keep TEB impersonation state
     # and the kernel's process and thread restrictions as in token.c.
@@ -76,13 +83,10 @@ int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3
     # All three public libraries share the handle table in kernel32.
     thunks(work, 'reg_aliases', registry, local='Adv_')
     aliases = ' '.join(f'{name}=Adv_{name}' for name in registry)
-    dll('advapi32', 'reg_aliases security-token security-random',
-        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM, ['kernel32', 'ntdll'])
-    # Only the RNG entry point is retained. BearSSL types in the common
-    # translation unit require string declarations, not a linked provider.
+    dll('advapi32', 'reg_aliases security-token security-random events',
+        aliases + ' ' + TOKEN + ' WxeCloseToken=close_token WxeTokenFlags=wxe_token_flags ' + RANDOM + ' ' + events, ['kernel32', 'ntdll', 'secur32'])
     (temp / 'string.h').write_text((src.parent / 'libc64/include/string.h').read_text())
-    select('security-bcrypt', 'BCryptGenRandom', adapt('bcrypt.c'))
-    dll('bcrypt', 'security-bcrypt', 'BCryptGenRandom', ['advapi32'])
+    bcrypt_build.build(work, src, cc, run, dll, select, adapt("bcrypt.c"))
     thunks(work, 'prng', ['ProcessPrng'], local='Prng_')
     dll('bcryptprimitives', 'prng', 'ProcessPrng=Prng_ProcessPrng', ['advapi32'])
 

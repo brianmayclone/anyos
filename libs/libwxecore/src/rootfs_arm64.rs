@@ -29,6 +29,7 @@ native_runtime!(
     "advapi32.dll",
     "bcrypt.dll",
     "bcryptprimitives.dll",
+    "secur32.dll",
 );
 
 // No generated per-export routes. Keep the existing database layout and the
