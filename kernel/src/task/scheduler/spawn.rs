@@ -307,7 +307,6 @@ pub(crate) fn prepare_thread_in_current_process(
 ) -> u32 {
     let (
         pd,
-        brk,
         parent_pri,
         parent_abi,
         parent_cwd,
@@ -317,7 +316,6 @@ pub(crate) fn prepare_thread_in_current_process(
         parent_uid,
         parent_gid,
         parent_pcid,
-        parent_mmap_next,
         parent_fd_table,
         share_files,
     ) = {
@@ -349,7 +347,6 @@ pub(crate) fn prepare_thread_in_current_process(
         let fd_table = thread.fd_table.clone();
         (
             pd,
-            thread.brk,
             thread.priority,
             thread.abi,
             thread.cwd,
@@ -360,7 +357,6 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.home_identity().0,
             thread.home_identity().1,
             thread.pcid,
-            thread.mmap_next,
             fd_table,
             share_files,
         )
@@ -404,6 +400,9 @@ pub(crate) fn prepare_thread_in_current_process(
         // blocked without an address space. Join it under the same lock.
         let parent = sched.current_idx(get_cpu_id());
         let mask = parent.and_then(|i| sched.worker_parent_mask(i, pd));
+        // From here on the worker follows every change of the heap. An earlier
+        // copy of its end could miss one, and two threads would get the same memory.
+        let (brk, mmap_next) = parent.map_or((0, 0), |i| (sched.threads[i].brk, sched.threads[i].mmap_next));
         // Output of a worker goes where the output of its program goes.
         let (stdout_pipe, stdin_pipe, pty_id) = parent.map_or((0, 0, 0), |i| {
             let t = &sched.threads[i];
@@ -444,7 +443,7 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.system_image = parent_system_image;
             thread.uid = parent_uid;
             thread.gid = parent_gid;
-            thread.mmap_next = parent_mmap_next;
+            thread.mmap_next = mmap_next;
             thread.fd_table = copied.map_or(parent_fd_table, InheritedFiles::into_shared);
             true
         } else {
@@ -477,7 +476,6 @@ pub fn create_linux_clone_thread(
     let (
         pd,
         parent_abi,
-        brk,
         brk_start,
         parent_pri,
         parent_cwd,
@@ -499,7 +497,6 @@ pub fn create_linux_clone_thread(
         parent_stdin_pipe,
         parent_pty_id,
         parent_pcid,
-        parent_mmap_next,
         parent_user_pages,
         parent_fd_table,
         parent_args,
@@ -533,7 +530,6 @@ pub fn create_linux_clone_thread(
         (
             pd,
             thread.abi,
-            thread.brk,
             thread.brk_start,
             thread.priority,
             thread.cwd,
@@ -555,7 +551,6 @@ pub fn create_linux_clone_thread(
             thread.stdin_pipe,
             thread.pty_id,
             thread.pcid,
-            thread.mmap_next,
             thread.user_pages,
             fd_table,
             thread.args.clone(),
@@ -584,7 +579,6 @@ pub fn create_linux_clone_thread(
         .set_page_table(pd.as_u64() | parent_pcid as u64);
     thread.context.checksum = thread.context.compute_checksum();
     thread.is_user = true;
-    thread.brk = brk;
     thread.brk_start = brk_start;
     thread.abi = parent_abi;
     thread.pd_shared = true;
@@ -606,7 +600,6 @@ pub fn create_linux_clone_thread(
     thread.stdout_pipe = parent_stdout_pipe;
     thread.stdin_pipe = parent_stdin_pipe;
     thread.pty_id = parent_pty_id;
-    thread.mmap_next = parent_mmap_next;
     thread.user_pages = parent_user_pages;
     let copied = if share_files {
         None
@@ -630,6 +623,10 @@ pub fn create_linux_clone_thread(
                     && t.state != crate::task::thread::ThreadState::Terminated
             }) {
                 if !sched.admit_task(parent, true) { return 0; }
+                // Not from the snapshot: another thread may have moved the end of
+                // the heap since, and would not have reached this one.
+                thread.brk = parent.brk;
+                thread.mmap_next = parent.mmap_next;
                 // Refresh the snapshot if TSYNC ran during clone preparation.
                 thread.linux_identity.filters = parent.linux_identity.filters.clone();
                 thread.linux_identity.confined = parent.linux_identity.confined.clone();
