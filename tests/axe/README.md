@@ -535,6 +535,15 @@ the administrator account matched byte for byte before and after the
 upgrade. The installed Android version matched the full manifest header.
 We did not migrate real accounts or open either app.
 
+The 0.4.2870 public ISO matched SHA256SUMS and the release asset
+digest. On a blank virtual NVMe disk its installer reported an I/O
+timeout while partitioning and said it restored the original sectors.
+This happened before the upgrade. A fresh UEFI installation on a
+24 GiB SATA disk succeeded. After adding the two synthetic files on
+0.4.2870, we upgraded a private overlay and cold-booted 0.6.7945.
+Android unpacked in 31,333 ms. Both marker strings and the complete
+Android version header matched. We did not open either app.
+
 ## Android files after an ISO upgrade
 
 On private VM disks, upgrade each previous installation and cold boot the
