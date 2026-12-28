@@ -2727,7 +2727,7 @@ fn nt_create_file(
         write_io_status(io_status, STATUS_INVALID_PARAMETER, 0);
         return STATUS_INVALID_PARAMETER;
     }
-    let status = nt_open_path(&path, desired_access, creation, share as u32, file_handle_ptr, io_status);
+    let status = nt_open_path(&path, desired_access, creation, share as u32, options, file_handle_ptr, io_status);
     if temporary && status == STATUS_SUCCESS {
         if let Some(handle) = read_user_u64(file_handle_ptr) {
             sharing::delete_on_close(handle);
@@ -2750,8 +2750,45 @@ fn nt_open_file(
             return status;
         }
     };
-    let Some(share) = stack_arg(regs, 5) else { return STATUS_ACCESS_VIOLATION };
-    nt_open_path(&path, desired_access, OPEN_EXISTING, share as u32, file_handle_ptr, io_status)
+    let (Some(share), Some(options)) = (stack_arg(regs, 5), stack_arg(regs, 6)) else { return STATUS_ACCESS_VIOLATION };
+    nt_open_path(&path, desired_access, OPEN_EXISTING, share as u32, options, file_handle_ptr, io_status)
+}
+
+/// Whether the name is what FILE_DIRECTORY_FILE or FILE_NON_DIRECTORY_FILE
+/// asks for. A missing directory is made here. Returns how to open the name
+/// afterwards, and whether it is new.
+fn nt_open_kind(path: &str, creation: u64, options: u64) -> Result<(u64, bool), u32> {
+    const DIRECTORY: u64 = 0x1;
+    const NO_DIRECTORY: u64 = 0x40;
+    let (wanted, unwanted) = (options & DIRECTORY != 0, options & NO_DIRECTORY != 0);
+    if !wanted && !unwanted || is_null_device(path) || is_console_input_name(path) || is_console_output_name(path) {
+        return Ok((creation, false));
+    }
+    if wanted && (unwanted || matches!(creation, CREATE_ALWAYS | TRUNCATE_EXISTING)) {
+        return Err(STATUS_INVALID_PARAMETER);
+    }
+    // Missing names and refused paths get their status from the open itself.
+    let Some(native) = dos_path_to_native(path) else { return Ok((creation, false)) };
+    match crate::fs::vfs::stat(&native) {
+        Ok(_) if creation == CREATE_NEW => Err(STATUS_OBJECT_NAME_COLLISION),
+        Ok(found) => match found.file_type == crate::fs::file::FileType::Directory {
+            true if unwanted => Err(0xC000_00BA),  // STATUS_FILE_IS_A_DIRECTORY
+            false if wanted => Err(0xC000_0103),   // STATUS_NOT_A_DIRECTORY
+            _ => Ok((creation, false)),
+        },
+        Err(crate::fs::vfs::FsError::NotFound) if wanted && creation != OPEN_EXISTING => {
+            match files::make_directory(path, None) {
+                Ok(_) => Ok((OPEN_EXISTING, true)),
+                Err(183) if creation == OPEN_ALWAYS => Ok((OPEN_EXISTING, false)),
+                Err(183) => Err(STATUS_OBJECT_NAME_COLLISION),
+                Err(3) => Err(STATUS_OBJECT_PATH_NOT_FOUND),
+                Err(112) => Err(0xC000_007F), // STATUS_DISK_FULL
+                Err(123) => Err(STATUS_OBJECT_NAME_INVALID),
+                Err(_) => Err(STATUS_ACCESS_DENIED),
+            }
+        }
+        Err(_) => Ok((creation, false)),
+    }
 }
 
 fn nt_open_path(
@@ -2759,6 +2796,7 @@ fn nt_open_path(
     desired_access: u64,
     creation: u64,
     share: u32,
+    options: u64,
     file_handle_ptr: u64,
     io_status: u64,
 ) -> u32 {
@@ -2767,7 +2805,11 @@ fn nt_open_path(
     if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
         return STATUS_ACCESS_VIOLATION;
     }
-    let (status, info) = match open_wxe_file_handle(path, desired_access, creation, share, false) {
+    let opened = nt_open_kind(path, creation, options).and_then(|(creation, new)| {
+        open_wxe_file_handle(path, desired_access, creation, share, false)
+            .map(|(handle, info)| (handle, if new { FILE_CREATED } else { info }))
+    });
+    let (status, info) = match opened {
         Ok((handle, info)) if write_user_u64(file_handle_ptr, handle) => (STATUS_SUCCESS, info),
         Ok((handle, _)) => {
             nt_close(handle);

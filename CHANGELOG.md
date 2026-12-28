@@ -15,6 +15,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **For developers:** a change in a shared library now rebuilds every program that contains it, also in a build folder that already exists. Before a release, `scripts/check_built.py` stops if a program is older than its sources.
 - **Krita for Windows starts**, and you can paint, save and open pictures.
 - **The editor Geany for Windows works** from the setup to the icon on the desktop. Other Windows programs made with GTK should benefit too: letters no longer appear as boxes, shortcuts such as Ctrl+A work, and their windows for opening and saving files appear.
+- **Windows programs written in Go start** instead of ending with an error at once. In 64 bit they can also work with files and folders and start other programs. Network connections do not work yet.
+- **Windows programs learn why another program has crashed**, also when a 32-bit program asks.
 
 ## 0.5.7339 (2026-12-28)
 
