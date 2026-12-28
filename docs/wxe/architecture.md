@@ -1,6 +1,6 @@
-# How WXE is built
+# WXE architecture
 
-This page is for people who change WXE. It shows which part does what, how a
+WXE is in beta. This page is for people who change it. It shows which part does what, how a
 Windows function gets from a program to the kernel, and where new code belongs.
 For what works today see [README.md](README.md). The map of all layers and the way
 from the double click to the first instruction are in the
@@ -10,20 +10,20 @@ from the double click to the first instruction are in the
 
 | Place | Task |
 |---|---|
-| `kernel/src/task/loader/windows/` | Loads PE files: sections, relocations, imports, TLS, activation contexts. `pe32.rs` does it for 32-bit programs |
-| `kernel/src/syscall/windows/` | The calls WXE programs make: files, handles, memory, threads, windows, services, RPC |
-| `libs/libwxecore/src/` | Rust: sets up drive C, generates the system DLLs, runs the `wxe` command and the installers |
-| `libs/libwxecore/` (C files) | The Windows functions themselves. They run inside the Windows program |
-| `libs/libwxeui/`, `bin/wxeui/` | Connects windows to the anyOS desktop |
-| `bin/wxe/`, `bin/wxelaunch/` | The command, and the start from the Finder |
-| `tests/compat/` | Test programs and the regression |
+| [`kernel/src/task/loader/windows/`](../../kernel/src/task/loader/windows/) | Loads PE files: sections, relocations, imports, TLS, activation contexts. `pe32.rs` does it for 32-bit programs |
+| [`kernel/src/syscall/windows/`](../../kernel/src/syscall/windows/) | The calls WXE programs make: files, handles, memory, threads, windows, services, RPC |
+| [`libs/libwxecore/src/`](../../libs/libwxecore/src/) | Rust: sets up drive C, generates the system DLLs, runs the `wxe` command and the installers |
+| [`libs/libwxecore/`](../../libs/libwxecore/) (C files) | The Windows functions themselves. They run inside the Windows program |
+| [`libs/libwxeui/`](../../libs/libwxeui/), [`bin/wxeui/`](../../bin/wxeui/) | Connects windows to the anyOS desktop |
+| [`bin/wxe/`](../../bin/wxe/), [`bin/wxelaunch/`](../../bin/wxelaunch/) | The command, and the start from the Finder |
+| [`tests/compat/`](../../tests/compat/) | Test programs and the regression |
 
 Rights are checked in the kernel only. The C files run with the rights of the
 program and could be bypassed by it, so a check there is never a protection.
 
 ## The way of a function
 
-WXE has no original Windows files. A program imports names such as
+anyOS ships no Windows files. A program imports names such as
 `kernel32.dll!CreateFileW`, and WXE has to answer them. The two kinds of
 programs do this differently.
 

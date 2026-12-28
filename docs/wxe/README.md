@@ -365,7 +365,7 @@ cover planned components.
 
 ## Documents
 
-- [How WXE is built](architecture.md)
+- [WXE architecture](architecture.md)
   shows the parts, the way of a function and where new code belongs.
 - [Kernel Extensions](kernel-extensions.md)
   describes the kernel-side ABI personality, Windows NT syscall dispatch,
