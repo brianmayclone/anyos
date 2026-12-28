@@ -51,8 +51,10 @@ struct status {  // binder::Status, see returned.h.
   int exception = 0, code = 0;
   void *message;
   status() { string8_init(&message); }
+  status(const status &) = delete;
   ~status() {}
 };
+static_assert(returned_by_address<status>);
 static status connection_request(connection *c) {
   arm(c->channel);
   return {};

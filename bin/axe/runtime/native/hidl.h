@@ -9,6 +9,7 @@
 struct hidl_text { const char *data; uint32_t size; bool owned; };
 struct hidl_list { const hidl_text *data; uint32_t size; bool owned; };
 struct hidl_status { int exception, code; std::string message; bool checked; };
+static_assert(returned_by_address<hidl_status>);
 struct hidl_memory { const int *handle; bool owned; uint64_t size; hidl_text type; };
 
 // An object of a hardware interface with one method. It lives as long as the process.
