@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT
+ * Nouveau desktop copy support for nouveau.mod (build_drm_module.py --driver nouveau).
  * Copies for the desktop with the engine that the driver moves buffers with. The
  * commands are those of nouveau_boa0b5.c. */
 #include "nouveau_bo.h"

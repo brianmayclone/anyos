@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT
+ * NVIDIA open kernel modules: build_nvidia_module.sh builds nvidia.mod for gpu=nvidia-open.
  * The nv_* functions of NVIDIA's resource manager on anyOS: cards, their
  * memory, interrupts, timers and firmware. */
 #define NV_FIRMWARE_FOR_NAME(name) "/System/Drivers/nvidia/" name ".bin"

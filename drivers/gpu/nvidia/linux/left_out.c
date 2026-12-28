@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT
+ * Stubs linked into nouveau.mod by build_drm_module.py --driver nouveau.
  * What nouveau refers to and anyOS leaves out: displays of cards before 2006,
  * the graphics part of Tegra processors and sensors on an I2C bus. */
 #include <sys/param.h>
