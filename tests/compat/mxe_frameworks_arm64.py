@@ -6,7 +6,8 @@ display and verifies cancellation without interactive file selection.
 The table and pasteboard suites run locally with the system fonts. With
 --kernel, QEMU also drags text between split panes using the virtual mouse,
 checks table window presentation and exercises the native file dialogs.
-Use --kernel with --case editor-input for a separate guest keyboard and mouse test.
+Use --kernel with --case editor-input or --case pane-input for separate guest
+keyboard and mouse tests of editing, outline disclosure, split panes and shortcuts.
 Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
 """
 import argparse
@@ -74,6 +75,49 @@ def editor_input(guest):
     if b"PASS editor-input" not in guest.wait(guest.done, 20):
         raise RuntimeError("keyboard undo did not restore the original text")
     print("PASS guest editor mouse drag, copy, keyboard selection, paste and undo", flush=True)
+
+
+def pane_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe pane-input")
+    guest.wait(b"panes ready", 40)
+    time.sleep(.8)
+    # Centre of display to the disclosure triangle, child row, and back.
+    for dx, dy, marker in ((-168, -110, b"expanded"), (80, 20, b"selected"), (-80, -20, b"collapsed")):
+        guest.send(f"mouse_move {dx} {dy}")
+        time.sleep(.3)
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        guest.wait(b"panes " + marker, 15)
+        print("PASS guest outline", marker.decode(), flush=True)
+        time.sleep(.3)
+    guest.send("mouse_move 84 85")
+    time.sleep(.2)
+    guest.send("mouse_move 84 85")
+    time.sleep(.3)
+    guest.send("mouse_button 1")
+    try:
+        for _ in range(4):
+            time.sleep(.25)
+            guest.send("mouse_move 15 0")
+    finally:
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+    guest.wait(b"panes resized", 15)
+    print("PASS guest split divider drag", flush=True)
+    time.sleep(.4)
+    guest.key("ctrl-k")
+    guest.wait(b"panes command", 15)
+    time.sleep(.4)
+    guest.key("ctrl-shift-k")
+    if b"PASS pane-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("menu shortcuts did not run in order")
+    print("PASS guest Command-K and Shift-Command-K", flush=True)
+
+
+GUEST_CASES = {"editor-input": editor_input, "pane-input": pane_input}
 
 
 def desktop(guest):
@@ -172,15 +216,15 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES + SCROLL_PROBES + ("editor-input",))
+    cli.add_argument("--case", choices=CASES + SCROLL_PROBES + tuple(GUEST_CASES))
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
     cli.add_argument("--mkimage", type=Path, default=base / "tools/mkimage")
     args = cli.parse_args()
-    if args.case == "editor-input":
+    if args.case in GUEST_CASES:
         if not args.kernel:
-            cli.error("editor-input requires --kernel and an isolated guest")
+            cli.error(f"{args.case} requires --kernel and an isolated guest")
     elif args.case and args.kernel:
         cli.error("--case selects an isolated host test only")
     root = args.tree.resolve() / "root-arm64"
@@ -191,8 +235,8 @@ def main():
         cases = [args.case] if args.case else CASES
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
         build(root, work, program, cases, source=source)
-        if args.case == "editor-input":
-            guest_test(work, program, args, editor_input)
+        if args.case in GUEST_CASES:
+            guest_test(work, program, args, GUEST_CASES[args.case])
             return
         failed = []
         for name in cases:

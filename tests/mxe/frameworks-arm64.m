@@ -200,6 +200,79 @@ static int scrollTable(void) {
     return 0;
 }
 
+static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
+    puts(marker);
+    fflush(stdout);
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:12];
+    while (!done() && end.timeIntervalSinceNow > 0) {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate dateWithTimeIntervalSinceNow:.1] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+    return done();
+}
+
+@interface PaneActions : NSObject
+@property NSInteger steps;
+@end
+@implementation PaneActions
+- (void)first:(id)sender { self.steps = self.steps == 0 ? 1 : -1; }
+- (void)second:(id)sender { self.steps = self.steps == 1 ? 2 : -1; }
+@end
+
+static int paneInput(void) {
+    [NSApplication sharedApplication];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 240)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    __attribute__((objc_precise_lifetime)) Catalog *catalog = [Catalog new];
+    catalog.names = @[@"Granite", @"Basalt", @"Marble"];
+    NSOutlineView *outline = [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 120, 360, 120)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    [outline addTableColumn:column];
+    outline.outlineTableColumn = column;
+    outline.headerView = nil;
+    outline.dataSource = catalog;
+    [outline reloadData];
+    [window.contentView addSubview:outline];
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 360, 120)];
+    split.vertical = YES;
+    NSView *left = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 177, 120)];
+    NSView *right = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 177, 120)];
+    [split addSubview:left];
+    [split addSubview:right];
+    [window.contentView addSubview:split];
+    [split adjustSubviews];
+
+    PaneActions *actions = [PaneActions new];
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Pane"];
+    [bar addItemWithTitle:@"Pane" action:NULL keyEquivalent:@""].submenu = menu;
+    [menu addItemWithTitle:@"Next" action:@selector(first:) keyEquivalent:@"k"].target = actions;
+    NSMenuItem *previous = [menu addItemWithTitle:@"Previous" action:@selector(second:) keyEquivalent:@"k"];
+    previous.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    previous.target = actions;
+    NSApp.mainMenu = bar;
+
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 180, NSMidY(screen) + 148)];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    id root = [outline itemAtRow:0];
+    if (!awaitInput("panes ready", ^BOOL{ return [outline isItemExpanded:root] && outline.numberOfRows == 5; })) return 140;
+    if (!awaitInput("panes expanded", ^BOOL{ return outline.selectedRow == 1; })) return 141;
+    if (![[outline itemAtRow:outline.selectedRow] isEqual:@"Granite"]) return 142;
+    if (!awaitInput("panes selected", ^BOOL{ return ![outline isItemExpanded:root] && outline.numberOfRows == 2; })) return 143;
+    if (NSWidth(left.frame) != 177 || NSWidth(right.frame) != 177) return 144;
+    if (!awaitInput("panes collapsed", ^BOOL{ return NSWidth(left.frame) > 225; })) return 145;
+    if (NSMinX(right.frame) != NSMaxX(left.frame) + split.dividerThickness ||
+        NSMaxX(right.frame) != NSWidth(split.bounds) || NSWidth(right.frame) >= 177) return 146;
+    if (!awaitInput("panes resized", ^BOOL{ return actions.steps == 1; })) return 147;
+    if (!awaitInput("panes command", ^BOOL{ return actions.steps == 2; })) return 148;
+    [window close];
+    return 0;
+}
+
 static int tables(void) {
     NSApplication *app = [NSApplication sharedApplication];
     [app finishLaunching];
@@ -503,15 +576,7 @@ static NSEvent *shortcut(NSEventModifierFlags flags) {
 }
 
 static BOOL waitForText(NSTextView *view, NSString *expected, const char *marker) {
-    puts(marker);
-    fflush(stdout);
-    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:10];
-    while (![view.string isEqual:expected] && end.timeIntervalSinceNow > 0) {
-        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
-            untilDate:[NSDate dateWithTimeIntervalSinceNow:.1] inMode:NSDefaultRunLoopMode dequeue:YES];
-        if (event) [NSApp sendEvent:event];
-    }
-    return [view.string isEqual:expected];
+    return awaitInput(marker, ^BOOL{ return [view.string isEqual:expected]; });
 }
 
 // QEMU-only, with an isolated guest clipboard. The desktop text area owns
@@ -704,6 +769,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "doc-window")) result = documentWindow(NO);
         if (!strcmp(argv[1], "doc-prompt")) result = documentWindow(YES);
         if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
+        if (!strcmp(argv[1], "pane-input")) result = paneInput();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
         if (!strcmp(argv[1], "menu-keys")) result = textUndo(YES);
