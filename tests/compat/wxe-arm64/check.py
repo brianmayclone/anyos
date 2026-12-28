@@ -289,6 +289,11 @@ IMPORTS = {
         "kernel32.dll": set("""
             ExitProcess""".split()),
     },
+    "wxe-hiddenpaint.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleA", "Sleep"},
+        "user32.dll": set(("RegisterClassExW CreateWindowExW DefWindowProcW ShowWindow UpdateWindow "
+                           "RedrawWindow InvalidateRect ValidateRect PeekMessageW DispatchMessageW DestroyWindow").split()),
+    },
     "wxe-sysbrush.exe": {
         "kernel32.dll": {"ExitProcess"},
         "user32.dll": set("GetSysColorBrush GetSysColor GetDC ReleaseDC".split()),

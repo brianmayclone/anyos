@@ -456,9 +456,45 @@ API int EndPaint(H h, const void *data) {
     if (!ps || !ps->dc) return fail(87);
     return ReleaseDC(h,ps->dc);
 }
+int IsWindowVisible(H);
+H GetParent(H);
+// A visible child can still be hidden by any of its ancestors.
+static int paint_visible(H h) {
+    for (unsigned i = 0; h && i < WINDOWS; ++i) {
+        if (!IsWindowVisible(h)) return 0;
+        if (!((u32)GetWindowLongW(h, -16) & 0x40000000u)) return 1;
+        h = GetParent(h);
+    }
+    return 0;
+}
 API int UpdateWindow(H h) {
     if (!wxe_owner(h)) return fail(1400);
-    if (GetUpdateRect(h,NULL,0)) SendMessageW(h,15,0,0);
+    if (paint_visible(h) && GetUpdateRect(h,NULL,0)) SendMessageW(h,15,0,0);
+    return 1;
+}
+
+API int RedrawWindow(H h, const Rect *rect, H region, u32 flags) {
+    enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
+           NOINTERNALPAINT = 16, NOERASE = 32, UPDATENOW = 256 };
+    if (flags & ~0xfffu) return fail(87);
+    if (!wxe_owner(h)) return fail(1400);
+    // Region handles and recursive or non-client redraw need separate handling.
+    if (region || (flags & ~(0x3fu | 64u | UPDATENOW))) return fail(120);
+    int erase = (flags & ERASE) && !(flags & NOERASE);
+    if ((flags & INVALIDATE) && !InvalidateRect(h, rect, erase)) return 0;
+    if ((flags & VALIDATE) && !ValidateRect(h, rect)) return 0;
+    int pending = GetUpdateRect(h, NULL, 0);
+    int internal = (flags & INTERNALPAINT) && !(flags & NOINTERNALPAINT);
+    if (!pending && (flags & NOINTERNALPAINT)) wxe_queue_validate(h);
+    if ((flags & UPDATENOW) && paint_visible(h)) {
+        if (pending || internal) {
+            wxe_queue_validate(h);
+            WxeUpdateRegion(h, NULL, 0);
+            SendMessageW(h, 15, 0, 0);
+        }
+    } else if (internal && !pending && paint_visible(h)) {
+        return wxe_queue_paint(h);
+    }
     return 1;
 }
 

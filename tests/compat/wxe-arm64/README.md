@@ -18,13 +18,17 @@ the host. None of these commands boots the guest.
 Use a private guest disk with the ARM64 WXE loader and services enabled.
 Place wxe-factory.dll and wxe-events.dll alongside the EXEs and the other DLLs in `C:\Windows\System32` and the EXEs in writable
 `C:\test`. Keep at least one ordinary nonempty ASCII environment variable.
-The ARM64 builder also compiles twenty-eight unchanged Windows C probes from
+The ARM64 builder also compiles twenty-nine unchanged Windows C probes from
 the parent directory. Select one or more with `image.py --shared`.
 Each requires exit code zero. This group passed on the ARM64 desktop.
 
 ```sh
-python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel editlines combo tabs loopwakes timerthread messagelimit focus messagerect gdipquality gdipshapes gdiptext gdipwindow measuretext sysbrush fixedtext dibcolors clipregion
+python3 -B tests/compat/wxe-arm64/image.py --shared filetime fileidentity createfile2 pipehandle pipewait windowsize windowtext staticwindow registryspeed menu accel editlines combo tabs loopwakes timerthread messagelimit focus messagerect gdipquality gdipshapes gdiptext gdipwindow measuretext hiddenpaint sysbrush fixedtext dibcolors clipregion
 ```
+
+The hiddenpaint probe checks that UpdateWindow and rectangular RedrawWindow
+retain invalid areas while a window or an ancestor is hidden. Region handles,
+recursive redraw and non-client flags are unsupported on ARM64.
 
 The sysbrush probe verifies system brush lifetime and SHLWAPI HLS color
 conversion. The fixedtext, dibcolors and clipregion probes cover fixed-pitch

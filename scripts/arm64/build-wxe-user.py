@@ -380,6 +380,7 @@ typedef U32 U;
         ('gdipshapes', 'gdip_shapes', ['gdiplus', 'kernel32'], 'mainCRTStartup'),
         ('gdiptext', 'gdip_text', ['gdiplus', 'gdi32', 'kernel32'], 'mainCRTStartup'),
         ('gdipwindow', 'gdip_window', ['gdiplus', 'user32', 'gdi32', 'kernel32'], 'mainCRTStartup'),
+        ('hiddenpaint', 'hidden_paint', ['user32', 'kernel32'], 'mainCRTStartup'),
         ('sysbrush', 'sysbrush', ['user32', 'gdi32', 'shlwapi', 'kernel32'], 'mainCRTStartup'),
         ('fixedtext', 'fixed_text', ['user32', 'gdi32', 'kernel32'], 'mainCRTStartup'),
         ('dibcolors', 'dib_colors', ['user32', 'gdi32', 'kernel32'], 'mainCRTStartup'),
