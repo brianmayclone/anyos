@@ -566,6 +566,7 @@ They do not cover account migration or app startup.
 | --- | --- | --- | --- | --- |
 | 0.4.4709 | Matched | Preserved | Preserved | 15,806 ms |
 | 0.4.4792 | Matched | Preserved | Preserved | 6,531 ms |
+| 0.4.4850 | Matched | Preserved | Preserved | 12,214 ms |
 
 ## Android files after an ISO upgrade
 
