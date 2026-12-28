@@ -173,7 +173,7 @@ static void dispatch(Saved *s, int fault) {
     Context c = capture(s);
     u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4);
     Pointers info = {&r, &c};
-    int resume = dispatch_vectors(&info);
+    int resume = dispatch_vectors(&vectors, &info);
     Frame *nested = NULL;
     // FS:[0] points to the most recently installed registration. Each
     // older record must reside above it on this thread's downward stack.
@@ -204,6 +204,7 @@ static void dispatch(Saved *s, int fault) {
         }
         frame = outer;
     }
+    if (resume) dispatch_vectors(&continue_vectors, &info);
     if (!resume)
         resume = UnhandledExceptionFilter(&info) == -1;
     if (!resume && fault && DWORD(teb()) == UINT32_MAX) {

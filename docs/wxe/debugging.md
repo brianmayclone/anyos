@@ -138,7 +138,10 @@ Every stack has a guard page above a reserve of three pages.
 `SetThreadStackGuarantee` moves the guard page up by the requested size and
 returns the previous one. The first access to the page raises
 `STATUS_STACK_OVERFLOW` and the handlers run on the reserve. `_resetstkoflw`
-arms the page again. `VirtualQuery` shows the guard page as a region of its own,
+arms the page again. Programs may also run on stacks they made themselves, as
+Go does. Vectored handlers get faults there, too.
+`AddVectoredContinueHandler` adds handlers that run once an exception is
+handled ([test](../../tests/compat/windows_continue_handler.c)). `VirtualQuery` shows the guard page as a region of its own,
 and `GetCurrentThreadStackLimits` returns the end of the whole allocation.
 
 `tests/compat/windows_faults.c` covers both ABIs. It prints `faults passed`
