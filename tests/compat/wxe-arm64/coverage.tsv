@@ -84,8 +84,8 @@ dwmapi.dll	11	11	0	0
 dwrite.dll	1	1	0	2
 dxgi.dll	3	3	0	0
 fontsub.dll	1	1	0	0
-gdi32.dll	156	156	0	26
-gdiplus.dll	574	574	0	5
+gdi32.dll	156	146	10	26
+gdiplus.dll	574	41	533	5
 hid.dll	1	24	-23	0
 httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0

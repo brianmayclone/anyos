@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 33 DLLs (including five fixtures) and 57 freestanding PE32+ tests.
+The first command builds 34 DLLs (including five fixtures) and 61 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -64,6 +64,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | wxe-keyboard.exe | KbdLayerDescriptor and ToUnicodeEx for US, German, Swiss German, French and Polish layouts |
 | wxe-paths.exe | SHLWAPI path helpers |
 | wxe-version.exe | File version information |
+| wxe-gdiplus.exe | GDI+ startup, ARGB bitmap, solid fill, pen stroke, text and shutdown |
 | wxe-gdi.exe | Memory DCs, top-down and bottom-up DIBs, BitBlt and pixel checks |
 | wxe-window.exe | Class registration, class names, ancestry, control state, clipboard text transfer, subclass chain, paint, FillRect, TextOutW, timer, cross-thread send and post, destruction |
 | wxe-libraries.exe | Process and thread callbacks, TLS and dynamic loading |
@@ -119,7 +120,7 @@ for masks and lacks the DirectWrite outline fallback above 256 px/em.
 ## Installed runtime
 
 The regular ARM64 image builder includes wxe, wxelaunch, wxeui, libanyui
-and 22 native runtime DLLs in /System/Library/WXE/arm64. The service
+and 29 native runtime DLLs in /System/Library/WXE/arm64. The service
 manager starts setup at boot. The launcher checks the installed files
 in drive C before spawning a program. Intel programs require translation.
 Neither an Intel runtime nor the probe executables are part of the image.
@@ -131,12 +132,12 @@ graphical kernel, the registry writer and the stock account picker.
 python3 -B tests/compat/wxe-arm64/image.py
 ```
 
-The test stages 42 ARM64 programs on a temporary disk copy. It also
+The test stages 43 ARM64 programs on a temporary disk copy. It also
 builds two minimal Intel programs (x86.exe and x64.exe) with Clang and
 LLD. Keep these alongside wxe-spawn.exe for manual tests. CreateProcess
 must reject both with error 216. The test signs in as UID 1000.
 Terminal runs each program with wxe from the drive C test directory.
-The test checks all 43 exit codes and the console marker. It runs
+The test checks all 44 exit codes and the console marker. It runs
 wxe-sharedpage.exe first and last to check that the read-only mapping at
 0x7ffe0000 survives process exits. Both runs check its permissions, a
 write fault under SEH, both clocks and all 64 processor feature bytes.
@@ -148,6 +149,12 @@ The console event test runs the shared restricted-token cases. A child
 started by CreateProcessAsUserW with a LUA token must be denied access
 to an unrestricted console group and can signal its own restricted child.
 The runtime accepts only primary tokens for the current process identity.
+The GDI+ probe compares every pixel of a filled rectangle and a line,
+including the untouched row padding. Text rendering must put ink near
+the origin and leave the right side unchanged. The DLL shares GDI32
+handles and uses the in-memory renderer. Image codecs, file loading and
+metafile playback are outside this build.
+
 The math probe runs the numeric checks in windows_ucrt_numbers.h and
 the path checks in windows_ucrt_strings.h. It imports functions directly
 from the math and private API sets and checks FPSR flags after real ARM64
@@ -220,6 +227,8 @@ also includes additional imports, so some missing counts have increased.
 | kernel32 | 769 | 324 |
 | kernelbase | 328 | 106 |
 | ntdll | 140 | 128 |
+| gdi32 | 156 | 146 |
+| gdiplus | 574 | 41 |
 | user32 | 539 | 505 |
 | msvcrt | 388 | 228 |
 | ucrtbase | 260 | 190 |
@@ -233,7 +242,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 3938 |
+| All manifest entries including unchanged DLLs | 5657 | 3395 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
