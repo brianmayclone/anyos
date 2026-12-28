@@ -41,7 +41,7 @@ codegen-units = 1
         declarations.append(f'double arm_{name}({", ".join(["double"] * len(args))});')
     (folder / 'primitives.rs').write_text('\n'.join(rust))
     target = 'aarch64-pc-windows-msvc'
-    run('cargo', 'build', '--offline', '--quiet', '-j1', '--manifest-path', manifest,
+    run('cargo', 'build', '--quiet', '-j1', '--manifest-path', manifest,
         '--target-dir', folder, '--target', target, '-Zbuild-std=core', '--release')
     (folder / target / 'release/wxe_math.lib').replace(work / 'wxe_math.lib')
     return '\n'.join(declarations)
