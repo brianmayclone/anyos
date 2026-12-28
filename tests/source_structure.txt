@@ -125,7 +125,6 @@ include system/compositor/settings/src/domain.rs -> system/compositor/login/src/
 include system/compositor/settings/src/introduction.rs -> system/compositor/netmon/src/wireless.rs
 include system/compositor/settings/src/introduction.rs -> tests/wifi/panel_radio.rs
 include system/compositor/settings/src/locator.rs -> apps/rdpclient/src/credssp/kerberos/srv.rs
-include system/compositor/settings/src/main.rs -> apps/devicemanager/src/icons.rs
 include system/compositor/settings/src/main.rs -> system/daemons/rdpd/src/config.rs
 include system/compositor/settings/src/page_dock.rs -> system/compositor/dock/src/settings.rs
 include system/compositor/settings/src/page_profile.rs -> libs/librender/src/coverage.rs

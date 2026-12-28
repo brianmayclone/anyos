@@ -2113,6 +2113,7 @@ name = "libdevices"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libanyui_client",
  "libinf",
  "libtls",
 ]
