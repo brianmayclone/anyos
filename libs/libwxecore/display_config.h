@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // CCD describes WXE's single active logical display. The compositor
-// supplies a source mode, but no physical encoder, EDID or scan-out timings.
+// supplies a source mode and a refresh rate, but no physical encoder or EDID.
+// The target mode has the size of the picture without blanking intervals.
 typedef struct { uint32_t low, high; } DisplayLuid;
 typedef struct {
   DisplayLuid adapter;
@@ -16,12 +17,17 @@ typedef struct {
   DisplayTarget target;
   uint32_t flags;
 } DisplayPath;
+typedef struct { uint32_t numerator, denominator; } DisplayRatio;
 typedef struct {
   uint32_t type, id;
   DisplayLuid adapter;
   union {
     struct { uint32_t width, height, format; int32_t x, y; } source;
-    uint64_t signal[6];
+    struct {
+      uint64_t pixels;
+      DisplayRatio rows, pictures;
+      uint32_t active[2], total[2], standard, ordering;
+    } target;
   } value;
 } DisplayConfigMode;
 typedef struct {
@@ -62,7 +68,8 @@ int MONITOR_API(GetDisplayConfigBufferSizes, 12) GetDisplayConfigBufferSizes(uns
   if (!paths || !modes) return 87;
   int status = display_query_flags(flags);
   if (status) return status;
-  *paths = *modes = 1;
+  *paths = 1;
+  *modes = 2; // source and target
   return 0;
 }
 
@@ -71,23 +78,30 @@ int MONITOR_API(QueryDisplayConfig, 24) QueryDisplayConfig(unsigned flags, unsig
   int status = display_query_flags(flags);
   if (status) return status;
   if (!paths || !modes || !path || !mode || topology) return 87;
-  if (!*paths || !*modes) return 122;
+  if (!*paths || *modes < 2) return 122;
   Rect rect = screen_rect();
   if (rect.right <= rect.left || rect.bottom <= rect.top || WxeGetDisplayCaps(12) != 32)
     return 50;
   DisplayLuid adapter = display_adapter();
+  const uint32_t w = rect.right - rect.left, h = rect.bottom - rect.top, hz = display_frequency();
   *path = (DisplayPath){
     .source = {.adapter = adapter, .status = 1},
-    // No target signal mode. Refresh 0/0 asks for the default refresh.
-    .target = {.adapter = adapter, .mode = UINT32_MAX, .technology = 17,
-               .rotation = 1, .scaling = 1, .available = 1, .status = 1},
+    .target = {.adapter = adapter, .mode = 1, .technology = 17, .rotation = 1, .scaling = 1,
+               .numerator = hz, .denominator = 1, .ordering = 1, .available = 1, .status = 1},
     .flags = 1
   };
-  *mode = (DisplayConfigMode){
+  mode[0] = (DisplayConfigMode){
     .type = 1, .adapter = adapter,
-    .value.source = {rect.right - rect.left, rect.bottom - rect.top, 4, rect.left, rect.top}
+    .value.source = {w, h, 4, rect.left, rect.top}
   };
-  *paths = *modes = 1;
+  // Unity takes the refresh rate from here without a look at the path.
+  mode[1] = (DisplayConfigMode){
+    .type = 2, .adapter = adapter,
+    .value.target = {.pixels = (uint64_t)w * h * hz, .rows = {h * hz, 1}, .pictures = {hz, 1},
+                     .active = {w, h}, .total = {w, h}, .standard = 255, .ordering = 1} // other, progressive
+  };
+  *paths = 1;
+  *modes = 2;
   return 0;
 }
 
