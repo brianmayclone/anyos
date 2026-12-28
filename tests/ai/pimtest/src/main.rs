@@ -97,6 +97,9 @@ fn call(c: &mut Client, k: &str, a: Value) -> Check<Value> {
         .ok_or("response")
 }
 fn inspect(c: &mut Client, pid: u32, role: &str) -> Check<()> {
+    if matches!(pid, 0 | u32::MAX) {
+        return Err("app launch failed or timed out");
+    }
     for _ in 0..20 {
         process::sleep(200);
         // App startup may precede the creation of the semantic channel.
@@ -175,7 +178,7 @@ fn run() -> Check<()> {
         return Err("requires fresh image");
     }
     println!("pim: contacts");
-    let pid = process::launch_app("/Applications/Contacts.app", "");
+    let pid = process::launch_app_quiet("/Applications/Contacts.app");
     inspect(&mut c, pid, "Label")?;
     process::sleep(700);
     let rows = call(&mut c, "contacts_search", query())?;
@@ -198,7 +201,7 @@ fn run() -> Check<()> {
         return Err("requires fresh local account");
     }
     println!("pim: mail");
-    let pid = process::launch_app("/Applications/anyMail.app", "");
+    let pid = process::launch_app_quiet("/Applications/anyMail.app");
     inspect(&mut c, pid, "TreeView")?;
     process::sleep(600);
     if seed() != 0 {
