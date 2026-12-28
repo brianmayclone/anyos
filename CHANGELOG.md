@@ -44,6 +44,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Forger:** lakes and rivers mirror the real trees, houses and shores around them, also those on the far side, instead of rough blocks. This needs a graphics card with 3D; with ray tracing the water stays as it was.
 - **Safer keyring:** if a saved password cannot be removed, the program says so. A message after signing in tells you if the keyring cannot read its key; anyOS never makes a new key while saved passwords exist.
 - **Installed Mac programs keep their passwords in the anyOS keyring.** Before, they were forgotten when the program ended. Each program only finds its own, and each user as well.
+- **Surf runs WebAssembly**, the format for fast programs within pages. Code that runs often becomes machine code. Vector instructions (SIMD) and threads are still missing, so some programs do not start yet.
+- **Surf:** the sign-in page of Discord appears, with the code for signing in with a phone. Before, it stayed blank.
+- **Surf:** pages can encrypt and sign with RSA keys (`crypto.subtle`), as for sign-in and encrypted messages.
+- **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
 
 ## 0.5.7339 (2026-12-28)
 
@@ -99,10 +103,6 @@ Focus: Extend. More Windows, Mac and Linux programs work, and more games ([how r
 - **More Linux programs tried on an installed anyOS:** Ardour, Hedgewars, KStars, LibreCAD, MeshLab, Mixxx, PrusaSlicer, SolveSpace and SuperTux work. FlightGear needs a graphics card. LyX and Rosegarden start only in part; the compatibility list says why.
 - **Linux programs offer your Linux home folder for saving.** Kate and other programs with options in their start command began in the folder `/`, where nothing can be saved.
 - **More Linux programs appear in the launcher**, such as Stellarium. Before, they were installed but had no icon there.
-- **Surf runs WebAssembly**, the format for fast programs within pages. Code that runs often becomes machine code. Vector instructions (SIMD) and threads are still missing, so some programs do not start yet.
-- **Surf:** the sign-in page of Discord appears, with the code for signing in with a phone. Before, it stayed blank.
-- **Surf:** pages can encrypt and sign with RSA keys (`crypto.subtle`), as for sign-in and encrypted messages.
-- **Surf:** pages can use the databases of IndexedDB and the Cache storage. Both are empty again after the page is closed.
 - **Surf:** pages with many scripts work a little faster, about 3 % on average over the 20 parts of the Speedometer 3.1 benchmark. jQuery and two other parts gain 5 to 7 %, several gain nothing. This was measured with the engine of Surf on Linux, not within anyOS.
 - **Surf:** scripts that ask a piece of text for the element beside it get the right answer after they have moved it.
 - **Surf: pages where programs are downloaded.** We tried about 70 of them, such as those of Firefox, Steam, VLC and LibreOffice, and corrected what was broken: columns that were too narrow, headers that fell apart, pictures that did not change.
