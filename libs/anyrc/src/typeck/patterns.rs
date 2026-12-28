@@ -26,8 +26,30 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    fn check_variant_owner(&mut self, pat: &HirPattern, ty: &TyKind) {
+        let (id, span) = match pat {
+            HirPattern::Ident(id, _, _, None, span) | HirPattern::TupleStruct(id, _, _, span) => (*id, *span),
+            HirPattern::Path(id, path) => (*id, path.span),
+            _ => return,
+        };
+        let Some(def) = self.resolve.resolutions.get(&id) else { return };
+        let Some(&owner) = self.resolve.variant_to_enum.get(def) else { return };
+        // Check the enum identity without constraining a still unknown borrow.
+        let mut subject = ty.clone();
+        while let TyKind::Ref(inner, _) = subject {
+            subject = self.shallow_resolve(*inner);
+        }
+        if let TyKind::Adt(subject_id, _) = &subject {
+            if *subject_id != owner {
+                let variant_ty = self.fresh_adt_ty(owner, vec![]);
+                self.unify(&subject, &variant_ty, span);
+            }
+        }
+    }
+
     pub(super) fn bind_pattern(&mut self, pat: &HirPattern, ty: TyKind) {
         let resolved_ty = self.shallow_resolve(ty.clone());
+        self.check_variant_owner(pat, &resolved_ty);
         match pat {
             HirPattern::Ident(hir_id, _, mutability, sub, _) => {
                 if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {

@@ -1765,6 +1765,42 @@ fn match_arm_return_and_continue_paths_do_not_poison_numeric_arms() {
 }
 
 #[test]
+fn imported_unit_variant_rejects_another_enum() {
+    assert_type_error(r#"
+        enum A { Count(u32), Ready }
+        enum B { Count(u32), Ready }
+        fn check(value: B) -> u32 {
+            use A::Ready as enabled;
+            match value { enabled => 1, _ => 0 }
+        }
+    "#, "type mismatch");
+}
+
+#[test]
+fn imported_tuple_variant_rejects_another_enum() {
+    assert_type_error(r#"
+        enum A { Count(u32), Ready }
+        enum B { Count(u32), Ready }
+        fn check(value: B) -> u32 {
+            use A::Count as Total;
+            match value { Total(n) => n, _ => 0 }
+        }
+    "#, "type mismatch");
+}
+
+#[test]
+fn imported_variant_checks_borrowed_enum_owner() {
+    assert_type_error(r#"
+        enum A { Count(u32), Ready }
+        enum B { Count(u32), Ready }
+        fn check(value: &B) -> bool {
+            use A::Ready as enabled;
+            match value { enabled => true, _ => false }
+        }
+    "#, "type mismatch");
+}
+
+#[test]
 fn ref_mut_tuple_variant_pattern_on_mut_ref_binds_inner_mut_ref() {
     assert_type_ok(
         r#"
