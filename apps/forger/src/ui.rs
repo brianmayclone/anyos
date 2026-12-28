@@ -25,6 +25,8 @@ pub mod chart;
 mod tale;
 #[path = "ui/deal.rs"]
 mod deal;
+#[path = "ui/place.rs"]
+pub mod place;
 #[path = "ui/lesson.rs"]
 pub mod lesson;
 #[path = "ui/desk.rs"]
@@ -65,9 +67,9 @@ pub fn draw_hud(
     }
     if vitals.survival {
         let y = canvas_h as i32 - 86;
-        let x = cx - hotbar_width() / 2;
+        let x = cx - place::bar_width() / 2;
         bar(canvas, x, y, t("Health"), vitals.health / 100.0, 0xFFE8705A);
-        breath::draw(canvas, cx + hotbar_width() / 2 - BAR_W, y, &vitals.breath, submerged, anyos_std::sys::uptime_ms());
+        breath::draw(canvas, cx + place::bar_width() / 2 - BAR_W, y, &vitals.breath, submerged, anyos_std::sys::uptime_ms());
     }
     draw_hotbar(canvas, canvas_w, canvas_h, inventory, icons);
     if backpack {
@@ -256,22 +258,6 @@ fn fitted(name: &str, room: i32) -> (u16, alloc::string::String) {
     (9, text)
 }
 
-const SLOT_W: i32 = 48;
-const SLOT_GAP: i32 = 4;
-
-fn hotbar_width() -> i32 {
-    HOTBAR_SLOTS as i32 * (SLOT_W + SLOT_GAP) - SLOT_GAP
-}
-
-/// The slot of the bar at this place of the picture.
-#[cfg(target_family = "wasm")]
-pub fn hotbar_slot(w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
-    let x = x - (w as i32 - hotbar_width()) / 2;
-    // Fingers are wide, so everything below the upper edge counts.
-    let inside = (0..hotbar_width()).contains(&x) && y >= h as i32 - 64;
-    inside.then_some((x / (SLOT_W + SLOT_GAP)) as usize)
-}
-
 fn draw_hotbar(
     canvas: &libanyui_client::Canvas,
     canvas_w: u32,
@@ -280,13 +266,8 @@ fn draw_hotbar(
     icons: &Icons,
 ) {
     let p = Painter::new(canvas);
-    let slot_w = SLOT_W;
-    let slot_h = 44i32;
-    let start_x = (canvas_w as i32 - hotbar_width()) / 2;
-    let y = canvas_h as i32 - slot_h - 14;
-
     for slot in 0..HOTBAR_SLOTS {
-        let x = start_x + slot as i32 * (slot_w + SLOT_GAP);
+        let place::Place { x, y, w: slot_w, h: slot_h } = place::slot(canvas_w as i32, canvas_h as i32, slot);
         let selected = slot == inventory.selected_slot();
         p.fill(x, y, slot_w, slot_h, 8, if selected { 0xB0303840 } else { 0x80181C20 });
         if selected {

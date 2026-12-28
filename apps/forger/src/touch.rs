@@ -226,12 +226,12 @@ pub extern "C" fn forger_tap(x: i32, y: i32) -> u32 {
         // The keys with numbers do the same.
         return row_at(x, y).filter(|i| *i < answers(s)).is_some_and(|i| crate::typed(s, 0, '1' as u32 + i)) as u32;
     }
-    if !s.backpack && s.lessons.next().is_some() && ui::lesson::inside(s.canvas_w, x, y) {
+    if s.lessons.next().is_some_and(|(_, lesson)| !s.backpack && ui::lesson::inside(s.canvas_w, lesson, x, y)) {
         s.lessons.done = crate::lessons::ALL;
         s.settings.keep_lessons(s.lessons.done);
         return 1;
     }
-    if let Some(slot) = ui::hotbar_slot(s.canvas_w, s.canvas_h, x, y) {
+    if let Some(slot) = ui::place::slot_at(s.canvas_w as i32, s.canvas_h as i32, x, y) {
         s.inventory.set_selected_slot(slot);
         game::sync_selected_block(&s.inventory, &mut s.player);
         return 1;

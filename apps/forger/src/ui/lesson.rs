@@ -1,24 +1,28 @@
 //! The step of the introduction that comes next, in the upper middle.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use anyos_std::i18n::t;
 
 use crate::lessons::{Lesson, LESSONS};
 use crate::paint::{wrap, Painter, ACCENT, QUIET, TEXT};
 use crate::touch::say;
+use super::place::{self, Place, LINE, WIDE};
 
-const WIDE: i32 = 400;
+fn lines(lesson: &Lesson) -> Vec<String> {
+    wrap(t(say(lesson.hint)), 13, WIDE - 36)
+}
 
 /// Whether this place of the picture belongs to the step.
 #[cfg(target_family = "wasm")]
-pub fn inside(w: u32, x: i32, y: i32) -> bool {
-    (x - w as i32 / 2).abs() < WIDE / 2 && (14..124).contains(&y)
+pub fn inside(w: u32, lesson: &Lesson, x: i32, y: i32) -> bool {
+    place::lesson(w as i32, lines(lesson).len()).contains(x, y)
 }
 
 pub fn draw(canvas: &libanyui_client::Canvas, number: usize, lesson: &Lesson) {
     let p = Painter::new(canvas);
-    let lines = wrap(t(say(lesson.hint)), 13, WIDE - 36);
-    let h = 92 + lines.len() as i32 * 18;
-    let (x, y) = ((p.w - WIDE) / 2, 14);
+    let lines = lines(lesson);
+    let Place { x, y, h, .. } = place::lesson(p.w, lines.len());
     p.panel(x, y, WIDE, h, 12, 0xD8242B32, 0xE4171C21);
     p.frame(x, y, WIDE, h, 12, 1.0, 0x30FFFFFF);
     p.text(x + 18, y + 14, 17, TEXT, t(lesson.name));
@@ -30,7 +34,7 @@ pub fn draw(canvas: &libanyui_client::Canvas, number: usize, lesson: &Lesson) {
         at += p.key(at, y + 13, t(key)) + 5;
     }
     for (i, line) in lines.iter().enumerate() {
-        p.text(x + 18, y + 44 + i as i32 * 18, 13, 0xFFE0E4E8, line);
+        p.text(x + 18, y + 44 + i as i32 * LINE, 13, 0xFFE0E4E8, line);
     }
     let foot = y + h - 28;
     for i in 0..LESSONS.len() {
