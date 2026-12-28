@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- In [offline tests of Back to the Future](docs/wxe/steam.md#back-to-the-future-offline), episode 3 responded to mouse and keyboard input in Hill Valley. The first two episodes launched Steam, but their game menus remain unconfirmed offline.
+
 - Android setup logs a failed archive check and reads that part once more. Setup continues only if the new copy has the expected length and checksum (#2558).
 
 - Surf on x86-64 now wakes when HTTPS data arrives instead of polling every 10 ms (#2523).

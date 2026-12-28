@@ -208,3 +208,30 @@ from `6bd942b9b97b`. The VM used a 1920×1080 display and Venus on an RTX 5090.
 Neither client test confirmed a game menu by 150 seconds. The tests captured
 no audio signal or Direct3D 9 frame rate. The game's renderer remains unknown.
 The earlier match, save and load results apply to the library launch.
+
+## Back to the Future offline
+
+On 28 December 2026 we started three preinstalled episodes directly in
+separate offline VMs. Each used anyOS 0.6.7941 with kernel and WXE from
+`6bd942b9b97b`, 4 GiB of RAM and a 1920×1080 display. Venus was configured
+on an RTX 5090. We could not verify the game renderer or frame rate.
+
+- [Episode 1](https://github.com/brianmayclone/anyos/issues/1175) used Steam
+  app 31290, build 19274. [Episode 2](https://github.com/brianmayclone/anyos/issues/2358)
+  used app 94500, build 25495. Both launched Steam. The first WXE process
+  exited with 0 and an 800×450 window appeared in each session. In 150 seconds
+  of observation per episode we could not confirm a game menu. The two VM
+  recordings contained 22 and 18 one-second blocks with an audio signal,
+  respectively. The signal could have come from another process.
+- [Episode 3](https://github.com/brianmayclone/anyos/issues/2370) used Steam
+  app 94510, build 25497. We clicked **New Game** and enabled goal alerts.
+  After the opening sequence the character and interaction icons appeared
+  at the Hill Valley south gate. We observed the scene through 185 seconds
+  after selecting the alerts. The VM recorded 172 one-second blocks with
+  an audio signal. On another run, pointing at the car on the billboard
+  showed “Wrecked DeLorean”. Clicking it opened the vehicle view. Escape
+  brought up the pause menu. This run recorded 184 one-second blocks with
+  an audio signal. In a separate menu test, Alt+F4 returned status 1.
+
+The earlier Steam tests remain the source for installation, saving, loading
+and frame rates in the compatibility list.
