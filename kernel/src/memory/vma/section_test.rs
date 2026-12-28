@@ -52,6 +52,20 @@ fn round(ctx: &mut TestContext, before: usize) {
     ctx.expect_true(first.is_some() && first == frame(SECOND, b + VIEW - 4096), "both see the same page");
     ctx.expect_true(first != frame(FIRST, a), "another page has its own frame");
     ctx.expect_true(whole(a + 4096) == Some((a, a + VIEW, 4, true)), "a used page changes nothing");
+    // Simulate pressure for this section without draining the test machine.
+    let low = crate::memory::pager::reserve_frames();
+    let next = (last / 4096) as usize + 1;
+    ctx.expect_true(pages.frame(next, || low).is_none(), "leave the reserve untouched");
+    ctx.expect_true(pages.frame(next, || 0).is_none(), "a refused page has no frame");
+    let mut samples = [low + 1, low - 1].into_iter();
+    let raced = pages.frame(next, || samples.next().unwrap_or(0));
+    ctx.expect_true(raced.is_none(), "a competing allocation crossed the reserve");
+    ctx.expect_true(pages.frame(next, || 0).is_none(), "the lost race left no resident frame");
+    let mut samples = [low + 1, low].into_iter();
+    let allocated = pages.frame(next, || samples.next().unwrap_or(0));
+    ctx.expect_true(allocated.is_some(), "retry when a frame is available");
+    ctx.expect_true(pages.frame(next, || 0) == allocated, "a resident page needs no new frame");
+    ctx.expect_true(frame(SECOND, b + 4096) == allocated.map(|f| f.as_u64()), "the other view sees the retry");
     // The handle goes first, then a view, then a program ends.
     drop(pages);
     free_region64(FIRST, a, VIEW);

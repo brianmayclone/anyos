@@ -170,6 +170,34 @@ impl SharedPages {
         Self::filled(size, Some(crate::fs::vfs::shm::Room::new(size)?))
     }
 
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn frame(&self, index: usize, mut free: impl FnMut() -> usize) -> Option<PhysAddr> {
+        use crate::memory::{pager, physical, virtual_mem};
+        let mut pages = self.pages.lock();
+        let large = pages.committed;
+        let state = pages.entry(index)?;
+        match state {
+            Page::Reserved => None,
+            Page::Resident(frame) => Some(*frame),
+            Page::Committed => {
+                // Private allocations can consume the room left when the section
+                // was created. Shared frames cannot be swapped out again.
+                if large && free() <= pager::reserve_frames() {
+                    return None;
+                }
+                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+                // Other frame users need not hold the VMA registry lock.
+                // Return our frame if a concurrent allocation crossed the limit.
+                if (large && free() < pager::reserve_frames()) || !virtual_mem::zero_frame(frame) {
+                    physical::free_frame(frame);
+                    return None;
+                }
+                *state = Page::Resident(frame);
+                Some(frame)
+            }
+        }
+    }
+
     fn filled(size: u64, room: Option<crate::fs::vfs::shm::Room>) -> Option<Arc<Self>> {
         let count = usize::try_from(size.div_ceil(4096)).ok()?;
         let mut pieces = Vec::new();
@@ -299,23 +327,8 @@ impl Region {
                 .contains(addr)
                 .then_some((access(self.protection(addr).0), None));
         };
-        use crate::memory::{physical, virtual_mem};
         let index = view.offset + ((addr - self.base) / 4096) as usize;
-        let mut pages = view.pages.pages.lock();
-        let state = pages.entry(index)?;
-        let frame = match state {
-            Page::Reserved => return None,
-            Page::Resident(frame) => *frame,
-            Page::Committed => {
-                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
-                if !virtual_mem::zero_frame(frame) {
-                    physical::free_frame(frame);
-                    return None;
-                }
-                *state = Page::Resident(frame);
-                frame
-            }
-        };
+        let frame = view.pages.frame(index, crate::memory::physical::free_frame_count)?;
         Some((if self.initial == 4 { 3 } else { 1 }, Some(frame)))
     }
 }
