@@ -66,7 +66,7 @@ kernel maps the program and its dynamic linker, builds the first stack and marks
 | Subject | Files in `kernel/src/syscall/linux` |
 |---|---|
 | Files and folders | `fs.rs`, `io.rs`, `path.rs`, `opath.rs`, `case_names.rs` |
-| `/proc` and parts of `/sys` | `procfs.rs` |
+| `/proc` and parts of `/sys` | `procfs.rs`, `procfs/` |
 | Memory | `memory.rs`, `shared_mmap.rs`, `ipc.rs` |
 | Processes, signals, time | `process.rs`, `scheduling.rs`, `itimer.rs`, `sigwait.rs` |
 | Waiting | `event.rs`, `data_wait.rs`, `futex_pi.rs`, `robust.rs` |

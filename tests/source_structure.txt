@@ -207,7 +207,6 @@ size 2700 kernel/src/syscall/linux/fs.rs
 size 2200 kernel/src/syscall/linux/io.rs
 size 2000 kernel/src/syscall/linux/mounts.rs
 size 2600 kernel/src/syscall/linux/process.rs
-size 2800 kernel/src/syscall/linux/procfs.rs
 size 2900 kernel/src/syscall/linux/socket.rs
 size 1800 kernel/src/syscall/windows/files.rs
 size 1900 kernel/src/syscall/windows/handles.rs
