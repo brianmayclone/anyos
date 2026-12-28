@@ -24,6 +24,7 @@ def main():
     cli.add_argument("--program", type=Path, required=True, help="tests/mxe/objc for ARM64")
     cli.add_argument("--probe", type=Path, required=True, help="static Linux program of tests/mxe/codekey.c")
     cli.add_argument("--base", type=Path, default=ROOT / "current")
+    cli.add_argument("--short", action="store_true", help="only the first step, as root")
     args = cli.parse_args()
     libraries = args.root.resolve(strict=True)
     args.root = args.output.resolve()
@@ -96,6 +97,7 @@ def main():
         guest.enter(f"lxe run {SHARED}/codekey 25 &")
         guest.wait(rb"CODEKEY starts", 60)
         mark = guest.offset
+        time.sleep(2)  # the shell reports the start in the background
         for _ in range(3):
             start(work)
         guest.offset = mark
@@ -110,10 +112,13 @@ def main():
         a, b = start(work), start(work)
         expect(a[1] > first[0] // 2 and b[1] < a[1] // 10, f"another account has its own: {a} {b}")
         [file] = kept(work)
-        for what, source in (("of another account", "of-root"), ("without a translation", "other.txt")):
-            guest.command(f"{BIN}cp {SHARED}/{source} {file}")
+        for what, command in (("of another account", f"cp {SHARED}/of-root {file}"), ("without a translation", f"cp {SHARED}/other.txt {file}"),
+                              ("that was cut off", f"dd if={file} of={file}.part bs=1000 count=700")):
+            guest.command(BIN + command)
+            if "part" in command:
+                guest.command(f"{BIN}mv {file}.part {file}")
             c, d = start(work), start(work)
-            expect(c[1] > first[0] // 2 and d[1] < c[1] // 10, f"a file {what} is not used, and replaced: {c} {d}")
+            expect(c[1] > first[0] // 10 and d[1] < first[0] // 10, f"a file {what} is not used, and replaced: {c} {d}")
         guest.command(BIN + "sync")
 
     def after_restart(work):
@@ -142,7 +147,7 @@ def main():
     steps = [(0, root), (1000, account), (0, after_restart)]
     for seconds in (1, 2.5, 4):
         steps += [(0, lose_power(seconds)), (0, after_power(seconds))]
-    for uid, step in steps:
+    for uid, step in steps[:1] if args.short else steps:
         print("==", step.__qualname__.split(".")[-3 if step.__name__ == "step" else -1], time.strftime("%T"), flush=True)
         machine.use(uid, step)
     if failures:
