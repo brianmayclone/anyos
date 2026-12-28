@@ -7,6 +7,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - vi no longer loses what is typed right after Escape, such as `:wq`.
 - **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
 - **FileZilla for Windows starts.** The portable version can filter files in a local folder.
+- **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.
@@ -124,8 +125,6 @@ Focus: Stabilize. Network, USB and the start on real computers ([how releases fo
 - **The web server answers several visitors at the same time.** Until now a slow visitor kept all others waiting.
 - **FTP reports a transfer that was broken off as broken off**, on the server, in AnyZilla and in `ftp`, instead of as complete. Uploads and downloads also survive pauses of the other side.
 - **Connecting to a server that answers and closes at once works reliably.** Programs sometimes waited in vain, for example for the file list of an FTP server. Linux programs could stand still for good.
-- **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
-- **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
 
 ## 0.5.7339 (2026-12-28)
 
