@@ -26,9 +26,13 @@ static DWORD WINAPI watch(void *unused) {
 }
 int main(int argc, char **argv) {
     LONGLONG seconds = argc > 1 ? atoi(argv[1]) : 60;
-    // The driver that anyOS brings along, without a Vulkan loader.
-    HMODULE dll = LoadLibraryA("wxe-vulkan-card.dll");
-    if (!dll) dll = LoadLibraryA("wxe-vulkan.dll");
+    // WXE installs Venus under different names. The other System32
+    // provider is lavapipe and has no Venus ring to wake.
+#ifdef _WIN64
+    HMODULE dll = LoadLibraryW(L"C:\\Windows\\System32\\wxe-vulkan-card.dll");
+#else
+    HMODULE dll = LoadLibraryW(L"C:\\Windows\\SysWOW64\\wxe-vulkan.dll");
+#endif
     CHECK(dll);
     PFN_vkGetInstanceProcAddr get = (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(dll, "vk_icdGetInstanceProcAddr");
     CHECK(get);
