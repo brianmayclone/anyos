@@ -193,8 +193,23 @@ The [UUID conversion in Endless Sky 0.11.4](https://github.com/endless-sky/endle
 passes the text to [its UTF-8 helper](https://github.com/endless-sky/endless-sky/blob/v0.11.4/source/text/Utf8.cpp#L51-L63).
 For a 36-character UUID, the helper requests 36 output bytes and ignores
 the return value. With an input length of −1, [WideCharToMultiByte](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte)
-needs 37 bytes including the terminator. This could explain the empty
-values. The test did not trace the conversion inside the running game.
+needs 37 bytes including the terminator.
+
+A separate Win64 probe on a clean anyOS 0.6.7900 VM (`22acbee0c433`,
+WXE `b8ed8eb7e944`) obtained 36 ASCII characters from `UuidCreate`
+and `UuidToStringW`. The UTF-8 size query returned 37 for input length
+−1. The probe then converted the same UUID three ways.
+
+| Input length | Output capacity in bytes | Return value | Result |
+|---:|---:|---:|---|
+| −1 | 36 | 0 | Error 122. The 36 prefilled zero bytes remained unchanged. |
+| −1 | 37 | 37 | Exact UUID followed by a null terminator. |
+| 36 | 36 | 36 | Exact UUID without a terminator. |
+
+The probe wrote the first 36 bytes of each result, closed the file and
+read back all 108 bytes unchanged after reopening it. It exited with
+status 0. The short buffer reproduced the pattern in the save. The
+conversion inside the running game was not traced.
 
 ### 28 December 2026
 
