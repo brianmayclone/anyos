@@ -144,6 +144,22 @@ Opening a local TCP listener alone does not establish a working WebUI.
   bytes. One provider worker services the bounded queue and exits when
   there are no outstanding requests.
 
+## Arma 2 offline
+
+On 28 December 2026 the [Arma 2 test](https://github.com/brianmayclone/anyos/issues/2454)
+used anyOS 0.6.7941 with kernel and WXE from `6bd942b9b97b`. The VM had 4 GiB
+of RAM, four virtual CPUs, a 1920×1080 display and no network adapter. Venus
+was configured on an RTX 5090. The game renderer remains unconfirmed.
+
+We ran the preinstalled `arma2.exe` directly from its directory with Steam
+app and game IDs set to 33910. Its manifest listed build 10796005. App 33900
+listed build 10795132 in the same directory, so the exact executable build
+is uncertain. We did not run the Steam setup script or test BattlEye.
+
+By 35 seconds WXE reported exit code `0xc0000005` (access violation).
+We could not confirm a menu, audio signal or Direct3D 9 frame rate. The
+exit code alone does not establish a link to the earlier memory error.
+
 ## Library and games
 
 Tested on 25 December 2026 with VirtIO graphics rendered by the processor and
