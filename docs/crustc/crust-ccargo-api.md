@@ -283,6 +283,24 @@ anyos_std = { path = "../../libs/stdlib" }  # Local path (preferred)
 5. **Cache**: All files cached in `/System/var/ccargo/registry/`
 6. **Lock**: Resolved versions written to `Cargo.lock` for reproducible builds
 
+### itoa 1.0.19 on anyOS
+
+On 28 December 2026 the [guest test](../../tests/compat/anyrc_maybe_uninit.py)
+ran in an x86-64 VM with anyOS 0.5.7397. The test replaced only the compiler
+tool in the guest with `ccargo` 0.2.0 (invoked as `acargo`) and its built-in
+`anyrc` 0.1.0, built from the 0.6.7867 sources with the
+[#2492](https://github.com/brianmayclone/anyos/issues/2492) fixes.
+
+- `acargo fetch` downloaded itoa 1.0.19 from crates.io. The build compiled
+  the library and the caller separately. Earlier builds crashed or produced
+  empty lines or missing digits. With the fixes, `acargo run --format elf`
+  printed `-12345`, `0` and `-2147483648` on separate lines and exited with code 0.
+- A second program verified that a `MaybeUninit<u8>` occupies one byte and
+  that five elements occupy five bytes with a one-byte stride.
+
+The test covers signed 32-bit formatting. Other integer widths, a full
+0.6.7867 guest and physical hardware were outside this run.
+
 ### Version Requirements (Cargo-compatible)
 
 | Syntax | Meaning |

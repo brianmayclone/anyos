@@ -208,6 +208,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 ### Developer and container tools
 
+For the native anyOS Rust compiler, see the [acargo test with itoa 1.0.19](crustc/crust-ccargo-api.md#itoa-1019-on-anyos).
+
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [Android Emulator 37.3.10](lxe/android-studio.md#build-and-run) | Linux · LXE | ✓ | ✓ | Installed by Android Studio. Android 17 started on an AMD processor, and an app was installed and opened. The start is slow, one start ended with an [unexplained kernel panic of the device](https://github.com/brianmayclone/anyos/issues/1968). On Intel processors it is untested. There a virtual device takes all of its memory at once, not step by step. |
