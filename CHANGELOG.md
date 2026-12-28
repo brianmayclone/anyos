@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Word for Windows now lists nine font families.** In a scripted test, Word used JetBrains Mono NL for Courier New and kept the columns aligned in the PDF. PowerPoint still left text out of exported PDFs.
+
 - Added Realtek RTL8852BE and RTL8852CE PCIe driver sources and offline firmware checks. Automatic driver selection stays unchanged (#1898, #1867).
 
 - **Menu bars and context menus use the same symbols for frequent commands** such as Open, Save and Delete. Less common commands stay plain, with their labels lined up. Programs built with the updated menu bar keep their symbols when they use a different language from the desktop.
