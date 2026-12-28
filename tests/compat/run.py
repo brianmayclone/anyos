@@ -901,7 +901,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         folder = "/System/var/lxe/rootfs/mnt/native"
                         # The same steps run again after the restart.
                         guest.command(f"rm -rf {folder}")
-                        guest.command(f"mkdir {folder}")
+                        guest.command(f"mkdir -p {folder}")
                         guest.command(f"touch {folder}/file")
                         guest.command("lxe run --user /usr/bin/test -w /mnt/native")
                         guest.command("lxe run --user /usr/bin/test -w /mnt/native/file")
@@ -911,7 +911,9 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         # In a folder that everybody shares, only the owner changes a file.
                         guest.command("touch /System/var/lxe/rootfs/tmp/own")
                         guest.command("lxe run --user /usr/bin/test -r /tmp/own")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/own", expected_status=1)
+                        guest.command("lxe run --user /usr/bin/test -O /tmp/own")
+                        guest.passes(b"MODE=644", "lxe run --user /usr/bin/stat -c MODE=%a /tmp/own",
+                                     "A shared file can be changed by others")
                 guest.passes(b"linux_folder_rights: PASS", "lxe run --user /opt/linux_folder_rights /tmp",
                              "Linux programs changed a folder without permission")
                 guest.passes(b"linux_path_race: PASS", "lxe run /opt/linux_path_race /tmp/race",
