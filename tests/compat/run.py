@@ -887,14 +887,18 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                     # Other programs ask for write access before they save.
                     with guest.step("access to files of native programs"):
-                        folder = "/System/var/lxe/rootfs/tmp/native"
+                        folder = "/System/var/lxe/rootfs/opt/native"
                         guest.command(f"mkdir {folder}")
                         guest.command(f"touch {folder}/file")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/file")
-                        guest.command("lxe run --user /bin/touch /tmp/native/new")
-                        guest.command("lxe run /bin/mkdir -m 755 /tmp/native/strict")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/strict", expected_status=1)
+                        guest.command("lxe run --user /usr/bin/test -w /opt/native")
+                        guest.command("lxe run --user /usr/bin/test -w /opt/native/file")
+                        guest.command("lxe run --user /bin/touch /opt/native/new")
+                        guest.command("lxe run /bin/mkdir -m 755 /opt/native/strict")
+                        guest.command("lxe run --user /usr/bin/test -w /opt/native/strict", expected_status=1)
+                        # In a folder that everybody shares, only the owner changes a file.
+                        guest.command("touch /System/var/lxe/rootfs/tmp/own")
+                        guest.command("lxe run --user /usr/bin/test -r /tmp/own")
+                        guest.command("lxe run --user /usr/bin/test -w /tmp/own", expected_status=1)
                 guest.passes(b"linux_folder_rights: PASS", "lxe run --user /opt/linux_folder_rights /tmp",
                              "Linux programs changed a folder without permission")
                 guest.passes(b"linux_path_race: PASS", "lxe run /opt/linux_path_race /tmp/race",
