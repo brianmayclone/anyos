@@ -26,7 +26,7 @@ the compositor and install a matching ARM64 /System/bin/wxeui and
 | Image | Checks |
 | --- | --- |
 | wxe-child.exe | Child command line, current directory, environment, standard handles, Win32 and CRT pipe I/O |
-| wxe-spawn.exe | x86 and x64 rejection, anonymous and named pipe inheritance, thread handles, context, priority, suspension, job membership and limits, termination |
+| wxe-spawn.exe | x86 and x64 rejection, anonymous and named pipe inheritance, explicit handle lists, thread handles, context, priority, suspension, job membership and limits, termination |
 | wxe-port.exe | Completion packets, timeout, FIFO order and overlapped disk I/O |
 | wxe-pool.exe | Work callback, mixed event and timer waits, access checks and timeout |
 | wxe-pipe.exe | Named-pipe connect, pending read, event, cancellation and completion packets |
@@ -145,7 +145,7 @@ also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 335 |
+| kernel32 | 769 | 332 |
 | kernelbase | 328 | 116 |
 | ntdll | 140 | 130 |
 | user32 | 539 | 532 |
@@ -160,7 +160,7 @@ also includes additional imports, so some missing counts have increased.
 | bcrypt | 22 | 8 |
 | version | 11 | 0 |
 | combase | 35 | 21 |
-| All manifest entries including unchanged DLLs | 5657 | 4417 |
+| All manifest entries including unchanged DLLs | 5657 | 4414 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before
@@ -172,6 +172,11 @@ scripts the priority order by references was kernel32 (327), advapi32
 (47), ole32 (24), shlwapi (9), ws2_32 (7), shell32 (6), bcrypt (3),
 version and combase (2 each). This sample approximates application use.
 KernelBase and API contracts follow the corresponding host implementations.
+
+CreateProcessW accepts STARTUPINFOEX with PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
+The caller owns the list and the handle array until CreateProcessW returns.
+The spawn probe checks a missing standard pipe, reuses the list with the pipe
+included and verifies duplex I/O. Other attribute keys return ERROR_NOT_SUPPORTED.
 
 First-thread duplicates require same-process, same-access duplication
 without inheritance. Completion ports support manual posts, disk files,

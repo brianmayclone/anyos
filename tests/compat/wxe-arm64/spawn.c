@@ -21,6 +21,9 @@ _Static_assert(sizeof(Security) == 24 && sizeof(Startup) == 104 &&
                sizeof(Child) == 24, "Win64 process ABI");
 
 #define IMPORT __declspec(dllimport)
+IMPORT int InitializeProcThreadAttributeList(void *, U32, U32, uintptr_t *);
+IMPORT int UpdateProcThreadAttribute(void *, U32, uintptr_t, const void *, uintptr_t, void *, uintptr_t *);
+IMPORT void DeleteProcThreadAttributeList(void *);
 IMPORT H CreateJobObjectW(void *, const W *);
 IMPORT int AssignProcessToJobObject(H, H);
 IMPORT int SetInformationJobObject(H, U32, const void *, U32);
@@ -110,7 +113,7 @@ static void wide(void) {
         if (output[i] != expected[i]) ExitProcess(70);
 }
 
-static void streams(void) {
+static void streams(int extended) {
     static W name[] = L"\\\\.\\pipe\\WXE-ARM64-stdio";
     static W command[] = L"wxe-child.exe streams";
     Security security = {sizeof(security), 0, 1};
@@ -120,11 +123,45 @@ static void streams(void) {
     if (client == (H)-1) ExitProcess(117);
     U32 n;
     if (!WriteFile(server, "A", 1, &n, 0) || n != 1) ExitProcess(118);
-    Startup si = {.size = sizeof(si), .flags = USE_STD_HANDLES,
-                  .in = client, .out = client, .err = client};
+    struct { Startup si; void *attributes; } ex = {
+        .si = {.size = sizeof(Startup), .flags = USE_STD_HANDLES,
+               .in = client, .out = client, .err = client}
+    };
     Child child;
-    if (!CreateProcessW(L"C:\\test\\wxe-child.exe", command, 0, 0, 1, 0, 0, 0, &si, &child)
+    uintptr_t storage[16], bytes = 0;
+    H selected = client;
+    const W *app = L"C:\\test\\wxe-child.exe";
+    U32 flags = extended ? 0x80000 : 0;
+    if (extended) {
+        if (InitializeProcThreadAttributeList(NULL, 1, 0, &bytes) || GetLastError() != 122 ||
+            !bytes || bytes > sizeof storage) ExitProcess(132);
+        if (!InitializeProcThreadAttributeList(storage, 1, 0, &bytes)) ExitProcess(133);
+        if (UpdateProcThreadAttribute(storage, 0, 0x20007, &client, sizeof client, 0, 0) ||
+            GetLastError() != 50) ExitProcess(134);
+        if (UpdateProcThreadAttribute(storage, 0, 0x20002, &selected, 1, 0, 0) ||
+            GetLastError() != 87) ExitProcess(135);
+        if (!UpdateProcThreadAttribute(storage, 0, 0x20002, &selected, sizeof selected, 0, 0))
+            ExitProcess(136);
+        if (UpdateProcThreadAttribute(storage, 0, 0x20002, &selected, sizeof selected, 0, 0) ||
+            GetLastError() != 698) ExitProcess(137);
+        ex.attributes = storage;
+        if (CreateProcessW(app, command, 0, 0, 1, flags, 0, 0, &ex.si, &child) ||
+            GetLastError() != 87) ExitProcess(138);
+        ex.si.size = sizeof ex;
+        if (CreateProcessW(app, command, 0, 0, 0, flags, 0, 0, &ex.si, &child) ||
+            GetLastError() != 87) ExitProcess(139);
+        // An inheritable descriptor is a valid list entry but omits the pipe.
+        H reader, writer;
+        if (!CreatePipe(&reader, &writer, &security, 0)) ExitProcess(140);
+        selected = reader;
+        if (CreateProcessW(app, command, 0, 0, 1, flags, 0, 0, &ex.si, &child))
+            ExitProcess(141);
+        if (!CloseHandle(reader) || !CloseHandle(writer)) ExitProcess(142);
+        selected = client;
+    }
+    if (!CreateProcessW(app, command, 0, 0, 1, flags, 0, 0, &ex.si, &child)
         || !CloseHandle(client)) ExitProcess(119);
+    if (extended) DeleteProcThreadAttributeList(storage);
     finish(&child, 39, 127);
     for (char expected = 'B'; expected <= 'C'; ++expected) {
         char c;
@@ -173,6 +210,7 @@ void mainCRTStartup(void) {
         GetLastError() != 216) ExitProcess(109);
     wide();
     ansi();
-    streams();
+    streams(0);
+    streams(1);
     ExitProcess(42);
 }

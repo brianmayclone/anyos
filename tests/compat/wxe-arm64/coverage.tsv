@@ -91,7 +91,7 @@ httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
 iphlpapi.dll	15	15	0	3
-kernel32.dll	769	335	434	327
+kernel32.dll	769	332	437	327
 kernelbase.dll	328	116	212	0
 ktmw32.dll	3	3	0	1
 mfplat.dll	0	3	-3	0

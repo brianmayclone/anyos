@@ -258,6 +258,7 @@ IMPORTS = {
                       "kernel32.dll": set("""GetCommandLineW GetEnvironmentVariableW GetCurrentDirectoryW
         GetStdHandle SetStdHandle GetStartupInfoW GetFileType ReadFile WriteFile ExitProcess""".split())},
     "wxe-spawn.exe": {"kernel32.dll": set("""CreatePipe CreateNamedPipeW CreateFileW WriteFile SetHandleInformation CreateProcessW CreateProcessA
+        InitializeProcThreadAttributeList UpdateProcThreadAttribute DeleteProcThreadAttributeList
         CreateJobObjectW AssignProcessToJobObject SetInformationJobObject QueryInformationJobObject
         WaitForSingleObject GetExitCodeProcess OpenThread ResumeThread TerminateProcess
         GetLastError DuplicateHandle GetThreadPriority SetThreadPriority GetThreadContext SetThreadContext
