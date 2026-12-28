@@ -437,6 +437,34 @@ static void datagram_options(void) {
         setsockopt(udp, 0xffff, 8, &on, 4) != -1 || WSAGetLastError() != 10042 || closesocket(udp))
         ExitProcess(116);
 }
+#ifdef _M_IX86
+static void refused_connect(void) {
+    // Reserve a loopback port but never listen on it. Keep it bound until
+    // select has reported the failed nonblocking connection.
+    Handle bound = socket(2, 1, 6), client = socket(2, 1, 6);
+    Address addr = {2, 0, 0x0100007f, {0}};
+    int len = sizeof addr;
+    if (bound == UINTPTR_MAX || client == UINTPTR_MAX || bind(bound, &addr, len) ||
+        getsockname(bound, &addr, &len) || len != sizeof addr || !addr.port)
+        ExitProcess(123);
+    addr.address = 0x0100007f;
+    U on = 1;
+    if (ioctlsocket(client, 0x8004667e, &on) || connect(client, &addr, len) != -1 ||
+        WSAGetLastError() != 10035) ExitProcess(124);
+    SocketSet writable = {1, {client}}, errors = {1, {client}};
+    int timeout[] = {5, 0};
+    if (select(0, 0, &writable, &errors, timeout) != 1 || writable.count ||
+        errors.count != 1 || errors.items[0] != client ||
+        __WSAFDIsSet(client, &writable) || !__WSAFDIsSet(client, &errors))
+        ExitProcess(125);
+    int error = 0;
+    len = sizeof error;
+    if (getsockopt(client, 0xffff, 0x1007, &error, &len) ||
+        len != sizeof error || error != 10061) ExitProcess(126);
+    if (closesocket(client) || closesocket(bound)) ExitProcess(127);
+}
+#endif
+
 void mainCRTStartup(void) {
     U data[102];
     if (socket(2, 1, 0) != UINTPTR_MAX || WSAGetLastError() != 10093 ||
@@ -444,6 +472,7 @@ void mainCRTStartup(void) {
         ExitProcess(1);
     datagram_options();
 #ifdef _M_IX86
+    refused_connect();
     test_ansi_lookup();
 #else
     adapters();
