@@ -17,6 +17,17 @@ mod ethernet;
 mod forward;
 #[path = "../../kernel/src/net/ipv4.rs"]
 mod ipv4;
+#[path = "../../kernel/src/net/links.rs"]
+mod links;
+mod interfaces {
+    use crate::types::Ipv4Addr;
+    pub struct IfaceConfig {
+        pub address: Ipv4Addr,
+        pub netmask: Ipv4Addr,
+        pub gateway: Ipv4Addr,
+        pub dns: Ipv4Addr,
+    }
+}
 #[path = "../../kernel/src/net/ndp.rs"]
 mod ndp;
 #[path = "../../kernel/src/net/types.rs"]
@@ -55,6 +66,9 @@ mod drivers {
         pub fn transmit(bytes: &[u8]) -> bool {
             crate::SENT.lock().unwrap().push(bytes.to_vec());
             true
+        }
+        pub fn transmit_from(_: [u8; 6], _: &[u8]) -> bool {
+            unreachable!("only the preferred adapter exists here")
         }
         pub fn transmit_generation(bytes: &[u8], generation: u64) -> bool {
             generation == crate::physical_generation() && transmit(bytes)

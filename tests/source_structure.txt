@@ -282,5 +282,4 @@ size 2000 system/daemons/confd/src/ipc.rs
 size 2200 system/daemons/ftpd/src/session.rs
 size 1600 system/daemons/vncd/src/rfb.rs
 size 1600 system/utilities/shell/src/main.rs
-size 2300 tools/__mkimage.py
 size 5900 tools/surf-host/src/main.rs

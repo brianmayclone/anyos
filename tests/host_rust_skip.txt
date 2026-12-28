@@ -1,0 +1,18 @@
+# Tests that tests/host_rust.py leaves out, each with the reason.
+tests/drivers/i2c_hid.rs scripts/ci-tests.sh runs it with the tables that iasl makes
+tests/drivers/usb_c.rs needs a table made with iasl, see its first lines
+tests/compat/windows_msi_engine.rs needs MSI files, see docs/wxe/README.md
+tests/directory_login.rs needs a directory server, tests/directory_login.sh starts it
+tests/domain_join.rs needs a Samba domain, tests/directory_ad.sh starts it
+tests/smb_guest.rs needs an SMB server, tests/smb_guest.sh starts it
+tests/rdp_pair.rs needs libraries, tests/rdp_pair.sh builds them
+tests/graphics/forger_gate.rs needs libraries, tests/graphics/forger_host.sh builds them
+tests/drivers/nt/image.rs needs drivers built with clang, see docs/windows-drivers.md
+tests/rtw89/firmware.rs needs the firmware of the vendor, scripts/stage-rtl8852b-firmware.py fetches it
+tests/graphics/webp.rs needs the libwebp of the build computer, see tests/graphics/README.md
+# Broken: the sources below them have changed. The owner repairs them.
+tests/app_instances.rs broken, owner: Icons
+tests/drivers/clock.rs broken, owner: Platform Drivers
+tests/drivers/devfs_hotplug.rs broken, owner: Platform Drivers
+tests/drivers/intel_platform.rs broken, owner: Platform Drivers
+tests/drivers/uhci_interrupt.rs broken, owner: Platform Drivers

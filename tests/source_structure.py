@@ -177,7 +177,9 @@ def main():
         write(shortened(found, known))
         return
     bad = problems(found, known)
-    before = git("show", f"origin/main:{LIST}")
+    # Not with origin/main itself: it may have moved on since this branch began.
+    base = git("merge-base", "HEAD", "origin/main").stdout.strip() or "origin/main"
+    before = git("show", f"{base}:{LIST}")
     if before.returncode == 0:
         bad += [f"{t}\n  {LIST} must not get longer. Take the entry out and solve the cause." for t in longer(known, parse(before.stdout))]
     solved = [t for (r, t) in known if (r, t) not in found]
