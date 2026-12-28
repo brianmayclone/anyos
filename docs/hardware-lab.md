@@ -73,6 +73,10 @@ one. `lab.py state` gives out what it shows. Runs are kept in
   a price for the setup and within the limit. Only after the person who pays has
   said yes to this very computer. Hetzner needs "Ordering" allowed in the settings
   of the web service. Not tried with the real service yet.
+- The timer uses a copy of the tool in `~/.local/share/anyos-lab`, so it works
+  while this folder is changed or gone. After a change of the tool run
+  `access.py --timer`. If the timer fails, stands still or this computer was off
+  for a day while one was rented, `status` and the tab "Lab" warn.
 - A computer over the limit is in the book, but no test runs on it.
 - `~/.config/anyos-lab/limit.json`, such as `{"month": 25, "vat": 19}`, is the
   limit of a month. The latest possible end counts, not the planned one. Without

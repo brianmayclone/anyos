@@ -3,6 +3,7 @@
 
     python3 scripts/lab/access.py          asks for user, password and limit
     python3 scripts/lab/access.py --link   asks on a page that is only open in the own Tailscale network
+    python3 scripts/lab/access.py --timer  installs the present tool for the timer again
     python3 scripts/lab/access.py --key    only makes the SSH key and shows its public part
 
 The password is not shown and not passed on. It is kept in ~/.config/anyos-lab,
@@ -18,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -27,6 +29,7 @@ import book
 import hetzner
 
 UNITS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd/user"
+HOME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "anyos-lab"
 
 
 def keep(name, value):
@@ -45,12 +48,30 @@ def key():
     return path.with_suffix(".pub").read_text().strip()
 
 
+def install():
+    """A copy of the tool for the timer. It works without this folder and while the
+    tool is being changed, and only replaces the old copy if it starts."""
+    HOME.parent.mkdir(parents=True, exist_ok=True)
+    new, old = HOME.with_name(HOME.name + ".new"), HOME.with_name(HOME.name + ".old")
+    for folder in (new, old):
+        shutil.rmtree(folder, ignore_errors=True)
+    new.mkdir(mode=0o700)
+    for name in ("lab.py", "book.py", "hetzner.py", "runner.py", "runs.py"):
+        shutil.copyfile(Path(__file__).resolve().parent / name, new / name)
+    json.loads(subprocess.run([sys.executable, "-B", new / "lab.py", "state"], check=True, capture_output=True, cwd="/").stdout)
+    if HOME.exists():
+        HOME.rename(old)
+    new.rename(HOME)
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def timer():
+    install()
     UNITS.mkdir(parents=True, exist_ok=True)
-    lab = Path(__file__).resolve().parent / "lab.py"
+    lab = HOME / "lab.py"
     (UNITS / "anyos-lab-due.service").write_text(
         f'[Unit]\nDescription=anyOS Hardware Lab: end rented computers\n\n[Service]\nType=oneshot\n'
-        f'ExecStart="{sys.executable}" "{lab}" due\n')
+        f'ExecStart="{sys.executable}" -B "{lab}" due\n')
     (UNITS / "anyos-lab-due.timer").write_text(
         "[Unit]\nDescription=anyOS Hardware Lab: end rented computers\n\n[Timer]\nOnBootSec=3min\nOnUnitActiveSec=10min\n\n"
         "[Install]\nWantedBy=timers.target\n")
@@ -159,6 +180,8 @@ def main():
     public = key()
     if sys.argv[1:] == ["--key"]:
         return print(public)
+    if sys.argv[1:] == ["--timer"]:
+        return timer()
     if sys.argv[1:] == ["--link"]:
         return link()
     print("Zugang für das Hardware Lab. Die Daten bleiben auf diesem Rechner.\n")

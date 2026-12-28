@@ -223,7 +223,17 @@ def adopt(args):
 
 
 def due():
-    """End what is over its last day. Called by a timer."""
+    """Called by a timer. A fault is written down for the page and "status"."""
+    try:
+        end_late()
+    except BaseException as error:
+        book.beat((str(error) or type(error).__name__).strip()[:300])
+        raise
+    book.beat()
+
+
+def end_late():
+    """End what is over its last day."""
     with book.opened() as pages:
         for entry in pages["computers"]:
             if entry["number"] is None and not entry.get("ended"):
@@ -232,9 +242,15 @@ def due():
         for entry in late:
             if entry.get("provider_ends"):
                 entry["ended"] = entry["latest"]
+    failed = []
     for entry in late:
         if not entry.get("ended"):
-            end(entry["name"])
+            try:
+                end(entry["name"])
+            except SystemExit as error:  # The others have to end all the same.
+                failed.append(f"{entry['name']}: {error}")
+    if failed:
+        raise SystemExit("; ".join(failed))
 
 
 def ready(pages, name):
@@ -267,6 +283,8 @@ def status():
             moment = min(book.now(), book.last_moment(e))
             print(f"{e['name']}: {state}, {book.cost(e, moment) * vat():.2f} EUR so far, "
                   f"{book.cost(e, book.last_moment(e)) * vat():.2f} EUR at most")
+        for warning in book.warnings(pages):
+            print("WARNING:", warning)
         print(f"{month}: {book.planned(pages, month) * vat():.2f} EUR at most, limit {book.limit()['month']:.2f} EUR")
 
 
@@ -278,11 +296,13 @@ def state():
         spent = sum(book.cost(e, min(now, book.last_moment(e))) for e in pages["computers"] if e["begin"].startswith(month))
         computers = [{"name": e["name"], "begin": e["begin"], "until": book.last_moment(e).isoformat(),
                       "over": bool(e.get("ended")) or (bool(e.get("provider_ends")) and book.last_moment(e) <= now),
-                      "blocked": bool(e.get("blocked")), "waiting": "number" in e and e["number"] is None and not e.get("ended"), "provider_ends": bool(e.get("provider_ends")), "hour": e["hour"] * vat(),
+                      "blocked": bool(e.get("blocked")), "waiting": e["number"] is None and not e.get("ended"),
+                      "provider_ends": bool(e.get("provider_ends")), "hour": e["hour"] * vat(),
                       "spent": book.cost(e, min(now, book.last_moment(e))) * vat(),
                       "most": book.cost(e, book.last_moment(e)) * vat()} for e in reversed(pages["computers"])]
         return {"month": month, "limit": rules["month"], "spent": spent * vat(),
-                "most": book.planned(pages, month) * vat(), "computers": computers, "runs": runs.listed()}
+                "most": book.planned(pages, month) * vat(), "computers": computers, "runs": runs.listed(),
+                "warnings": book.warnings(pages)}
 
 
 def main():

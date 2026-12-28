@@ -183,6 +183,31 @@ class Lab(Model):
         self.assertIn("412", self.order("--buy").stderr)
         self.assertEqual(json.loads(self.lab("state").stdout)["computers"], [])
 
+    def warnings(self):
+        return " ".join(json.loads(self.lab("state").stdout)["warnings"])
+
+    def test_guard_that_does_not_work_is_seen(self):
+        self.assertEqual(self.warnings(), "")
+        Robot.broken = True
+        self.adopt()
+        self.assertIn("never run", self.warnings())
+        self.lab("due")
+        self.assertEqual(self.warnings(), "")
+        path = Path(self.work.name) / "state/timer.json"
+        early = (book.now() - timedelta(days=2)).isoformat()
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"last": early}))
+        self.assertIn("has not run since", self.warnings())
+        self.lab("due")
+        self.assertIn("was off from", self.warnings())
+        # The computer is late and the access data are gone.
+        pages = Path(self.work.name) / "state/book.json"
+        kept = json.loads(pages.read_text())
+        kept["computers"][0]["latest"] = early
+        pages.write_text(json.dumps(kept))
+        (self.config / "hetzner.json").unlink()
+        self.assertNotEqual(self.lab("due").returncode, 0)
+        self.assertIn("failed: skylake: The access data are missing", self.warnings())
+
     def test_limit(self):
         r = self.adopt("--setup", "49")
         self.assertNotEqual(r.returncode, 0)
@@ -266,7 +291,8 @@ class Access(Model):
         (tools / "systemctl").chmod(0o755)
         env = os.environ | {"ANYOS_LAB_CONFIG": str(self.config), "ANYOS_LAB_ADDRESS": "127.0.0.1",
                             "ANYOS_LAB_ROBOT": f"http://127.0.0.1:{self.server.server_port}",
-                            "XDG_CONFIG_HOME": self.work.name + "/xdg", "PATH": f"{tools}:{os.environ['PATH']}"}
+                            "XDG_CONFIG_HOME": self.work.name + "/xdg",
+                            "XDG_DATA_HOME": self.work.name + "/data", "ANYOS_LAB_STATE": self.work.name + "/state", "PATH": f"{tools}:{os.environ['PATH']}"}
         (self.config / "key").touch()
         out = subprocess.run([sys.executable, ROOT / "scripts/lab/access.py", "--link"], env=env, capture_output=True,
                              text=True, timeout=20)
@@ -280,6 +306,11 @@ class Access(Model):
         self.assertNotIn("secret-word", text)
         self.assertEqual((self.config / "hetzner.json").stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads((self.config / "hetzner.json").read_text())["password"], "secret-word")
+        # The timer uses a copy that runs without this folder.
+        copy = Path(self.work.name) / "data/anyos-lab/lab.py"
+        unit = (Path(self.work.name) / "xdg/systemd/user/anyos-lab-due.service").read_text()
+        self.assertIn(f'"{copy}" due', unit)
+        self.assertEqual(subprocess.run([sys.executable, copy, "due"], env=env, cwd="/").returncode, 0)
         time.sleep(.5)
         with self.assertRaises(URLError):
             urlopen(address, timeout=10)

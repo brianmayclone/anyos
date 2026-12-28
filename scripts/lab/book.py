@@ -87,3 +87,41 @@ def find(book, name):
 def latest_end(day):
     """A cancellation is given as a day, so the whole day has to be paid."""
     return datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(days=1)
+
+
+def beat(error=None):
+    """The timer was here. An absence of a day is kept, rented computers went on."""
+    path, now_ = STATE / "timer.json", now()
+    try:
+        old = json.loads(path.read_text())
+    except (OSError, ValueError):
+        old = {}
+    new = {"last": now_.isoformat(), "good": now_.isoformat() if error is None else old.get("good"),
+           "error": error, "away": old.get("away", [])[-5:]}
+    if old.get("last") and now_ - datetime.fromisoformat(old["last"]) > timedelta(days=1):
+        new["away"].append([old["last"], new["last"]])
+    part = path.with_suffix(".part")
+    part.write_text(json.dumps(new) + "\n")
+    part.replace(path)
+
+
+def warnings(book):
+    """What the person who pays has to know about the guard against forgotten computers"""
+    open_ = [e for e in book["computers"] if not e.get("ended") and not (e.get("provider_ends") and last_moment(e) <= now())]
+    if not open_:
+        return []
+    look = " Look at https://robot.hetzner.com and cancel there if in doubt."
+    try:
+        timer = json.loads((STATE / "timer.json").read_text())
+    except (OSError, ValueError):
+        return ["The timer that ends rented computers has never run." + look]
+    found = []
+    if timer["error"]:
+        found.append(f"The timer that ends rented computers failed: {timer['error']}." + look)
+    if now() - datetime.fromisoformat(timer["last"]) > timedelta(minutes=30):
+        found.append(f"The timer that ends rented computers has not run since {timer['last'][:16]} UTC." + look)
+    first = min(e["begin"] for e in open_)
+    for begin, end in timer["away"]:
+        if end > first:
+            found.append(f"This computer was off from {begin[:16]} to {end[:16]} UTC and could not end anything." + look)
+    return found
