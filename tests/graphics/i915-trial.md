@@ -8,7 +8,8 @@ bleibt unabhängig davon verfügbar.
 ## Ablauf
 
 1. Unter Grafikkarten das Gerät auswählen und „Intel-Treiber einmal testen“ bestätigen.
-   Bleibt der Bildschirm beim Versuch dunkel, erneut starten.
+   Bleibt der Bildschirm dunkel, schalten Sie das Gerät aus und wieder ein.
+   Danach gilt wieder die normale Treiberauswahl.
 2. Vor dem Neustart kann man den Test an der Karte oder in der Gruppe
    „Grafikkarten“ absagen. Die Absage gilt nur für die angezeigte Vormerkung.
 3. Beim Start hat die ausdrückliche Auswahl im Bootmenü Vorrang.
@@ -93,6 +94,69 @@ Nach Absage und erneuter Aktualisierung meldete driverctl wieder
 `available`. Die Datei wechselte von 56 auf 0 Byte. Die Prüfung
 betrifft die Anzeige und die Auswahl im Gast bei 1024 × 768, Deutsch,
 hell, 100 %. Sie belegt keine Temperaturänderung und keinen i915-Start.
+
+## Gerätewechsel im Anzeigemodell
+
+Eine separate Hostprobe prüfte die Auswahl und die Namensanzeige aus
+`graphics.rs` mit einer nachgebildeten Geräteliste. An `01:00.0` erhielt
+die Grafikkarte `8086:9B41` den Testeintrag. Bei `8086:191B` oder
+`1002:9B41` an derselben Adresse, anderer Klasse oder anderer Adresse
+blieb der Eintrag am Gerät aus. Über die Gruppe blieb die Absage mit
+„Intel i915 · PCI 01:00.0“ auch bei leerer Liste wählbar. Die Probe
+führte weder eine Absage im Kernel noch einen physischen Wechsel aus.
+
+## Vorprobe des Dialogs mit Geräte-Manager 0.6.8197
+
+Auf der Basis `22acbee0c433` mit Kernel 0.6.8196 und den Modellen
+für Intel-Grafik und AX201 schlug die Gastprüfung bei 100 % fehl.
+Nach dem Vormerken meldete der Kernel im hellen Durchgang einen
+`SPIN TIMEOUT` bei `network::PRIMARY_WIFI` (175 ms), im dunklen bei
+`network::NET` (181 ms). Beide Male war driverctl mit Status 0 beendet.
+Die Absage gelang jeweils, die Datei wechselte von 56 auf 0 Byte und
+driverctl meldete wieder `available`. Die Ursache der Wartezeiten ist offen.
+
+Mit der zusätzlichen Geräteprüfung in der Anzeige und demselben Kernel
+traten beide Zeitüberschreitungen bei `network::PRIMARY_WIFI` (179 und
+175 ms) bereits vor dem ersten Start von driverctl auf. Bei 1024 × 768
+und 100 % zeigte der deutsche Dialog in beiden Farbschemata „Intel UHD
+Graphics“ und den vollständigen zweizeiligen Hinweis. Beide Vormerkungen
+und Absagen gelangen (je 56 auf 0 Byte). Auch dieser Gastlauf scheiterte
+an der Prüfung des Kernelprotokolls.
+
+Im Kontrolllauf mit denselben Modellen wurden die Dialoge in beiden
+Farbschemata abgebrochen. Nach dem Wechsel zur Grafikgruppe wurde für
+den nächsten Dialog erneut die Karte gewählt, da ohne Vormerkung keine
+Gruppenabsage angeboten wird. Beide Statusabfragen ergaben `available`.
+Das Protokoll enthielt weder Schreibmeldungen für `i915-once` noch
+Zeitüberschreitungen der Sperren.
+
+Ein zweiter Kontrolllauf wiederholte den Filterwechsel zu „NVMe 0“ und
+zurück mit dem Geräte-Manager 0.6.8197 und demselben Kernel. Ohne
+Vormerkung zeigte der Sensor zuerst und nach drei Aktualisierungen im
+Abstand von je 12 Sekunden jeweils 49,9 °C. Die Grafikansicht bot den
+Test weiter an. Auch hier gab es keine Schreibmeldung für `i915-once`
+und keine Zeitüberschreitung. Die beiden Kontrollläufe klären die
+Ursache der früheren Meldungen nicht.
+
+Bei 1440 × 960 über VirtIO blieben Gerätename, beide Hinweiszeilen und
+Schaltflächen im hellen und dunklen Modus bei 150 und 200 % sichtbar.
+Alle vier Vormerkungen und Absagen gelangen. Nach jeder Absage meldete
+driverctl `available`. Die Gastdiagnose schlug erneut fehl. Nach dem
+Wechsel auf 200 % hell und vor dem erneuten Öffnen des Geräte-Managers
+meldete der Kernel einmal 214 ms Wartezeit auf `network::PRIMARY_WIFI`.
+
+### Kontrolllauf bei 150 und 200 % ohne Vormerkung (#2563)
+
+Mit demselben Kernel 0.6.8196 und Geräte-Manager 0.6.8197 wurden die
+Dialoge bei 1440 × 960 in der Reihenfolge 150 % hell, 150 % dunkel,
+200 % dunkel und 200 % hell abgebrochen. Alle vier Statusabfragen
+meldeten `available`. Im seriellen Protokoll fehlten Schreibmeldungen
+für `i915-once`. Im zweiten Durchgang meldete der Kernel nach dem
+Öffnen des Geräte-Managers und vor der Statusabfrage einen
+`SPIN TIMEOUT` bei `network::PRIMARY_WIFI` (202 ms). Die Gastprüfung
+schlug damit auch ohne Vormerkung fehl. Die beiden erfolgreichen
+Kontrollläufe bei 100 % lassen sich nicht auf alle Skalierungen
+übertragen. Ein Einfluss der Skalierung ist damit nicht nachgewiesen.
 
 ## Geräte-Manager 0.6.8101
 

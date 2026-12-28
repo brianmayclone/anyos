@@ -702,7 +702,8 @@ fn question(
     let info = label(13, false);
     info.set_text(note);
     info.set_text_color(ui::theme::colors().text_secondary);
-    place(&info, 20, 52, 480, 24);
+    let note_height = if note.contains('\n') { 44 } else { 24 };
+    place(&info, 20, 52, 480, note_height);
     win.add(&info);
     let cancel = ui::Button::new(t("Cancel", "Abbrechen"));
     let ok = ui::Button::new(action);

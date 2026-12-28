@@ -8,6 +8,18 @@ use libanyui_client::{self as ui, Widget};
 
 pub(super) type Status = Result<Option<([u8; 3], State)>, i32>;
 
+// A pending request outlives removal. Another display may reuse the address.
+fn trial_device(hardware: Option<Hardware>, at: [u8; 3]) -> bool {
+    matches!(
+        hardware,
+        Some(Hardware::Pci {
+            location,
+            id: [0x8086, 0x9b41],
+            class: [3, _, _],
+        }) if location == at
+    )
+}
+
 fn choice(m: &Manager) -> Option<([u8; 3], State)> {
     if m.read_only {
         return None;
@@ -15,14 +27,7 @@ fn choice(m: &Manager) -> Option<([u8; 3], State)> {
     let (at, mode) = m.graphics_state.ok()??;
     match m.nodes.get(m.tree.selected() as usize)? {
         Node::Group(Class::Graphics) if matches!(mode, State::Pending(_)) => Some((at, mode)),
-        Node::Item(i) => match m.devices[*i].hardware? {
-            Hardware::Pci {
-                location,
-                class: [3, _, _],
-                ..
-            } if location == at => Some((at, mode)),
-            _ => None,
-        },
+        Node::Item(i) if trial_device(m.devices[*i].hardware, at) => Some((at, mode)),
         _ => None,
     }
 }
@@ -84,8 +89,8 @@ pub(super) fn connect(state: &Rc<RefCell<Manager>>) {
                         "Intel-Treiber beim Neustart testen",
                     ),
                     t(
-                        "The screen may stay blank. Restart again to return.",
-                        "Bleibt der Bildschirm dunkel, starten Sie erneut.",
+                        "If the screen stays dark, turn the computer off and on again.\nThe system will select a driver as usual.",
+                        "Bleibt der Bildschirm dunkel, schalten Sie das Gerät aus und wieder ein.\nDanach gilt wieder die normale Treiberauswahl.",
                     ),
                     t("Try once", "Einmal testen"),
                 ],
@@ -103,12 +108,14 @@ pub(super) fn connect(state: &Rc<RefCell<Manager>>) {
             ),
             State::Selected => return,
         };
-        stayed::confirm(
-            &state,
-            m.win,
-            &format!("Intel i915 · PCI {bus:02x}:{slot:02x}.{function}"),
-            labels,
-            command,
-        );
+        // A pending trial can also be cancelled from the group after removal.
+        let name = m
+            .devices
+            .iter()
+            .find(|device| trial_device(device.hardware, [bus, slot, function]))
+            .map(|device| device.name.as_str())
+            .filter(|name| !name.is_empty());
+        let fallback = format!("Intel i915 · PCI {bus:02x}:{slot:02x}.{function}");
+        stayed::confirm(&state, m.win, name.unwrap_or(&fallback), labels, command);
     });
 }
