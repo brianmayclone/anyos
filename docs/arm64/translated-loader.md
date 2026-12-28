@@ -228,6 +228,57 @@ Keep it separate from the translated Windows service frame described in
 | log | Direct for output | Format locally and pass a bounded message to the diagnostic sink. Recovery must not depend on allocation or a guest DLL. |
 | fail | Direct for final exit | Record the original fault and exit through a non-returning host operation even if the guest stack is unusable. |
 
+### AMD64 DLL set for the eight console probes
+
+Scope is the direct-entry fixtures in [translated-tests.md](translated-tests.md)
+with explicit kernel32 imports, no CRT startup and no shell argument parser.
+The private test DLL exports its own function and DllMain. Build that PE
+separately with an AMD64 target and no default libraries. The table traces
+the WXE routes, including dependencies the application never names.
+
+| Probe | AMD64 path | First issue with translated dispatch |
+| --- | --- | --- |
+| Output | kernel32 → kernelbase.GetStdHandle, then wxegdi.WxeDispatchWrite and WxeDispatchExit | Standard handle is a local stub. Exit and write need the runtime already mapped. |
+| File | kernel32 → kernelbase.CreateFileW and wxegdi.WxeDispatchRead/Write/Close, kernel32.DeleteFileW | 0x0106 and 0x029a pass the filter. Check the guest stack for trailing arguments. |
+| Arguments | kernel32 → kernelbase.GetCommandLineW | Local pointer read. Populate the AMD64 command line before entry. |
+| Environment | kernel32.GetEnvironmentVariableW | 0x0221 passes the filter. |
+| TLS | Loader, AMD64 ntdll and the fixture TLS directory | No extra DLL for static TLS. The loader must enter the callback with guest GS and the guest stack. |
+| Private DLL | kernel32 → kernelbase → wxegdi.WxeLockedLoadW/WxeLockedFree, plus the test DLL | GetProcAddress uses 0x0102. DllMain needs a guest continuation. |
+| Handled fault | ntdll → wxegdi.KiUserExceptionDispatcher, __C_specific_handler and RtlUnwindEx | Guest exception entry, context and continuation require separate handling. Bind the C handler via ntdll for this fixture. |
+| Threads | kernel32 → kernelbase.CreateThread, wxegdi.WaitForSingleObject and kernelbase.GetExitCodeThread | The msvcrt.asm leaf requests 0x027a. It is embedded in the DLL. Status 0x027c passes. |
+
+**Build inventory.** Paths below are relative to `libs/libwxecore`.
+The four core images alone do not satisfy the existing runtime's imports.
+An AMD64 wxegdi.dll in the local ARM64 build cache gave the following
+direct dependency set with `llvm-readobj --coff-imports`. Recheck every
+new build before packaging, including forwarded exports and cycles.
+
+| AMD64 files | Producer on the x86-64 path | ARM64 builder gap |
+| --- | --- | --- |
+| ntdll.dll, kernel32.dll, kernelbase.dll | build.rs generates routes and assembles msvcrt.bin. src/rootfs.rs calls src/wxedll.rs build_profile_dll at installation, including cmdroutes for ntdll. | Expose the AMD64 PE emitter as an offline host step with the same route precedence, seeds and leaf records. |
+| wxegdi.dll | build.rs links Win64 C objects, exception64.asm and proxy64.asm with lld-link. It directly imports kernel32 and ntdll plus all eight files below. | Select the x64 objects independently of the native target. Keep the import libraries and the exception entries. |
+| user32.dll, gdi32.dll, comdlg32.dll, ole32.dll, ucrtbase.dll | Same profile emitter with DLL and UI routes. | Generate even for a console program while wxegdi imports them. Check for additional resolved forwarders. |
+| api-ms-win-crt-locale-l1-1-0.dll, secur32.dll, oleaut32.dll | build.rs links locale.dll, secur32.dll and oleaut32.dll. rootfs.rs gives locale its API-set name. | Stage under those Windows names. The cached first two import kernel32 and the third imports ucrtbase. |
+
+The ARM64 host has clang, NASM, lld-link and llvm-readobj. These can
+produce or inspect AMD64 objects without executing guest code. The normal
+build.rs returns after routes, the type library and LZX for an aarch64
+target. The native scripts/arm64/build-wxe-user.py at repository root
+targets ARM64. Neither path stages this separate AMD64 directory today.
+A cached x64 image is evidence of its imports only. Before accepting a
+package, verify machine 0x8664, resolve all import names from the guest
+set, and run each probe with the native System32 kept separate.
+
+**Service filter.** At `b8a32bca7`, kernel/src/syscall/windows/arm64/translated.rs
+rejects 0x0013 (continue), 0x0014 (raise), 0x0319 (stack guard), 0x027a
+(thread creation) and the entire 0x1000–0x1fff library range. The last
+range matters even for ntdll exports implemented by wxegdi. The emitter
+numbers them by import slot. A direct PE forwarder is different from
+that service path. Also rejected are 0x0318 modes 0, 3, 5 and 6 and 0x0325
+operation 5. Neither context editing nor debugger control is required
+by the eight normal paths. A filter pass alone does not verify callback
+delivery, stack growth or process exit.
+
 ### Trade-offs and acceptance criteria
 
 One DLL namespace removes mixed-machine export lookup. Sharing the TEB
