@@ -373,6 +373,8 @@ typedef U32 U;
         ('accel', 'accel', ['user32', 'kernel32'], 'mainCRTStartup'),
         ('editlines', 'edit_lines', ['user32', 'kernel32'], 'mainCRTStartup'),
         ('combo', 'combo', ['user32', 'kernel32'], 'mainCRTStartup'),
+        ('tabs', 'tabs', ['user32', 'kernel32'], 'mainCRTStartup'),
+        ('loopwakes', 'loop_wakes', ['user32', 'kernel32'], 'start'),
         ('staticwindow', 'static_window', ['kernel32', 'user32'], 'mainCRTStartup'),
     ]:
         obj = work / (name + '-probe.obj')

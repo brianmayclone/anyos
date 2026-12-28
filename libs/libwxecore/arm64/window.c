@@ -165,6 +165,12 @@ int GetSystemMetrics(int);
 #include "window_position.h"
 #undef call_bound
 
+void wxe_release_positions(u32 tid) {
+    enter();
+    release_positions(tid);
+    leave();
+}
+
 int wxe_size_reported(H h, u32 state, u32 size) {
     return size_reported(h, state, size);
 }
@@ -295,7 +301,10 @@ static H create(int wide, u32 ex, H cls, H title, u32 style, int x, int y,
     if (!proc) {
         const u16 *name = control_class(cls, wide);
         int receiver = name == control_names[2] && !(style & 0x40000000u);
-        if (!name || (!receiver && !(style & 0x40000000u))) return h;
+        // The desktop hosts tooltips as controls even with WS_POPUP.
+        // Keep a local thread binding so TTM_* reaches that native host.
+        int tooltip = name == control_names[13];
+        if (!name || (!receiver && !tooltip && !(style & 0x40000000u))) return h;
         enter();
         Window64 *b = binding(0);
         if (!++generation) ++generation;

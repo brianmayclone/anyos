@@ -221,6 +221,23 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-loopwakes.exe": {
+        "kernel32.dll": set("""
+            CreateEventW CreateThread ExitProcess GetStdHandle QueryPerformanceCounter
+            QueryPerformanceFrequency SetEvent Sleep WaitForSingleObject WriteFile""".split()),
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW DispatchMessageW GetMessageW InvalidateRect KillTimer
+            MsgWaitForMultipleObjectsEx PeekMessageW PostMessageW RegisterClassExW SetTimer
+            UpdateWindow ValidateRect""".split()),
+    },
+    "wxe-tabs.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleA"},
+        "user32.dll": set("""
+            BeginDeferWindowPos CreateWindowExW DeferWindowPos DefWindowProcW DestroyWindow
+            DispatchMessageW EndDeferWindowPos GetClientRect GetMessageTime KillTimer
+            MsgWaitForMultipleObjectsEx PeekMessageW RegisterClassExW SendMessageW
+            SetCoalescableTimer SetTimer""".split()),
+    },
     "wxe-combo.exe": {
         "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
         "user32.dll": set("""
@@ -347,7 +364,7 @@ IMPORTS = {
             CreateFontIndirectW DeleteObject DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
             GetWindowDC InvertRect ReleaseDC CreateBitmap wxe_bitmap_pixels wxe_resource_bitmap wxe_checkbox_bitmap wxe_gdi_destroy wxe_gdi_hooks""".split()),
         "kernel32.dll": set("""
-            FindResourceW LoadResource SizeofResource VirtualQuery AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
+            SleepEx WaitForMultipleObjectsEx FindResourceW LoadResource SizeofResource VirtualQuery AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
             GetCurrentThreadId GetProcessHeap GetTickCount HeapAlloc HeapFree
             GlobalAlloc GlobalFree GlobalLock GlobalSize GlobalUnlock WideCharToMultiByte
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
@@ -374,6 +391,7 @@ IMPORTS = {
     "wxe-window.exe": {
         "ntdll.dll": {"WxeClipboardText"},
         "user32.dll": set("""
+            MsgWaitForMultipleObjectsEx MsgWaitForMultipleObjects PeekMessageW
             GetClassNameW GetClassNameA GetDesktopWindow IsWindowEnabled IsZoomed GetWindow
             GetAncestor IsChild IsIconic GetForegroundWindow GetTopWindow
             SetWindowPos MoveWindow GetClientRect GetWindowRect
@@ -383,7 +401,7 @@ IMPORTS = {
             PostMessageW PostQuitMessage RegisterClassExW RemoveWindowSubclass SendMessageW
             SetTimer SetWindowSubclass ShowWindow TranslateMessage UpdateWindow""".split()),
         "kernel32.dll": set("""
-            CloseHandle CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
+            CloseHandle CreateEventW CreateThread ExitProcess GetCurrentThreadId GetExitCodeThread
             GlobalAlloc GlobalLock GlobalUnlock GetLastError GetModuleHandleW WaitForSingleObject""".split()),
         "gdi32.dll": {"CreateSolidBrush", "DeleteObject", "TextOutW"},
         "comctl32.dll": {"InitCommonControlsEx"},

@@ -121,8 +121,10 @@ static void discard(u32 tid, uintptr_t hwnd) {
     discard_user_timers(tid, hwnd);
 }
 
+extern void wxe_release_positions(u32 tid);
 static void cleanup(void *value) {
     Thread *t = value;
+    wxe_release_positions(t->tid);
     enter();
     discard(t->tid, 0);
     t->tid = 0;
@@ -346,8 +348,10 @@ static int take(WinMessage *out, uintptr_t h, u32 lo, u32 hi, u32 flags) {
         queue[best].seen = queue[best].category;
         if (flags & 1) queue_remove(best);
     } else { leave(); return 0; }
-    t->time = data.ticks;
-    t->pos = (u32)(uint16_t)data.x | (u32)data.y << 16;
+    if (flags & 1) {
+        t->time = data.ticks;
+        t->pos = (u32)(uint16_t)data.x | (u32)data.y << 16;
+    }
     leave();
     if (consume_paint) WxeUpdateRegion(data.h, NULL, 0);
     *out = data;
@@ -428,6 +432,58 @@ EXPORT u32 GetQueueStatus(u32 flags) {
     if (find(tid)->quitting) present |= QS_POST;
     leave();
     return ((present & flags) << 16) | (changed & flags);
+}
+
+DISPATCH_IMPORT u32 WaitForMultipleObjectsEx(u32, const uintptr_t *, int, u32, int);
+DISPATCH_IMPORT u32 SleepEx(u32, int);
+
+// Observe one matching category without removing its message. A wait with
+// MWMO_INPUTAVAILABLE also accepts input already observed by PeekMessage.
+static int input_ready(u32 mask, int available) {
+    u32 tid = me();
+    enter();
+    int ready = find(tid)->quitting;
+    for (u32 i = 0; !ready && i < count; ++i) {
+        Message *m = queue + i;
+        if (m->tid != tid || !(mask & m->category & (available ? ~0u : ~m->seen))) continue;
+        m->seen |= mask & m->category;
+        ready = 1;
+    }
+    leave();
+    return ready;
+}
+
+EXPORT u32 MsgWaitForMultipleObjectsEx(u32 n, const uintptr_t *handles, u32 ms, u32 mask, u32 flags) {
+    if (n >= 64 || (n && !handles) || (flags & ~7u)) { fail(87); return UINT32_MAX; }
+    if (n && (flags & 1)) { fail(50); return UINT32_MAX; }
+    if (!ensure_queue()) return UINT32_MAX;
+    u32 start = GetTickCount();
+    for (;;) {
+        u32 seen = news_number();
+        if (n) {
+            u32 status = WaitForMultipleObjectsEx(n, handles, 0, 0, flags & 2);
+            if (status != 258) return status;
+        } else if ((flags & 2) && SleepEx(0, 1) == 0xc0) return 0xc0;
+        if ((mask & QS_SEND) && dispatch_sent()) return n;
+        if (mask) {
+            poll_native();
+            if (input_ready(mask, flags & 4)) return n;
+            if ((mask & QS_TIMER) && stage_user_timer(0, 0, 0, mask) &&
+                input_ready(mask, flags & 4)) return n;
+        }
+        // Handle waits can include user-space objects. Recheck those and
+        // alertable waits frequently, using the news counter for wakeups.
+        u32 pause = n || (flags & 2) ? NEWS_FOREIGN : loop_pause();
+        if (ms != UINT32_MAX) {
+            u32 spent = GetTickCount() - start;
+            if (spent >= ms) return 258;
+            if (pause > ms - spent) pause = ms - spent;
+        }
+        news_wait(seen, 0, NULL, pause);
+    }
+}
+EXPORT u32 MsgWaitForMultipleObjects(u32 n, const uintptr_t *handles, int all, u32 ms, u32 mask) {
+    return MsgWaitForMultipleObjectsEx(n, handles, ms, mask, !!all);
 }
 
 // The MSG structure and scalar message payloads have identical A/W layouts.

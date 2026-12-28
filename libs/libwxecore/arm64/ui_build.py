@@ -183,5 +183,7 @@ def window_queries(work, src):
         style[style.index('static void apply_style('):].replace('b->extended', 'b->ex'),
         part('window64.h', 'static void client_frame(uintptr_t h,', 'static void first_show('),
         place,
+        part('controls64.h', '// A batch is owned', 'int WIN(GetAutoRotationState,')
+        .replace('ensure_queue()', 'wxe_queue_init()'),
     ]
     (work / 'window_position.h').write_text('\n'.join(position))
