@@ -1,6 +1,12 @@
 //! Networking — config, ping, DHCP, DNS, ARP, and WiFi.
 
+mod connections;
+#[cfg(target_arch = "x86_64")]
+mod linux_admin;
 mod transfer;
+pub use connections::{program_listens, tcp_list, TcpConnInfo};
+#[cfg(target_arch = "x86_64")]
+pub use linux_admin::{lxe_before_rename, lxe_give_home, lxe_user, HOME_IN_USE};
 pub use transfer::{tcp_recv_wait, tcp_send_all, tcp_send_all_with, TRANSFER_PATIENCE_MS};
 
 use crate::raw::*;
@@ -671,6 +677,12 @@ pub fn tcp_listen(port: u16, backlog: u16) -> u32 {
     syscall2(SYS_TCP_LISTEN, port as u64, backlog as u64)
 }
 
+/// Like `tcp_listen`, but only programs of the same user on this computer can
+/// connect, at 127.0.0.1 or ::1.
+pub fn tcp_listen_local(port: u16, backlog: u16) -> u32 {
+    syscall2(SYS_TCP_LISTEN_LOCAL, port as u64, backlog as u64)
+}
+
 /// Accept a connection from a listening socket. Blocks until a connection
 /// arrives or timeout (30s). Returns (socket_id, remote_ip, remote_port)
 /// or (u32::MAX, [0;4], 0) on error/timeout.
@@ -706,37 +718,6 @@ pub fn tcp_accept_nowait(listener_id: u32) -> (u32, [u8; 4], u16) {
     let ip = [result[4], result[5], result[6], result[7]];
     let port = u16::from_le_bytes([result[8], result[9]]);
     (sock_id, ip, port)
-}
-
-/// TCP connection info returned by `tcp_list()`.
-pub struct TcpConnInfo {
-    pub local_ip: [u8; 4],
-    pub local_port: u16,
-    pub remote_ip: [u8; 4],
-    pub remote_port: u16,
-    pub state: u8,
-    pub owner_tid: u8,
-    pub recv_buf_len: u16,
-}
-
-/// List all active TCP connections/listeners. Returns a Vec of connection info.
-pub fn tcp_list() -> alloc::vec::Vec<TcpConnInfo> {
-    let mut buf = [0u8; 64 * 16]; // max 64 entries * 16 bytes each
-    let count = syscall2(SYS_TCP_LIST, buf.as_mut_ptr() as u64, 64);
-    let mut result = alloc::vec::Vec::new();
-    for i in 0..count as usize {
-        let off = i * 16;
-        result.push(TcpConnInfo {
-            local_ip: [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]],
-            local_port: u16::from_be_bytes([buf[off + 4], buf[off + 5]]),
-            remote_ip: [buf[off + 6], buf[off + 7], buf[off + 8], buf[off + 9]],
-            remote_port: u16::from_be_bytes([buf[off + 10], buf[off + 11]]),
-            state: buf[off + 12],
-            owner_tid: buf[off + 13],
-            recv_buf_len: u16::from_le_bytes([buf[off + 14], buf[off + 15]]),
-        });
-    }
-    result
 }
 
 // =========================================================================
@@ -1227,6 +1208,11 @@ impl LxeStream {
     /// Wait for Linux programs that this process or its parent has started.
     pub fn listen_for_siblings(path: &str) -> Result<Self, i32> {
         Self::listen_for(path, 1)
+    }
+
+    /// The same, but not for programs that another user has started there.
+    pub fn listen_for_own_siblings(path: &str) -> Result<Self, i32> {
+        Self::listen_for(path, 2)
     }
 
     fn listen_for(path: &str, family: u64) -> Result<Self, i32> {

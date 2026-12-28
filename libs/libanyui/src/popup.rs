@@ -99,6 +99,9 @@ pub(crate) fn open(
     else {
         return false;
     };
+    if matches!(owner, Owner::Menu | Owner::TextEdit(_)) {
+        list.prepare_commands(theme::unscale(room.2).max(1) as u32);
+    }
     let w = list.text_base.base.w;
     let content = theme::scale(list.content_height()) as i32;
     let (x, y, h) = place(room, anchor, (theme::scale(w) as i32, content), kind);

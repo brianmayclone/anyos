@@ -99,8 +99,12 @@ void a64_cache_destroy(a64_cache *cache);
  * owner identifies what the code belongs to. Returns 0 if the file is empty,
  * damaged, of another owner, translator or processor: then a64_cache_save
  * starts it anew, which must not happen while another process has it open.
- * Only the user himself may be able to write the file: it contains code. */
+ * The file contains code. Whoever can write it decides what the program does. */
 int a64_cache_open(a64_cache *cache, int fd, uint64_t owner);
+/* The same for a file that other programs may be able to write. Only what was
+ * saved with the same key is used. a64_cache_only_read forgets the key, and
+ * what was loaded stays usable. */
+int a64_cache_open_sealed(a64_cache *cache, int fd, uint64_t owner, const uint8_t key[32]);
 /* Append what was translated since. For one thread of one process at a time,
  * other threads may run. Returns the size of the file or -1. */
 int64_t a64_cache_save(a64_cache *cache, int fd);

@@ -220,3 +220,128 @@ fn a_storm_raises_waves_that_fade_out_in_shallows() {
         assert!(w.is_under([x as f32 + 0.5, (SEA_LEVEL + 1) as f32 + lift - 0.05, 0.5]) && !w.is_under([x as f32 + 0.5, (SEA_LEVEL + 1) as f32 + lift + 0.05, 0.5]));
     }
 }
+
+fn pit(bed: block::Id, depth: i32) -> World {
+    let mut w = World::new(0);
+    w.chunks.insert((0, 0), world::Chunk::new());
+    w.set_block(8, 79, 8, bed);
+    for y in 80..80 + depth {
+        for (x, z) in [(7, 8), (9, 8), (8, 7), (8, 9)] {
+            w.set_block(x, y, z, STONE);
+        }
+        w.set_block(8, y, 8, AIR);
+        w.catch_rain([8, y, 8], 0.0);
+    }
+    w
+}
+
+fn rain(w: &mut World, intensity: f32, seconds: usize) {
+    for _ in 0..seconds * 60 {
+        w.collect_rain(intensity, 1.0 / 60.0);
+    }
+}
+
+#[test]
+fn rain_reaches_only_fresh_excavations_open_to_the_sky() {
+    let mut w = pit(STONE, 6);
+    w.set_block(8, 90, 8, WOOD_PLANKS);
+    rain(&mut w, 1.0, 30);
+    assert_eq!(w.get_block(8, 80, 8), AIR);
+    w.set_block(8, 90, 8, AIR);
+    rain(&mut w, 1.0, 2);
+    assert_eq!(w.get_block(8, 80, 8), AIR);
+    rain(&mut w, 1.0, 80);
+    assert_eq!(w.get_block(8, 83, 8), WATER);
+    assert_eq!(w.get_block(8, 84, 8), AIR);
+    assert!(w.is_under([8.5, 81.7, 8.5]));
+    let mut old = pit(STONE, 2);
+    old.rain = Default::default();
+    rain(&mut old, 1.0, 80);
+    assert_eq!(old.get_block(8, 80, 8), AIR);
+}
+
+#[test]
+fn water_drains_through_sand_before_earth_and_clay() {
+    for (bed, seconds) in [(block::SAND, 23), (DIRT, 45), (block::CLAY, 115), (STONE, 115)] {
+        let mut w = pit(bed, 1);
+        rain(&mut w, 1.0, 15);
+        assert_eq!(w.get_block(8, 80, 8), WATER);
+        rain(&mut w, 0.0, seconds - 10);
+        assert_eq!(w.get_block(8, 80, 8), WATER);
+        rain(&mut w, 0.0, 10);
+        assert_eq!(w.get_block(8, 80, 8), AIR);
+    }
+}
+
+#[test]
+fn opening_the_rim_drains_the_trench_but_never_another_water_source() {
+    let mut w = pit(STONE, 1);
+    w.set_block(9, 80, 8, AIR);
+    w.catch_rain([9, 80, 8], 0.0);
+    w.set_block(9, 79, 8, STONE);
+    for (x, z) in [(9, 7), (9, 9), (10, 8)] {
+        w.set_block(x, 80, z, STONE);
+    }
+    rain(&mut w, 1.0, 15);
+    assert_eq!(w.get_block(8, 80, 8), WATER);
+    assert_eq!(w.get_block(9, 80, 8), WATER);
+    w.set_block(10, 80, 8, AIR);
+    rain(&mut w, 1.0, 4);
+    assert_eq!(w.get_block(8, 80, 8), AIR);
+    assert_eq!(w.get_block(9, 80, 8), AIR);
+    w.set_block(9, 80, 8, WATER);
+    rain(&mut w, 0.0, 150);
+    assert_eq!(w.get_block(9, 80, 8), WATER);
+}
+
+#[test]
+fn distant_excavations_do_not_change_rain_or_drying_time() {
+    let mut alone = pit(STONE, 1);
+    let mut far = pit(STONE, 1);
+    for x in 100..1299 {
+        far.catch_rain([x, 80, 8], 0.0);
+    }
+    for (fall, seconds) in [(0.8, 4), (0.0, 3), (0.8, 8), (0.0, 120)] {
+        for _ in 0..seconds * 60 {
+            alone.collect_rain(fall, 1.0 / 60.0);
+            far.collect_rain(fall, 1.0 / 60.0);
+            let at = [8, 80, 8];
+            assert_eq!(alone.rain.stored[&at], far.rain.stored[&at]);
+            assert_eq!(alone.get_block(8, 80, 8), far.get_block(8, 80, 8));
+        }
+    }
+    assert_eq!(far.get_block(8, 80, 8), AIR);
+    assert_eq!(far.rain.stored[&[100, 80, 8]], 0.0);
+}
+
+#[test]
+fn an_unloaded_bank_is_not_a_drain() {
+    let mut w = World::new(0);
+    w.generate_chunk(0, 0);
+    w.generate_chunk(1, 0);
+    for (x, z) in [(14, 8), (16, 8), (15, 7), (15, 9)] {
+        w.set_block(x, 150, z, STONE);
+    }
+    w.set_block(15, 149, 8, STONE);
+    w.set_block(15, 150, 8, WATER);
+    let at = [15, 150, 8];
+    w.catch_rain(at, 1.0);
+    w.stream_around(&[(-16, 8, 0)], 1, |_, _| {});
+    assert!(w.known(15, 8) && !w.known(16, 8));
+    rain(&mut w, 0.0, 10);
+    assert_eq!(w.rain.stored[&at], 1.0);
+    w.generate_chunk(1, 0);
+    assert_eq!(w.get_block(16, 150, 8), STONE);
+    rain(&mut w, 0.0, 5);
+    assert_eq!(w.get_block(15, 150, 8), WATER);
+    assert!(w.rain.stored[&at] < 1.0);
+    w.stream_around(&[(160, 8, 0)], 1, |_, _| {});
+    let before = w.rain.stored[&at];
+    rain(&mut w, 0.0, 180);
+    w.generate_chunk(0, 0);
+    w.generate_chunk(1, 0);
+    assert_eq!(w.rain.stored[&at], before);
+    rain(&mut w, 0.0, 1);
+    assert_eq!(w.get_block(15, 150, 8), WATER);
+    assert!(w.rain.stored[&at] < before);
+}

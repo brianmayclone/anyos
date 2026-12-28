@@ -264,3 +264,20 @@ fn a_bucket_takes_water_and_puts_flames_out() {
     let up = lands(&w, [30.5, 152.6, 30.5], [0.0, 0.6, -0.8]);
     assert!((3..=10).contains(&(30 - up[2])), "{up:?}");
 }
+
+#[test]
+fn rainwater_reaching_a_burning_wall_puts_it_out_even_after_rain() {
+    let mut w = field(STONE);
+    for (x, z) in [(0, 1), (0, -1), (-1, 0), (1, 0)] {
+        w.set_block(x, 151, z, WOOD_PLANKS);
+    }
+    let mut fire = Fire::new(17);
+    assert!(fire.light(&w, [1, 151, 0]));
+    w.catch_rain([0, 151, 0], 0.0);
+    for _ in 0..20 {
+        w.collect_rain(1.0, 0.5);
+    }
+    assert_eq!(w.get_block(0, 151, 0), WATER);
+    fire.step(&w, CALM, 0.5);
+    assert!(fire.flames.is_empty());
+}

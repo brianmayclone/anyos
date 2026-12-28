@@ -564,37 +564,14 @@ pub fn sys_sbrk(increment: i32) -> u32 {
     }
 }
 
-/// sys_mmap - Map anonymous pages into user address space.
-/// arg1=size (bytes, rounded up to page boundary). Returns virtual address or u32::MAX on error.
-///
-/// Allocates physical frames, maps them with PAGE_USER|PAGE_WRITABLE, zeroes them.
-/// Virtual addresses are found via the per-process VMA gap-finder, which reuses
-/// freed regions (unlike the old bump-pointer allocator).
-///
-/// NOTE: kept for the legacy in-kernel u32-only call sites. The 64-bit
-/// SYSCALL ABI for SYS_MMAP routes through `sys_mmap_u64` instead.
-pub fn sys_mmap(size: u32) -> u32 {
-    let addr = sys_mmap_impl(size as u64, false, 0);
-    if addr > u32::MAX as u64 {
-        u32::MAX
-    } else {
-        addr as u32
-    }
-}
-
-/// sys_mmap_u64 - Map anonymous pages, returning a full 64-bit user address.
-///
-/// This is the SYS_MMAP entry point used by syscall_dispatch_64. It routes
-/// through the high-VA allocator (MMAP64 region, above 4 GiB) so the result
-/// always fits in u64 but never collides with the legacy 32-bit
-/// PROGRAM_LOAD_ADDR / DLIB region. Callers must propagate the address as
-/// u64 throughout (libsyscall::mmap and stdlib::process::mmap).
+/// Map anonymous pages that a Linux program may also run, until its own
+/// protection applies. Everything else is data from the start, see `map_data`.
 pub fn sys_mmap_u64(size: u64) -> u64 {
     sys_mmap_impl(size, true, 0)
 }
 
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn map_thread_storage(size: u64, high: bool) -> u64 {
+/// Pages of a program for data. `sys_protect_code` turns them into code.
+pub(crate) fn map_data(size: u64, high: bool) -> u64 {
     sys_mmap_impl(size, high, crate::memory::virtual_mem::page_nx_flag())
 }
 
@@ -629,7 +606,17 @@ pub fn sys_munmap_u64(addr: u64, size: u64) -> u64 {
 /// low addresses. Large native-only buffers, such as AVM guest RAM, can use this
 /// high-VA path and pass the resulting pointer to 64-bit-aware syscalls.
 pub fn sys_mmap64(size: u64) -> u64 {
-    sys_mmap_impl(size, true, 0)
+    map_data(size, true)
+}
+
+/// Like `sys_mmap64`, but the pages appear on first use.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_mmap_pageable(size: u64) -> u64 {
+    let base = map_thread_stack(size, true);
+    if base != u64::MAX {
+        crate::memory::pager::track(base, size);
+    }
+    base
 }
 
 /// Reserve native 64-bit mmap address space without immediately backing it
@@ -1072,7 +1059,9 @@ fn activate_instance(tid: u32) {
 }
 
 fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, kind: Stdio) -> u32 {
-    let Some(owned_path) = read_user_str_safe(path_ptr).map(String::from) else { return u32::MAX; };
+    // The question about an app and its start have to mean the same place.
+    let Some(owned_path) = read_user_str_safe(path_ptr)
+        .map(|path| crate::task::app_id::real_path(&crate::fs::path::of_program(path))) else { return u32::MAX; };
     let path = owned_path.as_str();
     let args = if args_ptr != 0 {
         unsafe { read_user_str(args_ptr) }
@@ -1137,7 +1126,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 && !live_cd
             {
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = config.id.as_deref().unwrap_or(name);
+                let app_id = &config.app_id(path);
 
                 use crate::task::capabilities::Decision;
                 let decision = crate::task::permissions::read_decision(uid, app_id);
@@ -1146,7 +1135,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 let can_ask = super::is_sessionhost(crate::task::scheduler::current_tid());
                 if decision.map_or(true, |d| can_ask && d.leaves_open(declared)) {
                     // Not asked about everything yet — store pending info and return PERM_NEEDED
-                    let app_name = config.name.as_deref().unwrap_or(name);
+                    let app_name = config.name.as_deref().unwrap_or(app_id);
                     // An earlier decision follows: what it grants and what was asked.
                     let caps_hex = match decision {
                         Some(Decision { granted, asked: Some(asked) }) => {
@@ -1173,7 +1162,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             {
                 // Only auto-granted caps — auto-create empty permission file
                 let uid = crate::task::scheduler::current_thread_uid();
-                let app_id = config.id.as_deref().unwrap_or(name);
+                let app_id = &config.app_id(path);
                 if crate::task::permissions::read_stored_perms(uid, app_id).is_none() {
                     crate::task::permissions::write_stored_perms(uid, app_id, 0, 0);
                 }
@@ -1280,63 +1269,6 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
             u32::MAX
         }
     }
-}
-
-/// Start a protected AXE runtime image. No native environment, PTY
-/// transformations or extra file descriptors are passed to an activity.
-pub fn sys_axe_spawn(path_ptr: u64, args_ptr: u64, input: u32, output: u32) -> u32 {
-    let Some(path) = read_user_str_safe(path_ptr) else { return u32::MAX };
-    let path = alloc::string::String::from(path);
-    let args = if args_ptr == 0 { "" } else {
-        let Some(args) = read_user_str_safe(args_ptr) else { return u32::MAX };
-        args
-    };
-    if args.len() > 256 || input == u32::MAX || output == u32::MAX || (input != 0 && input == output) {
-        return u32::MAX;
-    }
-    let (own, _held) = crate::task::loader::SpawnStdio::of_caller();
-    let stdio = crate::task::loader::SpawnStdio {
-        stdin_pipe: if input == 0 { own.stdin_pipe } else { input },
-        stdout_pipe: if output == 0 { own.stdout_pipe } else { output },
-        pty_id: if input == 0 && output == 0 { own.pty_id } else { 0 },
-        files: if output == 0 { own.files } else { [None; 2] },
-        errors_pty: if output == 0 { own.errors_pty } else { 0 },
-    };
-    crate::task::loader::spawn_android(&path, &alloc::string::String::from(args), stdio, None, None).unwrap_or(u32::MAX)
-}
-
-/// Start the fixed activity host. The request names a system package, never
-/// a host executable, writable mapping or arbitrary filesystem path.
-pub fn sys_axe_activity(package: u64, offset: u32, len: u32, input: u32, output: u32) -> u32 {
-    if input == output || [input, output].iter().any(|&p| p == 0 || p == u32::MAX) {
-        return u32::MAX;
-    }
-    let Some(name) = read_user_str_safe(package) else { return u32::MAX };
-    let name = alloc::string::String::from(name);
-    let streams = crate::task::loader::SpawnStdio {
-        stdin_pipe: input, stdout_pipe: output, ..crate::task::loader::SpawnStdio::NONE
-    };
-    crate::task::loader::spawn_android(
-        "/System/axe/system/bin/activity", "", streams, Some((&name, offset, len)), None,
-    ).unwrap_or(u32::MAX)
-}
-
-/// Only the system runtime can launch an Android framework window.
-/// Userspace selects a registered package by ID, never by executable path.
-pub fn sys_axe_window(input: u32, frames: u32, id: u64, notices: u64) -> u32 {
-    let Some(package) = read_user_str_safe(id).map(alloc::string::String::from) else {
-        return u32::MAX;
-    };
-    if !crate::task::abi::valid_android_package(&package) {
-        return u32::MAX;
-    }
-    let Some(files) = crate::task::scheduler::InheritedFiles::axe_window(input, frames, notices) else {
-        return u32::MAX;
-    };
-    crate::task::loader::spawn_android(
-        "/System/axe/system/bin/linker64", &alloc::format!("/system/bin/axe-runtime {}", package),
-        crate::task::loader::SpawnStdio::NONE, None, Some(files),
-    ).unwrap_or(u32::MAX)
 }
 
 /// Start a macOS program in the MXE host. Both blocks hold strings that end
@@ -1545,6 +1477,9 @@ pub(crate) fn sys_fork_scoped(
     scheduler::set_thread_capabilities(child_tid, snap.capabilities);
     scheduler::set_system_image(child_tid, snap.system_image);
     scheduler::set_thread_app_id(child_tid, core::str::from_utf8(&snap.app_id[..snap.app_id.iter().position(|b| *b == 0).unwrap_or(snap.app_id.len())]).unwrap_or(""));
+    if let Some(origin) = &snap.origin {
+        scheduler::set_thread_origin(child_tid, origin.clone());
+    }
     scheduler::set_thread_identity(child_tid, snap.uid, snap.gid);
     scheduler::set_process_linux_ids(
         child_tid,
@@ -1738,6 +1673,9 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     scheduler::set_thread_capabilities(child_tid, snap.capabilities);
     scheduler::set_system_image(child_tid, snap.system_image);
     scheduler::set_thread_app_id(child_tid, core::str::from_utf8(&snap.app_id[..snap.app_id.iter().position(|b| *b == 0).unwrap_or(snap.app_id.len())]).unwrap_or(""));
+    if let Some(origin) = &snap.origin {
+        scheduler::set_thread_origin(child_tid, origin.clone());
+    }
     scheduler::set_thread_identity(child_tid, snap.uid, snap.gid);
     scheduler::set_process_linux_ids(
         child_tid,

@@ -10,7 +10,7 @@ use crate::story::choices::CORE;
 /// The task that shuts the core in is the first one open.
 pub fn sixth_chapter(s: &mut GameState) -> Demo {
     let mut demo = fog::plant(s);
-    demo.scene = Scene::Stone;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in (43..=54).chain([55, 56]) {
@@ -24,7 +24,7 @@ pub fn sixth_chapter(s: &mut GameState) -> Demo {
 }
 
 fn stand(s: &mut GameState, at: [f32; 3], yaw: f32, pitch: f32) {
-    fog::stand(s, at, yaw, pitch);
+    super::camera::stand(s, at, yaw, pitch);
 }
 
 pub(super) fn work(s: &mut GameState, second: u32, new: bool) {

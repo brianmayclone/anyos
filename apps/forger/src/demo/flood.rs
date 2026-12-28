@@ -14,7 +14,7 @@ use crate::world::SEA_LEVEL;
 /// `held` is the answer of the story: 0 the power line, 1 the houses.
 pub fn seventh_chapter(s: &mut GameState, held: u8) -> Demo {
     let mut demo = super::fog::plant(s);
-    demo.scene = Scene::Flood(held);
+    demo.scene = Scene::each(move |s, second, new| work(s, held, second, new));
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in (0..=61).filter(|n| !(16..=17).contains(n)) {
@@ -31,7 +31,7 @@ fn stand(s: &mut GameState, at: [i32; 3], up: f32, to: [i32; 3]) {
     let (a, b) = (at.map(|v| v as f32 + 0.5), to.map(|v| v as f32 + 0.5));
     let level = crate::math::length([b[0] - a[0], 0.0, b[2] - a[2]]);
     let pitch = crate::math::atan2(a[1] + up + 1.6 - b[1], level);
-    super::fog::stand(s, [a[0], at[1] as f32 + up, a[2]], crate::math::atan2(b[0] - a[0], a[2] - b[2]), pitch);
+    super::camera::stand(s, [a[0], at[1] as f32 + up, a[2]], crate::math::atan2(b[0] - a[0], a[2] - b[2]), pitch);
 }
 
 fn mark(s: &mut GameState, tasks: &[u8]) {

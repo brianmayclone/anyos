@@ -81,6 +81,8 @@ resources.
 | 715 | `axe_spawn` | path_ptr, args_ptr, input_pipe, output_pipe | tid or 0xFFFFFFFF | Start a program of the Android runtime of the system |
 | 716 | `axe_activity` | package_ptr, offset, len, input_pipe, output_pipe | tid or 0xFFFFFFFF | Start a built-in Android package by its name |
 | 717 | `axe_window` | input_pipe, frame_pipe, package_id, notices | tid or 0xFFFFFFFF | Start a registered Android package with a window |
+| 738 | `local_only` | set | 0 or 1 | With `set` 1 the process and everything that it starts from then on listen only for TCP connections of the same user on this computer. That cannot be taken back, also not by `exec`, `fork` or another user ID. It is no sandbox and restricts nothing else. Listening at any other address of the computer fails with `EACCES` for Linux programs, and listening at all addresses becomes 127.0.0.1 or ::1. A UDP port takes datagrams of the same user on this computer and answers from where the process has sent something before. The answer is 1 if the rule holds for the caller |
+| 739 | `tcp_listen_local` | port, backlog | listener_id or 0xFFFFFFFF | `tcp_listen` for one listener that takes only connections of the same user on this computer. The caller itself stays unrestricted |
 | 731 | `wxe_adopt` | counts_out (3 × u32) | 0 or error | Give files that older Windows installations closed for others to `windows-setup`: `Windows`, `Program Files`, `Program Files (x86)` and `ProgramData` on drive C:. Files with several names, symbolic links and the settings of users stay. Stores the number of changed files, of files with several names and of folders that could not be read. Root only. With 0 instead of the address anyone can ask how far the start of the system is with the libraries of Windows programs, this and the automatic services (0 not begun, 1 busy, 2 finished or its thread has ended), 3 says that the calling thread begins with it and 1 that it is finished (both root only), 2 asks whether Windows code takes the caller for an administrator (1 for root and `windows-setup`). |
 | 734 | `wxe_registry` | call_ptr | Number, or bit 31 with an error of Windows | Reads and changes the registry of Windows programs for native parts of WXE. The structure and operations are in `kernel/src/syscall/windows/hives/mod.rs`, see [Registry](wxe/registry.md). |
 | 727 | `mxe_spawn` | args_ptr, args_len, env_ptr, env_len | tid or 0xFFFFFFFF | Start a macOS program in `/System/mxe/bin/mxe-host` with the working directory and terminal or pipes of the caller. Both blocks hold NUL-terminated strings: program path and arguments (up to 64 KiB), NAME=VALUE entries (up to 32 KiB). Requires CAP_PROCESS |
@@ -93,7 +95,7 @@ resources.
 | 171 | `set_priority` | tid (0=self), priority (0–127) | 0 or error | Change thread scheduling priority (0=lowest/idle, 127=highest/real-time) |
 | 725 | `cpu_affinity` | 0, writable u64 pointer or 1, mask low u32, mask high u32 | 0 or error | Read or replace the calling process CPU set. Bit 0 selects CPU 0. Reject empty sets and offline CPUs. |
 | 726 | `power` | op, value | value, 0 or error | Built-in display and sleep. 0 brightness in percent, 1 set it, 2 lid (0 none, 1 closed, 2 open), 3 sleep and 4 display dark (desktop or root only), 5/6 read and 7/8 replace the two settings words of `anyos_std::power::Policy` |
-| 736 | `driver_visit` | op, ptr, len | value, 0 on error | The visit of Remote Driver Assistance, only in versions built with `ANYOS_DRIVER_ASSISTANCE`, otherwise always 0. 0 answers 1 + restarts that are left (0 without a visit). 1 begins one with up to 4096 bytes of data (only the app, after `Action::DriverVisit`). 2 reads and 3 replaces the data, 5 restarts the computer (only the program of the visit). 4 ends it (that program, or the desktop before a sign-in); for the desktop it returns when the drivers of the visit are gone, and restarts the computer if one of them stays). 6 starts the program with the account `driver-visit` and answers its TID (only the desktop before a sign-in). Only the program of the visit: 7 text that a permission for a driver has to name, 8 tries a signed driver, 9 states of the drivers, 10 what one of them printed, 11 unloads one, 12 the developer is connected, so that restarts count anew. 14 reads the configuration space of the PCI device whose bus, slot and function the data begin with, 15 an ACPI table (signature and number), 16 lets the next start test the graphics driver with this name, once. 7 to 11 and 16 only with `ANYOS_VISIT_DRIVERS`, 13 answers 1 with it |
+| 736 | `driver_visit` | op, ptr, len | value, 0 on error | The visit of Remote Driver Assistance, only in versions built with `ANYOS_DRIVER_ASSISTANCE`, otherwise always 0. 0 answers 1 + restarts that are left (0 without a visit). 1 begins one with up to 4096 bytes of data (only the app, after `Action::DriverVisit`). 2 reads and 3 replaces the data, 5 restarts the computer (only the program of the visit). 4 ends it (that program, or the desktop before a sign-in); for the desktop it returns when the drivers of the visit are gone, and restarts the computer if one of them stays). 6 starts the program with the account `driver-visit` and answers its TID (only the desktop before a sign-in). Only the program of the visit: 7 text that a permission for a driver has to name, 8 tries a signed driver, 9 states of the drivers, 10 what one of them printed, 11 unloads one, 12 the developer is connected, so that restarts count anew. 14 reads the configuration space of the PCI device whose bus, slot and function the data begin with, 15 an ACPI table (signature and number), 16 lets the next start test the graphics driver with this name, once. 17 text that a permission to stay has to name, 18 offers a driver that runs to stay, 19 the answer of the person (length 1 keeps them, once an administrator has agreed), 23 asks an administrator for that (1 waiting, 2 allowed, 3 denied). For all: 20 the drivers that stayed (name, device, state, reason). Only `driverctl` once an administrator has agreed: 21 removes the one with this name, 22 lets a blocked one load again. 7 to 11 and 16 to 18 only with `ANYOS_VISIT_DRIVERS`, 13 answers 1 with it, 17 to 23 only with `ANYOS_KEPT_DRIVERS` |
 | 172 | `set_critical` | — | 0 | Mark thread as critical (won't be killed on process exit) |
 
 ## Memory Management
@@ -113,12 +115,12 @@ resources.
 |---|------|------|--------|-------------|
 | 2 | `write` | fd, buf_ptr, len | bytes_written | Write to file descriptor (1=stdout, 2=stderr, 3+=files) |
 | 3 | `read` | fd, buf_ptr, len | bytes_read | Read from file descriptor (0=stdin, 3+=files) |
-| 4 | `open` | path_ptr, flags, — | fd or 0xFFFFFFFF | Open file. Flags: 1=write, 2=append, 4=create, 8=truncate |
+| 4 | `open` | path_ptr, flags, — | fd or error | Combine flags for write (1), append (2), create (4), truncate (8), close on exec (16), synchronous writes (32) and a nonblocking exclusive advisory lock (64). The lock requires an existing file and cannot be combined with create or truncate. |
 | 5 | `close` | fd | 0 or error | Close file descriptor |
 | 105 | `lseek` | fd, offset (i32), whence | new_position | Seek in file. Whence: 0=SET, 1=CUR, 2=END |
-| 106 | `fstat` | fd, buf_ptr | 0 or error | Get file info by fd. Output: type(u32), size(u32), position(u32) |
+| 106 | `fstat` | fd, buf_ptr | 0 or error | Writes type, size, position and modification time as four little-endian `u32` values (16 bytes total). Size and position saturate at `u32::MAX`. |
 | 107 | `ftruncate` | fd, length | 0 or error | Truncate open file to given length |
-| 108 | `isatty` | fd | 1 or 0 | Returns 1 for stdin/stdout/stderr, 0 for files |
+| 108 | `isatty` | fd | 1 or 0 | Returns 1 for a terminal and 0 for a file or pipe, including redirected standard streams. With no descriptor table entry, descriptors 0 through 2 default to 1. |
 
 ## Desktop and native video
 
@@ -231,8 +233,8 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 150 | `udp_bind` | port | 0 or error | Bind to UDP port, create receive queue. Ports below 1024 need root; port 68 (kernel DHCP client) is refused for everyone |
-| 151 | `udp_unbind` | port | 0 | Release UDP port binding |
+| 150 | `udp_bind` | port | 0 or error | Bind to UDP port, create receive queue. Ports below 1024 need root; port 68 (kernel DHCP client) is refused for everyone. Until it is released, only programs of the same user can receive from it, send from it, change its options or release it |
+| 151 | `udp_unbind` | port | 0 or error | Release UDP port binding |
 | 152 | `udp_sendto` | params_ptr | bytes_sent or error | Send datagram. Params: 20 bytes [dst_ip:4, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32, flags:u32]; flags bit 0 = force broadcast, bit 31 (`UDP_SEND_PTR64`) = 24-byte block with the upper 32 bits of data_ptr at offset 20 |
 | 153 | `udp_recvfrom` | port, buf_ptr, buf_len | total_bytes | Receive datagram. Header: [src_ip:4, src_port:u16, payload_len:u16] + payload |
 | 154 | `udp_set_opt` | port, opt, val | 0 or error | Set socket option. opt: 1=SO_BROADCAST, 2=SO_RCVTIMEO (ms, 0=non-blocking) |
@@ -347,8 +349,15 @@ Both calls require `CAP_AUDIO`. The output is interleaved S16_LE at 48 kHz. A wr
 Reading returns 0 until the user has answered, 1 with a picture, 2 if the
 buffer is too small and `u32::MAX` once the recording was refused or ended.
 Buffer and info are those of `capture_screen`. The grant belongs to the thread
-that asked. The desktop shows its name in the question and an indicator while
-it records. A recording that is not read for 5 seconds ends.
+that asked. The desktop shows an indicator while it records. A recording that
+is not read for 5 seconds ends.
+
+Questions about the screen, a microphone or a camera name the file that the
+kernel has loaded for the program, never a name of a thread or a title. If
+administrators have not installed the program, the question also shows its
+folder. Only the hosts of programs of other systems (`lxegui`, `mxe`, `axe`)
+can ask for one of those programs. For everybody else the arguments that say
+for whom have no effect.
 
 ## Camera
 
@@ -488,6 +497,16 @@ change needs an approval of `Action::InstallDriver` or `Action::RemoveDriver`
 for the name of this driver, which an administrator confirms with a password.
 An approval is good for one change. See [own drivers](externe-treiber.md).
 
+### One Wi-Fi test boot on x86-64
+
+`devioctl(9, 0x071B, arg)` requires `CAP_DEVICE`. The four bytes at `arg`
+are PCI bus, slot, function and operation. Use 0 to query, 1 to request
+a test on the next boot or 2 to cancel it. Only driverctl may change
+the selection, using the same approval as above for `WiFi-Test-bb-ss-f`
+(hexadecimal, lower case). Results are 0 for unsupported, 1 for available,
+2 for pending, 3 for selected on this boot, or a negative error.
+Selection says nothing about a successful connection.
+
 ### Bluetooth on x86-64
 
 `devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command
@@ -606,7 +625,7 @@ These syscalls require prior `register_compositor()` call (only root, first call
 
 ## App Permissions
 
-Runtime per-user, per-app permission management. Apps declare capabilities in their `Info.conf`; sensitive capabilities require user consent via a permission dialog on first launch. Permissions are stored in `/System/users/perm/{uid}/{app_id}`.
+Runtime per-user, per-app permission management. Apps declare capabilities in their `Info.conf`; sensitive capabilities require user consent via a permission dialog on first launch. Permissions are stored in `/System/users/perm/{uid}/{app_id}`. For a bundle outside `/Applications` and `/System`, pass its path instead of its ID.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
@@ -801,6 +820,8 @@ Hardware-accelerated 3D graphics via VMware SVGA3D or virgl. Requires `gpu_has_a
 | 518 | `gpu_3d_resource_create` | target, format, bind, width, height | resource_id or error | Create a VirGL resource attached to the caller’s context. Defaults are depth=1, array_size=1, last_level=0, nr_samples=0, flags=0 |
 | 519 | `gpu_3d_resource_destroy` | resource_id | 0 or error | Destroy a VirGL resource owned by this address space. The kernel retires remaining resources with the context before page-directory reuse |
 | 520 | `gpu_compute` | op, handle, x, out, shape | varies, u32::MAX on error | On x86-64 op 0 queries the feature mask. Ops 1 (FP32) and 2 (Q8_0) multiply resident weights by a float vector at x, writing floats at out. The upper and lower halves of shape encode rows and columns. Op 4 submits a fragment stream (handle is the word pointer and x the word count). Dispatch returns 0 on success. Op 8 takes (buffer, capacity, version 1, 0) and writes a 32-byte device record. See [compute ABI](../tests/graphics/compute.md) |
+| 521 | `gpu_3d_resource_create_ext` | desc_ptr, 36 | resource_id or `u32::MAX` | On x86-64, create a 3D resource from nine little-endian `u32` values specifying target, format, bind, width, height, depth, layers, last mip level and sample count. |
+| 525 | `gpu_vulkan` | a, b, c, instance, operation | operation-specific `u64` | On x86-64, use the [Vulkan interface](../libs/libgpu_abi/src/vulkan.rs). To open an instance, pass five zeros. The result is the instance number or zero on failure. To close it, pass `0, 0, 0, instance, 1`. |
 
 ## Text Console I/O
 

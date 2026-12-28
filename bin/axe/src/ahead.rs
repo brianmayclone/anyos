@@ -64,7 +64,7 @@ pub fn run() {
             let state = state(&record.digest);
             if !done(&id, &state) {
                 // Checks the package again: only what was installed is compiled.
-                let worked = apps::verified(&id).is_ok() && compile(&id);
+                let worked = apps::verified(&id).is_ok_and(|app| app.digest == record.digest && compile(&id, app.parts));
                 println!("AXE_COMPILED {} {}", id, worked);
                 // Removed in the meantime.
                 if apps::find(&id).is_none() {
@@ -80,8 +80,8 @@ pub fn run() {
     }
 }
 
-fn compile(id: &str) -> bool {
-    let args = format!("{BASE}/tree /home/axe-{}/{id} installed - 420 800 160 +COMPILE={KIND}", process::getuid());
+fn compile(id: &str, parts: usize) -> bool {
+    let args = format!("{BASE}/tree /home/axe-{}/{id} installed:{parts} - 420 800 160 +COMPILE={KIND}", process::getuid());
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
         return false;

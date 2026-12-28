@@ -11,7 +11,7 @@ mkdir -p "$out"
 nice -n 10 cargo build $flags --manifest-path libs/libgl/Cargo.toml --target-dir build/check/libgl >&2 & a=$!
 nice -n 10 cargo build $flags --manifest-path drivers/gpu/virgl/Cargo.toml --target-dir build/check/virgl >&2 & b=$!
 nice -n 10 cargo build $flags --manifest-path libs/libanyui/Cargo.toml --target-dir build/check/libanyui >&2 & d=$!
-nice -n 10 cargo build $flags -p forger --target-dir build/check/forger >&2 & c=$!
+nice -n 10 cargo build $flags -p forger --features scenes --target-dir build/check/forger >&2 & c=$!
 wait $a; wait $b; wait $c; wait $d
 release=x86_64-anyos-user/release
 "$tools/anyld" -q -o "$out/libgl.so" -e libs/libgl/exports.def "build/check/libgl/$release/liblibgl.a" >&2

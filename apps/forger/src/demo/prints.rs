@@ -32,7 +32,7 @@ pub fn prints(s: &mut GameState) -> Demo {
         s.player.move_to(x, y, z);
     }
     (s.player.yaw, s.player.pitch) = (0.0, 0.3);
-    Demo::of(Scene::Prints)
+    Demo::of(Scene::steps(act))
 }
 
 pub fn act(s: &mut GameState, second: u32) {

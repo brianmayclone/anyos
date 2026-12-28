@@ -318,6 +318,11 @@ fn boot(input: &str) -> Result<()> {
     let debugger = if profile.debug.is_empty() {
         None
     } else {
+        if !profile.debug.starts_with('/') {
+            println!("The debugger can connect at 127.0.0.1:{}", profile.debug);
+            println!("Other computers cannot connect. For GDB in the Linux environment");
+            println!("use debug=/PATH.");
+        }
         Some(avm::vm::Debugger::new(profile.debug, profile.debug_wait).ok_or("cannot wait for a debugger there")?)
     };
     if start(opts, profile.display_shm, debugger)? {

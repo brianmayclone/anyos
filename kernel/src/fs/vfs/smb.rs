@@ -184,6 +184,7 @@ pub(super) fn open(drive: &Drive, path: &str, rest: &str, flags: FileFlags) -> R
     let access = Access { read: flags.read, write: flags.write, create: flags.create, truncate: flags.truncate };
     let (number, node) = drive.using().open(rest, access)?;
     let slot = insert_detached_open(DetachedOpenResult {
+        owner: None,
         dos_attrs: node.dos,
         swap_reservation: 0,
         mode: MODE,

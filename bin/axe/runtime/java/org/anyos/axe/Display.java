@@ -89,6 +89,7 @@ final class Display {
         android.hardware.display.WifiDisplayStatus getWifiDisplayStatus() { return new android.hardware.display.WifiDisplayStatus(); }
         DisplayInfo getDisplayInfo(int id) { return id == 0 ? info() : null; }
         int[] getDisplayIds(boolean disabled) { return new int[] {0}; }
+        android.hardware.OverlayProperties getOverlaySupport() { return android.hardware.OverlayProperties.getDefault(); }
         void registerCallback(IDisplayManagerCallback c) { callbacks.add(c); }
         void registerCallbackWithEventMask(IDisplayManagerCallback c, long mask) { callbacks.add(c); }
         int getPreferredWideGamutColorSpaceId() { return android.graphics.ColorSpace.Named.SRGB.ordinal(); }

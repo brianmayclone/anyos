@@ -123,6 +123,58 @@ pub fn remove(path: &str) -> bool {
     aside(path).fold(gone(path), |all, kept| gone(&kept) && all)
 }
 
+/// The disk for `take_over`: records of one app become records of another.
+pub struct Move<'a> {
+    pub key: &'a [u8; 32],
+    /// What is sealed with every record of the old and of the new app
+    pub old: &'a str,
+    pub new: &'a str,
+}
+
+impl crate::take_over::Folders for Move<'_> {
+    fn there(&mut self, path: &str) -> Option<bool> {
+        match fs::lstat_result(path, &mut [0; 7]) {
+            Ok(_) => Some(true),
+            Err(Error::NotFound) => Some(false),
+            Err(_) => None,
+        }
+    }
+    fn records(&mut self, folder: &str) -> Option<Vec<String>> {
+        Some(fs::read_dir(folder).ok()?.map(|entry| entry.name).filter(|name| name_of(name).is_some()).collect())
+    }
+    fn make(&mut self, folder: &str) -> bool {
+        fs::mkdir(folder) == 0 && fs::chmod_unix(folder, 0o700) == 0
+    }
+    fn copy(&mut self, from: &str, to: &str, record: &str) -> Option<bool> {
+        let name = name_of(record)?;
+        match load(&format!("{from}/{record}"), self.key, format!("{}{name}", self.old).as_bytes()) {
+            Ok(secret) => store(&format!("{to}/{record}"), self.key, format!("{}{name}", self.new).as_bytes(), &secret).then_some(true),
+            Err(Failed::Unreadable) => None,
+            Err(_) => Some(false),
+        }
+    }
+    fn mark(&mut self, file: &str) -> bool {
+        write(file, b"1")
+    }
+    fn rename(&mut self, from: &str, to: &str) -> bool {
+        // The copies and the new name are on the disk before anything is removed.
+        fs::sync();
+        let done = fs::rename(from, to) == 0;
+        fs::sync();
+        done
+    }
+    fn remove(&mut self, path: &str) -> bool {
+        remove(path)
+    }
+    fn remove_folder(&mut self, folder: &str) -> bool {
+        fs::remove_tree(folder)
+    }
+}
+
+fn name_of(record: &str) -> Option<String> {
+    String::from_utf8(crate::unhex(record)?).ok()
+}
+
 /// The names of the records in a folder that begin like this, without that
 /// beginning. `None` if the folder cannot be read or the answer gets too long.
 pub fn names(folder: &str, prefix: &str) -> Option<String> {
@@ -133,7 +185,7 @@ pub fn names(folder: &str, prefix: &str) -> Option<String> {
         return Some(answer);
     }
     for entry in fs::read_dir(folder).ok()? {
-        let name = crate::unhex(&entry.name).and_then(|name| String::from_utf8(name).ok());
+        let name = name_of(&entry.name);
         if let Some(name) = name.as_deref().and_then(|name| name.strip_prefix(prefix)) {
             if answer.len() + 1 + name.len() > LONGEST {
                 return None;

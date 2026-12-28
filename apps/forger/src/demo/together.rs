@@ -54,7 +54,7 @@ pub fn again() {
 }
 
 pub fn scene() -> Demo {
-    Demo::of(Scene::Together)
+    Demo::of(Scene::fresh(work))
 }
 
 pub(super) fn work(s: &mut GameState, second: u32, new: bool) {

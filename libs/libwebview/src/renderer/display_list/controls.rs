@@ -480,8 +480,7 @@ impl DisplayList {
                     return true;
                 }
                 let (left, top, width, height) = clip.rect;
-                let radius = clip.radii.iter().copied().max().unwrap_or(0)
-                    .clamp(0, width.min(height).max(0).saturating_add(1) / 2);
+                let radius = clip.radii.iter().copied().max().unwrap_or(0);
                 let x = draw_x.saturating_sub(left);
                 let y = draw_y.saturating_sub(top);
                 let right = width.saturating_sub(x.saturating_add(draw_w));

@@ -141,7 +141,8 @@ fn get_history_path() -> String {
     let mut home_buf = [0u8; 256];
     let len = anyos_std::env::get("HOME", &mut home_buf);
     if len == u32::MAX || len == 0 {
-        return String::from("/tmp/.clipboard_history.json");
+        // Without a protected folder nothing is kept.
+        return anyos_std::user_dirs::private_temp().map_or(String::new(), |dir| anyos_std::format!("{}/{}", dir, HISTORY_FILE));
     }
     let home = core::str::from_utf8(&home_buf[..len as usize]).unwrap_or("/tmp");
     anyos_std::format!("{}/{}", home, HISTORY_FILE)

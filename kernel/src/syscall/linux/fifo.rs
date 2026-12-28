@@ -95,6 +95,7 @@ pub(super) fn chown(info: FifoInfo, uid: u32, gid: u32) -> u64 {
     let caller = current_linux_id(true);
     let group = current_linux_id(false);
     let privileged = caller == 0 && identity.root_effective & CAP_CHOWN != 0;
+    if !process::may_use_admin(&[uid], true) || !process::may_use_admin(&[gid], false) { return linux_err(EPERM); }
     let mut ids = info.owner.lock();
     let owner = if uid == u32::MAX { ids.0 } else { uid };
     let next_group = if gid == u32::MAX { ids.1 } else { gid };

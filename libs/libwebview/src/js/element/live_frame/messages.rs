@@ -33,7 +33,7 @@ pub(in crate::js) struct Post {
 }
 
 /// A value as it travels.
-pub(super) fn text(vm: &mut Vm, value: Option<&JsValue>) -> Option<String> {
+pub(in crate::js) fn text(vm: &mut Vm, value: Option<&JsValue>) -> Option<String> {
     match json_stringify(vm, value.map(core::slice::from_ref)?) {
         JsValue::String(data) if data.len() <= MAX_BYTES => Some(data.into()),
         _ => None,

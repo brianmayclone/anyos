@@ -11,7 +11,7 @@ use core::sync::atomic::AtomicBool;
 #[derive(Clone, Copy)]
 pub(super) struct Peer {
     pub(super) pid: u32,
-    uid: u16,
+    pub(super) uid: u16,
     gid: u16,
 }
 
@@ -89,10 +89,15 @@ pub(crate) struct SocketNode {
     ownership: Spinlock<(u32, u32)>,
     // Native endpoints are private to the launching task and its children.
     launcher: Option<u32>,
+    /// They also have to belong to the user who made it, and so does every
+    /// program between them and the launching task.
+    same_user: bool,
 }
 
 struct Binding {
     packet: bool,
+    /// Where messages for a datagram socket go, 0 for all others.
+    queue: u32,
     node: Arc<SocketNode>,
     /// Linux sockaddr_un as bound by the caller, independent of the
     /// translated filesystem key and of any later mount alias.
@@ -186,6 +191,8 @@ fn address(p: u64, n: u64, bind: bool) -> Result<(Address<'static>, Vec<u8>), i3
 
 pub(super) fn socket_name(state: LinuxSocketState, peer: bool, ptr: u64, lenp: u64) -> u64 {
     let name = match state {
+        LinuxSocketState::UnixDatagram(own) if peer && own.tx == 0 => return linux_err(ENOTCONN),
+        LinuxSocketState::UnixDatagram(own) => queue_name(if peer { own.tx } else { own.rx }),
         LinuxSocketState::UnixPair { rx, tx, .. } => {
             anon_pipe::destination(if peer { tx } else { rx })
         }
@@ -219,7 +226,7 @@ fn install(id: u32, state: LinuxSocketState) -> bool {
     true
 }
 
-pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
+pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>, same_user: bool) -> u64 {
     if crate::task::confinement::current().is_some() { return linux_err(EACCES); }
     let (address, name) = match address(ptr, len, true) {
         Ok(value) => value,
@@ -227,6 +234,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
     };
     let Some(socket) = socket_entry(id) else { return linux_err(EBADF) };
     let packet = socket.kind == LinuxSocketKind::UnixSeqpacket;
+    let queue = if let LinuxSocketState::UnixDatagram(own) = socket.state { own.rx } else { 0 };
     let token = NEXT.fetch_add(1, Ordering::Relaxed);
     let owner = handlers::sys_getuid();
     let group = handlers::sys_getgid();
@@ -243,17 +251,20 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
     if bindings.try_reserve(1).is_err() {
         return linux_err(ENOMEM);
     }
-    if !install(id, LinuxSocketState::UnixBound { token }) {
+    let installed = if queue != 0 { unix_dgram::set_name(id, token) } else { install(id, LinuxSocketState::UnixBound { token }) };
+    if !installed {
         return linux_err(EINVAL);
     }
     bindings.push(Binding {
         packet,
+        queue,
         name,
         node: Arc::new(SocketNode {
             token,
             ownership: Spinlock::new((owner, group)),
             mode: AtomicU32::new(mode),
             launcher,
+            same_user,
         }),
         address: Some(address),
         listener: None,
@@ -374,6 +385,9 @@ pub(in crate::syscall::linux) fn chown(path: &str, uid: u32, gid: u32) -> Option
     }
     let caller = handlers::sys_getuid();
     let group = handlers::sys_getgid();
+    if !process::may_use_admin(&[uid], true) || !process::may_use_admin(&[gid], false) {
+        return Some(linux_err(EPERM));
+    }
     let mut ids = socket.ownership.lock();
     let owner = if uid == u32::MAX { ids.0 } else { uid };
     let target = if gid == u32::MAX { ids.1 } else { gid };
@@ -469,6 +483,38 @@ fn names_file(ptr: u64, len: u64) -> bool {
         .is_ok_and(|path| crate::fs::vfs::stat(&path).is_ok())
 }
 
+/// Why there is no socket at an address.
+fn nobody(address: &Address, ptr: u64, len: u64) -> i32 {
+    if address.abstract_name() || matches!(address, Address::Mounted(_)) || names_file(ptr, len) {
+        ECONNREFUSED
+    } else {
+        ENOENT
+    }
+}
+
+/// The queue of the datagram socket at an address that the caller may write to.
+pub(super) fn datagram_queue(ptr: u64, len: u64) -> Result<u32, i32> {
+    if crate::task::confinement::current().is_some() { return Err(EACCES); }
+    let (address, _) = address(ptr, len, false)?;
+    let (uid, gid) = (handlers::sys_getuid(), handlers::sys_getgid());
+    let bindings = BINDINGS.lock();
+    let Some(b) = bindings.iter().find(|b| address.matches(b)) else {
+        drop(bindings);
+        return Err(nobody(&address, ptr, len));
+    };
+    if !b.node.permits(uid, gid, 2) {
+        return Err(EACCES);
+    }
+    match b.queue {
+        0 => Err(91), // EPROTOTYPE
+        queue => Ok(queue),
+    }
+}
+
+pub(super) fn queue_name(queue: u32) -> Option<Arc<[u8]>> {
+    BINDINGS.lock().iter().find(|b| b.queue == queue).map(|b| b.name.clone())
+}
+
 pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     if crate::task::confinement::current().is_some() { return linux_err(EACCES); }
     let (address, _) = match address(ptr, len, false) {
@@ -479,22 +525,16 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     let gid = handlers::sys_getgid();
     let Some(socket) = socket_entry(id) else { return linux_err(EBADF) };
     let packet = socket.kind == LinuxSocketKind::UnixSeqpacket;
-    let (token, launcher, listener, name) = {
+    let (token, launcher, listener, name, only_user) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings.iter().find(|b| address.matches(b)) else {
             drop(bindings);
-            return linux_err(
-                if address.abstract_name() || matches!(address, Address::Mounted(_)) || names_file(ptr, len) {
-                    ECONNREFUSED
-                } else {
-                    ENOENT
-                },
-            );
+            return linux_err(nobody(&address, ptr, len));
         };
         if b.node.launcher.is_none() && !b.node.permits(uid, gid, 2) {
             return linux_err(EACCES);
         }
-        if b.packet != packet {
+        if b.packet != packet || b.queue != 0 {
             return linux_err(if address.abstract_name() { ECONNREFUSED } else { 91 }); // EPROTOTYPE
         }
         let Some(listener) = b.listener else {
@@ -503,7 +543,8 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         if b.pending.len() >= b.backlog {
             return linux_err(EAGAIN);
         }
-        (b.node.token, b.node.launcher, listener, b.name.clone())
+        let only_user = b.node.same_user.then(|| b.node.ownership.lock().0);
+        (b.node.token, b.node.launcher, listener, b.name.clone(), only_user)
     };
     if let Some(root) = launcher {
         // The Linux user launcher drops its UID before exec. Check its
@@ -517,6 +558,12 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
             parent = scheduler::get_thread_parent_tid(parent);
         }
         if parent != root {
+            return linux_err(EACCES);
+        }
+        if only_user.is_some_and(|owner| {
+            use crate::task::linux_identity::{started_by, works_for};
+            !works_for(uid, owner) || !started_by(owner, root, scheduler::current_parent_tid(), scheduler::origin)
+        }) {
             return linux_err(EACCES);
         }
     }

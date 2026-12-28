@@ -20,7 +20,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -53,7 +53,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -90,7 +90,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Ring probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -129,7 +129,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -174,9 +174,10 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver is a separate module and not part of the image. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. The 0.6.7867 image includes Intel's open i915 module switched off. The following tests used earlier builds. On a model of a HD Graphics 530 (8086:191B) in a VM it shows the desktop on a notebook panel, sets the brightness and copies memory. The model does not draw 3D. On a real HD Graphics 530 (8086:1912) it copied correctly and ran the desktop in memory. With Mesa from Debian it drew a small 3D picture there without a wrong pixel. Programs of anyOS cannot use its 3D yet, and a picture on a monitor was not tried. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. In a separate VM on anyOS 0.5.6802, i915 1.6.0 on the 8086:191B model passed the client test and verified 1048576 words without error. DMC firmware was missing and runtime power management was disabled (#1966). On the 8086:191B model with anyOS 0.5.7629, i915 1.6.0 matched all 2073600 pixels in each of two eDP runs and one DP run. A simulated engine hang left a desktop without a card copy. Late initialization left the desktop on VGA (#1958).",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
+      "tests/graphics/intel-amd-models.md",
       "tests/drivers/intel_gpu.py",
       "tests/drivers/desktop_copy.py",
       "tests/drivers/two_cards.py",
@@ -221,7 +222,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -267,7 +268,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -309,9 +310,10 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. The mouse pointer of the display engine is a separate start menu entry. Models only: on that ThinkPad the driver has read the registers and stayed off so far. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Intel's open i915 driver is a separate module and not part of the image. On a model of Comet Lake (8086:9B41) in a VM it shows the desktop and copies memory. The model does not draw 3D. Never run on real hardware.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Execlists probe), which requires a matching linear display, exclusive engine access and successful pixel readback. The mouse pointer of the display engine is a separate start menu entry. Models only: on that ThinkPad the driver has read the registers and stayed off so far. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. The 0.6.7867 image includes Intel's open i915 module switched off. The following tests used earlier builds. On a model of Comet Lake (8086:9B41) in a VM it shows the desktop and copies memory. The model does not draw 3D. Never run on real hardware. In anyOS 0.5.7408 VMs, i915 1.6.0 passed both panel copy checks on the 8086:9B41 model. The desktop survived a simulated engine hang. A missing card or silent panel led to Bochs/QEMU VGA. After a deliberate module crash the next normal boot reached userspace on VGA (#1958). On the 8086:9B41 model with anyOS 0.5.7408, i915 1.6.0 matched all 2073600 pixels in each of two eDP runs and one DP run. A simulated engine hang left a desktop without a card copy. Late initialization left the desktop on VGA (#1958). Earlier 0.4.4465 guests showed the desktop on eDP-1 and DP-1 in separate runs. Both display failure cases used VGA.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
+      "tests/graphics/intel-amd-models.md",
       "tests/graphics/intel_blt.rs",
       "tests/graphics/intel_cursor.rs",
       "tests/graphics/intel_execlists.rs",
@@ -348,7 +350,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Enhanced submission queue probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Firmware display mode. The usual start leaves the card alone. The start menu entry \"Intel 2D acceleration test\" tries 2D copy and fill (Enhanced submission queue probe), which requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Intel's open i915 driver knows this family too. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
@@ -667,9 +669,10 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry \"AMD 3D driver test\" loads it with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The normal start keeps the picture of the firmware, without graphics acceleration. In an image that contains AMD's open driver, the start menu entry \"AMD 3D driver test\" loads it with its firmware for that one start. Checked on a model of an RX 6000 card (1002:73BF) in a VM: it shows the desktop, also after a change of the resolution or the monitor, and its copy engines fill and copy memory. The model cannot draw 3D or control power. Never run on a real card. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. On the 1002:73BF VM model, amdgpu 3.61.0 passed the copy client on anyOS 0.5.7408. On 0.5.7694 DP-1 worked but writeback setup failed. On 0.5.7776 the adapted test module showed the desktop at 1920x1080. The unmodified module failed to provide a desktop and the guest used Bochs/QEMU VGA (#2182).",
     "source": "drivers/gpu/amd/radeon.rs",
     "evidence": [
+      "tests/graphics/intel-amd-models.md",
       "tests/graphics/amd.md",
       "tests/graphics/amd_aql.rs",
       "tests/drivers/amd_boot.py",
@@ -1055,9 +1058,11 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Separate from inventory, anyOS 0.6.7867 includes nouveau from Linux 6.14 (38fec10eb60d), switched off, without firmware or a menu entry (#2180). On anyOS 0.6.7866 (0840f15c69) in a VM, nouveau loaded and unloaded without a card and returned -19 for an unresponsive GTX 1080 model (10DE:1B80). No physical card or rendering was tested with nouveau.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
+      "tests/graphics/nvidia.md",
+      "tests/drivers/dead_card.py",
       "tests/graphics/gpu_boot.rs"
     ],
     "basis": "anyos",
@@ -1310,12 +1315,14 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "Read-only chipset and memory inventory. Firmware display only when the adapter owns the active framebuffer. No native 3D. NVIDIA's open kernel driver can be built as a separate module that sets a display mode. Its core has started in a VM without an NVIDIA card, never on a real one. It is not part of the image and brings no 3D. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. Separate Nouveau test (#2180, Linux 6.14): on anyOS 0.6.7900 in a VM (22acbee0c433), Nouveau rejected the unresponsive RTX 4000 SFF Ada model (10DE:27B0) with -19. Userspace started and LinuxKPI released the devices. The module returned 0 with no working device. No physical NVIDIA card or rendering was tested in this run.",
     "source": "drivers/gpu/nvidia/identity.rs",
     "evidence": [
       "tests/graphics/gpu_boot.rs",
       "tests/drivers/nvidia_port.c",
-      "tests/graphics/nvidia_picture.sh"
+      "tests/graphics/nvidia_picture.sh",
+      "tests/graphics/nouveau.md",
+      "tests/drivers/dead_card.py"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1570,9 +1577,11 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Display and mouse pointer in a VM. With virglrenderer on the host, OpenGL runs on the graphics card of the host, checked on AMD Granite Ridge and a GeForce RTX 5090. With Venus, Vulkan programs run too, checked on the RTX 5090. Programs with libgl then draw through Vulkan, checked with Forger and GL Demo. Without these host features 3D is computed by the processor. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "VM display and pointer. VirGL used host GPUs on AMD Granite Ridge and GeForce RTX 5090. Separate libgl tests ran Forger and GL Demo over Vulkan. Software rendering remains available without GPU acceleration. AirSim Blocks 1.8.1 on WXE (7d95e555d8aa) selected Venus on the RTX 5090 with VirGL also available (#1990). Forger 1.0 on anyOS 0.5.7397 reported Venus version zero and used VirGL (#2303). The 0.6.7900 rain test used VirGL (#2537). Steam reports name VirGL for Age of Empires II HD and Back to the Future 1–5. Host models and VM runs do not establish direct GPU operation. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "kernel/src/drivers/gpu/virtio_gpu.rs",
     "evidence": [
+      "tests/graphics/game-renderers.md",
+      "docs/graphics-api.md",
       "tests/graphics/virgl.md",
       "tests/graphics/display_modes.py",
       "tests/graphics/shared_gpu.py",
@@ -2317,7 +2326,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2347,7 +2356,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2379,7 +2388,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2407,7 +2416,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2443,7 +2452,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2479,7 +2488,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2511,7 +2520,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2541,7 +2550,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2600,7 +2609,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2644,7 +2653,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2703,7 +2712,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2738,7 +2747,7 @@
     "present": true,
     "tested": "unknown",
     "stable": null,
-    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. It is a separate module, not part of the image, and has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
+    "scope": "The image shows the picture of the firmware, without graphics acceleration. Intel's open i915 driver knows this family. The 0.6.7867 image includes this module switched off. It has not been started on this family. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/gpu/intel/linux/copy.c",
     "evidence": [],
     "basis": "anyos",
@@ -2878,10 +2887,11 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. Physical link unverified. Suspend to RAM: checked against a model only.",
+    "scope": "Every 82579, I217, I218 and I219 from 6 Series boards to Core Ultra, with the known corrections for each generation and link speed. Host tests cover ownership checks, DMA ring validation, RX and TX. On 8086:15B7 the link failed on 0.5.7385 and 0.5.7495 while firmware owned the adapter. Direct boot on 0.5.7497 reached 1 Gbit/s. Three downloads passed checksum checks on 0.5.7796 (#1966). Other models remain unverified. Suspend to RAM: checked against a model only.",
     "source": "drivers/network/i219/mod.rs",
     "evidence": [
-      "tests/drivers/i219.rs"
+      "tests/drivers/i219.rs",
+      "docs/hardware-tests.json"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3169,7 +3179,8 @@
       "8086:3102",
       "8086:5503",
       "8086:15F7",
-      "8086:125E"
+      "8086:125E",
+      "8086:10C9"
     ],
     "classes": [],
     "models": [
@@ -3178,15 +3189,18 @@
       "I220",
       "I221",
       "I225",
-      "I226"
+      "I226",
+      "82576"
     ],
     "present": true,
-    "tested": "host",
+    "tested": "vm",
     "stable": null,
-    "scope": "PCI candidates and simulated DMA checks only. Physical link and board compatibility unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
+    "scope": "Loads and checks files over the emulated 82576 in a VM. The start of the others is checked against a register model only, none of them ran on a device. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
     "source": "drivers/network/igc.rs",
     "evidence": [
+      "tests/drivers/igc.rs",
       "tests/drivers/ethernet.rs",
+      "tests/network/download.py",
       "tests/network/ethernet_dma.rs"
     ],
     "basis": "anyos",
@@ -3220,12 +3234,14 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Opt-in client test on Comet, Ice, Tiger, Rocket and Jasper Lake chipsets for the Intel HR2 subsystems listed in the preflight. Killer and JF boards are declined. Channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Reserves airtime for association, applies ACPI WRDS and WGDS limits, retries lost handshake frames and reloads the firmware after a clean fault. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898). VM 0.6.7900 with kernel and Device Manager 0.6.7922, synthetic 8086:02F0 subsystem 8086:0074 rev 01: selected, cancelled, selected again, DMA busy, interrupted boot, no replay. No Windows package in this VM. A separate AX201 dialog test used Device Manager and kernel 0.6.7952 on VM 0.6.7900. Selection, dismissal and cancellation passed in German and English, light and dark, at 100%, 150% and 200% (36 images per language). Two simulated AX201 functions on this VM: Device Manager and driverctl rejected competing requests and preserved the first choice until cancellation. No radio or physical adapter tested.",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
       "tests/drivers/ax201.rs",
-      "tests/drivers/ax201_board.c"
+      "tests/drivers/ax201_board.c",
+      "tests/drivers/wifi_trial.rs",
+      "docs/intel-wlan.md"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3249,12 +3265,13 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Opt-in client test shared with AX201: firmware start, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal. Discrete reset, LTR and ACPI slot lookup are modelled. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
       "tests/drivers/ax201.rs",
-      "tests/drivers/ax201_board.c"
+      "tests/drivers/ax201_board.c",
+      "tests/drivers/wifi_trial.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3278,12 +3295,13 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
       "tests/drivers/ax201.rs",
-      "tests/drivers/ax201_board.c"
+      "tests/drivers/ax201_board.c",
+      "tests/drivers/wifi_trial.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3311,12 +3329,13 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Opt-in client test shared with AX200 and AX201: platform NVM, scan, channels 1–13, 36–48 and 149–165 where the regulatory profile permits, open and WPA2-Personal, with the newer queues, receive descriptors and power tables. Simulated station traffic only, no confirmed hardware connection. Suspend to RAM: implemented, not run on a device yet. Device Manager can request one test boot for the identified PCI function, revision and subsystem. The installed Windows package stays in place (#1898).",
     "source": "drivers/network/iwl_wifi/scan.rs",
     "evidence": [
       "tests/drivers/intel_wlan.rs",
       "tests/drivers/ax201.rs",
-      "tests/drivers/ax201_board.c"
+      "tests/drivers/ax201_board.c",
+      "tests/drivers/wifi_trial.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3458,11 +3477,13 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS 0.4.3417 VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm. Suspend to RAM: implemented, not run on a device yet. Separate host model (#1898, ff6ca72587) verified cleanup after a missing BAR2. No new physical test.",
     "source": "drivers/network/wlan/mod.rs",
     "evidence": [
       "tests/drivers/wlan/vfio.c",
-      "tests/drivers/wlan/station/src/main.rs"
+      "tests/drivers/wlan/station/src/main.rs",
+      "tests/drivers/realtek/run.sh",
+      "tests/drivers/realtek/no_bar.c"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -3926,12 +3947,14 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook.",
+    "scope": "Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook. Host model for #2521: a named charge failed on 0.6.7867 and tracks changing values with the fix. VM 0.6.7900 with kernel 0.6.7922 read 2500 of 5000 mAh from a synthetic named charge at startup and after 60 seconds. No battery life measurement.",
     "source": "kernel/src/arch/x86/acpi_pm/battery.rs",
     "evidence": [
       "tests/drivers/platform.rs",
       "tests/power/control.c",
-      "tests/power/ec.rs"
+      "tests/power/ec.rs",
+      "tests/power/control.asl",
+      "tests/power/battery.asl"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4060,10 +4083,11 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM.",
+    "scope": "PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM. Samsung PM9A1 (144D:A80A) booted directly on 0.5.7385. With PCI passthrough on 0.5.7515, 192 MiB matched after restart. Sleep on hardware remains untested (#1966).",
     "source": "kernel/src/drivers/storage/nvme.rs",
     "evidence": [
-      "tests/power/README.md"
+      "tests/power/README.md",
+      "docs/hardware-tests.json"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4218,7 +4242,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.",
+    "scope": "Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. Intel controllers that the firmware leaves without an address or switched off are set up: checked on the host only, not confirmed on a notebook. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.",
     "source": "kernel/src/drivers/audio/hda.rs",
     "evidence": [
       "tests/audio/README.md",
@@ -4248,6 +4272,8 @@
     "scope": "USB host controller probe and enumeration. Any number of controllers. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/uhci.rs",
     "evidence": [
+      "tests/drivers/usb_silence.rs",
+      "tests/drivers/usb_shy.py",
       "tests/drivers/uhci_interrupt.rs",
       "tests/drivers/usb_several.py",
       "tests/drivers/usb_sockets.rs"
@@ -4302,6 +4328,8 @@
     "scope": "USB host controller probe and enumeration. Any number of controllers. Storage and keyboard at high speed in a VM, also starting from a stick. Slower devices behind a fast hub, as in chipsets of Intel from 2009 on, only against a model. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ehci.rs",
     "evidence": [
+      "tests/drivers/usb_silence.rs",
+      "tests/drivers/usb_shy.py",
       "tests/drivers/fat_sticks.py",
       "tests/drivers/usb_several.py",
       "tests/drivers/usb_sockets.rs",
@@ -4325,16 +4353,17 @@
     ],
     "models": [],
     "present": true,
-    "tested": "vm",
+    "tested": "hardware",
     "stable": null,
-    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again.",
+    "scope": "USB host controller probe and enumeration. Legacy SMIs are disabled after confirmed OS ownership. Devices are addressed in the order of Windows. Emulated devices that need this work. Host tests cover register masks, ownership checks and taking over sockets shared with EHCI in chipsets of Intel from 2012 to 2015. Suspend to RAM: repeated cycles in a VM. Keyboard and tablet were found again. Intel 8086:A12F started with PCI passthrough on 0.5.7515 and directly on 0.5.7796. No USB device was attached in either test (#1966).",
     "source": "drivers/usb/xhci.rs",
     "evidence": [
       "tests/drivers/usb_shy.py",
       "tests/drivers/xhci_legacy.rs",
       "tests/power/README.md",
       "tests/drivers/fat_sticks.py",
-      "tests/drivers/xhci_switch.rs"
+      "tests/drivers/xhci_switch.rs",
+      "docs/hardware-tests.json"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -4866,9 +4895,9 @@
       "PNP0C50"
     ],
     "present": true,
-    "tested": "vm",
+    "tested": "hardware",
     "stable": null,
-    "scope": "Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. If the interrupt pin belongs to a pin controller without a pin table here (for example Skylake, Ice Lake, Tiger Lake-H or Alder Lake-S), the touchpad is asked at intervals instead: checked in a VM, not on such a notebook. Suspend to RAM: implemented, not run on a device yet.",
+    "scope": "The touchpad of a Lenovo LOQ 16IRH8 works with the changes of 2026-12-28, as reported by the volunteer who made them on that notebook; it did not work in 0.5.6919. All else is checked in a VM or on the host. Selected ACPI HID descriptors and supported I²C controllers. Restricted discovery revalidates resources after recoverable SSDT failures. AML discovery supports read-only conventional PCI headers through PCI configuration transactions for trusted MCFG aliases. Lenovo CB-01 discovery can suppress a blocked GZ13 store and disable an unassigned BGNV trap. A controller without an address gets a free one, checked in a VM with an emulated controller and finger. If the interrupt pin belongs to a pin controller without a pin table here (for example Skylake, Ice Lake, Tiger Lake-H or Alder Lake-S), the touchpad is asked at intervals instead: checked in a VM, not on such a notebook. Suspend to RAM: implemented, not run on a device yet.",
     "source": "kernel/src/drivers/input/i2c_hid.rs",
     "evidence": [
       "tests/drivers/i2c_pad.py",
@@ -6123,25 +6152,91 @@
     "firmware": "Realtek redistributable binary license"
   },
   {
+    "id": "net.rtw89-8852be",
+    "name": "Realtek RTL8852BE PCIe source",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:B852",
+      "10EC:B85B"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8852BE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. B852 requires an explicit trial and B85B is excluded even when the vendor table matches. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified. B852 receive diagnostics are listed separately (#1867).",
+    "source": "third_party/rtw89/rtw8852be.c",
+    "evidence": [
+      "docs/realtek-wlan.md",
+      "tests/drivers/realtek/sources.py",
+      "tests/drivers/realtek/firmware.py",
+      "tests/drivers/realtek/run.sh",
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/wifi_trial.rs",
+      "drivers/compat/linux/drivers.c",
+      "tests/drivers/wifi_delivery.py"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
+    "id": "net.rtw89-8852ce",
+    "name": "Realtek RTL8852CE PCIe source",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:C852"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8852CE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). Host selection test a977af874e verified the policy. C852 requires an explicit trial. Host probe with the system registry and the 0.6.7873 driver archive rejected both attempts without BAR2 and released all allocations. No radio operation verified.",
+    "source": "third_party/rtw89/rtw8852ce.c",
+    "evidence": [
+      "docs/realtek-wlan.md",
+      "tests/drivers/realtek/sources.py",
+      "tests/drivers/realtek/firmware.py",
+      "tests/drivers/realtek/run.sh",
+      "tests/drivers/realtek/no_bar.c",
+      "tests/drivers/wifi_trial.rs",
+      "drivers/compat/linux/drivers.c",
+      "tests/drivers/wifi_delivery.py"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "BSD-3-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89",
+    "firmware": "Realtek redistributable binary license"
+  },
+  {
     "id": "free.rtw89",
-    "name": "Realtek RTL8851B, RTL8852A, RTL8852B, RTL8852C, RTL8922A",
+    "name": "Realtek RTL8851B, RTL8852A",
     "category": "network",
     "bus": "pci",
     "devices": [
       "10EC:8852",
       "10EC:A85A",
       "10EC:B520",
-      "10EC:B851",
-      "10EC:B852",
-      "10EC:B85B",
-      "10EC:C852"
+      "10EC:B851"
     ],
     "classes": [],
     "models": [],
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "Further chips of the family whose RTL8922A part already runs in anyOS. The other chips are not part of anyOS yet.",
+    "scope": "Additional rtw89 devices outside the included PCI sources.",
     "source": "",
     "evidence": [],
     "basis": "anyos",
@@ -6269,6 +6364,40 @@
     "redistributable": true,
     "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/ath/ath9k",
     "firmware": ""
+  },
+  {
+    "id": "network.mediatek-pcie-model",
+    "name": "MediaTek MT7921, MT7922 and MT7925 PCIe firmware model",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "0B48:7922",
+      "14C3:0608",
+      "14C3:0616",
+      "14C3:0717",
+      "14C3:7922",
+      "14C3:7925",
+      "14C3:7961"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Offline inventory for PCI class 02:80, all subsystems. Host model checked chip selection and six firmware image layouts. No kernel registration, radio operation, VM or hardware test.",
+    "source": "tests/drivers/mediatek/model.py",
+    "evidence": [
+      "tests/drivers/mediatek/test_firmware.py",
+      "tests/drivers/mediatek/inspect_images.py",
+      "docs/mediatek-wlan.md",
+      "tests/drivers/mediatek/LICENSE"
+    ],
+    "basis": "anyos",
+    "shipped": false,
+    "license": "ISC",
+    "redistributable": true,
+    "origin": "https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/mediatek/mt76",
+    "firmware": "Local files only. No firmware included."
   },
   {
     "id": "free.mt76",

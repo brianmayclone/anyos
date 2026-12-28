@@ -15,21 +15,22 @@ from run import check
 REPO = Path(__file__).resolve().parents[2]
 
 
-def build_probe(build, work, dest):
+def build_program(build, work, dest, source):
+    """Build one file for anyOS itself."""
     # Keep Cargo state and the lockfile outside the project workspace.
     (work / "Cargo.toml").write_text(f"""
 [workspace]
 [package]
-name = "authtest"
+name = "{source.stem}"
 version = "0.1.0"
 edition = "2021"
 [dependencies]
 anyos_std = {{ path = "{REPO / 'libs/stdlib'}" }}
 [[bin]]
-name = "authtest"
-path = "authorization.rs"
+name = "{source.stem}"
+path = "{source.name}"
 """)
-    shutil.copyfile(Path(__file__).with_suffix(".rs"), work / "authorization.rs")
+    shutil.copyfile(source, work / source.name)
     subprocess.run([
         "cargo", "rustc", "--release", "--offline", "--quiet",
         "--manifest-path", work / "Cargo.toml", "--target-dir", work / "target",
@@ -38,7 +39,11 @@ path = "authorization.rs"
         "--", f"-Clink-arg=-T{REPO / 'libs/stdlib/link.ld'}",
     ], cwd=REPO, check=True)
     subprocess.run([build / "buildsystem/anyelf", "bin",
-                    work / "target/x86_64-anyos-user/release/authtest.elf", dest], check=True)
+                    work / f"target/x86_64-anyos-user/release/{source.stem}.elf", dest], check=True)
+
+
+def build_probe(build, work, dest):
+    build_program(build, work, dest, Path(__file__).with_suffix(".rs"))
 
 
 def check_user(guest, mouse):

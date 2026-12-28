@@ -22,16 +22,14 @@ mod fan_layout;
 mod framebuffer;
 mod grouping;
 mod identity;
-#[path = "../../../daemons/desktopd/src/label.rs"]
-mod label;
+use libdesktop::label;
 mod launcher;
 mod launcher_layout;
 mod motion;
 mod programs;
 mod progress;
 mod raster;
-#[path = "../../../../libs/librender/src/sampling.rs"]
-mod sampling;
+use libpixel::sampling;
 mod render;
 mod replaced;
 mod settings;
@@ -1344,7 +1342,7 @@ fn track_window(app_tid: u32, animate: bool) {
     );
 
     if bin_path == "/System/bin/wxeui" {
-        name = String::from("WXE");
+        name = identity::windows_program(&records, app_tid).unwrap_or_else(|| String::from("WXE"));
     }
     let icon_path = if bin_path == "/System/bin/wxeui" {
         String::from("/System/media/icons/program.ico")

@@ -30,7 +30,7 @@ impl Layer {
             Layer::Windows => &["/System/bin/wxe"],
             Layer::MacOs => &["/System/bin/mxe", "/System/mxe/bin/mxe-host"],
             Layer::Linux => &["/System/bin/lxe"],
-            Layer::Android => &["/System/bin/axe", "/System/axe/system/framework/framework.jar"],
+            Layer::Android => &["/System/bin/axe"],
         }
     }
 

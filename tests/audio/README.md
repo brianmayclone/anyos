@@ -295,7 +295,8 @@ keine Aufnahmeberechtigung dar und startet keinen Aufnahmestrom.
 ## Aufnahmefreigabe
 
 Eine App mit Audiorechten kann einen Aufnahmezugriff anfragen. Der
-Audiomonitor zeigt den vom Kernel gelesenen Threadnamen und die TID an.
+Audiomonitor nennt die Datei, die der Kernel für das Programm geladen hat,
+und ihren Ordner, wenn nicht Administratoren das Programm installiert haben.
 Ein orangefarbener Punkt markiert die Anfrage, ein roter die Aufnahme.
 „Einmal erlauben“ startet die Aufnahme für den anfragenden Thread in
 seinem aktuellen Adressraum. Im Tonmenü lässt sich die Freigabe mit
@@ -310,10 +311,10 @@ eine der Freigaben beendet, laufen die anderen weiter.
 
 | SYS_AUDIO_CTL | Argumente | Ergebnis |
 | --- | --- | --- |
-| 11 | keine | 0 bei erfolgreicher Anfrage |
+| 11 | keine, bei den Hosts anderer Systeme das Programm | 0 bei erfolgreicher Anfrage |
 | 12 | Ausgabepuffer, Länge | Bis zu 4096 Bytes S16LE, 48 kHz, Stereo. 0 vor Freigabe oder bei leerem Ring |
 | 13 | keine | Eigene Anfrage oder Aufnahme beenden |
-| 14 | Puffer, 40 bis 43 | Nur Audiomonitor. 40 fragt nach dem Mikrofon, 41 nach der Kamera, 42 nach dem Bildschirm, 43 nach dem Systemton. Mikrofon 1 angefragt, 2 aktiv. Kamera 3 angefragt, 4 aktiv. Bildschirm 5 angefragt, 6 aktiv. Systemton 7 angefragt, 8 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
+| 14 | Puffer, 40 bis 43 | Nur Audiomonitor. 40 fragt nach dem Mikrofon, 41 nach der Kamera, 42 nach dem Bildschirm, 43 nach dem Systemton. Mikrofon 1 angefragt, 2 aktiv. Kamera 3 angefragt, 4 aktiv. Bildschirm 5 angefragt, 6 aktiv. Systemton 7 angefragt, 8 aktiv. Puffer (128 Bytes) enthält Anfrage-ID und TID als u32 LE, 32 Byte Programmname und 88 Byte Ort |
 | 15 | Anfrage-ID, 1 oder 0 | Nur Audiomonitor. Freigeben oder ablehnen bzw. widerrufen |
 | 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
 | 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |

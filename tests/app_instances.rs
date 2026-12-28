@@ -1,3 +1,4 @@
+//! rustc --edition 2021 --test tests/app_instances.rs
 //! Host exercise of kernel bundle admission using the real yielding mutex.
 extern crate alloc;
 #[allow(dead_code)]
@@ -16,6 +17,21 @@ mod task {
         }
         pub fn contention_backoff(_: &mut u32) {
             std::thread::yield_now();
+        }
+        pub fn sleep_for_lock(_: usize, taken: impl Fn() -> bool) {
+            while taken() {
+                std::thread::yield_now();
+            }
+        }
+        pub fn released(_: u32, _: usize) {}
+    }
+}
+mod arch {
+    pub mod hal {
+        /// Milliseconds, like the clock of the kernel.
+        pub fn timer_current_ticks() -> u64 {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
         }
     }
 }

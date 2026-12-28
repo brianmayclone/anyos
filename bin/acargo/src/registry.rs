@@ -170,7 +170,8 @@ pub fn fetch_crate(name: &str, version: &Version) -> Option<String> {
     let crate_path = format!("{}/{}", CRATE_CACHE_DIR, crate_filename);
 
     if !fs::file_exists(&crate_path) {
-        // Download
+        // A build can download directly without a preceding fetch command.
+        fs::mkdir_p(CRATE_CACHE_DIR);
         let url = format!("{}/{}/{}", DOWNLOAD_BASE, name, crate_filename);
         println!("  Downloading {} v{}", name, ver_str);
 
@@ -196,6 +197,8 @@ pub fn fetch_crate(name: &str, version: &Version) -> Option<String> {
     }
     let reader = libzip_client::TarReader::open(&crate_path)?;
     let count = reader.entry_count();
+    let unpacker = libzip_client::unpack::Unpacker::new(&src_dir);
+    let mut complete = true;
 
     for i in 0..count {
         let entry_name = reader.entry_name(i);
@@ -214,21 +217,23 @@ pub fn fetch_crate(name: &str, version: &Version) -> Option<String> {
             continue;
         }
 
-        let out_path = format!("{}/{}", src_dir, relative);
-
-        if is_dir {
-            fs::mkdir_p(&out_path);
+        let done = if is_dir {
+            unpacker.folder(relative)
         } else {
-            // Ensure parent directory exists
-            if let Some(slash_pos) = out_path.rfind('/') {
-                fs::mkdir_p(&out_path[..slash_pos]);
-            }
-            reader.extract_to_file(i, &out_path);
+            unpacker.file(relative, |path| reader.extract_to_file(i, path))
+        };
+        if let Err(why) = done {
+            println!("ccargo: '{}' of {} was not extracted: {}", entry_name, name, why);
+            complete = false;
         }
     }
 
     // Verify Cargo.toml exists
-    if fs::file_exists(&cargo_toml) {
+    if !complete {
+        // Not to be found as a finished source next time
+        anyos_std::fs::remove_tree(&src_dir);
+        None
+    } else if fs::file_exists(&cargo_toml) {
         Some(src_dir)
     } else {
         println!("ccargo: warning: no Cargo.toml found in {}", name);

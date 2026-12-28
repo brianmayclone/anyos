@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use super::Vm;
+use super::{call::CallArgs, Vm};
 use crate::value::*;
 
 // ═══════════════════════════════════════════════════════════
@@ -23,13 +23,7 @@ pub fn function_call(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return refuse(vm, "call", &func);
     }
     let this_arg = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let call_args: Vec<JsValue> = if args.len() > 1 {
-        args[1..].to_vec()
-    } else {
-        Vec::new()
-    };
-
-    invoke_with_this(vm, &func, &this_arg, &call_args)
+    invoke_with_this(vm, &func, &this_arg, args.get(1..).unwrap_or_default())
 }
 
 /// %Function.prototype% is a function itself that accepts anything and
@@ -204,7 +198,6 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
             }
             let this_bind = func_rc.borrow().this_binding.clone();
             let captured_upvalues = func_rc.borrow().upvalues.clone();
-            let bound_args = func_rc.borrow().bound_args.clone();
 
             let effective_this = this_bind.unwrap_or_else(|| this_val.clone());
             let is_arrow = match &kind {
@@ -226,13 +219,8 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
             let saved_current_this = vm.current_this.clone();
             vm.current_this = effective_this.clone();
 
-            let effective_args: Vec<JsValue>;
-            let args = if bound_args.is_empty() {
-                args
-            } else {
-                effective_args = bound_args.into_iter().chain(args.iter().cloned()).collect();
-                &effective_args
-            };
+            let effective_args = CallArgs::with_prefix(&func_rc.borrow().bound_args, args);
+            let args = effective_args.as_deref().unwrap_or(args);
 
             match kind {
                 FnKind::Native(native) => {
@@ -290,6 +278,25 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
         }
         _ => super::native_proxy::forward(vm, func, this_val.clone(), args),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn bound_calls_keep_prefix_order_and_receiver() {
+    let mut engine = crate::JsEngine::new();
+    let result = engine.eval(r#"
+        function join(a, b, c) { return this.tag + a + b + c + arguments.length; }
+        const f = join.bind({tag:'x'}, 'a').bind({tag:'y'}, 'b');
+        const slice = String.prototype.slice.bind('abcd', 1);
+        function Pair(a, b) { this.value = a + b; }
+        const First = Pair.bind(null, 'a');
+        const Plain = Pair.bind(null);
+        [f('c'), f.call(null, 'd'), f.apply(null, ['e']),
+         slice.call(null, 3), slice(4), join.call({tag:'z'}, 'a', 'b', 'c'),
+         new First('b').value, new Plain('c','d').value,
+         (function() { return arguments.length; }).call()].join('/');
+    "#);
+    assert_eq!(result.to_js_string(), "xabc3/xabd3/xabe3/bc/bcd/zabc3/ab/cd/0");
 }
 
 #[cfg(test)]

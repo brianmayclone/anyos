@@ -99,7 +99,7 @@ fn before(w: &World, part: Part) -> Option<[[i32; 3]; 2]> {
 
 pub fn express(s: &mut GameState, part: Part) -> Demo {
     s.sim.rails.trains.clear();
-    let Some([x, y, z]) = s.sim.world.lines.home() else { return Demo::of(Scene::Express(part)) };
+    let Some([x, y, z]) = s.sim.world.lines.home() else { return Demo::of(Scene::steps(move |s, second| act(s, part, second))) };
     let w = &mut s.sim.world;
     let start = if part.at_home() { None } else { before(w, part) };
     let masts = if part == Part::Built { Vec::new() } else { feet(w, if start.is_some() { 3 } else { 1 }) };
@@ -124,7 +124,7 @@ pub fn express(s: &mut GameState, part: Part) -> Demo {
     }
     if part == Part::Built {
         view(s, [27.0, 1.2, 4.6], [19.0, 1.0, 0.0]);
-        return Demo::of(Scene::Express(part));
+        return Demo::of(Scene::steps(move |s, second| act(s, part, second)));
     }
     w.set_block(x + 30, y, z - 6, SUBSTATION);
     let kinds = [EXPRESS, SALOON, SALOON, SALOON, EXPRESS];
@@ -149,16 +149,16 @@ pub fn express(s: &mut GameState, part: Part) -> Demo {
     }
     anyos_std::println!("forger: express {} masts, {} cars", masts.len(), s.sim.rails.trains.iter().map(|t| t.cars.len()).sum::<usize>());
     match start {
-        Some([a, _]) => super::errands::look(s, [a[0] as f32 + 4.0, a[1] as f32 + 4.0, a[2] as f32 + 6.0], a.map(|v| v as f32)),
+        Some([a, _]) => super::camera::look(s, [a[0] as f32 + 4.0, a[1] as f32 + 4.0, a[2] as f32 + 6.0], a.map(|v| v as f32)),
         None => view(s, [27.0, 1.2, 4.6], [19.0, 1.0, 0.0]),
     }
-    Demo::of(Scene::Express(part))
+    Demo::of(Scene::steps(move |s, second| act(s, part, second)))
 }
 
 fn view(s: &mut GameState, from: V3, to: V3) {
     let Some(home) = s.sim.world.lines.home() else { return };
     let at = |p: V3| add(home.map(|v| v as f32 + 0.5), p);
-    super::errands::look(s, at(from), at(to));
+    super::camera::look(s, at(from), at(to));
 }
 
 pub fn act(s: &mut GameState, part: Part, second: u32) {

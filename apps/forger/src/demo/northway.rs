@@ -12,7 +12,7 @@ const TEN_STAKES: u8 = 44;
 
 pub fn fifth_chapter(s: &mut GameState) -> Demo {
     let mut demo = lastrail::first_chapter(s);
-    demo.scene = Scene::Northway;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in (0..=OLD_MAP).filter(|n| ![6, 10, 11, 16, 17, 24, 25, 32, 33, 37].contains(n)) {

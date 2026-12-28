@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-pub mod color;
+use libpixel::color;
 pub mod rect;
 pub mod surface;
 pub mod renderer;

@@ -25,6 +25,8 @@ final class Host {
     private static String dalvik(Class<?> c) {
         return java.lang.invoke.MethodType.methodType(c).toMethodDescriptorString().substring(2);
     }
+    /** Whether the code of Android that was translated in advance is in use. */
+    static native boolean prepared();
     /** Connect to the desktop. Returns false when no window is attached. */
     static native boolean connect();
     /** In the services that all apps share: use this window from now on, or none. */
@@ -68,6 +70,8 @@ final class Host {
 
     static final int TITLE = 2, TOAST = 3, OPEN_URL = 4, CLIPBOARD = 5, IME = 6, READY = 7, FAILED = 8, ICON = 9, ORIENTATION = 10,
             PICK = 12, OPENS = 13, FOLDER = 15, NEARBY = 17, NOTIFY = 18, SHARED = 19, AWAKE = 22;
+    /** The text of FAILED when only the web view was missing. */
+    static final String NO_WEB_VIEW = "no web view";
 
     static void send(int type, String text) {
         send(type, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -90,6 +94,7 @@ final class Host {
     }
     static void describe(android.content.Context app) {
         send(TITLE, String.valueOf(app.getApplicationInfo().loadLabel(app.getPackageManager())));
+        if (app.getApplicationInfo().icon == 0) return; // Android's picture for "no icon" tells nobody anything
         try {
             final int edge = 128;
             android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(edge, edge, android.graphics.Bitmap.Config.ARGB_8888);

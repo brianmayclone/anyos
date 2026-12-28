@@ -9,7 +9,7 @@ use anyos_std::fs::{self, Read};
 
 const SHIPPED: &str = "/System/share/lxe/helpers";
 
-const FILES: [(&str, &str, u16); 8] = [
+const FILES: [(&str, &str, u16); 9] = [
     ("lxe-user", "/usr/local/bin", 0o755),
     ("lxe-tray", "/usr/local/bin", 0o755),
     ("lxe-tray-session", "/usr/local/bin", 0o755),
@@ -18,6 +18,7 @@ const FILES: [(&str, &str, u16); 8] = [
     ("lxe-grid", "/usr/local/bin", 0o755),
     ("org.freedesktop.secrets.service", "/usr/local/share/dbus-1/services", 0o644),
     ("libasound_module_pcm_anyos.so", "/usr/local/lib", 0o644),
+    ("libnss_lxe.so.2", "/usr/lib/x86_64-linux-gnu", 0o644),
 ];
 
 /// Called when lxed starts, before any Linux program does.

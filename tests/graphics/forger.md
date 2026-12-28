@@ -1,5 +1,74 @@
 # Forger and GL Demo
 
+## Guest checks on 28 December 2026
+
+[Forger #2303](https://github.com/brianmayclone/anyos/issues/2303) · Native app
+1.0 (crate 0.1.0), x86-64 anyOS kernel 0.5.7397, VM image `8843abd6e97d`.
+The guest ran the supplied binary and textures. These runs did not test an
+installer or a physical device. Extra scenes require the `scenes` feature.
+
+- `b18f036c41` ran the train after the footprint setup with `--train --prints`.
+- `1c63c983a8` reopened a legacy world with 2,500 edits and kept a backup.
+  It rejected a truncated file and a newer format without changing either.
+  The separate save and reload check matched the original world state.
+- With `91f45bdbe6`, the CPU path drew the showcase. On VirGL the default
+  `--line` had no railway, and trees obscured the locomotive with
+  `--land=2 --seed=42`. With `a041de39ce` both starts showed the locomotive
+  and carriages. An explicit choice of land still takes precedence.
+- `c54ed45818` drew the water wheel with `--land=3 --works`, a freezing lake
+  with `--ice` and a pond with and without `--stage=100`. The river rose
+  beside the fixed pond. The renderer selects one land reflection per frame.
+  A second run offered Vulkan but reported Venus instance version zero and
+  used VirGL. QEMU reported a control command error (0x10c, 0x1200) and
+  stayed alive after shutdown until stopped manually. Vulkan reflections
+  and the well remain unverified.
+- After integration on `fb6117d000`, build `5dadba275e` passed eight VirGL
+  checks on the same guest image. The standard build drew a fresh world.
+  With scenes enabled, the train followed the footprint setup, the railway
+  tour started with a visible train and seven views, the three save files
+  gave the same results, and the river, ice and two pond views rendered.
+
+## Campaign map
+
+[Forger #2303](https://github.com/brianmayclone/anyos/issues/2303), native
+app 1.0, build `1351a8ce1e`. In the x86-64 anyOS 0.6.7900 VM on
+`22acbee0c433`, the software renderer drew a 400 × 300 scene under an
+800 × 600 interface. Run `--showcase --story --fps-log --size=800x600`.
+Open the map with M, close with M, open it again and press Esc.
+
+The map left the Wood and bread task and five completion messages readable
+on its right. The legend remained clear. Esc returned to Mara’s dialogue.
+The host test in `forger_places.rs` checks widths from 384 to 1600.
+It also checks centring without a task panel. The VM run did not cover an
+empty task list, a numbered choice or touch input.
+
+## Rain in trenches
+
+[Forger #2537](https://github.com/brianmayclone/anyos/issues/2537) · Native app
+1.0 (crate 0.1.0). Run the build with `scenes` in the guest using
+`--showcase --fps-log --trench --hour=11`. Each trench is three blocks wide,
+eight long and two deep. Compare the logged water counts and the pictures
+at the start, halfway through and after both layers fill.
+
+On 28 December 2026, build `83f9fb3da4` ran under VirGL in the x86-64
+anyOS 0.6.7900 VM based on `22acbee0c433`. The open trench held 0 water
+blocks at the start, 24 at 21 seconds and 48 at 39 seconds. The trench
+under glass stayed dry through 57 seconds. Screenshots showed both layers
+in turn. This test used the supplied game binary and textures. It did
+not cover an installer or a physical device.
+
+The host tests in `forger_waters.rs`, `forger_fire.rs`, `forger_saves.rs`
+and `forger_net.rs` check drainage, different beds, fire, submersion,
+weather changes, save and reload, a guest already present and a late joiner.
+The multiplayer test connects the server and clients in memory. The same
+pit fills and dries on the same ticks with 1,199 distant unloaded digs.
+Unloading a bank pauses the calculation until the bank returns.
+
+Only newly excavated ground participates. The simulation visits up to four
+cells per step and considers up to 96 connected cells per layer. Larger
+open areas drain. Water rises in whole blocks up to four deep. Frost
+pauses the cycle. This does not add a walkable ice surface to a trench.
+
 ## Host checks
 
 Run these standalone tests from the repository root. They use the actual GLSL parser, lowering pass, software interpreter, TGSI emitter and game rules.
@@ -30,6 +99,10 @@ If the shared image has an older kernel than the driver needs, `--flat-kernel` p
 one (`objcopy -O binary`) into this guest only.
 
 `--series N` takes N pictures in a row, `--options "--showcase --fps-log --hour=16 --day=60"` starts at four in the afternoon with a day per minute, and `--torches` places torches near the start. `--app /Applications/anyBench.app` checks another program with the same libraries.
+
+The game in the image has the scenes `--train`, `--express`, `--story` with its first chapters, `--wagon` and `--last-rail`. All others, and the helpers that bring guests or reload worlds, are only there when Forger is built with `--features scenes`, as `forger_put.sh` does.
+
+Add `--check-scene-order --series 1 --seconds 6` to the guest command to test a build with `scenes`. It starts Forger with `--train --prints`. The snow walk must set up first even though it appears last on the command line. The test checks the setup messages and a later engine report to confirm that the train controls playback.
 
 More scenes: `--year` shows the weather of a year, `--ruin` lets a tower collapse, `--workshop` shows circuits and glass, `--reload` saves a world and compares it after loading (`[forger/reload] same=true`), `--land=1 --tour` visits the regions, a village, a temple and a tower of the open world. `--season=0..3`, `--weather=0..3`, `--seed=` and `--hour=` set the start. `--craft` steers a raft, `--cart` a cart, `--talk` and `--tasks` show villagers and the tasks of a new game, and `--reload-at=N` saves and loads in the middle of a scene. `--by-hand` leaves the steering to `--keys` of the guest test: `--keys NAME click:X:Y` moves the mouse there, clicks and takes a picture, `rclick` is the right button. A second game with `--join=127.0.0.1 --passenger` rides along with a host started with `--host`. With `--audio` the guest test records `sound.wav`. `--quiet=25` switches the log of the system off for 25 seconds, keeps the frame rates of that time and prints them afterwards. Only such numbers count, because the log slows the guest down. Without a 3D card `--fps-log` also prints `[forger/phases]`, the time of every pass.
 
@@ -62,6 +135,8 @@ On a CPU renderer, **Normal** uses half resolution on each axis for the scene. T
 | Alt+Enter | Switch to fullscreen and back. Check the crosshair and inventory hit targets after both transitions. |
 
 In the backpack, craft one log into four planks, two stones into two bricks, three sand into glass, or two planks into a torch. A craft must consume the exact input and produce the exact output. Place the torch, then verify its narrow stem and illuminated tip. Check that the selected stack decreases by one.
+
+The client and server share the world snapshot and compact block encoding in `libs/libforger/src/snapshot.rs`. The app converts snapshots and the world index to JSON in `save/format.rs`. Only `save.rs` chooses paths, keeps the original before upgrading an older save, and asks `files` to replace a file. The host test `forger_saves` covers the old block list, format 2, backups and rejected files. Set `WORLDS` to a comma-separated list of additional saves to exercise them in memory.
 
 Launch without `--showcase` for the persistent world test. Create a named world with **Überleben** enabled. Verify empty initial supplies, gravity, fall damage, health recovery on land and the air meter underwater. A rescue returns the player to the starting area and retains the inventory. Mine two blocks and move beyond several chunk boundaries. Return to the hole, save via Esc and reopen the same world. Check the edits, position, mode and inventory. Older saves without a mode load in building mode.
 
@@ -408,8 +483,14 @@ water itself.
 ## Railway lines
 
 `--showcase --land=2 --seed=42 --line` shows the first station, a viaduct and a
-tunnel. `--journey` gets on the train that waits there and drives east; the log
-tells position, speed, steam and whether the land ahead is loaded.
+tunnel. The opening view looks along the platform at the locomotive.
+`--journey` gets on the waiting train and drives east. The log shows position,
+speed, steam and whether the land ahead is loaded.
+
+Without `--land`, the three railway scenes `--line`, `--portal` and `--journey`
+use the current world generator. An explicit land number still wins. Use
+`forger_guest.py --check-line --series 1 --seconds 3` with a scenes build to
+check that the default tour finds a train and at least three views.
 
 `--fresh` makes a world like the start page does and opens it.
 

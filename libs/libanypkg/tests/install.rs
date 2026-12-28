@@ -166,7 +166,12 @@ fn leaves_other_applications_alone() {
     std::fs::remove_dir_all(format!("{}/paint.app", p.apps())).unwrap();
     other("Drawing", "org.example.paint");
     assert!(p.install(&paint("1.0")).unwrap_err().contains("another name"));
+    other("Drawing", "org.Example.PAINT");
+    assert!(p.install(&paint("1.0")).unwrap_err().contains("another name"));
     other("Drawing", "org.example.drawing");
+    other("Folder/Inside", "org.example.paint");
+    assert!(p.install(&paint("1.0")).unwrap_err().contains("another name"));
+    std::fs::remove_dir_all(format!("{}/Folder", p.apps())).unwrap();
     p.install(&paint("1.0")).unwrap();
     assert!(p.install(&package("Paint", "2.0", "org.example.other", "org.example.other")).unwrap_err().contains("this name"));
     assert!(p.install(&package("New", "1.0", "org.example.new", "org.example.drawing")).unwrap_err().contains("description"));

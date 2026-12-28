@@ -39,7 +39,7 @@ const FLUSH_RUNS: usize = 32;
 const FLUSH_SECTORS: usize = 1024;
 
 /// Flush dirty data before write-back pressure gets close to eviction.
-const DIRTY_FLUSH_HIGH_WATERMARK: u32 = (CACHE_SECTORS as u32 * 3) / 4;
+pub(crate) const DIRTY_FLUSH_HIGH_WATERMARK: u32 = (CACHE_SECTORS as u32 * 3) / 4;
 
 /// Hash table size (power of two, ~2× slots for low collision rate).
 const HASH_SIZE: usize = 32768;

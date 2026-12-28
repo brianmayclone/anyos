@@ -574,3 +574,8 @@ u32 WIN(WriteClassStg, 8) WriteClassStg(void *storage, const void *class_id) {
     if (!storage || !class_id) return BAD_ARG;
     return METHOD(storage, 15, const void *)(storage, class_id);
 }
+
+// ---- OleDlg.dll. There is no dialog that lists the kinds of objects.
+u32 WIN(OleUIInsertObjectW, 4) OleUIInsertObjectW(void *dialog) {
+    return dialog ? 112 : 101; // OLEUI_ERR_DIALOGFAILURE, OLEUI_ERR_STRUCTURENULL
+}

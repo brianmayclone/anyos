@@ -85,6 +85,9 @@ struct AppInfo {
     capabilities: String,
     icon_path: String,
     bundle_path: String,
+    /// What the rights of the app are stored under. Outside the folders of the
+    /// system its ID is only a claim, there the path of the bundle counts.
+    rights: String,
 }
 
 // ── Build ───────────────────────────────────────────────────────────────────
@@ -149,6 +152,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
     btn_details.set_margin(4, 10, 4, 10);
     let detail_name = app.name.clone();
     let detail_id = app.id.clone();
+    let detail_rights = app.rights.clone();
     let detail_version = app.version.clone();
     let detail_category = app.category.clone();
     let detail_caps = app.capabilities.clone();
@@ -156,6 +160,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
         open_details_window(
             &detail_name,
             &detail_id,
+            &detail_rights,
             &detail_version,
             &detail_category,
             &detail_caps,
@@ -209,6 +214,7 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
 fn open_details_window(
     name: &str,
     app_id: &str,
+    rights: &str,
     version: &str,
     category: &str,
     capabilities: &str,
@@ -258,7 +264,7 @@ fn open_details_window(
     perm_card.set_auto_size(true);
 
     let uid = process::getuid();
-    let granted = permissions::perm_check(app_id, uid);
+    let granted = permissions::perm_check(rights, uid);
     // u32::MAX means no permission file exists — treat as all denied
     let current_granted = if granted == u32::MAX { 0u32 } else { granted };
 
@@ -285,7 +291,7 @@ fn open_details_window(
         toggle.set_margin(8, 8, 0, 8);
 
         let mask = group.mask;
-        let aid = String::from(app_id);
+        let aid = String::from(rights);
         toggle.on_checked_changed(move |e| {
             // Preserve changes made to other permission groups in this dialog.
             let uid = process::getuid();
@@ -321,7 +327,7 @@ fn open_details_window(
     reset_btn.set_dock(ui::DOCK_TOP);
     reset_btn.set_size(160, 32);
     reset_btn.set_margin(16, 4, 16, 8);
-    let reset_id = String::from(app_id);
+    let reset_id = String::from(rights);
     let win_to_close = win_id;
     reset_btn.on_click(move |_| {
         permissions::perm_delete(&reset_id);
@@ -365,7 +371,8 @@ fn build_detail_row(card: &ui::Card, label_text: &str, value_text: &str, first: 
 fn scan_apps() -> Vec<AppInfo> {
     let mut apps = Vec::new();
     for bundle_path in icons::collect_app_bundles().into_iter().chain(icons::collect_personal_app_bundles()) {
-        if let Some(info) = parse_app_bundle(&bundle_path) {
+        if let Some(mut info) = parse_app_bundle(&bundle_path) {
+            info.rights = if bundle_path.starts_with("/Applications/") { info.id.clone() } else { bundle_path };
             apps.push(info);
         }
     }
@@ -410,7 +417,8 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
             let value = line[eq_pos + 1..].trim();
             match key {
                 "name" => name = String::from(value),
-                "id" => id = String::from(value),
+                // The first one counts, as in the kernel.
+                "id" if id.is_empty() => id = String::from(value),
                 "version" => version = String::from(value),
                 "category" => category = String::from(value),
                 "capabilities" => capabilities = String::from(value),
@@ -446,6 +454,7 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
         capabilities,
         icon_path: resolved_icon,
         bundle_path: String::from(bundle_path),
+        rights: String::new(),
     })
 }
 
@@ -472,7 +481,7 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     }
 
     let name = app.name.clone();
-    let id = app.id.clone();
+    let id = app.rights.clone();
     let bundle = app.bundle_path.clone();
     button.on_click(move |_| {
         let (id, bundle) = (id.clone(), bundle.clone());

@@ -82,7 +82,7 @@ impl Flow<'_> {
         {
             return false;
         }
-        let decorated = bx.bg_color != 0 || bx.border_width > 0 || bx.list_marker.is_some();
+        let decorated = bx.bg_color != 0 || bx.has_border() || bx.list_marker.is_some();
         if decorated && bx.height <= self.whole {
             return false;
         }
@@ -260,7 +260,6 @@ pub(super) fn distribute(
                     rule.x = left + a.max(b) - (columns.gap + parts.rule.width) / 2;
                     rule.y = target;
                     (rule.width, rule.height) = (parts.rule.width, limit.unwrap_or(row.height));
-                    rule.border_width = parts.rule.width;
                     rule.border_left_width = parts.rule.width;
                     rule.border_left_color = parts.rule.color;
                     rule.border_left_style = parts.rule.style;

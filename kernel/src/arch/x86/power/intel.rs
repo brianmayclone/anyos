@@ -17,6 +17,8 @@ const MSR_PM_ENABLE: u32 = 0x770;
 const MSR_HWP_CAPABILITIES: u32 = 0x771;
 const MSR_HWP_REQUEST: u32 = 0x774;
 
+const MSR_ENERGY_PERF_BIAS: u32 = 0x1B0;
+
 const DRIVER_INTEL_HWP: u32 = 1;
 const DRIVER_INTEL_LEGACY: u32 = 2;
 
@@ -72,14 +74,24 @@ impl Levels {
     }
     /// Value of the request register: minimum, maximum and the preference
     /// between speed (0) and energy (255)
-    fn request(&self, profile: PowerProfile) -> u64 {
-        let (min, max, preference) = match profile {
-            PowerProfile::PowerSaver => (self.lowest, self.guaranteed.max(self.efficient), 0xC0),
-            PowerProfile::Balanced => (self.lowest, self.highest, 0x80),
-            PowerProfile::Performance => (self.efficient, self.highest, 0),
+    fn request(&self, profile: PowerProfile, on_battery: bool) -> u64 {
+        let (min, max) = match profile {
+            PowerProfile::PowerSaver => (self.lowest, self.guaranteed.max(self.efficient)),
+            PowerProfile::Balanced => (self.lowest, self.highest),
+            PowerProfile::Performance => (self.efficient, self.highest),
         };
-        min | max << 8 | preference << 24
+        min | max << 8 | super::preference(profile, on_battery) << 24
     }
+}
+
+/// The first processors with this control (Broadwell) have no field for the
+/// preference in the request. They may take it in a register of its own, from
+/// 0 (speed) to 15 (energy).
+fn supported(request: u64, features: u32, more: u32) -> (u64, Option<u64>) {
+    if features & 1 << 10 != 0 {
+        return (request, None);
+    }
+    (request & 0x00ff_ffff, (more & 1 << 3 != 0).then_some(request >> 28 & 15))
 }
 
 pub(super) fn legacy_available() -> bool {
@@ -109,11 +121,16 @@ pub(super) fn init_hwp(hypervisor: bool) {
     }
 }
 
-pub(super) fn apply_hwp_profile(profile: PowerProfile) {
+pub(super) fn apply_hwp_profile(profile: PowerProfile, on_battery: bool) {
     unsafe {
         wrmsr(MSR_PM_ENABLE, 1);
         let levels = Levels::new(rdmsr(MSR_HWP_CAPABILITIES));
-        wrmsr(MSR_HWP_REQUEST, levels.request(profile));
+        let (features, _, more, _) = crate::arch::x86::cpuid::cpuid(6, 0);
+        let (request, bias) = supported(levels.request(profile, on_battery), features, more);
+        wrmsr(MSR_HWP_REQUEST, request);
+        if let Some(bias) = bias {
+            wrmsr(MSR_ENERGY_PERF_BIAS, bias);
+        }
     }
 }
 
@@ -190,8 +207,13 @@ pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
 pub(crate) fn test_levels(ctx: &mut crate::kunit::TestContext) {
     // Lowest 4, efficient 11, guaranteed 23, highest 49
     let levels = Levels::new(0x040b_1731);
-    ctx.expect_eq(levels.request(PowerProfile::PowerSaver), 0xc000_1704, "saving");
-    ctx.expect_eq(levels.request(PowerProfile::Balanced), 0x8000_3104, "balanced");
-    ctx.expect_eq(levels.request(PowerProfile::Performance), 0x310b, "fast");
-    ctx.expect_eq(Levels::new(0).request(PowerProfile::Balanced), 0x8000_0101, "no levels");
+    ctx.expect_eq(levels.request(PowerProfile::PowerSaver, false), 0xc000_1704, "saving");
+    ctx.expect_eq(levels.request(PowerProfile::Balanced, false), 0x8000_3104, "balanced");
+    ctx.expect_eq(levels.request(PowerProfile::Balanced, true), 0xc000_3104, "balanced on battery");
+    ctx.expect_eq(levels.request(PowerProfile::Performance, true), 0x310b, "fast on battery");
+    ctx.expect_eq(levels.request(PowerProfile::Performance, false), 0x310b, "fast");
+    ctx.expect_eq(supported(0xc000_3104, 1 << 10, 1 << 3), (0xc000_3104, None), "preference in the request");
+    ctx.expect_eq(supported(0xc000_3104, 0, 1 << 3), (0x3104, Some(12)), "register of its own");
+    ctx.expect_eq(supported(0xc000_3104, 0, 0), (0x3104, None), "no preference");
+    ctx.expect_eq(Levels::new(0).request(PowerProfile::Balanced, false), 0x8000_0101, "no levels");
 }

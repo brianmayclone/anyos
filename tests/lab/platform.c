@@ -9,7 +9,8 @@
 #define DISK 2
 #define LAN 3
 enum { WRITE = 2, SLEEP = 8, UPTIME = 35, NET_CONFIG = 40, PING = 41, DNS = 43, CONNECT = 100, SEND, RECV, CLOSE,
-       DISK_LIST = 270, DISK_READ = 272, DISK_WRITE = 273, SYNC = 284 };
+       DISK_LIST = 270, DISK_READ = 272, DISK_WRITE = 273, SERIAL_VERBOSE = 283,
+       SYNC = 284 };
 #define NONE UINT32_MAX
 
 static uint32_t call(uint64_t nr, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e)
@@ -202,6 +203,8 @@ static void test(void)
 	uint64_t sum = 0xcbf29ce484222325ull, size = 0;
 	uint32_t begin = call(UPTIME, 0, 0, 0, 0, 0), head = 0;
 	int body = 0;
+	/* Lines about single segments would slow the transfer down. */
+	int quiet = call(SERIAL_VERBOSE, 0, 0, 0, 0, 0) == 0;
 	while (size < SIZE) {
 		n = call(RECV, s, (uint64_t)buffer, sizeof buffer, 0, 0);
 		if (n == 0 || n > sizeof buffer)
@@ -217,7 +220,9 @@ static void test(void)
 		}
 	}
 	call(CLOSE, s, 0, 0, 0, 0);
-	say("milliseconds:", call(UPTIME, 0, 0, 0, 0, 0) - begin);
+	uint32_t took = call(UPTIME, 0, 0, 0, 0, 0) - begin;
+	call(SERIAL_VERBOSE, 1, 0, 0, 0, 0);
+	say(quiet ? "milliseconds:" : "milliseconds, with the detailed log:", took);
 	if (size != SIZE || sum != SUM)
 		end("FAIL: another file, bytes:", size);
 	/* A router may leave pings alone, the file is what counts. */

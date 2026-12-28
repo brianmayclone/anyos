@@ -14,7 +14,7 @@ pub(super) const END: u32 = 28;
 /// the buffer is too small and u32::MAX when it was refused or ended.
 pub(crate) fn sys_screen_record(op: u32, buf: u64, size: u32, info: u64) -> u32 {
     match op {
-        0 => control(ASK, 0, 0),
+        0 => control(ASK, buf, size),
         1 => match control(CHECK, 0, 0) {
             1 => read(buf, size, info),
             status => status,

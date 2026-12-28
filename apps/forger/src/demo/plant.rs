@@ -28,7 +28,7 @@ pub fn plant(s: &mut GameState) -> Demo {
     }
     s.player.set_flying(true);
     look(s, [7.5, 6.0, 9.5], [4.5, 3.0, 0.0]);
-    Demo::of(Scene::Plant)
+    Demo::of(Scene::steps(act))
 }
 
 /// Look from one place of the yard to another.

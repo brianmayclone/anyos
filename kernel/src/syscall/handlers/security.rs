@@ -224,6 +224,9 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
     };
 
     let uid = crate::task::users::next_uid();
+    if uid == 0 {
+        return u32::MAX;
+    }
     let gid = uid; // Default: same as uid
 
     if !crate::syscall::windows::hives::renew(uid) {
@@ -446,6 +449,9 @@ pub fn sys_set_identity(uid: u32) -> u32 {
 
     let uid16 = uid as u16;
     if uid16 == crate::task::users::driver_visit::UID && crate::task::users::driver_visit::available() {
+        return u32::MAX;
+    }
+    if uid16 == crate::task::users::linux_admin::UID && crate::task::users::linux_admin::available() {
         return u32::MAX;
     }
     // Only the kernel starts programs with this account.

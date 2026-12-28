@@ -89,7 +89,22 @@ pub(crate) fn bind_grid(
     ctx_menu: &anyui::ContextMenu,
 ) {
     msg_grid.on_selection_changed(|_| {
-        let row = app().msg_grid.selected_row();
+        let a = app();
+        let row = a.msg_grid.selected_row();
+        // A Ctrl-click can leave the focus on an unmarked row. Never use
+        // that row for the preview or as a fallback target for deletion.
+        if row as usize >= a.messages.len() || !a.msg_grid.is_row_selected(row) {
+            let remaining = if a.current_account == usize::MAX {
+                None
+            } else {
+                (0..a.messages.len() as u32).find(|&i| a.msg_grid.is_row_selected(i))
+            };
+            on_message_selected(remaining.unwrap_or(u32::MAX));
+            return;
+        }
+        if a.current_account == usize::MAX && a.selected_msg_idx == Some(row as usize) {
+            return;
+        }
         on_message_selected(row);
     });
 
@@ -146,6 +161,28 @@ pub(crate) fn bind_grid(
     });
 }
 
+/// Positions include separators. Copy has no handler. Both deletion commands
+/// share on_delete, whose behavior depends on the active mailbox.
+pub(super) fn row_items(single: bool, trash: bool) -> String {
+    let t = anyos_std::i18n::t;
+    let enabled = |yes| if yes { "" } else { "\x1d" };
+    format!(
+        concat!(
+            "{}|{}|@mail-forward\x1f{}|{}|-|{}|{}|{}|",
+            "{}{}|{}{}|\x1d{}|{}|-|",
+            "{}|{}|{}|{}|{}|{}|-|{}{}|{}{}"
+        ),
+        t("Reply"), t("Reply All"), t("Forward"), t("Edit as New"),
+        t("Mark as Read"), t("Mark as Unread"), t("Toggle Star"),
+        enabled(single), t("Mark as Junk"), enabled(single), t("Move to Archive"),
+        t("Copy to Folder..."), t("Create Filter from Message..."),
+        t("Open in New Tab"), t("Open in New Window"), t("View Source"),
+        t("Export Message..."), t("Columns..."), t("Snooze..."),
+        enabled(single && !trash), t("Move to Trash"),
+        enabled(single && trash), t("Delete Permanently"),
+    )
+}
+
 fn on_context_action(index: u32) {
     match index {
         0 => open_compose(ComposeMode::Reply),
@@ -169,16 +206,16 @@ fn on_context_action(index: u32) {
             }
         }
         8 => on_mark_junk(),
-        9 => on_delete(),  // Move to Trash
-        10 => on_archive(), // Move to Archive
-        12 => on_delete(),  // Delete Permanently
-        13 => create_filter_from_selected(),
-        15 => open_selected(OpenKind::Tab),
-        16 => open_selected(OpenKind::Window),
-        17 => open_selected(OpenKind::Source),
-        18 => export_selected_message(),
-        19 => open_column_chooser(),
-        20 => snooze::start(),
+        9 => on_archive(),
+        11 => create_filter_from_selected(),
+        13 => open_selected(OpenKind::Tab),
+        14 => open_selected(OpenKind::Window),
+        15 => open_selected(OpenKind::Source),
+        16 => export_selected_message(),
+        17 => open_column_chooser(),
+        18 => snooze::start(),
+        20 if app().current_folder != "Trash" => on_delete(),
+        21 if app().current_folder == "Trash" => on_delete(),
         _ => {}
     }
 }
@@ -276,6 +313,22 @@ pub(crate) fn update_category_summary() {
     a.category_summary.set_text(&anyos_std::i18n::tf("{} messages   ·   {} unread", &[&a.all_messages.len(), &unread]));
 }
 
+/// As before, changes in the combined view last only until reload. A sync
+/// worker may still be writing the folder index from an earlier snapshot.
+pub(crate) fn mark_unified(indices: &[usize], flag: u32, set: bool) {
+    use crate::mail::unified::{apply_flag, selected_uids};
+    let a = app();
+    for account in &a.config.accounts {
+        let id = account.id.as_str();
+        let uids = selected_uids(&a.messages, indices, id);
+        if uids.is_empty() { continue; }
+        apply_flag(&mut a.messages, id, &uids, flag, set);
+        apply_flag(&mut a.all_messages, id, &uids, flag, set);
+    }
+    update_category_summary();
+    refresh_grid();
+}
+
 /// Category and unread/starred/attachment toggles (without the text query).
 pub(crate) fn passes_flag_filters(m: &MessageSummary) -> bool {
     let a = app();
@@ -285,8 +338,22 @@ pub(crate) fn passes_flag_filters(m: &MessageSummary) -> bool {
         && !(a.filter_attach_on && !m.has_attachment())
 }
 
+/// Grid rows are positional. Clear both the marks and the preview before
+/// replacing the messages behind those positions.
+pub(crate) fn clear_selection(a: &mut crate::state::AppState) {
+    a.msg_grid.set_selected_row(u32::MAX);
+    a.selected_msg_idx = None;
+    a.current_full_msg = None;
+    super::msgpane::clear(a.preview_pane);
+}
+
 pub(crate) fn apply_filters() {
     let a = app();
+    // Grid selection is positional. Filtering can put a different account's
+    // message at the same row, even with an identical UID and Message-ID.
+    if a.current_account == usize::MAX {
+        clear_selection(a);
+    }
     let query = a.filter_text.clone();
     let query_lower = to_lower(&query);
     let category_filter = a.category_filter;
@@ -304,12 +371,17 @@ pub(crate) fn apply_filters() {
     let any_snoozed = !extras::get().snoozed.is_empty();
     let snooze_account = a.config.accounts.get(a.current_account).map(|x| x.id.clone()).unwrap_or_default();
     let snooze_folder = a.current_folder.clone();
+    let snoozed = |m: &MessageSummary| {
+        let (account, folder) = match m.inbox_account.as_deref() {
+            Some(id) => (id, "INBOX"),
+            None => (snooze_account.as_str(), snooze_folder.as_str()),
+        };
+        any_snoozed && extras::get().is_snoozed(account, folder, m.uid)
+    };
     a.messages = source
         .into_iter()
+        .filter(|m| !snoozed(m))
         .filter(|m| {
-            if any_snoozed && extras::get().is_snoozed(&snooze_account, &snooze_folder, m.uid) {
-                return false;
-            }
             if !query_lower.is_empty() {
                 let from_match = to_lower(m.from.display_short()).contains(&query_lower);
                 let subj_match = to_lower(&m.subject).contains(&query_lower);
@@ -364,7 +436,8 @@ pub(crate) fn apply_filters() {
         let rest: Vec<MessageSummary> = a
             .all_messages
             .iter()
-            .filter(|m| !a.messages.iter().any(|h| h.uid == m.uid))
+            .filter(|m| !snoozed(m))
+            .filter(|m| !a.messages.iter().any(|h| h.uid == m.uid && h.inbox_account == m.inbox_account))
             .cloned()
             .collect();
         search::start(rest, &query);
@@ -372,16 +445,23 @@ pub(crate) fn apply_filters() {
         search::cancel();
     }
 
-    let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
-    let filter_text = anyos_std::i18n::tf(
-        "{}   ·   {} shown   ·   {} unread",
-        &[&category_label(category_filter), &a.messages.len(), &unread],
-    );
-    a.category_summary.set_text(&filter_text);
+    update_filter_summary();
     refresh_grid();
 }
 
+/// Body matches arrive after the initial header search and change the visible count.
+pub(crate) fn update_filter_summary() {
+    let a = app();
+    let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
+    let filter_text = anyos_std::i18n::tf(
+        "{}   ·   {} shown   ·   {} unread",
+        &[&category_label(a.category_filter), &a.messages.len(), &unread],
+    );
+    a.category_summary.set_text(&filter_text);
+}
+
 pub(crate) fn refresh_grid() {
+    super::events::update_delete(app());
     let a = app();
     let colors = tc();
     let count = a.messages.len();
@@ -491,22 +571,13 @@ pub(crate) fn select_relative_message(delta: i32) {
     on_message_selected(next as u32);
 }
 
-/// Indices (into `messages`) of every selected row. The grid allows
-/// Ctrl/Shift multi-selection; without any marked row the single selection
-/// counts.
+/// Only rows marked in the grid may be targets of mailbox actions.
 pub(crate) fn selected_indices() -> Vec<usize> {
     let a = app();
     let mut out = Vec::new();
     for row in 0..a.messages.len() {
         if a.msg_grid.is_row_selected(row as u32) {
             out.push(row);
-        }
-    }
-    if out.is_empty() {
-        if let Some(idx) = a.selected_msg_idx {
-            if idx < a.messages.len() {
-                out.push(idx);
-            }
         }
     }
     out

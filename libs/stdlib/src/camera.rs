@@ -2,6 +2,7 @@
 //! Foreground desktop camera access. Declare `camera` in Info.conf.
 //! A one-time grant is bound to the requester thread and desktop session.
 //! The monitor must publish its active camera indicator before streaming.
+use crate::audio::Asker;
 use crate::raw::{syscall1, syscall3, SYS_CAMERA};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,7 +30,12 @@ pub enum Error {
 /// Request the first compatible xHCI bulk camera. This only posts a
 /// prompt. It never accepts a grant on behalf of the desktop user.
 pub fn request() -> Result<(), Error> {
-    (syscall1(SYS_CAMERA, 0) == 0)
+    request_for(Asker::Myself)
+}
+
+pub fn request_for(asker: Asker) -> Result<(), Error> {
+    let (text, length) = asker.words();
+    (syscall3(SYS_CAMERA, 0, text, length) == 0)
         .then_some(())
         .ok_or(Error::Unavailable)
 }

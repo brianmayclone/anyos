@@ -13,7 +13,7 @@ library() {
 library kernel32 ExitProcess GetCommandLineW CloseHandle DuplicateHandle GetHandleInformation SetHandleInformation GetModuleFileNameW CreateProcessW WaitForSingleObject \
     GetExitCodeProcess ResumeThread GetLastError OpenProcess GetCurrentProcessId CreateFileW DeleteFileW \
     CreateEventW OpenEventW SetEvent CreateThread GlobalMemoryStatusEx CreateNamedPipeW LoadLibraryExW GetProcAddress
-library ntdll NtQueryInformationProcess
+library ntdll NtQueryInformationProcess NtOpenFile NtCreateFile
 library advapi32 OpenThreadToken AdjustTokenPrivileges InitializeAcl IsValidAcl AddMandatoryAce BuildTrusteeWithSidW OpenProcessToken DuplicateTokenEx CreateRestrictedToken GetTokenInformation SetTokenInformation \
     IsTokenRestricted SetThreadToken RevertToSelf CheckTokenMembership CreateProcessAsUserW
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -mno-stack-arg-probe -Wall -Wextra -Werror \

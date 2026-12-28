@@ -25,6 +25,7 @@ pub mod trace;
 pub mod trace6_wire;
 pub mod types;
 pub mod udp;
+pub mod udp_audience;
 pub mod wifi;
 
 use crate::sync::spinlock::Spinlock;

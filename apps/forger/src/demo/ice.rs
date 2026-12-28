@@ -16,7 +16,7 @@ pub fn ice(s: &mut GameState) -> Demo {
     }
     s.inventory.add_block(block::PICKAXE);
     s.inventory.bind(block::PICKAXE);
-    Demo::of(Scene::Ice)
+    Demo::of(Scene::each(work))
 }
 
 /// The date, and how much snow lies.

@@ -26,21 +26,23 @@ macro_rules! log_ok {
     };
 }
 
+// Warnings and errors go to the error output, so that a pipe gets only what
+// the program prints.
 macro_rules! log_warn {
     ($($arg:tt)*) => {
-        println!("[WARN]\t{}", alloc::format!($($arg)*))
+        anyos_std::eprintln!("[WARN]\t{}", alloc::format!($($arg)*))
     };
 }
 
 macro_rules! log_error {
     ($($arg:tt)*) => {
-        println!("[ERROR]\t{}", alloc::format!($($arg)*))
+        anyos_std::eprintln!("[ERROR]\t{}", alloc::format!($($arg)*))
     };
 }
 
 macro_rules! log_fatal {
     ($($arg:tt)*) => {
-        println!("[FATAL]\t{}", alloc::format!($($arg)*))
+        anyos_std::eprintln!("[FATAL]\t{}", alloc::format!($($arg)*))
     };
 }
 
@@ -238,7 +240,7 @@ fn usage() {
     println!("  lxe desktop-remove <claude-desktop | claude-code | chatgpt | code | slack-desktop>");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
-    println!("  lxe [--verbose] run [--user] <linux-elf> [args...]");
+    println!("  lxe [--verbose] run [--local-only] [--user] <linux-elf> [args...]");
     println!("  lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]");
     println!("  lxe gui [--user] --virgl <absolute-linux-path> [args...]");
     println!("      --user runs as a non-root Linux user with a separate home");
@@ -602,7 +604,15 @@ fn status(config: &LxeConfig) {
     }
 }
 
-fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
+fn run(config: &mut LxeConfig, mut args: &[&str]) -> Option<u32> {
+    if args.first() == Some(&"--local-only") {
+        // Without the rule the program would be open to others.
+        if !process::listen_only_locally() {
+            log_error!("lxe run --local-only: this system cannot do that");
+            return None;
+        }
+        args = &args[1..];
+    }
     if args.is_empty() {
         log_error!("lxe run: missing Linux ELF path");
         return None;
@@ -631,11 +641,29 @@ fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
         lease.release();
         return None;
     }
-    let path = resolve_run_path(&config.rootfs, program);
-    let child_args = join_args(params);
+    let mut path = resolve_run_path(&config.rootfs, program);
+    let mut child_args = join_args(params);
+    if let Some(script) = script_name(&config.rootfs, program, &path) {
+        child_args = alloc::format!("{script} {child_args}");
+        path = linux_path_in_rootfs(&config.rootfs, SCRIPT_LAUNCHER);
+    }
     let status = run_linux_process(config, "lxe run", &path, &child_args);
     lease.release();
     status
+}
+
+/// The kernel starts only ELF files for native programs. For a script, env
+/// makes the Linux call that reads its first line.
+const SCRIPT_LAUNCHER: &str = "/usr/bin/env";
+
+/// The Linux name of a script in the Linux folder. env would take a name with
+/// "=" for a variable.
+fn script_name(rootfs: &str, program: &str, path: &str) -> Option<String> {
+    let name = path.strip_prefix(rootfs).filter(|name| name.starts_with('/'))?;
+    if program.contains('=') || !crate::elf::is_script(path, rootfs) {
+        return None;
+    }
+    Some(if program.starts_with(rootfs) || !program.starts_with('/') { name.into() } else { program.into() })
 }
 
 /// Programs run settings from their home folder. lxed has just prepared it.

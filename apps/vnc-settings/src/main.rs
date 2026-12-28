@@ -6,13 +6,16 @@
 anyos_std::entry!(main);
 
 use anyos_std::users;
-use anyos_std::{format, i18n, ipc, println, process, String, Vec};
+use anyos_std::{format, i18n, ipc, net, println, process, String, Vec};
 use libanyui_client as ui;
 use libconf_schema::{
     default_bool, default_int, default_string, manifest, migration_copy, RegistryScope,
     ServiceSchema,
 };
 use ui::{form, ColumnDef};
+
+/// The right to use the network, `CAP_NETWORK` of the kernel.
+const NETWORK: u32 = 1 << 1;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -141,6 +144,8 @@ struct AppState {
     pw_field: ui::TextField,
     user_grid: ui::DataGrid,
     status_label: ui::Label,
+    /// The server got a second start since the last Apply.
+    restarted: bool,
     btn_remove: ui::Button,
 }
 
@@ -221,25 +226,64 @@ fn apply() {
     // Allowing access starts the daemon; `svc` leaves a running one alone. The
     // pipe says nothing about that, it outlives a stopped daemon.
     if ok && app().cfg.enabled {
-        let tid = process::spawn("/System/bin/svc", "svc start vncd");
-        if tid != 0 && tid != u32::MAX {
-            let _ = process::detach(tid);
-        }
+        app().restarted = false;
+        svc("start");
     }
 
-    let s = app();
-    let status = if !ok {
-        String::from(i18n::t("Error: could not save config."))
-    } else if s.cfg.enabled {
-        format!(
-            "{} {}",
-            i18n::t("Saved. VNC enabled on port"),
-            s.cfg.port
-        )
+    let status = &app().status_label;
+    if !ok {
+        status.set_text(i18n::t("Error: could not save config."));
+    } else if app().cfg.enabled {
+        status.set_text(i18n::t("Saved. Starting the server ..."));
+        show_state(true);
     } else {
-        String::from(i18n::t("Saved. VNC access disabled."))
-    };
-    s.status_label.set_text(&status);
+        status.set_text(i18n::t("Saved. VNC access disabled."));
+    }
+}
+
+fn svc(action: &str) {
+    let tid = process::spawn("/System/bin/svc", &format!("svc {} vncd", action));
+    if tid != 0 && tid != u32::MAX {
+        let _ = process::detach(tid);
+    }
+}
+
+/// Tell whether the server really accepts connections. A new start takes a
+/// moment.
+fn show_state(saved: bool) {
+    let port = app().cfg.port;
+    form::until(
+        if saved { 6 } else { 1 },
+        move || net::program_listens("vncd", port),
+        move |reached| {
+            let s = app();
+            if !s.cfg.enabled || s.cfg.port != port {
+                return; // changed again meanwhile
+            }
+            if reached {
+                let text = i18n::t(if saved { "Saved. VNC enabled on port" } else { "VNC active on port" });
+                s.status_label.set_text(&format!("{} {}", text, port));
+                return;
+            }
+            // Its server has the rights of this program, also when it was started
+            // before the user allowed the network here.
+            let allowed = process::get_capabilities() & NETWORK != 0;
+            if saved && allowed && !s.restarted {
+                s.restarted = true;
+                svc("restart");
+                show_state(true);
+                return;
+            }
+            s.status_label.set_text(i18n::t("VNC is not reachable."));
+            if saved && !allowed {
+                let reason = i18n::t("This program is not allowed to use the network, so its server accepts no connections. Allow “Internet & Network” for it in Settings under Apps, then open it again.");
+                ui::MessageBox::show(ui::MessageBoxType::Warning, reason, Some(i18n::t("OK")));
+            } else if saved {
+                let reason = i18n::tf("Your settings are saved, but the VNC server does not accept connections on port {}. Another program may already use this port.", &[&port]);
+                ui::MessageBox::show(ui::MessageBoxType::Warning, &reason, Some(i18n::t("OK")));
+            }
+        },
+    );
 }
 
 // ── Add-user dialog (Finder-style non-blocking property window) ───────────────
@@ -387,11 +431,16 @@ fn main() {
             pw_field,
             user_grid,
             status_label,
+            restarted: false,
             btn_remove,
         });
     }
 
     refresh_user_grid();
+
+    if app().cfg.enabled {
+        show_state(false);
+    }
 
     // ── Event handlers ────────────────────────────────────────────────────────
 

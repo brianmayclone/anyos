@@ -9,7 +9,8 @@ use alloc::{format, string::String, vec};
 use anyos_std::fs;
 use core::cell::Cell;
 
-pub(crate) const MAX: usize = 1024 * 1024 * 1024;
+/// Also the limit for one file in the File table.
+pub(crate) const MAX: usize = i32::MAX as usize;
 pub(crate) const PULL: u32 = 0x52564737;
 const BLOCK: usize = 65536;
 const BAD_FD: u32 = u32::MAX;

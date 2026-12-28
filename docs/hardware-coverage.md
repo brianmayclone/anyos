@@ -60,3 +60,17 @@ of anyOS. Drivers for Windows are not counted.
 
 Intel 82579 (3.6 %) had been in this list and has a driver now, which was only
 checked against a model.
+
+## Sleep
+
+A computer only switches its devices off in sleep if anyOS can bring all of them
+back. Otherwise it stays in a lighter sleep in which the devices keep running
+and the battery empties sooner. These drivers cannot bring their device back yet:
+
+- USB controllers before USB 3 (EHCI, OHCI and UHCI), so nearly all computers before 2012
+- IDE controllers, NVMe behind Intel VMD, and optical drives
+- Realtek RTL8139 and AMD PCnet network adapters
+- Screens that only show the picture of the firmware
+
+Found by comparing the drivers with the list in
+[`suspend.rs`](../kernel/src/drivers/suspend.rs), not by tests on such computers.

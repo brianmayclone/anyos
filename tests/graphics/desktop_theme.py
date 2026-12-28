@@ -31,7 +31,7 @@ def verify(guest, mouse):
         result = guest.wait(rb"\[permdialog\] entering event loop|spawn: '/Applications/"
                             + name.title().encode() + rb".app'", 15)
         if result.endswith(b"entering event loop"):
-            guest.key("ret")
+            guest.allow()
 
     def toggle_appearance():
         # Open Settings just below the separator, where hover and hit

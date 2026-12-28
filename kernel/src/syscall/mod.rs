@@ -197,7 +197,7 @@ pub(crate) fn dispatch_inner(
         // SYS_MMAP / SYS_MUNMAP are intercepted in syscall_dispatch_64
         // (u64 ABI). The legacy u32 handlers below are kept for in-kernel
         // call sites that still go through dispatch_inner directly.
-        SYS_MMAP => handlers::sys_mmap(arg1 as u32),
+        SYS_MMAP => handlers::map_data(arg1.into(), false) as u32,
         SYS_MUNMAP => handlers::sys_munmap(arg1 as u32, arg2 as u32),
         SYS_WAITPID => handlers::sys_waitpid(arg1 as u32, arg2, arg3 as u32),
         SYS_KILL => handlers::sys_kill(arg1 as u32, arg2 as u32),
@@ -205,10 +205,9 @@ pub(crate) fn dispatch_inner(
         SYS_SPAWN_STREAMS => handlers::sys_spawn_streams(arg1, arg2 as u32, arg3, arg4 as u32),
         SYS_SPAWN_REDIRECTED => handlers::sys_spawn_redirected(arg1, arg2 as u32, arg3, arg4 as u32, arg5),
         SYS_SPAWN_FILES => handlers::sys_spawn_files(arg1, arg2 as u32, arg3, arg4 as u32, arg5),
+        SYS_LOCAL_ONLY => handlers::sys_local_only(arg1 as u32),
+        SYS_TCP_LISTEN_LOCAL => handlers::sys_tcp_listen_local(arg1 as u32, arg2 as u32),
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
-        SYS_AXE_WINDOW => handlers::sys_axe_window(arg1 as u32, arg2 as u32, arg3, arg4),
-        SYS_AXE_ACTIVITY => handlers::sys_axe_activity(arg1, arg2 as u32, arg3 as u32, arg4 as u32, arg5 as u32),
-        SYS_AXE_SPAWN => handlers::sys_axe_spawn(arg1, arg2, arg3 as u32, arg4 as u32),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2, arg3 as u32),
         SYS_WXE_ADOPT => handlers::sys_wxe_adopt(arg1),
@@ -790,12 +789,6 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
         let abi = crate::task::scheduler::current_thread_abi();
-        if abi == crate::task::abi::AbiPersonality::AndroidX86_64 {
-            // No signal delivery follows here that could restart a call.
-            let result = linux::dispatch_android(regs);
-            let restart = [linux::ERESTARTSYS, linux::ERESTARTNOINTR].map(|e| -(e as i64) as u64);
-            return if restart.contains(&result) { -4i64 as u64 } else { result }; // EINTR
-        }
         if abi == crate::task::abi::AbiPersonality::MacX86_64 {
             let result = macos::dispatch(regs);
             return handlers::deliver_pending_signal_linux64(regs, result);
@@ -863,7 +856,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
         SYS_MMAP => {
             // SYS_MMAP now returns the full 64-bit virtual address; user
             // space uses libsyscall::mmap() which already plumbs u64.
-            let r = handlers::sys_mmap_u64(arg1_64);
+            let r = handlers::map_data(arg1_64, true);
             handlers::deliver_pending_signal_default();
             return r;
         }
@@ -875,10 +868,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
         }
         #[cfg(target_arch = "x86_64")]
         SYS_MMAP_PAGEABLE => {
-            let addr = handlers::sys_mmap_reserve_u64(arg1_64);
-            if addr != u64::MAX {
-                crate::memory::pager::track(addr, arg1_64);
-            }
+            let addr = handlers::sys_mmap_pageable(arg1_64);
             handlers::deliver_pending_signal_default();
             return addr;
         }

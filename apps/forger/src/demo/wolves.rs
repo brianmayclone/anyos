@@ -1,7 +1,7 @@
 //! The wolves of the north: along their prints to the den, then one of the
 //! three ways with them.
 
-use super::errands::look;
+use super::camera::look;
 use super::{northway, Demo, Scene};
 use crate::block::*;
 use crate::life::errand::Errand;
@@ -20,7 +20,7 @@ const PACE: f32 = 3.4;
 
 pub fn wolves(s: &mut GameState, way: u8) -> Demo {
     let mut demo = northway::fifth_chapter(s);
-    demo.scene = Scene::Wolves(way);
+    demo.scene = Scene::each(move |s, second, new| work(s, way, second, new));
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in [43, 44, 45, 46, 48] {

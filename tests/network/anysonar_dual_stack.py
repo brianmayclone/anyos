@@ -23,7 +23,7 @@ def capture_ui(guest, output):
     if b"PERM_NEEDED" in result:
         guest.wait(rb"\[permdialog\] entering event loop", 12)
         time.sleep(.7)
-        guest.key("ret")
+        guest.allow()
         result = guest.wait(spawn)
     tid = re.findall(spawn, result)[-1]
     guest.wait(rb"first_present tid=" + tid + rb"\b", 25)

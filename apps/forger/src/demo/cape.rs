@@ -1,7 +1,7 @@
 //! A lighthouse at a lake: at night its beams go around, seen from its foot,
 //! from the water and from far away. Then winter, and fish through the ice.
 
-use super::errands::look;
+use super::camera::look;
 use super::{fishing, Demo, Scene};
 use crate::block::*;
 use crate::math::*;
@@ -13,7 +13,7 @@ const TALL: i32 = 22;
 
 pub fn cape(s: &mut GameState) -> Demo {
     let mut demo = super::errands::errands(s);
-    demo.scene = Scene::Cape;
+    let mut shore = None;
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in [93, 48] {
@@ -24,10 +24,11 @@ pub fn cape(s: &mut GameState) -> Demo {
     match fishing::bank(s) {
         Some((pos, ahead)) => {
             tower(s, pos.map(floor), ahead);
-            demo.shore = Some((pos, ahead));
+            shore = Some((pos, ahead));
         }
         None => anyos_std::println!("forger: cape no lake"),
     }
+    demo.scene = Scene::each(move |s, second, new| work(s, shore, second, new));
     demo
 }
 

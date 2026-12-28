@@ -200,16 +200,17 @@ static int servers(int parent, uint16_t port) {
   CHECK(!rename(in("net/new"), in("net/other")) && access(in("net/new"), F_OK) == -1 && !mkdir(in("net/sub"), 0700) && put(in("net/sub/one"), "one") && !rename(in("net/sub/one"), in("net/one")) && !unlink(in("net/one")) && !rmdir(in("net/sub")));
   int fd = open(in("net/other"), O_RDWR); CHECK(fd >= 0 && !ftruncate(fd, 1) && !fsync(fd)); close(fd);
   struct sockaddr_in home = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-  /* Other computers, whether they answer or not. This one is closed, by each of its names and each way to send. */
+  /* Other computers, whether they answer or not. This one is closed, by each of its names and each way
+     to send. Only the listener of the parent, which is the same program, can be reached at 127.0.0.1; more in ownhost.c. */
   struct sockaddr_in away = home; away.sin_addr.s_addr = htonl(0x0a000202); struct sockaddr_in6 six = {.sin6_family = AF_INET6, .sin6_port = home.sin_port};
   int s = socket(AF_INET, SOCK_STREAM, 0); CHECK(s >= 0 && !fcntl(s, F_SETFL, O_NONBLOCK)); errno = 0; CHECK(!connect(s, (void *)&away, sizeof away) || errno == EINPROGRESS || errno == ECONNREFUSED); close(s);
   s = socket(AF_INET, SOCK_DGRAM, 0); CHECK(s >= 0 && sendto(s, "x", 1, 0, (void *)&away, sizeof away) == 1); struct iovec one = {"x", 1}; struct msghdr message = {.msg_name = &away, .msg_namelen = sizeof away, .msg_iov = &one, .msg_iovlen = 1}; CHECK(sendmsg(s, &message, 0) == 1); message.msg_name = &home;
   const uint32_t here[] = {INADDR_LOOPBACK, 0x7f010203, 0};
   for (int i = 0; i < 3; i++) {
-    home.sin_addr.s_addr = htonl(here[i]); int t = socket(AF_INET, SOCK_STREAM, 0); CHECK(connect(t, (void *)&home, sizeof home) == -1 && errno == ENETUNREACH); close(t);
+    home.sin_addr.s_addr = htonl(here[i]); int t = socket(AF_INET, SOCK_STREAM, 0); int c = connect(t, (void *)&home, sizeof home); CHECK(i ? c == -1 && errno == ENETUNREACH : !c); close(t);
     CHECK(connect(s, (void *)&home, sizeof home) == -1 && sendto(s, "x", 1, 0, (void *)&home, sizeof home) == -1 && sendmsg(s, &message, 0) == -1);
     memset(&six.sin6_addr, 0, 16); if (i < 2) { memset(six.sin6_addr.s6_addr + 10, 255, 2); memcpy(six.sin6_addr.s6_addr + 12, &home.sin_addr, 4); } else six.sin6_addr.s6_addr[15] = 1;
-    t = socket(AF_INET6, SOCK_STREAM, 0); CHECK(t == -1 || (connect(t, (void *)&six, sizeof six) == -1 && errno != ECONNREFUSED)); close(t); t = socket(AF_INET6, SOCK_DGRAM, 0); CHECK(t == -1 || sendto(t, "x", 1, 0, (void *)&six, sizeof six) == -1); close(t);
+    t = socket(AF_INET6, SOCK_STREAM, 0); c = connect(t, (void *)&six, sizeof six); CHECK(t == -1 || (i ? c == -1 && errno == ENETUNREACH : !c)); close(t); t = socket(AF_INET6, SOCK_DGRAM, 0); CHECK(t == -1 || sendto(t, "x", 1, 0, (void *)&six, sizeof six) == -1); close(t);
   }
   close(s);
   /* Names of other computers: the server for names is asked, if the network has one. The check for the kinds of

@@ -104,7 +104,7 @@ pub(super) const MENU_FLAG_PROGRAM: u32 = 0x10;
 pub(super) const MENU_FLAGS_STATE: u32 = MENU_FLAG_DISABLED | MENU_FLAG_CHECKED;
 
 /// Largest description of a menu bar, in bytes.
-pub const MENU_BYTES: usize = 64 * 1024;
+pub use libdesktop::menu_icons::MENU_BYTES;
 
 // ── Well-known App Menu Item IDs ─────────────────────────────────────────────
 
@@ -138,7 +138,19 @@ pub struct MenuItem {
 
 impl MenuItem {
     pub fn text(&self) -> &str {
+        libdesktop::menu_icons::split(self.caption()).1
+    }
+
+    pub(crate) fn caption(&self) -> &str {
         self.label.split('\t').next().unwrap_or("")
+    }
+
+    pub(crate) fn icon_caption(&self) -> &str {
+        if self.is_separator() || self.is_checked() || self.is_submenu() {
+            ""
+        } else {
+            self.caption()
+        }
     }
 
     pub fn keys(&self) -> Option<&str> {
@@ -220,6 +232,10 @@ pub struct OpenDropdown {
     pub hover_idx: Option<usize>,
     /// The items of this level, and their top edges in the unscrolled content.
     pub(crate) rows: Vec<usize>,
+    /// White masks aligned with rows. Recolour on hover without reading the pack again.
+    pub(crate) icons: Vec<Option<alloc::rc::Rc<[u32]>>>,
+    /// Only captions wider than the screen need a separate display string.
+    pub(crate) shortened: alloc::collections::BTreeMap<usize, String>,
     pub(crate) items_y: Vec<i32>,
     /// Item that opened this submenu.
     pub(crate) opener: Option<usize>,

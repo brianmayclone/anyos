@@ -1,0 +1,18 @@
+// AndroidX annotations for experimental interfaces, same origin as ../annotation. Changed by us: without
+// the hint SuppressLint for the checking tool, which needs the interface of Android.
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_visibility: ["//visibility:public"],
+}
+
+java_library {
+    name: "androidx.annotation_annotation-experimental",
+    defaults: ["axe-annotation-defaults"],
+    srcs: ["src/main/**/*.kt"],
+}
+
+java_library {
+    name: "androidx.annotation_annotation-experimental-nodeps",
+    defaults: ["axe-annotation-defaults"],
+    static_libs: ["androidx.annotation_annotation-experimental"],
+}

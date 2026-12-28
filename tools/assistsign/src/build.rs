@@ -26,9 +26,6 @@ pub struct Built {
     pub notes: String,
 }
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 fn folder(path: &Path) -> std::io::Result<()> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
@@ -98,6 +95,12 @@ impl Builder {
         let text = String::from_utf8_lossy(&out.stdout);
         let bytes: Vec<u8> = (0..32).filter_map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()).collect();
         bytes.try_into().map_err(|_| "There is no checksum".into())
+    }
+
+    /// Whether this permission was signed for the visit.
+    pub fn signed(&self, visit: &str, permit: &str) -> bool {
+        let folders = fs::read_dir(self.work.join("signed").join(visit)).into_iter().flatten().flatten();
+        folders.into_iter().any(|f| fs::read(f.path().join("permit")).is_ok_and(|text| text == permit.as_bytes()))
     }
 
     pub fn keep(&self, visit: &str, number: u32, wanted: &Wanted, permit: &str) -> std::io::Result<()> {

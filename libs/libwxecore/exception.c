@@ -575,6 +575,13 @@ static int adopt_frame(Frame *f, Context *cursor) {
     return 1;
 }
 
+// The buffer belongs to the caller of RtlUnwindEx. Windows leaves everything
+// behind the floating point state alone, and Free Pascal reserves less than a
+// whole CONTEXT for it.
+static void hand_over(Context *buffer, const Context *from) {
+    duplicate(buffer, from, offsetof(Context, extended));
+}
+
 static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointers *info, U64 target, int has_target) {
     // A handler sees the registers of its own frame. The caller of
     // RtlUnwindEx may pass one of these very frames as its buffer.
@@ -588,7 +595,7 @@ static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointe
         if (f == last && has_target)
             info->record->flags |= 0x20; // EXCEPTION_TARGET_UNWIND
         if (separate && has_target == 2)
-            duplicate(info->context, &f->saved, sizeof(Context));
+            hand_over(info->context, &f->saved);
         leave_catch(f, info->record);
         if ((f->land.flags & 2) && invoke(thread, f, info, target, NULL, NULL, NULL) != 1)
             fatal_record(info->record->code, info->record, "cleanup");
@@ -739,13 +746,13 @@ static __declspec(noreturn) void unwind_stack(ThreadState *thread, Context *curs
         leave_catch(f, record);
         if (f->land.flags & 2) {
             record->flags |= last ? 0x22 : 2; // EXCEPTION_UNWINDING, EXCEPTION_TARGET_UNWIND
-            duplicate(ctx, &f->saved, sizeof *ctx);
+            hand_over(ctx, &f->saved);
             int result = invoke(thread, f, &info, target, NULL, NULL, NULL);
             for (unsigned turn = 0; result == COLLIDED && turn < FRAME_LIMIT; ++turn) {
                 if (!adopt_frame(f, cursor) || f->land.frame > frame) fatal(BAD_STACK);
                 last = f->land.frame == frame;
                 if (last) record->flags |= 0x20;
-                duplicate(ctx, &f->saved, sizeof *ctx);
+                hand_over(ctx, &f->saved);
                 result = invoke(thread, f, &info, target, NULL, NULL, NULL);
             }
             if (result != 1)
@@ -753,7 +760,7 @@ static __declspec(noreturn) void unwind_stack(ThreadState *thread, Context *curs
         }
         if (last) break;
     }
-    duplicate(ctx, &f->saved, sizeof *ctx);
+    hand_over(ctx, &f->saved);
     ctx->reg[4] = frame;
     ctx->reg[0] = value;
     if (record->code == CONSOLIDATE) {
@@ -804,7 +811,7 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
     d->first = NULL;
     d->destination = target;
     unwind_frames(thread, first, d->frame, &info, target, 2);
-    duplicate(ctx, &d->frame->saved, sizeof *ctx);
+    hand_over(ctx, &d->frame->saved);
     ctx->reg[4] = frame;
     ctx->reg[0] = value;
     // STATUS_UNWIND_CONSOLIDATE keeps the throwing stack available to

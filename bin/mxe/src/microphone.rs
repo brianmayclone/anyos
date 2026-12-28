@@ -8,10 +8,10 @@
 //! Word 0 counts the frames so far, word 1 is the state, the ring begins at
 //! word 16. A frame is a word: left and right, 16 bits each, 48 kHz.
 //! `system/mxe/appkit/display.c` reads it.
-use anyos_std::audio::{self, Recorded};
+use anyos_std::audio::{self, Asker, Recorded};
 use anyos_std::{net::LxeBuffer, process::Thread, sys, Box, String};
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::*};
 
 /// 1.4 seconds. A power of two, so the count of frames may run over.
 const FRAMES: usize = 1 << 16;
@@ -23,6 +23,7 @@ const PAUSE_MS: u32 = 2_000;
 
 /// Where the sound goes next, until the thread takes it.
 static BUFFER: AtomicPtr<LxeBuffer> = AtomicPtr::new(core::ptr::null_mut());
+static PROGRAM: AtomicU32 = AtomicU32::new(0);
 static LISTENS: AtomicBool = AtomicBool::new(false);
 static OVER: AtomicBool = AtomicBool::new(false);
 static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -30,8 +31,10 @@ static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 #[derive(Default)]
 pub struct Microphone {
     thread: Option<Thread>,
-    /// What the user sees.
+    /// For messages of this host. The question of the desktop finds its own name.
     pub name: String,
+    /// The process that the user is asked about, 0 if it is not known.
+    pub program: u32,
 }
 
 impl Microphone {
@@ -56,7 +59,10 @@ impl Microphone {
             self.thread = None;
         }
         if self.thread.is_none() && !BUFFER.load(Acquire).is_null() {
-            self.thread = Thread::spawn(record, &self.name).ok();
+            self.thread = {
+                PROGRAM.store(self.program, Release);
+                Thread::spawn(record, "microphone").ok()
+            };
         }
         UNAVAILABLE.swap(false, AcqRel)
     }
@@ -106,7 +112,7 @@ fn record() {
         let now = sys::uptime_ms();
         now.wrapping_sub(*paused.get_or_insert(now)) < PAUSE_MS
     };
-    let end = audio::record(wanted, |sound| {
+    let end = audio::record_for(Asker::Process(PROGRAM.load(Acquire)), wanted, |sound| {
         let (buffer, count) = &mut *target.borrow_mut();
         let Some(words) = buffer.as_ref().map(|b| b.words()) else { return };
         for frame in sound.chunks_exact(4) {

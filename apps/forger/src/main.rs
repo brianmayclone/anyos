@@ -33,6 +33,7 @@ mod lines;
 mod session;
 mod splash;
 mod menu;
+#[cfg_attr(not(feature = "scenes"), allow(dead_code))]
 mod demo;
 mod logo;
 mod materials;

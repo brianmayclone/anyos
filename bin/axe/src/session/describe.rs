@@ -54,6 +54,7 @@ pub fn describe(package: &str, apk: &str) -> Result<Description, String> {
     let (mut input, mut chunk) = (Vec::new(), [0; 16384]);
     let (mut stream, mut status) = (None::<LxeStream>, process::STILL_RUNNING);
     let start = sys::uptime_ms();
+    let mut late = false;
     loop {
         let ended = status != process::STILL_RUNNING;
         if stream.is_none() {
@@ -77,6 +78,7 @@ pub fn describe(package: &str, apk: &str) -> Result<Description, String> {
             break;
         }
         if sys::uptime_ms().wrapping_sub(start) > 60_000 {
+            late = true;
             process::kill(tid);
         }
         process::sleep(5);
@@ -100,7 +102,11 @@ pub fn describe(package: &str, apk: &str) -> Result<Description, String> {
     }
     if status != 0 {
         println!("AXE_DESCRIBE {} {}", status, failure);
-        return Err("Android cannot read this app.".into());
+        return Err(if late {
+            "Checking the app took too long. Try again when the computer is less busy.".into()
+        } else {
+            "Android cannot read this app.".into()
+        });
     }
     Ok(Description { title, icon, files })
 }

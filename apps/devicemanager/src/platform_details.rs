@@ -46,7 +46,7 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
         (0x8086, _) if ax201(p) => "Intel Wi-Fi 6 AX201",
         (0x8086, 0x0d4f) => "Intel Ethernet I219-V",
         (0x8086, 0x02ef | 0x51ef) => "Intel PCH Shared SRAM",
-        (0x8086, 0x02e0 | 0x51e0) => "Intel Management Engine Interface",
+        (0x8086, _) if p.class[..2] == [7, 0x80] && [p.bus, p.device] == [0, 0x16] => "Intel Management Engine Interface",
         (0x8086, 0x02a4 | 0x51a4) => "Intel PCH SPI Flash",
         (0x8086, 0x02f9) => "Intel PCH Thermal",
         (0x8086, 0x1903 | 0xa71d) => "Intel Processor Thermal",

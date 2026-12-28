@@ -1,6 +1,5 @@
-//! Host-only envelope for the 2FAS profile. Validate the frame before replacing
-//! the last authenticated archive. Android writes big-endian data streams
-//! inside a length-prefixed little-endian pipe record.
+//! The sealed file in which the first versions of AXE kept the data of 2FAS.
+//! It is only read any more. The archive inside is a big-endian data stream.
 use libtls::crypto::gcm::AesGcm;
 
 pub const MAX: usize = 9 << 20;
@@ -12,7 +11,8 @@ fn complete(data: &[u8]) -> bool {
         && data.ends_with(&[0, 0])
 }
 
-pub fn seal(
+#[cfg(test)]
+fn seal(
     key: &[u8; 32],
     aad: &[u8],
     nonce: &[u8; 12],

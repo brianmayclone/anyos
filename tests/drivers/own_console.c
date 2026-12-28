@@ -116,6 +116,7 @@ static void run(char *word)
 	case 'p': own(PRINTED, name, 0); say("printed", reply); break;
 	case 'a': say(call(AUTHENTICATE, (long)"root", (long)"", 0) ? "stranger" : "signed-in", ""); break;
 	case 'o': call(CHMOD, (long)"/System/Drivers/dev/list", 0xfff, 0); say("opened", ""); break;
+	case 'c': call(CHMOD, (long)"/System/Drivers/dev/list", 0xf00, 0); say("closed", ""); break;
 	case 's':
 		for (; *name; name++)
 			code = code * 10 + *name - '0';
@@ -131,13 +132,11 @@ static void run(char *word)
 
 void _start(void)
 {
-	char start = '0', *at = plan;
+	/* The test on the host counts, because a crash can come before this. */
+	static char count[32];
+	char *at = plan;
 	call(VERBOSE, 1, 0, 0);
-	load("/start", &start, 1);
-	int fd = call(OPEN, (long)"/start", 1 | 4 | 8, 0);
-	start++;
-	call(WRITE, fd, (long)&start, 1);
-	call(CLOSE, fd, 0, 0);
+	char start = count[load("/start", count, sizeof count) - 1];
 	load("/plan", plan, sizeof plan - 1);
 	for (int skip = start - '1'; skip && *at; at++)
 		skip -= *at == '\n';

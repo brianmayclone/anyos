@@ -69,11 +69,15 @@ The translator, `libs/liba64`, is shared with AXE
   reads and changes its registers with `thread_get_state` and `thread_set_state`.
   SpiderMonkey offers WebAssembly only with this. Ports of the whole process
   and registers of threads that run are refused.
-- Translated code is shared by the threads and kept for the next start in
-  `~/Library/Caches/org.anyos.mxe` (`MXE_KEEP=0` turns the file off). It holds
-  native code, so only a file that belongs to the user and that nobody else can
-  write is used. Images of translated programs have the same addresses in each
-  start, or the kept code would not fit.
+- Translated code is shared by the threads and stays in memory until the program
+  ends. For installed programs it also goes to a file in
+  `~/Library/Caches/org.anyos.mxe`, so the next start need not translate again.
+  Other programs of the user can write there. So the file is sealed with a key
+  from the anyOS keyring, which `mxe` gives only to the processes it has started
+  (`code_key.rs` on both sides). Every block is copied, checked and only then
+  used. A process that gives up its rights forgets the key before, and can still
+  use what it has opened. Images of translated programs have the same addresses
+  in each start, or the kept code would not fit.
 - Before a `fork`, all other threads leave translated code. The child would
   otherwise inherit locks of the translator that nobody releases.
 - Dates (`NSDate`) usually live in the pointer itself, as on macOS: one bit marks
@@ -89,6 +93,43 @@ The translator, `libs/liba64`, is shared with AXE
   12.4 seconds of processor time in runs of 45 seconds with a 720p video, on the
   development computer under other load. Sound that came late: 19 parts before,
   3 after.
+
+## Loading a program
+
+[`dyld.rs`](../../system/mxe/runtime/src/dyld.rs) does what the dynamic linker of
+macOS does:
+
+1. It picks the code for the processor out of a universal file. The Intel half
+   runs if there is one, unless `MXE_ARCH=arm64` is set. A program protected by the
+   App Store is refused with a message.
+2. It maps the program and then every library it names, each one once. A library
+   that is missing ends the start, unless the program marks it as optional or it
+   is one of macOS: then only the functions in it are missing.
+3. `@executable_path` is the folder of the program and `@loader_path` that of
+   the image that asks. `@rpath` tries the run paths of the image that asks, then
+   those of the images that loaded it, then those of the program and of all others.
+4. Only when everything is mapped, it fills in the addresses, libraries first. An
+   image may use a name without saying which library has it.
+5. Constant data becomes read-only and the initializers run.
+
+A library opened later with `dlopen` goes the same way. If it fails halfway, the
+list of images is as before.
+
+Names of libSystem that belong to the host come from
+[`symbols.rs`](../../system/mxe/runtime/src/symbols.rs). Everything else is a real Mach-O
+library below `/System/mxe/root`, built by
+[`libraries.py`](../../system/mxe/libraries.py). XML is one example: libxml2, libxslt,
+libexslt and expat are the free originals, and Foundation reads XML with libxml2.
+
+Questions about the system (`sysctl`) are answered in
+[`sysctl.rs`](../../system/mxe/runtime/src/sys/sysctl.rs). Programs are told macOS 14.7,
+and the real number of processors and size of the memory.
+
+## Language
+
+Programs read the language of the desktop as `LANG`, which the `mxe` command sets
+([`language.rs`](../../libs/libmxecore/src/language.rs)). CoreFoundation picks the best
+translation that a program brings with it, and English if none fits.
 
 ## Short ways
 
@@ -106,6 +147,26 @@ The host takes its functions for text from
 a time. The test `quick` compares all of them with simple versions.
 [`libs/libraster`](../../libs/libraster/raster.h) turns outlines into rows of
 coverage. CoreGraphics gets them in blocks and only adds the colour.
+
+## Folders of a user
+
+Mac programs keep their settings in `~/Library`, for the administrator in
+`/Users/root/Library`. `mxe` closes these folders to other accounts at every
+start (`libs/libmxecore/src/private`):
+
+- The rights go from the outside to the inside, and are looked at after each
+  change. A folder is only touched when nobody else can replace a part of the
+  way to it. The administrator uses no `HOME` for which that is not so.
+- What belongs to another account is moved to `From other accounts` in the home
+  folder. It is never used and never deleted.
+- Until everything below is looked at, the top folder has the rights `0x9B00`
+  instead of `0xF00`. So a start that was interrupted, or something that could
+  not be read, is tried again.
+- If a folder cannot be protected, the program does not start and a window says why.
+
+A program that had a file open before keeps it until it ends. Downloads and
+unpacked packages lie in `~/Library/Caches/org.anyos.mxe/work` and are installed
+through the handle that was checked.
 
 ## Metal
 

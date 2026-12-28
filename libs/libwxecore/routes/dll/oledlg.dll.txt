@@ -1,0 +1,1 @@
+OleUIInsertObjectW=forward:wxegdi.dll!OleUIInsertObjectW

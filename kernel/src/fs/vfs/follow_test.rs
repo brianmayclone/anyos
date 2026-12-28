@@ -76,7 +76,20 @@ fn areas() -> Result<bool, FsError> {
     Ok(linux)
 }
 
-fn run() -> Result<[bool; 14], FsError> {
+/// A program is loaded and named by a path without links
+fn programs() -> Result<bool, FsError> {
+    use crate::task::app_id::{of_loaded, of_place, real_path};
+    let led = [("folder/a", "real/a"), ("file", "real/a"), ("deep/../b", "real/b"), ("new", "real/new"), ("real/none", "real/none")];
+    // The first one starts with a step back in the path itself, which counts before the links.
+    let led = led.iter().all(|(link, file)| real_path(&at(link)) == if *link == "deep/../b" { at("b") } else { at(file) })
+        && real_path(&at("back")) == at("real/b") && real_path(&at("up")) == at("real/b") && real_path(&at("absolute")) == at("real/b") && real_path("/") == "/";
+    // Somebody puts a link in the place of the program that was just loaded.
+    create_symlink(&at("late"), "real/a")?;
+    let named = of_place(&at("late")) == of_loaded(&at("real/a")) && of_loaded(&at("late")) != of_loaded(&at("real/a"));
+    Ok(led && named && of_loaded(&at("REAL/A")) == of_loaded(&at("real/a")))
+}
+
+fn run() -> Result<[bool; 15], FsError> {
     for folder in ["real", "real/sub", "other", "closed"] {
         mkdir(&at(folder))?;
     }
@@ -102,6 +115,7 @@ fn run() -> Result<[bool; 14], FsError> {
         && matches!(save("nowhere", b"x", CREATE), Err(FsError::NotFound | FsError::NotADirectory)) && is_link("nowhere");
     let loops = matches!(follow::target(&at("one")), Err(FsError::IoError)) && follow::name(&at("one"))? == at("one");
 
+    let programs = programs()?;
     mkdir(&follow::name(&at("folder/made"))?)?;
     save("deep/e", b"e", CREATE)?;
     rename(&follow::name(&at("deep/e"))?, &follow::name(&at("folder/made/e"))?)?;
@@ -139,7 +153,7 @@ fn run() -> Result<[bool; 14], FsError> {
     let shown = links::stores_owners(Some("")) && !links::stores_owners(Some(MOUNT)) && !links::stores_owners(None)
         && shown_owner(&at("real/a"), 0, CALLER) == CALLER && shown_owner(&at("real/a"), 0, 0) == 0
         && shown_owner(&at("real/a"), OTHER, CALLER) == OTHER;
-    Ok([file, steps, emptied, created, loops, names && exists, only_link, late, root, owners, rights, follow::areas(), areas()?, shown])
+    Ok([file, steps, emptied, created, loops, names && exists, only_link, late, root, owners, rights, follow::areas(), areas()?, shown, programs])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -158,6 +172,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "links stay in the area of their programs",
         "no chain of links leads out of an area",
         "the caller stands in for root only where no owner is stored",
+        "a program is named by the file that was loaded",
     ];
     match on_test_volume(run) {
         Some(Ok(checks)) => for (ok, name) in checks.into_iter().zip(names) { ctx.expect_true(ok, name); },

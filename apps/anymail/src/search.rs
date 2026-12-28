@@ -135,17 +135,17 @@ pub(crate) fn tick() {
         cancel();
         return;
     }
-    let Some(account) = a.config.accounts.get(s.account) else {
-        cancel();
-        return;
-    };
     let mut added = false;
     for _ in 0..SLICE {
         let Some(msg) = s.queue.pop() else { break };
         if !crate::passes_flag_filters(&msg) {
             continue;
         }
-        let path = maildir::message_path(&a.base_dir, &account.id, &s.folder, msg.uid);
+        let Some((account, folder)) = crate::message_source::location(a, &msg) else { continue };
+        if crate::extras::get().is_snoozed(&account.id, folder, msg.uid) {
+            continue;
+        }
+        let path = maildir::message_path(&a.base_dir, &account.id, folder, msg.uid);
         let Some(raw) = maildir::load_message(&path) else { continue };
         if body_matches(&raw, &s.needle) {
             s.found += 1;
@@ -158,6 +158,9 @@ pub(crate) fn tick() {
         crate::refresh_grid();
     }
     if s.queue.is_empty() {
+        if found != 0 {
+            crate::ui::list::update_filter_summary();
+        }
         let t = anyos_std::i18n::t;
         crate::set_status(&format!(
             "{} {} {}",

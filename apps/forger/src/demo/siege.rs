@@ -27,7 +27,8 @@ pub fn siege(s: &mut GameState) -> Demo {
     s.inventory.gain(TORCH, 5);
     s.inventory.bind(TORCH);
     s.sim.life.lore.nights = 20;
-    Demo::of(Scene::Siege([x, y + 1, z]))
+    let at = [x, y + 1, z];
+    Demo::of(Scene::fresh(move |s, second, new| work(s, second, new, at)))
 }
 
 pub(super) fn work(s: &mut GameState, second: u32, new: bool, [x, y, z]: [i32; 3]) {

@@ -3,23 +3,67 @@
 //! store of the account. Each app has its own data folder.
 extern crate alloc;
 use crate::{repo, session, signature};
-use anyos_std::{format, fs, ipc, process, String, Vec};
+use anyos_std::{format, fs, i18n::t, ipc, process, sys, String, Vec};
+use libaxe::bundle::{self, Presence, State};
 use libaxe::ManifestInfo;
 use libtls::crypto::sha256::sha256;
 use libzip::zip::ZipReader;
 
 pub const LIMIT: usize = 512 << 20;
 const SDK: u32 = 34;
+const MAX_APKS: usize = 200;
 /// Native rights, four bits each for owner, group and others.
 pub const PRIVATE: u16 = 0xF00;
 const READABLE: u16 = 0xF11;
 type Result<T> = core::result::Result<T, String>;
 
-/// Whether the general Android runtime is present.
-pub fn ready() -> bool {
-    let mut info = [0; 7];
-    fs::lstat(&format!("{}{}/enter", session::ROOTFS, session::BASE), &mut info) == 0
-        && fs::lstat(&format!("{}{}/tree/system/framework/axe.jar", session::ROOTFS, session::BASE), &mut info) == 0
+/// Whether Android apps can run, perhaps after a short preparation.
+pub fn available() -> bool {
+    bundle::installed() != Presence::Missing
+}
+
+/// How long the preparation may stand still
+const STUCK_MS: u32 = 60_000;
+/// What an earlier attempt said does not count.
+const FRESH_MS: u32 = 2000;
+
+/// After an installation or an update, Android has to be unpacked. Waits for
+/// that. `seen` gets the state often and ends the wait with `false`.
+pub fn wait_until_ready(mut seen: impl FnMut(State) -> bool) -> Result<bool> {
+    let start = sys::uptime_ms();
+    let (mut last, mut moved, mut asked) = (None, start, false);
+    loop {
+        match bundle::installed() {
+            Presence::Ready => return Ok(true),
+            Presence::Missing => return Err(NO_RUNTIME.into()),
+            Presence::Packed => {}
+        }
+        if !asked {
+            asked = true;
+            ask_lxed("ANDROID");
+        }
+        let now = sys::uptime_ms();
+        let state = fs::read_to_string(bundle::STATE).ok().and_then(|t| State::parse(&t));
+        if state != last {
+            (last, moved) = (state, now);
+        }
+        let failed = || Err(t("Android apps could not be prepared. Restart the computer and try again.").into());
+        match state {
+            _ if now.wrapping_sub(start) < FRESH_MS => {}
+            Some(State::NoRoom(mb)) => {
+                return Err(t("There is not enough space for Android apps. {} MB are missing.").replace("{}", &format!("{mb}")));
+            }
+            Some(State::Failed) => return failed(),
+            // Only the user can end this.
+            Some(State::Waiting) => {}
+            _ if now.wrapping_sub(moved) > STUCK_MS => return failed(),
+            _ => {}
+        }
+        if !seen(state.filter(|s| matches!(s, State::Unpacking(_) | State::Waiting)).unwrap_or(State::Unpacking(0))) {
+            return Ok(false);
+        }
+        process::sleep(20);
+    }
 }
 
 /// A package whose signature and requirements were checked.
@@ -92,7 +136,7 @@ fn bundle(zip: &ZipReader) -> Result<Vec<Piece>> {
             continue;
         }
         total += e.uncompressed_size as usize;
-        if total > LIMIT || pieces.len() == 200 {
+        if total > LIMIT || pieces.len() == MAX_APKS {
             return Err("This file is too large.".into());
         }
         let bytes = repo::member(zip, &e.name, LIMIT).ok_or(DAMAGED)?;
@@ -108,12 +152,17 @@ impl Checked {
         let zip = ZipReader::parse(bytes)
             .ok_or(if begun { "This file is damaged or was not downloaded completely. Download it again." } else { FOREIGN })?;
         let single = zip.entries.iter().any(|e| e.name == "AndroidManifest.xml");
-        let mut pieces = if single { alloc::vec![Piece::read(zip)?] } else { bundle(&zip)? };
+        let pieces = if single { alloc::vec![Piece::read(zip)?] } else { bundle(&zip)? };
         if single && pieces[0].manifest.split {
             return Err("This file is only one part of an app. Choose the complete package.".into());
         }
+        Self::from_pieces(pieces)
+    }
+
+    fn from_pieces(mut pieces: Vec<Piece>) -> Result<Self> {
         let main = pieces.iter().position(|p| p.manifest.part.is_none()).ok_or(FOREIGN)?;
-        let main = pieces.swap_remove(main);
+        // Removing the base must preserve the order covered by the digest.
+        let main = pieces.remove(main);
         for (i, p) in pieces.iter().enumerate() {
             let name = p.manifest.part.as_ref().ok_or("This file contains more than one app.")?;
             if p.manifest.package != main.manifest.package || p.manifest.code != main.manifest.code
@@ -219,21 +268,27 @@ pub fn folder(path: &str, mode: u16) -> Result<()> {
     if is_folder(path) { Ok(()) } else { Err("The folder for Android apps is not available.".into()) }
 }
 
+/// A request to the service of the Linux side, which has the rights of the system
+fn ask_lxed(word: &str) -> bool {
+    let pipe = || Some(ipc::pipe_open("lxed")).filter(|p| *p != 0 && *p != u32::MAX);
+    if pipe().is_none() {
+        let tid = process::spawn("/System/bin/svc", "/System/bin/svc start lxed");
+        if tid != 0 && tid != u32::MAX {
+            process::waitpid(tid);
+        }
+        settled(|| pipe().is_some());
+    }
+    let Some(pipe) = pipe() else { return false };
+    ipc::pipe_write(pipe, format!("{}\t{word}\n", process::getpid()).as_bytes());
+    true
+}
+
 /// Only root creates names in /home of the Linux base. Its service does it for
 /// ordinary accounts, and before every start of a Linux program.
 fn prepare_home(mode: u16) -> Result<()> {
     let path = native(&home());
     if process::getuid() != 0 && !is_folder(&path) {
-        let pipe = || Some(ipc::pipe_open("lxed")).filter(|p| *p != 0 && *p != u32::MAX);
-        if pipe().is_none() {
-            let tid = process::spawn("/System/bin/svc", "/System/bin/svc start lxed");
-            if tid != 0 && tid != u32::MAX {
-                process::waitpid(tid);
-            }
-            settled(|| pipe().is_some());
-        }
-        if let Some(pipe) = pipe() {
-            ipc::pipe_write(pipe, format!("{}\tHOME\n", process::getpid()).as_bytes());
+        if ask_lxed("HOME") {
             settled(|| info(&path).is_some_and(|s| s[3] == process::getuid() as u32));
         }
     }
@@ -256,7 +311,7 @@ fn native(path: &str) -> String {
 fn package_file(id: &str) -> String {
     format!("{}/.apps/{id}.apk", home())
 }
-/// The launcher takes every file with the next number for a part of the app.
+/// Numbered from one, in the order covered by the installation digest.
 fn part_file(package: &str, number: usize) -> String {
     format!("{package}.{number}")
 }
@@ -271,6 +326,25 @@ fn record_file(id: &str) -> Result<String> {
 pub fn find(id: &str) -> Option<Record> {
     let text = fs::read_to_string(&record_file(id).ok()?).ok()?;
     Record::parse(&text).filter(|r| r.id == id && is_file(&native(&package_file(id))))
+}
+
+/// The name of a file at the top of an app's data, next to what the app sees.
+pub fn beside(id: &str, name: &str) -> String {
+    native(&format!("{}/{id}/{name}", home()))
+}
+
+/// Give the app a file there before it starts. The launcher keeps the folder.
+pub fn hand_over(id: &str, name: &str, bytes: &[u8]) -> Result<()> {
+    const ANDROID: u16 = 10100; // What the launcher makes of the administrator
+    prepare_home(PRIVATE)?;
+    let path = beside(id, name);
+    folder(&native(&format!("{}/{id}", home())), PRIVATE)?;
+    publish(&path, bytes, PRIVATE)?;
+    if process::getuid() == 0 && fs::chown(&path, ANDROID, ANDROID) != 0 {
+        fs::unlink(&path);
+        return Err("The app could not be saved.".into());
+    }
+    Ok(())
 }
 
 /// Replace a file only by its complete successor.
@@ -319,9 +393,7 @@ impl Drop for Prepared {
 
 /// Stage a package and ask the runtime for its name and icon.
 pub fn prepare(app: Checked) -> Result<Prepared> {
-    if !ready() {
-        return Err(NO_RUNTIME.into());
-    }
+    wait_until_ready(|_| true)?;
     let id = app.manifest.package.clone();
     if id.len() > 150 {
         return Err("The name of this package is too long.".into());
@@ -369,7 +441,7 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     for (i, part) in app.parts.iter().enumerate() {
         publish(&part_file(&prepared.staged, i + 1), part, READABLE)?;
     }
-    let session::Description { title, icon, files } = session::describe(prepared.id(), "staged")?;
+    let session::Description { title, icon, files } = session::describe(prepared.id(), &format!("staged:{}", prepared.record.parts))?;
     if !title.is_empty() {
         prepared.record.title = title;
     }
@@ -391,7 +463,16 @@ fn settled(change: impl Fn() -> bool) -> bool {
 }
 
 /// Put a prepared package in place and add its entry in Applications.
-pub fn finish(mut app: Prepared) -> Result<()> {
+pub fn finish(app: Prepared) -> Result<()> {
+    if try_finish(app)? {
+        Ok(())
+    } else {
+        Err("The app could not be saved. Close it and try again.".into())
+    }
+}
+
+/// Background updates leave a running app for the next round.
+pub fn try_finish(mut app: Prepared) -> Result<bool> {
     let store = libaxe::store_dir().ok_or("Your home folder is not available.")?;
     if process::getuid() == 0 {
         folder("/System/axe", READABLE)?;
@@ -399,6 +480,9 @@ pub fn finish(mut app: Prepared) -> Result<()> {
     folder(&store, PRIVATE)?;
     folder(&format!("{store}/apps"), PRIVATE)?;
     let record = &app.record;
+    let Some(_closed) = crate::running::Running::closed(&record.id) else {
+        return Ok(false);
+    };
     let package = native(&package_file(&record.id));
     if !settled(|| fs::rename(&app.staged, &package) == 0) {
         return Err("The app could not be saved. Close it and try again.".into());
@@ -415,7 +499,8 @@ pub fn finish(mut app: Prepared) -> Result<()> {
     }
     publish(&record_file(&record.id)?, record.write().as_bytes(), PRIVATE)?;
     crate::ahead::start();
-    crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.files)
+    crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.files)?;
+    Ok(true)
 }
 
 pub fn install(app: Checked) -> Result<()> {
@@ -435,21 +520,36 @@ pub fn installed() -> alloc::collections::BTreeMap<String, Record> {
     out
 }
 
-/// Run an installed app until its window closes.
 /// The record of an app whose package is still what was installed.
 pub fn verified(id: &str) -> Result<Record> {
     let record = find(id).ok_or("This app is not installed.")?;
     let package = native(&package_file(id));
-    let read = |path: &str| fs::read_to_vec(path).map_err(|_| String::from("The app could not be read."));
-    let parts = (1..=record.parts).map(|n| read(&part_file(&package, n))).collect::<Result<Vec<_>>>()?;
-    if digest(&read(&package)?, &parts) != record.digest || info(&part_file(&package, record.parts + 1)).is_some() {
+    if record.parts >= MAX_APKS || info(&part_file(&package, record.parts + 1)).is_some() {
+        return Err(DAMAGED.into());
+    }
+    let mut remaining = LIMIT;
+    let mut pieces = Vec::new();
+    for n in 0..=record.parts {
+        let path = if n == 0 { package.clone() } else { part_file(&package, n) };
+        let bytes = crate::store::read(&path, remaining)?;
+        remaining -= bytes.len();
+        let piece = Piece::read(ZipReader::parse(bytes).ok_or(DAMAGED)?)?;
+        if piece.manifest.part.is_some() != (n != 0) {
+            return Err(DAMAGED.into());
+        }
+        pieces.push(piece);
+    }
+    let checked = Checked::from_pieces(pieces)?;
+    if checked.manifest.package != id || checked.manifest.code != record.code || checked.signer != record.signer
+        || checked.digest != record.digest || checked.parts.len() != record.parts
+    {
         return Err("The app was changed after its installation. Install it again.".into());
     }
     Ok(record)
 }
 
 pub fn open(id: &str, file: Option<&str>) -> Result<()> {
-    let record = verified(id)?;
+    let record = find(id).ok_or("This app is not installed.")?;
     let store = libaxe::store_dir();
     if let Some(entry) = store.as_ref().and_then(|store| crate::store::desktop::renew(store, id)) {
         // This process still has the rights of the old entry.
@@ -493,6 +593,7 @@ pub fn drop_compiled(id: &str) {
 /// Remove an app together with everything it has stored.
 pub fn remove(id: &str) -> Result<()> {
     let record = find(id).ok_or("This app is not installed.")?;
+    let _closed = crate::running::Running::closed(id).ok_or("The app could not be removed. Close it and try again.")?;
     let package = native(&package_file(id));
     if !drop_parts(&package, 1) || !settled(|| fs::unlink(&package) == 0) {
         return Err("The app could not be removed. Close it and try again.".into());
@@ -502,7 +603,6 @@ pub fn remove(id: &str) -> Result<()> {
     if let Some(store) = libaxe::store_dir() {
         crate::store::desktop::drop_entry(&store, &record.id);
         fs::unlink(&format!("{store}/apps/{id}.folders"));
-        fs::unlink(&format!("{store}/running/{id}"));
     }
     // The launcher made this folder, with the same rights. Root needs none.
     if process::getuid() != 0 {

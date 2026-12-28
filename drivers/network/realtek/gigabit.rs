@@ -50,6 +50,18 @@ pub struct Chip {
     early_off: u32,
     /// 8169 and 8110 on the older PCI bus.
     first: bool,
+    /// Announces events with messages (MSI), which Linux leaves off on others.
+    pub messages: bool,
+}
+
+/// Steps of the start that did not end in time. The start goes on all the same,
+/// as it does on Linux, but the log has to tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Late {
+    /// The chip did not report its buffer lists as ready, out of two times.
+    pub lists: u8,
+    /// Registers of the network side that could not be set.
+    pub settings: u8,
 }
 
 impl Chip {
@@ -87,6 +99,10 @@ impl Chip {
             0 | 0x0080_0000 | 0x0400_0000 | 0x1000_0000 | 0x1800_0000 | 0x7c80_0000 => c.first = true,
             _ => {}
         }
+        c.messages = matches!(
+            tx_config & 0x7c80_0000,
+            0x2800_0000..=0x2c80_0000 | 0x3c00_0000 | 0x3c80_0000 | 0x4080_0000..=0x5c80_0000
+        );
         c
     }
 
@@ -116,34 +132,40 @@ impl Chip {
         Self::mac_write(bus, reg, value);
     }
 
-    fn eri<B: Bus>(bus: &mut B, reg: u32, clear: u32, set: u32) {
+    fn eri<B: Bus>(bus: &mut B, late: &mut Late, reg: u32, clear: u32, set: u32) {
         const ALL: u32 = 0xf << 12;
         bus.write32(ERI, ALL | reg);
         if !bus.until(100, 100, |b| b.read32(ERI) & BUSY != 0) {
+            late.settings += 1;
             return;
         }
         let value = bus.read32(ERI_DATA) & !clear | set;
         bus.write32(ERI_DATA, value);
         bus.write32(ERI, BUSY | ALL | reg);
-        bus.until(100, 100, |b| b.read32(ERI) & BUSY == 0);
+        if !bus.until(100, 100, |b| b.read32(ERI) & BUSY == 0) {
+            late.settings += 1;
+        }
     }
 
     /// Take the chip from the firmware, which may keep it for waking up or
     /// managing the computer. Until then it answers only for a while or not
     /// at all.
-    fn take_over<B: Bus>(bus: &mut B) {
+    fn take_over<B: Bus>(bus: &mut B, late: &mut Late) {
+        let mut lists_ready = |bus: &mut B| {
+            late.lists += u8::from(!bus.until(42, 100, |b| b.read16(LISTS) & LISTS_READY != 0));
+        };
         bus.change32(MISC, 0, RX_GATE);
         bus.change8(COMMAND, TX_ON | RX_ON, 0);
         bus.wait_us(1000);
         bus.change8(FIFO, FIRMWARE, 0);
         Self::mac(bus, 0xe8de, 0x4000, 0);
-        bus.until(42, 100, |b| b.read16(LISTS) & LISTS_READY != 0);
+        lists_ready(bus);
         Self::mac(bus, 0xe8de, 0, 0x8000);
-        bus.until(42, 100, |b| b.read16(LISTS) & LISTS_READY != 0);
+        lists_ready(bus);
     }
 
     /// Buffers, flow control and filters, which a reset does not set.
-    fn prepare<B: Bus>(&self, bus: &mut B) {
+    fn prepare<B: Bus>(&self, bus: &mut B, late: &mut Late) {
         // Switch off changes a previous system has loaded into the chip.
         Self::mac_write(bus, 0xfc38, 0);
         for reg in (0xfc28..0xfc38).step_by(2) {
@@ -164,23 +186,23 @@ impl Chip {
         // How full the receive buffer may get before the partner has to pause
         // and when it may go on.
         let (go_on, pause) = if self.managed { (0x2f, 0x5f) } else { (0x38, 0x48) };
-        Self::eri(bus, 0xd4, 0, 0x1f80);
-        Self::eri(bus, 0xc8, u32::MAX, 0x0008_0002);
-        Self::eri(bus, 0xcc, 0xffff, go_on);
-        Self::eri(bus, 0xd0, 0xffff, pause);
-        Self::eri(bus, 0xe8, u32::MAX, 0x0010_0006);
+        Self::eri(bus, late, 0xd4, 0, 0x1f80);
+        Self::eri(bus, late, 0xc8, u32::MAX, 0x0008_0002);
+        Self::eri(bus, late, 0xcc, 0xffff, go_on);
+        Self::eri(bus, late, 0xd0, 0xffff, pause);
+        Self::eri(bus, late, 0xe8, u32::MAX, 0x0010_0006);
         // Start the filter for received frames anew.
-        Self::eri(bus, 0xdc, 0x01, 0);
-        Self::eri(bus, 0xdc, 0, if self.h { 0x1d } else { 0x01 });
+        Self::eri(bus, late, 0xdc, 0x01, 0);
+        Self::eri(bus, late, 0xdc, 0, if self.h { 0x1d } else { 0x01 });
         if self.h {
             Self::mac_write(bus, 0xe054, 0);
-            Self::eri(bus, 0x5f0, 0x0f0f, 0);
+            Self::eri(bus, late, 0x5f0, 0x0f0f, 0);
         } else {
-            Self::eri(bus, 0x5f0, 0xffff, 0x4f87);
+            Self::eri(bus, late, 0x5f0, 0xffff, 0x4f87);
         }
-        Self::eri(bus, 0x2fc, 0x07, if self.managed { 0x03 } else { 0x01 });
+        Self::eri(bus, late, 0x2fc, 0x07, if self.managed { 0x03 } else { 0x01 });
         // No energy saving on the line: it costs time and breaks some switches.
-        Self::eri(bus, 0x1b0, 0x1003, 0);
+        Self::eri(bus, late, 0x1b0, 0x1003, 0);
         if self.h {
             Self::mac(bus, 0xe056, 0x00f0, 0);
             Self::mac(bus, 0xe052, 0xe008, 0x8000);
@@ -201,6 +223,10 @@ impl Chip {
             Self::mac_write(bus, 0xc140, 0xffff);
             bus.change8(POWER, 0, 0x40);
         }
+    }
+
+    pub fn silence<B: Bus>(bus: &mut B) {
+        bus.write16(MASK, 0);
     }
 
     /// End all memory accesses.
@@ -227,17 +253,18 @@ impl Chip {
         Ok(())
     }
 
-    pub fn start<B: Bus>(&self, bus: &mut B, rx: u64, tx: u64, longest: u16) -> Result<[u8; 6]> {
+    pub fn start<B: Bus>(&self, bus: &mut B, rx: u64, tx: u64, longest: u16) -> Result<([u8; 6], Late)> {
+        let mut late = Late::default();
         let mac = read_mac(bus, MAC);
         if !usable(mac) {
             return Err("no network address");
         }
         if self.gate {
-            Self::take_over(bus);
+            Self::take_over(bus, &mut late);
         }
         self.stop(bus)?;
         if self.gate {
-            self.prepare(bus);
+            self.prepare(bus, &mut late);
         }
         if self.port_power {
             bus.change8(PORT_POWER, 0, 0x80);
@@ -271,7 +298,7 @@ impl Chip {
         }
         bus.write16(STATUS, u16::MAX);
         bus.write16(MASK, EVENTS);
-        Ok(mac)
+        Ok((mac, late))
     }
 
     pub fn send<B: Bus>(bus: &mut B) {
@@ -284,7 +311,11 @@ impl Chip {
         if status == 0 || status == u16::MAX {
             return None;
         }
+        // A message is sent when the first event comes up. Allowing them anew
+        // also announces one that arrived since the status was read.
+        bus.write16(MASK, 0);
         bus.write16(STATUS, status);
+        bus.write16(MASK, EVENTS);
         Some(status & 0x53 != 0)
     }
 }

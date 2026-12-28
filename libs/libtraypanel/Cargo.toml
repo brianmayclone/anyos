@@ -9,6 +9,7 @@ anyos_std = { path = "../stdlib" }
 libcompositor_client = { path = "../libcompositor_client" }
 libfont_client = { path = "../libfont_client" }
 librender_client = { path = "../librender_client" }
+libpixel = { path = "../libpixel" }
 
 [profile.dev]
 panic = "abort"

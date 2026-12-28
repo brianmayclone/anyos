@@ -12,8 +12,40 @@ const DENY_GROUPS: u32 = 4;
 /// UID/GID presented for unmapped namespace credentials, also exposed in
 /// procfs so applications can distinguish them from mapped identities.
 pub(crate) const OVERFLOW: u16 = 65534;
-/// Programs of root with `--user` run as this one, see bin/lxe/linux/user.c.
-pub(crate) const DESKTOP_USER: u16 = 1000;
+/// Programs of root with `--user` run as this one.
+pub(crate) use super::users::linux_admin::UID as DESKTOP_USER;
+
+/// Whether a program of user `listener` that listens only for its own user
+/// takes a connection of user `opener`. Native programs of root reach the Linux
+/// programs of root. The other way round these would get at the rights of root
+/// that they have given away.
+pub(crate) fn takes_connection(listener: u16, opener: u16) -> bool {
+    listener == opener || (opener == 0 && listener == DESKTOP_USER)
+}
+
+/// Whether a Linux program of user `program` may have been started by `user`.
+/// The numbers alone do not tell the programs of root from an account with the
+/// number 1000, `started_by` does.
+pub(crate) fn works_for(program: u32, user: u32) -> bool {
+    program == user || (user == 0 && program == DESKTOP_USER as u32)
+}
+
+/// Whether the program below `parent` descends from `root` without a change of
+/// the account. `origin` has the parent of a thread, its user, and whether it is
+/// a Linux program: those of root give away its rights and have another number.
+pub(crate) fn started_by(user: u32, root: u32, mut parent: u32, origin: impl Fn(u32) -> Option<(u32, u16, bool)>) -> bool {
+    for _ in 0..32 {
+        let Some((next, uid, linux)) = origin(parent) else { return false };
+        if uid as u32 != user && !(linux && works_for(uid as u32, user)) {
+            return false;
+        }
+        if parent == root {
+            return true;
+        }
+        parent = next;
+    }
+    false
+}
 pub const CAP_CHOWN: u64 = 1;
 pub const CAP_DAC_OVERRIDE: u64 = 1 << 1;
 pub const CAP_FOWNER: u64 = 1 << 3;
@@ -133,12 +165,6 @@ pub(crate) struct DirectoryBind {
 static PRIVATE_MOUNTS: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) struct MountNamespace {
-    // AXE threads hold a single verified, immutable package snapshot. A
-    // newly created namespace never inherits another namespace's package.
-    #[cfg(target_arch = "x86_64")]
-    pub axe_apk: Spinlock<Option<(&'static str, crate::fs::vfs::shm::Executable)>>,
-    #[cfg(target_arch = "x86_64")]
-    pub axe_libraries: Spinlock<[Option<crate::fs::vfs::shm::Executable>; 2]>,
     pub id: u32,
     pub owner: Option<u32>,
     enabled: AtomicBool,
@@ -295,6 +321,10 @@ pub struct LinuxIdentity {
     pub groups: Option<Arc<[u16]>>,
     /// The sign-in that started this program, see `desktop_session`.
     desktop: u32,
+    /// See `launch`. All that descend from a start have its number.
+    launch: u64,
+    /// Started by the tools of LXE for root, see `users::linux_admin`.
+    administrator: bool,
 }
 
 impl LinuxIdentity {
@@ -323,7 +353,19 @@ impl LinuxIdentity {
             dumpable: true,
             groups: None,
             desktop: 0,
+            launch: 0,
+            administrator: false,
         }
+    }
+
+    /// Whether this program may become the user for programs of root.
+    pub(crate) fn for_administrator(&self) -> bool {
+        self.administrator && self.scope.is_none()
+    }
+
+    /// Only for the loader, before the program runs.
+    pub(crate) fn set_for_administrator(&mut self) {
+        self.administrator = true;
     }
 
     /// Programs of root run as an ordinary user. This is the sign-in of root
@@ -341,9 +383,15 @@ impl LinuxIdentity {
     /// For any identity that does not come from the start of the program.
     pub(crate) fn leave_desktop(&mut self) {
         self.desktop = 0;
+        self.administrator = false;
+    }
+
+    pub fn launch(&self) -> u64 {
+        self.launch
     }
 
     pub fn init_fs(&mut self) {
+        if self.launch == 0 { self.launch = super::launch::next(); }
         self.root.get_or_insert_with(|| FsRoot::new(false));
         self.oom_adj.get_or_insert_with(|| Arc::new(AtomicI16::new(0)));
         if self.devices.is_none() { self.devices = super::device_groups::Membership::new(); }
@@ -356,10 +404,6 @@ impl LinuxIdentity {
                 self.mounts = Some(Arc::new(MountNamespace {
                     id,
                     owner: None,
-                    #[cfg(target_arch = "x86_64")]
-                    axe_apk: Spinlock::new(None),
-                    #[cfg(target_arch = "x86_64")]
-                    axe_libraries: Spinlock::new([None, None]),
                     enabled: AtomicBool::new(false),
                     family: Arc::new(Spinlock::new(Vec::new())),
                     bindings: crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new()),
@@ -436,6 +480,8 @@ impl LinuxIdentity {
             dumpable: self.dumpable,
             groups: self.groups.clone(),
             desktop: 0,
+            launch: self.launch,
+            administrator: false,
         })
     }
 
@@ -522,10 +568,6 @@ impl LinuxIdentity {
         let copy = Arc::new(MountNamespace {
             id,
             owner,
-            #[cfg(target_arch = "x86_64")]
-            axe_apk: Spinlock::new(None),
-            #[cfg(target_arch = "x86_64")]
-            axe_libraries: Spinlock::new([None, None]),
             enabled: AtomicBool::new(true),
             family: family.clone(),
             bindings: Spinlock::new(bindings),

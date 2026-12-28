@@ -72,6 +72,17 @@ pub(crate) const SEND_BATCH_SIZE: usize = 64;
 pub(crate) const DELAYED_ACK_SEGMENTS: u32 = 2;
 /// Delayed ACK: flush after this many ticks (20 ms at 100 Hz).
 pub(crate) const DELAYED_ACK_TICKS: u32 = 2;
+
+/// Ticks from `since` to `now`. A time stamp can be slightly ahead of `now`:
+/// another processor took it while this one waited for the table, or the
+/// clocks of the two differ a little. That is no age, not one of 49 days.
+pub(crate) fn age(now: u32, since: u32) -> u32 {
+    const AHEAD: u32 = 60_000;
+    match now.wrapping_sub(since) {
+        ticks if ticks > u32::MAX - AHEAD => 0,
+        ticks => ticks,
+    }
+}
 /// Maximum out-of-order segments buffered per connection.
 ///
 /// WAN downloads can deliver sizeable bursts after a single missing segment.
@@ -234,10 +245,18 @@ pub(crate) struct Tcb {
 
     // ── Ownership tracking ──
     pub owner_tid: u32,
+    /// The program that listens here.
+    pub launch: crate::task::launch::Launch,
+    /// The only program that this connection may reach, see `own`.
+    pub own: Option<crate::task::launch::Launch>,
     /// Optional bind address for listeners. Native wildcard sockets accept both families.
     pub listen_addr: Option<crate::net::types::IpAddr>,
     /// Whether a listener takes IPv4 and IPv6 connections.
     pub listen_families: [bool; 2],
+    /// The listener takes only connections of this user on this computer.
+    pub only_user: Option<u16>,
+    /// Who opened this connection. None if that was another computer.
+    pub opener: Option<u16>,
 
     // ── Blocking I/O ──
     pub waiting_tid: u32,
@@ -285,8 +304,12 @@ impl Tcb {
             accepted: false,
             accept_epoch: [0; 2],
             owner_tid: 0,
+            launch: crate::task::launch::Launch::NONE,
+            own: None,
             listen_addr: None,
             listen_families: [true; 2],
+            only_user: None,
+            opener: None,
             waiting_tid: 0,
         }
     }
@@ -305,12 +328,50 @@ impl Tcb {
         tcb
     }
 
+    /// The connection may reach only this program, see `own`. When its listener
+    /// ends before the first segment arrives, that looks like any refusal.
+    pub(crate) fn allow_only(&mut self, own: Option<crate::task::launch::Launch>) {
+        if own.is_some() {
+            self.connect_failure = ConnectFailure::NetUnreachable;
+        }
+        self.own = own;
+    }
+
+    /// The local and the remote address.
+    pub(super) fn ends(&self) -> (crate::net::types::IpAddr, crate::net::types::IpAddr) {
+        use crate::net::types::IpAddr::{V4, V6};
+        if self.is_ipv6 { (V6(self.local_ip6), V6(self.remote_ip6)) } else { (V4(self.local_ip), V4(self.remote_ip)) }
+    }
+
     /// Whether this listener takes a connection to a local address.
     pub(super) fn listens_on(&self, address: crate::net::types::IpAddr, port: u16) -> bool {
         self.state == TcpState::Listen
             && self.local_port == port
             && self.listen_families[matches!(address, crate::net::types::IpAddr::V6(_)) as usize]
             && self.listen_addr.is_none_or(|ip| ip == address)
+            && (self.only_user.is_none() || address.is_loopback())
+    }
+
+    /// The own address for lists of connections. A listener has the one at
+    /// which it can be reached.
+    pub(crate) fn shown_address(&self) -> Ipv4Addr {
+        use crate::net::types::IpAddr;
+        match self.listen_addr {
+            _ if self.state != TcpState::Listen => self.local_ip,
+            _ if self.only_user.is_some() => Ipv4Addr([127, 0, 0, 1]),
+            Some(IpAddr::V4(address)) => address,
+            Some(IpAddr::V6(address)) if address.is_loopback() => Ipv4Addr([127, 0, 0, 1]),
+            Some(IpAddr::V6(_)) => self.local_ip,
+            None => Ipv4Addr::ZERO,
+        }
+    }
+
+    /// The same for IPv6, the own address first. None for IPv4.
+    pub(crate) fn shown_ipv6(&self) -> Option<(Ipv6Addr, Ipv6Addr)> {
+        match self.listen_addr {
+            Some(crate::net::types::IpAddr::V6(address)) if self.state == TcpState::Listen => Some((address, Ipv6Addr::UNSPECIFIED)),
+            _ => self.is_ipv6.then_some((self.local_ip6, self.remote_ip6)),
+        }
     }
 
     /// Keep readiness and accept in sync. A peer may send data and a FIN
@@ -355,11 +416,11 @@ impl Tcb {
     pub(super) fn close_expired(&self, now: u32, hz: u64) -> bool {
         match self.state {
             TcpState::FinWait2 => self.detached_at.is_some_and(|start| {
-                u64::from(now.wrapping_sub(start)) >= 60 * hz.max(1)
+                u64::from(age(now, start)) >= 60 * hz.max(1)
             }),
             TcpState::TimeWait => {
                 (self.stream.key == 0 || self.detached_at.is_some())
-                    && now.wrapping_sub(self.time_wait_start) >= TIME_WAIT_TICKS
+                    && age(now, self.time_wait_start) >= TIME_WAIT_TICKS
             }
             _ => false,
         }

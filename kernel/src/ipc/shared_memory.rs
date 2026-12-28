@@ -323,7 +323,8 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32
         0x05
     } else {
         0x07
-    }) | virtual_mem::PTE_BORROWED
+    }) | virtual_mem::page_nx_flag()
+        | virtual_mem::PTE_BORROWED
         | virtual_mem::PTE_SHARED;
     #[cfg(not(target_arch = "x86_64"))]
     let flags = 0x07;

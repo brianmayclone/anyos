@@ -20,7 +20,8 @@ import sys
 import tarfile
 
 from build_axe import acquire
-from build_axe_tree import NDK, keep, key, run
+import build_android_kit
+from build_axe_tree import keep, key, run
 
 RUNTIME = Path(__file__).resolve().parents[1] / "bin/axe/runtime"
 MESA = ("mesa-25.0.7.tar.xz", "https://archive.mesa3d.org/mesa-25.0.7.tar.xz",
@@ -94,6 +95,9 @@ def llvm(cache, toolchain, jobs, work, out):
         "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libstdc++",
         "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
         *(f"-DLLVM_{name}=OFF" for name in off), stdout=subprocess.DEVNULL)
+    # Without it, translated shaders do not find sin() and the like, and every game ends at its start.
+    if "#define HAVE_DLOPEN 1" not in (build / "include/llvm/Config/config.h").read_text():
+        raise RuntimeError("LLVM did not find dlopen() in the tool kit")
     run("ninja", "-C", build, f"-j{jobs}", "llvm-config", "llvm-libraries", stdout=subprocess.DEVNULL)
     run("ninja", "-C", build, "install-llvm-libraries", "install-llvm-headers", stdout=subprocess.DEVNULL)
     (out / "bin").mkdir()
@@ -113,7 +117,7 @@ def library(cache, ndk, toolchain, jobs, work, out):
     for file in VENUS_FILES:
         shutil.copy2(file, work / "venus/src/virtio/vulkan")
     # Apart, so that a change to the patch does not build it again.
-    name = "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2])
+    name = "llvm-" + key(inspect.getsource(llvm), LLVM[2], build_android_kit.name())
     compiler = keep(cache, name, lambda work, out: llvm(cache, toolchain, jobs, work, out), name)
     config = compiler / "bin/llvm-config"
     # Only what this build made, never a library of this computer.
@@ -178,7 +182,7 @@ endian = 'little'
 
 def name():
     """Of the cache entry: everything that decides about its content."""
-    return "lavapipe-" + key(Path(__file__), *PATCHES, *VENUS, *VENUS_FILES, NDK[2])
+    return "lavapipe-" + key(Path(__file__), *PATCHES, *VENUS, *VENUS_FILES, build_android_kit.name())
 
 
 def main():

@@ -15,7 +15,11 @@ impl MediaQuery {
     }
 
     pub(crate) fn matches(&self, width: i32, height: i32) -> bool {
-        self.0.evaluate(width as f32, height as f32) == Some(true)
+        self.matches_for(Medium::Screen, width, height)
+    }
+
+    pub(crate) fn matches_for(&self, medium: Medium, width: i32, height: i32) -> bool {
+        self.0.evaluate(medium, Some((width as f32, height as f32)), &|_, _| None) == Some(true)
     }
 
     /// Both this list and an inner one have to apply.
@@ -23,9 +27,9 @@ impl MediaQuery {
         Self(MediaExpr::All(alloc::vec![self.0.clone(), inner.0]))
     }
 
-    /// It is for paper or speech, whatever the size of the window.
+    /// Skip an import only if no window size or colour scheme can enable it.
     fn never_on_screen(&self) -> bool {
-        matches!(&self.0, MediaExpr::Any(list) if list.iter().all(|query| matches!(query, MediaExpr::Known(false))))
+        self.0.evaluate(Medium::Screen, None, &|_, _| None) == Some(false)
     }
 }
 
@@ -64,12 +68,6 @@ impl MediaExpr {
         }
     }
 
-    /// None stands for a condition this engine does not know. It stays
-    /// unknown when negated and never makes a query match.
-    pub(crate) fn evaluate(&self, width: f32, height: f32) -> Option<bool> {
-        self.evaluate_with(width, height, &|_, _| None)
-    }
-
     /// `style` answers whether a custom property has a value, or this one.
     pub(crate) fn evaluate_with(
         &self,
@@ -77,14 +75,26 @@ impl MediaExpr {
         height: f32,
         style: &dyn Fn(&str, Option<&str>) -> Option<bool>,
     ) -> Option<bool> {
+        self.evaluate(Medium::Screen, Some((width, height)), style)
+    }
+
+    /// Without a viewport, only evaluate conditions independent of the current
+    /// layout. An unknown condition stays unknown under negation.
+    fn evaluate(
+        &self,
+        medium: Medium,
+        viewport: Option<(f32, f32)>,
+        style: &dyn Fn(&str, Option<&str>) -> Option<bool>,
+    ) -> Option<bool> {
         match self {
+            Self::Medium(kind) => Some(*kind == medium),
             Self::Known(value) => Some(*value),
             Self::Unknown => None,
-            Self::Not(inner) => inner.evaluate_with(width, height, style).map(|value| !value),
+            Self::Not(inner) => inner.evaluate(medium, viewport, style).map(|value| !value),
             Self::All(list) => {
                 let mut result = Some(true);
                 for item in list {
-                    match item.evaluate_with(width, height, style) {
+                    match item.evaluate(medium, viewport, style) {
                         Some(false) => return Some(false),
                         None => result = None,
                         Some(true) => {}
@@ -95,7 +105,7 @@ impl MediaExpr {
             Self::Any(list) => {
                 let mut result = Some(false);
                 for item in list {
-                    match item.evaluate_with(width, height, style) {
+                    match item.evaluate(medium, viewport, style) {
                         Some(true) => return Some(true),
                         None => result = None,
                         Some(false) => {}
@@ -104,8 +114,9 @@ impl MediaExpr {
                 result
             }
             Self::Style { name, value } => style(name, value.as_deref()),
-            Self::Scheme { dark } => Some(*dark == crate::prefers_dark_color_scheme()),
+            Self::Scheme { dark } => viewport.map(|_| *dark == crate::prefers_dark_color_scheme()),
             Self::Size(feature, compare, value) => {
+                let (width, height) = viewport?;
                 let actual = match feature {
                     MediaSize::Width => width,
                     MediaSize::Height => height,
@@ -162,7 +173,12 @@ fn parse_single_media_query(text: &str) -> MediaExpr {
         return parse_media_condition(rest).unwrap_or(MediaExpr::Known(false));
     }
     let end = rest.find(|c: char| c.is_ascii_whitespace() || c == '(').unwrap_or(rest.len());
-    let kind = MediaExpr::Known(matches!(&rest[..end], "all" | "screen"));
+    let kind = match &rest[..end] {
+        "all" => MediaExpr::Known(true),
+        "screen" => MediaExpr::Medium(Medium::Screen),
+        "print" => MediaExpr::Medium(Medium::Print),
+        _ => MediaExpr::Known(false),
+    };
     let rest = rest[end..].trim_start();
     let query = if rest.is_empty() {
         kind
@@ -262,8 +278,10 @@ fn parse_media_feature(text: &str) -> MediaExpr {
     }
     if !text.contains(['<', '>', '=']) {
         return match text {
-            "color" | "hover" | "any-hover" | "pointer" | "any-pointer" | "scripting" | "update"
-            | "color-gamut" | "overflow-block" | "overflow-inline" => MediaExpr::Known(true),
+            "hover" | "any-hover" | "pointer" | "any-pointer" | "update" | "overflow-inline" => {
+                MediaExpr::Medium(Medium::Screen)
+            }
+            "color" | "scripting" | "color-gamut" | "overflow-block" => MediaExpr::Known(true),
             "width" => MediaExpr::Size(MediaSize::Width, MediaCompare::More, 0.0),
             "height" => MediaExpr::Size(MediaSize::Height, MediaCompare::More, 0.0),
             "monochrome" | "color-index" | "grid" | "forced-colors" | "inverted-colors" | "prefers-contrast"
@@ -351,20 +369,31 @@ fn keyword_media_feature(name: &str, value: &str) -> Option<MediaExpr> {
             "portrait" => MediaExpr::Size(MediaSize::Ratio, MediaCompare::AtMost, 1.0),
             _ => MediaExpr::Unknown,
         }),
-        "hover" | "any-hover" => "hover",
-        "pointer" | "any-pointer" => "fine",
+        "hover" | "any-hover" => return Some(device_keyword(value, "hover", "none")),
+        "pointer" | "any-pointer" => return Some(device_keyword(value, "fine", "none")),
         "prefers-reduced-motion" | "prefers-contrast" | "prefers-reduced-data" | "prefers-reduced-transparency" => "no-preference",
         "color-gamut" => "srgb",
         "display-mode" => "browser",
         "forced-colors" | "inverted-colors" => "none",
         "scripting" => "enabled",
-        "update" => "fast",
+        "update" => return Some(device_keyword(value, "fast", "none")),
         "scan" => "progressive",
         "dynamic-range" | "video-dynamic-range" => "standard",
-        "overflow-block" | "overflow-inline" => "scroll",
+        "overflow-block" => return Some(device_keyword(value, "scroll", "paged")),
+        "overflow-inline" => return Some(device_keyword(value, "scroll", "none")),
         _ => return None,
     };
     Some(MediaExpr::Known(value == expected))
+}
+
+fn device_keyword(value: &str, screen: &str, print: &str) -> MediaExpr {
+    if value == screen {
+        MediaExpr::Medium(Medium::Screen)
+    } else if value == print {
+        MediaExpr::Medium(Medium::Print)
+    } else {
+        MediaExpr::Known(false)
+    }
 }
 
 /// CSS pixels of the first entry of a `sizes` attribute that applies
@@ -426,6 +455,40 @@ fn parse_media_length(value: &str) -> Option<f32> {
 #[cfg(test)]
 mod media_query_tests {
     use super::*;
+
+    #[test]
+    fn one_sheet_can_target_paper_and_screen_independently() {
+        let sheet = parse_stylesheet("@media print { @media (min-width: 600px) { p { color: red } } }");
+        let query = &sheet.media_rules.iter().find(|block| !block.rules.is_empty()).unwrap().query;
+        assert!(!query.matches(800, 900));
+        assert!(query.matches_for(Medium::Print, 600, 900));
+        assert!(!query.matches_for(Medium::Print, 599, 900));
+        assert!(!query.matches(800, 900));
+        for (text, screen, print) in [
+            ("screen, only print", true, true),
+            ("not print", true, false),
+            ("not screen and (min-width: 1px)", false, true),
+            ("print and (unknown-feature)", false, false),
+            ("(overflow-block: paged) and (overflow-inline: none)", false, true),
+            ("(hover: none) and (pointer: none) and (update: none)", false, true),
+            ("(hover) or (pointer) or (update) or (overflow-inline)", true, false),
+        ] {
+            let query = MediaQuery::parse(text);
+            assert_eq!(query.matches(800, 900), screen, "{text}");
+            assert_eq!(query.matches_for(Medium::Print, 800, 900), print, "{text}");
+        }
+    }
+
+    #[test]
+    fn screen_imports_keep_conditions_that_can_change() {
+        let sheet = parse_stylesheet(r#"
+            @import "paper" print and (min-width: 10px);
+            @import "small" print, screen and (max-width: 100px);
+            @import "dark" screen and (prefers-color-scheme: dark);
+            @import "screen" not print;
+        "#);
+        assert_eq!(sheet.imports, ["small", "dark", "screen"]);
+    }
 
     #[test]
     fn media_queries_follow_the_grammar() {

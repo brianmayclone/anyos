@@ -48,6 +48,7 @@ attestation of arbitrary installed software.
 |---|---|
 | Linux setup, repair, package maintenance or removal | Shared LXE runtime files, package databases and metadata |
 | Windows setup, update or repair | Shared WXE database, Windows system libraries in System32 and SysWOW64 |
+| Keep drivers after a visit of Remote Driver Assistance | The drivers that the question names, see `docs/remote-driver-assistance.md`. The only question while nobody is signed in |
 | Applications for all users | `/Applications`, without the system programs that the kernel identifies |
 
 What lies directly in `/`, and the folders `/boot`, `/Libraries`, `/media`,

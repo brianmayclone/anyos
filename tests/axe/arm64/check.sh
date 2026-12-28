@@ -17,6 +17,8 @@ build() {
 for program in atomics convert signed threads; do build $program $program; done
 build signed signed-qemu '-DPHYSICAL="cntvct_el0"'
 "$work/run" self
+"$@" -std=c++20 -O2 "$here/blake2b.cpp" -o "$work/blake2b"
+python3 "$here/blake2b.py" "$work/blake2b"
 for name in atomics convert signed-qemu; do
     "$qemu" -cpu max "$work/$name" > "$work/expected"
     "$work/run" "$work/$name" | cmp - "$work/expected"

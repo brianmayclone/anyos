@@ -19,6 +19,7 @@ fn metadata_roundtrips_structured_interface() {
         deps: vec!["core".to_string()],
         interface_source: "pub fn answer() -> i32;\n".to_string(),
         interface: CrateInterface {
+            private_layouts: Vec::new(),
             items: vec![InterfaceItem {
                 name: "answer".to_string(),
                 kind: InterfaceItemKind::Function,

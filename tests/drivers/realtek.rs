@@ -122,6 +122,10 @@ struct Model {
     writes: Vec<(Space, u32, u32)>,
     multigig: bool,
     reset_works: bool,
+    /// The window to the network side never answers.
+    eri_works: bool,
+    /// Events that come up while others are cleared.
+    arrives: u16,
 }
 
 impl Model {
@@ -132,6 +136,8 @@ impl Model {
             writes: Vec::new(),
             multigig,
             reset_works: true,
+            eri_works: true,
+            arrives: 0,
         };
         m.put(0x40, 4, version | 1 << 11);
         for (i, b) in ADDRESS.into_iter().enumerate() {
@@ -203,6 +209,9 @@ impl Model {
             (0x64, 4, true) => return self.put(at, 4, value),
             (0x74, 4, false) => {
                 assert_eq!(value & 0xf000, 0xf000, "all four bytes");
+                if !self.eri_works {
+                    return self.put(at, 4, value & !(1 << 31));
+                }
                 let key = value & 0xfff;
                 if value >> 31 == 1 {
                     let v = self.get(0x70, 4);
@@ -224,7 +233,7 @@ impl Model {
             // The version cannot be changed.
             0x40 => value & !0x7cf0_0000 | self.get(0x40, 4) & 0x7cf0_0800,
             0x3c if self.multigig => self.get(at, 4) & !value,
-            0x3e => self.get(at, 2) & !value,
+            0x3e => self.get(at, 2) & !value | u32::from(std::mem::take(&mut self.arrives)),
             _ => value,
         };
         self.put(at, size, value);
@@ -339,7 +348,7 @@ fn gigabit_opens_the_gate_of_newer_chips() {
     ] {
         let mut m = Model::new(version, false);
         let chip = gigabit::Chip::identify(m.read32(0x40));
-        assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok(ADDRESS));
+        assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok((ADDRESS, Default::default())));
         assert_eq!(m.read32(0xf0) & 1 << 19 == 0, gate, "{version:x}");
         assert_eq!(m.read32(0x44), 0xe70e | early);
         assert_eq!((m.read8(0x37), m.read16(0x3c), m.read16(0x3e)), (0x0c, 0x8023, 0));
@@ -388,6 +397,20 @@ fn gigabit_is_taken_from_the_firmware() {
 }
 
 #[test]
+fn a_slow_chip_starts_and_tells() {
+    let start = |m: &mut Model| gigabit::Chip::identify(m.read32(0x40)).start(m, RX, TX, 2048).unwrap().1;
+    let mut m = Model::new(0x5410_0000, false);
+    m.regs[0xd3] = 0;
+    assert_eq!(start(&mut m), gigabit::Late { lists: 2, settings: 0 });
+    assert_eq!(m.read8(0x37), 0x0c);
+    let mut m = Model::new(0x5410_0000, false);
+    m.eri_works = false;
+    let late = start(&mut m);
+    assert!(late.lists == 0 && late.settings > 5, "{late:?}");
+    assert_eq!(m.read8(0x37), 0x0c);
+}
+
+#[test]
 fn a_working_link_is_left_alone() {
     let mut m = Model::new(0x5400_0000, false);
     m.behind.insert((Space::Port, 0), 0x1140);
@@ -411,12 +434,42 @@ fn events_are_acknowledged_once() {
 }
 
 #[test]
+fn an_event_during_the_acknowledgement_is_announced_again() {
+    // With MSI the chip sends a message when the first event comes up. One that
+    // arrives between reading and clearing must not wait for others.
+    let mut m = Model::new(0x5400_0000, false);
+    m.put(0x3c, 2, 0x8023);
+    m.put(0x3e, 2, 0x01);
+    m.arrives = 0x20;
+    assert_eq!(gigabit::Chip::events(&mut m), Some(true));
+    assert_eq!(m.read16(0x3e), 0x20);
+    let mask = m.chip_writes(0x3c);
+    assert_eq!(mask, [0, 0x8023]);
+    let last = |at| m.writes.iter().rposition(|w| (w.0, w.1) == (Space::Chip, at)).unwrap();
+    assert!(last(0x3e) < last(0x3c));
+}
+
+#[test]
+fn only_chips_that_can_send_messages_do() {
+    for (version, messages) in [
+        (0x5400_0000, true), (0x4c00_0000, true), (0x5080_0000, true), (0x5c80_0000, true), (0x2c80_0000, true),
+        (0x4800_0000, true), (0x2800_0000, true), (0x2880_0000, true), (0x3c00_0000, true), (0x4080_0000, true),
+        (0x4480_0000, true),
+        // 8102E, 8401, the first 8168B and 8169
+        (0x3480_0000, false), (0x2480_0000, false), (0x2400_0000, false), (0x3000_0000, false),
+        (0x3800_0000, false), (0x1000_0000, false), (0, false),
+    ] {
+        assert_eq!(gigabit::Chip::identify(version).messages, messages, "{version:x}");
+    }
+}
+
+#[test]
 fn a_dead_chip_or_a_missing_address_is_an_error() {
     let fails = |m: &mut Model, multi: bool| -> Result<[u8; 6]> {
         if multi {
             multigig::Chip::identify(0x6410_0000).unwrap().start(m, RX, TX, 2048)
         } else {
-            gigabit::Chip::identify(0x5400_0000).start(m, RX, TX, 2048)
+            gigabit::Chip::identify(0x5400_0000).start(m, RX, TX, 2048).map(|(mac, _)| mac)
         }
     };
     for multi in [false, true] {

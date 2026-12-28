@@ -6,9 +6,7 @@
 
 // ── App → Compositor Commands ────────────────────────────────────────────────
 
-#[path = "../../../../libs/libcompositor/src/title_actions.rs"]
-#[allow(dead_code)]
-pub(crate) mod title_actions;
+pub(crate) use libdesktop::title_actions;
 
 /// Create a window: [CMD | (flags << 16), app_tid, (width << 16) | height, (x << 16) | y, shm_id]
 /// Width/height and x/y are packed as u16 pairs.

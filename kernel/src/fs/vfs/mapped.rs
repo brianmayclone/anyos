@@ -154,6 +154,7 @@ fn arranged(slot: FileDescriptor, layout: Option<Layout>) -> Option<Arc<MappedFi
         size: file.size,
         times: file.times,
         mode: file.mode,
+        owner: file.owner,
         path_retired: false,
         link: None,
         mount_pin: None,

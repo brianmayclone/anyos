@@ -364,8 +364,6 @@ file(GLOB_RECURSE _GPU_API CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libgpu/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libsyscall/src/*.rs"
 )
-# Shared by the compositor, anyUI client and anyUI shared library via #[path].
-set(_TITLE_ACTIONS "${CMAKE_SOURCE_DIR}/libs/libcompositor/src/title_actions.rs")
 # Programs reach libraries through each other. Naming them one by one left
 # 32 out, and images kept the old code. Cargo knows what it has to rebuild.
 file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
@@ -421,7 +419,7 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/build.rs"
 )
 
-list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} ${_TITLE_ACTIONS} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
+list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
 # The certificate tool embeds its CA bundle and compiles a defensive C adapter.
 list(APPEND _WS_RS
   "${CMAKE_SOURCE_DIR}/apps/anysonar/cert_validate.c"
@@ -869,8 +867,7 @@ add_gpu_driver(vulkan ${CMAKE_SOURCE_DIR}/drivers/gpu/vulkan)
 
 # Its search uses the regular expressions of libjs
 file(GLOB_RECURSE _REGEX_RS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp/*.rs")
-add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_TITLE_ACTIONS} ${_REGEX_RS}
-  ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
+add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_REGEX_RS}
   ${CMAKE_SOURCE_DIR}/libs/libregex/src/lib.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp.rs
   ${CMAKE_SOURCE_DIR}/libs/libjs/src/text.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/units.rs)
 add_shared_lib(libfont ${CMAKE_SOURCE_DIR}/libs/libfont)
@@ -1025,31 +1022,7 @@ add_rust_user_program(httpstress)
 add_rust_user_program(lxediag)
 add_rust_user_program(axe)
 add_rust_user_program(axelaunch)
-if(ANYOS_ARCH STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-  find_program(AXE_CLANG clang)
-  find_program(AXE_LLD ld.lld)
-  if(AXE_CLANG AND AXE_LLD AND EXISTS "/usr/include/x86_64-linux-gnu")
-    set(AXE_SOURCE "${CMAKE_SOURCE_DIR}/tests/axe")
-    set(AXE_OUTPUT "${CMAKE_BINARY_DIR}/axe-runtime")
-    set(AXE_ROOT "${SYSROOT_DIR}/System/axe/system")
-    set(AXE_ACTIVITY "${AXE_ROOT}/bin/activity")
-    set(AXE_ORBIT "${AXE_ROOT}/app/Orbit/Orbit.apk")
-    add_custom_command(
-      OUTPUT ${AXE_ACTIVITY} ${AXE_ORBIT}
-      COMMAND sh ${AXE_SOURCE}/build.sh ${AXE_OUTPUT}
-      COMMAND ${CMAKE_COMMAND} -E make_directory ${AXE_ROOT}/bin ${AXE_ROOT}/app/Orbit
-      COMMAND ${CMAKE_COMMAND} -E copy ${AXE_OUTPUT}/activity ${AXE_ACTIVITY}
-      COMMAND ${CMAKE_COMMAND} -E copy ${AXE_OUTPUT}/Orbit.apk ${AXE_ORBIT}
-      DEPENDS ${AXE_SOURCE}/build.sh ${AXE_SOURCE}/activity.c ${AXE_SOURCE}/linker.h ${AXE_SOURCE}/looper.h
-              ${AXE_SOURCE}/ndk.h ${AXE_SOURCE}/orbit.c ${AXE_SOURCE}/package.py
-              ${AXE_SOURCE}/AndroidManifest.xml
-      COMMENT "Building experimental AXE NativeActivity and Orbit system APK"
-      VERBATIM
-    )
-    list(APPEND RUST_USER_BINS ${AXE_ACTIVITY} ${AXE_ORBIT})
-    include("${CMAKE_SOURCE_DIR}/cmake/AXE.cmake")
-  endif()
-endif()
+include("${CMAKE_SOURCE_DIR}/cmake/Android.cmake")
 add_rust_user_program(vfsstress)
 add_rust_user_program(kstress)
 add_rust_user_program(play)
@@ -1625,8 +1598,6 @@ add_custom_command(
     ${DESKTOPD_SRC_DIR}/Cargo.toml
     ${DESKTOPD_SRC_DIR}/build.rs
     ${DESKTOPD_SOURCES}
-    ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
-    ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/transfers.rs
     ${STDLIB_DEPS}
   DEPFILE "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/desktopd.d"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -1697,6 +1668,7 @@ set(DOCK_SRC_DIR ${CMAKE_SOURCE_DIR}/system/compositor/dock)
 file(GLOB_RECURSE DOCK_RS CONFIGURE_DEPENDS
   "${DOCK_SRC_DIR}/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libdesktop/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libpixel/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libanyui_client/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libconf_schema/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/librender/src/*.rs"

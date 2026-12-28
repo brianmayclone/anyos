@@ -135,9 +135,16 @@ millisecond.
   or end while a thread waits. It is part of `run.py`.
 - `tests/compat/windows_speed.c`: how long single calls take. Turn the detailed
   kernel log off for it, the log takes longer than most calls.
-- `tests/compat/windows_loop_wakes.c`: a sleeping message loop gets a timer, a
-  repaint, a message and an event from another thread. It prints how long each
-  took and ends with 0 if none was lost or early.
+- `tests/compat/windows_loop_wakes.c` measures a 20 ms timer, repaints of a
+  window and its child, a posted message and an event. The sender reads the
+  requested action once per round. Previously, a fast receiver could advance
+  to the event test before the sender returned from posting the last message,
+  leaving an extra event for the timeout check.
+  On 28 December 2026, freshly built `loopwakes32.exe` and `loopwakes64.exe`
+  each passed five runs in a 4 GiB x86-64 VM on anyOS 0.6.7943
+  (`8631fdf9954d`). Each run reported all five measurements over 25 rounds
+  each, checked both timeouts and exited with 0. This checks the test program
+  itself ([#2354](https://github.com/brianmayclone/anyos/issues/2354)).
 - `tests/compat/windows_desktop_restart.c`: threads that wait in `GetMessage`,
   `MsgWaitForMultipleObjects` and `SendMessage` while somebody ends the desktop,
   the second `compositor` in the output of `ps vax`. Afterwards the login screen

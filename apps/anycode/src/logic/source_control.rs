@@ -126,7 +126,7 @@ pub fn compare_versions(file: &ChangedFile, in_file: bool, labels: [String; 2]) 
         return say_own_repository();
     }
     let s = app();
-    let folder = s.config.temp_dir.trim_end_matches('/');
+    let Some(folder) = super::temp_folder::ask() else { return };
     let mut wanted = Vec::new();
     let mut version = |id: &str| {
         let short = id.get(..7).unwrap_or("none");

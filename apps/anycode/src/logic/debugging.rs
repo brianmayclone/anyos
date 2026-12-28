@@ -422,6 +422,8 @@ pub fn begin_remote(name: &str, plain: bool) -> u32 {
     s.debug.session = Some(Debugger::of_extension(s.debug.runs, name, plain));
     s.debug.timer = ui::set_timer(TICK, poll);
     s.output.show_debug_console();
+    // See the start of the extension host.
+    note(t("Servers of this program can only be reached from this computer."));
     commands::switch_sidebar_view(3);
     status(t("Starting the program"));
     refresh();

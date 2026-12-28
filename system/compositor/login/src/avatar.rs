@@ -2,8 +2,7 @@
 //! reopens the configured image or recalculates its anti-aliased edges.
 use super::{read_avatar_path, ui, String, Vec};
 
-#[path = "../../../../libs/librender/src/coverage.rs"]
-mod coverage;
+use libpixel::coverage;
 
 pub const PAD: i32 = 12;
 

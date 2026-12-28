@@ -335,8 +335,13 @@ static int run(void) {
     }
     if (seen != 9)
         return 77;
+    // The unwinder keeps out of the last part of the caller's buffer, where
+    // programs made with Free Pascal already have a return address.
+    scratch.tail[512] = scratch.tail[975] = 0x5a;
     if (invoke_registered() != 89 || stage != 3 || *__current_exception())
         return 87;
+    if (scratch.tail[512] != 0x5a || scratch.tail[975] != 0x5a)
+        return 99;
     consolidate = 1;
     if (invoke_registered() != 89 || stage != 4 || *__current_exception())
         return 88;

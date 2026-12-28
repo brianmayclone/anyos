@@ -116,6 +116,8 @@ pub(crate) fn handle_nav_done(
     log_tab_load_state(tab_idx, "begin_parse");
     st.tabs[tab_idx].webview.set_base_background(0xFFFF_FFFF);
     st.tabs[tab_idx].webview.set_html_dom_only(&body_text);
+    let tab = &mut st.tabs[tab_idx];
+    tab.context.attach(tab.webview.js_runtime(), &url_str, &response.headers);
     if st.config.js_enabled && matches!(base_url.scheme.as_str(), "http" | "https") {
         st.tabs[tab_idx].webview.enable_html_clicks(&response.headers);
     }

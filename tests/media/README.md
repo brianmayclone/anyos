@@ -54,8 +54,9 @@ receive frames. A microphone grant cannot authorize a camera.
 
 1. `anyos_std::camera::available()` tells whether there is a camera, and its
    size, without asking or opening it. Call `camera::request()` once. The trusted desktop monitor
-   names the requesting thread and displays its ID. It offers **Allow
-   once** and **Deny**. The first compatible camera is selected.
+   names the file of the program that asks, with its folder if
+   administrators have not installed it. It offers **Allow once** and
+   **Deny**. The first compatible camera is selected.
 2. Poll `camera::mode()` with a short sleep between calls until
    `Ok(Some(mode))`. The monitor must confirm its green camera indicator
    before the first transfer. Allocate at least `mode.frame_capacity` bytes.

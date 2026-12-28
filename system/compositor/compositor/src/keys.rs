@@ -1,9 +1,9 @@
 //! Keyboard scancode → key code translation.
 //!
 //! Converts raw PS/2 scancodes from the kernel's `input_poll()` into the
-//! `KEY_*` constants that userspace apps (uisys_client) expect.
+//! `KEY_*` constants that programs expect.
 
-// ── Key Codes (must match uisys_client/src/types.rs) ─────────────────────────
+// ── Key Codes (must match libanyui/src/control.rs) ──────────────────────────
 
 pub const KEY_ENTER: u32 = 0x100;
 pub const KEY_BACKSPACE: u32 = 0x101;

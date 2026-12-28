@@ -34,10 +34,8 @@ fn processor_temp(raw: u32, target: u32) -> Option<i32> {
     Some(temp * 10)
 }
 
-#[cfg(target_os = "none")]
 pub use native::*;
 
-#[cfg(target_os = "none")]
 mod native {
     use super::*;
     use crate::arch::x86::pad_host::DeviceMapping;

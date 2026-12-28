@@ -176,8 +176,7 @@ pub fn tint(base: u32) -> u32 {
 
 // A flat, shadow-free selection. Reusing the renderer’s edge coverage
 // keeps the corners smooth when the scale is fractional.
-#[path = "../../../libs/librender/src/coverage.rs"]
-mod coverage;
+use libpixel::coverage;
 
 fn selection() -> ui::ImageView {
     let logical_w = SIDE - 28;

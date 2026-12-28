@@ -105,13 +105,10 @@ struct Location {
 mod columns;
 mod selection;
 mod copying;
-mod volumes;
-#[path = "../../../daemons/desktopd/src/label.rs"]
-#[allow(dead_code)]
-mod label;
+use libdesktop::label;
+use libfiles::{transfers, volumes};
 mod unc;
 mod network;
-mod transfers;
 use volumes::{Volume, discover_volumes};
 
 fn load_locations() -> Vec<Location> {
@@ -505,7 +502,7 @@ fn get_trash_dir() -> String {
             let len = anyos_std::process::getusername(anyos_std::process::getuid(), &mut buf);
             match buf.get(..len as usize).and_then(|name| core::str::from_utf8(name).ok()) {
                 Some(name) if !name.is_empty() => anyos_std::format!("/Users/{}/.Trash", name),
-                _ => String::from("/tmp/.Trash"),
+                _ => anyos_std::user_dirs::private_temp().map_or_else(|| String::from("/.Trash"), |dir| dir + "/.Trash"),
             }
         }
     };
@@ -3201,12 +3198,10 @@ fn main() {
             if ke.keycode == ui::KEY_ESCAPE { end_edit(); app().grid.focus(); }
             return;
         }
-        // Escape: close rename panel or quit
+        // Escape ends renaming. It never closes the window.
         if ke.keycode == ui::KEY_ESCAPE {
             if app().rename_active {
                 close_rename();
-            } else {
-                copying::leave();
             }
             return;
         }

@@ -131,6 +131,8 @@ impl ExFatFs {
     /// Free what no entry on the medium refers to any more.
     pub(super) fn release_freed(&mut self) {
         let disk = self.device_id as u8;
+        // First, because they can lie in a folder that is freed below.
+        self.clear_rests();
         while self.freed.front().is_some_and(|freed| passes::durable(disk, freed.pass)) {
             let Some(freed) = self.freed.pop_front() else { return };
             let mut cleared = 0;
@@ -151,14 +153,14 @@ impl ExFatFs {
     }
 
     pub(crate) fn has_freed(&self) -> bool {
-        !self.freed.is_empty()
+        !self.freed.is_empty() || !self.rests.is_empty()
     }
 
     /// Flush until deleted files give their clusters back. False if there are
     /// none, or if the disk fails.
     pub(crate) fn make_room(&mut self) -> bool {
         let before = self.freed.len();
-        if before == 0 {
+        if !self.has_freed() {
             return false;
         }
         let disk = self.device_id as u8;

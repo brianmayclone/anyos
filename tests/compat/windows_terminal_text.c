@@ -15,6 +15,11 @@ API(Handle) CreatePalette(const void *);
 API(Handle) SelectObject(Handle, Handle);
 API(Handle) CreateFontA(int, int, int, int, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, const char *);
 API(Handle) CreateFileW(const wchar_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
+typedef struct { unsigned width, height; Point origin; int16_t dx, dy; } GlyphMetrics;
+API(unsigned) GetGlyphOutlineW(Handle, unsigned, unsigned, GlyphMetrics *, unsigned, void *, const int *);
+API(int) GetCharWidthI(Handle, unsigned, unsigned, const uint16_t *, int *);
+API(int) GetCharABCWidthsI(Handle, unsigned, unsigned, const uint16_t *, int (*)[3]);
+API(int) GetTextExtentPointI(Handle, const uint16_t *, int, Point *);
 API(int) GetCharWidthA(Handle, unsigned, unsigned, int *);
 API(int) GetCharABCWidthsFloatA(Handle, unsigned, unsigned, Abc *);
 API(int) GetTextExtentExPointA(Handle, const char *, int, int, int *, int *, Point *);
@@ -33,6 +38,21 @@ __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
 int _fltused;
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 
+static void check_outline(Handle dc) {
+    const int identity[] = {65536, 0, 0, 65536};
+    const wchar_t text[] = L"iW";
+    uint16_t ids[2];
+    int advances[2];
+    CHECK(GetGlyphIndicesW(dc, text, 2, ids, 1) == 2 && GetCharWidthI(dc, 0, 2, ids, advances));
+    for (int i = 0; i < 2; ++i) {
+        GlyphMetrics m;
+        CHECK(GetGlyphOutlineW(dc, text[i], 0, &m, 0, NULL, identity) == 0);
+        CHECK(m.dx == advances[i] && !m.dy);
+        CHECK(GetGlyphOutlineW(dc, ids[i], 0x80, &m, 0, NULL, identity) == 0);
+        CHECK(m.dx == advances[i] && !m.dy);
+    }
+}
+
 void mainCRTStartup(void) {
     int width[95], fit = -1, extents[5];
     static Abc abc[95];
@@ -42,6 +62,19 @@ void mainCRTStartup(void) {
     SelectObject(dc, bitmap);
     SelectObject(dc, CreateFontA(16, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 1, "Courier New"));
     CHECK(GetCharWidthA(dc, ' ', '~', width) && width['i' - ' '] > 0 && width['i' - ' '] == width['W' - ' ']);
+    check_outline(dc);
+    // A glyph run must advance by the same cells as the original characters.
+    uint16_t ids[2];
+    int indexed[2], bounds[2][3];
+    CHECK(GetGlyphIndicesW(dc, L"iW", 2, ids, 1) == 2 && ids[0] != ids[1]);
+    CHECK(GetCharWidthI(dc, 0, 2, ids, indexed));
+    CHECK(indexed[0] == width['i' - ' '] && indexed[1] == indexed[0]);
+    CHECK(GetCharABCWidthsI(dc, 0, 2, ids, bounds));
+    for (int i = 0; i < 2; ++i)
+        CHECK(bounds[i][0] + bounds[i][1] + bounds[i][2] == indexed[i]);
+    CHECK(GetTextExtentPointI(dc, ids, 2, &part) && part.x == 2 * indexed[0]);
+    ids[1] = 0xffff;
+    CHECK(!GetCharABCWidthsI(dc, 0, 2, ids, bounds));
     CHECK(GetCharABCWidthsFloatA(dc, ' ', '~', abc));
     for (int i = 0; i < 95; ++i) {
         float sum = abc[i].left + abc[i].width + abc[i].right;
@@ -64,6 +97,15 @@ void mainCRTStartup(void) {
     CHECK(text[4] == 'o' && order[3] == 3 && !caret[0] && caret[1] == dx[0]);
     CHECK(GetGlyphIndicesW(dc, L"Hallo", 5, same, 0) == 5);
     for (int i = 0; i < 5; ++i) CHECK(glyphs[i] == same[i]);
+
+    CHECK(SelectObject(dc, CreateFontA(16, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, "Inter")));
+    CHECK(GetGlyphIndicesW(dc, L"iW", 2, ids, 1) == 2);
+    CHECK(GetCharWidthI(dc, 0, 2, ids, indexed) && indexed[0] > 0 && indexed[0] < indexed[1]);
+
+    check_outline(dc);
+    // GGO_METRICS above the display size limit skips the bitmap.
+    CHECK(SelectObject(dc, CreateFontA(-500, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 1, "Courier New")));
+    check_outline(dc);
 
     static const struct { uint16_t version, count; unsigned color[4]; } start = {0x300, 4, {1, 2, 3, 4}};
     static const unsigned change[] = {7, 8, 9};

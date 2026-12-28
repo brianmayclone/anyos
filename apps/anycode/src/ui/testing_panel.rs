@@ -294,7 +294,7 @@ impl TestingPanel {
         let Some(Row::Test(at)) = self.chosen() else { return };
         let Some(values) = s.testing.tests.case(at).and_then(|c| c.compared()) else { return };
         let labels = if values.expected { ["Expected", "Actual"] } else { ["Left", "Right"] };
-        let folder = s.config.temp_dir.trim_end_matches('/');
+        let Some(folder) = crate::logic::temp_folder::ask() else { return };
         let files = labels.map(|l| format!("{folder}/{l}.txt"));
         if write_file(&files[0], values.left.as_bytes()) && write_file(&files[1], values.right.as_bytes()) {
             show_difference(&files[0], &files[1], labels.map(t));

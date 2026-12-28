@@ -11,6 +11,7 @@ DISPATCH_IMPORT void GetSystemTimeAsFileTime(uint64_t *);
 float strtof(const char *, char **);
 size_t mbstowcs(u16 *, const char *, size_t);
 char *getenv(const char *);
+void *malloc(size_t);
 u16 *_wgetenv(const u16 *);
 int _access(const char *, int);
 int _waccess(const u16 *, int);
@@ -36,6 +37,22 @@ EXPORT int getenv_s(size_t *need, char *out, size_t size, const char *name) {
     if (!size) return 0;
     if (n > size) return *_errno() = 34;
     for (size_t i = 0; i < n; ++i) out[i] = value[i];
+    return 0;
+}
+// A variable that does not exist is no error, but gives no text.
+EXPORT int _dupenv_s(char **out, size_t *size, const char *name) {
+    if (size) *size = 0;
+    if (out) *out = NULL;
+    if (!out || !name) return *_errno() = 22;
+    const char *value = getenv(name);
+    if (!value) return 0;
+    size_t n = 0;
+    while (value[n++]) {}
+    char *copy = malloc(n);
+    if (!copy) return *_errno() = 12;
+    for (size_t i = 0; i < n; ++i) copy[i] = value[i];
+    *out = copy;
+    if (size) *size = n;
     return 0;
 }
 EXPORT int _wgetenv_s(size_t *need, u16 *out, size_t size, const u16 *name) {

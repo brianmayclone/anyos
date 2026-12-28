@@ -28,7 +28,7 @@ pub fn sandbox(s: &mut GameState) -> Demo {
     let up = s.sim.world.top(x, z + 12).max(y);
     s.player.move_to(x as f32 + 0.5, up as f32 + 1.0, z as f32 + 12.5);
     (s.player.yaw, s.player.pitch) = (0.0, 0.12);
-    Demo::of(Scene::Sandbox)
+    Demo::of(Scene::steps(act))
 }
 
 pub fn act(s: &mut GameState, second: u32) {

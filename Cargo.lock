@@ -599,6 +599,7 @@ dependencies = [
  "libcompositor_client",
  "libfont_client",
  "libkeyring",
+ "libpixel",
  "librender_client",
  "libtraypanel",
 ]
@@ -839,6 +840,7 @@ dependencies = [
  "libfont_client",
  "libgpu",
  "libimage_client",
+ "libpixel",
  "librender_client",
  "libsvg_client",
 ]
@@ -1519,6 +1521,8 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf_schema",
+ "libdesktop",
+ "libfiles",
  "libopen",
  "zeroize",
 ]
@@ -1842,6 +1846,7 @@ dependencies = [
  "libconf_schema",
  "libimage_client",
  "libinstall",
+ "libupdate",
 ]
 
 [[package]]
@@ -1891,8 +1896,10 @@ dependencies = [
  "libanyui_client",
  "libgpu",
  "libini_client",
+ "libpixel",
  "libsvg_client",
  "libtls",
+ "libupdate",
  "libvolume",
  "libzip_client",
 ]
@@ -1977,6 +1984,7 @@ name = "kstress"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libmachine",
 ]
 
 [[package]]
@@ -2020,8 +2028,10 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libdesktop",
  "libfont_client",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -2116,7 +2126,7 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libinf",
- "libtls",
+ "libwindrivers",
 ]
 
 [[package]]
@@ -2148,6 +2158,13 @@ dependencies = [
  "anyos_std",
  "libhttp_client",
  "libtls",
+]
+
+[[package]]
+name = "libfiles"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]
@@ -2391,6 +2408,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpixel"
+version = "0.1.0"
+
+[[package]]
 name = "libprep"
 version = "0.1.0"
 dependencies = [
@@ -2399,6 +2420,7 @@ dependencies = [
  "libhttp_client",
  "libinf",
  "libtls",
+ "libwindrivers",
  "serde_json",
 ]
 
@@ -2525,7 +2547,16 @@ dependencies = [
  "anyos_std",
  "libcompositor_client",
  "libfont_client",
+ "libpixel",
  "librender_client",
+]
+
+[[package]]
+name = "libupdate"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libtls",
 ]
 
 [[package]]
@@ -2596,6 +2627,7 @@ dependencies = [
  "libgpu",
  "libjs",
  "libmailcrypt",
+ "libpixel",
  "libpublicsuffix",
  "libstd",
  "libtls",
@@ -2620,6 +2652,14 @@ dependencies = [
  "ccm",
  "wpa_core",
  "zeroize",
+]
+
+[[package]]
+name = "libwindrivers"
+version = "0.1.0"
+dependencies = [
+ "libinf",
+ "libtls",
 ]
 
 [[package]]
@@ -2706,6 +2746,7 @@ dependencies = [
  "libconf",
  "libconf_schema",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -2728,6 +2769,7 @@ name = "lxed"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libaxe",
  "liblxecore",
  "libsvc",
 ]
@@ -2935,6 +2977,7 @@ dependencies = [
  "libcompositor_client",
  "libfont_client",
  "libkeyring",
+ "libpixel",
  "librender_client",
  "libtraypanel",
 ]
@@ -3007,6 +3050,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -3637,6 +3681,7 @@ dependencies = [
  "libimage_client",
  "libkeyring",
  "libopen",
+ "libpixel",
  "libtls",
 ]
 
@@ -3864,6 +3909,7 @@ dependencies = [
  "libconf_schema",
  "libfont_client",
  "libimage_client",
+ "libpixel",
  "libpublicsuffix",
  "libsvg_client",
  "libtls",
@@ -3943,6 +3989,8 @@ dependencies = [
  "libhttp_client",
  "libinf",
  "libtls",
+ "libupdate",
+ "libwindrivers",
 ]
 
 [[package]]
@@ -3971,6 +4019,7 @@ dependencies = [
  "libconf_schema",
  "libgpu",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]

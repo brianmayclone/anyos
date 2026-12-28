@@ -1,6 +1,6 @@
 //! Wheat below glass while snow lies outside, then a round with the mail.
 
-use super::errands::look;
+use super::camera::look;
 use super::{wolves, Demo, Scene};
 use crate::block::*;
 use crate::math::*;
@@ -17,7 +17,7 @@ const MAIL: u32 = 26;
 
 pub fn glasshouse(s: &mut GameState) -> Demo {
     let mut demo = wolves::wolves(s, 0);
-    demo.scene = Scene::Glasshouse;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         c.pinned = Some(125);
     }

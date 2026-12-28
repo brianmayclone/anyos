@@ -50,7 +50,12 @@ def main():
                      help="so many pictures right after the start; they slow the guest down, so do not measure then")
     cli.add_argument("--menus", action="store_true", help="also show pause, settings and the start page")
     cli.add_argument("--app", help="only open this program and take a picture, to check other users of libgl")
-    cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
+    launch = cli.add_mutually_exclusive_group()
+    launch.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
+    launch.add_argument("--check-scene-order", action="store_true",
+                        help="check that --prints sets up before --train and the train runs (requires scenes)")
+    launch.add_argument("--check-line", action="store_true",
+                        help="check the railway tour without an explicit land generator (requires scenes)")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
                      help="press keys, comma separated with an optional time in ms, then take a picture; "
                           "click and rclick are the buttons of the mouse, click:X:Y elsewhere, hold MS digs, wait MS waits")
@@ -58,6 +63,13 @@ def main():
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     cli.add_argument("--vulkan", action="store_true", help="offer Vulkan to the guest (Venus), needs --host-gpu")
     args = cli.parse_args()
+    if args.app and (args.check_line or args.check_scene_order):
+        cli.error("scene checks require Forger and cannot be combined with --app")
+    if args.check_line:
+        args.options = "--showcase --fps-log --line --hour=10"
+    if args.check_scene_order:
+        # Setup order is fixed even when the arguments are reversed.
+        args.options = "--showcase --fps-log --train --prints"
     if args.vulkan and not args.host_gpu:
         cli.error("--vulkan needs --host-gpu")
     args.venus = args.vulkan
@@ -147,6 +159,7 @@ def main():
             try:
                 # A busy host sometimes doubles a key. Then type again.
                 for _ in range(3):
+                    launch_offset = guest.log.stat().st_size
                     guest.enter("/Applications/Forger.app " + args.options)
                     for i in range(args.loading):
                         picture(f"loading{i}")
@@ -172,6 +185,19 @@ def main():
                 rates = [int(f[0]) for f in found]
                 print(name, "median fps", median(rates), rates, "hw", found[-1][1].decode(),
                       found[-1][3].decode(), flush=True)
+            if args.check_line or args.check_scene_order:
+                log = guest.log.read_bytes()[launch_offset:]
+            if args.check_line:
+                line = re.search(rb"forger: line from .*?, (\d+) trains, (\d+) views", log)
+                check(line and int(line[1]) > 0 and int(line[2]) >= 3,
+                      "the railway tour needs a station, a train and at least three views")
+            if args.check_scene_order:
+                prints = log.find(b"[forger/prints] walks at ")
+                check(prints >= 0, "missing --prints setup, check the scenes feature")
+                vehicles = log.find(b"forger: vehicle ")
+                check(vehicles > prints, "expected --train setup after --prints")
+                check(re.search(rb"forger: second [0-9]+ engine at -?[0-9]+ ", log[vehicles:]),
+                      "the train scene did not control playback")
             press()
             if args.menus:
                 # The keyboard reaches everything: tab moves on, space presses.

@@ -37,7 +37,7 @@ mod tracking;
 mod grouping;
 #[path = "../system/compositor/dock/src/fan_layout.rs"]
 mod fan_layout;
-#[path = "../system/daemons/desktopd/src/label.rs"]
+#[path = "../libs/libdesktop/src/label.rs"]
 mod label;
 #[path = "../system/compositor/dock/src/caption.rs"]
 mod caption;
@@ -120,8 +120,7 @@ fn the_dock_receives_titles_and_pictures_in_the_order_it_asked() {
     assert!(got[2].title.is_empty() && got[2].pixels.is_empty());
 }
 
-#[path = "../libs/librender/src/sampling.rs"]
-mod sampling;
+use libpixel::sampling;
 
 #[test]
 fn dock_entries_follow_programs_that_were_replaced() {

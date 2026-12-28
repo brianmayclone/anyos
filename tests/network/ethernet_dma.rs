@@ -10,6 +10,10 @@ use std::sync::{Mutex, MutexGuard};
 pub mod address;
 #[path = "../../kernel/src/drivers/network/dma.rs"]
 mod dma;
+#[path = "../../drivers/network/bus.rs"]
+mod bus;
+#[path = "../../drivers/network/pcie.rs"]
+mod pcie;
 #[path = "../../drivers/network/igc.rs"]
 mod igc;
 #[path = "../../kernel/src/net/primary_rx.rs"]
@@ -19,7 +23,7 @@ mod rtl_ring;
 
 #[macro_export]
 macro_rules! serial_println {
-    ($($arg:tt)*) => { let _ = format_args!($($arg)*); };
+    ($($arg:tt)*) => {{ let _ = format_args!($($arg)*); }};
 }
 
 mod sync {
@@ -92,6 +96,11 @@ mod arch {
     pub mod x86 {
         pub mod pit {
             pub fn delay_ms(_: u32) {}
+            /// Each question takes a millisecond.
+            pub fn elapsed_100ns() -> u64 {
+                static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                NOW.fetch_add(10_000, std::sync::atomic::Ordering::Relaxed)
+            }
         }
         pub mod apic {
             pub fn is_initialized() -> bool {
@@ -118,17 +127,27 @@ mod drivers {
         pub trait Driver {}
     }
     pub mod pci {
+        #[derive(Clone)]
         pub struct PciDevice {
             pub bus: u8,
             pub device: u8,
             pub function: u8,
             pub bars: [u32; 6],
             pub interrupt_line: u8,
+            pub device_id: u16,
         }
         pub fn pci_config_read32(_: u8, _: u8, _: u8, _: u8) -> u32 {
             0
         }
         pub fn pci_config_write32(_: u8, _: u8, _: u8, _: u8, _: u32) {}
+    }
+    /// This computer has no messages, so the line is used.
+    pub mod pci_msi {
+        pub fn enable_msi(_: &super::pci::PciDevice) -> Option<u8> {
+            None
+        }
+        pub fn disable_msi(_: &super::pci::PciDevice, _: u8) {}
+        pub fn register_msi_handler(_: u8, _: fn(u8)) {}
     }
     pub mod network {
         pub fn refresh_primary_identity() {}
@@ -178,6 +197,7 @@ const PCI: drivers::pci::PciDevice = drivers::pci::PciDevice {
     function: 0,
     bars: [0x1000, 0x2000, 0x3000, 0, 0, 0],
     interrupt_line: 11,
+    device_id: 0x1533,
 };
 
 #[test]
@@ -214,89 +234,67 @@ fn cpu(address: u64) -> *mut u8 {
 #[test]
 fn mapped_rings_work_in_irqs_and_polling_across_wraparound() {
     let _bus = BUS.lock().unwrap();
-    type Init = fn(&drivers::pci::PciDevice) -> bool;
-    for (probe, intel) in [
-        (igc::init_and_register as Init, true),
-    ] {
-        let start = PAGES.lock().unwrap().len();
-        *LIMIT.lock().unwrap() = start + 410;
-        assert!(!probe(&PCI));
-        *LIMIT.lock().unwrap() = usize::MAX;
-        assert!(PAGES.lock().unwrap()[start..].iter().all(Option::is_none));
-        // MMIO storage lives as long as the driver singleton.
-        let registers = Box::leak(vec![0u32; 32768].into_boxed_slice());
-        registers[0x5400 / 4] = 0x12345678;
-        *MMIO.lock().unwrap() = registers.as_mut_ptr() as usize;
-        assert!(probe(&PCI));
-        assert!(
-            !probe(&PCI),
-            "duplicate probe must not replace armed DMA rings"
-        );
-        let base =
-            |offset: usize| registers[offset / 4] as u64 | (registers[offset / 4 + 1] as u64) << 32;
-        let rx = cpu(base(if intel { 0x2800 } else { 0xe4 }));
-        let tx = cpu(base(if intel { 0x3800 } else { 0x20 }));
-        let irq = IRQ.lock().unwrap().unwrap();
-        let address_offset = if intel { 0 } else { 8 };
-        if intel {
-            registers[0xc0 / 4] = 1 << 7;
-        } else {
-            registers[0x3c / 4] |= 1 << 16;
-        }
+    let probe = |p: &drivers::pci::PciDevice| {
+        let _ = igc::probe(p);
+        driver().is_some()
+    };
+    let start = PAGES.lock().unwrap().len();
+    *LIMIT.lock().unwrap() = start + 410;
+    assert!(!probe(&PCI));
+    *LIMIT.lock().unwrap() = usize::MAX;
+    assert!(PAGES.lock().unwrap()[start..].iter().all(Option::is_none));
+    // MMIO storage lives as long as the driver singleton.
+    let registers = Box::leak(vec![0u32; 32768].into_boxed_slice());
+    registers[0x5400 / 4] = 0x12345678;
+    registers[0x10 / 4] = 1 << 9;
+    *MMIO.lock().unwrap() = registers.as_mut_ptr() as usize;
+    assert!(probe(&PCI));
+    let armed = PAGES.lock().unwrap().len();
+    let _ = igc::probe(&PCI);
+    assert_eq!(PAGES.lock().unwrap().len(), armed, "duplicate probe must not replace armed DMA rings");
+    let base = |offset: usize| registers[offset / 4] as u64 | (registers[offset / 4 + 1] as u64) << 32;
+    let (rx, tx) = (cpu(base(0x2800)), cpu(base(0x3800)));
+    let irq = IRQ.lock().unwrap().unwrap();
+    registers[0x1500 / 4] = 1 << 7;
 
-        for seq in 0..258usize {
-            let index = seq % 256;
-            let data = [seq as u8; 64];
-            unsafe {
-                let desc = tx.add(index * 16);
-                let buf = cpu(desc.add(address_offset).cast::<u64>().read());
-                if seq >= 256 {
-                    assert!(!driver().as_mut().unwrap().transmit(&data));
-                    if intel {
-                        desc.add(12).write(1);
-                    } else {
-                        desc.cast::<u32>().write(0);
-                    }
-                }
-                assert!(driver().as_mut().unwrap().transmit(&data));
-                assert_eq!(std::slice::from_raw_parts(buf, 64), data);
-                let desc = rx.add(index * 16);
-                let buf = cpu(desc.add(address_offset).cast::<u64>().read());
-                buf.copy_from_nonoverlapping(data.as_ptr(), data.len());
-                let len = if seq == 7 { 2049u16 } else { 64 };
-                if intel {
-                    desc.add(8).cast::<u16>().write(len);
-                    desc.add(12).write(3);
-                } else {
-                    assert_ne!(desc.cast::<u32>().read() & (1 << 31), 0);
-                    desc.cast::<u32>().write(len as u32);
-                }
-                if seq == 0 {
-                    let detached = driver().take();
-                    irq(11);
-                    assert!(RECEIVED.lock().unwrap().is_empty());
-                    *driver() = detached;
-                }
-                if seq % 2 == 0 {
-                    net::poll_primary_rx();
-                } else {
-                    irq(11)
-                }
-                if intel {
-                    assert_eq!(registers[0x2818 / 4], index as u32);
-                    assert_eq!(desc.add(12).read(), 0);
-                } else {
-                    let opts = desc.cast::<u32>().read();
-                    assert_ne!(opts & (1 << 31), 0);
-                    assert_eq!(opts & (1 << 30) != 0, index == 255);
-                }
+    for seq in 0..258usize {
+        let index = seq % 256;
+        let data = [seq as u8; 64];
+        unsafe {
+            let desc = tx.add(index * 16);
+            if seq >= 256 {
+                assert!(!driver().as_mut().unwrap().transmit(&data));
+                desc.add(12).cast::<u32>().write(1);
             }
-            let packets = std::mem::take(&mut *RECEIVED.lock().unwrap());
-            if seq == 7 {
-                assert!(packets.is_empty())
+            assert!(driver().as_mut().unwrap().transmit(&data));
+            let buf = cpu(desc.cast::<u64>().read());
+            assert_eq!(std::slice::from_raw_parts(buf, 64), data);
+            assert_eq!(desc.add(8).cast::<[u32; 2]>().read(), [0x2b30_0040, 64 << 14]);
+            let desc = rx.add(index * 16);
+            let address = desc.cast::<u64>().read();
+            cpu(address).copy_from_nonoverlapping(data.as_ptr(), data.len());
+            let len = if seq == 7 { 2049u32 } else { 64 };
+            // The report replaces the address.
+            desc.cast::<[u32; 4]>().write([0x1234, 0x5678, 3, len]);
+            if seq == 0 {
+                let detached = driver().take();
+                irq(11);
+                assert!(RECEIVED.lock().unwrap().is_empty());
+                *driver() = detached;
+            }
+            if seq % 2 == 0 {
+                net::poll_primary_rx();
             } else {
-                assert_eq!(packets, [data])
+                irq(11)
             }
+            assert_eq!(registers[0x2818 / 4], index as u32);
+            assert_eq!((desc.cast::<u64>().read(), desc.add(8).cast::<u64>().read()), (address, 0));
+        }
+        let packets = std::mem::take(&mut *RECEIVED.lock().unwrap());
+        if seq == 7 {
+            assert!(packets.is_empty())
+        } else {
+            assert_eq!(packets, [data])
         }
     }
 }

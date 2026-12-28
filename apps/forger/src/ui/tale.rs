@@ -182,19 +182,24 @@ fn place(s: &GameState, stop: i32) -> String {
     lines.called([x, z]).unwrap_or_default()
 }
 
-/// The open tasks in the upper right corner.
-pub fn tasks(s: &GameState) {
-    let Some(c) = s.campaign.as_ref() else { return };
-    const WIDE: i32 = 252;
+const WIDE: i32 = 252;
+
+pub(super) fn task_left(width: i32) -> i32 {
+    width - WIDE - 14
+}
+
+/// Draw open tasks and return the lower edge for messages below them.
+pub fn tasks(s: &GameState) -> i32 {
+    let Some(c) = s.campaign.as_ref() else { return 0 };
     let open: Vec<&Task> = c.story.open().collect();
     let kept = c.pinned.and_then(|n| open.iter().position(|t| t.number == n)).unwrap_or(0);
-    let Some(first) = open.get(kept) else { return };
+    let Some(first) = open.get(kept) else { return 0 };
     let p = Painter::new(&s.canvas);
     let hint = wrap(t(first.hint), 12, WIDE - 28);
     let shown = rows(&c.story, first, None);
     let more: Vec<&&Task> = open.iter().filter(|t| t.number != first.number).take(3).collect();
     let h = 56 + (hint.len() + shown.len()) as i32 * 18 + if more.is_empty() { 0 } else { 10 + more.len() as i32 * 18 };
-    let (x, y) = (s.canvas_w as i32 - WIDE - 14, 14);
+    let (x, y) = (task_left(s.canvas_w as i32), 14);
     p.panel(x, y, WIDE, h, 10, 0xC0242B32, 0xCC171C21);
     p.text(x + 14, y + 9, 11, QUIET, t(CHAPTERS[first.chapter as usize - 1]));
     p.fill(x + 12, y + 28, 3, 13, 1, ACCENT);
@@ -213,6 +218,7 @@ pub fn tasks(s: &GameState) {
         p.text(x + 14, at, 12, QUIET, t(task.name));
         at += 18;
     }
+    y + h
 }
 
 /// Somebody's words, what they wait for, and the ways of a question. The

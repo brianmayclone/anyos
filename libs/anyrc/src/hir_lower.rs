@@ -74,7 +74,7 @@ impl<'a> LoweringContext<'a> {
         HirFnDef {
             def_id: self.alloc_def_id(),
             name: f.name,
-            generics: self.lower_generics(&f.generics),
+            generics: self.lower_generics_where(&f.generics, &f.where_clause),
             params: f.params.iter().map(|p| self.lower_param(p)).collect(),
             ret_ty: f.ret_ty.as_ref().map(|t| Box::new(self.lower_ty(t))),
             body: f.body.as_ref().map(|b| self.lower_block(b)),
@@ -292,6 +292,9 @@ impl<'a> LoweringContext<'a> {
                 ),
                 *span,
             ),
+            ast::Expr::MethodCall(inner, name, _, _, span) if self.interner.resolve(*name) == "?" => {
+                (HirExprKind::Try(Box::new(self.lower_expr(inner))), *span)
+            }
             ast::Expr::MethodCall(recv, name, tys, args, span) => (
                 HirExprKind::MethodCall(
                     Box::new(self.lower_expr(recv)),
@@ -700,7 +703,7 @@ impl<'a> LoweringContext<'a> {
                 *inc,
                 *span,
             ),
-            ast::Pattern::Path(p) => HirPattern::Path(self.lower_path(p)),
+            ast::Pattern::Path(p) => HirPattern::Path(self.alloc_hir_id(), self.lower_path(p)),
         }
     }
 
@@ -767,6 +770,23 @@ impl<'a> LoweringContext<'a> {
                 .collect(),
             span: g.span,
         }
+    }
+
+    /// `fn f<T>() where T: Bound` means the same as `fn f<T: Bound>()`.
+    fn lower_generics_where(&mut self, generics: &ast::Generics, rules: &ast::WhereClause) -> HirGenerics {
+        let mut lowered = self.lower_generics(generics);
+        for rule in &rules.predicates {
+            let ast::WherePredicate::Type(ast::Ty::Path(path), bounds, _) = rule else { continue };
+            let [segment] = path.segments.as_slice() else { continue };
+            for param in &mut lowered.params {
+                if let HirGenericParam::Type(name, own, ..) = param {
+                    if *name == segment.ident {
+                        own.extend(bounds.iter().map(|bound| self.lower_trait_bound(bound)));
+                    }
+                }
+            }
+        }
+        lowered
     }
 
     fn lower_trait_bound(&mut self, tb: &ast::TraitBound) -> HirTraitBound {

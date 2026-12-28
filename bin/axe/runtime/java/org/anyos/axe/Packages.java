@@ -90,7 +90,7 @@ final class Packages {
                 apk.lastModified(), apk.lastModified(), granted, android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
         info.applicationInfo = app;
         if (Partner.inside()) Partner.sign(info, pkg);  // They look for this on themselves too.
-        Services.add("android.content.pm.IPackageManager", new Manager());
+        Services.add("android.content.pm.IPackageManager", manager);
         Services.add("android.permission.IPermissionManager", new Permissions());
         load();
     }
@@ -136,13 +136,21 @@ final class Packages {
             String identity = apk.length() + ":" + apk.lastModified();
             if (app.splitSourceDirs != null) for (String part : app.splitSourceDirs) identity += ":" + new File(part).length();
             boolean extract = (app.flags & ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS) != 0;
+            // The question before an installation must not touch the files of the version that is installed.
+            if (System.getenv("AXE_DESCRIBE") != null) return;
             dir.mkdirs();
             if (!extract || (stamp.exists() && identity.equals(android.os.FileUtils.readTextFile(stamp, 0, null)))) return;
+            // If this ends half way, the next start begins again and removes what was left.
+            stamp.delete();
+            File[] left = dir.listFiles((d, name) -> name.startsWith("tmp."));
+            if (left != null) for (File f : left) f.delete();
             int status = NativeLibraryHelper.copyNativeBinaries(handle, dir, abis[abi]);
             if (status != PackageManager.INSTALL_SUCCEEDED) throw new IllegalStateException("native libraries " + status);
             android.os.FileUtils.stringToFile(stamp, identity);
         }
     }
+
+    private static final String WEBVIEW_FILE = "/product/app/webview/webview.apk";
 
     /** What this device has, with the version where one is defined. */
     private static final java.util.Map<String, Integer> features = new java.util.TreeMap<>();
@@ -151,9 +159,10 @@ final class Packages {
                 "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch",
                 "android.hardware.screen.portrait", "android.hardware.screen.landscape", "android.hardware.wifi",
                 "android.hardware.ethernet", "android.hardware.audio.output", "android.hardware.microphone", "android.hardware.ram.normal",
-                "android.hardware.type.pc", "android.software.webview", "android.software.input_methods",
+                "android.hardware.type.pc", "android.software.input_methods",
                 "android.software.activities_on_secondary_displays", "android.software.freeform_window_management"})
             features.put(n, 0);
+        if (new File(WEBVIEW_FILE).exists()) features.put("android.software.webview", 0);
         features.put("android.hardware.vulkan.version", 0x403000);
         features.put("android.hardware.vulkan.level", 1);
         features.put("android.hardware.vulkan.compute", 0);
@@ -339,7 +348,7 @@ final class Packages {
 
     /** The browser engine package, read when an app first asks for it. */
     static synchronized PackageInfo webview() {
-        File apk = new File("/product/app/webview/webview.apk");
+        File apk = new File(WEBVIEW_FILE);
         if (webview != null || !apk.exists()) return webview;
         try {
             PackageParser parser = new PackageParser();
@@ -413,6 +422,7 @@ final class Packages {
         return all.get(0).applicationInfo;
     }
 
+    static final Manager manager = new Manager();
     static final class Manager {
         private final Map<String, Object> cache = new ArrayMap<>();
 

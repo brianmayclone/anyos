@@ -3,7 +3,7 @@
 First look into the [compatibility list](../app-compatibility.md). It has two marks for
 each program: whether it can be installed, and whether a real task worked.
 
-## Linux (beta)
+## Linux (release candidate)
 
 - Easiest: the page **Debian** in the [App Store](App-Store.md).
 - Or double-click a download in Finder. anyOS asks first, then it installs a **.deb**
@@ -30,7 +30,7 @@ with Linux programs yet. [More about the clipboard](../lxe/cli.md#clipboard)
 Get programs only from their makers. You need your own license.
 [List](../app-compatibility.md#windows-apps) · [Guide](../wxe/README.md)
 
-## Android (alpha)
+## Android (beta)
 
 > **Android apps cannot be installed yet in the published versions of anyOS.** They lack
 > the Android system files. Only the game Orbit is included. The steps below work only with an image that
@@ -42,7 +42,7 @@ Get programs only from their makers. You need your own license.
 Programs that need Google services may not work.
 [List](../app-compatibility.md#android-apps) · [Guide](../axe/README.md)
 
-## macOS (alpha)
+## macOS (beta)
 
 - Easiest: the page **macOS** in the App Store.
 - Or double-click a **.dmg** or **.pkg** file, or an unpacked Mac app.

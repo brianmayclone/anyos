@@ -62,8 +62,8 @@ enum {
   DEFAULT_PALETTE = 15,
   DEFAULT_BITMAP = 21,
   STOCK = 22,
-  OBJECTS = 1024,
-  DCS = 128,
+  OBJECTS = 4096, // a power of two, like DCS: handles hold the place in the table
+  DCS = 1024,
   SURFACES = 1024, // windows of a process with a picture
   MAX_EDGE = 8192,
   MAX_PIXELS = 64 * 1024 * 1024
@@ -176,7 +176,7 @@ static Object *make(unsigned kind) {
     if (o->kind)
       continue;
     *o = (Object){.kind = kind,
-                  .id = 0x10000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0xffffu) << 10) |
+                  .id = 0x10000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0x3fffu) * OBJECTS) |
                         (unsigned)i};
     return o;
   }
@@ -784,7 +784,7 @@ EXPORT Handle CreateCompatibleDC(Handle source) {
     if (!__atomic_compare_exchange_n(&context_used[i], &empty, 1, 0,
                                      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
       continue;
-    Handle id = 0x20000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0xffffu) << 7) | i;
+    Handle id = 0x20000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0x1fffu) * DCS) | i;
     initialize(&contexts[i], id, stock(DEFAULT_BITMAP));
     return id;
   }
@@ -2056,6 +2056,7 @@ int wxe_font_height(Handle id) {
   if (!id) return 13;
   return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
 }
+static int fixed_object(const Object *);
 #ifndef WXE_HOST_TEST
 IMPORT Handle CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
 IMPORT int GetFileSizeEx(Handle, uint64_t *);
@@ -2064,23 +2065,30 @@ IMPORT int ReadFile(Handle, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(Handle);
 
 #include "font_file.h"
+unsigned wxe_fixed_data(uint32_t, uint32_t, void *, unsigned);
 EXPORT unsigned GetFontData(Handle dc, uint32_t tag, uint32_t offset,
                             void *out, unsigned count) {
-  return context(dc) ? wxe_font_data(tag, offset, out, count) : UINT32_MAX;
+  Context *d = context(dc);
+  if (!d) return UINT32_MAX;
+  if (fixed_object(d->selected[FONT])) return wxe_fixed_data(tag, offset, out, count);
+  return wxe_font_data(tag, offset, out, count);
 }
 #endif
 
-// GetObject reports a logical font request. GetTextFace reports the
-// physical family selected by the single-font WXE text renderer.
+// GetObject keeps the logical request. GetTextFace names the physical family.
+static const char mono_family[] = "JetBrains Mono NL";
 static int text_face(Handle id, int count, void *out, int wide) {
-  static const char family[] = "Inter";
-  if (!context(id)) {
+  Context *d = context(id);
+  if (!d) {
     SetLastError(6);
     return 0;
   }
-  if (!out) return sizeof family;
+  int fixed = fixed_object(d->selected[FONT]);
+  const char *family = fixed ? mono_family : "Inter";
+  int length = fixed ? sizeof mono_family : sizeof "Inter";
+  if (!out) return length;
   if (count < 1) return 0;
-  int n = min_i(count, sizeof family);
+  int n = min_i(count, length);
   for (int i = 0; i < n; ++i) {
     char c = i == n - 1 ? 0 : family[i];
     if (wide) ((uint16_t *)out)[i] = c;
@@ -2094,20 +2102,16 @@ EXPORT int GetTextFaceW(Handle id, int count, uint16_t *out) {
 EXPORT int GetTextFaceA(Handle id, int count, char *out) {
   return text_face(id, count, out, 0);
 }
-// The WXE text host renders with anyOS font 0. Its Inter OS/2 table
-// supplies the Unicode ranges and code pages. FONTSIGNATURE reserves
-// bit 127 for the Unicode signature marker.
+int wxe_has_fixed_face(void);
+void wxe_gdi_signature(int, uint32_t *);
+const uint16_t *wxe_family_name(unsigned, const uint16_t *, int *);
 EXPORT int GetTextCharsetInfo(Handle id, uint32_t *signature, unsigned flags) {
   Context *d = context(id);
   if (!d || flags) {
     SetLastError(d ? 87 : 6);
     return 1; // DEFAULT_CHARSET
   }
-  static const uint32_t ranges[6] = {
-    0xe0000aff, 0x5200a1ff, 0x00000021, 0x80000000, 0x0000019f, 0
-  };
-  if (signature)
-    __builtin_memcpy(signature, ranges, sizeof ranges);
+  if (signature) wxe_gdi_signature(fixed_object(d->selected[FONT]), signature);
   unsigned charset = d->selected[FONT]->charset;
   return charset == 1 ? 0 : (int)charset;
 }
@@ -2117,11 +2121,23 @@ EXPORT int GetTextCharset(Handle id) {
 #include "fixed_font.h"
 static int fixed_object(const Object *o) {
   enum { OEM_FIXED = 10, ANSI_FIXED = 11, SYSTEM_FIXED = 16 };
-  return o == &objects[OEM_FIXED] || o == &objects[ANSI_FIXED] || o == &objects[SYSTEM_FIXED] || fixed_font(o->face, o->pitch);
+  return (o == &objects[OEM_FIXED] || o == &objects[ANSI_FIXED] || o == &objects[SYSTEM_FIXED] ||
+          fixed_font(o->face, o->pitch)) && wxe_has_fixed_face();
+}
+int wxe_fixed_size(Handle dc) {
+  const Context *d = context(dc);
+  return d && fixed_object(d->selected[FONT]) ? fixed_metrics(d->selected[FONT]->requested_height).size : 0;
 }
 int wxe_fixed_width(Handle dc) {
   const Context *d = context(dc);
   return d && fixed_object(d->selected[FONT]) ? fixed_metrics(d->selected[FONT]->requested_height).width : 0;
+}
+static void fixed_text_metrics(TextMetrics *m, int height) {
+  FixedFont f = fixed_metrics(height);
+  m->ascent = f.ascent, m->descent = f.descent, m->height = f.ascent + f.descent;
+  m->internal = m->height - f.size;
+  m->average = m->maximum = f.width;
+  m->family = 0x36; // FF_MODERN without TMPF_FIXED_PITCH, which means variable
 }
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
@@ -2136,13 +2152,7 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
                      .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd, .fallback = '?',
                      .space = ' ', .italic = o->italic, .underlined = o->underline,
                      .struck = o->strikeout, .family = 0x27, .charset = o->charset};
-  if (fixed_object(o)) {
-    const FixedFont f = fixed_metrics(o->requested_height);
-    m->ascent = f.ascent, m->descent = f.descent, m->height = f.ascent + f.descent;
-    m->internal = m->height - f.size; // text is drawn in the size of the characters
-    m->average = m->maximum = f.width;
-    m->family = 0x36; // FF_MODERN, and no TMPF_FIXED_PITCH, which means the opposite
-  }
+  if (fixed_object(o)) fixed_text_metrics(m, o->requested_height);
   return 1;
 }
 #include "textmetrics.h"
@@ -2168,12 +2178,14 @@ typedef struct { unsigned size; TextMetricsA metrics; OutlineBody body; Handle n
 _Static_assert(sizeof(OutlineW) == 232 && sizeof(OutlineA) == 232, "Win64 OUTLINETEXTMETRIC");
 _Static_assert(offsetof(OutlineW, names) == 200 && offsetof(OutlineA, names) == 200, "font name offsets");
 
+#include "gdi_mono_metrics.h"
 static int font_units(int units, int em) {
   return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
 }
 static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) {
-  static const char *const names[] = {"Inter", "Inter", "Regular", "Inter"};
-  union { OutlineW w; OutlineA a; uint8_t data[320]; } result = {0};
+  static const char *const regular[] = {"Inter", "Inter", "Regular", "Inter"};
+  static const char *const mono[] = {mono_family, mono_family, "Regular", "JetBrains Mono NL Regular"};
+  union { OutlineW w; OutlineA a; uint8_t data[384]; } result = {0};
   TextMetrics tm;
   if (!GetTextMetricsW(id, &tm)) return 0;
   Object *font = context(id)->selected[FONT];
@@ -2193,6 +2205,10 @@ static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) 
       .super_offset = {0, font_units(717, em)},
       .strike_size = font_units(140, em), .strike_pos = font_units(671, em),
       .underline_size = font_units(140, em), .underline_pos = font_units(-348, em)};
+  const char *const *names = fixed_object(font) ? mono : regular;
+#ifndef WXE_HOST_TEST
+  if (names == mono && !mono_outline(&body, tm.height - tm.internal)) return 0;
+#endif
   if (wide) {
     result.w.metrics = tm;
     result.w.body = body;
@@ -2717,44 +2733,39 @@ typedef struct {
 _Static_assert(sizeof(FamilyInfo) == 348 && sizeof(FamilyMetrics) == 100, "Win64 font enumeration ABI");
 typedef int (*FamilyVisitor)(const FamilyInfo *, const FamilyMetrics *, unsigned, intptr_t);
 
-// Enumerate the same physical family exposed by DirectWrite. No selected
-// logical font is changed, and callbacks may re-enter font enumeration.
+// A named query visits each supported script. An unnamed one lists each
+// family once. Keep all callback data local for nested enumerations.
 EXPORT int EnumFontFamiliesExW(Handle dc, const LogicalFont *query,
                               FamilyVisitor visit, intptr_t data, unsigned flags) {
   if (!query || !visit || flags || !context(dc)) return 0;
-  FamilyInfo info = {
-    .font = {.height = 16, .weight = 400, .pitch = 0x22, .face = L"Inter"},
-    .full = L"Inter", .style = L"Regular"
-  };
-  int named = query->face[0] != 0;
-  if (named) {
-    for (unsigned i = 0; i < 32; ++i) {
-      uint16_t c = query->face[i], d = info.font.face[i];
-      if (c >= 'A' && c <= 'Z') c += 32;
-      if (d >= 'A' && d <= 'Z') d += 32;
-      if (c != d) return 0;
-      if (!c) break;
-    }
-  }
-  FamilyMetrics m = {
-    .metrics = {.height = 16, .ascent = 13, .descent = 3, .average = 14, .maximum = 37,
-                .weight = 400, .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd,
-                .fallback = '?', .space = ' ', .family = 0x27},
-    .flags = 0x40, .em = 2048, .height = 2444, .average = 2143
-  };
-  GetTextCharsetInfo(dc, m.signature, 0);
   static const struct { uint8_t charset; uint16_t script[32]; } scripts[] = {
     {0,L"Western"}, {238,L"Central European"}, {204,L"Cyrillic"}, {161,L"Greek"},
     {162,L"Turkish"}, {186,L"Baltic"}, {163,L"Vietnamese"}
   };
-  int result = 0;
-  unsigned filter = query->charset;
-  for (unsigned i = 0; i < sizeof scripts / sizeof scripts[0]; ++i) {
-    if (filter != 1 && filter != scripts[i].charset) continue;
-    m.metrics.charset = info.font.charset = scripts[i].charset;
-    __builtin_memcpy(info.script, scripts[i].script, sizeof info.script);
-    result = visit(&info, &m, 4, data);
-    if (!result || !named) break;
+  int result = 0, fixed;
+  const uint16_t *name;
+  for (unsigned index = 0; (name = wxe_family_name(index, query->face, &fixed)); ++index) {
+    FamilyInfo info = {.font = {.height = 16, .weight = 400, .pitch = fixed ? 0x31 : 0x22}, .style = L"Regular"};
+    for (unsigned j = 0; j < 31 && name[j]; ++j) info.full[j] = info.font.face[j] = name[j];
+    FamilyMetrics m = {
+      .metrics = {.height = 16, .ascent = 13, .descent = 3, .average = 14, .maximum = 37,
+                  .weight = 400, .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd,
+                  .fallback = '?', .space = ' ', .family = 0x27},
+      .flags = 0x40, .em = 2048, .height = 2444, .average = 2143
+    };
+    if (fixed) {
+      fixed_text_metrics(&m.metrics, info.font.height);
+      m.em = 1000, m.height = 1320, m.average = 600;
+    }
+    wxe_gdi_signature(fixed, m.signature);
+    for (unsigned i = 0; i < sizeof scripts / sizeof scripts[0]; ++i) {
+      if (query->charset != 1 && query->charset != scripts[i].charset) continue;
+      m.metrics.charset = info.font.charset = scripts[i].charset;
+      __builtin_memcpy(info.script, scripts[i].script, sizeof info.script);
+      result = visit(&info, &m, 4, data);
+      if (!result) return 0;
+      if (!query->face[0]) break;
+    }
   }
   return result;
 }
@@ -2947,6 +2958,8 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
   if (!(flags & 0x400)) RECORD(d, record_lines(d, s, n, r, flags));
   TextMetrics m;
   if (d && GetTextMetricsW(id, &m)) {
+    const int empty = draw_nothing(s, n, r, flags, m.height);
+    if (empty) return empty;
     // Drawing happens in device pixels. Measured sizes stay logical.
     int size = m.height - m.internal;
     const unsigned face = fixed_object(d->selected[FONT]) ? TEXT_FIXED : 0;

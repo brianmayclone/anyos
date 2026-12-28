@@ -62,7 +62,7 @@ struct Config {
 #[cfg(mxe_arm64)]
 extern "C" {
     fn a64_cache_create() -> *mut c_void;
-    fn a64_cache_open(cache: *mut c_void, fd: c_int, owner: u64) -> c_int;
+    fn a64_cache_open_sealed(cache: *mut c_void, fd: c_int, owner: u64, key: *const u8) -> c_int;
     fn a64_cache_save(cache: *mut c_void, fd: c_int) -> i64;
     fn a64_cache_only_read(cache: *mut c_void);
     fn a64_cache_counts(cache: *mut c_void, reused: *mut u64, added: *mut u64);
@@ -81,7 +81,7 @@ extern "C" {
 mod none {
     use super::*;
     pub unsafe fn a64_cache_create() -> *mut c_void { std::ptr::null_mut() }
-    pub unsafe fn a64_cache_open(_: *mut c_void, _: c_int, _: u64) -> c_int { 0 }
+    pub unsafe fn a64_cache_open_sealed(_: *mut c_void, _: c_int, _: u64, _: *const u8) -> c_int { 0 }
     pub unsafe fn a64_cache_save(_: *mut c_void, _: c_int) -> i64 { -1 }
     pub unsafe fn a64_cache_only_read(_: *mut c_void) {}
     pub unsafe fn a64_cache_counts(_: *mut c_void, _: *mut u64, _: *mut u64) {}
@@ -194,12 +194,20 @@ const MOST: u64 = 2 << 30;
 /// Process and file, if this process may add to the file.
 static KEEPER: OnceLock<(u32, std::fs::File)> = OnceLock::new();
 
-/// Translated code is kept for the next start of the program. The file holds
-/// native code, so it has to belong to the user and nobody else may write it.
+/// Translated code goes to a file for the next start of the program. Other
+/// programs of the user can write there, so it is sealed with a key that only
+/// this program gets. Without the key it stays in memory.
 pub fn keep(program: &str) {
-    if !open(program) {
+    if let Some(folder) = folder() {
+        remove_old(&folder);
+    }
+    if !(cfg!(feature = "keep-code") && open(program)) {
         unsafe { a64_cache_only_read(cache()) };
     }
+}
+fn folder() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+    Some(std::path::Path::new(&home).join("Library/Caches/org.anyos.mxe"))
 }
 /// Whether this process adds to the file.
 fn open(program: &str) -> bool {
@@ -209,29 +217,29 @@ fn open(program: &str) -> bool {
     if std::env::var("MXE_KEEP").is_ok_and(|v| v == "0") {
         return false;
     }
-    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else { return false };
-    let folder = std::path::Path::new(&home).join("Library/Caches/org.anyos.mxe");
+    let Some(folder) = folder() else { return false };
+    let mut key = crate::code_key::Key::default();
+    if !crate::code_key::ask(&mut key) {
+        return false;
+    }
     let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder);
     let owner = BuildHasherDefault::<DefaultHasher>::default().hash_one(program);
-    let path = folder.join(format!("{owner:016x}.a64"));
+    let path = folder.join(format!("{owner:016x}.code"));
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW).open(&path);
-    let Ok(file) = file else { return false };
-    let Ok(about) = file.metadata() else { return false };
-    if !about.is_file() || about.uid() != unsafe { libc::geteuid() } || about.mode() & 0o022 != 0 {
-        return false;
-    }
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path);
+    let about = file.as_ref().ok().and_then(|f| f.metadata().ok()).filter(|a| a.is_file());
+    let (Ok(file), Some(about)) = (file, about) else { return false };
+    // The cache keeps a descriptor to load blocks later, also in a process that
+    // has given up its rights. So it must not be one to write.
+    let reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path);
+    let same = |r: &std::fs::File| r.metadata().is_ok_and(|m| (m.dev(), m.ino()) == (about.dev(), about.ino()));
+    let Some(reader) = reader.ok().filter(same) else { return false };
     // Only one process adds to the file or starts it anew.
     let alone = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    if alone && about.len() > MOST && file.set_len(0).is_err() {
-        return false;
-    }
-    // The code is mapped through a descriptor that only reads. Then nobody in
-    // this process can make the mapping writable later.
-    let reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path);
-    let Some(reader) = reader.ok().filter(|r| r.metadata().is_ok_and(|m| (m.dev(), m.ino()) == (about.dev(), about.ino()))) else { return false };
-    unsafe { a64_cache_open(cache(), reader.as_raw_fd(), owner) };
-    if !alone {
+    let full = alone && about.len() > MOST && file.set_len(0).is_err();
+    unsafe { a64_cache_open_sealed(cache(), reader.as_raw_fd(), owner, key.0.as_ptr()) };
+    drop(key);
+    if !alone || full {
         return false;
     }
     if KEEPER.set((std::process::id(), file)).is_ok() {
@@ -245,6 +253,21 @@ fn open(program: &str) -> bool {
         });
     }
     true
+}
+/// The files of versions before 0.6 have no seal and are of no use any more.
+fn remove_old(folder: &std::path::Path) {
+    use std::os::{fd::AsRawFd, unix::{ffi::OsStrExt, fs::OpenOptionsExt}};
+    // The folder itself, not what a link in its place names.
+    let place = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(folder);
+    let (Ok(place), Ok(list)) = (place, std::fs::read_dir(folder)) else { return };
+    for name in list.flatten().map(|e| e.file_name()) {
+        let Some(number) = name.as_bytes().strip_suffix(b".a64") else { continue };
+        if number.len() == 16 && number.iter().all(u8::is_ascii_hexdigit) {
+            if let Ok(name) = std::ffi::CString::new(name.as_bytes()) {
+                unsafe { libc::unlinkat(place.as_raw_fd(), name.as_ptr(), 0) };
+            }
+        }
+    }
 }
 extern "C" fn save_at_end() {
     save();
@@ -264,10 +287,13 @@ pub fn leave_cache() {
         return;
     }
     save();
-    let _busy = BUSY.lock();
+    let keeper = KEEPER.get();
+    // In a child of the keeper nobody else saves, and nobody would open the lock.
+    let _busy = keeper.filter(|k| k.0 == std::process::id()).map(|_| BUSY.lock());
     unsafe { a64_cache_only_read(cache()) };
-    let Some((owner, file)) = KEEPER.get() else { return };
-    if *owner == std::process::id() && !LEFT.swap(true, AcqRel) {
+    let Some((_, file)) = keeper else { return };
+    // A child has its own descriptor of the file and lets go of it as well.
+    if !LEFT.swap(true, AcqRel) {
         unsafe { libc::close(file.as_raw_fd()) };
     }
 }

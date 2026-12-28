@@ -670,18 +670,18 @@ pub(crate) fn print_path_probe(prefix: &str, path: &str) {
             String::from("")
         };
         if link.is_empty() {
-            println!(
+            anyos_std::eprintln!(
                 "[OK]\t{}: path {} exists kind={} size={}",
                 prefix, path, kind, stat_buf[1]
             );
         } else {
-            println!(
+            anyos_std::eprintln!(
                 "[OK]\t{}: path {} exists kind={} symlink->{}",
                 prefix, path, kind, link
             );
         }
     } else {
-        println!("[ERROR]\t{}: path {} missing", prefix, path);
+        anyos_std::eprintln!("[ERROR]\t{}: path {} missing", prefix, path);
     }
 }
 
@@ -791,7 +791,7 @@ pub(crate) fn repair_rootfs_runtime(rootfs: &str) {
     if !path_exists_no_follow(&linux_path_in_rootfs(rootfs, "/etc/ssl/certs/ca-certificates.crt")) {
         if let Ok(list) = fs::read_to_string(&certs) {
             if !certificates::bootstrap(rootfs, &list) {
-                println!("[WARN] lxe repair: could not generate Debian CA bundle");
+                anyos_std::eprintln!("[WARN] lxe repair: could not generate Debian CA bundle");
             }
         }
     }

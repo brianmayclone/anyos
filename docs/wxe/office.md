@@ -1152,3 +1152,46 @@ OLE Automation.
   It learns about these programs through `IExternalConnection`.
 
 Test: `tests/compat/windows_automation_strings.c`.
+
+### Courier New in Word, Excel and PowerPoint
+
+On 28 December 2026 the following scripted tests used Office 16.0.18025.20030
+in an anyOS 0.5.7746 VM without signing in. The original WXE build at
+`1e02ed9929` exposed one family to Word. Its PDF used Inter for Courier New.
+Excel retained the requested name for three cells, but reported no printer
+when exporting PDF ([#2247](https://github.com/brianmayclone/anyos/issues/2247)).
+
+With [the WXE changes](https://github.com/brianmayclone/anyos/issues/2516)
+through `31326d686e` on the same guest version, Word listed nine logical
+families. At 11 pt, 30 lowercase i characters, 30 uppercase W characters
+and 30 mixed characters put the following marker at 270.75 pt in each case.
+In the saved PDF all three lines ended at the same horizontal position.
+Word embedded JetBrains Mono NL. PowerPoint still measured 20 lowercase i
+characters and a marker at 98.50 pt and 20 uppercase W characters with the
+same marker at 366 pt. The text-only PDF still had no fonts.
+
+### PowerPoint export test
+
+A separate run of PowerPoint 16.0.18025.20030 on anyOS 0.5.7746 in a VM
+at `1e02ed9929` exported three Courier New text boxes to a blank PDF page.
+The following control adds two non-text objects.
+
+For [#2517](https://github.com/brianmayclone/anyos/issues/2517), use a blank
+960 × 540 pt slide in a presentation created with `Presentations.Add(0)`.
+Add the same 24 pt text in Courier New and Inter in two separate text boxes
+at (40, 40) and (40, 120). Put a solid red rectangle and an embedded picture
+below them. Check that `Shapes.Count` is four before exporting.
+
+On 28 December 2026, PowerPoint 16.0.18025.20030 in an anyOS 0.5.7746 VM
+under WXE at `1e02ed9929`
+reported success for `SaveAs(path, 32)`. The PDF page drew the background,
+rectangle and picture. It contained no text operators or font resources.
+At 72 dpi both text boxes were entirely white. The PPTX saved from the same
+presentation contained both strings and their requested font names in
+`ppt/slides/slide1.xml`. A text-only slide therefore looks blank in the PDF.
+`Slide.Export(path, "PNG", 960, 540)` returned `E_FAIL` and left an empty file.
+
+For the windowed comparison, open the saved PPTX read-only with
+`Presentations.Open(path, -1, 0, -1)`. PowerPoint counted all four objects.
+Without a signed-in account, both exports returned `E_FAIL`. There was no
+PDF and the PNG was empty. This leaves the windowed PDF contents untested.

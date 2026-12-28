@@ -1,11 +1,16 @@
 use crate::ast::BinOp;
-use crate::codegen::regalloc::{self, RegAlloc, StructFieldOffsets, StructFieldTypes, StructSizes};
+use crate::codegen::layout::Layouts;
+use crate::codegen::regalloc::RegAlloc;
 use crate::codegen::x86asm::{CondCode, Label, Reg, Relocation, X86Assembler};
 use crate::hir::DefId;
 use crate::intern::{Interner, Symbol};
 use crate::mir::*;
 use crate::prelude::*;
 use crate::typeck::TyKind;
+use anyos_std::collections::HashSet;
+
+mod calls;
+mod values;
 
 /// System V AMD64 argument registers
 const ARG_REGS: [Reg; 6] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9];
@@ -15,10 +20,12 @@ pub struct CodeEmitter<'a> {
     alloc: &'a RegAlloc,
     body: &'a MirBody,
     interner: &'a Interner,
-    struct_sizes: &'a StructSizes,
-    field_offsets: &'a StructFieldOffsets,
-    field_types: &'a StructFieldTypes,
+    layouts: &'a Layouts,
     block_labels: Vec<Label>,
+    /// The functions of this program. They come before builtins of that name.
+    own_functions: &'a HashSet<Symbol>,
+    /// Bytes of constants that still have to be stored behind the function.
+    literals: Vec<(Label, Vec<u8>)>,
 }
 
 impl<'a> CodeEmitter<'a> {
@@ -26,9 +33,19 @@ impl<'a> CodeEmitter<'a> {
         body: &MirBody,
         alloc: &RegAlloc,
         interner: &Interner,
-        struct_sizes: &StructSizes,
-        field_offsets: &StructFieldOffsets,
-        field_types: &StructFieldTypes,
+        layouts: &Layouts,
+    ) -> (Vec<u8>, Vec<Relocation>) {
+        let none = HashSet::new();
+        Self::emit_fn_among(body, alloc, interner, layouts, &none)
+    }
+
+    /// Like `emit_fn`, for a program that consists of these functions.
+    pub fn emit_fn_among(
+        body: &MirBody,
+        alloc: &RegAlloc,
+        interner: &Interner,
+        layouts: &Layouts,
+        own_functions: &HashSet<Symbol>,
     ) -> (Vec<u8>, Vec<Relocation>) {
         let mut asm = X86Assembler::new();
 
@@ -42,10 +59,10 @@ impl<'a> CodeEmitter<'a> {
             alloc,
             body,
             interner,
-            struct_sizes,
-            field_offsets,
-            field_types,
+            layouts,
             block_labels,
+            own_functions,
+            literals: Vec::new(),
         };
 
         emitter.emit_prologue();
@@ -59,115 +76,21 @@ impl<'a> CodeEmitter<'a> {
             emitter.emit_terminator(&bb.terminator, interner);
         }
 
+        emitter.emit_literals();
         emitter.asm.resolve_fixups();
 
         let relocations = core::mem::take(&mut emitter.asm.relocations);
         (emitter.asm.code().to_vec(), relocations)
     }
 
-    /// Get the byte offset of a field within its parent struct.
-    /// Walks the projection chain up to the Field to determine the struct type.
-    fn substitute_params(ty: &TyKind, substs: &[TyKind]) -> TyKind {
-        match ty {
-            TyKind::Param(idx) => substs
-                .get(*idx as usize)
-                .cloned()
-                .unwrap_or_else(|| ty.clone()),
-            TyKind::Ref(inner, m) => {
-                TyKind::Ref(Box::new(Self::substitute_params(inner, substs)), *m)
+    /// The distance of the field that this step of a place names from the
+    /// beginning of the value it belongs to.
+    fn field_byte_offset(&self, place: &Place, step: usize) -> i32 {
+        match &place.projections[step] {
+            Projection::Field(index) => {
+                self.layouts.field_offset(&self.projection_ty_before(place, step), *index)
             }
-            TyKind::RawPtr(inner, m) => {
-                TyKind::RawPtr(Box::new(Self::substitute_params(inner, substs)), *m)
-            }
-            TyKind::Tuple(items) => TyKind::Tuple(
-                items
-                    .iter()
-                    .map(|item| Self::substitute_params(item, substs))
-                    .collect(),
-            ),
-            TyKind::Array(inner, len) => {
-                TyKind::Array(Box::new(Self::substitute_params(inner, substs)), *len)
-            }
-            TyKind::Slice(inner) => TyKind::Slice(Box::new(Self::substitute_params(inner, substs))),
-            TyKind::Adt(def_id, args) => TyKind::Adt(
-                *def_id,
-                args.iter()
-                    .map(|arg| Self::substitute_params(arg, substs))
-                    .collect(),
-            ),
-            TyKind::FnDef(def_id, args) => TyKind::FnDef(
-                *def_id,
-                args.iter()
-                    .map(|arg| Self::substitute_params(arg, substs))
-                    .collect(),
-            ),
-            TyKind::FnPtr(params, ret) => TyKind::FnPtr(
-                params
-                    .iter()
-                    .map(|param| Self::substitute_params(param, substs))
-                    .collect(),
-                Box::new(Self::substitute_params(ret, substs)),
-            ),
-            TyKind::Projection(self_ty, trait_def, assoc) => TyKind::Projection(
-                Box::new(Self::substitute_params(self_ty, substs)),
-                *trait_def,
-                *assoc,
-            ),
-            _ => ty.clone(),
-        }
-    }
-
-    fn adt_field_ty(&self, def_id: DefId, substs: &[TyKind], field_idx: usize) -> TyKind {
-        self.field_types
-            .get(&def_id)
-            .and_then(|fields| fields.get(field_idx))
-            .map(|ty| Self::substitute_params(ty, substs))
-            .unwrap_or(TyKind::Error)
-    }
-
-    fn field_byte_offset(&self, place: &Place, field_proj_index: usize) -> i32 {
-        let field_idx = match &place.projections[field_proj_index] {
-            Projection::Field(idx) => *idx,
-            _ => return 0,
-        };
-        // Walk type through projections up to (but not including) the Field
-        let mut ty = self.body.locals[place.local.0].ty.clone();
-        for proj in &place.projections[..field_proj_index] {
-            match proj {
-                Projection::Deref => {
-                    ty = match ty {
-                        TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => *inner,
-                        _ => ty,
-                    };
-                }
-                Projection::Field(idx) => {
-                    ty = match &ty {
-                        TyKind::Adt(def_id, substs) => self.adt_field_ty(*def_id, substs, *idx),
-                        TyKind::Tuple(elems) => elems.get(*idx).cloned().unwrap_or(TyKind::Error),
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Index(_) => {
-                    ty = match ty {
-                        TyKind::Array(elem, _) => *elem,
-                        _ => TyKind::Error,
-                    };
-                }
-            }
-        }
-        // Now ty is the struct type at the point of the Field projection
-        match &ty {
-            TyKind::Adt(def_id, _) => {
-                if let Some(offsets) = self.field_offsets.get(def_id) {
-                    offsets
-                        .get(field_idx)
-                        .copied()
-                        .unwrap_or(field_idx as i32 * 8)
-                } else {
-                    field_idx as i32 * 8
-                }
-            }
-            _ => field_idx as i32 * 8,
+            _ => 0,
         }
     }
 
@@ -175,65 +98,18 @@ impl<'a> CodeEmitter<'a> {
         ((size.max(1) + 7) / 8) as usize
     }
 
-    fn projection_ty_before(&self, place: &Place, projection_index: usize) -> TyKind {
-        let mut ty = self.body.locals[place.local.0].ty.clone();
-        for proj in &place.projections[..projection_index] {
-            match proj {
-                Projection::Deref => {
-                    ty = match ty {
-                        TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => *inner,
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Field(idx) => {
-                    ty = match ty {
-                        TyKind::Tuple(elems) => elems.get(*idx).cloned().unwrap_or(TyKind::Error),
-                        TyKind::Adt(def_id, substs) => self.adt_field_ty(def_id, &substs, *idx),
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Index(_) => {
-                    ty = match ty {
-                        TyKind::Array(elem, _) => *elem,
-                        _ => TyKind::Error,
-                    };
-                }
-            }
-        }
-        ty
+    /// The type of a place after some of its steps.
+    fn projection_ty_before(&self, place: &Place, steps: usize) -> TyKind {
+        self.layouts.place_type(&self.body.locals[place.local.0].ty, &place.projections[..steps])
     }
 
     fn projection_value_ty(&self, place: &Place) -> TyKind {
-        let mut ty = self.body.locals[place.local.0].ty.clone();
-        for proj in &place.projections {
-            match proj {
-                Projection::Deref => {
-                    ty = match ty {
-                        TyKind::Ref(inner, _) | TyKind::RawPtr(inner, _) => *inner,
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Field(idx) => {
-                    ty = match ty {
-                        TyKind::Tuple(elems) => elems.get(*idx).cloned().unwrap_or(TyKind::Error),
-                        TyKind::Adt(def_id, substs) => self.adt_field_ty(def_id, &substs, *idx),
-                        _ => TyKind::Error,
-                    };
-                }
-                Projection::Index(_) => {
-                    ty = match ty {
-                        TyKind::Array(elem, _) => *elem,
-                        _ => TyKind::Error,
-                    };
-                }
-            }
-        }
-        ty
+        self.projection_ty_before(place, place.projections.len())
     }
 
     fn index_stride(&self, place: &Place, projection_index: usize) -> i32 {
         match self.projection_ty_before(place, projection_index) {
-            TyKind::Array(elem, _) => regalloc::ty_layout_size(&elem, self.struct_sizes).max(1),
+            TyKind::Array(elem, _) | TyKind::Slice(elem) => self.layouts.exact_size(&elem).max(1),
             _ => 8,
         }
     }
@@ -242,12 +118,12 @@ impl<'a> CodeEmitter<'a> {
         if place.projections.is_empty() {
             self.alloc.local_sizes[place.local.0]
         } else {
-            regalloc::ty_layout_size(&self.projection_value_ty(place), self.struct_sizes).max(1)
+            self.layouts.exact_size(&self.projection_value_ty(place)).max(1)
         }
     }
 
     fn ty_layout_size(&self, ty: &TyKind) -> i32 {
-        regalloc::ty_layout_size(ty, self.struct_sizes).max(1)
+        self.layouts.exact_size(ty).max(1)
     }
 
     fn aggregate_field_layout(
@@ -255,22 +131,17 @@ impl<'a> CodeEmitter<'a> {
         place: &Place,
         agg_kind: &AggregateKind,
         field_idx: usize,
+        operand: &Operand,
     ) -> (i32, i32) {
         match agg_kind {
-            AggregateKind::Adt(def_id, _) => {
-                let offset = self
-                    .field_offsets
-                    .get(def_id)
-                    .and_then(|offs| offs.get(field_idx))
-                    .copied()
-                    .unwrap_or((field_idx as i32) * 8);
-                let size = self
-                    .field_types
-                    .get(def_id)
-                    .and_then(|fields| fields.get(field_idx))
-                    .map(|ty| self.ty_layout_size(ty))
-                    .unwrap_or(8);
-                (offset, size)
+            AggregateKind::Adt(..) => {
+                let ty = &self.body.locals[place.local.0].ty;
+                let size = match self.layouts.field_type(ty, field_idx) {
+                    // The fields of an enum are as large as their values.
+                    TyKind::Error => self.layouts.size(&self.operand_ty(operand)),
+                    field => self.ty_layout_size(&field),
+                };
+                (self.layouts.field_offset(ty, field_idx), size)
             }
             AggregateKind::Array => {
                 let elem_size = match &self.body.locals[place.local.0].ty {
@@ -281,11 +152,7 @@ impl<'a> CodeEmitter<'a> {
             }
             AggregateKind::Tuple => {
                 if let TyKind::Tuple(elems) = &self.body.locals[place.local.0].ty {
-                    let offset = elems
-                        .iter()
-                        .take(field_idx)
-                        .map(|ty| self.ty_layout_size(ty))
-                        .sum();
+                    let offset = self.layouts.field_offset(&TyKind::Tuple(elems.clone()), field_idx);
                     let size = elems
                         .get(field_idx)
                         .map(|ty| self.ty_layout_size(ty))
@@ -355,6 +222,17 @@ impl<'a> CodeEmitter<'a> {
             }
         }
 
+        if let (Operand::Copy(p) | Operand::Move(p), 9..) = (op, size) {
+            self.emit_place_address(p, Reg::RAX);
+            self.asm.mov_rr(Reg::R11, Reg::RAX);
+            self.copy_memory_bytes(dst_base, dst_off, Reg::R11, 0, size);
+            return;
+        }
+
+        if size == 16 {
+            self.load_second_part(op, Reg::RAX);
+            self.asm.mov_mr(dst_base, dst_off + 8, Reg::RAX);
+        }
         self.load_operand(op, Reg::RAX);
         self.asm.mov_mr_sized(dst_base, dst_off, Reg::RAX, size);
     }
@@ -362,8 +240,9 @@ impl<'a> CodeEmitter<'a> {
     fn emit_prologue(&mut self) {
         self.asm.push(Reg::RBP);
         self.asm.mov_rr(Reg::RBP, Reg::RSP);
-        if self.alloc.frame_size > 0 {
-            self.asm.sub_ri(Reg::RSP, self.alloc.frame_size);
+        let frame_size = self.whole_frame_size();
+        if frame_size > 0 {
+            self.asm.sub_ri(Reg::RSP, frame_size);
         }
     }
 
@@ -371,26 +250,6 @@ impl<'a> CodeEmitter<'a> {
         self.asm.mov_rr(Reg::RSP, Reg::RBP);
         self.asm.pop(Reg::RBP);
         self.asm.ret();
-    }
-
-    fn store_args_to_stack(&mut self) {
-        // Locals: 0 = return place, 1..=arg_count = arguments
-        // Each arg may span multiple slots (structs), consuming multiple registers.
-        let mut reg_idx = 0;
-        for i in 0..self.body.arg_count {
-            let local = i + 1; // arguments start at local 1
-            if local < self.alloc.stack_slots.len() {
-                let slot = self.alloc.stack_slots[local];
-                let n_slots = Self::slots_for_size(self.alloc.local_sizes[local]);
-                for s in 0..n_slots {
-                    if reg_idx < ARG_REGS.len() {
-                        self.asm
-                            .mov_mr(Reg::RBP, slot + (s as i32) * 8, ARG_REGS[reg_idx]);
-                        reg_idx += 1;
-                    }
-                }
-            }
-        }
     }
 
     fn operand_slot_count(&self, op: &Operand) -> usize {
@@ -489,63 +348,6 @@ impl<'a> CodeEmitter<'a> {
         }
     }
 
-    fn emit_place_address(&mut self, place: &Place, dst: Reg) {
-        let slot = self.alloc.stack_slots[place.local.0];
-        if place.projections.is_empty() {
-            self.asm.lea(dst, Reg::RBP, slot);
-            return;
-        }
-
-        enum Base {
-            Stack(i32),
-            Reg,
-        }
-        let mut base = Base::Stack(slot);
-
-        for (i, proj) in place.projections.iter().enumerate() {
-            match proj {
-                Projection::Deref => {
-                    match base {
-                        Base::Stack(off) => self.asm.mov_rm(dst, Reg::RBP, off),
-                        Base::Reg => self.asm.mov_rm(dst, dst, 0),
-                    }
-                    base = Base::Reg;
-                }
-                Projection::Field(_) => {
-                    let field_offset = self.field_byte_offset(place, i);
-                    match base {
-                        Base::Stack(ref mut off) => *off += field_offset,
-                        Base::Reg => {
-                            if field_offset != 0 {
-                                self.asm.add_ri(dst, field_offset);
-                            }
-                        }
-                    }
-                }
-                Projection::Index(idx_local) => {
-                    match base {
-                        Base::Stack(off) => self.asm.lea(dst, Reg::RBP, off),
-                        Base::Reg => {}
-                    }
-                    self.asm
-                        .mov_rm(Reg::RAX, Reg::RBP, self.alloc.stack_slots[idx_local.0]);
-                    let stride = self.index_stride(place, i);
-                    if stride == 8 {
-                        self.asm.shl_ri(Reg::RAX, 3);
-                    } else if stride != 1 {
-                        self.asm.imul_ri(Reg::RAX, stride as i64);
-                    }
-                    self.asm.add_rr(dst, Reg::RAX);
-                    base = Base::Reg;
-                }
-            }
-        }
-
-        if let Base::Stack(off) = base {
-            self.asm.lea(dst, Reg::RBP, off);
-        }
-    }
-
     fn load_operand(&mut self, op: &Operand, dst: Reg) {
         match op {
             Operand::Ref(place, _) => {
@@ -571,6 +373,8 @@ impl<'a> CodeEmitter<'a> {
                         self.asm.lea_rip_relative(dst, &name);
                     }
                 }
+                ConstValue::Str(text) => self.load_bytes_address(text.as_bytes(), dst),
+                ConstValue::Bytes(bytes) => self.load_bytes_address(bytes, dst),
                 _ => {
                     let val = const_to_i64(&c.value);
                     self.asm.mov_ri(dst, val);
@@ -686,108 +490,6 @@ impl<'a> CodeEmitter<'a> {
         self.store_place(dest, Reg::RAX);
     }
 
-    fn load_place(&mut self, place: &Place, dst: Reg) {
-        let slot = self.alloc.stack_slots[place.local.0];
-        if place.projections.is_empty() {
-            self.asm.mov_rm(dst, Reg::RBP, slot);
-            return;
-        }
-
-        // State: (base_reg, offset) or "stack-based" (RBP, slot)
-        // After Deref: dst = pointer loaded from current location; future ops use [dst + off]
-        // After Field: adjust offset
-        enum Base {
-            Stack(i32),
-            Reg,
-        }
-        let mut base = Base::Stack(slot);
-
-        for (i, proj) in place.projections.iter().enumerate() {
-            let is_last = i == place.projections.len() - 1;
-            match proj {
-                Projection::Deref => {
-                    match base {
-                        Base::Stack(off) => {
-                            self.asm.mov_rm(dst, Reg::RBP, off);
-                        }
-                        Base::Reg => {
-                            self.asm.mov_rm(dst, dst, 0);
-                        }
-                    }
-                    // dst now holds a pointer to the deref'd data
-                    if is_last {
-                        // Lone deref: load the value pointed to
-                        self.asm.mov_rm(dst, dst, 0);
-                    }
-                    base = Base::Reg;
-                }
-                Projection::Field(_) => {
-                    let field_offset = self.field_byte_offset(place, i);
-                    // Check if the next projection needs an address (Index)
-                    let next_needs_addr = place
-                        .projections
-                        .get(i + 1)
-                        .map(|p| matches!(p, Projection::Index(_)))
-                        .unwrap_or(false);
-                    match base {
-                        Base::Stack(off) => {
-                            if next_needs_addr {
-                                self.asm.lea(dst, Reg::RBP, off + field_offset);
-                            } else {
-                                self.asm.movzx_rm_sized(
-                                    dst,
-                                    Reg::RBP,
-                                    off + field_offset,
-                                    self.place_value_size(place),
-                                );
-                            }
-                        }
-                        Base::Reg => {
-                            if next_needs_addr {
-                                if field_offset != 0 {
-                                    self.asm.add_ri(dst, field_offset);
-                                }
-                            } else {
-                                self.asm.movzx_rm_sized(
-                                    dst,
-                                    dst,
-                                    field_offset,
-                                    self.place_value_size(place),
-                                );
-                            }
-                        }
-                    }
-                    base = Base::Reg;
-                }
-                Projection::Index(idx_local) => {
-                    // Load index into R11 (scratch, won't conflict with dst)
-                    self.asm
-                        .mov_rm(Reg::R11, Reg::RBP, self.alloc.stack_slots[idx_local.0]);
-                    // Compute base address into dst
-                    match base {
-                        Base::Stack(off) => {
-                            self.asm.lea(dst, Reg::RBP, off);
-                        }
-                        Base::Reg => {
-                            // dst already holds the address
-                        }
-                    }
-                    let stride = self.index_stride(place, i);
-                    if stride == 8 {
-                        self.asm.shl_ri(Reg::R11, 3);
-                    } else if stride != 1 {
-                        self.asm.imul_ri(Reg::R11, stride as i64);
-                    }
-                    self.asm.add_rr(dst, Reg::R11);
-                    // Load the value at [dst]
-                    self.asm
-                        .movzx_rm_sized(dst, dst, 0, self.place_value_size(place));
-                    base = Base::Reg;
-                }
-            }
-        }
-    }
-
     fn store_place(&mut self, place: &Place, src: Reg) {
         let slot = self.alloc.stack_slots[place.local.0];
         if place.projections.is_empty() {
@@ -873,7 +575,7 @@ impl<'a> CodeEmitter<'a> {
                         let base_slot = self.alloc.stack_slots[place.local.0];
                         for (i, op) in operands.iter().enumerate() {
                             let (field_off, field_size) =
-                                self.aggregate_field_layout(place, agg_kind, i);
+                                self.aggregate_field_layout(place, agg_kind, i, op);
                             self.store_operand_to_stack_offset(
                                 op,
                                 Reg::RBP,
@@ -931,6 +633,20 @@ impl<'a> CodeEmitter<'a> {
                         }
                     }
                 }
+                if let Rvalue::Use(value @ Operand::Constant(Constant { value: ConstValue::Str(_), .. })) = rvalue {
+                    // Both the address and the length
+                    self.emit_place_address(place, Reg::R10);
+                    self.store_operand_to_stack_offset(value, Reg::R10, 0, 16);
+                    return;
+                }
+                if let Rvalue::Use(value @ (Operand::Copy(_) | Operand::Move(_))) | Rvalue::Cast(value, _) = rvalue {
+                    let size = self.layouts.size(&self.projection_value_ty(place));
+                    if size > 8 && self.layouts.size(&self.operand_ty(value)) == size {
+                        self.emit_place_address(place, Reg::R10);
+                        self.store_operand_to_stack_offset(value, Reg::R10, 0, size);
+                        return;
+                    }
+                }
                 self.emit_rvalue(rvalue, Reg::RAX);
                 self.store_place(place, Reg::RAX);
             }
@@ -953,18 +669,18 @@ impl<'a> CodeEmitter<'a> {
             Rvalue::BinaryOp(op, lhs, rhs) => {
                 self.load_operand(lhs, Reg::RAX);
                 self.load_operand(rhs, Reg::RCX);
+                // Only the value on the left decides how to shift.
+                let signed = match op {
+                    BinOp::Shr => values::is_signed(&self.operand_ty(lhs)),
+                    _ => self.has_sign(lhs, rhs),
+                };
                 match op {
                     BinOp::Add => self.asm.add_rr(Reg::RAX, Reg::RCX),
                     BinOp::Sub => self.asm.sub_rr(Reg::RAX, Reg::RCX),
                     BinOp::Mul => self.asm.imul_rr(Reg::RAX, Reg::RCX),
-                    BinOp::Div => {
-                        self.asm.cqo();
-                        self.asm.idiv_r(Reg::RCX);
-                        // result in RAX
-                    }
+                    BinOp::Div => self.emit_division(signed),
                     BinOp::Rem => {
-                        self.asm.cqo();
-                        self.asm.idiv_r(Reg::RCX);
+                        self.emit_division(signed);
                         self.asm.mov_rr(Reg::RAX, Reg::RDX); // remainder
                     }
                     BinOp::BitAnd => self.asm.and_rr(Reg::RAX, Reg::RCX),
@@ -974,6 +690,7 @@ impl<'a> CodeEmitter<'a> {
                         // SHL r/m64, CL: REX.W D3 /4 — CL is low byte of RCX
                         self.asm.shl_cl(Reg::RAX);
                     }
+                    BinOp::Shr if signed => self.asm.sar_cl(Reg::RAX),
                     BinOp::Shr => {
                         self.asm.shr_cl(Reg::RAX);
                     }
@@ -988,7 +705,7 @@ impl<'a> CodeEmitter<'a> {
                             BinOp::Ge => CondCode::GreaterEqual,
                             _ => unreachable!(),
                         };
-                        self.asm.setcc(cc, Reg::RAX);
+                        self.asm.setcc(self.condition(cc, signed), Reg::RAX);
                         self.asm.movzx_r8_r64(Reg::RAX, Reg::RAX);
                     }
                     BinOp::And => {
@@ -1165,6 +882,11 @@ impl<'a> CodeEmitter<'a> {
                 // Some builtins consume callback or constructor values only at
                 // the type level. Recognize those before argument setup so
                 // function items such as `Reverse` do not become ELF relocs.
+                if self.is_own_function(func) {
+                    self.emit_plain_call(func, args, dest);
+                    self.asm.jmp(self.block_labels[target.0]);
+                    return;
+                }
                 if let Operand::Constant(c) = func {
                     if let ConstValue::FnItem(sym) | ConstValue::MethodRef(sym) = &c.value {
                         let fn_name = interner.resolve(*sym);
@@ -1175,8 +897,9 @@ impl<'a> CodeEmitter<'a> {
                     }
                 }
 
-                // Move args into calling convention registers.
-                // Struct args span multiple slots and consume multiple registers.
+                // Builtins expect all parts of all arguments in registers one
+                // after the other. A real call begins anew below.
+                let before_args = self.asm.position();
                 let mut reg_idx = 0;
                 for arg in args.iter() {
                     let n_slots = self.operand_slot_count(arg);
@@ -1207,43 +930,18 @@ impl<'a> CodeEmitter<'a> {
                 if let Operand::Constant(c) = func {
                     if let ConstValue::FnItem(sym) | ConstValue::MethodRef(sym) = &c.value {
                         let fn_name = interner.resolve(*sym);
-                        is_intrinsic = self.try_emit_intrinsic(fn_name, args, dest);
+                        is_intrinsic = self.try_emit_intrinsic(fn_name, &c.ty, args, dest);
                     }
                 }
 
                 if !is_intrinsic {
-                    // Extract the function name or do indirect call
-                    match func {
-                        Operand::Constant(c) => match &c.value {
-                            ConstValue::FnItem(sym) | ConstValue::MethodRef(sym) => {
-                                if let Some(local) = self.local_named(*sym) {
-                                    self.load_place(&Place::local(local), Reg::R10);
-                                    self.asm.call_reg(Reg::R10);
-                                } else {
-                                    let fn_name = interner.resolve(*sym).to_string();
-                                    self.asm.call_extern(&fn_name);
-                                }
-                            }
-                            _ => {
-                                self.asm.call_extern("__unknown");
-                            }
-                        },
-                        Operand::Copy(place) | Operand::Move(place) | Operand::Ref(place, _) => {
-                            // Indirect call: load function pointer from place, call through register
-                            self.load_place(place, Reg::R10);
-                            self.asm.call_reg(Reg::R10);
-                        }
-                    };
-                    // Store return value
-                    self.store_place(dest, Reg::RAX);
+                    self.asm.rewind(before_args);
+                    self.emit_plain_call(func, args, dest);
                 }
                 self.asm.jmp(self.block_labels[target.0]);
             }
             Terminator::Return => {
-                // Load return value from _0
-                let slot = self.alloc.stack_slots[0];
-                self.asm.mov_rm(Reg::RAX, Reg::RBP, slot);
-                self.emit_epilogue();
+                self.emit_return();
             }
             Terminator::Unreachable => {
                 // UD2 — just emit a nop as placeholder
@@ -1253,7 +951,13 @@ impl<'a> CodeEmitter<'a> {
     }
 
     /// Try to emit an intrinsic call. Returns true if the function was recognized as an intrinsic.
-    fn try_emit_intrinsic(&mut self, fn_name: &str, args: &[Operand], dest: &Place) -> bool {
+    fn try_emit_intrinsic(
+        &mut self,
+        fn_name: &str,
+        func_ty: &TyKind,
+        args: &[Operand],
+        dest: &Place,
+    ) -> bool {
         let fn_name = Self::canonical_intrinsic_name(fn_name);
 
         if let Some(argc) = Self::raw_syscall_arg_count(fn_name) {
@@ -1405,7 +1109,7 @@ impl<'a> CodeEmitter<'a> {
             }
             "from_ne_bytes" | "from_le_bytes" | "from_be_bytes" => {
                 let size =
-                    regalloc::ty_layout_size(&self.body.locals[dest.local.0].ty, self.struct_sizes)
+                    self.layouts.exact_size(&self.body.locals[dest.local.0].ty)
                         .clamp(1, 8);
                 self.emit_primitive_from_ne_bytes(args, dest, size, false);
                 true
@@ -1415,7 +1119,7 @@ impl<'a> CodeEmitter<'a> {
                 || s.ends_with("::from_be_bytes") =>
             {
                 let size =
-                    regalloc::ty_layout_size(&self.body.locals[dest.local.0].ty, self.struct_sizes)
+                    self.layouts.exact_size(&self.body.locals[dest.local.0].ty)
                         .clamp(1, 8);
                 self.emit_primitive_from_ne_bytes(args, dest, size, false);
                 true
@@ -1635,11 +1339,21 @@ impl<'a> CodeEmitter<'a> {
                 true
             }
             // core::mem
+            "core::mem::MaybeUninit::uninit" | "std::mem::MaybeUninit::uninit"
+                if args.is_empty() =>
+            {
+                // There is no constructor to link. Pick a deterministic bit pattern for the storage.
+                self.zero_dest(dest);
+                true
+            }
             "size_of" => {
-                // Try to determine actual type size from generic args
-                // For now: types are 8 bytes unless we know better
-                // Common sizes: u8=1, u16=2, u32=4, u64/usize/ptr=8, u128=16
-                self.asm.mov_ri(Reg::RAX, 8);
+                let bytes = match func_ty {
+                    TyKind::FnDef(_, types) if types.len() == 1 => {
+                        self.layouts.exact_size(&types[0])
+                    }
+                    _ => 8,
+                };
+                self.asm.mov_ri(Reg::RAX, bytes as i64);
                 self.store_place(dest, Reg::RAX);
                 true
             }
@@ -2774,441 +2488,6 @@ impl<'a> CodeEmitter<'a> {
                 true
             }
 
-            // ── Option/Result combinator methods ──
-            "Option::unwrap"
-            | "Option::unwrap_unchecked"
-            | "Option::expect"
-            | "Result::unwrap"
-            | "Result::expect"
-            | "Option::?"
-            | "Result::?" => {
-                // Extract value from Some/Ok (field 1), panic on None/Err
-                // arg0 = &Option/Result in RDI
-                // Check discriminant (field 0): 0 = Some/Ok
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                                                        // If disc != 0, trap (simplified: just read value regardless)
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 8); // value
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::unwrap_or" | "Result::unwrap_or" => {
-                // arg0 = &Option/&Result in RDI, arg1 = default in RSI
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                                                        // If disc == 0 (Some), load value; else use default
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 8); // value from Some
-                self.asm.emit_raw(&[0x74, 0x03]); // je .done (disc==0 → Some)
-                self.asm.mov_rr(Reg::RAX, Reg::RSI); // else: use default
-                                                     // .done:
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::unwrap_or_default" | "Result::unwrap_or_default" => {
-                // For zero-initializable bootstrap values, default is all-zero.
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 8);
-                self.asm.mov_rm(Reg::RCX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC9]); // test rcx, rcx
-                self.asm.emit_raw(&[0x74, 0x03]); // je .done
-                self.asm.xor_rr(Reg::RAX, Reg::RAX);
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::unwrap_or_else" => {
-                // arg0 = &Option in RDI, arg1 = fallback fn ptr in RSI.
-                // Some(v) returns v; None calls fallback().
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                self.asm.emit_raw(&[0x75, 0x06]); // jne .fallback
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 8); // Some value
-                self.asm.emit_raw(&[0xEB, 0x03]); // jmp .done
-                self.asm.call_reg(Reg::RSI); // .fallback
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Result::unwrap_or_else" => {
-                // arg0 = &Result in RDI, arg1 = fallback fn ptr in RSI.
-                // Ok(v) returns v; Err(e) calls fallback(e).
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                self.asm.emit_raw(&[0x75, 0x06]); // jne .fallback
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 8); // Ok value
-                self.asm.emit_raw(&[0xEB, 0x06]); // jmp .done
-                self.asm.mov_rm(Reg::RDI, Reg::RDI, 8); // Err value
-                self.asm.call_reg(Reg::RSI); // fallback(err)
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::take" => {
-                // arg0 = &mut Option in RDI. Return old option and leave None.
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                self.asm
-                    .emit_raw(&[0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00]);
-                self.asm.mov_mr(Reg::RDI, 0, Reg::RAX);
-                self.asm.xor_rr(Reg::RAX, Reg::RAX);
-                self.asm.mov_mr(Reg::RDI, 8, Reg::RAX);
-                true
-            }
-            "Option::replace" => {
-                // arg0 = &mut Option in RDI, arg1 = new value in RSI.
-                // Return old option and write Some(new).
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                self.asm.xor_rr(Reg::RAX, Reg::RAX);
-                self.asm.mov_mr(Reg::RDI, 0, Reg::RAX);
-                self.asm.mov_mr(Reg::RDI, 8, Reg::RSI);
-                true
-            }
-            "Option::is_some" => {
-                // arg0 = &Option in RDI → disc == 0 means Some
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                self.asm.emit_raw(&[0x0F, 0x94, 0xC0]); // sete al
-                self.asm.emit_raw(&[0x48, 0x0F, 0xB6, 0xC0]); // movzx rax, al
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Result::is_ok" => {
-                // arg0 = &Result in RDI → disc == 0 means Ok
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                self.asm.emit_raw(&[0x0F, 0x94, 0xC0]); // sete al
-                self.asm.emit_raw(&[0x48, 0x0F, 0xB6, 0xC0]); // movzx rax, al
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Result::is_err" => {
-                // arg0 = &Result in RDI → disc != 0 means Err
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                self.asm.emit_raw(&[0x0F, 0x95, 0xC0]); // setne al
-                self.asm.emit_raw(&[0x48, 0x0F, 0xB6, 0xC0]); // movzx rax, al
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Result::err" => {
-                // Err(e) -> Some(e), Ok(_) -> None.
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // result disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x74, 0x0D]); // je .none
-                self.asm.xor_rr(Reg::RAX, Reg::RAX); // Some disc
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8); // error value
-                self.asm.emit_raw(&[0xEB, 0x0A]); // jmp .store
-                self.asm
-                    .emit_raw(&[0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00]); // None disc
-                self.asm.xor_rr(Reg::RDX, Reg::RDX);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Result::ok" => {
-                // Ok(v) -> Some(v), Err(_) -> None. The discriminant encoding
-                // matches our Option layout: 0 = Some/Ok, non-zero = None/Err.
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Option::is_none" => {
-                // arg0 = &Option in RDI → disc != 0 means None
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                self.asm.emit_raw(&[0x0F, 0x95, 0xC0]); // setne al
-                self.asm.emit_raw(&[0x48, 0x0F, 0xB6, 0xC0]); // movzx rax, al
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::as_ref" | "Option::as_mut" => {
-                // &Option<T> -> Option<&T>. Payload is ignored for None, so it
-                // is fine to materialize &payload unconditionally.
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.lea(Reg::RDX, Reg::RDI, 8);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Option::copied" | "Option::cloned" => {
-                // Just return the option as-is (value types are already copied)
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.mov_rm(Reg::RCX, Reg::RDI, 8);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RCX);
-                true
-            }
-            "Option::clone" | "Option::filter" | "Option::as_deref" | "Option::flatten" => {
-                let slot = self.alloc.stack_slots[dest.local.0];
-                let size = self.alloc.local_sizes[dest.local.0].max(8);
-                self.store_operand_to_stack_offset(&args[0], Reg::RBP, slot, size);
-                true
-            }
-            "Option::map" => {
-                let slot = self.alloc.stack_slots[dest.local.0];
-                let keep_original = self.asm.new_label();
-                let done = self.asm.new_label();
-
-                let arg0_slots = args.first().map_or(1, |arg| self.operand_slot_count(arg));
-                let mapper_reg = ARG_REGS[arg0_slots.min(ARG_REGS.len() - 1)];
-                let (disc_reg, value_reg) =
-                    if let Some((src_slot, src_size)) = self.local_adt_operand_slot(args.first()) {
-                        self.asm.mov_rm(Reg::RAX, Reg::RBP, src_slot);
-                        if src_size > 8 {
-                            self.asm.mov_rm(Reg::R11, Reg::RBP, src_slot + 8);
-                        } else {
-                            self.asm.xor_rr(Reg::R11, Reg::R11);
-                        }
-                        (Reg::RAX, Reg::R11)
-                    } else if arg0_slots > 1 {
-                        (Reg::RDI, Reg::RSI)
-                    } else {
-                        self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                        self.asm.mov_rm(Reg::R11, Reg::RDI, 8);
-                        (Reg::RAX, Reg::R11)
-                    };
-
-                // Rust Option is encoded as None=0, Some=1 in this backend.
-                // Only Some maps through the function item; None is preserved.
-                if !matches!(disc_reg, Reg::RAX) {
-                    self.asm.mov_rr(Reg::RAX, disc_reg);
-                }
-                self.asm.test_rr(Reg::RAX, Reg::RAX);
-                self.asm.jcc(CondCode::Equal, keep_original);
-                self.asm.mov_rr(Reg::RDI, value_reg);
-                if let Some(mapper_name) = self.fn_item_operand_name(args.get(1)) {
-                    if Self::is_intrinsic_fnitem_value(&mapper_name) {
-                        self.asm.mov_rr(Reg::RAX, value_reg);
-                    } else {
-                        self.asm.call_extern(&mapper_name);
-                    }
-                } else {
-                    self.asm.call_reg(mapper_reg);
-                }
-                self.asm.mov_rr(Reg::RDX, Reg::RAX);
-                self.asm.mov_ri(Reg::RAX, 1);
-                self.asm.jmp(done);
-
-                self.asm.bind_label(keep_original);
-                if !matches!(value_reg, Reg::RDX) {
-                    self.asm.mov_rr(Reg::RDX, value_reg);
-                }
-
-                self.asm.bind_label(done);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Result::map" => {
-                let slot = self.alloc.stack_slots[dest.local.0];
-                let keep_original = self.asm.new_label();
-                let done = self.asm.new_label();
-
-                let arg0_slots = args.first().map_or(1, |arg| self.operand_slot_count(arg));
-                let mapper_reg = ARG_REGS[arg0_slots.min(ARG_REGS.len() - 1)];
-                let (disc_reg, value_reg) =
-                    if let Some((src_slot, src_size)) = self.local_adt_operand_slot(args.first()) {
-                        self.asm.mov_rm(Reg::RAX, Reg::RBP, src_slot);
-                        if src_size > 8 {
-                            self.asm.mov_rm(Reg::R11, Reg::RBP, src_slot + 8);
-                        } else {
-                            self.asm.xor_rr(Reg::R11, Reg::R11);
-                        }
-                        (Reg::RAX, Reg::R11)
-                    } else if arg0_slots > 1 {
-                        (Reg::RDI, Reg::RSI)
-                    } else {
-                        self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                        self.asm.mov_rm(Reg::R11, Reg::RDI, 8);
-                        (Reg::RAX, Reg::R11)
-                    };
-
-                // Result is encoded as Ok=0, Err=1. Map transforms Ok and
-                // preserves Err.
-                if !matches!(disc_reg, Reg::RAX) {
-                    self.asm.mov_rr(Reg::RAX, disc_reg);
-                }
-                self.asm.test_rr(Reg::RAX, Reg::RAX);
-                self.asm.jcc(CondCode::NotEqual, keep_original);
-                self.asm.mov_rr(Reg::RDI, value_reg);
-                if let Some(mapper_name) = self.fn_item_operand_name(args.get(1)) {
-                    if Self::is_intrinsic_fnitem_value(&mapper_name) {
-                        self.asm.mov_rr(Reg::RAX, value_reg);
-                    } else {
-                        self.asm.call_extern(&mapper_name);
-                    }
-                } else {
-                    self.asm.call_reg(mapper_reg);
-                }
-                self.asm.mov_rr(Reg::RDX, Reg::RAX);
-                self.asm.xor_rr(Reg::RAX, Reg::RAX);
-                self.asm.jmp(done);
-
-                self.asm.bind_label(keep_original);
-                if !matches!(value_reg, Reg::RDX) {
-                    self.asm.mov_rr(Reg::RDX, value_reg);
-                }
-
-                self.asm.bind_label(done);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Result::map_err" => {
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Result::unwrap_err" => {
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 8);
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            s if s.ends_with("::ok_or") => {
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.xor_rr(Reg::RAX, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_rr(Reg::RDX, Reg::RDI);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Option::and_then" => {
-                // arg0 = &Option in RDI, arg1 = closure fn ptr in RSI.
-                // Some(v) returns closure(v); None returns None.
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test rax, rax
-                self.asm.emit_raw(&[0x75, 0x09]); // jne .none
-                self.asm.mov_rm(Reg::RDI, Reg::RDI, 8); // value as closure arg
-                self.asm.call_reg(Reg::RSI); // closure returns option in rax/rdx
-                self.asm.emit_raw(&[0xEB, 0x0A]); // jmp .done
-                self.asm
-                    .emit_raw(&[0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00]); // .none: None disc
-                self.asm.xor_rr(Reg::RDX, Reg::RDX);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Option::or_else" => {
-                // Some(v) returns the original option; None calls fallback() -> Option.
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8); // value
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x74, 0x03]); // je .store
-                self.asm.call_reg(Reg::RSI); // fallback result in rax/rdx
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Option::or" | "or" => {
-                // Option<T>::or(self, optb): by-value Option currently arrives
-                // as (self.disc, self.value, optb.disc, optb.value).
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rr(Reg::RAX, Reg::RDI);
-                self.asm.mov_rr(Reg::R8, Reg::RSI);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x74, 0x06]); // je .store_self
-                self.asm.mov_rr(Reg::RAX, Reg::RDX);
-                self.asm.mov_rr(Reg::R8, Reg::RCX);
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::R8);
-                true
-            }
-            "Option::ok_or_else" => {
-                // Some(v) -> Ok(v), None -> Err(fallback()).
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x75, 0x09]); // jne .err
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8); // Ok value
-                self.asm.xor_rr(Reg::RAX, Reg::RAX); // Ok disc
-                self.asm.emit_raw(&[0xEB, 0x0D]); // jmp .store
-                self.asm.call_reg(Reg::RSI); // .err: error value
-                self.asm.mov_rr(Reg::RDX, Reg::RAX);
-                self.asm
-                    .emit_raw(&[0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00]); // Err disc
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Option::ok_or" => {
-                // Some(v) -> Ok(v), None -> Err(err).
-                let slot = self.alloc.stack_slots[dest.local.0];
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x75, 0x09]); // jne .err
-                self.asm.mov_rm(Reg::RDX, Reg::RDI, 8); // Ok value
-                self.asm.xor_rr(Reg::RAX, Reg::RAX); // Ok disc
-                self.asm.emit_raw(&[0xEB, 0x0A]); // jmp .store
-                self.asm.mov_rr(Reg::RDX, Reg::RSI); // Err value
-                self.asm
-                    .emit_raw(&[0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00]); // Err disc
-                self.asm.mov_mr(Reg::RBP, slot, Reg::RAX);
-                self.asm.mov_mr(Reg::RBP, slot + 8, Reg::RDX);
-                true
-            }
-            "Option::is_some_and" => {
-                // Some(v) calls predicate(v); None returns false.
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x75, 0x09]); // jne .false
-                self.asm.mov_rm(Reg::RDI, Reg::RDI, 8); // value
-                self.asm.call_reg(Reg::RSI);
-                self.asm.emit_raw(&[0xEB, 0x03]); // jmp .done
-                self.asm.xor_rr(Reg::RAX, Reg::RAX); // false
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::map_or" => {
-                // arg0 = &Option, arg1 = default, arg2 = mapper fn ptr.
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x75, 0x09]); // jne .default
-                self.asm.mov_rm(Reg::RDI, Reg::RDI, 8); // value
-                self.asm.call_reg(Reg::RDX);
-                self.asm.emit_raw(&[0xEB, 0x03]); // jmp .done
-                self.asm.mov_rr(Reg::RAX, Reg::RSI); // default
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::map_or_else" => {
-                // arg0 = &Option, arg1 = default fn ptr, arg2 = mapper fn ptr.
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0);
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x75, 0x09]); // jne .default
-                self.asm.mov_rm(Reg::RDI, Reg::RDI, 8); // Some value
-                self.asm.call_reg(Reg::RDX); // mapper(value)
-                self.asm.emit_raw(&[0xEB, 0x03]); // jmp .done
-                self.asm.call_reg(Reg::RSI); // default()
-                self.store_place(dest, Reg::RAX);
-                true
-            }
-            "Option::get_or_insert_with" => {
-                // arg0 = &mut Option in RDI, arg1 = initializer fn ptr in RSI.
-                // Ensure Some(value), then return &mut value.
-                self.asm.mov_rm(Reg::RAX, Reg::RDI, 0); // disc
-                self.asm.emit_raw(&[0x48, 0x85, 0xC0]); // test disc
-                self.asm.emit_raw(&[0x74, 0x0D]); // je .done_init
-                self.asm.call_reg(Reg::RSI); // initializer value
-                self.asm.mov_mr(Reg::RDI, 8, Reg::RAX); // store value
-                self.asm.xor_rr(Reg::RAX, Reg::RAX);
-                self.asm.mov_mr(Reg::RDI, 0, Reg::RAX); // disc = Some
-                self.asm.lea(Reg::RAX, Reg::RDI, 8); // .done_init: &value
-                self.store_place(dest, Reg::RAX);
-                true
-            }
             "ptr_eq" => {
                 self.asm.emit_raw(&[0x48, 0x39, 0xF7]); // cmp rdi, rsi
                 self.asm.emit_raw(&[0x0F, 0x94, 0xC0]); // sete al
@@ -3416,7 +2695,7 @@ impl<'a> CodeEmitter<'a> {
                 // semantics require invoking the closure once per element; for
                 // now materialize a zeroed aggregate-shaped result.
                 let slot = self.alloc.stack_slots[dest.local.0];
-                let size = regalloc::ty_size(&self.body.locals[dest.local.0].ty, self.struct_sizes)
+                let size = self.layouts.size(&self.body.locals[dest.local.0].ty)
                     .max(8) as usize;
                 self.asm.xor_rr(Reg::RAX, Reg::RAX);
                 for off in (0..size).step_by(8) {
@@ -4395,7 +3674,7 @@ fn const_to_i64(val: &ConstValue) -> i64 {
         ConstValue::Bool(b) => *b as i64,
         ConstValue::Char(c) => *c as i64,
         ConstValue::Float(f) => *f as i64,
-        ConstValue::Str(_) => 0,
+        ConstValue::Str(_) | ConstValue::Bytes(_) => 0,
         ConstValue::FnItem(_) => 0,
         ConstValue::MethodRef(_) => 0,
         ConstValue::StaticRef(_) => 0,

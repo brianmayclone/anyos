@@ -1,5 +1,6 @@
 longjmp=forward:msvcrt.dll!longjmp
 __intrinsic_setjmp=forward:msvcrt.dll!_setjmp
+__intrinsic_setjmpex=forward:msvcrt.dll!_setjmp
 _purecall=forward:wxegdi.dll!_purecall
 _local_unwind=forward:wxegdi.dll!_local_unwind
 _set_purecall_handler=forward:wxegdi.dll!_set_purecall_handler

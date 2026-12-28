@@ -650,6 +650,7 @@ fn parse_manifest(text: &str) -> Result<Vec<ExternalRefEntry>, String> {
         let archive_path = fields
             .next()
             .map(unescape_manifest_field)
+            .filter(|path| libzip_client::unpack::inside(path).as_ref() == Ok(path))
             .ok_or_else(|| String::from(i18n::t("The backup manifest is incomplete.")))?;
 
         refs.push(ExternalRefEntry {
@@ -666,19 +667,19 @@ fn parse_manifest(text: &str) -> Result<Vec<ExternalRefEntry>, String> {
 fn extract_external_stage(reader: &libzip_client::TarReader) -> Result<(), String> {
     let _ = remove_tree(RESTORE_STAGE_DIR);
     ensure_dir(RESTORE_STAGE_DIR);
+    let unpacker = libzip_client::unpack::Unpacker::new(RESTORE_STAGE_DIR);
 
     for index in 0..reader.entry_count() {
         let name = reader.entry_name(index);
         if !name.starts_with("external/") {
             continue;
         }
-        let stage_path = join_fs_path(RESTORE_STAGE_DIR, &name);
-        if reader.entry_is_dir(index) {
-            ensure_dir(&stage_path);
-            continue;
-        }
-        ensure_parent_dirs(&stage_path);
-        if !reader.extract_to_file(index, &stage_path) {
+        let done = if reader.entry_is_dir(index) {
+            unpacker.folder(&name)
+        } else {
+            unpacker.file(&name, |path| reader.extract_to_file(index, path))
+        };
+        if done.is_err() {
             return Err(String::from(
                 i18n::t("Could not extract external app data from the backup."),
             ));

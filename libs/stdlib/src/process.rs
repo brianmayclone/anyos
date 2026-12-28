@@ -263,119 +263,6 @@ pub fn lxe_spawn(path: &str, args: &str) -> u32 {
     spawn_elf(SYS_LXE_SPAWN, path, args, 0, 0)
 }
 
-/// Start an AXE system executable. The kernel supplies argv[0].
-pub fn axe_spawn(path: &str, args: &str) -> u32 {
-    axe_spawn_piped(path, args, 0, 0)
-}
-
-/// Supply separate byte streams for the AXE activity host.
-pub fn axe_spawn_piped(path: &str, args: &str, stdin_pipe: u32, stdout_pipe: u32) -> u32 {
-    if path.contains('\0') || args.contains('\0') {
-        return u32::MAX;
-    }
-    spawn_elf(SYS_AXE_SPAWN, path, args, stdin_pipe, stdout_pipe)
-}
-
-/// Anonymous streams for a staged Android framework window. The caller
-/// keeps the event writer and frame reader. Diagnostic output stays separate.
-pub struct AxeWindow {
-    pub tid: u32,
-    pub events: u32,
-    pub frames: u32,
-    pub notifications: u32,
-}
-
-impl Drop for AxeWindow {
-    fn drop(&mut self) {
-        crate::fs::close(self.events);
-        crate::fs::close(self.frames);
-        crate::fs::close(self.notifications);
-    }
-}
-
-pub fn axe_window(package: &str) -> Option<AxeWindow> {
-    axe_window_inner(package, 0)
-}
-
-/// Connected anonymous profile streams. Only the authenticated system runtime
-/// inherits the opposite ends. They never share the video, log or event pipes.
-pub struct AxeProfile {
-    pub restore: u32,
-    pub save: u32,
-}
-impl Drop for AxeProfile {
-    fn drop(&mut self) {
-        crate::fs::close(self.restore);
-        crate::fs::close(self.save);
-    }
-}
-
-pub fn axe_window_with_profile(package: &str) -> Option<(AxeWindow, AxeProfile)> {
-    let mut restore = [0; 2];
-    let mut save = [0; 2];
-    if syscall2(SYS_PIPE2, restore.as_mut_ptr() as u64, 0x10) != 0 { return None; }
-    if syscall2(SYS_PIPE2, save.as_mut_ptr() as u64, 0x10) != 0 {
-        for fd in restore { crate::fs::close(fd); }
-        return None;
-    }
-    let host = AxeProfile { restore: restore[1], save: save[0] };
-    let child = AxeProfile { restore: restore[0], save: save[1] };
-    if child.restore >= u16::MAX as u32 || child.save >= u16::MAX as u32 { return None; }
-    let channels = ((child.restore as u64 + 1) << 32) | ((child.save as u64 + 1) << 48);
-    Some((axe_window_inner(package, channels)?, host))
-}
-
-fn axe_window_inner(package: &str, channels: u64) -> Option<AxeWindow> {
-    if package.is_empty() || package.len() > 120 || package.contains('\0') {
-        return None;
-    }
-    let mut name = [0u8; 121];
-    name[..package.len()].copy_from_slice(package.as_bytes());
-    let mut events = [0u32; 2];
-    let mut frames = [0u32; 2];
-    if syscall2(SYS_PIPE2, events.as_mut_ptr() as u64, 0x10) != 0 {
-        return None;
-    }
-    if syscall2(SYS_PIPE2, frames.as_mut_ptr() as u64, 0x10) != 0 {
-        crate::fs::close(events[0]);
-        crate::fs::close(events[1]);
-        return None;
-    }
-    let mut notices = [0u32; 2];
-    if syscall2(SYS_PIPE2, notices.as_mut_ptr() as u64, 0x10) != 0 {
-        for fd in [events[0], events[1], frames[0], frames[1]] {
-            crate::fs::close(fd);
-        }
-        return None;
-    }
-    let tid = syscall4(SYS_AXE_WINDOW, events[0] as u64, frames[1] as u64,
-                       name.as_ptr() as u64, notices[1] as u64 | channels);
-    crate::fs::close(notices[1]);
-    crate::fs::close(events[0]);
-    crate::fs::close(frames[1]);
-    let streams = AxeWindow { tid, events: events[1], frames: frames[0], notifications: notices[0] };
-    if tid == 0 || tid == u32::MAX { None } else { Some(streams) }
-}
-
-/// Launch an activity host with the native library from a system APK.
-pub fn axe_spawn_activity(
-    path: &str, package: &str, offset: u32, length: u32, stdin_pipe: u32, stdout_pipe: u32,
-) -> u32 {
-    if path != "/System/axe/system/bin/activity" || package.len() > 120 || package.contains('\0') {
-        return u32::MAX;
-    }
-    let mut name = [0; 121];
-    name[..package.len()].copy_from_slice(package.as_bytes());
-    syscall5(
-        SYS_AXE_ACTIVITY,
-        name.as_ptr() as u64,
-        offset as u64,
-        length as u64,
-        stdin_pipe as u64,
-        stdout_pipe as u64,
-    )
-}
-
 fn spawn_elf(call: u32, path: &str, args: &str, input: u32, output: u32) -> u32 {
     let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 
@@ -830,6 +717,12 @@ pub fn set_priority(tid: u32, priority: u8) -> u32 {
 /// Return the calling thread's capability bitmask.
 pub fn get_capabilities() -> u32 {
     syscall0(SYS_GET_CAPABILITIES)
+}
+
+/// From now on this process and those that it starts take only connections of
+/// the same user on this computer when they listen. There is no way back.
+pub fn listen_only_locally() -> bool {
+    syscall1(SYS_LOCAL_ONLY, 1) == 1
 }
 
 /// Return the calling thread's user ID.

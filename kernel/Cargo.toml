@@ -9,7 +9,10 @@ debug_verbose = []
 # Remote Driver Assistance, only for Testing versions.
 driver-visit = []
 # A visit may also load drivers with the signature of the developer.
-visit-drivers = ["driver-visit"]
+visit-drivers = ["driver-visit", "signed-drivers"]
+# Such drivers can stay after a visit, if they are signed for this computer.
+kept-drivers = ["signed-drivers"]
+signed-drivers = []
 # Ask every PS/2 mouse whether it is a Synaptics touchpad, and read its fingers.
 ps2-synaptics = []
 # Synthetic QEMU firmware fixture for the ACPI touchpad path.

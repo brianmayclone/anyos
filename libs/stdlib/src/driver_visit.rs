@@ -67,10 +67,13 @@ pub fn wanted() -> String {
 /// Try a driver that the developer signed. The kernel checks it. It starts
 /// afterwards, see `drivers`.
 pub fn try_driver(permit: &[u8], signature: &[u8], driver: &[u8]) -> Result<(), String> {
+    signed(8, permit, signature, driver)
+}
+fn signed(op: u64, permit: &[u8], signature: &[u8], driver: &[u8]) -> Result<(), String> {
     let mut data = Vec::with_capacity(256 + permit.len() + signature.len() + driver.len());
     data.extend((permit.len() as u32).to_le_bytes());
     [permit, signature, driver].iter().for_each(|part| data.extend_from_slice(part));
-    match syscall3(SYS_DRIVER_VISIT, 8, data.as_mut_ptr() as u64, data.len() as u64) {
+    match syscall3(SYS_DRIVER_VISIT, op, data.as_mut_ptr() as u64, data.len() as u64) {
         u32::MAX => Ok(()),
         0 => Err("this version of anyOS tries no drivers".into()),
         n => Err(String::from_utf8_lossy(&data[..data.len().min(n as usize)]).into_owned()),
@@ -110,6 +113,50 @@ pub fn table(name: [u8; 4], n: u8) -> Option<Vec<u8>> {
 /// of anyOS does not contain it.
 pub fn test_graphics(name: &str) -> bool {
     call(16, name.as_bytes()) == 1
+}
+
+/// What a permission to stay has to name: number of this computer in
+/// hexadecimal digits, line break, version of the services. Empty if this version
+/// of anyOS keeps no drivers.
+pub fn computer() -> String {
+    text(17, 64)
+}
+/// A driver that runs now may stay after the visit, once `decide` was called.
+pub fn offer(permit: &[u8], signature: &[u8], driver: &[u8]) -> Result<(), String> {
+    signed(18, permit, signature, driver)
+}
+/// Asks an administrator whether those that were offered may stay. Call it again
+/// until it no longer answers `Waiting`.
+pub fn ask() -> Answer {
+    match syscall3(SYS_DRIVER_VISIT, 23, 0, 0) {
+        1 => Answer::Waiting,
+        2 => Answer::Allowed,
+        _ => Answer::Denied,
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    Waiting,
+    Allowed,
+    Denied,
+}
+/// Whether those that were offered stay. True only works once after `ask` was
+/// allowed, and only for the drivers that it asked about.
+pub fn decide(yes: bool) -> bool {
+    syscall3(SYS_DRIVER_VISIT, 19, 0, yes as u64) == 1
+}
+/// The drivers that stayed: name, device, state and reason, separated by tabs, a
+/// line each. Those that wait for `decide` have the state "offered". For all.
+pub fn stayed() -> String {
+    text(20, 16 << 10)
+}
+/// Only driverctl with `Action::RemoveDriver` for this name.
+pub fn forget(name: &str) -> bool {
+    call(21, name.as_bytes()) == 1
+}
+/// Load a blocked one again. Only driverctl with `Action::InstallDriver`.
+pub fn retry(name: &str) -> bool {
+    call(22, name.as_bytes()) == 1
 }
 
 /// Begins to unload one.

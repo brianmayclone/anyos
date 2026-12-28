@@ -619,3 +619,4 @@ DdeAccessData=forward:wxegdi.dll!DdeAccessData
 DdeUnaccessData=forward:wxegdi.dll!DdeUnaccessData
 DdeFreeDataHandle=forward:wxegdi.dll!DdeFreeDataHandle
 ReplyMessage=forward:wxegdi.dll!ReplyMessage
+GetUpdatedClipboardFormats=forward:wxegdi.dll!GetUpdatedClipboardFormats

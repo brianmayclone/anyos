@@ -5,6 +5,7 @@ use record::{load, remove, store, Failed};
 
 mod record;
 mod servers;
+mod take_over;
 
 anyos_std::entry!(main);
 const ROOT: &str = "/System/keyring";
@@ -66,6 +67,14 @@ fn handle(line: &str, master: Option<&[u8;32]>) {
     if !valid_reply(tid, reply) { return; }
     let Some(Sender { uid, app, caps, image }) = identity(tid) else { send(reply,"ERR\tforbidden"); return };
     let verb=fields.next().unwrap_or("");
+    let folder=|app:&str|format!("{}/{}/{}",ROOT,uid,app);
+    if let (Some(master), Some(before)) = (master, former_name(&app)) {
+        let mut disk = record::Move { key: master, old: &format!("{}\0{}\0",uid,before), new: &format!("{}\0{}\0",uid,app) };
+        if !take_over::take_over(&mut disk, &folder(before), &folder(&app), || only_one(before)) {
+            send(reply, Failed::Unreadable.answer());
+            return;
+        }
+    }
     let Some(master) = master else { send(reply, Failed::Unreadable.answer()); return };
     if verb == "STATE" { send(reply, "OK"); return; }
     if let Some(answer) = servers::handle(verb, &mut fields, uid, image, master) {
@@ -117,6 +126,43 @@ fn owner(app: String, name: &str) -> (String, Option<&'static str>) {
     }
 }
 
+/// Where older versions kept the records of an app whose identifier the kernel
+/// has to convert now, such as one with spaces in the name of its folder. They
+/// wrote `_` for the same characters. Two marks stand for a program outside the
+/// folders of the system: it could have used the name of any other. Nor is the
+/// former name known if the start of the identifier is only a part of it.
+fn former_name(app: &str) -> Option<&str> {
+    let (start, digits) = app.split_once('~')?;
+    (!digits.starts_with('~') && !start.is_empty() && start.len() < 30).then_some(start)
+}
+
+/// Whether exactly one installed app had this name for older versions. With a
+/// second one, nobody can tell whose records they are.
+/// `None` if the disk does not say.
+fn only_one(former: &str) -> Option<bool> {
+    let meant = |name: &str| safe(name) == former;
+    if anyos_std::fs::lstat_result(&format!("/System/bin/{former}"), &mut [0; 7]).is_ok() { return Some(false); }
+    let places = anyos_std::fs::read_dir("/Applications").ok()?;
+    let mut apps = Vec::new();
+    for entry in places {
+        let path = format!("/Applications/{}", entry.name);
+        if entry.name.ends_with(".app") {
+            apps.push(path);
+        } else if entry.is_dir() {
+            // A folder with applications, such as Management
+            let inside = anyos_std::fs::read_dir(&path).ok()?;
+            apps.extend(inside.filter(|e| e.name.ends_with(".app")).map(|e| format!("{path}/{}", e.name)));
+        }
+    }
+    let same = apps.iter().filter(|app| {
+        let info = anyos_std::fs::read_to_string(&format!("{app}/Info.conf")).unwrap_or_default();
+        let id = info.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "id").map(|(_, v)| v.trim());
+        let folder = app.rsplit('/').next().and_then(|name| name.strip_suffix(".app"));
+        id.or(folder).is_some_and(meant)
+    });
+    Some(same.count() == 1)
+}
+
 /// Who sent a request. The kernel checked that the sender told its own number.
 struct Sender {
     uid: u16,
@@ -148,7 +194,7 @@ fn identity(tid: u32) -> Option<Sender> {
 fn record_path(uid:u16,app:&str,name:&str)->String{let u=format!("{}/{}",ROOT,uid);let _=anyos_std::fs::mkdir(&u);let _=anyos_std::fs::chmod_unix(&u, 0o700);let a=format!("{}/{}",u,app);let _=anyos_std::fs::mkdir(&a);let _=anyos_std::fs::chmod_unix(&a, 0o700);record_name(uid,app,name)}
 /// Looking something up changes nothing on the disk.
 fn record_name(uid:u16,app:&str,name:&str)->String{format!("{}/{}/{}/{}",ROOT,uid,app,hex(name.as_bytes()))}
-fn safe(s:&str)->String{s.chars().map(|c|if c.is_ascii_alphanumeric()||c=='-'||c=='_' {c}else{'_'}).collect()}
+fn safe(s:&str)->String{s.chars().map(|c|if c.is_ascii_alphanumeric()||c=='-'||c=='_'||c=='~' {c}else{'_'}).collect()}
 fn valid_name(s:&str)->bool{!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-/".contains(&b))}
 fn valid_reply(t:u32,s:&str)->bool{s.starts_with(&format!("keyring-{}-",t))&&s.len()<=64&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')}
 /// The kernel takes 64 KiB at once. A program asks one question after the other,

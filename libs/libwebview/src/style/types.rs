@@ -718,11 +718,55 @@ pub struct TextShadowVal {
     pub color: Option<u32>,
 }
 
+/// Stands for `currentcolor` in borders and outlines until the colour of the
+/// text is known; no page can tell this transparent colour from another.
+pub(super) const TEXT_COLOR: u32 = 0x00010203;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BorderSide {
     pub width: i32,
     pub style: BorderStyleVal,
     pub color: u32,
+}
+
+impl ComputedStyle {
+    /// Before any declaration a border is `medium`, which only shows with a
+    /// style (CSS Backgrounds 3, 3.3).
+    pub(super) fn with_medium_borders(mut self) -> Self {
+        for side in self.borders_mut() {
+            if side.width == 0 {
+                side.width = 3;
+            }
+            if side.style == BorderStyleVal::None {
+                side.color = TEXT_COLOR;
+            }
+        }
+        self
+    }
+
+    /// After all declarations: `currentcolor` is the colour that won, and the
+    /// width of a border without a style is 0.
+    pub(crate) fn finish_borders(&mut self) {
+        let text = if self.color != 0 { self.color } else { 0xFF000000 };
+        if self.border_color == TEXT_COLOR {
+            self.border_color = text;
+        }
+        if self.effects.outline_color == TEXT_COLOR {
+            crate::layout::rare::set_rare!(self, effects, outline_color, text);
+        }
+        for side in self.borders_mut() {
+            if side.color == TEXT_COLOR {
+                side.color = text;
+            }
+            if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) {
+                side.width = 0;
+            }
+        }
+    }
+
+    fn borders_mut(&mut self) -> [&mut BorderSide; 4] {
+        [&mut self.border_top, &mut self.border_right, &mut self.border_bottom, &mut self.border_left]
+    }
 }
 
 impl BorderSide {
@@ -1021,7 +1065,6 @@ pub struct ComputedStyle {
     pub padding_right: i32,
     pub padding_bottom: i32,
     pub padding_left: i32,
-    pub border_width: i32,
     pub border_color: u32,
     pub border_radius: i32,
     pub width: Option<i32>,

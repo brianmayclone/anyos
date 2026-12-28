@@ -69,6 +69,7 @@ pub mod websocket;
 pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
 mod window;
+pub use window::popups::BrowsingContext;
 mod workers;
 pub(crate) mod fonts;
 mod own_data;
@@ -744,6 +745,7 @@ struct DomBridge {
     pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
+    popup: Option<window::popups::Page>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     /// Documents without a browsing context exist.
     has_documents: bool,
@@ -1780,6 +1782,7 @@ pub struct JsRuntime {
     pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
+    popup: Option<window::popups::Page>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
     /// Documents without a browsing context exist.
     has_documents: bool,
@@ -2311,6 +2314,7 @@ impl JsRuntime {
             fonts: Rc::default(),
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
+            popup: None,
             parent_messages: None,
             has_documents: false,
             event_listeners: Vec::new(),
@@ -2566,6 +2570,7 @@ impl JsRuntime {
             observers: self.observers.clone(),
             canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
+            popup: self.popup.clone(),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             has_documents: self.has_documents,
@@ -2654,6 +2659,7 @@ impl JsRuntime {
         self.live_frames.clear();
         self.late = Default::default();
         self.parent_messages = None;
+        self.popup = None;
         self.has_documents = false;
         self.event_listeners.clear();
         self.loading = false;
@@ -2879,7 +2885,7 @@ impl JsRuntime {
         self.intersections.borrow().dirty || self.late.pending() || self.xhr_queue().is_some_and(|queue| queue.pending())
             || !self.scroll_events.is_empty() || self.has_style_events()
             || self.document_ready_pending || self.page_scroll_pending || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
-            || self.live_frames.values().any(|frame| frame.has_pending_js_work()) || self.workers_pending()
+            || self.live_frames.values().any(|frame| frame.has_pending_js_work()) || self.workers_pending() || self.popup_pending()
     }
 
     pub fn engine(&mut self) -> &mut JsEngine {

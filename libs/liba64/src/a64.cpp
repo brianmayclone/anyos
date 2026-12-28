@@ -294,6 +294,10 @@ void a64_cache_destroy(a64_cache* cache) {
 
 int a64_cache_open(a64_cache* cache, int fd, uint64_t owner) try { return cache->open(fd, owner); } catch (...) { return 0; }
 
+int a64_cache_open_sealed(a64_cache* cache, int fd, uint64_t owner, const uint8_t key[32]) try {
+    return cache->open_sealed(fd, owner, key);
+} catch (...) { return 0; }
+
 void a64_cache_only_read(a64_cache* cache) { cache->only_read(); }
 
 int64_t a64_cache_save(a64_cache* cache, int fd) try { return cache->save(fd); } catch (...) { return -1; }

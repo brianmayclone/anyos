@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <grp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,11 @@ static void make(const char *path, uid_t uid, gid_t gid) {
 static int owned(const char *path, uid_t uid, gid_t gid) {
     struct stat st;
     return lstat(path, &st) == 0 && st.st_uid == uid && st.st_gid == gid;
+}
+// Without a shell: the small guest of --pressure has none.
+static int discard(const char *path, const struct stat *st, int type, struct FTW *walk) {
+    (void)st; (void)type; (void)walk;
+    return remove(path);
 }
 static int refused(int result) { return result == -1 && errno == EPERM; }
 
@@ -56,7 +62,7 @@ int main(void) {
     int status;
     setvbuf(stdout, 0, _IONBF, 0);
     if (geteuid()) { puts("linux_chown: FAIL needs root"); return 1; }
-    system("rm -rf " DIR_);
+    nftw(DIR_, discard, 8, FTW_DEPTH | FTW_PHYS);  // from an earlier run
     check(!mkdir(DIR_, 0777) && !chmod(DIR_, 0777) && !chdir(DIR_), "directory");
     make("other", 1002, 1002);
     make("system", 0, 0);

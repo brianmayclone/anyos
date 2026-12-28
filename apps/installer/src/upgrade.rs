@@ -6,15 +6,12 @@ use crate::target::{DiskEntry, Installed};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs::{self, File, Read};
 use libtls::crypto::sha256::Sha256;
+use libupdate::{
+    journal::{self, Place},
+    manifest,
+    replacement::{announce, matches, parents, prepare, publish, stat, Change},
+};
 
-#[path = "../../../bin/sysupdate/src/journal.rs"]
-mod journal;
-#[path = "../../../bin/sysupdate/src/manifest.rs"]
-mod manifest;
-#[path = "../../../bin/sysupdate/src/replacement.rs"]
-mod replacement;
-use journal::Place;
-use replacement::{announce, matches, parents, prepare, publish, stat, Change};
 type Result<T> = core::result::Result<T, &'static str>;
 
 const ROOT: &str = "/mnt/target";

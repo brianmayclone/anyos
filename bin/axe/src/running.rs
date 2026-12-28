@@ -87,6 +87,12 @@ impl Running {
         Some(Self { lock: Some(Self::closed(package)?), dir, package: package.into() })
     }
 
+    /// Use the same lock as replacement and removal throughout the session.
+    pub fn installed(&self) -> Result<crate::apps::Record, String> {
+        self.lock.as_ref().ok_or("The app could not be locked.")?;
+        crate::apps::verified(&self.package)
+    }
+
     /// Whether another start waits.
     pub fn wanted(&self) -> bool {
         !self.waiting().is_empty()

@@ -68,6 +68,8 @@ pub struct PacketInfo {
     pub uid: u16,
     pub gid: u16,
     pub len: u16,
+    /// The Unix address of the socket that sent a datagram.
+    pub(crate) from: Option<Arc<[u8]>>,
 }
 const MAX_PACKETS: usize = 512;
 
@@ -110,6 +112,8 @@ struct AnonPipe {
     shutdown: bool,
     /// Capture the sender of plain stream writes when SO_PASSCRED is set.
     passcred: bool,
+    /// Datagram sockets: the queue of the partner, the only one that may send.
+    only_sender: u32,
     /// SOCK_SEQPACKET and packet pipes. Protect boundaries with the data.
     packets: Option<VecDeque<PacketInfo>>,
     /// Unix stream rights travel with the first byte of a sendmsg. Here
@@ -197,6 +201,7 @@ fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<En
         writes: 0,
         stream,
         passcred: false,
+        only_sender: 0,
         packets: packet.then_some(packets),
         stream_rights: VecDeque::new(),
         shutdown: false,
@@ -868,6 +873,29 @@ pub(crate) fn peek(pipe_id: u32, prefix: &mut [u8]) -> Option<(usize, bool)> {
     prefix[..first].copy_from_slice(&a[..first]);
     prefix[first..first + last].copy_from_slice(&b[..last]);
     Some((pipe.buffer.len(), pipe.write_refs == 0))
+}
+
+/// The first packet without taking it: up to `room` bytes, its whole length and
+/// the address of its sender.
+pub(crate) fn peek_packet(pipe_id: u32, room: usize) -> Option<(Vec<u8>, usize, Option<Arc<[u8]>>)> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(room.min(UNIX_PACKET_MAX)).ok()?;
+    let mut guard = PIPES.lock();
+    let pipe = find_pipe(&mut guard, pipe_id)?;
+    let first = pipe.packets.as_ref()?.front()?;
+    let len = first.len as usize;
+    bytes.extend(pipe.buffer.iter().take(len.min(room)));
+    Some((bytes, len, first.from.clone()))
+}
+
+pub(crate) fn only_sender(pipe_id: u32) -> u32 {
+    find_pipe(&mut PIPES.lock(), pipe_id).map_or(0, |pipe| pipe.only_sender)
+}
+
+pub(crate) fn set_only_sender(pipe_id: u32, from: u32) {
+    if let Some(pipe) = find_pipe(&mut PIPES.lock(), pipe_id) {
+        pipe.only_sender = from;
+    }
 }
 
 pub(crate) fn set_stream_passcred(pipe_id: u32, enabled: bool) -> bool {

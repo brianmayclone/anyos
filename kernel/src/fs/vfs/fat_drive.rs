@@ -138,6 +138,7 @@ pub(super) fn open(drive: &Drive, path: &str, rest: &str, flags: FileFlags) -> R
     }
     let (file_type, mode) = kind_of(&node);
     insert_detached_open(DetachedOpenResult {
+        owner: None,
         dos_attrs: dos(&node),
         swap_reservation: 0,
         mode,

@@ -1,0 +1,33 @@
+// AndroidX annotations from platform/frameworks/support, branch androidx-annotation-release,
+// commit 4b44e717d29715b0b7c9700d763cdd8c9e513b32, Apache 2.0. They take the place of the
+// finished libraries of prebuilts/sdk.
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_visibility: ["//visibility:public"],
+}
+
+java_defaults {
+    name: "axe-annotation-defaults",
+    host_supported: true,
+    sdk_version: "core_current",
+    min_sdk_version: "1",
+    static_kotlin_stdlib: false,
+    kotlincflags: ["-Xmulti-platform", "-Xexpect-actual-classes"],
+    apex_available: [
+        "//apex_available:platform",
+        "//apex_available:anyapex",
+    ],
+}
+
+java_library {
+    name: "androidx.annotation_annotation",
+    defaults: ["axe-annotation-defaults"],
+    srcs: ["src/jvmMain/**/*.kt"],
+    common_srcs: ["src/commonMain/**/*.kt"],
+}
+
+java_library {
+    name: "androidx.annotation_annotation-nodeps",
+    defaults: ["axe-annotation-defaults"],
+    static_libs: ["androidx.annotation_annotation"],
+}

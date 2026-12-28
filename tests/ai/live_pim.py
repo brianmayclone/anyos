@@ -24,7 +24,7 @@ def main():
                 ids = re.findall(rb"\[permdialog\] app_id='([^']+)'", block)
                 check(ids == [b"com.anyos." + app], "unexpected permission prompt")
                 time.sleep(.5)
-                guest.key("ret")
+                guest.allow()
                 block += guest.wait(marker + b"|" + finished, 30)
             check(marker in block, f"missing {marker} in {guest.log}")
             if app == b"contacts":

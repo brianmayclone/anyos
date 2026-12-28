@@ -29,7 +29,7 @@ pub fn spiders(s: &mut GameState, night: bool) -> Demo {
         s.player.pitch = 0.3;
         s.sim.world.set_block(x + 2, y, z - 4, SHED_LARGE);
         s.sim.world.set_block(x - 2, y, z - 5, SHED);
-        return Demo::of(Scene::Spiders([x, y, z]));
+        return Demo::of(Scene::always(move |_, s, beat| act(s, [x, y, z], beat.ms)));
     }
     // One is tame, one is angry, the others go their ways.
     for (i, c) in s.sim.life.creatures.iter_mut().enumerate() {
@@ -47,7 +47,7 @@ pub fn spiders(s: &mut GameState, night: bool) -> Demo {
 }
 
 /// They hold still, and every three seconds something else is to be seen.
-pub fn act(s: &mut GameState, [x, y, z]: [i32; 3], now: u32) {
+fn act(s: &mut GameState, [x, y, z]: [i32; 3], now: u32) {
     let part = now / 3000 % 4;
     s.sim.life.creatures.retain(|c| c.species == Species::Spider);
     for (i, c) in s.sim.life.creatures.iter_mut().enumerate() {
@@ -83,7 +83,7 @@ pub fn rod(s: &mut GameState, large: bool) -> Demo {
     // Seen from outside this shows the armour as well.
     s.vitals.wear(crate::survival::Outfit::Chitin);
     s.outside = large;
-    Demo::of(Scene::Lure)
+    Demo::of(Scene::always(|_, s, _| lure(s)))
 }
 
 fn place(s: &GameState) -> V3 {
@@ -92,7 +92,7 @@ fn place(s: &GameState) -> V3 {
 }
 
 /// Throws at the spider and pulls it in without tearing the line.
-pub fn lure(s: &mut GameState) {
+fn lure(s: &mut GameState) {
     let Some((at, wild)) = s.sim.life.creatures.iter().find(|c| c.species == Species::Spider).map(|c| (c.pos, c.is_wild_spider())) else { return };
     let (x, y, z) = s.player.eye_position();
     let way = sub(at, [x, y, z]);

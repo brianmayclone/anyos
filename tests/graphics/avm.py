@@ -64,7 +64,7 @@ def open_app(guest):
     ready = guest.wait(rb"\[permdialog\] entering event loop|avmmanager: ui ready", 20)
     if b"permdialog" in ready:
         guest.screenshot("permissions")
-        guest.key("ret")
+        guest.allow()
     guest.wait(rb"avmmanager: Probe exited 0", 25)
     time.sleep(.8)
 

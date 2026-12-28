@@ -1,0 +1,1 @@
+MFCreateSourceReaderFromURL=forward:wxegdi.dll!MFCreateSourceReaderFromURL

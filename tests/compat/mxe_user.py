@@ -102,7 +102,8 @@ def main():
                         report(False, f"{what}: it stopped with an error")
                         return None
                     # The overview of the programs may have opened its window in between.
-                    process = int([w for w in re.findall(WINDOW, text) if int(w[1]) >= 200 and int(w[2]) >= 120][-1][0])
+                    # And that of the program may have been there before the first look at the log.
+                    process = int(([w for w in re.findall(WINDOW, text) if int(w[1]) >= 200 and int(w[2]) >= 120] or [found])[-1][0])
                     if re.search(rb"exit: tid=%d " % process, text):
                         report(False, f"{what}: it ended by itself")
                         return None

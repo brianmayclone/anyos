@@ -4,7 +4,87 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- **Android updates resume after an interruption.** If the unpacked files have a version marker but lack the launcher, anyOS unpacks them again. If there is too little space for both versions, the old files stay in place and anyOS reports how much space to free.
+
+- In anyMail, changing folders clears the previous selection and preview. Delete follows the marked messages. Mail menus group destructive actions at the bottom.
+
+- The [Windows compatibility list](docs/wxe/everyday-apps.md#slaps-and-beans-2) now covers **Slaps And Beans 2**. The preinstalled game reached the opening raft scene offline. Another launch showed only a corner of the menu.
+
+- Linux users can start [Bubblewrap](https://github.com/brianmayclone/anyos/issues/2481) with an empty root (`--tmpfs /`). In a private user namespace, LXE can mount a temporary file system over an existing mount when there are no other mounts below it.
+
+- [Mines for Windows](docs/wxe/everyday-apps.md#additional-applications-and-games) restored the uncovered cells and a flag after saving, restarting and loading under WXE (#2550).
+
+- [Fifteen](docs/wxe/everyday-apps.md#additional-applications-and-games) for Windows ran under WXE in an offline VM. Reloading a saved puzzle after restarting the game preserved undo and redo (#2547).
+
+- The kernel records the connecting process and user before sending the first TCP packet for a Linux IPv4 connection (#2258).
+
+- On x86-64, `dmesg` shows how often each processor wakes from idle, which interrupt was observed first and how long the processor waited. Search for `idle cpu=`.
+
+- In Forger, the map leaves room for campaign tasks and their completion messages. Close the map to read the conversation and choose an answer.
+
+- **anyMail leaves more space for writing.** Click To or press Ctrl+Shift+C to show Cc and Bcc. Addresses already entered stay visible. Formatting appears on request, and the Message menu contains the signature, receipt and security options. The subject becomes the window title.
+
+- Autocomplete fields now highlight text selected with the keyboard, including the visible part of a long address.
+
+- Fixed a race in the [WXE message loop test](docs/wxe/waiting.md#tests) that could signal an extra event and report a false timeout failure (#2354).
+
+- Long suggestions stay inside autocomplete fields. Widening the field or shortening the text brings the start back into view when it fits.
+
+- `mxe uninstall` now reports when it removed an app but could not update its file associations.
+
+- **Print and page setup dialogs** now report cancellation if they cannot open or the window that opened them closes. Other windows can keep their own dialogs open.
+
+- **Word for Windows now lists nine font families.** In a scripted test, Word used JetBrains Mono NL for Courier New and kept the columns aligned in the PDF. PowerPoint still left text out of exported PDFs.
+
+- Added Realtek RTL8852BE and RTL8852CE PCIe driver sources and offline firmware checks. Automatic driver selection stays unchanged (#1898, #1867).
+
+- **Menu bars and context menus use the same symbols for frequent commands** such as Open, Save and Delete. Less common commands stay plain, with their labels lined up. Programs built with the updated menu bar keep their symbols when they use a different language from the desktop.
+- The [app list](docs/app-compatibility.md) and the guides now show the 0.6 status of the compatibility layers. LXE is a release candidate. WXE, AXE and MXE are in beta.
+
+- The macOS installer no longer adds a second period when you cancel administrator approval.
+
+- The battery indicator reads the remaining charge when the firmware names a value in its reply.
+
+- Surf can open a second tab when you click a web button. The two pages can exchange messages and the new tab can close itself. A local test app received a redirect through the browser. Signing in to an account is still unverified.
+- Surf now applies page colors and visibility rules to SVG drawings inside embedded pages. This removes stray black dots in the public Turnstile test widget.
+- Embedded pages in Surf now receive the end events for CSS animations and transitions even after their last timer has fired.
+
+- **The App Store now offers Logseq 2.0.4 for macOS.** You can write journal entries and read them again after reopening the app.
+
+- **Markdown Viewer** leaves room for headings, tables, quotes and code blocks when you narrow the window or return from the source view.
+
+- **Rain fills new trenches in Forger.** A roof keeps a hole dry. Sand lets water through faster than clay. Dig an outlet to drain a trench. Existing excavations stay as they were when you load an older world.
+
+- **Forger keeps pond reflections at the right height** when a nearby river rises. You can also see the river's reflection from below the rim of a higher basin. The railway tour now starts with the train in view.
+
+- Device Manager can try a built-in Intel Wi-Fi driver or a Realtek RTL8852BE (B852) or RTL8852CE (C852) driver for one start. The previous driver selection stays in place for later starts.
+
+- **anyMail replies from the account that received the message.** In the combined inbox, two accounts could use the same message number. The preview and replies now follow the selected message, including in tabs and separate windows. The search count also includes matches in the message body.
+
+- A [host test](docs/mediatek-wlan.md) checks firmware files for MediaTek MT7921, MT7922 and MT7925 Wi-Fi adapters. It does not enable these adapters in anyOS.
+
+- **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
+- Rust programs built with `acargo` can use `checked_shl` and `checked_shr` on integers up to 64 bits, and `then_some` on booleans. Signed integers up to 64 bits also support `saturating_add_unsigned`, which caps the sum at the signed maximum.
+- **The Rust compiler reports unknown methods on integers, characters and booleans** even when the program ignores the result. It also recognises the remaining slice in patterns such as `[first, rest @ ..]`.
+
+## 0.6.7867 (2026-12-28)
+
+Focus: Optimize. More Windows programs, drivers, and corrections for security ([how releases follow each other](docs/releases.md)).
+
+- **The menus of translated Windows programs are complete.** In Notepad++ in German, for example, each menu had only its own title in it, and the commands stayed English. Ticks and greyed-out commands in submenus are shown too.
+- **The start menu offers the test of the AMD driver again** (*AMD 3D driver test*, computers with UEFI). The driver was in the last version, but its entry was missing. It counts for one start only. The driver has not run on a real AMD card yet, and programs of anyOS do not draw in 3D with it.
+- **Drivers for Intel (i915) and NVIDIA (nouveau) graphics are in the system, switched off.** The start menu offers a test of the Intel driver for one start (*Intel 3D driver test*). Nothing loads the NVIDIA driver yet: it has not run on a real card, and its firmware is not included.
+- **Notebooks save more energy on battery.** With the profile `Balanced`, newer Intel and AMD processors now raise their clock more carefully while the power adapter is disconnected. This is a first step: anyOS still uses clearly more energy than Windows or Linux when the computer has nothing to do.
+- vi no longer loses what is typed right after Escape, such as `:wq`.
+- **GIMP 3.2.8 for Windows can be installed and used.** It paints, and saves and opens its own XCF files. Export to PNG and JPEG does not work yet.
+- **The setup of Git for Windows works.** The installed `git` creates repositories and commits files. Git Bash does not start yet.
+- **32-bit Windows programs can place and turn off text input** with an input method, as 64-bit programs could before.
 - **Mac programs with translations appear in the language of the desktop.** Many of them were always in English, and some in a language nobody had chosen.
+- **FileZilla for Windows starts.** The portable version can filter files in a local folder.
+- **Logseq for the Mac no longer ends while you type.** It asked for a check of the spelling that anyOS did not know.
+- **Protected parts of a Mac program reach a helper of the same program on this computer.** Services of other programs stay out of reach for them.
+- **Windows programs show their own icon in the Dock** also when their window names none, and 64-bit programs also when they set it later. They had a general picture until now. Their name is there too, also if another program started them.
+- **Accounts on one computer cannot change each other's temporary files.** What a program leaves in `/tmp` can only be changed, renamed or deleted by the account that it belongs to. The history of notifications, reports of crashed programs and opened attachments of anyMail can only be read by their account. `sstore` keeps its values for each account.
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.
@@ -20,6 +100,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Device Manager names the graphics, sound and Wi-Fi devices of the Lenovo LOQ 16IRH8**, also when no driver uses them.
 - **Updates tidy up.** Programs and files that earlier versions had installed and that no longer belong to anyOS are removed once, after the first start of the new version. Files that somebody changed stay and are named in the system log.
 - `tar` takes its options without a dash, too: `tar xzf archive.tar.gz`.
+- **Programs start when their path contains `.` or `..`**, such as `../tool` or `/System/bin/../bin/ls`. The Terminal said that it could not start them.
+- `npm install` returns an error to scripts when a package could not be installed.
 - **Forger has a command line.** `/` opens it, in every world: `/time`, `/weather`, `/tp` and `/give` change the game, `/who`, `/kick`, `/ban` and others look after a game with several players. It suggests what fits while you type. In a game with others only the host may use it, and players the host trusts with `/trust`. All players of a game need this version.
 - Surf: placeholders like "[[tooltip]]" no longer appear on pages that build
   their parts from templates, for example YouTube's result pages.
@@ -32,6 +114,45 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **More Windows programs find the functions they need**, among them those for links, embedded objects, web addresses and stored properties. 32-bit programs can use five more system libraries.
 - **A Windows service that crashes starts again** if its settings ask for that, after the pause they name. After the first installation of such a service this works from the next restart of anyOS.
 - **`wxe schtasks` in the Terminal understands Windows paths with a backslash.**
+- **A deleted file with a long name does not come back damaged after a power failure.** Before, half of its name could remain. Parts of deleted names can now stay in the folder instead. They do no harm, but a check of the disk on Linux (`fsck.exfat`) can report them as `unknown entry type 0xc1`.
+- **Connections do not end too early.** On computers with several processors, a rare coincidence made the network take a new connection for an expired one.
+- **One user cannot take the 3D graphics away from the others.** Programs of one user could use up all places, so that nobody else could draw. A program that closes its 3D graphics while something is still running no longer waits up to five seconds.
+- Programs with several threads: a thread that started while another one asked for memory could get memory that was in use already.
+- **A USB device that does not answer no longer disturbs others.** anyOS switches its socket off until it is plugged in again. A USB controller that no longer reacts is switched off safely, so that it cannot write into memory of other programs.
+- **USB 1 and USB 2 sockets ask new devices in the same order as Windows**, as the USB 3 sockets already do. Some devices only answer when they are asked this way. Tested with emulated devices.
+- **A USB socket whose device needs longer to start is tried again.** Three failed attempts to reset the socket ended the search until the device was unplugged. Now anyOS tries again every five seconds.
+- **Network cables on Intel adapters (I217, I218, I219) with remote management:** anyOS now waits when the management of the computer is using the adapter, instead of giving up the setting. Tested with a model of the adapter.
+- **Network cables on Realtek adapters (RTL8168, RTL8111):** newer adapters announce received data with a message of their own and no longer depend on an interrupt line that the firmware has to describe correctly. The system log tells when an adapter takes too long to start. Tested with a model of the adapter, not yet with a real one.
+- **Network cables on Intel adapters I210, I211, I225 and I226**, as on many boards for desktop computers: anyOS now waits until the adapter is ready, negotiates the speed with the other side and lets it announce received data with a message of its own. The older 82576 works as well. Tested in a virtual machine with the 82576, not yet with a real adapter.
+- **The system log says how much power a notebook takes from its battery:** charge, capacity when new, use and voltage at the start and each minute without mains power, after five minutes also the average. This helps to find out why a battery empties too soon.
+- **Device Manager says what every device is.** Devices without a model name are called by their maker and purpose, such as "Intel USB 3 controller (xHCI)", instead of "PCI" and a number, and graphics cards with a driver of their own no longer appear as "Driver module". Parts of the chipset that need no driver are no longer listed as a problem, and the search for drivers leaves them out, also the Management Engine of Intel computers.
+- **Diff compares large files that have little in common.** The memory and time it needs now have a limit. Before, two files with some thousand different lines could need more memory than the computer has.
+- **Escape no longer closes a Finder window.** It only ends renaming.
+- **The overview of windows and their keys (Ctrl+Escape) fits on small and strongly enlarged screens.** Its title now appears in the language of the user.
+- **Selecting several rows of a table with Shift starts at the right row.** After a program had cleared or changed the selection, the range still began at a row clicked before.
+- **`awk` understands programs with text in quotes, such as `awk '{ print $1, "km" }'`.** It read everything after the first quote as text. Programs can also come from a file with `-f`. `strings` and `dd` accept file names with spaces.
+- Surf: round corners look right in more places: quarter circles, tabs that are
+  round only at the top, and pictures inside a frame with round corners.
+- Surf: websites that change their look with a script work better: style sheets
+  can be switched off, and single CSS rules can be changed.
+- **Setups made with older versions of Inno Setup start again**, for example those of Double Commander and PeaZip. They had stopped with an "Application Error".
+- **Two reasons why Windows programs made with Lazarus crashed are gone.** Double Commander and PeaZip still do not open their main window.
+- **qBittorrent and Everything work.** The [list of programs](docs/app-compatibility.md) says what was tried.
+- **The start menu has “Without added drivers”.** Choose it if anyOS no longer starts because of a driver that you installed yourself. On low screens all entries fit now.
+- Surf: borders are right in more places. On Wikipedia a wrong frame stood
+  around one of the search results, and disabled arrows were black.
+- Surf: borders without a colour of their own have the colour of the text, for
+  example on buttons. Lines and borders with depth have the right shades.
+- **Linux programs of the administrator run as a user of their own.** The first start after the update prepares their folder once, which can take a moment. If several people have accounts on your computer, please look through this folder once, including the hidden files, and remove what you do not recognize: `/System/var/lxe/rootfs/home/lxe-0`.
+- **Mac programs keep their settings apart from other accounts.** The folders with their settings, and what is being installed, are now closed to other accounts on the same computer. Restart the computer after the update. The first start of a Mac program may say that other accounts could open these folders. That only means that they were not closed before, not that somebody did it. If your computer has several accounts, administrators who used Mac programs should look through `/Users/root/Library` once and remove what they do not know. Files of other accounts are moved to `/Users/root/From other accounts` at the next start of a Mac program.
+- **The translated code of Mac programs for Apple silicon is sealed.** anyOS keeps it on the disk, so that the next start is faster, and now seals it with a key from the keyring of your account. Code that somebody changed is not used. The first start of each program after the update takes longer.
+- **Archives, packages and repositories are unpacked more strictly.** `tar`, `unzip`, `git`, `npm`, `acargo` and Backup & Restore refuse entries with invalid names, say which ones, and return an error. `npm install -g` no longer replaces commands of others.
+- **Apps whose name contains spaces or other special characters keep their passwords.** They move to a safer place when the app is started for the first time. If two installed apps have almost the same name, such as "My App" and "My_App", nobody can tell whose password it is. Then the app asks for it once more.
+- **anyOS Studio lets only you reach the debuggers for Java, Node.js and Python.** Servers in a program that you debug are now reachable only from your own computer.
+- **anyOS Studio keeps its temporary files where other accounts cannot change them.**
+- **`dbgserver` and virtual machines take GDB only from your own user on this computer.** `--port` and `debug=PORT` no longer work from another computer. GDB in the Linux environment can use `--sibling-socket` or `debug=/PATH`.
+- **The settings for FTP and VNC and the Web Manager ask once whether they may use the network.** The servers that you switch on there work with the rights of these programs. Servers that already start with the computer go on without a question.
+- **The settings for FTP and VNC and the Web Manager show whether their server can really be reached.** Until now they said "active" even if another program already used the port. FTP and VNC now name this as the likely reason.
 
 ## 0.5.7570 (2026-12-28)
 

@@ -48,6 +48,17 @@ fn stays_inside_every_screen() {
     }
 }
 #[test]
+fn all_entries_fit_on_a_low_screen() {
+    let code = include_str!("../bootloader/uefi/src/main.rs");
+    let count = code.split_once("const BOOT_ENTRIES: [BootEntry; ").unwrap().1.split_once(']').unwrap().0.parse().unwrap();
+    let titles = vec!["Normal start"; count];
+    let pixels = draw(800, 600, |s| s.menu(&titles, count - 1));
+    keep("menu-all", 800, 600, &pixels);
+    // The advice below the entries is there, and an edge below it.
+    let lit = |rows: std::ops::Range<usize>| pixels[rows.start * 800..rows.end * 800].iter().any(|p| *p != 0);
+    assert!(lit(560..592) && !lit(596..600));
+}
+#[test]
 fn moving_the_selection_equals_a_new_menu() {
     let moved = draw(1024, 768, |s| { s.menu(&TITLES, 2); s.select(&TITLES, 2, 11) });
     assert!(moved == draw(1024, 768, |s| s.menu(&TITLES, 11)));

@@ -1369,6 +1369,8 @@ impl WebView {
                 let alternate = rel.split_ascii_whitespace().any(|word| word == "alternate")
                     && dom.attr(i, "title").is_some_and(|title| !title.is_empty());
                 let media = dom.attr(i, "media").unwrap_or("").trim();
+                let changed = self.js_runtime.sheet_media(i, media);
+                let media = changed.as_deref().unwrap_or(media);
                 let media = if alternate || dom.attr(i, "disabled").is_some() { "not all" } else { media };
                 if !media.is_empty() {
                     self.link_media.push((i, String::from(media), css::MediaList::parse(media)));
@@ -1409,7 +1411,9 @@ impl WebView {
                 let mut css_text = dom.text_content(i);
                 self.js_runtime.apply_sheet_edits(i, &mut css_text);
                 if !css_text.is_empty() {
-                    let source = (i, String::from(dom.attr(i, "media").unwrap_or("")), css_text);
+                    let media = dom.attr(i, "media").unwrap_or("");
+                    let media = self.js_runtime.sheet_media(i, media).unwrap_or_else(|| media.into());
+                    let source = (i, media, css_text);
                     let sheet = if let Some(sheet) = take(&mut known, &source) {
                         reused += 1;
                         sheet
@@ -2340,7 +2344,11 @@ impl WebView {
         self.pending_tiles
             || self.mouse_gone.is_some()
             || !self.smooth_scrolls.is_empty()
-            || !self.js_runtime.active_animations.is_empty()
+            || self.has_active_effects()
+    }
+
+    fn has_active_effects(&self) -> bool {
+        !self.js_runtime.active_animations.is_empty()
             || !self.js_runtime.active_transitions.is_empty()
             || !self.js_runtime.active_style_animations.is_empty()
     }
@@ -2916,10 +2924,7 @@ impl WebView {
         }
 
         // ── 2. CSS animations & transitions ──────────────────────────────────────
-        if !self.js_runtime.active_animations.is_empty()
-            || !self.js_runtime.active_transitions.is_empty()
-            || !self.js_runtime.active_style_animations.is_empty()
-        {
+        if self.has_active_effects() {
             if !self.js_runtime.active_style_animations.is_empty() {
                 let style_anim_mutations = self.js_runtime.advance_style_animations(delta_ms);
                 if style_anim_mutations > 0 {
@@ -3219,8 +3224,10 @@ impl WebView {
             return false;
         }
         self.set_video_click_activation(true);
+        self.js_runtime.activate_popup(true);
         let allowed = self.dispatch_dom_event_and_apply(id, "click", &data);
         self.set_video_click_activation(false);
+        self.js_runtime.activate_popup(false);
         if let Some(choice) = choice.filter(|_| allowed) {
             self.activate_choice(choice, &data);
             return false;
@@ -3865,8 +3872,8 @@ big { font-size: larger; }
 nobr { white-space: nowrap; }
 optgroup { font-weight: bold; }
 blockquote, figure { margin: 1em 40px; }
-hr { margin: 0.5em auto; border: 1px inset gray; }
-fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em; min-width: min-content; }
+hr { margin: 0.5em auto; border: 1px inset; } hr[noshade], hr[color] { border-style: solid; } hr:not([color]) { color: gray; }
+fieldset { margin: 0 2px; border: 2px groove #efefef; padding: 0.35em 0.75em 0.625em; min-width: min-content; }
 legend { padding: 0 2px; }
 strong, b { font-weight: bold; }
 em, i, cite, dfn, var, address { font-style: italic; }

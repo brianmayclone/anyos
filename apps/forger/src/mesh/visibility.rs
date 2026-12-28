@@ -1,6 +1,7 @@
 //! Keep one contiguous draw per pass. Deep cave surfaces are ordered by
 //! height so each frame can cheaply skip the invisible prefix of a VBO.
 use super::{Vec, FLOATS_PER_VERTEX};
+use crate::world::SEA_LEVEL;
 
 #[derive(Default)]
 pub struct Ranges(Vec<Batch>);
@@ -19,6 +20,7 @@ struct Batch {
     first: u32,
     end: u32,
     kind: Kind,
+    basin: Option<f32>,
 }
 
 /// Whether a box can be in the picture. For each clip plane, test the corner
@@ -40,29 +42,44 @@ pub fn in_view(m: &[f32; 16], min: [f32; 3], max: [f32; 3]) -> bool {
     true
 }
 
+impl Batch {
+    fn visible(&self, m: &[f32; 16], rise: f32) -> bool {
+        let (mut min, mut max) = (self.min, self.max);
+        if self.kind == Kind::Water && self.basin.is_none() {
+            // The flood plain moves only part of the way.
+            min[1] += rise.min(0.0);
+            max[1] += rise.max(0.0);
+        }
+        in_view(m, min, max)
+    }
+}
+
 impl Ranges {
     pub(super) fn append(&mut self, out: &mut Vec<f32>, src: &mut Vec<f32>, kind: Kind) {
         if src.is_empty() {
             return;
         }
-        let mut min = [f32::MAX; 3];
-        let mut max = [f32::MIN; 3];
-        for v in src.chunks_exact(FLOATS_PER_VERTEX) {
-            for i in 0..3 {
-                min[i] = min[i].min(v[i]);
-                max[i] = max[i].max(v[i]);
+        let mut first = (out.len() / FLOATS_PER_VERTEX) as u32;
+        // VS_WATER uses 2 for a fixed basin. The river and its flood
+        // plain belong together even where the bank slopes.
+        let basin_at = |v: &[f32]| (kind == Kind::Water && v[4] > 1.0).then_some(v[1]);
+        let mut vertices = src.chunks_exact(FLOATS_PER_VERTEX).peekable();
+        while let Some(v) = vertices.next() {
+            let basin = basin_at(v);
+            let mut min = [v[0], v[1], v[2]];
+            let mut max = min;
+            let mut end = first + 1;
+            while let Some(v) = vertices.next_if(|v| basin_at(v) == basin) {
+                for i in 0..3 {
+                    min[i] = min[i].min(v[i]);
+                    max[i] = max[i].max(v[i]);
+                }
+                end += 1;
             }
+            self.0.push(Batch { min, max, first, end, kind, basin });
+            first = end;
         }
-        let first = (out.len() / FLOATS_PER_VERTEX) as u32;
         out.append(src);
-        let end = (out.len() / FLOATS_PER_VERTEX) as u32;
-        self.0.push(Batch {
-            min,
-            max,
-            first,
-            end,
-            kind,
-        });
     }
 
     /// Everything of a kind, as first and number.
@@ -72,14 +89,17 @@ impl Ranges {
         (first.first, own.last().unwrap_or(first).end - first.first)
     }
 
-    /// How high the water in view stands.
-    pub fn water_level(&self, m: &[f32; 16]) -> Option<f32> {
-        self.0.iter().filter(|b| b.kind == Kind::Water && in_view(m, b.min, b.max)).map(|b| b.max[1]).reduce(f32::max)
+    /// Highest visible surface that can reflect land from this viewpoint.
+    pub fn water_level(&self, m: &[f32; 16], rise: f32, eye_y: f32) -> Option<f32> {
+        self.0.iter().filter(|b| b.kind == Kind::Water).filter_map(|b| {
+            let level = b.basin.unwrap_or((SEA_LEVEL + 1) as f32 + rise);
+            (eye_y > level + 0.1 && b.visible(m, rise)).then_some(level)
+        }).reduce(f32::max)
     }
 
     /// Return the smallest single range covering all visible batches.
     /// Grass trails the opaque terrain and water is always drawn separately.
-    pub fn draw(&self, m: &[f32; 16], pass: Kind, grass: bool) -> (u32, u32) {
+    pub fn draw(&self, m: &[f32; 16], pass: Kind, grass: bool, rise: f32) -> (u32, u32) {
         let mut first = None;
         let mut end = 0;
         for batch in &self.0 {
@@ -87,7 +107,7 @@ impl Ranges {
             if own != pass || (batch.kind == Kind::Grass && !grass) {
                 continue;
             }
-            if in_view(m, batch.min, batch.max) {
+            if batch.visible(m, rise) {
                 first.get_or_insert(batch.first);
                 end = batch.end;
             }

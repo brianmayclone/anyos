@@ -70,7 +70,7 @@ disk2=/VMs/Data.avmdisk
 | `kernel` | A Linux bzImage. Specifying this selects direct boot and bypasses firmware. |
 | `initrd` and `append` | Optional initramfs and extra kernel arguments for direct boot. |
 | `display_shm` | Optional video buffer allocated by the graphical front end. |
-| `debug` | Where GDB connects: a network port, or the path of a socket in the Linux environment. |
+| `debug` | Where GDB connects: the path of a socket in the Linux environment, or a port that only this computer reaches. |
 | `debug_wait` | `yes` keeps the machine stopped until GDB is there. |
 | `clock` | `local` sets the clock of the machine to the time of day, which Windows expects. The default `utc` suits all other systems. |
 | `driver` | A driver module that an anyOS guest starts with the system, see below. |
@@ -126,7 +126,7 @@ With `debug` in the profile, GDB controls the whole machine, including the
 kernel, drivers and firmware in it. The virtual processors are its threads.
 
 ```sh
-gdb anyos_kernel.elf -ex "target remote 192.168.1.20:7000"
+lxe run --user /usr/bin/gdb anyos_kernel.elf -ex "target remote /home/lxe-0/machine"
 ```
 
 - Breakpoints replace an instruction in guest memory. If the address is not
@@ -139,8 +139,12 @@ gdb anyos_kernel.elf -ex "target remote 192.168.1.20:7000"
   switches it off. Breakpoints survive a reset of the guest.
 - Watchpoints use single steps and are slow. There are no hardware
   breakpoints.
-- Everyone who can reach the port controls the machine. Use a port only in
-  trusted networks.
+- With `debug=/home/lxe-0/machine`, GDB in the Linux environment connects to a
+  socket. Start it from the same terminal as AVM: only programs of the same
+  user that come from there are let in.
+- With `debug=7000`, AVM waits at 127.0.0.1. Only programs of the same user on
+  this computer reach it, and no other computer does. Linux programs that root
+  started are another user here and need the socket.
 
 ### Testing a driver
 

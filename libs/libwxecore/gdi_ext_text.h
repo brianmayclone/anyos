@@ -29,7 +29,7 @@ static int positioned_run(Handle id, Context *d, int x, int y, unsigned flags,
     unsigned count = 1;
     const uint16_t *text = s + i;
     if (flags & EXT_GLYPH) {
-      count = wxe_glyph_text(s[i], units);
+      count = wxe_glyph_text(id, s[i], units);
       text = units;
     } else if (s[i] >= 0xd800 && s[i] <= 0xdbff && i + 1 < n &&
                s[i + 1] >= 0xdc00 && s[i + 1] <= 0xdfff) {
@@ -87,7 +87,7 @@ EXPORT int ExtTextOutW(Handle id, int x, int y, unsigned flags, const Rect *rect
     unsigned len = 0, i = 0;
     if (text) {
       for (; i < n; ++i) {
-        unsigned count = wxe_glyph_text(s[i], text + len);
+        unsigned count = wxe_glyph_text(id, s[i], text + len);
         if (!count) break;
         len += count;
       }

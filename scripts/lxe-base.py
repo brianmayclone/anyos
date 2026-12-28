@@ -256,8 +256,6 @@ def stage(args, lock):
             # Never include live accounts, caches or developer files. Native
             # bridges are already installed by the normal System copy.
             (tree / GUEST[1:]).mkdir(parents=True)
-            if args.android:
-                shutil.copytree(args.android, tree / GUEST[1:] / "opt/axe", symlinks=True)
         else:
             original = args.sysroot.resolve(strict=True)
             require(not tree.is_relative_to(original), "output inside sysroot")
@@ -271,10 +269,7 @@ def stage(args, lock):
                        "usr/lib/x86_64-linux-gnu/libnss_lxe.so.2"}
             base = original / GUEST[1:]
             require((base / "usr/local/bin/lxe-user").is_file(), "missing LXE user launcher")
-            android = base / "opt/axe"  # built by scripts/build_axe_tree.py, with links
             for path in base.parent.rglob("*"):
-                if path.is_relative_to(android) and not android.is_symlink():
-                    continue
                 require(not path.is_symlink() and (path.is_dir() or
                         (path.is_relative_to(base) and str(path.relative_to(base)) in allowed)),
                         f"not a clean LXE sysroot: {path.name}")
@@ -347,7 +342,6 @@ def main():
                         default=Path("/usr/share/keyrings/debian-archive-keyring.gpg"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--sysroot", type=Path)
-    parser.add_argument("--android", type=Path, help="tree of AXE for the installer archive")
     parser.add_argument("--update-inputs", action="store_true",
                         help="also stage verified .deb files for the system update packer")
     args = parser.parse_args()

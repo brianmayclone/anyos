@@ -35,7 +35,7 @@ pub fn situation(s: &GameState) -> u32 {
     if s.app_mode != AppMode::InGame {
         return flag(s.menu.writes(), WRITES) | flag(s.app_mode == AppMode::WorldSelect, WORLDS);
     }
-    let talks = s.campaign.as_ref().is_some_and(|c| c.tale.is_some());
+    let talks = s.sheet.is_none() && s.campaign.as_ref().is_some_and(|c| c.tale.is_some());
     WORLD
         | flag(s.backpack, BAG)
         | flag(s.chat.is_some() || s.backpack && s.lab.is_none() && s.seek.writes, WRITES)

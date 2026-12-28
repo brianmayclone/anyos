@@ -9,6 +9,12 @@ static int checks, failures;
 @interface WKUserScript : NSObject - (id)initWithSource:(NSString *)s injectionTime:(NSInteger)t forMainFrameOnly:(BOOL)y; - (NSString *)source; @end
 @interface WKWebViewConfiguration : NSObject - (WKUserContentController *)userContentController; @end
 @interface WKWebView : NSView - (id)initWithFrame:(NSRect)r configuration:(WKWebViewConfiguration *)c; - (void)setNavigationDelegate:(id)d; - (id)loadRequest:(NSURLRequest *)r; - (NSURL *)URL; - (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id, NSError *))f; - (WKWebViewConfiguration *)configuration; @end
+@interface NSSpellChecker : NSObject
++ (NSSpellChecker *)sharedSpellChecker; - (NSPanel *)spellingPanel;
+- (NSInteger)requestCheckingOfString:(NSString *)s range:(NSRange)r types:(uint64_t)t options:(NSDictionary *)o inSpellDocumentWithTag:(NSInteger)g completionHandler:(void (^)(NSInteger, NSArray *, id, NSInteger))done;
+- (NSInteger)requestCandidatesForSelectedRange:(NSRange)r inString:(NSString *)s types:(uint64_t)t options:(NSDictionary *)o inSpellDocumentWithTag:(NSInteger)g completionHandler:(void (^)(NSInteger, NSArray *))done;
+- (NSArray *)checkString:(NSString *)s range:(NSRange)r types:(uint64_t)t options:(NSDictionary *)o inSpellDocumentWithTag:(NSInteger)g orthography:(id *)w wordCount:(NSInteger *)n;
+@end
 @interface NSTextAttachment : NSObject - (void)setImage:(NSImage *)i; - (id)attachmentCell; @end
 @interface NSURLCredential : NSObject + (NSURLCredential *)credentialWithUser:(NSString *)u password:(NSString *)p persistence:(NSUInteger)k; - (NSString *)user; - (NSString *)password; - (BOOL)hasPassword; @end
 @interface NSAttributedString (Attachment) + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)a; @end
@@ -79,6 +85,18 @@ int main(void) {
             NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES]; NSView *c = w.contentView, *f = c.superview, *in = [[NSView alloc] initWithFrame:NSMakeRect(10, 20, 30, 40)]; [c addSubview:in];
             CHECK(f && f == c.superview && !f.superview && f.window == w && f.subviews.count == 1 && f.subviews[0] == c && f.frame.size.height == w.frame.size.height);
             CHECK(NSEqualRects([in convertRect:in.bounds toView:f], NSMakeRect(10, 20, 30, 40)) && in.superview == c && ![[NSView alloc] init].superview);
+        }
+        {
+            // Chromium asks after every word that is typed, and wants the answer later.
+            NSSpellChecker *spelling = [NSSpellChecker sharedSpellChecker]; dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+            __block NSInteger first = 0, second = 0; __block NSUInteger found = 9, words = 9; NSRange all = NSMakeRange(0, 9);
+            NSInteger a = [spelling requestCheckingOfString:@"two words" range:all types:2 options:nil inSpellDocumentWithTag:1 completionHandler:^(NSInteger n, NSArray *r, id w, NSInteger c) { first = n; found = r ? r.count : 9; dispatch_semaphore_signal(answered); }];
+            NSInteger b = [spelling requestCandidatesForSelectedRange:all inString:@"two words" types:2 options:nil inSpellDocumentWithTag:1 completionHandler:^(NSInteger n, NSArray *r) { second = n; words = r ? r.count : 9; dispatch_semaphore_signal(answered); }];
+            for (int i = 0; i < 2; i++) CHECK(!dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)));
+            CHECK(a && b && a != b && first == a && second == b && !found && !words);
+            CHECK([spelling requestCheckingOfString:@"" range:NSMakeRange(0, 0) types:0 options:nil inSpellDocumentWithTag:1 completionHandler:nil] > b);
+            NSInteger count = 0; id kind = @""; NSArray *none = [spelling checkString:@"two words" range:all types:2 options:nil inSpellDocumentWithTag:1 orthography:&kind wordCount:&count];
+            CHECK(none && !none.count && !kind && count == -1 && !spelling.spellingPanel);
         }
         printf("pieces: %d checks, %d failures\n", checks, failures);
     }

@@ -77,7 +77,7 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 }
 
 fn check(path: &str) -> Result<News, String> {
-    if !apps::ready() {
+    if !apps::available() {
         return Err(apps::NO_RUNTIME.into());
     }
     let bytes = read(path)?;

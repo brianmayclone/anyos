@@ -8,12 +8,12 @@ use crate::{
 
 fn descriptor(fd: u32) -> Result<(String, LinuxImage), i32> {
     let entry = scheduler::current_fd_get(fd).ok_or(EBADF)?;
-    let FdKind::File { global_id } = entry.kind else {
-        return Err(EACCES);
+    let global_id = match entry.kind {
+        FdKind::File { global_id } if vfs::try_incref(global_id) => global_id,
+        FdKind::File { .. } => return Err(EBADF),
+        FdKind::LinuxPath { id } => opath::open_image(id)?,
+        _ => return Err(EACCES),
     };
-    if !vfs::try_incref(global_id) {
-        return Err(EBADF);
-    }
     // A close/dup2 racing the initial lookup must not authorize a recycled
     // slot. Release our pin on every failure before the loader takes it.
     let result = (|| {

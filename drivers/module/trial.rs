@@ -11,8 +11,10 @@ pub enum State {
     On,
     Trial,
     Blocked,
+    /// From a visit. It does not load before the person has agreed to keep it.
+    Offered,
 }
-const STATES: [(State, &str); 3] = [(State::On, "on"), (State::Trial, "trial"), (State::Blocked, "blocked")];
+const STATES: [(State, &str); 4] = [(State::On, "on"), (State::Trial, "trial"), (State::Blocked, "blocked"), (State::Offered, "offered")];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {

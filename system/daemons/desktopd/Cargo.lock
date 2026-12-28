@@ -17,6 +17,8 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf_schema",
+ "libdesktop",
+ "libfiles",
  "libimage_client",
  "libopen",
 ]
@@ -34,7 +36,9 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+ "libdesktop",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -50,6 +54,20 @@ name = "libconf_schema"
 version = "0.1.0"
 dependencies = [
  "libconf",
+]
+
+[[package]]
+name = "libdesktop"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
+name = "libfiles"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]
@@ -72,6 +90,10 @@ dependencies = [
  "libanyui_client",
  "libconf",
 ]
+
+[[package]]
+name = "libpixel"
+version = "0.1.0"
 
 [[package]]
 name = "libsyscall"

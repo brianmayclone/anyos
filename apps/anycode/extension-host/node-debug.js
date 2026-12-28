@@ -616,7 +616,8 @@ class NodeDebugger {
       this.folder = fs.mkdtempSync(path.join(os.tmpdir(), 'anycode-node-'));
       this.stopAtStart = stopOnEntry;
       const before = env.NODE_OPTIONS ?? process.env.NODE_OPTIONS;
-      all.NODE_OPTIONS = `${before ? `${before} ` : ''}--require ${JSON.stringify(ATTACH)} --inspect-publish-uid=http`;
+      // Not over HTTP, where every user of this computer could read the address.
+      all.NODE_OPTIONS = `${before ? `${before} ` : ''}--require ${JSON.stringify(ATTACH)} --inspect-publish-uid=stderr`;
       all.ANYCODE_DEBUG = this.folder;
       this.timer = setInterval(() => this.look(), LOOK);
     }

@@ -55,7 +55,7 @@ def exercise(guest, mouse, rounds):
         spawn = rb"spawn: '/Applications/" + app + rb" -> T(\d+) "
         if await_log(start, prompt + b"|" + spawn).group(0).startswith(b"PERM"):
             time.sleep(1)
-            guest.key("ret")
+            guest.allow()
         tid = await_log(start, spawn)[1]
         owner = tid
         if name == "Screen Magnifier":

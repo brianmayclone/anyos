@@ -666,33 +666,13 @@ fn expand_expr(expr: &mut Expr, defs: &[MacroDef], interner: &mut Interner, chan
                         let fn_path = make_intrinsic_path(interner, "__anyrc_format_args");
                         Expr::Call(Box::new(Expr::Path(fn_path)), call_args, *span)
                     };
-                    let write_fmt_path = Path {
-                        segments: vec![
-                            PathSegment {
-                                ident: interner.intern("core"),
-                                args: None,
-                            },
-                            PathSegment {
-                                ident: interner.intern("fmt"),
-                                args: None,
-                            },
-                            PathSegment {
-                                ident: interner.intern("Write"),
-                                args: None,
-                            },
-                            PathSegment {
-                                ident: interner.intern("write_fmt"),
-                                args: None,
-                            },
-                        ],
-                        span: Span::dummy(),
-                    };
-                    *expr = Expr::Call(
-                        Box::new(Expr::Path(write_fmt_path)),
-                        vec![
-                            Expr::Ref(Box::new(target), Mutability::Mut, *span),
-                            fmt_expr,
-                        ],
+                    // Keep the receiver separate until its type is known. A
+                    // writer behind &mut already has the required access.
+                    *expr = Expr::MethodCall(
+                        Box::new(target),
+                        interner.intern("core::fmt::Write::write_fmt"),
+                        vec![],
+                        vec![fmt_expr],
                         *span,
                     );
                     *changed = true;

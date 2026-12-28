@@ -1,6 +1,6 @@
 //! Salt by night: into the light of a guard once, then behind their backs.
 
-use super::errands::look;
+use super::camera::look;
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::life::errand::Errand;
@@ -10,7 +10,7 @@ use crate::story::choices::DEBT;
 
 pub fn debts(s: &mut GameState) -> Demo {
     let mut demo = super::errands::errands(s);
-    demo.scene = Scene::Debts;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         told[106 / 8] |= 1 << (106 % 8);

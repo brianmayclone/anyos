@@ -85,8 +85,8 @@ final class Misc {
             private static final int NO = android.net.nsd.NsdManager.FAILURE_INTERNAL_ERROR;
             private final INsdManagerCallback to;
             Finder(INsdManagerCallback to) { this.to = to; }
-            void discoverServices(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException { to.onDiscoverServicesFailed(key, NO); }
-            void registerService(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException { to.onRegisterServiceFailed(key, NO); }
+            void discoverServices(int key, android.net.nsd.DiscoveryRequest i) throws android.os.RemoteException { to.onDiscoverServicesFailed(key, NO); }
+            void registerService(int key, Object request) throws android.os.RemoteException { to.onRegisterServiceFailed(key, NO); }
             void resolveService(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException { to.onResolveServiceFailed(key, NO); }
             void registerServiceInfoCallback(int key, android.net.nsd.NsdServiceInfo i) throws android.os.RemoteException {
                 to.onServiceInfoCallbackRegistrationFailed(key, NO);
@@ -154,11 +154,8 @@ final class Misc {
     }
 
     static final class ImeRequests {
-        android.view.inputmethod.ImeTracker.Token onRequestShow(String tag, int uid, int origin, int reason) {
+        android.view.inputmethod.ImeTracker.Token onStart(String tag, int uid, int type, int origin, int reason, boolean user) {
             return new android.view.inputmethod.ImeTracker.Token(new Binder(), tag);
-        }
-        android.view.inputmethod.ImeTracker.Token onRequestHide(String tag, int uid, int origin, int reason) {
-            return onRequestShow(tag, uid, origin, reason);
         }
     }
 
@@ -318,10 +315,14 @@ final class Misc {
     }
 
     static final class WebViews {
+        /** The app wanted to show web pages, but this Android has nothing for that. */
+        static volatile boolean missed;
+
         /** Pages run in an isolated process. */
         boolean isMultiProcessEnabled() { return true; }
         android.webkit.WebViewProviderResponse waitForAndGetProvider() {
             android.content.pm.PackageInfo p = Packages.webview();
+            missed |= p == null;
             return new android.webkit.WebViewProviderResponse(p, p == null
                     ? android.webkit.WebViewFactory.LIBLOAD_FAILED_LISTING_WEBVIEW_PACKAGES : android.webkit.WebViewFactory.LIBLOAD_SUCCESS);
         }
@@ -332,7 +333,7 @@ final class Misc {
     }
 
     static final class Storage {
-        boolean isUserKeyUnlocked(int u) { return true; }
+        boolean isCeStorageUnlocked(int u) { return true; }
         StorageVolume[] getVolumeList(int user, String pkg, int flags) {
             java.io.File root = new java.io.File("/data/media/0");
             return new StorageVolume[] {new StorageVolume("emulated;0", root, root, "Storage", true, false, true, false,
@@ -355,6 +356,19 @@ final class Misc {
                 boolean x, boolean y, int f, int g, int c) { return new SyncNotedAppOp(mode(op), op, null, s.getPackageName()); }
         int checkOperation(int op, int uid, String p) { return mode(op); }
         int checkOperationRaw(int op, int uid, String p, String t) { return mode(op); }
+        int checkOperationForDevice(int op, int uid, String p, int device) { return mode(op); }
+        int checkOperationRawForDevice(int op, int uid, String p, String t, int device) { return mode(op); }
+        SyncNotedAppOp noteOperationForDevice(int op, int uid, String p, String t, int device, boolean a, String m, boolean s) {
+            return noteOperation(op, uid, p, t, a, m, s);
+        }
+        SyncNotedAppOp startOperationForDevice(IBinder b, int op, int uid, String p, String t, int device, boolean d, boolean a,
+                String m, boolean s, int f, int c) { return startOperation(b, op, uid, p, t, d, a, m, s, f, c); }
+        SyncNotedAppOp noteProxyOperationWithState(int op, android.content.AttributionSourceState s, boolean a, String m,
+                boolean x, boolean y) { return new SyncNotedAppOp(mode(op), op, null, s.packageName); }
+        SyncNotedAppOp startProxyOperationWithState(IBinder b, int op, android.content.AttributionSourceState s, boolean d,
+                boolean a, String m, boolean x, boolean y, int f, int g, int c) {
+            return new SyncNotedAppOp(mode(op), op, null, s.packageName);
+        }
         int checkPackage(int uid, String p) { return 0; }
         com.android.internal.app.MessageSamplingConfig reportRuntimeAppOpAccessMessageAndGetConfig(String p, SyncNotedAppOp o, String m) {
             return new com.android.internal.app.MessageSamplingConfig(-1, 0, 0);
@@ -379,7 +393,7 @@ final class Misc {
     static final class Accessibility {
         long addClient(android.view.accessibility.IAccessibilityManagerClient c, int user) { return 0; }
         android.accessibilityservice.IAccessibilityServiceClient unused() { return null; }
-        int getRecommendedTimeoutMillis() { return 0; }
+        long getRecommendedTimeoutMillis() { return 0; }
         int getFocusStrokeWidth() { return 4; }
         int getFocusColor() { return 0xff000000; }
     }

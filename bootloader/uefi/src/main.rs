@@ -177,7 +177,7 @@ struct BootEntry {
     params: &'static [u8],
 }
 
-const BOOT_ENTRIES: [BootEntry; 20] = [
+const BOOT_ENTRIES: [BootEntry; 21] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -259,6 +259,11 @@ const BOOT_ENTRIES: [BootEntry; 20] = [
     BootEntry {
         title: "anyOS (No graphics acceleration)",
         params: b"bootlog gpu=off",
+    },
+    BootEntry {
+        // Those of a visit and those installed for development.
+        title: "anyOS (Without added drivers)",
+        params: b"bootlog nodrivers",
     },
 ];
 

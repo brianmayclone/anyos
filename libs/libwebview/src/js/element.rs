@@ -1203,6 +1203,7 @@ const NODE_REFLECTED_PROPERTIES: &[&str] = &["textContent"];
 // dataset are never read. Instantiate each live view on first use and keep
 // the same object on subsequent reads, even after a virtual node is committed.
 pub(super) mod inline_style;
+pub(super) use inline_style::{edited_rule_text, of_rule as style_of_rule, set_rule_text};
 mod style_writes;
 use style_writes::{style_get_priority, style_remove_property, style_set_property};
 mod style_names;

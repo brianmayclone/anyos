@@ -1,4 +1,4 @@
-//! rustc --edition 2021 --test tests/anyui_controls.rs -o build/anyui-controls
+//! rustc --edition 2021 --test --extern libpixel=build/ci-tests/rust/liblibpixel.rlib tests/anyui_controls.rs -o build/anyui-controls
 //! Host-side geometry and motion checks. Paint into librender directly
 //! because the anyOS DLL table and compositor are absent on the host.
 #![allow(dead_code)]
@@ -20,8 +20,7 @@ mod hashmap {
 #[path = "ai/semantic.rs"]
 mod semantic_tests;
 use semantic_tests::{state, AnyuiState};
-#[path = "../libs/libanyui/src/dpi.rs"]
-mod dpi;
+use libpixel::dpi;
 #[path = "../libs/libanyui/src/controls/button.rs"]
 mod button;
 #[path = "../libs/libanyui/src/layout.rs"]
@@ -83,6 +82,12 @@ mod long_text_tests;
 mod icon_button {
     pub fn blit_alpha_opacity(_: &crate::draw::Surface, _: i32, _: i32, _: u32, _: u32, _: &[u32], _: u32) {}
 }
+#[path = "../libs/libanyui/src/sort_key.rs"]
+mod sort_key;
+#[path = "../libs/libanyui/src/controls/data_grid.rs"]
+mod data_grid;
+#[path = "anyui/table_selection.rs"]
+mod table_selection_tests;
 #[path = "../libs/libanyui/src/controls/tabbar.rs"]
 mod tabbar;
 #[path = "anyui/tabs.rs"]
@@ -109,8 +114,7 @@ mod label;
 pub mod textfield;
 #[path = "../libs/libanyui/src/text_hit.rs"]
 mod text_hit;
-#[path = "../libs/librender/src/color.rs"]
-mod color;
+use libpixel::color;
 #[path = "../libs/libanyui/src/control.rs"]
 mod control;
 #[path = "../libs/libanyui/src/motion.rs"]
@@ -172,6 +176,7 @@ macro_rules! log {
 }
 mod draw {
     use crate::{color::Color, rect::Rect, renderer::Renderer, surface::RenderSurface, theme};
+    pub const DEFAULT_FONT_ID: u16 = 0;
     pub struct Surface(pub *mut u32, pub u32, pub u32);
     pub struct Bounds {
         pub x: i32,

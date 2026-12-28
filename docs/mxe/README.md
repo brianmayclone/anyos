@@ -1,6 +1,6 @@
 # MXE: macOS programs on anyOS
 
-**Alpha testing**
+**Beta testing**
 
 MXE runs unmodified macOS programs. It is in an early stage: command-line
 programs work, and so do VLC, GIMP, LibreOffice Writer, Transmission, MacVim,
@@ -141,6 +141,32 @@ before and after the installation. `mxe info` lists what is left out. A package 
 An application that lies unpacked in a folder, for example from a ZIP file, goes
 the same way: a double click on the bundle offers to install it.
 
+### Checking downloads
+
+A standard account opened the downloads and cancelled installation in two
+VMs. The first ran anyOS 0.5.7397 (`8843abd6e97d`) with `mxe` from
+`e47b3164c5`. The second ran anyOS 0.6.7900 (`22acbee0c433`) with the
+installer fix from `280dc7786a`. In the second run, pressing Escape at the
+administrator prompt left a single period at the end of the message.
+Neither run tested launching the downloaded app.
+
+1. Put the test bundle `Äpfel Test.app` in Downloads. Use the ARM64 build of
+   [opener](../../tests/mxe/opener.m) as its executable. Double-click it in
+   Finder. Check that the installer shows the full name and Apple Silicon,
+   then cancel.
+2. From a local HTTP server, offer the Alacritty 0.17.0 disk image and a
+   deliberately incomplete package (the four bytes `xar!` followed by 124
+   zero bytes). Use attachment names `Mac Übung.dmg` and `Mac Übung.pkg`,
+   encoded as UTF-8 in the `filename*` parameter of `Content-Disposition`.
+3. Use Surf to save both to the suggested Downloads folder. Open each from
+   the download list. The disk image should offer Alacritty 0.17.0 for Intel
+   and Apple Silicon. Cancel. The damaged package should show an error.
+4. Choose **Show in Finder** and double-click each file. Check for the same
+   results. On the disk image, choose **Install** and cancel the administrator
+   prompt. Check that the installer reports that nothing changed. The reason
+   should end with a single period, including in German at 100%, 150% and
+   200% display scale in both light and dark mode.
+
 ### Documents
 
 At the installation MXE reads from `Info.plist` which documents an application
@@ -158,6 +184,34 @@ under `Library/Caches/org.anyos.mxe` in the folder of the user, where no other u
 write. A named pipe only says that there is something to look at. If the
 running application does not take it within three seconds, the second one starts
 normally.
+
+### Checking removal of file associations
+
+Use a disposable VM and two copies of the test bundle from the download
+check. Give them different names and bundle identifiers and declare
+`drp` in `CFBundleTypeExtensions` with role `Editor` in each bundle's
+`CFBundleDocumentTypes`. Use a standard account and the normal administrator
+prompt. Read the [program records](../file-types.md#records-in-confd) in
+`confd` directly. The chooser hides missing apps even if their records remain.
+
+1. Install both bundles with `mxe install`. Each should have its own
+   `app`, `name` and `opens` values, including `.drp`.
+2. Cancel the first removal at the administrator prompt. Check that both
+   bundles and all six values remain.
+3. Repeat the removal and approve it. Only the second bundle and its three
+   values should remain.
+4. In a test build, simulate a failed registry update by returning `false`
+   in place of the refresh call in `uninstall`. Remove the second bundle.
+   Its record should remain, the files should be gone, and the command
+   should report the failed update and exit with an error.
+5. In a host test, also simulate a cleanup failure, with and without a
+   failed refresh. The cleanup error must take precedence in both cases.
+
+In an anyOS 0.6.7900 VM (`22acbee0c433`) with updated MXE, cancelling
+kept both records. Removing the first bundle cleared only its record.
+With a simulated refresh failure, the second bundle disappeared but its
+record remained. The command reported the failure and exited with status 1
+([#2541](https://github.com/brianmayclone/anyos/issues/2541)).
 
 ### Signatures
 

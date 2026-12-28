@@ -21,7 +21,7 @@ const SCALE: i32 = 16;
 /// The same on the big sheet with the ways to the north.
 const WIDE: i32 = 64;
 const DOT: i32 = 3;
-const SIZE: i32 = SIDE * DOT;
+pub(super) const SIZE: i32 = SIDE * DOT;
 /// Rows that are drawn with every picture.
 const FAST: i32 = 5;
 const PAPER: u32 = 0xFFE4D3A8;
@@ -167,11 +167,11 @@ fn stroke(p: &Painter, a: [f32; 2], b: [f32; 2], wide: i32, color: u32) {
     }
 }
 
-pub fn draw(s: &GameState) {
+pub fn draw(s: &GameState, x0: i32) {
     let Some(sheet) = &s.sheet else { return pointer(s) };
     let c = &s.canvas;
     let p = Painter::new(c);
-    let (x0, y0) = ((s.canvas_w as i32 - SIZE) / 2, (s.canvas_h as i32 - SIZE) / 2 - 24);
+    let y0 = (s.canvas_h as i32 - SIZE) / 2 - 24;
     p.fill(x0 + 6, y0 + 9, SIZE, SIZE, 6, 0x50000000);
     p.image(x0, y0, SIZE as usize, &sheet.pixels, false);
     if sheet.rows < SIDE {

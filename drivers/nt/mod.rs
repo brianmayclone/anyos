@@ -185,11 +185,9 @@ pub(crate) fn revision() -> u32 {
 /// Name of the device in its package, a line break, and what became of it
 pub(crate) fn status(at: Place) -> Option<String> {
     let text = REPORTS.lock().iter().find(|(p, _)| *p == at).map(|(_, text)| text.clone())?;
-    let known = PACKAGES.lock();
-    let named = known.as_ref().and_then(|all| {
-        let fits = all.iter().filter_map(|k| k.inf.as_ref()).filter(|(_, p)| *p == at);
-        fits.min().map(|(fit, _)| fit.name.clone())
-    });
+    // Forgotten when another device lost its driver, then read again.
+    let known = packages();
+    let named = known.iter().filter_map(|k| k.inf.as_ref()).filter(|(_, p)| *p == at).min().map(|(fit, _)| fit.name.clone());
     Some(alloc::format!("{}\n{}", named.unwrap_or_default(), text))
 }
 
@@ -273,6 +271,10 @@ fn unregistered(p: &PciDevice) -> bool {
 /// A built-in driver that works keeps its device unless the user decided
 /// otherwise. One that left the device alone gives way.
 fn served(p: &PciDevice, package: &Package) -> bool {
+    use crate::drivers::network::{selection, wlan};
+    if !usb::is(p) && selection::selected(p) && (unregistered(p) || wlan::uses(p)) {
+        return true;
+    }
     !package.replace && !usb::is(p) && (bound(p) || unregistered(p))
 }
 fn bound(p: &PciDevice) -> bool {

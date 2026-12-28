@@ -20,7 +20,7 @@ int EnumFontFamiliesExW(uintptr_t, const FamilyW *, void *, uintptr_t, u32);
 DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 
-typedef struct { Visit visit; uintptr_t data; int ansi, once; } Walk;
+typedef struct { Visit visit; uintptr_t data; int ansi, once, last; } Walk;
 static uint8_t narrow_unit(u16 c) { return c < 256 ? (uint8_t)c : 255; }
 static int step(const FamilyW *f, const MetricsW *m, u32 type, Walk *w) {
     int result;
@@ -38,8 +38,8 @@ static int step(const FamilyW *f, const MetricsW *m, u32 type, Walk *w) {
         __builtin_memcpy(n.more, m->more, sizeof n.more);
         result = w->visit(&a, &n, type, w->data);
     } else result = w->visit(f, m, type, w->data);
-    // Without the script in the request each family is named once.
-    if (result && w->once) return w->once = -result, 0;
+    // A named legacy request omits the per-script repeats of ExW.
+    if (w->once) { w->last = result; return 0; }
     return result;
 }
 static int walk(uintptr_t dc, const void *face, uint8_t charset, Visit visit, uintptr_t data, int ansi, int extended) {
@@ -49,9 +49,9 @@ static int walk(uintptr_t dc, const void *face, uint8_t charset, Visit visit, ui
     if (face && ansi) {
         if (!MultiByteToWideChar(0, 0, face, -1, query.face, 32)) return 1; // no family has such a long name
     } else if (face) for (int i = 0; i < 31 && ((const u16 *)face)[i]; ++i) query.face[i] = ((const u16 *)face)[i];
-    Walk w = {visit, data, ansi, !extended};
+    Walk w = {visit, data, ansi, !extended && query.face[0], 0};
     const int result = EnumFontFamiliesExW(dc, &query, step, (uintptr_t)&w, 0);
-    return w.once < 0 ? -w.once : result;
+    return w.once ? w.last : result;
 }
 #define EXPORT __declspec(dllexport)
 EXPORT int EnumFontFamiliesW(uintptr_t dc, const u16 *face, Visit visit, uintptr_t data) { return walk(dc, face, 1, visit, data, 0, 0); }

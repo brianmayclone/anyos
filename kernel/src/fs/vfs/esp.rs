@@ -234,6 +234,7 @@ pub(super) fn open(
 ) -> Result<FileDescriptor, FsError> {
     let (inode, file_type, size) = driver.lock().open(rel, flags)?;
     insert_detached_open(DetachedOpenResult {
+        owner: None,
         dos_attrs: 0,
         swap_reservation: 0,
         mode: if file_type == FileType::Directory {

@@ -6,7 +6,7 @@
 //!   util/     — Shared utilities (path, syntax mapping)
 //!
 //! Key files:
-//!   logic/commands.rs  — All IDE commands (build, run, open, save, etc.)
+//!   logic/commands/   — All IDE commands (build, run, open, save, etc.)
 //!   ui/events.rs       — Event wiring (connects UI → commands)
 //!   ui/toolchain.rs    — Local development tool availability
 
@@ -488,7 +488,7 @@ fn build_and_run(
 }
 
 // ════════════════════════════════════════════════════════════════
-//  Build timer (called from commands.rs)
+//  Build timer (called from commands::run)
 // ════════════════════════════════════════════════════════════════
 
 pub fn start_build_timer() {

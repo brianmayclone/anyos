@@ -10,9 +10,11 @@ pub(crate) mod protected;
 pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
-pub(crate) use protected::{shared_library, system_image, RDPD, SCREENSHOT, VNCD};
+pub(crate) use protected::{fixed_place, shared_library, system_image, RDPD, SCREENSHOT, VNCD};
+pub(crate) use protected::{AXE_HOST, LXEGUI, MXE_HOST_TOOL};
 pub(crate) use protected::{DOCK, DRIVER_ASSISTANCE, NOTIFYD, SESSIONHOST, VDAGENT};
 mod mounts;
+pub(crate) mod nameless;
 mod esp;
 mod fat_drive;
 mod smb;
@@ -35,6 +37,7 @@ mod unplug;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod follow;
+pub(crate) use follow::link_root;
 pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;
@@ -53,6 +56,8 @@ mod types;
 pub(crate) mod tmpfs;
 pub(crate) mod dos;
 pub(crate) mod windows_shared;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod linux_home;
 
 use self::path::{dev_name, enter_submount, find_submount, is_dev_path, resolve_exfat_path, split_parent_name};
 pub use self::types::{Filesystem, FsError, FsType, StatFs, StatResult};
@@ -1235,6 +1240,7 @@ struct DetachedOpenResult {
     pub(crate) dos_attrs: u8,
     swap_reservation: u32,
     mode: u16,
+    owner: Option<(u16, u16)>,
     times: FileTimes,
     path: String,
     file_type: FileType,
@@ -1391,7 +1397,7 @@ fn execute_detached_open(
                 resolve_exfat_path(&exfat, q, true)
             };
             let dos_attrs = lookup_result.as_ref().map_or(0x20, |entry| entry.dos_attrs);
-            let (inode, file_type, size, parent_cluster, times, stored_mode) = match lookup_result {
+            let (inode, file_type, size, parent_cluster, times, stored_mode, owner) = match lookup_result {
                 Ok(r) => {
                     follow::not_a_link(r.is_symlink)?;
                     // Reading asks only after a refusal, whether LXE maintains it.
@@ -1404,7 +1410,7 @@ fn execute_detached_open(
                     if plan.flags.write && r.dos_attrs & 1 != 0 && dos::windows_caller() {
                         return Err(FsError::PermissionDenied);
                     }
-                    let ResolvedEntry { inode, file_type, size, times, mode: stored_mode, .. } = r;
+                    let ResolvedEntry { inode, file_type, size, times, mode: stored_mode, uid, gid, .. } = r;
                     if plan.flags.write && !plan.flags.truncate
                         && exfat.is_unwritten(crate::fs::exfat::decode_inode(inode).0)
                     {
@@ -1422,7 +1428,7 @@ fn execute_detached_open(
                         exfat.truncate_file(pc, filename)?;
                         #[cfg(target_arch = "x86_64")]
                         file_pages::truncated(&plan.path, 0);
-                        (0u32, file_type, 0u64, pc, FileTimes::default(), stored_mode)
+                        (0u32, file_type, 0u64, pc, FileTimes::default(), stored_mode, (uid, gid))
                     } else {
                         let parent_cluster = if plan.flags.write {
                             let (parent_path, _) = split_parent_name(q)?;
@@ -1439,7 +1445,7 @@ fn execute_detached_open(
                         } else {
                             0
                         };
-                        (inode, file_type, size, parent_cluster, times, stored_mode)
+                        (inode, file_type, size, parent_cluster, times, stored_mode, (uid, gid))
                     }
                 }
                 Err(FsError::NotFound) if plan.flags.create => {
@@ -1450,8 +1456,10 @@ fn execute_detached_open(
                         exfat.folder(parent_path)?
                     };
                     let pc = exfat.folder_for_new(&folder, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new(plan.fs_id == 3))?;
-                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode.unwrap_or(0xFFF))
+                    let mode = folder.mode_of_new(mode);
+                    let owner = folder.owner_of_new(plan.fs_id == 3);
+                    exfat.create_file_with_mode(pc, filename, Some(mode), owner)?;
+                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode, owner)
                 }
                 Err(e) => return Err(e),
             };
@@ -1459,6 +1467,7 @@ fn execute_detached_open(
             Ok(DetachedOpenResult {
                 dos_attrs,
                 mode: stored_mode,
+                owner: Some(owner),
                 swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
                 path: plan.path,
                 file_type,
@@ -1502,6 +1511,7 @@ fn insert_detached_open(mut result: DetachedOpenResult) -> Result<FileDescriptor
         path_retired: false,
         link: None,
         mode: result.mode,
+        owner: result.owner,
         times: result.times,
         fd: slot_id,
         path: result.path,
@@ -2090,6 +2100,14 @@ impl ResolvedEntry {
         enter::permits(self, needed)
     }
 
+    /// The rights of something new in this folder. Native programs name none,
+    /// and it is open to all. In a folder that everybody shares, like `/tmp`,
+    /// only its owner may change it, as the sticky bit already keeps its name.
+    pub(crate) fn mode_of_new(&self, mode: Option<u16>) -> u16 {
+        use crate::fs::permissions::{posix::sticky, DEFAULT_MODE};
+        mode.unwrap_or(if sticky(self.mode) { 0xF11 } else { DEFAULT_MODE })
+    }
+
     /// Whom a new name in this folder belongs to. What LXE installs belongs to
     /// root. Its helpers still have to set the modes of their own files. A
     /// folder of approved Windows installations passes on its owner to what
@@ -2563,6 +2581,7 @@ fn open_backing(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
 
         let file = OpenFile {
+            owner: None,
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
@@ -2609,6 +2628,7 @@ fn open_backing(
                     let size = size as u64;
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        owner: None,
                         dos_attrs: 0,
                         mount_pin: None,
                         path_retired: false,
@@ -2656,6 +2676,7 @@ fn open_backing(
                     };
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        owner: None,
                         dos_attrs: 0,
                         mount_pin: None,
                         path_retired: false,
@@ -2733,7 +2754,7 @@ fn open_backing(
                         let (parent_path, filename) = split_parent_name(relative_path)?;
                         let folder = exfat.folder(parent_path)?;
                         let pc = exfat.folder_for_new(&folder, filename)?;
-                        exfat.create_file_with_mode(pc, filename, mode, folder.owner_of_new(false))?;
+                        exfat.create_file_with_mode(pc, filename, Some(folder.mode_of_new(mode)), folder.owner_of_new(false))?;
                         (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                     }
                     Err(e) => return Err(e),
@@ -2742,6 +2763,7 @@ fn open_backing(
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
+                    owner: None,
                     dos_attrs: 0,
                     mount_pin: None,
                     path_retired: false,
@@ -2824,7 +2846,7 @@ fn open_backing(
                     let (parent_path, filename) = split_parent_name(path)?;
                     let pr = path::write_parent(exfat, parent_path, filename)?;
                     let pc = exfat.folder_for_new(&pr, filename)?;
-                    exfat.create_file_with_mode(pc, filename, mode, pr.owner_of_new(true))?;
+                    exfat.create_file_with_mode(pc, filename, Some(pr.mode_of_new(mode)), pr.owner_of_new(true))?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
                 Err(e) => return Err(e),
@@ -2834,6 +2856,7 @@ fn open_backing(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            owner: None,
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
@@ -2912,6 +2935,7 @@ fn open_backing(
         let position = if flags.append { size } else { 0 };
 
         let file = OpenFile {
+            owner: None,
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
@@ -2959,6 +2983,7 @@ fn open_backing(
         };
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            owner: None,
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
@@ -3021,6 +3046,7 @@ fn open_backing(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            owner: None,
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
@@ -3065,6 +3091,7 @@ fn open_backing(
         let size = size as u64;
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            owner: None,
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
@@ -7765,7 +7792,17 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     if fat_drive::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
-    with_attributes(path, |path| set_stored_owner(path, uid, gid))?;
+    with_attributes(path, |path| {
+        set_stored_owner(path, uid, gid)?;
+        if let Some(state) = vfs_lock().as_mut() {
+            for file in state.open_files.iter_mut().flatten() {
+                if !file.path_retired && file.path == path && file.owner.is_some() {
+                    file.owner = Some((uid, gid));
+                }
+            }
+        }
+        Ok(())
+    })?;
     mounts::rights_changed(path);
     Ok(())
 }
@@ -8153,6 +8190,7 @@ fn fuse_open_entry(
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if flags.append { attr.size } else { 0 };
     let file = OpenFile {
+        owner: None,
         dos_attrs: 0,
         mount_pin: None,
         path_retired: false,

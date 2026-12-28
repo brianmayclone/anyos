@@ -18,8 +18,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+static const char *phase;
+
 #define CHECK(c) do { errno = 0; if (!(c)) { \
-    printf("linux_sandbox: FAIL line %d: %s (%s)\n", __LINE__, #c, strerror(errno)); fflush(stdout); _exit(1); } } while (0)
+    printf("linux_sandbox: FAIL [%s] line %d: %s (%s)\n", phase, __LINE__, #c, strerror(errno)); fflush(stdout); _exit(1); } } while (0)
 
 static int proc;
 
@@ -32,7 +34,7 @@ static int put(const char *name, const char *text) {
 }
 
 /* Send one request and expect the acknowledgement. */
-static int request(int fd, struct nlmsghdr *h, int seq) {
+static int request(int fd, struct nlmsghdr *h, unsigned seq) {
     struct sockaddr_nl to = {.nl_family = AF_NETLINK};
     char buf[1024];
     h->nlmsg_seq = seq;
@@ -40,7 +42,7 @@ static int request(int fd, struct nlmsghdr *h, int seq) {
     int n = recv(fd, buf, sizeof buf, 0);
     struct nlmsghdr *r = (void *)buf;
     if (n < (int)NLMSG_LENGTH(sizeof(struct nlmsgerr)) || r->nlmsg_type != NLMSG_ERROR) return -2;
-    if (r->nlmsg_seq != seq || r->nlmsg_pid != getpid()) return -3;
+    if (r->nlmsg_seq != seq || r->nlmsg_pid != (unsigned)getpid()) return -3;
     return ((struct nlmsgerr *)NLMSG_DATA(r))->error;
 }
 
@@ -49,12 +51,12 @@ static void loopback(void) {
     struct sockaddr_nl own = {.nl_family = AF_NETLINK};
     CHECK(fd >= 0 && bind(fd, (void *)&own, sizeof own) == 0);
     struct { struct nlmsghdr h; struct ifaddrmsg a; struct { struct rtattr r; in_addr_t ip; } at[2]; } add = {
-        {sizeof add, RTM_NEWADDR, NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL},
+        {sizeof add, RTM_NEWADDR, NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, 0, 0},
         {AF_INET, 8, IFA_F_PERMANENT, RT_SCOPE_HOST, 1},
         {{{8, IFA_LOCAL}, htonl(INADDR_LOOPBACK)}, {{8, IFA_ADDRESS}, htonl(INADDR_LOOPBACK)}}};
     CHECK(request(fd, &add.h, 1) == 0);
     struct { struct nlmsghdr h; struct ifinfomsg i; } up = {
-        {sizeof up, RTM_NEWLINK, NLM_F_REQUEST | NLM_F_ACK}, {.ifi_index = 1, .ifi_flags = IFF_UP, .ifi_change = IFF_UP}};
+        {sizeof up, RTM_NEWLINK, NLM_F_REQUEST | NLM_F_ACK, 0, 0}, {.ifi_index = 1, .ifi_flags = IFF_UP, .ifi_change = IFF_UP}};
     CHECK(request(fd, &up.h, 2) == 0);
     close(fd);
     struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -75,7 +77,7 @@ static void restrict_bind(const char *at, unsigned long flags) {
     CHECK(n > 0);
     name[n] = 0;
     if (strcmp(name, at)) {
-        printf("linux_sandbox: FAIL %s is shown as %s\n", at, name);
+        printf("linux_sandbox: FAIL [%s] %s is shown as %s\n", phase, at, name);
         _exit(1);
     }
     close(held);
@@ -91,13 +93,41 @@ static void restrict_bind(const char *at, unsigned long flags) {
 
 static void bind_to(const char *from, const char *to, unsigned long flags) {
     if (mount(from, to, NULL, MS_SILENT | MS_BIND | MS_REC, NULL) != 0) {
-        printf("linux_sandbox: FAIL bind %s: %s\n", from, strerror(errno));
+        printf("linux_sandbox: FAIL [%s] bind %s to %s: %s\n", phase, from, to, strerror(errno));
         _exit(1);
     }
     restrict_bind(to, flags);
 }
 
-static int inside(void) {
+/* One file system on top of another, and on one that has mounts inside. */
+static void stacked(void) {
+    struct stat st;
+    phase = "stacked tmpfs /pile";
+    CHECK(mkdir("/pile", 0755) == 0);
+    CHECK(mount("tmpfs", "/pile", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
+    CHECK(mkdir("/pile/first", 0755) == 0);
+    CHECK(mount("tmpfs", "/pile", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
+    CHECK(stat("/pile/first", &st) == -1 && errno == ENOENT);
+    CHECK(mkdir("/pile/second", 0755) == 0 && umount2("/pile", 0) == 0);
+    CHECK(stat("/pile/first", &st) == 0 && stat("/pile/second", &st) == -1);
+    phase = "preserve submount /pile/first";
+    CHECK(mount("tmpfs", "/pile/first", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
+    CHECK(mkdir("/pile/first/deep", 0755) == 0);
+    /* Linux restores submounts on unmount. An implementation which cannot
+     * restore them must reject the covering mount without losing them. */
+    if (mount("tmpfs", "/pile", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0) {
+        CHECK(stat("/pile/first", &st) == -1 && errno == ENOENT);
+        CHECK(umount2("/pile", 0) == 0);
+    } else {
+        int error = errno;
+        CHECK(error == EBUSY);
+    }
+    CHECK(stat("/pile/first/deep", &st) == 0);
+    CHECK(umount2("/pile/first", 0) == 0 && umount2("/pile", 0) == 0);
+}
+
+/* `empty`: the new root is a file system of its own, as with bwrap --tmpfs /. */
+static int inside(int empty) {
     struct stat st;
     char name[64];
     static const char *devices[] = {"null", "zero", "full", "random", "urandom", "tty"};
@@ -111,6 +141,13 @@ static int inside(void) {
     CHECK(mount("newroot", "newroot", NULL, MS_MGC_VAL | MS_SILENT | MS_BIND | MS_REC, NULL) == 0);
     CHECK(mkdir("oldroot", 0755) == 0);
     CHECK(syscall(SYS_pivot_root, "/tmp", "oldroot") == 0 && chdir("/") == 0);
+    if (empty) {
+        /* Reproduce #2481 before testing other stacked mounts. */
+        phase = "bwrap --tmpfs / at /newroot";
+        CHECK(mount("tmpfs", "/newroot", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
+        stacked();
+        phase = "tmpfs root";
+    }
     CHECK(mkdir("/newroot/usr", 0755) == 0);
     bind_to("/oldroot/usr", "/newroot/usr", MS_RDONLY | MS_NODEV);
     CHECK(symlink("usr/bin", "/newroot/bin") == 0);
@@ -171,25 +208,32 @@ static int inside(void) {
     if (!child) _exit(getppid() == 1 && getpid() > 1 ? 7 : 8);
     int status;
     CHECK(waitpid(child, &status, 0) == child && WEXITSTATUS(status) == 7);
-    puts("linux_sandbox: PASS");
     return 0;
 }
 
-int main(void) {
-    setvbuf(stdout, 0, _IONBF, 0);
+static int run(int empty) {
+    phase = empty ? "tmpfs root setup" : "bind root";
     pid_t pid = fork();
+    CHECK(pid >= 0);
     if (!pid) {
         if (getuid() == 0) CHECK(setresgid(1000, 1000, 1000) == 0 && setresuid(1000, 1000, 1000) == 0);
         CHECK((proc = open("/proc", O_PATH)) >= 0);
         pid_t child = syscall(SYS_clone, CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWUSER | CLONE_NEWPID
             | CLONE_NEWNET | CLONE_NEWIPC | SIGCHLD, 0, 0, 0, 0);
         CHECK(child >= 0);
-        if (!child) _exit(inside());
+        if (!child) _exit(inside(empty));
         int status;
         CHECK(waitpid(child, &status, 0) == child);
         _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
     }
     int status;
-    waitpid(pid, &status, 0);
+    CHECK(waitpid(pid, &status, 0) == pid);
     return !(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+int main(void) {
+    setvbuf(stdout, 0, _IONBF, 0);
+    if (run(0) || run(1)) return 1;
+    puts("linux_sandbox: PASS");
+    return 0;
 }

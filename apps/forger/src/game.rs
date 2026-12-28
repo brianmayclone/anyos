@@ -710,7 +710,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             known,
             s.page,
             &s.seek,
-            s.goals.next().filter(|_| s.campaign.is_none() && s.vitals.survival && s.settings.tasks && lesson.is_none()),
+            s.goals.next().filter(|_| s.sheet.is_none() && s.campaign.is_none() && s.vitals.survival && s.settings.tasks && lesson.is_none()),
         );
         if let Some((number, lesson)) = lesson.filter(|_| !s.backpack && s.sheet.is_none() && s.diary.is_none()) {
             crate::ui::lesson::draw(&s.canvas, number, lesson);

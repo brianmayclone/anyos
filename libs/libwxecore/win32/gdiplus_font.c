@@ -243,3 +243,34 @@ uintptr_t gdip_gdi_font(const Font *font, const Graphics *g) {
     static const Graphics screen;
     return GdipGetLogFontW(font, g ? g : &screen, &logical) ? 0 : CreateFontIndirectW(&logical);
 }
+
+// ---- Collections with fonts of the program. Fonts come only from the system.
+enum { NOT_IMPLEMENTED = 6 }; // of GDI+
+int WIN(GdipNewPrivateFontCollection, 4) GdipNewPrivateFontCollection(void **out) {
+    if (!out) return INVALID;
+    *out = NULL;
+    return NOT_IMPLEMENTED;
+}
+int WIN(GdipDeletePrivateFontCollection, 4) GdipDeletePrivateFontCollection(void **collection) {
+    (void)collection; // there is none
+    return INVALID;
+}
+int WIN(GdipPrivateAddFontFile, 8) GdipPrivateAddFontFile(void *collection, const u16 *file) {
+    (void)collection, (void)file;
+    return INVALID;
+}
+int WIN(GdipPrivateAddMemoryFont, 12) GdipPrivateAddMemoryFont(void *collection, const void *data, int bytes) {
+    (void)collection, (void)data, (void)bytes;
+    return INVALID;
+}
+int WIN(GdipGetFontCollectionFamilyCount, 8) GdipGetFontCollectionFamilyCount(void *collection, int *count) {
+    (void)collection;
+    if (count) *count = 0;
+    return INVALID;
+}
+int WIN(GdipGetFontCollectionFamilyList, 16)
+GdipGetFontCollectionFamilyList(void *collection, int room, FontFamily **list, int *count) {
+    (void)collection, (void)room, (void)list;
+    if (count) *count = 0;
+    return INVALID;
+}

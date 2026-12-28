@@ -1,139 +1,47 @@
 //! Drivers that the owner of this computer built and installed. They start with
 //! the system, after all others, and only on the kernel they were built for.
-//! `drivers/module/trial.rs` keeps a faulty one from stopping every start.
-//!
-//! The kernel writes their files itself, see `kept`.
-use super::{kept, live, services};
+//! `store` keeps a faulty one from stopping every start.
+use super::{live, services, store::{self, trial, Kept, Refused, Rules, State, Store}};
 use crate::{
-    crypto::sha256::sha256_hex,
     fs::vfs,
-    sync::{mutex::Mutex, spinlock::Spinlock},
+    sync::spinlock::Spinlock,
 };
 use alloc::{format, string::String, vec::Vec};
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
-use live::{EINVAL, EIO, ENOENT};
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use live::{EINVAL, EIO};
+use store::now;
 
-#[path = "../../../../drivers/module/trial.rs"]
-mod trial;
-use trial::{Entry, Outcome, State};
-
-const FOLDER: &str = "/System/Drivers/dev";
-const LIST: &str = "/System/Drivers/dev/list";
 const SHIPPED: &str = "/System/Drivers/modules";
 const EEXIST: i32 = -17;
-const MOST: usize = 32;
-/// The system has to run this long after somebody has signed in, or without.
-const PROVED_MS: u32 = 60_000;
-const PROVED_ALONE_MS: u32 = 600_000;
 
-struct Driver {
-    entry: Entry,
-    /// This very file was started with the system.
-    started: bool,
-    /// Why it was not started, although it is on.
-    skipped: String,
-    /// The computer cannot sleep while it runs.
-    awake: bool,
-}
-/// None until the list was read.
-static DRIVERS: Mutex<Option<Vec<Driver>>> = Mutex::new(None);
-/// When somebody signed in, 0 for not yet.
-static SIGNED_IN: AtomicU32 = AtomicU32::new(0);
+static OWN: Store = Store::new(Rules {
+    folder: "/System/Drivers/dev",
+    list: "/System/Drivers/dev/list",
+    parse: |text| {
+        let mut list = trial::parse(text);
+        list.retain(|e| e.state != State::Offered);
+        Kept { list, stops: 0 }
+    },
+    text: |kept| trial::text(&kept.list),
+    judge: |kept| trial::after_start(&mut kept.list),
+    check: |_, file| check(file),
+    begin: live::start_own,
+    from: "installed by the owner of this computer",
+    proved: "its own drivers",
+});
 
-fn now() -> u32 {
-    (services::ak_time_ns() / 1_000_000) as u32
-}
 pub fn signed_in() {
-    let _ = SIGNED_IN.compare_exchange(0, now().max(1), Relaxed, Relaxed);
-}
-fn path(name: &str) -> String {
-    format!("{FOLDER}/{name}.mod")
-}
-
-fn read(path: &str) -> Option<Vec<u8>> {
-    kept::read(FOLDER, path)
-}
-/// True once it is on the disk.
-fn write(path: &str, data: &[u8]) -> bool {
-    kept::write(FOLDER, path, data)
-}
-fn save(drivers: &[Driver]) -> bool {
-    let list: Vec<Entry> = drivers.iter().map(|d| d.entry.clone()).collect();
-    write(LIST, trial::text(&list).as_bytes())
-}
-
-fn with<T>(run: impl FnOnce(&mut Vec<Driver>) -> T) -> T {
-    let mut drivers = DRIVERS.lock();
-    let drivers = drivers.get_or_insert_with(|| {
-        let mut list = read(LIST).map_or(Vec::new(), |data| trial::parse(&String::from_utf8_lossy(&data)));
-        let changed = trial::after_start(&mut list);
-        let new = |entry| Driver { entry, started: false, skipped: String::new(), awake: false };
-        let drivers: Vec<Driver> = list.into_iter().map(new).collect();
-        if changed {
-            save(&drivers);
-        }
-        drivers
-    });
-    run(drivers)
+    store::signed_in();
 }
 
 /// Whether there is something to start.
 pub(super) fn any() -> bool {
-    vfs::lstat(LIST).is_ok() && with(|drivers| drivers.iter().any(|d| d.entry.state == State::On))
+    OWN.any()
 }
 
 /// Runs before the first process exists, so nobody changes the files.
 pub(super) fn start(shipped: &[&str]) {
-    let trying = with(|drivers| {
-        let mut files = Vec::new();
-        for driver in drivers.iter_mut() {
-            let content = read(&path(&driver.entry.name));
-            driver.awake = content.as_ref().is_some_and(|f| !sleeps(f));
-            if driver.entry.state != State::On {
-                continue;
-            }
-            let name = &driver.entry.name;
-            let file = content.filter(|f| sha256_hex(f)[..] == *driver.entry.sum.as_bytes());
-            let why = match file {
-                _ if taken(name) || shipped.contains(&name.as_str()) => "A driver of anyOS has the same name".into(),
-                None => "Its file was changed or is missing. Install it again".into(),
-                Some(file) => match check(&file) {
-                    Ok(()) => {
-                        files.push((name.clone(), file));
-                        driver.entry.state = State::Trial;
-                        continue;
-                    }
-                    Err(why) => why,
-                },
-            };
-            crate::serial_println!("Module {}: not loaded, {}", name, why);
-            driver.skipped = why;
-        }
-        // Without the mark on the disk a crash would repeat at every start.
-        if !files.is_empty() && !save(drivers) {
-            crate::serial_println!("Module: own drivers are not loaded, the disk cannot be written");
-            for driver in drivers.iter_mut().filter(|d| d.entry.state == State::Trial) {
-                driver.entry.state = State::On;
-                driver.skipped = "The disk could not be written".into();
-            }
-            files.clear();
-        }
-        for (name, _) in &files {
-            drivers.iter_mut().filter(|d| d.entry.name == *name).for_each(|d| d.started = true);
-        }
-        files
-    });
-    if trying.is_empty() {
-        return;
-    }
-    for (name, file) in &trying {
-        crate::serial_println!("Module {}: starting, installed by the owner of this computer", name);
-        live::start_own(name, file);
-    }
-    static NOTHING: () = ();
-    if !services::thread(watch, &NOTHING) {
-        crate::serial_println!("Module: no thread to watch own drivers");
-    }
+    OWN.start(|name| taken(name) || shipped.contains(&name));
 }
 
 /// The kernel commit in the driver has to be the running one. A kernel built
@@ -148,66 +56,33 @@ fn check(file: &[u8]) -> Result<(), String> {
         _ => Ok(()),
     }
 }
-/// A module names every service that it uses.
-fn sleeps(file: &[u8]) -> bool {
-    file.windows(10).any(|w| w == b"\0ak_power\0")
-}
-fn taken(name: &str) -> bool {
+/// A driver of anyOS has this name.
+pub(super) fn taken(name: &str) -> bool {
     vfs::lstat(&format!("{SHIPPED}/{name}.mod")).is_ok()
 }
 
-fn outcome(name: &str) -> Outcome {
-    match live::outcome(name) {
-        Some(("running", _)) => Outcome::Running,
-        Some(("starting", _)) => Outcome::Starting,
-        Some((_, why)) => Outcome::Failed(why),
-        None => Outcome::Failed("It could not be loaded".into()),
-    }
-}
-/// A driver of the owner has set up this device. Not every such driver names
-/// its card for the sleep of the computer. Which of several drivers did it is
-/// not known, so all of them have to run.
+/// A driver that anyOS did not bring has set up this device. Not every such
+/// driver names its card for the sleep of the computer. Which of several drivers
+/// did it is not known, so all of them have to run.
 pub(crate) fn serves(at: (u8, u8, u8)) -> bool {
-    services::power::touched_by_own(at)
-        && with(|drivers| {
-            let mut started = drivers.iter().filter(|d| d.started);
-            started.all(|d| !matches!(outcome(&d.entry.name), Outcome::Failed(_)))
-        })
-}
-fn finish(drivers: &mut [Driver], leaving: bool) {
-    let mut changed = false;
-    for driver in drivers.iter_mut().filter(|d| d.entry.state == State::Trial) {
-        let outcome = outcome(&driver.entry.name);
-        trial::finish(&mut driver.entry, outcome, leaving);
-        changed = true;
-        if driver.entry.state == State::Blocked {
-            crate::serial_println!("Module {}: blocked, {}", driver.entry.name, driver.entry.why);
-        }
+    #[cfg(feature = "kept-drivers")]
+    let sound = || super::stay::sound() && OWN.sound();
+    #[cfg(not(feature = "kept-drivers"))]
+    let sound = || OWN.sound();
+    if services::power::touched_by_own(at) && sound() {
+        return true;
     }
-    if changed {
-        save(drivers);
-    }
+    // One with a permission has exactly this device.
+    #[cfg(feature = "signed-drivers")]
+    return super::signed::user(at).is_some_and(|name| matches!(live::outcome(&name), Some(("running", _))));
+    #[cfg(not(feature = "signed-drivers"))]
+    false
 }
 
-/// Ends the trial once the system has proved to work.
-fn watch(_: usize) {
-    loop {
-        services::ak_sleep_us(1_000_000);
-        let since = SIGNED_IN.load(Relaxed);
-        let proved = since != 0 && now().wrapping_sub(since) >= PROVED_MS;
-        if proved || now() >= PROVED_ALONE_MS {
-            break;
-        }
-    }
-    with(|drivers| finish(drivers, false));
-    crate::serial_println!("Module: the system runs with its own drivers");
-}
-
-/// An orderly shutdown is no crash. Runs while the other processors do.
 pub fn leaving() {
-    if let Some(Some(drivers)) = DRIVERS.try_lock().as_deref_mut() {
-        finish(drivers, true);
-    }
+    OWN.leaving();
+    #[cfg(feature = "kept-drivers")]
+    super::stay::leaving();
 }
 
 // ---- what own drivers print ----
@@ -289,61 +164,26 @@ pub fn install(name: &str, file: &[u8]) -> Result<(), (i32, String)> {
         return Err((EEXIST, "A driver of anyOS has the same name".into()));
     }
     check(file).map_err(|why| (EINVAL, why))?;
-    let sum = String::from_utf8_lossy(&sha256_hex(file)).into_owned();
-    let disk = || (EIO, String::from("The disk could not be written"));
-    with(|drivers| {
-        let known = drivers.iter().any(|d| d.entry.name == name);
-        if !known && drivers.len() >= MOST {
-            return Err((EINVAL, "Too many drivers are installed".into()));
-        }
-        if !write(&path(name), file) {
-            return Err(disk());
-        }
-        let before = drivers.iter().position(|d| d.entry.name == name).map(|i| drivers.remove(i));
-        let entry = Entry { name: name.into(), sum, state: State::On, why: String::new() };
-        drivers.push(Driver { entry, started: false, skipped: String::new(), awake: !sleeps(file) });
-        if save(drivers) {
-            return Ok(());
-        }
-        // As on the disk. The start notices that the file is another one.
-        drivers.pop();
-        drivers.extend(before);
-        Err(disk())
+    OWN.add(name, file, State::On).map_err(|refused| match refused {
+        Refused::Full => (EINVAL, "Too many drivers are installed".into()),
+        Refused::Disk => (EIO, "The disk could not be written".into()),
+        Refused::Unreadable => (EIO, "The list of installed drivers cannot be read".into()),
     })
 }
 
 /// One that runs stays until the next start of the system.
 pub fn remove(name: &str) -> i32 {
-    with(|drivers| {
-        let Some(at) = drivers.iter().position(|d| d.entry.name == name) else { return ENOENT };
-        let driver = drivers.remove(at);
-        if !save(drivers) {
-            drivers.insert(at, driver);
-            return EIO;
-        }
-        let _internal = vfs::enter::Internal::begin();
-        let _ = vfs::delete(&path(name));
-        vfs::sync_all();
-        0
-    })
+    OWN.remove(name)
 }
 
 /// A driver with this name belongs to anyOS or to the owner.
-#[cfg(feature = "visit-drivers")]
+#[cfg(feature = "signed-drivers")]
 pub(super) fn known(name: &str) -> bool {
-    taken(name) || super::shipped().iter().any(|n| n == name) || with(|drivers| drivers.iter().any(|d| d.entry.name == name))
+    taken(name) || super::shipped().iter().any(|n| n == name) || OWN.has(name)
 }
 
 /// Name, state and reason of each, separated by tabs.
 pub fn list() -> String {
-    let line = |d: &Driver| {
-        let (state, why) = match d.entry.state {
-            State::Blocked => ("blocked", d.entry.why.clone()),
-            _ if d.started => live::outcome(&d.entry.name).unwrap_or(("waiting", String::new())),
-            _ if !d.skipped.is_empty() => ("skipped", d.skipped.clone()),
-            _ => ("waiting", String::new()),
-        };
-        format!("{}\t{}\t{}\t{}\n", d.entry.name, state, why, if d.awake { "awake" } else { "" })
-    };
-    with(|drivers| drivers.iter().map(line).collect())
+    let line = |(name, state, why, awake): store::Line| format!("{name}\t{state}\t{why}\t{}\n", if awake { "awake" } else { "" });
+    OWN.lines().into_iter().map(line).collect()
 }

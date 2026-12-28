@@ -51,7 +51,7 @@ fn calls(ctx: &mut TestContext) {
     for call in [
         // Other programs, in every way there is
         SYS_FORK, SYS_EXEC, SYS_SPAWN, SYS_SPAWN_STREAMS, SYS_SPAWN_REDIRECTED, SYS_SPAWN_FILES, SYS_LXE_SPAWN, SYS_LXE_UNIX,
-        SYS_WXE_SPAWN, SYS_WXE_ADOPT, SYS_AXE_SPAWN, SYS_AXE_ACTIVITY, SYS_MXE_SPAWN, SYS_DETACH, SYS_KILL, SYS_SET_PRIORITY,
+        SYS_WXE_SPAWN, SYS_WXE_ADOPT, SYS_MXE_SPAWN, SYS_DETACH, SYS_KILL, SYS_SET_PRIORITY,
         // Accounts, passwords and rights
         SYS_AUTHENTICATE, SYS_AUTHORIZE, SYS_SET_IDENTITY, SYS_CHPASSWD, SYS_ACCOUNT_RPC, SYS_ADDUSER, SYS_DELUSER,
         SYS_ADDGROUP, SYS_DELGROUP, SYS_CONFIGURE_DIRECTORY, SYS_PERM_STORE, SYS_PERM_DELETE,
@@ -78,7 +78,11 @@ fn calls(ctx: &mut TestContext) {
 fn closed(ctx: &mut TestContext) {
     let call = |op| syscall::handlers::driver_visit::dispatch(op, 0, 0);
     ctx.expect_true(call(0) == 0, "no visit is open");
-    for op in 1..=12 {
+    for op in 1..=23 {
+        // Which kind of driver may be tried, and the list of kept drivers, are for all.
+        if matches!(op, 13 | 20) {
+            continue;
+        }
         ctx.expect_true(call(op) == 0, "nobody else begins, reads or ends one");
     }
 }

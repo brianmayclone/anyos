@@ -69,7 +69,7 @@ def exercise(args, folder):
             out = guest.wait(rb"\[permdialog\] entering event loop|first_present tid=\d+ win=\d+ size=808x548")
             if b"permdialog" in out:
                 time.sleep(.8)
-                guest.key("ret")
+                guest.allow()
                 guest.wait(rb"first_present tid=\d+ win=\d+ size=808x548")
             guest.screenshot("manager")
             mouse.drag(679, 571)

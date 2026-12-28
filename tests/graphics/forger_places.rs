@@ -43,3 +43,20 @@ fn every_slot_is_found_where_it_is_drawn() {
         assert_eq!(slot_at(w, h, left + bar_width(), h - 20), None);
     }
 }
+
+#[test]
+fn the_map_keeps_the_task_text_whole() {
+    for width in 384..=1600 {
+        let task_left = width - 252 - 14;
+        let centre = (width - 384) / 2;
+        assert_eq!(place::map_left(width, 384, None), (centre, false));
+        let (x, visible) = place::map_left(width, 384, Some(task_left));
+        assert_eq!(visible, task_left >= 384 + 28);
+        if visible {
+            assert!(x >= 14 && x + 384 + 14 <= task_left);
+            assert_eq!(x, centre.min(task_left - 384 - 14));
+        } else {
+            assert_eq!(x, centre);
+        }
+    }
+}

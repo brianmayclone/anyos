@@ -106,6 +106,24 @@ fn signs_what_it_built_and_nothing_dangerous() {
     refused(with("kernel", json!("--help00")), "unknown");
     refused(with("visit", json!("11")), "no number");
     refused(json!(null), "missing");
+    // To stay: only what was tried, and only for a computer with these services.
+    let stays = |source: &str, visit: &str| {
+        let mut v = wanted(source);
+        (v["visit"], v["computer"], v["interface"]) = (json!(visit.repeat(16)), json!("22".repeat(16)), json!(1));
+        v
+    };
+    let stay = signer.ask(stays(GOOD, "11"));
+    assert_eq!(stay["error"], Value::Null);
+    assert!(verified(&signer.1, &stay));
+    assert_eq!(stay["driver"], good["driver"]);
+    assert!(stay["permit"].as_str().unwrap().contains(&format!("computer {}\ninterface 1\nname card-reader\n", "22".repeat(16))));
+    refused(stays(GOOD, "33"), "was not tried");
+    refused(stays(&GOOD.replace("hello", "other"), "11"), "was not tried");
+    for (field, value, why) in [("interface", json!(2), "other services"), ("computer", json!("22"), "no number"), ("class", json!([1, 8]), "kind of device")] {
+        let mut v = stays(GOOD, "11");
+        v[field] = value;
+        refused(v, why);
+    }
     // The compiler sees neither the key nor anything else of the user.
     let key = signer.1.join("key.pem");
     let leak = refused(wanted(&format!("{GOOD}\n#include \"{}\"\n", key.display())), "It does not build");

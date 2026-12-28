@@ -57,15 +57,17 @@ pub struct BuildResult {
 /// Build all crates in a project.
 pub fn build(root_dir: &str, config: &BuildConfig) -> BuildResult {
     let root_dir = fs::absolutize(root_dir);
-    let nodes = resolve::resolve(&root_dir, &config.features);
-    if nodes.is_empty() {
-        println!("ccargo: error: no packages found");
-        return BuildResult {
-            success: false,
-            bin_path: None,
-            compiled: 0,
-        };
-    }
+    let nodes = match resolve::resolve(&root_dir, &config.features) {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            println!("ccargo: error: {}", error);
+            return BuildResult {
+                success: false,
+                bin_path: None,
+                compiled: 0,
+            };
+        }
+    };
 
     let order = resolve::topological_sort(&nodes);
     if order.len() != nodes.len() {

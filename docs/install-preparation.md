@@ -86,7 +86,7 @@ the user. anyOS does not host or pass on any of them. A package is used only if
 - the loader of the kernel accepts the driver file.
 
 These checks use the same source as anyOS itself (`libs/libinf`, `libs/libcab`,
-`drivers/nt/image.rs`). The packages go to `/System/Drivers/nt/<name>/`, see
+`libs/libwindrivers`, `drivers/nt/image.rs`). The packages go to `/System/Drivers/nt/<name>/`, see
 [Windows kernel drivers](windows-drivers.md#packages). The installer copies
 them to the disk. A built-in driver keeps its device.
 

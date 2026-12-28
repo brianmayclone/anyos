@@ -57,3 +57,42 @@ u32 WIN(BCryptResolveProviders, 32)
     (void)context, (void)kind, (void)function, (void)provider, (void)mode, (void)flags, (void)out;
     return size ? 0xc00000bbu : 0xc000000du;
 }
+
+// ---- Functions of keys that WXE does not have. A missing function would
+// return zero, and a program would take its data for encrypted.
+enum { NOT_SUPPORTED = 0xc00000bbu };
+u32 WIN(BCryptEncrypt, 40)
+BCryptEncrypt(uintptr_t key, const void *data, u32 bytes, void *padding, void *vector, u32 vector_bytes, void *out,
+              u32 room, u32 *done, u32 flags) {
+    (void)key, (void)data, (void)bytes, (void)padding, (void)vector, (void)vector_bytes, (void)out, (void)room, (void)flags;
+    if (done) *done = 0;
+    return NOT_SUPPORTED;
+}
+u32 WIN(BCryptImportKey, 36)
+BCryptImportKey(uintptr_t algorithm, uintptr_t wrapped_by, const u16 *kind, uintptr_t *key, void *object,
+                u32 object_bytes, const void *data, u32 bytes, u32 flags) {
+    (void)algorithm, (void)wrapped_by, (void)kind, (void)object, (void)object_bytes, (void)data, (void)bytes, (void)flags;
+    if (key) *key = 0;
+    return NOT_SUPPORTED;
+}
+u32 WIN(BCryptSecretAgreement, 16) BCryptSecretAgreement(uintptr_t own, uintptr_t other, uintptr_t *secret, u32 flags) {
+    (void)own, (void)other, (void)flags;
+    if (secret) *secret = 0;
+    return NOT_SUPPORTED;
+}
+u32 WIN(BCryptDeriveKey, 28)
+BCryptDeriveKey(uintptr_t secret, const u16 *function, void *list, void *out, u32 room, u32 *done, u32 flags) {
+    (void)secret, (void)function, (void)list, (void)out, (void)room, (void)flags;
+    if (done) *done = 0;
+    return NOT_SUPPORTED;
+}
+u32 WIN(BCryptKeyDerivation, 24)
+BCryptKeyDerivation(uintptr_t key, void *list, void *out, u32 room, u32 *done, u32 flags) {
+    (void)key, (void)list, (void)out, (void)room, (void)flags;
+    if (done) *done = 0;
+    return NOT_SUPPORTED;
+}
+u32 WIN(BCryptDestroySecret, 4) BCryptDestroySecret(uintptr_t secret) {
+    (void)secret;
+    return 0xc0000008u; // STATUS_INVALID_HANDLE, there is none
+}

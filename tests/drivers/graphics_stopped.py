@@ -50,7 +50,7 @@ def later(args, disk, card, keys):
                     self.key(key)
             time.sleep(4)
             super().open_terminal()
-            history = "/tmp/.notification_history.json"
+            history = "/tmp/user-0/notifications.json"
             self.command(f"touch {history}", 30)
             shown = self.command(f"cat {history}", 30).count(b"Graphics acceleration did not")
             self.command(f"rm {history}", 30)

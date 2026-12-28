@@ -10,6 +10,10 @@ enum {
     SYS_prctl = 157, PR_SET_NO_NEW_PRIVS = 38, EEXIST = 17,
 };
 
+// The kernel lets only programs that LXE started for root change to this user.
+// No account can have its number, see linux_admin.rs in the kernel.
+enum { ADMINISTRATOR = 59999 };
+
 static long call(long number, long a, long b, long c) {
     // PR_SET_NO_NEW_PRIVS requires both remaining arguments to be zero.
     register long d __asm__("r10") = 0;
@@ -84,14 +88,14 @@ __attribute__((noreturn)) void launch(long *stack) {
         die("lxe --user: expected an absolute Linux executable path\n");
 
     unsigned caller = call(SYS_getuid, 0, 0, 0);
-    unsigned uid = caller ? caller : 1000;
-    unsigned gid = caller ? call(SYS_getgid, 0, 0, 0) : 1000;
+    unsigned uid = caller ? caller : ADMINISTRATOR;
+    unsigned gid = caller ? call(SYS_getgid, 0, 0, 0) : ADMINISTRATOR;
     if (uid >= 65535 || !gid || gid >= 65535)
         die("lxe --user: invalid Linux user or group\n");
     if (!caller && (call(SYS_setgroups, 0, 0, 0) ||
                     call(SYS_setresgid, gid, gid, gid) ||
                     call(SYS_setresuid, uid, uid, uid)))
-        die("lxe --user: cannot drop root credentials\n");
+        die("lxe --user: cannot drop root credentials. Does an account have the number 59999?\n");
 
     unsigned group = 0;
     long count = call(SYS_getgroups, 1, (long)&group, 0);
@@ -100,7 +104,7 @@ __attribute__((noreturn)) void launch(long *stack) {
         call(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1, 0))
         die("lxe --user: failed to verify unprivileged credentials\n");
 
-    // Separate the desktop root account from a native account with UID 1000.
+    // The folder of root keeps its name.
     char home[32] = "HOME=/home/lxe-";
     char user[24] = "USER=lxe-";
     char login[24] = "LOGNAME=lxe-";

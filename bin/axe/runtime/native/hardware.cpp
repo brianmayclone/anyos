@@ -20,6 +20,18 @@
 // own registration publishes them here.
 static std::recursive_mutex hardware_lock;
 static std::map<std::string, void *> &hardware() { static auto *m = new std::map<std::string, void *>; return *m; }
+// Android registers its codecs in a process of their own, which then only serves requests.
+static thread_local bool registering;
+V void serve_binder() __asm__("ABinderProcess_joinThreadPool");
+void serve_binder() {
+  static const auto next = (void (*)())symbol("libbinder_ndk.so", "ABinderProcess_joinThreadPool");
+  if (!registering && next) next();
+}
+V void serve_hardware() __asm__("_ZN7android8hardware17joinRpcThreadpoolEv");
+void serve_hardware() {
+  static const auto next = (void (*)())symbol("libhidlbase.so", "_ZN7android8hardware17joinRpcThreadpoolEv");
+  if (!registering && next) next();
+}
 V int hardware_register(void **base, const std::string &name) __asm__("_ZN7android8hardware7details25registerAsServiceInternalERKNS_2spINS_4hidl4base4V1_05IBaseEEERKNSt3__112basic_stringIcNSA_11char_traitsIcEENSA_9allocatorIcEEEE");
 int hardware_register(void **base, const std::string &name) {
   std::lock_guard g(hardware_lock);
@@ -65,7 +77,9 @@ void **hardware_get(void **out, const std::string &type, const std::string &name
   if (!started) {
     started = true;
     auto start = (void (*)())symbol("libmedia_codecserviceregistrant.so", "RegisterCodecServices");
+    registering = true;
     if (start) start();
+    registering = false;
   }
   if ((*out = hardware()[name])) hold(*out);
   return out;
@@ -92,14 +106,23 @@ static hidl_status *manifest_names(hidl_status *out, void *, const hidl_text *ty
   found(names);
   return new (out) hidl_status{};
 }
+struct hidl_transport : hidl_status { uint8_t value; };
+static hidl_transport *manifest_transport(hidl_transport *out, void *, const hidl_text *, const hidl_text *) {
+  new (out) hidl_transport{};
+  out->value = 1;  // Served by a process, as the codecs expect it.
+  return out;
+}
 V void **manifest(void **out) __asm__("_ZN7android4hidl7manager4V1_215IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
 void **manifest(void **out) {
   static hidl_table table;
   static void *list = hidl_object(table, 25, (void *)manifest_names);
+  table.slots[3 + 15] = (void *)manifest_transport;
   hold(list);
   *out = list;
   return out;
 }
+V void **manifest_default(void **out) __asm__("_ZN7android8hardware24defaultServiceManager1_2Ev");
+void **manifest_default(void **out) { return manifest(out); }
 V void **manifest_old(void **out) __asm__("_ZN7android4hidl7manager4V1_015IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
 void **manifest_old(void **out) { return manifest(out); }
 

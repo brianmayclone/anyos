@@ -2757,6 +2757,15 @@ fn nt_open_file(
     nt_open_path(&path, desired_access, OPEN_EXISTING, share as u32, options, file_handle_ptr, io_status)
 }
 
+/// A restricted program does not learn whether a closed path exists, what it
+/// is, or whether somebody uses it.
+fn refuse_closed(native: &str) -> Result<(), u32> {
+    match crate::fs::vfs::confined::read(native) {
+        Err(crate::fs::vfs::FsError::PermissionDenied) => Err(STATUS_ACCESS_DENIED),
+        _ => Ok(()),
+    }
+}
+
 /// Whether the name is what FILE_DIRECTORY_FILE or FILE_NON_DIRECTORY_FILE
 /// asks for. A missing directory is made here. Returns how to open the name
 /// afterwards, and whether it is new.
@@ -2772,10 +2781,7 @@ fn nt_open_kind(path: &str, creation: u64, options: u64) -> Result<(u64, bool), 
     }
     // Missing names and refused paths get their status from the open itself.
     let Some(native) = dos_path_to_native(path) else { return Ok((creation, false)) };
-    // A restricted program does not learn what a closed path is.
-    if matches!(crate::fs::vfs::confined::read(&native), Err(crate::fs::vfs::FsError::PermissionDenied)) {
-        return Err(STATUS_ACCESS_DENIED);
-    }
+    refuse_closed(&native)?;
     match crate::fs::vfs::stat(&native) {
         Ok(_) if creation == CREATE_NEW => Err(STATUS_OBJECT_NAME_COLLISION),
         Ok(found) => match found.file_type == crate::fs::file::FileType::Directory {
@@ -2811,6 +2817,11 @@ fn nt_open_path(
     let valid = crate::syscall::handlers::helpers::is_user_range_accessible;
     if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
         return STATUS_ACCESS_VIOLATION;
+    }
+    // Before a folder is made: a refused request leaves nothing behind.
+    if !sharing::valid(share) {
+        write_io_status(io_status, STATUS_INVALID_PARAMETER, 0);
+        return STATUS_INVALID_PARAMETER;
     }
     let opened = nt_open_kind(path, creation, options).and_then(|(creation, new)| {
         open_wxe_file_handle(path, desired_access, creation, share, false)
@@ -2933,6 +2944,7 @@ fn open_wxe_file_handle(
         return Err(STATUS_OBJECT_NAME_INVALID);
     }
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
+    refuse_closed(&native)?;
     let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
     let wants_write = (desired_access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA)) != 0;
     let append_only = !wants_write && (desired_access & FILE_APPEND_DATA) != 0;

@@ -118,6 +118,7 @@ pub mod symbols;
 pub mod tasks;
 pub mod coverage;
 pub mod tabs;
+pub mod temp_folder;
 pub mod test_list;
 pub mod test_values;
 pub mod testing;

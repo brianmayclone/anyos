@@ -11,6 +11,7 @@ use alloc::{borrow::Cow, format, sync::Arc};
 mod dev_shm;
 mod files;
 mod propagation;
+mod ram_options;
 
 pub(super) const MS_RDONLY: u64 = 1;
 pub(super) const MS_NOSUID: u64 = 2;
@@ -1042,72 +1043,6 @@ fn bind_device(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i3
     Ok(())
 }
 
-fn quantity(value: &str) -> Result<usize, i32> {
-    let (amount, scale) = match value.as_bytes().last() {
-        Some(b'k' | b'K') => (&value[..value.len() - 1], 1024),
-        Some(b'm' | b'M') => (&value[..value.len() - 1], 1024 * 1024),
-        _ => (value, 1),
-    };
-    if !amount.bytes().all(|c| c.is_ascii_digit()) { return Err(EINVAL); }
-    amount.parse::<usize>().ok().and_then(|n| n.checked_mul(scale))
-        .filter(|&n| n > 0).ok_or(EINVAL)
-}
-
-fn options(data: u64, flags: u64, devtmpfs: bool, char_devices: bool) -> Result<Arc<tmpfs::Volume>, i32> {
-    const MS_STRICTATIME: u64 = 1 << 24;
-    if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_RELATIME | MS_STRICTATIME) != 0 {
-        return Err(EOPNOTSUPP);
-    }
-    let text = if data != 0 {
-        handlers::helpers::read_user_str_safe(data).ok_or(EFAULT)?
-    } else {
-        ""
-    };
-    let mut mode = 0o1777;
-    let mut size = 32 << 20;
-    let mut nodes = tmpfs::MAX_NODES;
-    for option in text.split(',').filter(|s| !s.is_empty()) {
-        let (key, value) = option.split_once('=').ok_or(EINVAL)?;
-        match key {
-            "mode" => {
-                mode = u16::from_str_radix(value, 8).map_err(|_| EINVAL)?;
-                if mode > 0o1777 {
-                    return Err(EINVAL);
-                }
-            }
-            // Linux tools express quotas relative to machine RAM. Retain the
-            // private pool ceiling and expose the effective limits in statfs.
-            "size" if value.ends_with('%') => {
-                let percent = quantity(&value[..value.len() - 1])?;
-                if percent > 100 { return Err(EINVAL); }
-                let pages = crate::memory::physical::total_frames()
-                    .checked_mul(percent).ok_or(EINVAL)? / 100;
-                size = pages.min(tmpfs::MAX_BYTES / tmpfs::PAGE) * tmpfs::PAGE;
-            }
-            "size" => size = quantity(value)?,
-            "nr_inodes" => nodes = quantity(value)?.min(tmpfs::MAX_NODES),
-            "uid" | "gid" => {
-                let id = value.parse::<u32>().map_err(|_| EINVAL)?;
-                let id = scheduler::current_linux_identity().native(key == "uid", id).ok_or(EINVAL)?;
-                if id != scheduler::current_thread_linux_ids(key == "uid").1 {
-                    return Err(EPERM);
-                }
-            }
-            _ => return Err(EINVAL),
-        }
-    }
-    tmpfs::Volume::private(
-        tmpfs::encode_mode(mode, true),
-        size,
-        nodes,
-        char_devices || flags & MS_NOEXEC != 0,
-        flags & MS_STRICTATIME != 0,
-        devtmpfs,
-        char_devices,
-    )
-    .map_err(fs_errno)
-}
-
 fn mount_ram(
     ns: &MountNamespace,
     target: String,
@@ -1151,8 +1086,13 @@ fn mount_ram(
                 })
         });
     let pivoted = pivoted(&table);
+    // After pivot_root a private sandbox can stack a tmpfs on an existing
+    // mount. Keep the namespace root and any child mounts in place.
+    let may_stack = pivoted && ns.owner.is_some() && target != "/";
+    let stacked = table.iter().any(|b| b.target.as_ref() == target);
     if table.iter().any(|b| {
-        linux_path_under_rootfs(&target, &b.target)
+        (linux_path_under_rootfs(&target, &b.target)
+            && (!may_stack || b.target.as_ref() != target))
             || (!pivoted
                 && !nested_tmpfs
                 && b.ram.is_none()
@@ -1168,12 +1108,15 @@ fn mount_ram(
         (None, None) if !pivoted => None,
         _ => return Err(EBUSY),
     };
+    // covering and umount select the last entry at the same path.
+    let mount_id = next_mount_id()?;
+    let at = if stacked { table.len() } else { 0 };
     table.insert(
-        0,
+        at,
         DirectoryBind {
             buried: false,
             pin: Arc::new(()),
-            mount_id: next_mount_id()?,
+            mount_id,
             shared: 0,
             master: 0,
             source: Arc::from(source),
@@ -1592,7 +1535,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                 return Err(EPERM);
             }
             if flags & MS_NODEV != 0 { return Err(EOPNOTSUPP); }
-            let mut volume = options(data, flags | MS_NOEXEC, true, false)?;
+            let mut volume = ram_options::options(data, flags | MS_NOEXEC, true, false)?;
             tmpfs::Volume::populate_dev(&mut volume).map_err(fs_errno)?;
             return mount_ram(&ns, String::from("/dev"), volume, "/");
         }
@@ -1638,7 +1581,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                         parent.shared == 0 && parent.master == 0 && propagation::pinned_directory(parent)
                     })
                 };
-            return mount_ram(&ns, target, options(data, flags, false, char_devices)?, "/");
+            return mount_ram(&ns, target, ram_options::options(data, flags, false, char_devices)?, "/");
         }
     }
     // A new bind takes over the flags of its source. As on Linux, others only

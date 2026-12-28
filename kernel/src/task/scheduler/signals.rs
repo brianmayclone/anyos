@@ -895,6 +895,13 @@ pub fn get_thread_parent_tid(tid: u32) -> u32 {
     0
 }
 
+/// The parent of a thread, its user, and whether it is a Linux program.
+pub fn origin(tid: u32) -> Option<(u32, u16, bool)> {
+    let guard = SCHEDULER.lock();
+    let thread = guard.as_ref()?.thread_by_tid(tid)?;
+    Some((thread.parent_tid, thread.uid, thread.abi.is_linux()))
+}
+
 /// Stop the current thread (SIGTSTP/SIGSTOP default action).
 /// Sets state to Stopped and yields the CPU. The thread will not be
 /// scheduled again until it receives SIGCONT.

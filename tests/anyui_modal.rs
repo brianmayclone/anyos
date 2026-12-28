@@ -56,3 +56,32 @@ fn a_window_that_opens_beside_a_dialog_can_be_answered() {
     stack.push(ModalEntry { modal_win_id: 0, owner_win_id: 1, overlay_id: 9 });
     assert_eq!(blocked(&stack, false), [false, true, true]);
 }
+
+#[test]
+fn closing_an_owner_only_collects_its_own_dialogs_once() {
+    let child = |modal_win_id, owner_win_id| ModalEntry { modal_win_id, owner_win_id, overlay_id: 0 };
+    let mut stack = vec![
+        child(4, 2), child(2, 1), child(6, 5), child(3, 1),
+        ModalEntry { modal_win_id: 0, owner_win_id: 2, overlay_id: 8 },
+    ];
+    let close = modal::closing(&mut stack, &[1, 1]);
+    assert_eq!(close, [1, 2, 3, 4]);
+    assert_eq!(stack.len(), 1);
+    assert!(blocks(&stack, true, 5));
+    assert_eq!(modal::closing(&mut stack, &[6]), [6]);
+    assert!(stack.is_empty());
+    // Reentrant callers may create a new dialog after the first was removed.
+    stack.push(child(7, 5));
+    assert_eq!(modal::closing(&mut stack, &[1]), [1]);
+    assert!(blocks(&stack, true, 5));
+}
+
+#[test]
+fn simultaneous_and_cyclic_modal_links_do_not_repeat_a_close() {
+    let mut stack = vec![
+        ModalEntry { modal_win_id: 2, owner_win_id: 1, overlay_id: 0 },
+        ModalEntry { modal_win_id: 1, owner_win_id: 2, overlay_id: 0 },
+    ];
+    assert_eq!(modal::closing(&mut stack, &[1, 2]), [1, 2]);
+    assert!(stack.is_empty());
+}

@@ -12,9 +12,7 @@ use anyos_std::{
     ui::window::{font_measure, font_render_buf},
 };
 
-#[path = "../../../shared/src/marks.rs"]
-#[allow(dead_code)]
-mod marks;
+use libpixel::marks;
 
 const W: u32 = 456;
 const H: u32 = 326;
@@ -309,6 +307,7 @@ impl Dialog {
         // LXE puts what it does before the names.
         let (deed, packages) = self.prompt.subject().split_once(' ').unwrap_or_default();
         let about = match self.prompt.action {
+            Action::InstallDriver if self.prompt.system_image == 30 => tr("Keep after the visit:", "Nach dem Besuch behalten:"),
             Action::InstallDriver => tr("Install the driver", "Treiber installieren:"),
             Action::RemoveDriver => tr("Remove the driver", "Treiber entfernen:"),
             Action::LinuxPackages | Action::LinuxSetup => match deed {
@@ -321,6 +320,7 @@ impl Dialog {
         let verb = match (self.prompt.action, deed) {
             (Action::LinuxPackages, "install") => tr("Install", "Installieren"),
             (Action::LinuxPackages, "remove") => tr("Remove", "Entfernen"),
+            (Action::InstallDriver, _) if self.prompt.system_image == 30 => tr("Keep", "Behalten"),
             _ => verb,
         };
         let app = match self.prompt.system_image {
@@ -333,7 +333,7 @@ impl Dialog {
             14 => tr("Settings", "Einstellungen"),
             15 => tr("macOS Apps", "macOS-Programme"),
             16 => "anyOS Studio",
-            30 => tr("Driver Assistance", "Treiberhilfe"),
+            30 => "Remote Driver Assistance",
             20 => tr("App Installer", "App-Installation"),
             _ => tr("Unknown application", "Unbekanntes Programm"),
         };
@@ -358,7 +358,8 @@ impl Dialog {
             text(p, 116, 60, 15, secondary, message);
         } else {
             // The kernel allows only plain ASCII names here.
-            let name = if deed.is_empty() { self.prompt.subject() } else { packages };
+            let linux = matches!(self.prompt.action, Action::LinuxPackages | Action::LinuxSetup);
+            let name = if linux && !deed.is_empty() { packages } else { self.prompt.subject() };
             let whole = alloc::format!("{about} {name}");
             let small = lines(&whole, scale);
             if small.len() == 1 {

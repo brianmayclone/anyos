@@ -122,7 +122,7 @@ static int plane(handle_t h, const rect &r, ycbcr *y) {
 #define A(name) __asm__("_ZN7android22GraphicBufferAllocator" name)
 struct mapper { void *implementation; int version; };
 V void mapper_init(mapper *m) M("C1Ev");
-void mapper_init(mapper *m) { m->implementation = nullptr; m->version = 4; }
+void mapper_init(mapper *m) { m->implementation = nullptr; m->version = 3; }
 V void mapper_init2(mapper *m) M("C2Ev");
 void mapper_init2(mapper *m) { mapper_init(m); }
 V void mapper_preload() M("10preloadHalEv");
@@ -156,20 +156,52 @@ static int lock_buffer(handle_t h, void **out, int f, int *bpp, int *bps) {
   if (bps) *bps = b->bpp ? b->bpp * b->stride : -1;
   return 0;
 }
-V int mapper_lock(void *, handle_t h, uint32_t, const rect &, void **o, int *p, int *s) M("4lockEPK13native_handlejRKNS_4RectEPPvPiS9_");
-int mapper_lock(void *, handle_t h, uint32_t, const rect &, void **o, int *p, int *s) { return lock_buffer(h, o, -1, p, s); }
-V int mapper_lock2(void *, handle_t h, uint32_t, const rect &, void **o, int f, int *p, int *s) M("9lockAsyncEPK13native_handlejRKNS_4RectEPPviPiS9_");
-int mapper_lock2(void *, handle_t h, uint32_t, const rect &, void **o, int f, int *p, int *s) { return lock_buffer(h, o, f, p, s); }
-V int mapper_lock3(void *, handle_t h, uint64_t, uint64_t, const rect &, void **o, int f, int *p, int *s) M("9lockAsyncEPK13native_handlemmRKNS_4RectEPPviPiS9_");
-int mapper_lock3(void *, handle_t h, uint64_t, uint64_t, const rect &, void **o, int f, int *p, int *s) { return lock_buffer(h, o, f, p, s); }
+// What the functions with a result in place of an error number return: std::variant of the value and
+// ui::Error, which is a number and an empty text here.
+template <class T> struct result {
+  union { T value; struct { int code; uint64_t text[3]; } error; };
+  unsigned failed;
+};
+template <class T> static result<T> outcome(const T *value) {
+  result<T> r = {};
+  if (value) r.value = *value;
+  else { r.error.code = 2; r.failed = 1; }  // A bad buffer.
+  return r;
+}
+struct locked { void *address; int pixel, line; };
+static_assert(offsetof(result<locked>, failed) == 32 && offsetof(result<ycbcr>, failed) == 80);
+static int taken(int *f) {
+  int fd = f ? *f : -1;
+  if (f) *f = -1;
+  return fd;
+}
+#define FENCE "ONS_4base14unique_fd_implINS7_13DefaultCloserEEE"
+V result<locked> mapper_lock0(void *, handle_t h, int64_t, const rect &, int *f) M("4lockEPK13native_handlelRKNS_4RectE" FENCE);
+result<locked> mapper_lock0(void *, handle_t h, int64_t, const rect &, int *f) {
+  locked l = {};
+  return outcome(lock_buffer(h, &l.address, taken(f), &l.pixel, &l.line) ? nullptr : &l);
+}
+V result<ycbcr> mapper_yuv0(void *, handle_t h, int64_t, const rect &r, int *f) M("9lockYCbCrEPK13native_handlelRKNS_4RectE" FENCE);
+result<ycbcr> mapper_yuv0(void *, handle_t h, int64_t, const rect &r, int *f) {
+  ycbcr y;
+  fence(taken(f));
+  return outcome(plane(h, r, &y) ? nullptr : &y);
+}
+struct list { void *begin, *end, *limit; };
+V result<list> mapper_planes(void *, handle_t) M("15getPlaneLayoutsEPK13native_handle");
+result<list> mapper_planes(void *, handle_t) { return outcome<list>(nullptr); }
+V int mapper_lock(void *, handle_t h, uint32_t, const rect &, void **o) M("4lockEPK13native_handlejRKNS_4RectEPPv");
+int mapper_lock(void *, handle_t h, uint32_t, const rect &, void **o) { return lock_buffer(h, o, -1, nullptr, nullptr); }
+V int mapper_lock2(void *, handle_t h, uint32_t, const rect &, void **o, int f) M("9lockAsyncEPK13native_handlejRKNS_4RectEPPvi");
+int mapper_lock2(void *, handle_t h, uint32_t, const rect &, void **o, int f) { return lock_buffer(h, o, f, nullptr, nullptr); }
+V int mapper_lock3(void *, handle_t h, uint64_t, uint64_t, const rect &, void **o, int f) M("9lockAsyncEPK13native_handlemmRKNS_4RectEPPvi");
+int mapper_lock3(void *, handle_t h, uint64_t, uint64_t, const rect &, void **o, int f) { return lock_buffer(h, o, f, nullptr, nullptr); }
 V int mapper_yuv(void *, handle_t h, uint32_t, const rect &r, ycbcr *y) M("9lockYCbCrEPK13native_handlejRKNS_4RectEP13android_ycbcr");
 int mapper_yuv(void *, handle_t h, uint32_t, const rect &r, ycbcr *y) { return plane(h, r, y); }
 V int mapper_yuv2(void *, handle_t h, uint32_t, const rect &r, ycbcr *y, int f) M("14lockAsyncYCbCrEPK13native_handlejRKNS_4RectEP13android_ycbcri");
 int mapper_yuv2(void *, handle_t h, uint32_t, const rect &r, ycbcr *y, int f) { fence(f); return plane(h, r, y); }
-V int mapper_unlock(void *, handle_t) M("6unlockEPK13native_handle");
-int mapper_unlock(void *, handle_t) { return 0; }
-V int mapper_unlock2(void *, handle_t, int *f) M("11unlockAsyncEPK13native_handlePi");
-int mapper_unlock2(void *, handle_t, int *f) { if (f) *f = -1; return 0; }
+V int mapper_unlock(void *, handle_t, int *f) M("6unlockEPK13native_handlePNS_4base14unique_fd_implINS4_13DefaultCloserEEE");
+int mapper_unlock(void *, handle_t, int *f) { fence(taken(f)); return 0; }
 V int mapper_supported(void *, uint32_t, uint32_t, int, uint32_t, uint64_t, bool *out) M("11isSupportedEjjijmPb");
 int mapper_supported(void *, uint32_t, uint32_t, int, uint32_t, uint64_t, bool *out) { *out = true; return 0; }
 #define GET(fn, sym, type, field) \

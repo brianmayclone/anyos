@@ -10,6 +10,9 @@ for target in i686 x86_64; do
     arch=i386 output=$1 flags=(/safeseh:no /entry:start)
     if [[ $target == x86_64 ]]; then
         arch=i386:x86-64 output=$2 flags=(/entry:start)
+        printf '%s\n' 'LIBRARY GDI32.dll' EXPORTS CreateCompatibleDC CreateFontIndirectW SelectObject GetFontData \
+            EnumFontFamiliesExW EnumFontFamiliesW GetTextFaceW GetOutlineTextMetricsW GetGlyphIndicesW GetFontUnicodeRanges DeleteDC DeleteObject >"$tmp/gdi32.def"
+        printf '%s\n' 'LIBRARY USP10.dll' EXPORTS ScriptGetCMap ScriptShape ScriptPlace ScriptFreeCache >"$tmp/usp10.def"
         sed -i -E 's/@[0-9]+$//' "$tmp"/*.def
     fi
     for def in "$tmp"/*.def; do llvm-dlltool -m "$arch" -k -d "$def" -l "${def%.def}.lib"; done

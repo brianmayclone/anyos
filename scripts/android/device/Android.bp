@@ -1,0 +1,114 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// The interface of Android as this build makes it, in place of the file in prebuilts/sdk.
+filegroup {
+    name: "current_android_jar",
+    srcs: [":android_stubs_current{.jar}"],
+    visibility: ["//visibility:public"],
+}
+
+// Lists of the last released interface, only for comparing. The ones of these sources stand in for prebuilts/sdk.
+filegroup {
+    name: "android-incompatibilities.api.module-lib.latest",
+    srcs: [":non-updatable-module-lib-lint-baseline.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-incompatibilities.api.public.latest",
+    srcs: [":non-updatable-lint-baseline.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-incompatibilities.api.system.latest",
+    srcs: [":non-updatable-system-lint-baseline.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable-incompatibilities.api.module-lib.latest",
+    srcs: [":non-updatable-module-lib-lint-baseline.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable-incompatibilities.api.public.latest",
+    srcs: [":non-updatable-lint-baseline.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable-incompatibilities.api.system.latest",
+    srcs: [":non-updatable-system-lint-baseline.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable-removed.api.module-lib.latest",
+    srcs: [":non-updatable-module-lib-removed.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable-removed.api.public.latest",
+    srcs: [":non-updatable-removed.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable-removed.api.system.latest",
+    srcs: [":non-updatable-system-removed.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable.api.module-lib.latest",
+    srcs: [":non-updatable-module-lib-current.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable.api.public.latest",
+    srcs: [":non-updatable-current.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable.api.system-server.latest",
+    srcs: [":non-updatable-system-server-current.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android-non-updatable.api.system.latest",
+    srcs: [":non-updatable-system-current.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android.api.module-lib.latest",
+    srcs: [":non-updatable-module-lib-current.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android.api.public.latest",
+    srcs: [":non-updatable-current.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android.api.system.latest",
+    srcs: [":non-updatable-system-current.txt"],
+    visibility: ["//visibility:public"],
+}
+
+filegroup {
+    name: "android.api.test.latest",
+    srcs: [":non-updatable-test-current.txt"],
+    visibility: ["//visibility:public"],
+}
+

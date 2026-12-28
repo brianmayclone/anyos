@@ -97,9 +97,22 @@ fn collect_descendants(controls: &[Box<dyn Control>], id: ControlId, out: &mut V
 }
 
 /// Closes windows and removes their controls.
-pub(crate) fn close_windows(st: &mut AnyuiState, windows_to_close: &[ControlId]) {
+pub(crate) fn close_windows(
+    st: &mut AnyuiState,
+    roots: &[ControlId],
+    pending: &mut Vec<super::callbacks::PendingCallback>,
+) {
+    if roots.is_empty() {
+        return;
+    }
     let channel_id = st.channel_id;
-    for win_id in windows_to_close {
+    let closed = crate::modal::closing(&mut st.modal_stack, roots);
+    for win_id in closed.iter().rev() {
+        // Explicit closes already have their own notification policy. Owned
+        // dialogs that lose their owner must still get one final close event.
+        if !roots.contains(win_id) {
+            super::callbacks::fire_event_callback(&st.controls, *win_id, control::EVENT_CLOSE, pending);
+        }
         if let Some(wi) = st.windows.iter().position(|&w| w == *win_id) {
             let cw = &st.comp_windows[wi];
             compositor::destroy_window(channel_id, cw.window_id, cw.shm_id);

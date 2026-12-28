@@ -234,7 +234,7 @@ The compositor starts `/System/init`, which does the following:
 3. Registers early system schemas such as `profile/power` and `kernel`.
 4. Applies early kernel-adjacent policy such as CPU power profile and swap.
 5. Launches `/System/bin/svc start-all --boot` and ends. The sign-in screen
-   follows at once. Preparing the parts for Windows and Android programs comes
+   follows at once. Preparing the parts for Windows programs comes
    after the services, because loading them takes longer than all of the above.
 
 The **service manager** (`svc start-all`) registers and reads service
@@ -1225,7 +1225,7 @@ anyOS enforces a runtime permission system similar to macOS/Android for `.app` b
 - **Sensitive capabilities** (require user consent): Filesystem, Network, Audio, Display, Device, Process, System, Hypervisor, Print, Compositor
 - **Auto-granted capabilities** (infrastructure, no prompt): DLL, Thread, SHM, Event, Pipe
 - **Other capabilities**: Manage_Perms, Debug and Camera. Camera only allows a program to ask: the desktop asks the user each time
-- **Permission storage**: `/System/users/perm/{uid}/{app_id}` files containing `granted=0x{hex}`
+- **Permission storage**: `/System/users/perm/{uid}/{app_id}` files containing `granted=0x{hex}`. In `/Applications` and `/System` the app is known by the `id` of its `Info.conf`, anywhere else by the path of its bundle. The keyring keeps passwords under the same identifier, see `kernel/src/task/app_id.rs`
 
 **First-launch flow:**
 
@@ -1312,7 +1312,12 @@ several programs share:
 |---|---|---|
 | [`libopen`](../libs/libopen) | Finds the program for a file and starts it, see [File types](file-types.md) | Finder, desktop, Settings, `open` and others |
 | [`libdevices`](../libs/libdevices) | Devices of this computer and the driver packages for them. Finds, checks and stores packages, only the kernel runs them, see [Device Manager](device-manager.md) | Device Manager, System Update, Settings |
+| [`libwindrivers`](../libs/libwindrivers) | Reads the pages of the Microsoft driver catalog and checks the signature lists of Windows drivers. Without network and files, so it also builds for other systems | System Update, `libdevices`, `libprep` |
+| [`libupdate`](../libs/libupdate) | Replaces the files of an installed anyOS, and finishes that after a power failure, see [System updates](system-updates.md) | System Update, installer, `init` |
 | [`libinstall`](../libs/libinstall) | Installs an archive of `apkg` completely or not at all. After a power failure it puts the old files back | `apkg`, `init` |
+| [`libpixel`](../libs/libpixel) | Arithmetic for drawing: coverage of round edges, colours, scaling of images and coordinates. No windows, files or allocation | libanyui, compositor, Dock, libwebview, notifications and others |
+| [`libfiles`](../libs/libfiles) | List of drives with their names, copying and moving files | Finder, desktop, file dialog |
+| [`libdesktop`](../libs/libdesktop) | Messages between programs, the Dock and the compositor | Dock, compositor, session host, App Store |
 | [`libwebview`](../libs/libwebview), [`libjs`](../libs/libjs) | Web pages and JavaScript | Surf, anyMail, anyOS Studio |
 
 [Libraries and system calls](wiki/Libraries-and-system-calls.md)
@@ -1320,14 +1325,12 @@ helps to choose.
 
 ### uisys.dlib
 
-The UI system before libanyui. Its functions implement these components:
-- Inputs: Button, Toggle, Checkbox, Radio, Slider, Stepper, TextField, SearchField, TextArea
-- Layout: Sidebar, NavigationBar, Toolbar, TabBar, SegmentedControl, SplitView, ScrollView
-- Data: TableView, ContextMenu, Card, GroupBox, Badge, Tag, ProgressBar
-- Display: Label, Tooltip, StatusIndicator, ColorWell, ImageView, IconButton, Divider, Alert
-- v2 API: GPU acceleration, anti-aliased shapes, shadow/blur effects, font-aware text
+The controls of the first anyOS versions. No program in this repository draws
+with them any more; new programs use libanyui. The library is still loaded at
+start for two reasons: its first page holds the display settings that all
+programs read, and older installed programs may still call its functions.
 
-See [uisys API](uisys-api.md) for the complete component reference.
+See [uisys.dlib](uisys-api.md) for the settings on that page.
 
 ### libimage.dlib
 

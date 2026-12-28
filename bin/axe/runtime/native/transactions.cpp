@@ -57,7 +57,7 @@ void t_free(void *p) {
 }
 jlong t_create(JNIEnv *, jclass) { return (jlong) new Transaction; }
 jlong t_finalizer(JNIEnv *, jclass) { return (jlong)t_free; }
-void t_apply(JNIEnv *e, jclass, jlong t, jboolean) {
+void t_apply(JNIEnv *e, jclass, jlong t, jboolean, jboolean) {
   {
     std::lock_guard<std::mutex> g(mutex);
     for (auto &f : T(t)->steps) f();
@@ -121,7 +121,7 @@ void bind_transactions(JNIEnv *e) {
       {"nativeGetHandle", "(J)J", (void *)sc_handle},
       {"nativeCreateTransaction", "()J", (void *)t_create},
       {"nativeGetNativeTransactionFinalizer", "()J", (void *)t_finalizer},
-      {"nativeApplyTransaction", "(JZ)V", (void *)t_apply},
+      {"nativeApplyTransaction", "(JZZ)V", (void *)t_apply},
       {"nativeMergeTransaction", "(JJ)V", (void *)t_merge},
       {"nativeClearTransaction", "(J)V", (void *)t_clear},
       {"nativeAddTransactionCommittedListener", "(JLandroid/view/SurfaceControl$TransactionCommittedListener;)V", (void *)t_committed},

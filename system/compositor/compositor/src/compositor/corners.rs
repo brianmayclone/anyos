@@ -1,8 +1,7 @@
 //! Apply window coverage to the compositor's copy, never to client SHM.
 //! The CPU, GPU and all outputs then see the same straight-alpha pixels.
 
-#[path = "../../../../../libs/librender/src/coverage.rs"]
-pub(crate) mod arc;
+pub(crate) use libpixel::coverage as arc;
 use crate::compositor::{changed_pixels, Rect};
 
 #[inline]

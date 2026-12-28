@@ -215,11 +215,7 @@ fn check_image(
             None => None,
         };
         if station {
-            if let Err(why) = ax200_pci::start_scan(radio, acpi, domain, sections, extra, client) {
-                failure(why);
-                crate::serial_println!("Intel WLAN: scan worker unavailable: {}", why);
-            }
-            return Ok(());
+            return ax200_pci::start_scan(radio, acpi, domain, sections, extra, client);
         }
         match ax200_pci::run(radio, acpi, sections, extra) {
             Ok(Some(info))=>crate::serial_println!(
@@ -297,6 +293,10 @@ pub(crate) fn uses(p: &PciDevice) -> bool {
 /// The Windows package of this adapter ended with an error. Serve the adapter
 /// as a client. The device was reset and has no memory access.
 pub(crate) fn resume(p: &PciDevice, units: Option<Remappers<'static>>) -> bool {
+    // A failed Windows start alone is not consent for a client test.
+    if !super::selection::selected(p) {
+        return false;
+    }
     let at = (p.bus, p.device, p.function);
     let found = RADIOS.lock().iter().find(|r| r.location == at).copied();
     let Some(radio) = found.filter(|r| r.candidate.station()) else { return false };
@@ -322,29 +322,37 @@ pub(crate) fn resume(p: &PciDevice, units: Option<Remappers<'static>>) -> bool {
 fn working_or_queued() -> bool {
     working() || ax200_pci::queued()
 }
+/// Only offer a trial after PCI board and radio identification.
+pub(crate) fn can_try(p: &PciDevice) -> bool {
+    RADIOS.lock().iter().any(|r| r.location == (p.bus, p.device, p.function)
+        && r.device == p.device_id && p.vendor_id == 0x8086 && r.candidate.station())
+}
 /// Run once after mounting the root filesystem. No lock over I/O or hashing.
 pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>, params: &str) {
     let client = preflight::client_requested(params);
     let requested = preflight::scan_requested(params) || client;
     SCAN_BOOT.store(requested, Ordering::Release);
     let snapshot = RADIOS.lock().clone();
+    let devices = pci::devices();
     for (i, radio) in snapshot.iter().enumerate() {
-        // A Windows driver package the user chose for this device
         let own = |p: &&PciDevice| (p.bus, p.device, p.function) == radio.location;
-        if pci::devices().iter().find(own).is_some_and(crate::drivers::nt::claims) {
-            // Needed if the package fails and this driver takes over
-            if radio.candidate.station() {
-                ax200_pci::request_board(radio);
-            }
+        let Some(device) = devices.iter().find(own) else { continue };
+        let trial = super::selection::selected(device);
+        if !trial && crate::drivers::nt::claims(device) {
             continue;
         }
         let family = radio.family;
         let filename = family.file().0;
-        let scan = radio.candidate.station() && requested;
+        let client = trial || client;
+        let scan = radio.candidate.station() && super::selection::permitted(device, requested);
         if scan {
             phase(radio.location, 1);
         }
-        match check_image(radio, scan, client, acpi, None) {
+        let result = check_image(radio, scan, client, acpi, None);
+        if scan && result.is_err() {
+            phase(radio.location, 0);
+        }
+        match result {
             Ok(()) => RADIOS.lock()[i].checked = true,
             Err(why) => {
                 if radio.candidate.station() {

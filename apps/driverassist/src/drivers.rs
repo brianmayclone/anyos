@@ -53,6 +53,20 @@ pub fn load(permit: &[u8], signature: &[u8], driver: &[u8]) -> Answer {
     }
 }
 
+/// None if this version of anyOS keeps no drivers.
+pub fn computer() -> Option<([u8; 16], u32)> {
+    let text = driver_visit::computer();
+    let (number, interface) = text.split_once('\n')?;
+    Some((unhex(number)?, interface.parse().ok()?))
+}
+pub fn keep(permit: &[u8], signature: &[u8], driver: &[u8]) -> Answer {
+    driver_visit::offer(permit, signature, driver).map_or_else(|why| Answer::Refused(cleaned(&why)), |()| Answer::Done)
+}
+/// Whether the person has to be asked.
+pub fn offered() -> bool {
+    driver_visit::stayed().lines().any(|l| l.split('\t').nth(2) == Some("offered"))
+}
+
 /// Name and state of the drivers that are loaded.
 fn loaded() -> Vec<(String, String)> {
     let line = |line: &str| {

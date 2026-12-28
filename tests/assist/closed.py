@@ -1,37 +1,42 @@
 #!/usr/bin/env python3
-"""A kernel without ANYOS_VISIT_DRIVERS holds neither the key of the developer
-nor the code that loads a driver from outside. The build runs this after each
-kernel, --open for one with the switch. Without a file it tests itself."""
+"""A kernel without ANYOS_VISIT_DRIVERS cannot try drivers from outside. One
+without ANYOS_KEPT_DRIVERS as well does not even hold the key of the developer.
+The build runs this after each kernel, with --open and --kept for the switches
+that are on. Without a file it tests itself."""
 from pathlib import Path
 import sys
 
 KEY = (Path(__file__).parents[2] / "drivers/module/visit.modulus").read_bytes()
-# From permit.rs and trying.rs
-CODE = (b"anyOS visit driver v1", b"the permission is for another visit", b"driver visit: tries ")
+# From trying.rs and stay.rs
+TRIES = (b"the permission is for another visit", b"driver visit: tries ")
+STAYS = (b"the permission is for another computer", b"/System/var/assist/drivers/list")
 
 
-def wrong(kernel, open_):
-    found = [name for name, part in (("the key", KEY), *((p.decode(), p) for p in CODE)) if part in kernel]
-    if open_:
-        return [] if len(found) == 1 + len(CODE) else ["only " + ", ".join(found or ["nothing"])]
-    return found
+def wrong(kernel, tries, stays):
+    out = []
+    for parts, wanted in (((KEY,), tries or stays), (TRIES, tries), (STAYS, stays)):
+        for part in parts:
+            if (part in kernel) != wanted:
+                name = "the key" if part is KEY else part.decode()
+                out.append(("lacks " if wanted else "has ") + name)
+    return out
 
 
 def main():
     if len(sys.argv) == 1:
         assert len(KEY) == 384
-        parts = [KEY, *CODE]
-        assert not wrong(b"kernel" * 100, False) and wrong(b"kernel" * 100, True)
-        assert not wrong(b"x".join(parts), True)
-        assert all(wrong(b"abc" + part + b"def", False) for part in parts)
+        everything = {(False, False): (), (True, False): (KEY, *TRIES), (False, True): (KEY, *STAYS), (True, True): (KEY, *TRIES, *STAYS)}
+        for switches, parts in everything.items():
+            for others, theirs in everything.items():
+                assert bool(wrong(b"x".join((b"abc", *theirs, b"def")), *switches)) == (switches != others)
+            for part in parts:
+                assert wrong(b"x".join(p for p in parts if p is not part), *switches)
         # The sources still hold what this looks for.
-        text = b"".join((Path(__file__).parents[2] / f).read_bytes()
-                        for f in ("drivers/module/permit.rs", "kernel/src/drivers/module/trying.rs"))
-        assert all(part in text for part in CODE)
+        text = b"".join((Path(__file__).parents[2] / "kernel/src/drivers/module" / f).read_bytes() for f in ("trying.rs", "stay.rs"))
+        assert all(part in text for part in TRIES + STAYS)
         return
-    open_ = "--open" in sys.argv
-    if found := wrong(Path(sys.argv[1]).read_bytes(), open_):
-        sys.exit(f"{sys.argv[1]}: a kernel {'with' if open_ else 'without'} ANYOS_VISIT_DRIVERS has {', '.join(found)}")
+    if found := wrong(Path(sys.argv[1]).read_bytes(), "--open" in sys.argv, "--kept" in sys.argv):
+        sys.exit(f"{sys.argv[1]}: with these switches the kernel wrongly {', '.join(found)}")
 
 
 main()

@@ -1036,7 +1036,7 @@ fn cost_for_user<'a>(
     }
     let table = db.get("!Component")?;
     let rows = table.len() / 12;
-    if rows > 4096 || rows * 12 != table.len() {
+    if rows > super::MAX_ROWS || rows * 12 != table.len() {
         return None;
     }
     let mut components = Vec::new();

@@ -78,7 +78,7 @@ back in reverse order.
 
 The updater writes a list of all files to `/System/.sysupdate` before it makes
 the first copy, and the mark `ready` once all copies are complete. `init` reads
-both before anything else (bin/sysupdate/src/journal.rs):
+both before anything else (libs/libupdate/src/journal.rs):
 
 * without `ready`, it removes the copies and the download. The old release
   starts, and the update can be installed again.

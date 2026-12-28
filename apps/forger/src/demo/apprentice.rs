@@ -29,6 +29,12 @@ fn tower() -> Vec<([i32; 3], crate::block::Id)> {
 }
 
 pub fn apprentice(s: &mut GameState) -> Demo {
+    let at = clearing(s);
+    Demo::of(Scene::steps(move |s, second| act(s, at, second)))
+}
+
+/// The place, with the helper beside the player.
+pub fn clearing(s: &mut GameState) -> [i32; 3] {
     let (x, _, z) = s.sim.world.spawn();
     let (x, z) = (x as i32, z as i32);
     let y = s.sim.world.top(x, z) + 1;
@@ -47,7 +53,7 @@ pub fn apprentice(s: &mut GameState) -> Demo {
             s.inventory.add_block(id);
         });
     }
-    Demo::of(Scene::Apprentice([x, y, z]))
+    [x, y, z]
 }
 
 pub fn act(s: &mut GameState, [x, y, z]: [i32; 3], second: u32) {

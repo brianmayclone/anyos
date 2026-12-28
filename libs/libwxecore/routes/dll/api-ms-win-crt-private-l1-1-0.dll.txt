@@ -1,5 +1,6 @@
 longjmp=forward:msvcrt.dll!longjmp
 __intrinsic_setjmp=forward:msvcrt.dll!_setjmp
+__intrinsic_setjmpex=forward:msvcrt.dll!_setjmp
 _o__wcslwr=forward:wxegdi.dll!_wcslwr
 wcsstr=forward:wxegdi.dll!wcsstr
 _CxxThrowException=forward:vcruntime140.dll!_CxxThrowException

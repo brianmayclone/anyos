@@ -1730,16 +1730,12 @@ impl Desktop {
         if down {
             // 0x20 is the key D.
             let focus_dock = if (key_code == KEY_TAB || ctrl && key_code == 0x20) && !alt {
-                // Only if neither a normal app window nor its menu or list is focused
+                // Any other window has a use for these keys itself, also one without
+                // a frame, such as the question for the rights of an app.
                 match self.focused_window {
                     None => true,
                     Some(_) if self.popup_parent.is_some() => false,
-                    Some(fid) => self
-                        .windows
-                        .iter()
-                        .find(|w| w.id == fid)
-                        .map(|w| w.is_borderless() && w.is_always_on_top())
-                        .unwrap_or(true),
+                    Some(id) => Some(id) == self.find_dock_window() || !self.windows.iter().any(|w| w.id == id),
                 }
             } else {
                 self.super_held && !alt && !ctrl && key_code == 0x20
@@ -1959,10 +1955,10 @@ impl Desktop {
     /// previous mask lives in `self.vnc_buttons` (also reused by vdagent
     /// SPICE injection — both paths share button-edge bookkeeping).
     fn dispatch_injected_buttons(&mut self, buttons: u8) {
+        self.damage_cursor(); // The old place, as for the hardware. The pointer has moved already.
         // Track the previous mask so we can synthesise proper press/release
-        // pairs. handle_mouse_button expects the *full* new button state
-        // (not just the changed bit), so we forward the whole 0x07 mask
-        // once per transition direction.
+        // pairs. handle_mouse_button expects the *full* new button state, so
+        // we forward the whole 0x07 mask once per transition direction.
         let prev = self.vnc_buttons;
         let prim = (buttons & 0x07) as u32;
         let prim_prev = (prev & 0x07) as u32;

@@ -32,18 +32,17 @@ fn npm_main() -> u32 {
         cli::NpmCommand::Version => anyos_std::println!("{}", libnode::VERSION),
         cli::NpmCommand::Init { yes } => npm_init(yes),
         cli::NpmCommand::Install { packages } => {
-            if cli.global {
-                npm_install_global(&packages, registry, &global_prefix);
+            let done = if cli.global {
+                npm_install_global(&packages, registry, &global_prefix)
             } else if packages.is_empty() {
-                npm_install_manifest(registry, cli.include_dev);
+                npm_install_manifest(registry, cli.include_dev)
             } else {
-                for package in packages {
-                    npm_install(&package, registry.clone(), cli.save_dev);
-                }
-            }
+                npm_install_all(&packages, registry, cli.save_dev)
+            };
+            return !done as u32;
         }
         cli::NpmCommand::Uninstall { packages } => npm_uninstall(&packages),
-        cli::NpmCommand::Update { packages } => npm_update(&packages, registry),
+        cli::NpmCommand::Update { packages } => return !npm_update(&packages, registry) as u32,
         cli::NpmCommand::Run { script, args } => return npm_run_script(&script, &args),
         cli::NpmCommand::List => npm_list(),
         cli::NpmCommand::Outdated => npm_outdated(registry),
@@ -104,21 +103,29 @@ fn npm_uninstall(packages: &[String]) {
     }
 }
 
-fn npm_update(packages: &[String], registry: RegistryConfig) {
+fn npm_update(packages: &[String], registry: RegistryConfig) -> bool {
     if packages.is_empty() {
-        npm_install_manifest(registry, true);
+        npm_install_manifest(registry, true)
     } else {
-        for package in packages {
-            npm_install(package, registry.clone(), false);
-        }
+        npm_install_all(packages, registry, false)
     }
 }
 
-fn npm_install_global(packages: &[String], registry: RegistryConfig, prefix: &str) {
+/// Goes on after a package that fails. Returns whether all are installed.
+fn npm_install_all(packages: &[String], registry: RegistryConfig, save_dev: bool) -> bool {
+    let mut done = true;
+    for package in packages {
+        done &= npm_install(package, registry.clone(), save_dev);
+    }
+    done
+}
+
+fn npm_install_global(packages: &[String], registry: RegistryConfig, prefix: &str) -> bool {
     if packages.is_empty() {
         anyos_std::println!("npm: global install requires one or more packages");
-        return;
+        return false;
     }
+    let mut done = true;
     let installer = PackageInstaller::new(registry);
     for package in packages {
         let spec = PackageSpec::parse(package);
@@ -128,9 +135,13 @@ fn npm_install_global(packages: &[String], registry: RegistryConfig, prefix: &st
                 anyos_std::println!("installed packages: {}", report.installed.len());
                 anyos_std::println!("{}/bin", prefix.trim_end_matches('/'));
             }
-            Err(err) => anyos_std::println!("npm: {}", err),
+            Err(err) => {
+                anyos_std::println!("npm: {}", err);
+                done = false;
+            }
         }
     }
+    done
 }
 
 fn npm_list() {
@@ -176,7 +187,7 @@ fn npm_outdated(registry: RegistryConfig) {
     }
 }
 
-fn npm_install(package: &str, registry: RegistryConfig, save_dev: bool) {
+fn npm_install(package: &str, registry: RegistryConfig, save_dev: bool) -> bool {
     let spec = PackageSpec::parse(package);
     let data = anyos_std::fs::read_to_string("package.json").ok();
     let mut manifest = PackageManifest::parse_or_new(data);
@@ -210,7 +221,7 @@ fn npm_install(package: &str, registry: RegistryConfig, save_dev: bool) {
     }
     if anyos_std::fs::write_bytes("package.json", manifest.as_str().as_bytes()).is_err() {
         anyos_std::println!("npm: could not update package.json");
-        return;
+        return false;
     }
 
     let installer = PackageInstaller::new(registry);
@@ -219,12 +230,16 @@ fn npm_install(package: &str, registry: RegistryConfig, save_dev: bool) {
             anyos_std::println!("added {}@{}", install_spec.name, install_spec.version);
             anyos_std::println!("installed packages: {}", report.installed.len());
             anyos_std::println!("registry: {}", client.package_metadata_url(&spec.name));
+            true
         }
-        Err(err) => anyos_std::println!("npm: {}", err),
+        Err(err) => {
+            anyos_std::println!("npm: {}", err);
+            false
+        }
     }
 }
 
-fn npm_install_manifest(registry: RegistryConfig, include_dev: bool) {
+fn npm_install_manifest(registry: RegistryConfig, include_dev: bool) -> bool {
     let installer = PackageInstaller::new(registry);
     match installer.install_manifest_dependencies_with_options_result(
         ".",
@@ -232,8 +247,12 @@ fn npm_install_manifest(registry: RegistryConfig, include_dev: bool) {
     ) {
         Ok(report) => {
             anyos_std::println!("installed packages: {}", report.installed.len());
+            true
         }
-        Err(err) => anyos_std::println!("npm: {}", err),
+        Err(err) => {
+            anyos_std::println!("npm: {}", err);
+            false
+        }
     }
 }
 

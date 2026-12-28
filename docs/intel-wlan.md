@@ -25,6 +25,74 @@ the PCI function, BAR and D0 state. A transition or unavailable register
 reports unknown. An unblocked switch does not imply a functioning radio.
 Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
 
+## Try the built-in driver once
+
+In Device Manager, select the wireless adapter and choose the Wi-Fi button.
+Confirm the test and restart. The previous driver stays installed. Before
+restarting, the back arrow cancels a pending test. Restart again to return
+to the previous driver, even if the test stopped during startup.
+
+The kernel checks the PCI location, revision, device and subsystem again.
+Before starting a test it clears the request on disk and verifies the write.
+Missing hardware, a changed identity, failure to clear the request or a
+boot with `nodrivers` leaves the test off for that boot. If both saving a
+request and rolling it back fail, the next boot may still see a request.
+Check the selection again after a storage error. A failed Windows driver alone does not
+authorize a test. See [the device call](syscalls.md#one-wi-fi-test-boot-on-x86-64)
+and [the selection model](../tests/drivers/wifi_trial.rs). The model cannot
+verify radio operation, storage durability or an actual reboot.
+
+### Interrupted boot test (#1898)
+
+The 0.6.7922 kernel and Device Manager ran on a private exFAT overlay of
+0.6.7900 (22acbee0c433). The synthetic AX201 at 01:00.0 reported PCI
+8086:02f0, subsystem 8086:0074, revision 1, class 028000, a 16 KiB BAR,
+MAC revision 0x351 and RF ID 0x10a000. Other registers read as all ones.
+The model provided no radio and no installed Windows driver.
+
+1. Select the test, cancel it and select it again. The on-disk request
+   changed from 16 bytes to zero and back to 16. The normal start verified
+   API 77 without writing to the model's registers.
+2. Restart with the same disk. The kernel committed an empty request before
+   the model reported DMA busy. Stop the VM without a guest shutdown.
+3. Check that the request is still empty and restart again. The driver
+   staged 49 blocks without submission. The request remained empty.
+
+This covers a failed startup followed by a VM interruption. Physical power
+loss, disk failure and a Windows driver returning to service remain untested.
+
+### AX201 dialog test (#1898)
+
+Device Manager and kernel 0.6.7952 ran on a private overlay of anyOS
+0.6.7900 (22acbee0c433) with the synthetic AX201 described above.
+The test covered opening and dismissing the prompt, scheduling one test
+boot and cancelling it. Each cancellation restored the original selection.
+
+The review covered 36 German and 36 English screenshots in light and dark
+mode at 100%, 150% and 200% scaling. At 200% the smaller window shortened
+the search hint with an ellipsis. Both dialogs remained fully readable.
+These checks cover the interface and the saved request. They provide no
+evidence of radio operation or driver recovery on physical hardware.
+
+### Two adapters requesting the same boot (#1898)
+
+A second VM test used kernel and Device Manager 0.6.7952 on anyOS 0.6.7900.
+Two simulated AX201 functions had the same PCI and subsystem IDs at
+01:00.0 and 02:00.0. After scheduling 02:00.0 with `driverctl wifi-test 2 0 0`,
+Device Manager rejected all six attempts to schedule 01:00.0. The exFAT
+log showed a single 16-byte request. Cancelling the original request for
+02:00.0 succeeded and left the file empty.
+
+Six German screenshots showed the error and both buttons in light and
+dark mode at 100%, 150% and 200%. This tests competing requests and the
+error display. It does not simulate a disk failure or exercise a radio.
+
+With the same two simulated adapters and kernel, six competing
+`driverctl wifi-test 1 0 0` calls returned status 1 and advised cancelling
+the scheduled test first. Only the original request was written and
+`driverctl wifi-cancel 2 0 0` succeeded. The disk error message was not
+exercised.
+
 ## Intel Wi-Fi installer test
 
 Use an anyOS test ISO from revision ef82c4971 or later. Press Esc during

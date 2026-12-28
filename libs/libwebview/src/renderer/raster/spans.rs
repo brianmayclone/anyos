@@ -10,6 +10,22 @@ pub(super) struct RoundedBox {
     pub radii: [i32; 4],
 }
 
+/// Corners that need more than a whole side all shrink by the same share
+/// (CSS Backgrounds 3, section 4.5), so that a quarter of a circle or a tab
+/// with two round corners keeps its shape.
+pub(in crate::renderer) fn fit(radii: [i32; 4], w: i32, h: i32) -> [i32; 4] {
+    let radii = radii.map(|radius| i64::from(radius.max(0)));
+    let [tl, tr, br, bl] = radii;
+    let (mut side, mut sum) = (1, 1);
+    for (length, both) in [(w, tl + tr), (h, tr + br), (w, br + bl), (h, bl + tl)] {
+        let length = i64::from(length.max(0));
+        if length * sum < side * both {
+            (side, sum) = (length, both);
+        }
+    }
+    radii.map(|radius| (radius * side / sum) as i32)
+}
+
 impl RoundedBox {
     fn inner(&self, widths: [i32; 4]) -> Option<Self> {
         let (x, y, w, h) = self.rect;
@@ -158,7 +174,7 @@ pub(super) fn paint_sides(buf: *mut u32, stride: u32, buf_h: u32, rect: Rect, cl
     if x0 >= x1 || y0 >= y1 || buf.is_null() {
         return;
     }
-    let outer = RoundedBox { rect, radii: sides.radii.map(|r| r.clamp(0, w.min(h) / 2)) };
+    let outer = RoundedBox { rect, radii: fit(sides.radii, w, h) };
     let inner = outer.inner(sides.widths);
     let paints = sides.colors.map(|color| SolidColor::new(color, None));
     for row in y0..y1 {
@@ -256,7 +272,7 @@ pub(super) fn paint_solid(
     }
     let outer = RoundedBox {
         rect,
-        radii: radii.map(|r| r.clamp(0, w.min(h) / 2)),
+        radii: fit(radii, w, h),
     };
     let inner = border.and_then(|widths| outer.inner(widths));
     for row in y0..y1 {

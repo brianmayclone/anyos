@@ -41,3 +41,80 @@ results. A successful HTTP status alone cannot establish usability.
 Repeat each failing action in a fresh session and compare it with a local
 fixture where possible. Retain the four site results separately because
 the network, page variant and prior consent state can all vary.
+
+## Sign-in windows and embedded graphics
+
+The first checks on 2026-12-28 used a fresh x86-64 QEMU snapshot of anyOS
+0.5.7397 (`8843abd6e97d`, LXE image), a 1024 × 768 display and the default
+English Surf interface. No accounts or credentials were used.
+
+| Surf build | Check | Result and limits |
+| --- | --- | --- |
+| 0.5.5414 (bundle) | [Google Accounts](https://accounts.google.com/) [#2523](https://github.com/brianmayclone/anyos/issues/2523) | Reached the empty address field. A local page received null from a clicked request for a new window. The actual provider decision and desktop sign-in are untested. |
+| 0.5.5414 (bundle) with the window changes in #2523 | Local pages on two ports | One click opened one tab. Surf blocked automatic opening on page load and a second request in the same click. Switching tabs preserved replies, sender identity and the closed flag. A wrong target port received nothing. Opening and navigating the parent together loaded both pages. After a reload, the new parent listener received the child's message. |
+| Same build | Local application callback, #2523 | A guest test program launched Surf. A 302 redirect returned to its IPv4 loopback listener with the exact encoded query and no fragment. Registered application schemes remain untested. |
+| 0.5.5414 (bundle) | [Turnstile test widget](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) [#2524](https://github.com/brianmayclone/anyos/issues/2524) | The public test widget called its ready and success callbacks but displayed black dots. In a separate local test, four blue circles in the main page appeared as one blue and six black circles in both same-origin and cross-origin frames. A live challenge was not tested. |
+
+On the same day, a fresh anyOS 0.6.7900 guest (`22acbee0c433`, LXE image,
+4 GiB, 1024 × 768, English interface) ran Surf 0.6.7874 with the #2524
+changes. These were signed-out checks in QEMU.
+
+| Check | Result and limits |
+| --- | --- |
+| #2523 window checks | Passed again on two local ports, including opening the child and navigating the parent in one click, reloading the parent and receiving the child's reply. |
+| #2523 local application callbacks | A synthetic guest app launched Surf in two fresh snapshots. One HTTP 302 redirected to `127.0.0.1`, the other to `localhost`. Both reached the same IPv4 loopback listener on port 18942. The receiver checked the exact request target `/return?sample=a%2Bb&n=2`. The fragment stayed in the browser. No provider sign-in or custom URI scheme was exercised. |
+| #2524 SVG rendering | The main page, a same-origin frame and a frame on a second port each showed four blue circles and hid three. After a class change each showed one blue circle in the second row. Pixel samples matched in all three documents. |
+| #2524 public test widget | The black dots disappeared and the wordmark was legible. The ready and success callbacks fired. The image after 24 seconds still showed a green ring, with no clear success label. This test used the public test key and does not establish that a real challenge works. |
+
+For the #2524 comparison, each Surf build ran in both light and dark mode
+on a fresh overlay of the same anyOS 0.6.7900 image. The local pages
+matched byte for byte. The public test widget loaded its script live.
+Both builds drew the main page correctly in both themes.
+
+| Surf bundle | Same-origin frame and frame on a different port | Public test widget after 24 seconds |
+| --- | --- | --- |
+| 0.5.5414 with #2523 | One blue and six black circles. Two black circles remained in the second row after the class change. | Black dots covered part of the widget in both themes. Both callbacks fired. |
+| 0.6.7874 with #2524 | Four blue circles. Only the second circle in the second row remained visible and was blue. | No black dots in either theme. Both callbacks fired, but a green ring remained. |
+
+## Signed-out Google pages, 2026-12-28
+
+Surf 0.6.7874 ran in one fresh anyOS 0.6.7900 QEMU guest
+(`22acbee0c433`, 4 GiB, 1024 × 768, dark desktop, English browser,
+German web pages). Each address was opened directly. These checks cover
+the initial page before any account input or cookie choice. They do
+not establish that an application can complete sign-in
+([#2523](https://github.com/brianmayclone/anyos/issues/2523)).
+
+| Service | Visible in the guest | Limit |
+| --- | --- | --- |
+| Google Search | Logo, empty search field and both search buttons | No query in this run |
+| Maps | Google cookie notice | No map or route tested |
+| YouTube | Navigation icons and a cookie dialog over the page | No video played |
+| Gmail | Empty email or phone field and a prompt to continue to Gmail | No inbox opened |
+| Drive | Empty email or phone field and a prompt to continue to Drive | No files opened |
+| Docs | Generic Google sign-in form with an empty email or phone field | No editor opened |
+| Google Accounts | Empty email or phone field and a Next button | No credentials submitted |
+
+A second fresh guest with the same versions showed Google's cookie
+notice after submitting a search for `rust`. No results were visible.
+Scrolling the Maps and YouTube notices revealed the buttons to reject
+all, accept all or see more options. No option was selected.
+
+## CSS effect completion in local frames, 2026-12-28
+
+For [#2524](https://github.com/brianmayclone/anyos/issues/2524), a local
+page used a 700 ms timer to start a 350 ms CSS animation and a 350 ms
+opacity transition. Each completion handler filled its own circle and
+added “end” to its label. We opened the same page directly, in a frame
+on the same origin and in a frame on another port. Each run used a fresh
+overlay of anyOS 0.6.7900 (`22acbee0c433`, QEMU, 4 GiB, 1024 × 768).
+
+| Surf bundle | Direct page after 6 seconds | Both frames after 6 seconds |
+| --- | --- | --- |
+| 0.6.7874 | All three circles filled | Only the timer finished. Both CSS circles remained empty. |
+| 0.6.7938 | All three circles filled | All three circles filled. Both CSS end labels appeared. |
+
+Light and dark desktops gave the same results. The host regression also
+checked that the parent stopped scheduling work after the effects ended.
+This comparison used only local pages. Whether the public widget's ring
+had the same cause remains open.

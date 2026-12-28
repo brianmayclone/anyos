@@ -218,3 +218,12 @@ fn lex_question_hash_at() {
     assert_eq!(tokens[1], TokenKind::Hash);
     assert_eq!(tokens[2], TokenKind::At);
 }
+
+#[test]
+fn multibyte_character_literals_preserve_following_tokens() {
+    let tokens = lex("'ä' '€' '🦀' 'a");
+    assert!(matches!(tokens.as_slice(), [
+        TokenKind::CharLit('ä'), TokenKind::CharLit('€'),
+        TokenKind::CharLit('🦀'), TokenKind::Lifetime(_)
+    ]));
+}

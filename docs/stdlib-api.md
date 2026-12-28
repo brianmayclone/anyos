@@ -160,7 +160,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `kill` | `fn kill(tid: u32) -> u32` | Kill a thread (SIGKILL). Returns 0 on success. |
 | `send_signal` | `fn send_signal(tid: u32, sig: u32) -> u32` | Send a specific signal to a thread. Returns 0 on success. |
 | `getargs` | `fn getargs(buf: &mut [u8]) -> usize` | Get raw command-line arguments (includes argv[0]). A buffer of `ARGS_MAX` bytes holds every command line; starting a program with a longer one fails. |
-| `args` | `fn args(buf: &mut [u8; 256]) -> &str` | Get arguments, skipping program name. Handles quoted argv[0] for paths with spaces (e.g. `"/Applications/My App.app" file.md`). |
+| `args` | `fn args(buf: &mut [u8]) -> &str` | Get arguments, skipping program name. Handles quoted argv[0] for paths with spaces (e.g. `"/Applications/My App.app" file.md`). |
 | `thread_create` | `fn thread_create(entry: fn(), stack_top: usize, name: &str) -> u32` | Create a new thread. Returns TID. |
 | `thread_create_with_priority` | `fn thread_create_with_priority(entry: fn(), stack_top: usize, name: &str, priority: u8) -> u32` | Create thread with priority. |
 | `set_priority` | `fn set_priority(tid: u32, priority: u8) -> u32` | Set thread priority (0=highest, 255=lowest). |
@@ -249,6 +249,7 @@ pub struct Child {
 | `screen_record::request` | `fn request() -> bool` | Ask the user for a recording of the screen. |
 | `screen_record::read` | `fn read(out: &mut [u32]) -> Option<Picture>` | The current picture: `Waiting`, `Ready` or `TooSmall`. None once it was refused or ended. |
 | `screen_record::stop` | `fn stop()` | End the recording. |
+| `screen_record::request_for` | `fn request_for(asker: audio::Asker) -> bool` | Like `request`, for a program of another system. Only its host can do that: `Asker::Process(tid)` for a macOS program, `Asker::Named(text)` for a Linux program or an Android app. `camera::request_for`, `audio::request_capture_for` and `audio::record_for` work in the same way. |
 | `set_critical` | `fn set_critical()` | Mark current thread as critical (won't be killed by OOM). |
 | `random` | `fn random(buf: &mut [u8]) -> u32` | Fill buffer with random bytes (max 256). Returns bytes written. |
 | `serial_verbose` | `fn serial_verbose() -> bool` | Whether verbose serial output is enabled. It slows programs down that start many others. |
@@ -563,6 +564,7 @@ pub struct StatFs {
 | `tcp_close` | `fn tcp_close(socket_id: u32) -> u32` | Close connection. |
 | `tcp_status` | `fn tcp_status(socket_id: u32) -> u32` | Connection state: 0=Closed, 2=Established, etc. |
 | `tcp_listen` | `fn tcp_listen(port: u16, backlog: u16) -> u32` | Listen on a TCP port. Returns listener socket_id or `u32::MAX`. |
+| `tcp_listen_local` | `fn tcp_listen_local(port: u16, backlog: u16) -> u32` | The same, but only programs of the same user on this computer can connect, at 127.0.0.1 or ::1. For services without a password. |
 | `tcp_accept` | `fn tcp_accept(listener_id: u32) -> (u32, [u8; 4], u16)` | Accept a connection (blocking, 30s timeout). Returns (socket_id, remote_ip, remote_port). |
 | `tcp_accept_nowait` | `fn tcp_accept_nowait(listener_id: u32) -> (u32, [u8; 4], u16)` | Non-blocking accept. Returns `(u32::MAX, [0;4], 0)` if none pending. |
 | `tcp_list` | `fn tcp_list() -> Vec<TcpConnInfo>` | List all active TCP connections/listeners. |
@@ -967,7 +969,7 @@ Parse a raw argument string. `opts_with_values` lists flags that expect a value.
 use anyos_std::args;
 
 fn main() {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut buf);
     let parsed = args::parse(raw, b"o"); // -o takes a value
 
@@ -1064,7 +1066,7 @@ Runtime per-user, per-app permission management. Used by the PermissionDialog an
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `perm_check` | `fn perm_check(app_id: &str, uid: u16) -> u32` | Check stored permissions. Returns granted bitmask or `u32::MAX` if not found. `uid=0` uses caller's uid. |
+| `perm_check` | `fn perm_check(app_id: &str, uid: u16) -> u32` | Check stored permissions. For a bundle outside `/Applications` and `/System`, `app_id` is its path, also in the calls below. Returns granted bitmask or `u32::MAX` if not found. `uid=0` uses caller's uid. |
 | `perm_store` | `fn perm_store(app_id: &str, granted: u32, uid: u16) -> bool` | Store granted permissions. Returns true on success. `uid=0` uses caller's uid. |
 | `perm_decide` | `fn perm_decide(app_id: &str, granted: u32, asked: u32, uid: u16) -> bool` | The same after a question about `asked`. An app that declares others later asks again. |
 | `perm_list` | `fn perm_list(buf: &mut [u8]) -> u32` | List all apps with stored permissions. Writes `"app_id\x1Fgranted_hex\n"` entries. Returns entry count. |

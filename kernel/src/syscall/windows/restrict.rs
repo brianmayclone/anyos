@@ -171,5 +171,5 @@ pub(super) fn spawn_forbidden() -> bool {
 pub(super) fn child_limits(bits: u64) -> Option<Limits> {
     let caller = scheduler::thread_limits(scheduler::current_tid())?;
     let process = caller.process.with(Restriction::from_bits(bits));
-    Some(Limits { process, current: process, acting: 0, job: caller.job, member: caller.member, home: None, loan: 0, lent: false })
+    Some(Limits { process, current: process, acting: 0, job: caller.job, member: caller.member, home: None, loan: 0, lent: false, local_only: caller.local_only })
 }

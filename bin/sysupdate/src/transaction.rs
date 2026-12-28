@@ -1,10 +1,10 @@
 //! All replacement files are staged and read back before the first rename.
 //! Publish the kernel last. Keep backups on any rollback failure.
-use super::{
+use super::{Result, Source};
+use libupdate::{
     journal::{self, Place},
     manifest::{Manifest, KERNEL},
     replacement::{announce, matches, parents, prepare, publish, stat, Change},
-    Result, Source,
 };
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{

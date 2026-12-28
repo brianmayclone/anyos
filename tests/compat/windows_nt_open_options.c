@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // NtCreateFile and NtOpenFile with FILE_DIRECTORY_FILE and
-// FILE_NON_DIRECTORY_FILE: they refuse the other kind and make folders. The
-// exit code is the line of the first failed check.
+// FILE_NON_DIRECTORY_FILE: they refuse the other kind and make folders, but
+// not for a request that is refused. The exit code is the line of the first failed check.
 typedef unsigned U;
 typedef unsigned short W;
 typedef unsigned long long P;
@@ -24,14 +24,15 @@ enum { DIRECTORY = 1, NO_DIRECTORY = 0x40, READ = 0x80100080, WRITE = 0xc0100080
 
 static P handle;
 static Io io;
+static U share = 7;
 static U call(const W *path, U access, U disposition, U options) {
     U n = 0;
     while (path[n]) ++n;
     String name = {n * 2, n * 2 + 2, path};
     Attributes a = {sizeof a, 0, &name, 0x40, 0, 0};
     io.information = 99;
-    U status = disposition ? NtCreateFile(&handle, access, &a, &io, 0, 0x80, 7, disposition, options | 0x20, 0, 0)
-                           : NtOpenFile(&handle, access, &a, &io, 7, options | 0x20);
+    U status = disposition ? NtCreateFile(&handle, access, &a, &io, 0, 0x80, share, disposition, options | 0x20, 0, 0)
+                           : NtOpenFile(&handle, access, &a, &io, share, options | 0x20);
     if (!status) CloseHandle(handle);
     return status;
 }
@@ -41,6 +42,11 @@ void start(void) {
     #define DOS L"\\??\\"
     CHECK(call(DOS FOLDER, READ, OPEN, DIRECTORY) == 0xc0000034);
     CHECK(call(DOS FILE, READ, CREATE, DIRECTORY) == 0xc000003a);
+    share = 8; // no such sharing mode: refused before anything is made
+    CHECK(call(DOS FOLDER, READ, CREATE, DIRECTORY) == 0xc000000d);
+    CHECK(call(DOS FOLDER, READ, OPEN_IF, DIRECTORY) == 0xc000000d);
+    CHECK(GetFileAttributesW(FOLDER) == ~0u);
+    share = 7;
     CHECK(!call(DOS FOLDER, READ, CREATE, DIRECTORY) && io.information == 2);
     CHECK(GetFileAttributesW(FOLDER) != ~0u && GetFileAttributesW(FOLDER) & 16);
     CHECK(call(DOS FOLDER, READ, CREATE, DIRECTORY) == 0xc0000035);

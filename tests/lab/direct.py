@@ -11,17 +11,25 @@ root, without a password, so set one before the computer is on a network. Left o
 Android, macOS, speech models and test programs, they only make the transfer
 longer. The driver writes much more than usual into System/logs/system.log.
 
+With --programs ROOT, a directory from linux_root.py, the Linux programs of
+graphics.py run by themselves after the start: buffers of the card, then a picture
+drawn by Mesa's own driver. ROOT takes the place of the Linux programs of anyOS.
+They only test the driver, anyOS has no 3D of its own from that. Their results are in
+System/var/lxe/rootfs/graphics-test.log on the disk, the last line is CLIENT PASS or FAIL.
+
 These images are for tests and never for others: they skip the start menu.
 """
 import argparse
 import json
+import mmap
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
-from graphics import ROOT, commit
+from graphics import BUFFERS, LIMIT, PROGRAMS, ROOT, commit
+from module_boot import linux_program
 
 LEFT_OUT = ("System/axe", "System/mxe", "System/Library/Models", "System/var/lxe/rootfs/opt",
             "System/Drivers/modules", "System/Drivers/firmware/amdgpu", "System/users", "Users")
@@ -38,11 +46,45 @@ def loader(work, build, params, module):
     return shutil.copy(target / "x86_64-unknown-uefi/release/anyos-uefi-boot.efi", work / "bootx64.efi")
 
 
+def add_programs(root, linux, driver):
+    """The tests run by themselves once the card is ready. Only known services
+    are started, so they take the place of one that no test needs."""
+    rootfs = root / "System/var/lxe/rootfs"
+    shutil.rmtree(rootfs, ignore_errors=True)
+    shutil.copytree(linux, rootfs, symlinks=True)
+    linux_program(ROOT / "tests/drivers" / BUFFERS[driver], rootfs / "usr/bin/buffers")
+    linux_program(ROOT / "tests/drivers/run_client.c", root / "System/bin/client")
+    service = root / "System/bin/contactsd"
+    service.unlink()  # a hard link into build/sysroot
+    subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
+                    "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none", "-DLINUX", "-DQUIET",
+                    ROOT / "tests/drivers/idle.S", "-o", service], check=True)
+    (rootfs / "commands").write_text("\n".join(["output /graphics-test.log", "/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *PROGRAMS]) + "\n")
+
+
+def hide_builder(raw):
+    """Programs contain the paths of their sources for error messages. The name
+    in the path of the home folder becomes as many x, in the finished image, so
+    that nothing is missed. A release is built in a neutral folder instead."""
+    home = os.fsencode(Path.home()) + b"/"
+    name = os.path.basename(home[:-1])
+    neutral, count, at = home.replace(name, b"x" * len(name)), 0, 0
+    with raw.open("r+b") as file, mmap.mmap(file.fileno(), 0) as data:
+        while (at := data.find(home, at)) >= 0:
+            data[at : at + len(home)] = neutral
+            count += 1
+        data.flush()
+        if data.find(home) >= 0:
+            raise RuntimeError("the image still contains private paths")
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--driver", choices=TITLES, default="i915")
     parser.add_argument("--screen", default="memory", help="use this connector although no monitor answers there, such as HDMI-A-1")
+    parser.add_argument("--programs", type=Path, metavar="ROOT", help="run the 3D tests, ROOT comes from linux_root.py")
     parser.add_argument("--quiet", action="store_true", help="the driver writes no more than usual")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -67,6 +109,8 @@ def main():
         shutil.copy(module.with_suffix(".licences.txt"), modules)
         for name, text in (("screen", args.screen), ("desktop", "1"), *(() if args.quiet else (("debug", "1"),))):
             (settings / f"linuxkpi-{name}").write_text(text)
+        if args.programs:
+            add_programs(root, args.programs, args.driver)
         (work / "boot.cfg").write_text(f"timeout=3\ndefault=0\n\n[{title}]\nkernel=0\nparams={params}\n")
         common = [build / "buildsystem/mkimage", "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
                   "--image-size", "4096", "--sysroot", root, "--reset"]
@@ -78,10 +122,11 @@ def main():
             raw = work / f"{kind}.img"
             with (out / f"{kind}.log").open("w") as log:
                 subprocess.run([*common, "--output", raw, *options], stdout=log, stderr=log, check=True)
+            hidden = hide_builder(raw)
             image = out / f"anyos-{kind}.qcow2"
             subprocess.run(["qemu-img", "convert", "-c", "-W", "-O", "qcow2", raw, image], check=True)
             raw.unlink()
-            print(image, image.stat().st_size >> 20, "MiB")
+            print(image, image.stat().st_size >> 20, "MiB,", hidden, "paths made neutral")
     (out / "manifest.json").write_text(json.dumps({"commit": commit()}) + "\n")
 
 

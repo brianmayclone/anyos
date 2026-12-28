@@ -6,21 +6,22 @@ Current releases from F-Droid and IzzyOnDroid, tested from 23 to 28 December 202
 These results come from test images. [The published versions of anyOS](README.md#published-versions)
 cannot install Android apps yet.
 
-248 packages were tried, 74 of them games. The selection holds well-known apps
+250 packages were tried, 74 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 248 | 247 |
+| All | 250 | 247 |
 | Games | 74 | 74 |
-| Apps | 174 | 173 |
+| Apps | 176 | 173 |
 | Only with ARM64 code, translated | 45 | 45 |
 
 ## What the columns mean
 
 **Starts on the Linux host** is an automatic check of the AXE runtime outside
 anyOS: the app drew its window and was still running after a tap and a change
-of the window size. It does not say that every function works.
+of the window size. It does not say that every function works. A **?** in this
+column means the host test was not run.
 
 **In anyOS** is a test by hand in a virtual machine as an ordinary user, with
 software graphics. Most apps were tested without a network, those that loaded
@@ -28,9 +29,17 @@ something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
 tried. **✗** means that it did not get that far.
 
+The nine AAC checks marked #2218 used the anyOS 0.5.7397 VM (base `8843abd6e97d`) with
+software graphics and a test build of AXE with Android 14 built from source.
+The local streams used generated test tones in an isolated network.
+Transistor came from F-Droid.
+Only Just Player and Fossify Music Player went through the APK installer in
+this round. The other seven apps ran from staged APKs.
 
 ## Known limits
 
+- The Android 14 test build lacks WebView. The rows below mark apps that
+  depend on it with **✗** and retain their earlier results for comparison.
 - Firefox loads pages in processes that its package does not declare as isolated.
   They have the rights of the app, on a phone as well.
 - Firefox needs about 3 GB of memory for one page.
@@ -104,7 +113,7 @@ tried. **✗** means that it did not get that far.
 | Idle Fantasy | 2.3.6 | x86-64 | ✓ | **✓** Created a character and sent it mining. |
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **✓** Started a journey as a war veteran and walked a few steps by keyboard. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
-| King Pong | 2.0.1 | none | ✓ | **✗** The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
+| King Pong | 2.0.1 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — The menu works and the campaign starts, but the field with ball and rackets remains black. It draws on a canvas with `desynchronized`, which AXE cannot show yet. |
 | Lichess | 0.32.4 | ARM64 | ✓ | **✓** Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **✓** 3D. Installed a game from the online catalogue, created a world and looked around in it. |
 | Ludo | 1.0.5 | x86-64 | ✓ | **✓** Rolled the dice in a game against three computer players. |
@@ -114,7 +123,7 @@ tried. **✗** means that it did not get that far.
 | Match 3 | 1.0.18 | x86-64 | ✓ | **✓** Swapped fruits in the first level and scored. |
 | Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **✓** Played a move against the computer, which answered. |
 | Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **✓** 3D. Started a custom game and built a turret. |
-| Minimal Primitives | 0.5.24 | none | ✓ | **✓** 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
+| Minimal Primitives | 0.5.24 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — 3D in a web page. Solved a level of Towers, uncovered fields of the minesweeper on a sphere and turned it with the mouse. |
 | Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **✓** Flutter. Moved the cube in the first level. |
 | MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
@@ -154,11 +163,11 @@ tried. **✗** means that it did not get that far.
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
 | AndBible: Bible Study | 6.0.1295 | x86-64 | ✓ | **✓** Loaded the catalog from the internet, installed the Luther Bible of 1912 and scrolled in it. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
-| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✓** Added a card with a front and a back and learned it. |
+| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Added a card with a front and a back and learned it. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | ArrowLoop | 3.4.0 | ARM64 | ✓ | **✗** Remains at reading its settings. It brings a server as a separate static ARM64 program, which AXE cannot translate yet. |
-| Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
+| Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Saved a 13.7 s stereo AAC-LC file at 44.1 kHz and started playback. The recording was silent until the simulated microphone was allowed, then contained its 1 kHz tone. A previous test without a microphone recorded silence. In the anyOS 0.6.7943 VM under the installer’s administrator account (#2218), the App Store installed the app. It opened again after a cold start and reached the M4A settings. |
 | Audio Spectrum Analyzer | 3.2 | none | ✓ | **✓** Showed a test tone of 1 kHz at 999.9 Hz. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **✓** The moving shapes appear, which is all the app is for. |
@@ -170,7 +179,7 @@ tried. **✗** means that it did not get that far.
 | Caffeine Health | 3.0.0 | x86-64 | ✓ | **?** Finished the introduction and opened the overview. No drink was added yet. In a low window the first button is cut off. |
 | Calculator M3 | 1.9.0 | ARM64 | ✓ | **✓** Multiplied two numbers. In the small window of a low screen the keys leave no room for the result, a larger window shows it. |
 | Calendula | 3.0.0 | x86-64 | ✓ | **✗** Opened, but it shows the calendar of Android, which AXE does not have. It stops at the question for access. |
-| Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
+| Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Recorded 16.5 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 714 increasing timestamps. A previous test also took a photo. |
 | Caravella | 2.7.1 | x86-64 | ✓ | **✓** Flutter. Created a group, added an expense of 12 euros and saw the new total. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | Cofi | 1.22.3 | x86-64 | ✓ | **✓** Started the timer of a coffee recipe, it went on to the next step by itself. |
@@ -184,9 +193,9 @@ tried. **✗** means that it did not get that far.
 | Dispensa | 0.1.25-fdroid | x86-64 | ✓ | **✓** Changed the number of a product in the pantry and saved it. |
 | Drift | 1.2.1 | x86-64 | ✓ | **✓** Added a news feed over the network and read an entry. |
 | Drink Water! | 1.5.0 | x86-64 | ✓ | **✓** Added a glass of water, the total and the list changed. |
-| Drinkable | 1.61.0 | none | ✓ | **✓** Chose metric units and opened a recipe with picture and amounts. |
+| Drinkable | 1.61.0 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Chose metric units and opened a recipe with picture and amounts. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
-| DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✓** Went through the introduction and opened two web pages. |
+| DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Went through the introduction and opened two web pages. |
 | Easy Diary | 1.4.363.202612220 | x86-64 | ✓ | **✓** Wrote an entry, it was still there after the second start. |
 | Element Classic | 1.6.62 | x86-64 | ✓ | **?** Opened the start page and the sign-in page. No sign-in. |
 | Element X - Secure Chat & Call | 26.12.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
@@ -203,9 +212,10 @@ tried. **✗** means that it did not get that far.
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
 | Fossify Documents | 1.3.0 | x86-64 | ✓ | **✓** Created a text file with the save dialog of anyOS and wrote in it. The file has the text in anyOS, too. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
+| Fossify Music Player | 1.8.6 | x86-64 | ? | **✗** anyOS 0.5.7397 VM (#2218, [#2535](https://github.com/brianmayclone/anyos/issues/2535)). Installed the APK. Opening an M4A directly closed the window. After permission, the library listed the recording but two playback attempts failed in the media session before decoding. A previous test played a tone while minimized. |
 | Fractal Forge | 1.2.2 | x86-64 | ✓ | **✓** Opened the Mandelbrot set and zoomed into it with the mouse wheel. |
-| Freqcast | 3.24.0 | x86-64 | ✓ | **✓** Played an Internet radio station with sound. |
-| GeauxWeather | 1.0.25 | none | ✓ | **✓** Searched for a city and got its current weather and the curve of the day. |
+| Freqcast | 3.24.0 | x86-64 | ✓ | **✗** anyOS 0.5.7397 VM (#2218, [#2536](https://github.com/brianmayclone/anyos/issues/2536)). Saved a local AAC station but reported a network error before requesting the audio in the isolated guest. An earlier online test played an Internet station. |
+| GeauxWeather | 1.0.25 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Searched for a city and got its current weather and the curve of the day. |
 | Ghost Commander | 1.64.2b6 | none | ✓ | **✓** Went through the folders of the app and created a new one, it was still there after the second start. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **✓** Created a project, opened it in the editor and added a 3D scene. |
@@ -221,7 +231,7 @@ tried. **✗** means that it did not get that far.
 | Jellyfin | 2.7.3 | x86-64 | ✓ | **?** Opened the search for servers. It needs an own server. |
 | Joplin | 3.7.14 | x86-64 | ✓ | **✓** Wrote a note, the list shows it. The first start takes about ten seconds. |
 | Jotdown | 3.7.0-FOSS | none | ✓ | **✓** Added a PDF from the folder of the user, it is on the shelf with its first page. |
-| Just (Video) Player | 0.217 | ARM64 | ✓ | **✓** Played a film with sound that was opened from Finder. The position is set by dragging, a click on the bar does nothing. |
+| Just (Video) Player | 0.217 | ARM64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Installed the APK and opened an Open Camera MP4 from Downloads. The picture moved and the capture contained its 1 kHz tone. The player declined an audio-only M4A. Seeking required dragging the slider in an earlier test. In the anyOS 0.6.7943 VM under the installer’s administrator account (#2218), the HTTPS download failed before installation. Playback could not be retested. |
 | Just Delete Me | 3.6 | ARM64 | ✓ | **?** Showed its list of websites. No link was opened. |
 | K-9 Mail | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to adding an account. No account was added. |
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
@@ -236,7 +246,7 @@ tried. **✗** means that it did not get that far.
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **✓** Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | Life RPG | 1.0.1 | x86-64 | ✓ | **✓** Finished the introduction and added a task to the list. |
-| LimeLog | 1.24.1 | x86-64 | ✓ | **?** Opened as a guest up to the choice of the language. No training was recorded. |
+| LimeLog | 1.24.1 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened as a guest up to the choice of the language. No training was recorded. |
 | Linux Command Library | 4.9.3 | x86-64 | ✓ | **✓** Searched for a command and got the list of matches. |
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Léon - The URL Cleaner | 76 | x86-64 | ✓ | **✓** Removed the tracking part of an address. |
@@ -261,8 +271,8 @@ tried. **✗** means that it did not get that far.
 | Obtainium | 1.7.4 | ARM64 | ✓ | **✓** Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
 | Office Break | 0.10.0 | x86-64 | ✓ | **✓** Chose the kind of breaks and started the timer. |
 | Offline Currency Converter | 0.8.4 | x86-64 | ✓ | **✓** Loaded current rates and converted 25 dollars into euros. |
-| Open Camera | 1.57 | none | ✓ | **✓** Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
-| Open Keep | 6.6.0 | x86-64 | ✓ | **✓** Wrote a note, it was still there after the second start. |
+| Open Camera | 1.57 | none | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Recorded 10.6 s of video with a simulated camera and microphone. The mono AAC-LC track contained the 1 kHz tone after permission and had 455 increasing timestamps. A previous test also took a photo. |
+| Open Keep | 6.6.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Wrote a note, it was still there after the second start. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
@@ -280,9 +290,9 @@ tried. **✗** means that it did not get that far.
 | PriceGrab | 0.1.17 | x86-64 | ✓ | **✓** Compared two offers and got the cheaper one per kilogram. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
 | qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
-| RapidSplit | 4.2.4 | none | ✓ | **✓** Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
+| RapidSplit | 4.2.4 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Web page. Loaded the example tour, looked at its stages, the cost of each car and who pays whom. |
 | Remember | 1.32.0 | x86-64 | ✓ | **✓** Wrote a note, it was still there after the second start. |
-| Rowtine | 1.5.3 | x86-64 | ✓ | **✓** Chose a folder, followed the example instructions, ticked off a row and started the timer. |
+| Rowtine | 1.5.3 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Chose a folder, followed the example instructions, ticked off a row and started the timer. |
 | S File Encryptor | 3.2.1 | x86-64 | ✓ | **?** Confirmed its notice and opened the main page. No file was encrypted. |
 | ScoreHub | 1.22.0 | none | ✓ | **?** Listed its games and opened one. No game was scored. |
 | Scottish Tides | 0.1.10 | x86-64 | ✓ | **✓** Showed the tides of a harbour for the day. |
@@ -292,7 +302,7 @@ tried. **✗** means that it did not get that far.
 | Sleep Noise | 1.2.0 | x86-64 | ✓ | **✓** Played a noise, it was in the recorded sound. Stopped it. |
 | SportWetter | 0.9.1 | x86-64 | ✓ | **✓** Searched for a city, it showed warnings and a rating for running. |
 | Suntimes Calendars | 0.7.1 | none | ✓ | **?** Opened. It is an addition to the app Suntimes, which was not installed. |
-| SynSound | 1.0.10 | none | ✓ | **?** Opened the equalizer page. No sound was recorded or changed. |
+| SynSound | 1.0.10 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened the equalizer page. No sound was recorded or changed. |
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
 | Thenfold | 0.0.16-alpha.2 | none | ✓ | **✓** Wrote a diary entry, it was still there after the second start. |
@@ -303,17 +313,18 @@ tried. **✗** means that it did not get that far.
 | Tor VPN Beta | 1.10.0Beta | ARM64 | ✓ | **?** Go and Rust. Opened the welcome page. No connection was made. |
 | Tower Collector | 3.0.2 | none | ✓ | **?** Opened its empty start page. There are no mobile networks. |
 | TrackerControl | 2026.11.01 | x86-64 | ✓ | **?** Opened the introduction. Nothing was protected. |
-| TuneFriend | 2.49 | none | ✓ | **?** Asks for a music server first. None was available. |
+| Transistor | 4.3.11 | none | ? | **✓** anyOS 0.5.7397 VM (#2218). Saved a local live AAC station and played it again after restarting the app. Android’s decoder ran both times. The capture confirmed 440 Hz on the left and 880 Hz on the right. |
+| TuneFriend | 2.49 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Asks for a music server first. None was available. |
 | Tuner (Bill Farmer) | 1.58 | none | ✓ | **✓** Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
 | Tuner (Michael Moessner) | 10.0.0 | x86-64 | ✓ | **✓** Showed the note of a test tone. |
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
-| Tuta Mail | 373.261126.0 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
+| Tuta Mail | 373.261126.0 | x86-64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened the sign-in page. No sign-in. |
 | Twig | 1.19.1 | x86-64 | ✓ | **?** Showed the folders of the app memory. It is not clear if a new folder was made. |
-| VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
-| Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** Recorded a test tone into the folder Documents of its storage after anyOS had asked, and listed the recording. |
+| VLC | 3.7.2 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Played a local live AAC stream with its own decoder. The captured left and right tones were distinct. A previous test opened a video from Finder without checking its sound. |
+| Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** anyOS 0.5.7397 VM (#2218). Saved a 15 s mono AAC-LC file at 48 kHz in Documents, listed it and played it to the end. The simulated microphone tone began after permission. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✓** Searched, opened the article of the day with its pictures and scrolled in it. |
-| Word Hunter Pocket | 1.2.7 | ARM64 | ✓ | **✓** Opened a German book and looked at a word in it. The first page takes about ten seconds. |
+| Word Hunter Pocket | 1.2.7 | ARM64 | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened a German book and looked at a word in it. The first page takes about ten seconds. |
 | XFiles | 1.8.0 | x86-64 | ✓ | **✓** Created a folder, searched for a file and went through the storage. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |
 | Yumi Co. Radio | 1.1.2312 | x86-64 | ✓ | **✓** Played the station and changed the sound with the equalizer. Needs AXE from 28 December 2026, it crashed at random before. |

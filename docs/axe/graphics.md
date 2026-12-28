@@ -207,11 +207,6 @@ with a modern interface expect from every phone:
   layer drawn by Android's own renderer and takes over the picture.
 - **Shaders of the app** (`RuntimeShader`) are allowed in this canvas. Android's software
   drawing can do them.
-- **Web pages** (`WebView`). Without a graphics driver the web engine leaves out all that a page
-  draws on a surface of its own, such as WebGL. `Pages.java` has the page drawn by Android's renderer
-  too. Scrolling a long page also went from 6 to 60 frames per second on the test computer. Canvases
-  that ask for `desynchronized`, and 2D canvases in workers, still remain empty: King Pong plays without a
-  visible field.
 - **`PixelCopy`** reads back what a window, a map or a video shows. `copies.cpp` takes the last
   frame of the surface instead of asking the graphics driver.
 

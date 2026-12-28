@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod documents;
 pub mod icon;
 pub mod language;
+pub mod private;
 pub mod shared;
 pub mod signature;
 

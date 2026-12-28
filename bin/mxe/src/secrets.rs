@@ -28,6 +28,11 @@ pub fn folder(program: &str) -> Option<String> {
     Some(records::folder("mxe", bundle(program)?))
 }
 
+/// The bundle of such a program.
+pub fn installed(program: &str) -> Option<&str> {
+    folder(program).and(bundle(program))
+}
+
 fn bundle(program: &str) -> Option<&str> {
     let rest = program.strip_prefix("/Applications/")?;
     if rest.split('/').any(|part| matches!(part, "" | "." | "..")) {

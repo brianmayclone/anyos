@@ -48,13 +48,33 @@ bash scripts/build.sh --basic
 bash scripts/run.sh --kvm --std --snapshot
 ```
 
-Open **Terminal** in anyOS and type `hello Anna`.
+Open **Terminal** in anyOS and try both commands.
+
+| Command | Expected output |
+| --- | --- |
+| `hello` | `Hello from anyOS!` |
+| `hello Anna` | `Hello, Anna!` |
+
+## Reading arguments
+
+[`process::getargs`](../../libs/stdlib/src/process.rs) copies the command line,
+including the program name, into your buffer. A smaller buffer can cut off the
+end of the command line. Use `process::ARGS_MAX` bytes to leave room for the
+whole line.
+
+The example uses `process::args` to skip the program name. It treats the
+remaining text as one name, so `hello Anna Maria` prints `Hello, Anna Maria!`.
+
+For separate arguments, use [`args::tokenize`](../../libs/stdlib/src/args.rs).
+It keeps quoted words together. For example, `"my file.txt" --verbose` gives
+you two arguments, `my file.txt` and `--verbose`, in that order. Use
+`anyos_std::args::parse(raw, b"n")` to read short options and positional
+arguments. The `n` tells the parser that `-n` takes a value, as in `-n 10`.
 
 ## Good to know
 
 - There is no Rust standard library. Use `anyos_std::String`, `anyos_std::Vec`,
   `anyos_std::format!` and the modules `fs`, `net` and `process`.
-- `anyos_std::args::parse` splits options and arguments.
 - Everything in the library: [Standard library](../stdlib-api.md)
 
 Next: [Write a program with a window](Write-a-window-program.md)

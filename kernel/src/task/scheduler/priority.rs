@@ -208,6 +208,24 @@ pub fn set_thread_app_id(tid: u32, app_id: &str) {
     }
 }
 
+/// The file that a process runs, noted by its loader.
+pub fn set_thread_origin(tid: u32, origin: alloc::sync::Arc<str>) {
+    let old = {
+        let mut guard = SCHEDULER.lock();
+        let Some(thread) = guard.as_mut().and_then(|s| s.thread_by_tid_mut(tid)) else { return };
+        thread.origin.replace(origin)
+    };
+    drop(old);
+}
+
+/// The file that this thread runs, and for which system it was made.
+pub(crate) fn thread_origin(tid: u32) -> Option<(alloc::sync::Arc<str>, crate::task::abi::AbiPersonality)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let thread = &sched.threads[sched.find_idx(tid)?];
+    Some((thread.origin.clone()?, thread.abi))
+}
+
 /// System identity comes only from the native loader. Worker threads copy it.
 pub fn set_system_image(tid: u32, image: u32) {
     let mut guard = SCHEDULER.lock();
@@ -366,8 +384,28 @@ pub(crate) fn current_process_identity() -> (u16, u16) {
 /// For a new process that has not started yet
 pub(crate) fn install_limits(tid: u32, limits: Limits) {
     if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
-        thread.limits = limits;
+        thread.limits.replace(limits);
     }
+}
+
+/// From now on this process and what it starts listen only for connections
+/// of the same user on this computer. There is no way back.
+pub(crate) fn listen_only_locally() {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    let Some(current) = sched.current_idx(get_cpu_id()) else { return };
+    let space = sched.threads[current].page_directory;
+    sched.threads[current].limits.local_only = true;
+    if space.is_some() {
+        for thread in sched.threads.iter_mut().filter(|t| t.page_directory == space) {
+            thread.limits.local_only = true;
+        }
+    }
+}
+
+pub(crate) fn listens_only_locally() -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].limits.local_only)).unwrap_or(false)
 }
 
 /// Tighten the limits of all threads in an address space.
@@ -699,6 +737,14 @@ pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIden
     sched.threads[idx].linux_identity.clone()
 }
 
+/// See `LinuxIdentity::for_administrator`.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_for_administrator(tid: u32) {
+    if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|sched| sched.thread_by_tid_mut(tid)) {
+        thread.linux_identity.set_for_administrator();
+    }
+}
+
 /// See `LinuxIdentity::desktop_session`.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn set_desktop_session(tid: u32, session: u32) {
@@ -780,6 +826,15 @@ pub(crate) fn current_confinement() -> Option<alloc::sync::Arc<crate::task::conf
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
     sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.confined.clone()
+}
+
+pub(crate) fn current_launch() -> crate::task::launch::Launch {
+    use crate::task::launch::Launch;
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return Launch::NONE };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return Launch::NONE };
+    let thread = &sched.threads[idx];
+    Launch::new(thread.linux_identity.launch(), thread.uid)
 }
 
 /// Confines all threads of the calling process at once. False if it already

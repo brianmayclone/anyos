@@ -10,7 +10,7 @@ use anyos_std::{
 };
 use libanyui_client as ui;
 use libassist::message::Wireless;
-use ui::{steps, theme, Widget};
+use ui::{steps, theme};
 
 use crate::{lock::Lock, state, t};
 

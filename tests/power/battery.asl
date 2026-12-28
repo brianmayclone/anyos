@@ -12,7 +12,8 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "BATTERY", 1) {
             Method (_BIF, 0) {
                 Return (Package (13) { One, 5000, 5000, One, 11200, 300, 100, 1, 1, "Test", "000", "LION", "anyOS" })
             }
-            Method (_BST, 0) { Return (Package (4) { One, 500, 2500, 11200 }) }
+            Name (LEFT, 2500)
+            Method (_BST, 0) { Return (Package (4) { One, 500, LEFT, 11200 }) }
         }
     }
 }

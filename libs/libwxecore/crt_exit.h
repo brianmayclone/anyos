@@ -74,6 +74,9 @@ CRT int _execute_onexit_table(ExitTable *table) {
 }
 
 CRT int _crt_atexit(Init fn) { return _register_onexit_function(&process_exit, fn); }
+// quick_exit runs only the functions registered for it.
+static ExitTable quick_exits;
+CRT int _crt_at_quick_exit(Init fn) { return _register_onexit_function(&quick_exits, fn); }
 CRT int atexit(Init fn) { return _crt_atexit(fn); }
 CRT void _register_thread_local_exe_atexit_callback(Callback cb) {
     EnterCriticalSection(&exit_guard);
@@ -94,3 +97,7 @@ CRT __declspec(noreturn) void exit(int code) {
     ExitProcess(code);
 }
 CRT __declspec(noreturn) void _exit(int code) { ExitProcess(code); }
+CRT __declspec(noreturn) void quick_exit(int code) {
+    _execute_onexit_table(&quick_exits);
+    ExitProcess(code);
+}

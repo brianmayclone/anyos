@@ -3,7 +3,7 @@
 
 Every case has its own disk and a plan with one line for each start: iNAME
 installs /mods/NAME.mod, rNAME removes, l lists, pNAME shows what it printed, a signs in,
-o makes the list writable for everyone, sN waits N seconds and b restarts in an
+o makes the list writable for everyone, c takes that back, sN waits N seconds and b restarts in an
 orderly way. uWORD does it as an administrator that nobody asked, and xNAME
 installs from a program that is not driverctl. An
 expectation is a list of texts that the kernel log of a start has to contain,
@@ -11,6 +11,7 @@ in this order. "!TEXT" must not appear. The power is cut when the last text
 appeared, or when the guest restarts.
 """
 import argparse
+import mmap
 import os
 from pathlib import Path
 import re
@@ -27,8 +28,9 @@ from vm_process import vm_process
 FAULTS = {"good": 0, "crashes": 1, "hangs": 2, "later": 3, "fails": 4, "taken": 0, "foreign": 0, "holder": 5}
 STARTS = "starting, installed by the owner"
 CRASHED = "The_computer_stopped_unexpectedly"
-# What the console does at each start. Own drivers wait for the holder, so the
-# console always gets that far.
+# In a file of the guest, which only the host changes. The last byte is the number.
+COUNTER = b"anyOS own drivers, this start: "
+# What the console does at each start, unless a driver is faster in stopping it.
 CASES = {
     "restart": [
         ("igood itaken iforeign l b", ["installed-good", "refused-A_driver_of_anyOS", "refused-It_was_built_for_another",
@@ -53,11 +55,14 @@ CASES = {
         ("l", ["!" + STARTS, "list-later_blocked", "DONE"])],
     "power-cut": [
         ("igood b", ["installed-good", "restart"]),
-        ("s600", [STARTS, "path=/start .*durable=true"]),
+        ("s600", [STARTS, "textmode_console spawned"]),
         ("l", ["!" + STARTS, "list-good_blocked", "DONE"])],
     "open-list": [
         ("igood o b", ["installed-good", "opened", "restart"]),
-        ("l", ["!" + STARTS, "list-'", "DONE"])],
+        # It is not trusted, but it is not replaced by a new one either.
+        ("l ilater l c b", ["!" + STARTS, "cannot be read, none of its drivers loads", "list-'",
+                            "refused-The_list_of_installed_drivers_cannot_be_read", "list-'", "closed", "restart"]),
+        ("s2 l", [STARTS, "list-good_running", "DONE"])],
     "proof": [
         ("igood ihangs ifails b", ["installed-fails", "restart"]),
         ("a s63 l", [STARTS, "signed-in", "runs with its own drivers",
@@ -93,12 +98,21 @@ def build(work, output):
                         ROOT / "tests/drivers/own_console.c", "-o", root / "System/bin" / program], check=True)
     images = {}
     for name, starts in CASES.items():
+        (root / "start").write_bytes(COUNTER + b"0")
         (root / "plan").write_text("".join(plan + "\n" for plan, _ in starts))
         images[name] = work / f"{name}.img"
         subprocess.run([output / "buildsystem/mkimage", "--uefi", "--bootloader", output / "bootx64.efi",
                         "--kernel", output / "kernel/x86_64-anyos/release/anyos_kernel.elf", "--output", images[name],
                         "--sysroot", root, "--image-size", "192", "--reset"], check=True, stdout=subprocess.DEVNULL)
     return images
+
+
+def count(image, number):
+    """Tells the console which line of the plan it is."""
+    with image.open("r+b") as disk, mmap.mmap(disk.fileno(), 0) as data:
+        at = data.find(COUNTER)
+        assert at >= 0 and data.find(COUNTER, at + 1) < 0, "the counter has to be there once"
+        data[at + len(COUNTER)] = ord(str(number))
 
 
 def first_missing(texts, log):
@@ -157,6 +171,7 @@ def main():
         for name in args.case or CASES:
             begin = time.monotonic()
             for number, (_, wanted) in enumerate(CASES[name], 1):
+                count(images[name], number)
                 wrong = start(images[name], args.logs / f"{name}-{number}.log", wanted, args.ovmf)
                 if wrong:
                     break

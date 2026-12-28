@@ -57,7 +57,7 @@ together. The [PE32 runtime](pe32.md) can start selected x86 installers.
 
 | Application | Directory on C | Current coverage |
 | --- | --- | --- |
-| GIMP 2.10.34 | `GIMP` or `Program Files/GIMP 2` | `wxe gimp --version` runs the console executable. The GUI reads `gimprc` and stops at Pango's DirectWrite initialization. |
+| GIMP 2.10.34 | `GIMP` or `Program Files/GIMP 2` | `wxe gimp --version` runs the console executable. The GUI reads `gimprc` and stops at Pango's DirectWrite initialization. The setup of GIMP 3.2.8 installs a version whose GUI works, but [without its plug-ins](https://github.com/brianmayclone/anyos/issues/2519). |
 | Geekbench 7.1.2 | `Geekbench` or `Program Files/Geekbench 7` | `wxe geekbench` checks for the required x64 `MSVCP140.dll` and `VCRUNTIME140_1.dll` beside the executable or in System32. The desktop program `Geekbench 7.exe` (start it with `wxe run`) shows its windows, menu and dialogs and runs the CPU benchmark to the end. It uploads the result and then opens its web page. The page itself and the GPU benchmark are unverified, see #2243. |
 
 `wxe geekbench --cpu` requests a CPU run. The free edition can publish
@@ -70,6 +70,10 @@ test prints `LibreOffice 26.8.3.1` and exits with status 0. The desktop
 path is experimental. See [issue #7](https://github.com/brianmayclone/anyos/issues/7)
 for the latest launch result. Use [LXE](../lxe/cli.md#libreoffice) for the
 tested Writer and Calc workflows.
+
+The original installer (`.msi`) does not work yet. It ends with the message
+that the package needs features of Windows Installer that anyOS does not
+support, and leaves nothing behind.
 
 Stage a private installation with `msiextract` from msitools and
 `cabextract`. The optional `--vc-redist` argument accepts a locally supplied

@@ -283,6 +283,52 @@ anyos_std = { path = "../../libs/stdlib" }  # Local path (preferred)
 5. **Cache**: All files cached in `/System/var/ccargo/registry/`
 6. **Lock**: Resolved versions written to `Cargo.lock` for reproducible builds
 
+### itoa 1.0.19 on anyOS
+
+On 28 December 2026 the [guest test](../../tests/compat/anyrc_maybe_uninit.py)
+ran in an x86-64 VM with anyOS 0.5.7397. The test replaced only the compiler
+tool in the guest with `ccargo` 0.2.0 (invoked as `acargo`) and its built-in
+`anyrc` 0.1.0, built from the 0.6.7867 sources with the
+[#2492](https://github.com/brianmayclone/anyos/issues/2492) fixes.
+
+- `acargo fetch` downloaded itoa 1.0.19 from crates.io. The build compiled
+  the library and the caller separately. Earlier builds crashed or produced
+  empty lines or missing digits. With the fixes, `acargo run --format elf`
+  printed `-12345`, `0` and `-2147483648` on separate lines and exited with code 0.
+- A second program verified that a `MaybeUninit<u8>` occupies one byte and
+  that five elements occupy five bytes with a one-byte stride.
+
+The test covers signed 32-bit formatting. Other integer widths, a full
+0.6.7867 guest and physical hardware were outside this run.
+
+### Primitive method checks on anyOS
+
+On 28 December 2026 an x86-64 VM running anyOS 0.6.7900 used a test
+build of `ccargo` 0.2.0 with `anyrc` 0.1.0 and the
+[#2498](https://github.com/brianmayclone/anyos/issues/2498) changes.
+The compiler ran through `acargo`. A program passed `u8::is_ascii_hexdigit`
+to a generic function and correctly accepted `F` and rejected `g`.
+A second build called `n.nonexistent()` on a `u8` and discarded the result.
+The compiler reported the method name and receiver type and exited with code 1.
+
+Two more programs ran on the same VM. One checked that `3u8.checked_shl(7)`
+returned `Some(128)` and `(-8i32).checked_shr(2)` returned `Some(-2)`.
+Shifts by 8 on a `u8`, 32 on an `i32` and 65 on a `u64` returned `None`.
+A zero shift preserved the `u64` value. The other program verified that
+`false.then_some(f())` evaluated `f` once and returned `None`, and that
+`true.then_some((2, 3))` preserved both values.
+
+A fifth program checked `saturating_add_unsigned`. Starting at `i8::MIN`,
+adding 0, 200 or 255 returned -128, 72 or 127 respectively. Adding 2 to
+`-3i32` returned -1. Adding `u32::MAX` to `-3i32` and adding
+`9223372036854775807u64` to `1i64` each returned the signed type’s maximum.
+
+The [host tests](../../tools/anyrc-hosttests/tests/number_methods.rs) also
+check unknown methods on signed integers, characters, booleans and a borrowed
+integer. The diagnostic covers receivers with a known integer, character or
+boolean type. Floating-point methods and a full system library build remain
+outside this check. No physical hardware was tested.
+
 ### Version Requirements (Cargo-compatible)
 
 | Syntax | Meaning |

@@ -306,6 +306,10 @@ pub const SYS_DETACH: u32 = 314;
 pub const SYS_SPAWN_STREAMS: u32 = 315;
 pub const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub const SYS_SPAWN_FILES: u32 = 735;
+/// Listen only for connections of the same user on this computer.
+pub const SYS_LOCAL_ONLY: u32 = 738;
+/// The same for one listener.
+pub const SYS_TCP_LISTEN_LOCAL: u32 = 739;
 /// Set the time a file was last changed.
 pub const SYS_SET_FILE_TIME: u32 = 729;
 /// The size of a file with 64 bits.
@@ -388,10 +392,8 @@ pub const SYS_PROTECT_CODE: u32 = 636;
 
 // lxe - Linux Experience Extension
 pub const SYS_LXE_SPAWN: u32 = 710;
-pub const SYS_AXE_SPAWN: u32 = 715;
-pub const SYS_AXE_ACTIVITY: u32 = 716;
-pub const SYS_AXE_WINDOW: u32 = 717;
 pub const SYS_LXE_UNIX: u32 = 712;
+// 715 to 717 started Android programs in earlier versions. Do not use them again.
 
 // mxe - macOS Extensibility Experience
 pub const SYS_MXE_SPAWN: u32 = 727;

@@ -20,8 +20,12 @@ pub(super) fn apply(style: &mut ComputedStyle, decl: &Declaration) {
         _ => !matches!(decl.value, CssValue::None | CssValue::Auto | CssValue::Inherit) && !names(&["none"]),
     };
     let bit = bit(&decl.property);
-    if (style.effects.holds & bit != 0) != holds {
-        style.effects.holds ^= bit;
+    let mut new = if holds { style.effects.holds | bit } else { style.effects.holds & !bit };
+    if decl.property == Property::Contain && !names(&["paint", "strict", "content"]) {
+        new &= !PAINT;
+    }
+    if style.effects.holds != new {
+        style.effects.holds = new;
     }
 }
 
@@ -34,7 +38,10 @@ pub(super) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &P
     }
 }
 
-fn bit(property: &Property) -> u8 {
+/// Paint containment, which also cuts off what lies outside of the box.
+const PAINT: u16 = 256;
+
+fn bit(property: &Property) -> u16 {
     match property {
         Property::Transform => 1,
         Property::Translate => 2,
@@ -43,7 +50,7 @@ fn bit(property: &Property) -> u8 {
         Property::Perspective => 16,
         Property::Filter => 32,
         Property::WillChange => 64,
-        Property::Contain => 128,
+        Property::Contain => 128 | PAINT,
         _ => 0,
     }
 }
@@ -58,7 +65,7 @@ impl ComputedStyle {
 
     /// Whether the content is cut off on all sides, or only left and right.
     pub(crate) fn cuts_off(&self) -> (bool, bool) {
-        let all = self.scrolls() || (self.overflow_x, self.overflow_y) == (OverflowVal::Clip, OverflowVal::Clip);
+        let all = self.scrolls() || self.effects.holds & PAINT != 0 || (self.overflow_x, self.overflow_y) == (OverflowVal::Clip, OverflowVal::Clip);
         (all, !all && self.overflow_x == OverflowVal::Clip)
     }
 

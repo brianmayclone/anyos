@@ -12,6 +12,7 @@ use crate::macros::expand_macros_with_base_dir;
 use crate::mir::MirBody;
 use crate::mir_build::MirBuilder;
 use crate::mir_opt::optimize;
+use crate::codegen::layout::Layouts;
 use crate::mono::monomorphize;
 use crate::parser::Parser;
 use crate::prelude::*;
@@ -181,15 +182,17 @@ pub fn compile(
     }
     crate::cfg::strip_cfg(&mut krate, &cfg_ctx, &interner);
     let global_asm_objects = collect_global_asm_objects(&krate, &interner)?;
-    let (public_interface_source, public_interface) = {
+    let (public_interface_source, mut public_interface, own_items) = {
         let mut interface_lower_ctx = LoweringContext::new(&mut interner);
         let interface_hir = interface_lower_ctx.lower_crate(&krate);
         (
             build_public_interface_source(&interface_hir, &interner),
             build_public_interface(&interface_hir, &interner),
+            interface_hir.items.len(),
         )
     };
-    inject_extern_crate_interfaces(&mut krate, &options.extern_crates, &mut interner, &loader);
+    let imported_instances = inject_extern_crate_interfaces(&mut krate, &options.extern_crates, &mut interner, &loader)?;
+    crate::core_methods::add(&mut krate, options.crate_name.as_deref(), &mut interner);
 
     // 3. Lower to HIR
     let mut lower_ctx = LoweringContext::new(&mut interner);
@@ -207,6 +210,9 @@ pub fn compile(
     let mut checker = TypeChecker::new(&interner, &resolve_result);
     let typeck_result = checker.check_crate(&hir);
     if !typeck_result.errors.is_empty() {
+        // A missing tuple slot can already cause a field lookup error.
+        crate::loader::private_layout::check_uses(&typeck_result, &interner, &[])
+            .map_err(|message| vec![link_diagnostic(message)])?;
         return Err(typeck_result.errors);
     }
 
@@ -221,8 +227,13 @@ pub fn compile(
         &mut interner,
         &hir,
         &resolve_result,
+        matches!(options.emit, EmitKind::Rlib),
+        &imported_instances,
     );
+    let mut mir_bodies = crate::core_methods::remove_unused(mir_bodies, &interner);
 
+    crate::loader::private_layout::check_uses(&typeck_result, &interner, &mir_bodies)
+        .map_err(|message| vec![link_diagnostic(message)])?;
     let call_target_errors = validate_mir_call_targets(&mir_bodies, &interner);
     if !call_target_errors.is_empty() {
         return Err(call_target_errors);
@@ -258,100 +269,13 @@ pub fn compile(
         }
     }
 
-    // 9. Build struct size map: DefId -> stack storage size in bytes
-    //    Uses typeck struct_defs for field types to compute accurate sizes.
-    let struct_sizes = {
-        use crate::codegen::regalloc::ty_size;
-        use crate::hir::{HirItem, HirItemKind, HirVariantFields};
-
-        // First pass: collect field storage as fallback for structs not in typeck
-        let mut map: anyos_std::collections::HashMap<crate::hir::DefId, usize> =
-            anyos_std::collections::HashMap::new();
-        fn collect_struct_counts(
-            items: &[HirItem],
-            map: &mut anyos_std::collections::HashMap<crate::hir::DefId, usize>,
-        ) {
-            for item in items {
-                match &item.kind {
-                    HirItemKind::Struct(s) => {
-                        map.insert(s.def_id, s.fields.len().max(1) * 8);
-                    }
-                    HirItemKind::Enum(e) => {
-                        let max_fields = e
-                            .variants
-                            .iter()
-                            .map(|v| match &v.fields {
-                                HirVariantFields::Unit => 0,
-                                HirVariantFields::Tuple(tys) => tys.len(),
-                                HirVariantFields::Struct(fields) => fields.len(),
-                            })
-                            .max()
-                            .unwrap_or(0);
-                        if max_fields > 0 {
-                            map.insert(e.def_id, (1 + max_fields) * 8);
-                        }
-                    }
-                    HirItemKind::Mod(m) => {
-                        if let Some(sub_items) = &m.items {
-                            collect_struct_counts(sub_items, map);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        collect_struct_counts(&hir.items, &mut map);
-
-        // Second pass: compute accurate storage sizes from field types.
-        for (def_id, fields) in &typeck_result.struct_defs {
-            let total_bytes: i32 = fields.iter().map(|(_, ty)| ty_size(ty, &map)).sum();
-            map.insert(*def_id, total_bytes.max(8) as usize);
-        }
-        map
-    };
-
-    // 9a. Build struct field offset map
-    let field_offsets: regalloc::StructFieldOffsets = {
-        use crate::codegen::regalloc::ty_size;
-        let mut offsets = anyos_std::collections::HashMap::new();
-        for (def_id, fields) in &typeck_result.struct_defs {
-            let mut field_offsets_vec = Vec::new();
-            let mut offset = 0i32;
-            for (_, ty) in fields {
-                field_offsets_vec.push(offset);
-                offset += ty_size(ty, &struct_sizes);
-            }
-            offsets.insert(*def_id, field_offsets_vec);
-        }
-        offsets
-    };
-
-    let field_types: regalloc::StructFieldTypes = typeck_result
-        .struct_defs
-        .iter()
-        .map(|(def_id, fields)| {
-            (
-                *def_id,
-                fields.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-
     // 9b. Collect static data from typeck results
     let static_data: Vec<StaticData> = typeck_result
         .static_defs
         .values()
-        .map(|(name, _ty, val, _is_mut)| {
-            let name_str = interner.resolve(*name).to_string();
-            let bytes = match val {
-                crate::typeck::ConstVal::Int(v) => (*v as i64).to_le_bytes().to_vec(),
-                crate::typeck::ConstVal::Bool(v) => (*v as i64).to_le_bytes().to_vec(),
-                crate::typeck::ConstVal::Char(v) => (*v as i64).to_le_bytes().to_vec(),
-            };
-            StaticData {
-                name: name_str,
-                data: bytes,
-            }
+        .map(|(name, _ty, bytes, _is_mut)| StaticData {
+            name: interner.resolve(*name).to_string(),
+            data: bytes.clone(),
         })
         .collect();
 
@@ -361,9 +285,7 @@ pub fn compile(
             let obj = codegen_to_object_with_statics(
                 &mir_bodies,
                 &interner,
-                &struct_sizes,
-                &field_offsets,
-                &field_types,
+                &typeck_result.layouts,
                 &static_data,
                 &typeck_result.enum_variants,
                 &typeck_result.type_def_to_name,
@@ -374,9 +296,7 @@ pub fn compile(
             let obj = codegen_to_object_with_statics(
                 &mir_bodies,
                 &interner,
-                &struct_sizes,
-                &field_offsets,
-                &field_types,
+                &typeck_result.layouts,
                 &static_data,
                 &typeck_result.enum_variants,
                 &typeck_result.type_def_to_name,
@@ -437,9 +357,7 @@ pub fn compile(
             let obj = codegen_to_object_with_statics(
                 &mir_bodies,
                 &interner,
-                &struct_sizes,
-                &field_offsets,
-                &field_types,
+                &typeck_result.layouts,
                 &static_data,
                 &typeck_result.enum_variants,
                 &typeck_result.type_def_to_name,
@@ -455,6 +373,9 @@ pub fn compile(
                     kind: crate::loader::ExportKind::Function,
                 });
             }
+            public_interface.private_layouts = crate::loader::private_layout::collect(
+                &hir.items[..own_items], &interner, &typeck_result.layouts,
+            );
             let meta = crate::loader::CrateMetadata {
                 name: crate_name.to_string(),
                 version: "0.1.0".to_string(),
@@ -800,16 +721,12 @@ fn link_diagnostic_at(message: String, span: Span) -> Diagnostic {
 fn codegen_to_object(
     bodies: &[MirBody],
     interner: &Interner,
-    struct_sizes: &regalloc::StructSizes,
-    field_offsets: &regalloc::StructFieldOffsets,
-    field_types: &regalloc::StructFieldTypes,
+    layouts: &Layouts,
 ) -> ObjectFile {
     codegen_to_object_with_statics(
         bodies,
         interner,
-        struct_sizes,
-        field_offsets,
-        field_types,
+        layouts,
         &[],
         &anyos_std::collections::HashMap::new(),
         &anyos_std::collections::HashMap::new(),
@@ -825,9 +742,7 @@ pub struct StaticData {
 fn codegen_to_object_with_statics(
     bodies: &[MirBody],
     interner: &Interner,
-    struct_sizes: &regalloc::StructSizes,
-    field_offsets: &regalloc::StructFieldOffsets,
-    field_types: &regalloc::StructFieldTypes,
+    layouts: &Layouts,
     statics: &[StaticData],
     enum_variants: &anyos_std::collections::HashMap<
         crate::hir::DefId,
@@ -839,15 +754,15 @@ fn codegen_to_object_with_statics(
     let mut symbols = Vec::new();
     let mut relocations = Vec::new();
 
+    let own_functions = bodies.iter().map(|body| body.name).collect();
     for body in bodies {
-        let alloc = regalloc::allocate(body, struct_sizes);
-        let (code, relocs) = CodeEmitter::emit_fn(
+        let alloc = regalloc::allocate(body, layouts);
+        let (code, relocs) = CodeEmitter::emit_fn_among(
             body,
             &alloc,
             interner,
-            struct_sizes,
-            field_offsets,
-            field_types,
+            layouts,
+            &own_functions,
         );
 
         let fn_offset = text_data.len() as u64;
@@ -1305,25 +1220,38 @@ fn inject_extern_crate_interfaces(
     extern_crates: &[ExternCrateSpec],
     interner: &mut Interner,
     loader: &dyn crate::loader::FileLoader,
-) {
+) -> Result<HashSet<String>, Vec<Diagnostic>> {
+    let mut instances = HashSet::new();
     for ext in extern_crates {
         let Some(rlib_data) = loader.read_file_bytes(&ext.rlib_path) else {
             continue;
         };
         let Some((_, meta)) = crate::loader::unpack_rlib(&rlib_data) else {
-            continue;
+            return Err(vec![link_diagnostic(format!("invalid metadata for {}, rebuild dependency", ext.name))]);
         };
         if meta.interface_source.trim().is_empty() {
             continue;
         }
 
+        for export in &meta.exports {
+            if export.name.contains("$instance$") {
+                instances.insert(format!("{}::{}", ext.name, export.name));
+            }
+        }
         let interface_source =
             relativize_extern_interface_source(&meta.interface_source, &ext.name);
         let wrapper_src = format!("mod {} {{\n{}\n}}", ext.name, interface_source);
         let mut parser = Parser::new(&wrapper_src, interner);
         let mut iface_krate = parser.parse_crate();
+        if let Some(crate::ast::Item::Mod(module)) = iface_krate.items.first_mut() {
+            if let Some(items) = &mut module.items {
+                crate::loader::private_layout::apply(items, interner, &meta.interface.private_layouts, "")
+                    .map_err(|message| vec![link_diagnostic(message)])?;
+            }
+        }
         krate.items.append(&mut iface_krate.items);
     }
+    Ok(instances)
 }
 
 fn relativize_extern_interface_source(source: &str, crate_name: &str) -> String {
@@ -1392,7 +1320,7 @@ fn build_public_interface(
 ) -> crate::loader::CrateInterface {
     let mut items = Vec::new();
     collect_interface_items(&mut items, &hir.items, interner, 0, false);
-    crate::loader::CrateInterface { items }
+    crate::loader::CrateInterface { items, ..Default::default() }
 }
 
 fn collect_interface_items(

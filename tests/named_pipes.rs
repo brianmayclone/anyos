@@ -5,17 +5,43 @@ extern crate alloc;
 
 mod sync {
     pub mod spinlock {
-        pub struct Spinlock<T>(std::sync::Mutex<T>);
+        use std::ops::{Deref, DerefMut};
+        use std::sync::{Mutex, MutexGuard};
+        use std::thread::{current, ThreadId};
+        pub struct Spinlock<T> {
+            data: Mutex<T>,
+            holder: Mutex<Option<ThreadId>>,
+        }
+        pub struct Guard<'a, T> {
+            data: MutexGuard<'a, T>,
+            holder: &'a Mutex<Option<ThreadId>>,
+        }
         impl<T> Spinlock<T> {
             pub const fn new(data: T) -> Self {
-                Self(std::sync::Mutex::new(data))
+                Self { data: Mutex::new(data), holder: Mutex::new(None) }
             }
-            pub fn lock(&self) -> std::sync::MutexGuard<'_, T> {
-                self.0.lock().unwrap()
+            pub fn lock(&self) -> Guard<'_, T> {
+                let data = self.data.lock().unwrap();
+                *self.holder.lock().unwrap() = Some(current().id());
+                Guard { data, holder: &self.holder }
             }
+            /// Whether the calling thread holds the lock. The tests share it
+            /// and run at the same time, and another one may hold it.
             pub fn is_locked(&self) -> bool {
-                self.0.try_lock().is_err()
+                *self.holder.lock().unwrap() == Some(current().id())
             }
+        }
+        impl<T> Drop for Guard<'_, T> {
+            fn drop(&mut self) {
+                *self.holder.lock().unwrap() = None;
+            }
+        }
+        impl<T> Deref for Guard<'_, T> {
+            type Target = T;
+            fn deref(&self) -> &T { &self.data }
+        }
+        impl<T> DerefMut for Guard<'_, T> {
+            fn deref_mut(&mut self) -> &mut T { &mut self.data }
         }
     }
 }

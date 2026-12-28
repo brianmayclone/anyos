@@ -2,7 +2,7 @@
 
 LXE runs Linux programs on the anyOS kernel, without a virtual machine and
 without a Linux kernel. This page shows how it is built and where to change it.
-To use LXE, read the [README](README.md). LXE is in beta.
+To use LXE, read the [README](README.md). LXE is a release candidate.
 
 ## Purpose and limits
 
@@ -48,6 +48,10 @@ shows the way from the double click to the first instruction. In short: `lxe` or
 kernel maps the program and its dynamic linker, builds the first stack and marks the process as
 `LinuxX86_64` or `LinuxI386`. Children of the process keep this mark.
 
+`lxe` waits for the program and passes on its exit status. Output of the program goes to
+the standard output, messages of `lxe` about problems to the error output, so that a pipe
+gets only what the program prints.
+
 ## How a call travels
 
 1. The program executes `syscall`. 32-bit programs use `int 0x80` and enter through
@@ -66,7 +70,7 @@ kernel maps the program and its dynamic linker, builds the first stack and marks
 | Subject | Files in `kernel/src/syscall/linux` |
 |---|---|
 | Files and folders | `fs.rs`, `io.rs`, `path.rs`, `opath.rs`, `case_names.rs` |
-| `/proc` and parts of `/sys` | `procfs.rs` |
+| `/proc` and parts of `/sys` | `procfs.rs`, `procfs/` |
 | Memory | `memory.rs`, `shared_mmap.rs`, `ipc.rs` |
 | Processes, signals, time | `process.rs`, `scheduling.rs`, `itimer.rs`, `sigwait.rs` |
 | Waiting | `event.rs`, `data_wait.rs`, `futex_pi.rs`, `robust.rs` |
@@ -126,6 +130,10 @@ copies. So LXE evens out the differences to a Linux disk itself.
 - **Windows:** each start of a program gets its own X11 server in `lxegui`. It draws
   the content into an anyOS window. Clipboard, menu bar symbols and scaling are in
   `bin/lxegui/src/x11/`.
+  Only programs of the same user may connect. Containers without root, such as
+  Bubblewrap, Flatpak and Podman, count as the user who started them, whatever number
+  they show inside. A program that runs in a container under a further mapped number
+  may connect only if the window host started it, directly or through other programs.
 - **Sound:** ALSA programs use a plug-in, PulseAudio programs talk to `lxe-sound`.
   Both send 48 kHz stereo to the mixer of anyOS. A recording waits until the user
   agrees.

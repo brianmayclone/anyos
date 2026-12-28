@@ -7,16 +7,6 @@
 //! own `ntdll.dll`. MXE runs macOS programs in a host that uses a subset of
 //! the Linux x86_64 ABI.
 
-/// Android application IDs accepted as a single path component and
-/// runtime argument. Keep the 120-byte component limit of the AXE loader.
-pub(crate) fn valid_android_package(id: &str) -> bool {
-    id.len() <= 120 && id.contains('.') && id.split('.').all(|segment| {
-        let mut bytes = segment.bytes();
-        bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
-            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    })
-}
-
 /// FIFO scheduling band shared by normal applications and the workers
 /// completing synchronous requests on their behalf.
 pub const NORMAL_USER_PRIORITY: u8 = 100;
@@ -31,8 +21,6 @@ pub enum AbiPersonality {
     WindowsI386,
     /// Linux i386 process using the legacy int 0x80 calling convention.
     LinuxI386,
-    /// Restricted Android x86-64 application process.
-    AndroidX86_64,
     /// macOS program inside the MXE host. Linux register convention with an
     /// own list of calls, the native file tree and native file permissions.
     MacX86_64,
@@ -40,7 +28,7 @@ pub enum AbiPersonality {
 
 impl AbiPersonality {
     pub const fn is_linux(self) -> bool {
-        matches!(self, Self::LinuxX86_64 | Self::LinuxI386 | Self::AndroidX86_64 | Self::MacX86_64)
+        matches!(self, Self::LinuxX86_64 | Self::LinuxI386 | Self::MacX86_64)
     }
 
     pub const fn is_windows(self) -> bool {
@@ -63,7 +51,7 @@ impl AbiPersonality {
             AbiPersonality::WindowsX86_64 => 2,
             AbiPersonality::WindowsI386 => 3,
             AbiPersonality::LinuxI386 => 4,
-            AbiPersonality::AndroidX86_64 => 5,
+            // 5 was Android in earlier versions. Do not use it again.
             AbiPersonality::MacX86_64 => 6,
         }
     }
@@ -77,7 +65,6 @@ impl AbiPersonality {
             2 => AbiPersonality::WindowsX86_64,
             3 => AbiPersonality::WindowsI386,
             4 => AbiPersonality::LinuxI386,
-            5 => AbiPersonality::AndroidX86_64,
             6 => AbiPersonality::MacX86_64,
             _ => AbiPersonality::AnyOs,
         }

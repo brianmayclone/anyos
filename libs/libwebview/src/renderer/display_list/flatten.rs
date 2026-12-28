@@ -164,12 +164,11 @@ impl DisplayList {
     }
 
     fn border_radii_for_rect(&self, bx: &LayoutBox, w: i32, h: i32) -> [i32; 4] {
-        [
-            Self::resolve_radius_for_rect(bx.border_top_left_radius, w, h),
-            Self::resolve_radius_for_rect(bx.border_top_right_radius, w, h),
-            Self::resolve_radius_for_rect(bx.border_bottom_right_radius, w, h),
-            Self::resolve_radius_for_rect(bx.border_bottom_left_radius, w, h),
-        ]
+        let radii = [
+            bx.border_top_left_radius, bx.border_top_right_radius,
+            bx.border_bottom_right_radius, bx.border_bottom_left_radius,
+        ];
+        crate::renderer::raster::spans::fit(radii.map(|radius| Self::resolve_radius_for_rect(radius, w, h)), w, h)
     }
 
     /// Commands that touch these rows, in paint order.
@@ -593,10 +592,7 @@ impl DisplayList {
         }
 
         // Per-side borders (litehtml-style: each side can have different width/color/style).
-        let has_per_side = bx.border_top_width > 0
-            || bx.border_right_width > 0
-            || bx.border_bottom_width > 0
-            || bx.border_left_width > 0;
+        let has_per_side = bx.has_border();
         if let Some([x, y, w, h]) = bx.effects.legend.filter(|_| has_per_side) {
             self.rounded_clip_stack.push(RoundedClip {
                 exclude: true,
@@ -634,52 +630,30 @@ impl DisplayList {
             let h = draw_h;
             // Determine border styles from the node style (fallback: Solid).
             let (ts, rs, bs, ls) = self.border_styles_for(bx);
-            // The light falls from the top left on borders with depth.
-            let far = |side| match side {
-                crate::style::BorderStyleVal::Inset => crate::style::BorderStyleVal::Outset,
-                crate::style::BorderStyleVal::Outset => crate::style::BorderStyleVal::Inset,
-                side => side,
-            };
-            let (rs, bs) = (far(rs), far(bs));
             let content_w = (w - left - right).max(0);
             let content_h = (h - top - bottom).max(0);
+            use crate::style::BorderStyleVal as Side;
+            let border = borders::Border {
+                widths,
+                colors: [bx.border_top_color, bx.border_right_color, bx.border_bottom_color, bx.border_left_color],
+                styles: [ts, rs, bs, ls],
+                radii,
+            }.flattened(bx.color);
+            let colors = border.colors;
             let solid_rounded = has_radius
-                && matches!(ts, crate::style::BorderStyleVal::Solid)
-                && matches!(rs, crate::style::BorderStyleVal::Solid)
-                && matches!(bs, crate::style::BorderStyleVal::Solid)
-                && matches!(ls, crate::style::BorderStyleVal::Solid)
-                && bx.border_top_color == bx.border_right_color
-                && bx.border_top_color == bx.border_bottom_color
-                && bx.border_top_color == bx.border_left_color
-                && bx.border_top_color != 0
-                && bx.border_top_color != 0x00000000;
+                && border.styles.iter().all(|style| *style == Side::Solid)
+                && colors.iter().all(|color| *color == colors[0])
+                && colors[0] != 0;
 
             // Square corners show no difference unless two sides of
             // different colours meet there.
-            use crate::style::BorderStyleVal as Side;
-            let colors = [bx.border_top_color, bx.border_right_color, bx.border_bottom_color, bx.border_left_color];
-            let styles = [ts, rs, bs, ls];
-            let dashes: [Option<(i32, i32)>; 4] = core::array::from_fn(|i| match (styles[i], widths[i]) {
-                (Side::Solid | Side::None | Side::Hidden, _) | (_, 0) => Some((0, 0)),
-                (Side::Dashed, width @ 3..) => Some((width * 2, width)),
-                (Side::Dashed, width) => Some((width * 3, width * 2)),
-                (Side::Dotted, width) => Some((width, width)),
-                _ => None,
-            });
             let mitred = (0..4).any(|i| {
                 let next = (i + 1) % 4;
                 widths[i].min(widths[next]) > 0 && widths[i].max(widths[next]) > 1 && colors[i] != colors[next]
             });
             // Sides drawn one by one could come apart when they are enlarged.
-            let whole = has_radius || mitred || !self.transform_stack.is_empty();
-            let sides = (dashes.iter().all(Option::is_some) && (whole || dashes.iter().flatten().any(|dash| dash.0 > 0))).then(|| {
-                DrawKind::BorderSides(alloc::boxed::Box::new(crate::renderer::types::BorderSides {
-                    colors: core::array::from_fn(|i| if matches!(styles[i], Side::None | Side::Hidden) { 0 } else { colors[i] }),
-                    widths,
-                    radii,
-                    dashes: dashes.map(Option::unwrap_or_default),
-                }))
-            });
+            let whole = has_radius || mitred || !self.transform_stack.is_empty()
+                || border.dashes().iter().any(|dash| dash.0 > 0);
 
             if content_w == 0 && content_h == 0 {
                 self.emit_collapsed_border_triangles(abs_x, abs_y, bx, widths, ts, rs, bs, ls);
@@ -690,111 +664,34 @@ impl DisplayList {
                     w,
                     h,
                     DrawKind::RoundedBorder {
-                        color: bx.border_top_color,
+                        color: colors[0],
                         radii,
                         widths,
                     },
                 );
-            } else if let Some(sides) = sides {
-                self.push(abs_x, abs_y, w, h, sides);
+            } else if let Some(strokes) = border.strokes() {
+                for ([top, right, bottom, left], kind) in strokes {
+                    self.push(abs_x + left, abs_y + top, w - left - right, h - top - bottom, kind);
+                }
+            } else if whole {
+                self.push(abs_x, abs_y, w, h, border.sides());
             } else {
-                // Top border
-                if top > 0 && bx.border_top_color != 0 {
-                    self.emit_border_edge(
-                        abs_x,
-                        abs_y,
-                        w,
-                        top,
-                        bx.border_top_color,
-                        ts,
-                        false,
-                    );
-                }
-                // Bottom border
-                if bottom > 0 && bx.border_bottom_color != 0 {
-                    self.emit_border_edge(
-                        abs_x,
-                        abs_y + h - bottom,
-                        w,
-                        bottom,
-                        bx.border_bottom_color,
-                        bs,
-                        false,
-                    );
-                }
-                // Left border
-                if left > 0 && bx.border_left_color != 0 {
-                    let inner_h = (h - top - bottom).max(0);
-                    self.emit_border_edge(
-                        abs_x,
-                        abs_y + top,
-                        left,
-                        inner_h,
-                        bx.border_left_color,
-                        ls,
-                        true,
-                    );
-                }
-                // Right border
-                if right > 0 && bx.border_right_color != 0 {
-                    let inner_h = (h - top - bottom).max(0);
-                    self.emit_border_edge(
-                        abs_x + w - right,
-                        abs_y + top,
-                        right,
-                        inner_h,
-                        bx.border_right_color,
-                        rs,
-                        true,
-                    );
+                let inner_h = (h - top - bottom).max(0);
+                let places = [
+                    (abs_x, abs_y, w, top),
+                    (abs_x + w - right, abs_y + top, right, inner_h),
+                    (abs_x, abs_y + h - bottom, w, bottom),
+                    (abs_x, abs_y + top, left, inner_h),
+                ];
+                for (i, (x, y, w, h)) in places.into_iter().enumerate() {
+                    if w > 0 && h > 0 && colors[i] != 0 && !matches!(border.styles[i], Side::None | Side::Hidden) {
+                        self.push(x, y, w, h, DrawKind::Rect { color: colors[i] });
+                    }
                 }
             }
             if bx.effects.legend.is_some() {
                 self.rounded_clip_stack.pop();
             }
-        } else if bx.border_width > 0 && bx.border_color != 0 && bx.border_color != 0x00000000 {
-            // Fallback: unified border (legacy path)
-            let bw = bx.border_width.max(0);
-            let bh = bx.border_width.max(0);
-            let w = draw_w;
-            let h = draw_h;
-            self.push(
-                abs_x,
-                abs_y,
-                w,
-                bh,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
-            self.push(
-                abs_x,
-                abs_y + h - bh,
-                w,
-                bh,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
-            let inner_h = (h - bh * 2).max(0);
-            self.push(
-                abs_x,
-                abs_y + bh,
-                bw,
-                inner_h,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
-            self.push(
-                abs_x + w - bw,
-                abs_y + bh,
-                bw,
-                inner_h,
-                DrawKind::Rect {
-                    color: bx.border_color,
-                },
-            );
         }
 
         self.list_marker(bx, abs_x, abs_y);
@@ -1134,7 +1031,12 @@ impl DisplayList {
             const FAR: i32 = 1 << 22;
             self.push_clip((abs_x, abs_y - FAR, draw_w, 2 * FAR), Default::default());
         } else if pushed_clip {
-            self.push_clip((abs_x, abs_y, draw_w, draw_h), radii);
+            // The padding box cuts off, with the inner edge of a round border
+            // (CSS Overflow 3, section 3; CSS Backgrounds 3, section 4.3).
+            let area = self.box_area_rect(abs_x, abs_y, bx, BackgroundClipVal::PaddingBox);
+            let area = (area.0, area.1, (area.2 + draw_w - bx.width).max(0), (area.3 + draw_h - bx.height).max(0));
+            let inner = if has_radius { self.background_clip_radii(bx, BackgroundClipVal::PaddingBox, draw_w, draw_h) } else { radii };
+            self.push_clip(area, inner);
         }
 
         let outer_bases = self.clip_bases;

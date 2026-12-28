@@ -4,11 +4,8 @@
 use super::{drivers::Bundle, model::Hardware, t};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
-use libinf::{
-    signature::{Catalog, Crypto},
-    Inf, Match, Setup,
-};
-use libtls::crypto::{bignum::BigUint, rsa, sha1, sha256};
+use libinf::{signature::Catalog, Inf, Match, Setup};
+use libwindrivers::Digests;
 
 #[allow(dead_code)]
 #[path = "../../../drivers/nt/image.rs"]
@@ -23,22 +20,6 @@ const FILE_LIMIT: u32 = 64 << 20;
 const ENTRIES: usize = 20_000;
 type Result<T> = core::result::Result<T, String>;
 
-struct Tls;
-impl Crypto for Tls {
-    fn sha1(data: &[u8]) -> [u8; 20] {
-        sha1::sha1(data)
-    }
-    fn sha256(data: &[u8]) -> [u8; 32] {
-        sha256::sha256(data)
-    }
-    fn rsa(modulus: &[u8], exponent: &[u8], signature: &[u8], hash: &[u8; 32]) -> bool {
-        let key = rsa::RsaPublicKey {
-            n: BigUint::from_be_bytes(modulus),
-            e: BigUint::from_be_bytes(exponent),
-        };
-        rsa::verify_pkcs1_v15(&key, signature, hash, rsa::HashAlgorithm::Sha256)
-    }
-}
 /// What the signature list of a package says about its files
 #[derive(Clone, Copy, PartialEq)]
 pub enum Trust {
@@ -117,11 +98,11 @@ fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
     let bytes = |path: &String| fs::read_to_vec(path).ok();
     let Some(catalog) = locate(files, list)
         .and_then(bytes)
-        .and_then(|b| Catalog::verify::<Tls>(&b))
+        .and_then(|b| Catalog::verify::<Digests>(&b))
     else {
         return Trust::Unknown;
     };
-    let good = |path: &String| bytes(path).is_some_and(|b| catalog.covers::<Tls>(&b));
+    let good = |path: &String| bytes(path).is_some_and(|b| catalog.covers::<Digests>(&b));
     let whole = good(&String::from(inf))
         && setup.needed().all(|name| locate(files, name).is_none_or(good));
     if whole { Trust::Signed } else { Trust::Changed }

@@ -413,6 +413,10 @@ foreach(_module IN LISTS ANYOS_DRIVER_MODULES)
   get_filename_component(_module "${_module}" NAME)
   string(APPEND UEFI_DRIVER_MODULES "${_module}\\;")
 endforeach()
+# From AmdGraphics.cmake, which brings its driver without that list.
+if(_amdgpu_stamp)
+  string(APPEND UEFI_DRIVER_MODULES "amdgpu.mod\\;")
+endif()
 add_custom_command(
   OUTPUT ${UEFI_BOOTLOADER_EFI}
   COMMAND ${CMAKE_COMMAND} -E env "RUSTFLAGS=-Awarnings" "ANYOS_DRIVER_MODULES=${UEFI_DRIVER_MODULES}"
@@ -578,15 +582,11 @@ if(ANYOS_ISO_LXE_BASE)
   set(ISO_LXE "${CMAKE_BINARY_DIR}/iso-lxe.tar")
   set(ISO_LXE_ARGS --iso-lxe "${ISO_LXE}")
   set(LXE_CACHE "${CMAKE_BINARY_DIR}/common-base/packages" CACHE PATH "Verified LXE package cache")
-  if(ANYOS_AXE_RUNTIME)
-    set(ISO_LXE_ANDROID --android "${AXE_TREE}")
-    set(ISO_LXE_ANDROID_STAMP "${AXE_TREE_STAMP}")
-  endif()
   add_custom_command(
     OUTPUT "${ISO_LXE}"
     COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/lxe-base.py fetch --cache "${LXE_CACHE}"
-    COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/lxe-base.py installer --cache "${LXE_CACHE}" --output "${ISO_LXE}" ${ISO_LXE_ANDROID}
-    DEPENDS ${ISO_LXE_ANDROID_STAMP} scripts/lxe-base.py scripts/lxe-bookworm-amd64.lock.json libs/liblxecore/src/config.rs
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/lxe-base.py installer --cache "${LXE_CACHE}" --output "${ISO_LXE}"
+    DEPENDS scripts/lxe-base.py scripts/lxe-bookworm-amd64.lock.json libs/liblxecore/src/config.rs
     VERBATIM)
 endif()
 

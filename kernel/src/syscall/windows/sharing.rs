@@ -196,6 +196,11 @@ fn meeting(access: u32, share: u32, others: impl Iterator<Item = (u32, u32, bool
 const PATIENCE_MS: u32 = 5000;
 const PATIENCE_HOLDING_MS: u32 = 200;
 
+/// Whether a request names only sharing modes that exist.
+pub(super) fn valid(share: u32) -> bool {
+    share & !ALL == 0
+}
+
 impl Reservation {
     /// An open that fails has never existed for others. So a request that
     /// meets one without a handle waits until that one is decided.
@@ -218,7 +223,7 @@ impl Reservation {
 
     /// None if only undecided requests are in the way.
     fn try_acquire(path: &str, desired: u64, share: u32) -> Result<Option<Self>, u32> {
-        if share & !ALL != 0 {
+        if !valid(share) {
             return Err(STATUS_INVALID_PARAMETER);
         }
         let mut access = 0;

@@ -73,6 +73,20 @@ impl Owner {
             session,
         })
     }
+
+    /// The program of a visit, during which nobody is signed in.
+    #[cfg(feature = "kept-drivers")]
+    fn visit() -> Option<Self> {
+        let there = users::driver_visit::is_current()
+            && scheduler::current_system_image() == DRIVER_ASSISTANCE
+            && sys_desktop_session(0) == 0;
+        there.then_some(Self {
+            tid: scheduler::current_tid(),
+            address_space: scheduler::current_thread_page_directory()?.as_u64(),
+            uid: scheduler::current_thread_uid(),
+            session: 0,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -85,6 +99,8 @@ struct Request {
     since: u64,
     failures: u8,
     subject: Subject,
+    /// What the subject has no room for. Nobody sees it, and it has to match.
+    about: [u8; 32],
 }
 
 impl Request {
@@ -325,21 +341,75 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
     if op != 1 {
         return DENIED;
     }
+    enqueue(&mut q, owner, arg, image, subject, [0; 32])
+}
+
+fn enqueue(q: &mut Queue, owner: Owner, action: u32, image: u32, subject: Subject, about: [u8; 32]) -> u32 {
     let Some(i) = q.slots.iter().position(Option::is_none) else {
         return BUSY;
     };
     q.sequence = q.sequence.wrapping_add(1).max(1);
     q.slots[i] = Some(Request {
         owner,
-        action: arg,
+        action,
         image,
         id: q.sequence,
         state: WAIT,
-        since: now,
+        since: monotonic_ms(),
         failures: 0,
         subject,
+        about,
     });
     WAIT
+}
+
+/// The program of a visit asks an administrator whether the drivers in
+/// `question` may stay. It cannot use the system call above, and the kernel
+/// writes the question. The first call asks, later ones tell how it stands.
+/// `about` stands for the files, so that none is exchanged after the answer.
+#[cfg(feature = "kept-drivers")]
+pub(crate) fn keep_drivers(question: &str, about: [u8; 32]) -> u32 {
+    let Some(owner) = Owner::visit() else { return DENIED };
+    let mut subject: Subject = [0; 64];
+    match subject.get_mut(..question.len()) {
+        Some(place) if (1..64).contains(&question.len()) => place.copy_from_slice(question.as_bytes()),
+        _ => return DENIED,
+    }
+    let now = monotonic_ms();
+    let mut q = QUEUE.lock();
+    for slot in &mut q.slots {
+        let Some(r) = slot else { continue };
+        if r.owner != owner {
+            continue;
+        }
+        let state = r.state;
+        // Another question, or an answer that is too old
+        if r.subject != subject || r.about != about || !r.live(0, now) {
+            *slot = None;
+        } else {
+            if state == DENIED {
+                *slot = None;
+            }
+            return state;
+        }
+    }
+    enqueue(&mut q, owner, INSTALL_DRIVER, DRIVER_ASSISTANCE, subject, about)
+}
+
+/// Whether an administrator has agreed to exactly this. Good for one time.
+#[cfg(feature = "kept-drivers")]
+pub(crate) fn drivers_may_stay(question: &str, about: &[u8; 32]) -> bool {
+    let Some(owner) = Owner::visit() else { return false };
+    let now = monotonic_ms();
+    let mut allowed = false;
+    for slot in &mut QUEUE.lock().slots {
+        if let Some(r) = slot.filter(|r| r.owner == owner) {
+            let same = r.subject.split(|&b| b == 0).next() == Some(question.as_bytes()) && r.about == *about;
+            allowed |= r.action == INSTALL_DRIVER && r.state == ALLOWED && same && r.live(0, now);
+            *slot = None;
+        }
+    }
+    allowed
 }
 
 fn dialog(op: u32, id: u32, ptr: u64) -> u32 {

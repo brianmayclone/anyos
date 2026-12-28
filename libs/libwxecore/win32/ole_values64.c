@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // PE32+: hash values, colors and pictures of OLE Automation.
 #include "calls64.h"
+u32 GetCurrentProcessId(void);
 
 // The value only has to be equal for names that differ in case. Bits 16 to
 // 23 tell the kind of system, as documented for LHashValOfNameSys.
@@ -28,3 +29,5 @@ EXPORT u32 OleLoadPictureFile(const void *name, void **out) {
     *out = NULL;
     return 0x800a01e1; // CTL_E_INVALIDPICTURE
 }
+// Names this process for as long as it runs.
+EXPORT u32 CoGetCurrentProcess(void) { return GetCurrentProcessId(); }

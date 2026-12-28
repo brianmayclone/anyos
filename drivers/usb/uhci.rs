@@ -4,11 +4,14 @@
 //! Frame list (1024 entries) provides 1ms scheduling granularity.
 //! QH/TD structures in DMA memory, reached through the physical map.
 
+mod control;
 mod hci;
 mod interrupt;
 pub(crate) use hci::Pipes;
 
+use super::ohci::wait;
 use super::roots::{self, Hosts, Sockets};
+use super::silence::{retire, silence};
 use super::*;
 use crate::arch::x86::pit::delay_ms;
 use crate::arch::x86::port::{inl, inw, outl, outw};
@@ -82,6 +85,9 @@ struct UhciQh {
 #[derive(Clone, Copy)]
 struct UhciController {
     io_base: u16,
+    bdf: [u8; 3],
+    /// It did not let go of a transfer and was switched off.
+    broken: bool,
     frame_list_phys: u64,
     qh_phys: u64,
     td_pool_phys: u64,
@@ -90,6 +96,43 @@ struct UhciController {
 }
 
 static HOSTS: Hosts<Mutex<UhciController>> = Hosts::new();
+
+impl UhciController {
+    /// Take the transfer out. True if it was out already.
+    fn park(&self) -> bool {
+        unsafe {
+            let link = &raw mut (*crate::memory::physmap::ptr::<UhciQh>(self.qh_phys)).element_link;
+            let before = core::ptr::read_volatile(link);
+            core::ptr::write_volatile(link, LP_TERMINATE);
+            before == LP_TERMINATE
+        }
+    }
+    /// Give up a transfer that has not ended. Its buffer goes back to the
+    /// caller, so the controller must be done with it.
+    fn give_up(&mut self) {
+        let io = self.io_base;
+        let frame = || {
+            let now = reg_read16(io, REG_FRNUM);
+            wait(10, || reg_read16(io, REG_FRNUM) != now)
+        };
+        if retire(|| self.park(), frame) {
+            return;
+        }
+        self.broken = true;
+        let how = silence(
+            || {
+                reg_write16(io, REG_USBCMD, 0);
+                wait(20, || reg_read16(io, REG_USBSTS) & STS_HALTED != 0)
+            },
+            || {
+                reg_write16(io, REG_USBCMD, CMD_HCRESET);
+                wait(20, || reg_read16(io, REG_USBCMD) & CMD_HCRESET == 0)
+            },
+            || cut_off(self.bdf),
+        );
+        crate::serial_println!("  UHCI: the controller no longer answers, {:?}", how);
+    }
+}
 
 /// The poll thread is the sole owner of these asynchronous queues.
 pub(crate) fn bluetooth_pipes(address: u8) -> Option<Pipes> {
@@ -133,7 +176,7 @@ fn make_token(pid: u8, dev_addr: u8, endpoint: u8, toggle: u8, max_len: u16) -> 
 
 /// Execute a control transfer. Returns number of bytes received in `data_buf`.
 fn control_transfer(
-    ctrl: &UhciController,
+    ctrl: &mut UhciController,
     dev_addr: u8,
     speed: UsbSpeed,
     setup: &SetupPacket,
@@ -141,6 +184,9 @@ fn control_transfer(
     data_len: u16,
     max_packet: u16,
 ) -> Result<usize, &'static str> {
+    if ctrl.broken {
+        return Err("UHCI offline");
+    }
     let td_base = ctrl.td_pool_phys;
     let data_buf = ctrl.data_buf_phys;
 
@@ -234,7 +280,6 @@ fn control_transfer(
         (*td).token = make_token(status_pid, dev_addr, 0, 1, 0); // zero-length status
         (*td).buffer_ptr = 0;
     }
-    td_count += 1;
 
     // Point QH to first TD
     unsafe {
@@ -245,27 +290,44 @@ fn control_transfer(
     // Wait for completion (poll status TD)
     let timeout = 500u32; // ms
     let start = crate::arch::x86::pit::get_ticks();
+    let status_of = |td: u64| unsafe {
+        core::ptr::read_volatile(&raw const (*crate::memory::physmap::ptr::<UhciTd>(td)).ctrl_status)
+    };
+    let mut total = None;
 
     loop {
-        let status_ctrl = unsafe {
-            let td = crate::memory::physmap::ptr::<UhciTd>(status_td);
-            core::ptr::read_volatile(&(*td).ctrl_status)
-        };
-
-        if status_ctrl & TD_ACTIVE == 0 {
+        if total.is_none() {
+            let sizes = (0..data_len).step_by(max_packet.into()).map(|at| (data_len - at).min(max_packet));
+            let data = sizes.zip(1..).map(|(size, i)| (status_of(td_base + i * 32), size));
+            match control::stage(status_of(setup_td), data) {
+                control::Stage::Busy => {}
+                control::Stage::Failed => {
+                    ctrl.park();
+                    return Err("USB transfer error");
+                }
+                control::Stage::Whole(n) => total = Some(n),
+                control::Stage::Short(n) => {
+                    // The queue stands still, so it may be moved on.
+                    unsafe {
+                        let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
+                        core::ptr::write_volatile(&raw mut (*qh).element_link, status_td as u32);
+                    }
+                    total = Some(n);
+                }
+            }
+        }
+        let status_ctrl = status_of(status_td);
+        if total.is_some() && status_ctrl & TD_ACTIVE == 0 {
             // Check for errors
-            if status_ctrl & TD_ERR_MASK != 0 {
+            if status_ctrl & TD_ERR_MASK & !TD_NAK != 0 {
+                ctrl.park();
                 return Err("USB transfer error");
             }
             break;
         }
 
         if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
-            // Deactivate
-            unsafe {
-                let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
-                (*qh).element_link = LP_TERMINATE;
-            }
+            ctrl.give_up();
             return Err("USB transfer timeout");
         }
 
@@ -278,19 +340,7 @@ fn control_transfer(
         (*qh).element_link = LP_TERMINATE;
     }
 
-    // Calculate actual bytes transferred from data TDs
-    let mut total = 0usize;
-    for i in 1..td_count.saturating_sub(1) {
-        let td_phys = td_base + (i as u64) * 32;
-        let ctrl_status = unsafe {
-            let td = crate::memory::physmap::ptr::<UhciTd>(td_phys);
-            core::ptr::read_volatile(&(*td).ctrl_status)
-        };
-        let actual = ((ctrl_status + 1) & 0x7FF) as usize;
-        total += actual;
-    }
-
-    Ok(total)
+    Ok(total.unwrap_or(0))
 }
 
 /// Read data from data buffer after a control transfer.
@@ -312,7 +362,7 @@ fn read_transfer_data(ctrl: &UhciController, buf: &mut [u8], len: usize) {
 /// `len`: number of bytes to transfer
 /// Returns number of bytes actually transferred.
 fn bulk_transfer_inner(
-    ctrl: &UhciController,
+    ctrl: &mut UhciController,
     dev_addr: u8,
     endpoint: u8,
     max_packet: u16,
@@ -322,6 +372,9 @@ fn bulk_transfer_inner(
 ) -> Result<usize, &'static str> {
     if len == 0 {
         return Ok(0);
+    }
+    if ctrl.broken {
+        return Err("UHCI offline");
     }
     let max_pkt = (max_packet as usize).max(1);
 
@@ -414,10 +467,7 @@ fn bulk_transfer_inner(
         }
 
         if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
-            unsafe {
-                let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
-                (*qh).element_link = LP_TERMINATE;
-            }
+            ctrl.give_up();
             return Err("USB bulk transfer timeout");
         }
 
@@ -462,8 +512,8 @@ pub fn bulk_transfer(
     len: usize,
 ) -> Result<usize, &'static str> {
     let host = HOSTS.of(dev_addr).ok_or("UHCI not initialized")?;
-    let ctrl = host.lock();
-    bulk_transfer_inner(&ctrl, dev_addr, endpoint, max_packet, toggle, data_phys, len)
+    let mut ctrl = host.lock();
+    bulk_transfer_inner(&mut ctrl, dev_addr, endpoint, max_packet, toggle, data_phys, len)
 }
 
 fn reset_port(io_base: u16, port_reg: u16) -> bool {
@@ -494,7 +544,15 @@ fn reset_port(io_base: u16, port_reg: u16) -> bool {
 
 impl Sockets for Mutex<UhciController> {
     fn look(&self, port: u8) -> Option<(bool, bool)> {
-        let (io_base, register) = (self.lock().io_base, REG_PORTSC1 + 2 * u16::from(port));
+        let (io_base, broken) = {
+            let h = self.lock();
+            (h.io_base, h.broken)
+        };
+        if broken {
+            // Its devices are gone.
+            return Some((false, false));
+        }
+        let register = REG_PORTSC1 + 2 * u16::from(port);
         let status = reg_read16(io_base, register);
         if status & (PORT_CSC | PORT_PEC) != 0 {
             reg_write16(io_base, register, status);
@@ -508,6 +566,11 @@ impl Sockets for Mutex<UhciController> {
         }
         let low = reg_read16(io_base, register) & PORT_LSDA != 0;
         Some(if low { UsbSpeed::Low } else { UsbSpeed::Full })
+    }
+    fn disable(&self, port: u8) {
+        let (io_base, register) = (self.lock().io_base, REG_PORTSC1 + 2 * u16::from(port));
+        let status = reg_read16(io_base, register);
+        reg_write16(io_base, register, status & !(PORT_PE | PORT_CSC | PORT_PEC));
     }
 }
 
@@ -651,6 +714,8 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     let ctrl = UhciController {
         io_base,
+        bdf: [pci.bus, pci.device, pci.function],
+        broken: false,
         frame_list_phys,
         qh_phys,
         td_pool_phys,
@@ -685,6 +750,9 @@ pub fn interrupt_in_transfer(
 ) -> Result<usize, &'static str> {
     let host = HOSTS.of(dev_addr).ok_or("UHCI not initialized")?;
     let Some(mut ctrl) = host.try_lock() else { return Ok(0) };
+    if ctrl.broken {
+        return Err("UHCI offline");
+    }
     let now = crate::arch::x86::pit::get_ticks();
     let low = speed == UsbSpeed::Low;
     ctrl.interrupt.poll(now, dev_addr, low, endpoint, max_packet, toggle, buf_out)
@@ -701,8 +769,8 @@ pub fn hid_control_transfer(
     max_packet: u16,
 ) -> Result<alloc::vec::Vec<u8>, &'static str> {
     let host = HOSTS.of(dev_addr).ok_or("UHCI not initialized")?;
-    let ctrl = host.lock();
-    let bytes = control_transfer(&ctrl, dev_addr, speed, setup, data_in, data_len, max_packet)?;
+    let mut ctrl = host.lock();
+    let bytes = control_transfer(&mut ctrl, dev_addr, speed, setup, data_in, data_len, max_packet)?;
     if data_in && bytes > 0 {
         let mut buf = alloc::vec![0u8; bytes];
         read_transfer_data(&ctrl, &mut buf, bytes);

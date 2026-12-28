@@ -26,9 +26,9 @@ pub(super) enum Origin {
     Shipped,
     /// Installed by the owner of this computer
     Own,
-    /// Tried for one device during a visit
-    #[cfg(feature = "visit-drivers")]
-    Visit,
+    /// Signed by the developer for one device, during a visit or to stay after it
+    #[cfg(feature = "signed-drivers")]
+    Signed,
 }
 
 /// Ways in which the kernel can still call a module.
@@ -173,13 +173,13 @@ fn master((bus, device, function): (u8, u8, u8)) -> bool {
 fn masters_left(module: &Loaded) -> usize {
     // Each of these has one device, which was switched off before. The others
     // may go on meanwhile.
-    #[cfg(feature = "visit-drivers")]
-    if module.origin == Origin::Visit {
-        return super::trying::device_of(&module.name).is_some_and(master) as usize;
+    #[cfg(feature = "signed-drivers")]
+    if module.origin == Origin::Signed {
+        return super::signed::device_of(&module.name).is_some_and(master) as usize;
     }
-    #[cfg(feature = "visit-drivers")]
-    let other = |at: &(u8, u8, u8)| super::trying::holds(*at);
-    #[cfg(not(feature = "visit-drivers"))]
+    #[cfg(feature = "signed-drivers")]
+    let other = |at: &(u8, u8, u8)| super::signed::holds(*at);
+    #[cfg(not(feature = "signed-drivers"))]
     let other = |_: &(u8, u8, u8)| false;
     masters().iter().filter(|at| !module.before.masters.contains(at) && !other(at)).count()
 }
@@ -245,7 +245,7 @@ pub(super) fn wait_started(name: &str) {
 }
 
 /// The drivers of anyOS choose their devices first, also those that take long.
-fn settle() {
+pub(super) fn settle() {
     for _ in 0..600 {
         if !LOADED.lock().iter().any(|m| m.origin == Origin::Shipped && m.state() == State::Starting) {
             return;
@@ -280,7 +280,7 @@ pub(super) fn occupied(device: &pci::PciDevice) -> bool {
 }
 
 /// The module whose code is at this address.
-#[cfg(feature = "visit-drivers")]
+#[cfg(feature = "signed-drivers")]
 pub(super) fn name_at(address: u64) -> Option<String> {
     LOADED.lock().iter().find(|m| m.range().contains(&address)).map(|m| m.name.clone())
 }
@@ -288,6 +288,17 @@ pub(super) fn name_at(address: u64) -> Option<String> {
 /// Start a driver of the owner, which was checked before.
 pub(super) fn start_own(name: &str, file: &[u8]) {
     link_and_start(name, file, Origin::Own);
+}
+/// Start one that stays after a visit. It was checked before, and may have been
+/// built for another version of anyOS.
+#[cfg(feature = "kept-drivers")]
+pub(super) fn start_kept(name: &str, file: &[u8]) {
+    match super::link(file, Origin::Signed, |_| Ok(())) {
+        Ok(image) => start(name, image, Origin::Signed),
+        Err(why) => {
+            reject(name, EINVAL, &why);
+        }
+    }
 }
 /// State and details, also where loading is closed.
 pub(super) fn outcome(name: &str) -> Option<(&'static str, String)> {

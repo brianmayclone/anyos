@@ -30,7 +30,7 @@ class Store:
         guest.enter("app store")
         guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
         time.sleep(1)
-        guest.key("ret")
+        guest.allow()
         guest.wait(rb"first_present tid=.*size=964x\d+")
         time.sleep(2)
         guest.screenshot("store")
@@ -39,7 +39,7 @@ class Store:
         time.sleep(2)
         guest.screenshot("catalog")
 
-    def install(self, search):
+    def install(self, search, package):
         """Install the first hit. Returns the log since the click."""
         guest = self.guest
         self.click(*SEARCH)
@@ -55,7 +55,9 @@ class Store:
         guest.screenshot("pressed")
         log = guest.wait(rb"AXE-PROGRESS [0-9]+ Receiving package data", 90)
         guest.screenshot("install")
-        log += guest.wait(CATALOG, 240)
+        # Updating one catalog row does not print the full catalog again.
+        published = rb"AXE_FINDER_PUBLISHED " + re.escape(package.encode()) + rb"\r?\n"
+        log += guest.wait(published, 240)
         time.sleep(2)
         guest.screenshot("installed")
         return log
@@ -68,7 +70,7 @@ class Store:
         if not re.search(rb"AXE_WINDOW_READY", log):
             time.sleep(1.5)
             guest.screenshot("permission")
-            guest.key("ret")
+            guest.allow()
             log += guest.wait(rb"AXE_WINDOW_READY", seconds)
         return log
 

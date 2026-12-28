@@ -258,6 +258,27 @@
     "evidence": []
   },
   {
+    "id": "d3401-pm9a1-0.5.7515",
+    "device": "Samsung PM9A1 NVMe SSD",
+    "kind": "storage",
+    "bus": "pci",
+    "hwid": "144D:A80A",
+    "driver": "storage.nvme",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "passthrough",
+    "date": "2026-12-28",
+    "version": "0.5.7515",
+    "commit": "f081428e1669287270b4c6ba73b9270deffa0e84",
+    "results": {
+      "storage": "works"
+    },
+    "notes": "192 MiB written, read back and compared, and found again without a fault after the whole computer had been started anew. Speed, long use and sleep were not tested.",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
     "id": "d3401-i219-0.5.7385",
     "device": "Intel I219-LM",
     "kind": "network",
@@ -336,6 +357,25 @@
     ]
   },
   {
+    "id": "d3401-boot-0.5.7796",
+    "device": "Fujitsu D3401-H1, Core i7-6700",
+    "kind": "computer",
+    "bus": "",
+    "hwid": "",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "boot": "works"
+    },
+    "notes": "Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. In each, 1 GB from the network arrived with the right checksum. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: Terminal, Device Manager, moving a window, and on a copy nobody had signed in to before, the first sign-in with all pages of the introduction. The pictures it saved are right, at 640x480, but the page for the time zone is cut off at the bottom. The Device Manager lists 28 devices, one of them without a driver, the temperature sensor. The Management Engine is no longer offered a driver. Not tried: a real monitor, a real keyboard and mouse, SATA disks, UEFI, the installer on this computer.",
+    "evidence": []
+  },
+  {
     "id": "d3401-boot-0.5.7570",
     "device": "Fujitsu D3401-H1, Core i7-6700",
     "kind": "computer",
@@ -351,7 +391,7 @@
     "results": {
       "boot": "works"
     },
-    "notes": "Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. No screen was connected, so the desktop was not seen.",
+    "notes": "Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: signing in, Terminal, Device Manager, moving a window. The pictures it saved are right, at 640x480. The Device Manager lists 28 devices, three of them without a driver. Not tried: a real monitor, a real keyboard and mouse, the installer on this computer.",
     "evidence": []
   },
   {
@@ -390,7 +430,112 @@
       "2d": "works",
       "3d": "partly"
     },
-    "notes": "With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. No monitor was connected, so nobody saw the picture.",
+    "notes": "With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. In one more start a test program signed in over VNC on the computer itself. The desktop is right at 1920x1080 in the pictures it saved, copied by the card. No monitor was connected, so nothing is known about a real screen.",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
+    "id": "d3401-a12f-0.5.7515",
+    "device": "Intel 100 Series USB 3.0 controller",
+    "kind": "usb",
+    "bus": "pci",
+    "hwid": "8086:A12F",
+    "driver": "usb.xhci",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "passthrough",
+    "date": "2026-12-28",
+    "version": "0.5.7515",
+    "commit": "f081428e1669287270b4c6ba73b9270deffa0e84",
+    "results": {
+      "start": "works"
+    },
+    "notes": "The controller was taken over from the firmware and started, three times in a row. No USB device was attached, so nothing is known about devices.",
+    "evidence": [
+      "tests/lab/platform.py"
+    ]
+  },
+  {
+    "id": "d3401-i219-0.5.7543",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "passthrough",
+    "date": "2026-12-28",
+    "version": "0.5.7543",
+    "commit": "6552ecfa63f1261ce98be45e144421e710209c00",
+    "results": {
+      "network": "works"
+    },
+    "notes": "A file of 7 MB arrived complete, on a network that consists of a single address. It took 6 seconds, about 1.2 MB/s, while the detailed log was written to the serial port of the virtual machine. The reason for the low speed is not proven. Started on the computer itself, 0.5.7497 loaded much faster.",
+    "evidence": [
+      "tests/lab/platform.py"
+    ]
+  },
+  {
+    "id": "d3401-a12f-0.5.7796",
+    "device": "Intel 100 Series USB 3.0 controller",
+    "kind": "usb",
+    "bus": "pci",
+    "hwid": "8086:A12F",
+    "driver": "usb.xhci",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "start": "works"
+    },
+    "notes": "The detailed boot log shows the BIOS handoff, reset and start of the 22-port controller. No USB device was attached. Device transfers and sleep remain untested (#1966).",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
+    "id": "d3401-i219-0.5.7796",
+    "device": "Intel I219-LM",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:15B7",
+    "driver": "net.i219",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "network": "works"
+    },
+    "notes": "A 1 GB download matched its checksum on all three starts, including a cold start. One run included ten idle minutes. Long use and suspend remain untested (#1966).",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
+    "id": "d3401-a131-0.5.7796",
+    "device": "Intel 100 Series temperature sensor",
+    "kind": "other",
+    "bus": "pci",
+    "hwid": "8086:A131",
+    "driver": "",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "direct",
+    "date": "2026-12-28",
+    "version": "0.5.7796",
+    "commit": "9472206718fef16f759ddf5622d1127afe42ab98",
+    "results": {
+      "start": "no driver"
+    },
+    "notes": "PCI discovery found this temperature sensor. Device Manager showed no driver on the physical machine over VNC. No temperature reading was tested (#1966).",
     "evidence": [
       "docs/hardware-lab.md"
     ]

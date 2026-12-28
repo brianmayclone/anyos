@@ -33,9 +33,7 @@ mod zlib_codec;
 pub use assert::{module as assert_module, strict_module as assert_strict_module};
 pub use buffer::module as buffer_module;
 pub use child_process::module as child_process_module;
-pub use commonjs::{
-    module_object as commonjs_module, require as node_require, resolve as node_require_resolve,
-};
+pub use commonjs::module_object as commonjs_module;
 pub use confd::module as confd_module;
 pub use constants::module as constants_module;
 pub use crypto::module as crypto_module;

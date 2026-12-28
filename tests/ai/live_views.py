@@ -49,7 +49,7 @@ def main():
                 ids = re.findall(rb"\[permdialog\] app_id='([^']+)'", block)
                 check(ids == [b"com.anyos." + expected], "unexpected permission prompt")
                 time.sleep(.5)
-                guest.key("ret")
+                guest.allow()
                 block += guest.wait(marker + b"|" + finished, 20)
             check(marker in block, f"missing {tool.decode()} in {guest.log}")
             output.extend(block)

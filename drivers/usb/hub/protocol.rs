@@ -40,10 +40,32 @@ pub(super) fn downstream(speed: UsbSpeed, status: u16) -> Option<UsbSpeed> {
     }
 }
 
+/// Packet size of the control endpoint, from the first bytes of the device
+/// descriptor. None if this speed does not allow it.
+pub(super) fn packet_size(speed: UsbSpeed, descriptor: &[u8]) -> Option<u16> {
+    if descriptor.len() < 8 || descriptor[1] != 1 {
+        return None;
+    }
+    match (speed, descriptor[7]) {
+        (UsbSpeed::High, 64) | (UsbSpeed::Low, 8) | (UsbSpeed::Full, 8 | 16 | 32 | 64) => Some(descriptor[7].into()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use UsbSpeed::*;
+
+    #[test]
+    fn the_packet_size_has_to_fit_the_speed() {
+        let named = |speed, size| packet_size(speed, &[18, 1, 0, 2, 0, 0, 0, size]);
+        assert_eq!([8, 16, 32, 64].map(|n| named(Full, n)), [Some(8), Some(16), Some(32), Some(64)]);
+        assert_eq!((named(High, 64), named(Low, 8)), (Some(64), Some(8)));
+        assert_eq!((named(High, 8), named(Low, 64), named(Full, 9), named(Full, 0)), (None, None, None, None));
+        assert_eq!(packet_size(Full, &[18, 1, 0, 2, 0, 0, 0]), None);
+        assert_eq!(packet_size(Full, &[9, 2, 0, 2, 0, 0, 0, 8]), None);
+    }
 
     #[test]
     fn companion_ports_use_distinct_descriptors_and_speed_bits() {

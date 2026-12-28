@@ -33,6 +33,8 @@ pub(crate) mod message {
     pub const CLIPBOARD: u32 = 5;
     pub const IME: u32 = 6;
     pub const FAILED: u32 = 8;
+    /// The text of FAILED when only the web view was missing.
+    pub const NO_WEB_VIEW: &str = "no web view";
     pub const ICON: u32 = 9;
     pub const SHAPE: u32 = 10;
     pub const BUFFER: u32 = 11;

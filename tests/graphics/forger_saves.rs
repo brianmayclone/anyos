@@ -3,6 +3,9 @@
 #![allow(dead_code)]
 extern crate alloc;
 extern crate self as anyos_std;
+extern crate self as libforger;
+#[path = "../../libs/libforger/src/snapshot.rs"]
+mod snapshot;
 #[path = "../../libs/libforger/src/tokamak.rs"]
 mod tokamak;
 #[path = "../../libs/libforger/src/reactor.rs"]
@@ -155,6 +158,10 @@ fn everything_comes_back_and_nothing_is_lost_by_saving_again() {
     let (mut snapshot, mut sim) = awake(&summary.id);
     let at = [4, 80, 4];
     sim.world.modifications.insert((4, 80, 4), block::BRICK);
+    for (y, id, amount) in [(81, block::WATER, 0.75), (82, block::AIR, 0.25)] {
+        sim.world.set_block(4, y, 4, id);
+        sim.world.catch_rain([4, y, 4], amount);
+    }
     // An animal that belongs to somebody, and one that is wild.
     let sheep = sim.life.add(Species::Woolly, [6.5, 80.0, 6.5]);
     (sheep.farm.kept, sheep.farm.full, sheep.health) = (true, 77.0, 5.0);
@@ -182,6 +189,8 @@ fn everything_comes_back_and_nothing_is_lost_by_saving_again() {
 
     let (mut again, sim) = awake(&summary.id);
     assert_eq!(sim.world.modifications.get(&(4, 80, 4)), Some(&block::BRICK));
+    assert_eq!(sim.world.rain.stored[&[4, 81, 4]], 0.75);
+    assert_eq!(sim.world.rain.stored[&[4, 82, 4]], 0.25);
     let kept: Vec<_> = sim.life.creatures.iter().filter(|c| c.farm.kept).collect();
     assert_eq!(kept.iter().map(|c| (c.species, c.farm.full, c.health)).collect::<Vec<_>>(), [(Species::Woolly, 77.0, 5.0)]);
     assert_eq!((sim.science.research.deeds[0], sim.science.made), (7, 0b1010));
@@ -259,5 +268,40 @@ fn old_worlds_still_open() {
         assert_eq!((sim.world.modifications.len(), sim.rails.trains.len()), (old.modifications.len(), old.trains.len()));
         snapshot.keep(&sim);
         assert_eq!(snapshot.animals.len(), old.animals.len());
+    }
+}
+
+#[test]
+fn older_worlds_keep_the_first_original_and_upgrade_on_save() {
+    let path = save::world_file_path("old");
+    let backup = save::original_path("old", 1);
+    let old = br#"{"seed":71,"modifications":[{"x":-3,"y":68,"z":2,"id":1}]}"#;
+    fs::write_bytes(&path, old).unwrap();
+    let world = load_world("old").unwrap();
+    assert_eq!(world.summary.name, "old");
+    assert_eq!((world.summary.seed, world.summary.land), (71, 0));
+    assert_eq!(world.player.hour, 8.5);
+    assert_eq!(world.modifications[&(-3, 68, 2)], 1);
+    assert_eq!(text("old").as_bytes(), old);
+    assert_eq!(fs::read_to_string(&backup).unwrap().as_bytes(), old);
+
+    fs::write_bytes(&path, br#"{"format":1,"seed":72}"#).unwrap();
+    assert_eq!(load_world("old").unwrap().summary.seed, 72);
+    assert!(save_world_snapshot(&world));
+    let saved = json::Value::parse(&text("old")).unwrap();
+    assert_eq!(saved["format"].as_u64(), Some(2));
+    assert_eq!(saved["blocks"].as_str(), Some("-3,68,2,1;"));
+    assert_eq!(load_world("old").unwrap().modifications, world.modifications);
+    assert_eq!(fs::read_to_string(&backup).unwrap().as_bytes(), old);
+}
+
+#[test]
+fn damaged_and_future_worlds_are_left_alone() {
+    let path = save::world_file_path("unknown");
+    for input in [r#"{"seed":"#, r#"{"format":3,"seed":42}"#] {
+        fs::write_bytes(&path, input.as_bytes()).unwrap();
+        assert!(load_world("unknown").is_none());
+        assert_eq!(text("unknown"), input);
+        assert!(fs::read_to_string(&save::original_path("unknown", 1)).is_err());
     }
 }

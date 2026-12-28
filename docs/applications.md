@@ -299,6 +299,11 @@ Previews installed system fonts:
 | Category | Games |
 | Capabilities | all |
 
+The native anyOS app is version 1.0. For Windows, Linux, macOS and the
+browser, download [Forger 0.5.21](https://github.com/brianmayclone/forger/releases/tag/v0.5.21).
+The release also includes dedicated servers. In multiplayer, update the
+host or server so rain fills newly dug trenches for all players.
+
 An endless land with villages, weather and seasons, drawn through libgl
 (OpenGL ES 2.0) on a graphics card or on the processor.
 - An introduction shows somebody new how to look, walk, dig and build, one step at
@@ -465,7 +470,20 @@ for notes come from the program (`outside.rs`). `apps/forger` is the program
 around it: drawing, sound, menus, input, saving and the network connection. The game, its
 server and the versions for other systems all use this one core.
 
-The checks and their results are in `tests/graphics/forger.md`.
+In the campaign, M opens the map. Tasks appear beside it when space permits.
+Esc closes the map and returns to the conversation. See the
+[800 × 600 VM check on anyOS 0.6.7900](../tests/graphics/forger.md#campaign-map).
+
+With weather enabled, rain collects in new outdoor excavations. A stone or
+clay bed holds water longer than soil or sand. Cut an opening in the bank
+to drain the water. Existing holes in older saves stay dry.
+See [rainwater checks and limits](../tests/graphics/forger.md#rain-in-trenches)
+for the native app on anyOS 0.6.7900.
+
+[Guest checks and limits](../tests/graphics/forger.md#guest-checks-on-28-december-2026)
+for Forger 1.0 on anyOS 0.5.7397 cover train scenes, saved worlds and water
+reflections in an x86-64 VM. The Vulkan path remains unverified in this run
+([#2303](https://github.com/brianmayclone/anyos/issues/2303)).
 
 ---
 

@@ -129,6 +129,7 @@ pub(super) struct RoundedClip {
     /// Document pixels map into the local coordinates of the clipping ancestor.
     pub(super) inverse: Option<DrawTransform>,
     pub(super) rect: (i32, i32, i32, i32),
+    /// They fit the sides, see `spans::fit`.
     pub(super) radii: [i32; 4],
     /// An outline within the rectangle, and where its box begins.
     pub(super) shape: Option<alloc::sync::Arc<(crate::style::clip_shape::Outline, [i32; 2])>>,

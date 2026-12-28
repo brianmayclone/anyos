@@ -1,6 +1,6 @@
 //! Down into the buried mine, through its rubble, and out with the people.
 
-use super::errands::look;
+use super::camera::look;
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::life::errand::Errand;
@@ -10,7 +10,7 @@ use crate::state::GameState;
 
 pub fn mine(s: &mut GameState) -> Demo {
     let mut demo = super::errands::errands(s);
-    demo.scene = Scene::Mine;
+    demo.scene = Scene::each(work);
     demo
 }
 

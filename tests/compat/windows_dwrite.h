@@ -18,17 +18,20 @@ static int test_font_families(uintptr_t dc, uintptr_t dll) {
     for (unsigned j=0; j<sizeof query; ++j) query[j] = 0;
     FamilyProbe p = {0,0,1};
     query[23] = 1;
-    if (!enumerate || enumerate(dc,query,inspect_family,&p,0) != 7 || p.n != 1) return 0;
+    // Check Inter by name. The complete system list is compared with
+    // DirectWrite in windows_dwrite_families.c.
+    if (!enumerate) return 0;
     const uint16_t lower[] = {'i','n','t','e','r',0};
     __builtin_memcpy(query+28,lower,sizeof lower);
+    if (enumerate(dc,query,inspect_family,&p,0) != 7 || p.n != 7) return 0;
     p.stop = 1;
-    if (enumerate(dc,query,inspect_family,&p,0) || p.n != 2) return 0;
+    if (enumerate(dc,query,inspect_family,&p,0) || p.n != 8) return 0;
     p.stop = 0;
     query[23] = 204;
-    if (enumerate(dc,query,inspect_family,&p,0) != 7 || p.n != 3) return 0;
+    if (enumerate(dc,query,inspect_family,&p,0) != 7 || p.n != 9) return 0;
     query[28] = 'Z';
     enumerate(dc,query,inspect_family,&p,0);
-    return p.n == 3 && p.valid;
+    return p.n == 9 && p.valid;
 }
 static int test_gdi_glyphs(uintptr_t dc, uint16_t a, int advance) {
     uintptr_t dll = LoadLibraryA("gdi32.dll");

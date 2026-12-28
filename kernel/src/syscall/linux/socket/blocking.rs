@@ -58,6 +58,10 @@ pub(super) fn connect_started(
     if tcp_id == u32::MAX {
         return linux_err(ECONNREFUSED);
     }
+    // As for every other address of this computer.
+    if tcp_id == crate::net::tcp::own::NOT_OWN {
+        return linux_err(ENETUNREACH);
+    }
     if !socket_set_state(id, state) {
         crate::net::tcp::close(tcp_id);
         return linux_err(EBADF);

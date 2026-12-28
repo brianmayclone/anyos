@@ -3,6 +3,8 @@
 //! Resolves `mod foo;` declarations by loading source files from disk.
 //! Supports both `foo.rs` and `foo/mod.rs` layout conventions.
 
+pub mod private_layout;
+
 use crate::ast::{Crate, Delimiter, Item, ModDef, TokenTree};
 use crate::intern::Interner;
 use crate::lexer::TokenKind;
@@ -460,6 +462,7 @@ pub enum ExportKind {
 #[derive(Clone, Default)]
 pub struct CrateInterface {
     pub items: Vec<InterfaceItem>,
+    pub private_layouts: Vec<private_layout::PrivateLayout>,
 }
 
 #[derive(Clone)]
@@ -626,6 +629,7 @@ fn serialize_interface(interface: &CrateInterface, buf: &mut Vec<u8>) {
         write_str16(buf, &item.name);
         write_str32(buf, &item.signature);
     }
+    private_layout::encode(&interface.private_layouts, buf);
 }
 
 fn deserialize_interface(data: &[u8], mut pos: usize) -> Option<CrateInterface> {
@@ -689,7 +693,12 @@ fn deserialize_interface(data: &[u8], mut pos: usize) -> Option<CrateInterface> 
         });
     }
 
-    Some(CrateInterface { items })
+    let private_layouts = if pos == data.len() {
+        Vec::new()
+    } else {
+        private_layout::decode(&data[pos..])?
+    };
+    Some(CrateInterface { items, private_layouts })
 }
 
 fn interface_item_kind_to_u8(kind: InterfaceItemKind) -> u8 {

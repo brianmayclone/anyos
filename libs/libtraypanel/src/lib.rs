@@ -11,8 +11,7 @@ use core::ops::Deref;
 use libcompositor_client::{TrayClient, WindowHandle};
 use librender_client::Surface as Raster;
 
-#[path = "../../libanyui/src/dpi.rs"]
-mod dpi;
+use libpixel::dpi;
 
 /// Status icons are drawn for a slot of 16 logical pixels, but with three times
 /// the resolution. The menu bar reduces them to the scale of the display.

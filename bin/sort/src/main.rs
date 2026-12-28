@@ -126,8 +126,11 @@ impl<'a> Sink<'a> {
     }
 }
 
+/// Only the account itself can read what is kept in between.
 fn run_path(n: usize) -> alloc::string::String {
-    anyos_std::format!("/tmp/sort.{}.{}", anyos_std::process::getpid(), n)
+    // Without a protected folder the file cannot be written, and `sort` says so.
+    let folder = anyos_std::user_dirs::private_temp().unwrap_or_else(|| "/tmp/unprotected".into());
+    anyos_std::format!("{}/sort.{}.{}", folder, anyos_std::process::getpid(), n)
 }
 
 /// Spill the sorted run to a temp file (one line per `\n`).

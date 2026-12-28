@@ -1,8 +1,9 @@
 //! Devices of this computer and the driver packages for them. Device Manager,
 //! System Update and Settings use it.
 //!
-//! `model` sorts devices into classes, `drivers` handles packages for anyOS,
-//! `windows` those for Windows. `nvidia` names graphics cards. `icons` has the picture of each class, for
+//! `model` sorts devices into classes, `names` names those without a driver,
+//! `nvidia` names graphics cards, `drivers` handles packages for anyOS,
+//! `windows` those for Windows. `icons` has the picture of each class, for
 //! programs with a window (feature `icons`). The library finds, checks and stores packages.
 //! The kernel alone runs them. Windows, dialogs and downloads stay in the
 //! programs.
@@ -13,6 +14,7 @@ pub mod drivers;
 #[cfg(feature = "icons")]
 pub mod icons;
 pub mod model;
+pub mod names;
 pub mod nvidia;
 pub mod windows;
 

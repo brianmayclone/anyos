@@ -5,12 +5,7 @@ include apps/anycode/src/logic/mod.rs -> libs/libanyui/src/controls/text_pattern
 include apps/avmmanager/src/main.rs -> bin/avm/src/clipboard.rs
 include apps/avmmanager/src/main.rs -> bin/avm/src/transfer.rs
 include apps/driverassist/src/wifi.rs -> tests/assist/radio.rs
-include apps/installer/src/upgrade.rs -> bin/sysupdate/src/journal.rs
-include apps/installer/src/upgrade.rs -> bin/sysupdate/src/manifest.rs
-include apps/installer/src/upgrade.rs -> bin/sysupdate/src/replacement.rs
-include apps/installer/src/view.rs -> libs/librender/src/coverage.rs
 include apps/rdpclient/build.rs -> system/daemons/rdpd/build.rs
-include apps/surf/src/config.rs -> libs/librender/src/sampling.rs
 include apps/surf/src/media.rs -> apps/videoplayer/src/clock.rs
 include bin/anybench/src/main.rs -> apps/anybench/src/workloads/crypto_hash.rs
 include bin/anybench/src/main.rs -> apps/anybench/src/workloads/disk_io.rs
@@ -65,12 +60,6 @@ include kernel/src/fs/vfs/tmpfs/squashfs.rs -> libs/libzip_client/src/squashfs.r
 include kernel/src/memory/ops.rs -> libs/stdlib/src/mem/small.rs
 include kernel/src/syscall/linux/kvm/io.rs -> libs/libavm/src/x86_mmio.rs
 include kernel/src/task/users/provision.rs -> libs/stdlib/src/directory_profile.rs
-include libs/libanyui/src/dialogs.rs -> system/compositor/finder/src/volumes.rs
-include libs/libanyui/src/draw.rs -> libs/librender/src/color.rs
-include libs/libanyui/src/draw.rs -> libs/librender/src/coverage.rs
-include libs/libanyui/src/lib.rs -> libs/libcompositor/src/title_actions.rs
-include libs/libanyui_client/src/lib.rs -> libs/libanyui/src/dpi.rs
-include libs/libanyui_client/src/lib.rs -> libs/libcompositor/src/title_actions.rs
 include libs/libanyui_dnd_tests/src/lib.rs -> libs/libanyui/src/dnd.rs
 include libs/libassist/src/lib.rs -> drivers/module/permit.rs
 include libs/libdevices/src/drivers.rs -> kernel/src/drivers/kdrv/abi.rs
@@ -78,13 +67,10 @@ include libs/libdevices/src/drivers.rs -> kernel/src/drivers/kdrv/catalog.rs
 include libs/libdevices/src/drivers.rs -> kernel/src/drivers/kdrv/image.rs
 include libs/libdevices/src/drivers.rs -> libs/libtls/src/crypto/sha256.rs
 include libs/libdevices/src/windows.rs -> drivers/nt/image.rs
-include libs/libprep/src/drivers.rs -> bin/sysupdate/src/windows_catalog.rs
 include libs/libprep/src/drivers.rs -> drivers/nt/image.rs
 include libs/libregex/src/lib.rs -> libs/libjs/src
 include libs/libterminal/src/activity.rs -> libs/stdlib/src/dock.rs
-include libs/libtraypanel/src/lib.rs -> libs/libanyui/src/dpi.rs
 include libs/libwebview/src/lib.rs -> libs/libanyui/src/controls/scroll_metrics.rs
-include libs/libwebview/src/renderer/raster.rs -> libs/librender/src/sampling.rs
 include libs/libwifi/src/station.rs -> drivers/network/wifi/ccmp.rs
 include libs/libwifi/src/station.rs -> drivers/network/wifi/worker.rs
 include libs/libwxecore/build.rs -> libs/libfont/src/cff.rs
@@ -97,7 +83,6 @@ include libs/libwxecore/keyboard_tables.rs -> kernel/src/drivers/input/layout/us
 include libs/libwxecore/keyboard_tables.rs -> kernel/src/drivers/input/layout/windows_keys.rs
 include libs/libwxecore/src/msi/mod.rs -> libs/libtls/src/crypto/sha256.rs
 include libs/libwxecore/src/msi/mod.rs -> libs/libzip/src/inflate.rs
-include system/compositor/btmon/src/main.rs -> system/compositor/shared/src/marks.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/ast.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/backend_tgsi.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/ir.rs
@@ -105,18 +90,8 @@ include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lexer.
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lower.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/parser.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/types.rs
-include system/compositor/compositor/src/compositor/corners.rs -> libs/librender/src/coverage.rs
-include system/compositor/compositor/src/desktop/authorization.rs -> system/compositor/shared/src/marks.rs
-include system/compositor/compositor/src/ipc_protocol.rs -> libs/libcompositor/src/title_actions.rs
-include system/compositor/compositor/src/menu/mod.rs -> system/compositor/shared/src/panel.rs
-include system/compositor/dock/src/main.rs -> libs/librender/src/sampling.rs
-include system/compositor/dock/src/main.rs -> system/daemons/desktopd/src/label.rs
-include system/compositor/dock/src/raster.rs -> libs/librender/src/coverage.rs
-include system/compositor/finder/src/main.rs -> system/daemons/desktopd/src/label.rs
 include system/compositor/login/build.rs -> system/daemons/rdpd/build.rs
-include system/compositor/login/src/avatar.rs -> libs/librender/src/coverage.rs
 include system/compositor/login/src/directory.rs -> libs/stdlib/src/directory_profile.rs
-include system/compositor/netmon/src/main.rs -> system/compositor/shared/src/marks.rs
 include system/compositor/netmon/src/main.rs -> tests/wifi/panel_radio.rs
 include system/compositor/settings/build.rs -> system/daemons/rdpd/build.rs
 include system/compositor/settings/src/directory.rs -> libs/stdlib/src/directory_profile.rs
@@ -127,26 +102,19 @@ include system/compositor/settings/src/introduction.rs -> tests/wifi/panel_radio
 include system/compositor/settings/src/locator.rs -> apps/rdpclient/src/credssp/kerberos/srv.rs
 include system/compositor/settings/src/main.rs -> system/daemons/rdpd/src/config.rs
 include system/compositor/settings/src/page_dock.rs -> system/compositor/dock/src/settings.rs
-include system/compositor/settings/src/page_profile.rs -> libs/librender/src/coverage.rs
-include system/compositor/shared/src/panel.rs -> libs/librender/src/coverage.rs
 include system/daemons/confd/src/ipc.rs -> libs/libconf/src/text.rs
-include system/daemons/desktopd/src/main.rs -> system/compositor/finder/src/transfers.rs
-include system/daemons/desktopd/src/main.rs -> system/compositor/finder/src/volumes.rs
 include system/daemons/domain-sync/build.rs -> system/daemons/rdpd/build.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/domain.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/gpo.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/locator.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/sysvol.rs
-include system/daemons/notifyd/src/main.rs -> system/compositor/shared/src/panel.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/ch.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/de.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/fr.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/pl.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/us.rs
 include system/daemons/searchd/src/store.rs -> libs/libsearch/src/file.rs
-include system/init/src/main.rs -> bin/sysupdate/src/journal.rs
 include system/utilities/runner/src/files.rs -> libs/libsearch/src/file.rs
-include system/utilities/taskmanager/src/graph.rs -> libs/librender/src/coverage.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/base64.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/message.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/mime.rs
@@ -160,7 +128,6 @@ include tools/forger-textures/main.rs -> apps/forger/src/logo.rs
 include tools/forger-textures/main.rs -> apps/forger/src/textures.rs
 include tools/surf-host/src/main.rs -> apps/surf/src/http/cookie_date.rs
 size 2000 apps/anybench/src/main.rs
-size 4000 apps/anycode/src/logic/commands.rs
 size 2200 apps/anycode/src/logic/gdb.rs
 size 2000 apps/anycode/src/logic/lsp.rs
 size 1700 apps/anycode/src/ui/events.rs
@@ -168,21 +135,16 @@ size 1700 apps/anymail/src/compose_win.rs
 size 3700 apps/anymail/src/main.rs
 size 1700 apps/anysonar/src/page_drives.rs
 size 3200 apps/anyzilla/src/main.rs
-size 3700 apps/diff/src/main.rs
 size 2000 apps/gldemo/src/main.rs
-size 1800 apps/mdview/src/main.rs
 size 2300 apps/surf/src/http.rs
 size 2300 apps/surf/src/resources.rs
-size 2300 bin/agit/src/main.rs
 size 2000 bin/avm/src/vm.rs
 size 1700 bin/avm/src/vm/ide.rs
-size 2600 bin/awk/src/main.rs
 size 1600 bin/httpstress/src/main.rs
 size 2200 bin/kstress/src/main.rs
 size 3100 bin/lxegui/src/x11.rs
 size 2100 bin/lxegui/src/x11/protocol.rs
 size 6500 bin/vfsstress/src/main.rs
-size 1900 bin/vi/src/main.rs
 size 1700 bin/wxeui/src/controls.rs
 size 1700 bootloader/uefi/src/main.rs
 size 2000 buildsystem/mkimage/src/exfat.c
@@ -191,7 +153,6 @@ size 1700 drivers/gpu/virgl/src/lib.rs
 size 1700 drivers/nt/ndis.rs
 size 2700 drivers/storage/ahci/mod.rs
 size 2100 drivers/usb/xhci.rs
-size 2500 kernel/src/arch/x86/idt.rs
 size 1800 kernel/src/arch/x86/virt/svm.rs
 size 2000 kernel/src/arch/x86/virt/vmx.rs
 size 3400 kernel/src/drivers/gpu/virtio_gpu.rs
@@ -207,7 +168,6 @@ size 2700 kernel/src/syscall/linux/fs.rs
 size 2200 kernel/src/syscall/linux/io.rs
 size 2000 kernel/src/syscall/linux/mounts.rs
 size 2600 kernel/src/syscall/linux/process.rs
-size 2800 kernel/src/syscall/linux/procfs.rs
 size 2900 kernel/src/syscall/linux/socket.rs
 size 1800 kernel/src/syscall/windows/files.rs
 size 1900 kernel/src/syscall/windows/handles.rs
@@ -221,7 +181,7 @@ size 2900 libs/anyrc/src/macros.rs
 size 4500 libs/anyrc/src/mir_build.rs
 size 4100 libs/anyrc/src/parser.rs
 size 2200 libs/anyrc/src/resolve.rs
-size 8600 libs/anyrc/src/typeck.rs
+size 3200 libs/anyrc/src/typeck.rs
 size 1600 libs/libanyui/src/control.rs
 size 2500 libs/libanyui/src/controls/data_grid.rs
 size 2000 libs/libanyui/src/controls/rich_text_editor.rs
@@ -232,13 +192,11 @@ size 1600 libs/libfont/src/font_manager.rs
 size 2100 libs/libgl/src/lib.rs
 size 1800 libs/libgl/src/thread_pool.rs
 size 2500 libs/libimage/src/webp/codec/vp8.rs
-size 5300 libs/libjs/src/compiler.rs
 size 2000 libs/libjs/src/native/compile.rs
-size 3300 libs/libjs/src/parser.rs
 size 2300 libs/libjs/src/value.rs
 size 2400 libs/libjs/src/vm/builtins.rs
 size 1800 libs/libjs/src/vm/call.rs
-size 6500 libs/libjs/src/vm/mod.rs
+size 4200 libs/libjs/src/vm/mod.rs
 size 2500 libs/libjs/src/vm/native_array.rs
 size 2000 libs/libjs/src/vm/native_object.rs
 size 2700 libs/liblxecore/src/package.rs
@@ -253,7 +211,6 @@ size 3300 libs/libwebview/src/js/window.rs
 size 1800 libs/libwebview/src/layout/block.rs
 size 2000 libs/libwebview/src/layout/flex.rs
 size 2600 libs/libwebview/src/layout/inline.rs
-size 4400 libs/libwebview/src/layout/mod.rs
 size 4000 libs/libwebview/src/lib.rs
 size 2000 libs/libwebview/src/renderer/raster.rs
 size 2600 libs/libwebview/src/style/engine/declarations.rs
@@ -276,12 +233,9 @@ size 2400 libs/libwxecore/win32/xml_dom.c
 size 1600 libs/stdlib/src/sys.rs
 size 1600 scripts/run.sh
 size 2300 system/compositor/compositor/src/desktop/input.rs
-size 3700 system/compositor/compositor/src/desktop/window.rs
 size 1800 system/compositor/dock/src/main.rs
 size 3500 system/compositor/finder/src/main.rs
 size 2000 system/daemons/confd/src/ipc.rs
-size 2200 system/daemons/ftpd/src/session.rs
 size 1600 system/daemons/vncd/src/rfb.rs
 size 1600 system/utilities/shell/src/main.rs
-size 2300 tools/__mkimage.py
 size 5900 tools/surf-host/src/main.rs

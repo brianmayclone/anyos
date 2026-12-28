@@ -108,7 +108,7 @@ pub fn farm(s: &mut GameState) -> Demo {
         Stop { from: at(7.5, 0.8, 4.8), to: at(2.0, 1.6, 0.0) },
         Stop { from: at(3.6, 1.0, -2.2), to: at(6.6, 1.0, -6.6) },
     ];
-    Demo { pasture: Some([x0, y0, z0]), ..Demo::of(Scene::Tour(stops)) }
+    Demo { arrive: Some((arrive, [x0, y0, z0])), ..Demo::of(Scene::Tour(stops)) }
 }
 
 /// The gate swings open for the picture in front of it.
@@ -120,7 +120,7 @@ pub fn arrive(s: &mut GameState, [x0, y0, z0]: [i32; 3], stage: u32) {
 
 /// A helper among the animals, whose master waits outside of the fence.
 pub fn gate(s: &mut GameState) -> Demo {
-    let Some(place) = farm(s).pasture else { return Demo::of(Scene::Look) };
+    let Some((_, place)) = farm(s).arrive else { return Demo::of(Scene::Look) };
     let at = |x: f32, up: f32, z: f32| [place[0] as f32 + x, place[1] as f32 + up, place[2] as f32 + z];
     let helper = s.sim.life.add(Species::Helper, at(0.5, 1.0, 1.5));
     helper.master = HOST;
@@ -130,7 +130,7 @@ pub fn gate(s: &mut GameState) -> Demo {
     let way = sub(to, add(from, [0.0, 1.6, 0.0]));
     s.player.yaw = atan2(way[0], -way[2]);
     s.player.pitch = atan2(-way[1], length([way[0], 0.0, way[2]]));
-    Demo::of(Scene::Gate(place))
+    Demo::of(Scene::steps(move |s, second| call(s, place, second)))
 }
 
 /// It is called after a while, and has to come through the gate.

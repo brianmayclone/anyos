@@ -25,6 +25,10 @@ fn isatty(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn stream(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let fd = args.first().map(|value| value.to_number()).unwrap_or(0.0);
+    for_fd(fd)
+}
+
+pub(super) fn for_fd(fd: f64) -> JsValue {
     let stream = JsValue::new_object();
     stream.set_property(String::from("fd"), JsValue::Number(fd));
     stream.set_property(

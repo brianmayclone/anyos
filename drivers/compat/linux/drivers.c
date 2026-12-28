@@ -2,7 +2,10 @@
  * Drivers compiled into this build. */
 #include "device.h"
 
-#define DRIVERS(X) X(rtw89_8922ae_driver, "RTL8922AE")
+#define DRIVERS(X) \
+	X(rtw89_8922ae_driver, "RTL8922AE") \
+	X(rtw89_8852be_driver, "RTL8852BE") \
+	X(rtw89_8852ce_driver, "RTL8852CE")
 #define DECLARE(d, n) struct pci_driver *lx_driver_##d(void);
 #define ENTRY(d, n) { lx_driver_##d, n },
 DRIVERS(DECLARE)

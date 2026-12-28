@@ -1,6 +1,7 @@
 //! The fifth chapter goes on: the plant in the fog, its diaries, and the
 //! question who hears of it.
 
+use super::camera::stand;
 use super::{northway, Demo, Scene};
 use crate::block;
 use crate::session;
@@ -11,7 +12,7 @@ const STATIONS: usize = 48;
 
 pub fn plant(s: &mut GameState) -> Demo {
     let mut demo = northway::fifth_chapter(s);
-    demo.scene = Scene::Fog;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in [43, 44, 45, 46, STATIONS] {
@@ -23,13 +24,6 @@ pub fn plant(s: &mut GameState) -> Demo {
     s.inventory.add_block(block::SUIT);
     s.inventory.add_block(block::COUNTER);
     demo
-}
-
-pub(super) fn stand(s: &mut GameState, [x, y, z]: [f32; 3], yaw: f32, pitch: f32) {
-    s.sim.world.ensure_chunks_around(x as i32, z as i32, 4);
-    s.player.set_flying(true);
-    s.player.move_to(x, y, z);
-    (s.player.yaw, s.player.pitch) = (yaw, pitch);
 }
 
 /// Every picture; `new` once a second.

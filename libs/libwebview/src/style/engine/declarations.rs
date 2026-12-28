@@ -800,7 +800,6 @@ pub fn apply_declaration(
         }
         Property::BorderWidth => {
             if let Some(px) = resolve_line_width(&decl.value, parent_fs, root_fs) {
-                style.border_width = px;
                 style.border_top.width = px;
                 style.border_right.width = px;
                 style.border_bottom.width = px;
@@ -811,9 +810,8 @@ pub fn apply_declaration(
                     "thin" => 1,
                     "medium" => 3,
                     "thick" => 5,
-                    _ => style.border_width,
+                    _ => return,
                 };
-                style.border_width = w;
                 style.border_top.width = w;
                 style.border_right.width = w;
                 style.border_bottom.width = w;
@@ -823,11 +821,7 @@ pub fn apply_declaration(
         Property::BorderColor => {
             let c = match decl.value {
                 CssValue::Color(c) => Some(c),
-                CssValue::CurrentColor => Some(if style.color != 0 {
-                    style.color
-                } else {
-                    0xFF000000
-                }),
+                CssValue::CurrentColor => Some(TEXT_COLOR),
                 _ => None,
             };
             if let Some(c) = c {
@@ -874,7 +868,6 @@ pub fn apply_declaration(
                 style.border_left.color = c;
             }
             if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.border_width = px;
                 style.border_top.width = px;
                 style.border_right.width = px;
                 style.border_bottom.width = px;
@@ -1534,7 +1527,6 @@ pub fn apply_declaration(
         // Per-side border widths
         Property::BorderTopWidth => {
             resolve_border_width(&decl.value, parent_fs, root_fs, &mut style.border_top.width);
-            style.border_width = style.border_top.width; // sync unified
         }
         Property::BorderRightWidth => {
             resolve_border_width(
@@ -1563,22 +1555,22 @@ pub fn apply_declaration(
         // Per-side border colors
         Property::BorderTopColor => match decl.value {
             CssValue::Color(c) => style.border_top.color = c,
-            CssValue::CurrentColor => style.border_top.color = style.color,
+            CssValue::CurrentColor => style.border_top.color = TEXT_COLOR,
             _ => {}
         },
         Property::BorderRightColor => match decl.value {
             CssValue::Color(c) => style.border_right.color = c,
-            CssValue::CurrentColor => style.border_right.color = style.color,
+            CssValue::CurrentColor => style.border_right.color = TEXT_COLOR,
             _ => {}
         },
         Property::BorderBottomColor => match decl.value {
             CssValue::Color(c) => style.border_bottom.color = c,
-            CssValue::CurrentColor => style.border_bottom.color = style.color,
+            CssValue::CurrentColor => style.border_bottom.color = TEXT_COLOR,
             _ => {}
         },
         Property::BorderLeftColor => match decl.value {
             CssValue::Color(c) => style.border_left.color = c,
-            CssValue::CurrentColor => style.border_left.color = style.color,
+            CssValue::CurrentColor => style.border_left.color = TEXT_COLOR,
             _ => {}
         },
         // Per-side border styles
@@ -1630,7 +1622,7 @@ pub fn apply_declaration(
         Property::OutlineColor => {
             match decl.value {
                 CssValue::Color(c) => set_rare!(style, effects, outline_color, c),
-                CssValue::CurrentColor => set_rare!(style, effects, outline_color, style.color),
+                CssValue::CurrentColor => set_rare!(style, effects, outline_color, TEXT_COLOR),
                 _ => {}
             }
         }

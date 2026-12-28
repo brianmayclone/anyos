@@ -17,14 +17,12 @@ anyos_std::entry!(main);
 
 mod drives;
 mod graphics;
+mod visit_drivers;
 mod grid;
-mod label;
+use libdesktop::label;
 mod jobs;
 mod paint;
-#[path = "../../../compositor/finder/src/transfers.rs"]
-mod transfers;
-#[path = "../../../compositor/finder/src/volumes.rs"]
-mod volumes;
+use libfiles::{transfers, volumes};
 use grid::{Grid, Positions, Slot, HEIGHT, WIDTH};
 use volumes::Volume;
 
@@ -484,6 +482,7 @@ fn main() {
         wait -= 1;
         if wait == 0 {
             graphics::check();
+            visit_drivers::check();
             // They come back if the user deleted them.
             user_dirs::ensure();
             if !programs_read {

@@ -931,6 +931,24 @@ impl DataGrid {
         self.selected_rows.fill(0);
     }
 
+    /// The program selects one row, or none with `u32::MAX`. A range that the
+    /// user extends afterwards starts there, not at a row clicked before.
+    pub(crate) fn select_from_program(&mut self, row: u32) {
+        self.clear_selection();
+        let index = row as usize;
+        if row == u32::MAX || index >= self.row_count {
+            self.anchor_row = None;
+            self.base.state = u32::MAX;
+            self.clamp_scroll();
+        } else {
+            self.anchor_row = Some(index);
+            self.set_row_selected(index, true);
+            self.base.state = row;
+            self.scroll_to_row(index);
+        }
+        self.base.mark_dirty();
+    }
+
     fn selected_count(&self) -> usize {
         let mut count = 0usize;
         for row in 0..self.row_count {

@@ -13,7 +13,7 @@ pub fn shadows(s: &mut GameState, one: bool) -> Demo {
     s.player.set_flying(true);
     s.player.move_to(x as f32 + 0.5, y as f32, z as f32 + 0.5);
     (s.player.yaw, s.player.pitch) = (0.6, 0.3);
-    Demo::of(Scene::Shadows(one))
+    Demo::of(Scene::fresh(move |s, second, new| work(s, second, new, one)))
 }
 
 pub(super) fn work(s: &mut GameState, second: u32, new: bool, one: bool) {

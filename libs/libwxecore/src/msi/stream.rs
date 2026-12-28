@@ -209,15 +209,28 @@ fn unpack(
         || long(&head, 8)? != cab.len
         || !(1..=super::MAX_ROWS).contains(&folders)
         || !(folders..=super::MAX_ROWS).contains(&rows)
-        || word(&head, 30)? != 0
-        || long(&head, 16)? != 36 + 8 * folders
     {
         return None;
     }
-    let mut directory = vec![0; 8 * folders];
-    cab.read_at(&mut read, 36, &mut directory)?;
+    // Space that the packer may keep for itself behind the header, in each
+    // folder and in each block. Cabinets that continue others stay refused.
+    let (reserve, folder_space, block_space) = match word(&head, 30)? {
+        0 => (0, 0, 0),
+        4 => {
+            let mut sizes = [0; 4];
+            cab.read_at(&mut read, 36, &mut sizes)?;
+            (4 + word(&sizes, 0)?, sizes[2] as usize, sizes[3] as usize)
+        }
+        _ => return None,
+    };
+    let entry = 8 + folder_space;
+    if long(&head, 16)? != 36 + reserve + entry * folders {
+        return None;
+    }
+    let mut directory = vec![0; entry * folders];
+    cab.read_at(&mut read, 36 + reserve, &mut directory)?;
     let mut pos = long(&directory, 0)?;
-    let start = 36 + directory.len();
+    let start = 36 + reserve + directory.len();
     let table_size = pos.checked_sub(start)?;
     if table_size > rows * (16 + 256) {
         return None;
@@ -246,10 +259,11 @@ fn unpack(
     let done = index.len();
     entries.sort_unstable();
     let mut entries = entries.into_iter().peekable();
-    let mut packet = vec![0; 65535 + 8];
+    let packet_head = 8 + block_space;
+    let mut packet = vec![0; 65535 + packet_head];
     let mut frames = Frames::default();
     for folder in 0..folders {
-        let base = folder * 8;
+        let base = folder * entry;
         if long(&directory, base)? != pos {
             return None;
         }
@@ -280,19 +294,19 @@ fn unpack(
                     if frame == blocks {
                         return None;
                     }
-                    cab.read_at(&mut read, pos, &mut packet[..8])?;
+                    cab.read_at(&mut read, pos, &mut packet[..packet_head])?;
                     let bytes = word(&packet, 4)?;
                     let length = word(&packet, 6)?;
                     if !(1..=32768).contains(&length) || (frame + 1 < blocks && length != 32768) {
                         return None;
                     }
-                    cab.read_at(&mut read, pos + 8, &mut packet[8..8 + bytes])?;
+                    cab.read_at(&mut read, pos + packet_head, &mut packet[packet_head..packet_head + bytes])?;
                     let sum = long(&packet, 0)? as u32;
-                    if sum != 0 && checksum(&packet[4..8 + bytes]) != sum {
+                    if sum != 0 && checksum(&packet[4..packet_head + bytes]) != sum {
                         return None;
                     }
-                    frames.next(&packet[8..8 + bytes], length)?;
-                    pos += 8 + bytes;
+                    frames.next(&packet[packet_head..packet_head + bytes], length)?;
+                    pos += packet_head + bytes;
                     frame += 1;
                     available = length;
                 }

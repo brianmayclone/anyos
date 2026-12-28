@@ -9,6 +9,7 @@ use liblxecore::{
     readiness,
 };
 
+use crate::android;
 use crate::threads::{account, is_thread_alive};
 
 pub(crate) struct RuntimeState {
@@ -18,6 +19,8 @@ pub(crate) struct RuntimeState {
     writer_tid: u32,
     /// Whether the writer needs the environment for itself.
     exclusive: bool,
+    /// Kept as long as `exclusive`
+    android: Option<android::Lock>,
     requests: u32,
     syncs: u32,
     /// Of the environment, without a change that is under way.
@@ -42,6 +45,7 @@ impl RuntimeState {
             active_processes: Vec::new(),
             writer_tid: 0,
             exclusive: false,
+            android: None,
             requests: 0,
             syncs: 0,
             installation,
@@ -78,18 +82,24 @@ impl RuntimeState {
     pub(crate) fn tick(&mut self) {
         self.cleanup_dead_leases();
         self.publish_installation();
+        android::tick(self.changing());
+    }
+
+    /// Whether somebody sets up or deletes the whole environment.
+    pub(crate) fn changing(&self) -> bool {
+        self.exclusive && self.writer_tid != 0
     }
 
     fn look_again(&mut self) {
         self.exclusive = false;
+        self.android = None;
         let before = Some(self.installation);
         self.installation = settle(before, readiness::look(&self.config, before));
         self.publish_installation();
     }
 
     pub(crate) fn publish_installation(&mut self) {
-        let changing = self.exclusive && self.writer_tid != 0;
-        let state = if changing { Installation::Changing } else { self.installation };
+        let state = if self.changing() { Installation::Changing } else { self.installation };
         if self.stored != Some(state) {
             self.stored = LxeConfig::store_installation(state).then_some(state);
         }
@@ -99,6 +109,15 @@ impl RuntimeState {
         self.cleanup_dead_leases();
         if self.exclusive && self.writer_tid != 0 && self.writer_tid != tid {
             return format!("BUSY\twriter={}\n", self.writer_tid);
+        }
+        if account(tid).is_some_and(|(uid, _)| uid == 0) {
+            use liblxecore::homes::administrator::{waiting, Wait, FAILED_TEXT, IN_USE_TEXT};
+            match waiting() {
+                Some(Wait::Moving) => return String::from("BUSY\tpreparing\n"),
+                Some(Wait::Failed) => return format!("ERR\t{FAILED_TEXT}\n"),
+                Some(Wait::InUse) => return format!("ERR\t{IN_USE_TEXT}\n"),
+                None => {}
+            }
         }
         if !contains_tid(&self.active_runs, tid) {
             liblxecore::runtime::refresh_settings(&self.config);
@@ -145,6 +164,11 @@ impl RuntimeState {
         if self.writer_tid != 0 && self.writer_tid != tid {
             return format!("BUSY\twriter={}\n", self.writer_tid);
         }
+        use liblxecore::homes::administrator::Wait;
+        // Nobody replaces the environment under the change of the owner.
+        if matches!(liblxecore::homes::administrator::waiting(), Some(Wait::Moving | Wait::InUse)) {
+            return String::from("BUSY\tpreparing\n");
+        }
         if self
             .active_runs
             .iter()
@@ -158,6 +182,12 @@ impl RuntimeState {
             .any(|process| process.owner_tid != tid)
         {
             return format!("BUSY\tactive_processes={}\n", self.active_processes.len());
+        }
+        if self.android.is_none() {
+            let Ok(lock) = android::lock(&self.config.rootfs) else {
+                return String::from("BUSY\tandroid\n");
+            };
+            self.android = lock;
         }
         self.writer_tid = tid;
         self.exclusive = true;

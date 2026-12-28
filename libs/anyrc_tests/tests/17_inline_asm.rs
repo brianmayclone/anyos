@@ -1,4 +1,4 @@
-use anyrc::codegen::regalloc;
+use anyrc::codegen::layout::Layouts;
 use anyrc::driver::{compile, CompileOptions, CrateType, EmitKind};
 use anyrc::intern::Interner;
 use anyrc::parser::Parser;
@@ -352,7 +352,7 @@ fn codegen_anyos_exe_runtime_uses_native_syscall_only() {
 
 #[test]
 fn codegen_u8_arrays_use_byte_sized_stack_layout() {
-    let sizes = Default::default();
+    let sizes = Layouts::new();
     let ty = TyKind::Array(Box::new(TyKind::Uint(UintTy::U8)), 65536);
-    assert_eq!(regalloc::ty_size(&ty, &sizes), 65536);
+    assert_eq!(sizes.size(&ty), 65536);
 }

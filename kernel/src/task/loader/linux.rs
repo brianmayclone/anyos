@@ -298,7 +298,6 @@ fn write_linux_initial_stack_vectors(
     envp: &[alloc::string::String],
     elf: &LinuxElfInfo,
     exe: &str,
-    android: bool,
 ) -> Result<(u64, alloc::sync::Arc<[u8]>, (u64, usize)), &'static str> {
     if argv.is_empty() {
         return Err("lxe: empty argv");
@@ -619,7 +618,6 @@ fn load_linux_image_into_pd(
         envp,
         &linux_elf,
         execfn,
-        linux_rootfs == AXE_ROOT,
     )?;
     maps.auxv = Some(auxv);
     maps.argv = Some(args);
@@ -718,32 +716,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, false, None, None, None)
-}
-
-#[path = "android.rs"]
-mod android;
-const AXE_ROOT: &str = "/System/axe";
-
-pub(crate) fn spawn_android(
-    path: &str, args: &str, stdio: super::SpawnStdio,
-    package: Option<(&str, u32, u32)>,
-    files: Option<crate::task::scheduler::InheritedFiles>,
-) -> Result<u32, &'static str> {
-    let name = path.strip_prefix("/System/axe/system/bin/").ok_or("AXE: invalid location")?;
-    if name.eq_ignore_ascii_case("activity") != package.is_some() {
-        return Err("AXE: activity host requires a package");
-    }
-    if name.is_empty() || name.len() > 120 || name.starts_with('.')
-        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        || !crate::fs::vfs::tmpfs::native_path(path)
-    {
-        return Err("AXE: invalid system image");
-    }
-    #[cfg(target_arch = "x86_64")]
-    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files, None);
-    #[cfg(not(target_arch = "x86_64"))]
-    Err("AXE: x86-64 required")
+    load_and_run_with_args_x86_64(path, name, args, stdio, None)
 }
 
 /// The arguments as other processes read them, each with a zero byte at its end.
@@ -767,13 +740,10 @@ pub(super) fn load_and_run_with_args_x86_64(
     name: &str,
     args: &str,
     stdio: super::SpawnStdio,
-    android: bool,
-    package: Option<(&str, u32, u32)>,
-    files: Option<crate::task::scheduler::InheritedFiles>,
     mac: Option<super::macos::MacStart>,
 ) -> Result<u32, &'static str> {
     let is_mac = mac.is_some();
-    let linux_rootfs = if is_mac { "".into() } else if android { AXE_ROOT.into() } else { lxe_rootfs_for_binary(path) };
+    let linux_rootfs = if is_mac { "".into() } else { lxe_rootfs_for_binary(path) };
     let resolved = if is_mac { Ok(path.into()) } else { lxe_resolve_rootfs_path(&linux_rootfs, path) };
     let load_path = match resolved {
         Ok(path) => path,
@@ -786,6 +756,9 @@ pub(super) fn load_and_run_with_args_x86_64(
             return Err(err);
         }
     };
+    // Loaded and named by the same path. A link that has just been put there
+    // would lead somewhere else the next time.
+    let load_path = crate::task::app_id::real_path(&load_path);
 
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(&load_path) {
         if !crate::fs::permissions::check_permission(
@@ -798,48 +771,30 @@ pub(super) fn load_and_run_with_args_x86_64(
         }
     }
 
-    if android && path != load_path { return Err("AXE: unexpected image alias"); }
     let data = LinuxImage::open(&load_path)?;
-    if android {
-        android::validate(&data)?;
-    }
-    let library = package.map(|(name, offset, len)| android::library(name, offset, len)).transpose()?;
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
     // LXE launches via an anyOS path. Give Linux argv[0] the path visible
     // inside its rootfs so re-exec does not translate the prefix twice.
     let argv0 = path.strip_prefix(&linux_rootfs).filter(|p| p.starts_with('/')).unwrap_or(path);
-    let (argv, mac_env) = match mac {
-        Some(start) => (start.argv, Some(start.envp)),
-        None => (build_spawn_argv(argv0, args), None),
-    };
-    let envp = if let Some(env) = mac_env { env } else if android {
-        let mut env = alloc::vec!["ANDROID_ROOT=/system".into(), "ANDROID_DATA=/data".into(),
-            "PATH=/system/bin".into(), "AXE=1".into()];
-        if files.is_some() {
-            let id = args.strip_prefix("/system/bin/axe-runtime ")
-                .filter(|id| crate::task::abi::valid_android_package(id))
-                .ok_or("AXE: invalid runtime package")?;
-            env.push(alloc::format!("AXE_PACKAGE={}", id));
-            env.push("AXE_FRAME_FD=3".into());
-            if files.as_ref().is_some_and(|files| files.axe_has_storage()) {
-                env.push("AXE_PROFILE_PIPE=1".into());
-            }
+    let (argv, mac_env, mac_place) = match mac {
+        Some(mut start) => {
+            let place = super::macos::mac_program(&mut start.argv, &start.envp);
+            (start.argv, Some(start.envp), Some(place))
         }
-        env
-    } else { default_envp(&linux_rootfs, crate::task::scheduler::current_thread_uid()) };
+        None => (build_spawn_argv(argv0, args), None, None),
+    };
+    let envp = if let Some(env) = mac_env { env } else { default_envp(&linux_rootfs, crate::task::scheduler::current_thread_uid()) };
     let abi = if is_mac {
         crate::task::abi::AbiPersonality::MacX86_64
-    } else if android {
-        crate::task::abi::AbiPersonality::AndroidX86_64
     } else if elf_class(data.prefix()) == ELFCLASS32 {
         crate::task::abi::AbiPersonality::LinuxI386
     } else {
         crate::task::abi::AbiPersonality::LinuxX86_64
     };
     let mut maps = crate::memory::vma::linux_maps::Maps::default();
-    let mut result = match load_linux_image_into_pd(
+    let result = match load_linux_image_into_pd(
         &mut maps,
         argv0,
         argv0,
@@ -856,21 +811,7 @@ pub(super) fn load_and_run_with_args_x86_64(
         }
     };
 
-    if let Some((file, info, path)) = library {
-        const LIBRARY_BASE: u64 = 0x5000_0000;
-        match load_elf_from(file.prefix(), Some(&file), pd_phys, LIBRARY_BASE, LIBRARY_BASE) {
-            Ok(lib) => {
-                describe_segments(&mut maps, &info, LIBRARY_BASE, &path);
-                result.user_pages += lib.pages_mapped;
-            }
-            Err(err) => {
-                virtual_mem::destroy_user_page_directory(pd_phys);
-                return Err(err);
-            }
-        }
-    }
-
-    let name = package.map_or(name, |(package, _, _)| package);
+    let place = mac_place.unwrap_or_else(|| load_path.clone());
     let tid = crate::task::scheduler::spawn_blocked(user_thread_trampoline, 100, name);
     if tid == 0 {
         crate::memory::vma::destroy_process(pd_phys);
@@ -910,18 +851,19 @@ pub(super) fn load_and_run_with_args_x86_64(
     }
 
     let parent_caps = crate::task::scheduler::current_thread_capabilities();
-    let caps = if android { 0 } else if parent_caps == 0 {
+    let caps = if parent_caps == 0 {
         crate::task::capabilities::CAP_ALL
     } else {
         parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
-    crate::task::scheduler::set_thread_app_id(tid, name);
+    crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_loaded(&place));
+    crate::task::scheduler::set_thread_origin(tid, place.into());
 
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
-    if !android && !is_mac {
+    if !is_mac {
         crate::syscall::handlers::capture::linux::started(tid, &load_path, args);
     }
 
@@ -937,14 +879,11 @@ pub(super) fn load_and_run_with_args_x86_64(
 
     // Linux userspace probes terminal state very early (isatty/ioctl TCGETS).
     // Attach PTY stdio before wake so bash/readline never observes legacy fds.
-    if !android && !is_mac {
+    if !is_mac {
         super::inherit_environment(pd_phys);
     }
     super::apply_spawn_stdio(tid, stdio);
     crate::ipc::pty::enable_signals(stdio.pty_id);
-    if let Some(files) = files {
-        files.install(tid);
-    }
 
     crate::drivers::module::program::created(path, pd_phys.as_u64());
     crate::task::scheduler::wake_thread(tid);
@@ -986,7 +925,7 @@ pub fn exec_current_linux_process(
     load_path: alloc::string::String,
     execfn: alloc::string::String,
     data: LinuxImage,
-    argv: Vec<alloc::string::String>,
+    mut argv: Vec<alloc::string::String>,
     envp: Vec<alloc::string::String>,
 ) -> &'static str {
     let tid = crate::task::scheduler::current_tid();
@@ -1000,10 +939,13 @@ pub fn exec_current_linux_process(
         None => return "lxe execve: failed to create page directory",
     };
 
-    let is_mac = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64;
+    let before = crate::task::scheduler::current_thread_abi();
+    let is_mac = before == crate::task::abi::AbiPersonality::MacX86_64;
     if is_mac && !super::macos::may_exec(&load_path) {
         return "MXE: only the host can be started";
     }
+    let place = if is_mac { super::macos::mac_program(&mut argv, &envp) } else { load_path.clone() };
+    let place = crate::task::app_id::real_path(&place);
     let linux_rootfs = if is_mac { "" } else { LXE_ROOTFS };
     let abi = if is_mac {
         crate::task::abi::AbiPersonality::MacX86_64
@@ -1058,6 +1000,8 @@ pub fn exec_current_linux_process(
     crate::task::scheduler::set_thread_linux_rootfs(tid, linux_rootfs);
     let exe = load_path.strip_prefix(linux_rootfs).unwrap_or(&load_path);
     crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
+    crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_loaded(&place));
+    crate::task::scheduler::set_thread_origin(tid, place.into());
     crate::task::scheduler::set_thread_linux_fs_base(tid, 0);
     crate::task::scheduler::set_thread_user_gs_base(tid, 0);
     let exec_name = load_path

@@ -89,6 +89,68 @@ fn painted(css: &str, points: &[(usize, usize)]) -> Vec<u32> {
 }
 
 #[test]
+fn borders_with_depth_have_shades_and_slanted_corners() {
+    // Top, right, bottom and left; then the two strokes at the top.
+    let sides = [(40, 1), (78, 20), (40, 38), (1, 20)];
+    let strokes = [(40, 1), (40, 4), (40, 35), (40, 38)];
+    let (dark, light) = (0x2c2c2c, 0xd4d4d4);
+    for (css, points, expected) in [
+        ("border:6px inset gray", sides, [dark, light, light, dark]),
+        ("border:6px outset gray", sides, [light, dark, dark, light]),
+        ("border:6px groove gray", strokes, [dark, light, dark, light]),
+        ("border:6px ridge gray", strokes, [light, dark, light, dark]),
+        // Without a colour of its own the depth stays visible.
+        ("border:6px inset", sides, [0x9a9a9a, 0xeeeeee, 0xeeeeee, 0x9a9a9a]),
+        ("border:6px double red", [(40, 1), (40, 2), (40, 3), (40, 4)], [0xff0000, 0xffffff, 0xffffff, 0xff0000]),
+        // The corner belongs to both sides, divided along its diagonal.
+        ("border:8px inset gray", [(75, 1), (78, 5), (2, 38), (1, 34)], [dark, light, light, dark]),
+    ] {
+        assert_eq!(painted(css, &points), expected, "{css}");
+    }
+}
+
+#[test]
+fn attributes_of_a_rule_give_it_a_flat_line_in_their_colour() {
+    for (html, top, bottom) in [
+        ("<hr>", 0x9a9a9a, 0xeeeeee),
+        ("<hr noshade>", 0x808080, 0x808080),
+        ("<hr color=red>", 0xff0000, 0xff0000),
+        ("<style>hr{border:0;border-top:1px solid #0000ff}</style><hr color=red>", 0x0000ff, 0xffffff),
+    ] {
+        let mut view = WebView::new_headless(40, 20);
+        view.set_html_no_js(&alloc::format!("<style>body{{margin:0;background:#fff}}hr{{margin:0}}</style>{html}"));
+        view.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 40 * 20];
+        view.snapshot_viewport_pixels(&mut pixels, 40, 20, 0);
+        assert_eq!([pixels[20] & 0xffffff, pixels[60] & 0xffffff], [top, bottom], "{html}");
+    }
+}
+
+#[test]
+fn contents_are_cut_off_at_the_inner_edge_of_the_border() {
+    let colors = |css: &str, points: &[(usize, usize)]| {
+        let mut view = WebView::new_headless(100, 60);
+        view.set_html_no_js(&alloc::format!("<style>body{{margin:0;background:#fff}} #a{{width:80px;height:40px;box-sizing:border-box;{css}}}\
+            #b{{width:200px;height:200px;margin:-9px;background:#00f}}</style><div id=a><div id=b></div></div>"));
+        view.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 100 * 60];
+        view.snapshot_viewport_pixels(&mut pixels, 100, 60, 0);
+        points.iter().map(|(x, y)| pixels[y * 100 + x] & 0xffffff).collect::<Vec<u32>>()
+    };
+    let (red, blue, white) = (0xff0000, 0x0000ff, 0xffffff);
+    let at = [(2, 20), (40, 2), (77, 20), (40, 37), (40, 20), (90, 20), (40, 50)];
+    let inside = [red, red, red, red, blue, white, white];
+    for css in ["overflow:hidden", "overflow:clip", "contain:paint", "contain:strict", "contain:layout style paint"] {
+        assert_eq!(colors(&alloc::format!("border:4px solid red;{css}"), &at), inside, "{css}");
+    }
+    for css in ["contain:layout", "contain:paint;contain:none", "contain:strict;contain:size"] {
+        assert_eq!(colors(css, &[(90, 20)]), [blue], "{css}");
+    }
+    // The inner edge of a round border is round as well: 20 less 4 pixels.
+    assert_eq!(colors("border:4px solid red;border-radius:20px;overflow:hidden", &[(7, 7), (10, 10), (20, 5)]), [red, blue, blue]);
+}
+
+#[test]
 fn layered_backgrounds_and_masks_follow_their_shorthands() {
     let (red, blue, green, white) = (0xff0000, 0x0000ff, 0x008000, 0xffffff);
     for (css, points, colors) in [

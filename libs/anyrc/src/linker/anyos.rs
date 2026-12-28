@@ -109,18 +109,18 @@ pub fn validate_generated_start_stub(data: &[u8]) -> Result<(), String> {
         .checked_add(hdr.entry - entry_segment.vaddr)
         .ok_or_else(|| "ELF64 entry file offset overflow".to_string())?
         as usize;
-    if entry_off + 20 > data.len() {
+    if entry_off + 24 > data.len() {
         return Err("generated anyOS _start stub is outside the file".to_string());
     }
 
-    let stub = &data[entry_off..entry_off + 20];
+    let stub = &data[entry_off..entry_off + 24];
     let expected_tail = [
         0x48, 0x89, 0xc7, // mov rdi, rax
         0x48, 0x89, 0xfb, // mov rbx, rdi
         0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00, // mov rax, SYS_EXIT
         0x0f, 0x05, // syscall
     ];
-    if stub[0] != 0xe8 || stub[5..20] != expected_tail {
+    if stub[..5] != [0x48, 0x83, 0xe4, 0xf0, 0xe8] || stub[9..] != expected_tail {
         return Err("generated anyOS _start stub does not match syscall ABI".to_string());
     }
     Ok(())
@@ -426,15 +426,17 @@ fn install_flat_entry_trampoline(flat: &mut [u8], entry: u64, base: u64) -> Resu
     if entry_offset == 0 {
         return Ok(());
     }
-    if flat.len() < 5 {
-        return Err("flat binary is too small for entry trampoline".to_string());
+    // Match the x86-64 entry emitted by anyos_std::entry!: align the stack,
+    // call the linked non-returning start routine and trap if it returns.
+    const ENTRY: [u8; 8] = [0x50, 0xe8, 0, 0, 0, 0, 0x0f, 0x0b];
+    if entry_offset < ENTRY.len() as u64 || entry_offset >= flat.len() as u64 {
+        return Err("flat entry overlaps the trampoline or is outside the program".to_string());
     }
-    let rel = entry_offset as i64 - 5;
-    if rel < i32::MIN as i64 || rel > i32::MAX as i64 {
-        return Err("flat binary entry trampoline target is out of range".to_string());
-    }
-    flat[0] = 0xe9;
-    flat[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+    // A near call measures its displacement from the end of the instruction.
+    let rel = i32::try_from(entry_offset - 6)
+        .map_err(|_| "flat binary entry trampoline target is out of range".to_string())?;
+    flat[..ENTRY.len()].copy_from_slice(&ENTRY);
+    flat[2..6].copy_from_slice(&rel.to_le_bytes());
     Ok(())
 }
 

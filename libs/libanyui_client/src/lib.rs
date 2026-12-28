@@ -8,15 +8,13 @@
 extern crate alloc;
 
 #[allow(dead_code)]
-#[path = "../../libcompositor/src/title_actions.rs"]
-mod title_actions;
+use libdesktop::title_actions;
 pub use title_actions::TitleAction;
 pub use anyos_std::dock;
 
 // Keep native layouts, input conversion and device-pixel canvases on the
 // same rounding rules as the renderer, including at fractional scales.
-#[path = "../../libanyui/src/dpi.rs"]
-pub mod dpi;
+pub use libpixel::dpi;
 
 mod mark;
 pub use mark::Mark;

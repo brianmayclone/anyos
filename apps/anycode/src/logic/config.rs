@@ -35,6 +35,7 @@ pub struct Config {
     pub syntax_dir: String,
     /// Set for all users: false forbids to install extensions.
     pub allow_extensions: bool,
+    /// Empty for a folder that only this user can look into.
     pub temp_dir: String,
     pub crust_path: String,
     pub ccargo_path: String,
@@ -211,7 +212,8 @@ impl Config {
             // Always derive syntax_dir from current bundle (path changes between installs)
             syntax_dir: defaults.syntax_dir,
             allow_extensions: true,
-            temp_dir: json_str(&val, "temp_dir", &defaults.temp_dir),
+            // "/tmp" was once written for everybody. Nobody chose it.
+            temp_dir: Some(json_str(&val, "temp_dir", "")).filter(|f| f.trim_end_matches('/') != "/tmp").unwrap_or_default(),
             crust_path: json_str(&val, "crust_path", ""),
             ccargo_path: json_str(&val, "ccargo_path", ""),
             make_path: json_str(&val, "make_path", ""),
@@ -396,7 +398,7 @@ impl Config {
             inspector_visible: false,
             syntax_dir,
             allow_extensions: true,
-            temp_dir: String::from("/tmp"),
+            temp_dir: String::new(),
             crust_path: String::new(),
             ccargo_path: String::new(),
             make_path: String::new(),

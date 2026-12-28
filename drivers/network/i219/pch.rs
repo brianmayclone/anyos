@@ -259,12 +259,16 @@ fn stop(bus: &mut impl Bus) -> Result<()> {
     // Reading anything too early hangs the adapter.
     bus.wait_us(20_000);
     let ctrl = bus.read(CTRL);
-    if ctrl == u32::MAX || ctrl & RST != 0 {
+    if ctrl == u32::MAX {
         return Err("PCH reset did not finish");
     }
+    // The firmware needs the PHY, also if the reset failed.
     let held = bus.read(EXTCNF);
-    if held & SWFLAG != 0 {
+    if held != u32::MAX && held & SWFLAG != 0 {
         bus.write(EXTCNF, held & !SWFLAG);
+    }
+    if ctrl & RST != 0 {
+        return Err("PCH reset did not finish");
     }
     bus.write(IMC, u32::MAX);
     let _ = bus.read(ICR);

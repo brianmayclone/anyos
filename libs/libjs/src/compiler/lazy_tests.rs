@@ -2,7 +2,7 @@
 use super::*;
 
 fn compile(source: &str, eager: bool) -> Rc<Chunk> {
-    let mut parser = Parser::from_source(source);
+    let mut parser = crate::parser::Parser::from_source(source);
     let program = parser.parse_program();
     let mut compiler = Compiler::new();
     compiler.eager = eager;

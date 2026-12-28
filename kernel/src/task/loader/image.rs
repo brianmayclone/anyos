@@ -7,7 +7,6 @@ use alloc::vec::Vec;
 pub struct LinuxImage {
     pub(super) fd: u32,
     pub(super) size: u64,
-    start: u64,
     prefix: Vec<u8>,
     table: Vec<u8>,
 }
@@ -30,9 +29,8 @@ impl LinuxImage {
         let hash = path.bytes().fold(0x811c_9dc5u32, |hash, b| {
             (hash ^ b as u32).wrapping_mul(0x0100_0193)
         });
-        let start = self.start;
         Some(move |offset: u64| {
-            let number = (start + offset) >> 12;
+            let number = offset >> 12;
             hash.wrapping_add(number as u32) ^ (number >> 32) as u32
         })
     }
@@ -49,24 +47,11 @@ impl LinuxImage {
         let mut file = Self {
             fd,
             size: 0,
-            start: 0,
             prefix: Vec::new(),
             table: Vec::new(),
         };
         file.size = vfs::fstat(fd).map_err(|_| "Failed to stat program file")?.1;
         Self::with_headers(file)
-    }
-
-    /// Keep a pinned, bounded view of a stored ELF in a system APK.
-    pub(super) fn region(mut self, start: u64, length: u64) -> Result<Self, &'static str> {
-        if start.checked_add(length).is_none_or(|end| end > self.size) {
-            return Err("AXE: invalid library bounds");
-        }
-        self.start += start;
-        self.size = length;
-        self.prefix.clear();
-        self.table.clear();
-        Self::with_headers(self)
     }
 
     fn with_headers(mut file: Self) -> Result<Self, &'static str> {
@@ -116,7 +101,7 @@ impl LinuxImage {
             buf[..done].copy_from_slice(&cached[..done]);
         }
         while done < buf.len() {
-            let n = vfs::read_at(self.fd, self.start + offset + done as u64, &mut buf[done..])
+            let n = vfs::read_at(self.fd, offset + done as u64, &mut buf[done..])
                 .map_err(|_| "Failed to read ELF64 segment")?;
             if n == 0 || n > buf.len() - done {
                 return Err("Short read of ELF64 segment");

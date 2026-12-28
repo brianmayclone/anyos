@@ -491,6 +491,9 @@ impl Sockets for Mutex<Host> {
         h.write(reg, 1 << 20);
         Some(if h.read(reg) & (1 << 9) != 0 { UsbSpeed::Low } else { UsbSpeed::Full })
     }
+    fn disable(&self, port: u8) {
+        self.lock().write(PORT + 4 * u32::from(port), 1); // ClearPortEnable
+    }
 }
 
 pub(super) fn poll_ports() {

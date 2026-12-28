@@ -10,6 +10,7 @@ extern crate alloc;
 pub mod modules;
 mod native_builtins;
 pub mod npm;
+mod package_names;
 pub mod options;
 pub mod resolver;
 pub mod runtime;

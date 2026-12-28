@@ -4,13 +4,15 @@
 //! is something, and the path lies in a file in the folder of the user. The
 //! running side takes a file by removing it. If nobody takes it in time, the
 //! sender removes it and starts the program once more.
+use crate::private;
 use anyos_std::{format, fs, ipc, process, sys, String, Vec};
 
 const WAIT_MS: u32 = 3_000;
 const MAX_PATH: u32 = 4096;
 
-fn place(home: &str) -> String {
-    format!("{}/Library/Caches/org.anyos.mxe/open", home)
+/// `None` if others could put something there.
+fn place(home: &str) -> Option<String> {
+    private::folder(home, "open").ok()
 }
 
 /// The same for each start of this application by this user.
@@ -26,13 +28,7 @@ pub fn offer(home: &str, bundle: &str, file: &str) -> bool {
     if pipe == 0 || pipe == u32::MAX {
         return false;
     }
-    let folder = place(home);
-    let mut at = home.len();
-    while let Some(next) = folder[at + 1..].find('/') {
-        at += 1 + next;
-        fs::mkdir(&folder[..at]);
-    }
-    fs::mkdir(&folder);
+    let Some(folder) = place(home) else { return false };
     // Complete under its name at once: the other side may look at any time.
     let path = format!("{}/{}.{}", folder, key, process::getpid());
     let draft = format!("{}/.{}", folder, process::getpid());
@@ -63,9 +59,10 @@ impl Inbox {
     /// `None` for a program outside of a bundle.
     pub fn open(home: &str, program: &str) -> Option<Inbox> {
         let bundle = &program[..program.find(".app/Contents/")? + 4];
+        let folder = place(home)?;
         let key = key(bundle);
         let pipe = ipc::pipe_create(&format!("mxe-open-{}", key));
-        (pipe != 0 && pipe != u32::MAX).then(|| Inbox { pipe, key, folder: place(home) })
+        (pipe != 0 && pipe != u32::MAX).then(|| Inbox { pipe, key, folder })
     }
 
     /// The documents that have arrived.

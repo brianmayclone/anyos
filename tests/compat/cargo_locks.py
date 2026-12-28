@@ -12,10 +12,6 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-# Not part of any build.
-SKIPPED = {
-    "libs/uisys_client/Cargo.lock",  # old library outside of the workspace
-}
 
 
 def cargo(folder, *args):
@@ -26,7 +22,7 @@ def cargo(folder, *args):
 def check(lock):
     """None for a file that no build uses, otherwise the error or an empty text."""
     folder = (ROOT / lock).parent
-    if lock in SKIPPED or not (folder / "Cargo.toml").is_file():
+    if not (folder / "Cargo.toml").is_file():
         return None
     found = cargo(folder, "locate-project", "--workspace", "--message-format", "plain")
     if found.returncode:

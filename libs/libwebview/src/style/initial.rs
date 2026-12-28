@@ -36,7 +36,6 @@ pub(super) fn default_style() -> ComputedStyle {
         padding_right: 0,
         padding_bottom: 0,
         padding_left: 0,
-        border_width: 0,
         border_color: 0xFF808080,
         border_radius: 0,
         width: None,

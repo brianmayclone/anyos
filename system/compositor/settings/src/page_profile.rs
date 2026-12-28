@@ -2,8 +2,7 @@
 //!
 //! The login picker and Settings share the user-scoped profiles/avatar key.
 
-#[path = "../../../../libs/librender/src/coverage.rs"]
-mod coverage;
+use libpixel::coverage;
 
 use alloc::format;
 use alloc::string::{String, ToString};

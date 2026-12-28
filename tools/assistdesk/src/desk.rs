@@ -15,6 +15,7 @@ use crate::{
     drivers::Workshop,
     net::Relay,
     session::Sessions,
+    shelf,
     store::{hex, now, random, Saved, Store},
     visit::Visit,
     work::{State, Work},
@@ -155,7 +156,7 @@ impl Desk {
                 };
                 return visit.work(&self.store, |w| w.decide(device, state)).map(|()| "done".into());
             }
-            "write_source" | "read_source" | "try_driver" | "reference" | "unload" => return self.workshop(&visit, name, arguments),
+            "write_source" | "read_source" | "try_driver" | "keep_driver" | "reference" | "unload" => return self.workshop(&visit, name, arguments),
             _ => {}
         }
         let position = visit.seen.lock().unwrap().position;
@@ -286,7 +287,29 @@ impl Desk {
                 let at = address(text("device")).ok_or("This is no PCI address")?;
                 let device = visit.device(at).ok_or("Read the devices first, this one is not there")?;
                 let number = number.ok_or("The version of anyOS on that computer tries no drivers")?;
-                let (request, notes) = shop.sign(&id, text("driver"), number, &kernel, &device)?;
+                if name == "keep_driver" {
+                    if visit.level() < 2 {
+                        return Err("The version of anyOS on that computer keeps no drivers".into());
+                    }
+                    let proof = visit.saved.lock().unwrap().work.proof(text("device"));
+                    let (about, proof) = proof.ok_or("Only a driver whose device was marked with `works` can stay")?;
+                    let (computer, interface) = match visit.ask(Request::Computer)? {
+                        Answer::Computer(number, interface) => (number, interface),
+                        other => return Ok(self::text(other)),
+                    };
+                    let (request, _) = shop.sign(&id, text("driver"), number, &kernel, &device, Some((computer, interface)))?;
+                    let answer = visit.ask(request)?;
+                    if let (Answer::Done, Some(checkout), Some(sources)) = (&answer, &shop.shelf, shop.read(&id).get(text("driver"))) {
+                        let device = format!("{:04x}:{:04x}", device.vendor, device.device);
+                        let driver = shelf::Driver { name: text("driver"), device, about: &about, proof: &proof, kernel: &kernel, sources };
+                        // It stays there in any case. The sources are here, too.
+                        if let Err(why) = shelf::put(checkout, &driver) {
+                            eprintln!("The driver was not put into the repository: {why}");
+                        }
+                    }
+                    return Ok(self::text(answer));
+                }
+                let (request, notes) = shop.sign(&id, text("driver"), number, &kernel, &device, None)?;
                 visit.event("tries");
                 let answer = self::text(visit.ask(request)?);
                 Ok(format!("{answer}\n{notes}"))
@@ -346,7 +369,7 @@ fn text(answer: Answer) -> String {
             Wireless::NotNow => "the person does not want that now",
         }
         .into(),
-        Answer::Hello { .. } | Answer::End => "over".into(),
+        Answer::Hello { .. } | Answer::Computer(..) | Answer::End => "over".into(),
     }
 }
 

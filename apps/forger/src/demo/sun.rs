@@ -16,7 +16,7 @@ const AWAY: i32 = 24;
 /// `way` is the answer to the last question.
 pub fn last_chapter(s: &mut GameState, way: u8) -> Demo {
     let mut demo = super::fog::plant(s);
-    demo.scene = Scene::Sun(way);
+    demo.scene = Scene::each(move |s, second, new| work(s, way, second, new));
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         for n in (0..=70).filter(|n| !(16..=17).contains(n)) {
@@ -77,7 +77,7 @@ fn yard(s: &mut GameState, [x, y, z]: Cell) {
 
 fn look(s: &mut GameState, from: V3, to: V3) {
     let way = sub(to, add(from, [0.0, 1.6, 0.0]));
-    super::fog::stand(s, from, atan2(way[0], -way[2]), atan2(-way[1], length([way[0], 0.0, way[2]])));
+    super::camera::stand(s, from, atan2(way[0], -way[2]), atan2(-way[1], length([way[0], 0.0, way[2]])));
 }
 
 fn mark(s: &mut GameState, tasks: &[u8]) {

@@ -272,11 +272,18 @@ int main(int argc, char** argv) {
     if (const char* name = getenv("A64_CACHE")) {
         CHECK((kept = open(name, O_RDWR | O_CREAT, 0600)) >= 0);
         CHECK(cache = a64_cache_create());
-        a64_cache_open(cache, kept, 7);
+        if (const char* text = getenv("A64_KEY")) {
+            uint8_t key[32] = {};
+            memcpy(key, text, strnlen(text, sizeof key));
+            a64_cache_open_sealed(cache, kept, 7, key);
+            // Without the key it can use the file, but not add to it.
+            if (getenv("A64_FORGET")) a64_cache_only_read(cache);
+        } else a64_cache_open(cache, kept, 7);
     }
     finish = [=] {
         if (!cache) return;
-        CHECK(getenv("A64_VERIFY") || a64_cache_save(cache, kept) > 0);
+        const int64_t saved = a64_cache_save(cache, kept);
+        CHECK(getenv("A64_FORGET") ? saved < 0 : getenv("A64_VERIFY") || saved > 0);
         uint64_t reused, added;
         a64_cache_counts(cache, &reused, &added);
         if (getenv("A64_COUNTS")) fprintf(stderr, "%lu reused, %lu added\n", (long)reused, (long)added);

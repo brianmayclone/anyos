@@ -78,6 +78,20 @@ impl X86Assembler {
         &self.code
     }
 
+    /// The place reached, for `rewind`.
+    pub fn position(&self) -> (usize, usize) {
+        (self.code.len(), self.relocations.len())
+    }
+
+    /// Takes back everything since `position`. No label may have been bound in
+    /// between.
+    pub fn rewind(&mut self, (code, relocations): (usize, usize)) {
+        self.code.truncate(code);
+        self.relocations.truncate(relocations);
+        self.fixups.retain(|fixup| fixup.offset < code);
+        debug_assert!(self.labels.iter().flatten().all(|label| *label <= code));
+    }
+
     pub fn new_label(&mut self) -> Label {
         let id = self.labels.len();
         self.labels.push(None);
@@ -327,6 +341,45 @@ impl X86Assembler {
         self.code
             .push(Self::modrm(0b11, Self::reg_code(dst), Self::reg_code(dst)));
         self.code.extend_from_slice(&(imm as i32).to_le_bytes());
+    }
+
+    /// Loads a number of 1, 2 or 4 bytes and extends it by its sign.
+    pub fn movsx_rm_sized(&mut self, dst: Reg, base: Reg, disp: i32, size: i32) {
+        self.rex(true, dst, base);
+        match size {
+            1 => self.code.extend_from_slice(&[0x0F, 0xBE]),
+            2 => self.code.extend_from_slice(&[0x0F, 0xBF]),
+            _ => self.code.push(0x63),
+        }
+        self.emit_mem_modrm(Self::reg_code(dst), base, disp);
+    }
+
+    /// Loads the address of a label.
+    pub fn lea_label(&mut self, dst: Reg, label: Label) {
+        self.rex_r(true, dst);
+        self.code.push(0x8D);
+        self.code.push(Self::modrm(0b00, Self::reg_code(dst), 0b101));
+        let offset = self.code.len();
+        self.code.extend_from_slice(&[0; 4]);
+        self.fixups.push(Fixup { offset, label, kind: FixupKind::Rel32 });
+    }
+
+    pub fn raw_bytes(&mut self, bytes: &[u8]) {
+        self.code.extend_from_slice(bytes);
+    }
+
+    pub fn div_r(&mut self, src: Reg) {
+        // DIV r/m64: REX.W F7 /6
+        self.rex_single(true, src);
+        self.code.push(0xF7);
+        self.code.push(Self::modrm(0b11, 6, Self::reg_code(src)));
+    }
+
+    pub fn sar_cl(&mut self, dst: Reg) {
+        // SAR r/m64, CL: REX.W D3 /7
+        self.rex_single(true, dst);
+        self.code.push(0xD3);
+        self.code.push(Self::modrm(0b11, 7, Self::reg_code(dst)));
     }
 
     pub fn cqo(&mut self) {

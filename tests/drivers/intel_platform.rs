@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Native platform driver with simulated PCI configuration and MMIO.
-//! rustc +stable --edition 2021 --test --cfg 'target_os="none"' \
-//!   -Aexplicit_builtin_cfgs_in_flags tests/drivers/intel_platform.rs -o /tmp/intel-platform-test
+//! rustc --edition 2021 --test tests/drivers/intel_platform.rs -o /tmp/intel-platform-test
 #![allow(dead_code)]
 extern crate alloc;
 use std::sync::Mutex;

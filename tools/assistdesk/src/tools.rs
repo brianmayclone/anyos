@@ -29,6 +29,8 @@ fn list() -> Value {
             "driver": { "type": "string" }, "file": { "type": "string" } }), json!([])),
         tool("try_driver", "Builds a driver, has it signed and loads it for one device. Its result comes with `status`. If the computer stops, it starts again without the driver.", json!({
             "driver": { "type": "string" }, "device": at }), json!(["driver", "device"])),
+        tool("keep_driver", "Offers a driver that runs now to stay on that computer after the visit, also through updates. Its device has to be marked with `works` before, and its sources have to be as they were tried. The person decides with the results.", json!({
+            "driver": { "type": "string" }, "device": at }), json!(["driver", "device"])),
         tool("unload", "Unloads a driver.", json!({ "driver": { "type": "string" } }), json!(["driver"])),
         tool("log", "New kernel messages since the last call. Private things are removed.", json!({}), json!([])),
         tool("config", "PCI configuration space of one device, as hexadecimal numbers.", json!({ "device": at }), json!(["device"])),

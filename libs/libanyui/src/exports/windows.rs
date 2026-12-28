@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use crate::{
-    anyui_remove, compositor, control, controls, event_loop, modal, motion, syscall, title_bar,
+    compositor, control, controls, event_loop, modal, motion, syscall, title_bar,
     transition, window_fit,
 };
 use crate::control::{Callback, ControlId, ControlKind};
@@ -357,16 +357,7 @@ pub extern "C" fn anyui_destroy_window(win_id: ControlId) {
     // Clear modal relationship before destroying
     anyui_clear_modal(win_id);
 
-    let st = state();
-
-    if let Some(idx) = st.windows.iter().position(|&w| w == win_id) {
-        let cw = &st.comp_windows[idx];
-        compositor::destroy_window(st.channel_id, cw.window_id, cw.shm_id);
-        st.comp_windows.remove(idx);
-        st.windows.remove(idx);
-    }
-
-    anyui_remove(win_id);
+    event_loop::destroy_window(win_id);
 }
 
 /// Mark a window as a modal child of another window.

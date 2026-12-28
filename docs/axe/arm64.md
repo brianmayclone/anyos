@@ -145,8 +145,13 @@ translated code takes about 27 ns (before 37 ns), a callback about 290 ns on the
 
 ## Translated code is kept
 
-All threads of an app share their translations, and a file keeps them for the
-next start: `.translated/code` in the private data of the app.
+All threads of an app share their translations. They stay in memory until the
+app ends, and the next start translates again.
+
+A bridge that is built with `-DAXE_KEEP_CODE` also keeps them in a file for the
+next start: `.translated/code` in the private data of the app. That is for
+measurements. No image contains such a bridge, and no setting turns the file on
+in others. They delete the file of an earlier version. With the file:
 
 - A block is only taken over if the ARM64 code it was made from is still the
   same, byte for byte. Only code of libraries is kept, not what an app
@@ -165,7 +170,7 @@ next start: `.translated/code` in the private data of the app.
 `tests/axe/arm64/cache.py` compares more than 500,000 stored blocks with new
 translations in another process, and damages the file in 80 ways.
 
-| Time until the content is there | before | first start | later starts |
+| Time until the content is there | before | first start | later starts, with the file |
 | --- | --- | --- | --- |
 | Kid3, Linux host | 3.3 to 3.8 s | 3.0 s | 1.2 to 1.3 s |
 | Disc Tracker, anyOS in a VM | 19 to 21 s | 7.5 s | 6.2 to 7.4 s |

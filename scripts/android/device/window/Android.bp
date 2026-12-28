@@ -1,0 +1,31 @@
+// Interfaces for foldable screens from platform/frameworks/support, commit
+// e4e37da1fc9fea3d3bc68b22206b4a3b801e002a (the state that frameworks/base expects), Apache 2.0. The implementation is in
+// frameworks/base/libs/WindowManager/Jetpack, which otherwise takes finished libraries.
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_visibility: ["//visibility:public"],
+}
+
+java_library {
+    name: "androidx.window.extensions.core_core-nodeps",
+    srcs: ["core/java/**/*.java"],
+    libs: ["androidx.annotation_annotation"],
+    sdk_version: "current",
+}
+
+java_library {
+    name: "androidx.window.extensions_extensions-nodeps",
+    srcs: ["extensions/java/**/*.java"],
+    libs: [
+        "androidx.annotation_annotation",
+        "androidx.window.extensions.core_core-nodeps",
+    ],
+    sdk_version: "current",
+}
+
+java_library {
+    name: "axe-window-sidecar",
+    srcs: ["sidecar/java/**/*.java"],
+    libs: ["androidx.annotation_annotation"],
+    sdk_version: "current",
+}

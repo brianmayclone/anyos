@@ -84,6 +84,13 @@ fn parse_if_else() {
 }
 
 #[test]
+fn slice_pattern_after_block_arm() {
+    let expr = parse_expr(r#"match words { [] => { false } ["!", ref rest @ ..] => true }"#);
+    assert!(matches!(expr, Expr::Match(_, arms, _) if arms.len() == 2));
+    assert!(matches!(parse_expr("{ words }[0]"), Expr::Index(..)));
+}
+
+#[test]
 fn parse_match_expr() {
     let expr = parse_expr("match x { 0 => 1, _ => 2 }");
     match expr {

@@ -1,0 +1,26 @@
+// Libraries of the tool metalava, built from source instead of taken from prebuilts/tools.
+// clikt: https://github.com/ajalt/clikt, 3.5.3, commit 69bf8471f20cb20d5ac9611f61dbcd84e88e23c1, Apache 2.0.
+// Only used while building, nothing of it is part of the result.
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_visibility: ["//visibility:public"],
+}
+
+java_library_host {
+    name: "metalava-tools-common-m2-deps",
+    srcs: ["jvmMain/**/*.kt"],
+    common_srcs: ["commonMain/**/*.kt"],
+    kotlincflags: ["-Xmulti-platform", "-Xexpect-actual-classes"],
+    static_libs: [
+        "axe-trove4j",
+        "guava",
+        "ow2-asm",
+        "ow2-asm-tree",
+        "turbine",
+    ],
+}
+
+java_library_host {
+    name: "gson-prebuilt-jar-2.9.1",
+    static_libs: ["gson"],
+}

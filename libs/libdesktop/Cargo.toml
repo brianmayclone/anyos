@@ -2,7 +2,7 @@
 name = "libdesktop"
 version = "0.1.0"
 edition = "2021"
-description = "Messages between programs, the Dock and the compositor"
+description = "What programs, the Dock and the compositor share: messages and captions"
 
 [dependencies]
 anyos_std = { path = "../stdlib" }

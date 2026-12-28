@@ -48,6 +48,15 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_decision_file,
         },
         TestCase {
+            name: "app_identifier",
+            run: crate::task::app_id::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "mac_program_place",
+            run: crate::task::loader::test_mac_program,
+        },
+        TestCase {
             name: "cap_default_subset",
             run: test_cap_default,
         },
@@ -256,6 +265,10 @@ fn test_fs_requires_filesystem(ctx: &mut TestContext) {
 }
 
 fn test_net_syscalls(ctx: &mut TestContext) {
+    use crate::syscall::*;
+    for call in [SYS_TCP_LISTEN, SYS_TCP_LISTEN_LOCAL, SYS_TCP_ACCEPT, SYS_TCP_ACCEPT_NOWAIT, SYS_TCP_ACCEPT_V6] {
+        ctx.expect_eq(required_cap(call), CAP_NETWORK, "a server needs the network");
+    }
     let mut found = false;
     for n in 0..200u32 {
         if required_cap(n) & CAP_NETWORK != 0 {

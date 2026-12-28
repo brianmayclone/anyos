@@ -74,6 +74,7 @@ class Adapter:
         self.buffer = bytearray()
         self.header = HELLO
         self.pending = []
+        self.next_event = 0
         self.listening = False
         self.commands = []
         self.expect_search = False
@@ -272,12 +273,19 @@ class Adapter:
             self.control(payload, ident)
         elif kind == 101:
             self.bulk(ident, payload)
-        if self.listening:
-            for fragment in self.pending:
-                self.send(103, struct.pack("<BBH", 0x81, 0, len(fragment)) + fragment)
-            self.pending.clear()
+
+    def send_event(self):
+        """One packet at a time. A real adapter keeps the next one until the
+        computer asks. QEMU forgets a packet that comes while the queue of the
+        endpoint is empty, between reading one packet and waiting for the next."""
+        if self.listening and self.pending and time.monotonic() >= self.next_event:
+            fragment = self.pending.pop(0)
+            self.send(103, struct.pack("<BBH", 0x81, 0, len(fragment)) + fragment)
+            self.next_event = time.monotonic() + .1
 
     def pump(self):
+        self.send_event()
+        self.conn.settimeout(.005 if self.pending else .05)
         try:
             buf = self.conn.recv(4096)
         except socket.timeout:

@@ -5,7 +5,7 @@
 
 use anyos_std::{net, process};
 use libanyui_client as ui;
-use liblxecore::{config::LxeConfig, daemon};
+use liblxecore::{homes::administrator::explanation, config::LxeConfig, daemon};
 
 use libvirpipe as virpipe;
 mod transport;
@@ -16,14 +16,22 @@ struct Socket(u32);
 impl Socket {
     fn accept_local(&self) -> Option<Socket> {
         if transport::is_local(self.0) {
-            return transport::accept(self.0).map(Socket);
+            return transport::accept(self.0).map(Socket).filter(Self::is_welcome);
         }
         let (id, ip, _) = net::tcp_accept_nowait(self.0);
         if id == u32::MAX {
             return None;
         }
         let socket = Socket(id);
-        (ip == [127, 0, 0, 1]).then_some(socket)
+        (ip == [127, 0, 0, 1]).then_some(socket).filter(Self::is_welcome)
+    }
+
+    fn is_welcome(&self) -> bool {
+        let same = transport::is_same_user(self.0);
+        if !same {
+            anyos_std::println!("lxegui: refused a connection of another user");
+        }
+        same
     }
 }
 
@@ -61,17 +69,17 @@ fn launch(args: &str) -> Result<(), &'static str> {
     }
     let mut config = LxeConfig::launch_paths();
     let mut wait_window = None;
-    let lease = daemon::acquire_gui(&mut config, || {
+    let lease = daemon::acquire_gui(&mut config, |preparing| {
         use ui::Widget;
         wait_window.get_or_insert_with(|| {
             use anyos_std::i18n::{self, t};
             i18n::init();
             let win = ui::Window::new(t("Linux application"), -1, -1, 396, 120);
-            let label = ui::Label::new(t("LXE is updating the Linux environment."));
+            let label = ui::Label::new(if preparing { t("LXE prepares your Linux folder once.") } else { t("LXE is updating the Linux environment.") });
             label.set_position(16, 12);
             label.set_size(364, 22);
             win.add(&label);
-            let next = ui::Label::new(t("Your app will open when the update finishes."));
+            let next = ui::Label::new(if preparing { t("Your app will open afterwards.") } else { t("Your app will open when the update finishes.") });
             next.set_position(16, 36);
             next.set_size(364, 22);
             win.add(&next);
@@ -91,7 +99,13 @@ fn launch(args: &str) -> Result<(), &'static str> {
     let lease = match lease {
         Ok(lease) => lease,
         Err(message) if message == "launch cancelled" => return Ok(()),
-        Err(_) => return Err("lxed unavailable"),
+        Err(message) => {
+            let Some(text) = explanation(&message) else { return Err("lxed unavailable") };
+            use anyos_std::i18n::{self, t};
+            i18n::init();
+            ui::MessageBox::show(ui::MessageBoxType::Warning, t(text), Some(t("OK")));
+            return Err(text);
+        }
     };
     let display = 10 + process::getpid() % 4096;
     // Keep normal Mesa/Vulkan discovery on physical cards. Only select

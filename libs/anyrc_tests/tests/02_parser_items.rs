@@ -510,7 +510,10 @@ fn parse_dyn_callable_trait_alias() {
             Some(Ty::DynTrait(bounds, _)) => {
                 assert_eq!(bounds.len(), 3);
                 let args = bounds[0].path.segments[0].args.as_ref().expect("Fn args");
-                assert_eq!(args.args.len(), 1);
+                assert!(matches!(args.args.as_slice(),
+                    [GenericArg::Type(Ty::Reference(..)), GenericArg::Type(Ty::Tuple(result, _))]
+                        if result.is_empty()
+                ));
             }
             _ => panic!("expected dyn trait alias"),
         },

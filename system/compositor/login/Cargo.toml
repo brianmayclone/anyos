@@ -10,6 +10,7 @@ libanyui_client = { path = "../../../libs/libanyui_client" }
 libimage_client = { path = "../../../libs/libimage_client" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
 libconf = { path = "../../../libs/libconf" }
+libpixel = { path = "../../../libs/libpixel" }
 
 [profile.dev]
 panic = "abort"

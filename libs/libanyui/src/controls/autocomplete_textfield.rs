@@ -19,7 +19,7 @@ pub struct AutoCompleteTextField {
     pub(crate) suggestions: Vec<u8>,
     /// Cursor position in the text
     pub(crate) cursor_pos: usize,
-    /// Horizontal scroll offset for long text
+    /// Horizontal scroll offset in physical pixels, like the font measurements.
     scroll_x: i32,
     /// Selection anchor (byte offset)
     pub(crate) sel_anchor: usize,
@@ -152,14 +152,24 @@ impl AutoCompleteTextField {
         let pos = self.cursor_pos.min(self.text_base.text.len());
         let (cursor_px, _) =
             crate::draw::measure_text_ex(&self.text_base.text[..pos], 0, font_size);
-        let field_w =
-            crate::theme::scale(self.text_base.base.w).saturating_sub(crate::theme::scale(24));
-        let cursor_x = cursor_px as i32 - self.scroll_x;
-        if cursor_x < 0 {
-            self.scroll_x = cursor_px as i32;
-        } else if cursor_x > field_w as i32 {
-            self.scroll_x = cursor_px as i32 - field_w as i32;
+        self.scroll_x = self.scroll_for_cursor(
+            cursor_px, crate::theme::scale(self.text_base.base.w), font_size,
+        );
+    }
+
+    fn scroll_for_cursor(&self, cursor_px: u32, width: u32, font_size: u16) -> i32 {
+        let room = width.saturating_sub(crate::theme::scale(24));
+        let scroll = self.scroll_x.clamp(cursor_px.saturating_sub(room) as i32, cursor_px as i32);
+        if scroll == 0 {
+            return 0;
         }
+        // Growing the field or shortening the value can expose its start again.
+        let text_width = if self.cursor_pos >= self.text_base.text.len() {
+            cursor_px
+        } else {
+            crate::draw::measure_text_ex(&self.text_base.text, 0, font_size).0
+        };
+        scroll.min(text_width.saturating_sub(room) as i32)
     }
 
     fn select_all(&mut self) {
@@ -198,12 +208,17 @@ impl Control for AutoCompleteTextField {
         let corner = crate::theme::input_corner();
 
         // ── Background ──────────────────────────────────────────────
-        let palette =
-            crate::controls::chrome::flat_field_palette(0, ctx.hovered, ctx.focused, ctx.disabled);
-        if ctx.focused && !ctx.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+        // Like TextField, transparent fields use the parent's surface.
+        // The blinking caret marks keyboard focus without a second frame.
+        if !b.color_set || b.color >> 24 != 0 {
+            let palette = crate::controls::chrome::flat_field_palette(
+                0, ctx.hovered, ctx.focused, ctx.disabled,
+            );
+            if ctx.focused && !ctx.disabled {
+                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+            }
+            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
 
         // ── Text content ────────────────────────────────────────────
         let logical_fs = if self.text_base.text_style.font_size > 0 {
@@ -217,41 +232,49 @@ impl Control for AutoCompleteTextField {
         } else {
             tc.text
         };
-        let text_x = x + crate::theme::scale_i32(10);
+        let inset = crate::theme::scale(10);
+        let text_x = x + inset as i32;
+        let clipped = surface.with_clip(text_x, y, w.saturating_sub(2 * inset), h);
         let ty = crate::draw::caption_y(y, h, 0, font_size);
-
         let display = &self.text_base.text;
+        // A popup can replace the text without going through the key handler.
+        // Recheck the caret against the current width after layout or scaling.
+        let focused = ctx.focused && !ctx.disabled;
+        let cursor_px = if focused {
+            let pos = self.cursor_pos.min(display.len());
+            crate::draw::measure_text_ex(&display[..pos], 0, font_size).0
+        } else {
+            0
+        };
+        let scroll = self.scroll_for_cursor(cursor_px, w, font_size);
+        if focused && self.has_selection() {
+            let anchor_px = crate::draw::text_width_n_at(display, self.sel_anchor, font_size);
+            let accent = if b.style.accent != 0 { b.style.accent } else { tc.accent };
+            let pad = crate::theme::scale(3);
+            crate::draw::fill_rect(
+                &clipped,
+                text_x - scroll + anchor_px.min(cursor_px) as i32,
+                y + pad as i32,
+                anchor_px.abs_diff(cursor_px),
+                h.saturating_sub(2 * pad),
+                accent & 0x60FFFFFF,
+            );
+        }
         if display.is_empty() && !self.placeholder.is_empty() {
             crate::draw::draw_text_sized(
-                surface,
-                text_x,
-                ty,
-                tc.text_secondary,
-                &self.placeholder,
-                font_size,
+                &clipped, text_x, ty, tc.text_secondary, &self.placeholder, font_size,
             );
         } else {
             crate::draw::draw_text_sized(
-                surface,
-                text_x - crate::theme::scale_i32(self.scroll_x),
-                ty,
-                text_color,
-                display,
-                font_size,
+                &clipped, text_x - scroll, ty, text_color, display, font_size,
             );
         }
 
-        // ── Cursor (when focused) ────────────────────────────────────
-        if ctx.focused && !ctx.disabled {
-            let cursor_px = if self.cursor_pos > 0 && self.cursor_pos <= display.len() {
-                let (tw, _) =
-                    crate::draw::measure_text_ex(&display[..self.cursor_pos], 0, font_size);
-                tw as i32
-            } else {
-                0
-            };
-            let cursor_x = text_x + cursor_px - crate::theme::scale_i32(self.scroll_x);
-            crate::caret::draw(surface, cursor_x, ty, crate::theme::scale(2), font_size as u32, text_color);
+        if focused {
+            let cursor_x = text_x + cursor_px as i32 - scroll;
+            crate::caret::draw(
+                &clipped, cursor_x, ty, crate::theme::scale(2), font_size as u32, text_color,
+            );
         }
     }
 

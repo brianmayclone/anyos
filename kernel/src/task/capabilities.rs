@@ -189,6 +189,8 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_GET_CRASH_INFO
         // Uptime (TSC-based ms) — always allowed
         | syscall::SYS_UPTIME_MS
+        // A program may always give up something
+        | syscall::SYS_LOCAL_ONLY
         // Waiting for memory that the program can read anyway
         | syscall::SYS_WORD
         // Display queries (read-only) — always allowed
@@ -254,6 +256,10 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         // TCP
         syscall::SYS_TCP_CONNECT
         | syscall::SYS_TCP_CONNECT_V6
+        | syscall::SYS_TCP_LISTEN
+        | syscall::SYS_TCP_LISTEN_LOCAL
+        | syscall::SYS_TCP_ACCEPT
+        | syscall::SYS_TCP_ACCEPT_NOWAIT
         | syscall::SYS_TCP_ACCEPT_V6
         | syscall::SYS_TCP_SEND
         | syscall::SYS_TCP_RECV
@@ -292,7 +298,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_IRQWAIT => CAP_DEVICE,
 
         // Process management
-        syscall::SYS_SPAWN_STREAMS | syscall::SYS_SPAWN_REDIRECTED | syscall::SYS_SPAWN_FILES | syscall::SYS_AXE_SPAWN | syscall::SYS_AXE_ACTIVITY | syscall::SYS_AXE_WINDOW => CAP_PROCESS | CAP_PIPE,
+        syscall::SYS_SPAWN_STREAMS | syscall::SYS_SPAWN_REDIRECTED | syscall::SYS_SPAWN_FILES => CAP_PROCESS | CAP_PIPE,
         syscall::SYS_SPAWN
         | syscall::SYS_LXE_SPAWN
         | syscall::SYS_WXE_SPAWN

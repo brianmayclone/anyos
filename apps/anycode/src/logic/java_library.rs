@@ -1,16 +1,16 @@
 //! Sources of Java libraries. The language server hands them out under
 //! addresses of its own, so they are kept as files to show them.
 use alloc::{format, string::String};
-use anyos_std::fs;
+use anyos_std::{fs, user_dirs};
 
-use super::workspace::LINUX;
 use crate::util::path;
 
-const FOLDER: &str = "/tmp/anyos-studio-java";
+const NAME: &str = "studio-java";
 
 /// Whether this file belongs to a library and not to the project.
 pub fn holds(file: &str) -> bool {
-    file.strip_prefix(LINUX).and_then(|f| f.strip_prefix(FOLDER)).is_some_and(|f| f.starts_with('/'))
+    let rest = file.strip_prefix("/tmp/user-").and_then(|f| f.split_once('/'));
+    rest.and_then(|(_, f)| f.strip_prefix(NAME)).is_some_and(|f| f.starts_with('/'))
 }
 
 /// "jdt://contents/java.base/java.util/List.class?=..." is java.util/List.java.
@@ -24,10 +24,11 @@ fn place(address: &str) -> Option<(String, String)> {
     (good(package) && good(&class)).then(|| (package.into(), format!("{class}.java")))
 }
 
-/// Keeps the source and tells where.
-pub fn store(address: &str, text: &str) -> Option<String> {
-    let (package, name) = place(address)?;
-    let top = format!("{LINUX}{FOLDER}");
+/// Keeps the source and tells where. Err if no folder is safe from other
+/// accounts, None if the address names nothing.
+pub fn store(address: &str, text: &str) -> Result<Option<String>, ()> {
+    let Some((package, name)) = place(address) else { return Ok(None) };
+    let top = path::join(&user_dirs::private_temp().ok_or(())?, NAME);
     let folder = path::join(&top, &package);
     for folder in [&top, &folder] {
         if !path::exists(folder) {
@@ -35,8 +36,7 @@ pub fn store(address: &str, text: &str) -> Option<String> {
         }
     }
     let file = path::join(&folder, &name);
-    fs::write_bytes(&file, text.as_bytes()).ok()?;
-    Some(file)
+    Ok(fs::write_bytes(&file, text.as_bytes()).is_ok().then_some(file))
 }
 
 #[cfg(test)]
@@ -50,6 +50,7 @@ mod tests {
         assert_eq!(place("jdt://contents/a.jar/x/Map%24Entry.class?=a").unwrap().1, "Map$Entry.java");
         assert_eq!(place("jdt://contents/a.jar/../x.class"), None);
         assert_eq!(place("file:///a/b.class"), None);
-        assert!(holds(&format!("{LINUX}{FOLDER}/a/B.java")) && !holds(&format!("{LINUX}{FOLDER}x/B.java")) && !holds("/a/B.java"));
+        let own = format!("/tmp/user-1000/{NAME}");
+        assert!(holds(&format!("{own}/a/B.java")) && !holds(&format!("{own}x/B.java")) && !holds("/a/B.java"));
     }
 }

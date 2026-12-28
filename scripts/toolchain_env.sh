@@ -6,7 +6,7 @@ _root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PATH="$PATH:$HOME/.cargo/bin"
 
 # rust-toolchain.toml holds the only version number. An environment variable
-# also reaches cargo outside the checkout (e.g. scripts/build_axe.py).
+# also reaches cargo outside the checkout.
 if [ -z "${RUSTUP_TOOLCHAIN:-}" ]; then
     RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$_root/rust-toolchain.toml")"
 fi

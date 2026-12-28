@@ -9,6 +9,7 @@ use crate::lockfile::{self, LockedPackage, Lockfile};
 use crate::manifest::{self, CrateKind, Manifest};
 use crate::prelude::*;
 use crate::registry;
+use crate::semver::{Version, VersionReq};
 use crate::toml;
 use anyos_std::collections::HashMap;
 use anyos_std::println;
@@ -30,10 +31,18 @@ pub struct BuildNode {
     pub active_features: Vec<String>,
 }
 
+struct PendingPackage {
+    dir: String,
+    from_registry: bool,
+    requested_features: Vec<String>,
+    use_default_features: bool,
+    expected_name: Option<String>,
+}
+
 /// Resolve the full dependency graph starting from a root directory.
 /// Walks all path-based dependencies recursively, and fetches registry
 /// dependencies from crates.io when no path is specified.
-pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
+pub fn resolve(root_dir: &str, root_features: &[String]) -> Result<Vec<BuildNode>, String> {
     let root_dir = fs::absolutize(root_dir);
 
     // Load existing Cargo.lock for version pinning
@@ -42,21 +51,37 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
     let mut nodes: Vec<BuildNode> = Vec::new();
     let mut name_to_idx: HashMap<String, usize> = HashMap::new();
 
-    // DFS queue: (directory, from_registry, requested features, default features)
-    let mut queue: Vec<(String, bool, Vec<String>, bool)> = Vec::new();
-    queue.push((root_dir.clone(), false, root_features.to_vec(), true));
+    let mut queue = vec![PendingPackage {
+        dir: root_dir.clone(),
+        from_registry: false,
+        requested_features: root_features.to_vec(),
+        use_default_features: true,
+        expected_name: None,
+    }];
 
-    while let Some((dir, from_registry, requested_features, use_default_features)) = queue.pop() {
+    while let Some(PendingPackage {
+        dir,
+        from_registry,
+        requested_features,
+        use_default_features,
+        expected_name,
+    }) = queue.pop()
+    {
         let manifest_path = format!("{}/Cargo.toml", dir);
-        let toml_src = match fs::read_file(&manifest_path) {
-            Some(s) => s,
-            None => {
-                println!("ccargo: warning: cannot read {}", manifest_path);
-                continue;
-            }
-        };
+        let toml_src = fs::read_file(&manifest_path)
+            .ok_or_else(|| format!("cannot read {}", manifest_path))?;
         let toml_table = toml::parse(&toml_src);
         let mut mf = manifest::parse(&toml_table);
+        // Check the specific edge before merging packages by name. A
+        // transitive dependency elsewhere cannot satisfy a wrong path.
+        if let Some(expected) = expected_name {
+            if mf.name != expected {
+                return Err(format!(
+                    "expected package `{}` at {}, found `{}`",
+                    expected, manifest_path, mf.name
+                ));
+            }
+        }
         apply_workspace_dependencies(&mut mf, &dir);
         manifest::infer_crate_layout(&mut mf, &dir);
         inject_implicit_anyos_crates(&mut mf, &dir, dir == root_dir);
@@ -75,7 +100,7 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
             }
             if changed && mf.crate_type != CrateKind::ProcMacro {
                 let merged = nodes[existing_idx].active_features.clone();
-                queue_manifest_dependencies(&mut queue, &mf, &dir, &merged, lockfile.as_ref());
+                queue_manifest_dependencies(&mut queue, &mf, &dir, &merged, lockfile.as_ref())?;
             }
             continue;
         }
@@ -87,7 +112,13 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
         // Queue dependencies. Existing packages are still queued so their
         // feature set can be unified if this edge asks for more.
         if mf.crate_type != CrateKind::ProcMacro {
-            queue_manifest_dependencies(&mut queue, &mf, &dir, &active_features, lockfile.as_ref());
+            queue_manifest_dependencies(
+                &mut queue,
+                &mf,
+                &dir,
+                &active_features,
+                lockfile.as_ref(),
+            )?;
         }
 
         nodes.push(BuildNode {
@@ -126,7 +157,7 @@ pub fn resolve(root_dir: &str, root_features: &[String]) -> Vec<BuildNode> {
         update_lockfile(&root_dir, &nodes);
     }
 
-    nodes
+    Ok(nodes)
 }
 
 fn inject_implicit_anyos_crates(
@@ -215,12 +246,12 @@ fn active_features_for(
 }
 
 fn queue_manifest_dependencies(
-    queue: &mut Vec<(String, bool, Vec<String>, bool)>,
+    queue: &mut Vec<PendingPackage>,
     manifest: &Manifest,
     manifest_dir: &str,
     active_features: &[String],
     lockfile: Option<&Lockfile>,
-) {
+) -> Result<(), String> {
     for dep in &manifest.dependencies {
         if !dependency_is_active(dep, active_features) {
             continue;
@@ -229,39 +260,39 @@ fn queue_manifest_dependencies(
         let dep_default_features = dep.default_features;
 
         if let Some(ref dep_path) = dep.path {
-            let resolved_dir = fs::resolve_path(manifest_dir, dep_path);
-            queue.push((
-                resolved_dir,
-                false,
-                dep_requested_features,
-                dep_default_features,
-            ));
+            queue.push(PendingPackage {
+                dir: fs::resolve_path(manifest_dir, dep_path),
+                from_registry: false,
+                requested_features: dep_requested_features,
+                use_default_features: dep_default_features,
+                expected_name: Some(dep.package.clone().unwrap_or_else(|| dep.name.clone())),
+            });
         } else if let Some(ref version_req) = dep.version {
             let actual_name = dep.package.clone().unwrap_or_else(|| dep.name.clone());
-            let resolved = if let Some(lf) = lockfile {
-                if let Some(locked) = lf.find(&actual_name) {
-                    let pinned_req = format!("={}", locked.version);
-                    registry::get_crate(&actual_name, &pinned_req)
-                } else {
-                    registry::get_crate(&actual_name, version_req)
-                }
-            } else {
-                registry::get_crate(&actual_name, version_req)
-            };
-
-            match resolved {
-                Some((src_dir, _entry)) => {
-                    queue.push((src_dir, true, dep_requested_features, dep_default_features));
-                }
-                None => {
-                    println!(
-                        "ccargo: error: failed to resolve `{}` {}",
-                        actual_name, version_req
-                    );
-                }
-            }
+            // A lockfile records a selection under the previous manifest.
+            // Only pin it while the current requirement still permits it.
+            let pin = lockfile.and_then(|lf| {
+                let locked = lf.find(&actual_name)?;
+                let version = Version::parse(&locked.version)?;
+                let req = VersionReq::parse(version_req)?;
+                req.matches(&version)
+                    .then(|| format!("={}", locked.version))
+            });
+            let resolved = registry::get_crate(&actual_name, pin.as_deref().unwrap_or(version_req));
+            let (src_dir, _) = resolved
+                .ok_or_else(|| format!("failed to resolve `{}` {}", actual_name, version_req))?;
+            queue.push(PendingPackage {
+                dir: src_dir,
+                from_registry: true,
+                requested_features: dep_requested_features,
+                use_default_features: dep_default_features,
+                expected_name: None,
+            });
+        } else {
+            return Err(format!("no path or version for dependency `{}`", dep.name));
         }
     }
+    Ok(())
 }
 
 fn dependency_requested_features(
@@ -308,6 +339,9 @@ fn apply_workspace_dependencies(manifest: &mut Manifest, manifest_dir: &str) {
         else {
             continue;
         };
+        if dep.package.is_none() {
+            dep.package = inherited.package.clone();
+        }
         if dep.path.is_none() {
             dep.path = inherited.path.clone();
         }

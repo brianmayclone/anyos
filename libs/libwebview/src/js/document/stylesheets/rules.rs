@@ -1,5 +1,7 @@
 //! Inline CSSOM. Preserve the style element's text nodes and keep edited
 //! rules on its sheet until the owner text is replaced.
+mod parents;
+mod single;
 use super::{element, get_bridge, native_fn, JsValue, Property, Vm};
 use crate::js::lists;
 use crate::js::{DomMutation, JsRuntime};
@@ -7,6 +9,7 @@ use alloc::string::String;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub(super) fn install(sheet: &mut libjs::value::JsObject) {
+    sheet.properties.insert("disabled".into(), super::switching::disabled_property());
     sheet.set_hidden("insertRule".into(), native_fn("insertRule", insert));
     sheet.set_hidden("deleteRule".into(), native_fn("deleteRule", delete));
     // The older names, https://drafts.csswg.org/cssom/#legacy-css-style-sheet-members
@@ -145,7 +148,9 @@ fn fail(vm: &mut Vm, name: &str) -> JsValue {
 const PRELUDE: &str = "\0prelude";
 /// The group was edited itself, which its sheet does not know.
 const EDITED_GROUP: &str = "\0editedGroup";
-/// Only then the groups of a sheet are worth a look.
+/// The name of `@keyframes` with its steps.
+const STEPS_OF: &str = "\0stepsOf";
+/// Only then the rules of a sheet are worth a look.
 static GROUPS_EDITED: AtomicBool = AtomicBool::new(false);
 
 /// A step of `@keyframes`.
@@ -157,15 +162,14 @@ fn keyframe(text: &str) -> JsValue {
         let mut put = |name: &str, value: JsValue| {
             object.properties.insert(name.into(), Property::readonly(value));
         };
-        put("cssText", JsValue::String(text.into()));
-        put("parentRule", JsValue::Null);
         put("type", JsValue::Number(8.0));
         put("keyText", JsValue::String(match key.trim() {
             "from" => "0%",
             "to" => "100%",
             key => key,
         }.into()));
-        put("style", declarations(body.trim_end().strip_suffix('}').unwrap_or(body)));
+        single::install(&mut object, text);
+        parents::install(&mut object);
     }
     value
 }
@@ -178,8 +182,6 @@ fn rule(text: &str) -> JsValue {
         object.properties.insert(name.into(), Property::readonly(value));
     };
     let string = |text: &str| JsValue::String(text.into());
-    put("cssText", string(text));
-    put("parentRule", JsValue::Null);
     let (prelude, body) = text.split_once('{').unwrap_or((text, ""));
     let (prelude, body) = (prelude.trim(), body.trim_end().strip_suffix('}').unwrap_or(body));
     let keyword = prelude.strip_prefix('@').map(|rest| {
@@ -199,15 +201,24 @@ fn rule(text: &str) -> JsValue {
     put("type", JsValue::Number(kind as f64));
     let rest = keyword.map_or("", |name| prelude[1 + name.len()..].trim());
     match kind {
-        1 => {
-            put("selectorText", string(prelude));
-            put("style", declarations(body));
-        }
-        5 => put("style", declarations(body)),
         7 => put("name", string(rest)),
         3 => put("href", string(rest.trim_start_matches("url(").trim_matches(['"', '\'', ')', ';', ' ']))),
         _ => {}
     }
+    match kind {
+        1 | 5 => single::install(&mut object, text),
+        _ => object.set_hidden(single::TEXT.into(), string(text)),
+    }
+    if kind == 1 {
+        single::install_selector(&mut object, prelude);
+    }
+    parents::install(&mut object);
+    object.properties.insert("cssText".into(), Property::accessor(
+        Some(native_fn("get cssText", |vm, _| JsValue::String(text_of_rule(&vm.current_this).into()))), None,
+    ));
+    let mut put = |name: &str, value: JsValue| {
+        object.properties.insert(name.into(), Property::readonly(value));
+    };
     let groups = matches!(kind, 4 | 12) || matches!(keyword, Some("layer" | "container" | "scope" | "starting-style"));
     if kind == 7 || groups && text.contains('{') {
         let rules = crate::css::cssom_rules(body, false).unwrap_or_default();
@@ -218,109 +229,22 @@ fn rule(text: &str) -> JsValue {
             object.set_hidden(PRELUDE.into(), string(prelude));
             object.set_hidden("insertRule".into(), native_fn("insertRule", insert));
             object.set_hidden("deleteRule".into(), native_fn("deleteRule", delete));
-            object.properties.insert("cssText".into(), Property::accessor(
-                Some(native_fn("get cssText", |vm, _| JsValue::String(text_of_rule(&vm.current_this).into()))), None,
-            ));
+        } else {
+            object.set_hidden(STEPS_OF.into(), string(prelude));
         }
         if kind == 4 {
-            object.properties.insert("media".into(), Property::readonly(media_list(rest)));
+            object.properties.insert("media".into(), Property::readonly(super::switching::media_list(rest)));
         }
     }
     drop(object);
     value
 }
 
-/// The single queries of a MediaList (CSSOM, 4.4).
-pub(super) fn media_list(text: &str) -> JsValue {
-    let list = JsValue::new_object();
-    let JsValue::Object(object) = &list else { return list };
-    let mut media = object.borrow_mut();
-    media.internal_tag = Some("MediaList".into());
-    media.set("mediaText".into(), JsValue::String(text.into()));
-    lists::iterate_by_index(&mut media, "MediaList");
-    let queries = text.split(',').map(str::trim).filter(|query| !query.is_empty());
-    let mut count = 0;
-    for query in queries {
-        media.set_hidden(alloc::format!("{count}"), JsValue::String(query.into()));
-        count += 1;
-    }
-    media.set_hidden("length".into(), JsValue::Number(count as f64));
-    media.set_hidden("item".into(), native_fn("item", |vm, args| {
-        match vm.current_this.get_property(&alloc::format!("{}", index(args.first()))) {
-            query @ JsValue::String(_) => query,
-            _ => JsValue::Null,
-        }
-    }));
-    drop(media);
-    list
-}
-
-/// The declarations of a rule for reading, by CSS and by script name.
-fn declarations(body: &str) -> JsValue {
-    let style = JsValue::new_object();
-    let mut names = alloc::vec::Vec::new();
-    let mut depth = 0;
-    let parts = body.split(|c| {
-        depth += (c == '(') as i32 - (c == ')') as i32;
-        c == ';' && depth <= 0
-    });
-    for (name, value) in parts.filter_map(|part| part.split_once(':')) {
-        let name = name.trim();
-        let important = value.trim_end().ends_with("!important");
-        let value = value.trim().trim_end_matches("!important").trim_end();
-        let mut script = String::new();
-        let mut upper = false;
-        for c in name.trim_start_matches('-').chars() {
-            if c == '-' {
-                upper = true;
-            } else {
-                script.push(if upper { c.to_ascii_uppercase() } else { c });
-                upper = false;
-            }
-        }
-        let value = JsValue::String(value.into());
-        if !name.starts_with("--") {
-            style.set_property(script, value.clone());
-        }
-        style.set_hidden_property(name.into(), value);
-        if important {
-            style.set_hidden_property(alloc::format!("\0!{name}"), JsValue::Bool(true));
-        }
-        names.push(JsValue::String(name.into()));
-    }
-    style.set_hidden_property("cssText".into(), JsValue::String(body.trim().into()));
-    style.set_hidden_property("length".into(), JsValue::Number(names.len() as f64));
-    for (i, name) in names.into_iter().enumerate() {
-        style.set_hidden_property(alloc::format!("{i}"), name);
-    }
-    if let JsValue::Object(object) = &style {
-        lists::iterate_by_index(&mut object.borrow_mut(), "CSSStyleDeclaration");
-    }
-    style.set_hidden_property("item".into(), native_fn("item", |vm, args| {
-        match vm.current_this.get_property(&alloc::format!("{}", index(args.first()))) {
-            name @ JsValue::String(_) => name,
-            _ => JsValue::String("".into()),
-        }
-    }));
-    style.set_hidden_property("getPropertyValue".into(), native_fn("getPropertyValue", |vm, args| {
-        match vm.current_this.get_property(&args.first().map(JsValue::to_js_string).unwrap_or_default()) {
-            value @ JsValue::String(_) => value,
-            _ => JsValue::String("".into()),
-        }
-    }));
-    style.set_hidden_property("getPropertyPriority".into(), native_fn("getPropertyPriority", |vm, args| {
-        let name = args.first().map(JsValue::to_js_string).unwrap_or_default();
-        let set = vm.current_this.get_property(&alloc::format!("\0!{name}")).to_boolean();
-        JsValue::String(if set { "important" } else { "" }.into())
-    }));
-    style
-}
-
 fn item(vm: &mut Vm, index: usize) -> JsValue {
-    match vm.current_this.get_property("\0items") {
-        JsValue::Array(a) => a.borrow().get(index),
-        _ => JsValue::Undefined,
-    }
+    let JsValue::Array(items) = vm.current_this.get_property("\0items") else { return JsValue::Undefined };
+    let rule = items.borrow().get(index);
+    parents::hand_out(&vm.current_this, &rule);
+    rule
 }
 
 fn list(vm: &mut Vm) -> JsValue {
@@ -363,6 +287,7 @@ fn parse(sheet: &JsValue, source: String) -> JsValue {
         .map(rule)
         .collect();
     let result = rule_list(items);
+    parents::own(&result, sheet);
     sheet.set_hidden_property("\0source".into(), JsValue::String(source.into()));
     sheet.set_hidden_property("\0rules".into(), result.clone());
     result
@@ -410,7 +335,7 @@ fn rule_list(items: alloc::vec::Vec<JsValue>) -> JsValue {
     result
 }
 
-fn index(value: Option<&JsValue>) -> usize {
+pub(super) fn index(value: Option<&JsValue>) -> usize {
     value.map_or(0, |v| v.to_number() as i64 as u32 as usize)
 }
 
@@ -460,6 +385,8 @@ fn delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if pos >= a.borrow().len() {
         return fail(vm, "IndexSizeError");
     }
+    let removed = a.borrow().get(pos);
+    parents::remove(&removed);
     a.borrow_mut().remove_and_shift(pos);
     changed(vm);
     JsValue::Undefined
@@ -480,19 +407,28 @@ fn text_of_rule(rule: &JsValue) -> String {
         let inside = text_of(&rule.get_property("cssRules").get_property("\0items"));
         return alloc::format!("{prelude} {{\n{inside}}}");
     }
-    match rule.get_property("cssText") {
-        JsValue::String(text) => String::from(&*text),
-        _ => String::new(),
+    if let (JsValue::String(prelude), steps) = (rule.get_property(STEPS_OF), steps_of(rule)) {
+        if group_edited(&steps) {
+            return alloc::format!("{prelude} {{\n{}}}", text_of(&steps));
+        }
     }
+    single::text(rule)
 }
 
-/// Whether a script changed the rules within a group of this list.
+fn steps_of(rule: &JsValue) -> JsValue {
+    rule.get_property("cssRules").get_property("\0items")
+}
+
+/// Whether a script changed a rule of this list or one within its groups.
 fn group_edited(items: &JsValue) -> bool {
     let JsValue::Array(items) = items else { return false };
     items.borrow().iter_entries().any(|(_, rule)| {
-        matches!(rule.get_property(PRELUDE), JsValue::String(_))
-            && (rule.get_property(EDITED_GROUP).to_boolean()
-                || group_edited(&rule.get_property("cssRules").get_property("\0items")))
+        let group = [PRELUDE, STEPS_OF].iter().any(|key| matches!(rule.get_property(key), JsValue::String(_)));
+        if group {
+            rule.get_property(EDITED_GROUP).to_boolean() || group_edited(&steps_of(&rule))
+        } else {
+            single::is_edited(&rule)
+        }
     })
 }
 
@@ -518,10 +454,25 @@ fn changed(vm: &mut Vm) {
     announce(vm);
 }
 
-fn announce(vm: &mut Vm) {
+/// The declarations or the selector of a single rule changed.
+pub(in crate::js) fn rule_edited() {
+    GROUPS_EDITED.store(true, Relaxed);
+    if let Some(bridge) = crate::js::hook_target() {
+        // SAFETY: the target lives as long as the script of this turn runs.
+        note_change(unsafe { &mut *bridge });
+    }
+}
+
+pub(super) fn announce(vm: &mut Vm) {
     let document = vm.get_global("document");
     if let Some(b) = get_bridge(vm) {
         b.forced.document = Some(document);
+        note_change(b);
+    }
+}
+
+fn note_change(b: &mut crate::js::DomBridge) {
+    {
         // A layout for the script may have seen the last change already.
         if b.forced.applied >= b.mutations.len() || !matches!(b.mutations.last(), Some(DomMutation::StyleSheetChanged)) {
             b.mutations.push(DomMutation::StyleSheetChanged);
@@ -570,7 +521,7 @@ impl JsRuntime {
         let mut add = |tree: Option<usize>, owner: &JsValue| {
             let JsValue::Array(sheets) = owner.get_property(ADOPTED) else { return };
             for sheet in sheets.borrow().values_vec() {
-                if let (JsValue::String(text), false) = (sheet.get_property(TEXT), sheet.get_property("disabled").to_boolean()) {
+                if let (JsValue::String(text), false) = (sheet.get_property(TEXT), super::switching::is_disabled(&sheet)) {
                     let changed = GROUPS_EDITED.load(Relaxed)
                         && matches!(sheet.get_property("\0source"), JsValue::String(source) if *source == *text)
                         && edited(&sheet);

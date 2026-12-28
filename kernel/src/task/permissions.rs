@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 /// Build the filesystem path for a given uid and app_id.
 fn perm_path(uid: u16, app_id: &str) -> String {
-    format!("/System/users/perm/{}/{}", uid, app_id)
+    format!("/System/users/perm/{}/{}", uid, super::app_id::known(app_id))
 }
 
 /// Ensure the directory `/System/users/perm/{uid}/` exists, creating

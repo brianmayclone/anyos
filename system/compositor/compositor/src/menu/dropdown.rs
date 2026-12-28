@@ -191,11 +191,22 @@ impl MenuBar {
         if opener.is_some() && rows.is_empty() {
             return None;
         }
+        let size = scale(16);
+        let captions = rows.iter().map(|&i| items[i].icon_caption());
+        let icons = libdesktop::menu_icons::masks(captions, anyos_std::i18n::t, |name| {
+            let mut pixels = alloc::vec![0; (size * size) as usize];
+            libimage_client::iconpack_render_cached(name, false, size, 0xffffffff, &mut pixels)
+                .ok().map(|_| pixels)
+        });
+        let icon_width = if icons.iter().any(Option::is_some) { scale(24) } else { 0 };
         let padding = scale(5);
         let mut max_w = scale(if system { 196 } else { 120 });
         let mut total_h = padding;
         let mut items_y = Vec::with_capacity(rows.len());
-        for item in rows.iter().map(|i| &items[*i]) {
+        let screen = (compositor.width(), compositor.height());
+        let mut shortened = alloc::collections::BTreeMap::new();
+        for &index in &rows {
+            let item = &items[index];
             items_y.push(total_h as i32);
             total_h += item.height();
             if !item.is_separator() {
@@ -205,10 +216,17 @@ impl MenuBar {
                     anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), keys).0 + scale(24)
                 });
                 let arrow = if item.is_submenu() { scale(16) } else { 0 };
-                max_w = max_w.max(tw + keys + arrow + scale(40));
+                let reserved = keys + arrow + icon_width + scale(40);
+                max_w = max_w.max(tw + reserved);
+                let available = screen.0.saturating_sub(reserved + padding * 2);
+                if tw > available {
+                    let text = libdesktop::label::shorten(item.text(), |line| {
+                        anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), line).0 <= available
+                    });
+                    shortened.insert(index, text);
+                }
             }
         }
-        let screen = (compositor.width(), compositor.height());
         let content = total_h + padding;
         let width = (max_w + padding * 2).min(screen.0);
         let height = content.min(screen.1.saturating_sub(menubar_height() + scale(8))).max(1);
@@ -232,6 +250,8 @@ impl MenuBar {
             width,
             height,
             hover_idx: None,
+            icons,
+            shortened,
             rows,
             items_y,
             opener,

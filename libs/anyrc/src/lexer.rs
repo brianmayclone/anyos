@@ -191,6 +191,15 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// One UTF-8 scalar followed by the closing quote. A lifetime has no
+    /// closing quote, so leave its identifier untouched.
+    fn quoted_scalar(&self) -> Option<char> {
+        let bytes = self.src.get(self.pos..)?;
+        let end = bytes.iter().take(5).position(|b| *b == b'\'')?;
+        let ch = core::str::from_utf8(&bytes[..end]).ok()?.chars().next()?;
+        (end == ch.len_utf8()).then_some(ch)
+    }
+
     fn peek(&self) -> u8 {
         if self.pos < self.src.len() {
             self.src[self.pos]
@@ -350,6 +359,13 @@ impl<'a> Lexer<'a> {
             let b = self.advance();
             match b {
                 b'"' => break,
+                b'\\' if self.peek() == b'\n'
+                    || (self.peek() == b'\r' && self.peek_at(1) == b'\n') =>
+                {
+                    while matches!(self.peek(), b' ' | b'\t' | b'\r' | b'\n') {
+                        self.pos += 1;
+                    }
+                }
                 b'\\' => v.push(self.lex_char_escape() as u8),
                 _ => v.push(b),
             }
@@ -444,8 +460,8 @@ impl<'a> Lexer<'a> {
             self.pos += 1; // skip .
             self.eat_decimal_digits();
             self.eat_exponent();
-            self.eat_float_suffix();
             let text = self.num_text(start);
+            self.eat_float_suffix();
             return TokenKind::FloatLit(parse_float(&text));
         }
         // check for exponent without dot
@@ -453,19 +469,19 @@ impl<'a> Lexer<'a> {
             let next = self.peek_at(1);
             if next.is_ascii_digit() || next == b'+' || next == b'-' {
                 self.eat_exponent();
-                self.eat_float_suffix();
                 let text = self.num_text(start);
+                self.eat_float_suffix();
                 return TokenKind::FloatLit(parse_float(&text));
             }
         }
         if self.peek_float_suffix() {
-            self.eat_float_suffix();
             let text = self.num_text(start);
+            self.eat_float_suffix();
             return TokenKind::FloatLit(parse_float(&text));
         }
-        // integer - skip suffix
-        let suffix = self.eat_int_suffix();
+        // The type at the end, as in 4u32, does not belong to the number.
         let text = self.num_text(start);
+        let suffix = self.eat_int_suffix();
         TokenKind::IntLit(parse_int_dec(&text), suffix)
     }
 
@@ -557,19 +573,13 @@ impl<'a> Lexer<'a> {
         None
     }
 
+    /// The digits read so far, without separators.
     fn num_text(&self, start: usize) -> String {
-        let raw = &self.src[start..self.pos];
-        let s: String = raw
+        self.src[start..self.pos]
             .iter()
             .filter(|&&b| b != b'_')
             .map(|&b| b as char)
-            .collect();
-        // strip suffix
-        if let Some(idx) = s.rfind(|c: char| !c.is_ascii_alphabetic()) {
-            s[..=idx].to_string()
-        } else {
-            s
-        }
+            .collect()
     }
 
     fn is_ident_start(b: u8) -> bool {
@@ -662,10 +672,8 @@ impl<'a> Lexer<'a> {
                     let ch = self.lex_char_escape();
                     self.pos += 1; // skip closing '
                     TokenKind::CharLit(ch)
-                } else if self.pos + 1 < self.src.len() && self.src[self.pos + 1] == b'\'' {
-                    // simple char literal 'X'
-                    let ch = self.advance() as char;
-                    self.pos += 1; // skip closing '
+                } else if let Some(ch) = self.quoted_scalar() {
+                    self.pos += ch.len_utf8() + 1;
                     TokenKind::CharLit(ch)
                 } else if Self::is_ident_start(self.peek()) {
                     // lifetime
@@ -869,8 +877,6 @@ fn hex_val(b: u8) -> u8 {
 }
 
 fn parse_float(s: &str) -> f64 {
-    // strip suffix like f32/f64
-    let s = s.trim_end_matches("f32").trim_end_matches("f64");
     s.parse().unwrap_or(0.0)
 }
 

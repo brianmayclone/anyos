@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
         assert(getgrgid_r(getgid(), &group, tiny, sizeof(tiny), &gr) == ERANGE);
         assert(!getpwuid(0) && !getpwnam("root") && !getgrgid(0) && !getgrnam("root"));
         assert(!setenv("HOME", "/invalid", 1) && !getpwuid(getuid()));
-        if (getuid() == 1000 && getgid() == 1000) {
+        if (getuid() == 59999 && getgid() == 59999) {
             assert(!setenv("HOME", "/home/lxe-0", 1) && !setenv("USER", "lxe-0", 1));
             check_identity();
         }

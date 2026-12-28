@@ -40,16 +40,7 @@ pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
         }
     }
     let total = align_up(req, PAGE_SIZE);
-    #[cfg(target_arch = "x86_64")]
-    let base = crate::syscall::handlers::map_thread_storage(total, !is_pe32());
-    #[cfg(not(target_arch = "x86_64"))]
-    let base = if is_pe32() {
-        let address = crate::syscall::handlers::sys_mmap(total as u32);
-        if address == u32::MAX { return 0; }
-        address as u64
-    } else {
-        crate::syscall::handlers::sys_mmap_u64(total)
-    };
+    let base = crate::syscall::handlers::map_data(total, !is_pe32());
     if base == u64::MAX || base == 0 {
         return 0;
     }

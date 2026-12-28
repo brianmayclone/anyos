@@ -1,16 +1,24 @@
 # Build anyOS
 
-You need a computer with 64-bit Linux. Ubuntu 24.04 and 26.04, Fedora 45 and Arch Linux
+You need an x86-64 computer running Linux. Ubuntu 24.04 and 26.04, Fedora 45 and Arch Linux
 were tested.
 
-## The quick way
+## Get the source
 
-This is enough for the kernel and for programs of your own. The first build takes a few
-minutes.
+Both builds use the same checkout.
 
 ```sh
 git clone https://github.com/brianmayclone/anyos.git
 cd anyos
+```
+
+## The quick way
+
+Use this build to work on the kernel or your own programs. It skips the Android
+and macOS runtimes, Direct3D, the AMD graphics driver, the graphics service,
+the local AI model and the offline Debian base.
+
+```sh
 bash scripts/setup_toolchain.sh --install --basic
 bash scripts/build.sh --basic
 bash scripts/run.sh --kvm --std --snapshot
@@ -18,9 +26,9 @@ bash scripts/run.sh --kvm --std --snapshot
 
 ## The complete system
 
-This adds the parts for programs from other systems, among others. It needs 30 GB of free
-space and 12 GB of memory. The first build takes about a quarter of an hour on eight processor cores.
-In the folder `anyos`:
+Allow 30 GB of free space and 12 GB of memory. If you already built the basic
+system, use the same checkout. Running the build without `--basic` restores
+the default options. Run these commands in the `anyos` folder.
 
 ```sh
 bash scripts/setup_toolchain.sh --install
@@ -28,12 +36,15 @@ bash scripts/build.sh
 bash scripts/run.sh --kvm --std --snapshot
 ```
 
-In both cases:
+## Check the result
 
 1. The first script names missing tools and asks before it installs them. It ends with
    `Ready`.
-2. The build ends with `Build complete`. The system is in `build/anyos-uefi.img`.
-3. The last command starts it in QEMU. With `--snapshot`, changes are lost on exit.
+2. Look for `Build complete` and the disk image `build/anyos-uefi.img`.
+   If the build prints `Note: this system lacks`, check which parts it left out.
+3. QEMU starts the image. If you cannot use `/dev/kvm`, omit `--kvm` for a slower start.
+   With `--snapshot`, QEMU discards changes to the system disk on exit.
+   Extra disks attached with `--disk` keep their changes.
 
 ## Which build do I need?
 
@@ -41,14 +52,12 @@ In both cases:
 | --- | --- |
 | `scripts/build.sh --basic` | The quick way, without the large parts |
 | `scripts/build.sh` | The complete system |
-| `scripts/build.sh --iso` | The same, with an installer |
+| `scripts/build.sh --iso` | Also creates the installer image `build/anyos.iso` |
 | `scripts/build.sh --jobs 2` | Uses less memory |
 
-After a change, run the same command again. Only changed parts are built,
-which takes seconds. The list of packed programs is long every time. Restart QEMU to see
-the change.
+After editing the sources, rerun the same build command and restart QEMU.
+An incremental build can still list every program packed into the image.
 
-**Updating an old checkout, error messages, cleaning up:** see the full guide
-[Build anyOS step by step](../building.md).
+See [Build anyOS step by step](../building.md) for updates, error messages and cleanup.
 
-Next: [Project layout](Project-layout.md)
+Continue to [Project layout](Project-layout.md).

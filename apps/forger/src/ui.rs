@@ -517,20 +517,29 @@ pub fn draw_company(s: &crate::state::GameState) {
     }
     draw_line(s);
     deal::draw(s);
-    let tale = tale::draw(s);
-    if s.settings.tasks && s.lessons.next().is_none() && s.diary.is_none() {
-        tale::tasks(s);
-    }
-    chart::draw(s);
+    let tale = if s.sheet.is_none() { tale::draw(s) } else { None };
+    let tasks = s.settings.tasks && s.lessons.next().is_none() && s.diary.is_none()
+        && s.campaign.as_ref().is_some_and(|c| s.sheet.is_none() || c.story.open().next().is_some());
+    let (left, beside) = place::map_left(w, chart::SIZE, tasks.then(|| tale::task_left(w)));
+    let task_bottom = if tasks && (s.sheet.is_none() || beside) { tale::tasks(s) } else { 0 };
+    chart::draw(s, left);
     diary::draw(s);
     // Messages stand above a talk.
     let mut y = tale.map_or(h - 120, |top| (top - 6).max(120)) - s.talk.len() as i32 * 19 - prompt::tall(s);
-    let (left, room) = crate::touch::messages(w);
+    // Keep recent messages clear of the legend at the foot of the map.
+    let (left, room) = if beside && s.sheet.is_some() {
+        let start = tale::task_left(w);
+        (start, w - start - 14)
+    } else {
+        crate::touch::messages(w)
+    };
     let folded = s.talk.iter().flat_map(|(line, _)| if room > 0 { crate::paint::wrap(line, 13, room) } else { alloc::vec![line.clone()] });
     let folded: alloc::vec::Vec<_> = folded.collect();
     y -= (folded.len() - s.talk.len()) as i32 * 19;
     for line in &folded {
-        shaded(c, left, y, line);
+        if s.sheet.is_none() || !beside || y >= task_bottom + 8 {
+            shaded(c, left, y, line);
+        }
         y += 19;
     }
     prompt::draw(s);

@@ -159,9 +159,11 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
             }
             (None, 2) => {
                 if let Some(e) = entry(key) {
-                    let copy = crate::secure::parse_message(&e.full.raw);
+                    // Move the parsed message, including its local account and
+                    // attachment metadata which are absent from the raw mail.
+                    let full = core::mem::replace(&mut e.full, FullMessage::new());
                     close_key(key);
-                    open_window(copy);
+                    open_window(full);
                 }
             }
             _ => {}
@@ -252,6 +254,7 @@ fn show_tab(idx: usize) {
             page.set_visible(i + 1 == idx);
         }
     }
+    crate::ui::events::update_delete(crate::app());
 }
 
 fn close_tab_at(idx: usize) {
@@ -275,6 +278,11 @@ pub(crate) fn close_active_tab() -> bool {
     }
     close_tab_at(active);
     true
+}
+
+/// A detached window can differ from both the active tab and the mailbox.
+pub(crate) fn pane_message(id: usize) -> Option<&'static FullMessage> {
+    entries().iter().find(|e| e.html_id == id).map(|e| &e.full)
 }
 
 /// Message of the active tab, if a message tab is in front.

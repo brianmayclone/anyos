@@ -135,6 +135,7 @@ struct Job {
 }
 #[derive(Default)]
 struct Thread {
+    uid: u16,
     worker_start: WorkerStart,
     abi: Abi,
     linux_identity: Identity,

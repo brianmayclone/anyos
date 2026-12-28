@@ -33,7 +33,7 @@ pub fn first_chapter(s: &mut GameState) -> Demo {
     if let Some(world) = crate::theatre::create("The last rail", 42) {
         crate::menu::open_world(s, &world.id);
     }
-    Demo::of(Scene::Chapter)
+    Demo::of(Scene::steps(tell))
 }
 
 /// The second chapter, after the coal went to the village, or only its last
@@ -126,7 +126,7 @@ fn travel(s: &mut GameState, need: &crate::story::tasks::Need) {
 pub fn wagon(s: &mut GameState) -> Demo {
     use crate::block;
     let mut demo = first_chapter(s);
-    demo.scene = Scene::Wagon;
+    demo.scene = Scene::each(build);
     let Some(c) = &mut s.campaign else { return demo };
     c.tale = None;
     if let Some([x, y, z]) = s.sim.world.lines.home() {

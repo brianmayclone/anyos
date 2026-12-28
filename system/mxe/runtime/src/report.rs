@@ -2,7 +2,7 @@
 //! a file that `mxe` names in `MXE_REPORT` and shows to the user.
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -22,7 +22,7 @@ pub fn init() {
 pub fn note(text: &str) {
     let Some(path) = FILE.get() else { return };
     if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
     }
     let file = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path);
     if let Ok(mut file) = file {

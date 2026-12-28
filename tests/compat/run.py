@@ -96,8 +96,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_spawn_registers", "linux_crash_wait", "linux_crash_writers", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_thread_name",
-                "linux_blocking_socket", "linux_connect_closed", "linux_reuse_address", "linux_socket_type", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
-                "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
+                "linux_blocking_socket", "linux_connect_closed", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
+                "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_nameless", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
                 "linux_table_registers", "linux_fork_storm", "linux_dontfork", "linux_open_limit"):
@@ -289,6 +289,13 @@ class Guest:
         # after enough capital letters, Shift stays pressed.
         time.sleep(self.delay * (key.count("-") + 1))
 
+    def allow(self):
+        """Answer the question for the rights of an app. "Don't Allow" is
+        selected, and nothing counts in the first half second."""
+        time.sleep(1)
+        self.key("tab")
+        self.key("ret")
+
     def enter(self, text):
         self.text(text)
         self.key("ret")
@@ -474,6 +481,8 @@ class Guest:
     def linux_status(self):
         out = self.command("lxe run /opt/missing_test+y", expected_status=1)
         check(b"failed to start" in out and b"missing_test+y" in out, "missing ELF launch")
+        out = self.command("lxe run /opt/missing_test+y 2>/tmp/lxe-errors", expected_status=1)
+        check(b"failed to start" not in out and b"cannot read" not in out, "lxe writes errors to the output")
         # The exec replacement in exitgroup.c exits with 70 + EXEC.
         out = self.command("lxe run /opt/exitgroup replaced", expected_status=75)
         check(b"exited with status 75" in out, "Linux child status")
@@ -800,6 +809,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 if not args.pressure:
                     out = guest.command("lxe run /sbin/ldconfig -p")
                     check(b"libs found in cache" in out and b"libc.so.6" in out, "ld.so.cache")
+                    out = guest.command("lxe run /usr/bin/ldd /bin/bash")  # A script
+                    check(b"libc.so.6" in out, "lxe run does not start a script")
                     out = guest.command("lxe run /bin/bash /opt/check.sh", 300)
                     check(b"LXE_OK" in out and b"exited with status" not in out, "Linux commands")
                     if b"NO_COMPILER" in out:
@@ -887,14 +898,22 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                     # Other programs ask for write access before they save.
                     with guest.step("access to files of native programs"):
-                        folder = "/System/var/lxe/rootfs/tmp/native"
-                        guest.command(f"mkdir {folder}")
+                        folder = "/System/var/lxe/rootfs/mnt/native"
+                        # The same steps run again after the restart.
+                        guest.command(f"rm -rf {folder}")
+                        guest.command(f"mkdir -p {folder}")
                         guest.command(f"touch {folder}/file")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/file")
-                        guest.command("lxe run --user /bin/touch /tmp/native/new")
-                        guest.command("lxe run /bin/mkdir -m 755 /tmp/native/strict")
-                        guest.command("lxe run --user /usr/bin/test -w /tmp/native/strict", expected_status=1)
+                        guest.command("lxe run --user /usr/bin/test -w /mnt/native")
+                        guest.command("lxe run --user /usr/bin/test -w /mnt/native/file")
+                        guest.command("lxe run --user /bin/touch /mnt/native/new")
+                        guest.command("lxe run /bin/mkdir -m 755 /mnt/native/strict")
+                        guest.command("lxe run --user /usr/bin/test -w /mnt/native/strict", expected_status=1)
+                        # In a folder that everybody shares, only the owner changes a file.
+                        guest.command("touch /System/var/lxe/rootfs/tmp/own")
+                        guest.command("lxe run --user /usr/bin/test -r /tmp/own")
+                        guest.command("lxe run --user /usr/bin/test -O /tmp/own")
+                        guest.passes(b"MODE=644", "lxe run --user /usr/bin/stat -c MODE=%a /tmp/own",
+                                     "A shared file can be changed by others")
                 guest.passes(b"linux_folder_rights: PASS", "lxe run --user /opt/linux_folder_rights /tmp",
                              "Linux programs changed a folder without permission")
                 guest.passes(b"linux_path_race: PASS", "lxe run /opt/linux_path_race /tmp/race",
@@ -940,13 +959,14 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "all threads see a write to a page copied after a fork")
                 guest.passes(b"linux_fork_snapshot: PASS", "lxe run /opt/linux_fork_snapshot 4",
                              "the child of a fork sees one moment of all threads")
-                for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_shared_view", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "lxe_loopback", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_program_pages_pie", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_reuse_address", "linux_socket_type", "linux_kvm_interrupts", "linux_kvm_memory"):
+                for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_shared_view", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_nameless", "lxe_loopback", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_program_pages_pie", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_kvm_interrupts", "linux_kvm_memory"):
                     # They return 0 only on success. Kernel messages can split
                     # the printed result on the shared serial port.
                     if args.pressure and app in NEEDS_DEBIAN:
                         continue
                     with guest.step(app):
-                        guest.command("lxe run /opt/" + app)
+                        # Each step of the heap writes a line to the slow serial port.
+                        guest.command("lxe run /opt/" + app, 400 if app == "linux_heap_end" else 90)
                 for action in ("start", "check", "stop"):
                     with guest.step("a service outlives its command: " + action):
                         guest.command("lxe run /opt/linux_service " + action)
@@ -1009,7 +1029,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "fixed answers instead of table addresses")
                 guest.passes(b"exited with status 32", "lxe run /opt/linux_wait_signal32",
                              "signals during waitpid on i386", expected_status=32)
-                errors = guest_diagnostics(data)
+                errors = guest_diagnostics(data, swap_error_lba)
                 # The next command hangs if a killed process kept a file system lock.
                 with guest.step("killed programs with a file system lock"):
                     for _ in range(4):
@@ -1041,7 +1061,12 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         proc.kill()
 
 
-def guest_diagnostics(data):
+def guest_diagnostics(data, swap_error_lba=None):
+    if swap_error_lba is not None:
+        # The write and the read that --swap-recovery lets fail, once each.
+        for command in (b"0x35", b"0x25"):
+            data = re.sub(rb"AHCI: command timeout(?= \(slot=\d+, cmd=%s, lba=%d,)" % (command, swap_error_lba),
+                          b"", bytes(data), count=1)
     # faults64.exe ends with a fault that nothing handles, on purpose.
     data = re.sub(rb'EXCEPTION:(?=(?:[^\n]*\n){1,30}[^\n]*Name: +"faults64\.exe")', b"", bytes(data))
     return [error for error in (b"AHCI: command timeout", b"AHCI flush failed",

@@ -37,46 +37,23 @@ pub fn beside(opts: &str) -> bool {
         }
         return true;
     }
-    // --outage: a server that falls over; --outage-watch runs beside the game.
-    if has(opts, "--outage-watch") {
-        demo::outage();
+    #[cfg(feature = "scenes")]
+    if demo::more::beside(opts) {
         return true;
     }
-    if has(opts, "--outage") {
-        anyos_std::process::spawn_here(demo::FORGER, "Forger --outage-watch");
-        anyos_std::process::sleep(2500);
-    }
-    // --crowd=12 --join=127.0.0.1 --password=...: a server full of guests.
-    {
-        if let Some(count) = value(opts, "--crowd-watch=") {
-            demo::crowd::run(count.parse().unwrap_or(12));
-            return true;
-        }
-        if has(opts, "--night-guest") {
-            demo::night::guest();
-            return true;
-        }
-        if has(opts, "--together-again") {
-            demo::together::again();
-            return true;
-        }
-        if let Some(count) = value(opts, "--crowd=") {
-            demo::crowd::begin(count);
-        }
-        // --visitors: three guests who keep trying to come in.
-        if has(opts, "--visitors") {
-            anyos_std::process::spawn_here(demo::FORGER, "Forger --crowd-watch=3");
-        }
-        if has(opts, "--together") {
-            demo::together::begin();
-        }
-    }
-    // --company: a server and a second guest come along, for pictures. With
-    // --join=127.0.0.1 this window is the guest.
-    if has(opts, "--company") {
-        demo::company(opts.contains("--join="));
-    }
     false
+}
+
+/// Keep the original showcase unless the requested scene needs a railway.
+fn showcase_land(opts: &str) -> u8 {
+    if let Some(land) = number(opts, "--land=") {
+        return land as u8;
+    }
+    #[cfg(feature = "scenes")]
+    if has(opts, "--line") || has(opts, "--portal") || has(opts, "--journey") {
+        return crate::land::NEWEST;
+    }
+    0
 }
 
 /// How the game begins, as soon as everything is loaded.
@@ -89,7 +66,7 @@ pub fn begin(s: &mut GameState, opts: &str) {
     if has(opts, "--showcase") {
         // Scenes are started from a console, where a letter may be lost.
         anyos_std::println!("forger: showcase with {}", opts);
-        state::load_runtime_world(s, save::fresh_world(number(opts, "--seed=").unwrap_or(164), number(opts, "--land=").unwrap_or(0) as u8, has(opts, "--tasks")));
+        state::load_runtime_world(s, save::fresh_world(number(opts, "--seed=").unwrap_or(164), showcase_land(opts), has(opts, "--tasks")));
         s.app_mode = AppMode::InGame;
         s.settings.shadows_enabled = true;
         // --rays: with traced light, if the card can.
@@ -131,9 +108,10 @@ pub fn begin(s: &mut GameState, opts: &str) {
     if has(opts, "--host") {
         session::open(s, net::rules::Rules { title: s.current_world_name.clone(), ..Default::default() });
     }
-    // --passenger: a second Forger comes and steps on the craft.
+    // A second Forger comes and steps on the craft.
+    #[cfg(feature = "scenes")]
     if has(opts, "--passenger") {
-        demo::visitor();
+        demo::guests::visitor();
     }
     // --season=3 --weather=2: a winter day with snowfall.
     let (season, kind) = (number(opts, "--season="), number(opts, "--weather="));
@@ -160,20 +138,12 @@ pub fn begin(s: &mut GameState, opts: &str) {
     if let Some(n) = number(opts, "--sight=") {
         s.renderer.set_view_quality(0.0, Some(n as f32));
     }
-    if has(opts, "--workshop") {
-        demo::workshop(s);
-    }
-    if has(opts, "--zoo") {
-        demo::zoo(s);
-    }
+    #[cfg(feature = "scenes")]
+    demo::more::add(s, opts);
     if let Some(address) = value(opts, "--join=") {
         let password = value(opts, "--password=").unwrap_or("");
         session::join(s, address, password, false);
-        if has(opts, "--aboard") {
-            s.demo = Some(demo::Demo::passenger());
-        }
-        if has(opts, "--together") {
-            s.demo = Some(demo::together::scene());
-        }
+        #[cfg(feature = "scenes")]
+        demo::more::join(s, opts);
     }
 }

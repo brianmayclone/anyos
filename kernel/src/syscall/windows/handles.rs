@@ -1313,6 +1313,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
             _ => (a2, a3 as u32, a4 as u32),
         }
     };
+    let ptr = if !opening && nameless(ptr, wide) { 0 } else { ptr };
     let transferable = base() == BASE64 || ptr == 0 && matches!(kind, Kind::Mutex | Kind::Event);
     if inherit && !transferable {
         return fail(50);
@@ -1389,6 +1390,17 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         if handle == 0 { 8 } else { error },
     );
     handle
+}
+
+/// Windows makes an object without a name for an empty one, too. Programs made
+/// with Delphi rely on that.
+pub(super) fn nameless(ptr: u64, wide: bool) -> bool {
+    ptr == 0
+        || if wide {
+            super::read_user_u16(ptr) == Some(0)
+        } else {
+            crate::syscall::handlers::helpers::copy_user_bytes(ptr, 1, 1).is_some_and(|byte| byte[0] == 0)
+        }
 }
 
 pub(super) fn object_name(ptr: u64, wide: bool) -> Result<String, u32> {

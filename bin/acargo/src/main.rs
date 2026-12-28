@@ -410,23 +410,31 @@ fn cmd_bench(positional: &[&str], features: &[String], target: Option<String>) {
     println!("ccargo: bench not yet implemented");
 }
 
+fn resolve_or_exit(dir: &str) -> Vec<resolve::BuildNode> {
+    resolve::resolve(dir, &[]).unwrap_or_else(|error| {
+        println!("ccargo: error: {}", error);
+        anyos_std::process::exit(1)
+    })
+}
+
 fn cmd_tree(positional: &[&str]) {
     let dir = if positional.is_empty() {
         "."
     } else {
         positional[0]
     };
-    let nodes = resolve::resolve(dir, &[]);
-    if nodes.is_empty() {
-        println!("ccargo: no packages found");
-        return;
+    let nodes = resolve_or_exit(dir);
+    // Resolve records the requested package before queuing its dependencies.
+    // Reject cycles before traversing the graph recursively.
+    if resolve::topological_sort(&nodes).len() != nodes.len() {
+        anyos_std::process::exit(1);
     }
-    let root = &nodes[nodes.len() - 1];
+    let root = &nodes[0];
     println!("{} v{}", root.name, root.manifest.version);
-    print_tree_deps(&nodes, nodes.len() - 1, "", true);
+    print_tree_deps(&nodes, 0, "");
 }
 
-fn print_tree_deps(nodes: &[resolve::BuildNode], idx: usize, prefix: &str, last: bool) {
+fn print_tree_deps(nodes: &[resolve::BuildNode], idx: usize, prefix: &str) {
     let node = &nodes[idx];
     for (i, &dep_idx) in node.deps.iter().enumerate() {
         let is_last = i == node.deps.len() - 1;
@@ -437,7 +445,7 @@ fn print_tree_deps(nodes: &[resolve::BuildNode], idx: usize, prefix: &str, last:
             prefix, connector, dep.name, dep.manifest.version
         );
         let new_prefix = format!("{}{}", prefix, if is_last { "    " } else { "│   " });
-        print_tree_deps(nodes, dep_idx, &new_prefix, is_last);
+        print_tree_deps(nodes, dep_idx, &new_prefix);
     }
 }
 
@@ -450,7 +458,7 @@ fn cmd_fetch(positional: &[&str]) {
     println!("      Fetching dependencies for {}", dir);
     registry::init_cache();
     // Resolve triggers the fetch automatically
-    let nodes = resolve::resolve(dir, &[]);
+    let nodes = resolve_or_exit(dir);
     let reg_count = nodes.iter().filter(|n| n.from_registry).count();
     if reg_count > 0 {
         println!("      Fetched {} registry crate(s)", reg_count);
@@ -492,7 +500,7 @@ fn cmd_update(positional: &[&str]) {
 
     // Re-resolve
     registry::init_cache();
-    let nodes = resolve::resolve(dir, &[]);
+    let nodes = resolve_or_exit(dir);
     let reg_count = nodes.iter().filter(|n| n.from_registry).count();
     println!("      Updated {} registry crate(s)", reg_count);
 }

@@ -18,6 +18,26 @@ If a Windows driver is the reason, anyOS leaves these drivers out once after two
 starts. Sign in then, and install the latest [update](Updates.md) or remove the driver
 in Device Manager.
 
+If you installed a driver of your own, or kept one after a visit of Remote Driver
+Assistance, choose **anyOS (Without added drivers)**.
+
+## Try the Intel or AMD graphics driver for one start
+
+The x86-64 edition of anyOS 0.6.7867 includes i915 and amdgpu. Both are
+off by default. On a computer with UEFI, press **Esc** while the logo
+appears. The menu offers each test only if the bootloader was built
+with that driver in the image.
+
+- **anyOS (Intel 3D driver test)** tries i915. Earlier builds ran the desktop
+  on one Intel HD Graphics 530 without a monitor attached.
+- **anyOS (AMD 3D driver test)** tries amdgpu. In a virtual machine
+  running anyOS 0.5.7776, a modified test driver showed the desktop on
+  a simulated Radeon. With the unmodified driver, anyOS used QEMU VGA.
+
+The selection lasts for one start. If the screen stays black, restart
+the computer and let anyOS start normally. Native anyOS programs cannot
+yet use these drivers for 3D rendering.
+
 ## No Wi-Fi
 
 See [Wi-Fi is not available](Wi-Fi-and-drivers.md#wi-fi-is-not-available).
@@ -33,7 +53,11 @@ See [Wi-Fi is not available](Wi-Fi-and-drivers.md#wi-fi-is-not-available).
 
 anyOS asks before a program may use the microphone or record what the computer plays. An
 unanswered question goes away after 30 seconds. If you missed it or chose **Deny**, start
-the recording again and choose **Allow once**. Some programs need a restart for that.
+the recording again and choose **Allow once**.
+
+If you denied a Windows program access to the microphone or system sound, quit the
+program and reopen it before trying again. The Windows audio interface (WASAPI)
+remembers the refusal for that source until the program exits.
 
 ## A program hangs
 

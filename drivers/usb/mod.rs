@@ -18,6 +18,7 @@ pub mod media;
 pub mod ohci;
 mod roots;
 mod route;
+mod silence;
 pub mod storage;
 mod synaptics;
 mod uas;
@@ -826,4 +827,15 @@ pub fn init(pci: &PciDevice) -> bool {
         }
         _ => false,
     }
+}
+
+/// Take away the right of a controller to use memory. It has to be started
+/// from the beginning before it can work again.
+fn cut_off([bus, device, function]: [u8; 3]) {
+    use crate::drivers::pci::{pci_config_read16, pci_config_write32};
+    let command = pci_config_read16(bus, device, function, 4);
+    // Zeros in the upper half leave the status register alone.
+    pci_config_write32(bus, device, function, 4, u32::from(command & !4));
+    let _ = pci_config_read16(bus, device, function, 4);
+    crate::arch::x86::pit::delay_ms(1);
 }

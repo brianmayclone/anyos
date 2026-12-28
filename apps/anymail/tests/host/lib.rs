@@ -1,5 +1,18 @@
 extern crate alloc;
 
+// The production composer reads the guest clock for Date and Message-ID.
+#[cfg(test)]
+extern crate self as anyos_std;
+#[cfg(test)]
+pub mod sys {
+    pub fn time(buf: &mut [u8]) {
+        buf.copy_from_slice(&[0xea, 7, 1, 2, 12, 0, 0, 0]);
+    }
+}
+#[cfg(test)]
+#[path = "../../src/mail/compose.rs"]
+mod compose;
+
 #[path = "../../src/mail/attach_check.rs"]
 pub mod attach_check;
 #[path = "../../src/mail/base64.rs"]
@@ -18,6 +31,44 @@ pub mod mime;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blind_recipients_round_trip_in_drafts_only() {
+        use rfc2822::EmailAddress;
+        let from = EmailAddress::new("author@example.invalid");
+        let blind = [EmailAddress::new("blind@example.invalid")];
+        for visible in [false, true] {
+            let to = [EmailAddress::new("to@example.invalid")];
+            let cc = [EmailAddress::new("copy@example.invalid")];
+            let n = usize::from(visible);
+            for draft in [false, true] {
+                let extras = compose::Extras {
+                    bcc: if draft { &blind } else { &[] },
+                    ..Default::default()
+                };
+                let bytes = compose::build_message_ex(
+                    &from, &to[..n], &cc[..n], "Subject", "Hello", "", &[], "", "", &extras,
+                );
+                let raw = String::from_utf8_lossy(&bytes);
+                assert_eq!(raw.contains("blind@example.invalid"), draft);
+                let full = mime::parse_message(&bytes);
+                assert_eq!(full.cc.len(), n);
+                assert_eq!(full.bcc.len(), usize::from(draft));
+                if draft {
+                    assert_eq!(full.bcc[0].address, blind[0].address);
+                }
+                let (reply, copies, ..) = compose::prepare_reply(&full, false);
+                assert_eq!(reply[0].address, from.address);
+                assert!(copies.is_empty());
+                let (_, copies, ..) = compose::prepare_reply(&full, true);
+                assert_eq!(copies.len(), 2 * n);
+                assert!(copies.iter().all(|c| c.address != blind[0].address));
+                let (_, body) = compose::prepare_forward(&full);
+                assert!(body.contains("Hello"));
+                assert!(!body.contains("blind@example.invalid"));
+            }
+        }
+    }
 
     #[test]
     fn encoded_words_preserve_space_before_plain_text() {
@@ -82,5 +133,82 @@ mod tests {
         assert_eq!(m("", "Bis morgen\r\n-- \r\nAttachments are confidential.\r\n"), None);
         // Forwarded original.
         assert_eq!(m("", "FYI\r\n---------- Forwarded message ----------\r\nanbei\r\n"), None);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../src/mail/unified.rs"]
+mod unified;
+
+#[cfg(test)]
+mod unified_tests {
+    use super::{message::MessageSummary, unified};
+
+    fn inbox(account: &str) -> Vec<MessageSummary> {
+        let mut row = MessageSummary::new();
+        row.uid = 42;
+        row.message_id = "<shared>".into();
+        row.date = if account == "first" { "2026-01-01" } else { "2026-01-02" }.into();
+        row.preview = account.into();
+        vec![row]
+    }
+
+    #[test]
+    fn unified_selection_keeps_the_source_account() {
+        let accounts = ["first", "second"];
+        let rows = unified::collect(accounts.into_iter(), inbox);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].preview, "second");
+        let filtered: Vec<_> = rows.iter().filter(|m| m.preview == "second").cloned().collect();
+        let selected = &filtered[0];
+        assert_eq!(unified::owner(selected, accounts.into_iter()), Some(1));
+        assert_eq!(unified::owner(&rows[1], accounts.into_iter()), Some(0));
+        assert_eq!(unified::owner(selected, ["second", "first"].into_iter()), Some(0));
+        assert_eq!(unified::owner(selected, ["first"].into_iter()), None);
+    }
+
+    #[test]
+    fn unified_identical_rows_keep_distinct_accounts() {
+        let accounts = ["first", "second"];
+        let rows = unified::collect(accounts.into_iter(), |_| inbox("same"));
+        assert_eq!(unified::owner(&rows[0], accounts.into_iter()), Some(0));
+        assert_eq!(unified::owner(&rows[1], accounts.into_iter()), Some(1));
+        assert_eq!(unified::owner(&inbox("same")[0], accounts.into_iter()), None);
+    }
+
+    #[test]
+    fn unified_reply_does_not_follow_the_current_mailbox() {
+        let accounts = ["first", "second"];
+        let rows = unified::collect(accounts.into_iter(), inbox);
+        let raw = b"Message-ID: <shared>\r\nSubject: copy\r\n\r\nfirst body";
+        let full = super::mime::parse_message(raw);
+        let mut tab = unified::from_row(full, &rows[1]);
+        assert_eq!(unified::sender(Some(&tab), 1, accounts.into_iter()), Some(0));
+        let window = core::mem::replace(&mut tab, super::message::FullMessage::new());
+        assert_eq!(unified::sender(Some(&window), 1, accounts.into_iter()), Some(0));
+        assert_eq!(unified::sender(Some(&window), 0, ["second"].into_iter()), None);
+        assert_eq!(unified::sender(None, 1, accounts.into_iter()), Some(1));
+    }
+
+    #[test]
+    fn unified_flags_only_change_selected_accounts() {
+        use super::message::{FLAG_FLAGGED, FLAG_SEEN};
+        let mut rows = unified::collect(["first", "second"].into_iter(), inbox);
+        let mut visible = rows.clone();
+        let ids = unified::selected_uids(&visible, &[0], "second");
+        assert_eq!(ids, [42]);
+        assert!(unified::selected_uids(&visible, &[0, 99], "first").is_empty());
+        for list in [&mut rows, &mut visible] {
+            unified::apply_flag(list, "second", &ids, FLAG_SEEN, true);
+            assert!(list[0].is_seen());
+            assert!(!list[1].is_seen());
+            unified::apply_flag(list, "second", &ids, FLAG_FLAGGED, true);
+            unified::apply_flag(list, "second", &ids, FLAG_SEEN, false);
+            assert!(list[0].is_flagged() && !list[0].is_seen());
+            assert!(!list[1].is_flagged());
+        }
+        for account in ["first", "second"] {
+            assert_eq!(unified::selected_uids(&visible, &[0, 1], account), [42]);
+        }
     }
 }

@@ -16,11 +16,14 @@ pub(crate) const SESSIONHOST: u32 = 26;
 pub(crate) const NOTIFYD: u32 = 27;
 pub(crate) const VDAGENT: u32 = 28;
 pub(crate) const DRIVER_ASSISTANCE: u32 = 30;
+pub(crate) const AXE_HOST: u32 = 31;
+pub(crate) const LXEGUI: u32 = 21;
+pub(crate) const MXE_HOST_TOOL: u32 = 15;
 
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 27] = [
+const IMAGES: [(&str, u32); 28] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -32,13 +35,13 @@ const IMAGES: [(&str, u32); 27] = [
     ("/System/bin/spoold", 12),
     ("/System/bin/driverctl", 13),
     ("/Applications/Settings.app/Settings", 14),
-    ("/System/bin/mxe", 15),
+    ("/System/bin/mxe", MXE_HOST_TOOL),
     ("/Applications/anyOS Studio.app/anyOS Studio", 16),
     ("/System/certdialog", 17),
     ("/System/bin/contactsd", 18),
     ("/System/bin/certd", 19),
     ("/System/bin/anypkg", 20),
-    ("/System/bin/lxegui", 21),
+    ("/System/bin/lxegui", LXEGUI),
     ("/Applications/Screenshot.app/Screenshot", SCREENSHOT),
     ("/System/bin/vncd", VNCD),
     ("/System/bin/rdpd", RDPD),
@@ -48,6 +51,7 @@ const IMAGES: [(&str, u32); 27] = [
     ("/System/bin/vdagent", VDAGENT),
     ("/Applications/Remote Driver Assistance.app/Remote Driver Assistance", DRIVER_ASSISTANCE),
     ("/System/bin/confd", 29),
+    ("/System/bin/axe", AXE_HOST),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -73,6 +77,11 @@ pub(crate) fn system_image(path: &str) -> u32 {
 /// change such files.
 pub(crate) fn shared_library(path: &str) -> bool {
     matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(SYSTEM_PARENT)
+}
+
+/// Whether only administrators put programs at this place.
+pub(crate) fn fixed_place(path: &str) -> bool {
+    matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && matches!(scope(path), Some(SYSTEM_PARENT | APPLICATIONS))
 }
 
 pub(super) fn scope(path: &str) -> Option<u32> {
@@ -124,6 +133,10 @@ fn classify(path: &str) -> Option<u32> {
     // Only the kernel writes there, for somebody who may install drivers.
     if var.eq_ignore_ascii_case("Drivers") && parts.next().is_some_and(|d| d.eq_ignore_ascii_case("dev")) {
         return Some(OWN_DRIVERS);
+    }
+    // The highest number that an account had
+    if var.eq_ignore_ascii_case("users") && parts.clone().next().is_some_and(|f| f.eq_ignore_ascii_case("highest-uid")) {
+        return Some(KERNEL_ONLY);
     }
     if !var.eq_ignore_ascii_case("var") {
         return Some(SYSTEM_PARENT);
@@ -582,7 +595,7 @@ mod tests {
     #[test]
     fn mixed_case_and_directory_boundaries() {
         assert_eq!(scope("/System/etc/PrINter.conf"), Some(SYSTEM_PARENT));
-        for p in ["/System/var/assist", "/system/VAR/Assist/visit", "/System/var/x/../assist/visit"] {
+        for p in ["/System/var/assist", "/System/users/Highest-UID", "/system/VAR/Assist/visit", "/System/var/x/../assist/visit"] {
             assert_eq!(scope(p), Some(KERNEL_ONLY), "{p}");
         }
         for p in [

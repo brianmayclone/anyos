@@ -283,10 +283,11 @@ impl ExFatFs {
 
     /// Remove an entry, but keep its clusters.
     fn forget_entry(&mut self, dir: u32, name: &str) -> Result<(), FsError> {
-        self.edit_entry(dir, name, |set| {
-            set.iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
-            Ok(())
-        })
+        let mut place = self.place(dir, name)?;
+        let written = self.clear(&mut place);
+        self.changed(&[dir], written)?;
+        self.dir_cache_remove(dir, name);
+        Ok(())
     }
 
     fn change_count(&mut self, id: u32, change: i32) -> Result<u32, FsError> {

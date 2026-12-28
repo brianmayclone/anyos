@@ -1,7 +1,7 @@
 //! The second engine: its shed full of rubble, dug out step by step, rails
 //! to the main line, and the run against the clock.
 
-use super::errands::look;
+use super::camera::look;
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::math::*;
@@ -15,7 +15,7 @@ const CLEAR: u32 = 24;
 
 pub fn second(s: &mut GameState) -> Demo {
     let mut demo = super::errands::errands(s);
-    demo.scene = Scene::Second;
+    demo.scene = Scene::each(work);
     demo
 }
 

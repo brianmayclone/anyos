@@ -1,19 +1,15 @@
-//! Experimental AXE diagnostics. All APK metadata is untrusted.
+//! What several programs know about AXE (alpha), the layer for Android apps.
+//! All metadata of an APK is untrusted.
 #![no_std]
 extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
+pub mod bundle;
 mod manifest;
 mod source;
 pub use source::{shared_icon, source, Source, SOURCES, UPSTREAM};
 pub use manifest::{package as manifest_package, parse as manifest_info, ManifestInfo};
 const LIMIT: usize = 32 * 1024 * 1024;
 const MANIFEST_LIMIT: usize = 1024 * 1024;
-pub const RUNTIME: [&str; 3] = [
-    "/System/axe/system/bin/linker64",
-    "/System/axe/system/lib64/libc.so",
-    "/System/axe/system/lib64/libart.so",
-];
-
 /// Repository state belongs to the account that requested the operation.
 /// Never fall back to a shared writable directory when home lookup fails.
 #[cfg(target_os = "none")]
@@ -45,26 +41,6 @@ pub fn messages() -> Option<bool> {
     Some(anyos_std::fs::read_to_vec(&messages_file()).ok()?.first() == Some(&b'1'))
 }
 
-pub fn executable(name: &str) -> Option<String> {
-    if name.is_empty()
-        || name.len() > 120
-        || name.starts_with('.')
-        || !name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-    {
-        return None;
-    }
-    Some(format!("/System/axe/system/bin/{name}"))
-}
-
-pub fn x86_64_shared_header(data: &[u8]) -> bool {
-    data.len() >= 64
-        && data.starts_with(b"\x7fELF\x02\x01\x01")
-        && data[16..24] == [3, 0, 62, 0, 1, 0, 0, 0]
-        && data[52..54] == [64, 0]
-}
-
 #[cfg(target_os = "none")]
 fn read(file: &mut anyos_std::fs::File, mut buf: &mut [u8]) -> Option<()> {
     use anyos_std::fs::Read;
@@ -76,12 +52,6 @@ fn read(file: &mut anyos_std::fs::File, mut buf: &mut [u8]) -> Option<()> {
         buf = &mut buf[n..];
     }
     Some(())
-}
-#[cfg(target_os = "none")]
-pub fn probe(path: &str) -> Option<bool> {
-    let mut f = anyos_std::fs::File::open(path).ok()?;
-    let mut h = [0; 64];
-    Some(read(&mut f, &mut h).is_some() && x86_64_shared_header(&h))
 }
 #[cfg(target_os = "none")]
 fn read_apk(path: &str) -> Result<Vec<u8>, &'static str> {
@@ -102,71 +72,9 @@ fn read_apk(path: &str) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
-pub const ACTIVITY: &str = "/System/axe/system/bin/activity";
-pub const ORBIT: &str = "/System/axe/system/app/Orbit/Orbit.apk";
-
 #[cfg(target_os = "none")]
 pub fn inspect_file(path: &str) -> Result<String, &'static str> {
     inspect(read_apk(path)?)
-}
-
-#[derive(Clone, Copy)]
-pub enum Sample {
-    Orbit,
-    Colors,
-}
-impl Sample {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Orbit => "Orbit",
-            Self::Colors => "Colors",
-        }
-    }
-    #[cfg(target_os = "none")]
-    pub fn library(self) -> Option<(u32, u32)> {
-        let path = match self {
-            Self::Orbit => ORBIT,
-            Self::Colors => "/System/axe/system/app/Colors/Colors.apk",
-        };
-        self.range(read_apk(path).ok()?)
-    }
-
-    /// The kernel independently validates the fixed system path and ZIP member.
-    pub fn range(self, data: Vec<u8>) -> Option<(u32, u32)> {
-        let (name, id) = match self {
-            Self::Orbit => ("lib/x86_64/liborbit.so", "org.anyos.axe.orbit"),
-            Self::Colors => ("lib/x86_64/libcolors.so", "org.anyos.axe.colors"),
-        };
-        if data.len() > LIMIT {
-            return None;
-        }
-        let zip = libzip::zip::ZipReader::parse(data)?;
-
-        let mut entries = zip.entries.iter().filter(|e| e.name == name);
-        let e = entries.next()?;
-        if entries.next().is_some() || e.method != 0 || e.compressed_size != e.uncompressed_size {
-            return None;
-        }
-        let h = zip.data.get(e.local_header_offset as usize..)?;
-        if h.get(..4)? != b"PK\x03\x04"
-            || h.get(6..10)? != [0; 4]
-            || h.get(14..18)? != e.crc32.to_le_bytes()
-            || h.get(18..22)? != e.compressed_size.to_le_bytes()
-            || h.get(22..26)? != e.uncompressed_size.to_le_bytes()
-            || h.get(26..28)? != (name.len() as u16).to_le_bytes()
-            || h.get(30..30 + name.len())? != name.as_bytes()
-        {
-            return None;
-        }
-        let off = e.data_offset as usize;
-        let bytes = zip.data.get(off..off + e.uncompressed_size as usize)?;
-        if !x86_64_shared_header(bytes) || libzip::crc32::crc32(bytes) != e.crc32 {
-            return None;
-        }
-        let location = (e.data_offset, e.uncompressed_size);
-        let package = metadata(&zip).ok()?.0;
-        (package == id).then_some(location)
-    }
 }
 
 pub fn inspect(bytes: Vec<u8>) -> Result<String, &'static str> {

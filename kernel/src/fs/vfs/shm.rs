@@ -580,14 +580,6 @@ pub(crate) struct Executable {
 }
 
 impl Executable {
-    /// Seal an unpublished object. All write, resize and further-sealing
-    /// bans take effect before any descriptors can be opened.
-    pub(crate) fn sealed_snapshot(object: Object) -> Result<Self, FsError> {
-        let file = Anonymous::new(object, Label::Memfd(String::from("axe-package")), true);
-        file.seals(Some(SEAL_SEAL | SEAL_SHRINK | SEAL_GROW | SEAL_WRITE))?;
-        Ok(Self { file, mode: tmpfs::encode_mode(0o400, false) })
-    }
-
     pub fn from_fd(id: u32) -> Option<Self> {
         let (file, _) = get(id)?;
         let mode = super::fstat_with_metadata(id).ok()?.4;
@@ -614,11 +606,17 @@ pub(super) fn reopen(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Resul
 fn description(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32, FsError> {
     let size = file.data.lock().object.size;
     let many = crate::task::scheduler::current_fd_many();
+    let caller = (crate::task::scheduler::current_thread_uid(), crate::task::scheduler::current_thread_gid());
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     if !state.has_slot(many) {
         return Err(FsError::TooManyOpenFiles);
     }
+    // The same content has one owner, whoever opens it once more.
+    let owner = state.open_files.iter().flatten()
+        .find(|other| other.shm.as_ref().is_some_and(|shm| Arc::ptr_eq(shm, &file)))
+        .and_then(|other| other.owner)
+        .unwrap_or(caller);
     let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     state.open_files[fd as usize] = Some(OpenFile {
         dos_attrs: 0,
@@ -630,6 +628,7 @@ fn description(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32,
         size,
         times: FileTimes::default(),
         mode,
+        owner: Some(owner),
         mount_pin: None,
         path_retired: true,
         link: None,

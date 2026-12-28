@@ -11,6 +11,7 @@
 
 | Topic | Library |
 | --- | --- |
+| Opening documents | [libopen and file associations](../file-types.md) · [Declare file types in Info.conf](../file-types.md#what-a-program-can-open) |
 | Pictures and drawing | [libimage](../libimage-api.md) · [libsvg](../libsvg-api.md) · [librender](../librender-api.md) · [libfont](../libfont-api.md) · [libpdf](../libpdf-api.md) |
 | 3D | [libgl](../libgl-api.md) · [Graphics interface](../graphics-api.md) |
 | Data | [libdb](../libdb-api.md) · [libini](../libini-api.md) · [libzip](../libzip-api.md) |

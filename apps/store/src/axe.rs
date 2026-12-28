@@ -12,7 +12,7 @@ pub const BUNDLED: &str = "/System/share/store/android.tsv";
 
 pub fn catalog() -> Option<Vec<PackageInfo>> {
     stored(&format!("{}/catalog.tsv", libaxe::store_dir()?)).or_else(|| {
-        let ready = libaxe::RUNTIME.iter().all(|path| fs::stat(path, &mut [0; 7]) == 0);
+        let ready = libaxe::bundle::installed() != libaxe::bundle::Presence::Missing;
         if ready { stored(BUNDLED) } else { None }
     })
 }

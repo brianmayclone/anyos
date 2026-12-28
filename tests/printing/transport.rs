@@ -5,6 +5,19 @@
 extern crate alloc;
 #[path = "../../kernel/src/task/capabilities.rs"]
 mod caps;
+/// No sandbox limits this process.
+mod restriction {
+    #[derive(Clone, Copy)]
+    pub struct Restriction;
+    impl Restriction {
+        pub fn is_none(self) -> bool {
+            true
+        }
+        pub fn is_locked(self) -> bool {
+            false
+        }
+    }
+}
 #[path = "../../kernel/src/syscall/handlers/print.rs"]
 mod print;
 #[allow(unused_imports)]

@@ -28,7 +28,8 @@ pub fn night(s: &mut GameState) -> Demo {
     s.player.move_to(at[0], at[1], at[2] + 1.0);
     (s.player.yaw, s.player.pitch) = (0.0, 0.35);
     anyos_std::process::spawn_here(FORGER, "Forger --night-guest");
-    Demo::of(Scene::Night([x + 2, y + 1, z - 2]))
+    let bed = [x + 2, y + 1, z - 2];
+    Demo::of(Scene::fresh(move |s, second, new| work(s, second, new, bed)))
 }
 
 pub(super) fn work(s: &mut GameState, second: u32, new: bool, bed: [i32; 3]) {

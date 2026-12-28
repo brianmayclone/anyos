@@ -2,8 +2,7 @@
 
 mod dropdown;
 mod layout;
-#[path = "../../../shared/src/panel.rs"]
-mod panel;
+use libpixel::panel;
 pub(crate) mod rendering;
 pub(crate) mod types;
 

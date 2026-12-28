@@ -13,7 +13,7 @@ for arch in x86 x64; do
         libs+=(private)
         printf '%s\n' 'LIBRARY api-ms-win-crt-private-l1-1-0.dll' EXPORTS strrchr wcschr wcsrchr strstr >"$work/private.def"
         target=x86_64; machine=i386:x86-64
-        printf '%s\n' _fstat64i32 fopen fread fclose >>"$work/io.def"
+        printf '%s\n' _fstat64i32 _fstat64 _pipe fopen fread fclose >>"$work/io.def"
         printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS DeleteFileW ExitProcess LoadLibraryA GetProcAddress GetCurrentProcessId >"$work/kernel32.def"
     fi
     for lib in "${libs[@]}"; do

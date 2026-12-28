@@ -3,7 +3,7 @@
 //! Usage: sstore <key> <value>
 //!        sstore            (list all stored keys and values)
 //!
-//! The session store is a plain text file at /tmp/.sstore.
+//! The session store is a plain text file at `store` in the protected folder of the account below /tmp.
 //! Each line has the format:  KEY=VALUE
 //! Keys may not contain '=' or newlines.
 
@@ -12,14 +12,19 @@
 
 anyos_std::entry!(main);
 
-const STORE_PATH: &str = "/tmp/.sstore";
 const MAX_STORE: usize = 4096;
+
+/// Only the account itself can read the store. None if nothing can be kept safely.
+fn store_path() -> Option<anyos_std::String> {
+    Some(anyos_std::format!("{}/store", anyos_std::user_dirs::private_temp()?))
+}
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 /// Read the entire store file into `buf`. Returns number of bytes read.
 fn read_store(buf: &mut [u8; MAX_STORE]) -> usize {
-    let fd = anyos_std::fs::open(STORE_PATH, 0);
+    let Some(path) = store_path() else { return 0 };
+    let fd = anyos_std::fs::open(&path, 0);
     if fd == u32::MAX {
         return 0;
     }
@@ -35,9 +40,13 @@ fn read_store(buf: &mut [u8; MAX_STORE]) -> usize {
 /// Write `data` to the store file (truncate + create).
 fn write_store(data: &[u8]) {
     use anyos_std::fs::{O_CREATE, O_TRUNC, O_WRITE};
-    let fd = anyos_std::fs::open(STORE_PATH, O_WRITE | O_CREATE | O_TRUNC);
+    let Some(path) = store_path() else {
+        anyos_std::println!("sstore: no protected folder in /tmp");
+        return;
+    };
+    let fd = anyos_std::fs::open(&path, O_WRITE | O_CREATE | O_TRUNC);
     if fd == u32::MAX {
-        anyos_std::println!("sstore: cannot write {}", STORE_PATH);
+        anyos_std::println!("sstore: cannot write {}", path);
         return;
     }
     anyos_std::fs::write(fd, data);

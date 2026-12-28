@@ -95,6 +95,10 @@ pub fn speak(s: &mut GameState, id: u32) -> bool {
 
 /// Whether numbers choose an answer now.
 pub fn asks(s: &GameState) -> Option<u8> {
+    // The map temporarily covers the conversation. Never accept an unseen choice.
+    if s.sheet.is_some() {
+        return None;
+    }
     s.campaign.as_ref().and_then(course::asks)
 }
 

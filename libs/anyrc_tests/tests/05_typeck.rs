@@ -10,6 +10,7 @@ fn typecheck(src: &str) -> (TypeckResult, Interner) {
     let mut parser = Parser::new(src, &mut interner);
     let mut krate = parser.parse_crate();
     expand_macros(&mut krate, &mut interner);
+    anyrc::core_methods::add(&mut krate, None, &mut interner);
     let mut lower_ctx = LoweringContext::new(&mut interner);
     let hir = lower_ctx.lower_crate(&krate);
     let mut resolver = Resolver::new(&mut interner);
@@ -33,6 +34,7 @@ fn typecheck_with_cfg(src: &str, cfg_flags: &[&str]) -> (TypeckResult, Interner)
     anyrc::cfg::strip_cfg(&mut krate, &cfg_ctx, &interner);
     expand_macros(&mut krate, &mut interner);
     anyrc::cfg::strip_cfg(&mut krate, &cfg_ctx, &interner);
+    anyrc::core_methods::add(&mut krate, None, &mut interner);
     let mut lower_ctx = LoweringContext::new(&mut interner);
     let hir = lower_ctx.lower_crate(&krate);
     let mut resolver = Resolver::new(&mut interner);

@@ -16,6 +16,17 @@ const HTTP_SERVERS_KEY: &str = "__node_http_servers__";
 
 pub fn module() -> JsValue {
     let mut module = JsObject::new();
+    let methods = [
+        "ACL", "BIND", "CHECKOUT", "CONNECT", "COPY", "DELETE", "GET", "HEAD", "LINK",
+        "LOCK", "M-SEARCH", "MERGE", "MKACTIVITY", "MKCALENDAR", "MKCOL", "MOVE",
+        "NOTIFY", "OPTIONS", "PATCH", "POST", "PROPFIND", "PROPPATCH", "PURGE", "PUT",
+        "QUERY", "REBIND", "REPORT", "SEARCH", "SOURCE", "SUBSCRIBE", "TRACE", "UNBIND",
+        "UNLINK", "UNLOCK", "UNSUBSCRIBE",
+    ];
+    module.set(
+        String::from("METHODS"),
+        JsValue::new_array(methods.iter().map(|name| JsValue::String((*name).into())).collect()),
+    );
     module.set(
         String::from("IncomingMessage"),
         constructor_with_prototype("IncomingMessage", incoming_message_prototype()),

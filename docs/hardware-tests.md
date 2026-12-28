@@ -23,7 +23,7 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
 
-With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. No monitor was connected, so nobody saw the picture.
+With Intel's open driver i915, which is not part of the usual image. The card drew a 3D picture with OpenGL ES, 0 of 4096 pixels were wrong, and all tests of memory shared with the card passed. The 3D part above the driver was Mesa from Debian, only for the test. Programs of anyOS cannot use 3D of this card yet. In one more start a test program signed in over VNC on the computer itself. The desktop is right at 1920x1080 in the pictures it saved, copied by the card. No monitor was connected, so nothing is known about a real screen.
 
 - **Device ID** `8086:1912` (PCI)
 - **Owner** Rented computer
@@ -89,10 +89,23 @@ The touchpad does not move the pointer. It is connected through I2C. Later versi
 
 | Device | Computer | Reads and writes | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- |
-| [Samsung PM9A1 NVMe SSD](#d3401-pm9a1-0.5.7385) | Fujitsu D3401-H1, Core i7-6700 | ✓ | On the computer | 2026-12-28 | 0.5.7385 |
+| [Samsung PM9A1 NVMe SSD](#d3401-pm9a1-0.5.7515) | Fujitsu D3401-H1, Core i7-6700 | ✓ | Handed to a VM | 2026-12-28 | 0.5.7515 |
 
-<a id="d3401-pm9a1-0.5.7385"></a>
+<a id="d3401-pm9a1-0.5.7515"></a>
 ### Samsung PM9A1 NVMe SSD in Fujitsu D3401-H1, Core i7-6700
+
+192 MiB written, read back and compared, and found again without a fault after the whole computer had been started anew. Speed, long use and sleep were not tested.
+
+- **Device ID** `144D:A80A` (PCI)
+- **Owner** Rented computer
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.5.7515, `f081428e16`, tested on 2026-12-28
+- **Driver** [storage.nvme](driver-compatibility.md#driver-storage-nvme)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-28: Reads and writes ✓**
 
 anyOS starts from this SSD and writes its log and settings to it. The file system was clean after the power was cut twice. Speed and long use were not tested.
 
@@ -102,17 +115,32 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 - **Build** 0.5.7385, `a8395b7bfe`, tested on 2026-12-28
 - **Driver** [storage.nvme](driver-compatibility.md#driver-storage-nvme)
 
+</details>
+
 ## Network
 
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Intel I219-LM](#d3401-i219-0.5.7570) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7570 |
+| [Intel I219-LM](#d3401-i219-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
 | [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
 | [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
 | [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
 
-<a id="d3401-i219-0.5.7570"></a>
+<a id="d3401-i219-0.5.7796"></a>
 ### Intel I219-LM in Fujitsu D3401-H1, Core i7-6700
+
+A 1 GB download matched its checksum on all three starts, including a cold start. One run included ten idle minutes. Long use and suspend remain untested (#1966).
+
+- **Device ID** `8086:15B7` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+- **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+<details><summary>Older tests: 4</summary>
+
+**2026-12-28: Network ✓**
 
 60 of 60 pings answered over the internet after ten quiet minutes, the slowest after 47 ms. 1 GiB loaded over HTTPS with the right checksum in all three starts, at about 107 MB/s twice and at 63 MB/s with the detailed log. The network delivers many packets out of order, which does not slow it down. Not tried: many hours of use, sleep.
 
@@ -122,7 +150,16 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 - **Build** 0.5.7570, `977e95346c`, tested on 2026-12-28
 - **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
 
-<details><summary>Older tests: 2</summary>
+**2026-12-28: Network ✓**
+
+A file of 7 MB arrived complete, on a network that consists of a single address. It took 6 seconds, about 1.2 MB/s, while the detailed log was written to the serial port of the virtual machine. The reason for the low speed is not proven. Started on the computer itself, 0.5.7497 loaded much faster.
+
+- **Device ID** `8086:15B7` (PCI)
+- **Owner** Rented computer
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.5.7543, `6552ecfa63`, tested on 2026-12-28
+- **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
+- **Test** [tests/lab/platform.py](../tests/lab/platform.py)
 
 **2026-12-28: Network ✓**
 
@@ -182,11 +219,56 @@ With Realtek's unmodified Windows driver the card finds networks, joins a WPA2 n
 - **Driver** [wlan.windows-wificx](driver-compatibility.md#driver-wlan-windows-wificx)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
 
+## USB
+
+| Device | Computer | Driver starts | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- |
+| [Intel 100 Series USB 3.0 controller](#d3401-a12f-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
+
+<a id="d3401-a12f-0.5.7796"></a>
+### Intel 100 Series USB 3.0 controller in Fujitsu D3401-H1, Core i7-6700
+
+The detailed boot log shows the BIOS handoff, reset and start of the 22-port controller. No USB device was attached. Device transfers and sleep remain untested (#1966).
+
+- **Device ID** `8086:A12F` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+- **Driver** [usb.xhci](driver-compatibility.md#driver-usb-xhci)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-28: Driver starts ✓**
+
+The controller was taken over from the firmware and started, three times in a row. No USB device was attached, so nothing is known about devices.
+
+- **Device ID** `8086:A12F` (PCI)
+- **Owner** Rented computer
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.5.7515, `f081428e16`, tested on 2026-12-28
+- **Driver** [usb.xhci](driver-compatibility.md#driver-usb-xhci)
+- **Test** [tests/lab/platform.py](../tests/lab/platform.py)
+
+</details>
+
 ## Other
 
 | Device | Computer | Driver starts | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- |
+| [Intel 100 Series temperature sensor](#d3401-a131-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 | – | On the computer | 2026-12-28 | 0.5.7796 |
 | [Realtek RTL8922A Bluetooth, with a Windows driver](#rtl8922a-bluetooth-0.4.3616) | Desktop PC | ✓ | Handed to a VM | 2026-12-22 | 0.4.3616 |
+
+<a id="d3401-a131-0.5.7796"></a>
+### Intel 100 Series temperature sensor in Fujitsu D3401-H1, Core i7-6700
+
+PCI discovery found this temperature sensor. Device Manager showed no driver on the physical machine over VNC. No temperature reading was tested (#1966).
+
+- **Device ID** `8086:A131` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
 
 <a id="rtl8922a-bluetooth-0.4.3616"></a>
 ### Realtek RTL8922A Bluetooth, with a Windows driver in Desktop PC
@@ -205,7 +287,7 @@ Realtek's unmodified Windows driver loads the firmware, and the adapter searches
 | Device | Computer | Start from USB stick | Start from disk | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Dell Precision 7520](#dell-7520-boot-usb-0.5.6919) | Dell Precision 7520 | ✗ |  | On the computer | 2026-12-28 | 0.5.6919 |
-| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7570) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7570 |
+| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
 | [Lenovo ThinkPad P15s Gen 1](#p15s-boot-usb-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ |  | On the computer | 2026-12-21 | 0.4.3186 |
 
 <a id="dell-7520-boot-usb-0.5.6919"></a>
@@ -237,16 +319,24 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 
 </details>
 
-<a id="d3401-boot-0.5.7570"></a>
+<a id="d3401-boot-0.5.7796"></a>
 ### Fujitsu D3401-H1, Core i7-6700
 
-Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. No screen was connected, so the desktop was not seen.
+Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. In each, 1 GB from the network arrived with the right checksum. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: Terminal, Device Manager, moving a window, and on a copy nobody had signed in to before, the first sign-in with all pages of the introduction. The pictures it saved are right, at 640x480, but the page for the time zone is cut off at the bottom. The Device Manager lists 28 devices, one of them without a driver, the temperature sensor. The Management Engine is no longer offered a driver. Not tried: a real monitor, a real keyboard and mouse, SATA disks, UEFI, the installer on this computer.
+
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7796, `9472206718`, tested on 2026-12-28
+
+<details><summary>Older tests: 3</summary>
+
+**2026-12-28: Start from disk ✓**
+
+Installed from the signed ISO in a virtual machine and copied to the first SSD, started with the old BIOS. Three starts, one of them after the power had been off, and one that ran for ten minutes. The file system was clean after each. In two more starts a test program worked the desktop over VNC on the computer itself: signing in, Terminal, Device Manager, moving a window. The pictures it saved are right, at 640x480. The Device Manager lists 28 devices, three of them without a driver. Not tried: a real monitor, a real keyboard and mouse, the installer on this computer.
 
 - **Owner** Rented computer
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7570, `977e95346c`, tested on 2026-12-28
-
-<details><summary>Older tests: 2</summary>
 
 **2026-12-28: Start from disk ✓**
 

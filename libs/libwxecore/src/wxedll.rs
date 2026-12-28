@@ -418,7 +418,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:unmap" => raw_syscall_stub(0x026f),
         "crt:open-handle" => raw_syscall_stub(0x0241),
         "crt:close" => raw_syscall_stub(0x0242),
-        "crt:fstat64" => raw_syscall_stub(0x0243),
         "win32:file:end" => raw_syscall_stub(0x0261),
         "win32:file:find-first-w" => raw_syscall_stub(0x0262),
         "win32:file:find-next-w" => raw_syscall_stub(0x0295),

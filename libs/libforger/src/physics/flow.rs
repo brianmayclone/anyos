@@ -32,7 +32,7 @@ impl Flow {
             // Water comes from the side or from above, never from below.
             let fed = SIDES[1..].iter().any(|&side| {
                 let [x, y, z] = step(cell, side);
-                world.get_block(x, y, z) == block::WATER
+                world.get_block(x, y, z) == block::WATER && !world.rain.stored.contains_key(&[x, y, z])
             });
             if !fed {
                 continue;

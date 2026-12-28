@@ -93,7 +93,8 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
         let mac = abi == AbiPersonality::MacX86_64;
         if mac || thread.abi == AbiPersonality::MacX86_64 {
             let mut table = thread.fd_table.lock();
-            // What a program chose itself stays.
+            // A limit that a Mac program chose for another one of its kind stays.
+            // All other programs start with the usual limit.
             if !mac {
                 table.limit = table.hard_limit.min(crate::fs::fd_table::MAX_FDS);
             } else if table.limit == crate::fs::fd_table::MAX_FDS {
@@ -446,16 +447,6 @@ pub fn process_leader_tid() -> u32 {
     let Some(sched) = guard.as_ref() else { return 0 };
     let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };
     leader_tid(sched, idx)
-}
-
-/// Name of the first thread of this process, for questions to the user. The
-/// threads that a Windows program starts later all have the same name.
-pub(crate) fn process_leader_name() -> [u8; 32] {
-    let guard = SCHEDULER.lock();
-    let Some(sched) = guard.as_ref() else { return [0; 32] };
-    let Some(me) = sched.current_idx(get_cpu_id()) else { return [0; 32] };
-    let leader = sched.find_idx(leader_tid(sched, me)).unwrap_or(me);
-    sched.threads[leader].name
 }
 
 /// getppid reports the parent *process* even if a worker forked the
@@ -899,6 +890,19 @@ pub fn set_thread_cwd(tid: u32, cwd: &str) {
             thread.cwd[len] = 0;
         }
     }
+}
+
+/// Whether a program works in a folder that `folder` selects, or is a Linux
+/// program that `file` selects.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn any_program_in(folder: impl Fn(&str) -> bool, file: impl Fn(&str) -> bool) -> bool {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().is_some_and(|sched| {
+        sched.threads.iter().filter(|t| t.state != ThreadState::Terminated).any(|t| {
+            let len = t.cwd.iter().position(|&b| b == 0).unwrap_or(t.cwd.len());
+            core::str::from_utf8(&t.cwd[..len]).is_ok_and(&folder) || t.linux_exe.as_deref().is_some_and(&file)
+        })
+    })
 }
 
 /// Get the current working directory for the running thread.

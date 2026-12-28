@@ -7,7 +7,8 @@ use crate::net::namespace;
 use super::send::{send_segment, send_segment_v6, send_syn_segment, send_syn_segment_v6};
 use super::tcb::*;
 use super::util::{alloc_ephemeral_port, insert_slot_hash, remove_slot_hash};
-use crate::net::types::{Ipv4Addr, Ipv6Addr};
+use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
+use crate::task::launch::Launch;
 use core::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,15 +20,17 @@ pub enum ConnectStatus {
 
 /// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
 pub fn connect_start(remote_ip: Ipv4Addr, remote_port: u16) -> u32 {
-    connect_start_for_stream(remote_ip, remote_port, 0)
+    connect_start_for_stream(remote_ip, remote_port, 0, None)
 }
 
 /// Reserve the descriptor key before sending SYN. A local RST can arrive
 /// before connect returns, and the timer reclaims unowned closed sockets.
+/// With `own`, only a listener of that program will do, see `own::NOT_OWN`.
 pub(crate) fn connect_start_for_stream(
     remote_ip: Ipv4Addr,
     remote_port: u16,
     stream_key: u64,
+    own: Option<Launch>,
 ) -> u32 {
     let stack = &*namespace::current();
     let local_ip = if remote_ip.0[0] == 127 {
@@ -37,6 +40,8 @@ pub(crate) fn connect_start_for_stream(
     };
     let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
+    let user = crate::task::scheduler::current_thread_uid();
+    let process = (stream_key != 0).then(crate::task::scheduler::process_leader_tid);
 
     // Find a free slot and insert TCB
     let slot_id = {
@@ -45,12 +50,23 @@ pub(crate) fn connect_start_for_stream(
             Some(t) => t,
             None => return u32::MAX,
         };
+        if !super::own::may_connect(table, own, IpAddr::V4(remote_ip), remote_port) {
+            return super::own::NOT_OWN;
+        }
         let mut found = None;
         for (i, slot) in table.iter_mut().enumerate() {
             if slot.is_none() {
                 let mut tcb = Tcb::new(local_ip, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
+                tcb.opener = Some(user);
                 tcb.stream.key = stream_key;
+                // Loopback can complete the handshake before the caller
+                // configures its stream. Publish the Linux peer with the key.
+                if let Some(process) = process {
+                    tcb.stream.process = process;
+                    tcb.stream.user = user;
+                }
+                tcb.allow_only(own);
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
                 tcb.owner_tid = tid;
@@ -154,15 +170,17 @@ pub(crate) fn connect_result(socket_id: u32, local_port: Option<u16>) -> Result<
 
 /// Start an IPv6 active open without blocking.
 pub fn connect_start_v6(remote_ip: Ipv6Addr, remote_port: u16) -> u32 {
-    connect_start_v6_for_stream(remote_ip, remote_port, 0)
+    connect_start_v6_for_stream(remote_ip, remote_port, 0, None)
 }
 
 /// Reserve the descriptor key before sending SYN. A local RST can arrive
 /// before connect returns, and the timer reclaims unowned closed sockets.
+/// With `own`, only a listener of that program will do, see `own::NOT_OWN`.
 pub(crate) fn connect_start_v6_for_stream(
     remote_ip: Ipv6Addr,
     remote_port: u16,
     stream_key: u64,
+    own: Option<Launch>,
 ) -> u32 {
     let stack = &*namespace::current();
     let cfg = stack.config();
@@ -181,6 +199,7 @@ pub(crate) fn connect_start_v6_for_stream(
 
     let local_port = alloc_ephemeral_port(stack);
     let tid = crate::task::scheduler::current_tid();
+    let user = crate::task::scheduler::current_thread_uid();
 
     let (slot_id, iss) = {
         let mut conns = stack.tcp.lock();
@@ -188,12 +207,17 @@ pub(crate) fn connect_start_v6_for_stream(
             Some(t) => t,
             None => return u32::MAX,
         };
+        if !super::own::may_connect(table, own, IpAddr::V6(remote_ip), remote_port) {
+            return super::own::NOT_OWN;
+        }
         let mut found = None;
         for (i, slot) in table.iter_mut().enumerate() {
             if slot.is_none() {
                 let mut tcb = Tcb::new_v6(local_ip6, local_port, remote_ip, remote_port);
                 tcb.state = TcpState::SynSent;
+                tcb.opener = Some(user);
                 tcb.stream.key = stream_key;
+                tcb.allow_only(own);
                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                 tcb.owner_tid = tid;
                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
@@ -287,7 +311,7 @@ pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32
         }
 
         let now = crate::arch::hal::timer_current_ticks();
-        if now.wrapping_sub(start) >= timeout_ticks {
+        if age(now, start) >= timeout_ticks {
             crate::serial_verbose_println!("TCP: connect timeout");
             drop_slot_if_ours(stack, socket_id, my_port);
             return u32::MAX;
@@ -332,7 +356,7 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
         }
 
         let now = crate::arch::hal::timer_current_ticks();
-        if now.wrapping_sub(start) >= timeout_ticks {
+        if age(now, start) >= timeout_ticks {
             let mut conns = stack.tcp.lock();
             if let Some(table) = conns.as_mut() {
                 remove_slot_hash(stack, table, socket_id as usize);
@@ -347,7 +371,7 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
 
 /// Passive open: listen on a local port. Returns listener socket ID or u32::MAX.
 pub fn listen(port: u16, backlog: u16) -> u32 {
-    listen_on(port, backlog, None, [true; 2])
+    listen_on(port, backlog, None, [true; 2], false)
 }
 
 /// Choose a port from the same sequence as outgoing connections and skip
@@ -366,10 +390,14 @@ pub(crate) fn listen_on(
     _backlog: u16,
     address: Option<crate::net::types::IpAddr>,
     families: [bool; 2],
+    local_only: bool,
 ) -> u32 {
+    let local_only = local_only || crate::task::scheduler::listens_only_locally();
+    let only_user = local_only.then(crate::task::scheduler::current_thread_uid);
     let stack = &*namespace::current();
     let cfg = stack.config();
     let tid = crate::task::scheduler::current_tid();
+    let launch = crate::task::scheduler::current_launch();
     let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
@@ -401,7 +429,9 @@ pub(crate) fn listen_on(
             tcb.state = TcpState::Listen;
             tcb.listen_addr = address;
             tcb.listen_families = families;
+            tcb.only_user = only_user;
             tcb.owner_tid = tid;
+            tcb.launch = launch;
             *slot = Some(tcb);
             found = Some(i);
             break;
@@ -500,7 +530,7 @@ pub fn accept(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv4Addr, u16) {
 
             // Check timeout
             let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= timeout_ticks {
+            if age(now, start) >= timeout_ticks {
                 if let Some(tcb) = table[lid].as_mut() {
                     tcb.waiting_tid = 0;
                 }
@@ -572,7 +602,7 @@ pub fn accept_v6(listener_id: u32, timeout_ticks: u32) -> (u32, Ipv6Addr, u16) {
             }
 
             let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= timeout_ticks {
+            if age(now, start) >= timeout_ticks {
                 if let Some(tcb) = table[lid].as_mut() {
                     tcb.waiting_tid = 0;
                 }
@@ -780,7 +810,7 @@ pub fn close(socket_id: u32) -> u32 {
         }
 
         let now = crate::arch::hal::timer_current_ticks();
-        if now.wrapping_sub(start) >= timeout || crate::task::scheduler::user_retirement_requested() {
+        if age(now, start) >= timeout || crate::task::scheduler::user_retirement_requested() {
             // A slow receiver still gets the rest.
             let left = stack.tcp.lock().as_mut()
                 .and_then(|table| table[id].as_mut())

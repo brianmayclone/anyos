@@ -83,7 +83,9 @@ draw, so no 3D picture has been checked. The desktop lets the card
 [copy its finished frame](gpu-initialisierung.md#kopieren-für-den-desktop) to the screen, on Gen8 to
 Gen12.0 with a shared cache. The model also takes the ID of a Skylake HD Graphics 530 (8086:191b):
 the notebook panel, its brightness, other resolutions and suspend were checked there as well.
-Nothing of this has run on Intel hardware. Other generations were not started at all.
+On a real HD Graphics 530 (8086:1912) in a desktop computer the driver showed the desktop and copied it to
+the screen memory without a wrong pixel, and Mesa drew a test picture for a Linux program. No monitor was
+connected there. Other generations were not started at all.
 
 The usual start keeps the picture of the firmware on every Intel chip. The kernel's own blitter
 and hardware pointer start only from their entries in the start menu.
@@ -95,7 +97,8 @@ menu entry "AMD 3D driver test" loads it for that one start. On a
 through AMD's display engine code, and its copy engines fill and copy memory, also for Linux
 programs through `/dev/dri` and for the desktop. The model has no 3D or
 power control and accepts every command to the display processor. Neither a picture nor copying
-for programs has been checked on AMD hardware.
+for programs has been checked on AMD hardware. [amd_start.py](../tests/drivers/amd_start.py) starts whole
+images on the model: the usual start leaves the card alone.
 
 | Generation | PCI recognition, vendor 8086 | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |

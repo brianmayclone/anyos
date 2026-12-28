@@ -1793,12 +1793,12 @@ pub(crate) fn queue_inline_svgs(
     count > 0
 }
 
-fn frame_svg_markup(dom: &libwebview::dom::Dom, id: usize, color: Option<u32>) -> Option<String> {
+fn frame_svg_markup(dom: &libwebview::dom::Dom, id: usize, _color: Option<u32>) -> Option<String> {
     let libwebview::dom::NodeType::Element { attrs, .. } = &dom.get(id).node_type else {
         return None;
     };
     let inner = libwebview::inline_svg::inner_markup(dom, id)?;
-    Some(apply_svg_inherited_color(reconstruct_inline_svg(attrs, &inner), color))
+    Some(reconstruct_inline_svg(attrs, &inner))
 }
 
 fn reconstruct_inline_svg(attrs: &[libwebview::dom::Attr], inner: &str) -> String {

@@ -216,7 +216,7 @@ void destroy_orphans() {
 }
 jlong q_frame(JNIEnv *, jclass, jlong p) { return ((Queue *)p)->frames; }
 jboolean q_same(JNIEnv *, jclass, jlong p, jlong l) { return ((Queue *)p)->layer == (Layer *)l; }
-void q_merge(JNIEnv *e, jclass c, jlong, jlong t, jlong) { t_apply(e, c, t, false); }
+void q_merge(JNIEnv *e, jclass c, jlong, jlong t, jlong) { t_apply(e, c, t, false, false); }
 jboolean q_sync(JNIEnv *e, jclass, jlong, jobject consumer, jboolean) {
   // Frames need no cross-process synchronization. Complete it at once.
   jclass tc = e->FindClass("android/view/SurfaceControl$Transaction");

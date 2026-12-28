@@ -7,7 +7,7 @@ use alloc::string::String;
 
 /// Parsed fields from an .app bundle's Info.conf file.
 pub struct AppConfig {
-    /// Stable app identifier (e.g., "com.anyos.terminal").
+    /// Stable app identifier (e.g., "com.anyos.terminal"), as the bundle claims it.
     pub id: Option<String>,
     /// Display name.
     pub name: Option<String>,
@@ -51,6 +51,11 @@ impl AppConfig {
             min_os_version: None,
         }
     }
+
+    /// The identifier of the app in the bundle at `path`, see `app_id`.
+    pub fn app_id(&self, path: &str) -> String {
+        super::app_id::of(path, self.id.as_deref())
+    }
 }
 
 /// Read and parse Info.conf from a bundle directory.
@@ -74,8 +79,10 @@ pub fn parse_info_conf(bundle_path: &str) -> Option<AppConfig> {
             }
             let val_str = String::from(val);
             match key {
-                "id" => config.id = Some(val_str),
-                "name" => config.name = Some(val_str),
+                // The first one counts, as for the installation.
+                "id" => config.id = config.id.or(Some(val_str)),
+                // The question about rights separates its fields with a control character.
+                "name" => config.name = Some(val.chars().filter(|c| !c.is_control()).collect()),
                 "exec" => config.exec = Some(val_str),
                 "version" => config.version = Some(val_str),
                 "icon" => config.icon = Some(val_str),

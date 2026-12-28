@@ -1,7 +1,6 @@
 //! High-level 2D renderer providing geometric primitives on top of a RenderSurface.
 
-#[path = "coverage.rs"]
-mod coverage;
+use libpixel::coverage;
 
 use crate::color::Color;
 use crate::rect::Rect;

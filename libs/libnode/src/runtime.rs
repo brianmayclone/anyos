@@ -1,4 +1,3 @@
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -7,26 +6,21 @@ use libjs::vm::native_fn;
 
 use crate::modules;
 use crate::options::{NativeModulePolicy, NodeOptions};
-use crate::resolver::{self, ModuleKind, ModuleResolver, ResolvedModule};
+use crate::resolver;
 
 pub struct NodeRuntime {
     engine: libjs::JsEngine,
     options: NodeOptions,
     event_loop: libuv::EventLoop,
     policy: NativeModulePolicy,
-    resolver: ModuleResolver,
-    loaded_modules: BTreeSet<String>,
 }
 
 impl NodeRuntime {
     pub fn new(options: NodeOptions) -> Self {
-        let resolver = ModuleResolver::new(&options.cwd);
         let mut runtime = Self {
             engine: libjs::JsEngine::new(),
             event_loop: libuv::EventLoop::new(),
             policy: NativeModulePolicy::from_options(&options),
-            resolver,
-            loaded_modules: BTreeSet::new(),
             options,
         };
         runtime.install_builtins();
@@ -48,10 +42,8 @@ impl NodeRuntime {
         let source = prepare_entry_source(path, source);
         self.install_process_object();
         let dirname = resolver::dirname(path);
-        self.preload_requires(&source, &dirname, 0);
         self.install_commonjs_globals(path, &dirname);
         self.install_import_meta(path);
-        self.preload_entry_node_modules_package_jsons(path);
         self.engine.eval_named(&source, Some(path))
     }
 
@@ -67,10 +59,8 @@ impl NodeRuntime {
         let source = prepare_entry_source(path, source);
         self.install_process_object();
         let dirname = resolver::dirname(path);
-        self.preload_requires(&source, &dirname, 0);
         self.install_commonjs_globals(path, &dirname);
         self.install_import_meta(path);
-        self.preload_entry_node_modules_package_jsons(path);
         self.engine.run_named(&source, Some(path))
     }
 
@@ -141,18 +131,7 @@ impl NodeRuntime {
     }
 
     fn install_require(&mut self) {
-        self.engine
-            .register_native("require", modules::node_require);
-        let require = self.engine.get_global("require");
-        require.set_property(
-            String::from("resolve"),
-            native_fn("resolve", modules::node_require_resolve),
-        );
-        let cache = JsValue::new_object();
-        require.set_property(String::from("cache"), cache.clone());
-        self.engine.set_global("__node_require_cache__", cache);
-        self.engine
-            .set_global("__node_resolved__", JsValue::new_object());
+        modules::commonjs::install(&mut self.engine, &self.options.cwd);
     }
 
     fn install_native_modules(&mut self) {
@@ -229,7 +208,21 @@ impl NodeRuntime {
         let events = modules::events_module();
         self.engine.register_module_object("events", events.clone());
         self.engine.register_module_object("node:events", events);
+        let diagnostics = self.engine.eval(include_str!("modules/diagnostics_channel.js"));
+        self.engine.register_module_object("diagnostics_channel", diagnostics.clone());
+        self.engine.register_module_object("node:diagnostics_channel", diagnostics);
         let util = modules::util_module();
+        let deprecate = self.engine.eval(r#"(function (fn, message) {
+            let warned = false;
+            return function (...args) {
+                if (!warned) {
+                    warned = true;
+                    console.warn('DeprecationWarning: ' + message);
+                }
+                return fn.apply(this, args);
+            };
+        })"#);
+        util.set_property(String::from("deprecate"), deprecate);
         self.engine.register_module_object("util", util.clone());
         self.engine.register_module_object("node:util", util);
         let util_types = modules::util_types_module();
@@ -345,181 +338,6 @@ impl NodeRuntime {
         self.engine.set_global("import", import);
     }
 
-    fn preload_requires(&mut self, source: &str, from_dir: &str, depth: usize) {
-        if depth > 32 {
-            return;
-        }
-        let mut names = Vec::new();
-        for specifier in resolver::find_require_specifiers(source) {
-            if resolver::is_core_module(&specifier) {
-                continue;
-            }
-            if let Some(module) = self.resolver.resolve(&specifier, from_dir) {
-                names.push((specifier.clone(), module.filename.clone()));
-                if matches!(self.module(&module.filename), JsValue::Undefined) {
-                    self.load_commonjs_module(&specifier, module, depth + 1);
-                }
-            }
-        }
-        // The first file asks by these names. Another one may have loaded the
-        // same module already, or used the same name for one of its own.
-        for (specifier, filename) in names {
-            let exports = self.module(&filename);
-            if !matches!(exports, JsValue::Undefined) {
-                self.engine.register_module_object(&specifier, exports);
-                self.record_resolved_module(&specifier, &filename);
-            }
-        }
-    }
-
-    fn load_commonjs_module(
-        &mut self,
-        requested_specifier: &str,
-        module: ResolvedModule,
-        depth: usize,
-    ) {
-        if self.loaded_modules.contains(&module.filename) {
-            if let Some(cached) = self
-                .engine
-                .vm()
-                .module_registry
-                .get(&module.filename)
-                .cloned()
-            {
-                self.engine
-                    .register_module_object(requested_specifier, cached.clone());
-                self.engine.register_module_object(&module.id, cached);
-            }
-            return;
-        }
-
-        self.loaded_modules.insert(module.filename.clone());
-        let exports = match module.kind {
-            ModuleKind::Json => self.load_json_module(&module),
-            ModuleKind::JavaScript => {
-                let module_global = modules::commonjs_module(&module.filename, &module.dirname);
-                let placeholder_exports = module_global.get_property("exports");
-                self.cache_module_object(&module.filename, module_global.clone());
-                self.engine
-                    .register_module_object(requested_specifier, placeholder_exports.clone());
-                self.engine
-                    .register_module_object(&module.id, placeholder_exports.clone());
-                self.engine
-                    .register_module_object(&module.filename, placeholder_exports);
-                let source = strip_hashbang(&module.source);
-                self.preload_requires(&source, &module.dirname, depth);
-                self.install_commonjs_globals_from_module(
-                    &module.filename,
-                    &module.dirname,
-                    module_global.clone(),
-                );
-                let wrapped = self.wrap_commonjs_source(&module, &source);
-                self.engine.run_named(&wrapped, Some(&module.filename));
-                #[cfg(feature = "host")]
-                if std::env::var_os("LIBNODE_DEBUG_MODULES").is_some() {
-                    if let Some(exc) = self.engine.last_exception() {
-                        std::eprintln!(
-                            "[libnode-module] {} exception message={} stack={}",
-                            module.filename,
-                            exc.get_property("message").to_js_string(),
-                            exc.get_property("stack").to_js_string()
-                        );
-                    }
-                }
-                module_global.set_property(String::from("loaded"), JsValue::Bool(true));
-                module_global.get_property("exports")
-            }
-        };
-        self.engine
-            .register_module_object(requested_specifier, exports.clone());
-        self.engine
-            .register_module_object(&module.id, exports.clone());
-        self.engine
-            .register_module_object(&module.filename, exports);
-        self.record_resolved_module(requested_specifier, &module.filename);
-        self.record_resolved_module(&module.id, &module.filename);
-    }
-
-    fn load_json_module(&mut self, module: &ResolvedModule) -> JsValue {
-        let source = js_string_literal(&module.source);
-        let exports = self.engine.eval(&alloc::format!("JSON.parse({})", source));
-        let module_object = modules::commonjs_module(&module.filename, &module.dirname);
-        module_object.set_property(String::from("exports"), exports.clone());
-        module_object.set_property(String::from("loaded"), JsValue::Bool(true));
-        self.cache_module_object(&module.filename, module_object);
-        exports
-    }
-
-    fn preload_entry_node_modules_package_jsons(&mut self, entry_path: &str) {
-        let Some(node_modules) = nearest_node_modules_root(entry_path) else {
-            return;
-        };
-        for package in package_dirs(&node_modules) {
-            let package_json = resolver::join_path(&package.1, "package.json");
-            let Ok(source) = anyos_std::fs::read_to_string(&package_json) else {
-                continue;
-            };
-            let module = ResolvedModule {
-                id: alloc::format!("{}/package.json", package.0),
-                filename: resolver::normalize_path(&package_json),
-                dirname: package.1.clone(),
-                source,
-                kind: ModuleKind::Json,
-            };
-            let exports = self.load_json_module(&module);
-            self.engine
-                .register_module_object(&module.id, exports.clone());
-            self.engine
-                .register_module_object(&module.filename, exports.clone());
-            self.record_resolved_module(&module.id, &module.filename);
-        }
-    }
-
-    fn cache_module_object(&mut self, filename: &str, module: JsValue) {
-        let cache = self.engine.get_global("__node_require_cache__");
-        cache.set_property(String::from(filename), module);
-    }
-
-    fn record_resolved_module(&mut self, specifier: &str, filename: &str) {
-        let resolved = self.engine.get_global("__node_resolved__");
-        resolved.set_property(
-            String::from(specifier),
-            JsValue::String(String::from(filename).into()),
-        );
-    }
-
-    fn wrap_commonjs_source(&self, module: &ResolvedModule, source: &str) -> String {
-        let mut map_entries = String::new();
-        for specifier in resolver::find_require_specifiers(source) {
-            if resolver::is_core_module(&specifier) {
-                continue;
-            }
-            if let Some(resolved) = self.resolver.resolve(&specifier, &module.dirname) {
-                if !map_entries.is_empty() {
-                    map_entries.push(',');
-                }
-                map_entries.push_str(&js_string_literal(&specifier));
-                map_entries.push(':');
-                map_entries.push_str(&js_string_literal(&resolved.filename));
-            }
-        }
-        #[cfg(feature = "host")]
-        if std::env::var_os("LIBNODE_DEBUG_REQUIRE_MAP").is_some() {
-            std::eprintln!(
-                "[libnode-require-map] {} {{{}}}",
-                module.filename,
-                map_entries
-            );
-        }
-        alloc::format!(
-            "(function() {{\nvar __node_require_map = {{{}}};\nfunction __node_local_require__(id) {{ return require(__node_require_map[id] || id); }}\n__node_local_require__.resolve = function(id) {{ return require.resolve(__node_require_map[id] || id); }};\n__node_local_require__.cache = require.cache;\n__node_local_require__.main = require.main;\nreturn (function(exports, require, module, __filename, __dirname) {{\n{}\n}})(module.exports, __node_local_require__, module, {}, {});\n}})();",
-            map_entries,
-            source,
-            js_string_literal(&module.filename),
-            js_string_literal(&module.dirname)
-        )
-    }
-
     fn module(&mut self, name: &str) -> JsValue {
         self.engine
             .vm()
@@ -583,55 +401,7 @@ fn prepare_entry_source(path: &str, source: &str) -> String {
     source.replace("import.meta", &import_meta)
 }
 
-fn nearest_node_modules_root(path: &str) -> Option<String> {
-    let marker = "/node_modules/";
-    let idx = path.rfind(marker)?;
-    Some(String::from(&path[..idx + marker.len() - 1]))
-}
-
-fn package_dirs(node_modules: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (name, path) in read_dir_names(node_modules) {
-        if name == ".cache" || name == ".bin" {
-            continue;
-        }
-        if name.starts_with('@') {
-            for (child, child_path) in read_dir_names(&path) {
-                out.push((alloc::format!("{}/{}", name, child), child_path));
-            }
-        } else {
-            out.push((name, path));
-        }
-    }
-    out
-}
-
-fn read_dir_names(path: &str) -> Vec<(String, String)> {
-    let mut buf = alloc::vec![0u8; 8192];
-    let count = anyos_std::fs::readdir(path, &mut buf);
-    if count == u32::MAX {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for index in 0..count as usize {
-        let base = index * 64;
-        if base + 64 > buf.len() {
-            break;
-        }
-        let name_len = buf[base + 1] as usize;
-        let name_start = base + 8;
-        let name_end = (name_start + name_len).min(base + 64);
-        if let Ok(name) = core::str::from_utf8(&buf[name_start..name_end]) {
-            if name == "." || name == ".." || name.is_empty() {
-                continue;
-            }
-            out.push((String::from(name), resolver::join_path(path, name)));
-        }
-    }
-    out
-}
-
-fn strip_hashbang(source: &str) -> String {
+pub(crate) fn strip_hashbang(source: &str) -> String {
     if !source.starts_with("#!") {
         return String::from(source);
     }
@@ -728,7 +498,16 @@ mod tests {
     fn process_global_is_installed() {
         let mut runtime = NodeRuntime::new(NodeOptions::default());
         let value = runtime.eval("process.platform");
-        assert_eq!(value.to_js_string(), "anyos");
+        let expected = if cfg!(all(feature = "host", target_os = "linux")) {
+            "linux"
+        } else if cfg!(all(feature = "host", target_os = "macos")) {
+            "darwin"
+        } else if cfg!(all(feature = "host", target_os = "windows")) {
+            "win32"
+        } else {
+            "anyos"
+        };
+        assert_eq!(value.to_js_string(), expected);
     }
 
     #[test]
@@ -796,9 +575,11 @@ mod tests {
         let resolved = runtime.run_script(&main, "require.resolve('./dep')");
         let filename = resolved.to_js_string();
         assert!(filename.ends_with("/dep.js"));
-        let cache = runtime.engine().get_global("__node_require_cache__");
-        let cached = cache.get_property(&filename);
-        assert_eq!(cached.get_property("loaded").to_js_string(), "true");
+        let cached = runtime.eval(
+            "const path = require.resolve('./dep'); const before = require.cache[path]; \
+             require('./dep'); typeof before + ':' + require.cache[path].loaded",
+        );
+        assert_eq!(cached.to_js_string(), "undefined:true");
 
         let _ = anyos_std::fs::unlink(&dep);
         let _ = anyos_std::fs::unlink(&dir);

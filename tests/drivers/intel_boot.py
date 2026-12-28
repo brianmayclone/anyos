@@ -111,7 +111,7 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
     log.write_bytes(b"")
     with (args.output / f"{name}-model.log").open("w") as out:
         card = subprocess.Popen([sys.executable, ROOT / "tests/drivers" / card, "--socket", sock, "--picture",
-                                 args.output / f"{name}.png", "--id", args.id, *model] if model is not None else ["true"],
+                                 args.output / f"{name}.png", *(["--id", args.id] if args.id else []), *model] if model is not None else ["true"],
                                 stdout=out, stderr=out)
         try:
             while model is not None and not sock.exists():
@@ -127,7 +127,7 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
                 del command[-2:]
             monitor = work / "qmp"
             entry = {"menu": "anyOS (No graphics acceleration)", "pointer": "anyOS (Intel hardware pointer test)",
-                     "module": "anyOS (Intel 3D driver test)",
+                     "module": "anyOS (Intel 3D driver test)", "amd": "anyOS (AMD 3D driver test)",
                      "2d": "anyOS (Intel 2D acceleration test)"}.get(name.split("-")[0])
             if entry or args.module:
                 command += ["-qmp", f"unix:{monitor},server=on,wait=off"]

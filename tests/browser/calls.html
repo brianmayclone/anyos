@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Function and constructor argument transfer</title>
+<pre id="result">Checking arguments…</pre>
+<script>
+function sum(a, b, c) { return this.base + a + b + c; }
+const add = sum.bind({base: 1}, 2);
+class Record {
+    constructor(...items) { this.items = items; }
+}
+class Row extends Record {
+    constructor(a, b, c) { super(a, b, c); }
+}
+const Bound = Record.bind(null, "start");
+function check() {
+    const values = ["one", {}, "three", 4];
+    for (let n = 0; n <= values.length; n++) {
+        const input = values.slice(0, n);
+        const row = new Bound(...input);
+        if (row.items.length !== n + 1 || row.items[0] !== "start" ||
+            input.some((item, i) => row.items[i + 1] !== item)) throw Error("bound " + n);
+    }
+    const row = new Row(values[0], values[1], values[2]);
+    if (row.items.length !== 3 || row.items.some((item, i) => item !== values[i]))
+        throw Error("super");
+}
+function calls(n) {
+    let count = 0;
+    for (let i = 0; i < n; i++) count += add.call(null, i, 3);
+    return count;
+}
+function constructors(n) {
+    let count = 0;
+    for (let i = 0; i < n; i++) count += new Bound(i, 3).items[1] + new Row(i, 2, 3).items[0];
+    return count;
+}
+function measure(run, n, expected) {
+    const start = performance.now();
+    const count = run(n);
+    const elapsed = performance.now() - start;
+    if (count !== expected) throw Error(run.name + ": " + count);
+    return Math.round(elapsed);
+}
+check();
+const times = [measure(calls, 100000, 5000550000), measure(constructors, 20000, 399980000)];
+document.getElementById("result").textContent = "PASS  call / new + super (ms): " + times.join(" / ");
+console.log("CALLS_OK " + times.join(","));
+</script>

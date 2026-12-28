@@ -12,14 +12,7 @@ use serde_json::{json, Value};
 
 use crate::work::Work;
 
-pub fn hex(bytes: &[u8]) -> String {
-    libassist::end::hex(bytes)
-}
-pub fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    let good = text.len() == 2 * N && text.bytes().all(|b| b.is_ascii_hexdigit());
-    let bytes: Vec<u8> = (0..N).filter_map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()).collect();
-    bytes.try_into().ok().filter(|_| good)
-}
+pub use libassist::end::{hex, unhex};
 pub fn random<const N: usize>() -> [u8; N] {
     let mut out = [0; N];
     getrandom::getrandom(&mut out).expect("no random numbers");

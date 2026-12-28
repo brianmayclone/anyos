@@ -11,10 +11,18 @@ import subprocess
 
 from common_base import DISK, ROOT, overlay
 from linux_gui import boot, parser
+from mac_package import FILE, FOLDER as DIR, package
 from overlay_files import inject_esp_kernel
 from run import check
 
 FOLDER = "/Users/Shared/mxe"
+WORK = "/Users/root/Library/Caches/org.anyos.mxe/work"
+MAKER = "/Library/Application Support/Example Maker"
+# What the package of this test wants, and the rights that `stat` shows then:
+# in an open folder nobody deletes the files of others, and nobody changes a program.
+SHARED = [("Example Maker", DIR | 0o755, b"", "0xFB11"), ("Example Maker/open", DIR | 0o777, b"", "0xFFBB"),
+          ("Example Maker/open/tool", FILE | 0o777, b"#!/bin/sh\n", "0x8311"), ("Example Maker/open/note", FILE | 0o666, b"x", "0x8333"),
+          ("Example Maker/library", FILE | 0o666, bytes.fromhex("cffaedfe") + bytes(60), "0x8311")]
 
 
 def main():
@@ -28,10 +36,13 @@ def main():
     cli.add_argument("--refused", action="append", default=[], type=Path, help="package without an application")
     args = cli.parse_args()
     images = dict(item.split("=", 1) for item in args.dmg)
+    own = "Example Package"
+    images[own] = args.output.resolve() / "example.pkg"
     trees = dict(item.split("=", 1) for item in args.tree)
     base = args.base.resolve(strict=True)
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
+    package(images[own], own, (args.tests / "access").read_bytes(), [item[:3] for item in SHARED])
     files = [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
              (args.command.resolve(strict=True), "/System/bin/mxe"),
              ((args.tests / "access").resolve(strict=True), f"{FOLDER}/access")]
@@ -79,6 +90,8 @@ def main():
                 count, value = trees[name].split(":")
                 step(guest, f'mxe run {FOLDER}/access tree "{path}"', f"tree {count} {value}")
             step(guest, "mxe list", name)
+        for path, _, _, mode in SHARED:
+            step(guest, f"stat /Library/Application Support/{path}", f"Mode: {mode} ")
         # Again: replaces the first installation.
         step(guest, f"mxe install {FOLDER}/0{Path(next(iter(images.values()))).suffix}", "Installed")
         guest.screenshot("installed")
@@ -88,8 +101,8 @@ def main():
         # Only the output of ls: the kernel log names the hidden folders too.
         listing = step(guest, "ls -la /Applications", "Terminal.app")
         check(not any(".mxe-" in line for line in listing), "a hidden folder was left behind")
-        listing = step(guest, "ls -la /tmp", "")
-        check(not any(".mxe-package" in line for line in listing), "an unpacked package was left behind")
+        listing = step(guest, f"ls -la {WORK}", "")
+        check(not any("package-" in line for line in listing), "an unpacked package was left behind")
     check(not failures, f"failed: {', '.join(failures)}")
 
 

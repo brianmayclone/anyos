@@ -16,6 +16,7 @@ libopen = { path = "../../../libs/libopen" }
 libkeyring = { path = "../../../libs/libkeyring" }
 libtls = { path = "../../../libs/libtls" }
 libdisplay_client = { path = "../../../libs/libdisplay_client" }
+libpixel = { path = "../../../libs/libpixel" }
 
 [profile.dev]
 panic = "abort"

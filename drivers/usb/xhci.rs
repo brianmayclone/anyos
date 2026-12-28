@@ -213,7 +213,7 @@ const COMMAND_REFUSED: &str = "xHCI: command failed";
 const NO_ANSWER: &str = "xHCI: device does not answer";
 /// Time for a device to take its new address. USB 2.0 section 9.2.6.3 grants
 /// 2 ms, many need more.
-const ADDRESS_MS: u32 = 10;
+pub(super) const ADDRESS_MS: u32 = 10;
 /// Time for a device after a reset of its port. USB 2.0 section 7.1.7.5 grants
 /// 10 ms, Linux waits this long.
 pub(super) const RECOVERY_MS: u32 = 50;
@@ -573,14 +573,22 @@ impl XhciController {
         } else {
             // Keep DMA memory pinned if the controller does not respond.
             self.halted = true;
-            wr32(self.op_base, OP_USBCMD, 0);
-            for _ in 0..100_000 {
-                if rd32(self.op_base, OP_USBSTS) & STS_HCH != 0 {
-                    break;
-                }
-                core::hint::spin_loop();
-            }
-            crate::serial_println!("  xHCI: controller stopped after Disable Slot failed");
+            // The caller gets its own buffer back, so nothing may write there.
+            let op = self.op_base;
+            let how = super::silence::silence(
+                || {
+                    wr32(op, OP_USBCMD, 0);
+                    super::ohci::wait(20, || rd32(op, OP_USBSTS) & STS_HCH != 0)
+                },
+                || {
+                    wr32(op, OP_USBCMD, CMD_HCRST);
+                    // Intel controllers must not be read for 1 ms after this.
+                    delay_ms(2);
+                    super::ohci::wait(200, || rd32(op, OP_USBCMD) & CMD_HCRST == 0)
+                },
+                || super::cut_off(self.bdf),
+            );
+            crate::serial_println!("  xHCI: Disable Slot failed, controller switched off: {:?}", how);
         }
     }
 

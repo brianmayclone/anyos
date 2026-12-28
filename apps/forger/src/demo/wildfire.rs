@@ -1,6 +1,6 @@
 //! A forest beside water burns: fill a bucket, throw it, again and again.
 
-use super::errands::look;
+use super::camera::look;
 use super::{Demo, Scene};
 use crate::block::*;
 use crate::math::*;
@@ -10,7 +10,7 @@ use crate::world::{World, SEA_LEVEL};
 
 pub fn wildfire(s: &mut GameState) -> Demo {
     let mut demo = super::errands::errands(s);
-    demo.scene = Scene::Wildfire;
+    demo.scene = Scene::each(work);
     if let Some(c) = &mut s.campaign {
         let mut told = c.story.pack();
         told[103 / 8] |= 1 << (103 % 8);

@@ -582,7 +582,7 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
             depth += 1;
         }
     }
-    if depth != 0 {
+    if depth != 0 || slots.is_empty() {
         return svg;
     }
     // Ranges of the original text with their replacements.

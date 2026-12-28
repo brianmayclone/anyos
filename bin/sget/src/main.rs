@@ -15,7 +15,10 @@
 
 anyos_std::entry!(main);
 
-const STORE_PATH: &str = "/tmp/.sstore";
+/// Only the account itself can read the store. None if nothing can be kept safely.
+fn store_path() -> Option<anyos_std::String> {
+    Some(anyos_std::format!("{}/store", anyos_std::user_dirs::private_temp()?))
+}
 const MAX_STORE: usize = 4096;
 
 fn main() {
@@ -35,7 +38,8 @@ fn main() {
 
     let key = args.positional[0];
 
-    let fd = anyos_std::fs::open(STORE_PATH, 0);
+    let Some(path) = store_path() else { return };
+    let fd = anyos_std::fs::open(&path, 0);
     if fd == u32::MAX {
         return; // store doesn't exist yet — no output
     }

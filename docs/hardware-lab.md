@@ -160,12 +160,37 @@ These lines in `System/logs/system.log` tell how far it came:
 | `… the card has copied N areas, N MiB` | the card really does the work, not the processor |
 | `[WARN] … the card stopped copying` | the processor has taken over |
 
+With `--programs build/lab-root` the image also runs `buffers` and `programs` from
+the table above, about a minute after the start. Their results are in
+`System/var/lxe/rootfs/graphics-test.log` on the disk. `GLES picture: 0 of 4096 pixels
+wrong` means that the card has drawn correctly. The model draws nothing, so the
+last line is `CLIENT FAIL 1` there: rehearse with `no_monitor.py --programs`, which
+shows these lines. Mesa runs as a Linux program in this test. It shows that the
+driver works, not that programs of anyOS have 3D.
+
 **Never give such an image to others.** It skips the start menu, and the driver
 starts without a way to choose the normal start.
 
 Rehearse with the model of an HD Graphics 530 first (`--model SOCKET`, or
 `--without` for a computer without the card). The model skips 3D commands, so
 `programs` has to end with a wrong picture there.
+
+### Working the desktop without a monitor
+
+`tests/lab/look` works the desktop on the computer itself, where nobody can see
+or type: it connects to the VNC server of the same computer, follows the steps
+in `/System/lablook.txt`, saves pictures as `System/logs/look-NAME.bmp`, and
+turns VNC off again. The passwords for VNC and for root are the two lines of
+`/System/lablook.pw`. Start it with `svc start vncd` before it, for example from
+the table of `crontab`. It runs once, until `System/logs/lablook.txt` is deleted.
+
+VNC listens on every address of the computer, so shut everybody out first:
+`lab.py firewall NAME --closed`. The provider's filter needs some seconds more
+than it says; check the ports from outside before the start. Open it again to
+fetch the pictures. The password prompt of the system takes no input over VNC or
+Remote Desktop, on purpose, so nothing behind it can be tested this way.
+
+These pictures show what anyOS draws, not what a monitor would show.
 
 ## USB, disks and network cards
 

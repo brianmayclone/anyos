@@ -44,6 +44,9 @@ fn emit(style: &mut JsObject, name: &str, text: &str, important: bool) {
     if important && !text.is_empty() {
         text.push_str(" !important");
     }
+    if style.properties.contains_key(inline_style::RULE_TEXT) {
+        return inline_style::declare_in_rule(style, name, &text);
+    }
     declare(style.set_hook_data as usize as i64, name, text, changed);
 }
 
@@ -149,8 +152,7 @@ pub(super) fn style_get_priority(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !inline {
         return empty();
     }
-    let id = super::super::this_node_id(vm);
-    let JsValue::String(css) = super::super::live_attribute(vm, id, "style") else { return empty() };
+    let JsValue::String(css) = inline_style::source(vm) else { return empty() };
     let mut important = false;
     crate::css::visit_declarations(&css, |declared, value| {
         if declared.eq_ignore_ascii_case(&name) || longhands::covers(declared, &name) {

@@ -215,7 +215,6 @@ mod layout_regression_tests {
         assert_eq!(style.border_bottom.width, 0);
         assert_eq!(style.border_right.width, 0);
         assert_eq!(style.border_left.width, 3);
-        assert_eq!(style.border_width, 0);
     }
 
     #[test]
@@ -249,7 +248,6 @@ mod layout_regression_tests {
             .expect("section node");
         let style = &styles[section_id];
 
-        assert_eq!(style.border_width, 6);
         assert_eq!(style.border_top.width, 6);
         assert!(matches!(style.border_top.style, BorderStyleVal::Solid));
         assert_eq!(style.border_top.color, 0xFFEBEBEB);

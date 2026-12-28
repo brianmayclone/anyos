@@ -125,3 +125,91 @@ fn porcelain_status_tracks_untracked_staged_and_modified_files() {
     assert_success("status --porcelain after modify", &status);
     assert_eq!(" M hello.txt\n", stdout(&status));
 }
+
+/// The git of the host makes what agit would get from a foreign server.
+fn host_git(repo: &Path, args: &[&str], input: &[u8]) -> String {
+    use std::io::Write;
+    let mut child = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid"])
+        .args(args)
+        .current_dir(repo)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("failed to spawn the git of the host");
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_success("git of the host", &output);
+    stdout(&output).trim().to_string()
+}
+
+#[test]
+fn checkout_refuses_names_that_leave_the_folder() {
+    let bin = build_agit();
+    let top = temp_repo("names");
+    let repo = top.join("repo");
+    fs::create_dir(&repo).unwrap();
+    host_git(&repo, &["init", "-q", "-b", "main", "."], b"");
+    let blob = host_git(&repo, &["hash-object", "-w", "--stdin"], b"new");
+    let raw = |id: &str| -> Vec<u8> { (0..40).step_by(2).map(|at| u8::from_str_radix(&id[at..at + 2], 16).unwrap()).collect() };
+    let tree = |entries: &[(&str, &str, &str)]| {
+        let mut data = Vec::new();
+        for (mode, name, id) in entries {
+            data.extend(format!("{mode} {name}\0").bytes());
+            data.extend(raw(id));
+        }
+        host_git(&repo, &["hash-object", "-t", "tree", "-w", "--literally", "--stdin"], &data)
+    };
+    let branch = |name: &str, id: &str| {
+        let commit = host_git(&repo, &["commit-tree", id, "-m", name], b"");
+        host_git(&repo, &["update-ref", &format!("refs/heads/{name}"), &commit], b"");
+    };
+    let file = tree(&[("100644", "x", &blob)]);
+    branch("good", &tree(&[("100644", ".gitignore", &blob), ("40000", "a..b", &file)]));
+    let names = ["..", ".git", ".GIT", ".git.", "../x", "a\\..\\..\\x", ""];
+    for (i, name) in names.iter().enumerate() {
+        branch(&format!("folder{i}"), &tree(&[("100644", "first", &blob), ("40000", name, &file)]));
+        let deep = tree(&[("100644", name, &blob)]);
+        branch(&format!("deep{i}"), &tree(&[("100644", "first", &blob), ("40000", "d", &deep)]));
+    }
+
+    let said = stdout(&run(&bin, &repo, &["checkout", "good"]));
+    assert!(said.contains("Switched"), "{said}");
+    assert_eq!(fs::read(repo.join("a..b/x")).unwrap(), b"new");
+    for (i, name) in names.iter().enumerate() {
+        for kind in ["folder", "deep"] {
+            let done = run(&bin, &repo, &["checkout", &format!("{kind}{i}")]);
+            assert_eq!(done.status.code(), Some(1), "{kind} {name}: scripts must notice it");
+            let said = stdout(&done);
+            assert!(said.contains("invalid path"), "{kind} {name}: {said}");
+            assert!(!repo.join("first").exists(), "{kind} {name}: nothing may be written");
+            assert!(repo.join("a..b/x").exists(), "{kind} {name}: the old files stay");
+        }
+    }
+    let long = "n".repeat(120);
+    let deep = tree(&[("40000", &long, &tree(&[("100644", &long, &blob)]))]);
+    branch("long", &tree(&[("100644", "first", &blob), ("40000", &long, &deep)]));
+    let said = stdout(&run(&bin, &repo, &["checkout", "long"]));
+    assert!(said.contains("path too long"), "{said}");
+    assert!(!repo.join("first").exists());
+
+    // Links that somebody put into the working folder
+    let beside = top.join("beside");
+    fs::create_dir(&beside).unwrap();
+    fs::write(beside.join("x"), "old").unwrap();
+    std::os::unix::fs::symlink(&beside, repo.join("way")).unwrap();
+    std::os::unix::fs::symlink(beside.join("x"), repo.join("file")).unwrap();
+    branch("through", &tree(&[("40000", "way", &file)]));
+    let said = stdout(&run(&bin, &repo, &["checkout", "through"]));
+    assert!(said.contains("a link is in the way"), "{said}");
+    branch("replace", &tree(&[("100644", "file", &blob)]));
+    let said = stdout(&run(&bin, &repo, &["checkout", "replace"]));
+    assert!(said.contains("(1 files)"), "{said}");
+    assert_eq!(fs::read(repo.join("file")).unwrap(), b"new");
+    assert_eq!(fs::read(beside.join("x")).unwrap(), b"old");
+    fs::remove_dir_all(&beside).unwrap();
+
+    assert!(!repo.join(".git/x").exists());
+    assert_eq!(fs::read_dir(&top).unwrap().count(), 1, "nothing beside the repository");
+    fs::remove_dir_all(&top).unwrap();
+}

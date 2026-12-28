@@ -36,7 +36,7 @@ pub fn casting(s: &mut GameState) -> Demo {
     (-HALF..=HALF).for_each(|i| set([i, 1, 1], WOOD_PLANKS));
     s.player.move_to(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 8.5);
     (s.player.yaw, s.player.pitch) = (0.0, 0.06);
-    Demo::of(Scene::Mason)
+    Demo::of(Scene::always(|_, s, beat| work(s, beat.second)))
 }
 
 /// Pour, wait until it is hard, then take the boards away.

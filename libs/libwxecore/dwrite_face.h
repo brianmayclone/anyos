@@ -54,41 +54,58 @@ static DwGlyph dw_glyph(Object *o, unsigned id) {
     DwSfnt *f = dw_sfnt(o);
     return f ? sf_metrics(f, id) : dw_glyphs[id];
 }
-static int glyph_pixels(int units, int em) {
+static int glyph_scaled(int units, int em, int design) {
     int64_t n = (int64_t)units * em;
-    return (int)((n + (n < 0 ? -1024 : 1024)) / 2048);
+    return (int)((n + (n < 0 ? -design : design) / 2) / design);
 }
+static int glyph_pixels(int units, int em) { return glyph_scaled(units, em, 2048); }
 #ifndef DW_NO_GDI
 // GDI and DirectWrite expose the same installed face. Keep its cmap and
 // design metrics in this translation unit instead of duplicating the tables.
 int wxe_font_height(Handle);
 int wxe_fixed_width(Handle); // 0 for other fonts
+#include "gdi_selected.h"
 __declspec(dllexport) unsigned GetGlyphIndicesW(Handle dc, const uint16_t *text,
                                                 int count, uint16_t *out, unsigned flags) {
     if (!GetCurrentObject(dc, 6) || !text || !out || count < 0 || (flags & ~1u))
         return UINT32_MAX;
+    Object *face = gdi_file_face(dc);
     for (int i = 0; i < count; ++i) {
-        uint16_t id = dw_glyph_index(text[i]);
+        uint16_t id = dw_index(face, text[i]);
         out[i] = !id && flags ? 0xffff : id;
     }
     return count;
 }
+// A WCRANGE covers consecutive BMP characters, even across glyph ID gaps.
+// Keep the compiled face on its sparse map. For a file face use the same
+// cmap lookup as GetGlyphIndicesW, including missing-glyph handling.
+static unsigned gdi_bmp_range(const DwSfnt *file, unsigned *cursor, unsigned *low) {
+    unsigned i = *cursor;
+    if (file) {
+        while (i < 0x10000 && !sf_glyph_index(file, i)) ++i;
+        *low = i;
+        while (i < 0x10000 && i - *low < 0xffff && sf_glyph_index(file, i)) ++i;
+        *cursor = i;
+        return i - *low;
+    }
+    const unsigned count = sizeof dw_map / sizeof *dw_map;
+    if (i == count || dw_map[i].first > 0xffff) return 0;
+    *low = dw_map[i].first;
+    unsigned last = dw_map[i++].last;
+    while (i < count && dw_map[i].first == last + 1) last = dw_map[i++].last;
+    *cursor = i;
+    return (last > 0xffff ? 0xffff : last) - *low + 1;
+}
 // GLYPHSET: four numbers, then the first character and length of every range.
 __declspec(dllexport) unsigned GetFontUnicodeRanges(Handle dc, unsigned *out) {
-    unsigned n = 0, total = 0, low = 0, high = 0;
-    uint16_t *ranges = (uint16_t *)(out ? out + 4 : 0);
     if (!GetCurrentObject(dc, 6)) return 0;
-    for (unsigned i = 0; i <= sizeof dw_map / sizeof *dw_map; ++i) {
-        const DwGlyphRange *r = i < sizeof dw_map / sizeof *dw_map ? dw_map + i : 0;
-        if (r && r->first > 0xffff) continue;
-        unsigned last = r && r->last > 0xffff ? 0xffff : r ? r->last : 0;
-        if (r && high && r->first == high + 1) { high = last; continue; }
-        if (high) {
-            if (out) ranges[2 * n] = (uint16_t)low, ranges[2 * n + 1] = (uint16_t)(high - low + 1);
-            total += high - low + 1;
-            ++n;
-        }
-        if (r) low = r->first, high = last;
+    const DwSfnt *file = dw_sfnt(gdi_file_face(dc));
+    unsigned n = 0, total = 0, cursor = 0, low, length;
+    uint16_t *ranges = (uint16_t *)(out ? out + 4 : 0);
+    while ((length = gdi_bmp_range(file, &cursor, &low))) {
+        if (out) ranges[2 * n] = (uint16_t)low, ranges[2 * n + 1] = (uint16_t)length;
+        total += length;
+        ++n;
     }
     unsigned bytes = 16 + 4 * n;
     if (out) out[0] = bytes, out[1] = 0, out[2] = total, out[3] = n;
@@ -101,11 +118,18 @@ static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_
     if (!font || !out || !count) return 0;
     int em = wxe_font_height(font);
     if (em <= 0) return 0;
-    unsigned limit = dw_glyph_count(NULL);
+    Object *face = gdi_file_face(dc);
+    unsigned limit = dw_glyph_count(face);
+    const int cell = wxe_fixed_width(dc);
     if (!characters && !ids && (first >= limit || count > limit - first)) return 0;
     for (unsigned i = 0; i < count; ++i) {
-        unsigned id = characters ? dw_glyph_index(first + i) : ids ? ids[i] : first + i;
+        unsigned id = characters ? dw_index(face, first + i) : ids ? ids[i] : first + i;
         if (id >= limit) return 0;
+        // Character and glyph runs share the selected font's cell advance.
+        if (cell) {
+            out[i] = (GdiABC){0, (unsigned)cell, 0};
+            continue;
+        }
         const DwGlyph *g = dw_glyphs + id;
         int left = glyph_pixels(g->left, em);
         int width = glyph_pixels(g->xmax - g->xmin, em);
@@ -116,11 +140,7 @@ static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_
 }
 __declspec(dllexport) int GetCharABCWidthsW(Handle dc, unsigned first, unsigned last, GdiABC *out) {
     if (last > 0xffff || first > last) return 0;
-    if (!glyph_widths(dc, first, last - first + 1, NULL, out, 1)) return 0;
-    // Outlines are of the system font. The three make up the advance.
-    const int cell = wxe_fixed_width(dc);
-    for (unsigned i = 0; cell && i <= last - first; ++i) out[i] = (GdiABC){0, (unsigned)cell, 0};
-    return 1;
+    return glyph_widths(dc, first, last - first + 1, NULL, out, 1);
 }
 __declspec(dllexport) int GetCharABCWidthsI(Handle dc, unsigned first, unsigned count,
                                             const uint16_t *ids, GdiABC *out) {
@@ -258,6 +278,10 @@ static Hr dw_face_from_dc(Object *o, Handle dc, void **out) {
     *out = NULL;
     if (!GetCurrentObject(dc, 6)) return BAD_ARG;
     (void)o;
+#ifndef DW_NO_GDI
+    Object *face = gdi_file_face(dc);
+    if (face) return dw_return_object(face, out);
+#endif
     return dw_return_object(&dw_face, out);
 }
 static Hr dw_font_from_face(Object *o, Object *face, void **out) {

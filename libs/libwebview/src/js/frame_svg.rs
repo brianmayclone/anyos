@@ -2,7 +2,7 @@
 //! supplies its markup and raster backends. Callbacks must not navigate the page.
 use crate::{
     dom::{Dom, Tag},
-    layout, WebView,
+    inline_svg, layout, WebView,
 };
 use alloc::{collections::{BTreeMap, BTreeSet}, string::String, vec::Vec};
 
@@ -23,10 +23,11 @@ pub(crate) struct FrameSvg {
 }
 
 /// What the pixels of an SVG were made from.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Known {
     /// Its nodes and colour, see `state`.
     state: u64,
+    paint: Option<inline_svg::PaintKey>,
     markup: u64,
 }
 
@@ -41,6 +42,11 @@ fn state(dom: &Dom, id: usize, color: Option<u32>) -> u64 {
     let mut pending = alloc::vec![id];
     while let Some(id) = pending.pop() {
         hash = mix(hash, marks[id]);
+        // Text outlines can change when a font finishes loading even if
+        // the document and its styles have stayed the same.
+        if dom.raw_tag_name(id).is_some_and(|name| name.eq_ignore_ascii_case("text")) {
+            hash = mix(hash, crate::font_generation());
+        }
         pending.extend_from_slice(&dom.nodes[id].children);
     }
     hash
@@ -68,7 +74,7 @@ pub(super) struct NewImages {
 }
 
 impl WebView {
-    /// Register the embedder's inline SVG pipeline on a child view. A script
+    /// Supply raw markup before resolving CSS variables and currentColor. A script
     /// can create an SVG or replace a path long after the document was loaded.
     pub fn set_frame_svg_renderer(&mut self, markup: Markup, decode: Decode) {
         self.set_frame_image_renderers(markup, decode, None);
@@ -191,16 +197,26 @@ impl WebView {
             }
             let color = self.resolved_style_ref(id).map(|style| style.color);
             let key = layout::svg_inline_key(id);
+            // The subtree marks already cover the raw markup. Also track the
+            // surrounding selector tree, style sheets and viewport, without
+            // serializing every unchanged icon on each frame.
             let state = state(dom, id, color);
-            if let Some(known) = handler.hashes.get(&id).filter(|known| known.state == state) {
+            let paint = inline_svg::PaintKey::prepared(
+                self, id, "", color, inline_svg::raster_target(self, id), 0,
+            );
+            if let Some(known) = handler.hashes.get(&id).filter(|known| {
+                known.state == state && paint.is_some() && known.paint == paint
+            }) {
                 if self.images.has_pixels_for(&key) {
-                    next.insert(id, *known);
+                    next.insert(id, known.clone());
                     continue;
                 }
             }
-            let Some(source) = (handler.markup)(dom, id, color) else {
+            let Some(raw) = (handler.markup)(dom, id, color) else {
                 continue;
             };
+            let source = inline_svg::apply_svg_paints(self, id, raw);
+            let source = inline_svg::apply_svg_inherited_color(source, color);
             let hash = source
                 .as_bytes()
                 .iter()
@@ -208,7 +224,7 @@ impl WebView {
                     (hash ^ *byte as u64).wrapping_mul(0x100000001b3)
                 });
             if handler.hashes.get(&id).is_some_and(|known| known.markup == hash) && self.images.has_pixels_for(&key) {
-                next.insert(id, Known { state, markup: hash });
+                next.insert(id, Known { state, paint, markup: hash });
                 continue;
             }
             let by_markup = by_markup.get_or_insert_with(||
@@ -221,7 +237,7 @@ impl WebView {
             if let Some((pixels, w, h)) = known.or_else(|| (handler.decode)(source.as_bytes())) {
                 by_markup.insert(hash, id);
                 self.images.add(key, pixels, w, h);
-                next.insert(id, Known { state, markup: hash });
+                next.insert(id, Known { state, paint, markup: hash });
                 new.sized = true;
             }
         }
@@ -247,6 +263,33 @@ mod tests {
     use super::*;
     use alloc::string::ToString;
     use core::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn child_svg_follows_page_rules_and_ancestor_changes() {
+        let mut page = WebView::new_child_frame(240, 96);
+        page.set_html_no_js(r#"<style>
+            :root { --ink:#0077ff } .dot {fill:#0077ff}
+            .done .dot {display:none}
+            </style><main><svg width="32" height="16">
+            <circle class="dot"/><circle fill="var(--ink)"/></svg></main>"#);
+        page.set_frame_svg_renderer(
+            |dom, id, _| Some(inline_svg::document(core::iter::empty(), &inline_svg::inner_markup(dom, id)?)),
+            |bytes| {
+                let svg = core::str::from_utf8(bytes).unwrap();
+                assert_eq!(svg.matches("#0077ff").count(), 2, "{svg}");
+                let hidden = svg.contains("display=\"none\"");
+                Some((alloc::vec![if hidden { 0 } else { 0xff0077ff }], 1, 1))
+            },
+        );
+        let id = crate::js::query_selector(page.dom().unwrap(), "svg").unwrap();
+        let key = layout::svg_inline_key(id);
+        page.refresh_frame_svgs();
+        assert_eq!(page.images.peek(&key).unwrap().pixels[0], 0xff0077ff);
+        assert_eq!(page.update_frame_svgs(), NewImages::default());
+        page.execute_js(&[String::from("document.querySelector('main').className='done'")]);
+        page.refresh_frame_svgs();
+        assert_eq!(page.images.peek(&key).unwrap().pixels[0], 0);
+    }
 
     #[test]
     fn only_images_with_a_size_ask_for_a_layout() {

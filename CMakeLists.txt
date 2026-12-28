@@ -137,5 +137,6 @@ set(ANYOS_HEAVY_JOBS "${_heavy}" CACHE STRING "Parallel jobs inside the builds o
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildTools.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/KernelBoot.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/UserPrograms.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Licenses.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Toolchains.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Targets.cmake)

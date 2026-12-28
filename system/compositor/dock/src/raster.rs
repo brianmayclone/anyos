@@ -14,9 +14,7 @@ pub fn alpha_blend(src: u32, dst: u32) -> u32 {
     (total << 24) | channel(16) | channel(8) | channel(0)
 }
 
-#[path = "../../../../libs/librender/src/coverage.rs"]
-mod arc;
-pub use arc::samples as coverage;
+pub use libpixel::coverage::samples as coverage;
 
 #[cfg(test)]
 mod tests {

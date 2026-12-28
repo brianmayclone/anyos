@@ -6,6 +6,8 @@ use std::sync::{
     atomic::{AtomicU32, AtomicU64, Ordering},
     Mutex, MutexGuard,
 };
+#[path = "../../kernel/src/task/launch.rs"]
+pub mod launch;
 #[path = "../../kernel/src/net/checksum.rs"]
 pub mod checksum;
 #[path = "../../kernel/src/net/tcp/sack.rs"]
@@ -30,9 +32,18 @@ mod arch {
     }
 }
 mod task {
+    pub use crate::launch;
+    pub mod linux_identity {
+        pub fn takes_connection(listener: u16, opener: u16) -> bool {
+            listener == opener
+        }
+    }
     pub mod scheduler {
         pub fn process_leader_tid() -> u32 {
             1
+        }
+        pub fn current_thread_uid() -> u16 {
+            0
         }
         pub fn try_wake_thread(_: u32) -> bool {
             true

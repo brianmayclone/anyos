@@ -1,9 +1,11 @@
+mod patterns;
+
 use crate::diagnostics::{Diagnostic, Level, Span};
 use crate::hir::*;
 use crate::intern::{Interner, Symbol};
 use crate::lang_items;
 use crate::prelude::*;
-use anyos_std::collections::HashMap;
+use anyos_std::collections::{HashMap, HashSet};
 
 /// Result of name resolution
 pub struct ResolveResult {
@@ -21,6 +23,8 @@ pub struct ResolveResult {
     pub intrinsic_fns: HashMap<DefId, String>,
     /// Canonical imported value symbol names for aliases resolved to real DefIds.
     pub imported_value_names: HashMap<DefId, Symbol>,
+    /// The variables around a closure that it uses
+    pub captures: HashMap<HirId, Vec<DefId>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,6 +76,11 @@ pub struct Resolver<'a> {
     extern_path_aliases: HashMap<(usize, Symbol), String>,
     /// Canonical imported value symbol names for aliases resolved to real DefIds.
     imported_value_names: HashMap<DefId, Symbol>,
+    /// All names that patterns introduce
+    variables: HashSet<DefId>,
+    /// The closures around the current place, with the first number of a name inside
+    open_closures: Vec<(HirId, u32)>,
+    captures: HashMap<HirId, Vec<DefId>>,
     /// Current impl self type symbol for resolving `Self::assoc` within impls.
     current_impl_self_ty: Option<Symbol>,
     /// Current impl self type DefId for resolving `Self::Variant` on module-qualified types.
@@ -105,6 +114,9 @@ impl<'a> Resolver<'a> {
             intrinsic_fns: HashMap::new(),
             extern_path_aliases: HashMap::new(),
             imported_value_names: HashMap::new(),
+            variables: HashSet::new(),
+            open_closures: Vec::new(),
+            captures: HashMap::new(),
             current_impl_self_ty: None,
             current_impl_self_def_id: None,
             current_module_path: Vec::new(),
@@ -247,47 +259,14 @@ impl<'a> Resolver<'a> {
         }
         if self.primitives.iter().any(|&p| p == type_name_str) {
             let assoc_str = self.interner.resolve(assoc_name);
-            let is_assoc_const = matches!(
-                (type_name_str.as_str(), assoc_str),
-                ("u8", "MAX")
-                    | ("u16", "MAX")
-                    | ("u32", "MAX")
-                    | ("u64", "MAX")
-                    | ("u128", "MAX")
-                    | ("usize", "MAX")
-                    | ("i8", "MAX")
-                    | ("i16", "MAX")
-                    | ("i32", "MAX")
-                    | ("i64", "MAX")
-                    | ("i128", "MAX")
-                    | ("isize", "MAX")
-                    | ("i8", "MIN")
-                    | ("i16", "MIN")
-                    | ("i32", "MIN")
-                    | ("i64", "MIN")
-                    | ("i128", "MIN")
-                    | ("isize", "MIN")
-                    | ("u8", "MIN")
-                    | ("u16", "MIN")
-                    | ("u32", "MIN")
-                    | ("u64", "MIN")
-                    | ("u128", "MIN")
-                    | ("usize", "MIN")
-                    | ("f32", "MAX")
-                    | ("f32", "MIN")
-                    | ("f32", "MIN_POSITIVE")
-                    | ("f32", "INFINITY")
-                    | ("f32", "NEG_INFINITY")
-                    | ("f32", "NAN")
-                    | ("f32", "EPSILON")
-                    | ("f64", "MAX")
-                    | ("f64", "MIN")
-                    | ("f64", "MIN_POSITIVE")
-                    | ("f64", "INFINITY")
-                    | ("f64", "NEG_INFINITY")
-                    | ("f64", "NAN")
-                    | ("f64", "EPSILON")
-            );
+            let is_float = matches!(type_name_str.as_str(), "f32" | "f64");
+            let is_assoc_const = matches!(assoc_str, "MAX" | "MIN")
+                || (assoc_str == "BITS" && !is_float && !matches!(type_name_str.as_str(), "bool" | "char" | "str"))
+                || is_float
+                    && matches!(
+                        assoc_str,
+                        "MIN_POSITIVE" | "INFINITY" | "NEG_INFINITY" | "NAN" | "EPSILON"
+                    );
             let is_assoc_fn = matches!(
                 assoc_str,
                 "from"
@@ -400,6 +379,7 @@ impl<'a> Resolver<'a> {
             variant_to_enum: core::mem::take(&mut self.variant_to_enum),
             intrinsic_fns: core::mem::take(&mut self.intrinsic_fns),
             imported_value_names: core::mem::take(&mut self.imported_value_names),
+            captures: core::mem::take(&mut self.captures),
         }
     }
 
@@ -1466,6 +1446,8 @@ impl<'a> Resolver<'a> {
             }
             HirExprKind::Loop(block, _) => self.resolve_block(block),
             HirExprKind::Closure(params, ret_ty, body, _) => {
+                // Names inside get higher numbers than the variables around it.
+                self.open_closures.push((expr.id, self.next_synthetic_def_id));
                 self.push_scope();
                 for p in params {
                     self.resolve_ty(&p.ty);
@@ -1476,6 +1458,7 @@ impl<'a> Resolver<'a> {
                 }
                 self.resolve_expr(body);
                 self.pop_scope();
+                self.open_closures.pop();
             }
             HirExprKind::Return(e) => {
                 if let Some(e) = e {
@@ -1554,52 +1537,6 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-        }
-    }
-
-    /// Define bindings introduced by a pattern
-    fn resolve_pattern_binding(&mut self, pat: &HirPattern) {
-        match pat {
-            HirPattern::Ident(hir_id, name, _, sub, _) => {
-                let did = self.alloc_synthetic_def_id();
-                self.define(*name, Namespace::Value, did);
-                self.resolutions.insert(*hir_id, did);
-                if let Some(sub) = sub {
-                    self.resolve_pattern_binding(sub);
-                }
-            }
-            HirPattern::Tuple(pats, _) | HirPattern::Slice(pats, _) => {
-                for p in pats {
-                    self.resolve_pattern_binding(p);
-                }
-            }
-            HirPattern::Struct(path, fields, _, _) => {
-                self.resolve_path(path, Namespace::Type, HirId(u32::MAX));
-                for fp in fields {
-                    self.resolve_pattern_binding(&fp.pat);
-                }
-            }
-            HirPattern::TupleStruct(path, pats, _) => {
-                self.resolve_path(path, Namespace::Value, HirId(u32::MAX));
-                for p in pats {
-                    self.resolve_pattern_binding(p);
-                }
-            }
-            HirPattern::Ref(p, _, _) | HirPattern::RefBinding(p, _, _) => {
-                self.resolve_pattern_binding(p)
-            }
-            HirPattern::Or(pats, _) => {
-                for p in pats {
-                    self.resolve_pattern_binding(p);
-                }
-            }
-            HirPattern::Path(path) => {
-                self.resolve_path(path, Namespace::Value, HirId(u32::MAX));
-            }
-            HirPattern::Wildcard(_)
-            | HirPattern::Rest(_)
-            | HirPattern::Literal(_, _)
-            | HirPattern::Range(_, _, _, _) => {}
         }
     }
 
@@ -1734,6 +1671,19 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve_path(&mut self, path: &HirPath, ns: Namespace, hir_id: HirId) {
+        self.resolve_path_name(path, ns, hir_id);
+        let Some(definition) = self.resolutions.get(&hir_id).copied() else { return };
+        if self.variables.contains(&definition) {
+            for (closure, first) in &self.open_closures {
+                let known = self.captures.entry(*closure).or_default();
+                if definition.0 < *first && !known.contains(&definition) {
+                    known.push(definition);
+                }
+            }
+        }
+    }
+
+    fn resolve_path_name(&mut self, path: &HirPath, ns: Namespace, hir_id: HirId) {
         if path.segments.is_empty() {
             return;
         }

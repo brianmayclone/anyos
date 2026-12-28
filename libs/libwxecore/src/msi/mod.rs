@@ -586,7 +586,7 @@ fn targets<'a>(
     let pairs = links.len() / 4;
     if !(1..=MAX_ROWS).contains(&count)
         || comp.len() != count * 12
-        || !(1..=512).contains(&features)
+        || !(1..=4096).contains(&features)
         || feature.len() != 16 * features
         || !(count..=65535).contains(&pairs)
         || links.len() != pairs * 4

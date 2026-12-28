@@ -1,0 +1,9 @@
+[package]
+name = "libupdate"
+version = "0.1.0"
+edition = "2021"
+description = "Replaces the files of an installed anyOS, also through a power failure. See docs/system-updates.md"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libtls = { path = "../libtls" }

@@ -11,6 +11,7 @@ import android.hardware.camera2.impl.CameraMetadataNative;
 import android.hardware.camera2.impl.CaptureResultExtras;
 import android.hardware.camera2.impl.PhysicalCaptureResultInfo;
 import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfiguration;
 import android.hardware.camera2.params.StreamConfigurationDuration;
 import android.hardware.camera2.utils.SubmitInfo;
@@ -62,6 +63,10 @@ final class Cameras {
     boolean isConcurrentSessionConfigurationSupported(android.hardware.camera2.utils.CameraIdAndSessionConfiguration[] c, int sdk) { return false; }
 
     CameraMetadataNative getCameraCharacteristics(String id, int sdk, boolean portrait) { return describe(id); }
+    // The same questions before the camera is open
+    CameraMetadataNative getSessionCharacteristics(String id, int sdk, boolean portrait, SessionConfiguration c) { return describe(id); }
+    CameraMetadataNative createDefaultRequest(String id, int template) { return request(template); }
+    boolean isSessionConfigurationWithParametersSupported(String id, SessionConfiguration c) { return Device.possible(c); }
 
     ICameraDeviceUser connectDevice(ICameraDeviceCallbacks callbacks, String id, String name, String tag, int uid,
             int offset, int sdk, boolean portrait) {
@@ -73,6 +78,24 @@ final class Cameras {
     }
 
     private static <T> void put(CameraMetadataNative m, CameraCharacteristics.Key<T> key, T value) { m.set(key, value); }
+
+    /** The settings that an app starts from. */
+    private static CameraMetadataNative request(int template) {
+        CameraMetadataNative m = new CameraMetadataNative();
+        m.set(CaptureRequest.CONTROL_CAPTURE_INTENT, template);
+        m.set(CaptureRequest.CONTROL_MODE, 1);
+        m.set(CaptureRequest.CONTROL_AE_MODE, 1);
+        m.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(15, 30));
+        m.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, 0);
+        m.set(CaptureRequest.CONTROL_AF_MODE, 0);
+        m.set(CaptureRequest.CONTROL_AF_TRIGGER, 0);
+        m.set(CaptureRequest.CONTROL_AWB_MODE, 1);
+        m.set(CaptureRequest.FLASH_MODE, 0);
+        m.set(CaptureRequest.JPEG_ORIENTATION, 0);
+        m.set(CaptureRequest.JPEG_QUALITY, (byte) 92);
+        m.set(CaptureRequest.SCALER_CROP_REGION, new Rect(0, 0, Pictures.SIZE[0], Pictures.SIZE[1]));
+        return m;
+    }
 
     static CameraMetadataNative describe(String id) {
         CameraMetadataNative m = new CameraMetadataNative();
@@ -191,7 +214,8 @@ final class Cameras {
         // Setting up
         void beginConfigure() {}
         int[] endConfigure(int mode, CameraMetadataNative settings, long time) { return new int[0]; }
-        boolean isSessionConfigurationSupported(android.hardware.camera2.params.SessionConfiguration c) {
+        boolean isSessionConfigurationSupported(SessionConfiguration c) { return possible(c); }
+        static boolean possible(SessionConfiguration c) {
             for (OutputConfiguration o : c.getOutputConfigurations())
                 for (Surface s : o.getSurfaces()) if (s != null && !s.isValid()) return false;
             return c.getInputConfiguration() == null;
@@ -229,22 +253,7 @@ final class Cameras {
         void setCameraAudioRestriction(int mode) {}
         int getGlobalAudioRestriction() { return 0; }
 
-        CameraMetadataNative createDefaultRequest(int template) {
-            CameraMetadataNative m = new CameraMetadataNative();
-            m.set(CaptureRequest.CONTROL_CAPTURE_INTENT, template);
-            m.set(CaptureRequest.CONTROL_MODE, 1);
-            m.set(CaptureRequest.CONTROL_AE_MODE, 1);
-            m.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(15, 30));
-            m.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, 0);
-            m.set(CaptureRequest.CONTROL_AF_MODE, 0);
-            m.set(CaptureRequest.CONTROL_AF_TRIGGER, 0);
-            m.set(CaptureRequest.CONTROL_AWB_MODE, 1);
-            m.set(CaptureRequest.FLASH_MODE, 0);
-            m.set(CaptureRequest.JPEG_ORIENTATION, 0);
-            m.set(CaptureRequest.JPEG_QUALITY, (byte) 92);
-            m.set(CaptureRequest.SCALER_CROP_REGION, new Rect(0, 0, Pictures.SIZE[0], Pictures.SIZE[1]));
-            return m;
-        }
+        CameraMetadataNative createDefaultRequest(int template) { return request(template); }
 
         // Requests
         SubmitInfo submitRequest(CaptureRequest r, boolean repeat) { return submitRequestList(new CaptureRequest[] {r}, repeat); }
