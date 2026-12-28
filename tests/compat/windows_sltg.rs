@@ -2,6 +2,15 @@
 extern crate alloc;
 #[path = "../../libs/libwxecore/src/sltg.rs"]
 mod sltg;
+#[allow(dead_code)]
+#[path = "../../libs/libwxecore/src/automation_abi.rs"]
+mod automation_abi;
+#[allow(dead_code)]
+#[path = "../../libs/libwxecore/src/msft.rs"]
+mod msft;
+#[allow(dead_code)]
+#[path = "../../libs/libwxecore/src/typelib.rs"]
+mod typelib;
 
 const IID: [u8; 16] = [0x42; 16];
 const TYPE: usize = 36 + 16 + 24 + 9;
