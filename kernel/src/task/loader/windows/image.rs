@@ -111,15 +111,17 @@ impl DllImage {
     }
 }
 
-/// A PE32+ library with its layout. Unusual files, and PE32 ones, come as
+/// A PE32+ library for the processor of the program, with its layout. Unusual files, and PE32 ones, come as
 /// a private copy of the file.
-pub(super) fn dll64(path: &str) -> Result<(DllImage, PeImageInfo), &'static str> {
+pub(super) fn dll64(path: &str, libraries: Libraries) -> Result<(DllImage, PeImageInfo), &'static str> {
     if let Some(image) = shared::open(path)? {
         let info = image.image.info();
+        libraries.fits(&info)?;
         return Ok((DllImage(Storage::Shared(image)), info));
     }
     let data = dll(path)?;
     let info = inspect_pe(&data, true)?;
+    libraries.fits(&info)?;
     Ok((data, info))
 }
 

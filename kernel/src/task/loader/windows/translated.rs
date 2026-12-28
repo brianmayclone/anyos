@@ -12,10 +12,10 @@ const HOST: &str = "/System/Library/WXE/translator/x64start.exe";
 const STACK_PAGES: u64 = 256;
 
 /// Whether this image can run. Without the translator an x64 program is
-/// refused like before, and so far also with it if the program needs DLLs. A
-/// program of .NET alone has no entry point, and its runtime would be a DLL.
+/// refused like before. A program of .NET alone has no entry point, and its
+/// runtime is not there for x64.
 pub(super) fn can_run(info: &PeImageInfo) -> bool {
-    info.import_size == 0 && info.entry_rva != 0 && crate::fs::vfs::stat(HOST).is_ok()
+    info.entry_rva != 0 && crate::fs::vfs::stat(HOST).is_ok()
 }
 
 /// First instruction and stack pointer of the thread, and the pages it took.
@@ -23,7 +23,7 @@ pub(super) fn can_run(info: &PeImageInfo) -> bool {
 pub(super) fn first_thread(pd: PhysAddr, list: u64) -> Result<(u64, u64, u32), &'static str> {
     let mut data = image::program(HOST)?;
     let mut info = inspect_pe(&data, false)?;
-    if info.is_dll || info.import_size != 0 || info.tls_size != 0 || info.entry_rva == 0 {
+    if info.amd64 || info.is_dll || info.import_size != 0 || info.tls_size != 0 || info.entry_rva == 0 {
         return Err("wxe: the translator is damaged");
     }
     let image = map_pe_module_into_pd(&mut data, pd, &mut info)?;

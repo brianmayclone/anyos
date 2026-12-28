@@ -25,6 +25,58 @@ static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
     page
 };
 
+/// The same for x64: mov r10, [rsp]; mov edx, slot; mov eax,
+/// WXE_PRIV_UNRESOLVED_STUB; syscall; ret and three fillers.
+static IMPORT_STUBS_AMD64: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
+    let code: [u8; IMPORT_STUB_SIZE] =
+        [0x4C, 0x8B, 0x14, 0x24, 0xBA, 0, 0, 0, 0, 0xB8, 0xFF, 0x02, 0, 0, 0x0F, 0x05, 0xC3, 0xCC, 0xCC, 0xCC];
+    let mut page = [0; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT];
+    let mut i = 0;
+    while i < page.len() {
+        page[i] = if i % IMPORT_STUB_SIZE == 5 { (i / IMPORT_STUB_SIZE) as u8 } else { code[i % IMPORT_STUB_SIZE] };
+        i += 1;
+    }
+    page
+};
+
+fn import_stubs(info: &PeImageInfo) -> &'static [u8] {
+    if info.amd64 { &IMPORT_STUBS_AMD64 } else { &IMPORT_STUBS }
+}
+
+/// The system libraries of a process. A program for x64 sees its own set as
+/// System32, where the files of the drive are those for ARM64.
+#[derive(Clone, Copy)]
+pub(crate) struct Libraries {
+    amd64: bool,
+}
+
+/// Read-only, from scripts/arm64/build-wxe-amd64.py
+const AMD64_LIBRARIES: &str = "/System/Library/WXE/amd64/";
+
+impl Libraries {
+    fn of(info: &PeImageInfo) -> Self {
+        Self { amd64: info.amd64 }
+    }
+
+    /// Those of the current process
+    pub(crate) fn of_process() -> Self {
+        Self { amd64: crate::syscall::windows::host::present() }
+    }
+
+    pub(crate) fn path(self, name: &str) -> String {
+        if self.amd64 { alloc::format!("{AMD64_LIBRARIES}{name}") } else { wxe_system32_path(name) }
+    }
+
+    /// One process never has libraries of both processors.
+    fn fits(self, info: &PeImageInfo) -> Result<(), &'static str> {
+        if info.amd64 == self.amd64 { Ok(()) } else { Err(super::FOREIGN_PROGRAM) }
+    }
+
+    fn windows_path(path: &str) -> Option<String> {
+        path.strip_prefix(AMD64_LIBRARIES).map(|name| alloc::format!("C:\\Windows\\System32\\{name}"))
+    }
+}
+
 /// First instruction and stack pointer of the program. The runtime calls the
 /// libraries and then the program, as `list` tells it.
 fn first_thread(
