@@ -56,6 +56,7 @@ pub fn current_cpu_id() -> usize {
 /// Initialize BSP SMP state.
 pub fn init_bsp() {
     super::hwcap::include_cpu();
+    super::id_registers::include_cpu();
     ONLINE_CPUS.store(1, Ordering::Relaxed);
     crate::serial_verbose_println!("[OK] SMP: BSP CPU {} online", current_cpu_id());
 }
@@ -129,6 +130,7 @@ pub fn start_aps(num_cpus: usize) {
         // the processors must have no gap, so stop at the first that is lost.
         if !arrives(cpu + 1) {
             super::hwcap::missing_cpu();
+            super::id_registers::missing_cpu();
             crate::serial_println!("  CPU {} was started but does not answer", cpu);
             break;
         }
@@ -188,6 +190,7 @@ pub extern "C" fn arm64_ap_init(cpu_id: usize) -> ! {
 /// From now on the scheduler may give threads to this processor.
 extern "C" fn idle() -> ! {
     super::hwcap::include_cpu();
+    super::id_registers::include_cpu();
     ONLINE_CPUS.fetch_add(1, Ordering::Release);
     crate::arch::hal::enable_interrupts();
     crate::task::scheduler::idle_thread_entry();

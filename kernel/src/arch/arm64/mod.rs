@@ -7,6 +7,7 @@ pub mod context;
 pub mod cpu_features;
 pub(crate) mod entropy;
 pub mod hwcap;
+mod id_registers;
 pub mod exceptions;
 mod faults;
 pub mod generic_timer;

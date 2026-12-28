@@ -71,6 +71,10 @@ fn capabilities(isar0: u64, isar1: u64, pfr0: u64, mmfr2: u64) -> (u64, u64) {
     (caps, bits(isar0, ISAR0_2) | bits(isar1, ISAR1_2))
 }
 
+/// Programs may read the identification registers, see id_registers.rs.
+#[cfg(target_arch = "aarch64")]
+const CPUID: u64 = 1 << 11;
+
 struct Common(AtomicU64, AtomicU64);
 
 impl Common {
@@ -114,7 +118,8 @@ pub(crate) fn missing_cpu() {
 
 #[cfg(target_arch = "aarch64")]
 pub fn linux() -> (u64, u64) {
-    COMMON.get()
+    let (first, second) = COMMON.get();
+    (first | CPUID, second)
 }
 
 #[cfg(test)]

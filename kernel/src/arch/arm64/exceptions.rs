@@ -176,7 +176,9 @@ pub extern "C" fn arm64_sync_handler(esr: u64, far: u64, elr: u64, frame: &mut E
     let abort = matches!(ec, EC_DATA_ABORT_LOWER | EC_INST_ABORT_LOWER);
     let of_program = frame.spsr_el1 & SPSR_MODE == 0;
     // Aborts may only need a page and come to this below.
-    if of_program && !abort && program_handles(frame, esr, far) {
+    if of_program && !abort
+        && (super::id_registers::answer(frame, esr) || program_handles(frame, esr, far))
+    {
         return;
     }
 
