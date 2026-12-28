@@ -29,14 +29,14 @@ def main():
     (contents / target / "xpaint.h").write_bytes(b"B" * 4490)
     # Files of coreutils with the same names in other letters stay as they are.
     (contents / "usr/bin").mkdir(parents=True)
-    (contents / "usr/bin/HEAD").symlink_to("true")
+    (contents / "usr/bin/HEAD").symlink_to("nproc")
     (contents / "usr/bin/SORT").write_text("other sort\n")
     archive = out / "caseprobe.deb"
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", contents, archive], check=True)
     newer = out / "caseprobe2.deb"
     (contents / "DEBIAN/control").write_text(control.replace("Version: 1", "Version: 2"))
     (contents / "usr/bin/HEAD").unlink()
-    (contents / "usr/bin/HEAD").symlink_to("false")
+    (contents / "usr/bin/HEAD").symlink_to("test")
     (contents / "usr/bin/SORT").write_text("newer sort\n")
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", contents, newer], check=True)
     data = archive.read_bytes()
@@ -61,13 +61,13 @@ def main():
             for name in ("head", "sort"):
                 answer = guest.command(f"lxe run /usr/bin/{name} --version")
                 assert f"{name} (GNU coreutils)".encode() in answer, answer
-            guest.command("lxe run /usr/bin/env HEAD")  # the link to true
+            guest.command("lxe run /usr/bin/env HEAD")  # the link to nproc
             assert b"other sort" in guest.command("lxe run /bin/cat /usr/bin/SORT")
         assert b"/include" in guest.command(f"/System/bin/cat {root}/var/lib/lxe/case-names")
         # A newer version replaces only its own files.
         guest.command(f"lxe pkg install {cache}/caseprobe_2_caseprobe.deb")
         assert b"newer sort" in guest.command("lxe run /bin/cat /usr/bin/SORT")
-        guest.command("lxe run /usr/bin/env HEAD", expected_status=1)  # now to false
+        guest.command("lxe run /usr/bin/env HEAD", expected_status=1)  # now to test
         guest.command("lxe apt remove -y caseprobe")
         listing = guest.command("lxe run /bin/ls /usr/bin").replace(b"\r", b"").split()
         assert b"HEAD" not in listing and b"SORT" not in listing
