@@ -14,6 +14,7 @@ import zipfile
 
 from PIL import Image, ImageChops
 from common_base import overlay
+from qmp_mouse import pointer
 from run import Guest, check
 
 APPS = ("notepad", "wordpad", "calculator", "minipaint")
@@ -103,9 +104,11 @@ def image(args, work, apps):
         if args.documents or args.file_dialogs:
             (root / "wxe.txt").write_bytes(b"original text")
         if args.file_dialogs or args.open_dialog:
-            # Both editors start in the native picker's Desktop folder.
+            # Keep zzx.txt last for the editor tests.
             (root / "Desktop").mkdir()
             (root / "Desktop/zzx.txt").write_bytes(b"original text")
+        if args.open_dialog:
+            (root / "Desktop/zza.txt").write_bytes(b"second file")
         if args.wide_documents:
             fixture = root / "big.txt"
             fixture.write_bytes(b"\xff\xfe" + ("Grüße Welt\r\n" * 600).encode("utf-16le"))
@@ -359,18 +362,47 @@ def check_rejected_document(guest, app, path, mode):
     print(f"PASS {app} rejected {path} remains intact", flush=True)
 
 
-def check_file_dialog(guest, app):
-    """Cancel first, then open a known file or confirm a new destination."""
+def check_file_dialog(guest, app, qmp):
+    """Cancel, select one file or destination, then exercise multiple Open."""
     guest.enter(f"wxe run /system/bin/{app}.exe")
     save = app == "saveprobe"
     pattern = rb"first_present tid=\d+ win=\d+ size=784x" + (rb"534\b" if save else rb"494\b")
-    for tag in ("cancel", "select"):
+
+    def dialog(tag):
         check(re.search(pattern, guest.wait(pattern + b"|" + FINISHED, 30)),
               f"missing {app} dialog for {tag}")
-        if tag == "select" and not save:
-            guest.key("end")
         guest.screenshot(tag)
-        guest.key("esc" if tag == "cancel" else "ret")
+
+    dialog("cancel")
+    guest.key("esc")
+    dialog("select")
+    if save:
+        guest.key("ret")
+    else:
+        # Stock 1024x768 desktop. The picker starts in the working directory.
+        with pointer(guest, qmp) as mouse:
+            def click(x, y):
+                mouse((x, y), "left-down", "left-up")
+
+            click(80, 231)  # Desktop
+            click(760, 481)  # File type
+            guest.key("down")  # All -> Text
+            guest.key("ret")
+            click(264, 182)  # zzx.txt
+            guest.screenshot("single")
+            click(735, 524)  # Open
+
+            dialog("multiple")
+            click(80, 231)
+            click(264, 153)  # zza.txt
+            guest.screenshot("first")  # Keep the two clicks outside the double-click interval.
+            guest.send("sendkey ctrl 600")
+            click(264, 182)
+            guest.screenshot("both")
+            mouse((735, 524))  # Open
+            check(not re.search(FINISHED, guest.log.read_bytes()[guest.offset:]),
+                  "Open exited before confirming both files")
+            mouse("left-down", "left-up")
     wait_for_exit(guest)
 
 
@@ -401,7 +433,7 @@ def run_app(args, disk, app):
                "-drive", f"id=disk0,if=none,snapshot=on,format=qcow2,file={disk}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
                "-monitor", f"unix:{path},server=on,wait=off"]
-        if app == "minipaint":
+        if app in ("minipaint", "openprobe"):
             cmd.extend(["-qmp", f"unix:{path}.qmp,server=on,wait=off"])
         with subprocess.Popen(cmd) as proc, socket.socket(socket.AF_UNIX) as sock:
             try:
@@ -424,7 +456,7 @@ def run_app(args, disk, app):
                 if app == "pathprobe":
                     check_document_paths(guest)
                 elif app in ("openprobe", "saveprobe"):
-                    check_file_dialog(guest, app)
+                    check_file_dialog(guest, app, path + ".qmp")
                 elif app == "minipaint":
                     from windows_paint import exercise
                     exercise(guest, path + ".qmp", launch, close_window)

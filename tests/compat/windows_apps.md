@@ -20,12 +20,15 @@ python3 tests/compat/windows_apps.py --file-dialogs --documents \
 
 For a standalone Win64 COM test with no external executable, run
 `python3 tests/compat/windows_apps.py --open-dialog`. This builds a PE with
-Clang, llvm-dlltool and lld-link. The probe creates an owner window,
-cancels the first native Open dialog, then selects the staged Desktop
-file. It releases the dialog before querying the selected shell item
-and verifies the parent path, filter index and bytes read through
-`CreateFileW`. This covers one existing filesystem file. Folder selection,
-multi-selection, custom controls and event sinks remain unsupported.
+Clang, llvm-dlltool and lld-link. Use the standard 1024 × 768 desktop
+at 100% scale. The runner cancels the first Open dialog, chooses the
+Text filter and opens `zzx.txt` on the Desktop. In the third dialog it
+selects `zza.txt` and Ctrl-clicks `zzx.txt`. The PE checks the filter
+index and enumerates both files. After releasing the dialog it reads
+the original single selection, checks its parent path, verifies that
+binding with an explicit context returns `E_NOTIMPL`, and compares the
+bytes read through a stream and `CreateFileW`. Folder selection and
+event sinks are outside this test.
 
 `--file-dialogs` and `--documents` run independently or together.
 Add `--wide-documents` to test a longer UTF-16LE document and
