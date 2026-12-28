@@ -61,7 +61,6 @@ def build(work, src, cc, run):
         spawn,
     ]
     entry = section(child, 'int WIN(CreateProcessW,', '#ifdef _M_IX86\n// The window state')
-    (work / 'spawn_entry.h').write_text(entry.replace('return spawn(', 'return create(')
-                                       .replace(', NULL);', ');'))
+    (work / 'spawn_entry.h').write_text(entry.replace('return spawn(', 'return WxeCreateProcessWithLimits('))
     (work / 'spawn_shared.h').write_text('\n'.join(code))
     run(*cc, '-I', work, src / 'arm64/spawn.c', '-o', work / 'spawn.obj')

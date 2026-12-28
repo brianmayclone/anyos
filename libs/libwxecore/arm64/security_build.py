@@ -8,6 +8,7 @@ services = dict(WxeService=0x2c2, WxeNamedPrincipal=0x310, WxeCurrentPrincipal=0
 
 TOKEN = ('SetEntriesInAclA SetEntriesInAclW GetNamedSecurityInfoW InitializeSecurityDescriptor SetSecurityDescriptorDacl '
          'GetUserProfileDirectoryW LookupAccountSidA LookupAccountSidW '
+         'CreateRestrictedToken IsTokenRestricted CreateProcessAsUserW '
          'OpenProcessToken GetTokenInformation CheckTokenMembership IsValidSid GetLengthSid '
          'GetSidSubAuthority GetSidSubAuthorityCount EqualSid CreateWellKnownSid IsWellKnownSid '
          'GetSidLengthRequired CopySid InitializeSid AllocateAndInitializeSid FreeSid')
@@ -91,6 +92,17 @@ int wxe_process_owner(uintptr_t h, unsigned *out) { return WxeProcessDetail(h, 3
         ' || (wxe_rpc_thread_identity(&caller) && caller != process && !wxe_thread_only_names())', '')
     select('file-security', 'wxe_file_descriptor', files)
     select('sid-text', 'ConvertSidToStringSidA ConvertSidToStringSidW', adapt('sddl.c'))
+    # Validate same-user primary tokens in the DLL that owns their handles.
+    # Kernel32 owns the startup structures and environment conversion.
+    token += '''
+typedef void Startup;
+typedef void Result;
+DISPATCH_IMPORT int WxeCreateProcessWithLimits(
+    const void *, void *, void *, void *, int, u32, void *, const void *,
+    Startup *, Result *, int, const uint64_t *);
+'''
+    token += section(adapt('children.c'), 'int WIN(CreateProcessAsUserW,', '#ifdef _WIN64').replace(
+        'return spawn(', 'return WxeCreateProcessWithLimits(')
     select('security-token', TOKEN + ' close_token wxe_token_flags', token)
     # Query the guest service database using the shared access checks.
     # No service creation, controller or registration entry points.
