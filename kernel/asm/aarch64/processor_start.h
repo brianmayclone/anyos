@@ -28,7 +28,7 @@
      * EL1PCTEN (bit 0) + EL1PCEN (bit 1) */
     mov     x0, #0x3
     msr     cnthctl_el2, x0
-    msr     cntvoff_el2, xzr   /* Programs read the same time as the kernel */
+    msr     cntvoff_el2, xzr   /* No offset between the two counters */
 
     mov     x0, #0x3C5         /* SPSR: EL1h, DAIF masked */
     msr     spsr_el2, x0

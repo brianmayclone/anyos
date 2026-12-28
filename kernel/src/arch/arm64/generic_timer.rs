@@ -27,6 +27,8 @@ pub fn init() {
 
     // Programs read the virtual counter and its frequency themselves, the Go
     // runtime for example. EL0VCTEN alone: no timers, no physical counter.
+    // Under a hypervisor it may differ from the counter of the kernel by a
+    // fixed amount, so never compare the two.
     // SAFETY: the register only controls what programs may use.
     unsafe { core::arch::asm!("msr cntkctl_el1, {}", "isb", in(reg) 1u64 << 1, options(nomem, nostack)) };
 
