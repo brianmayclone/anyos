@@ -6,6 +6,7 @@ display and verifies cancellation without interactive file selection.
 The table and pasteboard suites run locally with the system fonts. With
 --kernel, QEMU also drags text between split panes using the virtual mouse,
 checks table window presentation and exercises the native file dialogs.
+Use --kernel with --case editor-input for a separate guest keyboard and mouse test.
 Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
 """
 import argparse
@@ -46,6 +47,33 @@ def build(root, work, output, cases, *, source="frameworks-arm64.m"):
             libraries.run("ld64.lld", "-arch", "arm64", "-platform_version", "macos",
                           "11.0", "11.0", "-syslibroot", root, *objects, *libs,
                           builder.libsystem(objects, libs), "-o", binary)
+
+
+def editor_input(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe editor-input")
+    guest.wait(b"editor input ready", 40)
+    time.sleep(.8)
+    # Start at the centre, to the right of the single line. Drag to its start.
+    guest.send("mouse_button 1")
+    try:
+        time.sleep(.25)
+        for dx in (-60, -60, -56):
+            guest.send(f"mouse_move {dx} 0")
+            time.sleep(.2)
+    finally:
+        guest.send("mouse_button 0")
+    time.sleep(.4)
+    for key in ("ctrl-c", "home", "shift-right", "ctrl-v"):
+        guest.key(key)
+        time.sleep(.3)
+    guest.wait(b"editor input pasted", 15)
+    time.sleep(.6)
+    guest.key("ctrl-y")  # German guest layout, Command-Z
+    if b"PASS editor-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("keyboard undo did not restore the original text")
+    print("PASS guest editor mouse drag, copy, keyboard selection, paste and undo", flush=True)
 
 
 def desktop(guest):
@@ -144,13 +172,16 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES + SCROLL_PROBES)
+    cli.add_argument("--case", choices=CASES + SCROLL_PROBES + ("editor-input",))
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
     cli.add_argument("--mkimage", type=Path, default=base / "tools/mkimage")
     args = cli.parse_args()
-    if args.case and args.kernel:
+    if args.case == "editor-input":
+        if not args.kernel:
+            cli.error("editor-input requires --kernel and an isolated guest")
+    elif args.case and args.kernel:
         cli.error("--case selects an isolated host test only")
     root = args.tree.resolve() / "root-arm64"
     host = (args.host or args.tree / "bin/mxe-host").resolve()
@@ -160,6 +191,9 @@ def main():
         cases = [args.case] if args.case else CASES
         source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
         build(root, work, program, cases, source=source)
+        if args.case == "editor-input":
+            guest_test(work, program, args, editor_input)
+            return
         failed = []
         for name in cases:
             suite = name in SUITES

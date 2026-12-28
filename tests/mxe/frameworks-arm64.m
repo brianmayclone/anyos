@@ -514,6 +514,37 @@ static BOOL waitForText(NSTextView *view, NSString *expected, const char *marker
     return [view.string isEqual:expected];
 }
 
+// QEMU-only, with an isolated guest clipboard. The desktop text area owns
+// selection during a drag. Verify it by pasting over one keyboard-selected letter.
+static int editorInput(void) {
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, 360, 200);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSTextView *view = [[NSTextView alloc] initWithFrame:frame];
+    view.string = @"Björk";
+    view.allowsUndo = YES;
+    [window.contentView addSubview:view];
+    window.initialFirstResponder = view;
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [bar addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit;
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    NSApp.mainMenu = bar;
+    NSRect screen = NSScreen.mainScreen.frame;
+    [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 180, NSMidY(screen) + 100)];
+    [window makeKeyAndOrderFront:nil];
+    [window display];
+    if (!waitForText(view, @"Björkjörk", "editor input ready")) {
+        fprintf(stderr, "paste result: %s\n", view.string.UTF8String);
+        return 137;
+    }
+    if (!waitForText(view, @"Björk", "editor input pasted")) return 138;
+    [window close];
+    return 0;
+}
+
 static int textUndo(BOOL interactive) {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 540, 190)
@@ -673,6 +704,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "doc-window")) result = documentWindow(NO);
         if (!strcmp(argv[1], "doc-prompt")) result = documentWindow(YES);
         if (!strcmp(argv[1], "text-clipboard")) result = textClipboard();
+        if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
         if (!strcmp(argv[1], "menu-keys")) result = textUndo(YES);
         if (!strcmp(argv[1], "audio")) result = audio();
