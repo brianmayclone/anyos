@@ -3,6 +3,7 @@
 
     python3 scripts/lab/access.py          asks for user, password and limit
     python3 scripts/lab/access.py --link   asks on a page that is only open in the own Tailscale network
+    python3 scripts/lab/access.py --stdin  the same for the page of the agents: {"user", "password", "month"}
     python3 scripts/lab/access.py --timer  installs the present tool for the timer again
     python3 scripts/lab/access.py --key    only makes the SSH key and shows its public part
 
@@ -182,6 +183,10 @@ def main():
         return print(public)
     if sys.argv[1:] == ["--timer"]:
         return timer()
+    if sys.argv[1:] == ["--stdin"]:
+        given = json.load(sys.stdin)
+        good, text = accept(*(str(given.get(k) or "") for k in ("user", "password", "month")))
+        return print(json.dumps({"good": good, "text": text}))
     if sys.argv[1:] == ["--link"]:
         return link()
     print("Zugang für das Hardware Lab. Die Daten bleiben auf diesem Rechner.\n")

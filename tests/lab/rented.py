@@ -306,6 +306,11 @@ class Access(Model):
         self.assertNotIn("secret-word", text)
         self.assertEqual((self.config / "hetzner.json").stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads((self.config / "hetzner.json").read_text())["password"], "secret-word")
+        for limit, good in (("0", True), ("much", False)):
+            r = subprocess.run([sys.executable, ROOT / "scripts/lab/access.py", "--stdin"], env=env, capture_output=True,
+                               text=True, input=json.dumps({"user": "#ws+a", "password": "secret-word", "month": limit}))
+            self.assertEqual(json.loads(r.stdout)["good"], good)
+            self.assertNotIn("secret-word", r.stdout + r.stderr)
         # The timer uses a copy that runs without this folder.
         copy = Path(self.work.name) / "data/anyos-lab/lab.py"
         unit = (Path(self.work.name) / "xdg/systemd/user/anyos-lab-due.service").read_text()
