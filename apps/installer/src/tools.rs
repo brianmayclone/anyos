@@ -17,6 +17,21 @@ pub fn startup() -> String {
         .replace('\0', "")
 }
 
+/// The newest lines of the startup log that contain one of `markers`, each once
+pub fn log_lines(markers: &[&str], limit: usize) -> anyos_std::Vec<String> {
+    let live = startup();
+    let mut found = anyos_std::Vec::new();
+    for line in app().startup_log.lines().chain(live.lines()) {
+        if let Some(i) = markers.iter().find_map(|marker| line.find(*marker)) {
+            let message = String::from(&line[i..]);
+            if !found.contains(&message) {
+                found.push(message);
+            }
+        }
+    }
+    found.split_off(found.len().saturating_sub(limit))
+}
+
 fn system() -> String {
     let mode = if helpers::is_uefi_boot() {
         "UEFI"

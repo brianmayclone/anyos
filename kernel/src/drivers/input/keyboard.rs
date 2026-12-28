@@ -341,6 +341,9 @@ pub fn handle_scancode(scancode: u8) {
         pressed,
         modifiers,
     };
+    if pressed {
+        super::note_use();
+    }
 
     let is_modifier = matches!(
         key,

@@ -64,6 +64,14 @@ extern "C" fn again() {
 static HOLD: AtomicBool = AtomicBool::new(false);
 static RESTING: AtomicBool = AtomicBool::new(false);
 static REMEMBERED: Spinlock<Option<designware::Snapshot>> = Spinlock::new(None);
+/// Has the touchpad itself moved the pointer or clicked?
+static MOVED: AtomicBool = AtomicBool::new(false);
+pub(crate) fn moved() -> bool {
+    MOVED.load(Ordering::Relaxed)
+}
+pub(crate) fn found() -> bool {
+    FOUND.lock().is_some()
+}
 pub(crate) fn working() -> bool {
     WORKING.load(Ordering::Acquire)
 }
@@ -265,6 +273,12 @@ fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
             crate::serial_verbose_println!("I2C-HID: {:#x} is not free", address);
             continue;
         };
+        // Nothing may answer there yet.
+        let now = unsafe { core::ptr::read_volatile((mapping.base() + 0xfc) as *const u32) };
+        if !matches!(now, 0 | u32::MAX) {
+            crate::serial_verbose_println!("I2C-HID: {:#x} is in use", address);
+            continue;
+        }
         let lease = match lpss::Lease::restore(cfg, id, address) {
             Ok(lease) => lease,
             Err(error) => {
@@ -273,12 +287,6 @@ fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
             }
         };
         let mut controller = Controller(mapping, Some(lease), None);
-        // Nothing may answer there yet.
-        let now = unsafe { core::ptr::read_volatile((mapping.base() + 0xfc) as *const u32) };
-        if !matches!(now, 0 | u32::MAX) {
-            crate::serial_verbose_println!("I2C-HID: {:#x} is in use", address);
-            continue;
-        }
         match wake_core(&mut controller, id) {
             Ok(()) => {
                 crate::serial_verbose_println!("I2C-HID: assigned address {:#x}", address);
@@ -702,6 +710,7 @@ fn run_device(
                 errors = 0;
                 let screen = super::vmmouse::get_screen_size_pub();
                 if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
+                    MOVED.store(true, Ordering::Relaxed);
                     super::mouse::inject_relative(dx, dy, dz, b, &mut buttons);
                 }
             }

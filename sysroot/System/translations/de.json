@@ -8805,5 +8805,20 @@
   "This package is for Fedora, openSUSE and similar systems. Look for the program as a .deb package or as an AppImage.": "Dieses Paket ist für Fedora, openSUSE und ähnliche Systeme. Suchen Sie das Programm als .deb-Paket oder als AppImage.",
   "This program is for computers with another kind of processor. Look for a version for x86-64, which is also called amd64.": "Dieses Programm ist für Computer mit einem anderen Prozessor. Suchen Sie eine Version für x86-64, auch amd64 genannt.",
   "Take notes in an outline, link pages and keep a journal.": "Notizen als Gliederung schreiben, Seiten verknüpfen und ein Tagebuch führen.",
-  "Write notes in Markdown and keep them as plain files.": "Notizen in Markdown schreiben und als einfache Dateien behalten."
+  "Write notes in Markdown and keep them as plain files.": "Notizen in Markdown schreiben und als einfache Dateien behalten.",
+  "Keyboard and touchpad": "Tastatur und Touchpad",
+  "No input received yet": "Noch keine Eingabe angekommen",
+  "Press a key or move the pointer.": "Drücken Sie eine Taste oder bewegen Sie den Zeiger.",
+  "If nothing happens, take a photo of this page. Then connect a USB keyboard or mouse to continue.": "Passiert nichts, fotografieren Sie diese Seite. Danach geht es mit USB-Tastatur oder -Maus weiter.",
+  "Built-in keyboard works": "Eingebaute Tastatur funktioniert",
+  "Built-in keyboard found, but no key has arrived": "Eingebaute Tastatur gefunden, aber noch kein Tastendruck angekommen",
+  "Built-in keyboard not found": "Eingebaute Tastatur nicht gefunden",
+  "Touchpad works": "Touchpad funktioniert",
+  "Touchpad ready, but no movement has arrived": "Touchpad bereit, aber noch keine Bewegung angekommen",
+  "Touchpad found, but it does not answer": "Touchpad gefunden, aber es antwortet nicht",
+  "Touchpad not found": "Touchpad nicht gefunden",
+  "USB keyboard and mouse connected": "USB-Tastatur und -Maus angeschlossen",
+  "USB keyboard connected": "USB-Tastatur angeschlossen",
+  "USB mouse connected": "USB-Maus angeschlossen",
+  "No USB keyboard or mouse connected": "Keine USB-Tastatur oder -Maus angeschlossen"
 }

@@ -1266,7 +1266,7 @@ No license text that allows redistribution was found in the driver package. Must
 <a id="driver-input-intel-lpss"></a>
 ### Intel Serial IO I2C touchpads
 
-Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice is checked on the host only. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only. Bus timing follows the input clock of each generation. The Skylake to Lunar Lake numbers beyond the notebooks tested before are checked against a model and one emulated controller, not on a device.
+Scoped PCI memory decoding and non-resetting D3hot wake on unclaimed LPSS devices. Polled transfers require a valid firmware BAR, idle controller and valid timing. A controller that firmware leaves without an address gets a free one on every start, and its core is released from reset with fast-mode timing. The address choice follows the registers that the firmware placed and is checked on the host only, with the layout of a real notebook. Physical input unverified. Controller settings are stored and written back. Suspend to RAM: checked against a model only. Bus timing follows the input clock of each generation. The Skylake to Lunar Lake numbers beyond the notebooks tested before are checked against a model and one emulated controller, not on a device.
 
 - **Models** `LPSS`, `DesignWare`, `I2C HID`, `Comet Lake LP`, `PNP0C50`
 - **Device IDs** `8086:9D60`, `8086:9D61`, `8086:9D62`, `8086:9D63`, `8086:9D64`, `8086:9D65`, `8086:A160`, `8086:A161`, `8086:9DC5`, `8086:9DC6`, `8086:9DE8`, `8086:9DE9`, `8086:9DEA`, `8086:9DEB`, `8086:A368`, `8086:A369`, `8086:A36A`, `8086:A36B`, `8086:02C5`, `8086:02C6`, `8086:02E8`, `8086:02E9`, `8086:02EA`, `8086:02EB`, `8086:06E8`, `8086:06E9`, `8086:06EA`, `8086:06EB`, `8086:A3E0`, `8086:A3E1`, `8086:A3E2`, `8086:A3E3`, `8086:34C5`, `8086:34C6`, `8086:34E8`, `8086:34E9`, `8086:34EA`, `8086:34EB`, `8086:4DC5`, `8086:4DC6`, `8086:4DE8`, `8086:4DE9`, `8086:4DEA`, `8086:4DEB`, `8086:A0C5`, `8086:A0C6`, `8086:A0D8`, `8086:A0D9`, `8086:A0E8`, `8086:A0E9`, `8086:A0EA`, `8086:A0EB`, `8086:43AD`, `8086:43AE`, `8086:43D8`, `8086:43E8`, `8086:43E9`, `8086:43EA`, `8086:43EB`, `8086:51C5`, `8086:51C6`, `8086:51D8`, `8086:51D9`, `8086:51E8`, `8086:51E9`, `8086:51EA`, `8086:51EB`, `8086:54C5`, `8086:54C6`, `8086:54E8`, `8086:54E9`, `8086:54EA`, `8086:54EB`, `8086:7A4C`, `8086:7A4D`, `8086:7A4E`, `8086:7A4F`, `8086:7A7C`, `8086:7A7D`, `8086:7ACC`, `8086:7ACD`, `8086:7ACE`, `8086:7ACF`, `8086:7AFC`, `8086:7AFD`, `8086:7E50`, `8086:7E51`, `8086:7E78`, `8086:7E79`, `8086:7E7A`, `8086:7E7B`, `8086:7750`, `8086:7751`, `8086:7778`, `8086:7779`, `8086:777A`, `8086:777B`, `8086:A850`, `8086:A851`, `8086:A878`, `8086:A879`, `8086:A87A`, `8086:A87B`
@@ -1287,7 +1287,7 @@ ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functio
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware.
+Handlers registered before port activation, AUX-first notebook probe, stable command-byte reads and explicit scan set 2 selection with translation, and deferred ACPI keyboard status and resource checks. K preserves a working translated keyboard after a Space press and release on 51e8 platforms. LOQ input unverified. Suspend to RAM: repeated cycles in a VM. With an embedded controller the ports are set up once more after ACPI has started if no key has arrived. Checked in a VM with synthetic firmware. Without a PS/2 mouse in the ACPI tables the keyboard is started alone, without commands for the ports. Checked against a model and in a VM with a kernel that ignored the emulated mouse, including a suspend to RAM. Not confirmed on a notebook.
 
 - **Models** `i8042`
 - **License** MIT
@@ -2564,12 +2564,12 @@ Passive firmware enumeration only. No fan control.
 <a id="driver-power-buttons"></a>
 ### Lid, power button and sleep button
 
-Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM.
+Firmware events for buttons, lid, adapter and battery changes. Checked with synthetic firmware tables in a VM. Waking from suspend to RAM with the lid or a button has not been tried. A secondary firmware table that fails to load no longer switches events off, checked in a VM. Registers that the embedded controller needs while it is connected are within reach, checked in a VM.
 
 - **Models** `PNP0C0C`, `PNP0C0D`, `PNP0C0E`
 - **License** MIT
 - **Source** [drivers/platform/acpi_events.h](../drivers/platform/acpi_events.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/notebook.asl](../tests/power/notebook.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/partial.asl](../tests/power/partial.asl)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/notebook.asl](../tests/power/notebook.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/partial.asl](../tests/power/partial.asl), [tests/power/connect.asl](../tests/power/connect.asl)
 
 <a id="driver-power-backlight"></a>
 ### Panel brightness

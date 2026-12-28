@@ -295,6 +295,17 @@ pub(super) fn last_pointer(dev: &UsbDevice) -> bool {
         && !mouse::ps2_in_use()
 }
 
+/// Bit 0 for a keyboard, bit 1 for something that moves the pointer
+pub(crate) fn connected() -> u32 {
+    HID_DEVICES.lock().iter().fold(0, |found, d| {
+        found | match d.hid_type {
+            HidType::Keyboard | HidType::ReportKeyboard(_) => 1,
+            HidType::Mouse | HidType::Pointer => 2,
+            HidType::Consumer => 0,
+        }
+    })
+}
+
 /// Whether it has keys that the system uses
 pub(super) fn has_keyboard(dev: &UsbDevice) -> bool {
     HID_DEVICES.lock().iter().any(|d| {

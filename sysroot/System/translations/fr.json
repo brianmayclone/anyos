@@ -8901,5 +8901,20 @@
   "This package is for Fedora, openSUSE and similar systems. Look for the program as a .deb package or as an AppImage.": "Ce paquet est destiné à Fedora, openSUSE et aux systèmes similaires. Cherchez le programme sous forme de paquet .deb ou d’AppImage.",
   "This program is for computers with another kind of processor. Look for a version for x86-64, which is also called amd64.": "Ce programme est destiné aux ordinateurs dotés d’un autre type de processeur. Cherchez une version pour x86-64, aussi appelée amd64.",
   "Take notes in an outline, link pages and keep a journal.": "Prendre des notes en plan, relier des pages et tenir un journal.",
-  "Write notes in Markdown and keep them as plain files.": "Écrire des notes en Markdown et les garder en simples fichiers."
+  "Write notes in Markdown and keep them as plain files.": "Écrire des notes en Markdown et les garder en simples fichiers.",
+  "Keyboard and touchpad": "Clavier et pavé tactile",
+  "No input received yet": "Aucune saisie reçue pour l’instant",
+  "Press a key or move the pointer.": "Appuyez sur une touche ou déplacez le pointeur.",
+  "If nothing happens, take a photo of this page. Then connect a USB keyboard or mouse to continue.": "Sinon, photographiez cette page, puis branchez un clavier ou une souris USB pour continuer.",
+  "Built-in keyboard works": "Le clavier intégré fonctionne",
+  "Built-in keyboard found, but no key has arrived": "Clavier intégré détecté, mais aucune touche reçue",
+  "Built-in keyboard not found": "Clavier intégré introuvable",
+  "Touchpad works": "Le pavé tactile fonctionne",
+  "Touchpad ready, but no movement has arrived": "Pavé tactile prêt, mais aucun mouvement reçu",
+  "Touchpad found, but it does not answer": "Pavé tactile détecté, mais il ne répond pas",
+  "Touchpad not found": "Pavé tactile introuvable",
+  "USB keyboard and mouse connected": "Clavier et souris USB connectés",
+  "USB keyboard connected": "Clavier USB connecté",
+  "USB mouse connected": "Souris USB connectée",
+  "No USB keyboard or mouse connected": "Aucun clavier ni souris USB connecté"
 }
