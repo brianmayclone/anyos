@@ -265,6 +265,10 @@ fn test_fs_requires_filesystem(ctx: &mut TestContext) {
 }
 
 fn test_net_syscalls(ctx: &mut TestContext) {
+    use crate::syscall::*;
+    for call in [SYS_TCP_LISTEN, SYS_TCP_LISTEN_LOCAL, SYS_TCP_ACCEPT, SYS_TCP_ACCEPT_NOWAIT, SYS_TCP_ACCEPT_V6] {
+        ctx.expect_eq(required_cap(call), CAP_NETWORK, "a server needs the network");
+    }
     let mut found = false;
     for n in 0..200u32 {
         if required_cap(n) & CAP_NETWORK != 0 {
