@@ -48,6 +48,8 @@ pub struct Saved {
     pub over: Option<String>,
     /// The developer allowed the session to try drivers there.
     pub drivers: bool,
+    /// The results are on the screen there, until somebody confirms.
+    pub finished: bool,
     pub work: Work,
 }
 
@@ -55,7 +57,7 @@ impl Saved {
     fn json(&self) -> Value {
         json!({
             "id": self.id, "ticket": self.ticket, "note": self.note, "made": self.made, "until": self.until,
-            "begun": self.begun, "wrong": self.wrong, "own": hex(&self.own), "over": self.over, "drivers": self.drivers, "work": self.work.json(),
+            "begun": self.begun, "wrong": self.wrong, "own": hex(&self.own), "over": self.over, "drivers": self.drivers, "finished": self.finished, "work": self.work.json(),
             "theirs": self.paired.map(|p| hex(&p.0)), "place": self.paired.map(|p| hex(&p.1)), "run": self.run,
         })
     }
@@ -78,6 +80,7 @@ impl Saved {
             run: text("run").filter(|r| valid_run(r)),
             over: text("over"),
             drivers: v["drivers"] == true,
+            finished: v["finished"] == true,
             work: Work::parse(&v["work"]),
         })
     }

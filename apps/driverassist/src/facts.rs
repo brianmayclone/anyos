@@ -4,7 +4,7 @@ use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{fs, net, sys};
 use libassist::{
     clean,
-    message::{Answer, Device},
+    message::{Answer, Device, Thing},
     power::Power,
 };
 
@@ -79,6 +79,26 @@ impl Log {
         let text = String::from_utf8_lossy(new);
         let text: String = text.split_inclusive('\n').filter(|l| !l.contains("[exfat-commit]")).collect();
         Answer::Log(self.sent.max(1), cleaned(&text))
+    }
+}
+
+/// For the results: what a person calls it, and its numbers if there is no word.
+pub fn name(thing: Thing, devices: &[Device]) -> String {
+    use crate::t;
+    let unknown = |vendor: u16, device: u16| format!("{} {vendor:04x}:{device:04x}", t("Device", "Gerät"));
+    match thing {
+        Thing::Pci(at) => match devices.iter().find(|d| d.at == at) {
+            Some(d) if !kind(d).is_empty() => {
+                let mut name = String::from(kind(d));
+                name[..1].make_ascii_uppercase();
+                name
+            }
+            Some(d) => unknown(d.vendor, d.device),
+            None => t("A device", "Ein Gerät").into(),
+        },
+        Thing::Usb([vendor, product]) => format!("USB, {}", unknown(vendor, product)),
+        Thing::Port(port) => format!("{} {port}", t("Device at USB port", "Gerät am USB-Anschluss")),
+        Thing::Pointer => t("Trackpad and mouse", "Trackpad und Maus").into(),
     }
 }
 

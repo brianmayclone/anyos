@@ -1,5 +1,5 @@
 //! What the window shows and the visit reports.
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use libassist::message::Phase;
 
@@ -32,6 +32,9 @@ pub enum Step {
     SigningOut,
     /// What is being done, and the name of the device.
     Visit(Phase, String),
+    /// Everything is done: devices, and whether they work now. It stays until
+    /// somebody confirms.
+    Finished(Vec<(String, bool)>),
     /// The network is away for a moment.
     Interrupted,
     Over(Why),
@@ -40,6 +43,7 @@ pub enum Step {
 static STEP: Lock<Step> = Lock::new(Step::Consent);
 static SENT: AtomicU8 = AtomicU8::new(0);
 static END: AtomicBool = AtomicBool::new(false);
+static CONFIRMED: AtomicBool = AtomicBool::new(false);
 static WORKING: AtomicBool = AtomicBool::new(false);
 static OWN: AtomicBool = AtomicBool::new(false);
 
@@ -67,6 +71,16 @@ pub fn set(step: Step) {
 pub fn begin() {
     STEP.with(|s| *s = Step::Asking);
     END.store(false, Ordering::Release);
+}
+
+/// The person has read the results. The computer restarts as soon as the other
+/// side knows it.
+pub fn confirm() {
+    CONFIRMED.store(true, Ordering::Release);
+    end();
+}
+pub fn confirmed() -> bool {
+    CONFIRMED.load(Ordering::Acquire)
 }
 
 /// The person wants it to end. The window shows it at once.

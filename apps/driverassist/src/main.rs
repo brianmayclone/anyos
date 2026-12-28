@@ -10,6 +10,7 @@ mod lock;
 mod relay;
 mod state;
 mod visit;
+mod wifi;
 mod window;
 
 anyos_std::entry!(main);

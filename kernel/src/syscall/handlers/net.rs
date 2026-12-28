@@ -61,7 +61,9 @@ pub(crate) fn net_config_needs_desktop_user(cmd: u32) -> bool {
 /// login screen stay locked out; IP configuration remains root only.
 fn caller_may_switch_network() -> bool {
     let uid = crate::task::scheduler::current_thread_uid();
-    desktop_user_allowed(uid, super::sys_desktop_session(0))
+    // During a visit of Remote Driver Assistance nobody is signed in, and the
+    // person at the computer chooses the network in its window.
+    desktop_user_allowed(uid, super::sys_desktop_session(0)) || crate::task::users::driver_visit::is_current()
 }
 
 /// Policy behind [`caller_may_switch_network`]: `session` is the id from

@@ -40,8 +40,10 @@ fn list() -> Value {
         tool("restart", "Restarts the tester's computer. The visit goes on by itself, as often as needed within its time. Takes a minute.", json!({}), json!([])),
         tool("test_graphics", "Restarts the tester's computer and tests a complete graphics driver of anyOS in that one start. If it does not get as far as this visit, the next start is without it. The person may have to switch the computer off and on if the screen stays black for some minutes, so tell the developer before. Read the log afterwards.", json!({
             "driver": { "type": "string", "enum": ["i915"], "description": "i915 for Intel" } }), json!(["driver"])),
+        tool("wifi", "With `ask` true the person at that computer is shown the wireless networks there and chooses one. That can take minutes. With `ask` false: how it stands. Names and passwords stay there.", json!({
+            "ask": { "type": "boolean" } }), json!(["ask"])),
         tool("say", "Shows the tester what is being done now.", json!({
-            "phase": { "description": "`finished` is refused as long as a device of the list is open.", "type": "string", "enum": ["looking", "reading", "writing", "building", "trying", "works", "works-not", "waiting", "finished"] },
+            "phase": { "description": "`finished` shows the results until the person confirms, and ends the visit then. It is refused as long as a device of the list is open.", "type": "string", "enum": ["looking", "reading", "writing", "building", "trying", "works", "works-not", "waiting", "finished"] },
             "device": at }), json!(["phase"])),
     ])
 }

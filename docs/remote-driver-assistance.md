@@ -5,8 +5,7 @@ tested by `tests/assist/protocol.sh`), the desk (`tools/assistdesk`), the app
 (`apps/driverassist`), the signer (`tools/assistsign`), and the session of its
 own that goes on after a restart. `tests/assist/window.py` runs all of it with a
 virtual machine and a relay for tests (`tests/assist/relay.py`). `tests/assist/offline.py`
-checks that nothing changes without a network and without a ticket. Choosing a
-wireless network and the list of finished devices do not exist yet. App and
+checks that nothing changes without a network and without a ticket. App and
 session are only in an image with the build switch `ANYOS_DRIVER_ASSISTANCE`.
 The versions up to 0.5.7339 only read, and the app says so there.
 
@@ -149,7 +148,10 @@ was given up with a reason. `finish` is refused while one is open. A device
 works only if its driver was built without warnings, was loaded again after a
 restart, and passed the test for its kind, such as a transfer over the wireless
 network. The window then lists the results in plain words and waits for
-**Restart**. It never restarts by itself at the end.
+**Restart**. It never restarts by itself at the end. The desk sends only which
+device it is and whether it works, the app has the words. It sends them again
+after an interruption or a restart, until somebody has confirmed. At the moment
+the session itself decides what counts as proved.
 
 ### Trying a wireless network
 
@@ -157,8 +159,17 @@ A driver for Wi-Fi is only tested once it is connected, and only the person at
 the computer can do that. The desk sends `wifi`. The window shows the networks
 that were found, the person picks one, types the password, and sees whether it
 worked. It waits as long as needed and offers *Not now*. Name and password stay
-on that computer, the desk only learns "connected", "failed" or "not now". The
-cable stays the connection of the visit meanwhile, if there is one.
+on that computer, the desk only learns "connected", "failed" or "not now", and
+asks for that with a second message, so that nothing else has to wait.
+
+The same page is offered while the visit has no connection, because nobody is
+signed in and there is no other place to choose a network. Nothing is saved, so
+after a restart the person has to choose it again. A cable is better for a visit.
+
+This works with the wireless drivers of anyOS. A driver that is tried in a visit
+cannot offer a wireless network yet. Tests use a made-up radio
+(`tests/assist/radio.rs`, build with `ASSIST_TEST_RADIO=1`), because a virtual
+machine has none. No real one has been tried this way yet.
 
 ### Power
 
@@ -210,7 +221,7 @@ pieces.
 | `load` *manifest, signature, driver* | Running, or the reason for refusal or failure |
 | `status`, `unload` | State of the loaded driver, what it printed |
 | `restart` | The app shows a countdown that the tester can stop |
-| `wifi` | Connected, failed or not now. The person chooses the network |
+| `wifi` *ask* | Asks the person, or tells how that stands: not decided, connected, failed or not now |
 | `finished` *results* | The window lists them and waits for the person |
 | `say` *phase* | Nothing. Shows one of a fixed list of sentences |
 | `end` | Nothing |
@@ -544,6 +555,37 @@ If the desk itself starts again, it has lost the keys of the connection, and the
 computer cannot notice that, because the relay still answers. So the desk
 remembers the name of the newest connection and puts a piece there that makes no
 sense. The app then connects anew.
+
+## For the notes of the Testing version
+
+Text for the first version that tries drivers. Only for versions built with
+`ANYOS_VISIT_DRIVERS`.
+
+> **Remote Driver Assistance now tries drivers on your computer.** You get a
+> number from the developer. After you have agreed, drivers for devices that do
+> not work yet are written, loaded and tested on your computer.
+>
+> **Only use a computer without important data, and back up what you want to
+> keep.** A driver that is not finished can crash the computer or damage files.
+>
+> - Read and sent, encrypted: the list of devices, descriptions of the hardware
+>   by the firmware, and system messages. Names, serial numbers and network
+>   addresses are removed before.
+> - Nobody can see your screen or your files, type on your computer or run
+>   commands.
+> - Drivers for disks, firmware, fans, voltages and charging are never loaded.
+> - The computer signs out and restarts by itself when needed. A driver that
+>   crashed is not loaded again by itself.
+> - The visit ends after 8 hours at the latest, and at any time with **End**.
+>   Drivers that were tried are gone then.
+> - **If the screen stays black or nothing moves for several minutes,** hold the
+>   power button until the computer is off, and switch it on again. The visit
+>   goes on without that driver.
+> - Plug the computer in. A network cable is better than Wi-Fi, which you have
+>   to choose again after every restart.
+>
+> Tested in a virtual machine only. This is the first version that does this on
+> real computers.
 
 ## Order of work
 
