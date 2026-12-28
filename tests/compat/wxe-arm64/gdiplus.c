@@ -608,6 +608,44 @@ API int GdipCreateRegionRectI(const int *, void **);
 API int GdipCombineRegionRectI(void *, const int *, int);
 API int GdipSetClipRegion(void *, void *, int);
 API int GdipDeleteRegion(void *);
+API int GdipAddPathLineI(void *, int, int, int, int);
+API int GdipDrawPath(void *, void *, void *);
+API int GdipSetPenWidth(void *, float);
+API int GdipSetPenLineCap197819(void *, int, int, int);
+API int GdipSetPenLineJoin(void *, int);
+API int GdipSetPenDashStyle(void *, int);
+API int GdipSetPenDashArray(void *, const float *, int);
+API int GdipSetPenDashOffset(void *, float);
+
+static void stroke_paths(void *g) {
+    void *path, *pen;
+    const U red = 0xffff0000, white = 0xffffffff;
+    CHECK(337, !GdipCreatePen1(red, 4, 2, &pen) && !GdipCreatePath(0, &path));
+    CHECK(338, !GdipAddPathLineI(path, 16, 12, 64, 12));
+    const float custom[] = {2, 2};
+    const char *pattern[] = {"1", "1110", "10", "111010", "11101010", "1001"};
+    const int period[] = {1, 4, 2, 6, 8, 4};
+    for (int i = 0; i <= 5; ++i) {
+        if (i < 5) CHECK(339, !GdipSetPenDashStyle(pen, i));
+        else CHECK(340, !GdipSetPenDashArray(pen, custom, 2) && !GdipSetPenDashOffset(pen, 1));
+        CHECK(341, !GdipGraphicsClear(g, white) && !GdipDrawPath(g, pen, path));
+        for (int k = 0; k < 12; ++k)
+            CHECK(342+i, pixels[12][18+4*k] == (pattern[i][k % period[i]] == '1' ? red : white));
+    }
+    CHECK(348, !GdipSetPenDashStyle(pen, 0) && !GdipSetPenWidth(pen, 16));
+    CHECK(349, !GdipAddPathLineI(path, 64, 12, 64, 32));
+    for (int i = 0; i < 3; ++i) {
+        // Flat, square and round ends. Miter, bevel and round outer corners.
+        CHECK(350, !GdipSetPenLineCap197819(pen, i, i, 0) && !GdipSetPenLineJoin(pen, i));
+        CHECK(351, !GdipGraphicsClear(g, white) && !GdipDrawPath(g, pen, path));
+        CHECK(352, pixels[12][10] == (i ? red : white) && pixels[38][64] == (i ? red : white));
+        CHECK(353, pixels[5][9] == (i == 1 ? red : white) && pixels[38][70] == (i == 1 ? red : white));
+        CHECK(354, pixels[5][70] == (i == 0 ? red : white));
+        CHECK(355, pixels[7][69] == (i == 1 ? white : red));
+    }
+    CHECK(356, !GdipDeletePath(path) && !GdipDeletePen(pen));
+}
+
 API int GdipAddPathEllipseI(void *, int, int, int, int);
 API int GdipCreateRegionPath(void *, void **);
 API int GdipCloneRegion(void *, void **);
@@ -844,6 +882,7 @@ void mainCRTStartup(void) {
     curved_clip(g, brush);
     winding(g);
     transformed(g, brush, pen);
+    stroke_paths(g);
     path_region(g, brush);
     region_colors(g, brush);
 

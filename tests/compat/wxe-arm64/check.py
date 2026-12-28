@@ -195,6 +195,7 @@ IMPORTS = {
             GdipGetCellDescent GdipGetLineSpacing
             GdipSaveImageToStream GdipLoadImageFromStream
             GdipCreateRegionRectI GdipCombineRegionRectI GdipSetClipRegion GdipDeleteRegion
+            GdipAddPathLineI GdipDrawPath GdipSetPenWidth GdipSetPenLineCap197819 GdipSetPenLineJoin GdipSetPenDashStyle GdipSetPenDashArray GdipSetPenDashOffset
             GdipAddPathEllipseI GdipCreateRegionPath GdipCloneRegion GdipTranslateRegionI GdipFillRegion
             GdipIsVisiblePathPointI GdipIsVisibleRegionPointI GdipIsVisibleRegionPoint
             GdipIsVisibleRegionRectI GdipIsVisibleRegionRect GdipIsVisiblePointI GdipIsVisibleRectI

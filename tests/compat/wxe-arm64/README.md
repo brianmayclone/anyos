@@ -191,6 +191,10 @@ renders into a temporary bitmap limited to 16,777,216 pixels.
 Unsupported records abort before the destination is changed. DirectWrite
 glyph-index mapping is unavailable.
 
+The stroke probe checks the dash phase of four built-in styles and an
+offset custom array. A right-angle turn distinguishes flat, square and
+round ends as well as miter, bevel and round joins by their pixels.
+
 The path-region probe builds two nested ellipses with alternate fill.
 It deletes the path, translates a cloned region and checks points and
 rectangles inside the ring, in its hole and across its edge. After freeing
