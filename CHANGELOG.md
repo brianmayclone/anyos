@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Paint opens the image passed at startup, including paths with spaces and umlauts (#2412).
+
 - A new [Notepad++ test](docs/wxe/portable-apps.md#notepad-converter) verifies that the bundled Converter saves text as hexadecimal and converts it back after an application restart under WXE (#786).
 
 - The [Windows fullscreen test](docs/wxe/directx.md#fullscreen-mode-changes) now requests a display mode change when creating and resizing the swap chain (#2437).

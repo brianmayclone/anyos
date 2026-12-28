@@ -379,6 +379,13 @@ fn main() {
     btn_size_down.on_click_raw(size_down_handler, 0);
     btn_size_up.on_click_raw(size_up_handler, 0);
 
+    // Open With passes the entire path after the bundle name, including spaces.
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
+    let path = anyos_std::process::args(&mut args);
+    if !path.is_empty() {
+        load_image(path);
+    }
+
     ui::run();
     ui::shutdown();
 }
@@ -636,12 +643,13 @@ fn rect_from_points(x0: i32, y0: i32, x1: i32, y1: i32) -> (i32, i32, u32, u32) 
 // ── File operations ──────────────────────────────────────────────────
 
 fn open_file() {
-    let path = match ui::FileDialog::open_file() {
-        Some(p) => p,
-        None => return,
-    };
+    if let Some(path) = ui::FileDialog::open_file() {
+        load_image(&path);
+    }
+}
 
-    let data = match anyos_std::fs::read_to_vec(&path) {
+fn load_image(path: &str) {
+    let data = match anyos_std::fs::read_to_vec(path) {
         Ok(d) => d,
         Err(_) => return,
     };
