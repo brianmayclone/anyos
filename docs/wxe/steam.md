@@ -236,6 +236,9 @@ on an RTX 5090. We could not verify the game renderer or frame rate.
   of observation per episode we could not confirm a game menu. The two VM
   recordings contained 22 and 18 one-second blocks with an audio signal,
   respectively. The signal could have come from another process.
+  In a separate episode 1 run, images taken at 45 and 210 seconds showed
+  **New Game**, **Help & Settings** and **Quit**. We made no selection.
+  The VM recorded 14 one-second blocks with an audio signal.
   In a later episode 2 run, the menu showed **New Game**, **Help & Settings**
   and **Quit** at 75 seconds. The next 210-second run produced no audio
   signal or recorded 800×450 window. A 432×126 window appeared, but its

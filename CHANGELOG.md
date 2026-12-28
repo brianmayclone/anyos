@@ -20,7 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - If the configuration service starts late, the desktop checks the saved display scale once more before login (#2565).
 
-- In [offline tests of Back to the Future](docs/wxe/steam.md#back-to-the-future-offline), episodes 3 and 4 responded to mouse and keyboard input in Hill Valley and the waiting room. In episode 5, clicking a reply advanced the dialogue. Episode 2 reached its menu on one run. The next run did not confirm a menu or audio signal.
+- In [offline tests of Back to the Future](docs/wxe/steam.md#back-to-the-future-offline), episodes 3 and 4 responded to mouse and keyboard input in Hill Valley and the waiting room. In episode 5, clicking a reply advanced the dialogue. Episodes 1 and 2 each showed a menu on one run. A repeat of episode 2 did not confirm a menu or audio signal.
 
 - Android setup logs a failed archive check and reads that part once more. Setup continues only if the new copy has the expected length and checksum (#2558).
 
