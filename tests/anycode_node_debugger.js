@@ -457,3 +457,22 @@ const timer = setInterval(() => {
   await c.end(0);
   assert.match(c.output, /^n is 29\nn is 30\n/m);
 });
+
+test('other users cannot find out how to reach the program', async () => {
+  const cwd = project({
+    'main.js': `const { hostname, port, pathname } = new URL(require('node:inspector').url());
+require('node:http').get({ host: hostname, port, path: '/json/list' }, (answer) => {
+  let text = '';
+  answer.on('data', (part) => (text += part));
+  answer.on('end', () => {
+    console.log('at', hostname, 'tells', text.includes(pathname.slice(1)));
+  });
+});
+`,
+  });
+  const c = new Client();
+  await c.start(cwd, { program: 'main.js' });
+  await c.end(0);
+  assert.match(c.output, /^at 127\.0\.0\.1 tells false$/m);
+  assert.doesNotMatch(c.output, /Debugger listening|nodejs\.org/);
+});
