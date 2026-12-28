@@ -4,10 +4,20 @@
 
 @interface AmountTarget : NSObject
 @property NSInteger calls;
+@property (strong) NSMutableArray *changes;
 @property (strong) NSNumber *amount;
 @property (weak) NSTextField *field;
 @end
 @implementation AmountTarget
+- (void)controlTextDidChange:(NSNotification *)note {
+    [self.changes addObject:self.field.stringValue];
+}
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    if ([self.field.objectValue isEqual:@12] && self.field.undoManager == self.field.window.undoManager) {
+        puts("amount cancelled");
+        fflush(stdout);
+    }
+}
 // Model-level undo covers committed values, not the field editor's partial input.
 - (void)applyAmount:(NSNumber *)next {
     NSNumber *before = self.amount;
@@ -65,6 +75,8 @@ static int amount(BOOL interactive) {
     field.target = target;
     field.action = @selector(accept:);
     target.field = field;
+    target.changes = [NSMutableArray array];
+    field.delegate = target;
     target.amount = @12;
     field.objectValue = target.amount;
     if (![field.stringValue isEqual:@"12.00"]) return 190;
@@ -82,9 +94,17 @@ static int amount(BOOL interactive) {
     [window display];
     if (interactive) {
         if (!awaitAmount(target, 42, "amount ready")) return 191;
+        NSUInteger n = target.changes.count;
+        if (n < 4 || ![[target.changes subarrayWithRange:NSMakeRange(n - 4, 4)]
+                isEqual:@[@"423", @"42", @"4", @"42"]]) return 197;
     } else {
         submit(field, @"bad");
         if (target.calls) return 191;
+        if (field.undoManager == window.undoManager || !field.undoManager.canUndo) return 198;
+        [field.undoManager undo];
+        if (![field.objectValue isEqual:@12]) return 199;
+        [field.undoManager redo];
+        if (![field.objectValue isEqual:@"bad"]) return 200;
         submit(field, @"42");
     }
     if (target.calls != 1 || ![field.objectValue isEqual:@42] || ![field.stringValue isEqual:@"42.00"]) return 192;
@@ -98,6 +118,65 @@ static int amount(BOOL interactive) {
     if (![field.stringValue isEqual:@"42.00"] || target.calls != 1) return 196;
     [window.undoManager removeAllActionsWithTarget:target];
     [window close];
+    return 0;
+}
+
+static void typeValue(NSTextField *field, NSString *value) {
+    FieldEvent change = {11, 0, {2}};
+    [field _used:&change text:value];
+}
+
+static int fieldLifetime(void) {
+    // Deliberately keep managers alive after their non-retained targets go away.
+    NSUndoManager *first, *second, *closing, *detached;
+    __weak NSTextField *released = nil;
+    @autoreleasepool {
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        NSTextField *a = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 70, 300, 30)];
+        NSTextField *b = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 20, 300, 30)];
+        [window.contentView addSubview:a];
+        [window.contentView addSubview:b];
+        a.formatter = [NSNumberFormatter new];
+        a.objectValue = @12;
+        b.stringValue = @"seed";
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:a];
+        typeValue(a, @"x");
+        first = a.undoManager;
+        FieldEvent blur = {11, 0, {5}};
+        [a _used:&blur text:@"x"]; // rejected, still editable
+        [window makeFirstResponder:b];
+        typeValue(b, @"seed1");
+        second = b.undoManager;
+        if (first == second || first == window.undoManager || second == window.undoManager) return 201;
+        [second undo];
+        if (![a.stringValue isEqual:@"x"] || ![b.stringValue isEqual:@"seed"] || !first.canUndo) return 202;
+        [second redo];
+        [b _used:&blur text:@"seed1"];
+        if (second.canUndo || second.canRedo || b.undoManager != window.undoManager) return 203;
+        [window makeFirstResponder:a];
+        [a doCommandBySelector:@selector(cancelOperation:)];
+        if (![a.objectValue isEqual:@12] || ![b.stringValue isEqual:@"seed1"] ||
+            first.canUndo || first.canRedo || a.undoManager != window.undoManager) return 204;
+        typeValue(a, @"123");
+        closing = a.undoManager;
+        [window close];
+        if (closing.canUndo || closing.canRedo || a.undoManager != window.undoManager ||
+            ![a.stringValue isEqual:@"123"]) return 205;
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:a];
+        typeValue(a, @"124");
+        if (a.undoManager == closing || !a.undoManager.canUndo || window.undoManager.canUndo) return 206;
+        [window close];
+        NSTextField *orphan = [[NSTextField alloc] initWithFrame:NSZeroRect];
+        released = orphan;
+        typeValue(orphan, @"temp");
+        detached = orphan.undoManager;
+        if (!detached.canUndo) return 207;
+    }
+    if (released || detached.canUndo || detached.canRedo) return 208;
     return 0;
 }
 
@@ -126,7 +205,8 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
         [NSApplication sharedApplication];
-        int result = !strcmp(argv[1], "scroll-zoom") ? zoom() : amount(!strcmp(argv[1], "amount-input"));
+        int result = !strcmp(argv[1], "field-lifetime") ? fieldLifetime() :
+                     !strcmp(argv[1], "scroll-zoom") ? zoom() : amount(!strcmp(argv[1], "amount-input"));
         if (!result) printf("PASS %s\n", argv[1]);
         return result;
     }
