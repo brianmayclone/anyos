@@ -124,6 +124,8 @@ struct Model {
     reset_works: bool,
     /// The window to the network side never answers.
     eri_works: bool,
+    /// Events that come up while others are cleared.
+    arrives: u16,
 }
 
 impl Model {
@@ -135,6 +137,7 @@ impl Model {
             multigig,
             reset_works: true,
             eri_works: true,
+            arrives: 0,
         };
         m.put(0x40, 4, version | 1 << 11);
         for (i, b) in ADDRESS.into_iter().enumerate() {
@@ -230,7 +233,7 @@ impl Model {
             // The version cannot be changed.
             0x40 => value & !0x7cf0_0000 | self.get(0x40, 4) & 0x7cf0_0800,
             0x3c if self.multigig => self.get(at, 4) & !value,
-            0x3e => self.get(at, 2) & !value,
+            0x3e => self.get(at, 2) & !value | u32::from(std::mem::take(&mut self.arrives)),
             _ => value,
         };
         self.put(at, size, value);
@@ -428,6 +431,36 @@ fn events_are_acknowledged_once() {
     // A removed device answers with ones.
     m.put(0x3c, 4, u32::MAX);
     assert_eq!(multigig::Chip::events(&mut m), None);
+}
+
+#[test]
+fn an_event_during_the_acknowledgement_is_announced_again() {
+    // With MSI the chip sends a message when the first event comes up. One that
+    // arrives between reading and clearing must not wait for others.
+    let mut m = Model::new(0x5400_0000, false);
+    m.put(0x3c, 2, 0x8023);
+    m.put(0x3e, 2, 0x01);
+    m.arrives = 0x20;
+    assert_eq!(gigabit::Chip::events(&mut m), Some(true));
+    assert_eq!(m.read16(0x3e), 0x20);
+    let mask = m.chip_writes(0x3c);
+    assert_eq!(mask, [0, 0x8023]);
+    let last = |at| m.writes.iter().rposition(|w| (w.0, w.1) == (Space::Chip, at)).unwrap();
+    assert!(last(0x3e) < last(0x3c));
+}
+
+#[test]
+fn only_chips_that_can_send_messages_do() {
+    for (version, messages) in [
+        (0x5400_0000, true), (0x4c00_0000, true), (0x5080_0000, true), (0x5c80_0000, true), (0x2c80_0000, true),
+        (0x4800_0000, true), (0x2800_0000, true), (0x2880_0000, true), (0x3c00_0000, true), (0x4080_0000, true),
+        (0x4480_0000, true),
+        // 8102E, 8401, the first 8168B and 8169
+        (0x3480_0000, false), (0x2480_0000, false), (0x2400_0000, false), (0x3000_0000, false),
+        (0x3800_0000, false), (0x1000_0000, false), (0, false),
+    ] {
+        assert_eq!(gigabit::Chip::identify(version).messages, messages, "{version:x}");
+    }
 }
 
 #[test]

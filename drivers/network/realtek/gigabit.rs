@@ -50,6 +50,8 @@ pub struct Chip {
     early_off: u32,
     /// 8169 and 8110 on the older PCI bus.
     first: bool,
+    /// Announces events with messages (MSI), which Linux leaves off on others.
+    pub messages: bool,
 }
 
 /// Steps of the start that did not end in time. The start goes on all the same,
@@ -97,6 +99,10 @@ impl Chip {
             0 | 0x0080_0000 | 0x0400_0000 | 0x1000_0000 | 0x1800_0000 | 0x7c80_0000 => c.first = true,
             _ => {}
         }
+        c.messages = matches!(
+            tx_config & 0x7c80_0000,
+            0x2800_0000..=0x2c80_0000 | 0x3c00_0000 | 0x3c80_0000 | 0x4080_0000..=0x5c80_0000
+        );
         c
     }
 
@@ -219,6 +225,10 @@ impl Chip {
         }
     }
 
+    pub fn silence<B: Bus>(bus: &mut B) {
+        bus.write16(MASK, 0);
+    }
+
     /// End all memory accesses.
     pub fn stop<B: Bus>(&self, bus: &mut B) -> Result<()> {
         bus.write16(MASK, 0);
@@ -301,7 +311,11 @@ impl Chip {
         if status == 0 || status == u16::MAX {
             return None;
         }
+        // A message is sent when the first event comes up. Allowing them anew
+        // also announces one that arrived since the status was read.
+        bus.write16(MASK, 0);
         bus.write16(STATUS, status);
+        bus.write16(MASK, EVENTS);
         Some(status & 0x53 != 0)
     }
 }

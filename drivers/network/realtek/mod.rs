@@ -13,7 +13,7 @@ use super::{
     pcie::{self, Mmio},
 };
 use crate::{
-    drivers::pci::PciDevice,
+    drivers::{pci::{self, PciDevice}, pci_msi},
     memory::{address::PhysAddr, virtual_mem},
     sync::spinlock::Spinlock,
 };
@@ -39,6 +39,8 @@ struct Device {
     rings: Rings,
     mac: [u8; 6],
     irq: u8,
+    /// Message instead of the shared line
+    message: Option<(PciDevice, u8)>,
 }
 
 impl Device {
@@ -63,6 +65,19 @@ impl Device {
     }
 }
 
+/// Let the adapter send messages. They need no line that the firmware has to
+/// describe and that other devices share.
+fn use_messages(slot: &Slot, p: &PciDevice) -> Option<(PciDevice, u8)> {
+    let vector = pci_msi::enable_msi(p)?;
+    pci_msi::register_msi_handler(vector, slot.irq);
+    Some((p.clone(), vector))
+}
+
+fn allow_line(p: &PciDevice) {
+    let command = pci::pci_config_read16(p.bus, p.device, p.function, 4);
+    pci::pci_config_write32(p.bus, p.device, p.function, 4, u32::from(command & !(1 << 10)));
+}
+
 /// One adapter of each family can be in use.
 struct Slot {
     device: Spinlock<Option<Device>>,
@@ -79,7 +94,14 @@ static GIGABIT: Slot = Slot {
     armed: AtomicU64::new(0),
     mapped: Spinlock::new(None),
     name: "Realtek RTL8168",
-    irq: |_| interrupt(&GIGABIT, gigabit::Chip::events),
+    irq: |_| {
+        let base = GIGABIT.armed.load(Ordering::SeqCst);
+        interrupt(&GIGABIT, gigabit::Chip::events);
+        // The adapter was given up in the meantime, and must stay silent.
+        if base != 0 && GIGABIT.armed.load(Ordering::SeqCst) == 0 {
+            gigabit::Chip::silence(&mut Mmio(base));
+        }
+    },
 };
 static MULTIGIG: Slot = Slot {
     device: Spinlock::new(None),
@@ -132,18 +154,31 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
         (Chip::Gigabit(gigabit::Chip::identify(version)), layout::GIGABIT, GIGABIT_NAME)
     };
     let rings = Rings::allocate(layout).ok_or("out of memory")?;
-    let mut device = Device { chip, regs, rings, mac: [0; 6], irq: p.interrupt_line };
+    let mut device = Device { chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None };
+    if matches!(chip, Chip::Gigabit(c) if c.messages) {
+        device.message = use_messages(slot, p);
+    }
     if let Err(why) = device.start() {
-        if device.stop().is_err() {
+        let stopped = device.stop();
+        if let Some((p, vector)) = &device.message {
+            pci_msi::disable_msi(p, *vector);
+        }
+        if stopped.is_err() {
             // The chip may still write into the rings.
             core::mem::forget(device);
         }
         return Err(why);
     }
     let irq = device.irq;
+    let message = device.message.as_ref().map(|(_, vector)| *vector);
     *slot.device.lock() = Some(device);
     slot.armed.store(base, Ordering::Release);
-    if irq > 0 && irq < 32 {
+    if message.is_some() {
+        // What came up before now was not acknowledged, and nothing else would
+        // be announced until it is. `net::worker` fetches the frames.
+        (slot.irq)(0);
+    } else if irq > 0 && irq < 32 {
+        allow_line(p);
         crate::arch::x86::irq::register_irq(irq, slot.irq);
         if crate::arch::x86::apic::is_initialized() {
             crate::arch::x86::ioapic::unmask_irq(irq);
@@ -151,7 +186,10 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
             crate::arch::x86::pic::unmask(irq);
         }
     }
-    crate::serial_println!("[OK] {} (version {:08x}, IRQ {})", name, version & 0x7cf0_0000, irq);
+    match message {
+        Some(vector) => crate::serial_println!("[OK] {} (version {:08x}, MSI {})", name, version & 0x7cf0_0000, vector),
+        None => crate::serial_println!("[OK] {} (version {:08x}, IRQ {})", name, version & 0x7cf0_0000, irq),
+    }
     super::register(Box::new(Handle(slot)));
     Ok(())
 }
@@ -187,9 +225,12 @@ impl super::NetworkDriver for Handle {
     }
     fn retire(&mut self) -> bool {
         let Some(mut old) = self.0.device.lock().take() else { return false };
-        self.0.armed.store(0, Ordering::Release);
+        self.0.armed.store(0, Ordering::SeqCst);
         let stopped = old.stop();
-        crate::arch::x86::irq::unregister_handler(old.irq, self.0.irq);
+        match &old.message {
+            Some((p, vector)) => pci_msi::disable_msi(p, *vector),
+            None => crate::arch::x86::irq::unregister_handler(old.irq, self.0.irq),
+        }
         if let Err(why) = stopped {
             crate::serial_println!("{}: {}", self.0.name, why);
             // The chip may still write into the rings.
