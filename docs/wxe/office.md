@@ -1080,6 +1080,18 @@ document. Only the user can accept it.
 Tests: `tests/compat/windows_unsized_dialog.c`,
 `tests/compat/windows_input_context.c`.
 
+### The dialog to open a file
+
+"Browse" in Word uses `IFileOpenDialog`. Before it shows the dialog, Word asks for a
+selection of several files, sets a default extension and adds a menu to the button
+"Open" through `IFileDialogCustomize`. If one of the controls is refused, Word gives up
+without a message.
+
+`win32/dialog_controls.c` remembers these controls with their items, states and values.
+The dialog of anyOS does not show them yet. A program reads back what it has set itself,
+the menu of the button "Open" gives its first item. The dialog gives one file, also if a
+program allows several. `tests/compat/windows_dialog_controls.c` does the steps of Word.
+
 ## Hidden windows
 
 A window that is not shown gets no `WM_PAINT`, nor do the windows inside it.

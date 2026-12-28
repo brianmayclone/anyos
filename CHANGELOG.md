@@ -77,6 +77,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
   ([#2390](https://github.com/brianmayclone/anyos/issues/2390)).
 - **Windows services stay in the background.** A window of a service no longer appears on the desktop, where it could take what you type.
 - **The setup of Microsoft Office shows its progress** and says when it is finished. Started by an administrator from the Terminal of another user, it stayed invisible before.
+- **Word and PowerPoint open documents through "Browse".** The dialog to choose a file did not appear before, without any message.
 - **Word no longer closes by itself** after a click on "OK" in the dialog about its new look, which every new user sees at the first start.
 - **Files survive a power failure.** If the power goes while anyOS writes, a file has its old or its new content. Before, files could show parts of deleted ones or lose their end, and folders could be damaged. What a program wrote in the last seconds without saving it for good can still be missing. In rare cases a little space stays marked as used although no file needs it. Not covered yet: a power failure at the very moment a file is renamed, and files with several names (hard links) if a name is longer than 210 characters or another system wrote it.
 - **Used USB sticks** no longer look full although there is room on them. When a program closes a file on a stick, anyOS begins within about a second to bring it there completely. Please still eject the stick before you pull it out.

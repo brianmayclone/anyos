@@ -2,6 +2,7 @@
 // Win64 IFileOpenDialog for one file or folder, and IFileSaveDialog. The native picker owns the modal
 // input loop and validates the selected path against the guest filesystem.
 #pragma once
+#include "win32/dialog_controls.h"
 typedef struct {
     uint32_t size;
     uintptr_t owner, instance;
@@ -47,10 +48,10 @@ typedef struct {
     uint16_t name[ITEM_LIMIT], extension[32], title[256], folder[ITEM_LIMIT];
     uint16_t *filters;
     ShellItem *result;
-    const void *const *custom;
+    DialogControls custom; // IFileDialogCustomize
 } OpenDialog;
 static const void *const open_factory_vt[5], *const open_dialog_vt[29], *const save_dialog_vt[32];
-static const void *const open_array_vt[10], *const custom_vt[30];
+static const void *const open_array_vt[10];
 
 static uint32_t open_add(OpenDialog *d) {
     return __atomic_add_fetch(&d->refs, 1, __ATOMIC_RELAXED);
@@ -60,6 +61,7 @@ static uint32_t open_release(OpenDialog *d) {
     if (!refs) {
         if (d->sink) d->sink->vt->release(d->sink);
         if (d->result) desktop_release(d->result);
+        wxe_dialog_controls_free(&d->custom);
         free(d->filters);
         free(d);
     }
@@ -100,7 +102,8 @@ static uint32_t open_make(const void *const *vt, const Guid *iid, void **out, in
     OpenDialog *d = malloc(sizeof *d);
     if (!d) return 0x8007000eu;
     *d = (OpenDialog){.vt = vt, .refs = 1, .options = save ? 0x80a : 0x1808,
-                      .save = save, .index = 1, .custom = custom_vt};
+                      .save = save, .index = 1};
+    wxe_dialog_controls_init(&d->custom, d);
     uint32_t hr = open_query(d, iid, out);
     open_release(d);
     return hr;
@@ -155,8 +158,10 @@ static uint32_t open_options(OpenDialog *d, uint32_t *out) {
 }
 static uint32_t open_set_options(OpenDialog *d, uint32_t flags) {
     // NOCHANGEDIR, FORCEFILESYSTEM, PATHMUSTEXIST, FILEMUSTEXIST,
-    // DONTADDTORECENT, and PICKFOLDERS to open. No virtual items or multiple selections.
-    if (flags & ~(d->save ? 0x0200084au : 0x02001868u)) return NOT_IMPL;
+    // DONTADDTORECENT, DEFAULTNOMINIMODE, and PICKFOLDERS and ALLOWMULTISELECT
+    // to open. The dialog of anyOS gives one file, also where more are allowed.
+    // No virtual items.
+    if (flags & ~(d->save ? 0x2200084au : 0x22001a68u)) return NOT_IMPL;
     d->options = flags;
     return 0;
 }
@@ -319,6 +324,9 @@ static uint32_t dialog_copy(uint16_t *dest, unsigned capacity, const uint16_t *s
 static uint32_t dialog_set_title(OpenDialog *d, const uint16_t *title) {
     return dialog_copy(d->title, 256, title);
 }
+static uint32_t dialog_set_extension(OpenDialog *d, const uint16_t *extension) {
+    return dialog_copy(d->extension, 32, extension);
+}
 static const void *const open_dialog_vt[29] = {
     open_query, open_add, open_release, open_show,
     open_set_types, open_set_index, open_index,
@@ -328,16 +336,13 @@ static const void *const open_dialog_vt[29] = {
     open_unsupported, open_filename,
     dialog_set_title, open_unsupported, open_unsupported, // custom labels
     open_result,
-    open_unsupported, open_unsupported, open_unsupported, // places, extension, Close
+    open_unsupported, dialog_set_extension, open_unsupported, // places, Close
     open_unsupported, open_unsupported, open_unsupported, // persisted state, filter
     open_results, open_no_array
 };
 
 static uint32_t save_set_filename(OpenDialog *d, const uint16_t *name) {
     return dialog_copy(d->name, ITEM_LIMIT, name);
-}
-static uint32_t save_set_extension(OpenDialog *d, const uint16_t *extension) {
-    return dialog_copy(d->extension, 32, extension);
 }
 static const void *const save_dialog_vt[32] = {
     open_query, open_add, open_release, open_show,
@@ -348,52 +353,8 @@ static const void *const save_dialog_vt[32] = {
     save_set_filename, open_filename,
     dialog_set_title, open_unsupported, open_unsupported,
     open_result,
-    open_unsupported, save_set_extension, open_unsupported,
+    open_unsupported, dialog_set_extension, open_unsupported,
     open_unsupported, open_unsupported, open_unsupported,
     // SaveAsItem, Properties, CollectedProperties, GetProperties, ApplyProperties
     open_unsupported, open_unsupported, open_unsupported, open_unsupported, open_unsupported
-};
-
-// The controlling IUnknown is always the primary dialog interface.
-static OpenDialog *custom_owner(void *self) {
-    return (OpenDialog *)((char *)self - offsetof(OpenDialog, custom));
-}
-static uint32_t custom_query(void *self, const Guid *iid, void **out) {
-    return open_query(custom_owner(self), iid, out);
-}
-static uint32_t custom_add(void *self) { return open_add(custom_owner(self)); }
-static uint32_t custom_release(void *self) { return open_release(custom_owner(self)); }
-
-// The native single-file picker currently has no custom controls. Return
-// explicit errors instead of accepting an option the user could not change.
-static uint32_t custom_unavailable(void *self, ...) {
-    (void)self;
-    return NOT_IMPL;
-}
-static uint32_t custom_value(void *self, uint32_t id, uint32_t *out) {
-    (void)self; (void)id;
-    if (!out) return BAD_PTR;
-    *out = 0;
-    return INVALID_ARG;
-}
-static uint32_t custom_item_state(void *self, uint32_t id, uint32_t item, uint32_t *out) {
-    (void)item;
-    return custom_value(self, id, out);
-}
-static uint32_t custom_edit(void *self, uint32_t id, uint16_t **out) {
-    (void)self; (void)id;
-    if (!out) return BAD_PTR;
-    *out = NULL;
-    return INVALID_ARG;
-}
-static const void *const custom_vt[30] = {
-    custom_query, custom_add, custom_release,
-    custom_unavailable, custom_unavailable, custom_unavailable, // dropdown, menu, push button
-    custom_unavailable, custom_unavailable, custom_unavailable, // combo, radio, check
-    custom_unavailable, custom_unavailable, custom_unavailable, // edit, separator, text
-    custom_unavailable, custom_value, custom_unavailable, // label and control state
-    custom_edit, custom_unavailable, custom_value, custom_unavailable, // edit and check values
-    custom_unavailable, custom_unavailable, custom_unavailable, // item list
-    custom_item_state, custom_unavailable, custom_value, custom_unavailable,
-    custom_unavailable, custom_unavailable, custom_unavailable, custom_unavailable
 };
