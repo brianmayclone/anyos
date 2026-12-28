@@ -1128,6 +1128,7 @@ fn firmware_interrupts() -> u32 {
 /// No locks are held while reading hardware, running AML or sleeping.
 pub(crate) extern "C" fn power_worker() {
     const POLL_MS: u32 = 5000;
+    events::allow_methods();
     let dynamic = unsafe { anyos_power_init(read_ec_byte, write_ec_byte) } != 0;
     DYNAMIC.store(dynamic, core::sync::atomic::Ordering::Relaxed);
     let events = events::start();

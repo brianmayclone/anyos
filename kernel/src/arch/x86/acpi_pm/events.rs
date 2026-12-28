@@ -168,18 +168,27 @@ pub(crate) fn methods() -> bool {
     METHODS.load(Ordering::Acquire)
 }
 
+/// Called by the power worker before it connects the embedded controller. That
+/// runs `_REG` once, which tells the controller about the system. On some
+/// notebooks it writes to registers, so they have to be within reach by then.
+pub(super) fn allow_methods() {
+    if !wanted() {
+        return;
+    }
+    if !safe_to_start() {
+        crate::serial_println!("[ACPI] events left out once after two failed starts");
+        return;
+    }
+    METHODS.store(true, Ordering::Release);
+}
+
 /// Called by the power worker once the namespace belongs to it.
 pub(super) fn start() -> bool {
     WORKER.store(scheduler::current_tid(), Ordering::Release);
     READY.store(true, Ordering::Release);
-    if !wanted() {
+    if !methods() {
         return false;
     }
-    if !safe_to_start() {
-        crate::serial_println!("[ACPI] events left out once after two failed starts");
-        return false;
-    }
-    METHODS.store(true, Ordering::Release);
     let started = unsafe { anyos_events_start() } != 0;
     let (found, lid) = unsafe { (anyos_events_summary(), anyos_lid_state()) };
     LID_STATE.store(lid, Ordering::Release);
