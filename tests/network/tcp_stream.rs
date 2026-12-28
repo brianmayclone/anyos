@@ -6,6 +6,8 @@ use std::sync::{
     atomic::{AtomicU32, AtomicU64, Ordering},
     Mutex, MutexGuard,
 };
+#[path = "../../kernel/src/task/launch.rs"]
+pub mod launch;
 #[path = "../../kernel/src/net/checksum.rs"]
 pub mod checksum;
 #[path = "../../kernel/src/task/launch.rs"]
