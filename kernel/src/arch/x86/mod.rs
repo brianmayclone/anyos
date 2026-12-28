@@ -10,6 +10,7 @@ pub(crate) mod pad_aml;
 pub(crate) mod pad_host;
 pub mod apic;
 pub(crate) mod local_timer;
+pub mod cache;
 pub mod cpuid;
 pub mod gdt;
 pub mod idt;

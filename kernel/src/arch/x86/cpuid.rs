@@ -9,6 +9,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 static DETECTED: AtomicBool = AtomicBool::new(false);
 /// Set once at boot after detect(). Read by the idle loop for MONITOR/MWAIT.
 pub static HAS_MWAIT: AtomicBool = AtomicBool::new(false);
+/// Flushes many cache lines at the same time. See [`super::cache`].
+pub static HAS_CLFLUSHOPT: AtomicBool = AtomicBool::new(false);
 /// Set once at boot after enable_xsave(). Checked by the scheduler to choose
 /// between XSAVE/XRSTOR (AVX-capable) and FXSAVE/FXRSTOR (legacy fallback).
 pub static HAS_XSAVE: AtomicBool = AtomicBool::new(false);
@@ -171,6 +173,7 @@ pub fn detect() {
         f.avx2 = ebx & (1 << 5) != 0;
         f.bmi2 = ebx & (1 << 8) != 0;
         f.erms = ebx & (1 << 9) != 0;
+        HAS_CLFLUSHOPT.store(ebx & (1 << 23) != 0, Ordering::Relaxed);
         f.umip = ecx & (1 << 2) != 0;
         f.rdpid = ecx & (1 << 22) != 0;
     }

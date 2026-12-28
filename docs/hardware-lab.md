@@ -60,7 +60,7 @@ of the provider.
 
 ## Graphics drivers
 
-`tests/lab/graphics.py` makes three jobs for a graphics module. Each one is a
+`tests/lab/graphics.py` makes four jobs for a graphics module. Each one is a
 start of its own without a desktop, so a part that hangs does not hold up the
 others. Nothing in them sets clocks, voltages or fans, and nothing writes firmware.
 
@@ -74,12 +74,13 @@ python3 scripts/lab/lab.py run build/lab-i915/start/job.json --on NAME --output 
 | Order | Job | What it answers | Passed means |
 |---|---|---|---|
 | 1 | `start` | Does the driver start the card, and does the copy engine (2D) work? | 4 MiB filled and copied, every word compared |
-| 2 | `buffers` | Can a program map memory, copy it and wait for the card? | `CLIENT PASS`, all contents compared |
-| 3 | `programs` | Does 3D work? | Mesa names the card, and every pixel of a drawn picture is right |
+| 2 | `desktop` | Does the card bring the desktop to the screen correctly? More than 300 areas of all sizes, by the desktop's own way | `desktop copies: result 0`, every pixel of a 1920x1080 picture compared, also those that must not change |
+| 3 | `buffers` | Can a program map memory, copy it and wait for the card? | `CLIENT PASS`, all contents compared |
+| 4 | `programs` | Does 3D work? | Mesa names the card, and every pixel of a drawn picture is right |
 
 Every job also says which connectors have a monitor. With one, `picture:` tells
 how many pictures were shown in a second. Without a monitor the display part is
-only started, not tested.
+only started, not tested. `desktop` then copies to a picture that no screen shows.
 
 The word PASS or FAIL comes only after `linuxkpi: devices released`. The driver
 gives the card back five seconds after the last program closed it. A program is
@@ -94,6 +95,7 @@ What is needed next when a job fails:
 | nothing of `drmn` or `i915` | `lspci -nnk` and `dmesg` of the host: was the card really handed over? |
 | `driver stopped` or a timeout in the start | the whole `serial.log`, and the same start with Linux in the guest |
 | `copy engine: result` with an error or wrong words | `dmesg` of the host for refused memory accesses (DMAR) |
+| `desktop copies:` with wrong pixels or `failed` | the line before it, and `dmesg` of the host |
 | `CLIENT WRONG` | the line after it names the step |
 | `GLES picture: … wrong` | the same Mesa in a Linux guest, to tell the driver from the card |
 
@@ -123,6 +125,39 @@ in a virtual machine (`drivers/gpu/intel/linux/stolen.c`).
 - Does not: taking over the picture of the firmware, the built-in display and its
   brightness, the tables of the firmware (OpRegion, VBT), sleep, two graphics
   chips. Only a start on the notebook itself shows these.
+
+### Direct start
+
+What a guest cannot show, a start of anyOS on the computer itself can. Such a
+computer has no keyboard and often no monitor, so it needs its own image:
+
+```sh
+scripts/build_drm_module.py --driver i915
+ninja -C build stage1.bin stage2.bin image
+python3 tests/lab/direct.py --output build/lab-direct
+python3 tests/drivers/no_monitor.py --image build/lab-direct/anyos-bios.qcow2 --bios --output build/no-monitor
+```
+
+It starts with the driver, without asking. If no monitor is connected, the
+desktop gets a picture of 1920x1080 in memory: the card copies there as it does
+for a screen, and Remote Desktop shows it after someone has signed in. A monitor
+that is connected later is used at once. With `--screen HDMI-A-1` the card sends
+its picture to that connector although no monitor answered. That tests the
+output, but nobody sees whether the picture is right.
+
+These lines in `System/logs/system.log` tell how far it came:
+
+| Line | Meaning |
+|---|---|
+| `copy engine: result 0` | the card works and moved 4 MiB correctly |
+| `picture: NAME …` | connectors and what is connected there |
+| `desktop copies: result 0, … 0 pixels wrong` | the desktop's way to the screen is right |
+| `[OK] Desktop on …` | the desktop runs on this driver |
+| `… the card has copied N areas, N MiB` | the card really does the work, not the processor |
+| `[WARN] … the card stopped copying` | the processor has taken over |
+
+**Never give such an image to others.** It skips the start menu, and the driver
+starts without a way to choose the normal start.
 
 Rehearse with the model of an HD Graphics 530 first (`--model SOCKET`, or
 `--without` for a computer without the card). The model skips 3D commands, so
