@@ -71,3 +71,6 @@ docs/roadmaps/anysonar.md
 docs/roadmaps/anysonar
 /build
 /assets/fehlende_gerätetreiber/
+
+# Caches of Gradle
+.gradle/
