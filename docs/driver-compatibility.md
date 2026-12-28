@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 10 · VM 39 · Host 73 · Unknown 174
+Hardware 10 · VM 39 · Host 75 · Unknown 172
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -1448,8 +1448,8 @@ Signed binary from virtio-win for virtual machines. The license text has to acco
 | [Realtek RTL8723D, RTL8821C, RTL8822B, RTL8822C](#driver-free-rtw88) | anyOS | PCI | No | No | Yes | unknown | Unknown |
 | [Realtek RTL8723D, RTL8821C, RTL8822B, RTL8822C USB](#driver-free-rtw88-usb) | anyOS | USB | No | No | Yes | unknown | Unknown |
 | [Realtek RTL8851B, RTL8852A](#driver-free-rtw89) | anyOS | PCI | No | No | Yes | unknown | Unknown |
-| [Realtek RTL8852BE PCIe source](#driver-net-rtw89-8852be) | anyOS | PCI | Yes | No | Yes | unknown | Unknown |
-| [Realtek RTL8852CE PCIe source](#driver-net-rtw89-8852ce) | anyOS | PCI | Yes | No | Yes | unknown | Unknown |
+| [Realtek RTL8852BE PCIe source](#driver-net-rtw89-8852be) | anyOS | PCI | Yes | No | Yes | host | Unknown |
+| [Realtek RTL8852CE PCIe source](#driver-net-rtw89-8852ce) | anyOS | PCI | Yes | No | Yes | host | Unknown |
 | [Realtek USB WLAN](#driver-net-rtl8188eu) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [Realtek Wi-Fi 6](#driver-net-rtl8852be) | anyOS | PCI | Yes | Yes | Yes | host | Unknown |
 | [Realtek Wi-Fi 7](#driver-net-rtl8922ae) | anyOS | PCI | Yes | Yes | Yes | hardware | Unknown |
@@ -2220,26 +2220,26 @@ Additional rtw89 devices outside the included PCI sources.
 <a id="driver-net-rtw89-8852be"></a>
 ### Realtek RTL8852BE PCIe source
 
-Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 bundle checked offline (#1898). No system registration or radio operation verified.
+Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). No system registration or radio operation verified. B85B is a table match only. B852 receive diagnostics are listed separately (#1867).
 
 - **Models** `RTL8852BE`
 - **Device IDs** `10EC:B852`, `10EC:B85B`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852be.c](../third_party/rtw89/rtw8852be.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c)
 
 <a id="driver-net-rtw89-8852ce"></a>
 ### Realtek RTL8852CE PCIe source
 
-Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 bundle checked offline (#1898). No system registration or radio operation verified.
+Linux v6.12 PCI table, all subsystems. Source and linux-firmware 20250917 checked offline. Host model ff6ca72587 verified PCI matches, firmware requests and cleanup on repeated starts without BAR2 (#1898). No system registration or radio operation verified.
 
 - **Models** `RTL8852CE`
 - **Device IDs** `10EC:C852`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [third_party/rtw89/rtw8852ce.c](../third_party/rtw89/rtw8852ce.c)
 - **Origin** <https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw89>
-- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py)
+- **Evidence** [docs/realtek-wlan.md](../docs/realtek-wlan.md), [tests/drivers/realtek/sources.py](../tests/drivers/realtek/sources.py), [tests/drivers/realtek/firmware.py](../tests/drivers/realtek/firmware.py), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c)
 
 <a id="driver-net-rtl8188eu"></a>
 ### Realtek USB WLAN
@@ -2265,13 +2265,13 @@ Firmware, radio and passive receive diagnostics. No verified station connection.
 <a id="driver-net-rtl8922ae"></a>
 ### Realtek Wi-Fi 7
 
-Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm. Suspend to RAM: implemented, not run on a device yet.
+Station with 802.11a/b/g rates in 20 MHz, open and WPA2-Personal. A physical card passed through to an anyOS 0.4.3417 VM joined WPA2 on 5 GHz. 2.4 GHz lost most packets at -81 dBm. Suspend to RAM: implemented, not run on a device yet. Separate host model (#1898, ff6ca72587) verified cleanup after a missing BAR2. No new physical test.
 
 - **Models** `RTL8922AE`
 - **Device IDs** `10EC:8922`
 - **License** BSD-3-Clause, firmware: Realtek redistributable binary license
 - **Source** [drivers/network/wlan/mod.rs](../drivers/network/wlan/mod.rs)
-- **Evidence** [tests/drivers/wlan/vfio.c](../tests/drivers/wlan/vfio.c), [tests/drivers/wlan/station/src/main.rs](../tests/drivers/wlan/station/src/main.rs)
+- **Evidence** [tests/drivers/wlan/vfio.c](../tests/drivers/wlan/vfio.c), [tests/drivers/wlan/station/src/main.rs](../tests/drivers/wlan/station/src/main.rs), [tests/drivers/realtek/run.sh](../tests/drivers/realtek/run.sh), [tests/drivers/realtek/no_bar.c](../tests/drivers/realtek/no_bar.c)
 
 <a id="driver-win-realtek"></a>
 ### Realtek network drivers

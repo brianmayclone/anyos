@@ -86,8 +86,18 @@ Run `bash tests/drivers/realtek/run.sh` from the tree. The fixture links the
 PCI tables and station against a test registry. It checks matching, foreign
 vendors, both firmware name requests with no firmware available, a missing
 BAR2 and allocation balance on two consecutive attempts per device.
-It supplies an in-memory DMA pool with a synthetic bus address and no radio. It cannot verify system
-registration, a successful start, scanning, association or recovery on a card.
+It supplies an in-memory DMA pool with a synthetic bus address and no radio.
+It cannot verify system registration, a successful start, scanning,
+association or recovery on a card.
+
+The x86-64 kernel build (0.6.7873, 6b3af73e13 with the compatibility
+header from 7bb1256197) compiled all eleven new objects. The host test
+of the rounding and clock helpers from 7bb1256197 passed. Without a DMA
+pool the initial CE fixture failed its mask check before reaching BAR2.
+With the pool, ff6ca72587 passed for all four IDs, both linked to the
+kernel WLAN archive and compiled from source. All 16 attempts returned
+-EIO at the absent BAR2 and left zero outstanding host allocations.
+No device was started in a VM or on hardware during these checks.
 
 Keep automatic selection off for new chips pending a physical test of the
 exact chip. Record the subsystem, firmware and OS version when checking
