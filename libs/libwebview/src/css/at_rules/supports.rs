@@ -57,7 +57,12 @@ fn evaluate_supports_depth(cond: &str, depth: u32) -> bool {
             }
         }
         if matches_outer {
-            &cond[1..cond.len() - 1]
+            let inner = cond[1..cond.len() - 1].trim();
+            // Any number of brackets may stand around a condition.
+            if inner.starts_with('(') {
+                return evaluate_supports_depth(inner, depth + 1);
+            }
+            inner
         } else {
             cond
         }
@@ -112,4 +117,18 @@ fn find_top_level(s: &str, needle: &str) -> Option<usize> {
         }
     }
     None
+}
+
+#[test]
+fn brackets_around_a_support_condition_change_nothing() {
+    for (condition, expected) in [
+        ("(((color:red)))", true),
+        ("((color:red) or (nonsense:1))", true),
+        ("(((nonsense:1) or (color:red)))", true),
+        ("not (((color:red) or (nonsense:1)))", false),
+        ("not (((nonsense:1) and (color:red)))", true),
+        ("((color:red)) and (not ((nonsense:1)))", true),
+    ] {
+        assert_eq!(evaluate_supports_condition(condition), expected, "{condition}");
+    }
 }

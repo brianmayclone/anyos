@@ -64,6 +64,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Two reasons why Windows programs made with Lazarus crashed are gone.** Double Commander and PeaZip still do not open their main window.
 - **qBittorrent and Everything work.** The [list of programs](docs/app-compatibility.md) says what was tried.
 - **The start menu has “Without added drivers”.** Choose it if anyOS no longer starts because of a driver that you installed yourself. On low screens all entries fit now.
+- Surf: borders are right in more places. On Wikipedia a wrong frame stood
+  around one of the search results, and disabled arrows were black.
 
 ## 0.5.7570 (2026-12-28)
 
