@@ -17,7 +17,7 @@
 213 GetConsoleScreenBufferInfo
 214 +GetConsoleMode
 215 +SetConsoleMode
-220 +GetStartupInfoW
+220 GetStartupInfoW
 221 +GetEnvironmentVariableW
 222 +SetEnvironmentVariableW
 223 +GetModuleFileNameW

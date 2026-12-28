@@ -25,6 +25,9 @@ IMPORT H CreateJobObjectW(void *, const W *);
 IMPORT int AssignProcessToJobObject(H, H);
 IMPORT int SetInformationJobObject(H, U32, const void *, U32);
 IMPORT int QueryInformationJobObject(H, U32, void *, U32, U32 *);
+IMPORT H CreateNamedPipeW(const W *, U32, U32, U32, U32, U32, U32, Security *);
+IMPORT H CreateFileW(const W *, U32, U32, Security *, U32, U32, H);
+IMPORT int WriteFile(H, const void *, U32, U32 *, void *);
 IMPORT int CreatePipe(H *, H *, Security *, U32);
 IMPORT int SetHandleInformation(H, U32, U32);
 IMPORT int CreateProcessW(const W *, W *, Security *, Security *, int, U32, void *,
@@ -57,7 +60,8 @@ static void finish(Child *c, U32 expected, U32 failure) {
     if (WaitForSingleObject(c->process, 10000) || !GetExitCodeProcess(c->process, &code))
         ExitProcess(failure);
     if (!CloseHandle(c->thread) || !CloseHandle(c->process)) ExitProcess(failure + 1);
-    if (code != expected) ExitProcess(code >= 91 && code <= 97 ? code : failure + 2);
+    if (code != expected)
+        ExitProcess((code >= 91 && code <= 97) || (code >= 121 && code <= 126) || code == 131 ? code : failure + 2);
 }
 
 static void wide(void) {
@@ -106,6 +110,29 @@ static void wide(void) {
         if (output[i] != expected[i]) ExitProcess(70);
 }
 
+static void streams(void) {
+    static W name[] = L"\\\\.\\pipe\\WXE-ARM64-stdio";
+    static W command[] = L"wxe-child.exe streams";
+    Security security = {sizeof(security), 0, 1};
+    H server = CreateNamedPipeW(name, 3, 0, 1, 4096, 4096, 5000, 0);
+    if (server == (H)-1) ExitProcess(116);
+    H client = CreateFileW(name, 0xc0000000, 0, &security, 3, 0, 0);
+    if (client == (H)-1) ExitProcess(117);
+    U32 n;
+    if (!WriteFile(server, "A", 1, &n, 0) || n != 1) ExitProcess(118);
+    Startup si = {.size = sizeof(si), .flags = USE_STD_HANDLES,
+                  .in = client, .out = client, .err = client};
+    Child child;
+    if (!CreateProcessW(L"C:\\test\\wxe-child.exe", command, 0, 0, 1, 0, 0, 0, &si, &child)
+        || !CloseHandle(client)) ExitProcess(119);
+    finish(&child, 39, 127);
+    for (char expected = 'B'; expected <= 'C'; ++expected) {
+        char c;
+        if (!ReadFile(server, &c, 1, &n, 0) || n != 1 || c != expected) ExitProcess(120);
+    }
+    if (!CloseHandle(server)) ExitProcess(130);
+}
+
 static void ansi(void) {
     static Startup si = {.size = sizeof(si)};
     static char command[] = "wxe-child.exe ansi";
@@ -146,5 +173,6 @@ void mainCRTStartup(void) {
         GetLastError() != 216) ExitProcess(109);
     wide();
     ansi();
+    streams();
     ExitProcess(42);
 }

@@ -2,7 +2,10 @@
 """Run local Windows ARM64 samples in a disposable anyOS desktop.
 
 From the repo root: python3 -B tests/compat/wxe-arm64/real.py ../pe-samples bzip2
-Omit the program names to try all four. Nothing from the samples directory
+Omit program names for the four default tools. Keep "node" for the version
+and arithmetic probes. Add node-fs, node-crypto, node-timer, node-worker,
+node-child, node-exec, node-execfile, node-inherit or node-http to run individual Node.js features.
+Nothing from the samples directory
 is executed on the host. Only serial, mkimage and failure screenshots survive.
 """
 import argparse
@@ -34,6 +37,7 @@ DEPENDENCIES["curl"] = (
     "libcurl-4", "libbrotlicommon", "libbrotlidec", "libiconv-2", "libidn2-0",
     "libintl-8", "libpsl-5", "libssh2-1", "libunistring-5", "libz-1", "libzstd",
 )
+NODE_CASES = ("node-fs", "node-crypto", "node-timer", "node-worker", "node-child", "node-exec", "node-execfile", "node-inherit", "node-http")
 TEST = Path("System/var/wxe/drive_c/test")
 BUILD = Path("build/arm64")
 
@@ -41,7 +45,14 @@ BUILD = Path("build/arm64")
 def stage(work, args, prefix, payload, logs):
     folder = work / "add" / TEST
     folder.mkdir(parents=True)
-    for name in args.programs:
+    programs = dict.fromkeys("node" if case in NODE_CASES else case for case in args.programs)
+    if any(case in NODE_CASES for case in args.programs):
+        shutil.copyfile(Path(__file__).with_name("nodecheck.js"), folder / "nodecheck.js")
+    if "node-exec" in args.programs:
+        shutil.copyfile(args.fixtures / "wxe-cmd.exe", folder / "cmd.exe")
+    if "node-fs" in args.programs:
+        (folder / (prefix + "in.bin")).write_bytes(payload)
+    for name in programs:
         for file in [name + ".exe", *(lib + ".dll" for lib in DEPENDENCIES[name])]:
             shutil.copyfile(args.samples / file, folder / file)
         if name == "git":
@@ -157,6 +168,19 @@ def exercise(guest, programs, prefix):
                 raise RuntimeError("Missing version output")
             windows(f"openssl.exe dgst -sha256 -binary -out digest.bin {src}")
             windows("openssl.exe speed -seconds 1 -bytes 1024 sha256")
+        elif name in NODE_CASES:
+            feature = name.removeprefix("node-")
+            extra = " " + prefix if feature == "fs" else ""
+            out = windows(f"node.exe nodecheck.js {feature}{extra}")
+            if f"WXE-NODE-OK {feature}".encode() not in out:
+                raise RuntimeError(f"Missing Node.js {feature} result")
+            if feature == "inherit" and b"WXE-CHILD 42" not in out:
+                raise RuntimeError("Missing inherited child output")
+            if feature == "crypto":
+                print("PASS node-crypto SHA-256 known answer", flush=True)
+                print("PASS node-crypto randomBytes", flush=True)
+            elif feature != "fs":
+                print(f"PASS {name}", flush=True)
         elif name == "node":
             if not re.search(rb"\bv\d+\.\d+\.\d+\b", windows("node.exe --version")):
                 raise RuntimeError("Missing Node.js version")
@@ -231,15 +255,16 @@ def boot(work, kernel, logs, programs, prefix):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path)
-    parser.add_argument("programs", nargs="*", metavar="PROGRAM", help=", ".join(DEPENDENCIES))
+    choices = (*DEPENDENCIES, *NODE_CASES)
+    parser.add_argument("programs", nargs="*", metavar="PROGRAM", help=", ".join(choices))
     parser.add_argument("--fixtures", type=Path, default=Path(".work/wxe-user"))
     parser.add_argument("--image", type=Path, default=BUILD / "anyos.img")
     parser.add_argument("--kernel", type=Path, default=BUILD / "kernel.elf")
     parser.add_argument("--logs", type=Path, default=Path("/tmp"), help="parent of a fresh log directory")
     args = parser.parse_args()
     args.programs = args.programs or list(DEFAULTS)
-    if len(set(args.programs)) != len(args.programs) or set(args.programs) - DEPENDENCIES.keys():
-        parser.error("Choose distinct programs from " + ", ".join(DEPENDENCIES))
+    if len(set(args.programs)) != len(args.programs) or set(args.programs) - set(choices):
+        parser.error("Choose distinct programs from " + ", ".join(choices))
     repo = Path(__file__).resolve().parents[3]
     if args.logs.resolve().is_relative_to(repo):
         parser.error("Keep logs outside the repository")
@@ -253,6 +278,10 @@ def main():
         disk = stage(work, args, prefix, payload, logs)
         boot(work, args.kernel, logs, args.programs, prefix)
         for name in args.programs:
+            if name == "node-fs":
+                if read_file(disk, TEST / (prefix + "out.bin")) != payload[::-1]:
+                    raise RuntimeError("Node.js binary file mismatch")
+                print(f"PASS node-fs {len(payload)} bytes", flush=True)
             if name == "openssl":
                 if read_file(disk, TEST / "digest.bin") != hashlib.sha256(payload).digest():
                     raise RuntimeError("SHA-256 mismatch")
