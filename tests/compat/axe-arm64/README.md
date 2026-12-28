@@ -236,8 +236,18 @@ of mips 1–3. After each step, compare all 30 parent subresources and
 the single-slice readback to a CPU model. Sample the center of every
 visible layer and mip through both arrays and the six axis directions
 through the cube. Compare the entire shader buffer including unused
-slots. This case covers explicit integer LODs, not cube arrays, depth
-comparison, face-edge filtering or orientation away from the center.
+slots.
+
+A separate orientation test gives the shader 18 raw directions with
+distinct major axes and asymmetric minor components, repeated at
+relative LODs 0 and 1 (parent mips 1 and 2, 8×8 and 4×4). The CPU selects
+the face by dominant axis and projects onto signed right and down axes.
+The RGBA32Float texels encode face, mip and two asymmetric functions of
+x and y. Check 36 nearest and 36 bilinear results exactly, plus output
+guards and the original direction buffer. All coordinates and weights
+are binary fractions. No nearest tie or filter footprint touches a face
+boundary. Cube arrays, depth comparison and edge filtering remain
+outside these tests.
 
 The placement test aliases a shared buffer with a 4×4×4 or 5×4×3 texture
 at the same nonzero offset. The CPU writes the buffer. A compute shader

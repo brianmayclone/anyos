@@ -107,6 +107,11 @@ kernel void readSlices(texture2d_array<float> t [[texture(0)]], sampler s [[samp
                        device float4 *result [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
     result[6*p.y+p.x] = t.sample(s,float2(0.5f),p.x,level(float(p.y)));
 }
+kernel void rayCube(texturecube<float> t [[texture(0)]], sampler s [[sampler(0)]],
+                    device const float4 *rays [[buffer(0)]], device float4 *result [[buffer(1)]],
+                    uint i [[thread_position_in_grid]]) {
+    result[i] = t.sample(s,rays[i].xyz,level(rays[i].w));
+}
 kernel void readFaces(texturecube<float> t [[texture(0)]], sampler s [[sampler(0)]],
                       device float4 *result [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
     float sign = (p.x & 1) ? -1.0f : 1.0f;
@@ -856,6 +861,104 @@ static M sliceView(M texture, unsigned type, unsigned mip, unsigned levels,
                     levels:NSMakeRange(mip,levels) slices:NSMakeRange(first,count)];
 }
 
+// Project raw direction vectors onto a cube face independently of the shader.
+// Signed entries select the right and down axes in +X,-X,+Y,-Y,+Z,-Z order.
+static unsigned projectFace(const float d[3], double uv[3]) {
+    const int axes[6][2] = {{-3,-2},{3,-2},{1,3},{1,-3},{1,-2},{-1,-2}};
+    unsigned major = 0;
+    for (unsigned i = 1; i < 3; i++)
+        if (__builtin_fabsf(d[i]) > __builtin_fabsf(d[major])) major = i;
+    unsigned face = 2*major + (d[major] < 0);
+    for (unsigned i = 0; i < 2; i++) {
+        int a = axes[face][i];
+        double v = a > 0 ? d[a-1] : -d[-a-1];
+        uv[i] = 0.5 + 0.5*v/__builtin_fabsf(d[major]);
+    }
+    uv[2] = 0.5;
+    return face;
+}
+
+static int cubeOrientation(M device, M queue, M lib) {
+    // All denominators are powers of two. Neither a nearest tie nor a
+    // bilinear footprint crossing a face boundary is part of this test.
+    const float directions[][3] = {
+        {16,3,-9},{16,-7,5},{16,9,1}, {-16,-5,9},{-16,7,-1},{-16,-3,-7},
+        {5,16,-7},{-9,16,3},{1,16,9}, {-3,-16,9},{7,-16,-5},{-9,-16,-1},
+        {-7,5,16},{9,-3,16},{1,9,16}, {3,-9,-16},{-5,7,-16},{9,1,-16}
+    };
+    enum { Rays = sizeof directions / sizeof directions[0], Samples = 2*Rays };
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:RGBA32F
+                                   width:16 height:16 mipmapped:YES];
+    d.textureType = 5;
+    d.mipmapLevelCount = 3;
+    d.usage = 1|16;
+    M parent = [device newTextureWithDescriptor:d], view = sliceView(parent,5,1,2,0,6);
+    CHECK(view && [view width] == 8 && [view mipmapLevelCount] == 2);
+    Channels data[2][6][64];
+    for (unsigned m = 0; m < 2; m++) for (unsigned f = 0; f < 6; f++) {
+        unsigned side = 8 >> m;
+        for (unsigned y = 0; y < side; y++) for (unsigned x = 0; x < side; x++) {
+            Channels mark = {f+0.25f, m+0.125f, (x+11*y)/128.0f, (3*x*x+5*y+x*y)/256.0f};
+            memcpy(data[m][f][y*side+x],mark,sizeof mark);
+        }
+        [parent replaceRegion:(Box){0,0,0,{side,side,1}} mipmapLevel:m+1 slice:f
+                     withBytes:data[m][f] bytesPerRow:side*sizeof(Channels) bytesPerImage:side*side*sizeof(Channels)];
+    }
+    Channels rays[Samples];
+    for (unsigned i = 0; i < Samples; i++) {
+        memcpy(rays[i],directions[i%Rays],sizeof directions[0]);
+        rays[i][3] = i/Rays;
+    }
+    NSError *error = nil;
+    M pipe = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rayCube"] error:&error];
+    M input = [device newBufferWithLength:sizeof rays options:0];
+    M output = [device newBufferWithLength:(Samples+2)*sizeof(Channels) options:0];
+    Channels *out = [output contents];
+    CHECK(pipe && [input contents] && out);
+    memcpy([input contents],rays,sizeof rays);
+    for (unsigned linear = 0; linear <= 1; linear++) {
+        M config = [NSClassFromString(@"MTLSamplerDescriptor") new];
+        [config setMinFilter:linear];
+        [config setMagFilter:linear];
+        [config setMipFilter:1];
+        M sampler = [device newSamplerStateWithDescriptor:config];
+        CHECK(sampler);
+        memset(out,0x55,(Samples+2)*sizeof(Channels));
+        M commands = [queue commandBuffer], enc = [commands computeCommandEncoder];
+        [enc setComputePipelineState:pipe];
+        [enc setTexture:view atIndex:0];
+        [enc setSamplerState:sampler atIndex:0];
+        [enc setBuffer:input offset:0 atIndex:0];
+        [enc setBuffer:output offset:sizeof(Channels) atIndex:1];
+        [enc dispatchThreads:(Extent){Samples,1,1} threadsPerThreadgroup:(Extent){6,1,1}];
+        [enc endEncoding];
+        CHECK(complete(commands));
+        Channels guard;
+        memset(guard,0x55,sizeof guard);
+        CHECK(!memcmp(out[0],guard,sizeof guard) && !memcmp(out[Samples+1],guard,sizeof guard));
+        CHECK(!memcmp([input contents],rays,sizeof rays));
+        for (unsigned i = 0; i < Samples; i++) {
+            double uv[3];
+            unsigned f = projectFace(rays[i],uv), m = i/Rays, side = 8 >> m;
+            CHECK(f == (i%Rays)/3);
+            for (unsigned a = 0; a < 2; a++)
+                CHECK(uv[a]*side > 0.5 && uv[a]*side < side-0.5);
+            unsigned nearest = (unsigned)(uv[1]*side)*side + (unsigned)(uv[0]*side);
+            for (unsigned c = 0; c < 4; c++) {
+                double wanted = linear ? filtered(data[m][f],(Extent){side,side,1},uv,c)
+                                       : data[m][f][nearest][c];
+                if (out[i+1][c] != wanted) {
+                    fprintf(stderr,"FAIL cube face=%u mip=%u ray=%u linear=%u c=%u actual=%g expected=%g\n",
+                            f,m,i,linear,c,out[i+1][c],wanted);
+                    return 1;
+                }
+            }
+        }
+    }
+    printf("PASS cube orientation 6 faces, 2 levels, 36 nearest and 36 linear samples, guards intact\n");
+    return 0;
+}
+
 // The first blit copies a 2x2 patch from layer 2, mip 2 to layer 3, mip 3.
 // Subsequent mip generation filters the linear pattern from mip 1.
 static Pixel sliceColor(unsigned step, unsigned layer, unsigned mip, float x, float y) {
@@ -1141,6 +1244,7 @@ int main(void) {
         status |= mipViews(device,queue,lib,RGBA32F,"RGBA32Float");
         status |= sliceViews(device,queue,lib,NO);
         status |= sliceViews(device,queue,lib,YES);
+        status |= cubeOrientation(device,queue,lib);
         status |= render(device, queue, lib, 1);
         status |= render(device, queue, lib, 4);
         return status;
