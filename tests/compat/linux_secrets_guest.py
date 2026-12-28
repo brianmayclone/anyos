@@ -36,11 +36,12 @@ def main():
         # Every graphical program brings libxcb1; secret-tool alone does not.
         guest.command("lxe apt install -y libxcb1 libsecret-tools dbus-daemon dbus-bin dbus-session-bus-common", 600)
         run(guest, "/bin/sh", "write")
-        run(guest, "/bin/dash", "other")
+        run(guest, "/bin/dash", "independent")
         guest.command("sync")
     # The keyring outlives the program, its bus and the system.
     with boot(args, disk) as guest:
         run(guest, "/bin/sh", "read")
+        run(guest, "/bin/dash", "independent_read")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**669 app and platform combinations** · 230 Linux · 78 Windows · 325 Android · 36 macOS
+**670 app and platform combinations** · 231 Linux · 78 Windows · 325 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -171,6 +171,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [SciTE 5.3.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved four bytes and checked the reopened text. |
 | [Scribus 1.5.8](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a page with a text frame and saved it. |
 | [ScummVM 2.7.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
+| [secret-tool 0.20.5-3 (Debian 12)](../tests/compat/linux_secrets_guest.py) | Linux · LXE | ✓ | ✓ | In an anyOS 0.6.7900 VM, 8 of 21 keyring checks failed across three cold starts. With kernel 0.6.7901, all 21 passed. In a separate run, `/bin/sh` and `/bin/dash` stored distinct test values for the same account and server. Each read its own value after reboot and cleared an entry ([#2258](https://github.com/brianmayclone/anyos/issues/2258)). |
 | [Shotcut 22.12.21](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Put a picture on the timeline, saved the project and exported it as MP4. |
 | [Slack](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ? | Installed and started from a standard account. Sign-in page verified. Account access untested. |
 | [SolveSpace 3.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew a rectangle, made a solid from it and saved the sketch, without a graphics card. |

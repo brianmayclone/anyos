@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- The kernel records the connecting process and user before sending the first TCP packet for a Linux IPv4 connection (#2258).
+
 - On x86-64, `dmesg` shows how often each processor wakes from idle, which interrupt was observed first and how long the processor waited. Search for `idle cpu=`.
 
 - In Forger, the map leaves room for campaign tasks and their completion messages. Close the map to read the conversation and choose an answer.
