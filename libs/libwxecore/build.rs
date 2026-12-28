@@ -1136,7 +1136,7 @@ fn build_programs(dir: &std::path::Path) {
         ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),
     ]);
     build_program(dir, "cmd", &[
-        ("kernel32", "GetCommandLineW ExitProcess CreateFileW ReadFile WriteFile CloseHandle GetFileSizeEx SetFilePointer CreateProcessW WaitForSingleObject GetExitCodeProcess GetEnvironmentVariableW SetEnvironmentVariableW GetEnvironmentStringsW FreeEnvironmentStringsW GetCurrentDirectoryW SetCurrentDirectoryW GetFullPathNameW GetFileAttributesW GetLastError GetProcessHeap HeapAlloc HeapFree GetStdHandle MultiByteToWideChar WideCharToMultiByte FindFirstFileW FindNextFileW FindClose DeleteFileW CreateDirectoryW RemoveDirectoryW CopyFileW MoveFileExW GetLocalTime GetTickCount"),
+        ("kernel32", "GetCommandLineW ExitProcess CreateFileW ReadFile WriteFile CloseHandle GetFileSizeEx SetFilePointer CreateProcessW WaitForSingleObject GetExitCodeProcess GetEnvironmentVariableW SetEnvironmentVariableW GetEnvironmentStringsW FreeEnvironmentStringsW GetCurrentDirectoryW SetCurrentDirectoryW GetFullPathNameW GetFileAttributesW GetLastError GetProcessHeap HeapAlloc HeapFree GetStdHandle MultiByteToWideChar WideCharToMultiByte FindFirstFileW FindNextFileW FindClose DeleteFileW CreateDirectoryW RemoveDirectoryW CopyFileW MoveFileExW GetLocalTime GetTickCount Sleep SetConsoleCtrlHandler"),
         ("shell32", "ShellExecuteW"),
     ]);
     build_program(dir, "explorer", &[

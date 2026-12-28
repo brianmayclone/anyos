@@ -411,6 +411,9 @@ with Ctrl+C as before.
 - When the window, tab or pane closes, programs get CTRL_CLOSE_EVENT and up to
   5 seconds.
 
+WXE's own `cmd.exe` stays open. Ctrl+C ends the program that runs in it and what
+is left of the line. In a batch file it asks whether to stop the file.
+
 Unlike on Windows, a handler that has been busy for 5 seconds no longer protects
 its program from the next Ctrl+C. CTRL_LOGOFF_EVENT and CTRL_SHUTDOWN_EVENT are
 not sent.

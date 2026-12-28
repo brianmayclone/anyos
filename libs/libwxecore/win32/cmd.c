@@ -54,10 +54,14 @@ API int CALL CopyFileW(const W *, const W *, int) NAME(CopyFileW);
 API int CALL MoveFileExW(const W *, const W *, U) NAME(MoveFileExW);
 API void CALL GetLocalTime(Clock *) NAME(GetLocalTime);
 API U CALL GetTickCount(void) NAME(GetTickCount);
+API void CALL Sleep(U) NAME(Sleep);
+API int CALL SetConsoleCtrlHandler(int(CALL *)(U), int) NAME(SetConsoleCtrlHandler);
 API H CALL ShellExecuteW(H, const W *, const W *, const W *, const W *, int) NAME(ShellExecuteW);
 
 enum { LINE = 8192, PATH = 1024, ARGUMENTS = 64, NESTED = 16, NOT_RUN = 9009 };
 #define BAD (~0u)
+#define INTERRUPTED 0xC000013Au // the program was ended by Ctrl+C
+enum { ABORTED = 995 };
 enum { ON, LEAVE, QUIT, JUMP }; // what stops the rest of a line
 typedef struct Script {
     W *text;      // the whole file
@@ -324,6 +328,35 @@ static int find(const W *name, W *out) {
 }
 static int ends(const W *s, const W *with) { U a = size(s), b = size(with); return a >= b && is(s + a - b, with); }
 static void run_batch(const W *path, const W *name, const W *tail);
+
+// Ctrl+C ends the program that runs and what is left of the line, but not the
+// command processor. A batch file asks first.
+static volatile int interrupted;
+static int cancelled;
+static int CALL on_event(U event) {
+    if (event > 1) return 0; // the window closes
+    interrupted = 1;
+    return 1;
+}
+// The handler has its own thread, which may be later than what the event ended.
+static void await_interrupt(void) { for (U i = 0; i < 500 && !interrupted; ++i) Sleep(1); }
+static int read_line(W *out);
+static void check_interrupt(void) {
+    if (!interrupted || stop == QUIT) return;
+    W *answer = buffer(); int ends = 1;
+    if (!script) say(L"\r\n");
+    while (script) {
+        interrupted = 0;
+        say(L"\r\nStop the batch file (Y/N)? ");
+        if (!read_line(answer) || interrupted) break;
+        W c = lower(*skip(answer));
+        ends = c != 'n';
+        if (c == 'n' || c == 'y') break;
+    }
+    interrupted = 0;
+    if (ends) stop = QUIT, cancelled = 1;
+    drop(answer);
+}
 static U launch(const W *path, const W *name, const W *tail, int wait, const W *folder, U flags) {
     Startup s = {0}; Started p; W *line = buffer();
     s.size = sizeof s; s.flags = 0x100;
@@ -338,6 +371,7 @@ static U launch(const W *path, const W *name, const W *tail, int wait, const W *
     if (!ok) { U error = GetLastError(); fail(path, L" could not be started."); return level = error ? error : 1; }
     U code = 0;
     if (wait) WaitForSingleObject(p.process, BAD), GetExitCodeProcess(p.process, &code);
+    if (code == INTERRUPTED) await_interrupt();
     CloseHandle(p.thread), CloseHandle(p.process);
     return wait ? level = code : 0;
 }
@@ -394,6 +428,7 @@ static U each(const W *pattern, int folders, U (*act)(const W *, const W *), con
             for (U i = 0; i < base; ++i) full[i] = pattern[i];
             add(full, base, f->name);
             done += act(full, more);
+            check_interrupt();
         } while (!stop && FindNextFileW(h, f));
         FindClose(h);
     }
@@ -451,11 +486,18 @@ static W *read_all(const W *path) {
     CloseHandle(h);
     return text;
 }
+// 0 at the end of the input. Ctrl+C gives an empty line.
 static int read_line(W *out) {
-    char c, *raw = take(LINE); U got, n = 0;
-    while (ReadFile(streams[0], &c, 1, &got, 0) && got && c != '\n')
+    char c, *raw = take(LINE); U got, n = 0; int halted = 0;
+    for (;;) {
+        got = 0;
+        int ok = ReadFile(streams[0], &c, 1, &got, 0);
+        if (!got) { halted = GetLastError() == ABORTED; break; }
+        if (!ok || c == '\n') break;
         if (c != '\r' && n < LINE - 1) raw[n++] = c;
-    int ended = !got && !n;
+    }
+    if (halted) n = 0, await_interrupt();
+    int ended = !got && !n && !halted;
     out[MultiByteToWideChar(65001, 0, raw, (int)n, out, LINE - 1)] = 0;
     drop(raw);
     return !ended;
@@ -977,7 +1019,7 @@ static int unit_of(const W **at, int run, int inside) {
             text[n++] = *p++;
         }
         text[n] = 0;
-        if (run && ok && !stop) command(text, 0);
+        if (run && ok && !stop) command(text, 0), check_interrupt();
         drop(text);
     }
     if (run) close_new(old);
@@ -1016,6 +1058,7 @@ static void direct(const W *text) {
 void CALL mainCRTStartup(void) {
     const W *p = GetCommandLineW(); int quoted = 0, once = 0, stay = 0, strict = 0;
     for (U i = 0; i < 3; ++i) streams[i] = GetStdHandle((U)-10 - i);
+    SetConsoleCtrlHandler(on_event, 1);
     for (; *p && (quoted || !blank(*p)); ++p) if (*p == '"') quoted = !quoted;
     for (p = skip(p); *p == '/' && !once && !stay; p = skip(p)) {
         W c = lower(p[1]);
@@ -1046,13 +1089,15 @@ void CALL mainCRTStartup(void) {
     }
     if (!once) {
         W *text = buffer(), *folder = buffer();
-        while (stop != QUIT) {
-            stop = ON;
+        while (stop != QUIT || cancelled) {
+            stop = ON, cancelled = 0;
             GetCurrentDirectoryW(LINE, folder);
             say(folder), say(L">");
             if (!read_line(text)) break;
+            if (interrupted) say(L"\r\n");
+            interrupted = 0;
             direct(text);
         }
     }
-    ExitProcess(level);
+    ExitProcess(cancelled ? INTERRUPTED : level);
 }
