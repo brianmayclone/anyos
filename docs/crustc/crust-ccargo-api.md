@@ -369,6 +369,22 @@ after `false.then(evaluated)` returned `None`. With `n = 5`,
 reached one. The separate `false.then_some(evaluated())` test again
 confirmed one call and a result of `None`.
 
+### Unsigned conversions with a known target type
+
+On 28 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
+ran the [conversion probes](../../tools/anyrc-hosttests/tests/number_methods.rs)
+through `acargo` with `ccargo` 0.2.0 and `anyrc` 0.1.0 for #2498.
+Array assignments converted `false` and `true` to bytes 0 and 1.
+The function returning `true` ran once. A `u16` field preserved the
+value 255 from a `u8`, and a `u64` variable preserved `u32::MAX`.
+An explicit trait implementation on `u8` returned 13 for input 3.
+A struct's own method returned 4 for input 3. The compiler rejected
+a conversion from `u16` to `u8` during `acargo build`.
+
+The built-in path requires a known target of `u8`, `u16`, `u32` or `u64`.
+It accepts booleans and unsigned integers from the same list that fit
+without narrowing. These probes do not establish general `Into` support.
+
 ### CPUID across crates on x86-64
 
 On 28 December 2026, `acargo run --format elf` in the anyOS 0.6.7900 VM

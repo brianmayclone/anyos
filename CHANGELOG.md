@@ -142,6 +142,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A [host test](docs/mediatek-wlan.md) checks firmware files for MediaTek MT7921, MT7922 and MT7925 Wi-Fi adapters. It does not enable these adapters in anyOS.
 
 - **Rust programs built with `acargo` can print signed 32-bit integers with `itoa` 1.0.19.** The compiler now reserves space for private fields across library boundaries. Previously the program could crash or print empty lines.
+- When the target type is known, `acargo` supports `.into()` from booleans or smaller unsigned integers to `u8`, `u16`, `u32` and `u64`.
 - Rust programs built with `acargo` can use `bool::then` to call a function or closure only when the condition is true.
 - Rust programs built with `acargo` can use `checked_shl` and `checked_shr` on integers up to 64 bits, and `then_some` on booleans. Signed integers up to 64 bits also support `saturating_add_unsigned`, which caps the sum at the signed maximum.
 - Rust programs built with `acargo` can use `isqrt` on integers up to 64 bits. It rounds down. On x86-64, negative inputs terminate the program with SIGILL without calling a Rust panic handler.
