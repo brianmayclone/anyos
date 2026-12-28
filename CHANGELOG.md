@@ -56,6 +56,9 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Surf: websites that change their look with a script work better: style sheets
   can be switched off, and single CSS rules can be changed.
 - **Setups made with older versions of Inno Setup start again**, for example those of Double Commander and PeaZip. They stopped with an "Application Error".
+- **Setups made with older versions of Inno Setup start again**, for example those of Double Commander and PeaZip. They had stopped with an "Application Error".
+- **Two reasons why Windows programs made with Lazarus crashed are gone.** Double Commander and PeaZip still do not open their main window.
+- **qBittorrent and Everything work.** The [list of programs](docs/app-compatibility.md) says what was tried.
 
 ## 0.5.7570 (2026-12-28)
 
