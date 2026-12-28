@@ -108,8 +108,8 @@ def moving_orbit(frame, width):
     return moon - left
 
 
-def metal_motion(guest):
-    guest.enter("mxe run /System/mxe/tests/metal-layer-arm64 animate")
+def metal_motion(guest, mode="animate"):
+    guest.enter(f"mxe run /System/mxe/tests/metal-layer-arm64 {mode}")
     guest.wait(rb"MXE CAMetalLayer ready 480x300", 150)
     for width, height, direction in ((480, 300, 1), (384, 240, -1)):
         size = f"{width}x{height}"
@@ -128,7 +128,16 @@ def metal_motion(guest):
         if frames != 48 or not micros:
             raise RuntimeError(f"invalid CADisplayLink timing at {size}")
         fps = (frames - 1) * 1_000_000 / micros
-        print(f"PASS CADisplayLink {size} {frames} frames, {fps:.2f} FPS, moon x={positions}", flush=True)
+        if mode != "animate":
+            stages = re.search(rb"MXE stages " + size.encode() +
+                               rb" draw_us=(\d+) readback_us=(\d+) display_us=(\d+)", report)
+            if not stages:
+                raise RuntimeError(f"missing stage timings at {size}")
+            draw, copy, display = (int(t) / (frames - 1) / 1000 for t in stages.groups())
+            print(f"{mode} {size} ms/frame draw={draw:.2f} readback={copy:.2f} display={display:.2f}", flush=True)
+            if mode == "cached" and b"MXE orbit reference " + size.encode() + b" matched" not in report:
+                raise RuntimeError(f"missing full-frame comparison at {size}")
+        print(f"PASS CADisplayLink {mode} {size} {frames} frames, {fps:.2f} FPS, moon x={positions}", flush=True)
     guest.wait(rb"MXE CAMetalLayer closed", 40)
     guest.wait(guest.done, 30)
 
@@ -151,6 +160,16 @@ def exercise(guest, args):
         metal_window(guest, args.screenshot)
     if args.metal_motion:
         metal_motion(guest)
+    if args.metal_profile:
+        for mode in ("profile", "cached"):
+            metal_motion(guest, mode)
+    if args.metal_features:
+        out = guest.command("mxe run /System/mxe/tests/metal-features-arm64", 150)
+        for name in (b"MTLIndirectCommandBuffer", b"MTLArgumentEncoder", b"PASS indirect dispatch"):
+            match = re.search(name + rb"[^\r\n]+", out)
+            if not match:
+                raise RuntimeError(f"missing Metal feature probe {name.decode()}")
+            print(match[0].decode(), flush=True)
     if args.metal_events:
         metal_events(guest)
     if args.metal:
@@ -185,6 +204,8 @@ def main():
     cli.add_argument("--metal", action="store_true", help="run both Mach-O Metal tests on a prepared disk")
     cli.add_argument("--metal-window", action="store_true", help="check the CAMetalLayer image on the desktop")
     cli.add_argument("--metal-motion", action="store_true", help="time CADisplayLink across a window resize")
+    cli.add_argument("--metal-profile", action="store_true", help="compare full and cached Orbit drawing")
+    cli.add_argument("--metal-features", action="store_true", help="probe indirect commands and argument buffers")
     cli.add_argument("--metal-events", action="store_true", help="test heap allocations and Metal event ordering")
     cli.add_argument("--screenshot", type=Path, help="save a PNG of the Metal window")
     args = cli.parse_args()

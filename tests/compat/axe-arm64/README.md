@@ -188,3 +188,41 @@ the reader after the writer, and a listener reports completion through
 a shared handle. The test compares 4096 bytes after the two blits.
 The current heap accounts for independent allocations. This test covers
 same-process event handles and whole-command-buffer ordering only.
+
+### Profiling drawing and checking indirect APIs
+
+Use the same image and the same CPU count for both drawing modes.
+
+```sh
+python3 -B tests/compat/mxe_native_arm64.py --metal-profile --metal-features \
+  --kernel "$KERNEL" --image build/arm64/mxe-metal.img --log build/arm64/profile.serial
+```
+
+`--metal-profile` runs the full fragment shader and then a cached version
+of the same scene. At each size the cached version renders the fixed
+background once, blits it to every new drawable and shades just the
+moon's bounding box. This is an optimization for the Orbit sample.
+A scene whose background changes every frame would need another strategy.
+
+Both profiles use the same display link and present the drawable explicitly
+after command completion. The three stage averages are in milliseconds.
+
+* Drawing includes drawable acquisition, encoding, submission and the wait.
+* Readback includes the CAMetalLayer transfer into the IOSurface and the
+  layer contents transaction inside `present`.
+* Display measures the AppKit `display` call. The compositor runs separately.
+
+The total interval also includes run-loop work and timer delays. Each
+average covers the 47 intervals after the first frame at that resolution.
+The application inspects the warm-up image and the final image at each
+size outside the measurement. In cached mode it compares all visible
+BGRA bytes against a full redraw at the same moon position.
+
+`--metal-features` reports the presence of the descriptor classes, selectors
+and pipeline capabilities for indirect command buffers and argument encoders.
+The numeric argument-buffer tier alone does not establish encoder support.
+A separate functional check dispatches four threadgroups through a normal
+indirect buffer at a nonzero offset. It reads a manually encoded address
+and constant from a shader table, verifies 64 results and checks an extra
+guard word. This exercises the MXE buffer layout only. It does not create
+an MTLIndirectCommandBuffer or use an MTLArgumentEncoder.
