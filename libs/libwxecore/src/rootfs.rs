@@ -166,6 +166,7 @@ mswsock.dll
 dbghelp.dll
 dhcpcsvc.dll
 avrt.dll
+msacm32.dll
 avicap32.dll
 ";
 
@@ -400,6 +401,7 @@ const BASE_DLLS: &[&str] = &[
     "dbghelp.dll",
     "dhcpcsvc.dll",
     "avrt.dll",
+    "msacm32.dll",
     "avicap32.dll",
 ];
 
