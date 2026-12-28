@@ -8,6 +8,7 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case paste-windows with --kernel for a guest clipboard round trip.
 Use --case tab-drop with --kernel for a drop inside one tabbed window.
 Use --case sort-input or outline-sort with --kernel for sorting and cell editing.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
@@ -321,7 +322,41 @@ def sort_input(guest, tree=False):
     print(f"PASS guest {case} keyboard selection and cell editing", flush=True)
 
 
-GUEST_CASES = {"outline-sort": lambda guest: sort_input(guest, tree=True),
+def paste_windows(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe paste-windows")
+    guest.wait(b"paste windows ready", 40)
+    time.sleep(.8)
+
+    def focus(dx, steps):
+        for _ in range(steps):
+            guest.send(f"mouse_move {dx} 0")
+            time.sleep(.15)
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        time.sleep(.4)
+
+    focus(-75, 2)
+    guest.key("ctrl-a")
+    guest.key("ctrl-c")
+    time.sleep(.4)
+    focus(75, 4)
+    guest.wait(b"paste windows copied", 15)
+    guest.key("ctrl-v")
+    guest.wait(b"paste windows return", 15)
+    time.sleep(.6)
+    focus(-75, 4)
+    guest.key("ctrl-a")
+    guest.key("ctrl-v")
+    if b"PASS paste-windows" not in guest.wait(guest.done, 20):
+        raise RuntimeError("guest clipboard round trip failed")
+    print("PASS guest cross-window copy and pasteboard return", flush=True)
+
+
+GUEST_CASES = {"paste-windows": paste_windows,
+               "outline-sort": lambda guest: sort_input(guest, tree=True),
                "tab-drop": lambda guest: window_input(guest, same_window=True),
                "sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}

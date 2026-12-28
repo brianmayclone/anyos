@@ -853,6 +853,48 @@ static int editorInput(void) {
     return 0;
 }
 
+// QEMU-only. Exercise the desktop clipboard in both directions without host sharing.
+static int pasteWindows(void) {
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, 260, 160);
+    NSRect screen = NSScreen.mainScreen.frame;
+    NSWindow *source = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    NSWindow *target = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    source.releasedWhenClosed = target.releasedWhenClosed = NO;
+    source.title = @"Copy";
+    target.title = @"Paste";
+    [source setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 280, NSMidY(screen) + 108)];
+    [target setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) + 20, NSMidY(screen) + 108)];
+    NSTextView *left = [[NSTextView alloc] initWithFrame:frame];
+    NSTextView *right = [[NSTextView alloc] initWithFrame:frame];
+    NSString *sample = @"Björk 🎹";
+    left.string = sample;
+    [source.contentView addSubview:left];
+    [target.contentView addSubview:right];
+    [target makeKeyAndOrderFront:nil];
+    [source makeKeyAndOrderFront:nil];
+    [target display];
+    [source display];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    if (!awaitInput("paste windows ready", ^BOOL{
+        return target.keyWindow && [[board stringForType:NSPasteboardTypeString] isEqual:sample];
+    })) return 213;
+    if (!waitForText(right, sample, "paste windows copied")) return 214;
+    if (![left.string isEqual:sample] || source.keyWindow) return 215;
+    [target close];
+    [board clearContents];
+    NSString *replacement = @"München";
+    if (![board setString:replacement forType:NSPasteboardTypeString]) return 216;
+    if (!waitForText(left, replacement, "paste windows return")) return 217;
+    if (!source.keyWindow || target.visible) return 218;
+    [board clearContents];
+    [source close];
+    return 0;
+}
+
 static int textUndo(BOOL interactive) {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 540, 190)
@@ -1019,6 +1061,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "sort-input")) result = sortInput(NO);
         if (!strcmp(argv[1], "outline-sort")) result = sortInput(YES);
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
+        if (!strcmp(argv[1], "paste-windows")) result = pasteWindows();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
         if (!strcmp(argv[1], "menu-keys")) result = textUndo(YES);
