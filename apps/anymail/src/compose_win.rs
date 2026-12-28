@@ -52,8 +52,8 @@ struct State {
     draft_uid: Option<u32>,
     /// Content changed since the last save.
     dirty: bool,
-    /// Window is closing after a successful send; skip the draft save.
-    done: bool,
+    /// Formatting and draft timers owned by this window.
+    timers: Option<[u32; 2]>,
     /// Selected signature: 0 = none, n = n-th signature of the account.
     sig_choice: usize,
     receipt: bool,
@@ -87,6 +87,16 @@ struct Ui {
 }
 
 type Shared = Rc<RefCell<State>>;
+
+/// Direct destruction bypasses the window close callback. Stop both
+/// periodic callbacks before removing any of the controls they use.
+fn close_compose(ui: &Ui, state: &Shared) {
+    let Some(timers) = state.borrow_mut().timers.take() else { return };
+    for timer in timers {
+        anyui::kill_timer(timer);
+    }
+    ui.win.destroy();
+}
 
 fn field_text(c: &anyui::Control) -> String {
     let mut buf = [0u8; 8192];
@@ -437,8 +447,7 @@ fn local_send_dialog(ui: &Ui, state: &Shared) {
     yes.on_click(move |_| {
         w.destroy();
         save_draft(&ui, &state, false);
-        state.borrow_mut().done = true;
-        ui.win.destroy();
+        close_compose(&ui, &state);
     });
     win.on_close(|_| {});
 }
@@ -603,8 +612,7 @@ fn send_checked(ui: &Ui, state: &Shared, when: Option<i64>, attach_confirmed: bo
             return;
         }
         delete_draft(state);
-        state.borrow_mut().done = true;
-        ui.win.destroy();
+        close_compose(ui, state);
         return;
     }
 
@@ -626,8 +634,7 @@ fn send_checked(ui: &Ui, state: &Shared, when: Option<i64>, attach_confirmed: bo
         return;
     };
     delete_draft(state);
-    state.borrow_mut().done = true;
-    ui.win.destroy();
+    close_compose(ui, state);
     if when.is_some() {
         set_status(&format!("{} {}", t("Message scheduled for"), outbox::when_text(at)));
     } else {
@@ -1367,7 +1374,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         references,
         draft_uid,
         dirty: false,
-        done: false,
+        timers: None,
         sig_choice,
         receipt: false,
         plain_only: false,
@@ -1501,23 +1508,14 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             }
         })
     };
-    {
-        let state = state.clone();
-        // The default close removes the fields before the callback runs.
-        win.on_close_request(move |_| {
-            anyui::kill_timer(ui_timer);
-            anyui::kill_timer(autosave_timer);
-            let (dirty, done) = {
-                let st = state.borrow();
-                (st.dirty, st.done)
-            };
-            // Keep unsent work as a draft instead of losing it.
-            if dirty && !done && !is_empty_compose(&ui, &state) {
-                save_draft(&ui, &state, true);
-            }
-            ui.win.destroy();
-        });
-    }
+    state.borrow_mut().timers = Some([ui_timer, autosave_timer]);
+    // The default close removes the fields before the callback runs.
+    win.on_close_request(move |_| {
+        if state.borrow().dirty && !is_empty_compose(&ui, &state) {
+            save_draft(&ui, &state, true);
+        }
+        close_compose(&ui, &state);
+    });
 
     if field_text(&ui.to).trim().is_empty() {
         ui.to.focus();
