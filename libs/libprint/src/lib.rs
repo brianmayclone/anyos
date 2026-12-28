@@ -20,29 +20,51 @@ const MOST_EDGE: usize = 2400;
 /// Shows the dialog and returns at once. `make` gets the choice of the user and
 /// gives the PDF file, or nothing if there is no page to print.
 pub fn print(owner: Option<&Window>, title: &str, make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static) {
+    print_with_completion(owner, title, make, || {});
+}
+
+/// Like [`print`], with one notification when the dialog and local work are
+/// over. Cancellation, owner loss and errors also finish the request. The
+/// callback can run synchronously. A queued job may still be printing.
+pub fn print_with_completion(
+    owner: Option<&Window>,
+    title: &str,
+    make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static,
+    done: impl FnOnce() + 'static,
+) {
     let name = String::from(title);
     PrintDialog::show(owner, title, PrintOptions::default(), move |choice| {
-        let Some((target, options)) = choice else { return };
-        let path = match target {
-            PrintTarget::Printer => None,
-            PrintTarget::Pdf => {
-                let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
-                match FileDialog::save_file(&format!("{stem}.pdf")) {
-                    Some(path) => Some(path),
-                    None => return,
-                }
-            }
-        };
-        let Some(file) = make(&options) else {
-            return complain("There is no page to print, or there are too many. Choose other pages.");
-        };
-        match path {
-            Some(path) if fs::write_bytes(&path, &file).is_err() => complain("Could not save the file"),
-            Some(_) => {}
-            None => submit(file, options.copies),
-        }
+        handle_choice(&name, choice, make);
+        done();
     });
 }
+
+fn handle_choice(
+    name: &str,
+    choice: Option<(PrintTarget, PrintOptions)>,
+    make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>>,
+) {
+    let Some((target, options)) = choice else { return };
+    let path = match target {
+        PrintTarget::Printer => None,
+        PrintTarget::Pdf => {
+            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+            match FileDialog::save_file(&format!("{stem}.pdf")) {
+                Some(path) => Some(path),
+                None => return,
+            }
+        }
+    };
+    let Some(file) = make(&options) else {
+        return complain("There is no page to print, or there are too many. Choose other pages.");
+    };
+    match path {
+        Some(path) if fs::write_bytes(&path, &file).is_err() => complain("Could not save the file"),
+        Some(_) => {}
+        None => submit(file, options.copies),
+    }
+}
+
 fn complain(text: &'static str) {
     MessageBox::show(MessageBoxType::Alert, t(text), None);
 }
