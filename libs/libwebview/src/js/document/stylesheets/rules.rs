@@ -1,5 +1,6 @@
 //! Inline CSSOM. Preserve the style element's text nodes and keep edited
 //! rules on its sheet until the owner text is replaced.
+mod parents;
 mod single;
 use super::{element, get_bridge, native_fn, JsValue, Property, Vm};
 use crate::js::lists;
@@ -161,7 +162,6 @@ fn keyframe(text: &str) -> JsValue {
         let mut put = |name: &str, value: JsValue| {
             object.properties.insert(name.into(), Property::readonly(value));
         };
-        put("parentRule", JsValue::Null);
         put("type", JsValue::Number(8.0));
         put("keyText", JsValue::String(match key.trim() {
             "from" => "0%",
@@ -169,6 +169,7 @@ fn keyframe(text: &str) -> JsValue {
             key => key,
         }.into()));
         single::install(&mut object, text);
+        parents::install(&mut object);
     }
     value
 }
@@ -181,7 +182,6 @@ fn rule(text: &str) -> JsValue {
         object.properties.insert(name.into(), Property::readonly(value));
     };
     let string = |text: &str| JsValue::String(text.into());
-    put("parentRule", JsValue::Null);
     let (prelude, body) = text.split_once('{').unwrap_or((text, ""));
     let (prelude, body) = (prelude.trim(), body.trim_end().strip_suffix('}').unwrap_or(body));
     let keyword = prelude.strip_prefix('@').map(|rest| {
@@ -212,6 +212,7 @@ fn rule(text: &str) -> JsValue {
     if kind == 1 {
         single::install_selector(&mut object, prelude);
     }
+    parents::install(&mut object);
     object.properties.insert("cssText".into(), Property::accessor(
         Some(native_fn("get cssText", |vm, _| JsValue::String(text_of_rule(&vm.current_this).into()))), None,
     ));
@@ -240,10 +241,10 @@ fn rule(text: &str) -> JsValue {
 }
 
 fn item(vm: &mut Vm, index: usize) -> JsValue {
-    match vm.current_this.get_property("\0items") {
-        JsValue::Array(a) => a.borrow().get(index),
-        _ => JsValue::Undefined,
-    }
+    let JsValue::Array(items) = vm.current_this.get_property("\0items") else { return JsValue::Undefined };
+    let rule = items.borrow().get(index);
+    parents::hand_out(&vm.current_this, &rule);
+    rule
 }
 
 fn list(vm: &mut Vm) -> JsValue {
@@ -286,6 +287,7 @@ fn parse(sheet: &JsValue, source: String) -> JsValue {
         .map(rule)
         .collect();
     let result = rule_list(items);
+    parents::own(&result, sheet);
     sheet.set_hidden_property("\0source".into(), JsValue::String(source.into()));
     sheet.set_hidden_property("\0rules".into(), result.clone());
     result
@@ -383,6 +385,8 @@ fn delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if pos >= a.borrow().len() {
         return fail(vm, "IndexSizeError");
     }
+    let removed = a.borrow().get(pos);
+    parents::remove(&removed);
     a.borrow_mut().remove_and_shift(pos);
     changed(vm);
     JsValue::Undefined
