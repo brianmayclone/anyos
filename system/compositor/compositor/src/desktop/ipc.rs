@@ -741,6 +741,11 @@ impl Desktop {
                 self.take_clipboard(cmd[1], cmd[2] as usize, cmd[3]);
                 self.has_read(cmd[1], cmd[4])
             }
+            proto::CMD_CLIPBOARD_SEQUENCE => {
+                let (tid, request) = (cmd[1], cmd[2]);
+                let target = self.get_ipc_target_for_tid(tid);
+                Some((target, [proto::RESP_CLIPBOARD_SEQUENCE, self.clipboard_sequence, request, 0, tid]))
+            }
             proto::CMD_GET_CLIPBOARD => {
                 // cmd[1] is ignored (legacy: was app-created shm_id, now unused)
                 let _legacy_shm = cmd[1];

@@ -1802,7 +1802,17 @@ fn clipboard_set_bytes(data: &[u8])         // Copy raw bytes to clipboard
 fn clipboard_get(buf: &mut [u8]) -> u32     // Read clipboard; returns bytes read (0 if empty)
 fn clipboard_set_secret(text: &[u8])        // Copy a password: clipboard histories leave it out
 fn clipboard_get_marked(buf: &mut [u8]) -> (u32, bool) // Like clipboard_get, and whether the text must not be kept
+fn clipboard_sequence() -> Option<u32>
+fn clipboard_set_uri_list(data: &[u8]) -> bool
+fn clipboard_uri_list() -> Option<Vec<u8>>
 ```
+
+File lists use format 1. Use `libdesktop::uri_list` to encode absolute local
+paths with percent escapes and CRLF line endings. The entire list must fit
+in 65,536 bytes. The setter reports submission only. The getter returns
+`None` for text, confidential text, an empty clipboard or an unavailable API.
+The sequence changes even when the new content is identical. A missing
+sequence cannot establish ownership of an earlier local operation.
 
 Example:
 

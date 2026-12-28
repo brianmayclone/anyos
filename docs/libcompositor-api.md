@@ -233,6 +233,12 @@ Read the current clipboard contents. Returns the actual byte count written to `o
 | out_format | `*mut u32` | Receives the clipboard format (0 = text/plain, 1 = text/uri-list, 3 = text/plain that must not be kept, such as a password) |
 | **Returns** | `u32` | Actual byte count (0 if empty) |
 
+### `clipboard_sequence(channel_id, sub_id) -> u32`
+
+Optional entry 34. Check `num_exports >= 34` before calling it. This reads
+the desktop clipboard change counter without requesting clipboard data.
+Zero means the sequence is unavailable, including on timeout.
+
 ### `get_window_position(channel_id, sub_id, window_id, out_x, out_y) -> u32`
 
 Get a window's content area screen position. Returns 1 on success, 0 on failure/timeout.

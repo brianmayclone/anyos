@@ -494,6 +494,9 @@ struct AnyuiLib {
     clipboard_get: extern "C" fn(*mut u8, u32) -> u32,
     clipboard_set_html: extern "C" fn(*const u8, u32),
     clipboard_get_html: extern "C" fn(*mut u8, u32) -> u32,
+    clipboard_sequence: Option<extern "C" fn() -> u32>,
+    clipboard_set_uri_list: Option<extern "C" fn(*const u8, u32) -> u32>,
+    clipboard_get_uri_list: Option<extern "C" fn(*mut u8, u32) -> u32>,
     clipboard_set_secret: extern "C" fn(*const u8, u32),
     clipboard_get_marked: extern "C" fn(*mut u8, u32, *mut u32) -> u32,
     // Size/Position query
@@ -960,6 +963,9 @@ pub fn init() -> bool {
             clipboard_get: resolve(&handle, "anyui_clipboard_get"),
             clipboard_set_html: resolve(&handle, "anyui_clipboard_set_html"),
             clipboard_get_html: resolve(&handle, "anyui_clipboard_get_html"),
+            clipboard_sequence: resolve_optional(&handle, "anyui_clipboard_sequence"),
+            clipboard_set_uri_list: resolve_optional(&handle, "anyui_clipboard_set_uri_list"),
+            clipboard_get_uri_list: resolve_optional(&handle, "anyui_clipboard_get_uri_list"),
             clipboard_set_secret: resolve(&handle, "anyui_clipboard_set_secret"),
             clipboard_get_marked: resolve(&handle, "anyui_clipboard_get_marked"),
             // Size/Position query
@@ -2376,6 +2382,28 @@ pub fn get_modifiers() -> u32 {
 // ══════════════════════════════════════════════════════════════════════
 //  Clipboard API
 // ══════════════════════════════════════════════════════════════════════
+
+/// The current desktop clipboard generation. None on timeout or older systems.
+pub fn clipboard_sequence() -> Option<u32> {
+    let value = lib().clipboard_sequence?();
+    (value != 0).then_some(value)
+}
+
+/// Send a complete URI list. A true result means submitted, not acknowledged.
+pub fn clipboard_set_uri_list(data: &[u8]) -> bool {
+    let Some(set) = lib().clipboard_set_uri_list else { return false };
+    !data.is_empty() && data.len() <= 65536 && set(data.as_ptr(), data.len() as u32) != 0
+}
+
+/// Read only format 1, using the full clipboard capacity to avoid partial paths.
+pub fn clipboard_uri_list() -> Option<alloc::vec::Vec<u8>> {
+    let get = lib().clipboard_get_uri_list?;
+    let mut buf = alloc::vec![0; 65536];
+    let len = get(buf.as_mut_ptr(), buf.len() as u32) as usize;
+    if len == 0 || len > buf.len() { return None; }
+    buf.truncate(len);
+    Some(buf)
+}
 
 /// Copy text to the system clipboard.
 pub fn clipboard_set(text: &str) {

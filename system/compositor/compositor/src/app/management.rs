@@ -460,7 +460,11 @@ pub(crate) fn management_loop(
         if session_due && profile.as_mut().is_none_or(|t| t.try_join().is_some()) {
             session_due = false;
             profile = None;
+            acquire_lock();
             process::publish_desktop_session(true);
+            // The desktop session starts with sequence one, even before the first copy.
+            unsafe { desktop_ref() }.clipboard_sequence = 1;
+            release_lock();
             // The scheduler inherits the logged-in identity and stops at logout.
             #[cfg(target_arch = "x86_64")]
             {

@@ -24,6 +24,7 @@ const CMD_SET_WALLPAPER: u32 = 0x100F;
 const CMD_CREATE_VRAM_WINDOW: u32 = 0x1010;
 const CMD_SET_CLIPBOARD: u32 = 0x1011;
 const CMD_GET_CLIPBOARD: u32 = 0x1012;
+const CMD_CLIPBOARD_SEQUENCE: u32 = 0x104B;
 const CMD_GET_WINDOW_POS: u32 = 0x1013;
 const CMD_MINIMIZE_WINDOW: u32 = 0x1015;
 const CMD_SHOW_NOTIFICATION: u32 = 0x1020;
@@ -40,10 +41,11 @@ const RESP_WINDOW_POS: u32 = 0x2006;
 const RESP_STATUS_ICON: u32 = 0x2007;
 const RESP_NOTIFICATION_COPIED: u32 = 0x2008;
 const RESP_CLIPBOARD_DATA: u32 = 0x2010;
+const RESP_CLIPBOARD_SEQUENCE: u32 = 0x2011;
 const RESP_FULLSCREEN_ENTERED: u32 = 0x2020;
 const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
 
-const NUM_EXPORTS: u32 = 33;
+const NUM_EXPORTS: u32 = 34;
 const PENDING_EVENT_CAP: usize = 64;
 
 static mut PENDING_EVENTS: [[u32; 5]; PENDING_EVENT_CAP] = [[0; 5]; PENDING_EVENT_CAP];
@@ -353,6 +355,7 @@ pub struct LibcompositorExports {
     /// icon stays sharp on scaled displays.
     pub add_sized_status_icon:
         extern "C" fn(channel_id: u32, icon_id: u32, pixels: *const u32, side: u32) -> u32,
+    pub clipboard_sequence: extern "C" fn(channel_id: u32, sub_id: u32) -> u32,
 }
 
 #[link_section = ".exports"]
@@ -396,6 +399,7 @@ pub static LIBCOMPOSITOR_EXPORTS: LibcompositorExports = LibcompositorExports {
     set_clipboard_html: export_set_clipboard_html,
     get_clipboard_html: export_get_clipboard_html,
     add_sized_status_icon: export_add_sized_status_icon,
+    clipboard_sequence: export_clipboard_sequence,
 };
 
 // ── Export Implementations ───────────────────────────────────────────────────
@@ -896,6 +900,26 @@ extern "C" fn export_set_clipboard(channel_id: u32, data_ptr: *const u8, data_le
 
 extern "C" fn export_set_clipboard_html(channel_id: u32, data_ptr: *const u8, data_len: u32) {
     clipboard_send(channel_id, data_ptr, data_len, CLIP_FORMAT_HTML, CLIP_MAX_HTML);
+}
+
+/// Do not accept a late reply from an earlier request after a timeout.
+extern "C" fn export_clipboard_sequence(channel_id: u32, sub_id: u32) -> u32 {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let request = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tid = syscall::get_tid();
+    syscall::evt_chan_emit(channel_id, &[CMD_CLIPBOARD_SEQUENCE, tid, request, 0, 0]);
+    let start = syscall::uptime_ms();
+    let mut reply = [0; 5];
+    while within(start, 250) {
+        while poll_response(sub_id, &mut reply) {
+            if reply[0] == RESP_CLIPBOARD_SEQUENCE && reply[2] == request && reply[4] == tid {
+                return reply[1];
+            }
+        }
+        pause(sub_id);
+    }
+    0
 }
 
 /// Fetch clipboard item `want` (0 = text, 2 = HTML companion).
