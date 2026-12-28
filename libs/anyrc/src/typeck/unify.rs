@@ -486,7 +486,10 @@ impl<'a> TypeChecker<'a> {
         span: Span,
     ) {
         if self.infer_var_accepts(var, &concrete_ty) {
-            self.substitutions.insert(var, concrete_ty);
+            self.substitutions.insert(var, concrete_ty.clone());
+            if let Some(signature) = self.expected_fns.remove(&var) {
+                self.meet_expectation(signature, &concrete_ty, span);
+            }
             return;
         }
 

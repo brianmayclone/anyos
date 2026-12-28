@@ -66,6 +66,7 @@ impl<'a> TypeChecker<'a> {
                 HirGenericParam::Lifetime(_, _, _) => {}
             }
         }
+        self.note_function_bounds(params);
         (
             old_generics,
             old_const_generics,
@@ -82,6 +83,15 @@ impl<'a> TypeChecker<'a> {
         old_bounds: HashMap<u32, Vec<DefId>>,
         old_assoc_bindings: HashMap<(u32, DefId, Symbol), TyKind>,
     ) {
+        let gone: Vec<u32> = self
+            .current_fn_bounds
+            .keys()
+            .copied()
+            .filter(|index| !old_generics.values().any(|known| known == index))
+            .collect();
+        for index in gone {
+            self.current_fn_bounds.remove(&index);
+        }
         self.current_generic_params = old_generics;
         self.current_const_generic_params = old_const_generics;
         self.current_generic_bounds = old_bounds;

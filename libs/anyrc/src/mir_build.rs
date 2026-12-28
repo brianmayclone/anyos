@@ -1,3 +1,4 @@
+mod closures;
 mod compare;
 mod instance;
 mod patterns;
@@ -28,8 +29,8 @@ pub struct MirBuilder<'a> {
     var_map: HashMap<DefId, Local>,
 
     /// Captured outer locals visible while lowering a closure body.
-    capture_env: HashMap<DefId, TyKind>,
-    capture_name_env: HashMap<Symbol, TyKind>,
+    /// Variables of the function around the closure that is lowered now
+    captured: closures::Captured,
 
     /// Stack of (loop_header, loop_exit) block ids for break/continue
     loop_stack: Vec<(BlockId, BlockId)>,
@@ -41,7 +42,6 @@ pub struct MirBuilder<'a> {
     closure_counter: u32,
 
     /// Map from closure DefId to its symbol name
-    closure_symbols: HashMap<DefId, Symbol>,
 
     /// Canonical function symbols for real HIR function definitions.
     fn_symbols: HashMap<DefId, Symbol>,
@@ -372,12 +372,10 @@ impl<'a> MirBuilder<'a> {
             locals: Vec::new(),
             current_block: BlockId(0),
             var_map: HashMap::new(),
-            capture_env: HashMap::new(),
-            capture_name_env: HashMap::new(),
+            captured: HashMap::new(),
             loop_stack: Vec::new(),
             extra_bodies: Vec::new(),
             closure_counter: 0,
-            closure_symbols: HashMap::new(),
             fn_symbols: fn_symbols.clone(),
             substs,
             symbol,
@@ -416,6 +414,9 @@ impl<'a> MirBuilder<'a> {
                 if let Some(&def_id) = resolve.resolutions.get(hir_id) {
                     builder.var_map.insert(def_id, local);
                 }
+            } else {
+                let ty = builder.locals[local.0].ty.clone();
+                builder.bind_names(&param.pat, Place::local(local), &ty, param.span);
             }
         }
 
@@ -1277,6 +1278,9 @@ impl<'a> MirBuilder<'a> {
                 // Tuple/unit struct constructor call: PhysAddr(val), Reverse(v),
                 // PhantomData(). Use the checked result type instead of the
                 // spelling of the callee so imports and aliases lower the same.
+                if let Some(value) = self.lower_value_call(expr, callee, args) {
+                    return value;
+                }
                 if matches!(&callee.kind, HirExprKind::Path(_))
                     || matches!(&callee.kind, HirExprKind::QualifiedPath(_))
                 {
@@ -1312,8 +1316,6 @@ impl<'a> MirBuilder<'a> {
                 let func_op = if let HirExprKind::Path(path) = &callee.kind {
                     if self.resolve_path_to_local(path, callee.id).is_some() {
                         self.lower_expr(callee)
-                    } else if let Some(op) = self.lower_captured_path(path, callee) {
-                        op
                     } else if let Some(sym) = self.known_path_call_symbol(path) {
                         Operand::Constant(Constant {
                             ty: self.get_expr_ty(callee),
@@ -1347,9 +1349,7 @@ impl<'a> MirBuilder<'a> {
                         self.lower_expr(callee)
                     }
                 } else if let HirExprKind::QualifiedPath(qpath) = &callee.kind {
-                    if let Some(op) = self.lower_captured_path(&qpath.path, callee) {
-                        op
-                    } else if let Some(sym) = self.qualified_primitive_call_symbol(qpath) {
+                    if let Some(sym) = self.qualified_primitive_call_symbol(qpath) {
                         Operand::Constant(Constant {
                             ty: self.get_expr_ty(callee),
                             value: ConstValue::FnItem(sym),
@@ -2544,145 +2544,7 @@ impl<'a> MirBuilder<'a> {
             }
 
             // Catch-all for unhandled cases
-            HirExprKind::Closure(params, ret_ty, body, _) => {
-                // Look up the closure's synthetic DefId from typeck
-                let closure_def_id = self.typeck.closure_defs.get(&expr.id).copied();
-
-                // Generate unique closure function name
-                let closure_name_str = format!(
-                    "{}::__closure_{}",
-                    self.interner.resolve(self.symbol),
-                    self.closure_counter
-                );
-                self.closure_counter += 1;
-                let closure_sym = self.interner.intern(&closure_name_str);
-
-                // Get the function signature from typeck
-                let (param_tys, ret_type) = if let Some(def_id) = closure_def_id {
-                    self.typeck
-                        .fn_sigs
-                        .get(&def_id)
-                        .map(|(params, ret)| {
-                            let params = params.iter().map(|ty| subst_ty(ty, self.substs));
-                            (params.collect(), subst_ty(ret, self.substs))
-                        })
-                        .unwrap_or_else(|| (vec![], TyKind::Unit))
-                } else {
-                    (vec![], TyKind::Unit)
-                };
-
-                // Build a separate MirBody for the closure
-                let mut closure_blocks: Vec<BasicBlock> = Vec::new();
-                let mut closure_locals: Vec<LocalDecl> = Vec::new();
-
-                // _0 = return place
-                closure_locals.push(LocalDecl {
-                    ty: ret_type,
-                    mutability: Mutability::Immutable,
-                    name: None,
-                    span: Span::dummy(),
-                });
-
-                // Save current builder state
-                let saved_blocks = core::mem::take(&mut self.blocks);
-                let saved_locals = core::mem::take(&mut self.locals);
-                let saved_current_block = self.current_block;
-                let saved_var_map = core::mem::take(&mut self.var_map);
-                let saved_capture_env = core::mem::take(&mut self.capture_env);
-                let saved_capture_name_env = core::mem::take(&mut self.capture_name_env);
-                let mut closure_capture_env = saved_capture_env.clone();
-                let mut closure_capture_name_env = saved_capture_name_env.clone();
-                for (def_id, local) in &saved_var_map {
-                    if let Some(decl) = saved_locals.get(local.0) {
-                        closure_capture_env.insert(*def_id, decl.ty.clone());
-                        if let Some(name) = decl.name {
-                            closure_capture_name_env.insert(name, decl.ty.clone());
-                        }
-                    }
-                }
-                for decl in &saved_locals {
-                    if let Some(name) = decl.name {
-                        closure_capture_name_env.insert(name, decl.ty.clone());
-                    }
-                }
-
-                self.blocks = Vec::new();
-                self.locals = Vec::new();
-                self.capture_env = closure_capture_env;
-                self.capture_name_env = closure_capture_name_env;
-                let entry_block = self.push_block();
-                self.current_block = entry_block;
-
-                // _0 = return place
-                let ret_ty_resolved = if let Some(def_id) = closure_def_id {
-                    self.typeck
-                        .fn_sigs
-                        .get(&def_id)
-                        .map(|(_, ret)| subst_ty(ret, self.substs))
-                        .unwrap_or(TyKind::Unit)
-                } else {
-                    TyKind::Unit
-                };
-                self.alloc_local(ret_ty_resolved, None, Span::dummy());
-
-                // Params
-                let arg_count = params.len();
-                for (i, param) in params.iter().enumerate() {
-                    let ty = param_tys.get(i).cloned().unwrap_or(TyKind::Int(IntTy::I32));
-                    let name = match &param.pat {
-                        HirPattern::Ident(_, sym, _, _, _) => Some(*sym),
-                        _ => None,
-                    };
-                    let local = self.alloc_local(ty, name, param.span);
-                    if let HirPattern::Ident(hir_id, _, _, _, _) = &param.pat {
-                        if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                            self.var_map.insert(def_id, local);
-                        }
-                    }
-                }
-
-                // Lower the closure body
-                let result = self.lower_expr(body);
-                let ret_place = Place::local(Local(0));
-                self.emit_assign(ret_place, Rvalue::Use(result), expr.span);
-                self.terminate(Terminator::Return);
-
-                // Extract the built closure body
-                closure_blocks = core::mem::take(&mut self.blocks);
-                closure_locals = core::mem::take(&mut self.locals);
-
-                // Restore builder state
-                self.blocks = saved_blocks;
-                self.locals = saved_locals;
-                self.current_block = saved_current_block;
-                self.var_map = saved_var_map;
-                self.capture_env = saved_capture_env;
-                self.capture_name_env = saved_capture_name_env;
-
-                let closure_body = MirBody {
-                    basic_blocks: closure_blocks,
-                    locals: closure_locals,
-                    arg_count,
-                    name: closure_sym,
-                    span: expr.span,
-                    no_mangle: false,
-                };
-                self.extra_bodies.push(closure_body);
-                if let Some(def_id) = closure_def_id {
-                    self.closure_symbols.insert(def_id, closure_sym);
-                }
-
-                // Return a FnItem constant pointing to the closure function
-                let fn_ty = if let Some(def_id) = closure_def_id {
-                    TyKind::FnDef(def_id, vec![])
-                } else {
-                    TyKind::Unit
-                };
-                Operand::Constant(Constant {
-                    ty: fn_ty,
-                    value: ConstValue::FnItem(closure_sym),
-                })
-            }
+            HirExprKind::Closure(params, _, body, is_move) => self.lower_closure(expr, params, body, *is_move),
 
             HirExprKind::For(pat, iter, body, _label) => {
                 // Desugar `for pat in start..end { body }` to:
@@ -3215,7 +3077,9 @@ impl<'a> MirBuilder<'a> {
                         };
                     }
                 }
-                if let Some(local) = self.resolve_path_to_local(path, expr.id) {
+                if let Some(place) = self.variable(expr.id) {
+                    place
+                } else if let Some(local) = self.resolve_path_to_local(path, expr.id) {
                     Place::local(local)
                 } else {
                     // Fallback: create a temp
@@ -3311,26 +3175,18 @@ impl<'a> MirBuilder<'a> {
             return op;
         }
 
+        if let Some(place) = self.variable(expr.id).filter(|place| !place.projections.is_empty()) {
+            return Operand::Copy(place);
+        }
+
         // Check if it resolves to a local variable
         if let Some(local) = self.resolve_path_to_local(path, expr.id) {
             let ty = self.get_expr_ty(expr);
-            // If the local holds a FnDef (e.g., a closure), return the FnItem constant
-            // so that codegen can emit a direct call.
-            if let TyKind::FnDef(def_id, _) = &ty {
-                if let Some(&sym) = self.closure_symbols.get(def_id) {
-                    return Operand::Constant(Constant {
-                        ty: ty.clone(),
-                        value: ConstValue::FnItem(sym),
-                    });
-                }
-            }
             if self.is_copy_type(&ty) {
                 Operand::Copy(Place::local(local))
             } else {
                 Operand::Move(Place::local(local))
             }
-        } else if let Some(op) = self.lower_captured_path(path, expr) {
-            op
         } else {
             let ty = self.get_expr_ty(expr);
             match &ty {
@@ -3513,26 +3369,6 @@ impl<'a> MirBuilder<'a> {
                     value: ConstValue::Unit,
                 }),
             }
-        }
-    }
-
-    fn lower_captured_path(&mut self, path: &HirPath, expr: &HirExpr) -> Option<Operand> {
-        let name = path.segments.last().map(|segment| segment.ident);
-        let ty = self
-            .resolve
-            .resolutions
-            .get(&expr.id)
-            .and_then(|def_id| self.capture_env.get(def_id))
-            .cloned()
-            .or_else(|| name.and_then(|name| self.capture_name_env.get(&name).cloned()))?;
-        let local = self.alloc_local(ty.clone(), name, expr.span);
-        if let Some(def_id) = self.resolve.resolutions.get(&expr.id).copied() {
-            self.var_map.insert(def_id, local);
-        }
-        if self.is_copy_type(&ty) {
-            Some(Operand::Copy(Place::local(local)))
-        } else {
-            Some(Operand::Move(Place::local(local)))
         }
     }
 

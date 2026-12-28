@@ -469,6 +469,11 @@ impl<'a> TypeChecker<'a> {
                     .map(|t| self.hir_ty_to_ty(t))
                     .unwrap_or(TyKind::Unit);
                 self.fn_sigs.insert(f.def_id, (params, ret));
+                if !self.current_fn_bounds.is_empty() {
+                    let bounds = self.current_fn_bounds.iter().map(|(index, bound)| (*index, bound.clone()));
+                    let bounds = bounds.collect();
+                    self.fn_bounds.insert(f.def_id, bounds);
+                }
                 self.pop_generic_scope(
                     old_generics,
                     old_const_generics,

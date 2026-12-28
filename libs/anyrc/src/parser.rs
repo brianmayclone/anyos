@@ -3052,9 +3052,13 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect_exact(&TokenKind::RParen);
-        if self.eat_exact(&TokenKind::Arrow) {
-            args.push(GenericArg::Type(self.parse_ty()));
-        }
+        // The result is always the last one, also if it is nothing.
+        let result = if self.eat_exact(&TokenKind::Arrow) {
+            self.parse_ty()
+        } else {
+            Ty::Tuple(Vec::new(), self.span_from(start))
+        };
+        args.push(GenericArg::Type(result));
         GenericArgs {
             args,
             span: self.span_from(start),

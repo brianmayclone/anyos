@@ -10,6 +10,7 @@ use crate::resolve::ResolveResult;
 use anyos_std::collections::{HashMap, HashSet};
 use core::cell::RefCell;
 
+mod callables;
 mod slice_methods;
 mod assoc_calls;
 mod collect;
@@ -239,6 +240,12 @@ pub struct TypeChecker<'a> {
     generic_fn_defs: HashMap<DefId, usize>,
     /// Generic function param slots. Function params inside generic impls do
     /// not necessarily start at Param(0), so keep their real indices.
+    /// `F: Fn(A) -> B` of the function being checked, by number of the parameter
+    current_fn_bounds: HashMap<u32, callables::Signature>,
+    /// The same of every function that has such parameters
+    fn_bounds: HashMap<DefId, Vec<(u32, callables::Signature)>>,
+    /// Types that are still open, but have to be such a function
+    expected_fns: HashMap<InferVar, callables::Signature>,
     generic_fn_param_indices: HashMap<DefId, Vec<u32>>,
     /// Generic function const param slots, used for array-length substitution.
     generic_fn_const_param_indices: HashMap<DefId, Vec<u32>>,
@@ -341,6 +348,9 @@ impl<'a> TypeChecker<'a> {
             param_consts: HashMap::new(),
             param_fns: HashMap::new(),
             generic_fn_defs: HashMap::new(),
+            current_fn_bounds: HashMap::new(),
+            fn_bounds: HashMap::new(),
+            expected_fns: HashMap::new(),
             generic_fn_param_indices: HashMap::new(),
             generic_fn_const_param_indices: HashMap::new(),
             adt_generic_counts: HashMap::new(),
@@ -908,6 +918,12 @@ impl<'a> TypeChecker<'a> {
             _ => {}
         }
 
+        if let (HirExprKind::Closure(..), Some(signature)) = (&expr.kind, self.expected_signature(expected)) {
+            let ty = self.check_closure(expr, Some(signature));
+            self.expr_types.insert(expr.id, ty.clone());
+            return ty;
+        }
+
         if let HirExprKind::Path(path) = &expr.kind {
             if let TyKind::Adt(expected_def, _) = self.shallow_resolve(expected.clone()) {
                 if self.path_is_unit_variant_of_enum(path, expected_def) {
@@ -1250,6 +1266,9 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
                 let callee_ty = self.check_expr(callee);
+                if let Some((params, result)) = self.signature_of_value(&callee_ty) {
+                    return self.check_pointer_call(&params, result, args, expr.span);
+                }
                 match self.shallow_resolve(callee_ty) {
                     TyKind::FnDef(def_id, _) => {
                         // Intrinsic functions: accept any args
@@ -1367,6 +1386,7 @@ impl<'a> TypeChecker<'a> {
                                     .map(|t| self.substitute_params(t, &infer_vars))
                                     .collect();
                                 let subst_ret = self.substitute_params(&ret_ty, &infer_vars);
+                                self.expect_functions(def_id, &infer_vars);
                                 // We'll record the concrete substs after unification
                                 // Store the infer vars so we can resolve them later
                                 self.generic_call_substs
@@ -2004,6 +2024,19 @@ impl<'a> TypeChecker<'a> {
                     args.first().map(|arg| &arg.kind),
                     Some(HirExprKind::Closure(..))
                 );
+                let receiver = self.shallow_resolve(recv_ty.clone());
+                let receiver_value = match &receiver {
+                    TyKind::Ref(inner, _) => self.shallow_resolve(inner.as_ref().clone()),
+                    other => other.clone(),
+                };
+                if self.method_takes_function(*method_name, &receiver, &receiver_value) {
+                    for arg in args.iter().filter(|arg| !matches!(arg.kind, HirExprKind::Closure(..))) {
+                        self.check_expr(arg);
+                    }
+                    if let Some(ty) = self.check_impl_method(expr, *method_name, &receiver, &receiver_value, args) {
+                        return ty;
+                    }
+                }
                 if !defer_closure_args {
                     for a in args {
                         self.check_expr(a);
@@ -3003,72 +3036,14 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
 
-                let by_receiver = self
-                    .resolve_impl_method_by_receiver(*method_name, &base_ty, &inner_ty)
-                    .or_else(|| self.trait_method_of_plain_type(*method_name, &inner_ty));
-                if let Some((param_tys, ret_ty, substs, method_def_id)) =
-                    by_receiver.and_then(|(method_def_id, impl_substs)| {
-                        let (params, ret, substs) =
-                            self.method_sig_for_call(method_def_id, Some(impl_substs))?;
-                        Some((params, ret, substs, method_def_id))
-                    })
-                {
-                    self.note_call_substs(expr.id, method_def_id, substs);
-                    let user_params = if !param_tys.is_empty() {
-                        &param_tys[1..]
-                    } else {
-                        &param_tys[..]
-                    };
-                    if args.len() != user_params.len() {
-                        self.error(
-                            expr.span,
-                            &format!(
-                                "wrong number of arguments for method {}: expected {}, found {}",
-                                self.interner.resolve(*method_name),
-                                user_params.len(),
-                                args.len(),
-                            ),
-                        );
-                    } else {
-                        for (arg, pty) in args.iter().zip(user_params.iter()) {
-                            let aty = self.get_expr_ty_cached(arg);
-                            self.unify(pty, &aty, arg.span);
-                        }
-                    }
-                    return ret_ty;
+                if let Some(ty) = self.check_impl_method(expr, *method_name, &base_ty, &inner_ty, args) {
+                    return ty;
                 }
 
                 self.fresh_infer(InferKind::General)
             }
 
-            HirExprKind::Closure(params, ret_ty, body, _) => {
-                // Allocate a synthetic DefId for this closure
-                let closure_def_id = DefId(self.next_closure_def_id);
-                self.next_closure_def_id += 1;
-                self.closure_defs.insert(expr.id, closure_def_id);
-
-                // Resolve parameter types from annotations
-                let param_tys: Vec<TyKind> = params
-                    .iter()
-                    .map(|p| {
-                        let ty = self.hir_ty_to_ty(&p.ty);
-                        // Register param binding in local_types
-                        if let HirPattern::Ident(hir_id, _, _, _, _) = &p.pat {
-                            if let Some(&def_id) = self.resolve.resolutions.get(hir_id) {
-                                self.local_types.insert(def_id, ty.clone());
-                            }
-                        }
-                        ty
-                    })
-                    .collect();
-
-                let ret = self.check_closure_body_return(ret_ty.as_deref(), None, body, expr.span);
-
-                // Register fn signature for this closure
-                self.fn_sigs.insert(closure_def_id, (param_tys, ret));
-
-                TyKind::FnDef(closure_def_id, vec![])
-            }
+            HirExprKind::Closure(..) => self.check_closure(expr, None),
 
             HirExprKind::ArrayRepeat(val, count) => {
                 let vty = self.check_expr(val);

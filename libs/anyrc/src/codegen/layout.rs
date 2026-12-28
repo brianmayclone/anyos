@@ -49,6 +49,8 @@ impl Layouts {
                     8 + self.columns(*id, args).iter().sum::<i32>()
                 }
             }
+            // A closure: the address of its code and the variables it uses.
+            TyKind::FnDef(_, captured) => 8 + self.end_of(captured),
             TyKind::Array(of, length) => {
                 let length = if *length > UNKNOWN_LENGTH { 1 } else { *length };
                 self.exact_size(of).max(1) * length as i32
@@ -105,6 +107,8 @@ impl Layouts {
     pub fn field_type(&self, ty: &TyKind, index: usize) -> TyKind {
         match ty {
             TyKind::Tuple(parts) => parts.get(index).cloned(),
+            TyKind::FnDef(id, _) if index == 0 => Some(TyKind::FnDef(*id, Vec::new())),
+            TyKind::FnDef(_, captured) => captured.get(index - 1).cloned(),
             TyKind::Adt(id, args) => {
                 self.structs.get(id).and_then(|fields| fields.get(index)).map(|ty| subst_ty(ty, args))
             }
@@ -118,6 +122,7 @@ impl Layouts {
     pub fn field_offset(&self, ty: &TyKind, index: usize) -> i32 {
         match ty {
             TyKind::Tuple(parts) => self.end_of(&parts[..index.min(parts.len())]),
+            TyKind::FnDef(_, captured) if index > 0 => 8 + self.end_of(&captured[..(index - 1).min(captured.len())]),
             TyKind::Adt(id, args) => {
                 if let Some(fields) = self.structs.get(id) {
                     fields.iter().take(index).map(|ty| self.size(&subst_ty(ty, args))).sum()

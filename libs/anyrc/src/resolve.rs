@@ -3,7 +3,7 @@ use crate::hir::*;
 use crate::intern::{Interner, Symbol};
 use crate::lang_items;
 use crate::prelude::*;
-use anyos_std::collections::HashMap;
+use anyos_std::collections::{HashMap, HashSet};
 
 /// Result of name resolution
 pub struct ResolveResult {
@@ -21,6 +21,8 @@ pub struct ResolveResult {
     pub intrinsic_fns: HashMap<DefId, String>,
     /// Canonical imported value symbol names for aliases resolved to real DefIds.
     pub imported_value_names: HashMap<DefId, Symbol>,
+    /// The variables around a closure that it uses
+    pub captures: HashMap<HirId, Vec<DefId>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,6 +74,11 @@ pub struct Resolver<'a> {
     extern_path_aliases: HashMap<(usize, Symbol), String>,
     /// Canonical imported value symbol names for aliases resolved to real DefIds.
     imported_value_names: HashMap<DefId, Symbol>,
+    /// All names that patterns introduce
+    variables: HashSet<DefId>,
+    /// The closures around the current place, with the first number of a name inside
+    open_closures: Vec<(HirId, u32)>,
+    captures: HashMap<HirId, Vec<DefId>>,
     /// Current impl self type symbol for resolving `Self::assoc` within impls.
     current_impl_self_ty: Option<Symbol>,
     /// Current impl self type DefId for resolving `Self::Variant` on module-qualified types.
@@ -105,6 +112,9 @@ impl<'a> Resolver<'a> {
             intrinsic_fns: HashMap::new(),
             extern_path_aliases: HashMap::new(),
             imported_value_names: HashMap::new(),
+            variables: HashSet::new(),
+            open_closures: Vec::new(),
+            captures: HashMap::new(),
             current_impl_self_ty: None,
             current_impl_self_def_id: None,
             current_module_path: Vec::new(),
@@ -367,6 +377,7 @@ impl<'a> Resolver<'a> {
             variant_to_enum: core::mem::take(&mut self.variant_to_enum),
             intrinsic_fns: core::mem::take(&mut self.intrinsic_fns),
             imported_value_names: core::mem::take(&mut self.imported_value_names),
+            captures: core::mem::take(&mut self.captures),
         }
     }
 
@@ -1433,6 +1444,8 @@ impl<'a> Resolver<'a> {
             }
             HirExprKind::Loop(block, _) => self.resolve_block(block),
             HirExprKind::Closure(params, ret_ty, body, _) => {
+                // Names inside get higher numbers than the variables around it.
+                self.open_closures.push((expr.id, self.next_synthetic_def_id));
                 self.push_scope();
                 for p in params {
                     self.resolve_ty(&p.ty);
@@ -1443,6 +1456,7 @@ impl<'a> Resolver<'a> {
                 }
                 self.resolve_expr(body);
                 self.pop_scope();
+                self.open_closures.pop();
             }
             HirExprKind::Return(e) => {
                 if let Some(e) = e {
@@ -1540,6 +1554,7 @@ impl<'a> Resolver<'a> {
                 let did = self.alloc_synthetic_def_id();
                 self.define(*name, Namespace::Value, did);
                 self.resolutions.insert(*hir_id, did);
+                self.variables.insert(did);
                 if let Some(sub) = sub {
                     self.resolve_pattern_binding(sub);
                 }
@@ -1710,6 +1725,19 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve_path(&mut self, path: &HirPath, ns: Namespace, hir_id: HirId) {
+        self.resolve_path_name(path, ns, hir_id);
+        let Some(definition) = self.resolutions.get(&hir_id).copied() else { return };
+        if self.variables.contains(&definition) {
+            for (closure, first) in &self.open_closures {
+                let known = self.captures.entry(*closure).or_default();
+                if definition.0 < *first && !known.contains(&definition) {
+                    known.push(definition);
+                }
+            }
+        }
+    }
+
+    fn resolve_path_name(&mut self, path: &HirPath, ns: Namespace, hir_id: HirId) {
         if path.segments.is_empty() {
             return;
         }

@@ -962,6 +962,7 @@ impl<'a> TypeChecker<'a> {
         for idx in own {
             substs[idx as usize] = self.fresh_infer(InferKind::General);
         }
+        self.expect_functions(def_id, &substs);
         let param_tys = param_tys.iter().map(|ty| self.substitute_params(ty, &substs)).collect();
         let ret_ty = self.substitute_params(&ret_ty, &substs);
         Some((param_tys, ret_ty, substs))
@@ -990,6 +991,7 @@ impl<'a> TypeChecker<'a> {
         for idx in indices {
             infer_vars[idx as usize] = self.fresh_infer(InferKind::General);
         }
+        self.expect_functions(def_id, &infer_vars);
         Some((
             param_tys
                 .iter()
