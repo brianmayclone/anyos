@@ -3198,12 +3198,10 @@ fn main() {
             if ke.keycode == ui::KEY_ESCAPE { end_edit(); app().grid.focus(); }
             return;
         }
-        // Escape: close rename panel or quit
+        // Escape ends renaming. It never closes the window.
         if ke.keycode == ui::KEY_ESCAPE {
             if app().rename_active {
                 close_rename();
-            } else {
-                copying::leave();
             }
             return;
         }

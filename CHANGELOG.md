@@ -45,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Network cables on Intel adapters I210, I211, I225 and I226**, as on many boards for desktop computers: anyOS now waits until the adapter is ready, negotiates the speed with the other side and lets it announce received data with a message of its own. The older 82576 works as well. Tested in a virtual machine with the 82576, not yet with a real adapter.
 - **Device Manager says what every device is.** Devices without a model name are called by their maker and purpose, such as "Intel USB 3 controller (xHCI)", instead of "PCI" and a number, and graphics cards with a driver of their own no longer appear as "Driver module". Parts of the chipset that need no driver are no longer listed as a problem, and the search for drivers leaves them out, also the Management Engine of Intel computers.
 - **Diff compares large files that have little in common.** The memory and time it needs now have a limit. Before, two files with some thousand different lines could need more memory than the computer has.
+- **Escape no longer closes a Finder window.** It only ends renaming.
 
 ## 0.5.7570 (2026-12-28)
 
