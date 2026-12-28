@@ -187,13 +187,15 @@ of the unchanged starting disk against the extracted ZIP matched all
 (422,084,282 bytes). This does not establish which entries the game saw
 at the time of the error.
 
-We repeated the two launches on separate writable copies of the same
-starting disk. In the first four tests both processes exited with status
-0. In the fifth, the first process exited with status 0 and the second
-showed the same error before the menu. After the VM stopped, the game
-directory on the failed disk still matched the ZIP byte for byte, as it
-did on the first successful disk. The failing path and cause remain
-unknown.
+We repeated the test ten times, each time starting the game twice in
+one VM on a fresh writable copy of the same disk. All ten first launches
+exited with status 0. Eight second launches reached **Enter Ship** and
+exited with status 0. In runs 5 and 10 the second launch stopped at the
+same directory error before the menu.
+
+After each VM stopped, we compared the game directory with the extracted
+ZIP. All ten copies matched, including both that showed the error.
+The failing path and cause remain unknown.
 
 #### Display updates during flight
 
