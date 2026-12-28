@@ -25,8 +25,7 @@ LOW_LEVEL = tuple(f"wxe-{name}.exe" for name in (
     "ntdll", "calls", "translated", "x86entry", "threads", "x18", "context", "seh", "traps", "memory-order", "unaligned",
     "libraries", "refused", "stdio", "gdi", "cxx-simple", "cxx-terminate", "cxx-runtime",
 ))
-OTHER_EXIT = {"wxe-fiberescape.exe": 0xe0123456, "wxe-refused.exe": 0xc0000142,
-              "wxe-x86entry.exe": 0xc0000420}
+OTHER_EXIT = {"wxe-fiberescape.exe": 0xe0123456, "wxe-refused.exe": 0xc0000142}
 
 ZERO_EXIT = {f"wxe-{name}.exe" for name in (
     "events", "continue", "duplicate", "listing", "openopts", "pipecall", "keymap",
