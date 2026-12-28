@@ -89,10 +89,23 @@ The touchpad does not move the pointer. It is connected through I2C. Later versi
 
 | Device | Computer | Reads and writes | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- |
-| [Samsung PM9A1 NVMe SSD](#d3401-pm9a1-0.5.7385) | Fujitsu D3401-H1, Core i7-6700 | ✓ | On the computer | 2026-12-28 | 0.5.7385 |
+| [Samsung PM9A1 NVMe SSD](#d3401-pm9a1-0.5.7515) | Fujitsu D3401-H1, Core i7-6700 | ✓ | Handed to a VM | 2026-12-28 | 0.5.7515 |
 
-<a id="d3401-pm9a1-0.5.7385"></a>
+<a id="d3401-pm9a1-0.5.7515"></a>
 ### Samsung PM9A1 NVMe SSD in Fujitsu D3401-H1, Core i7-6700
+
+192 MiB written, read back and compared, and found again without a fault after the whole computer had been started anew. Speed, long use and sleep were not tested.
+
+- **Device ID** `144D:A80A` (PCI)
+- **Owner** Rented computer
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.5.7515, `f081428e16`, tested on 2026-12-28
+- **Driver** [storage.nvme](driver-compatibility.md#driver-storage-nvme)
+- **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2026-12-28: Reads and writes ✓**
 
 anyOS starts from this SSD and writes its log and settings to it. The file system was clean after the power was cut twice. Speed and long use were not tested.
 
@@ -101,6 +114,8 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 - **Evidence** anyOS starts on the computer itself, we saw the result
 - **Build** 0.5.7385, `a8395b7bfe`, tested on 2026-12-28
 - **Driver** [storage.nvme](driver-compatibility.md#driver-storage-nvme)
+
+</details>
 
 ## Network
 

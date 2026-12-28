@@ -258,6 +258,27 @@
     "evidence": []
   },
   {
+    "id": "d3401-pm9a1-0.5.7515",
+    "device": "Samsung PM9A1 NVMe SSD",
+    "kind": "storage",
+    "bus": "pci",
+    "hwid": "144D:A80A",
+    "driver": "storage.nvme",
+    "computer": "Fujitsu D3401-H1, Core i7-6700",
+    "owner": "rented",
+    "way": "passthrough",
+    "date": "2026-12-28",
+    "version": "0.5.7515",
+    "commit": "f081428e1669287270b4c6ba73b9270deffa0e84",
+    "results": {
+      "storage": "works"
+    },
+    "notes": "192 MiB written, read back and compared, and found again without a fault after the whole computer had been started anew. Speed, long use and sleep were not tested.",
+    "evidence": [
+      "docs/hardware-lab.md"
+    ]
+  },
+  {
     "id": "d3401-i219-0.5.7385",
     "device": "Intel I219-LM",
     "kind": "network",
