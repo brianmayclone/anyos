@@ -82,22 +82,85 @@ def metal_window(guest, screenshot):
         raise RuntimeError("missing Metal window presentation by the MXE process")
 
 
-def exercise(guest, full, metal, window, screenshot):
+def moving_orbit(frame, width):
+    """Measure two moving and fixed silhouettes, independent of the window position."""
+    header, _, pixels = frame.partition(b"\n255\n")
+    magic, w, h = header.split()
+    w, h = int(w), int(h)
+    if magic != b"P6" or len(pixels) != 3 * w * h:
+        raise RuntimeError("invalid QEMU framebuffer")
+
+    def extent(rgb):
+        indices = [m.start() // 3 for m in re.finditer(bytes.fromhex(rgb), pixels) if m.start() % 3 == 0]
+        if not indices:
+            raise RuntimeError(f"missing orbit colour {rgb}")
+        xs = [i % w for i in indices]
+        ys = [i // w for i in indices]
+        return min(xs), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+    left, span, height = extent("33dccc")
+    moon, diameter, _ = extent("ecf5ff")
+    # The projected ellipse has a 1:4 aspect ratio and a shear of .22.
+    scale = width / 480
+    if (abs(span - 350*scale) > 1 or abs(height - 350*scale*(.25**2 + .22**2)**.5) > 1
+            or abs(diameter - 40*scale) > 1):
+        raise RuntimeError(f"incorrect drawable at width {width}: ring {span}x{height}, moon {diameter}")
+    return moon - left
+
+
+def metal_motion(guest):
+    guest.enter("mxe run /System/mxe/tests/metal-layer-arm64 animate")
+    guest.wait(rb"MXE CAMetalLayer ready 480x300", 150)
+    for width, height, direction in ((480, 300, 1), (384, 240, -1)):
+        size = f"{width}x{height}"
+        guest.wait(b"MXE orbit drawing " + size.encode(), 90)
+        positions = []
+        for i in range(2):
+            time.sleep(.22)
+            frame = guest.log.parent / f"orbit-{size}-{i}.ppm"
+            guest.send(f'screendump "{frame}"')
+            positions.append(moving_orbit(frame.read_bytes(), width))
+        if (positions[1] - positions[0]) * direction <= 0:
+            raise RuntimeError(f"moon did not move as expected at {size}: {positions}")
+        pattern = rb"MXE orbit " + size.encode() + rb" frames=(\d+) elapsed_us=(\d+)\r?\n"
+        report = guest.wait(pattern, 120)
+        frames, micros = map(int, re.search(pattern, report).groups())
+        if frames != 48 or not micros:
+            raise RuntimeError(f"invalid CADisplayLink timing at {size}")
+        fps = (frames - 1) * 1_000_000 / micros
+        print(f"PASS CADisplayLink {size} {frames} frames, {fps:.2f} FPS, moon x={positions}", flush=True)
+    guest.wait(rb"MXE CAMetalLayer closed", 40)
+    guest.wait(guest.done, 30)
+
+
+def metal_events(guest):
+    out = guest.command("mxe run /System/mxe/tests/metal-events-arm64", 150)
+    for name in (b"MTLHeap", b"MTLEvent", b"MTLSharedEvent"):
+        if b"PASS " + name not in out:
+            raise RuntimeError(f"missing {name.decode()} result")
+    print("PASS MTLHeap, MTLEvent and MTLSharedEvent", flush=True)
+
+
+def exercise(guest, args):
     image.sign_in(guest)
     out = guest.command("mxe-check", 120, expected_status=42)
     if out.count(b"spawn: '/System/mxe/bin/mxe-host'") != 6:
         raise RuntimeError("expected six native Mach-O launches")
     print("PASS six native Mach-O cases", flush=True)
-    if window:
-        metal_window(guest, screenshot)
-    if metal:
+    if args.metal_window:
+        metal_window(guest, args.screenshot)
+    if args.metal_motion:
+        metal_motion(guest)
+    if args.metal_events:
+        metal_events(guest)
+    if args.metal:
         for arguments, success in (("pipelines 2", rb"pipelines: 2 of 2 threads right, 0 failures"),
                                    ("metal /System/mxe/tests/demo.metallib", rb"[1-9]\d* checks, 0 failures")):
             out = guest.command(f"mxe run /System/mxe/tests/{arguments}", 360, expected_status=0)
             if b"spawn: '/System/mxe/bin/mxe-host'" not in out or not re.search(success, out):
                 raise RuntimeError(f"missing Metal result for {arguments}")
             print(f"PASS {arguments} via mxe run", flush=True)
-    if not full:
+    if not args.full:
         return
     for name in ("pages", "foundation", "appkit"):
         # The CLI supplies the desktop connection. Launching the host directly
@@ -121,6 +184,8 @@ def main():
     cli.add_argument("--full", action="store_true", help="also check memory pages, Foundation and AppKit")
     cli.add_argument("--metal", action="store_true", help="run both Mach-O Metal tests on a prepared disk")
     cli.add_argument("--metal-window", action="store_true", help="check the CAMetalLayer image on the desktop")
+    cli.add_argument("--metal-motion", action="store_true", help="time CADisplayLink across a window resize")
+    cli.add_argument("--metal-events", action="store_true", help="test heap allocations and Metal event ordering")
     cli.add_argument("--screenshot", type=Path, help="save a PNG of the Metal window")
     args = cli.parse_args()
     if args.screenshot and not args.metal_window:
@@ -130,7 +195,7 @@ def main():
         (work / "test.img").symlink_to(args.image.resolve(strict=True))
         try:
             # LSE and LRCPC are both required by native Mach-O programs.
-            image.check(work, args.kernel, lambda guest: exercise(guest, args.full, args.metal, args.metal_window, args.screenshot), cpu="max", memory="2G")
+            image.check(work, args.kernel, lambda guest: exercise(guest, args), cpu="max", memory="2G")
         finally:
             if args.log and (work / "serial").exists():
                 shutil.copyfile(work / "serial", args.log)

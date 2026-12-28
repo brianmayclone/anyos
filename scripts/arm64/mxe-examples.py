@@ -34,6 +34,7 @@ def build(root, out, work, metal):
         examples = [("foundation-arm64", ["Foundation"]), ("appkit-arm64", ["AppKit", "Foundation"])]
         if metal:
             examples += [("pipelines", ["Metal", "Foundation"]),
+                         ("metal-events-arm64", ["Metal", "Foundation"]),
                          ("metal", ["Metal", "CoreVideo", "Foundation", "CoreFoundation"]),
                          ("metal-layer-arm64", ["Metal", "QuartzCore", "IOSurface", "AppKit", "Foundation"])]
             bitcode = work / "shaders.bc"
