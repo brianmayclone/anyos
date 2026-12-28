@@ -11,6 +11,9 @@ pub fn intel_i2c(vendor: u16, device: u16) -> bool {
 /// and values as in FreeBSD ig4_pci.c and ig4_iic.c.
 fn clock(device: u16) -> Option<(u32, u32)> {
     Some(match device {
+        // Only even numbers there
+        0x5aac..=0x5aba if device & 1 == 0 => (133, 207), // Apollo Lake
+        0x31ac..=0x31ba if device & 1 == 0 => (133, 313), // Gemini Lake
         0x9d60..=0x9d65 | 0xa160..=0xa161 => (120, 230), // Skylake, Kaby Lake
         0x9dc5..=0x9dc6 | 0x9de8..=0x9deb | 0xa368..=0xa36b // Cannon and Coffee Lake
         | 0x02c5..=0x02c6 | 0x02e8..=0x02eb | 0x06e8..=0x06eb | 0xa3e0..=0xa3e3 => (216, 230), // Comet Lake
@@ -474,7 +477,7 @@ mod lpss_tests {
 
     #[test]
     fn bus_never_runs_faster_than_allowed() {
-        for (device, mhz) in [(0x9d60, 120), (0x9de8, 216), (0xa368, 216), (0x02e8, 216), (0x51e8, 133), (0x7e78, 133)] {
+        for (device, mhz) in [(0x9d60, 120), (0x9de8, 216), (0xa368, 216), (0x02e8, 216), (0x51e8, 133), (0x7e78, 133), (0x5ab4, 133), (0x31b0, 133)] {
             assert_eq!(clock(device).unwrap().0, mhz);
             let t = timing(clock(device).unwrap());
             for (high, low, khz, min_high, min_low) in [(t[0], t[1], 100, 4000, 4700), (t[2], t[3], 400, 600, 1300)] {
