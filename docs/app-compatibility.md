@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**680 app and platform combinations** · 234 Linux · 83 Windows · 327 Android · 36 macOS
+**681 app and platform combinations** · 234 Linux · 83 Windows · 328 Android · 36 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -488,9 +488,10 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Brogue CE Android 1.16.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Started a game and walked through the first room. |
 | [Mullvad VPN: privacy is a universal right 2026.14](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and the settings. No connection was made. |
 | [Proton VPN (non-reproducible builds) 5.22.38.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in and no connection. |
-| [OpenMultiMaps 1.3.0](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. The app closed before displaying a map because Android WebView was unavailable. |
+| [OpenMultiMaps 1.3.0](axe/apps.md) | Android · AXE | ✓ | ✗ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. In two guests the app closed before displaying a map because Android WebView was unavailable. A second error dialog in the Store interrupted the removal test. |
 | [OpenKeychain: Easy PGP 6.0.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a key for a test person. |
 | [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ✓ | Played a film with sound that was opened from Finder. |
+| [2048 Open Fun Game 1.16.4](axe/apps.md) | Android · AXE | ✓ | ✓ | anyOS 0.6.7945 VM (#2218), standard account. Installed from the Store. After three swipes, reopening the game restored the board at move 4 with four points. The Store confirmed removal. |
 | [2048 (Privacy Friendly) 1.4.2](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves with swipes and scored. |
 | [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
 | [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
