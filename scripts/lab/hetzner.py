@@ -7,8 +7,11 @@ person who pays has allowed them in the settings of Robot. The access data lie i
 https://robot.hetzner.com/doc/webservice/en.html
 """
 import base64
+import ipaddress
 import json
 import os
+import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +20,7 @@ import book
 
 SITE = "https://robot.hetzner.com"
 ADDRESS = os.environ.get("ANYOS_LAB_ROBOT", "https://robot-ws.your-server.de")
+MINE = os.environ.get("ANYOS_LAB_MINE", "https://ip.hetzner.com")
 
 
 class Refused(SystemExit):
@@ -135,14 +139,44 @@ def restart(number):
     ask(f"/reset/{int(number)}", type="hw")
 
 
+def mine():
+    """The IPv4 address from which this computer reaches the provider"""
+    said = subprocess.run(["curl", "-4", "-s", "-m", "20", MINE], capture_output=True, text=True).stdout.strip()
+    try:
+        return str(ipaddress.IPv4Address(said))
+    except ValueError:
+        raise SystemExit("The address of this computer is not known, the firewall stays as it is") from None
+
+
+def firewall(number, closed=False):
+    """Only this computer reaches the rented one, with closed nobody does. The new rules
+    replace the old ones. Answers to connections of the rented computer still arrive,
+    and Hetzner's own services, which the rescue system needs. IPv6 is shut."""
+    rules = [] if closed else [{"name": "lab", "ip_version": "ipv4", "src_ip": mine() + "/32", "action": "accept"}]
+    rules += [{"name": "answers", "ip_version": "ipv4", "protocol": "tcp", "tcp_flags": "ack",
+               "dst_port": "32768-65535", "action": "accept"}]
+    fields = {f"rules[input][{i}][{key}]": value for i, rule in enumerate(rules) for key, value in rule.items()}
+    path = f"/firewall/{int(number)}"
+    ask(path, status="active", filter_ipv6="true", whitelist_hos="true", **fields,
+        **{"rules[output][0][name]": "all", "rules[output][0][action]": "accept"})
+    for _ in range(60):
+        now = ask(path)["firewall"]
+        if now["status"] != "in process":
+            break
+        time.sleep(float(os.environ.get("ANYOS_LAB_PAUSE", 5)))
+    names = [rule["name"] for rule in now["rules"]["input"]]
+    if now["status"] != "active" or not now["filter_ipv6"] or names != [rule["name"] for rule in rules]:
+        raise SystemExit("The firewall does not have the new rules, do not start anyOS there")
+
+
 def rescue(number, key):
     """The next start goes into the rescue system, once and within an hour."""
     ask(f"/boot/{int(number)}/rescue", **{"os": "linux", "authorized_key[]": key})
 
 
-def install(ssh, name):
+def install(ssh, name, disk=None):
     """Linux from the rescue system. The first disk is erased for it, NVMe before SATA,
-    the others stay as they are. The computer restarts then. False if it does not run the
+    or the named one. The others stay as they are. The computer restarts then. False if it does not run the
     rescue system, so an installed Linux is never erased."""
     installer = "/root/.oldroot/nfs/install/installimage"
     if ssh(f"test -x {installer}", check=False).returncode:
@@ -151,8 +185,11 @@ def install(ssh, name):
     disks = [d for d in disks if d["type"] == "disk" and d["tran"] in ("nvme", "sata")]
     if not disks:
         raise SystemExit("The computer has no disk that is known here")
-    disk = min(disks, key=lambda d: (d["tran"] != "nvme", d["name"]))["name"]
-    image = ssh("ls /root/images/Ubuntu-2404-*-amd64-base.tar.gz").stdout.split()[-1]
+    if disk and disk not in [d["name"] for d in disks]:
+        raise SystemExit(f"The computer has no disk {disk}")
+    disk = disk or min(disks, key=lambda d: (d["tran"] != "nvme", d["name"]))["name"]
+    images = ssh("ls /root/images/Ubuntu-2404-*-amd64-base.tar.*").stdout.split()
+    image = [i for i in images if not i.endswith(".sig")][-1]
     print(f"Linux goes to {disk}")
     ssh(f"export TERM=xterm; {installer} -a -n {name} -r no -f no -t yes -d {disk} -i {image} "
         "-p /boot:ext4:1G,/:ext4:all > /root/install.log 2>&1 || { tail -20 /root/install.log >&2; exit 1; }")

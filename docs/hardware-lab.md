@@ -46,6 +46,13 @@ of the provider.
   hangs. `host.log` next to `serial.log` has the messages of that Linux.
 - `lab.py setup NAME` installs Linux and QEMU from Hetzner's rescue system. It
   erases the first disk. Not tried on a rented computer yet.
+- `--disk nvme1n1` puts Linux on that disk instead of the first one, so anyOS can
+  have the first.
+- `lab.py firewall NAME` sets the provider's firewall: only the address of this
+  computer comes in, IPv6 is shut. Do it before anyOS starts directly on the
+  computer, and again when the address here has changed; the new rule replaces the
+  old one. `--closed` shuts this computer out too, which proves that the firewall
+  works.
 - `lab.py restart NAME` is a hardware reset at the provider, it works while the
   computer hangs. `lab.py rescue NAME` does it into the rescue system, for a Linux
   that does not start any more. Not tried on a rented computer yet.

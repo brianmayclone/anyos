@@ -5,7 +5,8 @@
     lab.py adopt NAME --number N --days D --hour EUR [--setup EUR]
     lab.py order NAME --product ID --cpu TEXT --days D [--buy]
     lab.py run JOB.json --on NAME --output DIR [--end]
-    lab.py setup NAME                             Linux and QEMU, erases its first disk
+    lab.py setup NAME [--disk DISK]               Linux and QEMU, erases its first disk or DISK
+    lab.py firewall NAME [--closed]               only this computer reaches it, or nobody
     lab.py rescue NAME                            hardware reset into the rescue system
     lab.py restart NAME | end NAME | status | state | due
 
@@ -105,7 +106,13 @@ def main():
     p.add_argument("--hour", type=float, required=True, help="price of an hour without VAT")
     p.add_argument("--setup", type=float, default=0, help="price of the setup without VAT")
     p.add_argument("--since", metavar="TIME", help="when the computer was handed over, such as 2026-12-28T14:00, now by default")
-    for order in ("restart", "end", "setup", "rescue"):
+    p = orders.add_parser("setup")
+    p.add_argument("name")
+    p.add_argument("--disk", help="the disk that is erased for Linux, such as nvme1n1, the first one by default")
+    p = orders.add_parser("firewall")
+    p.add_argument("name")
+    p.add_argument("--closed", action="store_true", help="shut out this computer too, to test the firewall")
+    for order in ("restart", "end", "rescue"):
         orders.add_parser(order).add_argument("name")
     orders.add_parser("status")
     orders.add_parser("due", help="end computers that are over their last day")
@@ -123,8 +130,12 @@ def main():
         return rent.status()
     if args.order == "state":
         return print(json.dumps(rent.state()))
-    if args.order in ("setup", "rescue", "restart"):
-        return {"setup": rent.setup, "rescue": rent.rescue, "restart": rent.restart}[args.order](args.name)
+    if args.order == "firewall":
+        return rent.firewall(args.name, args.closed)
+    if args.order == "setup":
+        return rent.setup(args.name, args.disk)
+    if args.order in ("rescue", "restart"):
+        return {"rescue": rent.rescue, "restart": rent.restart}[args.order](args.name)
     if args.end and not args.on:
         parser.error("--end needs --on")
     output = args.output.resolve()
