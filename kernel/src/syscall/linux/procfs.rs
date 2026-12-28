@@ -1253,7 +1253,7 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
     }
 }
 
-const LINUX_PROC_PID_SOCKET_TARGET: u16 = 141;
+const LINUX_PROC_PID_SOCKET_TARGET: u16 = 169;
 
 fn proc_fifo_info(packed: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
     use crate::{fs::fd_table::FdKind, ipc::anon_pipe, task::scheduler};
