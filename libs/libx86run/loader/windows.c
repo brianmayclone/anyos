@@ -15,7 +15,7 @@ enum { COMMIT = 0x1000, RESERVE = 0x2000, DECOMMIT = 0x4000, RELEASE = 0x8000 };
 enum { NO_ACCESS = 1, READ_WRITE = 4, EXECUTE_READ = 0x20, EXECUTE_READ_WRITE = 0x40 };
 enum { SECTION_RESERVE = 0x4000000, VIEW_WRITE = 2, VIEW_READ = 4, VIEW_EXECUTE = 0x20 };
 enum { PAGE = 4096, PLACES = 16, MOST_CODE = 16 };
-static const U64 SELF = ~0ull, PIECE = 1 << 20, GRANULARITY = 1 << 16;
+static const U64 SELF = ~0ull, PIECE = 1 << 20, GRANULARITY = 1 << 16, LEAST_CODE = 16 << 20;
 
 static U64 call(U32 service, U64 a, U64 b, U64 c, U64 d, U64 e, U64 f) {
     register U64 x8 __asm__("x8") = service;
@@ -48,8 +48,22 @@ static void unmap(void *memory, size_t size) {
     give(memory, 0, RELEASE);
 }
 
+// Code gets its memory in pieces, when somebody first writes there.
+static struct Code { U64 start, size; } codes[MOST_CODE];
+
+static int is_code(U64 address) {
+    for (int i = 0; i < MOST_CODE; i++) {
+        U64 start = __atomic_load_n(&codes[i].start, __ATOMIC_ACQUIRE);
+        if (start <= 1) continue;
+        if (address - start < codes[i].size || address - start - X86_CODE_DISTANCE < codes[i].size) return 1;
+    }
+    return 0;
+}
+
 static int protect(void *memory, size_t size, enum x86_access access) {
     static const U32 kinds[] = {NO_ACCESS, READ_WRITE, EXECUTE_READ};
+    // Its views never change, and its last page never exists.
+    if (is_code((U64)memory)) return 0;
     U64 base = (U64)memory, length = size;
     U32 before;
     return (U32)call(PROTECT, SELF, (U64)&base, (U64)&length, kinds[access], (U64)&before, 0) ? -1 : 0;
@@ -61,9 +75,6 @@ static void clear(void *memory, size_t size) {
     // somewhere inside of the translator.
     if (!take(memory, size, COMMIT, READ_WRITE)) x86_windows()->fail();
 }
-
-// Code gets its memory in pieces, when somebody first writes there.
-static struct Code { U64 start, size; } codes[MOST_CODE];
 
 static int remember(U64 start, U64 size) {
     for (int i = 0; i < MOST_CODE; i++) {
@@ -93,18 +104,19 @@ int x86_windows_code(uint64_t address) {
 
 static void *map_code(size_t size) {
     if (!size || size > X86_CODE_DISTANCE) return 0;
-    U64 section = call(CREATE_SECTION, SELF, 0, EXECUTE_READ_WRITE | SECTION_RESERVE, 0, size, 0);
+    U64 whole = size < LEAST_CODE ? LEAST_CODE : size;
+    U64 section = call(CREATE_SECTION, SELF, 0, EXECUTE_READ_WRITE | SECTION_RESERVE, 0, whole, 0);
     if (!section) return 0;
     U64 run = 0;
     // Another thread may take the place between the two steps.
     for (int i = 0; i < PLACES && !run; i++) {
-        void *place = take(0, X86_CODE_DISTANCE + size, RESERVE, NO_ACCESS);
+        void *place = take(0, X86_CODE_DISTANCE + whole, RESERVE, NO_ACCESS);
         if (!place) break;
         give(place, 0, RELEASE);
         U64 at = ((U64)place + GRANULARITY - 1) & -GRANULARITY;
-        run = call(MAP_VIEW_AT, section, VIEW_READ | VIEW_EXECUTE, 0, 0, size, at);
+        run = call(MAP_VIEW_AT, section, VIEW_READ | VIEW_EXECUTE, 0, 0, whole, at);
         if (!run) continue;
-        U64 write = call(MAP_VIEW_AT, section, VIEW_WRITE, 0, 0, size, at + X86_CODE_DISTANCE);
+        U64 write = call(MAP_VIEW_AT, section, VIEW_WRITE, 0, 0, whole, at + X86_CODE_DISTANCE);
         if (write && remember(run, size)) break;
         if (write) call(UNMAP_VIEW, write, 0, 0, 0, 0, 0);
         call(UNMAP_VIEW, run, 0, 0, 0, 0, 0);
