@@ -288,14 +288,46 @@ def build(folder, work, env, cpp, toolchain, cross, out):
     shutil.copytree(result, out)
 
 
+def test_metal(mesa, work, c, cpp, env):
+    """Run the same AIR checks as AXE with the static ARM64 musl archive."""
+    source = ROOT / "system/mxe/metal"
+    objects = []
+    for path in [*sorted(source.glob("*.cpp")), ROOT / "tests/compat/axe-arm64/metal.cpp"]:
+        obj = work / (path.name + ".o")
+        run(CLANG + "++", *cpp, "-std=c++20", "-fPIC", "-O2", "-DNDEBUG", "-ffunction-sections",
+            "-fdata-sections", "-fno-exceptions", "-fno-rtti", "-isystem", mesa / "include",
+            "-I", source, "-c", path, "-o", obj, env=env)
+        objects.append(obj)
+
+    # The host libgcc_eh requires glibc's _dl_find_object. Build the matching
+    # native unwinder from the LLVM sources used by libmesa.a instead.
+    unwind = RUNTIMES / "libunwind"
+    for name in libraries.UNWIND:
+        obj = work / (name + ".o")
+        flags = [*cpp, "-std=c++20", "-fno-exceptions", "-fno-rtti"] if name.endswith(".cpp") else c
+        run(CLANG, *flags, "-O2", "-DNDEBUG", "-funwind-tables", "-D_LIBUNWIND_IS_NATIVE_ONLY",
+            "-I", unwind / "include", "-c", unwind / "src" / name, "-o", obj, env=env)
+        objects.append(obj)
+
+    lib = work / "musl/usr/lib/aarch64-linux-musl"
+    builtins = subprocess.check_output(["gcc", "-print-libgcc-file-name"], text=True, env=env).strip()
+    exe, shader = work / "metal-test", work / "shaders.bc"
+    run("llvm-as", ROOT / "tests/mxe/metal/shaders.ll", "-o", shader, env=env)
+    run("ld.lld", "--threads=3", "--gc-sections", "--eh-frame-hdr", "-z", "stack-size=8388608",
+        "-static", "-o", exe, lib / "crt1.o", *objects, mesa / "libmesa.a", builtins, lib / "libc.a", env=env)
+    run(exe, shader, env=dict(env, LP_NUM_THREADS="2"), timeout=90)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path)
-    parser.add_argument("--output", type=Path, help="also build libmesa.a in a new directory")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--test-metal", type=Path, help="run the standalone AIR test with an existing Mesa output")
+    mode.add_argument("--output", type=Path, help="also build libmesa.a in a new directory")
     args = parser.parse_args()
     folder = args.sources.resolve()
     problems = inputs(folder)
-    if problems and (args.output or len(problems) != 1 or not problems[0].startswith(f"missing {folder / MUSL[0]}")):
+    if problems and (args.output or args.test_metal or len(problems) != 1 or not problems[0].startswith(f"missing {folder / MUSL[0]}")):
         raise SystemExit("\n".join(problems))
     os.environ.update(CMAKE_BUILD_PARALLEL_LEVEL="2", ANYOS_PREBUILT="0", ANYOS_AXE_OFFLINE="1",
                       CARGO_NET_OFFLINE="true", PIP_NO_INDEX="1")
@@ -323,6 +355,8 @@ def main():
             text=True, env=env)
         if args.output:
             build(folder, work, env, cpp, toolchain, cross, args.output.resolve())
+        elif args.test_metal:
+            test_metal(args.test_metal.resolve(), work, c, cpp, env)
 
 
 if __name__ == "__main__":

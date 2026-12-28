@@ -79,6 +79,15 @@ before building the selected static archives. Intermediate files stay in
 failure lets Ninja reuse that work. Use a new output path if the sources,
 patches or toolchain change.
 
-This is an
-experimental standalone build of the graphics libraries. Linking them
-into the ARM64 MXE host is still separate work.
+Test the completed archive with the same AIR checks as the AXE probe.
+This uses the installed ARM64 GCC arithmetic builtins and the repository's
+LLVM unwinder. It builds and runs a static musl executable in a temporary
+directory on ARM64 Linux.
+
+```
+python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES" --test-metal build/arm64/mesa-musl
+```
+
+The test uses the CPU Vulkan driver and precompiled AIR. Loading a Mach-O
+program through MXE, compiling MSL and using a Venus device are separate
+tests.
