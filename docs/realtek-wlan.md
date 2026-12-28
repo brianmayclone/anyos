@@ -80,10 +80,14 @@ and normal firmware entries for each chip revision in these files. The
 20250917 bundles report 0.29.128.0 for B, 0.27.122.0 for C and 0.35.41.0
 for A (8922). Only 8852B uses the NORMAL_CE type in this set.
 
-## Limits of the offline checks
+## Reproduction and limits
 
-File and firmware checks cannot establish system registration, a successful
-start, scanning, association or recovery on a card.
+Run `bash tests/drivers/realtek/run.sh` from the tree. The fixture links the
+PCI tables and station against a test registry. It checks matching, foreign
+vendors, both firmware name requests with no firmware available, a missing
+BAR2 and allocation balance on two consecutive attempts per device.
+It supplies an in-memory DMA pool with a synthetic bus address and no radio. It cannot verify system
+registration, a successful start, scanning, association or recovery on a card.
 
 Keep automatic selection off for new chips pending a physical test of the
 exact chip. Record the subsystem, firmware and OS version when checking
