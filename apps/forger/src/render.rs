@@ -200,7 +200,9 @@ pub struct Renderer {
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     foliage: foliage::Foliage,
-    /// Crowns without single leaves, to measure what they cost.
+    /// Whether crowns have single leaves.
+    pub leaves: bool,
+    /// None whatever is set, to measure what they cost.
     pub bare: bool,
     pub block_program: u32,
     pub sky_program: u32,
@@ -719,6 +721,7 @@ impl Renderer {
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program, rich),
             foliage: Default::default(),
+            leaves: true,
             bare: false,
             block_program,
             sky_program,
@@ -1448,8 +1451,10 @@ impl Renderer {
 
     /// Let the light of the torches spread around the camera.
     pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
-        if self.post.is_some() && !self.bare {
+        if self.post.is_some() && self.leaves && !self.bare {
             self.foliage.grow(world, eye);
+        } else {
+            self.foliage.clear();
         }
         self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
     }
@@ -1514,6 +1519,7 @@ impl Renderer {
         self.chunk_vbos = old.chunk_vbos;
         self.surface.chunks = old.surface.chunks;
         self.foliage = old.foliage;
+        self.leaves = old.leaves;
         self.bare = old.bare;
         self.movers = old.movers;
         self.yaw = old.yaw;
