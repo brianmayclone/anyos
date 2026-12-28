@@ -401,6 +401,22 @@ call preserved all 64 bits of RBX. The host linker required an explicit
 `core::` prefix on the library symbols, added with `objcopy`. The register
 comparison was a host test. No physical anyOS machine was tested.
 
+### Encoding a character into a UTF-8 buffer
+
+On 29 December 2026 the anyOS 0.6.7900 x86-64 VM (22acbee0c433)
+ran the [UTF-8 probes](../../tools/anyrc-hosttests/tests/encode_utf8.rs)
+via `acargo run --format elf` with `ccargo` 0.2.0 and `anyrc` 0.1.0
+for #2498. The first program checked NUL, Ä, €, and 😀 in an eight-byte
+buffer, including the first untouched byte after each encoding.
+The second passed a mutable slice of exactly four bytes for U+10FFFF.
+Both printed `OK`. Encoding € into two bytes triggered `ud2` before
+writing. The guest reported SIGILL (132) with matching user thread ID
+and instruction address. This path has no Rust panic handler or unwinding.
+
+A separate Linux host comparison against Rust nightly-2026-06-11 covered
+all 1,112,064 Unicode scalar values. The bytes, returned length, starting
+pointer and untouched suffix matched. No physical anyOS machine was tested.
+
 ### Unicode lowercase conversion
 
 On 28 December 2026, the anyOS 0.6.7900 x86-64 VM (22acbee0c433)

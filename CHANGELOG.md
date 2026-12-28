@@ -152,6 +152,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Rust programs built with `acargo` can use `bool::then` to call a function or closure only when the condition is true.
 - Rust programs built with `acargo` can use `checked_shl` and `checked_shr` on integers up to 64 bits, and `then_some` on booleans. Signed integers up to 64 bits also support `saturating_add_unsigned`, which caps the sum at the signed maximum.
 - Rust programs built with `acargo` can use `isqrt` on integers up to 64 bits. It rounds down. On x86-64, negative inputs terminate the program with SIGILL without calling a Rust panic handler.
+- Rust programs built with `acargo` can use `char::encode_utf8` to write a character into a caller-provided buffer. On x86-64 a short buffer terminates the program with SIGILL before writing.
 - Rust programs built with `acargo` can call `char::to_lowercase` directly or pass it as a function argument. Calling `next()` yields Unicode 17.0.0 lowercase characters. Iteration with `chars().flat_map(...)` remains unreliable.
 - On x86-64, Rust programs built with `acargo` can query CPU features by leaf and subleaf through `core::arch::x86_64::__cpuid_count`.
 - Rust programs built with `acargo` can construct and match unit and tuple enum variants through aliases such as `use State::Count as Total`. The compiler rejects patterns from a different known enum even when the variant names match.
