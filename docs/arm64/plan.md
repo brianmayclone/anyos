@@ -24,7 +24,7 @@ First devices: NVIDIA Spark (desktop and notebooks with the same chip), then not
 1. The ARM64 kernel in the tree **does not build today**. It is an older start for one QEMU machine, not a port for real computers.
 2. The kernel is less tied to x86 than it looks. The largest problem is not assembly but **1,821 conditions for the processor, spread over 163 shared files**. Many exclude code that would work on ARM64.
 3. The largest risk is **memory ordering**: code that is right on x86 only by luck. QEMU on a PC does not show this. It needs real ARM64 hardware.
-4. macOS programs need almost nothing that only Apple processors have. We assume that 4 KiB pages are enough for them, and test that early.
+4. macOS programs need almost nothing that only Apple processors have. MXE gives them pages of 16 KiB on top of those of 4 KiB in the kernel. We test that early.
 5. For Windows programs for x86 and x64, **FEX** is the best candidate. Writing our own translator would be a project as large as WXE.
 6. Spark comes before Snapdragon, because Snapdragon notebooks do not describe their hardware well enough through ACPI.
 
@@ -202,7 +202,7 @@ Audacity, KeePassXC, Firefox and others), 433 million instructions.
 | Load-acquire of ARMv8.3 (`LDAPR`) | 1,144 files | Same. Raspberry Pi 4 lacks both and could not run these programs. |
 
 - **Memory order:** programs for Apple processors use the normal ARM order. The x86 order of Apple processors is only for Rosetta. Nothing to do.
-- **Page size:** MXE reports 4 KiB today and runs these programs translated. Files are laid out for 16 KiB, which also fits 4 KiB. **That 4 KiB are enough natively is an assumption.** Programs with a fixed 16 KiB in their own memory management may fail. Before anything is built on it, two or three such programs (a browser, one that generates code) run natively on the ARM64 test computer, whose Linux uses 4 KiB. A 16 KiB kernel would break Windows programs for x86 and most of the shared code (1,551 places). Mixed sizes per process are possible on ARM and stay a later option.
+- **Page size:** MXE reports 16 KiB to these programs and builds such pages from four of the kernel ([`pages.rs`](../../system/mxe/runtime/src/sys/pages.rs)), translated and natively. **That this is enough natively is an assumption.** Before anything is built on it, two or three such programs (a browser, one that generates code) run natively on the ARM64 test computer, whose Linux uses 4 KiB. A 16 KiB kernel would break Windows programs for x86 and most of the shared code (1,551 places). Mixed sizes per process are possible on ARM and stay a later option.
 - **Register X18** belongs to the system on macOS and Windows and is free on Linux. Windows needs it as pointer to the thread block. The kernel must keep it in every thread. ARM64EC and native code of the host must not use it (`-ffixed-x18`).
 - **Thread pointer:** macOS reads `TPIDRRO_EL0`, Linux `TPIDR_EL0`. Both fit in one process. Only the kernel can write the first, so it needs a call for it.
 - **Different calling convention:** Apple passes unnamed arguments on the stack, Linux in registers. `runtime/src/arm64.rs` handles this today between two processors and becomes smaller.
@@ -344,7 +344,7 @@ For the owner of the project:
 
 Decided here for technical reasons, unless somebody objects:
 
-- 4 KiB pages, until the early test with macOS programs says otherwise.
+- 4 KiB pages in the kernel, until the early test with macOS programs says otherwise.
 - Processors from ARMv8.1 with atomic instructions. This includes Spark, Snapdragon X and Raspberry Pi 5, and excludes Raspberry Pi 4.
 - UEFI and ACPI before the device tree.
 - No 32-bit ARM programs at first.
