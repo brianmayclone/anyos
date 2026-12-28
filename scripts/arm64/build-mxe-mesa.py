@@ -288,14 +288,46 @@ def build(folder, work, env, cpp, toolchain, cross, out):
     shutil.copytree(result, out)
 
 
-def test_metal(mesa, work, c, cpp, env):
+def metal_host(output, runtime, mesa, work, lib, builtins, objects, unwind, clang, env):
+    """Use rust-src and the same musl startup, Clang and unwinder as the probe."""
+    lines = [f"CREATE {work}/libmetal.a", *(f"ADDMOD {o}" for o in objects),
+             *(f"ADDLIB {p}" for p in clang), "SAVE", "END"]
+    run("ar", "-M", input="\n".join(lines) + "\n", text=True, env=env)
+    run("ar", "rcs", work / "libunwind.a", *unwind, env=env)
+    target = "aarch64-unknown-linux-musl"
+    # The Rust toolchain may only have its host std. Keep all target search
+    # paths local and let lld resolve the mutually dependent static archives.
+    flags = ["-Clink-self-contained=no", f"-Clinker={CLANG}", "-Ctarget-feature=+crt-static",
+             "-Crelocation-model=static", "-Cstrip=debuginfo", f"-Lnative={lib}", f"-Lnative={work}"]
+    flags += [f"-Clink-arg={a}" for a in ("--target=aarch64-linux-musl", "-fuse-ld=lld",
+              "-nostdlib", "-static", "-Wl,--threads=3,--eh-frame-hdr", lib / "crt1.o",
+              lib / "libc.a", builtins, work / "libunwind.a")]
+    cargo = dict(env, MXE_MESA=str(mesa), MXE_METAL=str(work), CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
+    run("cargo", "rustc", "-Zbuild-std=std,panic_abort", "--release", "--locked", "--offline",
+        "--target", target, "--target-dir", work / "cargo", "--manifest-path",
+        runtime / "Cargo.toml", "-j3", "--", "-Zcrate-attr=feature(c_variadic)", env=cargo)
+    host = work / "cargo" / target / "release/mxe-host"
+    if b"INTERP" in subprocess.check_output(["readelf", "-lW", host]) or b"(NEEDED)" in subprocess.check_output(["readelf", "-dW", host]):
+        raise SystemExit("mxe-host requires external Linux libraries")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    run("llvm-strip", "-o", output, host, env=env)
+    print(f"Static ARM64 Metal host {output} ({output.stat().st_size} bytes)")
+
+
+def test_metal(mesa, work, c, cpp, env, host, runtime):
     """Run the AXE AIR checks and a source shader with the static ARM64 musl archive."""
     source = ROOT / "system/mxe/metal"
     objects = []
     msl = source.parent / "msl"
     header = (msl / "metal_stdlib.h").read_bytes()
     (work / "metal_stdlib.inc").write_text(",".join(str(b if b < 128 else b - 256) for b in header) + ",\n")
-    for path in [*sorted(source.glob("*.cpp")), *sorted(msl.glob("*.cpp")), ROOT / "tests/compat/axe-arm64/metal.cpp"]:
+    probe = ROOT / "tests/compat/axe-arm64/metal.cpp"
+    if host:
+        # Without Venus the backend falls through to the CPU Vulkan driver.
+        probe = work / "lavapipe.cpp"
+        probe.write_text('#include <vulkan/vulkan.h>\n'
+                         'extern "C" PFN_vkVoidFunction mxe_venus_proc(VkInstance, const char *) { return nullptr; }\n')
+    for path in [*sorted(source.glob("*.cpp")), *sorted(msl.glob("*.cpp")), probe]:
         obj = work / (path.name + ".o")
         run(CLANG + "++", *cpp, "-std=c++20", "-fPIC", "-O2", "-DNDEBUG", "-ffunction-sections",
             "-fdata-sections", "-fno-exceptions", "-fno-rtti", "-isystem", mesa / "include",
@@ -305,19 +337,23 @@ def test_metal(mesa, work, c, cpp, env):
     # The host libgcc_eh requires glibc's _dl_find_object. Build the matching
     # native unwinder from the LLVM sources used by libmesa.a instead.
     unwind = RUNTIMES / "libunwind"
+    unwinder = []
     for name in libraries.UNWIND:
         obj = work / (name + ".o")
         flags = [*cpp, "-std=c++20", "-fno-exceptions", "-fno-rtti"] if name.endswith(".cpp") else c
         run(CLANG, *flags, "-O2", "-DNDEBUG", "-funwind-tables", "-D_LIBUNWIND_IS_NATIVE_ONLY",
             "-I", unwind / "include", "-c", unwind / "src" / name, "-o", obj, env=env)
-        objects.append(obj)
+        unwinder.append(obj)
 
     lib = work / "musl/usr/lib/aarch64-linux-musl"
     builtins = subprocess.check_output(["gcc", "-print-libgcc-file-name"], text=True, env=env).strip()
+    clang = sorted((mesa / "clang").glob("libclang*.a"))
+    if host:
+        return metal_host(host, runtime, mesa, work, lib, builtins, objects, unwinder, clang, env)
     exe, shader = work / "metal-test", work / "shaders.bc"
     run("llvm-as", ROOT / "tests/mxe/metal/shaders.ll", "-o", shader, env=env)
     run("ld.lld", "--threads=3", "--gc-sections", "--eh-frame-hdr", "-z", "stack-size=8388608",
-        "-static", "-o", exe, lib / "crt1.o", *objects, *sorted((mesa / "clang").glob("libclang*.a")),
+        "-static", "-o", exe, lib / "crt1.o", *objects, *unwinder, *clang,
         mesa / "libmesa.a", builtins, lib / "libc.a", env=env)
     run(exe, shader, env=dict(env, LP_NUM_THREADS="2"), timeout=90)
 
@@ -327,11 +363,46 @@ def main():
     parser.add_argument("sources", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--test-metal", type=Path, help="run the standalone AIR and MSL tests with an existing Mesa output")
+    mode.add_argument("--metal-host", nargs=2, type=Path, metavar=("MESA", "HOST"),
+                      help="link an ARM64 musl MXE host using an existing Mesa output")
     mode.add_argument("--output", type=Path, help="also build libmesa.a in a new directory")
+    parser.add_argument("--runtime-ref", help="use runtime/src from this local Git revision with --metal-host")
     args = parser.parse_args()
+    if args.runtime_ref and not args.metal_host:
+        parser.error("--runtime-ref requires --metal-host")
     folder = args.sources.resolve()
+    if args.metal_host or args.test_metal:
+        # No Mesa sources, Meson or Python wheels are needed to relink.
+        mesa, host = args.metal_host or (args.test_metal, None)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            package = folder / MUSL[0]
+            with package.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != MUSL[2]:
+                    raise SystemExit(f"wrong SHA256 for {package}")
+            run("dpkg-deb", "-x", package, work / "musl")
+            c, cpp = flags(work)
+            runtime = ROOT / "system/mxe/runtime"
+            if args.runtime_ref:
+                # Match newer Darwin ABI shims while keeping this checkout's
+                # allocator flags and Cargo lockfile. Leave the source tree alone.
+                mirror = work / "repo"
+                mirror.mkdir()
+                revision = subprocess.check_output(
+                    ["git", "rev-parse", "--verify", "--end-of-options", args.runtime_ref + "^{commit}"],
+                    cwd=ROOT, text=True).strip()
+                archive = subprocess.check_output(["git", "archive", revision, "system/mxe/runtime/src"], cwd=ROOT)
+                run("tar", "-xf", "-", "-C", mirror, input=archive)
+                for name in ("third_party", "libs"):
+                    (mirror / name).symlink_to(ROOT / name)
+                for name in ("build.rs", "Cargo.toml", "Cargo.lock"):
+                    shutil.copyfile(runtime / name, mirror / "system/mxe/runtime" / name)
+                runtime = mirror / "system/mxe/runtime"
+                print("Using runtime/src from", revision, flush=True)
+            test_metal(mesa.resolve(), work, c, cpp, dict(os.environ), host, runtime)
+        return
     problems = inputs(folder)
-    if problems and (args.output or args.test_metal or len(problems) != 1 or not problems[0].startswith(f"missing {folder / MUSL[0]}")):
+    if problems and (args.output or len(problems) != 1 or not problems[0].startswith(f"missing {folder / MUSL[0]}")):
         raise SystemExit("\n".join(problems))
     os.environ.update(CMAKE_BUILD_PARALLEL_LEVEL="2", ANYOS_PREBUILT="0", ANYOS_AXE_OFFLINE="1",
                       CARGO_NET_OFFLINE="true", PIP_NO_INDEX="1")
@@ -359,8 +430,6 @@ def main():
             text=True, env=env)
         if args.output:
             build(folder, work, env, cpp, toolchain, cross, args.output.resolve())
-        elif args.test_metal:
-            test_metal(args.test_metal.resolve(), work, c, cpp, env)
 
 
 if __name__ == "__main__":

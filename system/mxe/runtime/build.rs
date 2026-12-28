@@ -19,6 +19,11 @@ fn main() {
     // glibc and musl share. C11 keeps glibc from renaming functions.
     let mut allocator = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()));
     if arm { allocator.arg("-mno-outline-atomics"); }
+    if arm && env::var("CARGO_CFG_TARGET_ENV").unwrap() == "musl" {
+        // The build headers are glibc's, but TLS slot zero is not a thread
+        // identifier on ARM64 musl. Zero marks abandoned mimalloc segments.
+        allocator.arg("-DMI_PRIM_THREAD_ID()=((uintptr_t)__builtin_thread_pointer())");
+    }
     let done = allocator
         .args(["-target", target, "-c", "-O2", "-std=c11", "-DNDEBUG", "-DMI_LIBC_MUSL=1", "-DMI_NO_PRCTL", "-fPIC"])
         .args(["-ftls-model=initial-exec", "-fvisibility=hidden", "-fno-stack-protector", "-U_FORTIFY_SOURCE", "-I"])
