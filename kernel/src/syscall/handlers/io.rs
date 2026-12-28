@@ -39,6 +39,16 @@ pub(crate) fn with_read_buffer<T>(len: usize, read: impl FnOnce(&mut [u8]) -> T)
     read(&mut alloc::vec![0u8; len])
 }
 
+/// The program behind this one in a pipeline has ended. Like on Unix, SIGPIPE
+/// ends the writer unless it asked for the error. Windows only has the error.
+fn broken_pipe() -> u32 {
+    use crate::task::scheduler;
+    if !scheduler::current_thread_abi().is_windows() {
+        scheduler::send_signal_to_thread(scheduler::current_tid(), crate::ipc::signal::SIGPIPE);
+    }
+    u32::MAX
+}
+
 /// sys_write - Write to a file descriptor
 /// fd=1 -> stdout (pipe if configured, else serial), fd=2 -> stderr (same), fd>=3 -> VFS file
 pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
@@ -135,7 +145,9 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     // protocol data, including MCP accessibility snapshots.
                     // Redirected output can be just as private.
                     let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
-                    crate::ipc::pipe::write_all(pipe_id, &buf, true);
+                    if !crate::ipc::pipe::write_all(pipe_id, &buf, true) {
+                        return broken_pipe();
+                    }
                     if crate::drivers::serial::is_verbose()
                         && !crate::task::scheduler::current_tty_is_stream()
                     {
@@ -357,7 +369,9 @@ pub fn write_fd_kernel(fd: u32, data: &[u8]) -> u32 {
             FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::write(pipe_id, data),
             FdKind::Tty => {
                 let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
-                crate::ipc::pipe::write_all(pipe_id, data, true);
+                if !crate::ipc::pipe::write_all(pipe_id, data, true) {
+                    return broken_pipe();
+                }
                 serial_echo(data);
                 data.len() as u32
             }
@@ -370,7 +384,9 @@ pub fn write_fd_kernel(fd: u32, data: &[u8]) -> u32 {
         None => {
             if fd == 1 || fd == 2 {
                 let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
-                crate::ipc::pipe::write_all(pipe_id, data, true);
+                if !crate::ipc::pipe::write_all(pipe_id, data, true) {
+                    return broken_pipe();
+                }
                 serial_echo(data);
                 data.len() as u32
             } else {

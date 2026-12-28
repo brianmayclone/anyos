@@ -313,8 +313,16 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
 
 /// Write all of `data` to the output pipe of a program, 0 for none. A full
 /// pipe blocks the writer until the reader drains it. Stops if the reader
-/// exited or the pipe was destroyed.
-pub fn write_all(pipe_id: u32, mut data: &[u8], notify_pty: bool) {
+/// exited or the pipe was destroyed. False if nobody reads it any more.
+/// Output into a pipe that was destroyed for another reason, like the one of
+/// a closed terminal, goes nowhere without an error: services outlive it.
+pub fn write_all(pipe_id: u32, mut data: &[u8], notify_pty: bool) -> bool {
+    let unread = || {
+        pipe_id == UNREAD || PIPES.lock().iter().any(|pipe| pipe.id == pipe_id && pipe.reader_gone)
+    };
+    if unread() {
+        return false;
+    }
     while pipe_id != 0 && !data.is_empty() {
         match write_inner(pipe_id, data, notify_pty) {
             u32::MAX => break,
@@ -328,7 +336,13 @@ pub fn write_all(pipe_id: u32, mut data: &[u8], notify_pty: bool) {
             n => data = &data[n as usize..],
         }
     }
+    // The pipe can be closed by now if its reader ended meanwhile.
+    data.is_empty() || !unread() && crate::task::scheduler::current_thread_stdout_pipe() != UNREAD
 }
+
+/// Stands for the output of a program whose reader has ended. It stays when
+/// the pipe itself is closed, and the children of the program inherit it.
+pub const UNREAD: u32 = u32::MAX;
 
 /// Read available data from a pipe. Returns bytes read, or u32::MAX if pipe not found.
 /// Non-blocking: returns 0 if the pipe is empty.

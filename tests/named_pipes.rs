@@ -51,6 +51,7 @@ mod task {
         }
         pub fn user_retirement_requested() -> bool { false }
         pub fn sleep_until(_: u32) {}
+        pub fn current_thread_stdout_pipe() -> u32 { 0 }
         pub fn prepare_to_block_current() {
             assert!(crate::pipe::is_pipe_locked());
             assert!(!BLOCKED.replace(true));
@@ -119,4 +120,15 @@ fn retry_preserves_bytes_and_checks_current_pipe_identity() {
     assert_eq!(scratch[0], b'x');
     pipe::close(replacement);
     assert_eq!(pipe::wait_readable(replacement), u32::MAX);
+}
+
+#[test]
+fn a_writer_learns_that_its_reader_has_ended() {
+    let id = pipe::create("unread");
+    assert!(pipe::write_all(id, b"text", false));
+    pipe::set_reader_gone(id);
+    assert!(!pipe::write_all(id, b"text", false));
+    pipe::close(id);
+    assert!(pipe::write_all(id, b"text", false), "output outlives a closed terminal");
+    assert!(!pipe::write_all(pipe::UNREAD, b"text", false));
 }

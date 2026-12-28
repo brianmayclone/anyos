@@ -15,8 +15,8 @@ fn main() {
     let text = args.trim();
     let msg = if text.is_empty() { "y" } else { text };
 
-    // Print in a loop, but limited to avoid freezing (no Ctrl+C yet)
-    for _ in 0..1000 {
+    // Ends with Ctrl+C or with the program that reads this.
+    loop {
         anyos_std::println!("{}", msg);
     }
 }

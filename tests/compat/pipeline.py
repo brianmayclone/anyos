@@ -1,14 +1,18 @@
 """Pipelines in the graphical terminal: errors of every program are shown and
-stay out of the input of the next one, and Ctrl+C ends all programs."""
+stay out of the input of the next one, Ctrl+C ends all programs, and no program
+goes on when the next one has ended."""
 import re
+import subprocess
 import time
+from pathlib import Path
 
 from common_base import DISK, ROOT, overlay
 from linux_gui import boot, parser
 from overlay_files import inject_esp_kernel
 from run import check
 
-PROGRAMS = ["Applications/Terminal.app/Terminal", "System/bin/sh", "System/bin/lxe",
+PROGRAMS = ["Applications/Terminal.app/Terminal", "System/bin/sh", "System/bin/lxe", "System/bin/wxe",
+            "System/bin/yes",
             "Libraries/libanyui.so", "Libraries/libcompositor.dlib", "System/compositor/compositor"]
 FLOOD = b"""#!/bin/sh
 i=0
@@ -18,6 +22,12 @@ while [ $i -lt 3000 ]; do
 done
 echo output
 """
+# Writers without an end, the second one asks for the error.
+FOREVER = b"while :; do echo line; done\n"
+IGNORES = b"trap '' PIPE\nwhile echo line; do :; done 2>/dev/null\necho stopped >&2\n"
+# So many pipelines must not leave a pipe behind.
+SHORT = 100
+WINDOWS = "/System/var/wxe/drive_c/Users/Public/"
 
 
 def main():
@@ -26,10 +36,17 @@ def main():
     args.output.mkdir(parents=True)
     disk = args.output / "test.qcow2"
     files = [(args.build / "sysroot" / name, "/" + name) for name in PROGRAMS]
-    for name, text in [("flood.sh", FLOOD), ("complain.sh", b"echo 'something is missing' >&2\n")]:
+    for name, text in [("flood.sh", FLOOD), ("complain.sh", b"echo 'something is missing' >&2\n"),
+                       ("forever.sh", FOREVER), ("ignores.sh", IGNORES)]:
         script = args.output / name
         script.write_bytes(text)
         files.append((script, "/System/var/lxe/rootfs/opt/" + name))
+    short = args.output / "short.sh"
+    short.write_text("/System/bin/yes | /System/bin/head -n 1 > /dev/null\n" * SHORT)
+    files.append((short, "/short.sh"))
+    writers = [args.output / f"writer{bits}.exe" for bits in (64, 32)]
+    subprocess.run([Path(__file__).with_name("build-pe-unread-output.sh"), *writers], check=True)
+    files += [(writer, WINDOWS + writer.name) for writer in writers]
     base = (ROOT / "current").resolve(strict=True)
     if args.kernel:
         files.append((args.kernel.resolve(strict=True), "/System/kernel.bin"))
@@ -37,6 +54,44 @@ def main():
     if args.kernel:
         inject_esp_kernel(base / DISK, disk, args.kernel)
     with boot(args, disk, fresh=True, online=False) as guest:
+        def left():
+            """Programs of a pipeline that still run"""
+            guest.enter("/System/bin/ps ax")
+            running = guest.wait(rb"TID +PPID[\s\S]*?\n *Total: \d+")
+            return [line for line in running.splitlines()
+                    if re.search(rb"(Blocked|Ready|Running) +(sleep|lxe|cat|yes|sh|dash|head)\b", line)]
+
+        for what, writer in [("native", "/System/bin/yes line"), ("Linux", "lxe run /bin/sh /opt/forever.sh"),
+                             ("Linux, without SIGPIPE,", "lxe run /bin/sh /opt/ignores.sh"),
+                             ("second", "/System/bin/yes line | /System/bin/cat")]:
+            # The Terminal stays, while `sh -c` would take its programs with it.
+            guest.enter(f"{writer} | /System/bin/head -n 1")
+            time.sleep(4)
+            check(not left(), f"{what}: goes on without a reader: {left()}")
+            print("PASS a", what, "program ends when nobody reads")
+        guest.enter("lxe run /bin/sh /opt/ignores.sh 2> /stopped | /System/bin/head -n 1")
+        time.sleep(4)
+        guest.enter("/System/bin/cat /stopped")
+        guest.wait(rb"\nstopped\r?\n[\s\S]*?lxe exit: ", 20)
+
+        for bits in (64, 32):
+            guest.enter(f"wxe run {WINDOWS}writer{bits}.exe 2> /writer{bits} | /System/bin/head -n 1")
+            time.sleep(8)
+            guest.enter(f"/System/bin/cat /writer{bits}")
+            guest.wait(rb"\nwindows writer 0109\r?\n[\s\S]*?lxe exit: ", 20)
+            print("PASS a", bits, "bit Windows program gets the error")
+
+        def pipes():
+            guest.enter("/System/bin/pipes")
+            return int(re.search(rb"Total: (\d+) pipe", guest.wait(rb"Total: \d+ pipe[\s\S]*?lxe exit: "))[1])
+
+        before = pipes()
+        guest.enter("/System/bin/sh /short.sh; /System/bin/echo all are done")
+        guest.wait(rb"\nall are done[\s\S]*?lxe exit: ", 180)
+        after = pipes()
+        check(after <= before, f"{SHORT} pipelines left {after - before} pipes")
+        print("PASS pipelines leave no pipe behind")
+
         for what, failing in [("native", "/System/bin/cat /missing"), ("Linux", "lxe run /bin/sh /opt/complain.sh")]:
             # The status of a pipeline is the one of its last program.
             guest.command(f"/System/bin/sh -c '{failing} | /System/bin/wc -c' > /shown 2> /errors")
@@ -88,11 +143,20 @@ def main():
         time.sleep(1)
         guest.key("ctrl-c")
         time.sleep(1)
-        running = guest.command("/System/bin/ps")
-        check(b"PPID" in running, "ps printed nothing")
-        left = [line for line in running.splitlines() if re.search(rb"(Blocked|Ready|Running) +(sleep|lxe|cat)", line)]
-        check(not left, f"still running after Ctrl+C: {left}")
+        check(not left(), f"still running after Ctrl+C: {left()}")
         print("PASS Ctrl+C ends every program")
+
+        # A service is not a program of the pipeline: it writes into the void
+        # after its Terminal, without an end. Without a network it reports a
+        # failure again and again. This closes the Terminal, so it comes last.
+        guest.command("/System/bin/svc stop ntpd")
+        guest.enter("/System/bin/svc start ntpd")
+        service = guest.wait(rb"spawn: '/System/bin/ntpd' -> T(\d+)[\s\S]*?ntpd: sync failed", 60)
+        service = re.search(rb"/ntpd' -> T(\d+)", service)[1]
+        guest.key("alt-f4")
+        rest = guest.wait(rb"ntpd: sync failed", 120) + guest.wait(rb"ntpd: sync failed", 120)
+        check(b"tid=" + service + b" " not in rest, "the service ended with its Terminal")
+        print("PASS a service outlives the Terminal that started it")
 
 
 if __name__ == "__main__":

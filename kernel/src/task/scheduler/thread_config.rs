@@ -934,16 +934,27 @@ pub fn set_thread_stdout_pipe(tid: u32, pipe_id: u32) {
     }
 }
 
-/// Stdout and stdin pipe that end with thread `tid`, 0 for none.
-pub(super) fn owned_stdio_pipes(tid: u32) -> (u32, u32) {
-    let guard = SCHEDULER.lock();
-    guard
-        .as_ref()
-        .and_then(|s| s.threads.iter().find(|t| t.tid == tid))
-        .map_or((0, 0), |t| {
-            let owned = |pipe, own| if own { pipe } else { 0 };
-            (owned(t.stdout_pipe, t.owns_stdout), owned(t.stdin_pipe, t.owns_stdin))
-        })
+/// Stdout and stdin pipe that end with thread `tid`, 0 for none. The input
+/// goes on to another program that reads it, like a child that is still there.
+/// Without one, those who write into it learn that nobody reads any more.
+pub(super) fn end_stdio_pipes(tid: u32) -> (u32, u32) {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return (0, 0) };
+    let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) else { return (0, 0) };
+    let output = if thread.owns_stdout { thread.stdout_pipe } else { 0 };
+    let input = core::mem::take(&mut thread.stdin_pipe);
+    if !core::mem::take(&mut thread.owns_stdin) || input == 0 {
+        return (output, 0);
+    }
+    let heir = sched.threads.iter_mut().find(|t| t.stdin_pipe == input && t.state != ThreadState::Terminated);
+    if let Some(heir) = heir {
+        heir.owns_stdin = true;
+        return (output, 0);
+    }
+    for writer in sched.threads.iter_mut().filter(|t| t.stdout_pipe == input) {
+        writer.stdout_pipe = crate::ipc::pipe::UNREAD;
+    }
+    (output, input)
 }
 
 /// Get the current thread's stdout pipe.

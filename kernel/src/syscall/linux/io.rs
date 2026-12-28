@@ -603,6 +603,9 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     }
     let len = len.min(TRANSFER_LIMIT);
     let ret = transfer_ret(handlers::sys_write(fd, buf_ptr, len as u32), buf_ptr, len, false);
+    if entry.kind == crate::fs::fd_table::FdKind::Tty && ret == linux_err(EPERM) {
+        return linux_err(EPIPE);
+    }
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         if ret == linux_err(EACCES) {
             return linux_err(write_errno(global_id, crate::fs::vfs::FsError::PermissionDenied));

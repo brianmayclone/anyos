@@ -256,7 +256,7 @@ pub(super) fn cleanup_thread_resources(tid: u32) {
     crate::syscall::windows::waits::forget(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);
     // Pipeline stages: the downstream reader sees EOF once this writer is gone.
-    let (out_pipe, in_pipe) = super::thread_config::owned_stdio_pipes(tid);
+    let (out_pipe, in_pipe) = super::thread_config::end_stdio_pipes(tid);
     if out_pipe != 0 {
         crate::ipc::pipe::set_eof(out_pipe);
     }
