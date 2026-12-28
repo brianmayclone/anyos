@@ -344,6 +344,23 @@ mod wide_keyword_tests {
     }
 
     #[test]
+    fn borders_have_the_colour_of_the_text_that_wins() {
+        let color = |css: &str| style_of(&alloc::format!("<style>{css}</style><p id=t>x</p>")).border_bottom.color;
+        for css in [
+            "p{border:1px solid}#t{color:red}",
+            "p{border:1px solid currentcolor;color:red}",
+            "p{border-color:currentcolor;border-style:solid}#t{color:red}",
+            "p{border-style:solid}#t{color:red}",
+            "p{border-bottom:1px solid}#t{color:red}",
+            "p{border:1px solid blue}#t{border-color:unset;color:red}",
+        ] {
+            assert_eq!(color(css), 0xFFFF0000, "{css}");
+        }
+        assert_eq!(color("p{border:1px solid blue;color:red}"), 0xFF0000FF);
+        assert_eq!(style_of("<style>p{outline:1px solid;color:red}</style><p id=t>x</p>").effects.outline_color, 0xFFFF0000);
+    }
+
+    #[test]
     fn borders_start_with_a_medium_width_that_needs_a_style() {
         let widths = |css: &str| {
             let style = style_of(&alloc::format!("<style>:root{{--c:#888}}section{{{css}}}</style><section id=t>x</section>"));

@@ -1301,7 +1301,7 @@ fn resolve_pseudo_matches(
     ps.own_color = flags & SET_COLOR != 0;
     ps.own_visibility = flags & SET_VISIBILITY != 0;
     lines.settle(&mut ps);
-    ps.drop_hidden_borders();
+    ps.finish_borders();
     ps.settle();
     Some(ps)
 }

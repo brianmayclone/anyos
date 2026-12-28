@@ -142,6 +142,7 @@ impl WebView {
                         root_fs,
                     );
                 }
+                styles[*node_id].finish_borders();
                 before.pass_on(d, *node_id, styles, passed);
             }
         }

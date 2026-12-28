@@ -718,6 +718,10 @@ pub struct TextShadowVal {
     pub color: Option<u32>,
 }
 
+/// Stands for `currentcolor` in borders and outlines until the colour of the
+/// text is known; no page can tell this transparent colour from another.
+pub(super) const TEXT_COLOR: u32 = 0x00010203;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BorderSide {
     pub width: i32,
@@ -733,13 +737,27 @@ impl ComputedStyle {
             if side.width == 0 {
                 side.width = 3;
             }
+            if side.style == BorderStyleVal::None {
+                side.color = TEXT_COLOR;
+            }
         }
         self
     }
 
-    /// The width of a border without a style is 0.
-    pub(super) fn drop_hidden_borders(&mut self) {
+    /// After all declarations: `currentcolor` is the colour that won, and the
+    /// width of a border without a style is 0.
+    pub(crate) fn finish_borders(&mut self) {
+        let text = if self.color != 0 { self.color } else { 0xFF000000 };
+        if self.border_color == TEXT_COLOR {
+            self.border_color = text;
+        }
+        if self.effects.outline_color == TEXT_COLOR {
+            crate::layout::rare::set_rare!(self, effects, outline_color, text);
+        }
         for side in self.borders_mut() {
+            if side.color == TEXT_COLOR {
+                side.color = text;
+            }
             if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) {
                 side.width = 0;
             }

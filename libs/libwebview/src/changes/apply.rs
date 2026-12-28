@@ -53,6 +53,7 @@ impl WebView {
                     root_fs,
                 );
             }
+            styles[node_id].finish_borders();
         }
     }
 

@@ -494,6 +494,10 @@ fn resolve_styles_prepared_impl(
             // Maps to text-align (HTML spec §15.3.3).
             apply_table_attributes(&mut style, dom, id, *tag);
             apply_embedded_attributes(&mut style, dom, id, *tag);
+            if let Some(color) = dom.attr(id, "color").filter(|_| *tag == Tag::Hr).and_then(crate::css::legacy_color) {
+                style.color = color;
+                set_flags |= SET_COLOR;
+            }
             if *tag == Tag::Svg {
                 apply_drawing_size(&mut style, dom, id, parent_fs, root_font_size);
             }
@@ -669,7 +673,7 @@ fn resolve_styles_prepared_impl(
 
         // Wait until all declarations have run, since a later style can also
         // make a border visible.
-        style.drop_hidden_borders();
+        style.finish_borders();
 
         // Where scripts run, `<noscript>` stands for nothing, whatever the
         // page says about it.

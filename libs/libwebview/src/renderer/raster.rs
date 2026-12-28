@@ -2,9 +2,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::raster_utils::{
-    alpha_blend, blit_image_scaled, cos_approx, darken_color, fill_dashed_buf,
+    alpha_blend, blit_image_scaled, cos_approx, fill_dashed_buf,
     fit_contain_size, fit_cover_size,
-    interpolate_gradient_color, lighten_color, resolve_object_position_offset, sin_approx,
+    interpolate_gradient_color, resolve_object_position_offset, sin_approx,
 };
 use super::{DrawCmd, DrawKind, Extent, ImageCache, MaskLayer, RoundedClip};
 use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, FontSize, LayerLength, PlacedGradient, PlacedShape};

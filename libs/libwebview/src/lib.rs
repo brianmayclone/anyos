@@ -3869,8 +3869,8 @@ big { font-size: larger; }
 nobr { white-space: nowrap; }
 optgroup { font-weight: bold; }
 blockquote, figure { margin: 1em 40px; }
-hr { margin: 0.5em auto; border: 1px inset gray; }
-fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em; min-width: min-content; }
+hr { margin: 0.5em auto; border: 1px inset; } hr[noshade], hr[color] { border-style: solid; } hr:not([color]) { color: gray; }
+fieldset { margin: 0 2px; border: 2px groove #efefef; padding: 0.35em 0.75em 0.625em; min-width: min-content; }
 legend { padding: 0 2px; }
 strong, b { font-weight: bold; }
 em, i, cite, dfn, var, address { font-style: italic; }

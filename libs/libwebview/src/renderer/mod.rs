@@ -52,7 +52,7 @@ pub struct TextSelectionPoints {
 
 use raster::{parse_date_value, parse_time_value, rasterize_draw_cmd, rasterize_masked_cmd};
 use raster_utils::{
-    alpha_blend, darken_color, lighten_color,
+    alpha_blend,
 };
 pub(crate) use raster_utils::interpolate_gradient_color;
 use tile::{

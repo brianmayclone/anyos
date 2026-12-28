@@ -182,24 +182,6 @@ pub(super) fn alpha_blend(color: u32, alpha: u32) -> u32 {
     (new_a << 24) | (color & 0x00FFFFFF)
 }
 
-/// Darken a color by a percentage (0..100).
-pub(super) fn darken_color(color: u32, amount: u32) -> u32 {
-    let a = (color >> 24) & 0xFF;
-    let r = ((color >> 16) & 0xFF) * (100 - amount) / 100;
-    let g = ((color >> 8) & 0xFF) * (100 - amount) / 100;
-    let b = (color & 0xFF) * (100 - amount) / 100;
-    (a << 24) | (r << 16) | (g << 8) | b
-}
-
-/// Lighten a color by a percentage (0..100).
-pub(super) fn lighten_color(color: u32, amount: u32) -> u32 {
-    let a = (color >> 24) & 0xFF;
-    let r = (((color >> 16) & 0xFF) + (255 - ((color >> 16) & 0xFF)) * amount / 100).min(255);
-    let g = (((color >> 8) & 0xFF) + (255 - ((color >> 8) & 0xFF)) * amount / 100).min(255);
-    let b = ((color & 0xFF) + (255 - (color & 0xFF)) * amount / 100).min(255);
-    (a << 24) | (r << 16) | (g << 8) | b
-}
-
 // ---------------------------------------------------------------------------
 // Dashed / dotted border rendering
 // ---------------------------------------------------------------------------

@@ -70,6 +70,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **The start menu has “Without added drivers”.** Choose it if anyOS no longer starts because of a driver that you installed yourself. On low screens all entries fit now.
 - Surf: borders are right in more places. On Wikipedia a wrong frame stood
   around one of the search results, and disabled arrows were black.
+- Surf: borders without a colour of their own have the colour of the text, for
+  example on buttons. Lines and borders with depth have the right shades.
 
 ## 0.5.7570 (2026-12-28)
 

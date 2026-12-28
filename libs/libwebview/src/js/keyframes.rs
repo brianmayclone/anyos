@@ -79,6 +79,7 @@ pub(super) fn between(from: &Declaration, to: &Declaration, part: i32, base: Opt
                     let (style, root) = base?;
                     let (mut style, size) = (style.clone(), style.font_size);
                     crate::style::apply_declaration(&mut style, declaration, None, size, root.font_size);
+                    style.finish_borders();
                     Some(computed_style_to_decl(&style, &declaration.property)?.value)
                 };
                 match (computed(from), computed(to)) {
