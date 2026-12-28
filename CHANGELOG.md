@@ -4,6 +4,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+- Windows programs can share large memory regions and use physical pages as needed. In a [4 GiB guest test](docs/wxe/section-pressure.md), the desktop stayed responsive when the program ran out of memory and terminated (#2542).
+
 - Opening the menu with Ctrl and the left mouse button no longer closes xterm in LXE.
 
 - The Linux clock xclock now runs in analog and digital mode. LXE answers X11 requests for font names and metrics together.
