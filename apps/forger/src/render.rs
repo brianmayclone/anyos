@@ -3,6 +3,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
+use crate::clock::day_phase;
 use crate::materials::{Pictures, Reader};
 use crate::weather::Weather;
 use crate::world::World;
@@ -19,38 +20,6 @@ fn mat4_identity() -> Mat4 {
     ]
 }
 
-// ---------------------------------------------------------------------------
-// Day/Night cycle constants
-// ---------------------------------------------------------------------------
-
-/// Full day cycle duration in milliseconds (10 minutes).
-const DAY_CYCLE_MS: u32 = 10 * 60 * 1000;
-/// Length of a day, shorter in demonstrations.
-static DAY_LENGTH_MS: AtomicU32 = AtomicU32::new(DAY_CYCLE_MS);
-/// Phase of the day at `uptime` zero, as a part of 65536.
-static DAY_START: AtomicU32 = AtomicU32::new(65536 / 8);
-
-/// Let a day take `seconds` and begin now, at `hour`.
-pub fn set_day(seconds: u32, hour: f32) {
-    let length = seconds.clamp(10, 86400) * 1000;
-    DAY_LENGTH_MS.store(length, Ordering::Relaxed);
-    let passed = (anyos_std::sys::uptime_ms() % length) as f32 / length as f32;
-    let start = (hour / 24.0 + 1.75 - passed) * 65536.0;
-    DAY_START.store(start as u32 % 65536, Ordering::Relaxed);
-}
-/// Change the length of a day and stay at the present hour.
-pub fn set_day_length(seconds: u32) {
-    if DAY_LENGTH_MS.load(Ordering::Relaxed) != seconds * 1000 {
-        let now = day_phase(anyos_std::sys::uptime_ms());
-        set_day(seconds, now * 24.0 + 6.0);
-    }
-}
-/// Hour of the day in the world, 0 to 24.
-pub fn hour(now_ms: u32) -> f32 {
-    (day_phase(now_ms) * 24.0 + 6.0) % 24.0
-}
-/// Night walkers are about.
-pub use crate::rest::dark;
 const SUN_VISIBLE_SIZE: f32 = 0.9985;
 const SUN_HIDDEN_SIZE: f32 = 2.0;
 
@@ -79,6 +48,8 @@ mod tint;
 mod gpu_shaders;
 #[path = "render/smoke.rs"]
 pub mod smoke;
+#[path = "render/lighthouse.rs"]
+pub mod lighthouse;
 #[path = "render/trains.rs"]
 mod trains;
 #[path = "render/overall.rs"]
@@ -152,7 +123,6 @@ mod post;
 use crate::surface;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, Ordering};
 use shaders::*;
 
 /// Values only the terrain shader for graphics cards has.
@@ -1901,14 +1871,6 @@ fn overcast(sun: &mut SunState, weather: &Weather) {
     // Below it all air is as dark as the clouds, also what water mirrors.
     sun.sky_horizon = lerp3(sun.sky_horizon, sun.front_color, gloom);
     sun.brightness = (sun.brightness * (1.0 - 0.3 * shut) * (1.0 - 0.30 * gloom) + weather.flash * 0.3).min(1.0);
-}
-
-fn day_phase(now_ms: u32) -> f32 {
-    // Start near midmorning so new sessions have enough sunlight.
-    let length = DAY_LENGTH_MS.load(Ordering::Relaxed);
-    let start = DAY_START.load(Ordering::Relaxed) as f32 / 65536.0;
-    let phase = (now_ms % length) as f32 / length as f32 + start;
-    if phase >= 1.0 { phase - 1.0 } else { phase }
 }
 
 pub fn compute_sun_debug(now_ms: u32) -> SunDebugInfo {

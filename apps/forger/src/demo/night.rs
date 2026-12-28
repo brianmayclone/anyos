@@ -37,7 +37,7 @@ pub(super) fn work(s: &mut GameState, second: u32, new: bool, bed: [i32; 3]) {
     if !new {
         return;
     }
-    let hour = crate::render::hour(anyos_std::sys::uptime_ms());
+    let hour = crate::clock::hour(anyos_std::sys::uptime_ms());
     anyos_std::println!("forger: night {}s hour {:.1} abed {} needed {} shut {} lying {}", second, hour, s.night.abed, s.night.needed, s.night.shut, s.abed.is_some());
     match second {
         // Closer to the one who sleeps.

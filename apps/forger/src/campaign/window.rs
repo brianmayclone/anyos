@@ -70,7 +70,7 @@ pub fn perform(s: &mut GameState, cue: Cue) {
         Cue::Say(who, line) => crate::session::say(s, t(&who), &wording(&line)),
         Cue::Near(tone, volume) => _ = s.sound.as_mut().map(|a| a.near(sound(tone), volume)),
         Cue::At(tone, pos, volume, reach) => _ = s.sound.as_mut().map(|a| a.at(sound(tone), pos, volume, reach)),
-        Cue::Hour(hour) => crate::render::set_day(if s.session.guest().is_some() { s.day_seconds } else { s.settings.day_seconds() }, hour),
+        Cue::Hour(hour) => crate::clock::set_day(if s.session.guest().is_some() { s.day_seconds } else { s.settings.day_seconds() }, hour),
     }
 }
 

@@ -80,7 +80,7 @@ pub(super) fn work(s: &mut GameState, shore: Option<(V3, V3)>, second: u32, new:
         }
         34 => {
             s.sim.weather.set(3.5, crate::weather::Kind::Clear, 0.0, 0.4);
-            crate::render::set_day(s.day_seconds, 9.0);
+            crate::clock::set_day(s.day_seconds, 9.0);
             let at = from(7.0, 0.0, 0.0);
             look(s, [at[0], level + 0.2, at[2]], [at[0] + ahead[0] * 3.0, level - 1.0, at[2] + ahead[2] * 3.0]);
             s.player.set_flying(false);

@@ -42,7 +42,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
     let walks = c.story.open().flat_map(|t| t.needs).any(|n| matches!(n, Need::Frozen(_)));
     let light = s.beacons.near(at, HARBOUR).map(|c| [c[0] as f32, c[2] as f32]);
     let ship = s.sim.bodies.riding(own(s)).is_some_and(|(b, _)| b.craft.as_ref().is_some_and(|c| c.is_ship()));
-    let moment = Moment { at: [at[0], at[2]], ship, light, dark: crate::render::dark(crate::render::hour(anyos_std::sys::uptime_ms())) };
+    let moment = Moment { at: [at[0], at[2]], ship, light, dark: crate::rest::dark(crate::clock::hour(anyos_std::sys::uptime_ms())) };
     let stands = walks && (at[1] - s.sim.world.level()).abs() < 0.2 && s.sim.world.frozen(at[0], at[2]) >= crate::world::ice::CARRIES;
     let beside = s.beacons.near(at, BESIDE).is_some();
     let Some(c) = &mut s.campaign else { return };

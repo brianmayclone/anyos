@@ -181,7 +181,7 @@ pub fn apply_settings(s: &mut GameState) {
     s.renderer.leaves = crate::touch::leaves();
     s.player.look_speed = set.look_speed();
     if s.session.guest().is_none() {
-        crate::render::set_day_length(set.day_seconds());
+        crate::clock::set_day_length(set.day_seconds());
     }
     s.renderer.set_view_quality(set.fog_distance(), crate::touch::sight(&set));
     s.renderer.set_shadow_quality(
@@ -236,7 +236,7 @@ pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
     }
     s.player
         .set_flying(snapshot.player.flying && !s.vitals.survival);
-    crate::render::set_day(s.settings.day_seconds(), snapshot.player.hour);
+    crate::clock::set_day(s.settings.day_seconds(), snapshot.player.hour);
     s.current_world_id = snapshot.summary.id;
     s.current_world_name = snapshot.summary.name;
     s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
@@ -356,7 +356,7 @@ pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {
     }
     Some(PlayerSnapshot {
         new_spawn: false,
-        hour: crate::render::hour(anyos_std::sys::uptime_ms()),
+        hour: crate::clock::hour(anyos_std::sys::uptime_ms()),
         vitals: s.vitals,
         x,
         y,

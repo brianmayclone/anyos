@@ -11,7 +11,7 @@ use crate::life::trail::{heading, steps, way, TRAIL};
 use crate::life::{ground, Species};
 use crate::math::*;
 use crate::physics::Cell;
-use crate::render;
+use crate::clock;
 use crate::sim::middle;
 use crate::story::tasks::Need;
 use crate::world::World;
@@ -164,7 +164,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
                 w.raid = None;
                 return;
             };
-            let dark = render::dark(render::hour(anyos_std::sys::uptime_ms()));
+            let dark = crate::rest::dark(clock::hour(anyos_std::sys::uptime_ms()));
             let sheep = life.creatures.iter().filter(|m| matches!(m.mind.errand, Some(Errand::Flock(_))) && !m.is_down()).count();
             if w.raid.is_none() {
                 for k in sheep..SHEEP {

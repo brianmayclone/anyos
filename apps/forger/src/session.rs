@@ -194,7 +194,7 @@ pub fn read(s: &mut GameState) {
             match news {
                 News::Begin { survival, spawn, day_seconds, hour } => {
                     crate::slumber::reset(s);
-                    render::set_day(day_seconds, hour);
+                    crate::clock::set_day(day_seconds, hour);
                     s.day_seconds = day_seconds;
                     crate::state::enter_as_guest(s, survival, spawn);
                     if core::mem::replace(&mut visit.played, true) {
@@ -208,7 +208,7 @@ pub fn read(s: &mut GameState) {
                 News::Strike { damage, from } => strike(s, damage, from),
                 News::Teleport([x, y, z]) => s.player.move_to(x, y, z),
                 News::Blast(pos) => shake(s, pos),
-                News::Hour(hour) => render::set_day(s.day_seconds, hour),
+                News::Hour(hour) => crate::clock::set_day(s.day_seconds, hour),
                 News::Night { lies, night } => crate::slumber::hear(s, lies, night),
                 News::Said { from, text } => say(s, &from, &text),
                 News::Speech(speech) => answer(s, speech),
@@ -855,7 +855,7 @@ pub fn talk(s: &mut GameState, text: &str) {
 /// One step of everything outside the own player.
 pub fn step(s: &mut GameState) {
     let now = anyos_std::sys::uptime_ms();
-    let hour = render::hour(now);
+    let hour = crate::clock::hour(now);
     let pos = place(s);
     let (yaw, pitch) = (s.player.yaw, s.player.pitch);
     s.shake = (s.shake - STEP * 1.6).max(0.0);
@@ -881,7 +881,7 @@ pub fn step(s: &mut GameState) {
         }
         Session::Alone => {}
     }
-    effects.extend(s.sim.step(&people, render::dark(hour), STEP));
+    effects.extend(s.sim.step(&people, crate::rest::dark(hour), STEP));
     if s.sim.gale.warns(pos) {
         say(s, "", t("The storm shakes what has no hold. Prop it up or keep away!"));
     }
@@ -913,7 +913,7 @@ pub fn step(s: &mut GameState) {
         let me = Look { id: HOST, pos, yaw, pitch, gear: s.vitals.outfit(), bed: server.vigil.bed(HOST) };
         server.step(&mut s.sim, &effects, Some(me), hour, STEP);
         if core::mem::take(&mut server.morning) {
-            render::set_day(server.day_seconds, crate::rest::MORNING);
+            crate::clock::set_day(server.day_seconds, crate::rest::MORNING);
         }
         crate::campaign::serve(s, server);
         let (lies, night) = server.night(HOST);
