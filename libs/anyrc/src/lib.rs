@@ -35,4 +35,5 @@ pub mod mono;
 pub mod parser;
 pub mod resolve;
 pub mod runtime;
+pub mod trait_lookup;
 pub mod typeck;

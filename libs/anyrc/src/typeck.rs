@@ -89,6 +89,12 @@ pub struct TypeckResult {
     /// For each call to a generic function: call-site HirId -> (callee DefId, concrete type args)
     pub generic_call_substs: HashMap<HirId, (DefId, Vec<TyKind>)>,
     /// DefIds of functions that have generic type params
+    /// `T::NAME` with a type parameter: the parameter and the constant.
+    pub param_consts: HashMap<HirId, (TyKind, Symbol)>,
+    /// The values of all constants in impl blocks.
+    pub assoc_const_values: HashMap<(TyKind, Symbol), (ConstVal, TyKind)>,
+    /// `T::name()` with a type parameter, by the callee's id.
+    pub param_fns: HashMap<HirId, (TyKind, Symbol)>,
     pub generic_fn_defs: HashMap<DefId, usize>, // DefId -> number of type params
     /// Enum variant field types: enum DefId -> vec of (variant_name, field_types)
     pub enum_variants: HashMap<DefId, Vec<(Symbol, Vec<TyKind>)>>,
@@ -211,6 +217,8 @@ pub struct TypeChecker<'a> {
     /// Per call-site: (callee DefId, concrete type args)
     generic_call_substs: HashMap<HirId, (DefId, Vec<TyKind>)>,
     /// Generic function defs: DefId -> number of type params
+    param_consts: HashMap<HirId, (TyKind, Symbol)>,
+    param_fns: HashMap<HirId, (TyKind, Symbol)>,
     generic_fn_defs: HashMap<DefId, usize>,
     /// Generic function param slots. Function params inside generic impls do
     /// not necessarily start at Param(0), so keep their real indices.
@@ -313,6 +321,8 @@ impl<'a> TypeChecker<'a> {
             current_generic_params: HashMap::new(),
             current_const_generic_params: HashMap::new(),
             generic_call_substs: HashMap::new(),
+            param_consts: HashMap::new(),
+            param_fns: HashMap::new(),
             generic_fn_defs: HashMap::new(),
             generic_fn_param_indices: HashMap::new(),
             generic_fn_const_param_indices: HashMap::new(),
@@ -1151,6 +1161,9 @@ impl<'a> TypeChecker<'a> {
             fn_sigs: self.fn_sigs.clone(),
             errors: core::mem::take(&mut self.errors),
             generic_call_substs,
+            param_consts: core::mem::take(&mut self.param_consts),
+            assoc_const_values: core::mem::take(&mut self.assoc_const_values),
+            param_fns: core::mem::take(&mut self.param_fns),
             generic_fn_defs: core::mem::take(&mut self.generic_fn_defs),
             enum_variants: core::mem::take(&mut self.enum_variant_fields),
             const_values: core::mem::take(&mut self.const_values),
@@ -4808,41 +4821,33 @@ impl<'a> TypeChecker<'a> {
 
                 if let TyKind::Adt(def_id, _) = &inner_ty {
                     if let Some(methods) = self.impl_methods_by_type.get(def_id).cloned() {
-                        let mut fallback: Option<(Vec<TyKind>, TyKind)> = None;
+                        let mut fallback: Option<(DefId, Vec<TyKind>, TyKind, Vec<TyKind>)> = None;
                         for (_, method_def_id) in methods.iter().filter(|(n, _)| *n == *method_name)
                         {
-                            if let Some((param_tys, ret_ty)) =
-                                self.fn_sigs.get(method_def_id).cloned()
+                            let impl_substs = self
+                                .fn_sigs
+                                .get(method_def_id)
+                                .and_then(|(params, _)| params.first())
+                                .and_then(|self_param_ty| {
+                                    self.infer_receiver_substs(self_param_ty, &base_ty).or_else(
+                                        || self.infer_receiver_substs(self_param_ty, &inner_ty),
+                                    )
+                                });
+                            if let Some((param_tys, ret_ty, substs)) =
+                                self.method_sig_for_call(*method_def_id, impl_substs)
                             {
-                                let (param_tys, ret_ty) = if let Some(self_param_ty) =
-                                    param_tys.first()
-                                {
-                                    let impl_substs = self
-                                        .infer_receiver_substs(self_param_ty, &base_ty)
-                                        .or_else(|| {
-                                            self.infer_receiver_substs(self_param_ty, &inner_ty)
-                                        });
-                                    if let Some(impl_substs) = impl_substs {
-                                        (
-                                            param_tys
-                                                .iter()
-                                                .map(|t| self.substitute_params(t, &impl_substs))
-                                                .collect(),
-                                            self.substitute_params(&ret_ty, &impl_substs),
-                                        )
-                                    } else {
-                                        (param_tys, ret_ty)
-                                    }
-                                } else {
-                                    (param_tys, ret_ty)
-                                };
                                 let user_params = if !param_tys.is_empty() {
                                     &param_tys[1..]
                                 } else {
                                     &param_tys[..]
                                 };
                                 if fallback.is_none() {
-                                    fallback = Some((param_tys.clone(), ret_ty.clone()));
+                                    fallback = Some((
+                                        *method_def_id,
+                                        param_tys.clone(),
+                                        ret_ty.clone(),
+                                        substs.clone(),
+                                    ));
                                 }
                                 if args.len() == user_params.len()
                                     && args.iter().zip(user_params.iter()).all(|(arg, pty)| {
@@ -4854,11 +4859,13 @@ impl<'a> TypeChecker<'a> {
                                         let aty = self.get_expr_ty_cached(arg);
                                         self.unify(pty, &aty, arg.span);
                                     }
+                                    self.note_call_substs(expr.id, *method_def_id, substs);
                                     return ret_ty;
                                 }
                             }
                         }
-                        if let Some((param_tys, ret_ty)) = fallback {
+                        if let Some((method_def_id, param_tys, ret_ty, substs)) = fallback {
+                            self.note_call_substs(expr.id, method_def_id, substs);
                             let user_params = if !param_tys.is_empty() {
                                 &param_tys[1..]
                             } else {
@@ -4896,52 +4903,20 @@ impl<'a> TypeChecker<'a> {
                             if let Some((_, method_def_id)) =
                                 methods.iter().find(|(n, _)| *n == *method_name)
                             {
-                                if let Some((param_tys, ret_ty)) =
-                                    self.fn_sigs.get(method_def_id).cloned()
-                                {
-                                    let (param_tys, ret_ty) = if let Some(self_param_ty) =
-                                        param_tys.first()
-                                    {
-                                        let impl_substs = self
-                                            .infer_receiver_substs(self_param_ty, &base_ty)
-                                            .or_else(|| {
-                                                self.infer_receiver_substs(self_param_ty, &inner_ty)
-                                            });
-                                        if let Some(impl_substs) = impl_substs {
-                                            (
-                                                param_tys
-                                                    .iter()
-                                                    .map(|t| {
-                                                        self.substitute_params(t, &impl_substs)
-                                                    })
-                                                    .collect(),
-                                                self.substitute_params(&ret_ty, &impl_substs),
-                                            )
-                                        } else {
-                                            (param_tys, ret_ty)
-                                        }
-                                    } else {
-                                        (param_tys, ret_ty)
-                                    };
-                                    let n_generics = self
-                                        .generic_fn_defs
-                                        .get(method_def_id)
-                                        .copied()
-                                        .unwrap_or(0);
-                                    let (param_tys, ret_ty) = if n_generics > 0 {
-                                        let infer_vars: Vec<TyKind> = (0..n_generics)
-                                            .map(|_| self.fresh_infer(InferKind::General))
-                                            .collect();
-                                        (
-                                            param_tys
-                                                .iter()
-                                                .map(|t| self.substitute_params(t, &infer_vars))
-                                                .collect(),
-                                            self.substitute_params(&ret_ty, &infer_vars),
+                                let method_def_id = *method_def_id;
+                                let impl_substs = self
+                                    .fn_sigs
+                                    .get(&method_def_id)
+                                    .and_then(|(params, _)| params.first())
+                                    .and_then(|self_param_ty| {
+                                        self.infer_receiver_substs(self_param_ty, &base_ty).or_else(
+                                            || self.infer_receiver_substs(self_param_ty, &inner_ty),
                                         )
-                                    } else {
-                                        (param_tys, ret_ty)
-                                    };
+                                    });
+                                if let Some((param_tys, ret_ty, substs)) =
+                                    self.method_sig_for_call(method_def_id, impl_substs)
+                                {
+                                    self.note_call_substs(expr.id, method_def_id, substs);
                                     // Check argument types (skip &self parameter)
                                     let user_params = if !param_tys.is_empty() {
                                         &param_tys[1..]
@@ -4968,28 +4943,17 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
 
-                if let Some((method_def_id, param_tys, ret_ty)) =
-                    self.resolve_impl_method_by_receiver(*method_name, &base_ty, &inner_ty)
+                let by_receiver = self
+                    .resolve_impl_method_by_receiver(*method_name, &base_ty, &inner_ty)
+                    .or_else(|| self.trait_method_of_plain_type(*method_name, &inner_ty));
+                if let Some((param_tys, ret_ty, substs, method_def_id)) =
+                    by_receiver.and_then(|(method_def_id, impl_substs)| {
+                        let (params, ret, substs) =
+                            self.method_sig_for_call(method_def_id, Some(impl_substs))?;
+                        Some((params, ret, substs, method_def_id))
+                    })
                 {
-                    let n_generics = self
-                        .generic_fn_defs
-                        .get(&method_def_id)
-                        .copied()
-                        .unwrap_or(0);
-                    let (param_tys, ret_ty) = if n_generics > 0 {
-                        let infer_vars: Vec<TyKind> = (0..n_generics)
-                            .map(|_| self.fresh_infer(InferKind::General))
-                            .collect();
-                        (
-                            param_tys
-                                .iter()
-                                .map(|t| self.substitute_params(t, &infer_vars))
-                                .collect(),
-                            self.substitute_params(&ret_ty, &infer_vars),
-                        )
-                    } else {
-                        (param_tys, ret_ty)
-                    };
+                    self.note_call_substs(expr.id, method_def_id, substs);
                     let user_params = if !param_tys.is_empty() {
                         &param_tys[1..]
                     } else {
@@ -5127,7 +5091,8 @@ impl<'a> TypeChecker<'a> {
             return ty;
         }
 
-        if let Some(ty) = self.generic_param_assoc_const_type(path) {
+        if let Some((owner, name, ty)) = self.generic_param_assoc_const_type(path) {
+            self.param_consts.insert(expr_id, (owner, name));
             return ty;
         }
         if let [owner @ .., name] = path.segments.as_slice() {
@@ -5223,7 +5188,7 @@ impl<'a> TypeChecker<'a> {
         TyKind::Error
     }
 
-    fn generic_param_assoc_const_type(&self, path: &HirPath) -> Option<TyKind> {
+    fn generic_param_assoc_const_type(&self, path: &HirPath) -> Option<(TyKind, Symbol, TyKind)> {
         if path.segments.len() != 2 {
             return None;
         }
@@ -5237,7 +5202,10 @@ impl<'a> TypeChecker<'a> {
                 self.trait_assoc_consts
                     .get(trait_def_id)?
                     .iter()
-                    .find_map(|(name, ty)| (*name == assoc_name).then(|| ty.clone()))
+                    .find_map(|(name, ty)| {
+                        (*name == assoc_name)
+                            .then(|| (TyKind::Param(param_idx), assoc_name, ty.clone()))
+                    })
             })
     }
 
@@ -5685,6 +5653,8 @@ impl<'a> TypeChecker<'a> {
                 }
                 self.expr_types
                     .insert(callee.id, TyKind::FnDef(def_id, vec![]));
+                let owner = self.path_segments_to_ty(&path.segments[..path.segments.len() - 1]);
+                self.param_fns.insert(callee.id, (owner, method_name));
                 return Some(ret_ty);
             }
         }
@@ -6483,6 +6453,35 @@ impl<'a> TypeChecker<'a> {
             .get(&(param_idx, *trait_def_id, *assoc_name))
             .cloned()
             .unwrap_or(ty)
+    }
+
+    /// The signature of a method for one call, with the types that stand for
+    /// the parameters of its impl block and of the method itself.
+    fn method_sig_for_call(
+        &mut self,
+        def_id: DefId,
+        impl_substs: Option<Vec<TyKind>>,
+    ) -> Option<(Vec<TyKind>, TyKind, Vec<TyKind>)> {
+        let (param_tys, ret_ty) = self.fn_sigs.get(&def_id).cloned()?;
+        let own = self.generic_fn_param_indices.get(&def_id).cloned().unwrap_or_default();
+        let mut substs = impl_substs.unwrap_or_default();
+        if let Some(last) = own.iter().copied().max() {
+            for idx in substs.len() as u32..=last {
+                substs.push(TyKind::Param(idx));
+            }
+        }
+        for idx in own {
+            substs[idx as usize] = self.fresh_infer(InferKind::General);
+        }
+        let param_tys = param_tys.iter().map(|ty| self.substitute_params(ty, &substs)).collect();
+        let ret_ty = self.substitute_params(&ret_ty, &substs);
+        Some((param_tys, ret_ty, substs))
+    }
+
+    fn note_call_substs(&mut self, call: HirId, def_id: DefId, substs: Vec<TyKind>) {
+        if !substs.is_empty() {
+            self.generic_call_substs.insert(call, (def_id, substs));
+        }
     }
 
     fn instantiate_fn_sig(&mut self, def_id: DefId) -> Option<(Vec<TyKind>, TyKind)> {
@@ -7305,12 +7304,35 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// A trait's method on a type of the language, such as `5u32.size()`.
+    fn trait_method_of_plain_type(
+        &self,
+        method_name: Symbol,
+        ty: &TyKind,
+    ) -> Option<(DefId, Vec<TyKind>)> {
+        if !matches!(
+            ty,
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_)
+        ) {
+            return None;
+        }
+        self.trait_impls
+            .values()
+            .flatten()
+            .filter(|(name, id)| {
+                *name == method_name && self.impl_self_ty_by_method.get(id) == Some(ty)
+            })
+            .map(|(_, id)| *id)
+            .min_by_key(|id| id.0)
+            .map(|id| (id, Vec::new()))
+    }
+
     fn resolve_impl_method_by_receiver(
         &self,
         method_name: Symbol,
         base_ty: &TyKind,
         inner_ty: &TyKind,
-    ) -> Option<(DefId, Vec<TyKind>, TyKind)> {
+    ) -> Option<(DefId, Vec<TyKind>)> {
         let mut fallback_match = None;
 
         for methods in self.resolve.impl_methods.values() {
@@ -7318,7 +7340,7 @@ impl<'a> TypeChecker<'a> {
                 if *candidate_name != method_name {
                     continue;
                 }
-                let Some((param_tys, ret_ty)) = self.fn_sigs.get(method_def_id).cloned() else {
+                let Some((param_tys, _)) = self.fn_sigs.get(method_def_id) else {
                     continue;
                 };
                 let Some(self_param_ty) = param_tys.first() else {
@@ -7342,12 +7364,7 @@ impl<'a> TypeChecker<'a> {
                     continue;
                 };
 
-                let param_tys: Vec<TyKind> = param_tys
-                    .iter()
-                    .map(|t| self.substitute_params(t, &impl_substs))
-                    .collect();
-                let ret_ty = self.substitute_params(&ret_ty, &impl_substs);
-                fallback_match = Some((*method_def_id, param_tys, ret_ty));
+                fallback_match = Some((*method_def_id, impl_substs));
             }
         }
 
@@ -7478,6 +7495,15 @@ impl<'a> TypeChecker<'a> {
                 return
             }
             (TyKind::Projection(_, _, _), _) | (_, TyKind::Projection(_, _, _)) => return,
+            // Inside a generic function its own parameter is a type like others.
+            (TyKind::Infer(v), TyKind::Param(_)) => {
+                self.bind_infer_var(*v, &expected, actual, span);
+                return;
+            }
+            (TyKind::Param(_), TyKind::Infer(v)) => {
+                self.bind_infer_var(*v, &actual, expected, span);
+                return;
+            }
             (TyKind::Param(_), _) | (_, TyKind::Param(_)) => return,
             (TyKind::DynTrait(_), TyKind::Param(_)) | (TyKind::Param(_), TyKind::DynTrait(_)) => {
                 return
@@ -7506,6 +7532,13 @@ impl<'a> TypeChecker<'a> {
                 return;
             }
 
+            (TyKind::Ref(a, _), TyKind::Ref(b, _))
+                if matches!(self.shallow_resolve(a.as_ref().clone()), TyKind::Infer(_))
+                    || matches!(self.shallow_resolve(b.as_ref().clone()), TyKind::Infer(_)) =>
+            {
+                self.unify(a, b, span);
+                return;
+            }
             _ if Self::contains_deferred_ty(&expected) || Self::contains_deferred_ty(&actual) => {
                 return
             }

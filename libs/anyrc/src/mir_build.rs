@@ -1,3 +1,5 @@
+mod instance;
+
 use crate::prelude::*;
 use anyos_std::collections::HashMap;
 
@@ -7,6 +9,7 @@ use crate::hir::*;
 use crate::intern::{Interner, Symbol};
 use crate::mir::*;
 use crate::resolve::ResolveResult;
+use crate::trait_lookup::{is_concrete, subst_ty};
 use crate::typeck::{FloatTy, IntTy, TyKind, TypeckResult, UintTy};
 
 pub struct MirBuilder<'a> {
@@ -39,6 +42,11 @@ pub struct MirBuilder<'a> {
 
     /// Canonical function symbols for real HIR function definitions.
     fn_symbols: HashMap<DefId, Symbol>,
+
+    /// The types of this instance, for a function with type parameters.
+    substs: &'a [TyKind],
+    /// The symbol of the function that is built.
+    symbol: Symbol,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -57,12 +65,12 @@ impl<'a> MirBuilder<'a> {
         // Then build MIR for each (sequential, so &mut interner is fine)
         let mut bodies = Vec::new();
         for f in &fn_defs {
-            bodies.extend(Self::build_fn(interner, resolve, typeck, f, &fn_symbols));
+            bodies.extend(Self::build_fn(interner, resolve, typeck, f, &fn_symbols, &[], None));
         }
         bodies
     }
 
-    fn collect_fn_defs<'b>(item: &'b HirItem, out: &mut Vec<&'b HirFnDef>) {
+    pub(crate) fn collect_fn_defs<'b>(item: &'b HirItem, out: &mut Vec<&'b HirFnDef>) {
         match &item.kind {
             HirItemKind::Fn(f) => {
                 if f.body.is_some() {
@@ -349,7 +357,10 @@ impl<'a> MirBuilder<'a> {
         typeck: &TypeckResult,
         func: &HirFnDef,
         fn_symbols: &HashMap<DefId, Symbol>,
+        substs: &[TyKind],
+        instance: Option<Symbol>,
     ) -> Vec<MirBody> {
+        let symbol = instance.or_else(|| fn_symbols.get(&func.def_id).copied()).unwrap_or(func.name);
         let mut builder = MirBuilder {
             interner,
             resolve,
@@ -365,6 +376,8 @@ impl<'a> MirBuilder<'a> {
             closure_counter: 0,
             closure_symbols: HashMap::new(),
             fn_symbols: fn_symbols.clone(),
+            substs,
+            symbol,
         };
 
         // Create entry block
@@ -387,7 +400,7 @@ impl<'a> MirBuilder<'a> {
             .typeck
             .fn_sigs
             .get(&func.def_id)
-            .map(|(params, _)| params.clone())
+            .map(|(params, _)| params.iter().map(|ty| subst_ty(ty, substs)).collect::<Vec<_>>())
             .unwrap_or_default();
         for (i, param) in func.params.iter().enumerate() {
             let ty = param_tys
@@ -424,11 +437,7 @@ impl<'a> MirBuilder<'a> {
             basic_blocks: builder.blocks,
             locals: builder.locals,
             arg_count,
-            name: builder
-                .fn_symbols
-                .get(&func.def_id)
-                .copied()
-                .unwrap_or(func.name),
+            name: symbol,
             span: Span::dummy(),
             no_mangle: func.no_mangle,
         });
@@ -453,7 +462,7 @@ impl<'a> MirBuilder<'a> {
         self.typeck
             .expr_types
             .get(&expr.id)
-            .cloned()
+            .map(|ty| subst_ty(ty, self.substs))
             .unwrap_or(TyKind::Error)
     }
 
@@ -1227,6 +1236,9 @@ impl<'a> MirBuilder<'a> {
             }
 
             HirExprKind::Call(callee, args) => {
+                if let Some(value) = self.lower_param_call(expr, callee, args) {
+                    return value;
+                }
                 if let HirExprKind::QualifiedPath(qpath) = &callee.kind {
                     if self.is_qualified_slice_get_unchecked(qpath) && args.len() == 2 {
                         if let Some(op) = self.lower_slice_get_unchecked_call(args, expr) {
@@ -1396,6 +1408,14 @@ impl<'a> MirBuilder<'a> {
                 } else {
                     self.lower_expr(callee)
                 };
+                let mut func_op = func_op;
+                if let (Some((def_id, substs)), Operand::Constant(c)) =
+                    (self.call_substs(expr.id), &mut func_op)
+                {
+                    if matches!(c.value, ConstValue::FnItem(_)) {
+                        c.ty = TyKind::FnDef(def_id, substs);
+                    }
+                }
                 let expected_param_tys = match &func_op {
                     Operand::Constant(c) => {
                         if let TyKind::FnDef(fn_def_id, _) = &c.ty {
@@ -2124,7 +2144,11 @@ impl<'a> MirBuilder<'a> {
                     }
                 }
 
-                let method_def_id = if let TyKind::Adt(def_id, _) = &inner_ty {
+                let (method_def_id, method_substs) = match self.call_substs(expr.id) {
+                    Some((def_id, substs)) => (Some(def_id), substs),
+                    None => (None, Vec::new()),
+                };
+                let method_def_id = method_def_id.or_else(|| if let TyKind::Adt(def_id, _) = &inner_ty {
                     // Look up type name from DefId, then find method in impl_methods
                     self.typeck
                         .type_def_to_name
@@ -2138,7 +2162,13 @@ impl<'a> MirBuilder<'a> {
                         })
                 } else {
                     None
-                };
+                });
+
+                let method_def_id = method_def_id.or_else(|| {
+                    is_concrete(&inner_ty)
+                        .then(|| self.typeck.trait_method_of(&inner_ty, *method_name))
+                        .flatten()
+                });
 
                 if method_str == "map" {
                     let result_owner = match self.get_expr_ty(expr) {
@@ -2301,7 +2331,7 @@ impl<'a> MirBuilder<'a> {
                     let next_block = self.push_block();
                     self.terminate(Terminator::Call {
                         func: Operand::Constant(Constant {
-                            ty: TyKind::FnDef(method_did, vec![]),
+                            ty: TyKind::FnDef(method_did, method_substs),
                             value: ConstValue::FnItem(fn_name),
                         }),
                         args: all_args,
@@ -2489,6 +2519,8 @@ impl<'a> MirBuilder<'a> {
                             value: ConstValue::Unit,
                         })
                     }
+                } else if matches!(inner_ty, TyKind::Param(_)) {
+                    self.unknown_instance()
                 } else {
                     // Fallback
                     Operand::Constant(Constant {
@@ -2811,7 +2843,11 @@ impl<'a> MirBuilder<'a> {
                 let closure_def_id = self.typeck.closure_defs.get(&expr.id).copied();
 
                 // Generate unique closure function name
-                let closure_name_str = format!("__closure_{}", self.closure_counter);
+                let closure_name_str = format!(
+                    "{}::__closure_{}",
+                    self.interner.resolve(self.symbol),
+                    self.closure_counter
+                );
                 self.closure_counter += 1;
                 let closure_sym = self.interner.intern(&closure_name_str);
 
@@ -2820,7 +2856,10 @@ impl<'a> MirBuilder<'a> {
                     self.typeck
                         .fn_sigs
                         .get(&def_id)
-                        .cloned()
+                        .map(|(params, ret)| {
+                            let params = params.iter().map(|ty| subst_ty(ty, self.substs));
+                            (params.collect(), subst_ty(ret, self.substs))
+                        })
                         .unwrap_or_else(|| (vec![], TyKind::Unit))
                 } else {
                     (vec![], TyKind::Unit)
@@ -2873,7 +2912,7 @@ impl<'a> MirBuilder<'a> {
                     self.typeck
                         .fn_sigs
                         .get(&def_id)
-                        .map(|(_, ret)| ret.clone())
+                        .map(|(_, ret)| subst_ty(ret, self.substs))
                         .unwrap_or(TyKind::Unit)
                 } else {
                     TyKind::Unit
@@ -3533,21 +3572,8 @@ impl<'a> MirBuilder<'a> {
     fn lower_path(&mut self, path: &HirPath, expr: &HirExpr) -> Operand {
         // Check if it names a constant
         let resolved = self.resolve.resolutions.get(&expr.id);
-        let constant = self
-            .typeck
-            .path_consts
-            .get(&expr.id)
-            .or_else(|| self.typeck.const_values.get(resolved?));
-        if let Some((cv, ty)) = constant {
-            let value = match cv {
-                crate::typeck::ConstVal::Int(v) => ConstValue::Int(*v),
-                crate::typeck::ConstVal::Bool(v) => ConstValue::Bool(*v),
-                crate::typeck::ConstVal::Char(v) => ConstValue::Char(*v),
-            };
-            return Operand::Constant(Constant {
-                ty: ty.clone(),
-                value,
-            });
+        if let Some(value) = self.named_constant(expr.id, resolved) {
+            return value;
         }
         if let Some(&def_id) = resolved {
             // Check if it resolves to a primitive associated constant (e.g. u32::MAX)
