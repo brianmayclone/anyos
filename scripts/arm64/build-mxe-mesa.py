@@ -289,14 +289,17 @@ def build(folder, work, env, cpp, toolchain, cross, out):
 
 
 def test_metal(mesa, work, c, cpp, env):
-    """Run the same AIR checks as AXE with the static ARM64 musl archive."""
+    """Run the AXE AIR checks and a source shader with the static ARM64 musl archive."""
     source = ROOT / "system/mxe/metal"
     objects = []
-    for path in [*sorted(source.glob("*.cpp")), ROOT / "tests/compat/axe-arm64/metal.cpp"]:
+    msl = source.parent / "msl"
+    header = (msl / "metal_stdlib.h").read_bytes()
+    (work / "metal_stdlib.inc").write_text(",".join(str(b if b < 128 else b - 256) for b in header) + ",\n")
+    for path in [*sorted(source.glob("*.cpp")), *sorted(msl.glob("*.cpp")), ROOT / "tests/compat/axe-arm64/metal.cpp"]:
         obj = work / (path.name + ".o")
         run(CLANG + "++", *cpp, "-std=c++20", "-fPIC", "-O2", "-DNDEBUG", "-ffunction-sections",
             "-fdata-sections", "-fno-exceptions", "-fno-rtti", "-isystem", mesa / "include",
-            "-I", source, "-c", path, "-o", obj, env=env)
+            "-I", source, "-I", work, "-DTEST_MSL", "-c", path, "-o", obj, env=env)
         objects.append(obj)
 
     # The host libgcc_eh requires glibc's _dl_find_object. Build the matching
@@ -314,7 +317,8 @@ def test_metal(mesa, work, c, cpp, env):
     exe, shader = work / "metal-test", work / "shaders.bc"
     run("llvm-as", ROOT / "tests/mxe/metal/shaders.ll", "-o", shader, env=env)
     run("ld.lld", "--threads=3", "--gc-sections", "--eh-frame-hdr", "-z", "stack-size=8388608",
-        "-static", "-o", exe, lib / "crt1.o", *objects, mesa / "libmesa.a", builtins, lib / "libc.a", env=env)
+        "-static", "-o", exe, lib / "crt1.o", *objects, *sorted((mesa / "clang").glob("libclang*.a")),
+        mesa / "libmesa.a", builtins, lib / "libc.a", env=env)
     run(exe, shader, env=dict(env, LP_NUM_THREADS="2"), timeout=90)
 
 
@@ -322,7 +326,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", type=Path)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--test-metal", type=Path, help="run the standalone AIR test with an existing Mesa output")
+    mode.add_argument("--test-metal", type=Path, help="run the standalone AIR and MSL tests with an existing Mesa output")
     mode.add_argument("--output", type=Path, help="also build libmesa.a in a new directory")
     args = parser.parse_args()
     folder = args.sources.resolve()

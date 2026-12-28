@@ -88,6 +88,8 @@ directory on ARM64 Linux.
 python3 -B scripts/arm64/build-mxe-mesa.py "$SOURCES" --test-metal build/arm64/mesa-musl
 ```
 
-The test uses the CPU Vulkan driver and precompiled AIR. Loading a Mach-O
-program through MXE, compiling MSL and using a Venus device are separate
-tests.
+The test runs the precompiled AIR shaders on the CPU Vulkan driver. It
+also compiles a Metal Shading Language kernel with the local Clang
+libraries, dispatches it and checks the same 16 sums after a threadgroup
+barrier. Loading a Mach-O program through MXE and using a Venus device
+are separate tests.
