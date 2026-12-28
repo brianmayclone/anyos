@@ -76,22 +76,18 @@ fn environment() -> Result<Vec<String>, String> {
     Ok(list)
 }
 
-fn run(words: &[&str]) -> u32 {
+/// The status of the program. An error if it was not started, because its
+/// settings would not be safe.
+fn run(words: &[&str]) -> Result<u32, String> {
     let mut stat = [0u32; 7];
     for (path, message) in [(HOST, "the macOS runtime is not installed"), (words[0], "no such file")] {
         if fs::stat(path, &mut stat) != 0 {
             println!("mxe: {}: {}", path, message);
-            return 127;
+            return Ok(127);
         }
     }
     anyos_std::i18n::init(); // before the environment, which names the language
-    let mut env = match environment() {
-        Ok(env) => env,
-        Err(message) => {
-            println!("mxe: {}", message);
-            return 126;
-        }
-    };
+    let mut env = environment()?;
     let (listener, name) = desktop::listen().unzip();
     if let Some(name) = name {
         env.push(format!("MXE_DISPLAY={}", name));
@@ -105,13 +101,21 @@ fn run(words: &[&str]) -> u32 {
     let tid = process::mxe_spawn(words, &env);
     if tid == 0 || tid == u32::MAX {
         println!("mxe: cannot start {}", words[0]);
-        return 126;
+        return Ok(126);
     }
     let status = desktop::serve(tid, words[0], listener, &home);
     if let Some(report) = report {
         report.show(status);
     }
-    status
+    Ok(status)
+}
+
+/// The same for the command line.
+fn run_here(words: &[&str]) -> ! {
+    process::exit(run(words).unwrap_or_else(|message| {
+        println!("mxe: {}", message);
+        126
+    }))
 }
 
 /// For `Launch` inside a bundle: the bundle and the files to open. The loader
@@ -155,7 +159,26 @@ fn home() -> Result<String, String> {
 
 /// Starts an installed application from the desktop, where nobody can read
 /// what it prints. A document goes to the application that runs already.
-fn start(app: &str, files: &[&str]) -> Result<u32, String> {
+fn start(app: &str, files: &[&str]) -> u32 {
+    let bundle = app.trim_end_matches('/');
+    let name = bundle.rsplit('/').next().unwrap_or(bundle).trim_end_matches(".app");
+    match open(app, files) {
+        Ok(0) => 0,
+        Ok(status) => {
+            println!("MXE_LAUNCH_FAILED {} {}", status, name);
+            window::stopped(bundle, name);
+            status
+        }
+        Err(message) => {
+            println!("mxe: {}", message);
+            println!("MXE_LAUNCH_REFUSED {}", name);
+            window::refused(bundle, name, &message);
+            1
+        }
+    }
+}
+
+fn open(app: &str, files: &[&str]) -> Result<u32, String> {
     let program = install::program(app)?;
     if let [file] = files {
         if file.starts_with('/') && handover::offer(&home()?, program.split("/Contents/").next().unwrap_or(app), file) {
@@ -164,14 +187,7 @@ fn start(app: &str, files: &[&str]) -> Result<u32, String> {
     }
     let mut args = Vec::from([program.as_str()]);
     args.extend_from_slice(files);
-    let status = run(&args);
-    if status != 0 {
-        let bundle = app.trim_end_matches('/');
-        let name = bundle.rsplit('/').next().unwrap_or(bundle).trim_end_matches(".app");
-        println!("MXE_LAUNCH_FAILED {} {}", status, name);
-        window::stopped(bundle, name);
-    }
-    Ok(status)
+    run(&args)
 }
 
 fn main() {
@@ -185,31 +201,27 @@ fn main() {
     if raw.starts_with('/') {
         // A bundle that MXE has installed starts, everything else is looked at.
         if install::program(raw).is_ok() {
-            process::exit(start(raw, &[]).unwrap_or(1))
+            process::exit(start(raw, &[]))
         }
         return window::show(raw);
     }
     if let Some((app, file)) = opened(raw) {
-        match start(app, &[file]) {
-            Ok(status) => process::exit(status),
-            Err(message) => println!("mxe: {}", message),
-        }
-        process::exit(1)
+        process::exit(start(app, &[file]))
     }
     let words = anyos_std::args::tokenize(raw);
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let result = match words[..] {
-        ["run", _, ..] => process::exit(run(&words[1..])),
+        ["run", _, ..] => run_here(&words[1..]),
         ["open", app, ..] => install::program(app).map(|program| {
             let mut args = Vec::from([program.as_str()]);
             args.extend_from_slice(&words[2..]);
-            process::exit(run(&args))
+            run_here(&args)
         }),
         ["helper", name, program] => {
             desktop::help(name, program);
             Ok(())
         }
-        ["launch", app, ..] => start(app, &words[2..]).map(|status| process::exit(status)),
+        ["launch", app, ..] => process::exit(start(app, &words[2..])),
         ["install", image] => install::install(image),
         ["catalog"] => get::list(),
         ["get", id] => get::get(id, false),

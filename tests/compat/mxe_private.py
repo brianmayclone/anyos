@@ -8,11 +8,13 @@ Then these files are set aside, and the account gets no further.
 import os
 from pathlib import Path
 import re
+import time
 
 os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "MXE/private")
 from common_base import DISK, ROOT, overlay
 from linux_gui import parser
 from lxe_shared_install import Machine
+from mac_package import package
 
 BIN = "/System/bin/"
 HOME = "/Users/root"
@@ -22,6 +24,10 @@ WORK = f"{LIBRARY}/Caches/org.anyos.mxe/work"
 ASIDE = f"{HOME}/From other accounts"
 PROGRAM = "/Users/Shared/mxe/program"
 MARK = "/Users/Shared/mxe/mark.txt"
+PACKAGE = "/Users/Shared/mxe/app.pkg"
+APP = "/Applications/Example.app"
+# A folder in one that others can replace.
+LOOSE = "/Users/Shared/open/home"
 # Folders of the account itself, and what MXE creates in them.
 OWN = ["Library", "Library/Caches", "Library/Preferences", "Library/Caches/org.anyos.mxe"]
 
@@ -37,10 +43,11 @@ def main():
     args.root.mkdir(parents=True)
     mark = args.root / "mark.txt"
     mark.write_text("FROM-ANOTHER-ACCOUNT\n")
+    package(args.root / "app.pkg", "Example", args.program.read_bytes(), [])
     disk = args.root / "private.qcow2"
     overlay(args.base.resolve(strict=True), disk, [
         (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), BIN + "mxe"),
-        (args.program.resolve(strict=True), PROGRAM), (mark, MARK)])
+        (args.program.resolve(strict=True), PROGRAM), (mark, MARK), (args.root / "app.pkg", PACKAGE)])
     machine = Machine(args, disk)
     failures = []
 
@@ -64,6 +71,24 @@ def main():
         owner, mode = re.search(rb"Uid: (\d+)", out), re.search(rb"Mode: (\S+)", out)
         return (int(owner[1]), mode[1].decode()) if owner and mode else None, out
 
+    def own_home(work):
+        _, out = attempt(work, "ls /Users")
+        for name in re.findall(rb"[a-z][a-z0-9_-]+", out.split(b"/Users", 1)[-1]):
+            found, _ = rights(work, f"/Users/{name.decode()}")
+            if found and found[0] == 1000:
+                return f"/Users/{name.decode()}"
+        raise SystemExit("no home folder")
+
+    def sudo(work, command):
+        """The administrator of the test image has no password."""
+        guest = work.guest
+        guest.offset = guest.log.stat().st_size
+        guest.enter(f"sudo {command}")
+        time.sleep(3)
+        guest.key("ret")
+        guest.wait(guest.done.replace(b"code=0 ", rb"code=(\d+) "), 180)
+        time.sleep(3)
+
     shared = []
 
     def before(work):
@@ -78,12 +103,14 @@ def main():
     def account_gets_in(work):
         # Without this the rest would prove nothing.
         for command in (f"mkdir {LIBRARY}/LaunchAgents", f"cp {MARK} {LIBRARY}/LaunchAgents/a.plist",
-                        f"cp {MARK} {INNER[2]}/b.plist", f"ln -s /Users/Shared {LIBRARY}/Fonts"):
+                        f"cp {MARK} {INNER[2]}/b.plist", f"ln -s /Users/Shared {LIBRARY}/Fonts",
+                        "mkdir /Users/Shared/open", f"mkdir {LOOSE}"):
             work.guest.command(BIN + command)
         work.guest.command(BIN + "sync")
 
     def root_starts_a_program(work):
-        work.guest.command(f"mxe run {PROGRAM}", timeout=180)
+        out = work.guest.command(f"mxe run {PROGRAM}", timeout=180)
+        expect(b"Restart the computer" in out, "it says that running programs can keep files open", out)
         for path in (HOME, LIBRARY, *INNER, f"{LIBRARY}/Caches/org.anyos.mxe"):
             found, out = rights(work, path)
             expect(found and found[0] == 0 and closed(found[1]), f"{path} is closed: {found}", out)
@@ -107,6 +134,12 @@ def main():
         work.guest.command(f"mxe run {PROGRAM}", timeout=180)
         found, out = rights(work, "/Users/Shared")
         expect(found == shared[0], f"/Users/Shared stays as it was: {found}", out)
+        # The administrator uses no folder that others can replace.
+        work.guest.enter(f"export HOME={LOOSE}")
+        work.guest.command(f"mxe run {PROGRAM}", timeout=180)
+        found, out = rights(work, f"{LOOSE}/Library")
+        expect(found is None, "a folder that others can replace is not used", out)
+        work.guest.command(f"mxe install {PACKAGE}", timeout=180)
         work.guest.command(BIN + "sync")
 
     def account_stays_out(work):
@@ -128,12 +161,30 @@ def main():
             expect(b"of-root.txt" in now and (done or not works), f"{'allowed' if works else 'refused'}: {command}", out + now)
         # Its own folders are as private.
         work.guest.command(f"mxe run {PROGRAM}", timeout=180)
-        _, out = attempt(work, "ls /Users")
-        name = next(n for n in re.findall(rb"[a-z][a-z0-9_-]+", out.split(b"/Users", 1)[-1]) if rights(work, f"/Users/{n.decode()}")[0] not in (None,)
-                    and rights(work, f"/Users/{n.decode()}")[0][0] == 1000).decode()
+        home = own_home(work)
         for folder in OWN:
-            found, out = rights(work, f"/Users/{name}/{folder}")
+            found, out = rights(work, f"{home}/{folder}")
             expect(found and found[0] == 1000 and closed(found[1]), f"own {folder} is closed: {found}", out)
+        # `sudo` keeps `HOME`. Nothing in the folder of the account may belong to root then.
+        work.guest.command(f"{BIN}rm -r {home}/Library/Logs")
+        sudo(work, f"mxe run {PROGRAM}")
+        found, out = rights(work, f"{home}/Library/Logs")
+        expect(found is None, "sudo does not use the folders of the account", out)
+        # What cannot be protected is not used, and the desktop shows why.
+        sudo(work, f"chown 1001 {home}/Library")
+        work.guest.command(f"{BIN}chmod 0x100 {home}")
+        work.guest.offset = work.guest.log.stat().st_size
+        work.guest.enter(f"mxe launch {APP}")
+        out = work.guest.wait(rb"MXE_LAUNCH_REFUSED Example", 60)
+        expect(b"cannot be moved away" in out, "a program with unsafe settings does not start", out)
+        time.sleep(3)
+        work.guest.screenshot("refused")
+        work.guest.offset = work.guest.log.stat().st_size
+        work.guest.key("esc")
+        work.guest.wait(work.guest.done.replace(b"code=0 ", rb"code=(\d+) "), 60)
+        work.guest.command(f"{BIN}chmod 0xF00 {home}")
+        done, out = attempt(work, f"mxe launch {APP}")
+        expect(done, "it starts again when the folder can be protected", out)
         work.guest.command(BIN + "sync")
 
     def nothing_changed(work):

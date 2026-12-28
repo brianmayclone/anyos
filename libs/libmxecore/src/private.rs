@@ -1,10 +1,20 @@
-//! Who may use the folders that MXE keeps for a user. Nothing here changes
-//! files: the caller says what it found and gets what to do.
+//! The folders that MXE keeps for a user, and who may use them. The files are
+//! behind [`Files`], see `keeper.rs` for what is done with them.
+mod keeper;
+#[cfg(test)]
+mod tests;
+
+pub use keeper::{home, prepare, Files, Keeper, Outcome, OWN, ROOT_HOME};
 
 /// Reading, changing, deleting and creating for the owner, nothing for others.
 pub const MINE: u16 = 0xF00;
+/// The same for a folder below which is still something to look at. Programs see
+/// 0700 in both cases. As it is in the rights, it cannot get lost in between.
+pub const UNCHECKED: u16 = 0x9B00;
 /// The right of the group or of all others to change something.
 const OTHERS_CHANGE: u16 = 0x0EE;
+/// Unix rights, with which only the owner of something may delete or rename it.
+const STICKY: u16 = 0x8400;
 
 /// What lies at a path, without following a link.
 #[derive(Clone, Copy)]
@@ -36,34 +46,17 @@ pub fn judge(found: Found, user: u16) -> Judgement {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Whether others can replace what lies in a folder with these rights.
+pub fn replaceable(mode: u16) -> bool {
+    mode & OTHERS_CHANGE != 0 && mode & STICKY != STICKY
+}
 
-    fn folder(owner: u16, mode: u16) -> Found {
-        Found { folder: true, owner, mode }
+/// The same rights, but nobody can replace what belongs to others.
+pub fn stick(mode: u16) -> u16 {
+    if mode & 0x8000 != 0 {
+        return mode | STICKY;
     }
-
-    #[test]
-    fn open_folders_of_the_user_are_closed() {
-        // What the kernel gives a new folder, and 0775 and 0777 of a Mac program.
-        for mode in [0xFFF, 0xF33, 0xF0F, 0xF02, 0xFBB] {
-            assert_eq!(judge(folder(0, mode), 0), Judgement::Open, "{mode:x}");
-            assert_eq!(judge(folder(1000, mode), 1000), Judgement::Open, "{mode:x}");
-        }
-        for mode in [MINE, 0xF11, 0xF01] {
-            assert_eq!(judge(folder(1000, mode), 1000), Judgement::Fine, "{mode:x}");
-        }
-    }
-
-    #[test]
-    fn nothing_of_another_account_is_taken_over() {
-        for mode in [0xFFF, MINE] {
-            assert_eq!(judge(folder(1001, mode), 1000), Judgement::Foreign);
-            assert_eq!(judge(folder(1000, mode), 0), Judgement::Foreign);
-            assert_eq!(judge(Found { folder: false, owner: 1000, mode }, 0), Judgement::Foreign);
-        }
-        assert_eq!(judge(folder(0, 0xFFF), 1000), Judgement::Fine);
-        assert_eq!(judge(Found { folder: false, owner: 0, mode: 0xFFF }, 0), Judgement::Fine);
-    }
+    // Who may read a folder may enter it. Unix has no own right to delete.
+    let enter = (0..3).filter(|i| mode >> (4 * i) & 1 != 0).fold(0, |bits, i| bits | 1 << (12 + i));
+    STICKY | mode & 0xBBB | enter
 }

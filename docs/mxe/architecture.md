@@ -144,6 +144,26 @@ a time. The test `quick` compares all of them with simple versions.
 [`libs/libraster`](../../libs/libraster/raster.h) turns outlines into rows of
 coverage. CoreGraphics gets them in blocks and only adds the colour.
 
+## Folders of a user
+
+Mac programs keep their settings in `~/Library`, for the administrator in
+`/Users/root/Library`. `mxe` closes these folders to other accounts at every
+start (`libs/libmxecore/src/private`):
+
+- The rights go from the outside to the inside, and are looked at after each
+  change. A folder is only touched when nobody else can replace a part of the
+  way to it. The administrator uses no `HOME` for which that is not so.
+- What belongs to another account is moved to `From other accounts` in the home
+  folder. It is never used and never deleted.
+- Until everything below is looked at, the top folder has the rights `0x9B00`
+  instead of `0xF00`. So a start that was interrupted, or something that could
+  not be read, is tried again.
+- If a folder cannot be protected, the program does not start and a window says why.
+
+A program that had a file open before keeps it until it ends. Downloads and
+unpacked packages lie in `~/Library/Caches/org.anyos.mxe/work` and are installed
+through the handle that was checked.
+
 ## Metal
 
 In progress. With `MXE_METAL=0` programs see no Metal device.
