@@ -1086,8 +1086,13 @@ fn mount_ram(
                 })
         });
     let pivoted = pivoted(&table);
+    // After pivot_root a private sandbox can stack a tmpfs on an existing
+    // mount. Keep the namespace root and any child mounts in place.
+    let may_stack = pivoted && ns.owner.is_some() && target != "/";
+    let stacked = table.iter().any(|b| b.target.as_ref() == target);
     if table.iter().any(|b| {
-        linux_path_under_rootfs(&target, &b.target)
+        (linux_path_under_rootfs(&target, &b.target)
+            && (!may_stack || b.target.as_ref() != target))
             || (!pivoted
                 && !nested_tmpfs
                 && b.ram.is_none()
@@ -1103,12 +1108,15 @@ fn mount_ram(
         (None, None) if !pivoted => None,
         _ => return Err(EBUSY),
     };
+    // covering and umount select the last entry at the same path.
+    let mount_id = next_mount_id()?;
+    let at = if stacked { table.len() } else { 0 };
     table.insert(
-        0,
+        at,
         DirectoryBind {
             buried: false,
             pin: Arc::new(()),
-            mount_id: next_mount_id()?,
+            mount_id,
             shared: 0,
             master: 0,
             source: Arc::from(source),
