@@ -35,6 +35,23 @@ llvmpipe (LLVM 19.1.7), answered 3,153 queries and exited with 0.
 The revised probe got loader error 126 and stopped at `CHECK(dll)`
 (exit 36 in this build) without reporting any queries.
 
+## Repeat with published WXE parts, 29 December 2026
+
+The base stayed at `22acbee0c433` (0.6.7900). A fresh overlay contained
+the staged D3D11, D3D11-32 and D3D12 packages from `scripts/prebuilt.tsv`
+at `3c4ba1bc25`. Both probes used the same software Venus device as above.
+The loader and per-process samples identified the respective providers.
+
+| Probe | SHA-256 of the injected Venus DLL | Queries in 15 s | Exit |
+| --- | --- | ---: | ---: |
+| PE32+ | `9cb1927486fb1c63beb0c1b464075e14a032b6f383e1acd2cf2338c1f7d2dbbf` | 14,961 | 0 |
+| PE32 | `c56c941a8dcf911a81e169be6442d518ecdc1ca70ce8b3eda1287929b896e0db` | 14,142 | 0 |
+
+Reading the overlay back confirmed all eight DLLs, three package IDs and
+both executables. The temporary QEMU snapshot held the links created by
+`wxe setup`, so they could not be checked after shutdown. This repeat
+covered the two working providers only.
+
 The counts measure successful `vkGetPipelineCacheData` calls. They do
 not count ring wake-ups or establish long-term game stability. Testing
 a release build in a long game session remains open.
