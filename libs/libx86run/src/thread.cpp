@@ -73,3 +73,7 @@ void x86_run(x86_thread *thread, x86_event *event) {
     if (!_setjmp(thread->back)) thread->process->core->ExecuteThread(thread->core);
     *event = thread->event;
 }
+
+void x86_stop(x86_thread *thread) {
+    __atomic_store_n(&thread->core->CurrentFrame->SuspendDoorbell, 1, __ATOMIC_RELAXED);
+}

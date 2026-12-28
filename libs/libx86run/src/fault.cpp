@@ -5,6 +5,8 @@
 
 using namespace x86run;
 
+constexpr uint32_t STOP = 0xd4395fc0; // BRK 0xcafe at the start of a block
+
 static void rebuild(x86_thread *thread, const x86_host *host) {
     auto &core = *thread->process->core;
     const auto &map = thread->process->signals.GetConfig();
@@ -26,8 +28,13 @@ x86_fault_result x86_fault(x86_thread *thread, x86_host *host, x86_fault_kind ki
             return X86_RESUME;
         }
     }
+    const bool stop = kind == X86_FAULT_BREAK;
+    if (stop && *reinterpret_cast<const uint32_t *>(host->pc) != STOP) return X86_FOREIGN;
     rebuild(thread, host);
-    thread->event = {.reason = X86_FAULT, .trap = kind == X86_FAULT_ALIGNMENT ? 17u : 14u, .error = 0, .address = address, .host_pc = host->pc};
+    if (stop) {
+        __atomic_store_n(&thread->core->CurrentFrame->SuspendDoorbell, 0, __ATOMIC_RELAXED);
+        thread->event = {.reason = X86_STOP, .trap = 0, .error = 0, .address = 0, .host_pc = 0};
+    } else thread->event = {.reason = X86_FAULT, .trap = kind == X86_FAULT_ALIGNMENT ? 17u : 14u, .error = 0, .address = address, .host_pc = host->pc};
     // Leaves only after the handler of the caller has returned.
     host->x[0] = reinterpret_cast<uint64_t>(thread);
     host->pc = reinterpret_cast<uint64_t>(leave);

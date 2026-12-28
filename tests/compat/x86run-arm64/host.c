@@ -50,8 +50,9 @@ static void on_fault(int number, siginfo_t *info, void *context) {
     memcpy(h.x, m->regs, sizeof h.x);
     memcpy(h.v, v->vregs, sizeof h.v);
     int odd = number == SIGBUS && info->si_code == BUS_ADRALN;
+    enum x86_fault_kind kind = odd ? X86_FAULT_ALIGNMENT : number == SIGTRAP ? X86_FAULT_BREAK : X86_FAULT_ACCESS;
     unaligned += odd;
-    if (!current || x86_fault(current, &h, odd ? X86_FAULT_ALIGNMENT : X86_FAULT_ACCESS, (uintptr_t)info->si_addr) == X86_FOREIGN) {
+    if (!current || x86_fault(current, &h, kind, (uintptr_t)info->si_addr) == X86_FOREIGN) {
         dprintf(2, "signal %d at %llx for address %p\n", number, m->pc, info->si_addr);
         _exit(3);
     }
@@ -122,6 +123,55 @@ static void calculation(void) {
     printf("     %.0f ms, native %.0f ms\n", middle - begin, last - again);
 }
 
+/* Stops the guest, or takes its code away, again and again. */
+static struct { x86_thread *thread; int stop, end; } other;
+static void *disturb(void *unused) {
+    while (!__atomic_load_n(&other.end, __ATOMIC_ACQUIRE)) {
+        if (other.stop) x86_stop(other.thread);
+        else x86_invalidate(process, BASE, TASK - BASE);
+        usleep(20);
+    }
+    return unused;
+}
+
+static void disturbed(const char *name, int stop) {
+    static struct task native;
+    memset(task, 0, sizeof *task);
+    memset(&native, 0, sizeof native);
+    task->rounds = native.rounds = 5000000;
+    calculate(&native);
+    x86_state s;
+    x86_event e;
+    pthread_t thread;
+    int stops = 0;
+    current = other.thread = start(CALCULATE, 0);
+    other.stop = stop, other.end = 0;
+    pthread_create(&thread, NULL, disturb, NULL);
+    for (x86_run(current, &e); e.reason == X86_STOP; x86_run(current, &e), stops++) {
+        x86_get_state(current, &s);
+        x86_set_state(current, &s);
+    }
+    __atomic_store_n(&other.end, 1, __ATOMIC_RELEASE);
+    pthread_join(thread, NULL);
+    end();
+    check(name, e.reason == X86_CALL && task->result == native.result && task->memory == native.memory && task->real == native.real &&
+                    (!stop || stops > 50));
+    if (stop) printf("     %d stops, results %d %d %d\n", stops, task->result == native.result, task->memory == native.memory, task->real == native.real);
+}
+
+/* No memory may be writable and executable. */
+static int separate(void) {
+    char line[256];
+    int good = 0, bad = 0;
+    FILE *maps = fopen("/proc/self/maps", "r");
+    while (fgets(line, sizeof line, maps)) {
+        bad |= strstr(line, " rwx") != NULL;
+        good |= strstr(line, " r-x") != NULL;
+    }
+    fclose(maps);
+    return good && !bad;
+}
+
 static void faults(void) {
     x86_state s;
     x86_event e = run(TRAP, 0);
@@ -149,6 +199,7 @@ int main(int argc, char **argv) {
     struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO};
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);
+    sigaction(SIGTRAP, &action, NULL);
     x86_config config = {.wide = wide, .unordered = argc > 3, .on_call = on_call, .executable = executable};
     process = x86_process_create(&config);
     if (!process) return 2;
@@ -164,12 +215,15 @@ int main(int argc, char **argv) {
     check("changed code", task->result == 999 * 500);
     run(SEGMENT, 0), end();
     check("thread segment", task->result == 4711);
+    disturbed("stopped again and again", 1);
+    disturbed("code forgotten again and again", 0);
     together(COUNT, COUNT, 1000000);
     check("two threads count", task->cells[0] == 2000000 && !task->result);
     if (argc <= 3) {
         together(WRITE, READ, 300000);
         check("two threads keep the order", !task->result);
     }
+    check("no memory is writable and executable", separate());
     x86_process_destroy(process);
     return failed;
 }

@@ -31,6 +31,7 @@ enum x86_reason {
     X86_CALL,  /* on_call asked to leave */
     X86_TRAP,  /* the guest ran an instruction that traps, such as INT3 */
     X86_FAULT, /* a memory access failed, see x86_fault */
+    X86_STOP, /* x86_stop was called */
 };
 
 typedef struct {
@@ -66,13 +67,17 @@ void x86_set_state(x86_thread *thread, const x86_state *state);
 
 void x86_run(x86_thread *thread, x86_event *event);
 
+/* From any host thread: x86_run soon returns with X86_STOP and an exact state,
+ * now or, if the thread is not in the guest, when it comes back there. */
+void x86_stop(x86_thread *thread);
+
 /* Registers of the host at a fault. */
 typedef struct {
     uint64_t x[31], sp, pc, pstate;
     __uint128_t v[32];
 } x86_host;
 
-enum x86_fault_kind { X86_FAULT_ACCESS, X86_FAULT_ALIGNMENT };
+enum x86_fault_kind { X86_FAULT_ACCESS, X86_FAULT_ALIGNMENT, X86_FAULT_BREAK /* BRK */ };
 enum x86_fault_result {
     X86_FOREIGN, /* the fault does not come from the guest */
     X86_RESUME,  /* go on with the changed registers */

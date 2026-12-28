@@ -41,7 +41,7 @@ add_library(host OBJECT ${COMMON}/HostFeatures.cpp ${COMMON}/CPUInfo.cpp ${COMMO
 target_include_directories(host PRIVATE ${FEX}/External/range-v3/include)
 target_link_libraries(host PRIVATE FEXCore_Base)
 
-add_library(adapter OBJECT src/process.cpp src/thread.cpp src/state.cpp src/fault.cpp)
+add_library(adapter OBJECT src/process.cpp src/thread.cpp src/state.cpp src/fault.cpp src/memory.cpp)
 target_include_directories(adapter PRIVATE include)
 target_compile_options(adapter PRIVATE -Wall -Wextra -Wno-unused-parameter -fno-exceptions)
 target_link_libraries(adapter PRIVATE FEXCore_Base)

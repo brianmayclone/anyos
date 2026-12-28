@@ -77,6 +77,7 @@ def library(cache, jobs, work, out):
     source, build = work / "source", work / "build"
     for spec, place, parts in SOURCES:
         unpack(acquire(cache, spec), source / place, parts)
+    run("git", "-C", source, "apply", LIB / "fex.patch")
     clang = os.getenv("CC", "clang")
     run("cmake", "-S", LIB, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_C_COMPILER={clang}",
         f"-DCMAKE_CXX_COMPILER={clang}++", f"-DFEX={source}", f"-DVERSION={VERSION}", stdout=subprocess.DEVNULL)
