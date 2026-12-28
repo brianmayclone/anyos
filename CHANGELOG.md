@@ -4,10 +4,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
-## 0.5.7338 (2026-12-28)
+## 0.5.7339 (2026-12-28)
 
 Focus: Extend. More Windows, Mac and Linux programs work, and more games ([how releases follow each other](docs/releases.md)).
 
+- **Downloads of the administrator stay after a restart.** The account of a new installation had no folder for them, and Surf suggested `/tmp`, which is emptied at each start. It now has `Documents` and `Downloads`, too.
 - **Menus of many Linux programs open with the mouse again**, such as in VLC, KDevelop and Mixxx. Every click arrived twice, so the menu closed at once.
 - **Windows programs made with Qt 6**, such as the password manager KeePassXC: text no longer appears as empty boxes, the main window is no longer empty, and they can save.
 - **Audacity 4 for Windows starts.** You can create sound, play it, save a project and export it.

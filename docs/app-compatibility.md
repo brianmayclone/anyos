@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**653 app and platform combinations** · 228 Linux · 66 Windows · 324 Android · 35 macOS
+**655 app and platform combinations** · 230 Linux · 66 Windows · 324 Android · 35 macOS
 
 Reviewed 28 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -87,6 +87,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [GNOME Mines 1:40.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Revealed numbered squares and started the timer on an 8 × 8 board. |
 | [GNOME Sudoku 1:43.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Entered 7 and saw a duplicate highlighted. The board fit above the Dock at 1024 × 768. |
 | [GNOME System Monitor 42.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Lists the running Linux programs. Opening Resources crashed it in three of three tries. |
+| [GNOME Builder 43.6](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a command line project with Git, built it with Meson and ran it. `git`, `meson` and a compiler have to be installed as well. Its lists open with a black edge. |
 | [GNOME Text Editor 43.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Opened a text file, accepted umlauts from the keyboard and saved a new file. It needs `gsettings-desktop-schemas`, which LXE adds for GTK programs. |
 | [GNOME Web 43.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Loaded a page with a script and a style sheet inside its own sandbox. The very first start took about a minute until the page appeared. |
 | [GNU Octave 7.3.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Calculated and drew a sine curve. Drawing needs the package `fonts-freefont-otf`. |
@@ -108,6 +109,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Kate 22.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Wrote a C file with highlighting, saved it and opened it again. Accepted umlauts and € from the keyboard. Up to 0.5.6915 its dialogs begin in `/`, where nothing can be saved. Choose your home folder there. |
 | [KCalc 4:22.12.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6. The keypad multiply key was ignored. |
 | [Kdenlive](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Drag clips onto the timeline for [full-length H.264/AAC export](https://github.com/brianmayclone/anyos/issues/773). [Quitting after export](https://github.com/brianmayclone/anyos/issues/774) returns to the shell. |
+| [KDevelop 22.12.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a C project from a template, built it with CMake and ran it. `cmake` and `build-essential` have to be installed as well. In versions up to 0.5.6915 its menus only open with the keyboard. |
 | [KeePassXC 2.7.4](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Created a database, added an entry and saved. After a new start the password opened it again. Browser connection and security keys are untested. |
 | [KiCad](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Saved a two-pad PCB and rotated it in 3D. |
 | [KolourPaint 22.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew with pen and rectangle and saved a PNG, which Gwenview opened. |
@@ -188,7 +190,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Tux Paint 0.9.28](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Drew a line and a shape and saved the picture. |
 | [Viewnior 1.6-1+b3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between two images and back. The expected colors matched. |
 | [Visual Studio Code 1.151.0](https://github.com/brianmayclone/anyos/issues/700) | Linux · LXE | ✓ | ✓ | Installed from Discover as a standard user, edited and reopened a Python file. [Extensions remain unverified](lxe/vendor-desktops.md). [Startup crashes](https://github.com/brianmayclone/anyos/issues/2194) on computers with 4 GB of memory are fixed. A later installation on an NVMe disk opened as well. |
-| [VLC 3.0.23](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its privacy question over the main window and ended normally. In older versions of anyOS the main window covers this question. No file was played. |
+| [VLC 3.0.23](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Played a local H.264 video with AAC sound; the recorded tone had the right pitch. The picture opens in a window of its own. In versions up to 0.5.6915 its menus only open with the keyboard. |
 | [Warzone 2100 4.3.3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Commanded six tanks in Fast Play with software rendering, [VirGL](https://github.com/brianmayclone/anyos/issues/1993) and Vulkan over the [graphics service](graphics-api.md) without a card. |
 | [Wireshark 4.0.17](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [wxMaxima 22.12.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Opens and accepts formulas, but never answers. Maxima needs a system call that LXE does not have yet. |

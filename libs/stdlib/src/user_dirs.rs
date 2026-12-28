@@ -13,11 +13,16 @@ pub fn home() -> Option<String> {
 }
 
 /// Creates `Documents` and `Downloads` if they are missing, readable only for
-/// the user. What is already there stays as it is.
+/// the user. What is already there stays as it is. The administrator of a new
+/// installation lives in `/` and has them there.
 pub fn ensure() {
-    let Some(home) = home() else { return };
+    let home = match home() {
+        Some(home) => home,
+        None if process::getuid() == 0 => String::new(),
+        None => return,
+    };
     let mut stat = [0u32; 7];
-    if fs::stat(&home, &mut stat) != 0 {
+    if fs::stat(if home.is_empty() { "/" } else { &home }, &mut stat) != 0 {
         return;
     }
     for name in ["Documents", "Downloads"] {

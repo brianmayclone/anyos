@@ -117,13 +117,16 @@ fn folder() -> String {
     let n = anyos_std::process::gethomedir(anyos_std::process::getuid(), &mut buf) as usize;
     let home = buf.get(..n).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
     let home = home.trim_end_matches('/');
-    if home.is_empty() {
-        return "/tmp".into();
-    }
     let folder = format!("{home}/Downloads");
     // The user may have deleted it.
     anyos_std::user_dirs::ensure();
-    if exists(&folder) { folder } else { home.into() }
+    if exists(&folder) {
+        folder
+    } else if home.is_empty() {
+        "/tmp".into()
+    } else {
+        home.into()
+    }
 }
 
 fn exists(path: &str) -> bool {
