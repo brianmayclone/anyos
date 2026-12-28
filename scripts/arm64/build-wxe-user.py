@@ -193,7 +193,9 @@ def build(work, out, runtime_only=False):
                            (name == 'msvcrt' and e not in ('_environ,data', '_wenviron,data')))
         dll(name, 'ucrt', exports, ['ntdll', 'kernel32'])
     runtime = memory + ' _CxxThrowException __CxxFrameHandler3 __CxxFrameHandler4 '
-    dll('vcruntime140', 'vcrt cxxbridge cxxrt cxxrt_ops',
+    thunks(work, 'vseh', ['__C_specific_handler'], local='V_')
+    runtime += '__C_specific_handler=V___C_specific_handler '
+    dll('vcruntime140', 'vseh vcrt cxxbridge cxxrt cxxrt_ops',
         runtime + (arm / 'cxxrt_exports.txt').read_text(), ['ntdll', 'kernel32', 'ucrtbase'])
     automation_build.build(work, src, cc, run, dll)
     build_ui(work, src, cc, run, thunks, dll)
@@ -229,12 +231,21 @@ def build_probes(work, images):
     run(*link, '/dll', '/noentry', '/base:0x1c0000000', '/out:' + str(factory), obj)
     images[factory.stem] = factory
     probes['activate'] = ['ole32', 'advapi32', 'kernel32']
+    probes['crtthread'] = ['ucrtbase', 'kernel32']
     probes['variant'] = ['oleaut32', 'kernel32']
     probes['ole'] = ['ole32', 'kernel32']
     probes['combase'] = ['combase', 'kernel32']
     probes['shell'] = ['shell32', 'ole32', 'kernel32']
     probes['paths'] = ['shlwapi', 'kernel32']
     probes['version'] = ['version', 'kernel32']
+    for name in ('fiberseh', 'fiberescape'):
+        obj = work / (name + '.obj')
+        run(*cc, '-fms-extensions', '-fexceptions', *(['-DESCAPE'] if name == 'fiberescape' else []),
+            tests / 'fiberseh.c', '-o', obj)
+        exe = work / ('wxe-' + name + '.exe')
+        run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
+            work / 'kernel32.lib', work / 'vcruntime140.lib')
+        images[exe.stem] = exe
     for name, libs in probes.items():
         obj = work / (name + '-probe.obj')
         run(*cc, tests / (name + '.c'), '-o', obj)

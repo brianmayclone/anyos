@@ -10,7 +10,8 @@ def build(work, src, cc, run):
     after = body.index('    *f = (Fiber)', first)
     body = body[:first] + '''    // VirtualAlloc returns zeroed pages. Slot 11 holds LR.
     uintptr_t *top = (uintptr_t *)(stack + size) - SAVED;
-    top[11] = (uintptr_t)enter;
+    top[0] = (uintptr_t)enter;
+    top[11] = (uintptr_t)first_entry;
 ''' + body[after:]
     # A stack created by CreateFiber has no host-thread stack owner to
     # reclaim it after conversion. Reject it before losing the TEB pointer.

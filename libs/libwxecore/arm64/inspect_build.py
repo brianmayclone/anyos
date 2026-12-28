@@ -20,7 +20,11 @@ def build(work, src, cc, run):
     calendar = (win / 'clr_runtime.c').read_text()
     formats = (win / 'processors.c').read_text()
     pieces = [
-        names, '#define DISPATCH_IMPORT extern', '#define WIN(name, bytes) EXPORT',
+        names,
+        section(process, "static unsigned error_mode;", "// The generated DLL has private writable data"),
+        section((src / "profile.c").read_text(), "typedef int (*CtrlHandler)",
+                "// Convert 100 ns performance-counter").replace("\"pause\"", "\"yield\""),
+        '#define DISPATCH_IMPORT extern', '#define WIN(name, bytes) EXPORT',
         'typedef unsigned u32; typedef uint16_t u16;',
         files[files.index('#ifdef _M_IX86'):],
         section(nls, 'int CompareStringEx(', '// Requests belong').replace(

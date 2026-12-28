@@ -221,6 +221,8 @@ static __declspec(noinline) int walk(Record *r, Context *origin, const Destinati
         }
         if (target) {
             if (dest->selected) cxx_enter(r, &before, dest->selected);
+            // An SEH filter can also consume a C++ exception.
+            if (r->code == CXX) cxx_remove(r);
             before.pc = dest->pc;
             before.x[0] = dest->value;
             *origin = before;
@@ -249,10 +251,13 @@ EXPORT NORETURN void RtlUnwindEx(U64 frame, U64 target, Record *r, U64 value,
 
 EXPORT NORETURN void KiUserExceptionDispatcher(Record *r, Context *ctx) {
     if (!ctx || !r || r->count > 15) terminate(0xc000000d);
+    CxxLevel level;
+    if (r->code == CXX) cxx_push(&level, r, ctx);
     ExceptionPointers info = {r, ctx};
     if (notify(&handlers, r, ctx) || walk(r, ctx, 0) || WxeUnhandledExceptionFilter(&info) < 0) {
         if (r->flags & NONCONTINUABLE) terminate(0xc0000025);
         notify(&continuations, r, ctx);
+        if (r->code == CXX) cxx_remove(r);
         RtlRestoreContext(ctx, r);
     }
     if (r->code == CXX) cxx_terminate();

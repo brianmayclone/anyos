@@ -29,3 +29,5 @@ _cexit _c_exit exit _Exit abort
 signal raise _set_abort_behavior _set_error_mode _set_invalid_parameter_handler
 _set_new_handler _set_thread_local_invalid_parameter_handler _invalid_parameter_noinfo_noreturn
 __doserrno _wgetenv _wgetenv_s _filelength _filelengthi64 _commit _chsize_s
+
+_beginthreadex _endthreadex

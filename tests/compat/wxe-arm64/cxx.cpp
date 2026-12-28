@@ -9,6 +9,29 @@ IMPORT int GetExitCodeThread(HANDLE, DWORD *);
 IMPORT int CloseHandle(HANDLE);
 IMPORT __declspec(noreturn) void ExitProcess(DWORD);
 
+IMPORT void **__current_exception(void);
+IMPORT void **__current_exception_context(void);
+IMPORT int *__processing_throw(void);
+IMPORT int __uncaught_exceptions(void);
+
+__declspec(noinline) static void check_exception(bool active, int count) noexcept {
+    void **record = __current_exception();
+    void **context = __current_exception_context();
+    int *processing = __processing_throw();
+    if (!record || !context || !processing || *processing != count ||
+        __uncaught_exceptions() != count) ExitProcess(110);
+    if (!active) {
+        if (*record || *context) ExitProcess(111);
+        return;
+    }
+    // EXCEPTION_RECORD and ARM64 CONTEXT at the original throw site.
+    auto r = static_cast<unsigned *>(*record);
+    auto c = static_cast<unsigned long long *>(*context);
+    if (!r || r[0] != 0xe06d7363 || r[6] != 4 || r[8] != 0x19930520)
+        ExitProcess(112);
+    if (!c || !c[32] || !c[33]) ExitProcess(113);
+}
+
 static unsigned log_entries[16], used;
 static void record(unsigned event) {
     if (used == 16) ExitProcess(61);
@@ -17,7 +40,7 @@ static void record(unsigned event) {
 
 struct Guard {
     unsigned event;
-    ~Guard() { record(event); }
+    ~Guard() { check_exception(true, 1); record(event); }
 };
 
 // The matching base is a nonzero offset from the thrown object. Its
@@ -44,6 +67,7 @@ __declspec(noinline) static void rethrow_derived() {
     try {
         throw_derived();
     } catch (const Base &ref) {
+        check_exception(true, 0);
         if (ref.value != 41) ExitProcess(62);
         record(2);
         throw;
@@ -56,6 +80,7 @@ __declspec(noinline) static void check_inheritance() {
     } catch (int) {
         ExitProcess(63);
     } catch (Base copy) {
+        check_exception(true, 0);
         if (copy.value != 42) ExitProcess(64);
         record(5);
     }
@@ -109,6 +134,7 @@ __declspec(noinline) static void check_nested() {
         try {
             throw_number(41);
         } catch (int &value) {
+            check_exception(true, 0);
             if (value != 41 || used) ExitProcess(89);
             record(1);
             Guard cleanup{2};
@@ -116,6 +142,7 @@ __declspec(noinline) static void check_nested() {
             throw;
         }
     } catch (int value) {
+        check_exception(true, 0);
         if (value != 42) ExitProcess(90);
         record(3);
     }
@@ -135,11 +162,13 @@ __declspec(noinline) static void check_replacement() {
         try {
             throw Original{};
         } catch (const Original &) {
+            check_exception(true, 0);
             record(1);
             Guard cleanup{2};
             throw_number(42);
         }
     } catch (int value) {
+        check_exception(true, 0);
         if (value != 42) ExitProcess(92);
         record(4);
     }
@@ -149,10 +178,12 @@ __declspec(noinline) static void check_replacement() {
 }
 
 static DWORD worker(void *arg) {
+    check_exception(false, 0);
     if (local_static() != arg || *local_static() != 42 || initializations != 1) return 74;
     try {
         throw_number(*local_static());
     } catch (int number) {
+        check_exception(true, 0);
         return number == 42 ? 42 : 75;
     }
     return 76;
@@ -161,9 +192,13 @@ static DWORD worker(void *arg) {
 extern "C" int check_fh4();
 extern "C" void mainCRTStartup() {
     if (check_fh4() != 42) ExitProcess(50);
+    check_exception(false, 0);
     check_inheritance();
+    check_exception(false, 0);
     check_nested();
+    check_exception(false, 0);
     check_replacement();
+    check_exception(false, 0);
     check_guard();
     int *p = local_static();
     if (p != local_static() || *p != 42 || initializations != 1) ExitProcess(77);
@@ -178,6 +213,7 @@ extern "C" void mainCRTStartup() {
     } catch (const Base &) {
         ExitProcess(81);
     } catch (...) {
+        check_exception(true, 0);
         ExitProcess(initializations == 1 ? 42 : 82);
     }
     ExitProcess(83);
