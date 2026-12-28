@@ -45,8 +45,8 @@ Use the full MXE tree and disk above. Set `KERNEL` to an existing verbose
 ARM64 kernel. Run each case in its own guest.
 
 ```sh
-python3 -B tests/compat/mxe_frameworks_arm64.py .work/mxe-full --kernel "$KERNEL" --case sort-input
-python3 -B tests/compat/mxe_frameworks_arm64.py .work/mxe-full --kernel "$KERNEL" --case cell-typing
+python3 -B tests/compat/mxe_frameworks_arm64.py .work/mxe-full/System/mxe --kernel "$KERNEL" --case sort-input
+python3 -B tests/compat/mxe_frameworks_arm64.py .work/mxe-full/System/mxe --kernel "$KERNEL" --case cell-typing
 ```
 
 The first case passes. It submits `oak` and checks undo and redo of the
@@ -57,8 +57,8 @@ types `k` and presses Enter. The expected intermediate values are `oa`,
 and the probe returns 212 in `tests/mxe/frameworks-arm64.m`.
 
 In `libs/libanyui/src/controls/data_grid.rs`, `handle_key_down` keeps
-unsubmitted text in `edit_buffer`. Its Ctrl shortcut handler handles
-selection and clipboard operations and consumes the undo and redo keys
+unsubmitted text in `edit_buffer`. Its Ctrl shortcuts support
+selection and clipboard operations. The handler consumes the undo and redo keys
 without updating the buffer. Enter or Tab calls `commit_edit` and
 returns `SUBMIT`. In `system/mxe/appkit/table.m`, the `ACTION_SUBMIT`
 path stores the edited value in the model. The model's undo history
