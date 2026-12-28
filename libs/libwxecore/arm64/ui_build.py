@@ -9,6 +9,8 @@ from kernel_build import shared
 
 # Wxe-prefixed import names and corresponding libwxeui constants.
 UI = {
+    'RaiseWindow': 'BRING_TO_TOP', 'OpenFileNameW': 'OPEN_FILE_W',
+    'SaveFileNameW': 'SAVE_FILE_W', 'DialogError': 'DIALOG_ERROR',
     'WindowRelation': 'WINDOW_RELATION', 'EnableWindow': 'ENABLE_WINDOW',
     'SetWindowPos': 'SET_POS', 'WindowStyle': 'WINDOW_STYLE', 'ClientFrame': 'CLIENT_FRAME',
     'RelatedWindow': 'RELATED_WINDOW', 'IsWindowEnabled': 'IS_ENABLED',
@@ -48,7 +50,7 @@ def ui_services(repo):
     source = (repo / 'libs/libwxeui/src/lib.rs').read_text()
     ids = dict(re.findall(r'^pub const (\w+): u32 = (0x[\da-f]+);', source, re.M))
     numbers = {'Wxe' + k: int(ids[v], 16) for k, v in (UI | FORWARD).items()}
-    numbers.update(WxePeers=0x317, WxeKeyboardLayout=0x2a5, WxeWaitNews=0x333, WxeTell=0x334, WxeMapViewOfFile=0x26e,
+    numbers.update(WxeMessageBoxW=0x10c, WxePeers=0x317, WxeKeyboardLayout=0x2a5, WxeWaitNews=0x333, WxeTell=0x334, WxeMapViewOfFile=0x26e,
                    WxeUnmapViewOfFile=0x26f)
     return numbers
 
@@ -74,12 +76,12 @@ def build_ui(work, src, cc, run, thunks, dll):
     run(*cc, work / 'class.bc', '-o', work / 'class.obj')
     for unit in ('window', 'messages', 'controls'):
         run(*cc, '-I', work, src / 'arm64' / (unit + '.c'), '-o', work / (unit + '.obj'))
-    thunks(work, 'ui-forward', FORWARD, prefix='Wxe')
+    thunks(work, 'ui-forward', [*FORWARD, 'MessageBoxW'], prefix='Wxe')
     # Distinct internal names keep references from binding to the same DLL.
     def aliases(unit, names):
         thunks(work, unit, names.split(), local='UI_')
         return ' '.join(f'{name}=UI_{name}' for name in names.split())
-    icons = 'LoadIconW LoadIconA LoadBitmapW LoadBitmapA DestroyIcon GetIconInfo'
+    icons = 'LoadIconW LoadIconA LoadBitmapW LoadBitmapA DestroyIcon GetIconInfo LoadCursorW'
     zlib = ['../../third_party/libgit2/deps/zlib/' + name
             for name in ('inflate', 'inftrees', 'inffast', 'crc32', 'adler32', 'zutil')]
     source = (src / 'win32/icons.c').read_text().replace('"pause"', '"yield"')
@@ -87,8 +89,15 @@ def build_ui(work, src, cc, run, thunks, dll):
     shared(work, src, [*cc, '-DZ_SOLO='], run, 'icons',
            [str(work / 'icon_source'), 'win32/png', *zlib], icons.split() + ['wxe_present_icon'])
     dll('user32', 'class icons window messages ui-forward paint keyboard key_map',
-        ' '.join([CLASSES, icons, keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
+        ' '.join([CLASSES, icons, 'MessageBoxW', keyboard(work, src, cc, run, version), *FORWARD, aliases('paint', GDI)]),
         ['gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
+    common = ('ChooseColorA ChooseColorW ChooseFontA ChooseFontW CommDlgExtendedError '
+              'GetOpenFileNameA GetOpenFileNameW GetSaveFileNameA GetSaveFileNameW')
+    # The shared dialog headers guard their pointer-sized slots with _M_X64.
+    shared(work, src, [*cc, '-D_M_X64=100'], run, 'common_dialog',
+           ['win32/dialog_owner', 'win32/ansi_dialogs64', 'win32/color_dialog', 'arm64/font_dialog'],
+           common.split())
+    dll('comdlg32', 'common_dialog', common, ['user32', 'gdi32', 'kernel32', 'ntdll', 'ucrtbase'])
     dll('comctl32', 'controls subclass', aliases('subclass', SUBCLASS),
         ['user32', 'kernel32'])
 

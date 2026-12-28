@@ -25,6 +25,10 @@ API int EndDialog(H, H);
 API int IsDialogMessageW(H, const Message *);
 API int IsDialogMessageA(H, const Message *);
 API int DestroyWindow(H);
+API int SetDlgItemInt(H, int, U, int);
+API U GetDlgItemInt(H, int, int *, int);
+API int CheckDlgButton(H, int, U);
+API U IsDlgButtonChecked(H, int);
 API H SendDlgItemMessageW(H, int, U, H, H);
 API int GetObjectW(H, int, void *);
 API int SetDlgItemTextW(H, int, const uint16_t *);
@@ -60,6 +64,17 @@ static void modeless(H h, H param) {
         GetDlgItemTextW(h, 10, text, 6) != 5 || text[4] != 'o' || text[5])
         ExitProcess(36);
 
+    int valid = 1;
+    if (GetDlgItemInt(h, 10, &valid, 0) || valid) ExitProcess(49);
+    if (!SetDlgItemInt(h, 10, 0x80000000u, 1) ||
+        GetDlgItemInt(h, 10, &valid, 1) != 0x80000000u || !valid) ExitProcess(50);
+    if (!SetDlgItemInt(h, 10, 0xffffffffu, 0) ||
+        GetDlgItemInt(h, 10, &valid, 0) != 0xffffffffu || !valid) ExitProcess(51);
+    if (GetDlgItemInt(h, 10, &valid, 1) || valid) ExitProcess(52);
+    if (!CheckDlgButton(h, 13, 1) || IsDlgButtonChecked(h, 13) != 1 ||
+        CheckDlgButton(h, 13, 3) || !CheckDlgButton(h, 13, 0) ||
+        IsDlgButtonChecked(h, 13)) ExitProcess(53);
+
     static Message key;
     key.hwnd = h;
     key.message = 0x100;
@@ -90,6 +105,56 @@ static void images(H module) {
     if (GetObjectW(bitmap, sizeof info, info)) ExitProcess(48);
 }
 
+API int ChooseColorW(void *);
+API int ChooseColorA(void *);
+API int ChooseFontW(void *);
+API int ChooseFontA(void *);
+API int GetOpenFileNameW(void *);
+API int GetOpenFileNameA(void *);
+API int GetSaveFileNameW(void *);
+API int GetSaveFileNameA(void *);
+API U CommDlgExtendedError(void);
+
+static H seen;
+static H accept(H h, U msg, H w, H l) {
+    if (msg == 0x110) {
+        seen = l;
+        EndDialog(h, 1);
+    }
+    return 0;
+}
+
+static void common_dialogs(void) {
+    if (GetOpenFileNameW(0) || CommDlgExtendedError() != 1 ||
+        GetSaveFileNameW(0) || CommDlgExtendedError() != 1 ||
+        GetOpenFileNameA(0) || CommDlgExtendedError() != 1 ||
+        GetSaveFileNameA(0) || CommDlgExtendedError() != 1) ExitProcess(54);
+    if (ChooseColorA(0) || ChooseFontA(0)) ExitProcess(55);
+    struct {
+        U size;
+        H owner, module;
+        U color, *custom, flags;
+        H data;
+        Proc hook;
+        H name;
+    } color = {sizeof color, 0, 0, 0x123456, 0, 0x11, 0, accept, 0};
+    if (!ChooseColorW(&color) || seen != (H)&color || color.color != 0x123456) ExitProcess(56);
+    U logfont[23] = {0};
+    struct {
+        U size;
+        H owner, dc;
+        void *font;
+        int points;
+        U flags, color;
+        H data;
+        Proc hook;
+        H name, module, style;
+        U type;
+        int least, most;
+    } font = {sizeof font, 0, 0, logfont, 0, 8, 0, 0, accept};
+    if (!ChooseFontW(&font) || seen != (H)&font || font.points <= 0) ExitProcess(57);
+}
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(0);
     if (!module || CreateDialogParamW(module, 99, 0, callback, 0) ||
@@ -101,5 +166,6 @@ void mainCRTStartup(void) {
         DialogBoxParamA(module, 77, 0, callback, 77) != 77)
         ExitProcess(41);
     images(module);
+    common_dialogs();
     ExitProcess(42);
 }

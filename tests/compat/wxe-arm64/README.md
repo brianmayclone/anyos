@@ -9,7 +9,7 @@ python3 -B tests/compat/wxe-arm64/check.py .work/wxe-user
 python3 -B tests/compat/wxe-arm64/unwind.py
 ```
 
-The first command builds 34 DLLs (including five fixtures) and 62 freestanding PE32+ tests.
+The first command builds 35 DLLs (including five fixtures) and 62 freestanding PE32+ tests.
 The second validates their imports, service stubs and exports using LLVM
 and the production PE reader. It also runs host tests for valid and
 malformed FH3 and FH4 metadata. The third executes the unwind decoder on
@@ -155,11 +155,15 @@ The runtime accepts only primary tokens for the current process identity.
 
 The dialog test loads a DIALOGEX resource and checks WM_INITDIALOG
 parameters and EndDialog results with nonzero upper bits, text truncation,
-cross-encoding reads and keyboard routing. The shared dialog manager
+cross-encoding reads, signed and unsigned limits, invalid numbers,
+checkbox state and keyboard routing. The shared dialog manager
 uses the ARM64 window table and message loop. It has no message filter
 hook chain. A second template loads SS_BITMAP and SS_ICON resources.
 The test checks dimensions, STM_GETIMAGE and STM_GETICON, rejects the
 wrong image type and verifies bitmap release when the dialog closes.
+The COMDLG32 cases check null open and save requests and their error
+code for both encodings. Hooks accept the color and font dialogs at
+initialization. Manual file selection and font interaction remain untested.
 
 The GDI+ probe compares every pixel of a filled rectangle and a line,
 including the untouched row padding. Text rendering must put ink near
@@ -236,12 +240,13 @@ also includes additional imports, so some missing counts have increased.
 
 | Library | Missing before | Missing after |
 | --- | ---: | ---: |
-| kernel32 | 769 | 324 |
+| kernel32 | 769 | 323 |
 | kernelbase | 328 | 106 |
 | ntdll | 140 | 128 |
 | gdi32 | 156 | 146 |
 | gdiplus | 574 | 41 |
-| user32 | 539 | 475 |
+| comdlg32 | 16 | 10 |
+| user32 | 539 | 464 |
 | msvcrt | 388 | 228 |
 | ucrtbase | 260 | 190 |
 | vcruntime140 | 15 | 12 |
@@ -254,7 +259,7 @@ also includes additional imports, so some missing counts have increased.
 | version | 11 | 0 |
 | combase | 35 | 21 |
 | iphlpapi | 15 | 13 |
-| All manifest entries including unchanged DLLs | 5657 | 3365 |
+| All manifest entries including unchanged DLLs | 5657 | 3344 |
 
 Winsock uses a separate definition file outside the manifest. Comparing
 named exports with llvm-readobj --coff-exports gives 82 missing before

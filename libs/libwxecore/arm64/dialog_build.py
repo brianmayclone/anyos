@@ -21,6 +21,11 @@ def dialogs(work, src):
     modeless = modeless.replace('DISPATCH_IMPORT int GetSystemMetrics', 'int GetSystemMetrics')
     modeless = modeless.replace('i->title,\n', '(uintptr_t)i->title,\n').replace('f->title, f->style', '(uintptr_t)f->title, f->style')
     modeless = modeless.replace('instance, NULL)', 'instance, 0)')
+    classic = (win / 'classic64.h').read_text()
+    (work / 'list_helpers.h').write_text(section(classic, 'static int legacy_scale(', 'static void legacy_box('))
+    windows = (win / 'window64.h').read_text()
+    enumeration = section(windows, 'static int enumerate_windows(', '// Another process can take')
+    enumeration = enumeration.replace('&bindings[i]', '&windows[i]')
     controls = (win / 'controls64.h').read_text()
     (work / 'static_image_message.h').write_text(section(
         controls, '        if (b && !b->proc && m >= 0x170', '        if (b && b->proc && b->ending'))
@@ -31,6 +36,11 @@ def dialogs(work, src):
         'int TranslateMessage(const WinMessage *); H DispatchMessageW(const WinMessage *); H DispatchMessageA(const WinMessage *);',
         (win / 'dialog_template.h').read_text().replace('#ifdef _M_X64', '#ifdef _WIN64'),
         frame, enable,
-        section(dialog, 'uintptr_t WIN(SendDlgItemMessageW,', 'u32 WIN(IsDlgButtonChecked,'),
+        section(dialog, 'uintptr_t WIN(SendDlgItemMessageW,', '// The native bridge owns built-in widgets.'),
         keys, modeless,
+        'H GetWindow(H, u32); H GetForegroundWindow(void); int GetWindowLongW(H, int);',
+        (win / 'window_order.h').read_text(),
+        'typedef int (*EnumProc64)(uintptr_t, intptr_t);', enumeration,
+        section(controls, 'DISPATCH_IMPORT int WxeRaiseWindow', '// Called with the queue lock held.'),
+        section((win / 'dialog_items.h').read_text(), 'int WIN(SetDlgItemInt,', 'int WIN(CheckRadioButton,'),
     )))

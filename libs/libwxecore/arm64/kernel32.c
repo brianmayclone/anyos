@@ -225,3 +225,5 @@ EXPORT int FlushInstructionCache(HANDLE process, const void *address, U64 size) 
     __asm__ volatile("dsb ish; isb" ::: "memory");
     return 1;
 }
+
+#include "../win32/muldiv.h"

@@ -69,7 +69,7 @@ bcryptprimitives.dll	1	0	1	0
 cfgmgr32.dll	8	12	-4	1
 combase.dll	35	21	14	3
 comctl32.dll	54	54	0	4
-comdlg32.dll	16	19	-3	1
+comdlg32.dll	16	10	6	1
 crypt32.dll	48	48	0	6
 cryptui.dll	1	1	0	1
 d2d1.dll	2	2	0	1
@@ -91,7 +91,7 @@ httpapi.dll	13	13	0	1
 imagehlp.dll	3	3	0	0
 imm32.dll	43	43	0	2
 iphlpapi.dll	15	13	2	3
-kernel32.dll	769	324	445	340
+kernel32.dll	769	323	446	340
 kernelbase.dll	328	106	222	0
 ktmw32.dll	3	3	0	1
 mfplat.dll	0	3	-3	0
@@ -126,7 +126,7 @@ t2embed.dll	6	6	0	0
 ucrtbase.dll	260	190	70	11
 uiautomationcore.dll	13	13	0	0
 urlmon.dll	16	16	0	3
-user32.dll	539	475	64	74
+user32.dll	539	464	75	74
 userenv.dll	11	10	1	0
 usp10.dll	21	21	0	0
 uxtheme.dll	66	66	0	0
