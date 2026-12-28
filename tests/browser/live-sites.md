@@ -75,3 +75,22 @@ Both builds drew the main page correctly in both themes.
 | --- | --- | --- |
 | 0.5.5414 with #2523 | One blue and six black circles. Two black circles remained in the second row after the class change. | Black dots covered part of the widget in both themes. Both callbacks fired. |
 | 0.6.7874 with #2524 | Four blue circles. Only the second circle in the second row remained visible and was blue. | No black dots in either theme. Both callbacks fired, but a green ring remained. |
+
+## Signed-out Google pages, 2026-12-28
+
+Surf 0.6.7874 ran in one fresh anyOS 0.6.7900 QEMU guest
+(`22acbee0c433`, 4 GiB, 1024 × 768, dark desktop, English browser,
+German web pages). Each address was opened directly. These checks cover
+the initial page before any account input or cookie choice. They do
+not establish that an application can complete sign-in
+([#2523](https://github.com/brianmayclone/anyos/issues/2523)).
+
+| Service | Visible in the guest | Limit |
+| --- | --- | --- |
+| Google Search | Logo, empty search field and both search buttons | No query in this run |
+| Maps | Google cookie notice | No map or route tested |
+| YouTube | Navigation icons and a cookie dialog over the page | No video played |
+| Gmail | Empty email or phone field and a prompt to continue to Gmail | No inbox opened |
+| Drive | Empty email or phone field and a prompt to continue to Drive | No files opened |
+| Docs | Generic Google sign-in form with an empty email or phone field | No editor opened |
+| Google Accounts | Empty email or phone field and a Next button | No credentials submitted |
