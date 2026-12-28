@@ -5,7 +5,7 @@
 //! program in user space (`libs/libmacho`, `system/mxe/runtime`). A damaged or
 //! malicious file therefore never meets a parser with the rights of the
 //! kernel. The image of the host itself goes the way of all Linux programs,
-//! see `linux`. Their system calls are in `syscall::linux::mac`, their access
+//! see `linux`. Their system calls are in `syscall::macos`, their access
 //! to files in `fs::vfs::foreign`, and the whole layer in
 //! `docs/mxe/architecture.md`.
 use alloc::string::String;

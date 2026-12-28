@@ -188,7 +188,7 @@ again. They differ from Linux programs in three points:
   file for every program.
 - They can issue only the calls that the host needs. Each call requires the
   capability of its native counterpart. The list is in
-  `kernel/src/syscall/linux/mac.rs`. Programs can issue calls without the
+  `kernel/src/syscall/macos.rs`. Programs can issue calls without the
   host, so the kernel must not rely on it.
 - The VFS checks owner and mode of native files for every path operation
   (`kernel/src/fs/vfs/foreign.rs`). Devices other than `null`, `zero`, `full`,
