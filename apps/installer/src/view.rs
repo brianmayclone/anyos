@@ -58,7 +58,7 @@ pub const STEPS: [(&str, &str); 6] = [
     ("Install", "download"),
 ];
 
-fn text(s: &str, x: i32, y: i32, w: u32, sz: u32, color: u32) -> ui::Label {
+pub(crate) fn text(s: &str, x: i32, y: i32, w: u32, sz: u32, color: u32) -> ui::Label {
     let v = ui::Label::new(s);
     v.set_position(x, y);
     v.set_size(w, sz + 10);
@@ -106,7 +106,7 @@ fn heading(
     v
 }
 
-fn button(title: &str, x: i32, y: i32, w: u32) -> ui::Button {
+pub(crate) fn button(title: &str, x: i32, y: i32, w: u32) -> ui::Button {
     let b = ui::Button::new(title);
     b.set_position(x, y);
     b.set_size(w, 34);
@@ -299,9 +299,6 @@ fn password(
     field
 }
 
-#[path = "wireless.rs"]
-mod wireless;
-
 /// The test boot can reject a card before it reaches the radio inventory.
 /// Ordinary boots get no extra controls, timers, scans or GPU queries.
 fn show_diagnostics(welcome: &ui::View) {
@@ -317,7 +314,7 @@ fn show_diagnostics(welcome: &ui::View) {
     };
     let join = button("Wi-Fi…", INSET + (INNER as i32 - 200) / 2, 323, 200);
     join.set_enabled(false);
-    join.on_click(|_| wireless::open());
+    join.on_click(|_| crate::wireless::open());
     welcome.add(&join);
     let wifi = line(370);
     let intel = (0..32)
@@ -347,7 +344,7 @@ fn show_diagnostics(welcome: &ui::View) {
         let lang = LANGUAGE.load(core::sync::atomic::Ordering::Acquire);
         let localized = |en, de| if matches!(lang, 1 | 4) { de } else { en };
         let client = phase == 6 && blocked != Some(true) && net::wifi_supports(net::WifiSecurity::Wpa2Personal);
-        join.set_enabled(client && !wireless::is_open());
+        join.set_enabled(client && !crate::wireless::is_open());
         join.set_text(localized("Wi-Fi…", "WLAN…"));
         let complete = format!("{}{} Beacons · {}", beacons, if beacons == 511 { "+" } else { "" },
             if client { localized("Client ready", "Client bereit") } else { localized("Receive only", "Nur Empfang") });

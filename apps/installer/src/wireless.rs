@@ -8,10 +8,11 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use libanyui_client as ui;
+use crate::view;
 use ui::Widget;
 
 static OPEN: AtomicBool = AtomicBool::new(false);
-pub(super) fn is_open() -> bool {
+pub(crate) fn is_open() -> bool {
     OPEN.load(Ordering::Acquire)
 }
 fn tr(en: &'static str, de: &'static str) -> &'static str {
@@ -68,7 +69,7 @@ pub(super) fn open() {
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE | ui::WIN_FLAG_NO_MINIMIZE,
     );
     let colors = ui::theme::colors();
-    win.add(&super::text(
+    win.add(&view::text(
         tr("Join Wi-Fi", "WLAN verbinden"),
         22,
         15,
@@ -76,7 +77,7 @@ pub(super) fn open() {
         20,
         colors.text,
     ));
-    win.add(&super::text(
+    win.add(&view::text(
         tr(
             "2.4 GHz · No passwords are saved.",
             "2,4 GHz · Passwörter werden nicht gespeichert.",
@@ -100,12 +101,12 @@ pub(super) fn open() {
     key.set_placeholder(tr("Password", "Passwort"));
     key.set_enabled(false);
     win.add(&key);
-    let label = super::text("", 22, 172, 416, 13, colors.text_secondary);
+    let label = view::text("", 22, 172, 416, 13, colors.text_secondary);
     win.add(&label);
-    let refresh = super::button(tr("Scan", "Suchen"), 22, 214, 116);
+    let refresh = view::button(tr("Scan", "Suchen"), 22, 214, 116);
     win.add(&refresh);
     let connect = tr("Join", "Verbinden");
-    let action = super::button(connect, 300, 214, 138);
+    let action = view::button(connect, 300, 214, 138);
     action.set_enabled(false);
     win.add(&action);
     let choices = Rc::new(RefCell::new(Vec::<net::BssInfo>::new()));
