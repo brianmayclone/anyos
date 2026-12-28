@@ -1,0 +1,13 @@
+HttpInitialize=forward:wxegdi.dll!HttpInitialize
+HttpTerminate=forward:wxegdi.dll!HttpTerminate
+HttpCreateServerSession=forward:wxegdi.dll!HttpCreateServerSession
+HttpCloseServerSession=forward:wxegdi.dll!HttpCloseServerSession
+HttpCreateUrlGroup=forward:wxegdi.dll!HttpCreateUrlGroup
+HttpCloseUrlGroup=forward:wxegdi.dll!HttpCloseUrlGroup
+HttpCreateRequestQueue=forward:wxegdi.dll!HttpCreateRequestQueue
+HttpCloseRequestQueue=forward:wxegdi.dll!HttpCloseRequestQueue
+HttpShutdownRequestQueue=forward:wxegdi.dll!HttpShutdownRequestQueue
+HttpAddUrlToUrlGroup=forward:wxegdi.dll!HttpAddUrlToUrlGroup
+HttpSetUrlGroupProperty=forward:wxegdi.dll!HttpSetUrlGroupProperty
+HttpReceiveHttpRequest=forward:wxegdi.dll!HttpReceiveHttpRequest
+HttpSendHttpResponse=forward:wxegdi.dll!HttpSendHttpResponse

@@ -6,6 +6,8 @@ use crate::state::GameState;
 /// The game itself, for scenes that need a server or more guests.
 pub const FORGER: &str = "/Applications/Forger.app/Forger";
 
+#[path = "demo/scenes.rs"]
+pub mod scenes;
 pub mod lastrail;
 pub mod light;
 #[path = "demo/siege.rs"]
@@ -373,7 +375,7 @@ impl Demo {
                 anyos_std::println!("[forger/open] {} {}", id, Self::sums(s));
                 anyos_std::println!("[forger/open] {} trains {}", id, Self::vehicles(s));
             }
-            crate::save_if_needed(s);
+            crate::state::save_if_needed(s);
             let copy = anyos_std::fs::read_to_string(&crate::save::original_path(id, 1)).is_ok_and(|kept| kept == before);
             anyos_std::println!("[forger/open] {} opened={} bytes={} untouched={} copy={}", id, opened, before.len(), before == text(), copy);
         }
@@ -386,7 +388,7 @@ impl Demo {
         };
         s.current_world_id = summary.id.clone();
         s.current_world_name = summary.name;
-        crate::save_if_needed(s);
+        crate::state::save_if_needed(s);
         let (before, trains) = (Self::sums(s), Self::vehicles(s));
         let flasks = s.sim.labs.vessels.clone();
         let lore = s.sim.life.lore.clone();

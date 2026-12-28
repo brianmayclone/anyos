@@ -1,0 +1,2 @@
+PowerSettingRegisterNotification=forward:wxegdi.dll!PowerSettingRegisterNotification
+PowerSettingUnregisterNotification=forward:wxegdi.dll!PowerSettingUnregisterNotification

@@ -1,0 +1,8 @@
+GetUserDefaultLCID=forward:wxegdi.dll!GetUserDefaultLCID
+GetSystemDefaultLCID=forward:wxegdi.dll!GetSystemDefaultLCID
+GetThreadLocale=forward:wxegdi.dll!GetThreadLocale
+SetThreadLocale=forward:wxegdi.dll!SetThreadLocale
+IsValidLocale=forward:wxegdi.dll!IsValidLocale
+EnumSystemLocalesW=forward:wxegdi.dll!EnumSystemLocalesW
+LCMapStringW=forward:wxegdi.dll!LCMapStringW
+GetLocaleInfoW=forward:wxegdi.dll!GetLocaleInfoW

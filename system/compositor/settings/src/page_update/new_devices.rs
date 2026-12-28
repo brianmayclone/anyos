@@ -293,7 +293,7 @@ fn render() {
             ("Graphics acceleration did not start", "Your screen works without it.")
         }
         _ => match q.error.as_deref() {
-            Some(code) => ("Drivers could not be loaded", message(code)),
+            Some(_) => ("Drivers could not be loaded", ""),
             None => (
                 "No suitable driver found",
                 "You can search again in Settings under System updates.",
@@ -301,7 +301,10 @@ fn render() {
         },
     };
     v.title.set_text(t(title));
-    v.note.set_text(t(note));
+    match q.error.as_deref().filter(|_| note.is_empty()) {
+        Some(code) => v.note.set_text(&message(code)),
+        None => v.note.set_text(t(note)),
+    }
     if let Some(button) = &v.button {
         button.set_text(t(if working { "Continue in background" } else { "Done" }));
     }

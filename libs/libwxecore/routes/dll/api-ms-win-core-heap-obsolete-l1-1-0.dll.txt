@@ -1,0 +1,3 @@
+GlobalLock=forward:kernel32.dll!GlobalLock
+GlobalUnlock=forward:kernel32.dll!GlobalUnlock
+GlobalSize=forward:kernel32.dll!GlobalSize

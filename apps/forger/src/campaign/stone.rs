@@ -72,7 +72,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
         let first = c.stone.pockets.first().is_some_and(|p| !world.modifications.contains_key(&(p[0], p[1], p[2])));
         if first {
             world.lay(&leak::slag(&c.stone.pockets));
-            anyos_std::println!("forger: slag at {:?}", c.stone.pockets);
+            crate::outside::note(format_args!("forger: slag at {:?}", c.stone.pockets));
         }
     }
     c.stone.wait = c.stone.wait.wrapping_add(1);

@@ -1,0 +1,3 @@
+RasEnumConnectionsW=forward:wxegdi.dll!RasEnumConnectionsW
+RasConnectionNotificationW=forward:wxegdi.dll!RasConnectionNotificationW
+RasGetConnectStatusW=forward:wxegdi.dll!RasGetConnectStatusW

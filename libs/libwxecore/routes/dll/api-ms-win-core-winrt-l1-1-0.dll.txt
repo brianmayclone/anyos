@@ -1,0 +1,4 @@
+RoInitialize=forward:wxegdi.dll!RoInitialize
+RoUninitialize=forward:wxegdi.dll!RoUninitialize
+RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
+RoActivateInstance=forward:wxegdi.dll!RoActivateInstance

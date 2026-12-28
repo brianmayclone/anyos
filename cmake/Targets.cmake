@@ -416,6 +416,7 @@ endforeach()
 add_custom_command(
   OUTPUT ${UEFI_BOOTLOADER_EFI}
   COMMAND ${CMAKE_COMMAND} -E env "RUSTFLAGS=-Awarnings" "ANYOS_DRIVER_MODULES=${UEFI_DRIVER_MODULES}"
+    "ANYOS_START_ENTRY=" # only for tests/lab/direct.py, never for an image from here
     ${UEFI_CARGO_COMMAND} build --release --quiet
     --manifest-path ${CMAKE_SOURCE_DIR}/bootloader/uefi/Cargo.toml
     --target-dir ${CMAKE_BINARY_DIR}/uefi-boot

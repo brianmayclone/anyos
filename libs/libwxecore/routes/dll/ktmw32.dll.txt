@@ -1,0 +1,3 @@
+CreateTransaction=forward:wxegdi.dll!CreateTransaction
+CommitTransaction=forward:wxegdi.dll!CommitTransaction
+RollbackTransaction=forward:wxegdi.dll!RollbackTransaction

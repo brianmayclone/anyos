@@ -231,16 +231,16 @@ fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
     if offered > 0 {
         let note = match &q.error {
             Some(code) => message(code),
-            None if !root => t("Sign in as root to install this update."),
-            None => t("Drivers start right away. A new anyOS version needs a restart."),
+            None if !root => t("Sign in as root to install this update.").into(),
+            None => t("Drivers start right away. A new anyOS version needs a restart.").into(),
         };
-        return (format!("{}  ·  {}", t("Updates available"), offered), note.into());
+        return (format!("{}  ·  {}", t("Updates available"), offered), note);
     }
     if q.has(State::Restart) {
         return line(t("Update installed"), t("Restart your computer to finish the update.").into());
     }
     if let Some(code) = &q.error {
-        return line(t("Update unavailable"), message(code).into());
+        return line(t("Update unavailable"), message(code));
     }
     line(t("Your system is up to date"), t("There are no updates for anyOS and your drivers.").into())
 }
@@ -337,8 +337,13 @@ fn state_label(state: State) -> ui::Label {
     label
 }
 
-fn message(code: &str) -> &'static str {
-    t(match code {
+fn message(code: &str) -> String {
+    if let Some(missing) = code.strip_prefix("storage ").and_then(|n| n.parse::<u64>().ok()) {
+        // Never less than what is needed: `bytes` rounds by up to 5 %.
+        let enough = bytes(missing.saturating_add(missing / 16));
+        return t("{} more free space is needed. Delete something and try again.").replace("{}", &enough);
+    }
+    String::from(t(match code {
         "network" => "Check your internet connection and try again.",
         "admin" => "Sign in as root to install this update.",
         "signature" => "The update signature could not be verified.",
@@ -349,7 +354,7 @@ fn message(code: &str) -> &'static str {
         "install" => "Installation failed. Check for updates again.",
         "unavailable" => "The system updater could not be started.",
         _ => "The updater did not return a valid result.",
-    })
+    }))
 }
 
 fn bytes(n: u64) -> String {

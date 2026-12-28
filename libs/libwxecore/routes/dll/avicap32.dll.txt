@@ -1,0 +1,4 @@
+capCreateCaptureWindowA=forward:wxegdi.dll!capCreateCaptureWindowA
+capCreateCaptureWindowW=forward:wxegdi.dll!capCreateCaptureWindowW
+capGetDriverDescriptionA=forward:wxegdi.dll!capGetDriverDescriptionA
+capGetDriverDescriptionW=forward:wxegdi.dll!capGetDriverDescriptionW

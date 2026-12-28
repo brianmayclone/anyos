@@ -1,0 +1,2 @@
+CharNextW=forward:user32.dll!CharNextW
+CharUpperW=forward:user32.dll!CharUpperW

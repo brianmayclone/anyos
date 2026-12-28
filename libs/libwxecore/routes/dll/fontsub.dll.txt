@@ -1,0 +1,1 @@
+CreateFontPackage=forward:wxegdi.dll!CreateFontPackage

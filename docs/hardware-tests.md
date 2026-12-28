@@ -52,13 +52,42 @@ The touchpad does not move the pointer. It is connected through I2C. Later versi
 - **Build** 0.5.6919, `cd4c086b6d`, tested on 2026-12-27
 - **Driver** [input.i2c_hid](driver-compatibility.md#driver-input-i2c_hid)
 
+## Storage
+
+| Device | Computer | Reads and writes | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- |
+| [Samsung PM9A1 NVMe SSD](#d3401-pm9a1-0.5.7385) | Fujitsu D3401-H1, Core i7-6700 | ✓ | On the computer | 2026-12-28 | 0.5.7385 |
+
+<a id="d3401-pm9a1-0.5.7385"></a>
+### Samsung PM9A1 NVMe SSD in Fujitsu D3401-H1, Core i7-6700
+
+anyOS starts from this SSD and writes its log and settings to it. The file system was clean after the power was cut twice. Speed and long use were not tested.
+
+- **Device ID** `144D:A80A` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7385, `a8395b7bfe`, tested on 2026-12-28
+- **Driver** [storage.nvme](driver-compatibility.md#driver-storage-nvme)
+
 ## Network
 
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
+| [Intel I219-LM](#d3401-i219-0.5.7385) | Fujitsu D3401-H1, Core i7-6700 |  | ✗ | On the computer | 2026-12-28 | 0.5.7385 |
 | [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
 | [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
 | [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
+
+<a id="d3401-i219-0.5.7385"></a>
+### Intel I219-LM in Fujitsu D3401-H1, Core i7-6700
+
+No link and no address, while Linux uses the same adapter with the same cable. The reason is not known yet.
+
+- **Device ID** `8086:15B7` (PCI)
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7385, `a8395b7bfe`, tested on 2026-12-28
+- **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
 
 <a id="p15s-ax201-0.4.4567"></a>
 ### Intel Wi-Fi 6 AX201, with a Windows driver in Lenovo ThinkPad P15s Gen 1
@@ -116,10 +145,11 @@ Realtek's unmodified Windows driver loads the firmware, and the adapter searches
 
 ## Computer
 
-| Device | Computer | Start from USB stick | Evidence | Tested | Version |
-| --- | --- | --- | --- | --- | --- |
-| [Dell Precision 7520](#dell-7520-boot-usb-0.5.6919) | Dell Precision 7520 | ✗ | On the computer | 2026-12-28 | 0.5.6919 |
-| [Lenovo ThinkPad P15s Gen 1](#p15s-boot-usb-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ | On the computer | 2026-12-21 | 0.4.3186 |
+| Device | Computer | Start from USB stick | Start from disk | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Dell Precision 7520](#dell-7520-boot-usb-0.5.6919) | Dell Precision 7520 | ✗ |  | On the computer | 2026-12-28 | 0.5.6919 |
+| [Fujitsu D3401-H1, Core i7-6700](#d3401-boot-0.5.7385) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7385 |
+| [Lenovo ThinkPad P15s Gen 1](#p15s-boot-usb-0.4.3186) | Lenovo ThinkPad P15s Gen 1 | ✓ |  | On the computer | 2026-12-21 | 0.4.3186 |
 
 <a id="dell-7520-boot-usb-0.5.6919"></a>
 ### Dell Precision 7520
@@ -149,6 +179,15 @@ Checked by hand on the notebook. The installer starts, but does not find the USB
 - **Build** 0.5.6640, `864cb3e8d4`, tested on 2026-12-27
 
 </details>
+
+<a id="d3401-boot-0.5.7385"></a>
+### Fujitsu D3401-H1, Core i7-6700
+
+Installed with the installer in a virtual machine and copied to the first SSD, started with the old BIOS. Two starts, each ran for at least a minute by the system's own log. The computer has no screen, so the desktop was not seen.
+
+- **Owner** Rented computer
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.5.7385, `a8395b7bfe`, tested on 2026-12-28
 
 <a id="p15s-boot-usb-0.4.3186"></a>
 ### Lenovo ThinkPad P15s Gen 1

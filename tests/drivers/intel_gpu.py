@@ -121,10 +121,10 @@ class Monitor:
 
 
 class Registers:
-    def __init__(self, panel):
+    def __init__(self, panel, unplugged=False):
         self.values = {0x42000: 0xFE000000,  # fuses of all power wells are read
                        0x9120: 0x02000000 | 7 << 20,
-                       0xC4000: 0 if panel else 1 << 21,  # port B is plugged in
+                       0xC4000: 0 if panel or unplugged else 1 << 21,  # port B is plugged in
                        0x64000: 0x91 if panel else 0x90,  # port A: display found, idle, four lanes
                        0xC2014: 1 << 2 | 1 << 1 | 1}
         self.reads = collections.Counter()
@@ -169,6 +169,13 @@ class Registers:
             if self.values.get(pipe + 0x180, 0) >> 31:
                 self.values[pipe + 0x19C] = self.values[pipe + 0x1AC] = 0
                 self.started[pipe], self.frames[pipe] = time.monotonic(), 0
+
+    def plug(self):
+        """Somebody connects the monitor to port B now."""
+        v = self.values
+        v[0xC4000] = v.get(0xC4000, 0) | 1 << 21
+        v[0xC4030] = v.get(0xC4030, 0) | 2  # a long pulse
+        v[0xC4008] = v.get(0xC4008, 0) | 1 << 21 & ~v.get(0xC4004, 0)
 
     def tick(self):
         """Start of a new frame on each screen that is on"""
@@ -303,11 +310,11 @@ def brightness(values, joined):
 
 class Graphics:
     """The PCI function"""
-    def __init__(self, ident, trace, panel, firmware=None, fault=None, reserved=False, lit=None, seen=None):
+    def __init__(self, ident, trace, panel, firmware=None, fault=None, reserved=False, lit=None, seen=None, unplugged=False):
         self.reserved, self.lit = mmap.mmap(-1, RESERVED_BYTES) if reserved or lit else None, lit
         self.firmware, self.fault, self.stolen = firmware, fault, None
-        self.trace, self.panel, self.resets = trace, panel, 0
-        self.registers = Registers(panel)
+        self.trace, self.panel, self.unplugged, self.resets = trace, panel, unplugged, 0
+        self.registers = Registers(panel, unplugged)
         skylake = ident >> 8 == 0x19
         self.joined = skylake or ident >> 8 == 0x59
         self.shared, self.through, self.lost = {}, 0, 0
@@ -366,7 +373,7 @@ class Graphics:
         """The power was gone. Only what the model counts for its report stays."""
         old = self.registers
         self.resets += len(old.values) > 20  # the first ones find nothing to lose
-        self.registers = Registers(self.panel)
+        self.registers = Registers(self.panel, self.unplugged)
         self.registers.reads = old.reads
         self.registers.engines = {base: Engine(self, base) for base in ENGINES}
         for base, engine in old.engines.items():
@@ -593,6 +600,8 @@ def main():
     p.add_argument("--socket", required=True)
     p.add_argument("--picture", help="save the picture on the screen at the end")
     p.add_argument("--panel", action="store_true", help="built-in display instead of a monitor")
+    p.add_argument("--unplugged", action="store_true", help="no monitor at all")
+    p.add_argument("--plug-after", type=float, metavar="SECONDS", help="with --unplugged: then somebody connects one")
     p.add_argument("--firmware", type=lambda v: int(v, 16), metavar="CONTROL", nargs="?", const=0x84000000,
                    help="start with a picture, whose plane has this control word")
     p.add_argument("--notebook", action="store_true", help="with --firmware: memory types, blitter policy, scaler"
@@ -614,16 +623,21 @@ def main():
     listener.listen(1)
     print("ready", flush=True)
     device = Graphics(args.id, args.trace, args.panel, args.firmware, args.fault, args.reserved,
-                      args.lit and {int(at): v for at, v in json.loads(open(args.lit).read()).items()}, args.seen)
+                      args.lit and {int(at): v for at, v in json.loads(open(args.lit).read()).items()}, args.seen, args.unplugged)
     if args.notebook:
         device.as_found = {0x40E0: 0x03030303, 0x40E4: 0x03030303, 0xCC00: 0x30, 0x68180: 0x90800000,
                            0x6F800: 0x00100001, 0x6F900: 0x00002811}
         device.registers.values |= device.as_found
     signal.signal(signal.SIGUSR1, lambda *_: args.picture and device.picture(args.picture))
     connection = listener.accept()[0]
+    plug = args.plug_after and time.monotonic() + args.plug_after
     try:
         while True:
-            wait = .002 if device.busy() else None
+            wait = .002 if device.busy() else .5 if plug else None
+            if plug and time.monotonic() > plug:
+                plug = None
+                device.registers.plug()
+                print("the monitor is plugged in", flush=True)
             if select.select([connection], [], [], wait)[0] and not answer(connection, device):
                 break
             device.update()

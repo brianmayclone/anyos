@@ -51,7 +51,7 @@ pub fn tick(s: &mut Stage, dt: f32) {
             if !world.modifications.contains_key(&(x, y, z)) {
                 world.lay(&m.cells());
             }
-            anyos_std::println!("forger: mine at {:?}, they wait at {:?}", m.mouth(), m.waits()[0]);
+            crate::outside::note(format_args!("forger: mine at {:?}, they wait at {:?}", m.mouth(), m.waits()[0]));
         }
         found
     });

@@ -172,7 +172,7 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
 
 /// Everything a task needs, as a list. Returns the place below it.
 pub(super) fn list(p: &Painter, x: i32, y: i32, w: i32, s: &GameState, story: &Story, task: &Task) -> i32 {
-    crate::campaign::with_facts(s, |f| needs(p, x, y, w, s, story, task, &rows(story, task, None), f))
+    crate::theatre::with_facts(s, |f| needs(p, x, y, w, s, story, task, &rows(story, task, None), f))
 }
 
 /// Name of the village at a stop.
@@ -204,7 +204,7 @@ pub fn tasks(s: &GameState) {
         p.text(x + 14, at, 12, SOFT, line);
         at += 18;
     }
-    at = crate::campaign::with_facts(s, |f| needs(&p, x + 14, at, WIDE - 28, s, &c.story, first, &shown, f));
+    at = crate::theatre::with_facts(s, |f| needs(&p, x + 14, at, WIDE - 28, s, &c.story, first, &shown, f));
     if !more.is_empty() {
         p.fill(x + 14, at + 3, WIDE - 28, 1, 0, 0x30FFFFFF);
         at += 10;
@@ -230,7 +230,7 @@ pub fn draw(s: &GameState) -> Option<i32> {
         Speaker::Sheet(n) => SHEETS[n as usize % SHEETS.len()],
         _ => LETTER,
     }, Some(task) => words.unwrap_or(task.hint) }), 14, inner);
-    let asked = crate::campaign::asks(s).map(|c| &crate::story::choices::CHOICES[c as usize]);
+    let asked = crate::theatre::asks(s).map(|c| &crate::story::choices::CHOICES[c as usize]);
     let ways: Vec<(&str, Vec<String>)> = asked.map_or(Vec::new(), |c| c.ways.iter().map(|w| (t(w.name), wrap(t(w.means), 12, inner - 44))).collect());
     let count = shown.len() as i32;
     let high_ways: i32 = ways.iter().map(|w| 34 + w.1.len() as i32 * 16).sum();
@@ -271,7 +271,7 @@ pub fn draw(s: &GameState) -> Option<i32> {
         }
         "Choose with the number keys. It cannot be taken back."
     } else if let Some(task) = tale.task {
-        at = crate::campaign::with_facts(s, |f| needs(&p, x + 20, at, inner, s, &c.story, task, &shown, f));
+        at = crate::theatre::with_facts(s, |f| needs(&p, x + 20, at, inner, s, &c.story, task, &shown, f));
         let hands = task.needs.iter().any(|n| n.goods().is_some_and(|(to, id, _)| tale.who.taker() == Some(to) && s.inventory.count(id) > 0));
         if hands { "Right-click once more to hand over what you carry." } else { "Esc closes this." }
     } else {

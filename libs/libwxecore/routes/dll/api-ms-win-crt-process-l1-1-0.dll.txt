@@ -1,0 +1,11 @@
+_cwait=forward:wxegdi.dll!_cwait
+_wexecv=forward:wxegdi.dll!_wexecv
+_execl=forward:wxegdi.dll!_execl
+_execlp=forward:wxegdi.dll!_execlp
+_execv=forward:wxegdi.dll!_execv
+_execvp=forward:wxegdi.dll!_execvp
+_spawnv=forward:wxegdi.dll!_spawnv
+_spawnvp=forward:wxegdi.dll!_spawnvp
+_wexecve=forward:wxegdi.dll!_wexecve
+_wspawnv=forward:wxegdi.dll!_wspawnv
+_wspawnve=forward:wxegdi.dll!_wspawnve

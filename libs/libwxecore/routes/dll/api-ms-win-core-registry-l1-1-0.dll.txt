@@ -1,0 +1,16 @@
+RegCloseKey=forward:advapi32.dll!RegCloseKey
+RegCreateKeyExW=forward:advapi32.dll!RegCreateKeyExW
+RegDeleteValueW=forward:advapi32.dll!RegDeleteValueW
+RegEnumKeyExW=forward:advapi32.dll!RegEnumKeyExW
+RegGetValueW=forward:advapi32.dll!RegGetValueW
+RegNotifyChangeKeyValue=forward:advapi32.dll!RegNotifyChangeKeyValue
+RegOpenKeyExW=forward:advapi32.dll!RegOpenKeyExW
+RegQueryInfoKeyW=forward:advapi32.dll!RegQueryInfoKeyW
+RegCopyTreeW=forward:advapi32.dll!RegCopyTreeW
+RegRestoreKeyW=forward:advapi32.dll!RegRestoreKeyW
+RegSaveKeyExW=forward:advapi32.dll!RegSaveKeyExW
+RegOpenCurrentUser=forward:advapi32.dll!RegOpenCurrentUser
+RegDeleteKeyValueW=forward:advapi32.dll!RegDeleteKeyValueW
+RegFlushKey=forward:advapi32.dll!RegFlushKey
+RegQueryValueExW=forward:advapi32.dll!RegQueryValueExW
+RegSetValueExW=forward:advapi32.dll!RegSetValueExW

@@ -157,7 +157,13 @@ fn exchange(src: &Source, plan: &Manifest, apply: bool) -> Result<()> {
         + if src.online { plan.size as u64 } else { 0 }
         + changes.len() as u64 * 8192
         + 8 * 1024 * 1024;
-    if fs::statfs("/").ok_or("storage")?.free_bytes < needed || !fits(&changes)? {
+    let free = fs::statfs("/").ok_or("storage")?.free_bytes;
+    if free < needed {
+        // Settings shows how much is missing. An older one ignores the line.
+        println!("SPACE MISSING {}", needed - free);
+        return Err("storage");
+    }
+    if !fits(&changes)? {
         return Err("storage");
     }
     let result = install(src, plan.size, &changes, &mut buf);
