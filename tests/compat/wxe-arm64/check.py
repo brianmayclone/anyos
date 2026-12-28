@@ -221,6 +221,12 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-combo.exe": {
+        "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
+        "user32.dll": set("""
+            CreateWindowExW DefWindowProcW DestroyWindow RegisterClassExW
+            SendDlgItemMessageW SendMessageA SendMessageW""".split()),
+    },
     "wxe-editlines.exe": {
         "kernel32.dll": {"ExitProcess", "GetModuleHandleW"},
         "user32.dll": set("""
