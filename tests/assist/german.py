@@ -65,6 +65,19 @@ def exercise(guest, qmp, desk, folder):
         for line in tool("work").splitlines():
             if "| OPEN" in line:
                 print(tool("decide", device=line.split()[0], state="given-up", text="only a test"))
+        if tool("wifi", ask=True) == "done":  # only with ASSIST_TEST_RADIO
+            guest.wait(rb"ASSIST Wireless", 20)
+            time.sleep(3)
+            guest.screenshot("networks")
+            click(SECOND)
+        # An interruption has the button for the wireless networks.
+        guest.send("set_link n0 off")
+        guest.wait(rb"ASSIST Interrupted", 150)
+        time.sleep(1)
+        guest.screenshot("interrupted")
+        guest.send("set_link n0 on")
+        while "1af4:" not in tool("devices"):
+            time.sleep(1)
         for phase in PHASES:
             said = tool("say", phase=phase, device=device)
             check(said == "done", f"{phase}: {said}")

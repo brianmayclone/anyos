@@ -163,11 +163,20 @@ pub fn sys_pty_set_winsize(input_pipe: u32, packed: u32) -> u32 {
 
 /// Whether Ctrl+C belongs into the input of the PTY with this named pipe.
 ///
-/// arg1=input_pipe_id. 1 while a Linux program runs there: it gets SIGINT or
-/// reads the key. Also 1 after SYS_PTY_KEYS. Other native programs do neither,
+/// arg1=input_pipe_id. 1 while a Linux or Windows console program runs there:
+/// it gets SIGINT or CTRL_C_EVENT or reads the key. Also 1 after SYS_PTY_KEYS. Other native programs do neither,
 /// so their terminal ends them.
 pub fn sys_pty_takes_interrupt(input_pipe: u32) -> u32 {
     crate::ipc::pty::takes_interrupt(input_pipe) as u32
+}
+
+/// The window of a terminal closes. Windows programs in it get
+/// CTRL_CLOSE_EVENT and some time to end, which their terminal measures.
+///
+/// arg1=input_pipe_id, arg2=1 sends the event, 0 only asks. Returns how many of
+/// them still run, 0xFFFFFFFF if the terminal belongs to another process.
+pub fn sys_pty_hang_up(input_pipe: u32, tell: u32) -> u32 {
+    crate::ipc::pty::hang_up(input_pipe, tell != 0).unwrap_or(u32::MAX)
 }
 
 /// Read single keys without echo from the caller's own terminal.

@@ -2,6 +2,7 @@
 // OPENFILENAME for 32-bit programs. The native picker reads the 64-bit
 // layout, so widen the structure and copy the results back.
 #pragma once
+#include "dialog_owner.h"
 typedef struct {
     u32 size, owner, instance, filters, custom, custom_capacity, index, file, capacity, title_buffer,
         title_capacity, initial_dir, title, flags;
@@ -13,14 +14,15 @@ static u32 choose_error;
 static int choose_file(u32 service, OpenName32 *n) {
     choose_error = 1; // CDERR_STRUCTSIZE
     if (!n || (n->size != 76 && n->size != 88)) return 0;
-    uint64_t wide[19] = {152, n->owner, n->instance, n->filters, n->custom,
+    DialogOwner owner;
+    uint64_t wide[19] = {152, wxe_dialog_owner(n->owner, &owner), n->instance, n->filters, n->custom,
                          n->custom_capacity | (uint64_t)n->index << 32, n->file, n->capacity, n->title_buffer,
                          n->title_capacity, n->initial_dir, n->title, n->flags, n->default_extension};
     choose_error = 0;
-    if (!wxe_call(service, U(wide), 0, 0, 0)) {
-        choose_error = wxe_call(0x138, 0, 0, 0, 0);
-        return 0;
-    }
+    const u32 chosen = wxe_call(service, U(wide), 0, 0, 0);
+    if (!chosen) choose_error = wxe_call(0x138, 0, 0, 0, 0);
+    wxe_dialog_owner_done(&owner);
+    if (!chosen) return 0;
     n->index = wide[5] >> 32;
     n->offset = wide[12] >> 32;
     n->extension_offset = wide[12] >> 48;

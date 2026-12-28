@@ -1,7 +1,7 @@
 //! Two computers from the ticket number to the end, without a network.
 use libassist::{
     link::{Link, Lost, MOST},
-    message::{Answer, Device, Phase, Request},
+    message::{Answer, Device, Phase, Request, Thing, Wireless, LEVEL},
     pairing::{Attempts, Developer, Fresh, Paired, Tester, Wrong},
     permit::{Permit, Purpose},
     ticket::Ticket,
@@ -149,6 +149,10 @@ fn requests() -> Vec<Request> {
         Request::Unload("card-reader".into()),
         Request::Restart,
         Request::Graphics("i915".into()),
+        Request::Results(vec![(Thing::Pci([0, 31, 6]), true), (Thing::Usb([0x138a, 0x97]), false), (Thing::Port(9), false), (Thing::Pointer, true)]),
+        Request::Results(vec![]),
+        Request::Wifi(true),
+        Request::Wifi(false),
         Request::End,
     ];
     all.extend(Phase::ALL.map(|p| Request::Say(p, (p as u8 % 2 == 0).then_some(500))));
@@ -157,14 +161,16 @@ fn requests() -> Vec<Request> {
 fn answers() -> Vec<Answer> {
     let device = Device { at: [0, 2, 0], vendor: 0x8086, device: 0x24fd, subsystem: [1, 2], class: [2, 0x80, 0, 0x78], holder: "iwl".into() };
     vec![
-        Answer::Hello { version: "0.5.1".into(), kernel: "abc".into(), visit: Some([5; 16]), crashed: Some("card".into()) },
-        Answer::Hello { version: "".into(), kernel: "".into(), visit: None, crashed: None },
+        Answer::Hello { version: "0.5.1".into(), kernel: "abc".into(), visit: Some([5; 16]), crashed: Some("card".into()), level: 0 },
+        Answer::Hello { version: "".into(), kernel: "".into(), visit: None, crashed: None, level: 0 },
         Answer::Devices { pci: vec![device.clone(), device], usb: vec!["ü".into()] },
         Answer::Bytes(vec![0; 256]),
         Answer::Log(12, "text\n".into()),
         Answer::Status { state: "running".into(), why: "".into(), printed: "1".into() },
         Answer::Done,
         Answer::Refused("no".into()),
+        Answer::Wifi(Wireless::Never),
+        Answer::Wifi(Wireless::NotNow),
         Answer::End,
     ]
 }
@@ -185,10 +191,24 @@ fn messages_come_back_the_same_and_only_whole() {
     }
 }
 
+/// Versions up to 0.5.7339 say nothing about what they can do.
+#[test]
+fn an_app_tells_what_it_can_do() {
+    let hello = |level| Answer::Hello { version: "0.5.7339".into(), kernel: "abc".into(), visit: None, crashed: None, level };
+    let (old, new) = (hello(0).write(), hello(LEVEL).write());
+    assert_eq!(new, [&old[..], &[LEVEL]].concat());
+    assert_eq!((Answer::read(&old), Answer::read(&new)), (Ok(hello(0)), Ok(hello(LEVEL))));
+    assert!(Answer::read(&[&new[..], &[1]].concat()).is_err());
+}
+
 #[test]
 fn unknown_requests_and_forbidden_tables_are_refused() {
     assert!(Request::read(&[11]).is_err());
     assert!(Request::read(&[9, 10, 0]).is_err());
+    assert!(Request::read(&[13, 2]).is_err() && Answer::read(&[9, 5]).is_err());
+    assert!(Request::read(&[12, 1, 0, 5, 1]).is_err());
+    let many = [&[12, 101, 0][..], &[4, 1].repeat(101)].concat();
+    assert!(Request::read(&many).is_err());
     // It holds the product key of Windows.
     assert!(Request::read(&Request::Table(*b"MSDM", 0).write()).is_err());
     // A length without content reserves nothing.

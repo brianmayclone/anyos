@@ -23,7 +23,7 @@ _Static_assert(sizeof(OpenName64) == 152 && offsetof(OpenName64, file) == 48 &&
                offsetof(OpenName64, flags) == 96, "OPENFILENAMEW layout");
 __declspec(dllimport) int GetOpenFileNameW(OpenName64 *);
 __declspec(dllimport) int GetSaveFileNameW(OpenName64 *);
-__declspec(dllimport) uint32_t CommDlgExtendedError(void);
+uint32_t CommDlgExtendedError(void);
 int wxe_choose_folder(uintptr_t owner, const uint16_t *title, uint16_t *path); // win32/folder_dialog.c
 
 // Win64 IFileDialogEvents prefix. Pin the sink during callbacks so an
@@ -124,18 +124,20 @@ static uint32_t open_lock(OpenDialog *d, int lock) {
 static uint32_t open_set_types(OpenDialog *d, uint32_t count, const uint16_t *const *types) {
     if (!types || !count || count > 256) return INVALID_ARG;
     if (d->filters) return 0x8000ffffu;
-    // The existing picker selects a matching filter by extension.
-    uint16_t *filters = malloc((1 + 1024 * count) * sizeof *filters);
-    if (!filters) return 0x8007000eu;
-    unsigned n = 0;
+    // The existing picker selects a matching filter by extension. A program
+    // can name the endings of all its languages in one type.
+    enum { TYPES_LIMIT = 64 * 1024 }; // of the desktop
+    size_t total = 1, n = 0;
     for (unsigned i = 0; i < count * 2; ++i) {
         const uint16_t *s = types[i];
-        if (!s || !*s) { free(filters); return INVALID_ARG; }
-        for (unsigned j = 0; ; ++j) {
-            if (j >= 512) { free(filters); return INVALID_ARG; }
-            if (!(filters[n++] = s[j])) break;
-        }
+        if (!s || !*s) return INVALID_ARG;
+        while (*s && total <= TYPES_LIMIT) ++s, ++total;
+        if (++total > TYPES_LIMIT) return INVALID_ARG;
     }
+    uint16_t *filters = malloc(total * sizeof *filters);
+    if (!filters) return 0x8007000eu;
+    for (unsigned i = 0; i < count * 2; ++i)
+        for (const uint16_t *s = types[i]; (filters[n++] = *s); ++s) {}
     filters[n] = 0;
     d->filters = filters;
     d->count = count;

@@ -43,7 +43,7 @@ static unsigned dw_index(Object *o, uint32_t cp) {
 }
 static Hr dw_has_character(Object *o, uint32_t cp, int *out) {
     if (!out) return POINTER;
-    *out = dw_index(o, cp) != 0;
+    *out = dw_index(dw_face_of(o), cp) != 0;
     return 0;
 }
 static uint16_t dw_glyph_count(Object *o) {
@@ -245,20 +245,27 @@ static Hr dw_gdi_glyphs(Object *o, float em, float dpi, const Matrix *m, int nat
 #include "dwrite_color.h"
 #include "dwrite_face3.h"
 static Object dw_face = {dw_face_methods, 1, NULL};
+static Object *dw_face_of(Object *o) {
+    if (!dw_is_installed(o)) return o;
+    Object *fixed = dw_entry(o) < DW_FIXED ? NULL : dw_fixed_face();
+    return fixed ? fixed : &dw_face;
+}
 static Hr dw_create_face(Object *o, void **out) {
-    (void)o;
-    return dw_return_object(&dw_face, out);
+    return dw_return_object(dw_face_of(o), out);
 }
 static Hr dw_face_from_dc(Object *o, Handle dc, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!GetCurrentObject(dc, 6)) return BAD_ARG;
-    return dw_create_face(o, out);
+    (void)o;
+    return dw_return_object(&dw_face, out);
 }
 static Hr dw_font_from_face(Object *o, Object *face, void **out) {
     (void)o;
     if (!out) return POINTER;
     *out = NULL;
     if (!face) return BAD_ARG;
-    return face == &dw_face ? dw_return_object(&dw_regular, out) : 0x88985002; // DWRITE_E_NOFONT
+    if (face == &dw_face) return dw_return_object(&dw_regular, out);
+    if (dw_sfnt(face) && face == dw_fixed_face()) return dw_return_object(&dw_installed[DW_FIXED].font, out);
+    return 0x88985002; // DWRITE_E_NOFONT
 }

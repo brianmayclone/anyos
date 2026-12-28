@@ -3,7 +3,7 @@
 //! name. Programs that save into a temporary file and put it in the place of
 //! the old one do it this way, so that nobody else can exchange the file.
 use super::{crt, files, sharing, WXE_DRIVE_C_ROOT, MAX_WXE_STRING};
-use crate::fs::{file::FileType, vfs::{self, FsError}};
+use crate::fs::{file::{FileDescriptor, FileType}, vfs::{self, FsError}};
 use crate::syscall::handlers::helpers;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -35,17 +35,33 @@ fn other_drive(name: &str) -> bool {
     matches!(name.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic() && !drive.eq_ignore_ascii_case(&b'C'))
 }
 
+/// The name that the file has now, whoever changed it.
+fn present_name(id: FileDescriptor) -> Result<String, u32> {
+    vfs::path_for_times(id, false).map_err(|e| if matches!(e, FsError::NotSupported) { 50u32 } else { 5 })
+}
+
 /// The rules of MoveFileExW hold for both names. The handle needs DELETE.
 pub(super) fn by_handle(fd: u32, data: u64, bytes: u32) -> Result<u64, u32> {
     let (replace, name) = request(data, bytes)?;
     sharing::deletable(fd)?;
     if other_drive(&name) { return Err(17); } // ERROR_NOT_SAME_DEVICE
     let id = files::regular_file(fd).ok_or(50u32)?;
-    // The name that the file has now, whoever changed it.
-    let old = vfs::path_for_times(id, false).map_err(|e| if matches!(e, FsError::NotSupported) { 50u32 } else { 5 })?;
-    files::may_edit(&old, false)?;
-    files::plain_file(&old)?;
-    let new = files::valid_path(&name)?;
+    // Somebody else can rename the file at the same time. The handle stands
+    // for the file, not for its name, so this one is repeated.
+    for _ in 0..16 {
+        let old = present_name(id)?;
+        match to(id, &old, &name, replace) {
+            Err(2) if present_name(id)? != old => {}
+            result => return result,
+        }
+    }
+    Err(5)
+}
+
+fn to(id: FileDescriptor, old: &str, name: &str, replace: bool) -> Result<u64, u32> {
+    files::may_edit(old, false)?;
+    files::plain_file(old)?;
+    let new = files::valid_path(name)?;
     if !new.starts_with(WXE_DRIVE_C_ROOT) { return Err(17); }
     files::may_edit(&new, true)?;
     if old == new { return Ok(1); }
@@ -63,7 +79,7 @@ pub(super) fn by_handle(fd: u32, data: u64, bytes: u32) -> Result<u64, u32> {
         // As on Windows, an open file is not replaced, even if it shares deletion.
         if sharing::is_open(&new) { return Err(5); }
     }
-    vfs::shm::rename_open(id, &old, &new).map_err(files::file_error)?;
-    sharing::renamed(&old, &new);
+    vfs::shm::rename_open(id, old, &new).map_err(files::file_error)?;
+    sharing::renamed(old, &new);
     Ok(1)
 }

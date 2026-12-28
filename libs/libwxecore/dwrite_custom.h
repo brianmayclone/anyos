@@ -132,7 +132,7 @@ static Hr dw_collection(DwRegistry *r, Object *loader, const void *key, unsigned
         if (!hr && more) hr = dw_unsupported();
     } else if (!hr) hr = 0x88985000;
     dw_drop(it);
-    return hr ? hr : dw_fonts_collection(&r->base, out);
+    return hr ? hr : dw_return_object(&dw_own_fonts, out);
 }
 static const void *const dw_custom_methods[] = {
     dw_file_query, retain, release, dw_custom_key, dw_custom_loader, dw_analyze_custom

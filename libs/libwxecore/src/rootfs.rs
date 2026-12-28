@@ -87,6 +87,12 @@ winspool.drv
 ws2_32.dll
 wldap32.dll
 mpr.dll
+shfolder.dll
+kbdus.dll
+kbdgr.dll
+kbdsg.dll
+kbdfr.dll
+kbdpl1.dll
 sensapi.dll
 winmm.dll
 msi.dll
@@ -735,6 +741,7 @@ advapi32.dll!RegCreateKeyExW=forward:wxegdi.dll!RegCreateKeyExW
 advapi32.dll!RegQueryValueW=forward:wxegdi.dll!RegQueryValueW
 advapi32.dll!RegQueryValueA=forward:wxegdi.dll!RegQueryValueA
 advapi32.dll!RegQueryValueExW=forward:wxegdi.dll!RegQueryValueExW
+advapi32.dll!RegLoadMUIStringW=forward:wxegdi.dll!RegLoadMUIStringW
 advapi32.dll!RegQueryValueExA=forward:wxegdi.dll!RegQueryValueExA
 advapi32.dll!RegSetValueExA=forward:wxegdi.dll!RegSetValueExA
 advapi32.dll!RegSetValueExW=forward:wxegdi.dll!RegSetValueExW
@@ -2933,7 +2940,16 @@ shell32.dll!SetCurrentProcessExplicitAppUserModelID=forward:wxegdi.dll!SetCurren
 shell32.dll!SHGetFolderLocation=forward:wxegdi.dll!SHGetFolderLocation
 shell32.dll!SHGetSpecialFolderLocation=forward:wxegdi.dll!SHGetSpecialFolderLocation
 shell32.dll!SHGetFolderPathA=forward:wxegdi.dll!SHGetFolderPathA
+shfolder.dll!SHGetFolderPathA=forward:wxegdi.dll!SHGetFolderPathA
+shfolder.dll!SHGetFolderPathW=forward:wxegdi.dll!SHGetFolderPathW
+kbdus.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardUs
+kbdgr.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardGerman
+kbdsg.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardSwiss
+kbdfr.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardFrench
+kbdpl1.dll!KbdLayerDescriptor=forward:wxegdi.dll!WxeKeyboardPolish
 shell32.dll!SHGetFolderPathW=forward:wxegdi.dll!SHGetFolderPathW
+shell32.dll!SHGetFolderPathAndSubDirW=forward:wxegdi.dll!SHGetFolderPathAndSubDirW
+shell32.dll!SHGetFolderPathAndSubDirA=forward:wxegdi.dll!SHGetFolderPathAndSubDirA
 shell32.dll!SHGetSpecialFolderPathA=forward:wxegdi.dll!SHGetSpecialFolderPathA
 shell32.dll!SHGetSpecialFolderPathW=forward:wxegdi.dll!SHGetSpecialFolderPathW
 shell32.dll!CommandLineToArgvW=win32:argv-w
@@ -4102,6 +4118,10 @@ kernelbase.dll!SetThreadDescription=forward:wxegdi.dll!SetThreadDescription
 kernel32.dll!SetThreadDescription=forward:kernelbase.dll!SetThreadDescription
 kernelbase.dll!GetThreadDescription=forward:wxegdi.dll!GetThreadDescription
 kernel32.dll!GetThreadDescription=forward:kernelbase.dll!GetThreadDescription
+kernelbase.dll!GetProcessPriorityBoost=forward:wxegdi.dll!GetProcessPriorityBoost
+kernel32.dll!GetProcessPriorityBoost=forward:kernelbase.dll!GetProcessPriorityBoost
+kernelbase.dll!SetProcessPriorityBoost=forward:wxegdi.dll!SetProcessPriorityBoost
+kernel32.dll!SetProcessPriorityBoost=forward:kernelbase.dll!SetProcessPriorityBoost
 kernelbase.dll!GetThreadPriorityBoost=forward:wxegdi.dll!GetThreadPriorityBoost
 kernel32.dll!GetThreadPriorityBoost=forward:kernelbase.dll!GetThreadPriorityBoost
 kernelbase.dll!SetThreadPriorityBoost=forward:wxegdi.dll!SetThreadPriorityBoost
@@ -4756,6 +4776,7 @@ kernelbase.dll!GetConsoleScreenBufferInfo=forward:wxegdi.dll!GetConsoleScreenBuf
 kernelbase.dll!GetConsoleMode=win32:console:get-mode
 kernelbase.dll!SetConsoleMode=win32:console:set-mode
 kernelbase.dll!SetConsoleCtrlHandler=forward:wxegdi.dll!SetConsoleCtrlHandler
+kernelbase.dll!GenerateConsoleCtrlEvent=forward:wxegdi.dll!GenerateConsoleCtrlEvent
 kernelbase.dll!ReadConsoleA=forward:wxegdi.dll!ReadConsoleA
 kernelbase.dll!ReadConsoleW=forward:wxegdi.dll!ReadConsoleW
 kernelbase.dll!WriteConsoleA=win32:console:write-a
@@ -5298,6 +5319,7 @@ kernel32.dll!WxeConsoleClose=win32:console:close
 kernel32.dll!WxeConsoleKeys=win32:console:keys
 kernel32.dll!WxeConsoleLine=win32:console:read-con-w
 kernel32.dll!WxeConsoleProcesses=win32:console:processes
+kernel32.dll!WxeConsoleEvents=win32:console:events
 kernel32.dll!WxeConsoleBytes=win32:console:input-events
 kernel32.dll!WxeUserKey=win32:system:user-key
 kernel32.dll!WxeMapViewAt=win32:file:map-at
@@ -5760,6 +5782,8 @@ kernel32.dll!CreateEventExW=forward:kernelbase.dll!CreateEventExW
 kernel32.dll!OpenEventA=forward:kernelbase.dll!OpenEventA
 kernel32.dll!OpenEventW=forward:kernelbase.dll!OpenEventW
 kernel32.dll!SetEvent=forward:kernelbase.dll!SetEvent
+kernelbase.dll!PulseEvent=forward:wxegdi.dll!PulseEvent
+kernel32.dll!PulseEvent=forward:wxegdi.dll!PulseEvent
 kernel32.dll!ResetEvent=forward:kernelbase.dll!ResetEvent
 kernel32.dll!DuplicateHandle=forward:kernelbase.dll!DuplicateHandle
 kernel32.dll!WaitForSingleObject=forward:kernelbase.dll!WaitForSingleObject
@@ -5819,6 +5843,7 @@ kernel32.dll!GetConsoleScreenBufferInfo=forward:kernelbase.dll!GetConsoleScreenB
 kernel32.dll!GetConsoleMode=forward:kernelbase.dll!GetConsoleMode
 kernel32.dll!SetConsoleMode=forward:kernelbase.dll!SetConsoleMode
 kernel32.dll!SetConsoleCtrlHandler=forward:kernelbase.dll!SetConsoleCtrlHandler
+kernel32.dll!GenerateConsoleCtrlEvent=forward:kernelbase.dll!GenerateConsoleCtrlEvent
 kernel32.dll!ReadConsoleA=forward:kernelbase.dll!ReadConsoleA
 kernel32.dll!ReadConsoleW=forward:kernelbase.dll!ReadConsoleW
 kernel32.dll!WriteConsoleA=forward:kernelbase.dll!WriteConsoleA
@@ -6267,9 +6292,12 @@ user32.dll!WxeNativeSetTextW=anyui:window:text-set-w
 user32.dll!SetWindowTextA=forward:wxegdi.dll!WxeSetWindowTextA
 user32.dll!WxeNativeSetTextA=anyui:window:text-set-a
 comdlg32.dll!GetFileTitleW=crt:leaf
-comdlg32.dll!GetOpenFileNameW=anyui:dialog:open-file-w
-comdlg32.dll!GetSaveFileNameW=anyui:dialog:save-file-w
-comdlg32.dll!CommDlgExtendedError=anyui:dialog:error
+comdlg32.dll!WxeOpenFileNameW=anyui:dialog:open-file-w
+comdlg32.dll!WxeSaveFileNameW=anyui:dialog:save-file-w
+comdlg32.dll!GetOpenFileNameW=forward:wxegdi.dll!GetOpenFileNameW
+comdlg32.dll!GetSaveFileNameW=forward:wxegdi.dll!GetSaveFileNameW
+comdlg32.dll!WxeDialogError=anyui:dialog:error
+comdlg32.dll!CommDlgExtendedError=forward:wxegdi.dll!CommDlgExtendedError
 comdlg32.dll!GetOpenFileNameA=forward:wxegdi.dll!GetOpenFileNameA
 comdlg32.dll!GetSaveFileNameA=forward:wxegdi.dll!GetSaveFileNameA
 comdlg32.dll!ChooseColorA=forward:wxegdi.dll!ChooseColorA
@@ -6318,6 +6346,7 @@ shlwapi.dll!StrDupA=forward:wxegdi.dll!StrDupA
 shlwapi.dll!StrToIntW=forward:wxegdi.dll!StrToIntW
 shlwapi.dll!StrToIntExA=forward:wxegdi.dll!StrToIntExA
 shlwapi.dll!StrRetToBufW=forward:wxegdi.dll!StrRetToBufW
+shlwapi.dll!SHLoadIndirectString=forward:wxegdi.dll!SHLoadIndirectString
 shlwapi.dll!PathRemoveBackslashW=forward:wxegdi.dll!PathRemoveBackslashW
 shlwapi.dll!PathRemoveBlanksW=forward:wxegdi.dll!PathRemoveBlanksW
 shlwapi.dll!PathIsFileSpecW=forward:wxegdi.dll!PathIsFileSpecW
@@ -7305,6 +7334,12 @@ const BASE_DLLS: &[&str] = &[
     "ws2_32.dll",
     "wldap32.dll",
     "mpr.dll",
+    "shfolder.dll",
+    "kbdus.dll",
+    "kbdgr.dll",
+    "kbdsg.dll",
+    "kbdfr.dll",
+    "kbdpl1.dll",
     "sensapi.dll",
     "winmm.dll",
     "msi.dll",
@@ -7426,6 +7461,12 @@ pub fn runtime_unchanged(config: &WxeConfig) -> bool {
     (runtime_files::unchanged(config, &files) || runtime_files::verify(config, &files)) && rest_ready(config)
 }
 
+/// Fonts of anyOS and their names on drive C, see dwrite_installed.h.
+const FONTS: [(&str, &str); 2] = [
+    ("/System/fonts/inter-regular.ttf", "Windows/Fonts/wxe-inter.ttf"),
+    ("/System/fonts/jetbrains-mono.ttf", "Windows/Fonts/wxe-mono.ttf"),
+];
+
 /// Everything that decides besides the content of these files.
 fn rest_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
@@ -7435,6 +7476,7 @@ fn rest_ready(config: &WxeConfig) -> bool {
         || !crate::environment::present(&config.drive_c)
         || !crate::typelib_registry::present(&config.drive_c)
         || !crate::time_zones::present(&config.drive_c)
+        || !crate::keyboard_layouts::present(&config.drive_c)
     {
         return false;
     }
@@ -7458,6 +7500,7 @@ fn rest_ready(config: &WxeConfig) -> bool {
             }
         }
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
+        && FONTS.iter().all(|(font, name)| !path_exists(font) || path_exists(&join(&config.drive_c, name)))
         && (!path_exists(ICONS) || path_exists(&join(&config.drive_c, "Windows/WXEIcons")))
         && MENU_FOLDERS.iter().all(|dir| path_exists(&desktop_ini(config, dir)))
         && PROFILE_FOLDERS.iter().all(|dir| path_exists(&join(&config.drive_c, dir)))
@@ -7599,13 +7642,14 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         ok &= ensure_dir(&join(&config.drive_c, dir));
     }
 
-    // Make the installed native font available inside the Windows file
-    // namespace. Images without this optional font can still run WXE.
-    let native_font = "/System/fonts/inter-regular.ttf";
-    let guest_font = join(&config.drive_c, "Windows/Fonts/wxe-inter.ttf");
-    if path_exists(native_font) && !path_exists(&guest_font) {
-        ok &= fs::read_to_vec(native_font)
-            .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());
+    // Make the installed native fonts available inside the Windows file
+    // namespace. Images without these optional fonts can still run WXE.
+    for (native_font, name) in FONTS {
+        let guest_font = join(&config.drive_c, name);
+        if path_exists(native_font) && !path_exists(&guest_font) {
+            ok &= fs::read_to_vec(native_font)
+                .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());
+        }
     }
 
     // Icons for files whose program brings none, see win32/file_info.c.
@@ -7889,6 +7933,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         && crate::environment::seed(&config.drive_c)
         && crate::typelib_registry::seed(&config.drive_c)
         && crate::time_zones::seed(&config.drive_c)
+        && crate::keyboard_layouts::seed(&config.drive_c)
 }
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.

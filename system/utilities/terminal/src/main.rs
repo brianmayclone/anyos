@@ -18,6 +18,7 @@ use libshellcommon;
 
 use libterminal::*;
 
+mod closing;
 mod console;
 
 anyos_std::entry!(main);
@@ -2088,7 +2089,7 @@ impl TerminalApp {
         if self.tabs.len() <= 1 {
             return; // Don't close last tab — handled by caller
         }
-        self.tabs.remove(idx);
+        self.tabs.remove(idx).root.for_each_session_mut(closing::begin);
         if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len() - 1;
         }
@@ -2192,6 +2193,9 @@ impl TerminalApp {
             return false;
         }
 
+        if let Some(session) = tab.root.find_session_mut(pane_id) {
+            closing::begin(session);
+        }
         if Self::remove_node(&mut tab.root, pane_id) {
             // If active pane was closed, pick first remaining
             if tab.active_pane_id == pane_id {
@@ -5039,7 +5043,10 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
             sess.buf.write_str(&message);
             sess.buf.write_str("\n");
         }
-        if exit_code != 0 && exit_code != u32::MAX {
+        // Ctrl+C has ended a Windows program, which ^C shows already.
+        if exit_code == 0xC000_013A {
+            sess.buf.write_str("\n");
+        } else if exit_code != 0 && exit_code != u32::MAX {
             sess.buf.current_fg = COLOR_DIM;
             let msg = anyos_std::i18n::tf("Process exited with code {}\n", &[&(exit_code)]);
             sess.buf.write_str(&msg);
@@ -7711,8 +7718,7 @@ fn main() {
 
     win.on_close(|_| {
         let a = app();
-        if let Some(console) = &a.console {
-            console.end();
+        if a.console.is_some() {
             anyui::quit();
             return;
         }
@@ -7747,6 +7753,7 @@ fn main() {
 
         // Poll foreground processes
         poll_fg_processes(a);
+        closing::poll();
 
         // Cursor blink: toggle phase when elapsed time exceeds interval
         let blink_ms = a.active_profile.cursor_blink_ms;
@@ -7803,4 +7810,12 @@ fn main() {
     });
 
     anyui::run();
+
+    if let Some(window) = unsafe { (*core::ptr::addr_of_mut!(WINDOW)).take() } {
+        window.destroy();
+    }
+    for tab in &mut app().tabs {
+        tab.root.for_each_session_mut(closing::begin);
+    }
+    closing::finish();
 }

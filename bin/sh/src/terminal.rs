@@ -80,13 +80,26 @@ fn size_message(bytes: &[u8]) -> Option<(u32, u32, usize)> {
     Some((columns.parse().ok()?, rows.parse().ok()?, end + 5))
 }
 
+/// The terminal is gone. A Windows program has a few seconds to save its work.
+fn hang_up(tid: u32, stdin: u32) {
+    let mut left = ipc::pty_hang_up(stdin, true);
+    for _ in 0..100 {
+        if left == 0 {
+            break;
+        }
+        process::sleep(50);
+        left = ipc::pty_hang_up(stdin, false);
+    }
+    process::kill(tid);
+}
+
 /// Passes keys on to the running program. Ctrl+C ends a native one.
 pub fn forward(tid: u32, stdin: u32) {
     if !active() {
         return;
     }
     let Some((keys, resized)) = typed() else {
-        process::kill(tid);
+        hang_up(tid, stdin);
         process::exit(0);
     };
     if resized {

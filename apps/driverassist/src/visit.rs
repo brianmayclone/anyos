@@ -4,7 +4,7 @@ use alloc::{format, string::String};
 use anyos_std::{authorization::Action, driver_visit, ipc, process, sys};
 use libassist::{
     end::{hex, End},
-    message::{Answer, Device, Phase, Request},
+    message::{Answer, Device, Phase, Request, Thing, LEVEL},
     pairing::{Fresh, Paired, Tester},
     ticket::Ticket,
 };
@@ -15,6 +15,7 @@ use crate::{
     lock::Lock,
     relay::{self, Failed, Pass},
     state::{self, Step, Why},
+    wifi,
 };
 
 /// The next number to try, and whether a thread with the permission waits for it.
@@ -251,7 +252,7 @@ fn connection(own: [u8; 32], paired: &Paired, pass: &mut Pass, about: &mut About
 
 fn hello() -> Answer {
     let kernel = sys::kernel_source().map_or(String::new(), |k| k.id);
-    Answer::Hello { version: option_env!("ANYOS_VERSION").unwrap_or("").into(), kernel, visit: drivers::number(), crashed: drivers::crashed() }
+    Answer::Hello { version: option_env!("ANYOS_VERSION").unwrap_or("").into(), kernel, visit: drivers::number(), crashed: drivers::crashed(), level: LEVEL }
 }
 
 /// None ends the visit.
@@ -276,6 +277,23 @@ fn answer(request: Request, about: &mut About) -> Option<Answer> {
             state::set(Step::Visit(phase, device.map_or("", facts::kind).into()));
             Answer::Done
         }
+        Request::Results(all) => {
+            if about.devices.is_empty() {
+                // This program started again since they were read.
+                if let Answer::Devices { pci, .. } = facts::devices() {
+                    about.devices = pci;
+                }
+            }
+            let name = |(thing, works): (Thing, bool)| (facts::name(thing, &about.devices), works);
+            state::set(Step::Finished(all.into_iter().map(name).collect()));
+            Answer::Done
+        }
+        Request::Wifi(true) if !wifi::available() => refused("anyOS has no wireless adapter there that it can use"),
+        Request::Wifi(true) => {
+            wifi::ask();
+            Answer::Done
+        }
+        Request::Wifi(false) => Answer::Wifi(wifi::result()),
         Request::End => return None,
         Request::Restart => match driver_visit::restarts() {
             Some(1..) => {

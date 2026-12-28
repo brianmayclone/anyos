@@ -135,6 +135,9 @@ fn open_with(streams: Streams) -> u64 {
     if current != owner {
         scheduler::attach_thread_pty(current, id);
     }
+    pty::windows_leaves(owner);
+    pty::windows_joins(id, owner);
+    pty::set_master(id, window);
     if let Some(console) = CONSOLES.lock().iter_mut().find(|c| c.pd == pd) {
         console.pty = id;
     }

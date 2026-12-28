@@ -10,7 +10,7 @@ use crate::net::osfp::{self, CLASS_ARP, CLASS_TRACE};
 use crate::net::types::Ipv4Addr;
 use crate::syscall;
 use crate::syscall::handlers::net::{
-    bind_allowed, desktop_user_allowed, net_config_needs_desktop_user, net_config_needs_root,
+    bind_allowed, desktop_user_allowed, net_config_needs_desktop_user, net_config_needs_root, wifi_choice_allowed,
 };
 use crate::task::capabilities::{required_cap, CAP_NETWORK};
 
@@ -20,6 +20,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "config_changes_need_root", run: test_config_root },
         TestCase { name: "nic_switch_is_for_root_or_desktop_user", run: test_nic_switch },
         TestCase { name: "desktop_user_is_the_session_owner_only", run: test_desktop_user },
+        TestCase { name: "visit_chooses_only_the_wireless_network", run: test_wifi_choice },
         TestCase { name: "read_only_commands_stay_open", run: test_config_open },
         TestCase { name: "trace_and_passive_need_root", run: test_trace_root },
         TestCase { name: "unknown_commands_are_not_root_gated", run: test_unknown_cmd },
@@ -68,6 +69,22 @@ fn test_desktop_user(ctx: &mut TestContext) {
     ctx.expect_true(desktop_user_allowed(0, 0), "root always");
     ctx.expect_true(desktop_user_allowed(0, session), "root with a session");
     ctx.expect_false(desktop_user_allowed(1000, 7 << 16), "session of uid 0 gives nothing to others");
+}
+
+fn test_wifi_choice(ctx: &mut TestContext) {
+    let visit = crate::task::users::driver_visit::UID;
+    let session = (7u32 << 16) | 1000;
+    ctx.expect_true(wifi_choice_allowed(visit, 0, true), "a visit while nobody is signed in");
+    ctx.expect_false(wifi_choice_allowed(visit, session, true), "a visit while somebody is signed in");
+    ctx.expect_false(wifi_choice_allowed(visit, 0, false), "its account without a visit");
+    ctx.expect_false(wifi_choice_allowed(1000, 0, false), "another account at the login screen");
+    ctx.expect_false(wifi_choice_allowed(1001, session, false), "another account");
+    ctx.expect_true(wifi_choice_allowed(1000, session, false), "owner of the active session");
+    ctx.expect_true(wifi_choice_allowed(0, 0, false), "root always");
+    // Adapters use the other rule, which knows nothing of visits.
+    ctx.expect_true(net_config_needs_desktop_user(2) && net_config_needs_desktop_user(3) && net_config_needs_desktop_user(38), "adapters");
+    ctx.expect_false(desktop_user_allowed(visit, 0), "a visit does not switch adapters");
+    ctx.expect_false(desktop_user_allowed(visit, session), "nor with a session");
 }
 
 fn test_config_open(ctx: &mut TestContext) {

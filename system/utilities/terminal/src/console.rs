@@ -36,7 +36,7 @@ impl Request {
 
     /// Shows what the program wrote. False once it has closed its console.
     pub fn poll(&self, session: &mut Session) -> bool {
-        // Ctrl+C has ended the program.
+        // Ctrl+C has ended a program that does not take it itself.
         let Some(program) = &mut session.fg_proc else { return false };
         session.dirty |= read_child(program, &mut session.buf, 64);
         let mut bytes = [0u8; 256];
@@ -49,10 +49,5 @@ impl Request {
                 true
             }
         }
-    }
-
-    /// Closing the window ends the program, as on Windows.
-    pub fn end(&self) {
-        process::kill(self.owner);
     }
 }

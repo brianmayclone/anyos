@@ -6,7 +6,9 @@ computer, which starts again by itself without it.
 --case starting ends the visit while a driver still starts, --case stays with a
 driver that does not go. Nobody can sign in before the first is unloaded, and
 with the second not before a restart. --case here ends it with the button in the
-window, --case time with a ticket that runs out. --case faults has drivers that
+window, --case time with a ticket that runs out. --case done shows the wireless
+networks and the results, with an image built with ASSIST_TEST_RADIO=1 in the
+environment. --case faults has drivers that
 report an error, hang, and crash after their start or while they go. --case power cuts the power while a driver
 runs, and tests a driver for graphics in one start.
 
@@ -21,7 +23,7 @@ import tempfile
 import time
 import urllib.request
 
-from window import APP, APPROVE, NAME, PRIMARY, SOURCE, boot, check, developer, parser, pointer, post, program, starts
+from window import APP, APPROVE, NAME, PRIMARY, SECOND, SOURCE, boot, check, developer, parser, pointer, post, program, starts
 from xhci_hub import Qmp
 
 SIGNER = SOURCE / "tools/assistsign/target/x86_64-unknown-linux-gnu/release/assistsign"
@@ -67,6 +69,9 @@ DMA = """uint32_t command;
 	ak_pci_write(&card, 4, 2, command | 4);"""
 
 
+# On the page for the wireless network, see `PRIMARY`
+NETWORKS = (440, 407)
+SECRET = (500, 453)
 CRASH = "*(volatile int *)0xdead000000000000 = 1;"
 
 
@@ -233,6 +238,92 @@ def faults(guest, qmp, desk, folder):
     wait("error", "running")
 
 
+def done(guest, qmp, desk, folder):
+    """The person chooses a network, sees the results and confirms them."""
+    ticket, tool, edu = connect(guest, qmp, desk, folder, "done")
+    check("nobody was asked" in tool("wifi", ask=False), "asked already")
+    with pointer(guest, qmp) as mouse:
+        def click(place):
+            mouse(place, "left-down", "left-up", (804, 700))
+            time.sleep(.6)
+
+        def network(secret):
+            click(NETWORKS)
+            guest.key("down")
+            guest.key("ret")
+            time.sleep(.5)
+            guest.screenshot("network-chosen")
+            click(SECRET)
+            guest.text(secret)
+            click(PRIMARY)
+
+        check(tool("wifi", ask=True) == "done", "not asked")
+        guest.wait(rb"ASSIST Wireless", 20)
+        time.sleep(3)
+        guest.screenshot("networks")
+        check("not decided" in tool("wifi", ask=False), "decided already")
+        network("wrong password")
+        until("no failure", lambda: "last try failed" in tool("wifi", ask=False))
+        time.sleep(1)
+        guest.screenshot("refused")
+        click(SECRET)
+        guest.text("open sesame")
+        click(PRIMARY)
+        until("not connected", lambda: "connected" in tool("wifi", ask=False))
+        guest.screenshot("joined")
+        # The kernel allows the visit to leave a wireless network, but not to
+        # switch the adapter off. The desk does not learn the name.
+        serial = guest.log.read_bytes()
+        check(serial.count(b"RADIO joins Studio now, leaves true, adapter off 4294967295") == 2, "other rights")
+        check(b"sesame" not in serial and b"wrong password" not in serial, "a password was printed")
+        said = tool("log")
+        check("RADIO joins" in said, "the messages are not sent")
+        for private in ("Studio", "Guest", "Campus", "sesame", "wrong password"):
+            check(private not in said, f"{private} was sent")
+        guest.wait(rb"ASSIST Visit\(Looking", 20)
+        check(tool("wifi", ask=True) == "done", "not asked again")
+        guest.wait(rb"ASSIST Wireless", 20)
+        time.sleep(1)
+        click(SECOND)
+        until("not put off", lambda: "does not want" in tool("wifi", ask=False) or "connected" in tool("wifi", ask=False))
+
+        # Without a network the window offers the wireless ones.
+        guest.send("set_link n0 off")
+        guest.wait(rb"ASSIST Interrupted", 150)
+        time.sleep(1)
+        guest.screenshot("interrupted")
+        click(SECOND)
+        guest.wait(rb"ASSIST Wireless", 20)
+        time.sleep(4)
+        guest.send("set_link n0 on")
+        until("not connected again", lambda: "1234:11e8" in tool("devices"), 150)
+
+        check("Still open" in tool("say", phase="finished"), "finished too early")
+        for n, line in enumerate(l for l in tool("work").splitlines() if "OPEN" in l):
+            state = ("works", "given-up")[n % 2]
+            check(tool("decide", device=line.split(" | ")[0], state=state, text="As a test of the results.") == "done", "not decided")
+        check(tool("say", phase="finished") == "done", "not finished")
+        guest.wait(rb"ASSIST Finished", 20)
+        time.sleep(1)
+        guest.screenshot("results")
+    # They stay after the power was cut.
+    start = len(guest.log.read_bytes())
+    cut(qmp)
+    until("does not go on", lambda: b"driver visit: goes on" in guest.log.read_bytes()[start:], 90)
+    until("no results after the start", lambda: b"ASSIST Finished" in guest.log.read_bytes()[start:] or "no driver loaded" in tool("status"), 120)
+    time.sleep(8)
+    guest.screenshot("results-again")
+    with pointer(guest, qmp) as mouse:
+        mouse(PRIMARY, "left-down", "left-up")
+        time.sleep(1)
+    until("the desk does not know the end", lambda: state_of(desk)["over"] == "ended there")
+    guest.wait(rb"driver visit: over", 40)
+    start = len(guest.log.read_bytes())
+    starts(guest)
+    guest.wait_login_ready()
+    check(b"goes on" not in guest.log.read_bytes()[start:], "the visit goes on")
+
+
 def over(guest, qmp, desk, folder, case, started, command):
     """A visit ends while a driver runs: it goes, and the sign-in follows."""
     ticket, tool, edu = connect(guest, qmp, desk, folder, case)
@@ -349,7 +440,7 @@ def exercise(guest, qmp, desk, folder):
 def main():
     cli = parser()
     cli.add_argument("--key", type=Path, required=True)
-    cli.add_argument("--case", choices=("main", "starting", "stays", "here", "time", "faults", "power"), default="main")
+    cli.add_argument("--case", choices=("main", "starting", "stays", "here", "time", "done", "faults", "power"), default="main")
     args = cli.parse_args()
     out = args.output = args.output.resolve()
     out.mkdir(parents=True)
@@ -371,6 +462,8 @@ def main():
                             power(guest, qmp, desk, out / "desk")
                         elif args.case == "faults":
                             faults(guest, qmp, desk, out / "desk")
+                        elif args.case == "done":
+                            done(guest, qmp, desk, out / "desk")
                         elif args.case in ("here", "time"):
                             over(guest, qmp, desk, out / "desk", args.case, started, command)
                         else:

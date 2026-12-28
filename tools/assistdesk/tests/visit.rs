@@ -11,7 +11,7 @@ use std::{
 
 use libassist::{
     end::End,
-    message::{Answer, Device, Request},
+    message::{Answer, Device, Request, Thing, Wireless, LEVEL},
     pairing::{Fresh, Paired, Tester},
     relay::{decode, encode, Event, Events},
     ticket::Ticket,
@@ -118,7 +118,7 @@ impl Computer {
         while !own.end.ready() {
             own.step();
         }
-        own.send(&Answer::Hello { version: "0.5.6700".into(), kernel: "k".into(), visit: Some([n; 16]), crashed: crashed.map(Into::into) });
+        own.send(&Answer::Hello { version: "0.5.6700".into(), kernel: "k".into(), visit: Some([n; 16]), crashed: crashed.map(Into::into), level: LEVEL });
         own
     }
     fn flush(&mut self) {
@@ -270,6 +270,7 @@ fn the_tools_of_the_session() {
     until("waiting", || visit(&desk.1, 0)["events"][0][1] == "waiting");
     let (paired, token) = pair(&relay.1, number, 2).unwrap();
     let mut computer = Computer::new(&relay.1, &paired, &token, 3, None);
+    let address = relay.1.clone();
 
     let session = folder.0.join("sessions").join(id);
     let mut arguments = String::new();
@@ -299,6 +300,19 @@ fn the_tools_of_the_session() {
         computer.send(&Answer::Devices { pci: vec![device], usb: vec![] });
         assert_eq!(computer.asked(), Request::Config([0, 0x1f, 3]));
         computer.send(&Answer::Refused("no".into()));
+        assert_eq!(computer.asked(), Request::Wifi(true));
+        computer.send(&Answer::Done);
+        assert_eq!(computer.asked(), Request::Wifi(false));
+        computer.send(&Answer::Wifi(Wireless::NotNow));
+        let results = Request::Results(vec![(Thing::Pci([0, 0x1f, 3]), false)]);
+        assert_eq!(computer.asked(), results);
+        computer.send(&Answer::Done);
+        // The computer is switched off and on. The results come by themselves.
+        std::thread::sleep(Duration::from_millis(500));
+        let mut computer = Computer::new(&address, &paired, &token, 4, None);
+        assert_eq!(computer.asked(), results);
+        computer.send(&Answer::Done);
+        computer.send(&Answer::End);
     });
     let mut ask = |method: &str, params: Value| {
         writeln!(input, "{}", json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).unwrap();
@@ -307,7 +321,7 @@ fn the_tools_of_the_session() {
         serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
     };
     ask("initialize", json!({ "protocolVersion": "2025-06-18" }));
-    assert_eq!(ask("tools/list", json!({}))["tools"].as_array().unwrap().len(), 15);
+    assert_eq!(ask("tools/list", json!({}))["tools"].as_array().unwrap().len(), 16);
     let mut tool = |name: &str, arguments: Value| ask("tools/call", json!({ "name": name, "arguments": arguments }));
     let text = |v: Value| v["content"][0]["text"].as_str().unwrap().to_string();
     assert!(text(tool("devices", json!({}))).contains("00:1f.3 8086:1234 0001:0002 040300 01 no driver"));
@@ -323,9 +337,13 @@ fn the_tools_of_the_session() {
     assert_eq!(tool("decide", json!({ "device": "00:1f.3", "state": "works" }))["isError"], true);
     assert_eq!(tool("decide", json!({ "device": "00:1f.3", "state": "given-up", "text": "This version tries no drivers." }))["isError"], false);
     assert!(text(tool("work", json!({}))).contains("Nothing is open."));
+    assert!(text(tool("wifi", json!({ "ask": true }))).contains("done"));
+    assert!(text(tool("wifi", json!({ "ask": false }))).contains("does not want that now"));
+    assert!(text(tool("say", json!({ "phase": "finished" }))).contains("done"));
     answering.join().unwrap();
     drop(input);
     tools.wait().unwrap();
+    until("confirmed", || visit(&desk.1, 0)["over"] == "ended there");
     assert_eq!(visit(&desk.1, 0)["devices"], json!({ "all": 1, "free": 1 }));
     assert_eq!(visit(&desk.1, 0)["work"]["items"][0]["state"], "given-up");
 }

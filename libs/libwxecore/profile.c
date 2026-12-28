@@ -272,43 +272,6 @@ EXPORT unsigned GetProfileIntA(const char *section, const char *key, unsigned fa
   return profile_integer(s, k, fallback);
 }
 
-// Per-process registration state. Console input delivery is separate from
-// registration. A NULL handler changes only the process Ctrl+C ignore flag.
-typedef int (*CtrlHandler)(unsigned);
-static CtrlHandler ctrl_handlers[128];
-static unsigned ctrl_count, ctrl_lock, ctrl_ignore;
-
-EXPORT int SetConsoleCtrlHandler(CtrlHandler handler, int add) {
-  if (!handler) {
-    __atomic_store_n(&ctrl_ignore, add != 0, __ATOMIC_RELEASE);
-    return 1;
-  }
-  unsigned error = 0;
-  while (__atomic_exchange_n(&ctrl_lock, 1, __ATOMIC_ACQUIRE))
-    __asm__ volatile ("pause");
-  if (add) {
-    if (ctrl_count == sizeof(ctrl_handlers) / sizeof(ctrl_handlers[0]))
-      error = 8; // ERROR_NOT_ENOUGH_MEMORY
-    else
-      ctrl_handlers[ctrl_count++] = handler;
-  } else {
-    unsigned i = ctrl_count;
-    while (i && ctrl_handlers[i - 1] != handler)
-      --i;
-    if (!i) {
-      error = 87; // ERROR_INVALID_PARAMETER
-    } else {
-      for (; i < ctrl_count; ++i)
-        ctrl_handlers[i - 1] = ctrl_handlers[i];
-      ctrl_handlers[--ctrl_count] = NULL;
-    }
-  }
-  __atomic_store_n(&ctrl_lock, 0, __ATOMIC_RELEASE);
-  if (error)
-    SetLastError(error);
-  return !error;
-}
-
 // Convert 100 ns performance-counter units to the Win32 millisecond clock.
 EXPORT uint64_t GetTickCount64(void) {
   uint64_t ticks = 0;

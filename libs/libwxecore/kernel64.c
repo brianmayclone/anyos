@@ -187,11 +187,3 @@ EXPORT u32 GetThreadDescription(uintptr_t thread, u16 **out) {
     *out = result;
     return result ? 0x10000000u : 0x8007000eu; // HRESULT_FROM_NT(STATUS_SUCCESS)
 }
-// The scheduler never boosts a thread dynamically, whatever the preference.
-EXPORT int GetThreadPriorityBoost(uintptr_t thread, int *disabled) {
-    if (!disabled) return SetLastError(87), 0;
-    if (!GetThreadId(thread)) return 0;
-    *disabled = 1;
-    return 1;
-}
-EXPORT int SetThreadPriorityBoost(uintptr_t thread, int disable) { return (void)disable, GetThreadId(thread) != 0; }

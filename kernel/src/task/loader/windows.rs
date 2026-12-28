@@ -51,7 +51,8 @@ const MAX_PE_IMAGE_SIZE: u64 = 512 * 1024 * 1024;
 const MAX_SYMBOL_BYTES: usize = crate::syscall::windows::MAX_WXE_SYMBOL_BYTES;
 const MAX_WXE_DLLS: usize = crate::syscall::windows::MAX_WXE_MODULES_PER_PROCESS - 2;
 const MAX_IMPORT_DESCRIPTORS: usize = 256;
-const MAX_IMPORTS_PER_DLL: usize = 4096;
+// The Python binding of Qt Widgets takes 5418 functions from one library.
+const MAX_IMPORTS_PER_DLL: usize = 32768;
 const MAX_EXPORTS_PER_DLL: usize = crate::syscall::windows::MAX_WXE_EXPORTS;
 const MAX_FORWARDER_DEPTH: u32 = 8;
 const WXE_SYSTEM32: &str = "/System/var/wxe/drive_c/Windows/System32";
@@ -168,7 +169,7 @@ pub fn load_and_run_with_args_stdio(
     account: Option<(u16, u16)>,
 ) -> Result<u32, &'static str> {
 
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None, None, account, false)
 }
 
 pub(crate) fn load_and_run_with_args_x86_64(
@@ -189,6 +190,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     new_console: Option<crate::syscall::windows::console::Streams>,
     // Runs as this account and not as the one of the creator.
     account: Option<(u16, u16)>,
+    // Begins a process group, see `console_events`.
+    new_group: bool,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -421,6 +424,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
     super::apply_spawn_stdio(tid, stdio);
+    crate::syscall::windows::console_events::begin(pd_phys.as_u64(), info.console, new_group);
     if let Some(inherited) = inherited {
         inherited.files.install(tid);
     }
@@ -1481,6 +1485,8 @@ fn resolve_imports_for_image(
             first_thunk
         };
 
+        // An entry left as it is in the file would be called as an address.
+        let mut complete = false;
         for thunk_idx in 0..MAX_IMPORTS_PER_DLL {
             let thunk_rva = lookup_rva
                 .checked_add((thunk_idx * 8) as u32)
@@ -1489,6 +1495,7 @@ fn resolve_imports_for_image(
                 rva_to_file_offset(data, info, thunk_rva, 8).ok_or("wxe: import thunk OOB")?;
             let thunk = read_u64(data, thunk_off)?;
             if thunk == 0 {
+                complete = true;
                 break;
             }
 
@@ -1565,6 +1572,9 @@ fn resolve_imports_for_image(
                 .checked_add(iat_rva as u64)
                 .ok_or("wxe: IAT address overflow")?;
             copy_to_user_pd(pd_phys, iat_addr, &target.to_le_bytes());
+        }
+        if !complete {
+            return Err("wxe: too many imports from one DLL");
         }
         if missing_key_api {
             return Err("wxe: unresolved key storage import");

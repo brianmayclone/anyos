@@ -84,8 +84,22 @@ pub fn pty_set_winsize(input_pipe: u32, cols: u16, rows: u16) -> bool {
     syscall2(SYS_PTY_SET_WINSIZE, input_pipe as u64, packed as u64) == packed
 }
 
-/// Whether Ctrl+C belongs into this input pipe: a Linux program runs in the
-/// PTY and gets a signal or reads the key. Otherwise the terminal ends the
+/// The window of the terminal with this input pipe closes. Windows programs in
+/// it may save their work before they end. Returns how many still run. Call it
+/// with `tell` once, then ask again without. Always 0 for the terminal of
+/// another program.
+pub fn pty_hang_up(input_pipe: u32, tell: bool) -> u32 {
+    if input_pipe == 0 {
+        return 0;
+    }
+    match syscall2(SYS_PTY_HANG_UP, input_pipe as u64, tell as u64) {
+        u32::MAX => 0,
+        left => left,
+    }
+}
+
+/// Whether Ctrl+C belongs into this input pipe: a Linux or Windows program runs
+/// in the PTY and gets a signal or an event or reads the key. Otherwise the terminal ends the
 /// program itself.
 pub fn pty_takes_interrupt(input_pipe: u32) -> bool {
     input_pipe != 0 && syscall1(SYS_PTY_TAKES_INTERRUPT, input_pipe as u64) == 1

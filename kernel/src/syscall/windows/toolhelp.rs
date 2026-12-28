@@ -103,7 +103,7 @@ fn capture(flags: u32, target: u32, narrow: bool) -> Result<u64, u32> {
             }
             let priority = (8 + i32::from(p.boost)) as u32;
             if flags & THREAD != 0 {
-                for tid in core::iter::once(pid).chain(p.workers.worker_ids()) {
+                for tid in core::iter::once(pid).chain(p.workers.worker_ids()).filter(|&tid| !p.events.is_listener(tid)) {
                     threads.push(ThreadRow {
                         pid,
                         tid,
@@ -118,7 +118,7 @@ fn capture(flags: u32, target: u32, narrow: bool) -> Result<u64, u32> {
             rows.push(Row {
                 pid,
                 parent: 0,
-                threads: p.workers.count(),
+                threads: p.workers.count() - p.events.hidden_threads(),
                 priority,
                 name: name.into(),
             });

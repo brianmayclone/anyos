@@ -7,8 +7,8 @@ trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 arch=$3 out=$4 dll
     declare -A names=(
-        [kernel32]="ExitProcess@4 GetTimeZoneInformation@4 lstrcmpiW@8"
-        [advapi32]="RegOpenKeyExW@20 RegEnumKeyExW@32 RegQueryValueExW@24 RegCloseKey@4"
+        [kernel32]="ExitProcess@4 GetTimeZoneInformation@4 GetDynamicTimeZoneInformation@4 lstrcmpiW@8"
+        [advapi32]="RegOpenKeyExW@20 RegEnumKeyExW@32 RegQueryValueExW@24 RegCloseKey@4 RegLoadMUIStringW@28"
     )
     for dll in "${!names[@]}"; do
         local list=(${names[$dll]})

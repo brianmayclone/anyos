@@ -16,6 +16,8 @@ API long CALL RegOpenKeyExW(H, const W *, U, U, H *);
 API long CALL RegEnumKeyExW(H, U, W *, U *, U *, W *, U *, void *);
 API long CALL RegQueryValueExW(H, const W *, U *, U *, void *, U *);
 API long CALL RegCloseKey(H);
+API long CALL RegLoadMUIStringW(H, const W *, W *, U, U *, U, const W *);
+API U CALL GetDynamicTimeZoneInformation(void *);
 API __declspec(noreturn) void CALL ExitProcess(U);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 
@@ -58,5 +60,17 @@ void start(void) {
     }
     CHECK(12, counts[0] > 40 && counts[0] == counts[1] && counts[0] == counts[2]);
     CHECK(13, current == 3 && berlin == 3);
+    // The current zone names its key in the list.
+    static struct { Zone zone; W key[128]; unsigned char disabled; } dynamic;
+    U type, size = sizeof text;
+    CHECK(14, GetDynamicTimeZoneInformation(&dynamic) != ~0u);
+    CHECK(15, !RegOpenKeyExW((H)(intptr_t)(int)0x80000002, L"SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation", 0, 0x20019, &key));
+    CHECK(16, !RegQueryValueExW(key, L"TimeZoneKeyName", 0, &type, text, &size) && type == 1 && !lstrcmpiW(text, dynamic.key));
+    // Without a reference to a resource the text itself is the result.
+    CHECK(17, !RegLoadMUIStringW(key, L"StandardName", name, sizeof name, &size, 0, 0) && !lstrcmpiW(name, now.standard));
+    CHECK(18, RegLoadMUIStringW(key, L"StandardName", name, 8, &size, 0, 0) == 234 && size > 8);
+    CHECK(19, !RegLoadMUIStringW(key, L"StandardName", name, 8, 0, 1, 0) && !name[3] && name[2] == now.standard[2]);
+    CHECK(20, RegLoadMUIStringW(key, L"MUI_Std", name, sizeof name, &size, 0, 0) == 2);
+    RegCloseKey(key);
     ExitProcess(0);
 }

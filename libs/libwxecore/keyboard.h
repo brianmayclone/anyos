@@ -46,6 +46,25 @@ int KEYBOARD(GetKeyboardLayoutList,8) GetKeyboardLayoutList(int count, uintptr_t
   return 1;
 }
 
+// The number of the layout with eight digits, the key of its entry in the
+// registry.
+int KEYBOARD(GetKeyboardLayoutNameW,4) GetKeyboardLayoutNameW(unsigned short *out) {
+  if (!out) {
+    SetLastError(87);
+    return 0;
+  }
+  unsigned id = (unsigned)GetKeyboardLayout(0) & 0xffff;
+  for (int i = 7; i >= 0; --i, id >>= 4) out[i] = L"0123456789ABCDEF"[id & 15];
+  out[8] = 0;
+  return 1;
+}
+int KEYBOARD(GetKeyboardLayoutNameA,4) GetKeyboardLayoutNameA(char *out) {
+  unsigned short wide[9];
+  if (!GetKeyboardLayoutNameW(out ? wide : 0)) return 0;
+  for (int i = 0; i < 9; ++i) out[i] = (char)wide[i];
+  return 1;
+}
+
 #include "keyboard_tables.h"
 short KEYBOARD(VkKeyScanExW,8) VkKeyScanExW(unsigned short ch, uintptr_t layout) {
   if (!layout) layout = GetKeyboardLayout(0);

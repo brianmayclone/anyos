@@ -319,7 +319,7 @@ static unsigned test_logfont(D2Object *f, D2Object *face) {
         D2_DROP(made);
         memset(&back, 0x5a, sizeof back);
         if (D2_FN(gdi, 4, unsigned, D2Object *, LogFont *, int *)(gdi, font, &back, &installed) || !installed ||
-            back.size[0] || back.weight != 400 || back.style[3] != 1 || back.name[0] != 'I' || back.name[5]) return 104;
+            back.size[0] || back.weight != 400 || back.style[3] != 1 || back.name[0] != (k == 2 ? 'I' : 'S') || back.name[k == 2 ? 5 : 8]) return 104;
         D2_DROP(font);
     }
     memset(&back, 0x5a, sizeof back);

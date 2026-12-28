@@ -72,11 +72,6 @@ __asm__(".text\n.globl _RtlCaptureContext@4\n_RtlCaptureContext@4:\n"
 #pragma comment(linker, "/export:RtlCaptureContext=_RtlCaptureContext@4")
 
 u32 WIN(GetConsoleWindow, 0) GetConsoleWindow(void) { return 0; }
-int WIN(SetConsoleCtrlHandler, 8) SetConsoleCtrlHandler(void *handler, int add) {
-    (void)handler;
-    (void)add;
-    return 1; // The native terminal ends a console program directly.
-}
 int WIN(DeviceIoControl, 32) DeviceIoControl(u32 device, u32 code, void *in, u32 in_size, void *out, u32 out_size,
                                              u32 *done, void *overlapped) {
     (void)device;
