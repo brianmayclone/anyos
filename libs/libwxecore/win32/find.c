@@ -398,6 +398,12 @@ int WIN(GetVolumePathNamesForVolumeNameW, 16)
     return 0;
 }
 
+// Volumes have no short names here, and Windows says the same of such volumes.
+int WIN(SetFileShortNameW, 8) SetFileShortNameW(uintptr_t file, const u16 *name) {
+    SetLastError(!file || file == (uintptr_t)-1 ? 6 : !name ? 87 : 50);
+    return 0;
+}
+
 // The return value and the file-part offset are measured in ACP bytes.
 // Do not modify either caller output for a sizing query or short buffer.
 u32 WIN(SearchPathA, 24) SearchPathA(const char *list, const char *name, const char *ext,

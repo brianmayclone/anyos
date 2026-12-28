@@ -939,3 +939,4 @@ GetVolumePathNamesForVolumeNameW=forward:wxegdi.dll!GetVolumePathNamesForVolumeN
 WerRegisterMemoryBlock=forward:wxegdi.dll!WerRegisterMemoryBlock
 WerUnregisterMemoryBlock=forward:wxegdi.dll!WerUnregisterMemoryBlock
 IsSystemResumeAutomatic=forward:wxegdi.dll!IsSystemResumeAutomatic
+SetFileShortNameW=forward:wxegdi.dll!SetFileShortNameW
