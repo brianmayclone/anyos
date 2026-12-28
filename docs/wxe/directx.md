@@ -18,7 +18,7 @@ including its connection to WXE. A native building block can exist independently
 | Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | HLSL through D3DCompiler_47, see [below](#shader-compiler). No Direct3D 9 effects | windows_d3d11_draw.c, windows_d3dcompiler.c |
 | DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
 | DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
-| WASAPI | Missing | Playback in shared mode with events, clock and volume, stereo or mono, PCM16 or float | waveOut and the kernel mixer queue | Recording, loopback, exclusive mode and more than two channels | windows_wasapi.c |
+| WASAPI | Missing | Playback in shared mode with events, clock and volume, stereo or mono, PCM16 or float | waveOut and the kernel mixer queue. Also [recording](../capture.md) from the microphone and of the sound of the system | Exclusive mode and more than two channels | windows_wasapi.c, windows_wasapi_capture.c |
 
 ## Direct3D 9 fixed-function rendering
 
