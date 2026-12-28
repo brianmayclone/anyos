@@ -53,7 +53,7 @@ const EXCHANGE: u64 = 13;
 const TOO_LONG: u64 = 2;
 /// For CAPS: only if a card does the work. Does not start the service. For
 /// programs that bring a driver of their own for the processor.
-const ONLY_A_CARD: u64 = 1;
+pub(super) const ONLY_A_CARD: u64 = 1;
 
 const MAP_LIMIT: u64 = 4 << 20;
 const MEMORY_LIMIT: u64 = 256 << 20;

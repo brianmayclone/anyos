@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // DXGI discovery for WXE offscreen renderers and active Vulkan adapters.
-// Venus discovery does not imply a Direct3D backend on that device.
+// Direct3D 11 works on a Venus adapter, see card.c. Direct3D 12 does not yet.
 #pragma once
 #include "object.h"
 

@@ -126,6 +126,16 @@ static VkResult wxe_submit(struct vn_renderer *r, const struct vn_renderer_submi
     }
     return VK_SUCCESS;
 }
+#ifdef ANYOS_ONLY_A_CARD
+// The program has another driver for the processor. It goes on to that one when
+// this library offers no functions (libs/libwxecore/d3d11/card.c).
+bool wxe_card(void);
+bool wxe_card(void) {
+    HMODULE graphics = GetModuleHandleA("wxegdi.dll");
+    int (*card)(void) = graphics ? (void *)GetProcAddress(graphics, "WxeVulkanCard") : NULL;
+    return card && card();
+}
+#endif
 VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCallbacks *a,
                                     struct vn_renderer **out) {
     HMODULE h = LoadLibraryA("user32.dll");

@@ -8,9 +8,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/mingw-names.sh"
-id=$(cd "$here" && sha256sum build-d3d11.sh mingw64.ini lavapipe.patch disk_cache_windows.c dxvk.patch llvm-config.sh | sha256sum | cut -c1-32)
+id=$(cd "$here" && sha256sum build-d3d11.sh mingw64.ini lavapipe.patch disk_cache_windows.c dxvk.patch llvm-config.sh \
+    build-venus.sh venus.patch venus.json vn_renderer_wxe.c wxe_memory.h wxe_semaphore.h | sha256sum | cut -c1-32)
 store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-d3d11/$id
-files=(wxe-d3d11.dll wxe-vulkan.dll dxvk.txt mesa.rst llvm.txt)
+files=(wxe-d3d11.dll wxe-vulkan.dll wxe-vulkan-card.dll dxvk.txt mesa.rst llvm.txt)
 
 intact() {
     [[ -f $store/SHA256SUMS ]] && (cd "$store" && sha256sum --check --status SHA256SUMS)
@@ -59,4 +60,5 @@ install -D -m 644 "$store/mesa.rst" "$licenses/mesa/lavapipe.rst"
 install -D -m 644 "$store/llvm.txt" "$licenses/llvm/LICENSE.TXT"
 python3 "$here/place_dll.py" "$store/wxe-d3d11.dll" "$sysroot/System/share/wxe/d3d11.dll"
 python3 "$here/place_dll.py" "$store/wxe-vulkan.dll" "$sysroot/System/share/wxe/vulkan.dll"
+python3 "$here/place_dll.py" "$store/wxe-vulkan-card.dll" "$sysroot/System/share/wxe/vulkan_card.dll"
 echo "$id" >"$sysroot/System/share/wxe/d3d11.id"
