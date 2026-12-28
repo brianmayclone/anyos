@@ -2998,7 +2998,7 @@ USB host controller probe and enumeration. Any number of controllers. Storage an
 - **Class codes** `0C:03:20`
 - **License** MIT
 - **Source** [drivers/usb/ehci.rs](../drivers/usb/ehci.rs)
-- **Evidence** [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs), [tests/drivers/ehci.rs](../tests/drivers/ehci.rs)
+- **Evidence** [tests/drivers/usb_silence.rs](../tests/drivers/usb_silence.rs), [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/fat_sticks.py](../tests/drivers/fat_sticks.py), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs), [tests/drivers/ehci.rs](../tests/drivers/ehci.rs)
 
 <a id="driver-usb-digitizer"></a>
 ### HID digitizer report parser
@@ -3047,7 +3047,7 @@ USB host controller probe and enumeration. Any number of controllers. Device fun
 - **Class codes** `0C:03:00`
 - **License** MIT
 - **Source** [drivers/usb/uhci.rs](../drivers/usb/uhci.rs)
-- **Evidence** [tests/drivers/uhci_interrupt.rs](../tests/drivers/uhci_interrupt.rs), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
+- **Evidence** [tests/drivers/usb_silence.rs](../tests/drivers/usb_silence.rs), [tests/drivers/usb_shy.py](../tests/drivers/usb_shy.py), [tests/drivers/uhci_interrupt.rs](../tests/drivers/uhci_interrupt.rs), [tests/drivers/usb_several.py](../tests/drivers/usb_several.py), [tests/drivers/usb_sockets.rs](../tests/drivers/usb_sockets.rs)
 
 <a id="driver-usb-uas"></a>
 ### USB Attached SCSI

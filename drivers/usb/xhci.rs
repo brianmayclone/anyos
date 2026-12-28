@@ -573,14 +573,22 @@ impl XhciController {
         } else {
             // Keep DMA memory pinned if the controller does not respond.
             self.halted = true;
-            wr32(self.op_base, OP_USBCMD, 0);
-            for _ in 0..100_000 {
-                if rd32(self.op_base, OP_USBSTS) & STS_HCH != 0 {
-                    break;
-                }
-                core::hint::spin_loop();
-            }
-            crate::serial_println!("  xHCI: controller stopped after Disable Slot failed");
+            // The caller gets its own buffer back, so nothing may write there.
+            let op = self.op_base;
+            let how = super::silence::silence(
+                || {
+                    wr32(op, OP_USBCMD, 0);
+                    super::ohci::wait(20, || rd32(op, OP_USBSTS) & STS_HCH != 0)
+                },
+                || {
+                    wr32(op, OP_USBCMD, CMD_HCRST);
+                    // Intel controllers must not be read for 1 ms after this.
+                    delay_ms(2);
+                    super::ohci::wait(200, || rd32(op, OP_USBCMD) & CMD_HCRST == 0)
+                },
+                || super::cut_off(self.bdf),
+            );
+            crate::serial_println!("  xHCI: Disable Slot failed, controller switched off: {:?}", how);
         }
     }
 

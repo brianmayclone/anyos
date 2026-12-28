@@ -1,6 +1,14 @@
 //! rustc +stable --edition 2021 --test tests/drivers/uhci_interrupt.rs
 //! The interrupt queues of the UHCI driver, with this test as the controller.
 #![allow(dead_code)]
+mod memory {
+    pub mod physmap {
+        /// The test puts everything where virtual and physical are the same.
+        pub fn ptr<T>(phys: u64) -> *mut T {
+            phys as *mut T
+        }
+    }
+}
 const TD_ACTIVE: u32 = 1 << 23;
 const TD_LOW_SPEED: u32 = 1 << 26;
 const TD_ERR_MASK: u32 = 0x007e_0000;

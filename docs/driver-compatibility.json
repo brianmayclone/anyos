@@ -4248,6 +4248,8 @@
     "scope": "USB host controller probe and enumeration. Any number of controllers. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/uhci.rs",
     "evidence": [
+      "tests/drivers/usb_silence.rs",
+      "tests/drivers/usb_shy.py",
       "tests/drivers/uhci_interrupt.rs",
       "tests/drivers/usb_several.py",
       "tests/drivers/usb_sockets.rs"
@@ -4302,6 +4304,8 @@
     "scope": "USB host controller probe and enumeration. Any number of controllers. Storage and keyboard at high speed in a VM, also starting from a stick. Slower devices behind a fast hub, as in chipsets of Intel from 2009 on, only against a model. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/ehci.rs",
     "evidence": [
+      "tests/drivers/usb_silence.rs",
+      "tests/drivers/usb_shy.py",
       "tests/drivers/fat_sticks.py",
       "tests/drivers/usb_several.py",
       "tests/drivers/usb_sockets.rs",

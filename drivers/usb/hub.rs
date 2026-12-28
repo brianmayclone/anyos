@@ -26,6 +26,7 @@ const HUB_REQ_SET_FEATURE: u8 = 0x03;
 const HUB_REQ_GET_DESCRIPTOR: u8 = 0x06;
 
 // Port features
+const PORT_ENABLE: u16 = 1;
 const PORT_RESET: u16 = 4;
 const PORT_POWER: u16 = 8;
 const C_PORT_CONNECTION: u16 = 16;
@@ -603,6 +604,11 @@ fn update_port(hub: &mut HubDevice, port: u8, initial: bool) {
         Err(e) => {
             hub.failures[idx] += 1;
             crate::serial_verbose_println!("  Hub: port {} enumeration failed: {}", port, e);
+            // It may listen to an address that another device gets later. USB 3
+            // hubs do not know this request, and there the route counts too.
+            if hub.speed != UsbSpeed::Super {
+                let _ = clear_port_feature(hub, port, PORT_ENABLE);
+            }
         }
     }
 }

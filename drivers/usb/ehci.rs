@@ -20,6 +20,7 @@ use crate::sync::mutex::Mutex;
 use interrupt::Interrupts;
 use memory::Memory;
 use queue::{words, Queues, Speed, State};
+use super::silence::{silence, Silence};
 
 type ResultHc<T> = Result<T, &'static str>;
 
@@ -71,11 +72,12 @@ const PORTSC_PO: u32 = 1 << 13; // Port Owner (1=companion)
 struct EhciController {
     op_base: u64, // operational registers
     base: u64,    // physical address, to tell controllers apart
+    bdf: [u8; 3],
     queues: Queues,
     interrupts: Interrupts,
     /// Setup packet at 0, data of control transfers from 64
     data: Memory,
-    /// The ring no longer stops. Its memory must not be touched.
+    /// The ring did not stop, so the controller was switched off.
     broken: bool,
 }
 
@@ -138,9 +140,26 @@ impl EhciController {
         }
         if !fine && !self.broken {
             self.broken = true;
-            crate::serial_println!("  EHCI: the controller no longer answers");
+            let how = self.silence();
+            crate::serial_println!("  EHCI: the controller no longer answers, {:?}", how);
         }
         fine
+    }
+
+    /// The transfer goes back to its owner, so nothing may write there later.
+    fn silence(&self) -> Silence {
+        let op = self.op_base;
+        silence(
+            || {
+                mmio_write32(op, OP_USBCMD, 0);
+                wait(20, || mmio_read32(op, OP_USBSTS) & STS_HALTED != 0)
+            },
+            || {
+                mmio_write32(op, OP_USBCMD, CMD_HCRESET);
+                wait(250, || mmio_read32(op, OP_USBCMD) & CMD_HCRESET == 0)
+            },
+            || cut_off(self.bdf),
+        )
     }
 
     fn slot(&mut self, words: [u32; 2]) -> ResultHc<usize> {
@@ -309,6 +328,9 @@ pub(super) fn poll_in(
     let words = way(address, speed, endpoint, max_packet)?;
     let host = HOSTS.of(address).ok_or("EHCI not initialized")?;
     let Some(mut h) = host.try_lock() else { return Ok(0) };
+    if h.broken {
+        return Err("EHCI offline");
+    }
     h.interrupts.poll(get_ticks(), words, max_packet & 0x7ff, toggle, out)
 }
 
@@ -356,7 +378,15 @@ fn reset_port(op_base: u64, port_idx: u8) -> Option<UsbSpeed> {
 
 impl Sockets for Mutex<EhciController> {
     fn look(&self, port: u8) -> Option<(bool, bool)> {
-        let (op_base, offset) = (self.lock().op_base, OP_PORTSC_BASE + u32::from(port) * 4);
+        let (op_base, broken) = {
+            let h = self.lock();
+            (h.op_base, h.broken)
+        };
+        if broken {
+            // Its devices are gone.
+            return Some((false, false));
+        }
+        let offset = OP_PORTSC_BASE + u32::from(port) * 4;
         let status = mmio_read32(op_base, offset);
         if status & (PORTSC_CSC | PORTSC_PEC) != 0 {
             mmio_write32(op_base, offset, status);
@@ -368,6 +398,11 @@ impl Sockets for Mutex<EhciController> {
     fn reset(&self, port: u8) -> Option<UsbSpeed> {
         let op_base = self.lock().op_base;
         reset_port(op_base, port)
+    }
+    fn disable(&self, port: u8) {
+        let (op_base, offset) = (self.lock().op_base, OP_PORTSC_BASE + u32::from(port) * 4);
+        let status = mmio_read32(op_base, offset);
+        mmio_write32(op_base, offset, status & !(PORTSC_PE | PORTSC_CSC | PORTSC_PEC));
     }
 }
 
@@ -484,7 +519,15 @@ pub fn init_controller(pci: &PciDevice) -> bool {
 
     crate::serial_verbose_println!("  EHCI: controller running");
 
-    let ctrl = EhciController { op_base, base, queues, interrupts, data, broken: false };
+    let ctrl = EhciController {
+        op_base,
+        base,
+        bdf: [pci.bus, pci.device, pci.function],
+        queues,
+        interrupts,
+        data,
+        broken: false,
+    };
 
     // Class probes issue control and bulk requests. Publish the controller
     // before probing and use the same path for cold-plug and hot-plug.

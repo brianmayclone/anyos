@@ -18,6 +18,8 @@ pub(super) trait Sockets {
     fn look(&self, port: u8) -> Option<(bool, bool)>;
     /// None if the device does not answer or belongs to another controller
     fn reset(&self, port: u8) -> Option<UsbSpeed>;
+    /// Nothing reaches the device any more until the next reset.
+    fn disable(&self, port: u8);
 }
 
 /// The controllers of one type. They are never removed.
@@ -100,7 +102,11 @@ pub(super) fn poll<T: Sockets>(kind: ControllerType, hosts: &Hosts<T>) {
             ROUTES.lock().root(host_index);
             match hub::enumerate_port(kind, 0, number, speed) {
                 Ok(_) => ROWS.lock()[index].sockets[usize::from(port)].attached(),
-                Err(e) => crate::serial_println!("  USB: {:?} port {}: {}", kind, number, e),
+                Err(e) => {
+                    crate::serial_println!("  USB: {:?} port {}: {}", kind, number, e);
+                    // It may listen to an address that another device gets later.
+                    host.disable(port);
+                }
             }
         }
     }
