@@ -444,8 +444,8 @@ impl<'a> Lexer<'a> {
             self.pos += 1; // skip .
             self.eat_decimal_digits();
             self.eat_exponent();
-            self.eat_float_suffix();
             let text = self.num_text(start);
+            self.eat_float_suffix();
             return TokenKind::FloatLit(parse_float(&text));
         }
         // check for exponent without dot
@@ -453,19 +453,19 @@ impl<'a> Lexer<'a> {
             let next = self.peek_at(1);
             if next.is_ascii_digit() || next == b'+' || next == b'-' {
                 self.eat_exponent();
-                self.eat_float_suffix();
                 let text = self.num_text(start);
+                self.eat_float_suffix();
                 return TokenKind::FloatLit(parse_float(&text));
             }
         }
         if self.peek_float_suffix() {
-            self.eat_float_suffix();
             let text = self.num_text(start);
+            self.eat_float_suffix();
             return TokenKind::FloatLit(parse_float(&text));
         }
-        // integer - skip suffix
-        let suffix = self.eat_int_suffix();
+        // The type at the end, as in 4u32, does not belong to the number.
         let text = self.num_text(start);
+        let suffix = self.eat_int_suffix();
         TokenKind::IntLit(parse_int_dec(&text), suffix)
     }
 
@@ -557,19 +557,13 @@ impl<'a> Lexer<'a> {
         None
     }
 
+    /// The digits read so far, without separators.
     fn num_text(&self, start: usize) -> String {
-        let raw = &self.src[start..self.pos];
-        let s: String = raw
+        self.src[start..self.pos]
             .iter()
             .filter(|&&b| b != b'_')
             .map(|&b| b as char)
-            .collect();
-        // strip suffix
-        if let Some(idx) = s.rfind(|c: char| !c.is_ascii_alphabetic()) {
-            s[..=idx].to_string()
-        } else {
-            s
-        }
+            .collect()
     }
 
     fn is_ident_start(b: u8) -> bool {
@@ -869,8 +863,6 @@ fn hex_val(b: u8) -> u8 {
 }
 
 fn parse_float(s: &str) -> f64 {
-    // strip suffix like f32/f64
-    let s = s.trim_end_matches("f32").trim_end_matches("f64");
     s.parse().unwrap_or(0.0)
 }
 
