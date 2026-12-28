@@ -638,6 +638,41 @@ API int GdipGetLineSpacing(void *, int, uint16_t *);
 API int GdipGetPointCount(void *, int *);
 API int GdipGetPathTypes(void *, unsigned char *, int);
 API int GdipCloneFont(void *, void **);
+static void private_wrap(void *g, void *font, void *brush) {
+    // At 12 px each glyph advances 7.2 px. Fit five in the 37 px box.
+    RectF box = {4, 1, 37, 36}, measured;
+    static U mask[H][PITCH];
+    int fit, lines;
+    void *fmt;
+    CHECK(287, !GdipCreateStringFormat(0, 0, &fmt) && !GdipSetStringFormatAlign(fmt, 1));
+    CHECK(288, !GdipMeasureString(g, L"BO8 BO8", -1, font, &box, fmt, &measured, &fit, &lines));
+    CHECK(289, fit == 7 && lines == 2 && measured.w > 21.59f && measured.w < 21.61f);
+    CHECK(290, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO8 BO8", -1, font, &box, fmt, brush));
+    int upper = 0, lower = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) {
+            mask[y][x] = pixels[y][x];
+            if (pixels[y][x] == 0xffff0000) {
+                if (y < 17) ++upper;
+                else ++lower;
+            }
+        }
+    CHECK(291, upper && lower && !GdipGraphicsClear(g, 0xffffffff));
+    CHECK(292, !GdipDrawString(g, L"BO8\r\nBO8", -1, font, &box, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(293, mask[y][x] == pixels[y][x]);
+    CHECK(294, !GdipSetStringFormatFlags(fmt, 0x1000) && !GdipSetStringFormatTrimming(fmt, 3));
+    CHECK(295, !GdipMeasureString(g, L"BO8BO8", -1, font, &box, fmt, &measured, &fit, &lines));
+    CHECK(296, fit == 2 && lines == 1 && measured.w > 35.99f && measured.w < 36.01f);
+    CHECK(297, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO8BO8", -1, font, &box, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) mask[y][x] = pixels[y][x];
+    CHECK(298, !GdipGraphicsClear(g, 0xffffffff) && !GdipDrawString(g, L"BO...", -1, font, &box, fmt, brush));
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < PITCH; ++x) CHECK(299, mask[y][x] == pixels[y][x]);
+    CHECK(300, !GdipDeleteStringFormat(fmt));
+}
+
 static void private_fonts(void) {
     static unsigned char data[512*1024];
     const uint16_t *file = L"C:\\test\\private.ttf";
@@ -668,6 +703,8 @@ static void private_fonts(void) {
     CHECK(271, !GdipGetLineSpacing(family, 0, &value) && value == 1320);
     void *path, *copy, *image, *g, *brush;
     RectF box = {4, 2, 88, 38}, measured;
+    void *small;
+    CHECK(301, !GdipCreateFont(family, 12, 0, 2, &small));
     CHECK(272, !GdipCreateFont(family, 27, 0, 2, &font) && !GdipCloneFont(font, &copy));
     CHECK(273, !GdipDeleteFont(font) && !GdipCreatePath(1, &path));
     CHECK(274, !GdipAddPathString(path, L"BO8", 3, family, 0, 27, &box, 0) && !GdipDeleteFontFamily(family));
@@ -697,6 +734,8 @@ static void private_fonts(void) {
     CHECK(284, ink > 100 && !GdipGraphicsClear(g, 0xffffffff) && !GdipFillPath(g, brush, path));
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < PITCH; ++x) CHECK(285, mask[y][x] == pixels[y][x]);
+    private_wrap(g, small, brush);
+    CHECK(302, !GdipDeleteFont(small));
     CHECK(286, !GdipDeletePath(path) && !GdipDeleteBrush(brush) && !GdipDeleteGraphics(g) && !GdipDisposeImage(image));
 }
 

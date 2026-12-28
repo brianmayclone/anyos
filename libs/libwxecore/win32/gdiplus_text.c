@@ -5,7 +5,7 @@
 #include "gdiplus_text.h"
 #ifdef _M_ARM64
 #include "gdiplus/graphics.h"
-int gp_private_text(Path *, const FontFamily *, const u16 *, int, float, const RectF *, const StringFormat *, RectF *);
+int gp_private_text(Path *, const FontFamily *, const u16 *, int, float, const RectF *, const StringFormat *, RectF *, int *, int *);
 #endif
 
 typedef struct { int left, top, right, bottom; } Rect;
@@ -74,9 +74,7 @@ GdipMeasureString(Graphics *g, const u16 *text, int n, const Font *font, const R
     n = length_of(text, n);
 #ifdef _M_ARM64
     if (font->family.face) {
-        if (lines) *lines = !!n;
-        if (fitted) *fitted = n;
-        return gp_private_text(NULL, &font->family, text, n, gdip_font_pixels(font, 96), area, f, out);
+        return gp_private_text(NULL, &font->family, text, n, gdip_font_pixels(font, 96), area, f, out, fitted, lines);
     }
 #endif
     uintptr_t dc = CreateCompatibleDC(0), gdi = dc ? gdip_gdi_font(font, g) : 0;
@@ -121,7 +119,7 @@ GdipDrawString(Graphics *g, const u16 *text, int n, const Font *font, const Rect
     if (font->family.face) {
         Path path;
         gp_path_init(&path, FILL_WINDING);
-        int result = gp_private_text(&path, &font->family, text, n, gdip_font_pixels(font, 96), area, f, NULL);
+        int result = gp_private_text(&path, &font->family, text, n, gdip_font_pixels(font, 96), area, f, NULL, NULL, NULL);
         if (!result && path.count) result = gp_fill_path(g, &path, brush);
         gp_path_free(&path);
         return result;

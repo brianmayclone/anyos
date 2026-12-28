@@ -230,8 +230,11 @@ rejects a truncated directory and keeps family handles alive after the
 source and collection are released. The private face retains owned font bytes through libfont. The test
 compares DrawString with a filled glyph path after releasing the collection
 and original handles, checks eight closed contours and cubic segments for
-“BO8” and verifies its advance and line height. Private layout currently
-handles one unshaped line without wrapping, trimming or layout clipping.
+“BO8” and verifies its advance and line height. Private layout supports
+word wrapping, explicit line breaks, height limits and character or word
+trimming with optional ellipses. The probe compares wrapped and trimmed
+bitmaps with explicit CRLF and three-dot strings. Shaping, path-specific
+ellipses and clipping ink at layout edges remain unsupported.
 TTC files and per-style metrics are outside this implementation.
 
 The text probe measures a two-line wrap and a one-line height limit.
