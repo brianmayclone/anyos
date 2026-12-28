@@ -71,6 +71,13 @@ host tool archives from `$SOURCES/deb` and `$SOURCES/pip` into temporary
 storage. It does not install or download packages.
 
 With all prerequisites present, add `--output build/arm64/mesa-musl`
-to request a full two-job build into a new directory. This is an
+to request a full build into a new directory, with up to three Ninja jobs.
+The script checks the LLVM and Clang dependency graph for shared libraries
+before building the selected static archives. Intermediate files stay in
+`build/arm64/mesa-musl.work`. Repeating the same command after a compile
+failure lets Ninja reuse that work. Use a new output path if the sources,
+patches or toolchain change.
+
+This is an
 experimental standalone build of the graphics libraries. Linking them
 into the ARM64 MXE host is still separate work.

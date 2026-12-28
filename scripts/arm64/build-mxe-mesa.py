@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Prepare or build the ARM64 musl Mesa archive for MXE from local sources only."""
 import argparse
+from contextlib import nullcontext
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,6 +16,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "system/mxe")]
 import libraries
+from build_mxe_metal import PARTS
 from build_a64 import ENDLESS, cxx_library
 from build_mxe_mesa import (CLANG, CLANG_PATCH, DRM, LLVM, MESA, RUNTIMES, run,
                             stay_apart, tells_missing_code, unpack, whole)
@@ -54,7 +57,7 @@ def host_tools(folder, work):
             env["BISON_PKGDATADIR"] = str(usr / "share/bison")
     if not shutil.which("meson"):
         python = work / "python"
-        python.mkdir()
+        python.mkdir(exist_ok=True)
         for wheel in sorted((folder / "pip").glob("*.whl")):
             if wheel.name.split("-")[0] in ("meson", "mako", "markupsafe", "packaging", "pyyaml"):
                 with ZipFile(wheel) as package:
@@ -72,16 +75,19 @@ def host_tools(folder, work):
 
 def flags(work):
     config = work / "config"
-    config.mkdir()
-    (config / "__config_site").write_text(libraries.SITE.replace("MUSL_LIBC 0", "MUSL_LIBC 1"))
-    shutil.copyfile(RUNTIMES / "libcxx/vendor/llvm/default_assertion_handler.in", config / "__assertion_handler")
+    config.mkdir(exist_ok=True)
+    site = libraries.SITE.replace("MUSL_LIBC 0", "MUSL_LIBC 1")
+    if not (config / "__config_site").exists() or (config / "__config_site").read_text() != site:
+        (config / "__config_site").write_text(site)
+    shutil.copy2(RUNTIMES / "libcxx/vendor/llvm/default_assertion_handler.in", config / "__assertion_handler")
     kernel = work / "kernel"
-    kernel.mkdir()
+    kernel.mkdir(exist_ok=True)
     for name in ("linux", "asm-generic", "aarch64-linux-gnu/asm"):
         path = Path("/usr/include") / name
         if not path.is_dir():
             raise SystemExit(f"missing {path}")
-        (kernel / path.name).symlink_to(path)
+        if not (kernel / path.name).is_symlink():
+            (kernel / path.name).symlink_to(path)
     c = [f"--target={TRIPLE}", "-nostdlibinc", "-isystem", str(work / "musl/usr/include/aarch64-linux-musl"),
          "-isystem", str(kernel)]
     cpp = [ENDLESS, "-nostdinc++", "-isystem", str(config), "-isystem", str(RUNTIMES / "libcxx/include"),
@@ -128,7 +134,7 @@ pkg_config_libdir = '{work}/drm-out/lib/pkgconfig'
 def smoke(work, env, toolchain, cross):
     """Exercise both configurations without linking or requiring the missing libc."""
     sample = work / "sample"
-    sample.mkdir()
+    sample.mkdir(exist_ok=True)
     code = "#if !defined(__aarch64__) || !defined(__linux__) || defined(__ANDROID__)\n#error wrong target\n#endif\n"
     for name in ("a.c", "b.cpp"):
         (sample / name).write_text(code)
@@ -142,20 +148,51 @@ def smoke(work, env, toolchain, cross):
     print("PASS ARM64 C and C++ static archives with CMake and Meson", flush=True)
 
 
+def static_libraries(build, out, env):
+    """Select the JIT and MSL libraries and check their dependency closure before compiling."""
+    ninja = ["ninja", "-C", build]
+
+    def inspect(*args):
+        return subprocess.check_output([*ninja, "-t", *args], env=env, text=True)
+
+    # The LLVM aggregate also links libRemarks.so, which needs a dynamic CRT.
+    # Ask for archive outputs directly, including libLLVMRemarks.a via its users.
+    llvm = ("AArch64CodeGen", "AArch64AsmParser", "AArch64Disassembler", "Passes",
+            "IRReader", "BitReader", "BitWriter", "MCJIT", "OrcJIT", "ExecutionEngine")
+    available = {line.partition(":")[0] for line in inspect("targets", "all").splitlines()}
+    targets = [f"lib/libLLVM{name}.a" for name in llvm]
+    targets += [f"lib/libclang{name}.a" for name in PARTS if f"lib/libclang{name}.a" in available]
+    targets += ["install-llvm-headers", "install-clang-headers"]
+    graph = inspect("graph", *targets)
+    shared = re.findall(r'label="([^"]+\.so(?:\.[0-9.]+)?)"', graph)
+    if shared:
+        raise RuntimeError(f"shared LLVM dependencies: {shared}")
+    archives = sorted(set(re.findall(r'label="(lib/lib(?:LLVM|clang)\w+\.a)"', graph)))
+    if not set(targets[:-2]).issubset(archives) or "lib/libclangCodeGen.a" not in archives:
+        raise RuntimeError("incomplete LLVM or Clang archive graph")
+    print(f"Checked {len(archives)} static LLVM/Clang dependencies, no shared libraries", flush=True)
+    run(*ninja, "-j3", *targets, env=env)
+    (out / "lib").mkdir(parents=True, exist_ok=True)
+    for archive in archives:
+        shutil.copyfile(build / archive, out / archive)
+
+
+
 def compiler(folder, work, env, toolchain):
     src, build, out = work / "llvm", work / "llvm-build", work / "compiler"
-    unpack(folder / LLVM[0], src, "llvm", "cmake", "third-party", "clang")
-    run("patch", "-s", "-p1", "-d", src / "clang", "-i", CLANG_PATCH)
-    engine = src / "llvm/lib/ExecutionEngine/ExecutionEngine.cpp"
-    # As in build_mxe_mesa, the static host supplies symbols for shader calls.
-    opens = "if (sys::DynamicLibrary::LoadLibraryPermanently(nullptr, ErrorStr))\n    return nullptr;"
-    text = engine.read_text()
-    if text.count(opens) != 1:
-        raise RuntimeError("unexpected LLVM ExecutionEngine")
-    engine.write_text(text.replace(opens, ""))
+    if not src.exists():
+        unpack(folder / LLVM[0], src, "llvm", "cmake", "third-party", "clang")
+        run("patch", "-s", "-p1", "-d", src / "clang", "-i", CLANG_PATCH)
+        engine = src / "llvm/lib/ExecutionEngine/ExecutionEngine.cpp"
+        # As in build_mxe_mesa, the static host supplies symbols for shader calls.
+        opens = "if (sys::DynamicLibrary::LoadLibraryPermanently(nullptr, ErrorStr))\n    return nullptr;"
+        text = engine.read_text()
+        if text.count(opens) != 1:
+            raise RuntimeError("unexpected LLVM ExecutionEngine")
+        engine.write_text(text.replace(opens, ""))
     off = ("ENABLE_ZLIB", "ENABLE_ZSTD", "ENABLE_LIBXML2", "ENABLE_LIBEDIT", "ENABLE_RTTI", "ENABLE_ASSERTIONS",
            "ENABLE_BACKTRACES", "INCLUDE_TESTS", "INCLUDE_EXAMPLES", "INCLUDE_BENCHMARKS", "INCLUDE_DOCS",
-           "BUILD_TOOLS", "BUILD_UTILS", "TOOL_LTO_BUILD")
+           "BUILD_TOOLS", "BUILD_UTILS", "TOOL_LTO_BUILD", "TOOL_REMARKS_SHLIB_BUILD")
     clang = ("BUILD_TOOLS", "INCLUDE_TESTS", "INCLUDE_DOCS", "ENABLE_ARCMT", "ENABLE_STATIC_ANALYZER",
              "PLUGIN_SUPPORT", "TOOL_LIBCLANG_BUILD", "TOOL_CLANG_SHLIB_BUILD", "TOOL_C_INDEX_TEST_BUILD")
     run("cmake", "-S", src / "llvm", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -165,9 +202,7 @@ def compiler(folder, work, env, toolchain):
         "-DCMAKE_DISABLE_FIND_PACKAGE_Backtrace=ON", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
         "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
         *(f"-DLLVM_{name}=OFF" for name in off), *(f"-DCLANG_{name}=OFF" for name in clang), env=env)
-    run("ninja", "-C", build, "-j2", "llvm-libraries", "clang-libraries", env=env)
-    run("ninja", "-C", build, "-j2", "install-llvm-libraries", "install-llvm-headers",
-        "install-clang-libraries", "install-clang-headers", env=env)
+    static_libraries(build, out, env)
     # Meson needs the target library list, but the compiler cannot link a
     # runnable target llvm-config with just the musl headers.
     config = out / "bin/llvm-config"
@@ -192,11 +227,13 @@ def build(folder, work, env, cpp, toolchain, cross, out):
     if out.exists():
         raise SystemExit(f"output already exists: {out}")
     mesa, drm = work / "mesa", work / "drm"
-    unpack(folder / MESA[0], mesa)
-    unpack(folder / DRM[0], drm)
-    for name in ("osmesa", "lavapipe"):
-        stay_apart(mesa / f"src/gallium/targets/{name}/meson.build")
-    tells_missing_code(mesa / "src/gallium/auxiliary/gallivm/lp_bld_nir.c")
+    if not drm.exists():
+        unpack(folder / DRM[0], drm)
+    if not mesa.exists():
+        unpack(folder / MESA[0], mesa)
+        for name in ("osmesa", "lavapipe"):
+            stay_apart(mesa / f"src/gallium/targets/{name}/meson.build")
+        tells_missing_code(mesa / "src/gallium/auxiliary/gallivm/lp_bld_nir.c")
     llvm = compiler(folder, work, env, toolchain)
     common = ["--wrap-mode=nodownload", f"--cross-file={cross}", "--buildtype=release", "--default-library=static"]
     env["PKG_CONFIG_PATH"] = ""
@@ -215,13 +252,15 @@ def build(folder, work, env, cpp, toolchain, cross, out):
         "src/gallium/targets/lavapipe/libvulkan_lvp.a", env=env)
     sources = [RUNTIMES / f"libcxx/src/{s}.cpp" for s in libraries.CXX]
     sources += [RUNTIMES / f"libcxxabi/src/{s}.cpp" for s in libraries.ABI]
-    objects = cxx_library(CLANG + "++", cpp, sources, 2, work)
+    # The archive helper expects new scratch directories each time.
+    scratch = Path(tempfile.mkdtemp(prefix="archive-", dir=work))
+    objects = cxx_library(CLANG + "++", cpp, sources, 2, scratch)
     archives = [*sorted(dest.rglob("*.a")), work / "drm-out/lib/libdrm.a", *sorted(llvm.glob("lib/libLLVM*.a"))]
-    result = work / "result"
+    result = scratch / "result"
     result.mkdir()
     lines = [f"CREATE {result}/libmesa.a", *(f"ADDMOD {o}" for o in objects), *(f"ADDLIB {a}" for a in archives), "SAVE", "END"]
     run("ar", "-M", input="\n".join(lines) + "\n", text=True)
-    whole(result, work)
+    whole(result, scratch)
     for name in ("vulkan", "vk_video", "llvm", "llvm-c", "clang-c", "clang"):
         src = mesa if name in ("vulkan", "vk_video") else llvm
         shutil.copytree(src / "include" / name, result / "include" / name)
@@ -249,12 +288,18 @@ def main():
         raise SystemExit("\n".join(problems))
     os.environ.update(CMAKE_BUILD_PARALLEL_LEVEL="2", ANYOS_PREBUILT="0", ANYOS_AXE_OFFLINE="1",
                       CARGO_NET_OFFLINE="true", PIP_NO_INDEX="1")
-    with tempfile.TemporaryDirectory() as tmp:
+    if args.output:
+        stage = args.output.resolve().with_name(args.output.name + ".work")
+        stage.mkdir(parents=True, exist_ok=True)
+        print("Keeping intermediate files in", stage, flush=True)
+    with nullcontext(stage) if args.output else tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         env = host_tools(folder, work)
         c, cpp = flags(work)
         toolchain, cross = configure(work, c, cpp)
-        smoke(work, env, toolchain, cross)
+        if not (work / "smoke.ok").exists():
+            smoke(work, env, toolchain, cross)
+            (work / "smoke.ok").touch()
         if problems:
             raise SystemExit("\n".join(problems))
         run("dpkg-deb", "-x", folder / MUSL[0], work / "musl")
