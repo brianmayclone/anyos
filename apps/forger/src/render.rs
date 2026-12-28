@@ -101,6 +101,8 @@ mod skin;
 mod flesh;
 #[path = "render/beasts.rs"]
 mod beasts;
+#[path = "render/dents.rs"]
+mod dents;
 #[path = "render/wildlife.rs"]
 mod wildlife;
 #[path = "render/spray.rs"]
@@ -904,6 +906,7 @@ impl Renderer {
         // ── Day/Night cycle ──────────────────────────────────────────
         let day_progress = day_phase(now);
         let mut sun = compute_sun_state(day_progress);
+        self.movers.sun = sun.dir;
         overcast(&mut sun, &self.weather);
         shroud(&mut sun, self.mist);
         if self.under {

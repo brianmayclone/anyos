@@ -524,6 +524,10 @@ its share at every corner, and noise draws the border. `forger_visuals` checks
 that both sides see the same share and that no floor, ceiling or wall of a cave
 looks out of a slope. The processor renderer still shows straight borders.
 
+`--showcase --prints` walks through snow and looks back at the own prints. They
+are dents in the shade of their rim, left and right in turn. `forger_life` checks
+who leaves them where and how long they stay.
+
 `--showcase --litter` throws tools and small blocks on the ground. They have to
 lie on a side, tools on their broad one, and `forger_physics` checks the same on
 level ground and on a slope.

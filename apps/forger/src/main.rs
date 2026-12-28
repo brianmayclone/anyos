@@ -55,6 +55,7 @@ mod math;
 mod mesh;
 mod noise;
 mod physics;
+mod prints;
 mod relief;
 mod rest;
 mod slumber;
@@ -739,6 +740,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--journey") {
                 s.demo = Some(demo::line::journey(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--prints") {
+                s.demo = Some(demo::prints::prints(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--litter") {
                 s.demo = Some(demo::litter::litter(s));

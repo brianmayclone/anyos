@@ -372,6 +372,8 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.machines.lifts, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
     let wind = s.sim.weather.wind().map(|v| v * 1.3);
     s.renderer.movers.wind = s.sim.weather.wind();
+    let falls = matches!(s.sim.weather.kind, crate::weather::Kind::Rain | crate::weather::Kind::Storm);
+    s.renderer.movers.sky = crate::prints::Sky { white: s.sim.weather.snow > 0.3, falls };
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
     show_fires(s, [x, y, z], wind, now);

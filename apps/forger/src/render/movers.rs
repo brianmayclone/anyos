@@ -45,7 +45,11 @@ pub struct Movers {
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
-    tracks: super::wildlife::Tracks,
+    tracks: crate::prints::Tracks,
+    then: u32,
+    /// Direction to the sun, and what the sky does to prints.
+    pub sun: V3,
+    pub sky: crate::prints::Sky,
 }
 
 /// A tile of the atlas, or a part of it, in the order u0, v0, u1, v1.
@@ -160,9 +164,11 @@ impl Movers {
         self.gear(&tackle, angling, rods);
         self.tackle = tackle;
         let mut tracks = core::mem::take(&mut self.tracks);
-        tracks.step(world, creatures, now);
+        let dt = now.wrapping_sub(self.then).min(250) as f32 * 0.001;
+        self.then = now;
+        tracks.step(world, creatures, &hands, self.sky, dt);
         self.prints(&tracks.prints);
-        self.prints(&super::wildlife::trail(world, &life.trail));
+        self.prints(&crate::prints::trail(world, &life.trail));
         self.tracks = tracks;
         self.archers(archery, life, bowmen);
         self.machines(world, lifts, now);

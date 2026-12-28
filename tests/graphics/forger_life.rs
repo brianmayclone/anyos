@@ -13,6 +13,8 @@ mod noise;
 mod physics;
 #[path = "../../apps/forger/src/land.rs"]
 mod land;
+#[path = "../../apps/forger/src/prints.rs"]
+mod prints;
 #[path = "../../apps/forger/src/relief.rs"]
 mod relief;
 #[path = "../../apps/forger/src/world.rs"]
@@ -686,4 +688,44 @@ fn a_helper_opens_the_gate_and_shuts_it_behind_its_back() {
         assert_eq!((opened, shut), (1, 1));
         assert!(life::latch::shut(&w, [5, 151, 0]));
     }
+}
+
+/// Whoever walks leaves prints in soft ground, left and right in turn, none on
+/// stone. Grass gets up soon, snow keeps them until it snows again.
+#[test]
+fn walkers_leave_prints_in_soft_ground() {
+    use prints::{Shape, Sky, Tracks, LASTS};
+    let walk = |ground: block::Id| {
+        let mut w = World::new(5);
+        w.ensure_chunks_around(0, 0, 1);
+        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+            w.set_block(x, 190, z, ground);
+        }
+        let mut t = Tracks::default();
+        for i in 0..100 {
+            t.step(&w, &[], &[(7, [0.5, 191.0, 6.0 - i as f32 * 0.1], [0.0, 0.0, -1.0])], Sky::default(), 0.02);
+        }
+        (w, t)
+    };
+    assert!(walk(block::STONE).1.prints.is_empty());
+    let (w, mut snow) = walk(block::SNOW);
+    assert!((11..=14).contains(&snow.prints.len()), "{:?}", snow.prints.iter().map(|p| p.at).collect::<Vec<_>>());
+    let count = snow.prints.len();
+    for p in snow.prints.windows(2) {
+        assert!((p[0].at[0] - 0.5) * (p[1].at[0] - 0.5) < 0.0, "left and right in turn");
+        assert!(p[0].at[2] > p[1].at[2] && p[0].shape == Shape::Boot);
+        assert!((p[0].at[1] - 191.0).abs() < 0.01 && p[0].turn.0[1][1] > 0.99);
+    }
+    let count = snow.prints.len();
+    // The walker stands still now.
+    let here = [(7, [0.5, 191.0, -3.9], [0.0, 0.0, -1.0])];
+    let mut pass = |t: &mut Tracks, w: &World, sky: Sky, seconds: f32| {
+        (0..100).for_each(|_| t.step(w, &[], &here, sky, seconds * 0.01));
+        t.prints.len()
+    };
+    assert_eq!(pass(&mut snow, &w, Sky::default(), LASTS * 2.0), count);
+    assert_eq!(pass(&mut snow, &w, Sky { white: true, falls: true }, LASTS * 1.3), 0);
+    let (w, mut grass) = walk(block::GRASS);
+    assert_eq!(grass.prints.len(), count);
+    assert_eq!(pass(&mut grass, &w, Sky::default(), LASTS * 0.3), 0);
 }
