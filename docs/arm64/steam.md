@@ -381,17 +381,21 @@ views are certain, one to write and one to execute. One view with both is
 not. The memory belongs to one process, without a name and not inherited.
 The adapter for WXE makes these calls, in this order:
 
-1. `CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE,
-   0, size, NULL)`. The pages must only take memory once they are used.
+1. `CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE |
+   SEC_RESERVE, 0, size, NULL)`. Without `SEC_RESERVE`, WXE would take all
+   of the memory at once in each process.
    The first piece has 16 MiB, each later one twice as much, up to 128 MiB.
 2. `VirtualAlloc(NULL, 128 MiB + size, MEM_RESERVE, PAGE_NOACCESS)` and
    `VirtualFree(place, 0, MEM_RELEASE)` to find a free range. If another
-   thread takes it before the next step, all starts again.
+   thread takes it before the next step, all starts again, at most 16
+   times. After that the process ends with a message about code memory.
 3. `MapViewOfFileEx(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, size,
    place)` for the code.
 4. `MapViewOfFileEx(section, FILE_MAP_WRITE, 0, 0, size, place + 128 MiB)`
    to write it. The distance is part of the generated code.
 5. `CloseHandle(section)`. The views keep the memory.
+   `VirtualAlloc(MEM_COMMIT)` in this view adds 1 MiB at a time, before
+   code is written there. The other view shows the same pages.
 6. `VirtualProtect(last page of the view to write, 4096, PAGE_NOACCESS)`.
 7. After each change `FlushInstructionCache` for the address of the code.
 8. `UnmapViewOfFile` for both views, once no thread runs in there.
