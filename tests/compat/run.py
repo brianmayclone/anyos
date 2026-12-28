@@ -283,7 +283,10 @@ class Guest:
 
     def key(self, key):
         self.send("sendkey " + key + " 50")
-        time.sleep(self.delay)
+        # QEMU presses and releases one after the other, 50 ms each. If more keys
+        # come than that, they wait, and with 1024 steps waiting it drops some:
+        # after enough capital letters, Shift stays pressed.
+        time.sleep(self.delay * (key.count("-") + 1))
 
     def enter(self, text):
         self.text(text)
