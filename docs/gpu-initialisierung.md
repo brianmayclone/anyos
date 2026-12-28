@@ -270,7 +270,7 @@ python3 tests/drivers/module_boot.py --module build/nouveau/nouveau.mod \
 
 | Geprüft | Offen |
 |---|---|
-| Bauen, Laden und Entladen in einer VM ohne NVIDIA-Karte | Alles auf einer Karte: Start der Firmware, Speicher, Kopien, Bild, 3D |
+| Bauen, Laden und Entladen in einer VM ohne NVIDIA-Karte, Aufgeben bei nachgebildeten Karten, die nicht antworten | Alles auf einer Karte: Start der Firmware, Speicher, Kopien, Bild, 3D |
 
 Beim Start kopiert der Treiber 4 MiB in den Speicher der Karte und zurück und vergleicht jedes
 Wort (`copy engine:` im Protokoll). [`nouveau_client.c`](../tests/drivers/nouveau_client.c)
@@ -279,8 +279,9 @@ macht dasselbe aus einem Programm. Die Firmware holt
 
 - **GTX 10 bleibt beim Starttakt.** nouveau hat für sie keine Taktsteuerung, sie ist deshalb langsam.
   Ab Turing regelt die Firmware der Karte den Takt.
-- Das Modul liegt in keinem Abbild. Ihm fehlen der Lauf auf einer Karte und die Klärung der
-  [Lizenzen](../third_party/ORIGINS.md#linux-graphics-drivers).
+- **Ab 0.6 liegt das Modul ausgeschaltet im System**, ohne Firmware. Nichts lädt es und das Startmenü
+  bietet es nicht an, denn es lief noch auf keiner Karte. Bei 53 Kopfdateien ist die
+  [Lizenz](../third_party/ORIGINS.md#linux-graphics-drivers) offen, der Projektinhaber hat dem zugestimmt.
 
 #### AMD-Treiber als Modul
 

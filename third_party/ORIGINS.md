@@ -53,7 +53,13 @@ an image without the driver and its firmware.
 For `nouveau`, `drivers/gpu/nvidia/linux` holds what FreeBSD's layer lacks. Its headers
 have the names of those in Linux, but were written for anyOS and contain nothing of them.
 54 headers of nouveau itself name no licence, while the files that use them are under the MIT
-licence. This is open, so the module is not part of any image. Its firmware is only fetched
+licence. This looks like an oversight, but is open for 53 of them: Linux's rules put a file
+without a notice under the licence of the whole, GPL-2.0. The one exception, `rpc_global_enums.h`, comes from
+NVIDIA's open kernel modules, which are under the MIT licence. The project owner decided on
+28 December 2026 to include the module in releases with this point open, switched off. Nothing loads it
+and the start menu does not offer it, as it has not run on a real card yet. An image without
+`nouveau.mod` in `ANYOS_DRIVER_MODULES` does not have it. The notices of all files are in
+`nouveau.licences.txt` beside it. Its firmware is not part of any image and only fetched
 for tests, by [`tests/lab/nvidia_firmware.py`](../tests/lab/nvidia_firmware.py): unchanged from
 linux-firmware 20250917, with `LICENCE.nvidia` beside it.
 
