@@ -67,6 +67,32 @@ static void enumerate(UINT32 count, UINT32 courier) {
     CHECK(EnumFontFamiliesW(dc, named.lfFaceName, inspect, (LPARAM)&state) == 7 && state.seen == (1u << courier));
     CHECK(DeleteDC(dc));
 }
+// Compare all BMP ranges with the physical DirectWrite face, including gaps.
+static void coverage(HDC dc, IDWriteFontFace *face) {
+    static DWORD storage[4 + 0x8000 + 1];
+    GLYPHSET *set = (GLYPHSET *)storage;
+    DWORD size = GetFontUnicodeRanges(dc, NULL);
+    CHECK(size >= 16 && size <= sizeof storage - 4 && !(size % 4));
+    storage[size / 4] = 0x12345678;
+    CHECK(GetFontUnicodeRanges(dc, set) == size && storage[size / 4] == 0x12345678);
+    CHECK(set->cbThis == size && set->cRanges == (size - 16) / 4);
+    unsigned total = 0, index = 0, end = 0;
+    for (unsigned base = 0; base < 0x10000; base += 256) {
+        UINT32 chars[256];
+        UINT16 ids[256];
+        for (unsigned j = 0; j < 256; ++j) chars[j] = base + j;
+        CHECK(!IDWriteFontFace_GetGlyphIndices(face, chars, 256, ids));
+        for (unsigned j = 0; j < 256; ++j) {
+            if (index < set->cRanges && set->ranges[index].wcLow == chars[j]) {
+                CHECK(chars[j] >= end && set->ranges[index].cGlyphs);
+                end = chars[j] + set->ranges[index++].cGlyphs;
+            }
+            CHECK((chars[j] < end) == (ids[j] != 0));
+            total += ids[j] != 0;
+        }
+    }
+    CHECK(index == set->cRanges && end <= 0x10000 && total == set->cGlyphsSupported);
+}
 // The name in LOGFONT is a logical family. GDI must return the file and
 // glyph numbers of the physical face selected for that family.
 static void selected_face(LOGFONTW *lf, IDWriteFontFace *expected, UINT16 em) {
@@ -75,6 +101,7 @@ static void selected_face(LOGFONTW *lf, IDWriteFontFace *expected, UINT16 em) {
     HFONT font = CreateFontIndirectW(lf);
     HGDIOBJ old = SelectObject(dc, font);
     CHECK(dc && font && old);
+    coverage(dc, expected);
     unsigned char head[3] = {0, 0, 0xaa};
     CHECK(GetFontData(dc, 0x64616568, 18, head, 2) == 2 && head[2] == 0xaa);
     CHECK((head[0] << 8 | head[1]) == em);

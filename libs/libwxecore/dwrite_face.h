@@ -76,22 +76,36 @@ __declspec(dllexport) unsigned GetGlyphIndicesW(Handle dc, const uint16_t *text,
     }
     return count;
 }
+// A WCRANGE covers consecutive BMP characters, even across glyph ID gaps.
+// Keep the compiled face on its sparse map. For a file face use the same
+// cmap lookup as GetGlyphIndicesW, including missing-glyph handling.
+static unsigned gdi_bmp_range(const DwSfnt *file, unsigned *cursor, unsigned *low) {
+    unsigned i = *cursor;
+    if (file) {
+        while (i < 0x10000 && !sf_glyph_index(file, i)) ++i;
+        *low = i;
+        while (i < 0x10000 && i - *low < 0xffff && sf_glyph_index(file, i)) ++i;
+        *cursor = i;
+        return i - *low;
+    }
+    const unsigned count = sizeof dw_map / sizeof *dw_map;
+    if (i == count || dw_map[i].first > 0xffff) return 0;
+    *low = dw_map[i].first;
+    unsigned last = dw_map[i++].last;
+    while (i < count && dw_map[i].first == last + 1) last = dw_map[i++].last;
+    *cursor = i;
+    return (last > 0xffff ? 0xffff : last) - *low + 1;
+}
 // GLYPHSET: four numbers, then the first character and length of every range.
 __declspec(dllexport) unsigned GetFontUnicodeRanges(Handle dc, unsigned *out) {
-    unsigned n = 0, total = 0, low = 0, high = 0;
-    uint16_t *ranges = (uint16_t *)(out ? out + 4 : 0);
     if (!GetCurrentObject(dc, 6)) return 0;
-    for (unsigned i = 0; i <= sizeof dw_map / sizeof *dw_map; ++i) {
-        const DwGlyphRange *r = i < sizeof dw_map / sizeof *dw_map ? dw_map + i : 0;
-        if (r && r->first > 0xffff) continue;
-        unsigned last = r && r->last > 0xffff ? 0xffff : r ? r->last : 0;
-        if (r && high && r->first == high + 1) { high = last; continue; }
-        if (high) {
-            if (out) ranges[2 * n] = (uint16_t)low, ranges[2 * n + 1] = (uint16_t)(high - low + 1);
-            total += high - low + 1;
-            ++n;
-        }
-        if (r) low = r->first, high = last;
+    const DwSfnt *file = dw_sfnt(gdi_file_face(dc));
+    unsigned n = 0, total = 0, cursor = 0, low, length;
+    uint16_t *ranges = (uint16_t *)(out ? out + 4 : 0);
+    while ((length = gdi_bmp_range(file, &cursor, &low))) {
+        if (out) ranges[2 * n] = (uint16_t)low, ranges[2 * n + 1] = (uint16_t)length;
+        total += length;
+        ++n;
     }
     unsigned bytes = 16 + 4 * n;
     if (out) out[0] = bytes, out[1] = 0, out[2] = total, out[3] = n;
