@@ -1,7 +1,7 @@
 //! Compares two lists of lines and pairs the lines that belong together.
 //! Works on text alone, without files and windows.
 
-use anyos_std::{String, Vec};
+use alloc::{string::String, vec::Vec};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum DiffKind {
@@ -29,137 +29,90 @@ pub(crate) enum EditOp {
     Delete(usize),
 }
 
+/// Most differences that are searched at once. The way back needs memory for the
+/// square of this number: 16 MB.
+const MOST_STEPS: usize = 2048;
+/// Longest block of lines that is paired at once. The time grows with its square.
+const MOST_PAIRED: usize = 400;
+
+/// The shortest list of steps from `left` to `right` (Myers). Files with more than
+/// `MOST_STEPS` differences are compared in pieces: still correct, but not always
+/// the shortest list.
 pub(crate) fn compute_edit_script(left: &[String], right: &[String]) -> Vec<EditOp> {
-    let n = left.len();
-    let m = right.len();
-
-    if n == 0 && m == 0 {
-        return Vec::new();
+    let mut ops = Vec::new();
+    let (mut x, mut y) = (0, 0);
+    while x < left.len() || y < right.len() {
+        let (dx, dy) = search_piece(&left[x..], &right[y..], (x, y), &mut ops);
+        x += dx;
+        y += dy;
     }
-    if n == 0 {
-        let mut ops = Vec::new();
-        for j in 0..m {
-            ops.push(EditOp::Insert(j));
-        }
-        return ops;
-    }
-    if m == 0 {
-        let mut ops = Vec::new();
-        for i in 0..n {
-            ops.push(EditOp::Delete(i));
-        }
-        return ops;
-    }
+    ops
+}
 
-    let max_d = n + m;
-    let v_size = 2 * max_d + 1;
-    let offset = max_d as isize;
+/// Adds the steps up to the end, or up to the farthest point that
+/// `MOST_STEPS` differences reach. Returns that point.
+fn search_piece(left: &[String], right: &[String], start: (usize, usize), ops: &mut Vec<EditOp>) -> (usize, usize) {
+    let (n, m) = (left.len(), right.len());
+    let most = (n + m).min(MOST_STEPS);
+    let offset = most as isize + 1;
+    // The farthest x on every diagonal k = x - y
+    let mut v: Vec<u32> = Vec::new();
+    v.resize(2 * most + 3, 0);
+    // Before step d only the diagonals -d..=d matter.
+    let mut trace: Vec<Vec<u32>> = Vec::new();
+    let mut end = (0, 0);
 
-    let mut v: Vec<usize> = Vec::new();
-    v.resize(v_size, 0);
-
-    let mut trace: Vec<Vec<usize>> = Vec::new();
-
-    let mut found = false;
-    for d in 0..=max_d {
-        let v_snap = v.clone();
-
-        let k_min = -(d as isize);
-        let k_max = d as isize;
-        let mut k = k_min;
-        while k <= k_max {
+    'steps: for d in 0..=most as isize {
+        trace.push(v[(offset - d) as usize..=(offset + d) as usize].to_vec());
+        end = (0, 0);
+        for k in (-d..=d).step_by(2) {
             let ki = (k + offset) as usize;
-
-            let mut x = if k == k_min || (k != k_max && v[ki - 1] < v[ki + 1]) {
-                v[ki + 1]
-            } else {
-                v[ki - 1] + 1
-            };
-
+            let mut x = if k == -d || (k != d && v[ki - 1] < v[ki + 1]) { v[ki + 1] } else { v[ki - 1] + 1 } as usize;
             let mut y = (x as isize - k) as usize;
-
             while x < n && y < m && left[x] == right[y] {
                 x += 1;
                 y += 1;
             }
-
-            v[ki] = x;
-
-            if x >= n && y >= m {
-                found = true;
-                break;
+            v[ki] = x as u32;
+            if x <= n && y <= m && x + y >= end.0 + end.1 {
+                end = (x, y);
             }
-
-            k += 2;
-        }
-        trace.push(v_snap);
-        if found {
-            break;
+            if x >= n && y >= m {
+                break 'steps;
+            }
         }
     }
-
-    backtrack(&trace, n, m, offset)
+    backtrack(&trace, end, start, ops);
+    end
 }
 
-fn backtrack(trace: &[Vec<usize>], n: usize, m: usize, offset: isize) -> Vec<EditOp> {
-    let mut ops: Vec<EditOp> = Vec::new();
-    let mut x = n;
-    let mut y = m;
-
-    let d_count = trace.len();
-    let mut d = d_count;
-    while d > 0 {
-        d -= 1;
-
-        if d == 0 {
-            // At d=0 the entire remaining path is a diagonal snake from (0,0)
-            // to (x,y).  There is no insert/delete step.  We must NOT compute
-            // prev_k/prev_x/prev_y the normal way because prev_y can wrap
-            // around to usize::MAX (unsigned overflow of 0 - 1).
-            let mut cx = x;
-            let mut cy = y;
-            while cx > 0 && cy > 0 {
-                cx -= 1;
-                cy -= 1;
-                ops.push(EditOp::Equal(cx, cy));
-            }
-            break;
-        }
-
-        let v = &trace[d];
+/// Follows the search back from `end` and adds the steps in reading order.
+fn backtrack(trace: &[Vec<u32>], end: (usize, usize), start: (usize, usize), ops: &mut Vec<EditOp>) {
+    let first = ops.len();
+    let (mut x, mut y) = end;
+    for d in (0..trace.len() as isize).rev() {
         let k = x as isize - y as isize;
-
-        let prev_k = if k == -(d as isize)
-            || (k != d as isize && v[(k - 1 + offset) as usize] < v[(k + 1 + offset) as usize])
-        {
-            k + 1
+        let at = |k: isize| trace[d as usize][(k + d) as usize];
+        // The first step is only a run of equal lines from the start.
+        let (before, down) = if d == 0 {
+            ((0, 0), false)
         } else {
-            k - 1
+            let down = k == -d || (k != d && at(k - 1) < at(k + 1));
+            let k = if down { k + 1 } else { k - 1 };
+            let x = at(k) as usize;
+            ((x, (x as isize - k) as usize), down)
         };
-
-        let prev_x = v[(prev_k + offset) as usize];
-        let prev_y = (prev_x as isize - prev_k) as usize;
-
-        let mut cx = x;
-        let mut cy = y;
-        while cx > prev_x && cy > prev_y {
-            cx -= 1;
-            cy -= 1;
-            ops.push(EditOp::Equal(cx, cy));
+        while x > before.0 && y > before.1 {
+            x -= 1;
+            y -= 1;
+            ops.push(EditOp::Equal(start.0 + x, start.1 + y));
         }
-
-        if prev_k == k - 1 {
-            ops.push(EditOp::Delete(prev_x));
-        } else {
-            ops.push(EditOp::Insert(prev_y));
+        if d > 0 {
+            ops.push(if down { EditOp::Insert(start.1 + before.1) } else { EditOp::Delete(start.0 + before.0) });
         }
-
-        x = prev_x;
-        y = prev_y;
+        (x, y) = before;
     }
-
-    ops.reverse();
-    ops
+    ops[first..].reverse();
 }
 
 /// Compute similarity between two lines as a percentage (0..100).
@@ -366,7 +319,13 @@ pub(crate) fn build_diff_lines(ops: &[EditOp], left: &[String], right: &[String]
                         _ => break,
                     }
                 }
-                match_block(&deletes, &inserts, left, right, &mut result);
+                let pieces = deletes.len().max(inserts.len()).div_ceil(MOST_PAIRED);
+                let part = |list: &[usize], i: usize| list.len() * i / pieces;
+                for i in 0..pieces {
+                    let deletes = &deletes[part(&deletes, i)..part(&deletes, i + 1)];
+                    let inserts = &inserts[part(&inserts, i)..part(&inserts, i + 1)];
+                    match_block(deletes, inserts, left, right, &mut result);
+                }
             }
         }
     }
