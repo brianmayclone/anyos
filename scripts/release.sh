@@ -29,17 +29,9 @@ if [[ ${1:-} == --inside ]]; then
     cmake -S . -B build -G Ninja -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf" \
         -DANYOS_ISO_LXE_BASE=OFF -DANYOS_AXE_RUNTIME=OFF -DANYOS_KUNIT=OFF -DANYOS_DRIVER_MODULES="" \
         -DANYOS_DRIVER_ASSISTANCE=ON -DANYOS_VISIT_DRIVERS=OFF -DANYOS_IMAGE_SIZE_MIB=4096
-    # These change what a graphics driver does. Only test images have them.
-    if compgen -G 'sysroot/System/etc/linuxkpi-*' >/dev/null; then
-        echo "Settings for test images are in sysroot/System/etc" >&2
-        exit 1
-    fi
     cmake --build build --parallel "${ANYOS_JOBS:-8}" --target iso
     python3 scripts/check_built.py build
-    if grep -aq 'starts by itself in a test image' build/bootx64.efi; then
-        echo "The boot loader is made for a test image" >&2
-        exit 1
-    fi
+    scripts/no_test_parts.sh build
     # A missing tool only makes CMake leave a part out. Releases need them all.
     python3 scripts/pack_update.py --check build/sysroot
     for part in share/wxe/{d3d9,d3d11,d3d12,opengl32,wxe_gallium_wgl}.dll share/licenses/mesa/opengl.rst \

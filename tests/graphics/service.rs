@@ -21,11 +21,12 @@ thread_local! {
 }
 mod arch {
     pub mod hal {
-        /// Fifty times as fast as in anyOS, so that waiting ends soon.
+        /// Milliseconds, and those that `patience_ends` has skipped.
         pub fn timer_frequency_hz() -> u64 { 1000 }
         pub fn timer_current_ticks() -> u32 {
             static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-            (START.get_or_init(std::time::Instant::now).elapsed().as_micros() / 20) as u32
+            START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32
+                + crate::SKIPPED.load(std::sync::atomic::Ordering::Relaxed)
         }
     }
 }
@@ -87,8 +88,11 @@ mod task {
             true
         }
         pub fn user_retirement_requested() -> bool { false }
-        pub fn prepare_to_block_until(_: u32) {}
-        pub fn arm_signal_sleep(_: Option<u32>) -> bool { false }
+        pub fn prepare_to_block_until(_: u32) { crate::WAITING.lock().unwrap().push(crate::SPACE.get()); }
+        pub fn arm_signal_sleep(until: Option<u32>) -> bool {
+            if until.is_some() { crate::WAITING.lock().unwrap().push(crate::SPACE.get()); }
+            false
+        }
         pub fn schedule() { std::thread::sleep(std::time::Duration::from_micros(200)); }
     }
 }
@@ -97,6 +101,30 @@ const BOSS: u64 = 1;
 /// Processes that the broker has ended, in this order.
 static KILLED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 static EVENTS: std::sync::Mutex<Vec<(u32, [u32; 5])>> = std::sync::Mutex::new(Vec::new());
+
+/// Processes that went to sleep in the broker since the list was last cleared.
+static WAITING: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+static SKIPPED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Return as soon as the process sleeps in the broker. A sleeping one looks
+/// again and again, so it enters itself once more after the list is cleared.
+fn until_it_waits(space: u64) {
+    WAITING.lock().unwrap().clear();
+    let since = std::time::Instant::now();
+    while !WAITING.lock().unwrap().contains(&space) {
+        assert!(since.elapsed() < Duration::from_secs(30), "{space} does not wait");
+        thread::sleep(Duration::from_micros(100));
+    }
+}
+/// Run `f` as the process `space` until it waits, and let its patience end.
+fn patience_ends<T: Send + 'static>(space: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    end_patience(space, process(space, f))
+}
+fn end_patience<T>(space: u64, waits: thread::JoinHandle<T>) -> T {
+    until_it_waits(space);
+    SKIPPED.fetch_add(6000, std::sync::atomic::Ordering::Relaxed);
+    waits.join().unwrap()
+}
 
 /// Run `f` as the process `space`. It ends afterwards, like a program does.
 fn process<T: Send + 'static>(space: u64, f: impl FnOnce() -> T + Send + 'static) -> thread::JoinHandle<T> {
@@ -195,7 +223,7 @@ fn nobody_else_can_answer() {
     assert_eq!(*KILLED.lock().unwrap(), [10]);
     assert!(!as_process(10, || service::answer(id(&job), true, None)));
     assert!(as_process(10, service::next).is_none() && !as_process(10, service::is_worker));
-    assert!(!waits.join().unwrap());
+    assert!(!end_patience(100, waits));
     service::release(10);
     service::release(100);
 }
@@ -213,12 +241,12 @@ fn a_silent_worker_is_ended() {
     let job = as_process(10, service::next).unwrap();
     assert!(as_process(10, || service::answer(id(&job), false, None)));
     assert!(!refused.join().unwrap() && KILLED.lock().unwrap().is_empty());
-    assert!(!as_process(100, || service::control(instance, &[190])));
+    assert!(!patience_ends(100, move || service::control(instance, &[190])));
     assert_eq!(*KILLED.lock().unwrap(), [10]);
     // Nobody waits for it a second time.
     let since = std::time::Instant::now();
     assert!(!as_process(100, || service::control(instance, &[190])));
-    assert!(since.elapsed() < Duration::from_millis(50));
+    assert!(since.elapsed() < Duration::from_secs(3));
     service::release(10);
     service::release(100);
 }
@@ -240,7 +268,7 @@ fn a_lost_worker_only_hits_its_program() {
     let since = std::time::Instant::now();
     service::release(10);
     assert!(!waits.join().unwrap());
-    assert!(since.elapsed() < Duration::from_millis(90), "told at once, not after the timeout");
+    assert!(since.elapsed() < Duration::from_secs(3), "told at once, not after the timeout");
     assert!(!as_process(100, || service::control(a, &[190])));
     assert!(as_process(101, || service::control(b, &[190])));
 
@@ -258,7 +286,7 @@ fn a_lost_worker_only_hits_its_program() {
 fn limits_and_a_lost_service() {
     let _turn = turn();
     // Nobody takes the job: the program gets an answer after its patience.
-    assert!(as_process(100, service::open).is_none());
+    assert!(patience_ends(100, service::open).is_none());
     assert!(!as_process(BOSS, service::join), "the service does not work itself");
     for space in 10..14 {
         assert!(as_process(space, service::join));
@@ -268,7 +296,7 @@ fn limits_and_a_lost_service() {
     assert!(!as_process(200, || service::register([0; 256])), "one service");
     // The late job is gone, so this worker waits until the service ends.
     let waits = process(10, service::next);
-    thread::sleep(Duration::from_millis(5));
+    until_it_waits(10);
     service::release(BOSS);
     assert!(waits.join().unwrap().is_none());
     assert!(service::caps().is_none());
@@ -417,7 +445,7 @@ fn a_program_far_ahead_waits_for_its_worker() {
         assert!(as_process(100, || service::fence(a, 0, n)));
     }
     let waits = process(100, move || service::commands(a, vec![1; 64]));
-    thread::sleep(Duration::from_millis(10));
+    until_it_waits(100);
     assert!(!waits.is_finished());
     for _ in 0..64 {
         assert_eq!(op(&as_process(10, service::next).unwrap()), 7);
@@ -430,7 +458,7 @@ fn a_program_far_ahead_waits_for_its_worker() {
     for _ in 0..16 {
         assert!(as_process(100, || service::commands(a, vec![1; 65536])));
     }
-    assert!(!as_process(100, || service::commands(a, vec![1; 4])));
+    assert!(!patience_ends(100, move || service::commands(a, vec![1; 4])));
     assert_eq!(*KILLED.lock().unwrap(), [10]);
     assert_eq!(page(64), 1);
     service::release(10);
