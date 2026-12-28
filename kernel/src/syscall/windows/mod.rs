@@ -454,7 +454,6 @@ static REMAINS: Spinlock<Vec<Remains>> = Spinlock::new(Vec::new());
 
 impl Remains {
     fn can_wait(&self) -> bool {
-        #[cfg(target_arch = "x86_64")]
         if debugger::owns(self.pd)
             || self.process.as_ref().is_some_and(|p| !p.views.is_empty() || p.handles.has_sections())
         {
@@ -469,7 +468,6 @@ impl Remains {
         let names = self.process.as_ref().map_or(Vec::new(), |process| sharing::names_to_delete(&process.open_files));
         drop(self.process);
         delete_names(names);
-        #[cfg(target_arch = "x86_64")]
         debugger::owner_ended(self.pd);
     }
 }
@@ -482,7 +480,6 @@ fn delete_names(names: Vec<String>) {
 
 /// The last thread of a program closes its files here while it still runs, so
 /// that whoever waits for the program finds them closed.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn close_files(pd: u64) {
     let (files, views, sections) = {
         let mut table = WXE_PROCESSES.lock();
@@ -497,7 +494,6 @@ pub(crate) fn close_files(pd: u64) {
 }
 
 /// A thread of a program ends itself.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn thread_ends(pd: u64, code: u32) {
     handles::record_thread(pd, code);
 }

@@ -18,6 +18,10 @@ pub(super) fn library_unloaded(_base: u64) {}
 pub(super) fn thread_ends(_code: u32) {}
 pub(super) fn output(_text: u64, _units: usize, _wide: bool) {}
 pub(super) fn process_ended(_pd: u64) {}
+pub(super) fn owner_ended(_pd: u64) {}
+pub(super) fn owns(_pd: u64) -> bool {
+    false
+}
 
 pub(super) fn service(_op: u64, _first: u64, _second: u64, _third: u64) -> u64 {
     super::write_user_u32(super::last_error_address(), 50); // ERROR_NOT_SUPPORTED
