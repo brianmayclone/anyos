@@ -5,6 +5,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ## Next version
 
 - **Windows programs made with Qt 6**, such as the password manager KeePassXC: text no longer appears as empty boxes, the main window is no longer empty, and they can save.
+- **Audacity 4 for Windows starts.** You can create sound, play it, save a project and export it.
 - **Windows programs that still had files open when they ended could block the whole system.** Nothing could be read or written until a restart. This also was why the main window of Microsoft Teams stopped answering after its sign-in window was closed.
 - **Windows programs that sleep without an end no longer keep a processor busy.**
 - **Windows programs can record from the microphone.** anyOS asks first and names the program. Until you allow it, and after you refuse, the program only gets silence. OBS Studio for Windows recorded a test tone this way.
