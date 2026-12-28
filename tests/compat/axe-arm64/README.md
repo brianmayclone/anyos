@@ -133,3 +133,23 @@ The two-thread test verifies 64 output values per pipeline. The larger
 test checks AIR, MSL, rendering, buffer sharing, texture formats and
 CoreVideo. It intentionally submits a malformed shader and checks the
 compiler diagnostics. A successful run ends with `159 checks, 0 failures`.
+
+## CAMetalLayer window
+
+The same `--metal` examples build includes `metal-layer-arm64`. It presents
+a 480×300 BGRA drawable through an AppKit view. A vertex shader covers
+the viewport and a fragment shader draws a ringed planet and a moon.
+The application checks the presented IOSurface, keeps the window visible
+for eight seconds and closes it. Run the separate display test on the
+same prepared image to check the compositor and save the desktop.
+
+```sh
+python3 -B tests/compat/mxe_native_arm64.py --metal-window --kernel "$KERNEL" \
+  --image build/arm64/mxe-metal.img --log build/arm64/orbit.serial \
+  --screenshot build/arm64/orbit.png
+```
+
+The test locates the moon in a QEMU screen capture and compares 36,424
+foreground pixels with the expected colours. It allows up to 0.1% to
+differ at edges. The star field and gradient are excluded. This checks
+one software-rendered frame at the stock display scale.
