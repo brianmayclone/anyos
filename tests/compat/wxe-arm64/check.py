@@ -221,6 +221,13 @@ IMPORTS = {
             CreateWindowExA DefWindowProcA DispatchMessageA GetClassNameA GetMessageA GetWindowLongPtrA
             IsWindow MapVirtualKeyA PostMessageA PostQuitMessage SendMessageA SetWindowLongPtrA ToUnicode""".split()),
     },
+    "wxe-menu.exe": {
+        "kernel32.dll": {"ExitProcess", "GetACP"},
+        "user32.dll": set("""
+            AppendMenuA AppendMenuW CheckMenuItem CreateMenu CreatePopupMenu DeleteMenu DestroyMenu
+            EnableMenuItem GetMenuItemCount GetMenuItemID GetMenuItemInfoW GetMenuState GetMenuStringW
+            GetSubMenu InsertMenuA InsertMenuW IsMenu ModifyMenuA ModifyMenuW RemoveMenu SetMenuItemBitmaps""".split()),
+    },
     "wxe-clipwrite.exe": {
         "kernel32.dll": set("ExitProcess GlobalAlloc GlobalLock GlobalSize GlobalUnlock".split()),
         "user32.dll": set("""CloseClipboard EmptyClipboard GetClipboardData GetDesktopWindow
@@ -320,7 +327,7 @@ IMPORTS = {
             CreateFontIndirectW DeleteObject DrawTextA DrawTextExW DrawTextW FillRect FrameRect GetDC GetSysColorBrush
             GetWindowDC InvertRect ReleaseDC CreateBitmap wxe_bitmap_pixels wxe_resource_bitmap wxe_checkbox_bitmap wxe_gdi_destroy wxe_gdi_hooks""".split()),
         "kernel32.dll": set("""
-            FindResourceW VirtualQuery AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
+            FindResourceW LoadResource SizeofResource VirtualQuery AcquireSRWLockExclusive FlsAlloc FlsSetValue GetCurrentProcessId
             GetCurrentThreadId GetProcessHeap GetTickCount HeapAlloc HeapFree
             GlobalAlloc GlobalFree GlobalLock GlobalSize GlobalUnlock WideCharToMultiByte
             MultiByteToWideChar ReleaseSRWLockExclusive SetLastError Sleep""".split()),
