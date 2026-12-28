@@ -12,15 +12,16 @@ pub(super) fn refresh(ui: Ui, state: &Shared) {
     let mut x = 16;
     for (index, file) in st.attachments.iter().enumerate() {
         let caption = format!("{}  ·  {}", file.filename, anyos_std::i18n::size(file.data.len() as u64));
-        let width = anyui::measure_text(&caption, 0, 13).0.clamp(80, 260);
+        let width = (anyui::measure_text(&caption, 0, 13).0 + 12).clamp(112, 260);
         let tile = anyui::View::new();
         tile.set_position(x, 6);
         tile.set_size(width + 48, 32);
         tile.set_color(colors.control_bg);
         let name = anyui::Label::new(&caption);
+        name.set_font_size(13);
         name.set_position(10, 4);
         name.set_size(width + 4, 24);
-        name.set_tooltip(&file.filename);
+        name.set_tooltip(&caption);
         tile.add(&name);
         let remove = anyui::IconButton::new("");
         remove.set_position(width as i32 + 16, 2);
