@@ -23,8 +23,6 @@ from run import Guest, check, guest_diagnostics
 from serial_log import serial_log
 from vm_process import vm_process
 
-PORTS = (18391, 18392)
-
 
 def corner(guest, name):
     """The pixels where the arrow is when it is in the corner of the screen"""
@@ -37,8 +35,9 @@ def corner(guest, name):
     return b''.join(pixels[3 * width * y:3 * (width * y + 12)] for y in range(16))
 
 
-def order(port, *lines):
-    with socket.create_connection(('127.0.0.1', port)) as s:
+def order(control, *lines):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(str(control))
         for line in lines:
             s.sendall(line.encode() + b'\n')
             time.sleep(.5)
@@ -59,15 +58,17 @@ def run(args, work, stack):
     with args.disk.open('rb') as image:
         fmt = 'qcow2' if image.read(4) == b'QFI\xfb' else 'raw'
     check_baseline(args.disk, fmt)
-    devices = []
-    for i, port in enumerate(PORTS):
+    controls = [work / f'input{i}' for i in range(2)]
+    models, devices = [], []
+    for i, control in enumerate(controls):
         path = work / f'pad{i}'
         out = stack.enter_context(log.with_name(f'{log.stem}-pad{i}.log').open('w'))
         model = subprocess.Popen(
-            [sys.executable, HERE / 'i2c_pad.py', '--socket', path, '--control', str(port)],
+            [sys.executable, HERE / 'i2c_pad.py', '--socket', path, '--control-socket', control],
             stdout=out,
         )
         stack.callback(stop, model)
+        models.append(model)
         for address, end in ((f'{15 + i}.0', ''), (f'{5 + i}.0', '.line')):
             devices += ['-device', json.dumps({
                 'driver': 'vfio-user-pci', 'addr': address,
@@ -87,10 +88,11 @@ def run(args, work, stack):
         '-serial', serial, '-monitor', f'unix:{monitor},server=on,wait=off', *devices,
     ]
     for _ in range(100):
-        if all((work / f'pad{i}.line').exists() for i in range(2)):
+        check(all(m.poll() is None for m in models), 'model exited during startup')
+        if all(c.exists() for c in controls):
             break
         time.sleep(.1)
-    check(all((work / f'pad{i}.line').exists() for i in range(2)), 'models unavailable')
+    check(all(c.exists() for c in controls), 'models unavailable')
     proc = stack.enter_context(vm_process(cmd))
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(5)
@@ -113,12 +115,12 @@ def run(args, work, stack):
         print('PASS both touchpads next to a silent device', flush=True)
         away = ('touch 500 500', 'move 2000 2000', 'lift')
         back = ('touch 3900 3900', 'move -3600 -3600', 'lift') * 4
-        order(PORTS[0], *back)
+        order(controls[0], *back)
         home = corner(guest, 'home')
-        for i, port in enumerate(PORTS):
-            order(port, *away)
+        for i, control in enumerate(controls):
+            order(control, *away)
             check(corner(guest, 'away') != home, f'touchpad {i} does not move the pointer')
-            order(port, *back)
+            order(control, *back)
             check(corner(guest, 'back') == home, f'touchpad {i} does not move the pointer back')
         print('PASS each of them moves the pointer', flush=True)
         check(b'panic' not in log.read_bytes().lower(), 'panic')

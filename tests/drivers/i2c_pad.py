@@ -347,7 +347,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--id", type=lambda v: int(v, 16), default=0x02E8)
     p.add_argument("--socket", default="/tmp/anyos-pad.sock")
-    p.add_argument("--control", type=int, default=18391)
+    controls = p.add_mutually_exclusive_group()
+    controls.add_argument("--control", type=int, default=18391)
+    controls.add_argument("--control-socket", help="private Unix socket for model commands")
     p.add_argument("--plain", action="store_true", help="registers for a controller in ACPI")
     args = p.parse_args()
     listeners = {}
@@ -359,7 +361,12 @@ def main():
         listener.bind(path)
         listener.listen(1)
         listeners[listener] = line
-    control = socket.create_server(("127.0.0.1", args.control))
+    if args.control_socket:
+        control = socket.socket(socket.AF_UNIX)
+        control.bind(args.control_socket)
+        control.listen(1)
+    else:
+        control = socket.create_server(("127.0.0.1", args.control))
     controller, functions, clients = Controller(Pad()), {}, []
     while True:
         for f in functions.values():
