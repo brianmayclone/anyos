@@ -61,6 +61,7 @@ pub fn span(start: i32, length: u32, percent: u32) -> (i32, u32) {
     (first, edge(end, percent).abs_diff(first))
 }
 
+#[inline]
 pub fn clip(start: i32, length: u32, limit: u32, percent: u32) -> (i32, u32) {
     let (a, n) = span(start, length, percent);
     let left = a.max(0);

@@ -2,8 +2,7 @@
 use crate::types::*;
 use libanyui_client as ui;
 use ui::dpi;
-#[path = "../../../../libs/librender/src/coverage.rs"]
-mod coverage;
+use libpixel::coverage;
 
 pub fn mix(a: u32, b: u32, amount: u32) -> u32 {
     let c = |shift: u32| {

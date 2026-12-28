@@ -13,6 +13,7 @@ dynlink = { path = "../dynlink" }
 anyos_std = { path = "../stdlib" }
 libimage_client = { path = "../libimage_client", optional = true }
 libfont_client = { path = "../libfont_client", features = ["host"], optional = true }
+libpixel = { path = "../libpixel" }
 
 [lib]
 name = "libanyui_client"

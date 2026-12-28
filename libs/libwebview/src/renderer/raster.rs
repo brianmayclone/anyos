@@ -1674,8 +1674,7 @@ fn edge_fn(a: (i32, i32), b: (i32, i32), p: (i32, i32)) -> i32 {
     (p.0 - a.0) * (b.1 - a.1) - (p.1 - a.1) * (b.0 - a.0)
 }
 
-#[path = "../../../librender/src/sampling.rs"]
-mod sampling;
+use libpixel::sampling;
 
 pub(super) fn blit_image_buf_clipped(
     buf: *mut u32,

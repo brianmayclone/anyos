@@ -1,12 +1,9 @@
-//! rustc --edition 2021 --test tests/anyui_damage.rs -o build/anyui-damage
+//! rustc --edition 2021 --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/anyui_damage.rs -o build/anyui-damage
 //! Verify that compositing a small patch has exactly the same local result
 //! as drawing the entire widget and leaves every other pixel untouched.
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../libs/libanyui/src/dpi.rs"]
-mod dpi;
-#[path = "../libs/librender/src/color.rs"]
-mod color;
+use libpixel::{color, dpi};
 #[path = "../libs/libanyui/src/text_hit.rs"]
 mod text_hit;
 #[path = "../libs/libanyui/src/draw.rs"]
@@ -105,8 +102,7 @@ fn login_ring_preserves_straight_alpha_on_blurred_overlay() {
     }
 }
 
-#[path = "../libs/librender/src/coverage.rs"]
-mod circle_coverage;
+use libpixel::coverage as circle_coverage;
 
 #[test]
 fn canvas_circles_match_full_coverage_even_when_clipped() {

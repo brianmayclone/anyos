@@ -1,4 +1,4 @@
-//! rustc --edition 2021 --test tests/anyui_controls.rs -o build/anyui-controls
+//! rustc --edition 2021 --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/anyui_controls.rs -o build/anyui-controls
 //! Host-side geometry and motion checks. Paint into librender directly
 //! because the anyOS DLL table and compositor are absent on the host.
 #![allow(dead_code)]
@@ -20,8 +20,7 @@ mod hashmap {
 #[path = "ai/semantic.rs"]
 mod semantic_tests;
 use semantic_tests::{state, AnyuiState};
-#[path = "../libs/libanyui/src/dpi.rs"]
-mod dpi;
+use libpixel::dpi;
 #[path = "../libs/libanyui/src/controls/button.rs"]
 mod button;
 #[path = "../libs/libanyui/src/layout.rs"]
@@ -109,8 +108,7 @@ mod label;
 pub mod textfield;
 #[path = "../libs/libanyui/src/text_hit.rs"]
 mod text_hit;
-#[path = "../libs/librender/src/color.rs"]
-mod color;
+use libpixel::color;
 #[path = "../libs/libanyui/src/control.rs"]
 mod control;
 #[path = "../libs/libanyui/src/motion.rs"]

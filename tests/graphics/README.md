@@ -41,7 +41,7 @@ after building the UEFI image. The Python checks use Pillow, KVM and QEMU
 snapshots at the default 1024 × 768 resolution.
 
 ```sh
-rustc --edition 2021 -O --test tests/graphics/render_alpha.rs -o build/render_alpha
+rustc --edition 2021 -O --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/graphics/render_alpha.rs -o build/render_alpha
 build/render_alpha
 python3 tests/graphics/terminal_tabs.py
 python3 tests/graphics/window_chrome.py

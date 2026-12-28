@@ -70,7 +70,7 @@ mod controls;
 mod dialogs;
 pub mod dnd;
 pub mod dnd_ipc;
-mod dpi;
+use libpixel::dpi;
 pub mod draw;
 mod text_hit;
 mod event_loop;

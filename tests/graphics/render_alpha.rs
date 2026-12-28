@@ -1,8 +1,7 @@
-//! rustc --edition 2021 -O --test tests/graphics/render_alpha.rs -o build/render_alpha
+//! rustc --edition 2021 -O --test --extern libpixel=build/ci-tests/liblibpixel.rlib tests/graphics/render_alpha.rs -o build/render_alpha
 #![allow(dead_code)]
 
-#[path = "../../libs/librender/src/color.rs"]
-mod color;
+use libpixel::color;
 #[path = "../../libs/librender/src/rect.rs"]
 mod rect;
 #[path = "../../libs/librender/src/renderer.rs"]

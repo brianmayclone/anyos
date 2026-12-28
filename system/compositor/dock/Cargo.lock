@@ -21,6 +21,7 @@ dependencies = [
  "libdesktop",
  "libimage_client",
  "libpeinfo",
+ "libpixel",
 ]
 
 [[package]]
@@ -37,6 +38,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -75,6 +77,10 @@ version = "0.1.0"
 
 [[package]]
 name = "libpeinfo"
+version = "0.1.0"
+
+[[package]]
+name = "libpixel"
 version = "0.1.0"
 
 [[package]]

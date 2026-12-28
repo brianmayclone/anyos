@@ -13,6 +13,7 @@ libgpu = { path = "../../libs/libgpu" }
 libsvg_client = { path = "../../libs/libsvg_client" }
 libtls = { path = "../../libs/libtls" }
 libvolume = { path = "../../libs/libvolume" }
+libpixel = { path = "../../libs/libpixel" }
 
 [profile.dev]
 panic = "abort"

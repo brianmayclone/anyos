@@ -17,10 +17,7 @@ fn keep_short_titles_and_reserve_the_status_area() {
     }
 }
 
-#[path = "../libs/librender/src/coverage.rs"]
-pub mod coverage;
-#[path = "../system/compositor/shared/src/panel.rs"]
-mod panel;
+use libpixel::{coverage, panel};
 
 #[test]
 fn rounded_panel_has_symmetric_coverage_and_no_dark_fringe() {

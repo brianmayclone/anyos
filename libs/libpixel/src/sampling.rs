@@ -11,6 +11,7 @@ pub struct Span {
 }
 
 impl Span {
+    #[inline]
     pub fn new(pos: u32, src: u32, dst: u32) -> Self {
         if src >= dst {
             let start = pos as u64 * src as u64;
@@ -30,6 +31,7 @@ impl Span {
     }
 
     /// Texture sampling at output pixel centres with edge clamping.
+    #[inline]
     pub fn linear(pos: u32, src: u32, dst: u32) -> Self {
         let denom = 2 * dst as u64;
         let centre = ((2 * pos as u64 + 1) * src as u64)
@@ -40,6 +42,7 @@ impl Span {
         Self { first, last: first + u32::from(right != 0), left: 256 - right, right, unit: 256 }
     }
 
+    #[inline]
     fn weight(self, i: u32) -> u32 {
         if i == self.first {
             self.left

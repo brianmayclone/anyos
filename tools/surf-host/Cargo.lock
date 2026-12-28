@@ -1777,6 +1777,7 @@ dependencies = [
  "dynlink",
  "libfont_client",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -1886,6 +1887,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpixel"
+version = "0.1.0"
+
+[[package]]
 name = "libpublicsuffix"
 version = "0.1.0"
 
@@ -1953,6 +1958,7 @@ dependencies = [
  "libgpu",
  "libjs",
  "libmailcrypt",
+ "libpixel",
  "libpublicsuffix",
  "libstd",
  "libtls",

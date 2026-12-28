@@ -245,8 +245,7 @@ pub fn fetch_favicon(bookmark_url: &str) -> Option<(Vec<u32>, u32, u32)> {
     None
 }
 
-#[path = "../../../libs/librender/src/sampling.rs"]
-mod sampling;
+use libpixel::sampling;
 
 fn scale_icon(src: &[u32], sw: u32, sh: u32, target: u32) -> (Vec<u32>, u32, u32) {
     if sw == 0 || sh == 0 || sw as u64 * sh as u64 > src.len() as u64 {

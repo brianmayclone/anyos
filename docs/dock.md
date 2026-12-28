@@ -149,7 +149,7 @@ The pictures and titles come from the compositor through
 ### Tests
 
 ```bash
-rustc --test -Awarnings --edition=2021 tests/desktop_components.rs -o /tmp/desktop_components
+rustc --test -Awarnings --edition=2021 --extern libpixel=build/ci-tests/liblibpixel.rlib tests/desktop_components.rs -o /tmp/desktop_components
 /tmp/desktop_components
 ```
 

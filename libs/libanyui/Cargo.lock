@@ -17,6 +17,7 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libimage_client",
+ "libpixel",
  "libregex",
  "libsyscall",
 ]
@@ -46,6 +47,10 @@ version = "0.1.0"
 
 [[package]]
 name = "libimage_client"
+version = "0.1.0"
+
+[[package]]
+name = "libpixel"
 version = "0.1.0"
 
 [[package]]

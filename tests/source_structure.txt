@@ -8,9 +8,7 @@ include apps/driverassist/src/wifi.rs -> tests/assist/radio.rs
 include apps/installer/src/upgrade.rs -> bin/sysupdate/src/journal.rs
 include apps/installer/src/upgrade.rs -> bin/sysupdate/src/manifest.rs
 include apps/installer/src/upgrade.rs -> bin/sysupdate/src/replacement.rs
-include apps/installer/src/view.rs -> libs/librender/src/coverage.rs
 include apps/rdpclient/build.rs -> system/daemons/rdpd/build.rs
-include apps/surf/src/config.rs -> libs/librender/src/sampling.rs
 include apps/surf/src/media.rs -> apps/videoplayer/src/clock.rs
 include bin/anybench/src/main.rs -> apps/anybench/src/workloads/crypto_hash.rs
 include bin/anybench/src/main.rs -> apps/anybench/src/workloads/disk_io.rs
@@ -66,10 +64,7 @@ include kernel/src/memory/ops.rs -> libs/stdlib/src/mem/small.rs
 include kernel/src/syscall/linux/kvm/io.rs -> libs/libavm/src/x86_mmio.rs
 include kernel/src/task/users/provision.rs -> libs/stdlib/src/directory_profile.rs
 include libs/libanyui/src/dialogs.rs -> system/compositor/finder/src/volumes.rs
-include libs/libanyui/src/draw.rs -> libs/librender/src/color.rs
-include libs/libanyui/src/draw.rs -> libs/librender/src/coverage.rs
 include libs/libanyui/src/lib.rs -> libs/libcompositor/src/title_actions.rs
-include libs/libanyui_client/src/lib.rs -> libs/libanyui/src/dpi.rs
 include libs/libanyui_client/src/lib.rs -> libs/libcompositor/src/title_actions.rs
 include libs/libanyui_dnd_tests/src/lib.rs -> libs/libanyui/src/dnd.rs
 include libs/libassist/src/lib.rs -> drivers/module/permit.rs
@@ -82,9 +77,7 @@ include libs/libprep/src/drivers.rs -> bin/sysupdate/src/windows_catalog.rs
 include libs/libprep/src/drivers.rs -> drivers/nt/image.rs
 include libs/libregex/src/lib.rs -> libs/libjs/src
 include libs/libterminal/src/activity.rs -> libs/stdlib/src/dock.rs
-include libs/libtraypanel/src/lib.rs -> libs/libanyui/src/dpi.rs
 include libs/libwebview/src/lib.rs -> libs/libanyui/src/controls/scroll_metrics.rs
-include libs/libwebview/src/renderer/raster.rs -> libs/librender/src/sampling.rs
 include libs/libwifi/src/station.rs -> drivers/network/wifi/ccmp.rs
 include libs/libwifi/src/station.rs -> drivers/network/wifi/worker.rs
 include libs/libwxecore/build.rs -> libs/libfont/src/cff.rs
@@ -105,16 +98,11 @@ include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lexer.
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lower.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/parser.rs
 include system/compositor/compositor/shader.rs -> libs/libgl/src/types.rs
-include system/compositor/compositor/src/compositor/corners.rs -> libs/librender/src/coverage.rs
 include system/compositor/compositor/src/desktop/authorization.rs -> system/compositor/shared/src/marks.rs
 include system/compositor/compositor/src/ipc_protocol.rs -> libs/libcompositor/src/title_actions.rs
-include system/compositor/compositor/src/menu/mod.rs -> system/compositor/shared/src/panel.rs
-include system/compositor/dock/src/main.rs -> libs/librender/src/sampling.rs
 include system/compositor/dock/src/main.rs -> system/daemons/desktopd/src/label.rs
-include system/compositor/dock/src/raster.rs -> libs/librender/src/coverage.rs
 include system/compositor/finder/src/main.rs -> system/daemons/desktopd/src/label.rs
 include system/compositor/login/build.rs -> system/daemons/rdpd/build.rs
-include system/compositor/login/src/avatar.rs -> libs/librender/src/coverage.rs
 include system/compositor/login/src/directory.rs -> libs/stdlib/src/directory_profile.rs
 include system/compositor/netmon/src/main.rs -> system/compositor/shared/src/marks.rs
 include system/compositor/netmon/src/main.rs -> tests/wifi/panel_radio.rs
@@ -127,8 +115,6 @@ include system/compositor/settings/src/introduction.rs -> tests/wifi/panel_radio
 include system/compositor/settings/src/locator.rs -> apps/rdpclient/src/credssp/kerberos/srv.rs
 include system/compositor/settings/src/main.rs -> system/daemons/rdpd/src/config.rs
 include system/compositor/settings/src/page_dock.rs -> system/compositor/dock/src/settings.rs
-include system/compositor/settings/src/page_profile.rs -> libs/librender/src/coverage.rs
-include system/compositor/shared/src/panel.rs -> libs/librender/src/coverage.rs
 include system/daemons/confd/src/ipc.rs -> libs/libconf/src/text.rs
 include system/daemons/desktopd/src/main.rs -> system/compositor/finder/src/transfers.rs
 include system/daemons/desktopd/src/main.rs -> system/compositor/finder/src/volumes.rs
@@ -137,7 +123,6 @@ include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/gpo.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/locator.rs
 include system/daemons/domain-sync/src/main.rs -> system/compositor/settings/src/sysvol.rs
-include system/daemons/notifyd/src/main.rs -> system/compositor/shared/src/panel.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/ch.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/de.rs
 include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/layout/fr.rs
@@ -146,7 +131,6 @@ include system/daemons/rdpd/src/desktop/layout.rs -> kernel/src/drivers/input/la
 include system/daemons/searchd/src/store.rs -> libs/libsearch/src/file.rs
 include system/init/src/main.rs -> bin/sysupdate/src/journal.rs
 include system/utilities/runner/src/files.rs -> libs/libsearch/src/file.rs
-include system/utilities/taskmanager/src/graph.rs -> libs/librender/src/coverage.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/base64.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/message.rs
 include tools/anymail-host/src/lib.rs -> apps/anymail/src/mail/mime.rs

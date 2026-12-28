@@ -6,10 +6,7 @@
 
 use crate::font_bitmap;
 
-#[path = "../../librender/src/color.rs"]
-mod argb;
-#[path = "../../librender/src/coverage.rs"]
-mod coverage;
+use libpixel::{color as argb, coverage};
 
 #[inline]
 pub(crate) fn over(src: u32, dst: u32) -> u32 {

@@ -18,6 +18,7 @@ libfont_client = { path = "../../libs/libfont_client" }
 libtls = { path = "../../libs/libtls" }
 libzip = { path = "../../libs/libzip", features = ["embedded"] }
 libconf_schema = { path = "../../libs/libconf_schema" }
+libpixel = { path = "../../libs/libpixel" }
 
 [profile.dev]
 panic = "abort"

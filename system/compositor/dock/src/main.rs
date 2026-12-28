@@ -30,8 +30,7 @@ mod motion;
 mod programs;
 mod progress;
 mod raster;
-#[path = "../../../../libs/librender/src/sampling.rs"]
-mod sampling;
+use libpixel::sampling;
 mod render;
 mod replaced;
 mod settings;

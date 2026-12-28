@@ -1697,6 +1697,7 @@ set(DOCK_SRC_DIR ${CMAKE_SOURCE_DIR}/system/compositor/dock)
 file(GLOB_RECURSE DOCK_RS CONFIGURE_DEPENDS
   "${DOCK_SRC_DIR}/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libdesktop/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libpixel/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libanyui_client/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libconf_schema/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/librender/src/*.rs"

@@ -11,16 +11,19 @@ pub struct Color {
 
 impl Color {
     /// Create a fully opaque color from RGB components.
+    #[inline]
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Color { a: 255, r, g, b }
     }
 
     /// Create a color with explicit alpha, red, green, and blue components.
+    #[inline]
     pub const fn with_alpha(a: u8, r: u8, g: u8, b: u8) -> Self {
         Color { a, r, g, b }
     }
 
     /// Decode a color from a packed 0xAARRGGBB u32.
+    #[inline]
     pub const fn from_u32(argb: u32) -> Self {
         Color {
             a: ((argb >> 24) & 0xFF) as u8,
@@ -31,11 +34,13 @@ impl Color {
     }
 
     /// Encode this color as a packed 0xAARRGGBB u32.
+    #[inline]
     pub const fn to_u32(self) -> u32 {
         (self.a as u32) << 24 | (self.r as u32) << 16 | (self.g as u32) << 8 | self.b as u32
     }
 
     /// Alpha-blend `self` over `dst`.
+    #[inline]
     pub fn blend_over(self, dst: Color) -> Color {
         if self.a == 255 {
             return self;

@@ -17,8 +17,7 @@ use libanyui_client as anyui;
 anyos_std::entry!(main);
 
 mod framebuffer;
-#[path = "../../../compositor/shared/src/panel.rs"]
-mod panel;
+use libpixel::panel;
 mod program;
 mod render;
 mod drivers;

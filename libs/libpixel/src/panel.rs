@@ -1,10 +1,8 @@
 //! A panel owns its transparent layer. Resolve the one-pixel stroke and
 //! interior together so coverage is applied only once at the silhouette.
-#[allow(dead_code)]
-#[path = "../../../../libs/librender/src/coverage.rs"]
-mod arc;
+use crate::coverage as arc;
 
-pub(super) fn paint(
+pub fn paint(
     pixels: &mut [u32],
     width: u32,
     height: u32,

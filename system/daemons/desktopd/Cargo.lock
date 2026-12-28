@@ -35,6 +35,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -72,6 +73,10 @@ dependencies = [
  "libanyui_client",
  "libconf",
 ]
+
+[[package]]
+name = "libpixel"
+version = "0.1.0"
 
 [[package]]
 name = "libsyscall"

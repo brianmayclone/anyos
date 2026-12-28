@@ -839,6 +839,7 @@ dependencies = [
  "libfont_client",
  "libgpu",
  "libimage_client",
+ "libpixel",
  "librender_client",
  "libsvg_client",
 ]
@@ -1891,6 +1892,7 @@ dependencies = [
  "libanyui_client",
  "libgpu",
  "libini_client",
+ "libpixel",
  "libsvg_client",
  "libtls",
  "libvolume",
@@ -2022,6 +2024,7 @@ dependencies = [
  "dynlink",
  "libfont_client",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -2391,6 +2394,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpixel"
+version = "0.1.0"
+
+[[package]]
 name = "libprep"
 version = "0.1.0"
 dependencies = [
@@ -2525,6 +2532,7 @@ dependencies = [
  "anyos_std",
  "libcompositor_client",
  "libfont_client",
+ "libpixel",
  "librender_client",
 ]
 
@@ -2596,6 +2604,7 @@ dependencies = [
  "libgpu",
  "libjs",
  "libmailcrypt",
+ "libpixel",
  "libpublicsuffix",
  "libstd",
  "libtls",
@@ -2706,6 +2715,7 @@ dependencies = [
  "libconf",
  "libconf_schema",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -3007,6 +3017,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libpixel",
 ]
 
 [[package]]
@@ -3637,6 +3648,7 @@ dependencies = [
  "libimage_client",
  "libkeyring",
  "libopen",
+ "libpixel",
  "libtls",
 ]
 
@@ -3864,6 +3876,7 @@ dependencies = [
  "libconf_schema",
  "libfont_client",
  "libimage_client",
+ "libpixel",
  "libpublicsuffix",
  "libsvg_client",
  "libtls",
@@ -3971,6 +3984,7 @@ dependencies = [
  "libconf_schema",
  "libgpu",
  "libimage_client",
+ "libpixel",
 ]
 
 [[package]]
