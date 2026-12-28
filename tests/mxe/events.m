@@ -69,6 +69,12 @@ int main(void) { @autoreleasepool {
     CGEventRef mouse = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake(30, 40), 0); CGEventSetIntegerValueField(mouse, kCGMouseEventClickState, 2); back = [NSEvent eventWithCGEvent:mouse];
     CHECK(back.type == NSEventTypeLeftMouseDown && back.clickCount == 2 && back.locationInWindow.x == 30); CGPoint p = CGEventGetLocation(back.CGEvent); CHECK(p.x == 30 && p.y == 40); CFRelease(mouse);
     CHECK(![NSEvent eventWithCGEvent:NULL] && CGEventGetFlags(NULL) == 0);
+    // A turn of a modal session leaves the event that a block posts to end the next wait.
+    NSPanel *asks = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; NSModalSession turn = [NSApp beginModalSessionForWindow:asks];
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:7 data1:0 data2:0] atStart:NO]; });
+    CHECK([NSApp runModalSession:turn] == NSModalResponseContinue);
+    NSEvent *(^next)(double, BOOL) = ^(double s, BOOL take) { return [NSApp nextEventMatchingMask:(1ull << NSEventTypeApplicationDefined) untilDate:[NSDate dateWithTimeIntervalSinceNow:s] inMode:NSModalPanelRunLoopMode dequeue:take]; };
+    CHECK(next(2, NO).subtype == 7); [NSApp runModalSession:turn]; CHECK(!next(0, YES)); [NSApp endModalSession:turn];
     // Keys that are held, as Carbon tells them.
     void (*hold)(unsigned, bool) = dlsym(RTLD_DEFAULT, "MXEHoldKey"), (*flags)(uint64_t) = dlsym(RTLD_DEFAULT, "MXEHoldModifiers"), (*release)(void) = dlsym(RTLD_DEFAULT, "MXEReleaseKeys");
     void (*keys)(uint8_t *) = dlsym(dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_LAZY), "GetKeys"); uint8_t down[16];
