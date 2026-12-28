@@ -7,6 +7,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **anyOS Studio: your apps can still be built after an update of anyOS.** Each version of anyOS now says itself which libraries apps need. Studio adapts existing projects at the next build, unless you changed that part of the Makefile yourself.
 - **A program ends when nobody reads its output any more**, as in `yes | head`. It went on unseen and used a whole processor.
 - **Errors that go to a file have no colors or progress bars in them**, also when the program is part of a pipeline.
+- **More 32-bit Windows games and programs start**, among them those with SDL 2. Copying pictures, icons and mouse pointers was missing for them.
 
 ## 0.5.7570 (2026-12-28)
 
