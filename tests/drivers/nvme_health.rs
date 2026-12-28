@@ -68,3 +68,18 @@ fn reset_only_after_stop_preserves_other_drives() {
     silent.complete(20_003, 0, 0, true, || 298);
     assert_eq!(silent.value(20_003), Some(249));
 }
+
+#[test]
+fn refresh_after_cache_expiry_collects_only_the_new_command() {
+    let mut sensor = Health::default();
+    assert!(sensor.begin(0, 0));
+    // First scan ends before the device replies. The next scan is too late
+    // to use those bytes, even though its completion is now visible.
+    assert_eq!(sensor.value(1), None);
+    sensor.complete(12_000, 0, 0, true, || panic!());
+    assert!(sensor.begin(12_000, 1));
+    assert_eq!(sensor.value(12_001), None);
+    sensor.complete(12_100, 0, 1, true, || 310);
+    assert_eq!(sensor.value(12_100), Some(369));
+    assert!(!sensor.begin(12_100, 2));
+}
