@@ -140,10 +140,11 @@ static int picker(void) {
 @end
 
 @interface ScrollingRows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@property NSInteger count;
 @end
 
 @implementation ScrollingRows
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return 100; }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return self.count ?: 100; }
 - (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 320, 20)];
     cell.textField = [NSTextField labelWithString:[NSString stringWithFormat:@"Item %ld", (long)row]];
@@ -212,15 +213,89 @@ static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
     return done();
 }
 
-@interface SortSource : NSObject <NSTableViewDataSource>
-@property (copy) NSArray<NSDictionary *> *rows;
+// A tall document in one pane must track selection without moving the other pane.
+static int largeInput(void) {
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, 640, 200);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:frame];
+    split.vertical = YES;
+    NSScrollView *list = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)];
+    list.hasVerticalScroller = YES;
+    NSView *detail = [[NSView alloc] initWithFrame:list.frame];
+    [split addSubview:list];
+    [split addSubview:detail];
+    [window.contentView addSubview:split];
+    [split adjustSubviews];
+    __attribute__((objc_precise_lifetime)) ScrollingRows *rows = [ScrollingRows new];
+    rows.count = 1000;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:list.bounds];
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"item"]];
+    table.headerView = nil;
+    table.rowHeight = 20;
+    table.intercellSpacing = NSZeroSize;
+    table.dataSource = rows;
+    table.delegate = rows;
+    list.documentView = table;
+    [table reloadData];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:table];
+    [window display];
+    NSRect right = detail.frame;
+    if (!awaitInput("large ready", ^BOOL{ return table.selectedRow == 999; })) return 220;
+    if (!NSContainsRect(list.documentVisibleRect, [table rectOfRow:999]) ||
+        list.verticalScroller.doubleValue != 1) return 221;
+    if (!awaitInput("large bottom", ^BOOL{ return table.selectedRow == 998; })) return 222;
+    if (!awaitInput("large previous", ^BOOL{ return table.selectedRow == 0; })) return 223;
+    if (list.documentVisibleRect.origin.y || list.verticalScroller.doubleValue ||
+        !NSEqualRects(right, detail.frame)) return 224;
+    [window close];
+    return 0;
+}
+
+@interface SortSource : NSObject <NSTableViewDataSource, NSOutlineViewDataSource>
+@property (copy) NSArray<NSMutableDictionary *> *rows;
 @property (copy) NSArray<NSSortDescriptor *> *previous;
-@property NSInteger changes;
+@property NSInteger changes, edits;
 @end
 @implementation SortSource
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return self.rows.count; }
 - (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
     return self.rows[row][column.identifier];
+}
+- (void)tableView:(NSTableView *)table setObjectValue:(id)value forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    [self changeItem:self.rows[row] key:column.identifier value:value in:table];
+}
+// Keep model identity across reordering. A row number alone would edit the
+// wrong record if the user sorted the table before choosing Undo.
+- (void)changeItem:(NSMutableDictionary *)item key:(NSString *)key value:(id)value in:(NSTableView *)table {
+    id before = item[key];
+    __weak NSTableView *weakTable = table;
+    [table.undoManager registerUndoWithTarget:self handler:^(SortSource *source) {
+        [source changeItem:item key:key value:before in:weakTable];
+        [weakTable reloadData];
+    }];
+    item[key] = value;
+    self.edits++;
+}
+- (NSInteger)outlineView:(NSOutlineView *)outline numberOfChildrenOfItem:(id)item {
+    return !item ? 1 : [item isEqual:@"Samples"] ? self.rows.count : 0;
+}
+- (BOOL)outlineView:(NSOutlineView *)outline isItemExpandable:(id)item { return [item isEqual:@"Samples"]; }
+- (id)outlineView:(NSOutlineView *)outline child:(NSInteger)index ofItem:(id)item {
+    return item ? self.rows[index] : @"Samples";
+}
+- (id)outlineView:(NSOutlineView *)outline objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
+    if ([item isEqual:@"Samples"]) return [column.identifier isEqual:@"Name"] ? item : nil;
+    return item[column.identifier];
+}
+- (void)outlineView:(NSOutlineView *)outline setObjectValue:(id)value forTableColumn:(NSTableColumn *)column byItem:(id)item {
+    [self changeItem:item key:column.identifier value:value in:outline];
+}
+- (void)outlineView:(NSOutlineView *)outline sortDescriptorsDidChange:(NSArray *)old {
+    [self tableView:outline sortDescriptorsDidChange:old];
 }
 - (void)tableView:(NSTableView *)table sortDescriptorsDidChange:(NSArray *)old {
     self.previous = old;
@@ -230,26 +305,38 @@ static BOOL awaitInput(const char *marker, BOOL (^done)(void)) {
 }
 @end
 
-static int sortInput(void) {
+static int sortInput(BOOL tree) {
     [NSApplication sharedApplication];
     NSRect frame = NSMakeRect(0, 0, 320, 180);
     NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
+    NSMenu *bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenu *edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [bar addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit;
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    NSApp.mainMenu = bar;
     SortSource *source = [SortSource new];
-    source.rows = @[@{@"Name":@"C", @"Count":@2}, @{@"Name":@"A", @"Count":@10},
-                    @{@"Name":@"B", @"Count":@2}];
-    NSTableView *table = [[NSTableView alloc] initWithFrame:frame];
+    source.rows = @[@{@"Name":@"C", @"Count":@2}.mutableCopy, @{@"Name":@"A", @"Count":@10}.mutableCopy,
+                    @{@"Name":@"B", @"Count":@2}.mutableCopy];
+    NSOutlineView *outline = tree ? [[NSOutlineView alloc] initWithFrame:frame] : nil;
+    NSTableView *table = outline ?: [[NSTableView alloc] initWithFrame:frame];
+    table.rowHeight = 20;
+    table.intercellSpacing = NSZeroSize;
     for (NSString *key in @[@"Name", @"Count"]) {
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:key];
         column.title = key;
         column.width = 160;
+        column.editable = [key isEqual:@"Name"];
         column.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:key ascending:YES];
         [table addTableColumn:column];
     }
+    outline.outlineTableColumn = table.tableColumns.firstObject;
     table.dataSource = source;
     [window.contentView addSubview:table];
     [table reloadData];
+    if (tree) [outline expandItem:[outline itemAtRow:0]];
     NSRect screen = NSScreen.mainScreen.frame;
     [window setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 160, NSMidY(screen) + 118)];
     [window makeKeyAndOrderFront:nil];
@@ -268,6 +355,18 @@ static int sortInput(void) {
     if (!awaitInput("sort numeric", ^BOOL{ return source.changes == 4; })) return 206;
     if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"C",@"B"]] ||
         table.sortDescriptors.firstObject.ascending || table.sortDescriptors.count != 2) return 207;
+    NSInteger first = tree ? 1 : 0;
+    if (!awaitInput("sort complete", ^BOOL{ return table.selectedRow == first; })) return 208;
+    if (!awaitInput("row selected", ^BOOL{ return table.selectedRow == first + 1; })) return 209;
+    if (tree && [outline itemAtRow:table.selectedRow] != source.rows[1]) return 210;
+    if (!awaitInput("row keyboard", ^BOOL{ return source.edits == 1; })) return 211;
+    if (![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"oak",@"B"]] ||
+        ![source.rows[1][@"Count"] isEqual:@2]) return 212;
+    if (!awaitInput("row undo", ^BOOL{ return source.edits == 2; }) ||
+        ![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"C",@"B"]] || !window.undoManager.canRedo) return 225;
+    if (!awaitInput("row redo", ^BOOL{ return source.edits == 3; }) ||
+        ![[source.rows valueForKey:@"Name"] isEqual:@[@"A",@"oak",@"B"]]) return 226;
+    [window.undoManager removeAllActionsWithTarget:source];
     [window close];
     return 0;
 }
@@ -818,6 +917,48 @@ static int editorInput(void) {
     return 0;
 }
 
+// QEMU-only. Exercise the desktop clipboard in both directions without host sharing.
+static int pasteWindows(void) {
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, 260, 160);
+    NSRect screen = NSScreen.mainScreen.frame;
+    NSWindow *source = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    NSWindow *target = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    source.releasedWhenClosed = target.releasedWhenClosed = NO;
+    source.title = @"Copy";
+    target.title = @"Paste";
+    [source setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) - 280, NSMidY(screen) + 108)];
+    [target setFrameTopLeftPoint:NSMakePoint(NSMidX(screen) + 20, NSMidY(screen) + 108)];
+    NSTextView *left = [[NSTextView alloc] initWithFrame:frame];
+    NSTextView *right = [[NSTextView alloc] initWithFrame:frame];
+    NSString *sample = @"Björk 🎹";
+    left.string = sample;
+    [source.contentView addSubview:left];
+    [target.contentView addSubview:right];
+    [target makeKeyAndOrderFront:nil];
+    [source makeKeyAndOrderFront:nil];
+    [target display];
+    [source display];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    if (!awaitInput("paste windows ready", ^BOOL{
+        return target.keyWindow && [[board stringForType:NSPasteboardTypeString] isEqual:sample];
+    })) return 213;
+    if (!waitForText(right, sample, "paste windows copied")) return 214;
+    if (![left.string isEqual:sample] || source.keyWindow) return 215;
+    [target close];
+    [board clearContents];
+    NSString *replacement = @"München";
+    if (![board setString:replacement forType:NSPasteboardTypeString]) return 216;
+    if (!waitForText(left, replacement, "paste windows return")) return 217;
+    if (!source.keyWindow || target.visible) return 218;
+    [board clearContents];
+    [source close];
+    return 0;
+}
+
 static int textUndo(BOOL interactive) {
     [NSApplication sharedApplication];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 540, 190)
@@ -981,8 +1122,11 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "panel-input")) result = panelInput();
         if (!strcmp(argv[1], "window-input")) result = windowInput(NO);
         if (!strcmp(argv[1], "tab-drop")) result = windowInput(YES);
-        if (!strcmp(argv[1], "sort-input")) result = sortInput();
+        if (!strcmp(argv[1], "large-input")) result = largeInput();
+        if (!strcmp(argv[1], "sort-input")) result = sortInput(NO);
+        if (!strcmp(argv[1], "outline-sort")) result = sortInput(YES);
         if (!strcmp(argv[1], "pane-input")) result = paneInput();
+        if (!strcmp(argv[1], "paste-windows")) result = pasteWindows();
         if (!strcmp(argv[1], "editor-input")) result = editorInput();
         if (!strcmp(argv[1], "text-undo")) result = textUndo(NO);
         if (!strcmp(argv[1], "menu-keys")) result = textUndo(YES);

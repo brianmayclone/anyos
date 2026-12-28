@@ -8,8 +8,9 @@ The table and pasteboard suites run locally with the system fonts. With
 checks table window presentation and exercises the native file dialogs.
 Use --kernel with --case editor-input, pane-input, resize-input, panel-input or
 window-input to test guest editing, panes, dialogs and cross-window drops.
+Use --case paste-windows with --kernel for a guest clipboard round trip.
 Use --case tab-drop with --kernel for a drop inside one tabbed window.
-Use --case sort-input with --kernel for real table header clicks.
+Use --case sort-input or outline-sort with --kernel for sorting and cell editing.
 Use --case scroll-zoom or amount for geometry and formatter checks. Use
 --kernel with --case amount-input to enter a valid and invalid amount.
 Use --case collection for a local fixed-grid test or --case collection-input with
@@ -273,18 +274,35 @@ def amount_input(guest):
     time.sleep(.2)
     guest.send("mouse_button 0")
     time.sleep(.3)
-    for key in ("x", "ret", "ctrl-a", "4", "2", "ret"):
+    for key in ("ctrl-a", "x", "ret", "ctrl-a", "4", "2", "ret"):
         guest.key(key)
         time.sleep(.25)
+    guest.wait(b"amount undo", 15)
+    guest.key("ctrl-y")
+    guest.wait(b"amount redo", 15)
+    guest.key("ctrl-shift-y")
     if b"PASS amount-input" not in guest.wait(guest.done, 20):
         raise RuntimeError("formatted numeric field did not submit exactly once")
-    print("PASS guest zoom geometry and numeric text field", flush=True)
+    print("PASS guest zoom geometry, numeric text field, undo and redo", flush=True)
 
 
-def sort_input(guest):
+def large_input(guest):
     from mxe_native_arm64 import image
     image.sign_in(guest)
-    guest.enter("mxe run /probe sort-input")
+    guest.enter("mxe run /probe large-input")
+    for marker, key in ((b"ready", "end"), (b"bottom", "up"), (b"previous", "home")):
+        guest.wait(b"large " + marker, 40 if key == "end" else 15)
+        guest.key(key)
+    if b"PASS large-input" not in guest.wait(guest.done, 20):
+        raise RuntimeError("keyboard scrolling in split pane failed")
+    print("PASS guest End/Up/Home within scrollable split pane", flush=True)
+
+
+def sort_input(guest, tree=False):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    case = "outline-sort" if tree else "sort-input"
+    guest.enter("mxe run /probe " + case)
     guest.wait(b"sort ready", 40)
     time.sleep(.8)
     guest.send("mouse_move -80 -76")
@@ -299,12 +317,68 @@ def sort_input(guest):
         guest.send("mouse_button 0")
         if step:
             guest.wait(b"sort " + step, 15)
-    if b"PASS sort-input" not in guest.wait(guest.done, 20):
-        raise RuntimeError("table sorting did not retain the secondary descriptor")
+    guest.wait(b"sort complete", 15)
     print("PASS guest header sorting, numeric order and tie breaking", flush=True)
+    time.sleep(.5)
+    guest.send("mouse_move -80 0")
+    time.sleep(.2)
+    guest.send(f"mouse_move -80 {44 if tree else 24}")
+    time.sleep(.3)
+    guest.send("mouse_button 1")
+    time.sleep(.2)
+    guest.send("mouse_button 0")
+    guest.wait(b"row selected", 15)
+    guest.key("down")
+    guest.wait(b"row keyboard", 15)
+    guest.key("ret")
+    time.sleep(.45)
+    guest.enter("oak")
+    guest.wait(b"row undo", 15)
+    guest.key("ctrl-y")
+    guest.wait(b"row redo", 15)
+    guest.key("ctrl-shift-y")
+    if f"PASS {case}".encode() not in guest.wait(guest.done, 20):
+        raise RuntimeError(f"cell edit failed after sorting in {case}")
+    print(f"PASS guest {case} keyboard selection, cell editing, undo and redo", flush=True)
 
 
-GUEST_CASES = {"tab-drop": lambda guest: window_input(guest, same_window=True),
+def paste_windows(guest):
+    from mxe_native_arm64 import image
+    image.sign_in(guest)
+    guest.enter("mxe run /probe paste-windows")
+    guest.wait(b"paste windows ready", 40)
+    time.sleep(.8)
+
+    def focus(dx, steps):
+        for _ in range(steps):
+            guest.send(f"mouse_move {dx} 0")
+            time.sleep(.15)
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        time.sleep(.4)
+
+    focus(-75, 2)
+    guest.key("ctrl-a")
+    guest.key("ctrl-c")
+    time.sleep(.4)
+    focus(75, 4)
+    guest.wait(b"paste windows copied", 15)
+    guest.key("ctrl-v")
+    guest.wait(b"paste windows return", 15)
+    time.sleep(.6)
+    focus(-75, 4)
+    guest.key("ctrl-a")
+    guest.key("ctrl-v")
+    if b"PASS paste-windows" not in guest.wait(guest.done, 20):
+        raise RuntimeError("guest clipboard round trip failed")
+    print("PASS guest cross-window copy and pasteboard return", flush=True)
+
+
+GUEST_CASES = {"paste-windows": paste_windows,
+               "large-input": large_input,
+               "outline-sort": lambda guest: sort_input(guest, tree=True),
+               "tab-drop": lambda guest: window_input(guest, same_window=True),
                "sort-input": sort_input, "amount-input": amount_input, "collection-input": collection_input, "window-input": window_input, "editor-input": editor_input, "pane-input": pane_input,
                "resize-input": resize_input, "panel-input": panel_input}
 
