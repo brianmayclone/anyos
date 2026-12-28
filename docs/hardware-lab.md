@@ -160,6 +160,14 @@ These lines in `System/logs/system.log` tell how far it came:
 | `… the card has copied N areas, N MiB` | the card really does the work, not the processor |
 | `[WARN] … the card stopped copying` | the processor has taken over |
 
+With `--programs build/lab-root` the image also runs `buffers` and `programs` from
+the table above, about a minute after the start. Their results are in
+`System/var/lxe/rootfs/graphics-test.log` on the disk. `GLES picture: 0 of 4096 pixels
+wrong` means that the card has drawn correctly. The model draws nothing, so the
+last line is `CLIENT FAIL 1` there: rehearse with `no_monitor.py --programs`, which
+shows these lines. Mesa runs as a Linux program in this test. It shows that the
+driver works, not that programs of anyOS have 3D.
+
 **Never give such an image to others.** It skips the start menu, and the driver
 starts without a way to choose the normal start.
 
