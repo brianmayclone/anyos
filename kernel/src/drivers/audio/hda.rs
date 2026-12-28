@@ -245,6 +245,7 @@ fn rirb_read(state: &mut HdaState) -> Option<u32> {
     for _ in 0..100_000 {
         let wp = unsafe { mmio_read16(state.mmio, REG_RIRBWP) } & 0xff;
         if wp != state.rirb_rp {
+            hal::device::after_read();
             state.rirb_rp = (state.rirb_rp + 1) % 256;
 
             // Each RIRB entry is 8 bytes: [response:u32, response_ex:u32]
@@ -934,6 +935,8 @@ impl HdaState {
             return true;
         }
         let pos = unsafe { mmio_read32(self.mmio, sd + SD_LPIB) } as usize;
+        // Only what the device has played may be written again.
+        hal::device::after_read();
         let played = (pos + RING_BYTES - self.head) % RING_BYTES;
         if played >= self.queued + DRAIN_BYTES {
             self.halt();
@@ -978,6 +981,7 @@ pub fn write_pcm(data: &[u8]) -> usize {
         written += chunk;
     }
     core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+    hal::device::before_mmio(); // a playing device reads on without a register write
     if !state.playing {
         if !state.set_control(SD_CTL_IOCE | SD_CTL_RUN) {
             state.halt();
