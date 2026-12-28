@@ -6,6 +6,7 @@ display and verifies cancellation without interactive file selection.
 The table and pasteboard suites run locally with the system fonts. With
 --kernel, QEMU also drags text between split panes using the virtual mouse,
 checks table window presentation and exercises the native file dialogs.
+Use --case scroll-wheel or --case scroll-sizes for opt-in scrolling probes.
 """
 import argparse
 import os
@@ -25,6 +26,7 @@ import libraries
 
 
 SUITES = {"table-suite": "table.m", "pasteboard-suite": "drag.m", "undo-suite": "undo.m", "editor-suite": "editor.m"}
+SCROLL_PROBES = ("scroll-wheel", "scroll-sizes")
 CASES = ("gcd", "session", "panel", "tables", "scroll-table", "split", "toolbar-close", "document", "doc-window", "text-clipboard", "text-undo", "audio", *SUITES)
 
 
@@ -142,7 +144,7 @@ def main():
     cli.add_argument("tree", type=Path, help="System/mxe directory from a full ARM64 MXE build")
     cli.add_argument("--host", type=Path, help="override mxe-host")
     cli.add_argument("--emit", type=Path, help="keep the Mach-O probe for guest testing")
-    cli.add_argument("--case", choices=CASES)
+    cli.add_argument("--case", choices=CASES + SCROLL_PROBES)
     base = Path("build/arm64")
     cli.add_argument("--kernel", type=Path, help="also test GCD, loopback, tables, drag and file selections on a disposable disk")
     cli.add_argument("--image", type=Path, default=base / "anyos-mxe.img")
@@ -156,7 +158,8 @@ def main():
         work = Path(tmp)
         program = (args.emit or work / "probe-arm64").resolve()
         cases = [args.case] if args.case else CASES
-        build(root, work, program, cases)
+        source = "scroll-options-arm64.m" if args.case in SCROLL_PROBES else "frameworks-arm64.m"
+        build(root, work, program, cases, source=source)
         failed = []
         for name in cases:
             suite = name in SUITES
