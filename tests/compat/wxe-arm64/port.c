@@ -28,6 +28,15 @@ I Handle CreateFileW(const uint16_t *, U32, U32, void *, U32, U32, Handle);
 I int DeleteFileW(const uint16_t *);
 I int ReadFile(Handle, void *, U32, U32 *, Overlapped *);
 I int WriteFile(Handle, const void *, U32, U32 *, Overlapped *);
+typedef void (*Completion)(U32, U32, Overlapped *);
+I int ReadFileEx(Handle, void *, U32, Overlapped *, Completion);
+I int WriteFileEx(Handle, const void *, U32, Overlapped *, Completion);
+I int GetFileSizeEx(Handle, int64_t *);
+I U32 GetCurrentThreadId(void);
+I U32 SleepEx(U32, int);
+I U32 WaitForSingleObjectEx(Handle, U32, int);
+I U32 WaitForMultipleObjectsEx(U32, const Handle *, int, U32, int);
+I Handle CreateEventW(void *, int, int, const uint16_t *);
 I U32 GetCurrentProcessId(void);
 I U32 GetLastError(void);
 I int CloseHandle(Handle);
@@ -60,6 +69,47 @@ static void packets(Handle port) {
     Overlapped *op;
     if (!GetQueuedCompletionStatus(port, &bytes, &key, &op, 0) ||
         key != KEY + 1 || op != &last || bytes != 13 || !empty(port)) ExitProcess(65);
+}
+
+static U32 owner, completed;
+static Overlapped ops[5];
+static void complete(U32 error, U32 bytes, Overlapped *op) {
+    if (error || bytes != 3 || completed >= 5 || op != ops + completed ||
+        op->status || op->transferred != bytes || owner != GetCurrentThreadId()) ExitProcess(80);
+    ++completed;
+}
+
+static void extended(Handle file, Handle port) {
+    owner = GetCurrentThreadId();
+    Handle event = CreateEventW(NULL, 1, 0, NULL);
+    if (!event) ExitProcess(81);
+    char data[3] = {0};
+    for (U32 i = 0; i < 5; ++i) {
+        ops[i].offset = 7;
+        ops[i].event = event; // Application data, never signalled by the Ex calls.
+    }
+    if (ReadFileEx(file, data, 3, NULL, complete) || GetLastError() != 87 ||
+        WriteFileEx(file, "abc", 3, &ops[0], NULL) || GetLastError() != 87) ExitProcess(82);
+    if (!WriteFileEx(file, "abc", 3, &ops[0], complete) ||
+        !ReadFileEx(file, data, 3, &ops[1], complete)) ExitProcess(83);
+    int64_t size;
+    if (!GetFileSizeEx(file, &size) || size != 10) ExitProcess(90);
+    if (WaitForMultipleObjectsEx(0, &event, 0, 0, 1) != UINT32_MAX ||
+        GetLastError() != 87 || completed) ExitProcess(91);
+    if (SleepEx(0, 0) || completed || WaitForSingleObjectEx(event, 0, 0) != WAIT_TIMEOUT)
+        ExitProcess(84);
+    if (SleepEx(0, 1) != 0xc0 || completed != 2 || SleepEx(0, 1) ||
+        data[0] != 'a' || data[1] != 'b' || data[2] != 'c') ExitProcess(85);
+    if (!ReadFileEx(file, data, 3, &ops[2], complete) ||
+        WaitForSingleObjectEx(event, 100, 1) != 0xc0 || completed != 3) ExitProcess(86);
+    if (!ReadFileEx(file, data, 3, &ops[3], complete) ||
+        WaitForMultipleObjectsEx(1, &event, 0, 100, 1) != 0xc0 || completed != 4) ExitProcess(87);
+    Entry entry;
+    U32 removed = 1;
+    if (!ReadFileEx(file, data, 3, &ops[4], complete) ||
+        GetQueuedCompletionStatusEx(port, &entry, 1, &removed, 100, 1) ||
+        GetLastError() != 0xc0 || removed || completed != 5 || !empty(port)) ExitProcess(88);
+    if (WaitForSingleObjectEx(event, 0, 1) != WAIT_TIMEOUT || !CloseHandle(event)) ExitProcess(89);
 }
 
 static U32 transfer(Handle port, Handle file) {
@@ -105,6 +155,7 @@ void mainCRTStartup(void) {
     // CREATE_NEW and FILE_FLAG_OVERLAPPED. Never overwrite an existing file.
     Handle file = CreateFileW(path, 0xc0000000, 0, 0, 1, 0x40000080, 0);
     if (!file || file == (Handle)-1) ExitProcess(66);
+    extended(file, port);
     U32 status = transfer(port, file);
     int closed = CloseHandle(file);
     if (!DeleteFileW(path) || !closed || !CloseHandle(port)) ExitProcess(74);

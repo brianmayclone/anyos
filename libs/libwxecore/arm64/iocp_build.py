@@ -18,9 +18,13 @@ def build(work, src, cc, run):
     read = '\n'.join(line for line in read.splitlines()
                      if not any(s in line for s in ('poll_afd(', 'poll_jobs(', 'if (afd &&'))) + '\n'
     tail = source[source.index('int WIN(GetQueuedCompletionStatus,'):]
+    tail = tail.replace('    // WXE currently has no APC producers, matching WaitForSingleObjectEx.\n    (void)alertable;\n', '')
+    tail = tail.replace('    if (!dequeue(h, ms, capacity, &packet))',
+                        '''    if (alertable && wxe_run_apcs()) return fail(0xc0);
+    if (!dequeue(h, ms, capacity, &packet))''')
 
     # Use the same named-pipe worker for events, ports and cancellation.
-    # ARM64 does not expose completion routines or the APC queue yet.
+    # Extended transfers currently support only local disk files.
     worker = part('// Keep caller memory', '// ReadFileEx and WriteFileEx')
     worker += part('// ConnectNamedPipe on an overlapped pipe', '#include "directory_watch.h"') + '#endif\n'
     worker = worker[:worker.index('    if (r->routine)')] + worker[worker.index('    if (r->event)'):]
@@ -50,3 +54,48 @@ def build(work, src, cc, run):
         '#include "iocp_pipe.h"\n#include "iocp_watch.h"\n' + read + tail)
     (work / 'iocp_watch.h').write_text(watch)
     run(*cc, '-I', work, src / 'arm64/iocp.c', '-o', work / 'iocp.obj')
+
+    # Only local file completions are queued. Disk I/O finishes inline so
+    # the initiating thread checks its queue on entry to alertable waits.
+    from security_build import section
+    callbacks = (src / 'win32/apc.h').read_text()
+    files = (src / 'win32/async64.c').read_text()
+    unit = work / 'file_ex.c'
+    unit.write_text('\n'.join((
+        '''#include <stdint.h>
+#include <stddef.h>
+typedef uint32_t u32;
+typedef uintptr_t DispatchHandle;
+extern void SetLastError(u32);
+extern u32 GetLastError(void);
+extern void Sleep(u32);
+extern u32 GetCurrentThreadId(void);
+extern uintptr_t GetProcessHeap(void);
+extern void *HeapAlloc(uintptr_t, u32, uintptr_t);
+extern int HeapFree(uintptr_t, u32, void *);
+extern u32 GetFileType(uintptr_t);
+__declspec(dllimport) int WxeReadFile(uintptr_t, void *, u32, u32 *, void *);
+__declspec(dllimport) int WxeWriteFile(uintptr_t, const void *, u32, u32 *, void *);''',
+        section(files, 'static int fail(', '#define CloseHandle'),
+        section(callbacks, 'static uint32_t lock;', 'static int queue_apc('),
+        'static int queue_apc(Apc *apc, uint32_t thread, void *proc, int io, uintptr_t a, uintptr_t b, uintptr_t c) {',
+        section(callbacks, '    *apc = (Apc)', '// Threads that sleep'),
+        section(callbacks, 'void wxe_drop_apcs(', 'static void wake('),
+        section(files, 'typedef struct {', 'DISPATCH_IMPORT uintptr_t WxeNamedPipe'),
+        section(files, 'static int extended(', '    uintptr_t ticket ='),
+        '''    u32 type = GetFileType(h);
+    if (type != 1) return fail(type ? 50 : 6);
+    // Reserve delivery before a successful write can change the file.
+    Apc *pending = HeapAlloc(GetProcessHeap(), 0, sizeof *pending);
+    if (!pending) return fail(8);''',
+        section(files, '    // The event member', '    return ok && queue_apc').replace(': ReadFile(', ': WxeReadFile('),
+        '''    if (!ok) {
+        u32 error = GetLastError();
+        HeapFree(GetProcessHeap(), 0, pending);
+        return fail(error);
+    }
+    return queue_apc(pending, GetCurrentThreadId(), routine, 1, 0, record.bytes, (uintptr_t)ov);
+}''',
+        files[files.index('__declspec(dllexport) int ReadFileEx'):],
+    )))
+    run(*cc, unit, '-o', work / 'file_ex.obj')

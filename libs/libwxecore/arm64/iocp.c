@@ -49,6 +49,7 @@ static int live_port(DispatchHandle);
 static int named_pipe(uintptr_t file) {
     return file - 0x52000000u < 0x1000000u && WxeNamedPipe(15, file, 0, NULL);
 }
+extern int wxe_run_apcs(void);
 #include "iocp_shared.h"
 
 static int live_port(DispatchHandle port) {

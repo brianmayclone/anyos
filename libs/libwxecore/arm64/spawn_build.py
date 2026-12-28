@@ -32,16 +32,29 @@ def build(work, src, cc, run):
         return 1;
     }
     if (wxe_token_flags(h, 1, flags) >= 0) return 1;""")
-    # Leave out the x86 job, debugging, protection and extended startup paths.
-    # Their flag bits stay outside allowed, so spawn rejects those requests.
+    # Use the shared list ABI, validation and handle-list implementation.
+    # Other policies require matching loader support. Keep the shared
+    # unsupported-key rejection rather than accepting unenforced requests.
+    attrs = section(child, 'enum { STARTUP_MAGIC', 'static int launch(')
+    attrs = attrs.replace(section(attrs, 'DISPATCH_IMPORT uint64_t WxeRestrict', 'static int used('), '')
+    attrs = attrs.replace(section(attrs, '    if (key == 0x20007)', '    if (key != 0x20002)'), '')
+    attrs = attrs[:attrs.rindex('#endif')]
     spawn = section(child, 'static int spawn(', '#ifdef _M_IX86\n// A 32-bit program')
+    # Preserve STARTUPINFOEX validation without enabling x64-only debugging
+    # or protected-process flags.
+    extended = section(spawn, '    if (flags & 0x80000)', '#endif')
     import re
     spawn = re.sub(r'#ifdef _WIN64\n.*?#endif\n', '', spawn, flags=re.S)
+    marker = '    const StartupAttributes *attributes = NULL;\n'
+    if spawn.count(marker) != 1:
+        raise ValueError('Unexpected CreateProcess startup layout')
+    spawn = spawn.replace(marker, marker + '    allowed |= 0x80000;\n' + extended)
     code = [
         section(pipes, 'typedef struct {', 'int __stdcall PostQueued'),
         section(pipes, 'int WIN(CreatePipe,', '#ifdef _M_IX86\n// ReadFile'),
         section(child, 'DISPATCH_IMPORT uintptr_t __stdcall CreateFileW', 'enum { COUNT'),
         section(child, 'static u32 unit(', '#ifdef _WIN64\nu32 ResumeThread'),
+        attrs,
         section(child, 'static int launch(', 'static u32 priority_class('),
         section(child, 'enum {\n    NORMAL_CLASS', '#ifdef _WIN64\nstatic int protectable'),
         section(child, 'DISPATCH_IMPORT uintptr_t __stdcall GetProcessHeap', 'static int spawn('),
