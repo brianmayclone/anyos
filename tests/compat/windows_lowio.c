@@ -15,6 +15,8 @@ CRT int _open(const char *, int, ...);
 CRT int _wopen(const uint16_t *, int, ...);
 CRT long _lseek(int, long, int);
 CRT intptr_t _get_osfhandle(int);
+CRT int _pipe(int *, unsigned, int);
+CRT int _fstat64(int, void *);
 #ifdef _M_X64
 CRT void *fopen(const char *, const char *);
 CRT size_t fread(void *, size_t, size_t, void *);
@@ -80,5 +82,13 @@ void mainCRTStartup(void) {
     if (_wopen(file, 0x8501, 0x180) != -1) ExitProcess(7);
     fd = _wopen(file, 0x8201);
     if (fd < 3 || _close(fd)) ExitProcess(8);
+    // A pipe has a status, too, but no size.
+    int ends[2];
+    uint32_t state[15] = { [14] = 0x12345678 };
+    if (_pipe(ends, 4096, 0x8000)) ExitProcess(20);
+    if (_fstat64(ends[0], state) || (state[1] >> 28) != 1 || state[6] || state[14] != 0x12345678) ExitProcess(21);
+    if (_fstat64(ends[1], state) || (state[1] >> 28) != 1) ExitProcess(22);
+    if (_close(ends[0]) || _close(ends[1])) ExitProcess(23);
+    if (_fstat64(-1, state) != -1) ExitProcess(24);
     ExitProcess(DeleteFileW(file) ? 0 : 9);
 }
