@@ -67,7 +67,7 @@ will enter a final binary.
 | VIXL | LICENCE | Three-clause BSD terms |
 | jemalloc_glibc | COPYING | Two-clause BSD default with file-specific exceptions |
 | xxHash | LICENSE | BSD-2-Clause for the library |
-| range-v3 | LICENSE.txt | Boost Software License 1.0 |
+| range-v3 | LICENSE.txt | Boost 1.0, libc++ (Illinois/NCSA or MIT), Elements of Programming and SGI STL notices |
 | rpmalloc | LICENSE | Permission to use, copy, modify and distribute (ISC wording) |
 | Vulkan-Headers | LICENSE.md | Apache-2.0 or MIT according to file |
 | drm-headers | Individual headers | Mixed notices, including MIT and GPL-2.0 variants with Linux-syscall-note |
@@ -93,6 +93,63 @@ will enter a final binary.
 * Source/Common links range-v3 and cpp-optparse. The LinuxEmulation
   CMake file adds drm-headers. None is a direct FEXCore_Base dependency.
   Check the final link and generated headers before freezing this list.
+
+### Release review of x87 arithmetic
+
+Keep extended register storage even if a program loads a control word
+requesting 24 or 53 significant bits. In FEX 2612.1, under
+`FEXCore/Source/Interface/Core`, `OpcodeDispatcher/X87.cpp` 631–637 stores
+the new FCW. In `Interpreter/Fallbacks/F80Fallbacks.h` 12–28, bits 9–8
+select SoftFloat precision 32, 64 or 80 for PC values 00, 10 or 11.
+These select 24, 53 or 64 significant bits. Value 01 is reserved.
+Rounding direction comes from bits 11–10. Square root and basic arithmetic
+use that state (209–214 and 261–294). See also SoftFloat-3e's
+`src/s_roundPackToExtF80.c`. Some operations explicitly force 80-bit
+precision, including the sine and cosine handlers at 218–243.
+
+The reduced path in `OpcodeDispatcher/X87F64.cpp` 48–56 ignores PC.
+Binary64 arithmetic cannot guarantee the same results. With round-to-nearest
+and PC=24, 1 + 2^-24 rounds to 1 in the selected x87 precision but remains
+distinct in binary64. With PC=53, multiplying 2^1023 by 2 then dividing by
+2 can retain a finite x87 result while binary64 overflows at the first
+operation. Keep the intermediate on the x87 stack. Test both examples
+with masked exceptions, compare the status word and extended result,
+then change PC with populated registers. These are proposed tests.
+
+### Cephes provenance and outstanding release checks
+
+The ARM64 extended fallback calls below come from
+`FEXCore/Source/Common/SoftFloat.h`. In F80Fallbacks.h, FYL2XP1 adds one
+before invoking FYL2X and FSINCOS invokes both sine and cosine.
+
+| x87 instructions | Helper and source line | Bundled C source |
+| --- | --- | --- |
+| FSCALE, F2XM1 | exp2l 350, 373 | exp2ll.c |
+| FYL2X, FYL2XP1 | log2l 399 | log2ll.c |
+| FPATAN | atan2l 422 | atanll.c |
+| FPTAN | tanl 449 | tanll.c |
+| FSIN, FCOS, FSINCOS | sinl 475 and cosl 501 | sinll.c |
+
+Inventory under `External/cephes/src/128bit` from the bundled notices.
+These identify source families. Exact upstream revisions and local edits
+still require comparison before shipment.
+
+| Files | Evidence |
+| --- | --- |
+| atanll.c, sinll.c, tanll.c | Stephen L. Moshier, Cephes 2.2, December 1990 |
+| exp2ll.c, log2ll.c | Moshier, Cephes 2.2, January 1991 |
+| floorll.c, polevll.c | Moshier, Cephes 2.2, July 1992 |
+| mtherr.c | Moshier, Cephes 2.0, April 1987 |
+| mconf.h | Moshier, Cephes 2.3, June 1995 |
+| constll.c | SoftFloat-format constants, no individual origin notice found |
+| Impl.cpp, ../../include/cephes_128bit.h | FEX namespace bridge to the C routines, no individual origin notices found |
+
+Before distribution, verify the scope of the BSD correspondence for each
+adapted file and the origin of the constants and bridge. Keep range-v3
+outside the core inventory unless a selected target pulls it in. Its
+LICENSE.txt also includes the separate Stepanov and McJones notice and
+the Hewlett-Packard and Silicon Graphics notices under SGI STL. Match
+the actual retained headers to the applicable notices before release.
 
 ### Windows adapter inventory
 
