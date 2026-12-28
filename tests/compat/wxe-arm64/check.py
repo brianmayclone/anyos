@@ -305,6 +305,8 @@ IMPORTS = {
     "wxe-registry.exe": {
         "advapi32.dll": set("""
             CreateRestrictedToken IsTokenRestricted EqualSid GetTokenInformation IsValidSid OpenProcessToken RegCloseKey RegCreateKeyExW
+            RegEnumKeyExW RegEnumKeyExA RegQueryInfoKeyW RegQueryInfoKeyA RegEnumValueW
+            RegEnumValueA RegDeleteTreeW RegDeleteTreeA RegEnumKeyW RegEnumKeyA
             RegDeleteKeyW RegDeleteValueW RegGetValueW RegOpenKeyExW RegQueryValueExW
             RegSetValueExW""".split()),
         "kernel32.dll": {"CloseHandle", "ExitProcess", "GetLastError"},
@@ -392,6 +394,8 @@ IMPORTS = {
             CloseHandle CreateDirectoryW CreateFileW GetLastError GetSystemTimeAsFileTime
             MultiByteToWideChar ReadFile SetEndOfFile SetFilePointer WriteFile
             GetProcessHeap HeapAlloc HeapFree RegCloseKey RegCreateKeyA RegCreateKeyExA
+            RegEnumKeyExW RegEnumKeyExA RegQueryInfoKeyW RegQueryInfoKeyA RegEnumValueW
+            RegEnumValueA RegDeleteTreeW RegDeleteTreeA RegEnumKeyW RegEnumKeyA
             RegCreateKeyExW RegCreateKeyW RegDeleteKeyA RegDeleteKeyExA RegDeleteKeyExW
             RegDeleteKeyW RegDeleteValueA RegDeleteValueW RegFlushKey RegGetValueA
             RegGetValueW RegOpenCurrentUser RegOpenKeyA RegOpenKeyExA RegOpenKeyExW

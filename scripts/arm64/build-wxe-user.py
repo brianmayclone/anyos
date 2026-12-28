@@ -294,11 +294,29 @@ def build_probes(work, images):
         raise ValueError('Unexpected START fallback in cmd.c')
     (work / 'cmd.c').write_text(cmd.replace(fallback, ''))
     probes['cmd'] = ['kernel32']
+    # Reuse the shared hive stress test under the probe's fresh HKCU key.
+    hive = (tests.parent / 'windows_registry_hive.c').read_text()
+    helpers = hive[hive.index('enum { MANY ='):hive.index('void start(void)')]
+    fill = hive[hive.index('    for (U i = 0; i < BIG; ++i) big[i] ='):hive.index('    DeleteFileW(FILE);')]
+    create = hive[hive.index('    H a = key(base,'):hive.index('    check_tree(a);') + len('    check_tree(a);')]
+    (work / 'registry_hive_probe.h').write_text('''typedef Handle H;
+typedef U32 U;
+#define ALL 0xf003f
+#define CHECK(c) do { if (!(c)) ExitProcess(__LINE__ + 200); } while (0)
+''' + helpers + 'static void shared_tree(H base) {\n' + fill + create + '''
+    CHECK(!RegCloseKey(a));
+    CHECK(!RegDeleteTreeW(base, L"First"));
+    U values;
+    CHECK(!count(base, &values) && !values);
+}
+#undef ALL
+#undef CHECK
+''')
     for name, libs in probes.items():
         obj = work / (name + '-probe.obj')
         flags = ['-fms-extensions', '-fexceptions'] if name == 'files' else []
         source = work / 'cmd.c' if name == 'cmd' else tests / (name + '.c')
-        run(*cc, *flags, source, '-o', obj)
+        run(*cc, "-I", work, *flags, source, '-o', obj)
         exe = work / ('wxe-' + name + '.exe')
         run(*link, '/entry:mainCRTStartup', '/out:' + str(exe), obj,
             *(work / (lib + '.lib') for lib in libs),

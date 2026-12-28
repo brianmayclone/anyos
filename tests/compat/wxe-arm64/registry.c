@@ -80,6 +80,118 @@ static U32 restrictions(Handle query, const void *user) {
     return code;
 }
 
+#define ENUM_API(suffix, Char) \
+    IMPORT long RegEnumKeyEx##suffix(Handle, U32, Char *, U32 *, U32 *, Char *, U32 *, U32 *); \
+    IMPORT long RegEnumKey##suffix(Handle, U32, Char *, U32); \
+    IMPORT long RegQueryInfoKey##suffix(Handle, Char *, U32 *, U32 *, U32 *, U32 *, U32 *, \
+                                        U32 *, U32 *, U32 *, U32 *, U32 *); \
+    IMPORT long RegEnumValue##suffix(Handle, U32, Char *, U32 *, U32 *, U32 *, void *, U32 *); \
+    IMPORT long RegDeleteTree##suffix(Handle, const Char *)
+ENUM_API(W, W);
+ENUM_API(A, char);
+
+enum { MORE = 234, END = 259, READ_KEY = 0x20019, TREE_ACCESS = 0x3001f };
+
+static int matches(const W *wide, const char *ansi, const char *expected) {
+    for (U32 i = 0;; ++i) {
+        if (wide[i] != (unsigned char)expected[i] || ansi[i] != expected[i]) return 0;
+        if (!expected[i]) return 1;
+    }
+}
+
+static void info(Handle key, U32 keys, U32 values, U32 failure) {
+    for (U32 wide = 0; wide < 2; ++wide) {
+        W wc = '!';
+        char ac = '!';
+        U32 len = 1, children, longest, classes, count, name, data;
+        long status = wide
+            ? RegQueryInfoKeyW(key, &wc, &len, 0, &children, &longest, &classes,
+                               &count, &name, &data, 0, 0)
+            : RegQueryInfoKeyA(key, &ac, &len, 0, &children, &longest, &classes,
+                               &count, &name, &data, 0, 0);
+        // Both metadata APIs report the stored byte length of the UTF-16 value.
+        if (status || len || (wide ? wc : ac) || children != keys || longest != keys * 6 ||
+            classes || count != values || name != values * 5 || data != values * 12)
+            ExitProcess(failure + wide);
+    }
+}
+
+static void branch(Handle key) {
+    Handle leaf;
+    U32 created, value = 42;
+    if (RegCreateKeyExW(key, L"Branch\\Leaf", 0, 0, 0, TREE_ACCESS, 0, &leaf, &created) ||
+        created != 1 || RegSetValueExW(leaf, L"Deep", 0, 4, &value, sizeof value) ||
+        RegCloseKey(leaf)) ExitProcess(90);
+}
+
+static void enumerate(Handle key) {
+    W wide[8], wc = '!';
+    char ansi[8], ac = '!';
+    U32 n = 6, len = 0;
+    if (RegQueryInfoKeyW(key, &wc, &len, 0, 0, 0, 0, 0, 0, 0, 0, 0) != MORE || wc != '!')
+        ExitProcess(94);
+    if (RegEnumKeyExW(key, 0, wide, &n, 0, 0, 0, 0) != MORE) ExitProcess(95);
+    n = 6;
+    if (RegEnumKeyExA(key, 0, ansi, &n, 0, 0, 0, 0) != MORE) ExitProcess(95);
+    n = 7;
+    len = 1;
+    if (RegEnumKeyExW(key, 0, wide, &n, 0, &wc, &len, 0) || n != 6 || wc || len)
+        ExitProcess(96);
+    n = 7;
+    len = 1;
+    if (RegEnumKeyExA(key, 0, ansi, &n, 0, &ac, &len, 0) || n != 6 || ac || len ||
+        !matches(wide, ansi, "Branch")) ExitProcess(97);
+    wide[0] = ansi[0] = 0;
+    if (RegEnumKeyW(key, 0, wide, 7) || RegEnumKeyA(key, 0, ansi, 7) ||
+        !matches(wide, ansi, "Branch") || RegEnumKeyW(key, 1, wide, 7) != END ||
+        RegEnumKeyA(key, 1, ansi, 7) != END) ExitProcess(98);
+
+    W text[6];
+    char bytes[6];
+    U32 type = 0, size = 10;
+    n = 6;
+    if (RegEnumValueW(key, 0, wide, &n, 0, &type, text, &size) != MORE || size != 12)
+        ExitProcess(99);
+    n = 6;
+    size = 5;
+    if (RegEnumValueA(key, 0, ansi, &n, 0, &type, bytes, &size) != MORE || size != 6)
+        ExitProcess(100);
+    n = 6;
+    size = sizeof text;
+    if (RegEnumValueW(key, 0, wide, &n, 0, &type, text, &size) || n != 5 ||
+        type != 1 || size != sizeof text) ExitProcess(101);
+    n = 6;
+    size = sizeof bytes;
+    type = 0;
+    if (RegEnumValueA(key, 0, ansi, &n, 0, &type, bytes, &size) || n != 5 ||
+        type != 1 || size != sizeof bytes || !matches(wide, ansi, "Label") ||
+        !matches(text, bytes, "Hello")) ExitProcess(102);
+    n = 8;
+    if (RegEnumValueW(key, 1, wide, &n, 0, 0, 0, 0) != END ||
+        RegEnumValueA(key, 1, ansi, &n, 0, 0, 0, 0) != END) ExitProcess(103);
+}
+
+// Only called on a fresh key. Neither delete-tree operation reaches HKCU itself.
+static void tree(Handle key) {
+    branch(key);
+    if (RegSetValueExW(key, L"Label", 0, 1, L"Hello", sizeof L"Hello")) ExitProcess(91);
+    info(key, 1, 1, 92);
+    enumerate(key);
+    Handle read;
+    if (RegOpenKeyExW(key, L"", 0, READ_KEY, &read) ||
+        RegDeleteTreeW(read, L"Branch") != 5 || RegDeleteTreeA(read, 0) != 5 ||
+        RegCloseKey(read)) ExitProcess(104);
+    info(key, 1, 1, 105);
+    if (RegDeleteTreeA(key, "Branch")) ExitProcess(107);
+    info(key, 0, 1, 108);
+    branch(key);
+    // NULL clears the descendants and values, retaining this key and handle.
+    if (RegDeleteTreeW(key, 0)) ExitProcess(110);
+    info(key, 0, 0, 111);
+}
+
+#include "registry_hive_probe.h"
+
 void mainCRTStartup(void) {
     const Handle user = 0xffffffff80000001ULL;
     static W path[] = L"Software\\AnyOS.WXE.ARM64-Probe-0";
@@ -88,12 +200,14 @@ void mainCRTStartup(void) {
     // Only touch a key this invocation created.
     for (U32 i = 0; i < 10; ++i) {
         path[sizeof(path) / sizeof(W) - 2] = '0' + i;
-        if (RegCreateKeyExW(user, path, 0, 0, 0, 0x2001f, 0, &key, &disposition) || !key)
+        if (RegCreateKeyExW(user, path, 0, 0, 0, TREE_ACCESS, 0, &key, &disposition) || !key)
             ExitProcess(61);
         if (disposition == 1) break;
         if (RegCloseKey(key)) ExitProcess(63);
     }
     if (disposition != 1) ExitProcess(61);
+    tree(key);
+    shared_tree(key);
     if (RegSetValueExW(key, L"Probe Value", 0, 4, &value, sizeof value)) ExitProcess(62);
     if (RegCloseKey(key)) ExitProcess(63);
     if (RegOpenKeyExW(user, path, 0, 0x20019, &key)) ExitProcess(64);
