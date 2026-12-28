@@ -212,6 +212,7 @@ _user_sync_handler:
     mov     x0, sp
     bl      arm64_set_active_user_frame
     mrs     x0, esr_el1
+    str     x0, [sp, #(35 * 8)]
     /* Check if this is an SVC (syscall) */
     lsr     x1, x0, #26        /* Extract EC (Exception Class) */
     cmp     x1, #0x15           /* EC_SVC_AARCH64 */
@@ -243,6 +244,7 @@ _user_sync_handler:
 /* --- User IRQ --- */
 _user_irq_handler:
     SAVE_REGS
+    str     xzr, [sp, #(35 * 8)]
     bl      arm64_user_exception_enter
     mov     x0, sp
     bl      arm64_user_irq_handler

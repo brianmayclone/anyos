@@ -37,6 +37,8 @@ mod diagnostics;
 mod fd_table;
 mod fork;
 mod fpu;
+#[cfg(target_arch = "aarch64")]
+mod halted_arm64;
 mod job_control;
 pub(crate) mod frost;
 mod lifecycle;
@@ -60,6 +62,8 @@ mod wait;
 // Re-export all public API functions from submodules.
 pub use accessors::*;
 pub use debug_trace::*;
+#[cfg(target_arch = "aarch64")]
+pub(crate) use halted_arm64::*;
 pub use diagnostics::*;
 pub use fd_table::*;
 pub use fork::*;

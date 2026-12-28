@@ -1531,7 +1531,6 @@ pub(crate) fn discard_pending_thread(tid: u32) {
 }
 
 /// Entry point and stack of a thread that has not run yet. `new` replaces them.
-#[cfg(target_arch = "x86_64")]
 pub(crate) fn pending_start(tid: u32, new: Option<(u64, u64)>) -> Option<(u64, u64)> {
     let mut slots = PENDING_PROGRAMS.lock();
     let slot = slots.iter_mut().find(|s| s.used && s.tid == tid)?;
@@ -1660,10 +1659,15 @@ fn enable_irqs_before_user_entry() {}
 /// Sets ELR_EL1 to the entry point, SP_EL0 to the user stack, and
 /// SPSR_EL1 to 0x0 (EL0t with all exceptions unmasked). Then clears
 /// all general-purpose registers to prevent kernel address leaks and
-/// issues `eret`.
+/// issues `eret`. The kernel stack is empty then, so the registers of the
+/// program always lie at its top.
 #[cfg(target_arch = "aarch64")]
 unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64, first: u64, platform: u64) -> ! {
+    let kernel_stack = crate::task::scheduler::kernel_stack_top();
     core::arch::asm!(
+        // Nothing may come between here and `eret`, which unmasks again.
+        "msr daifset, #0xf",
+        "mov sp, {kernel}",
         // Set the return address (ELR_EL1) and user stack (SP_EL0)
         "msr elr_el1, {entry}",
         "msr sp_el0, {sp}",
@@ -1707,6 +1711,7 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64, user_lr: u64, first: u6
         "eret",
         entry = in(reg) entry,
         sp = in(reg) user_stack,
+        kernel = in(reg) kernel_stack,
         in("x30") user_lr,
         in("x21") first,
         in("x22") platform,

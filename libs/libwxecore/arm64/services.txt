@@ -41,6 +41,7 @@
 277 TlsGetValue
 278 TlsSetValue
 279 PluginStarted
+27b +ResumeThread
 280 QueueCondition
 281 WaitCondition
 282 WakeCondition
@@ -72,6 +73,7 @@
 2be CreateEventExW
 2bf OpenEventA
 2c0 OpenEventW
+2c5 +OpenThread
 2ca +FlushFileBuffers
 2cb CreateSemaphoreW
 2cc CreateSemaphoreExA
@@ -82,6 +84,7 @@
 2e3 WaitAll
 2fe +FreeLibrary
 309 SwitchToThread
+318 Suspend
 330 WaitAny
 331 WaitWord
 332 WakeWord
