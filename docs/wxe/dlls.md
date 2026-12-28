@@ -607,6 +607,13 @@ The expanded probe returned 63. All six calls returned −1 with the
 initial value unchanged. The two-match search advanced once before
 reaching the end. All four successful searches closed cleanly.
 
+In a separate run on the same VM configuration, two variants used
+the same files and initial values. Replacing the two wide search
+imports with `_wfindfirst64i32` and `_wfindnext64i32` gave exit 0.
+Using `_findfirst64` and `_findnext64` with narrow strings also gave
+exit 0. The original wide probe again returned 63. These tests cover
+the error value and match count, without checking the returned names.
+
 This isolated result does not establish the cause
 of the [intermittent game error](https://github.com/brianmayclone/anyos/issues/2561).
 
