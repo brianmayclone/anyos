@@ -93,4 +93,5 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         && crate::environment::seed(&config.drive_c)
         && crate::typelib_registry::seed(&config.drive_c)
         && crate::time_zones::seed(&config.drive_c)
+        && crate::keyboard_layouts::seed(&config.drive_c)
 }
