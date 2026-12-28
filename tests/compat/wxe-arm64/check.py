@@ -204,6 +204,9 @@ IMPORTS = {
         ExitProcess GetLastError GetProcessHeap GetProcessHeaps HeapAlloc HeapCreate HeapDestroy HeapFree
         HeapLock HeapQueryInformation HeapReAlloc HeapSetInformation HeapSize HeapUnlock HeapValidate
         HeapWalk""".split())},
+    "wxe-fiber.exe": {"kernel32.dll": set("""
+        ConvertFiberToThread ConvertThreadToFiber CreateFiber CreateFiberEx DeleteFiber ExitProcess
+        FlsAlloc FlsFree FlsGetValue FlsSetValue GetCurrentThreadStackLimits IsThreadAFiber SwitchToFiber""".split())},
     "wxe-port.exe": {"kernel32.dll": set("""CloseHandle CreateFileW CreateIoCompletionPort DeleteFileW
         ExitProcess GetCurrentProcessId GetLastError GetQueuedCompletionStatus GetQueuedCompletionStatusEx
         PostQueuedCompletionStatus ReadFile WriteFile""".split())},

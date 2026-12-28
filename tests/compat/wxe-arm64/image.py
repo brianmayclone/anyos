@@ -17,6 +17,7 @@ PROGRAMS = tuple(f"wxe-{name}.exe" for name in (
     "watch",
     "term",
     "heap",
+    "fiber",
     "ole", "combase", "shell", "paths", "version", "window",
 ))
 

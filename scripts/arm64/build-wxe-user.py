@@ -17,6 +17,7 @@ import spawn_build
 import iocp_build
 import pool_build
 import inspect_build
+import fiber_build
 import heap_build
 import console_build
 import extra_files_build
@@ -151,6 +152,7 @@ def build(work, out, runtime_only=False):
     iocp_build.build(work, src, cc, run)
     pool_build.build(work, src, cc, run)
     inspect_build.build(work, src, cc, run)
+    fiber_build.build(work, src, cc, run)
     heap_build.prepare(work, src)
     console_build.build(work, src, cc, run)
     run('clang', '-target', target, '-c', arm / 'context.s', '-o', work / 'context.obj')
@@ -177,7 +179,7 @@ def build(work, out, runtime_only=False):
     dll('ntdll', 'ntdll rtl nt_avl lookup unwind dispatch context cxxmeta start process-start',
         nt + ' wxe_data_image wxe_span RtlCaptureContext RtlRaiseException RtlGetCurrentPeb WxeThreadExit WxeProcessExit WxeProcessStart ' + ' '.join(sorted(services)))
     thunks(work, 'forward', forward, prefix='Wxe')
-    dll('kernel32', 'kernel32 security console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
+    dll('kernel32', 'kernel32 security fiber console inspect pool iocp spawn extra_files kernel_ext common process sync threads forward thread-start',
         ' '.join(KERNEL + forward), ['ntdll'])
     # Keep one process-wide set of WaitOnAddress queues and SLIST locks.
     table = run('llvm-readobj', '--coff-exports', images['kernel32'])
@@ -214,6 +216,7 @@ def build_probes(work, images):
     probes["watch"] = ["kernel32"]
     probes["term"] = ["kernel32"]
     probes["heap"] = ["kernel32"]
+    probes["fiber"] = ["kernel32"]
     probes["pool"] = ["kernel32"]
     probes['registry'] = ['advapi32', 'kernel32']
     probes['random'] = ['bcrypt', 'advapi32', 'kernel32']
